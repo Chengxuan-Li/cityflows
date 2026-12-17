@@ -91,14 +91,15 @@ export interface Placed<K extends string> {
 
 export class Site<K extends string> {
   readonly placed: Placed<K>[] = [];
+  readonly ring: Point[];
+  private readonly spacing: (a: K, b: K) => number;
   private readonly tris: [Point, Point, Point][];
   private readonly box: Box;
 
   /** `spacing(a, b)`: the least distance between outlines of kinds `a` and `b`. */
-  constructor(
-    readonly ring: Point[],
-    private readonly spacing: (a: K, b: K) => number,
-  ) {
+  constructor(ring: Point[], spacing: (a: K, b: K) => number) {
+    this.ring = ring;
+    this.spacing = spacing;
     this.tris = triangulate(ring);
     this.box = boxOf(ring);
   }

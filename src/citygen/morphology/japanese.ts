@@ -1,9 +1,24 @@
 import type { Random } from '../../geo/random';
 import { centred, type Draft } from './footprints';
-import { dist, dot, left, lerp, meet, signedArea, sub, unit, type Point } from './geometry';
+import {
+  add,
+  cross,
+  dist,
+  dot,
+  left,
+  len,
+  lerp,
+  meet,
+  orientedBox,
+  polylineLength,
+  signedArea,
+  sub,
+  unit,
+  type Point,
+} from './geometry';
 import { namer } from './network';
 import { rectIn, Site } from './site';
-import { StreetDrafts, type DraftStreet } from './street-drafts';
+import { pointAlong, project, StreetDrafts, type DraftStreet } from './street-drafts';
 import type { Context, Morphology, Params, Plot, StreetRole, Zoning } from './types';
 
 /**
@@ -59,13 +74,14 @@ export const japanese: Morphology = {
     greenery: 'Few street trees; pot plants and small gardens; pocket parks and shrine groves',
   },
   params: [
-    { key: 'laneSpacing', label: 'Lane spacing', min: 24, max: 60, step: 1, unit: ' m' },
-    { key: 'crossSpacing', label: 'Cross lane spacing', min: 40, max: 200, step: 5, unit: ' m' },
+    { key: 'laneSpacing', label: 'Lane spacing', min: 40, max: 140, step: 1, unit: ' m' },
+    { key: 'crossSpacing', label: 'Cross lane spacing', min: 50, max: 240, step: 5, unit: ' m' },
+    { key: 'alleyShare', label: 'Alleys between lanes', min: 0, max: 1, step: 0.05 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
     { key: 'deadEnds', label: 'Dead ends', min: 0, max: 0.5, step: 0.05 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 5, max: 12, step: 0.5, unit: ' m' },
     { key: 'frontageMax', label: 'Plot frontage to', min: 6, max: 20, step: 0.5, unit: ' m' },
-    { key: 'plotDepth', label: 'Plot depth', min: 8, max: 20, step: 0.5, unit: ' m' },
+    { key: 'plotDepth', label: 'Plot depth', min: 8, max: 24, step: 0.5, unit: ' m' },
     { key: 'setback', label: 'Front setback', min: 0.5, max: 3, step: 0.1, unit: ' m' },
     { key: 'coverage', label: 'Coverage', min: 0.3, max: 0.8, step: 0.05 },
     { key: 'carPads', label: 'Car pads', min: 0, max: 1, step: 0.05 },
@@ -79,24 +95,25 @@ export const japanese: Morphology = {
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
-    laneSpacing: 34,
-    crossSpacing: 85,
+    laneSpacing: 80,
+    crossSpacing: 110,
+    alleyShare: 0.9,
     irregularity: 0.6,
-    deadEnds: 0.12,
-    frontageMin: 6.5,
-    frontageMax: 11.5,
-    plotDepth: 12.5,
-    setback: 1,
+    deadEnds: 0.15,
+    frontageMin: 6,
+    frontageMax: 10.5,
+    plotDepth: 16,
+    setback: 0.8,
     coverage: 0.6,
-    carPads: 0.55,
+    carPads: 0.45,
     apartmentShare: 0.3,
     cornerShops: 0.15,
-    vacantShare: 0.04,
+    vacantShare: 0.03,
     parkShare: 0.02,
     shrine: 1,
     minLevels: 2,
     maxLevels: 3,
-    treeSpacing: 10,
+    treeSpacing: 28,
   },
   styles: {
     house: {
@@ -199,12 +216,18 @@ export const japanese: Morphology = {
         if (signedArea(b.lot) < 450 || parks.has(b.id))
           return { use: 'park', subdivision: { kind: 'none' } };
         if (b.id === shrine) return { use: 'church', subdivision: { kind: 'whole' } };
+        // A block too wide for two plot depths takes deeper plots: two houses deep, the back one
+        // a flag lot (`flagLot`).
+        const half = orientedBox(b.lot).width / 2;
+        const deep = half > 1.6 * p.plotDepth!;
+        const depth = deep ? Math.min(half - 1, 2 * p.plotDepth!) : p.plotDepth!;
         return {
           use: 'perimeter',
           subdivision: {
             kind: 'perimeter',
-            depth: p.plotDepth!,
-            frontage: [lo, hi],
+            depth,
+            // A lot split into a front house and a flag lot is wider: the pole takes 2.5 m.
+            frontage: deep ? [lo + 3, hi + 3] : [lo, hi],
             fronting: FRONTING,
           },
         };
@@ -221,7 +244,7 @@ export const japanese: Morphology = {
       return plotBuildings(ctx.params, plot, random);
     },
     parking: [],
-    greenery: ['park', 'street-trees', 'yard-trees'],
+    greenery: ['park', 'street-trees'],
   },
 };
 
@@ -247,40 +270,77 @@ function laneMesh(ctx: Context) {
   const east = drafts.add('arterial', [se, ne], name(' Dori'));
   const north = drafts.add('collector', [ne, nw], name(' Dori'));
   const west = drafts.add('collector', [nw, sw], name(' Dori'));
-  // The two streets across, a little off square, meeting at X.
-  const xa = random.uniform(-0.2, 0.2) * h,
-    xb = xa + random.uniform(-0.1, 0.1) * h;
-  const ya = random.uniform(-0.2, 0.2) * h,
-    yb = ya + random.uniform(-0.1, 0.1) * h;
-  const s0 = { x: xa, y: -h },
-    n0 = { x: xb, y: h },
-    w0 = { x: -h, y: ya },
-    e0 = { x: h, y: yb };
-  const X = meet(s0, unit(sub(n0, s0)), w0, unit(sub(e0, w0)))!;
-  // Each half its own street, so that a superblock's side is one straight line.
-  const nsS = drafts.add('street', [s0, X], name(' Street'));
-  const nsN = drafts.add('street', [X, n0], nsS.name);
-  const ewW = drafts.add('street', [w0, X], name(' Street'));
-  const ewE = drafts.add('street', [X, e0], ewW.name);
-  drafts.join(south, s0);
-  drafts.join(north, n0);
-  drafts.join(west, w0);
-  drafts.join(east, e0);
-  const quads: Quad[] = [
-    { corners: [sw, s0, X, w0], sides: [south, nsS, ewW, west] },
-    { corners: [s0, se, e0, X], sides: [south, east, ewE, nsS] },
-    { corners: [X, e0, ne, n0], sides: [ewE, east, north, nsN] },
-    { corners: [w0, X, n0, nw], sides: [ewW, nsN, north, west] },
-  ];
+  let quads: Quad[] = [{ corners: [sw, se, ne, nw], sides: [south, east, north, west] }];
+  // A larger area takes a two-lane street each way across, a little off square, meeting at X:
+  // arterial superblocks of 300-600 m.
+  if (ctx.sizeM >= 700) {
+    const xa = random.uniform(-0.2, 0.2) * h,
+      xb = xa + random.uniform(-0.1, 0.1) * h;
+    const ya = random.uniform(-0.2, 0.2) * h,
+      yb = ya + random.uniform(-0.1, 0.1) * h;
+    const s0 = { x: xa, y: -h },
+      n0 = { x: xb, y: h },
+      w0 = { x: -h, y: ya },
+      e0 = { x: h, y: yb };
+    const X = meet(s0, unit(sub(n0, s0)), w0, unit(sub(e0, w0)))!;
+    // Each half its own street, so that a superblock's side is one straight line.
+    const nsS = drafts.add('street', [s0, X], name(' Street'));
+    const nsN = drafts.add('street', [X, n0], nsS.name);
+    const ewW = drafts.add('street', [w0, X], name(' Street'));
+    const ewE = drafts.add('street', [X, e0], ewW.name);
+    drafts.join(south, s0);
+    drafts.join(north, n0);
+    drafts.join(west, w0);
+    drafts.join(east, e0);
+    quads = [
+      { corners: [sw, s0, X, w0], sides: [south, nsS, ewW, west] },
+      { corners: [s0, se, e0, X], sides: [south, east, ewE, nsS] },
+      { corners: [X, e0, ne, n0], sides: [ewE, east, north, nsN] },
+      { corners: [w0, X, n0, nw], sides: [ewW, nsN, north, west] },
+    ];
+  }
   for (const [k, quad] of quads.entries()) lanes(quad, p, ctx.random(`lanes:${k}`), drafts);
   return drafts.network();
 }
 
-/** One superblock's lanes: long lanes from one side to the opposite, cross lanes between them. */
+/** A line across a superblock: a side, a lane or an alley, its points and their parameters. */
+interface Line {
+  draft: DraftStreet | null;
+  s: number[];
+  pts: Point[];
+}
+
+/** Where segment a→b crosses a polyline: the point and its arc length along the polyline. */
+function crossing(a: Point, b: Point, line: Point[]): { p: Point; at: number } | null {
+  let start = 0;
+  for (let k = 1; k < line.length; k++) {
+    const q0 = line[k - 1]!,
+      q1 = line[k]!;
+    const d = sub(b, a),
+      e = sub(q1, q0);
+    const c = cross(d, e);
+    if (Math.abs(c) > 1e-9) {
+      const t = cross(sub(q0, a), e) / c,
+        u = cross(sub(q0, a), d) / c;
+      if (t > 0 && t < 1 && u >= 0 && u <= 1) return { p: add(a, d, t), at: start + u * len(e) };
+    }
+    start += len(e);
+  }
+  return null;
+}
+
+/**
+ * One superblock's streets. Lanes (the block streets, Japanese 4 m roads) run from one side to the
+ * opposite along its longer way, `laneSpacing` apart, wobbling and slanting a little; cross lanes
+ * join neighbouring ones every `crossSpacing` or so at staggered places (T-junctions; one within
+ * 15 m of another junction meets it there instead). Down the middle between two lanes runs an
+ * alley (a service road, roji) where `alleyShare` says, crossed by the cross lanes; a cross lane
+ * may stop at the alley (a dead end for cars), and a length of alley may end short of the next
+ * cross lane (a dead-end roji).
+ */
 function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
   let [c0, c1, c2, c3] = quad.corners;
   let [b, r, t, l] = quad.sides;
-  // The long lanes run along the superblock's longer way.
   const along = (dist(c0, c1) + dist(c3, c2)) / 2,
     across = (dist(c0, c3) + dist(c1, c2)) / 2;
   if (across > along) {
@@ -292,51 +352,56 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
   const irr = p.irregularity!;
   const bilinear = (s: number, u: number) => lerp(lerp(c0, c1, s), lerp(c3, c2, s), u);
   const m = Math.max(1, Math.round(W / p.laneSpacing!));
-  // The lines of the superblock's strips: its two sides and the long lanes between them, each a
-  // polyline with the parameters `s` of its points.
-  interface Line {
-    draft: DraftStreet;
-    s: number[];
-    pts: Point[];
-  }
-  const lines: Line[] = [{ draft: b, s: [0, 1], pts: [c0, c1] }];
-  const jitter = 0.15 * irr;
   const seg = Math.max(1, Math.round(L / 40));
-  for (let k = 1; k < m; k++) {
-    const tL = (k + random.uniform(-jitter, jitter)) / m,
-      tR = (k + random.uniform(-jitter, jitter)) / m;
+  /** A line at `tL` on the left side and `tR` on the right, wobbling `wobble` metres between. */
+  const lineAt = (tL: number, tR: number, wobble: number): Line => {
     const s: number[] = [0];
     for (let j = 1; j < seg; j++) s.push((j + random.uniform(-0.25, 0.25) * irr) / seg);
     s.push(1);
-    // A wobble of up to 3.5 m across, at the inner points.
     const pts = s.map((sj, j) => {
-      const wob = j === 0 || j === seg ? 0 : (random.uniform(-3.5, 3.5) * irr) / W;
+      const wob = j === 0 || j === seg ? 0 : (random.uniform(-wobble, wobble) * irr) / W;
       return bilinear(sj, tL + (tR - tL) * sj + wob);
     });
-    const draft = drafts.add('lane', pts, '');
-    drafts.join(l, pts[0]!);
-    drafts.join(r, pts.at(-1)!);
-    lines.push({ draft, s, pts });
-  }
-  lines.push({ draft: t, s: [0, 1], pts: [c3, c2] });
+    return { draft: null, s, pts };
+  };
+  const ts: [number, number][] = [[0, 0]];
+  const jitter = 0.12 * irr;
+  for (let k = 1; k < m; k++)
+    ts.push([(k + random.uniform(-jitter, jitter)) / m, (k + random.uniform(-jitter, jitter)) / m]);
+  ts.push([1, 1]);
+  const laneLines: Line[] = ts.map(([tL, tR], k) => {
+    if (k === 0) return { draft: b, s: [0, 1], pts: [c0, c1] };
+    if (k === ts.length - 1) return { draft: t, s: [0, 1], pts: [c3, c2] };
+    const line = lineAt(tL, tR, 3.5);
+    line.draft = drafts.add('lane', line.pts, '');
+    drafts.join(l, line.pts[0]!);
+    drafts.join(r, line.pts.at(-1)!);
+    return line;
+  });
   const pointAt = (line: Line, s: number) => {
     let j = 0;
     while (j + 2 < line.s.length && line.s[j + 1]! <= s) j++;
     const f = (s - line.s[j]!) / (line.s[j + 1]! - line.s[j]!);
     return lerp(line.pts[j]!, line.pts[j + 1]!, Math.min(1, Math.max(0, f)));
   };
-  // Junctions on each line so far, by `s`: a cross lane within 15 m of one meets it there.
-  const taken = lines.map(() => [] as number[]);
+  const taken = laneLines.map(() => [] as number[]);
   const snap = (k: number, s: number) => {
     for (const q of taken[k]!) if (Math.abs(q - s) * L < 15) return q;
     return s;
   };
-  const margin = 28 / L;
-  for (let k = 0; k + 1 < lines.length; k++) {
-    const lower = lines[k]!,
-      upper = lines[k + 1]!;
+  // Cross lanes keep two plot depths and the side road's clearance from the superblock's ends.
+  const margin = (2 * p.plotDepth! + 18) / L;
+  for (let k = 0; k + 1 < laneLines.length; k++) {
+    const lower = laneLines[k]!,
+      upper = laneLines[k + 1]!;
+    // The alley down the middle of this strip, if any, and where cross lanes meet it.
+    const alley =
+      random.next() < p.alleyShare!
+        ? lineAt((ts[k]![0] + ts[k + 1]![0]) / 2, (ts[k]![1] + ts[k + 1]![1]) / 2, 2)
+        : null;
+    const meets: { p: Point; at: number }[] = [];
     for (
-      let s = margin + random.uniform(0, 1) * (p.crossSpacing! / L) * 0.8;
+      let s = margin + random.uniform(0, 0.8) * (p.crossSpacing! / L);
       s < 1 - margin;
       s += (p.crossSpacing! / L) * random.uniform(0.75, 1.25)
     ) {
@@ -348,35 +413,85 @@ function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
       const a = pointAt(lower, sa),
         z = pointAt(upper, sb);
       if (dist(a, z) < 16) continue;
+      const x = alley ? crossing(a, z, alley.pts) : null;
+      if (alley && !x) continue;
+      drafts.join(lower.draft!, a);
+      taken[k]!.push(sa);
+      if (x) meets.push(x);
       if (random.next() < p.deadEnds!) {
-        // A dead end: in from the lower line, half way and a little more.
-        const end = lerp(a, z, 0.55);
-        drafts.add('lane', [a, end], '');
-        drafts.join(lower.draft, a);
-        taken[k]!.push(sa);
+        // A dead end for cars: the lane stops at the alley, or half way where there is none.
+        drafts.add('lane', [a, x ? x.p : lerp(a, z, 0.5)], '');
         continue;
       }
-      drafts.add('lane', [a, z], '');
-      drafts.join(lower.draft, a);
-      drafts.join(upper.draft, z);
-      taken[k]!.push(sa);
+      drafts.add('lane', x ? [a, x.p, z] : [a, z], '');
+      drafts.join(upper.draft!, z);
       taken[k + 1]!.push(sb);
+    }
+    if (!alley) continue;
+    // The alley in lengths between the cross lanes; now and then a length ends short (a roji).
+    const total = polylineLength(alley.pts);
+    const stops = [
+      { p: alley.pts[0]!, at: 0 },
+      ...meets.sort((x, y) => x.at - y.at),
+      { p: alley.pts.at(-1)!, at: total },
+    ];
+    for (let j = 0; j + 1 < stops.length; j++) {
+      const from = stops[j]!,
+        to = stops[j + 1]!;
+      if (to.at - from.at < 20) continue;
+      const inner = alley.pts.filter((_, i) => {
+        const at = project(alley.pts, alley.pts[i]!).a;
+        return at > from.at + 1 && at < to.at - 1;
+      });
+      let piece = [from.p, ...inner, to.p];
+      const roji = random.next() < p.deadEnds!;
+      if (roji) {
+        // From one end, three fifths of the way.
+        const keep = from.at + 0.6 * (to.at - from.at);
+        const cut = pointAlong(alley.pts, keep).p;
+        piece = [from.p, ...inner.filter((q) => project(alley.pts, q).a < keep - 1), cut];
+      }
+      drafts.add('alley', piece, '');
+      if (j === 0) drafts.join(l, from.p);
+      if (j + 2 === stops.length && !roji) drafts.join(r, to.p);
     }
   }
 }
 
 /** The plot's frames, best first: `u` along one of its front sides (the longest first), `n` into
  * it, the front line at that side's deeper end (a corner plot's other front, or a bend's, is then a
- * side) and the plot's back. */
+ * side) and the plot's back; then, for an odd plot (a wedge, the cap of a dead end), along its
+ * other sides and its front's chord. */
 function framesOf(plot: Plot) {
   const front = plot.front ?? plot.ring;
-  const sides = front
-    .slice(1)
-    .map((q, i) => ({ a: front[i]!, b: q, l: dist(front[i]!, q) }))
-    .filter((e) => e.l > 2)
-    .sort((x, y) => y.l - x.l)
-    .slice(0, 3);
-  return sides.map(({ a, b }) => {
+  const sides = (line: Point[], closed: boolean) =>
+    line
+      .slice(closed ? 0 : 1)
+      .map((q, i) =>
+        closed
+          ? { a: q, b: line[(i + 1) % line.length]!, l: dist(q, line[(i + 1) % line.length]!) }
+          : { a: line[i]!, b: q, l: dist(line[i]!, q) },
+      )
+      .filter((e) => e.l > 3)
+      .sort((x, y) => y.l - x.l);
+  const chord = { a: front[0]!, b: front.at(-1)!, l: dist(front[0]!, front.at(-1)!) };
+  const ccw = signedArea(plot.ring) > 0;
+  const fronts = sides(front, false).slice(0, 3);
+  const main = fronts[0] ? unit(sub(fronts[0].b, fronts[0].a)) : null;
+  // The plot's other sides only where square to its front or along it: no house turned askew.
+  const square = (e: { a: Point; b: Point }) => {
+    if (!main) return true;
+    const c = Math.abs(dot(unit(sub(e.b, e.a)), main));
+    return c > 0.94 || c < 0.34;
+  };
+  const candidates = [
+    ...fronts,
+    ...(chord.l > 3 ? [chord] : []),
+    ...sides(ccw ? plot.ring : [...plot.ring].reverse(), true)
+      .filter(square)
+      .slice(0, 4),
+  ];
+  return candidates.map(({ a, b }) => {
     const u = unit(sub(b, a));
     const n = left(u);
     return {
@@ -391,7 +506,7 @@ function framesOf(plot: Plot) {
 type Use = 'house' | 'apartments' | 'slab' | 'shop' | 'vacant';
 
 /** What a plot carries: by its street, its corner and its width. */
-function useOf(p: Params, plot: Plot, random: Random): Use {
+function plotUse(p: Params, plot: Plot, random: Random): Use {
   const roadside = ROADSIDE.includes(plot.frontRole ?? 'lane');
   const street = plot.frontRole === 'street';
   const r = random.next();
@@ -425,17 +540,92 @@ function sectionAt(ring: Point[], u: Point, n: Point, t: number): [number, numbe
 /** The building of one plot, if any: a rectangle square to the front, the band between its front
  * and back clear of the side lines by the Civil Code's half metre at both its ends. */
 function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
-  const use = useOf(p, plot, random);
+  const use = plotUse(p, plot, random);
   if (use === 'vacant') return [];
   const site = new Site<'b'>(plot.ring, () => 0);
   const draw = { pad: random.next(), padLeft: random.next() < 0.5, place: random.next() };
-  const wantW = use === 'house' ? random.uniform(6, 9.5) : Infinity;
-  const wantD = use === 'house' ? random.uniform(7.5, 11) : use === 'shop' ? 12 : 16;
-  for (const frame of framesOf(plot)) {
+  const wantW = use === 'house' ? random.uniform(7, 10) : Infinity;
+  const wantD = use === 'house' ? random.uniform(8.5, 12) : use === 'shop' ? 12 : 16;
+  const frames = framesOf(plot);
+  // A plot two houses deep: a house at the front and a flag lot behind it.
+  if (use === 'house' && frames.length) {
+    const pair = flagLot(p, plot, frames[0]!, site, draw.padLeft, wantW);
+    if (pair) return pair;
+  }
+  for (const frame of frames) {
     const out = inFrame(p, plot, use, frame, site, draw, wantW, wantD);
     if (out) return [out];
   }
   return [];
+}
+
+/** The band from depth `t0` to `t1` that is the plot's own at both ends, less the side gaps. */
+function bandOf(plot: Plot, u: Point, n: Point, t0: number, t1: number) {
+  const a = sectionAt(plot.ring, u, n, t0 - SIDE_M),
+    b = sectionAt(plot.ring, u, n, t1 + SIDE_M);
+  if (!a || !b) return null;
+  return [Math.max(a[0], b[0]) + SIDE_M, Math.min(a[1], b[1]) - SIDE_M] as const;
+}
+
+/**
+ * A plot deep enough for two houses (a block too deep for its plots to reach the middle) is two
+ * lots: a house at the front, narrowed to leave a 2.5 m pole along one side, and a flag lot
+ * (hatazao-chi) behind it reached by the pole: the Building Standards Act asks 2 m of road frontage
+ * of every building plot (art. 43).
+ */
+function flagLot(
+  p: Params,
+  plot: Plot,
+  { u, n, frontN, backN }: ReturnType<typeof framesOf>[number],
+  site: Site<'b'>,
+  poleLeft: boolean,
+  wantW: number,
+): Draft[] | null {
+  const front = p.setback!;
+  const depth = backN - frontN;
+  const d1 = Math.min(10, (depth - front - SIDE_M - 1.5) / 2);
+  if (d1 < 7) return null;
+  const t0 = frontN + front,
+    t1 = t0 + d1 + 1.5,
+    d2 = Math.min(11, backN - SIDE_M - t1);
+  const band1 = bandOf(plot, u, n, t0, t0 + d1),
+    band2 = bandOf(plot, u, n, t1, t1 + d2);
+  if (!band1 || !band2) return null;
+  const pole = 2.5;
+  const w1 = Math.min(wantW, band1[1] - band1[0] - pole);
+  const w2 = Math.min(wantW + 1, band2[1] - band2[0]);
+  if (w1 < MIN_HOUSE_W_M + 0.5 || w2 < MIN_HOUSE_W_M + 0.5 || d2 < 6) return null;
+  const a1 = poleLeft ? band1[1] - w1 : band1[0];
+  const a2 = poleLeft ? band2[1] - w2 : band2[0];
+  const house = rectIn(u, n, a1, a1 + w1, t0, t0 + d1);
+  const back = rectIn(u, n, a2, a2 + w2, t1, t1 + d2);
+  if (!site.fits(house, SIDE_M - 0.01) || !site.fits(back, SIDE_M - 0.01)) return null;
+  const gaps = `Side gaps at least ${fmt(SIDE_M)} (Civil Code art. 234)`;
+  return [
+    {
+      plot: plot.id,
+      ring: house,
+      role: 'house',
+      attached: false,
+      rules: [
+        'Detached house at the front of a plot two houses deep',
+        `${fmt(w1)} × ${fmt(d1)}, ${fmt(front)} behind the front`,
+        `A ${fmt(pole)} pole beside it to the flag lot behind`,
+        gaps,
+      ],
+    },
+    {
+      plot: plot.id,
+      ring: back,
+      role: 'house',
+      attached: false,
+      rules: [
+        'Detached house on a flag lot (hatazao-chi), reached by the pole',
+        `${fmt(w2)} × ${fmt(d2)}, 1.5 m of garden from the front house`,
+        gaps,
+      ],
+    },
+  ];
 }
 
 /** The plot's building in one frame, or null where none fits. */
@@ -452,7 +642,7 @@ function inFrame(
   const area = signedArea(plot.ring);
   const roadside = use === 'slab' || (use === 'shop' && ROADSIDE.includes(plot.frontRole!));
   const front = roadside ? 0.5 : use === 'apartments' ? 1.5 : p.setback!;
-  const rear = roadside ? 0.5 : 1;
+  const rear = SIDE_M;
   const coverage = roadside ? 0.8 : use === 'shop' ? 0.7 : p.coverage!;
   const span = (t0: number, t1: number) => {
     const a = sectionAt(plot.ring, u, n, t0 - SIDE_M),
@@ -460,12 +650,12 @@ function inFrame(
     if (!a || !b) return null;
     return [Math.max(a[0], b[0]) + SIDE_M, Math.min(a[1], b[1]) - SIDE_M] as const;
   };
-  // A car pad beside the house where the plot is wide enough, else in front where it is deep.
+  // A car pad in front of the house where the plot is deep enough, else beside it where wide.
   const wide = span(frontN + front, frontN + front + 7);
   let pad: 'side' | 'front' | null = null;
   if (use === 'house' && draw.pad < p.carPads!) {
-    if (wide && wide[1] - wide[0] - PAD_W_M >= MIN_HOUSE_W_M + 1) pad = 'side';
-    else if (backN - frontN - PAD_D_M - rear >= 7) pad = 'front';
+    if (backN - frontN - PAD_D_M - rear >= 7) pad = 'front';
+    else if (wide && wide[1] - wide[0] - PAD_W_M >= MIN_HOUSE_W_M + 1) pad = 'side';
   }
   const { padLeft, place } = draw;
   const setback = pad === 'front' ? PAD_D_M : front;

@@ -3,9 +3,12 @@ import type { Draft } from './footprints';
 import {
   add,
   dist,
+  dot,
   left,
+  lerp,
   orientedBox,
   pointPolyline,
+  pointSegment,
   polylineLength,
   scale,
   signedArea,
@@ -52,7 +55,8 @@ import type {
  * street role (docs/tasks/TASK-559.md).
  */
 
-type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop';
+/** What a superblock holds; a garden is ground kept open behind a row of houses, not drawn. */
+type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop' | 'garden';
 
 /** Lock-up garage bay: 2.6 m wide, 5.4 m deep over its walls (council lock-ups 2.4-2.8 × 4.7-5.2
  * inside). */
@@ -72,9 +76,12 @@ const MARGIN: Record<Kind, number> = {
   slab: 10,
   maisonette: 6,
   shop: 1,
+  garden: 0,
 };
 /** Superblocks smaller than this are a green. */
 const MIN_ESTATE_M2 = 2500;
+/** A superblock this large may be high-rise. */
+const MIN_HIGH_RISE_M2 = 20000;
 const SPINE = ' Drive';
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
@@ -94,6 +101,11 @@ function spacingOf(p: Params) {
   const S = p.highRiseSpacing!;
   const high = new Set<Kind>(['tower', 'slab']);
   return (a: Kind, b: Kind): number => {
+    // Gardens keep other buildings out; they may meet each other at the fence.
+    if (a === 'garden' || b === 'garden') {
+      const other = a === 'garden' ? b : a;
+      return other === 'garden' ? 0.5 : high.has(other) ? 6 : 1;
+    }
     if (high.has(a) && high.has(b)) return a === 'slab' && b === 'slab' ? 0.8 * S : S;
     if (high.has(a) || high.has(b)) {
       const other = high.has(a) ? b : a;
@@ -120,7 +132,7 @@ export const ukPostwar: Morphology = {
   id: 'uk-postwar',
   name: 'UK post-war housing',
   country: 'gb',
-  sizeM: 600,
+  sizeM: 700,
   reference: {
     blockM: 'Estates of 5-20 ha; Radburn superblocks with cul-de-sacs',
     streetsM: 'Cul-de-sac service roads 5-6; separate footpaths',
@@ -134,7 +146,11 @@ export const ukPostwar: Morphology = {
   },
   params: [
     { key: 'curvature', label: 'Spine curvature', min: 0, max: 1, step: 0.05 },
+    { key: 'loopShare', label: 'Crescents', min: 0, max: 1, step: 0.05 },
+    { key: 'loopWidth', label: 'Crescent width', min: 50, max: 140, step: 5, unit: ' m' },
+    { key: 'loopDepth', label: 'Crescent depth', min: 40, max: 120, step: 5, unit: ' m' },
     { key: 'closeLength', label: 'Close length up to', min: 40, max: 160, step: 5, unit: ' m' },
+    { key: 'closeGap', label: 'Gap between streets', min: 20, max: 60, step: 1, unit: ' m' },
     { key: 'closeSpacing', label: 'Close spacing', min: 60, max: 200, step: 5, unit: ' m' },
     { key: 'highRiseShare', label: 'High-rise superblocks', min: 0, max: 1, step: 0.05 },
     { key: 'towerShare', label: 'Towers among high-rise', min: 0, max: 1, step: 0.05 },
@@ -149,7 +165,12 @@ export const ukPostwar: Morphology = {
     },
     { key: 'houseFrontage', label: 'House frontage', min: 4.5, max: 7, step: 0.1, unit: ' m' },
     { key: 'rowHouses', label: 'Houses a terrace up to', min: 3, max: 12, step: 1 },
+    { key: 'frontShare', label: 'Rows facing the road', min: 0, max: 1, step: 0.05 },
+    { key: 'frontGarden', label: 'Front garden', min: 1, max: 8, step: 0.5, unit: ' m' },
+    { key: 'backGarden', label: 'Back garden', min: 6, max: 16, step: 0.5, unit: ' m' },
+    { key: 'rowGap', label: 'Gap between facing rows', min: 2, max: 20, step: 0.5, unit: ' m' },
     { key: 'rowSpacing', label: 'Terrace spacing', min: 16, max: 36, step: 0.5, unit: ' m' },
+    { key: 'squarePiece', label: 'Houses between steps (square rows)', min: 1, max: 8, step: 1 },
     { key: 'stagger', label: 'Stagger', min: 0, max: 4, step: 0.25, unit: ' m' },
     { key: 'maisonettes', label: 'Maisonette blocks', min: 0, max: 1, step: 1, toggle: true },
     { key: 'garageRow', label: 'Lock-ups a row up to (0 none)', min: 0, max: 14, step: 1 },
@@ -159,15 +180,24 @@ export const ukPostwar: Morphology = {
   ],
   defaults: {
     curvature: 0.5,
-    closeLength: 95,
-    closeSpacing: 110,
-    highRiseShare: 0.5,
+    loopShare: 0.7,
+    loopWidth: 130,
+    loopDepth: 65,
+    closeLength: 80,
+    closeGap: 30,
+    closeSpacing: 55,
+    highRiseShare: 0.3,
     towerShare: 0.4,
     slabLength: 70,
     highRiseSpacing: 30,
     houseFrontage: 5.4,
     rowHouses: 8,
+    frontShare: 0.7,
+    frontGarden: 4,
+    backGarden: 10,
+    rowGap: 6,
     rowSpacing: 24,
+    squarePiece: 4,
     stagger: 1.5,
     maisonettes: 1,
     garageRow: 8,
@@ -277,10 +307,22 @@ export const ukPostwar: Morphology = {
           const d = Math.min(...b.lot!.map((q) => dist(q, spineFoot)));
           if (d < best) [best, parade] = [d, id];
         }
-      const pool = estates.filter((id) => id !== parade);
-      const high = new Set<number>();
-      for (let k = Math.round(p.highRiseShare! * estates.length); k > 0 && pool.length; k--)
-        high.add(pool.splice(Math.floor(random.next() * pool.length), 1)[0]!);
+      // Towers and slabs go to the large superblocks only; a crescent's island is houses.
+      const large = estates.filter((id) => signedArea(blocks[id]!.lot!) >= MIN_HIGH_RISE_M2);
+      // The high-rise superblocks: those whose area together comes nearest `highRiseShare` of
+      // the estate's.
+      const pool = large.filter((id) => id !== parade);
+      const areaOf = (id: number) => signedArea(blocks[id]!.lot!);
+      const target = p.highRiseShare! * estates.reduce((sum, id) => sum + areaOf(id), 0);
+      let bestSet = 0,
+        bestGap = target;
+      for (let set = 1; set < 1 << Math.min(pool.length, 10); set++) {
+        let sum = 0;
+        for (let k = 0; k < pool.length && k < 10; k++) if (set & (1 << k)) sum += areaOf(pool[k]!);
+        const gap = Math.abs(sum - target) * random.uniform(0.9, 1.1);
+        if (gap < bestGap) [bestGap, bestSet] = [gap, set];
+      }
+      const high = new Set(pool.filter((_, k) => k < 10 && bestSet & (1 << k)));
       PLANS.set(ctx, { network, spineFoot, high, parade });
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
@@ -341,7 +383,7 @@ function estateStreets(ctx: Context): Network {
 
   // The spine: north from the main road, a gentle S, into the north road.
   const xs = random.uniform(-0.15, 0.15) * h,
-    xn = xs + random.uniform(-0.12, 0.12) * h;
+    xn = xs + (random.next() < 0.5 ? -1 : 1) * random.uniform(0.05, 0.2) * h;
   const y0 = -h + Math.min(60, 0.25 * h),
     y1 = h - Math.min(60, 0.25 * h);
   const third = (y1 - y0) / 3;
@@ -382,29 +424,77 @@ function estateStreets(ctx: Context): Network {
   const te = nearest(ye, tw ?? undefined);
   if (te && h - te.x > 120) roadTo({ x: h, y: ye }, te, east);
 
-  // Closes: square to a road (not the main road), as long as they keep `gap` from every other.
-  const gap = 36;
-  const parents = drafts.drafts.filter((d) => d.role !== 'arterial');
-  for (const parent of parents) {
+  // Crescents and closes. Off the estate roads (spine and ways) a crescent: a loop road out from
+  // the road and back to it, its island a court of houses; off every road but the main one a
+  // close: a short cul-de-sac square to it. Each keeps `gap` from every other street, and from its
+  // own road as it leaves and rejoins it.
+  const gap = p.closeGap!;
+  const estateRoads = new Set(drafts.drafts.filter((d) => d.role === 'local' && d !== north));
+  const clear = (line: Point[], parent: DraftStreet) => {
+    const total = polylineLength(line);
+    // Points every 5 m along the line, with their arc length.
+    const samples: { q: Point; t: number }[] = [{ q: line[0]!, t: 0 }];
+    let t0 = 0;
+    for (let k = 1; k < line.length; k++) {
+      const l = dist(line[k - 1]!, line[k]!);
+      for (let x = 5; x < l; x += 5)
+        samples.push({ q: lerp(line[k - 1]!, line[k]!, x / l), t: t0 + x });
+      t0 += l;
+      samples.push({ q: line[k]!, t: t0 });
+    }
+    for (const { q, t } of samples) {
+      if ((Math.abs(q.x) > h - 25 || Math.abs(q.y) > h - 25) && pointPolyline(q, parent.line) > 1)
+        return false;
+      const tt = Math.min(t, total - t);
+      for (const d of drafts.drafts) {
+        const e = pointPolyline(q, d.line);
+        if (d === parent ? e < 0.9 * Math.min(tt, gap) - 1e-6 : e < gap) return false;
+      }
+    }
+    return true;
+  };
+  // First the crescents, on both sides of the estate roads.
+  for (const parent of estateRoads) {
     const total = polylineLength(parent.line);
     for (const side of [1, -1]) {
-      for (let s = 40; s < total - 40;) {
+      for (let s = 30 + random.uniform(0, 30); s < total - 40;) {
+        const width = p.loopWidth! * random.uniform(0.85, 1.15);
+        const depth = p.loopDepth! * random.uniform(0.85, 1.15);
+        if (random.next() >= p.loopShare! || s + width > total - 30) {
+          s += 30;
+          continue;
+        }
+        const { p: start, u } = pointAlong(parent.line, s);
+        const { p: end, u: u2 } = pointAlong(parent.line, s + width);
+        const arch = bezier(
+          start,
+          add(start, scale(left(u), side), (4 / 3) * depth),
+          add(end, scale(left(u2), side), (4 / 3) * depth),
+          end,
+          15,
+        );
+        if (!clear(arch, parent)) {
+          s += 15;
+          continue;
+        }
+        drafts.add('local', arch, name(' Crescent'));
+        drafts.join(parent, start);
+        drafts.join(parent, end);
+        s += width + gap;
+      }
+    }
+  }
+  // Then the closes, off every road but the main one (a crescent's among them).
+  for (const parent of drafts.drafts.filter((d) => d.role !== 'arterial')) {
+    const total = polylineLength(parent.line);
+    for (const side of [1, -1]) {
+      for (let s = 30; s < total - 30;) {
         const { p: start, u } = pointAlong(parent.line, s);
         const out = scale(left(u), side);
         let accepted: Point[] | null = null;
-        for (let length = p.closeLength!; length >= 40 && !accepted; length -= 10) {
-          const end = add(start, out, length);
-          let ok = true;
-          for (let t = 0; t <= length && ok; t += 5) {
-            const q = add(start, out, t);
-            if (Math.abs(q.x) > h - 25 || Math.abs(q.y) > h - 25) ok = t < 1;
-            for (const d of drafts.drafts) {
-              if (!ok) break;
-              const e = pointPolyline(q, d.line);
-              if (d === parent ? e < 0.9 * Math.min(t, gap) - 1e-6 : e < gap) ok = false;
-            }
-          }
-          if (ok) accepted = [start, end];
+        for (let length = p.closeLength!; length >= 35 && !accepted; length -= 10) {
+          const line = [start, add(start, out, length)];
+          if (clear(line, parent)) accepted = line;
         }
         if (!accepted) {
           s += 10;
@@ -525,52 +615,137 @@ function garageCourts(block: Block, network: Network, p: Params, site: Site<Kind
   }
 }
 
-/** Terraces square to the closes and estate roads: gable ends to the road, fronts to footpaths
- * between the rows, staggered in pairs. */
+/** The lot's sides as straight runs: consecutive edges on one street role whose corners all lie
+ * within `tol` of the chord between the run's ends (a curve becomes chords about 20-30 m long). */
+function straightRuns(lot: Point[], roles: StreetRole[], tol = 1.5) {
+  const n = lot.length;
+  // Start at the sharpest corner, so that no run wraps round the ring's start.
+  let start = 0,
+    sharpest = 2;
+  for (let i = 0; i < n; i++) {
+    const a = unit(sub(lot[i]!, lot[(i + n - 1) % n]!)),
+      b = unit(sub(lot[(i + 1) % n]!, lot[i]!));
+    if (dot(a, b) < sharpest) [sharpest, start] = [dot(a, b), i];
+  }
+  const runs: { a: Point; b: Point; role: StreetRole }[] = [];
+  for (let k = 0; k < n;) {
+    const i = (start + k) % n;
+    let m = 1;
+    while (k + m < n && roles[(start + k + m) % n] === roles[i]) {
+      const a = lot[i]!,
+        b = lot[(start + k + m + 1) % n]!;
+      let ok = true;
+      for (let q = 1; q <= m && ok; q++) ok = pointSegment(lot[(i + q) % n]!, a, b) <= tol;
+      if (!ok) break;
+      m++;
+    }
+    runs.push({ a: lot[i]!, b: lot[(start + k + m) % n]!, role: roles[i]! });
+    k += m;
+  }
+  return runs;
+}
+
+/** Terraces along the closes and estate roads. Along some sides (`frontShare`) rows face the
+ * road behind front gardens, with back gardens behind them; then, from every side, rows square to
+ * it fill the ground behind in tiers: gable ends to the road and fronts to footpaths between the
+ * rows (Radburn). Rows are built in pairs of houses, staggered. */
 function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put: Put) {
   const lot = block.lot!;
   const fw = p.houseFrontage!;
   const pitch = Math.max(p.rowSpacing!, HOUSE_DEPTH_M + 6);
   const stagger = Math.min(p.stagger!, HOUSE_DEPTH_M - 4);
+  const garden = p.frontGarden!;
   const ROWS: StreetRole[] = ['cul-de-sac', 'local', 'collector'];
   let group = 0;
-  for (let i = 0; i < lot.length; i++) {
-    if (!ROWS.includes(block.edgeRoles[i]!)) continue;
-    const a = lot[i]!,
-      b = lot[(i + 1) % lot.length]!;
-    if (dist(a, b) < HOUSE_DEPTH_M + 8) continue;
+  const row = (pieces: Point[][], houses: number, rules: string[]) => {
+    const g = group;
+    if (!pieces.every((r) => site.fits(r, MARGIN.house) && site.clear(r, 'house', g))) return false;
+    group++;
+    for (const r of pieces)
+      put(
+        r,
+        'house',
+        'townhouse',
+        [
+          `Terrace of ${houses} houses, ${fmt(fw)} frontage, ${fmt(HOUSE_DEPTH_M)} deep`,
+          ...rules,
+          stagger > 0 ? `Stepped by ${fmt(stagger)} between pieces` : 'In a straight row',
+        ],
+        g,
+        pieces.length > 1,
+      );
+    return true;
+  };
+  const sides = straightRuns(lot, block.edgeRoles)
+    .filter((e) => ROWS.includes(e.role) && dist(e.a, e.b) >= 3 * fw)
+    .map((e) => ({ ...e, facing: random.next() < p.frontShare! }));
+  for (const { a, b } of sides.filter((e) => e.facing)) {
     const f = frameAlong(a, b);
-    let k = 0;
-    for (let s = 4; s + HOUSE_DEPTH_M + stagger <= f.length - 4; s += pitch, k++) {
-      // Alternate rows step in from the road, so that the gable ends do not line up.
-      const t0 = 3 + (k % 2) * random.uniform(1, 3);
-      for (let houses = p.rowHouses!; houses >= 3; houses--) {
+    for (let s = 2; s <= f.length - 3 * fw;) {
+      let placed = false;
+      for (let houses = p.rowHouses!; houses >= 3 && !placed; houses--) {
+        if (s + houses * fw > f.length - 2) continue;
         const pieces: Point[][] = [];
         for (let j = 0; j * 2 < houses; j++) {
-          const shift = (j % 2) * stagger;
           const width = Math.min(2, houses - 2 * j) * fw;
-          const ta = t0 + 2 * j * fw;
-          pieces.push(f.rect(s + shift, s + shift + HOUSE_DEPTH_M, ta, ta + width));
+          const t = garden + (j % 2) * stagger;
+          pieces.push(f.rect(s + 2 * j * fw, s + 2 * j * fw + width, t, t + HOUSE_DEPTH_M));
         }
+        // Behind the row its back gardens, as deep as fit, at least 6 m.
+        const back = garden + stagger + HOUSE_DEPTH_M;
+        let yard: Point[] | null = null;
+        for (let d = p.backGarden!; d >= 6 && !yard; d -= 1) {
+          const ring = f.rect(s, s + houses * fw, back, back + d);
+          if (site.fits(ring, 0) && site.clear(ring, 'garden', group)) yard = ring;
+        }
+        if (!yard) continue;
+        const rules = [
+          `Facing the road behind ${fmt(garden)} front gardens`,
+          `Back gardens up to ${fmt(p.backGarden!)} deep`,
+        ];
         const g = group;
-        const ok = pieces.every((r) => site.fits(r, MARGIN.house) && site.clear(r, 'house', g));
-        if (!ok) continue;
-        group++;
-        for (const r of pieces)
-          put(
-            r,
-            'house',
-            'townhouse',
-            [
-              `Terrace of ${houses} houses, ${fmt(fw)} frontage, ${fmt(HOUSE_DEPTH_M)} deep`,
-              `Gable end ${fmt(t0)} from the road; rows ${fmt(pitch)} apart, fronts to footpaths`,
-              stagger > 0 ? `Staggered in pairs by ${fmt(stagger)}` : 'In a straight row',
-            ],
-            g,
-            pieces.length > 1,
-          );
-        break;
+        if (row(pieces, houses, rules)) {
+          site.place(yard, 'garden', g);
+          placed = true;
+          s += houses * fw + p.rowGap!;
+        }
       }
+      if (!placed) s += 2;
+    }
+  }
+  // Square rows in tiers, each `rowHouses` long and a footpath beyond the last.
+  const rowLength = p.rowHouses! * fw;
+  for (const { a, b, facing } of sides) {
+    const f = frameAlong(a, b);
+    if (f.length < HOUSE_DEPTH_M + 8) continue;
+    const first = facing ? garden + stagger + HOUSE_DEPTH_M + p.backGarden! + 4 : 3;
+    for (let tier = 0; tier < 8; tier++) {
+      let any = false;
+      let k = 0;
+      for (let s = 4; s + HOUSE_DEPTH_M + stagger <= f.length - 4; s += pitch, k++) {
+        // Alternate rows step in from the road, so that the gable ends do not line up.
+        const t0 = first + tier * (rowLength + 8) + (k % 2) * random.uniform(1, 3);
+        for (let houses = p.rowHouses!; houses >= 3; houses--) {
+          const pieces: Point[][] = [];
+          const per = p.squarePiece!;
+          for (let j = 0; j * per < houses; j++) {
+            const shift = (j % 2) * stagger;
+            const width = Math.min(per, houses - per * j) * fw;
+            const ta = t0 + per * j * fw;
+            pieces.push(f.rect(s + shift, s + shift + HOUSE_DEPTH_M, ta, ta + width));
+          }
+          const rules = [
+            tier === 0 && !facing
+              ? `Gable end ${fmt(t0)} from the road; rows ${fmt(pitch)} apart, fronts to footpaths`
+              : `Rows ${fmt(pitch)} apart, square to the road, fronts to footpaths`,
+          ];
+          if (row(pieces, houses, rules)) {
+            any = true;
+            break;
+          }
+        }
+      }
+      if (!any && tier > 0) break;
     }
   }
 }
