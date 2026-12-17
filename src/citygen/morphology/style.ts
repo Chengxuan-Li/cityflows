@@ -81,5 +81,6 @@ export function styleTags(
     style.built[0] +
     Math.floor(random.derive('built').next() * (style.built[1] - style.built[0] + 1));
   tags.push(['start_date', String(year)]);
+  if (style.fixed) tags.push(...style.fixed);
   return tags;
 }

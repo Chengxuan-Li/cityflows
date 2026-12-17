@@ -18,7 +18,7 @@ import {
   unit,
   type Point,
 } from './geometry';
-import type { Block, Network, StreetRole } from './types';
+import type { Block, Network, NetworkStreet, StreetRole } from './types';
 
 /**
  * TASK-556: the street graph's roles, its blocks and their lot lines.
@@ -41,6 +41,9 @@ export const ROLES: Record<
   lane: { clearance: 4, highway: 'living_street', lanes: 1, sidewalk: false, speed: 10 },
   alley: { clearance: 3.5, highway: 'service', lanes: 1, sidewalk: false, speed: 10 },
 };
+
+/** The distance a street's buildings keep from its centreline: its own, else its role's. */
+export const clearanceOf = (s: NetworkStreet) => s.clearance ?? ROLES[s.role].clearance;
 
 /** Miles an hour where the plan lies in the United Kingdom or the United States. */
 const MPH: Record<StreetRole, number> = {
@@ -292,19 +295,21 @@ export function lotLine(
  */
 function clearLot(network: Network, ring: Point[], edges: FaceEdge[], chamferM: number) {
   const n = ring.length;
-  const clearances = edges.map((e) => ROLES[e.role].clearance);
+  const clearances = edges.map((e) => clearanceOf(network.streets[e.street]!));
   const segments = network.streets.flatMap((s) =>
     s.nodes.slice(1).map((b, k) => ({
       a: network.points[s.nodes[k]!]!,
       b: network.points[b]!,
-      clearance: ROLES[s.role].clearance,
+      clearance: clearanceOf(s),
+      nodes: s.nodes,
     })),
   );
   for (let round = 0; round < 4; round++) {
     const line = lotLine(ring, edges, chamferM, clearances);
     if (!line) return null;
     const box = boxOf(line.lot);
-    let raised = false;
+    let raised = false,
+      violated = false;
     for (const g of segments) {
       if (
         Math.max(g.a.x, g.b.x) < box.minX - g.clearance ||
@@ -320,17 +325,29 @@ function clearLot(network: Network, ring: Point[], edges: FaceEdge[], chamferM: 
           segmentDistance(g.a, g.b, line.lot[i]!, line.lot[(i + 1) % line.lot.length]!),
         );
       if (near >= g.clearance - 0.5) continue;
-      // The junction of the face it leaves from.
-      const k = ring.findIndex((v) => dist(v, g.a) < 1e-6 || dist(v, g.b) < 1e-6);
+      // The junction of the face it leaves from: its own end there, else (a street drawn in
+      // several pieces, TASK-564) the street's point on the face.
+      let k = ring.findIndex((v) => dist(v, g.a) < 1e-6 || dist(v, g.b) < 1e-6);
+      if (k < 0) k = ring.findIndex((v) => g.nodes.some((i) => network.points[i] === v));
       if (k < 0) return null;
-      for (const e of [(k + n - 1) % n, k])
-        if (clearances[e]! < g.clearance) {
-          clearances[e] = g.clearance;
-          raised = true;
-        }
-      if (!raised) return null;
+      violated = true;
+      for (const e of [(k + n - 1) % n, k]) {
+        // The face's whole run of that street: a street in pieces moved in by one step only
+        // where it is one piece (no step in the middle of a street).
+        const run = [e];
+        for (let j = 1; j < n && edges[(e + j) % n]!.street === edges[e]!.street; j++)
+          run.push((e + j) % n);
+        for (let j = 1; j < n && edges[(e - j + n) % n]!.street === edges[e]!.street; j++)
+          run.push((e - j + n) % n);
+        for (const r of run)
+          if (clearances[r]! < g.clearance) {
+            clearances[r] = g.clearance;
+            raised = true;
+          }
+      }
     }
-    if (!raised) return line;
+    if (!violated) return line;
+    if (!raised) return null;
   }
   return null;
 }

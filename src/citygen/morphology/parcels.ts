@@ -45,6 +45,8 @@ import type { Block, Plot, StreetRole, Subdivision } from './types';
 export const MIN_PLOT_WIDTH_M = 3.5;
 /** Overlap below this is rounding: plots share their sides. */
 const OVERLAP_M2 = 0.05;
+/** A capped corner plot's fronts, at most this share of the depth (`capCorners`). */
+const CAP = 0.6;
 /** Depths tried: the asked one, then smaller. */
 const DEPTH_STEPS = [1, 0.9, 0.8, 0.7, 0.6, 0.5];
 
@@ -74,14 +76,25 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
   for (const step of DEPTH_STEPS) {
     const depth = rule.depth * step;
     const draw = random.derive(step);
-    const drafts = perimeter(block, depth, rule.frontage, rule.fronting, draw);
+    const drafts = perimeter(
+      block,
+      depth,
+      rule.frontage,
+      rule.fronting,
+      draw,
+      rule.joined,
+      rule.capCorners,
+    );
     if (!drafts) continue;
     const { kept, dropped } = keepClean(drafts.plots, tris);
     const area = kept.reduce((s, p) => s + signedArea(p.ring), 0);
-    if (!dropped) return { plots: kept, yard: drafts.yard, depth };
-    if (area > bestArea) {
+    // The first depth that drops no plot; with `fullest` (TASK-564), the depth whose kept plots
+    // cover the most of the lot, a dropped plot or two (a gap in the row) against a shallow
+    // block all round.
+    if (!dropped && !rule.fullest) return { plots: kept, yard: drafts.yard, depth };
+    if (area > bestArea + (rule.fullest ? 1 : 0)) {
       bestArea = area;
-      best = { plots: kept, yard: null, depth };
+      best = { plots: kept, yard: dropped ? null : drafts.yard, depth };
     }
   }
   return best ?? { plots: [], yard: null, depth: 0 };
@@ -142,6 +155,8 @@ function perimeter(
   frontage: readonly [number, number],
   fronting: readonly StreetRole[],
   random: Random,
+  joined?: Joined,
+  capCorners = false,
 ): { plots: PlotDraft[]; yard: Point[] | null } | null {
   const lot = block.lot!;
   const n = lot.length;
@@ -213,9 +228,22 @@ function perimeter(
     }
     if (next.chamfer || prev.chamfer) continue;
     if (!prev.front || !next.front || soft(i) || cross(prev.u, next.u) <= 0) continue;
-    const inner = back[i]!;
-    const a = foot(inner, prev),
+    let inner = back[i]!;
+    let a = foot(inner, prev),
       c = foot(inner, next);
+    // TASK-564: at an acute corner the back lines meet far inside, and the corner plot would
+    // be a long wedge narrowing to a point. Capped, its two fronts are at most `CAP` of the depth and
+    // its back is where the cuts square to them meet (on the corner's bisector): a short kite,
+    // the runs beside it deepening from there.
+    const reach = dot(sub(lot[i]!, inner), prev.u);
+    if (capCorners && (!a || !c || reach > CAP * depth)) {
+      const s = Math.min(CAP * depth, prev.length - 1, next.length - 1);
+      const x = s > 2 ? meet(add(lot[i]!, prev.u, -s), prev.n, add(lot[i]!, next.u, s), next.n) : null;
+      if (!x) continue;
+      a = add(lot[i]!, prev.u, -s);
+      c = add(lot[i]!, next.u, s);
+      inner = x;
+    }
     if (!a || !c) continue;
     plots.push({
       ring: cleanRing([a, lot[i]!, c, inner]),
@@ -268,7 +296,7 @@ function perimeter(
       fallback ??= backs;
     }
     const backs = chosen ?? fallback;
-    if (backs) plots.push(...cutRun(front, backs, roles, depth, frontage, random));
+    if (backs) plots.push(...cutRun(front, backs, roles, depth, frontage, random, joined));
   }
 
   // The yard: the back points round the block, where every side fronts.
@@ -324,6 +352,8 @@ function untangle(front: Point[], backs: Point[], depth: number): number {
   return -1;
 }
 
+type Joined = Extract<Subdivision, { kind: 'perimeter' }>['joined'];
+
 const scaleTo = (v: Point, l: number): Point => ({ x: v.x / l, y: v.y / l });
 
 /** A run's strip cut across into plots of drawn frontage, point for point between its lines. */
@@ -334,6 +364,7 @@ function cutRun(
   depth: number,
   [fmin, fmax]: readonly [number, number],
   random: Random,
+  joined?: Joined,
 ): PlotDraft[] {
   const cum = [0];
   for (let j = 1; j < front.length; j++) cum.push(cum[j - 1]! + dist(front[j - 1]!, front[j]!));
@@ -343,6 +374,8 @@ function cutRun(
   let at = 0;
   while (total - at > fmax) {
     let w = random.uniform(fmin, fmax);
+    // Only a rule with joined plots draws for them, so that other rules' plots stay as they were.
+    if (joined && random.next() < joined.share) w *= random.uniform(joined.wide[0], joined.wide[1]);
     if (total - at - w < fmin) {
       if ((total - at) / 2 < fmin) break;
       w = (total - at) / 2;
