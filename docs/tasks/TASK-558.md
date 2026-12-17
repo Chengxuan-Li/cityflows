@@ -12,7 +12,8 @@ rows of narrow plots, back alleys, two-storey houses with rear outriggers, corne
 ## In scope
 
 - `src/citygen/morphology/haussmann.ts`, `src/citygen/morphology/uk-terrace.ts` (rewritten).
-- New helpers: `planar.ts` (planar overlay of street lines and its clean-up), `patchwork.ts` (patches between
+- New helpers: `bodies.ts` (a footprint cut into bodies along party walls), `planar.ts` (planar overlay of
+  street lines and its clean-up), `patchwork.ts` (patches between
   fixed lines, fabrics laid over them, lot lines recovered where `network.ts` finds none), `plot-frame.ts`
   (outlines drawn in a straight plot's own frame).
 - Tests: `tests/citygen/T558-haussmann-terrace.test.ts` (invariants and rules), `tests/citygen/T558-fingerprint.test.ts`
@@ -127,6 +128,26 @@ Fixed after round 1 (findings from two runs or more, geometry or tag rules):
 - Terraces too low (5 runs: 2.1 against 2.84 storeys): two or three storeys.
 - Terraces with no large footprints (5 + 4 runs): a share of compact small blocks built over as works or
   schools (2-5 per 0.25 km²).
+
+## Lead review of PR 176
+
+The gate did not catch two visible defects; both are fixed, with tests, and seeds 1-6 of both
+morphologies were scanned for the like (no footprint over 1,200 m² outside the works' sheds, no convex
+roofed body over 25 m wide, no row house under 7 m deep).
+
+- **Haussmann, a pyramid over a wedge at the place**: a small ilot was one footprint whose mansard rose to a
+  point. A small ilot is now built round its edge in bodies of a house's size (450 m², 18 m), wall to wall,
+  and bodies standing inside give way to courts; any building over 1,200 m² (about 1.5 times the
+  references' 90th footprint percentile, 555 m² in the 17e and 818 m² in the 8e), or a convex one wider than
+  25 m, is cut into bodies along party walls (`bodies.ts`).
+- **Terraces, a triangle's thin rim and a hook**: plots 10.5 m deep (half a narrow strip) took houses 5 m
+  deep behind a garden and a yard; a dead-end street's stub poked 30 m into the block and the houses wrapped
+  its head; corner plots at sharp corners ran 85-93 m along both streets as one bent house. Now a row house
+  is 7 m deep or more (the garden goes first, else the plot stays a yard); a corner plot with more than 75 m
+  of frontage stays a yard; a dead-end stub under 45 m is cut back to its junction; works are cut into sheds
+  of one roof each (1,200 m², 25 m).
+
+Before and after crops: `D:/cityflows-wt/558-shots/review/`. The gate is unchanged (the table above).
 
 ## Parked
 
