@@ -2714,13 +2714,15 @@ export class Scene3D {
     );
     if (job) {
       const swapStart = performance.now();
-      // A whole focus round a near square drawn alone keeps that square's labels where they are.
+      // A whole focus round a near square drawn alone keeps that square's labels where they are
+      // (TASK-523, tiles: the focus stays the tiles' box, the labels show the near square's).
+      const shown = this.tileOrigin ? this.waterFocus : this.focus;
       const keep =
-        !job.near && this.focus && this.focusHalf() < FOCUS_HALF_M
-          ? focusAround(this.focus.centre, NEAR_HALF_M)
+        !job.near && shown && (shown.maxX - shown.minX) / 2 < FOCUS_HALF_M
+          ? focusAround(shown.centre, NEAR_HALF_M)
           : undefined;
       if (this.tileOrigin) {
-        this.swapWater(focus, shapes);
+        this.swapWater(focus, shapes, keep);
         // A focus built whole makes its meshes again here: the tiled focus's draw where those
         // would among the rest (draw-order.ts).
         redrawLater(this.focused);
@@ -2855,8 +2857,8 @@ export class Scene3D {
   }
 
   /** TASK-523 (tiles): the focus's water and labels, built for `focus` while the last show (the
-   * tiles bring its streets and buildings). */
-  private swapWater(focus: Focus, parts: Partial<FocusParts>) {
+   * tiles bring its streets and buildings); with `keep`, the labels placed in it stay (`swapFocus`). */
+  private swapWater(focus: Focus, parts: Partial<FocusParts>, keep?: Focus) {
     const start = performance.now();
     const later: (() => void)[] = [];
     this.removeWater(later);
@@ -2876,7 +2878,7 @@ export class Scene3D {
     setFarWaterFocus(focus);
     this.applyWater();
     this.setBelowGround(this.belowGround);
-    this.labels.apply(parts.labels!);
+    this.labels.apply(parts.labels!, keep);
     this.updateLabelDataset();
     const light = this.light;
     if (this.water)
