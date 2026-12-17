@@ -214,7 +214,7 @@ export const ukPostwar: Morphology = {
     garageRow: 8,
     parade: 1,
     paradeLength: 60,
-    treeSpacing: 9,
+    treeSpacing: 6,
   },
   styles: {
     townhouse: {
@@ -507,8 +507,8 @@ function estateStreets(ctx: Context): Network {
         }
         const { p: start, u } = pointAlong(parent.line, s);
         const { p: end, u: u2 } = pointAlong(parent.line, s + width);
-        // A loop road: half of them square to the road (out, across and back, corners rounded),
-        // half a crescent bowed out from it.
+        // A loop road: half square to the road (out, across and back, corners rounded), half a
+        // crescent bowed out from it (more squared loops order the network past Thamesmead's).
         const o0 = scale(left(u), side),
           o1 = scale(left(u2), side);
         const arch =

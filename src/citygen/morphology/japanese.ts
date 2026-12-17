@@ -104,7 +104,7 @@ export const japanese: Morphology = {
     frontageMax: 10.5,
     plotDepth: 16,
     setback: 0.8,
-    coverage: 0.6,
+    coverage: 0.7,
     carPads: 0.35,
     apartmentShare: 0.3,
     cornerShops: 0.15,
@@ -156,7 +156,7 @@ export const japanese: Morphology = {
         'building:material': { concrete: 4, plaster: 2 },
         'building:colour': { '#d8cfc0': 3, '#c2b8a8': 2, '#e9e4da': 2, '#9b8f80': 1 },
       },
-      levels: [4, 10],
+      levels: [3, 8],
       built: [1975, 2015],
     },
     shop: {
@@ -545,8 +545,8 @@ function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
   if (use === 'vacant') return [];
   const site = new Site<'b'>(plot.ring, () => 0);
   const draw = { pad: random.next(), padLeft: random.next() < 0.5, place: random.next() };
-  const wantW = use === 'house' ? random.uniform(7, 10) : Infinity;
-  const wantD = use === 'house' ? random.uniform(8.5, 12) : use === 'shop' ? 12 : 16;
+  const wantW = use === 'house' ? random.uniform(7.5, 11) : Infinity;
+  const wantD = use === 'house' ? random.uniform(8.5, 12.5) : use === 'shop' ? 12 : 16;
   const frames = framesOf(plot);
   // A plot two houses deep: a house at the front and a flag lot behind it.
   if (use === 'house' && frames.length) {
