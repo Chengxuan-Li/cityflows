@@ -169,6 +169,16 @@ from a cell with high demand.
 - **Pass rule.** A proxy measure passes when it lies inside the reference's spread across seeds (min to max of
   five, widened by 10 % of the range). A run passes when at least 90 % of the measures pass and none of the
   totals fails. This replaces the far field's fixed gates of 10 % and GEH 5.
+  - **Revised by the lead after phase 1 (2026-12-17).** As first written, the rule failed the reference
+    against itself: each default-router seed passed only 59.5 to 60.9 % of measures against the other three,
+    and two of four failed every total. A candidate is now judged as one more seed of the reference:
+    1. Each reference seed is scored against the band of the other seeds (leave one out).
+    2. The floor is the lowest share of measures those seeds pass.
+    3. Each total gets a tolerance: the largest distance outside the band that any reference seed shows for it.
+    4. A candidate passes when its share of measures inside the full band is at least the floor, and every
+       total lies inside the band or within its tolerance.
+
+    The reference has five seeds at 100 % demand and three at 50 and 130 %.
 - **Propagation.** The owner's example as a scenario: the arrival curve at the demand cell and the flows
   along the way, cells against full micro with the same edit.
 - **Settling.** After a change of tier, the minutes until the micro cells' measures re-enter the band.
