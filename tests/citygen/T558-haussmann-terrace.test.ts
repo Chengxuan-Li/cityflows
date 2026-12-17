@@ -23,7 +23,7 @@ import { limit } from '../timeouts';
 // TASK-558: Paris Haussmann and UK row houses. Beside phase 1's sweep (T556, every built
 // morphology at 400 m), each runs here at its own size over more seeds and at the ends of its
 // parameters with the same invariants, and keeps the rules that make it what it is: boulevards
-// from a star cutting the fabric into wedges, cornices at one height per street, mansards, light
+// from a star cutting the fabric into wedges, mid-rise perimeter blocks, mansards, light
 // courts; terraces of narrow plots, two storeys, outriggers and yards, alleys, corner shops.
 
 const TOLERANCE_M2 = 0.05;
@@ -128,7 +128,7 @@ describe('Paris Haussmann', () => {
       // Six arms and a crossing boulevard run on past the area's edge.
       expect(arterials.filter((s) => s.stub).length).toBeGreaterThanOrEqual(6);
       // The place: a square block whose streets are all the ring.
-      const place = g.blocks.find((b) => b.use === 'square' && b.lot && b.face.length >= 12);
+      const place = g.blocks.find((b) => b.use === 'square' && b.lot && b.face.length >= 8);
       expect(place, `seed ${seed}`).toBeTruthy();
       // Wedges: blocks with a corner sharper than 60 degrees.
       const wedges = g.blocks.filter((b) => {
@@ -152,13 +152,13 @@ describe('Paris Haussmann', () => {
     }
   });
 
-  test('cornices at one height per street, mansards, light courts, shops on the boulevards', () => {
+  test('mansards or flat roofs, four to seven storeys, light courts, shops on the boulevards', () => {
     const g = run(2);
     const plots = new Map(g.plots.map((p) => [p.id, p]));
     for (const b of g.buildings) {
-      expect(tag(b, 'roof:shape')).toBe('mansard');
+      expect(tag(b, 'roof:shape')).toMatch(/^(mansard|flat)$/);
       expect(tag(b, 'building')).toBe('apartments');
-      expect(tag(b, 'building:levels')).toBe(b.role === 'shop' ? '6' : '5');
+      expect(tag(b, 'building:levels')).toMatch(b.role === 'shop' ? /^[5-7]$/ : /^[4-7]$/);
       const plot = plots.get(b.plot)!;
       if (plot.kind !== 'whole') expect(b.role === 'shop').toBe(plot.frontRole === 'arterial');
     }

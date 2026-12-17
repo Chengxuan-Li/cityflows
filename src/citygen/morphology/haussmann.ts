@@ -44,9 +44,10 @@ import type { Context, Morphology, Network, Plot, StreetRole, Zoning } from './t
  * Boulevards are `boulevardWidth` from front to front.
  *
  * Plots are perimeter strips round each block, corners cut (pans coupés). Buildings stand on the
- * street line, their cornices at one height per street: six storeys on the boulevards (the 20 m
- * cornice of 1859 and 1884 on streets over 20 m), five on the narrower streets (18 m), each under
- * a zinc or slate mansard. A middle plot's building is a body on the street, a wing along one
+ * street line. The 1859 and 1884 rules capped cornices (20 m on streets over 20 m) but the
+ * reference districts (8e, 17e) mix four to seven storeys and many flat roofs behind the
+ * mansards, so heights vary per building, five to seven on the boulevards, four to seven on the
+ * streets, under a zinc or slate mansard or a flat roof. A middle plot's building is a body on the street, a wing along one
  * party wall and a rear body across the back round a light court that meets the neighbour's (the
  * cour fermée), or on a shallow plot a U or an L open to the back; a corner plot's turns the
  * corner. Ground floors on the boulevards are shops. The place is a square with trees; scraps too
@@ -372,7 +373,7 @@ function courtBuilding(plot: Plot, role: 'apartments' | 'shop', p: Record<string
         ring,
         role,
         attached: true,
-        rules: ['On the street line, cornice at the street’s height', rule],
+        rules: ['On the street line, four to seven storeys', rule],
       } satisfies Draft;
   }
   return null;
@@ -389,11 +390,11 @@ export const haussmann: Morphology = {
     blockM: 'Irregular, often triangular ilots 50-150',
     streetsM: 'Boulevards 30-40; ordinary streets 12-20',
     plotM: 'Frontage 15-20, depth 20-40 round a courtyard',
-    setbackM: '0, cornices aligned',
+    setbackM: '0, on the street line',
     coverage: '70-85 %; FAR 3-5',
     storeys:
       'Ground, entresol and 4-5, plus 1-2 mansard levels; 20 m cornice on streets over 20 m (1859, 1884)',
-    roofs: 'Mansard in grey zinc or slate; cream limestone ashlar',
+    roofs: 'Mansard in grey zinc or slate, many flat behind; cream limestone ashlar',
     parking: 'On-street; later underground public car parks',
     greenery: 'Boulevard tree rows; squares; few courtyards planted',
   },
@@ -403,7 +404,7 @@ export const haussmann: Morphology = {
     { key: 'stagger', label: 'Staggered cross streets', min: 0, max: 1, step: 0.05 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
     { key: 'arms', label: 'Avenues from the star', min: 3, max: 8, step: 1 },
-    { key: 'placeRadius', label: 'Place radius', min: 30, max: 90, step: 1, unit: ' m' },
+    { key: 'placeRadius', label: 'Place radius', min: 15, max: 90, step: 1, unit: ' m' },
     { key: 'crossBoulevard', label: 'Crossing boulevard', min: 0, max: 1, step: 1, toggle: true },
     { key: 'boulevardWidth', label: 'Boulevard width', min: 24, max: 40, step: 1, unit: ' m' },
     { key: 'cutCorners', label: 'Cut corners', min: 0, max: 8, step: 0.5, unit: ' m' },
@@ -416,46 +417,46 @@ export const haussmann: Morphology = {
     { key: 'treeSpacing', label: 'Tree spacing', min: 5, max: 20, step: 1, unit: ' m' },
   ],
   defaults: {
-    blockLength: 170,
+    blockLength: 220,
     blockDepth: 68,
     stagger: 0.1,
     irregularity: 0.5,
     arms: 6,
-    placeRadius: 45,
+    placeRadius: 32,
     crossBoulevard: 1,
     boulevardWidth: 30,
     cutCorners: 4,
-    frontageMin: 12,
+    frontageMin: 9,
     frontageMax: 20,
     plotDepth: 26,
-    bodyDepth: 12,
+    bodyDepth: 14,
     wingWidth: 4.5,
     rearDepth: 7,
-    treeSpacing: 8,
+    treeSpacing: 6,
   },
   styles: {
     apartments: {
       tags: {
         building: { apartments: 1 },
-        'roof:shape': { mansard: 1 },
+        'roof:shape': { mansard: 3, flat: 2 },
         'roof:material': { metal: 3, slate: 2 },
         'roof:colour': { '#6f7780': 3, '#5d656d': 2, '#7d858c': 1 },
         'building:material': { stone: 1 },
         'building:colour': { '#e8dfc8': 3, '#e2d6bb': 3, '#ece5d3': 2, '#d8cbae': 1 },
       },
-      levels: [5, 5],
+      levels: [4, 7],
       built: [1855, 1900],
     },
     shop: {
       tags: {
         building: { apartments: 1 },
-        'roof:shape': { mansard: 1 },
+        'roof:shape': { mansard: 3, flat: 2 },
         'roof:material': { metal: 3, slate: 2 },
         'roof:colour': { '#6f7780': 3, '#5d656d': 2, '#7d858c': 1 },
         'building:material': { stone: 1 },
         'building:colour': { '#e8dfc8': 3, '#e2d6bb': 3, '#ece5d3': 2, '#d8cbae': 1 },
       },
-      levels: [6, 6],
+      levels: [5, 7],
       built: [1855, 1900],
     },
   },
@@ -577,6 +578,6 @@ export const haussmann: Morphology = {
       return [b];
     },
     parking: ['on-street'],
-    greenery: ['street-trees', 'square', 'courtyard'],
+    greenery: ['street-trees', 'square'],
   },
 };
