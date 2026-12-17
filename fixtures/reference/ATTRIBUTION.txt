@@ -1,0 +1,129 @@
+© OpenStreetMap contributors
+https://www.openstreetmap.org/copyright
+
+The data in these extracts is made available under the Open Data Commons Open Database
+License (ODbL) 1.0: https://opendatacommons.org/licenses/odbl/1-0/
+
+TASK-562 reference areas: each file is the Overpass response as returned, gzipped. Query: the
+app's (buildQuery in src/importers/overpass.ts) over the bbox, [timeout:180]; client
+cityflows-reference/1.0 (dev/reference/fetch.mjs). BBoxes are west, south, east, north in WGS84.
+
+regensburg-altstadt.osm.gz — Altstadt, Regensburg, Bavaria, Germany (medieval)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:14:18.022Z, finished 2026-12-17T15:15:05.725Z
+OSM snapshot: 2026-12-17T15:13:58Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 12.09139, 49.01631, 12.09961, 49.02169
+1,017,529 bytes unzipped, SHA-256 fb66b09bd1002c1c3959b928d06dce28da9ea6eb6805fa479cb266c9232d3377
+
+siena-centro.osm.gz — Centro storico around the Campo, Siena, Tuscany, Italy (medieval)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:15:51.936Z, finished 2026-12-17T15:16:27.996Z
+OSM snapshot: 2026-12-17T15:15:01Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 11.3268, 43.31681, 11.3342, 43.32219
+1,800,096 bytes unzipped, SHA-256 208292cc15750c6b4541381a71a92aecfb9a29d0471574adb992a1e2338937ae
+
+portland-pearl.osm.gz — Pearl District and Northwest, Portland, Oregon, USA (200 ft blocks) (grid)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:21:41.191Z, finished 2026-12-17T15:22:43.026Z
+OSM snapshot: 2026-12-17T15:21:01Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -122.68885, 45.52481, -122.68115, 45.53019
+703,746 bytes unzipped, SHA-256 847ba3fd6e7a867ee6333c76d2fe0773bfc62ac9bebb7858dd7c92fd67b2c478
+
+manhattan-uws.osm.gz — Upper West Side, Manhattan, New York, USA (grid)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:22:48.081Z, finished 2026-12-17T15:23:40.720Z
+OSM snapshot: 2026-12-17T15:22:02Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -73.98106, 40.78081, -73.97394, 40.78619
+988,544 bytes unzipped, SHA-256 c0a5f8dc45f8496c77adfc0d6a0e7971f4c36cd53a8882c560506929da2683d8
+
+philadelphia-point-breeze.osm.gz — Point Breeze rowhouse grid, South Philadelphia, Pennsylvania, USA (grid)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:58:09.075Z, finished 2026-12-17T15:58:55.798Z
+OSM snapshot: 2026-12-17T15:57:50Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -75.18301, 39.93081, -75.17599, 39.93619
+2,259,573 bytes unzipped, SHA-256 8e055201f19c63791b553f153c2d7464ce1f890052cd1821716279767c3d9031
+
+barcelona-sant-antoni.osm.gz — Sant Antoni superilla, Eixample, Barcelona, Spain (superblock)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:24:31.150Z, finished 2026-12-17T15:24:47.536Z
+OSM snapshot: 2026-12-17T15:23:04Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 2.15521, 41.37541, 2.16479, 41.38259
+2,652,673 bytes unzipped, SHA-256 d68a27ec614a5a0628d76057ff358bfdfc79542bc9d03d1a804153791be9e07c
+
+moscow-cheryomushki.osm.gz — Novye Cheryomushki mikrorayon (kvartal 9 and neighbours), Moscow, Russia (superblock)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:52:18.442Z, finished 2026-12-17T15:53:14.280Z
+OSM snapshot: 2026-12-17T15:51:43Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 37.57163, 55.68391, 37.58437, 55.69109
+673,180 bytes unzipped, SHA-256 aa709b4484bfcfe1a068867d3e1bee05f2c32e9484661b9820662df62e981bd4
+
+barcelona-poblenou.osm.gz — Poblenou superilla, Sant Martí, Barcelona, Spain (superblock)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:59:00.938Z, finished 2026-12-17T15:59:49.044Z
+OSM snapshot: 2026-12-17T15:57:50Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 2.19421, 41.39741, 2.20379, 41.40459
+3,542,938 bytes unzipped, SHA-256 6b459763d092c5b497e39ab141322097d17b7a9c0c9d8139a626bfe7bed52c37
+
+paris-8e.osm.gz — Quartier de l'Europe and Saint-Augustin, 8e, Paris, France (haussmann)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:28:03.859Z, finished 2026-12-17T15:28:21.863Z
+OSM snapshot: 2026-12-17T15:26:08Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 2.3084, 48.87331, 2.3166, 48.87869
+1,467,512 bytes unzipped, SHA-256 15267090b8a1819cf87230afc03ff1c8fc47dba284f477ad43dfeef3e957d201
+
+paris-17e.osm.gz — Plaine Monceau, 17e, Paris, France (haussmann)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:29:12.311Z, finished 2026-12-17T15:29:30.101Z
+OSM snapshot: 2026-12-17T15:28:13Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 2.3004, 48.88081, 2.3086, 48.88619
+1,525,853 bytes unzipped, SHA-256 1e6c349b9ab9824935dea7632f952d65e72b48a57d3177df3d312d3a7c0a514e
+
+leeds-harehills.osm.gz — Harehills back-to-backs, Leeds, England (uk-terrace)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:29:35.230Z, finished 2026-12-17T15:30:34.848Z
+OSM snapshot: 2026-12-17T15:29:14Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -1.5213, 53.80625, -1.5137, 53.81075
+521,150 bytes unzipped, SHA-256 3f825b3c6d5064fc8cfdf15732b3198da8b4a21e12e6f4a1f08f60e2ef2ea44d
+
+london-walthamstow.osm.gz — Walthamstow terraces, Waltham Forest, London, England (uk-terrace)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:32:56.364Z, finished 2026-12-17T15:33:11.755Z
+OSM snapshot: 2026-12-17T15:31:16Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -0.00861, 51.57675, -0.00139, 51.58125
+825,602 bytes unzipped, SHA-256 68d507811f8153273bd4f56a18541053094f55e9ea942a054cbc74ea43a486ae
+
+london-thamesmead.osm.gz — Thamesmead around Southmere, Bexley and Greenwich, London, England (uk-postwar)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:33:16.836Z, finished 2026-12-17T15:34:11.656Z
+OSM snapshot: 2026-12-17T15:32:16Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 0.11495, 51.49536, 0.12505, 51.50164
+752,069 bytes unzipped, SHA-256 27a8582ef3ccccdb5654f8ae7cac553b1373b29209a9a1aa907d4253713abc25
+
+london-aylesbury.osm.gz — Aylesbury Estate, Walworth, Southwark, London, England (uk-postwar)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:36:33.209Z, finished 2026-12-17T15:36:50.088Z
+OSM snapshot: 2026-12-17T15:35:20Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -0.08905, 51.48286, -0.07895, 51.48914
+878,392 bytes unzipped, SHA-256 b4700971e8648026e53ea30a0570ee24261f8339ee5fbd8c510669a91603b9a9
+
+plano-subdivision.osm.gz — Subdivisions and an arterial strip, Plano, Texas, USA (sprawl)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:41:28.499Z, finished 2026-12-17T15:42:30.177Z
+OSM snapshot: 2026-12-17T15:40:27Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -96.75036, 33.02851, -96.73964, 33.03749
+742,056 bytes unzipped, SHA-256 1a0f70e3907646d61b3a098dcdacde108299b9dbd174de5091cdfae9b37f87cd
+
+plano-west.osm.gz — Subdivisions off Preston Road, west Plano, Texas, USA (sprawl)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:44:06.365Z, finished 2026-12-17T15:44:59.605Z
+OSM snapshot: 2026-12-17T15:43:34Z; buildQuery queryVersion 14, [timeout:180]
+BBox: -96.79536, 33.06551, -96.78464, 33.07449
+643,640 bytes unzipped, SHA-256 bc47748b02ac45552c409b6cb0efa94f83540d185ebb27baee04fd2f921a6633
+
+singapore-punggol.osm.gz — Punggol HDB precincts and condominiums, Singapore (gated)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:45:50.050Z, finished 2026-12-17T15:46:12.579Z
+OSM snapshot: 2026-12-17T15:44:32Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 103.90241, 1.40041, 103.90959, 1.40759
+1,124,009 bytes unzipped, SHA-256 d04bd18263d8e2a7317956cb59fe71bc73d8bf1c6aba1d91c53836ce4a44da2b
+
+singapore-sengkang.osm.gz — Sengkang HDB precincts and condominiums, Singapore (gated)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-17T15:55:35.795Z, finished 2026-12-17T15:55:54.302Z
+OSM snapshot: 2026-12-17T15:53:48Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 103.89141, 1.38841, 103.89859, 1.39559
+1,081,366 bytes unzipped, SHA-256 e4ad63e3782e5dc7c64d66a3b88645c92d4ed895e9d295fba2ae4d498803d647
+
+tokyo-suginami.osm.gz — Residential Asagaya, Suginami, Tokyo, Japan (japanese)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:48:42.395Z, finished 2026-12-17T15:49:52.805Z
+OSM snapshot: 2026-12-17T15:48:37Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 139.63723, 35.69675, 139.64277, 35.70125
+975,165 bytes unzipped, SHA-256 a6bd6ce050d65f08ea28506228db11a81a4a4818071dd1b72f902b7b07994f08
+
+kyoto-nishijin.osm.gz — Nishijin machiya fabric, Kamigyo, Kyoto, Japan (japanese)
+Source: https://overpass-api.de/api/interpreter, requested 2026-12-17T15:49:57.897Z, finished 2026-12-17T15:50:40.659Z
+OSM snapshot: 2026-12-17T15:49:36Z; buildQuery queryVersion 14, [timeout:180]
+BBox: 135.74726, 35.02675, 135.75274, 35.03125
+952,330 bytes unzipped, SHA-256 dcd68d44a1ca7d4354389a2afe9f24f08dd62ada75e45e051ff7df0dfcadbe72
