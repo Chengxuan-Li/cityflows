@@ -1,6 +1,26 @@
 import type { VehicleClass } from './city';
 
 /** Simulation parameters (architecture section 8). Defaults live in src/sim/params.ts. */
+/** Traffic cells (phase 2): the cell tier's settings (docs/decisions/2026-12-17-traffic-cells.md). */
+export interface CellParams {
+  /** The cells' size (`partitionCells`' target), lane-km. */
+  laneKm: number;
+  /** Rings of queue-tier cells round the micro cells. */
+  ring: number;
+  /** The link costs' update (and the overlay's customization), and the share each cost moves
+   * towards the new value at each. */
+  updateS: number;
+  alpha: number;
+  /** The share of cars en route whose reroute check runs at each update. */
+  rerouteShare: number;
+  /** A cell's storage: its lane metres / 7.5 times this. */
+  jamShare: number;
+  /** How often the records' route steps move on along their roads, s. */
+  clockS: number;
+  /** Primary roads join the corridor layer (queues outside the focus). */
+  arterials: boolean;
+}
+
 export interface SimParams {
   lotSpeedMps: number;
   stallChoiceSlackM: number;
@@ -77,7 +97,10 @@ export interface SimParams {
   /** TASK-523 (sim speed): cars outside a place's walk detail (`CompiledCity.detail`) drive
    * the roads between their first and last as point queues (`sim/meso.ts`) instead of lane by
    * lane. Places without a walk detail are always micro. */
-  farField: 'micro' | 'meso';
+  farField: 'micro' | 'meso' | 'cells';
+  /** Traffic cells (phase 2, `farField: 'cells'`, src/sim/cells.ts): the cell tier's settings,
+   * `DEFAULT_CELL_PARAMS` for those left out. Set in code only (no scenario file carries it). */
+  cells?: Partial<CellParams>;
   /** TASK-523 (plan Task 8, option 5b, a prototype): `'core'` steps the cars on the far field's
    * roads round the opening walk detail every second step, 0.2 s at a time; `'off'`, every car
    * every step. Places without a walk detail are always `'off'`. */

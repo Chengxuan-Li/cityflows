@@ -9,6 +9,15 @@ export class MinHeap {
     this.size = 0;
   }
 
+  get length(): number {
+    return this.size;
+  }
+
+  /** The least cost in the heap (Infinity when empty), without taking its entry. */
+  peekCost(): number {
+    return this.size ? this.costs[0]! : Infinity;
+  }
+
   push(node: number, cost: number): void {
     if (this.size === this.nodes.length) {
       const nodes = new Int32Array(this.size * 2);

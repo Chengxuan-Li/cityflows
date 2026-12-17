@@ -53,7 +53,15 @@ const out = option('out');
 const outlierMs = Number(option('outlier-ms') ?? 300);
 // The far field (`simParams.farField`), and a file for the accuracy check: each road's passes
 // every whole hour and every trip's times at the end (bench/far-field-accuracy.ts compares two).
-const farField = option('far-field') as 'micro' | 'meso' | undefined;
+const farField = option('far-field') as 'micro' | 'meso' | 'cells' | undefined;
+// Traffic cells (phase 2): with --far-field cells, the tiers' fixed focus is the camera's as the
+// page gives it zoomed out over the walk detail's middle (`--capped-focus`'s), or with
+// --cells-focus detail the place's whole opening walk detail, or with --cells-focus x0,y0,x1,y1 that
+// box (a place without a walk detail, as a window); --cells <json> merges into
+// `simParams.cells`, --calibration <file> is the place's fit of g (`cellsCalibration`).
+const cellsFocus = option('cells-focus') ?? 'capped';
+const cellParams = JSON.parse(option('cells') ?? '{}') as Record<string, unknown>;
+const calibrationFile = option('calibration');
 // --multi-rate core: `simParams.multiRate` (TASK-523, option 5b).
 const multiRate = option('multi-rate') as 'off' | 'core' | undefined;
 // --router overlay: `simParams.router` (traffic cells, phase 1); --seed n: the scenario's seed
@@ -171,6 +179,7 @@ const scenario =
           ...(farField && { farField }),
           ...(multiRate && { multiRate }),
           ...(router && { router }),
+          ...(farField === 'cells' && { cells: cellParams }),
         },
       }
     : opening;
@@ -219,22 +228,33 @@ if (farFieldCapacity && option('capacity-out'))
   writeFileSync(option('capacity-out')!, JSON.stringify(farFieldCapacity));
 if (farFieldCapacity)
   log(`capacity from ${capacityFrom}: ${Object.keys(farFieldCapacity).length} roads`);
+// --capped-focus (Phase E): the far field's focus as the page gives a zoomed-out view (capped at
+// `FOCUS_MAX_M` a side, `nextFocus`) round the walk detail's middle, not the whole walk detail.
+const capped =
+  (args.includes('--capped-focus') || (farField === 'cells' && cellsFocus === 'capped')) && detail
+    ? (({ x, y }) =>
+        nextFocus({ minX: x - 5000, minY: y - 5000, maxX: x + 5000, maxY: y + 5000 }, null))(
+        detailCentre(detail),
+      )
+    : undefined;
 engine.load({
   compiled,
   trips,
   scenario,
   population,
   ...(farFieldCapacity && { farFieldCapacity }),
+  ...(farField === 'cells' &&
+    (capped || /^-?[\d.]+(,-?[\d.]+){3}$/.test(cellsFocus)) && {
+      farFieldFocus: focusArea(
+        capped ??
+          (([minX, minY, maxX, maxY]) => ({ minX, minY, maxX, maxY }))(
+            cellsFocus.split(',').map(Number) as [number, number, number, number],
+          ),
+      ),
+    }),
+  ...(calibrationFile && { cellsCalibration: JSON.parse(readFileSync(calibrationFile, 'utf8')) }),
 });
-// --capped-focus (Phase E): the far field's focus as the page gives a zoomed-out view (capped at
-// `FOCUS_MAX_M` a side, `nextFocus`) round the walk detail's middle, not the whole walk detail.
-const capped =
-  args.includes('--capped-focus') && detail
-    ? (({ x, y }) =>
-        nextFocus({ minX: x - 5000, minY: y - 5000, maxX: x + 5000, maxY: y + 5000 }, null))(
-        detailCentre(detail),
-      )
-    : undefined;
+if (engine.cellCounts()) log(`cells ${JSON.stringify(engine.cellCounts())}`);
 if (capped) {
   engine.setFocus(capped);
   log(`capped focus ${JSON.stringify(capped)}: ${focusArea(capped).cells.length} cells`);
@@ -278,6 +298,7 @@ interface Bin {
   cpuMsPerSimS: number;
   heapMB: number;
   rssMB: number;
+  cells?: ReturnType<typeof engine.cellCounts>;
   hash?: string;
 }
 const bins: Bin[] = [];
@@ -526,6 +547,7 @@ while (engine.timeS + 1e-8 < untilS) {
       cpuMsPerSimS: +(stepCpuUs / 1000 / (k * dtS)).toFixed(1),
       heapMB: Math.round(process.memoryUsage().heapUsed / 1e6),
       rssMB: Math.round(process.memoryUsage().rss / 1e6),
+      ...(engine.cellCounts() && { cells: engine.cellCounts() }),
     };
     if (trace) {
       const key = bin.untilH.toFixed(3);
@@ -554,7 +576,7 @@ while (engine.timeS + 1e-8 < untilS) {
       nextHourS += 3600;
     }
     log(
-      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s  heap ${bin.heapMB} rss ${bin.rssMB} MB${bin.hash ? '  hash ' + bin.hash : ''}`,
+      `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s  heap ${bin.heapMB} rss ${bin.rssMB} MB${bin.cells ? `  records ${bin.cells.records} (${bin.cells.waiting} waiting)` : ''}${bin.hash ? '  hash ' + bin.hash : ''}`,
     );
     await new Promise((resolve) => setImmediate(resolve));
     settleOutliers();
@@ -606,7 +628,7 @@ const stats = recorder.roadStats();
 const roadStatsHash = createHash('sha256').update(JSON.stringify(stats)).digest('hex').slice(0, 16);
 const final = engine.metrics();
 log(
-  `done: completed ${final.trips.completed} failed ${final.trips.failed}  hashes ${hashes.join(' ')}  roadStats ${roadStatsHash}`,
+  `done: completed ${final.trips.completed} failed ${final.trips.failed} ${JSON.stringify(Object.fromEntries(Object.entries(final.failedByReason).filter(([, n]) => n)))}  hashes ${hashes.join(' ')}  roadStats ${roadStatsHash}`,
 );
 if (out)
   writeFileSync(

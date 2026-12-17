@@ -3,6 +3,7 @@ import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
 import type { DetailArea } from '../network/detail';
 import {
   createRouteProvider,
+  freeFlowLinkCosts,
   movementPenaltyS,
   reachableLanes,
   roadAccessFilter,
@@ -20,6 +21,14 @@ import { createBuses, withBusPoints, type BusRecord } from './bus';
 import { adoptRoadBasis, keepRoads, roadBasis } from '../network/road-basis';
 import { createConnectors } from './connectors';
 import { createFarField, farRoads } from './far-field';
+import {
+  CELL,
+  cellTiers,
+  createCellModel,
+  DEFAULT_CELL_PARAMS,
+  QUEUE,
+  type CellModel,
+} from './cells';
 import { focusArea, type Bounds } from './focus';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
@@ -140,6 +149,7 @@ function createRun({
   busPlan,
   farFieldFocus,
   farFieldCapacity,
+  cellsCalibration,
   airsideOperations = (fleet) => createFlightOperations(fleet, scenario.seed, scenario.startS),
 }: LoadInput) {
   const params: SimParams = {
@@ -153,6 +163,10 @@ function createRun({
     },
   };
   const { dtS, idm, spawnMinGapM } = params;
+  // Traffic cells (phase 2): the cell tier, with the overlay router, link costs updated every
+  // `updateS` (each moving `alpha` towards the new value), and a share of the reroute checks.
+  const cellParams = { ...DEFAULT_CELL_PARAMS, ...params.cells };
+  const cellsOn = params.farField === 'cells';
   /** The city as the caller gave it, before the bus points (TASK-489: `patch` compares with it). */
   let given = compiled;
   if (busPlan) compiled = withBusPoints(compiled, params.vehicleClasses.bus.lengthM);
@@ -164,9 +178,15 @@ function createRun({
     createRouteProvider({
       laneChangeDistanceM: params.laneChangeDistanceM,
       checkSkips: debugSkips,
-      ...(params.router === 'overlay' && { overlay: {} }),
+      ...((params.router === 'overlay' || cellsOn) && { overlay: {} }),
     });
-  const observedCosts = createLinkCosts(compiled, params, scenario.startS);
+  const observedCosts = createLinkCosts(
+    compiled,
+    cellsOn
+      ? { ...params, linkCostIntervalS: cellParams.updateS, linkCostAlpha: cellParams.alpha }
+      : params,
+    scenario.startS,
+  );
   const costs = linkCosts ?? observedCosts.costs;
   const walkRouter = injectedWalkRouter ?? createWalkRouter(compiled.walk, debugSkips);
   // TASK-173: the trips as scheduled; each tour in the mode choice turns its car trips into walks
@@ -383,7 +403,23 @@ function createRun({
     { request: RouteRequest; results: Map<number, RouteResult> }
   >();
   let headRouteVersion = costs.version;
-  const rerouter = createRerouter(compiled, vehicles, params, provider, costs, debugSkips);
+  const rerouter = cellsOn
+    ? createRerouter(
+        compiled,
+        vehicles,
+        { ...params, rerouteIntervalS: cellParams.updateS },
+        provider,
+        costs,
+        debugSkips,
+        // Each car's check runs at one update in `rerouteShare` (a hash of the car and the update).
+        (id, timeS) => {
+          let h = Math.imul(id + 1, 0x9e3779b1) ^ Math.floor(timeS / cellParams.updateS);
+          h = Math.imul(h ^ (h >>> 16), 0x85ebca6b);
+          h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+          return ((h ^ (h >>> 16)) >>> 0) / 4294967296 < cellParams.rerouteShare;
+        },
+      )
+    : createRerouter(compiled, vehicles, params, provider, costs, debugSkips);
   const roadEnteredS = new Float64Array(vehicles.count);
   const roadEnteredM = new Float64Array(vehicles.count);
   const routeReasons: VehicleDetail['routeReason'][] = Array(vehicles.count).fill('initial');
@@ -405,10 +441,22 @@ function createRun({
   // The camera's last focus (`setFocus`): kept while the place has no walk detail yet, and
   // applied when a patch brings it (the page loads the region without one).
   let focusBounds: Bounds | null = null;
-  const createFar = () =>
-    params.farField === 'meso' && focus
+  // Traffic cells (phase 2): the tiers round the focus (fixed in this phase), the cell model, and
+  // the far field's queues on the queue tier's roads.
+  let cells: CellModel | null = null;
+  const roadFreeFlowS = freeFlowLinkCosts(compiled).roadTravelTimeS;
+  const createFar = () => {
+    if (cellsOn && focus) {
+      const tiers = cellTiers(compiled, focus, cellParams);
+      cells = createCellModel(compiled, vehicles.count, tiers, cellParams, cellsCalibration);
+      cells.tick(time());
+      const queueRoads = Uint8Array.from(tiers.tier, (t) => Number(t === QUEUE));
+      return createFarField(compiled, vehicles.count, focus, farFieldCapacity, queueRoads);
+    }
+    return params.farField === 'meso' && focus
       ? createFarField(compiled, vehicles.count, focus, farFieldCapacity)
       : null;
+  };
   let farField = createFar();
   // TASK-523 (plan Task 8, option 5b): with `multiRate: 'core'`, the far field's roads round the
   // place's opening walk detail (`farRoads`, fixed: never the camera's focus) decide and move every
@@ -568,6 +616,20 @@ function createRun({
     timeS: number,
     atDeparture = false,
   ) {
+    // Traffic cells: a car bound for a cell-tier cell takes the first facility with room in the
+    // parking's own order (nearest first), without a route to each; routed as below only when
+    // there is no route to it.
+    const into = compiled.connectors[vehicles.destination[id]!];
+    if (
+      cells &&
+      id < firstBus &&
+      into &&
+      cells.tiers.tier[compiled.lanes[into.lane]!.road] === CELL
+    ) {
+      if (!parking.choose(id, timeS, () => true, atDeparture)) return undefined;
+      const result = routeFrom(id, lane, positionM);
+      if (result.ok) return result;
+    }
     const routes = new Map<number, RouteResult>();
     if (
       !parking.choose(
@@ -1814,6 +1876,7 @@ function createRun({
     const step = vehicles.routeStep[id]!;
     if (!route || route.movements[step] !== movement) return false;
     const road = route.roads[step + 1]!;
+    if (drivesCell(id, road, step + 1)) return !cells!.room(cells!.tiers.cellOfRoad[road]!);
     return drivesQueued(id, road, step + 1) && !queueRoom(id, road, step + 1);
   }
 
@@ -1835,7 +1898,9 @@ function createRun({
     const road = route.roads[step]!;
     const exit = compiled.lanes[compiled.movements[route.movements[step]!]!.fromLane]!;
     const entry = compiled.lanes[lane]!;
-    const toMicro = !drivesQueued(id, route.roads[step + 1]!, step + 1);
+    const toMicro =
+      !drivesQueued(id, route.roads[step + 1]!, step + 1) &&
+      !drivesCell(id, route.roads[step + 1]!, step + 1);
     if (ff.queues.road[id] === -1) handovers++;
     const endM = Math.max(0, exit.lengthM - ff.handoverM(road, toMicro));
     const fromM = Math.min(endM, (positionM * exit.lengthM) / Math.max(entry.lengthM, 1e-9));
@@ -2032,6 +2097,13 @@ function createRun({
       const movement = compiled.movements[route.movements[step]!]!;
       const next = route.roads[step + 1]!;
       const forced = timeS - ff.queues.readyS[id]! >= params.gridlock.respawnS;
+      if (drivesCell(id, next, step + 1)) {
+        if (!forced && !cells!.room(cells!.tiers.cellOfRoad[next]!)) return false;
+        observedCosts.record(road, timeS - roadEnteredS[id]!, ff.queues.toM[id]!);
+        vehicles.routeStep[id] = step + 1;
+        enterCell(id, timeS);
+        return true;
+      }
       if (drivesQueued(id, next, step + 1)) {
         const room = queueRoom(id, next, step + 1);
         if (!forced && !room) return false;
@@ -2051,6 +2123,190 @@ function createRun({
       leaveQueue(id);
       return true;
     });
+  }
+
+  /** Traffic cells (phase 2): whether a car at step `step` of its route drives road `road` as a
+   * record of its cell (`cells.ts`): a cell-tier road between its first and last, with a movement
+   * on, the car on no junction group's path. Buses always drive in the lanes. */
+  function drivesCell(id: number, road: number, step: number) {
+    if (!cells || id >= firstBus || cells.tiers.tier[road] !== CELL) return false;
+    const route = vehicles.route[id];
+    return (
+      !!route &&
+      !intersections.groupPaths[id] &&
+      step > 0 &&
+      step < route.roads.length - 1 &&
+      route.roads[step] === road &&
+      (route.movements[step] ?? -1) !== -1
+    );
+  }
+
+  /** The car becomes a record of its road's cell, over the route steps from here that stay in
+   * the cell (short of the route's last road), out of the lanes and the queues. */
+  function enterCell(id: number, timeS: number) {
+    const model = cells!;
+    const { tier, cellOfRoad } = model.tiers;
+    const route = vehicles.route[id]!;
+    const step = vehicles.routeStep[id]!;
+    const cell = cellOfRoad[route.roads[step]!]!;
+    let end = step;
+    let travelS = roadFreeFlowS[route.roads[step]!]!;
+    while (
+      end + 1 < route.roads.length - 1 &&
+      tier[route.roads[end + 1]!] === CELL &&
+      cellOfRoad[route.roads[end + 1]!] === cell &&
+      (route.movements[end + 1] ?? -1) !== -1
+    ) {
+      end++;
+      travelS += roadFreeFlowS[route.roads[end]!]!;
+    }
+    model.enter(id, cell, end, travelS, timeS);
+    cellEntries++;
+    vehicles.lane[id] = OFF_LANE;
+    vehicles.movement[id] = -1;
+    arrival[id] = -1;
+    roadEnteredS[id] = timeS;
+    roadEnteredM[id] = 0;
+  }
+
+  /** Moves a record's route step on along its roads: as far as its cell's progress clock has
+   * taken it in free-flow time, or (`toEnd`, due) to its exit road. Each road passed records the
+   * cell model's time on it as its observed cost. */
+  function advanceRecord(id: number, timeS: number, toEnd: boolean) {
+    const model = cells!;
+    const route = vehicles.route[id]!;
+    const end = model.endStep[id]!;
+    let step = vehicles.routeStep[id]!;
+    if (step >= end) return;
+    const goneS = toEnd ? model.freeFlowS[id]! : model.gone(id, timeS);
+    const factor = (timeS - model.enteredS[id]!) / Math.max(goneS, 1e-9);
+    const reachedS = toEnd ? Infinity : goneS;
+    while (step < end) {
+      const road = route.roads[step]!;
+      const passed = model.passedS[id]! + roadFreeFlowS[road]!;
+      if (passed > reachedS) break;
+      model.passedS[id] = passed;
+      observedCosts.record(road, roadFreeFlowS[road]! * factor, compiled.roads[road]!.lengthM);
+      step++;
+      (visited[id] ??= new Set()).add(route.roads[step]!);
+      roadEnteredS[id] = model.enteredS[id]! + passed * factor;
+    }
+    vehicles.routeStep[id] = step;
+  }
+
+  /** Traffic cells: due records join their exit's FIFO, the exits let them on, and every
+   * `clockS` the records' route steps move on along their roads. */
+  const dueRecords: number[] = [];
+  let nextCellClockS = scenario.startS;
+  let cellEntries = 0;
+  let cellHandovers = 0;
+  /** Steps a record at its exit's front was held for room: by a cell, a queue, the lanes. */
+  const cellBlocked = [0, 0, 0];
+  const exitWaitS = new Float64Array(4096);
+  const dueTimeS = new Float64Array(4096);
+  let customizedVersion = costs.version;
+  function stepCells(timeS: number) {
+    const model = cells!;
+    if (timeS + 1e-9 >= nextCellClockS) {
+      model.tick(timeS);
+      for (const id of model.records) if (!model.waiting[id]) advanceRecord(id, timeS, false);
+      while (timeS + 1e-9 >= nextCellClockS) nextCellClockS += cellParams.clockS;
+    }
+    for (const id of model.due(timeS, dueRecords)) {
+      advanceRecord(id, timeS, true);
+      const route = vehicles.route[id]!;
+      const end = model.endStep[id]!;
+      model.wait(id, route.roads[end]!, farField!.dischargeS(route.movements[end]!));
+    }
+    model.stepExits(dtS, (id, road) => leaveCell(id, road, timeS));
+  }
+
+  /** A record at the front of its exit's FIFO goes on to its next road while that road has room:
+   * another cell below its storage, a queue as `queueRoom` has it, or the lanes with room behind
+   * the last car at the start of a lane the route goes on from (its movement's own first: the
+   * junction it crosses is the cell's, so any lane of the next road may take it). Waiting longer than the gridlock time it
+   * goes on into a cell or a queue anyway (as a queue's head does); the lanes it joins only with
+   * room. */
+  function leaveCell(id: number, road: number, timeS: number) {
+    const model = cells!;
+    const route = vehicles.route[id]!;
+    const step = model.endStep[id]! + 1;
+    const next = route.roads[step]!;
+    const movement = compiled.movements[route.movements[step - 1]!]!;
+    const forced = timeS - model.dueS[id]! >= params.gridlock.respawnS;
+    const leave = () => {
+      exitWaitS[model.cell[id]!]! += timeS - model.dueS[id]!;
+      dueTimeS[model.cell[id]!]! += model.dueS[id]! - model.enteredS[id]!;
+      observedCosts.record(road, timeS - roadEnteredS[id]!, compiled.roads[road]!.lengthM);
+      model.leave(id);
+      vehicles.routeStep[id] = step;
+      (visited[id] ??= new Set()).add(next);
+      roadEnteredS[id] = timeS;
+      roadEnteredM[id] = 0;
+    };
+    if (drivesCell(id, next, step)) {
+      if (!forced && !model.room(model.tiers.cellOfRoad[next]!)) {
+        cellBlocked[0]!++;
+        return false;
+      }
+      leave();
+      enterCell(id, timeS);
+      return true;
+    }
+    if (drivesQueued(id, next, step)) {
+      const room = queueRoom(id, next, step);
+      if (!forced && !room) {
+        cellBlocked[1]!++;
+        return false;
+      }
+      leave();
+      cellHandovers++;
+      joiningForced = !room;
+      enterQueue(id, movement.toLane, 0, timeS);
+      joiningForced = false;
+      return true;
+    }
+    const positionM = profile(id).lengthM;
+    const targets = route.targetLanes[step]!;
+    let lane = -1;
+    for (const candidate of [movement.toLane, ...targets]) {
+      if (candidate !== movement.toLane && !targets.includes(candidate)) continue;
+      const last = vehicles.last(candidate);
+      if (
+        (last === -1 ||
+          vehicles.position[last]! - profile(last).lengthM - idm.minGapM >= positionM) &&
+        !landingBlocked(candidate, 0, positionM)
+      ) {
+        lane = candidate;
+        break;
+      }
+    }
+    if (lane === -1) {
+      cellBlocked[2]!++;
+      return false;
+    }
+    const tail = vehicles.last(lane);
+    leave();
+    cellHandovers++;
+    const entry = compiled.lanes[lane]!;
+    let speed = Math.max(
+      0.1,
+      Math.min(entry.speedLimitMps * vehicles.speedFactor[id]!, profile(id).maxSpeedMps),
+    );
+    if (tail !== -1 && vehicles.position[tail]! - positionM < 50)
+      speed = Math.min(speed, vehicles.speed[tail]!);
+    // On the route's last road, short of its destination's connector when that is nearer.
+    const target = compiled.connectors[vehicles.destination[id]!];
+    const destination =
+      step === route.roads.length - 1 && target?.lane === lane ? target : undefined;
+    const at = Math.min(positionM, destination?.positionM ?? Infinity);
+    planLane(id, lane, at);
+    vehicles.insert(id, lane, at);
+    vehicles.speed[id] = speed;
+    vehicles.stopped[id] = 0;
+    vehicles.junctionWaiting[id] = 0;
+    if (destination && at >= destination.positionM) reachDestination(id, destination, timeS);
+    return true;
   }
 
   function enterLane(id: number, lane: number, position: number, timeS: number) {
@@ -2092,6 +2348,10 @@ function createRun({
       vehicles.routeStep[id] = 0;
     } else {
       vehicles.routeStep[id] = vehicles.routeStep[id]! + 1;
+    }
+    if (drivesCell(id, road, vehicles.routeStep[id]!)) {
+      enterCell(id, timeS);
+      return;
     }
     if (drivesQueued(id, road, vehicles.routeStep[id]!)) {
       enterQueue(id, lane, position, timeS);
@@ -2519,7 +2779,10 @@ function createRun({
   function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
     const count =
-      accounting.trips.driving + accounting.trips.queuedDestination + (buses?.onRoad ?? 0);
+      accounting.trips.driving +
+      accounting.trips.queuedDestination +
+      (buses?.onRoad ?? 0) -
+      (cells?.records.length ?? 0);
     if (signalsOf !== compiled) {
       signalsOf = compiled;
       hasSignals = compiled.nodes.some((node) => node.signal);
@@ -2557,6 +2820,8 @@ function createRun({
     for (let id = 0; id < vehicles.count; id++) {
       const state = vehicles.state[id]!;
       if (state !== DRIVING && state !== QUEUED_DESTINATION && state !== IN_LOT) continue;
+      // Traffic cells: a record has no place on a road (phase 2 draws none).
+      if (cells && cells.cell[id] !== -1) continue;
       // TASK-523 (sim speed): a queued car is drawn on its exit lane (`queuedPose`), at its
       // queue's spaced position (`stepQueues`).
       const queued = farField && farField.queues.road[id] !== -1 ? queuedPose(id) : null;
@@ -2664,6 +2929,7 @@ function createRun({
   }
 
   function patch(next: CompiledCity): PatchResult {
+    if (cells) throw new Error("farField 'cells' takes no edits yet (traffic cells, phase 3)");
     if (
       next.places.length !== compiled.places.length ||
       compiled.places.some((place) => !next.index.place.has(place.id))
@@ -2976,6 +3242,23 @@ function createRun({
       if (farField) farField.refocus(focus);
       else farField = createFar();
     },
+    /** Traffic cells (phase 2): the cell tier's records and changes (null without it). */
+    cellCounts: () =>
+      cells
+        ? {
+            records: cells.records.length,
+            waiting: cells.records.reduce((n, id) => n + cells!.waiting[id]!, 0),
+            entries: cellEntries,
+            handovers: cellHandovers,
+            blocked: cellBlocked.slice(),
+            exitWaitS: Array.from(exitWaitS.subarray(0, cells.tiers.cellCount), Math.round),
+            dueTimeS: Array.from(dueTimeS.subarray(0, cells.tiers.cellCount), Math.round),
+            cellTier: Array.from(cells.tiers.cellTier),
+            cells: cells.tiers.cellCount,
+            tiers: [0, 1, 2].map((t) => cells!.tiers.cellTier.reduce((n, x) => n + +(x === t), 0)),
+            roads: [0, 1, 2].map((t) => cells!.tiers.tier.reduce((n, x) => n + +(x === t), 0)),
+          }
+        : null,
     farFieldCounts: () =>
       farField
         ? {
@@ -3002,6 +3285,7 @@ function createRun({
       speed: vehicles.speed as Readonly<Float64Array>,
       route: vehicles.route as readonly (Route | null)[],
       routeStep: vehicles.routeStep as Readonly<Uint32Array>,
+      destination: vehicles.destination as Readonly<Int32Array>,
     }),
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
@@ -3066,7 +3350,8 @@ function createRun({
         railCrossings?.trainsHash(),
       );
       const queued = farField ? farField.queues.hash(hash) : hash;
-      return buses ? buses.hash(queued) : queued;
+      const recorded = cells ? cells.hash(queued) : queued;
+      return buses ? buses.hash(recorded) : recorded;
     },
     step(n: number) {
       for (let i = 0; i < n; i++) {
@@ -3098,6 +3383,7 @@ function createRun({
         if (coarseSegments)
           for (let i = 0; i < orderCount; i++) stepPos[order[i]!] = vehicles.position[order[i]!]!;
         if (farField) stepQueues(time());
+        if (cells) stepCells(time());
         buses?.step(time());
         parking.advance(time(), {
           clearLane,
@@ -3171,6 +3457,10 @@ function createRun({
         if (debugParkingClaims) parking.assertClaims();
         if (debugLaneOrder) vehicles.assertOrdered();
         observedCosts.update(time());
+        if (cells && costs.version !== customizedVersion) {
+          customizedVersion = costs.version;
+          provider.customize?.(compiled, costs);
+        }
       }
     },
   };
@@ -3197,6 +3487,7 @@ export function createEngine() {
     /** TASK-523 (plan Task 8): the far field's queued cars, and the changes between lanes and
      * queues so far (null without a far field). */
     farFieldCounts: () => loaded().farFieldCounts(),
+    cellCounts: () => loaded().cellCounts(),
     probe: () => loaded().probe(),
     get timeS() {
       return loaded().time();
@@ -3225,6 +3516,7 @@ export function createEngine() {
     releaseCaches(): void;
     setFocus(bounds: Bounds | null): void;
     probe(): ReturnType<ReturnType<typeof createRun>['probe']>;
+    cellCounts(): ReturnType<ReturnType<typeof createRun>['cellCounts']>;
     farFieldCounts(): {
       queued: number;
       handovers: number;

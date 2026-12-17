@@ -1,3 +1,4 @@
+import type { CellsCalibration } from './cells';
 import type { TrainStatus } from '../network/trains';
 import type { CompiledCity } from '../network';
 import type { DetailArea } from '../network/detail';
@@ -64,6 +65,9 @@ export interface TrafficEngine {
      * second per lane, by road id (its busiest sustained flow in a micro run); a road's exit then
      * discharges at this or its movement class's rate, whichever is higher. */
     farFieldCapacity?: Record<string, number>;
+    /** Traffic cells (phase 2): with `farField: 'cells'`, the place's fit of each cell's
+     * travel-time factor (`cells.ts`); the generic curve without it. */
+    cellsCalibration?: CellsCalibration;
   }): void;
   patch(compiled: CompiledCity): PatchResult;
   step(n?: number): void;

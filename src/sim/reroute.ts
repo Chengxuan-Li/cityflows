@@ -37,6 +37,9 @@ export function createRerouter(
   provider: RouteProvider,
   costs: LinkCosts,
   debugSkips = false,
+  /** Traffic cells (phase 2): whether a car's due check runs (a share of the cars at each
+   * update); every due check runs without it. */
+  sample?: (id: number, timeS: number) => boolean,
 ) {
   // Traffic cells (phase 1): the overlay router weighs a route as its own routes are weighed.
   const remaining = provider.remainingCost ?? remainingRouteCost;
@@ -176,7 +179,7 @@ export function createRerouter(
         if (replans[id]! >= params.maxReplans) continue;
         nextCheck[id] = nextCheck[id]! + params.rerouteIntervalS;
         push(id);
-        if (edits.has(id)) continue;
+        if (edits.has(id) || (sample && !sample(id, timeS))) continue;
         const lane = compiled.lanes[vehicles.lane[id]!];
         if (
           !lane ||

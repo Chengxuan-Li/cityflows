@@ -120,8 +120,9 @@ export function createFarField(
   vehicleCount: number,
   focus: DetailArea | undefined = compiled.detail,
   capacity?: Record<string, number>,
+  /** The far roads, when another rule marks them (traffic cells: the queue tier). */
+  far = farRoads(compiled, focus),
 ): FarField {
-  const far = farRoads(compiled, focus);
   const roadVps = compiled.roads.map((road) => capacity?.[road.id] ?? 0);
   const queues = createMesoQueues(
     vehicleCount,
