@@ -239,17 +239,23 @@ export function createRouteProvider({
       );
       const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips, cells);
       const { edgeStart, edgeTo, edgePenalty } = graph;
+      // Traffic cells: the overlay's search, backward; it bounds the lane search too.
+      const overlaid = cells?.tables
+        ? overlay!.search(cells, graph, from, to, weights, permits, boundS)
+        : undefined;
       // TASK-523: A* towards `to` (landmarks.ts); a noise factor is never below 1 - |noise|.
-      const estimate = boundsFor(
-        compiled,
-        graph,
-        costs,
-        linkCosts.roadTravelTimeS,
-        to,
-        1 - Math.abs(request.noise),
-      );
-      const path = cells?.tables
-        ? overlay!.search(cells, graph, shortestPath, from, to, weights, permits, estimate, boundS)
+      const estimate =
+        overlaid?.estimate ??
+        boundsFor(
+          compiled,
+          graph,
+          costs,
+          linkCosts.roadTravelTimeS,
+          to,
+          1 - Math.abs(request.noise),
+        );
+      const path = overlaid
+        ? overlaid.path
         : shortestPath(
             compiled.roads.length,
             from,
@@ -266,7 +272,8 @@ export function createRouteProvider({
             // those ways out, and says so when it finds none below.
             boundS,
           );
-      if (!path && shortestPath.pruned()) return { ok: false, reason: 'above_bound' };
+      if (!path && (overlaid ? overlaid.aboveBound : shortestPath.pruned()))
+        return { ok: false, reason: 'above_bound' };
       if (!path) {
         // A cache: emptied when large, it changes no answer.
         if (unreachable.size >= MAX_UNREACHABLE) {
