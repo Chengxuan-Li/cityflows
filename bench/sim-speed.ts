@@ -243,6 +243,7 @@ const recorder = createExportRecorder(engine, compiled);
 const trace = traceOn ? createCellsTrace(engine, compiled) : undefined;
 const passesBy5Min: Record<string, number[]> = {};
 const accumulationBy5Min: Record<string, number[]> = {};
+const throughBy5Min: Record<string, number[]> = {};
 const queuesBy5Min: Record<string, Record<number, number>> = {};
 const inFocus = detail && detailTest(detail);
 const loadS = (performance.now() - t0) / 1000;
@@ -529,8 +530,9 @@ while (engine.timeS + 1e-8 < untilS) {
     if (trace) {
       const key = bin.untilH.toFixed(3);
       passesBy5Min[key] = trace.passes();
-      const { meanAccumulation, queues } = trace.bin();
+      const { meanAccumulation, meanThrough, queues } = trace.bin();
       accumulationBy5Min[key] = meanAccumulation;
+      throughBy5Min[key] = meanThrough;
       queuesBy5Min[key] = queues;
     }
     if (Object.keys(routeCounts).length) {
@@ -589,6 +591,7 @@ if (accuracyOut)
         cellOfRoad: Array.from(trace.cell),
         passesBy5Min,
         accumulationBy5Min,
+        throughBy5Min,
         queuesBy5Min,
       }),
       trips: tripRecords(engine, trips).map((trip) => [
