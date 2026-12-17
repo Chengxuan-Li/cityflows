@@ -12,6 +12,7 @@ import {
 } from './geometry';
 import { namer, ROLES } from './network';
 import type { Morphology, NetworkStreet, StreetRole, Zoning } from './types';
+import { PARKING_PRESETS } from './parking-presets';
 
 /**
  * TASK-556: US suburban sprawl. A square of arterials (south and west) and collectors (north and
@@ -432,7 +433,7 @@ export const sprawl: Morphology = {
         random,
       );
     },
-    parking: ['surface-lot'],
+    ...PARKING_PRESETS.sprawl,
     greenery: ['park', 'yard-trees', 'street-trees'],
   },
 };
