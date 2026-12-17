@@ -551,7 +551,11 @@ function StyleControls({
   const [role, setRole] = useState<BuildingRole>(roles[0]!);
   const current = roles.includes(role) ? role : roles[0]!;
   return (
-    <Group title="Style mapping" note="Weights of each tag's values; Unset leaves it to the rules">
+    <Group title="Style mapping" note="By role">
+      <p className="genlab-muted">
+        Each building draws one value a tag by these weights; Unset leaves the tag to the Model
+        city&apos;s rules. A reroll keeps every outline.
+      </p>
       <div className="lab-row">
         <button onClick={() => patch((s) => ({ ...s, styleSeed: s.styleSeed + 1 }))}>
           Reroll styles
