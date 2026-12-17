@@ -212,7 +212,7 @@ export const sprawl: Morphology = {
     { key: 'minLevels', label: 'Storeys from', min: 1, max: 3, step: 1 },
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 3, step: 1 },
     { key: 'parkShare', label: 'Park share', min: 0, max: 0.3, step: 0.01 },
-    { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 150, step: 1, unit: ' m' },
+    { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
     // Waves of up to 38 m (TASK-564: orientation order 0.83-0.86 over seeds 1-4, the references
@@ -231,7 +231,7 @@ export const sprawl: Morphology = {
     minLevels: 1,
     maxLevels: 2,
     parkShare: 0.05,
-    treeSpacing: 110,
+    treeSpacing: 14,
   },
   styles: {
     house: {

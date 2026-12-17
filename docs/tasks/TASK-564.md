@@ -16,6 +16,8 @@ the references, live.
 - `src/ui/genlab/*`: `gate.ts` (the gate rule), `measure.ts` and `measure-worker.ts` (a town's fingerprint),
   `reference.ts` (the reference areas in the lab), `settings.ts` (`reference`), `genlab.tsx`, `genlab.css`.
 - `dev/reference/gate.ts` (new): the calibration gate over seeds and morphologies.
+- `src/importers/reference/targets.ts`, `dev/reference/measure.ts`, `fixtures/reference/targets.json`: measures
+  marked unreliable per morphology (lead's decision), shown but not checked.
 - Tests: `tests/citygen/T564-calibration.test.ts`, `tests/e2e/T564-genlab-reference.spec.ts` (in the light
   tier, `playwright.config.ts`), `tests/citygen/T556-morphology.test.ts` (street clearance read through
   `clearanceOf`).
@@ -38,14 +40,18 @@ prints the table; `--out` writes the comparisons.
 | --- | --- | --- |
 | medieval | 7/21, core 2/6 / 7/21, core 2/6 | 20/21, core 6/6 / 20/21, core 6/6 |
 | grid | 16/21, core 4/6 / 16/21, core 4/6 | 21/21, core 6/6 / 21/21, core 6/6 |
-| sprawl | 11/20, core 2/6 / 10/20, core 2/6 | 18/20, core 6/6 / 17/20, core 6/6 |
+| sprawl | 11/20, core 2/6 / 10/20, core 2/6 | 17/19, core 6/6 / 17/19, core 6/6 (trees not checked) |
 | grid, Eixample preset | 16/21, core 4/6 (both) | unchanged (compared loosely, below) |
 
-Sprawl seeds 3 and 4 also pass (18/20 and 17/20, core 6/6); grid and medieval seed 3 pass too (21/21, 19/21).
-Out of range after: medieval, mapped trees (33 to 36 a km² against 56 to 264; `greenery.ts`, TASK-561's file);
-sprawl, street length (14.9 to 15.4 km a km²
-against at most 14.7) and one of dead ends (0.05 against 0.07), four-way share (0.47 against 0.45) or
-orientation order (0.87 against 0.87).
+After TASK-561 (greenery) merged, with the lead's decisions: sprawl keeps TASK-561's yard trees and its
+tree density is not checked (`UNRELIABLE_METRICS` in `src/importers/reference/targets.ts`, written into
+`targets.json` as `unreliable` with the reason "references do not map garden trees"; the gate prints it with
+`-`, the lab shows n/a with the reason); grid and sprawl take TASK-561's street tree spacing (10 and 14 m);
+medieval keeps its own greenery forms (TASK-561's give the same 22 trees a km²). Sprawl seeds 3 and 4 also pass
+(17/19, core 6/6). Out of range after: medieval, mapped trees (22 a km² against 56 to 264); sprawl, street length
+(15.0 to 15.5 km a km² against at most 14.7) and dead ends (0.05 against 0.07) or four-way share (0.47 against
+0.45). Sprawl's curvature went from 0.6 to 0.7 so that seed 2's orientation order (0.87) came into range once
+the tree measure no longer counted (16/19 is under 85 %).
 
 ## Rules changed, and the reference evidence
 
@@ -76,7 +82,7 @@ ground coverage 0.26, deep plots, a tree every few metres.
 
 - Blocks 140 by 70 m (faces 6,100 to 11,600 m² in the references), frontage 6 to 12 m, plot depth 24 m,
   attached rows on four blocks in five, building depth 18 m with rear wings (`wingShare` 0.6), street trees
-  every 40 m (`treeSpacing`). The Eixample preset keeps its own values (no wings, trees every 9 m).
+  every 10 m (`treeSpacing`, TASK-561's spacing). The Eixample preset keeps its own values (no wings, trees every 9 m).
 - No alleys by default (after the judge): none of the three references maps one, and without one a block is
   built round its ends too, so most blocks close round a yard (courtyards 0.77 to 0.87 against Manhattan's
   0.82; Portland and Point Breeze 0.05 and 0.03). The Alleys switch brings them back (Chicago).
@@ -86,14 +92,14 @@ houses and garages beside them, large empty interiors.
 
 - Each superblock of the frame is filled as the Plano subdivisions are: a loop street two lot rows in from a
   collector (one row from an arterial, which no lot fronts), streets across it one double row apart (lots 48 m
-  deep: references 41 and 45 m), all waving alike in half-waves of about 120 m (orientation order 0.43 to 0.77
-  in the references), cross streets about 220 m apart running on to the frame as the entrances (blocks of 8,600
+  deep: references 41 and 45 m), all waving alike in half-waves of about 120 m (`curvature` 0.7; orientation order
+  0.43 to 0.77 in the references, 0.83 to 0.86 here), cross streets about 220 m apart running on to the frame as the entrances (blocks of 8,600
   and 22,000 m²), cul-de-sacs (`culShare` 0.8) whose stubs shorter than a block are cut back.
 - Houses 18 to 24 by 16 to 22 m with the two-car garage in one outline (`joinGarage`): beside the house, or in
   front of one side where the lot is narrow; set back from the lot's longest front (`longestFront`, corner
   lots). References: footprints 306 and 341 m², short side 17.8 and 17.3 m, attached 0, ground 0.19 and 0.23.
-- Lot frontage 21 to 29 m (references 26 and 27), side setback 1.5 m, street trees every 110 m (107 and 0
-  trees a km²), the second collector only in areas of 1.2 km or more.
+- Lot frontage 21 to 29 m (references 26 and 27), side setback 1.5 m, street trees every 14 m and yard trees
+  (TASK-561; the references' tree density is not checked), the second collector only in areas of 1.2 km or more.
 - Parcels: an end fold of a run's back line moves every neighbour behind it at once (two ends could trade a
   reversal until the guard gave up), and neighbours in line close a reversed piece at its middle; corner kites
   and the fullest depth step as medieval.

@@ -77,7 +77,8 @@ export const grid: Morphology = {
     minLevels: 2,
     maxLevels: 5,
     parkShare: 0.05,
-    treeSpacing: 40,
+    // TASK-561's street spacing (8-12 m where the references map street trees).
+    treeSpacing: 10,
   },
   presets: {
     'US grid': {},
