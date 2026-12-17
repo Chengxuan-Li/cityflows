@@ -55,6 +55,10 @@ const outlierMs = Number(option('outlier-ms') ?? 300);
 const farField = option('far-field') as 'micro' | 'meso' | undefined;
 // --multi-rate core: `simParams.multiRate` (TASK-523, option 5b).
 const multiRate = option('multi-rate') as 'off' | 'core' | undefined;
+// --router overlay: `simParams.router` (traffic cells, phase 1); --seed n: the scenario's seed
+// (the pass rule's reference runs, bench/cells-pass.ts).
+const router = option('router') as 'search' | 'overlay' | undefined;
+const seed = option('seed') === undefined ? undefined : Number(option('seed'));
 const accuracyOut = option('accuracy');
 // --capacity-from <micro accuracy file>: each far road discharges at least at its busiest 5-minute
 // flow a lane in that micro run (`farFieldCapacity`), from the file's `passedBy5Min`; with
@@ -151,13 +155,15 @@ const { city, validation } = compileOpened(opened.project.city, undefined, detai
 if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
 const opening = opened.project.scenarios[0]!;
 const scenario =
-  farField || multiRate
+  farField || multiRate || router || seed !== undefined
     ? {
         ...opening,
+        ...(seed !== undefined && { seed }),
         simParams: {
           ...opening.simParams,
           ...(farField && { farField }),
           ...(multiRate && { multiRate }),
+          ...(router && { router }),
         },
       }
     : opening;
@@ -542,6 +548,8 @@ if (accuracyOut)
       hashes,
       farField: scenario.simParams.farField ?? 'micro',
       multiRate: scenario.simParams.multiRate ?? 'off',
+      router: scenario.simParams.router ?? 'search',
+      seed: scenario.seed,
       startH: opening.startS / 3600,
       untilH,
       passedByHour,
