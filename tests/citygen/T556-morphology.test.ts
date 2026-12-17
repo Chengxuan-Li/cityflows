@@ -76,7 +76,7 @@ function problems(g: Generated): string[] {
   return out;
 }
 
-test('the registry lists all nine morphologies, the first three built', () => {
+test("the registry lists all nine morphologies, phase 1's three among those built", () => {
   expect(morphologies.map((m) => m.id)).toEqual([
     'medieval',
     'grid',
