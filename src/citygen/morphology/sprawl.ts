@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { alongBack, detached, longestEdge } from './footprints';
 import {
   add,
@@ -434,6 +435,6 @@ export const sprawl: Morphology = {
       );
     },
     ...PARKING_PRESETS.sprawl,
-    greenery: ['park', 'yard-trees', 'street-trees'],
+    greenery: GREEN_FORMS.sprawl,
   },
 };
