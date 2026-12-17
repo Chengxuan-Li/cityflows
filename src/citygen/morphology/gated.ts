@@ -101,7 +101,6 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
         ? { x: estate.southGate, y: estate.loop.y0 + reach }
         : { x: estate.northGate, y: estate.loop.y1 - reach }
       : null;
-  estate && p.carPark === 1 ? { x: estate.northGate, y: estate.loop.y1 - reach } : null;
   const setback = p.roadSetback!;
   // Low buildings keep 5 m from the estate road and half the fire spacing.
   const lowGround = inset(
