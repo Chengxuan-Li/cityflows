@@ -49,9 +49,10 @@ describe('TASK-552: the penthouse roof reads mid or dark', () => {
         const top = penthouseRoofFinish(region, seed, 300);
         if (top.finish === 'green') continue;
         const c = top.colour;
-        // Mid or dark as named; the sun on a flat roof and the warm grade lift it about a third.
+        // Mid or dark as named; the sun on a flat roof and the warm grade lift it. TASK-555: dark
+        // grey to near black (V555), so the floor is lower than TASK-552's 0x40.
         expect(lum(c)).toBeLessThan(0x66);
-        expect(lum(c)).toBeGreaterThan(0x40);
+        expect(lum(c)).toBeGreaterThan(0x24);
         // Not warm: the grade warms greys, so a warm grey drew tan (TASK-552's cause).
         expect(c & 255).toBeGreaterThanOrEqual(c >> 16);
       }
