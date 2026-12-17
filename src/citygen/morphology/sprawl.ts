@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { alongBack, detached, longestEdge } from './footprints';
 import {
   add,
@@ -214,7 +215,9 @@ export const sprawl: Morphology = {
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 150, step: 1, unit: ' m' },
   ],
   defaults: {
-    curvature: 0.6,
+    // Waves of up to 38 m (TASK-564: orientation order 0.83-0.86 over seeds 1-4, the references
+    // 0.43-0.77; at 0.6 seed 2 reached 0.87).
+    curvature: 0.7,
     culShare: 0.8,
     crossEvery: 220,
     mall: 1,
@@ -610,6 +613,6 @@ export const sprawl: Morphology = {
       );
     },
     ...PARKING_PRESETS.sprawl,
-    greenery: ['park', 'street-trees'],
+    greenery: GREEN_FORMS.sprawl,
   },
 };

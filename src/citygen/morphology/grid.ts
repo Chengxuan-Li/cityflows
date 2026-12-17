@@ -1,3 +1,4 @@
+import { GREEN_FORMS } from './greenery-species';
 import { attached, attachedWing, detached } from './footprints';
 import { namer } from './network';
 import type { Point } from './geometry';
@@ -242,6 +243,6 @@ export const grid: Morphology = {
       );
     },
     ...PARKING_PRESETS.grid,
-    greenery: ['park', 'courtyard', 'street-trees'],
+    greenery: GREEN_FORMS.grid,
   },
 };

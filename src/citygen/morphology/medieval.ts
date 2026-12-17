@@ -724,6 +724,8 @@ export const medieval: Morphology = {
       return out;
     },
     ...PARKING_PRESETS.medieval,
+    // TASK-564 (lead): TASK-561's medieval forms and these both give 22 trees a km² against the
+    // references' 56-264, so these stay; trees are medieval's one measure out of range.
     greenery: ['garden', 'square', 'yard-trees'],
   },
 };
