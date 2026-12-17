@@ -82,17 +82,15 @@ export interface CellLayout {
   inPenalty: Float64Array;
   /** The cells holding restricted roads, by zone. */
   zoneCells: Map<number, number[]>;
-  /** The tables by link costs. */
+  /** The tables by link costs, once worked out; before that, the version asked and how often. */
   tables: WeakMap<LinkCosts, Tables>;
+  asks: WeakMap<LinkCosts, { version: number; uses: number }>;
 }
 
 export interface Tables {
   /** The link costs' version the tables hold, and the times they were worked out from. */
   version: number;
   times: Float64Array | null;
-  /** The version asked, and how many times. */
-  asked: number;
-  uses: number;
   /** Least costs entry to exit at factor 1 (Infinity: none inside the cell). */
   table: Float64Array;
   /** Per entry, each road's predecessor on its least-cost way from the entry (local indices). */
@@ -196,6 +194,7 @@ function buildLayout(
     inPenalty,
     zoneCells,
     tables: new WeakMap(),
+    asks: new WeakMap(),
   };
 }
 
@@ -348,8 +347,6 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
       tables = {
         version: -1,
         times: null,
-        asked: -1,
-        uses: 0,
         table: new Float64Array(layout.tableStart[layout.cellCount]!),
         tree: largest < 0xffff ? new Uint16Array(treeSize) : new Int32Array(treeSize),
         toExit: new Float64Array(layout.toExitStart[layout.cellCount]!),
@@ -428,14 +425,18 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
       search(cell[from]!);
       search(cell[to]!);
       for (const zone of near) for (const c of layout.zoneCells.get(zone) ?? []) search(c);
-      let tables: Tables | null = tablesOf(layout, costs);
-      if (tables.version !== costs.version || !tables.times) {
-        if (tables.asked !== costs.version) {
-          tables.asked = costs.version;
-          tables.uses = 0;
+      let tables = layout.tables.get(costs) ?? null;
+      if (tables?.version !== costs.version) {
+        let ask = layout.asks.get(costs);
+        if (!ask) layout.asks.set(costs, (ask = { version: costs.version, uses: 0 }));
+        if (ask.version !== costs.version) {
+          ask.version = costs.version;
+          ask.uses = 0;
         }
-        if (++tables.uses >= USES_BEFORE_TABLES) refresh(layout, costs, times);
-        else tables = null;
+        if (++ask.uses >= USES_BEFORE_TABLES) {
+          refresh(layout, costs, times);
+          tables = layout.tables.get(costs)!;
+        } else tables = null;
       }
       const { noise, seed } = request;
       return {
