@@ -346,7 +346,7 @@ export const ukTerrace: Morphology = {
     outriggerDepth: 5.5,
     outriggerWidth: 2.9,
     cornerShops: 0.25,
-    works: 0.15,
+    works: 0.3,
   },
   styles: {
     townhouse: {
@@ -396,11 +396,14 @@ export const ukTerrace: Morphology = {
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
         // A small block among the terraces is a works, a depot or a board school, built over.
-        const area = signedArea(b.lot);
+        // (Compact blocks only: a strip between a terrace street and an alley stays houses.)
+        const area = signedArea(b.lot),
+          width = minWidth(b.lot);
         if (
           area >= WORKS_M2[0] &&
           area <= WORKS_M2[1] &&
-          minWidth(b.lot) >= 2 * MIN_BUILDING_WIDTH_M &&
+          width >= 2 * MIN_BUILDING_WIDTH_M &&
+          area <= 3 * width * width &&
           ctx.random(`works:${b.id}`).next() < p.works!
         )
           return { use: 'perimeter', subdivision: { kind: 'whole' } };
