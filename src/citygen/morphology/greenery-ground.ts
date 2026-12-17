@@ -89,14 +89,22 @@ export class Index<T> {
 
 /** What a tree keeps clear of: buildings, parking and its drives, playgrounds and pools, other
  * trees by both crowns. `clear(p, r)` for a crown of radius `r` at `p`. */
+const PIT_REACH_M = 2;
+
 export class Clearance {
   private rings = new Index<{ ring: Point[]; margin: number }>();
   private segments = new Index<{ a: Point; b: Point; half: number }>();
   private trees = new Index<{ p: Point; r: number }>(16);
+  private pits = new Index<{ ring: Point[]; margin: number }>();
   /** The trees accepted so far. */
   count = 0;
   ring(ring: Point[], margin = 0) {
     this.rings.add({ ring, margin }, boxOf(ring));
+  }
+  /** A ring the trunk keeps `margin` off, whatever its crown (a kerb band: a crown may reach over
+   * the bays, the trunk stands in the sidewalk). */
+  trunk(ring: Point[], margin: number) {
+    this.pits.add({ ring, margin }, boxOf(ring));
   }
   segment(a: Point, b: Point, half: number) {
     const box = boxOf([a, b]);
@@ -116,6 +124,8 @@ export class Clearance {
     for (const s of this.segments.near(p, r))
       if (pointSegment(p, s.a, s.b) < s.half + r) return false;
     for (const t of this.trees.near(p, r + 8)) if (dist(p, t.p) < r + t.r) return false;
+    for (const { ring, margin } of this.pits.near(p, PIT_REACH_M))
+      if (inside(p, ring) || ringSegment(ring, p, p) < margin) return false;
     return true;
   }
   tree(p: Point, r: number) {
@@ -323,14 +333,20 @@ export function plotContents(layout: Layout) {
 
 /** Drives as segments with their half width: a parking area's access, mouth to entry to end. */
 export function drives(layout: Layout): { a: Point; b: Point; half: number }[] {
-  return (layout.parking ?? []).flatMap((p) =>
-    p.access
-      ? [
-          { a: p.access.mouth, b: p.access.entry, half: 3 },
-          { a: p.access.entry, b: p.access.end, half: 3 },
-        ]
-      : [],
-  );
+  return (layout.parking ?? []).flatMap((p) => {
+    const out: { a: Point; b: Point; half: number }[] = [];
+    if (p.access)
+      out.push(
+        { a: p.access.mouth, b: p.access.entry, half: 3 },
+        { a: p.access.entry, b: p.access.end, half: 3 },
+      );
+    // TASK-560's drive, two-way (6 m), from its mouth on the street.
+    if (p.drive) {
+      const line = [layout.network.points[p.drive.mouth]!, ...p.drive.line.slice(1)];
+      for (let k = 1; k < line.length; k++) out.push({ a: line[k - 1]!, b: line[k]!, half: 3 });
+    }
+    return out;
+  });
 }
 
 /** A rectangle `w` × `h` inside `ring`, along its oriented box, clear of `keep` by `gapM`: tried

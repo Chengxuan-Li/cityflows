@@ -130,8 +130,16 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
       if (dist(t.p, n) < JUNCTION_CLEAR_M + t.r - 1e-6)
         out.push(`${at}: in a junction's clearance`);
     for (const p of parking)
-      if (inside(t.p, p.ring) || ringSegment(p.ring, t.p, t.p) < t.r - 1e-6)
+      if (p.kerb) {
+        // A kerb band (TASK-560): the trunk in the sidewalk, the crown may overhang the bays.
+        if (inside(t.p, p.ring) || ringSegment(p.ring, t.p, t.p) < 0.75 - 1e-6)
+          out.push(`${at}: trunk on kerb bays`);
+      } else if (inside(t.p, p.ring) || ringSegment(p.ring, t.p, t.p) < t.r - 1e-6)
         out.push(`${at}: crown over a parking area`);
+    for (const p of parking)
+      for (const st of p.structures ?? [])
+        if (inside(t.p, st.ring) || ringSegment(st.ring, t.p, t.p) < t.r - 1e-6)
+          out.push(`${at}: crown over a car park building`);
     const lot = layout.blocks.find((b) => b.lot && inside(t.p, b.lot))?.lot;
     if (t.street) {
       if (lot) out.push(`${at}: a street tree inside a lot`);
@@ -222,10 +230,14 @@ test('sprawl gardens: front and back lawns, one to three trees a lot, a tree off
   const houses = new Set(g.buildings.filter((b) => b.role === 'house').map((b) => b.plot)).size;
   expect(count).toBeGreaterThan(houses);
   expect(count).toBeLessThanOrEqual(3 * houses);
-  // The mall's car park gets a planted edge.
+  // The mall's car park is planted: TASK-560's island trees, and ours in any strip it leaves.
   const lotTrees = GREENERY['lot-trees'](ctx, layout);
-  if (g.parking.length)
-    expect(lotTrees.reduce((s, x) => s + x.points!.length, 0)).toBeGreaterThan(0);
+  const lots = g.parking.filter((p) => p.form === 'surface-lot');
+  if (lots.length)
+    expect(
+      lotTrees.reduce((s, x) => s + x.points!.length, 0) +
+        lots.reduce((s, p) => s + (p.trees?.length ?? 0), 0),
+    ).toBeGreaterThan(0);
 });
 
 /** A square of local streets round one block, `side` metres a side. */

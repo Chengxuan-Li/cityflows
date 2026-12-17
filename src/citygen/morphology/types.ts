@@ -63,7 +63,10 @@ export interface Block {
   use: BlockUse;
 }
 
-export type BlockUse = 'perimeter' | 'square' | 'park' | 'church' | 'commercial' | 'open' | 'none';
+/** TASK-560: `parking`, a block given over to car parks: its plots, left without buildings, are
+ * the parking stage's sites (`ParkingRules.sites`). */
+export type BlockUse =
+  'perimeter' | 'square' | 'park' | 'church' | 'commercial' | 'open' | 'parking' | 'none';
 
 /** How a block's lot is divided (`parcels.ts`). */
 export type Subdivision =
@@ -131,16 +134,74 @@ export interface Footprint {
   tags: Tags;
 }
 
-export type ParkingForm = 'surface-lot' | 'on-street' | 'driveway' | 'garage' | 'underground';
+/**
+ * TASK-560: the parking forms (`parking.ts`). `surface-lot`: a car park of bays along aisles, on a
+ * shop's plot or a site; `on-street`: bays along the kerb, tagged on the streets; `driveway`: a
+ * house's paved pad in front of its garage, or a one-car pad; `garage`: a garage court, rows of
+ * lock-ups facing a forecourt; `multistorey`: a car park building; `underground`: a basement car
+ * park under a block of flats, entered by a ramp from the street; `coin`: a small pay lot on a
+ * vacant plot (Japan).
+ */
+export type ParkingForm =
+  'surface-lot' | 'on-street' | 'driveway' | 'garage' | 'multistorey' | 'underground' | 'coin';
+
+/** The forms that take a site: a plot of a block zoned `parking`, or a plot left vacant. */
+export type SiteForm = 'surface-lot' | 'garage' | 'multistorey' | 'coin';
+
+/** Bays along the kerb, by street role; `none` tags the street `parking:both=no`. */
+export type KerbLayout = 'parallel' | 'angled' | 'perpendicular' | 'none';
+
+/** TASK-560: how a morphology parks its cars; every field optional (defaults in `parking.ts`). */
+export interface ParkingRules {
+  /** Kerb parking by street role. A role left out is not tagged: the importer's own reading
+   * (parallel bays both sides of a residential street). A layout that the role's clearance has
+   * no room for steps down to one that fits (perpendicular, angled, parallel, none). */
+  onStreet?: Partial<Record<StreetRole, KerbLayout>>;
+  /** Weights of the forms a site takes, among the listed forms; the first that fits wins. */
+  sites?: Partial<Record<SiteForm, number>>;
+  /** Share of vacant plots (in blocks not zoned `parking`) that become sites; default 0. */
+  vacant?: number;
+  /** Share of houses without a garage that get a pad; one with a garage always gets one. */
+  driveways?: number;
+  /** Share of blocks of flats with an underground car park. */
+  underground?: number;
+  /** A tree island every so many bays along a surface lot's outer rows; 0 for none. */
+  treeEvery?: number;
+  /** Storeys of a multistorey car park, least and most. */
+  storeys?: readonly [number, number];
+}
 
 export interface ParkingArea {
   form: ParkingForm;
+  /** The ground it covers: the lot, the pad, the court, the car park's footprint, the basement
+   * (under its building), the kerb band. */
   ring: Point[];
-  /** The block and plot it serves. */
+  /** The plot it serves; -1 for kerb parking. */
   plot: number;
-  /** A drive from a street point to the lot, and its aisle: written as service roads. */
+  /** Phase 1's drive and single aisle (still written as before; TASK-560's forms use `drive` and
+   * `aisles`). */
   access?: { street: number; mouth: Point; entry: Point; end: Point };
   rules: string[];
+  /** TASK-560: the OSM tags of `ring`; absent for kerb bands (their street carries the tags). */
+  tags?: Tags;
+  /** The bays as laid out, for the plan and the tests (the importer lays its own by its rules). */
+  bays?: Point[][];
+  /** Spaces it offers (`capacity`). */
+  spaces?: number;
+  /** The drive from the street: `mouth` is a point of `Network.points` on street `street`, the
+   * line runs from it to the lot's aisle, the court's end or the car park's entrance. */
+  drive?: { street: number; mouth: number; line: Point[] };
+  /** Parking aisles (`service=parking_aisle`); they meet each other and the drive at shared
+   * points (compared by value). */
+  aisles?: Point[][];
+  /** `amenity=parking_entrance` at the drive's end, for a building's car park. */
+  entrance?: Point;
+  /** Buildings of the car park: the garage rows, the multistorey. */
+  structures?: { ring: Point[]; tags: Tags }[];
+  /** Trees on the lot's islands. */
+  trees?: Point[];
+  /** For kerb bands: the street, its side (left of its node order) and the layout. */
+  kerb?: { street: number; side: 'left' | 'right'; layout: Exclude<KerbLayout, 'none'> };
 }
 
 /** TASK-561: `communal` is the open ground round apartment blocks on their own plot; `lot-trees`
@@ -172,8 +233,7 @@ export interface Layout {
   buildings: Omit<Footprint, 'tags'>[];
   /** Each block's yard: the ground its perimeter plots leave inside. */
   yards: (Point[] | null)[];
-  /** TASK-561: the parking stage's areas, for the greenery stage (trees off bays and drives, round
-   * lots); set by `generate` once parking is placed. */
+  /** TASK-560: the parking placed so far (the parking stage fills it; greenery may read it). */
   parking?: ParkingArea[];
 }
 
@@ -298,5 +358,7 @@ export interface MorphologyBuild {
   /** The footprints on one plot, inside it; `nextId` numbers them. */
   footprints(ctx: Context, plot: Plot, block: Block): Omit<Footprint, 'id' | 'tags'>[];
   parking: ParkingForm[];
+  /** TASK-560: the parking forms' rules; defaults in `parking.ts`. */
+  parkingRules?: ParkingRules;
   greenery: GreeneryForm[];
 }

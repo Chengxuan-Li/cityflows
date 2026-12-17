@@ -9,6 +9,7 @@ import {
   left,
   orientedBox,
   overlapArea,
+  pointPolyline,
   ringSegment,
   scale,
   signedArea,
@@ -99,6 +100,9 @@ interface Site {
   contents: ReturnType<typeof plotContents>;
   half: number;
   bands: Map<number, GardenBand[]>;
+  /** TASK-560's kerb bands: the outer edge of each street side's bays from the centre line, by
+   * `${street}|${side}` (1 left of the node order, -1 right). */
+  kerbOuter: Map<string, number>;
 }
 
 const sites = new WeakMap<Layout, Site>();
@@ -109,10 +113,24 @@ function site(ctx: Context, layout: Layout): Site {
   if (known) return known;
   const clearance = new Clearance();
   const contents = plotContents(layout);
-  for (const b of layout.buildings) clearance.ring(b.ring, BUILDING_MARGIN_M);
-  for (const p of layout.parking ?? []) clearance.ring(p.ring, 0.3);
-  for (const d of drives(layout)) clearance.segment(d.a, d.b, d.half);
   const { points, streets } = layout.network;
+  const parking = layout.parking ?? [];
+  for (const b of layout.buildings) clearance.ring(b.ring, BUILDING_MARGIN_M);
+  // TASK-560: bays, pads, courts and car park buildings keep crowns off; a kerb band keeps only
+  // the trunk off (a street tree's crown overhangs the parked cars); the lot's island trees stand.
+  const kerbOuter = new Map<string, number>();
+  for (const p of parking) {
+    if (p.kerb) {
+      clearance.trunk(p.ring, 0.75);
+      const line = streets[p.kerb.street]!.nodes.map((k) => points[k]!);
+      const outer = Math.max(...p.ring.map((q) => pointPolyline(q, line)));
+      const key = `${p.kerb.street}|${p.kerb.side === 'left' ? 1 : -1}`;
+      kerbOuter.set(key, Math.max(kerbOuter.get(key) ?? 0, outer));
+    } else clearance.ring(p.ring, 0.3);
+    for (const st of p.structures ?? []) clearance.ring(st.ring, BUILDING_MARGIN_M);
+    for (const t of p.trees ?? []) clearance.tree(t, 1.2);
+  }
+  for (const d of drives(layout)) clearance.segment(d.a, d.b, d.half);
   const uses = new Map<number, number>();
   for (const s of streets)
     for (const [k, id] of s.nodes.entries())
@@ -121,8 +139,13 @@ function site(ctx: Context, layout: Layout): Site {
   // it. A drive's mouth, its entry and its end are nodes too.
   const nodes: Point[] = [...uses].filter(([, n]) => n !== 2).map(([id]) => points[id]!);
   for (const s of streets) for (const id of [s.nodes[0]!, s.nodes.at(-1)!]) nodes.push(points[id]!);
-  for (const p of layout.parking ?? [])
+  for (const p of parking) {
     if (p.access) nodes.push(p.access.mouth, p.access.entry, p.access.end);
+    // TASK-560's drives, aisles and entrances are ways and nodes the importer compiles.
+    if (p.drive) nodes.push(points[p.drive.mouth]!, ...p.drive.line);
+    for (const aisle of p.aisles ?? []) nodes.push(aisle[0]!, aisle.at(-1)!);
+    if (p.entrance) nodes.push(p.entrance);
+  }
   // A street through a wall: the importer makes a gate's node where they cross; and where a street
   // leaves the plan's bounds (`generate`: the area and 40 m), it is cut, an end.
   const b = ctx.sizeM / 2 + 40;
@@ -153,8 +176,10 @@ function site(ctx: Context, layout: Layout): Site {
   for (const b of layout.blocks) if (b.lot) lots.add(b.lot, boxOf(b.lot));
   const driven = new Index<Point[]>();
   for (const b of layout.buildings) if (b.role === 'garage') driven.add(b.ring, boxOf(b.ring));
-  for (const p of layout.parking ?? [])
-    if (p.form !== 'underground') driven.add(p.ring, boxOf(p.ring));
+  for (const p of parking) {
+    if (p.form !== 'underground' && !p.kerb) driven.add(p.ring, boxOf(p.ring));
+    for (const st of p.structures ?? []) driven.add(st.ring, boxOf(st.ring));
+  }
   const s: Site = {
     profile: profileOf(ctx.options.morphology, ctx.params),
     clearance,
@@ -163,6 +188,7 @@ function site(ctx: Context, layout: Layout): Site {
     contents,
     half: ctx.sizeM / 2 + 30,
     bands: new Map(),
+    kerbOuter,
   };
   sites.set(layout, s);
   return s;
@@ -280,9 +306,18 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
       Math.max(kerb + PARKING_LANE_M + 0.5, kerb + r + 0.25),
       clearance - r - 0.25,
     );
-    const rows = [d1];
-    const d2 = d1 + Math.max(2 * r + 0.5, 4);
-    if (d2 <= clearance - r - 0.25) rows.push(d2);
+    // Beyond the bays of a kerb band, the trunk in the sidewalk (TASK-560); none where the crown
+    // would then pass the lot line.
+    const rowsOf = (side: number) => {
+      const bays = s.kerbOuter.get(`${i}|${side}`);
+      const first = bays === undefined ? d1 : Math.max(d1, bays + 0.75);
+      if (first > clearance - r - 0.25 + 1e-9) return [];
+      const rows = [first];
+      const d2 = first + Math.max(2 * r + 0.5, 4);
+      if (d2 <= clearance - r - 0.25) rows.push(d2);
+      return rows;
+    };
+    const rows = new Map([1, -1].map((side) => [side, rowsOf(side)]));
     const tags = treeTags(id, size, 'avenue');
     const green: Green = { form: 'street-trees', points: [], block: -1, tags };
     const line = street.nodes.map((k) => points[k]!);
@@ -296,7 +331,7 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
       for (let t = carry; t < l; t += spacingM) {
         const p = add(a, u, t);
         for (const side of [1, -1])
-          for (const d of rows) {
+          for (const d of rows.get(side)!) {
             const q = add(p, n, side * d);
             if (Math.abs(q.x) > s.half || Math.abs(q.y) > s.half) continue;
             // Outside every lot, the crown at most to the lot line.
@@ -685,7 +720,7 @@ function lotTrees(ctx: Context, layout: Layout): Green[] {
   const { mix, spacingM } = s.profile.lot;
   const planting = new Planting('lot-trees');
   for (const [i, lot] of (layout.parking ?? []).entries()) {
-    if (lot.form === 'underground' || lot.form === 'on-street') continue;
+    if (lot.form !== 'surface-lot') continue;
     const plot = layout.plots[lot.plot];
     if (!plot) continue;
     const random = ctx.random(`lot-trees:${i}`);

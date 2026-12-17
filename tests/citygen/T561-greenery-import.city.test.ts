@@ -13,8 +13,9 @@ import { limit } from '../timeouts';
 
 // TASK-561: the generated greenery shows in the app. Every tree arrives as a context tree with its
 // height, crown and leaf type; every garden, lawn, courtyard, park and playground as a green area;
-// and the renderer's own clearance (render/vegetation.ts) keeps every tree but those at the
-// entrance of a garage the importer adds by itself (TASK-102), which the generator cannot see.
+// and the renderer's own clearance (render/vegetation.ts) keeps every tree but those at an
+// entrance the importer infers (TASK-102 garages, TASK-560 driveway pads), which the generator
+// cannot place, and TASK-560's own island trees.
 
 const OPTIONS = { importerVersion: '1', context: true, terrain: false } as const;
 /** Tags the importer reads as green areas (importers/osm/context.ts). */
@@ -31,8 +32,15 @@ test.each(builtMorphologies().map((m) => m.id))(
     const features = result.city.context?.features ?? [];
     const trees = features.filter((f) => f.kind === 'point' && f.class === 'tree');
     const generated = g.greenery.reduce((s, x) => s + (x.points?.length ?? 0), 0);
-    expect(trees.length).toBe(generated);
-    for (const t of trees)
+    // TASK-560's car park island trees are the parking stage's, written by it.
+    // The city's y runs south, the plan's north.
+    const key = (p: { x: number; y: number }) => `${Math.round(p.x)},${Math.round(p.y)}`;
+    const islands = g.parking.flatMap((p) => p.trees ?? []);
+    expect(trees.length).toBe(generated + islands.length);
+    const island = new Set(islands.map((p) => key({ x: p.x, y: -p.y })));
+    const ours = trees.filter((t) => t.kind === 'point' && !island.has(key(t.pos)));
+    expect(ours.length).toBe(generated);
+    for (const t of ours)
       if (t.kind === 'point') {
         expect(t.heightM).toBeGreaterThan(0);
         expect(t.crownM).toBeGreaterThan(0);
@@ -49,9 +57,11 @@ test.each(builtMorphologies().map((m) => m.id))(
     if (!compiled.ok) return;
     const city = compiled.compiled;
     const clear = vegetationClearance(city, treeContext(result.city));
-    // The importer's own garages' entrances: the renderer keeps a road's width and 4 m round each.
+    // The entrances the importer infers (its own garages, TASK-102; the way into a house's
+    // driveway pad, TASK-560): the renderer keeps a road's width and 4 m round each, the trees
+    // there stay mapped but are not drawn.
     const entrances = city.connectors
-      .filter((c) => c.parking !== undefined && city.parking[c.parking]!.kind !== 'roadside')
+      .filter((c) => c.parking === undefined || city.parking[c.parking]!.kind !== 'roadside')
       .map((c) => {
         const lane = city.lanes[c.lane]!;
         const road = city.roads[lane.road]!;
@@ -66,6 +76,7 @@ test.each(builtMorphologies().map((m) => m.id))(
     const unexplained = lost.filter(
       (t) =>
         t.kind === 'point' &&
+        !island.has(key(t.pos)) &&
         !entrances.some((e) => distance(e.at, t.pos) < e.radius + (t.crownM ?? 4) / 2 + 0.5),
     );
     expect(unexplained.map((t) => (t.kind === 'point' ? t.pos : null))).toEqual([]);

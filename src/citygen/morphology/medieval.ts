@@ -16,6 +16,7 @@ import { namer } from './network';
 import { pseudoAngle } from '../streets';
 import type { Morphology, NetworkStreet, StreetRole, Zoning } from './types';
 import { relax, voronoiCells } from './voronoi';
+import { PARKING_PRESETS } from './parking-presets';
 
 /**
  * TASK-556: the medieval town. An oval town inside a wall; its streets are the edges of the
@@ -417,7 +418,7 @@ export const medieval: Morphology = {
       }
       return out;
     },
-    parking: [],
+    ...PARKING_PRESETS.medieval,
     greenery: GREEN_FORMS.medieval,
   },
 };

@@ -6,6 +6,7 @@ import { GREENERY } from './greenery';
 import { blocksOf, streetTags } from './network';
 import { subdivide } from './parcels';
 import { PARKING } from './parking';
+import { streetParkingTags, writeParking } from './parking-osm';
 import { morphologies } from './registry';
 import { styleTags } from './style';
 import type {
@@ -82,8 +83,6 @@ export function generate(options: GenerateOptions): Generated {
     }
   const layout: Layout = { network, blocks, plots, buildings, yards };
   const parking = m.build.parking.flatMap((form) => PARKING[form](ctx, layout));
-  // TASK-561: greenery keeps its trees off the bays and drives, and plants round the lots.
-  layout.parking = parking;
   const greenery = m.build.greenery.flatMap((form) => GREENERY[form](ctx, layout));
   const styled: Footprint[] = buildings.map((b) => ({
     ...b,
@@ -141,10 +140,11 @@ export function generatedXml(g: Generated): string {
     const refs = r.map((p) => node(p));
     return [...refs, refs[0]!];
   };
-  for (const s of streets)
+  const kerbs = streetParkingTags(g);
+  for (const [k, s] of streets.entries())
     way(
       s.nodes.map((i) => ids.get(i)!),
-      streetTags(s.role, s.name, g.country),
+      [...streetTags(s.role, s.name, g.country), ...kerbs[k]!],
       s.role === 'arterial' || s.role === 'collector' ? s.role : 'local',
     );
   for (const wall of g.network.walls ?? [])
@@ -152,42 +152,8 @@ export function generatedXml(g: Generated): string {
       wall.map((p) => node(p)),
       [['barrier', 'city_wall']],
     );
-  for (const lot of g.parking) {
-    if (lot.access) {
-      const mouth = g.network.points.findIndex((p) => p === lot.access!.mouth);
-      const entry = node(lot.access.entry);
-      way(
-        [ids.get(mouth)!, entry],
-        [
-          ['highway', 'service'],
-          ['lanes', '2'],
-          ['lanes:forward', '1'],
-          ['lanes:backward', '1'],
-          ['oneway', 'no'],
-          ['maxspeed', g.country === 'de' ? '20' : '10 mph'],
-          ['sidewalk', 'no'],
-        ],
-        'aisle',
-      );
-      way(
-        [entry, node(lot.access.end)],
-        [
-          ['highway', 'service'],
-          ['service', 'parking_aisle'],
-          ['lanes', '2'],
-          ['lanes:forward', '1'],
-          ['lanes:backward', '1'],
-          ['oneway', 'no'],
-        ],
-        'aisle',
-      );
-    }
-    way(ring(lot.ring), [
-      ['amenity', 'parking'],
-      ['parking', 'surface'],
-      ['access', 'customers'],
-    ]);
-  }
+  // TASK-560: drives, aisles, lots, car park buildings and entrances (`parking-osm.ts`).
+  writeParking(g, { node, way, point: (i) => ids.get(i)! });
   for (const block of g.blocks) {
     if (!block.lot) continue;
     const landuse =

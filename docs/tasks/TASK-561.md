@@ -13,8 +13,8 @@ geometry clean, with species and sizes the renderer draws, and amounts set from 
   clearance index), `greenery-species.ts` (species, tags, per-morphology profiles and default forms).
 - `types.ts`, additive: `GreeneryForm` gains `communal` and `lot-trees`; `Layout.parking?` (the parking stage's
   areas).
-- Wiring: `generate.ts` hands parking to the greenery stage (one line); `grid.ts`, `medieval.ts`, `sprawl.ts` list
-  `GREEN_FORMS.<id>`.
+- Wiring: `grid.ts`, `medieval.ts`, `sprawl.ts` list `GREEN_FORMS.<id>`. The parking stage (TASK-560) fills
+  `Layout.parking` before greenery runs; greenery reads it.
 - `tests/citygen/T561-greenery.test.ts`, `tests/citygen/T561-greenery-import.city.test.ts`.
 
 ## Out of scope
@@ -27,16 +27,18 @@ geometry clean, with species and sizes the renderer draws, and amounts set from 
 
 | Form | What it plants |
 | --- | --- |
-| `street-trees` | A row each side of each lined street, one species a street; the trunk at the sidewalk edge of the 2 m parking lane, the crown held between the carriageway (the importer's: 3.5 m lanes on classified roads, 3 m else) and the lot line; a second row where the sidewalk holds one; a row down a median (a face too narrow for a lot) wide enough. None within 15 m plus the crown of a junction, a street's end, a wall gate, the plan's cut edge or a drive's nodes (the renderer's rule, and the sight triangle); none before a garage or parking area (its drive). |
+| `street-trees` | A row each side of each lined street, one species a street; the trunk at the sidewalk edge of the 2 m parking lane, the crown held between the carriageway (the importer's: 3.5 m lanes on classified roads, 3 m else) and the lot line; a second row where the sidewalk holds one; a row down a median (a face too narrow for a lot) wide enough. None within 15 m plus the crown of a junction, a street's end, a wall gate, the plan's cut edge or a drive's nodes (the renderer's rule, and the sight triangle); none before a garage, a driveway pad or a car park (its drive). Beyond TASK-560's kerb bands: the trunk 0.75 m outside the bays (the crown may overhang the cars), none where the crown would then pass the lot line. |
 | `garden` | A house plot's front and rear gardens: the plot cut across at its buildings' nearest and farthest points from the street front, split round a drive or parking area; with `yards: 'garden'` the block's yard less any sliver of a plot. Only the profile's `share` is written as areas. |
 | `yard-trees` | The profile's trees a house plot, rear gardens first. |
 | `courtyard` | In the profile's share of blocks the yard and the apartment plots' rear strips, merged, as a garden with trees and a playground when large; the rest paved, a tree in a few. |
 | `park` | Park blocks as `leisure=park`, a playground in a large one, a row a crown and a metre inside the edge; the renderer fills the inside (one tree per 300 m²). |
 | `square` | Paved; rows along the long sides of a wide square, the middle open for the market; else one landmark tree. |
 | `communal` | Apartment plots that are not perimeter strips: the plot less its buildings (2 m apron) and parking (1 m), split through each building so no piece keeps a hole; trees, a playground, a pool (gated). Open blocks without plots whole. |
-| `lot-trees` | Trees a crown and half a metre outside each side of a surface lot, on its plot: the planted strip, and an island between two lots that leave room. |
+| `lot-trees` | Trees a crown and half a metre outside each side of a surface lot, on its plot, where the lot leaves a strip (TASK-560's lots mostly fill their plot and plant their own islands). |
 
-Every tree keeps its crown off buildings (and 0.5 m), carriageways, parking and drives, playgrounds and pools,
+Every tree keeps its crown off buildings (and 0.5 m), carriageways, TASK-560's lots, driveway pads, garage courts
+and car park buildings, its drives (6 m) and the 15 m round each of their nodes and entrances, playgrounds and pools,
+TASK-560's island trees,
 and every other tree; a tree off the street keeps its crown inside its block's lot. Forms share one clearance
 per layout, in the morphology's order. Every area is a simple ring inside its lot, off the buildings and parking.
 
@@ -57,9 +59,11 @@ exception), so a profile writes as areas only the share its references map, and 
 
 | Morphology | Green share, generated | Target (refs) | Trees /km², generated | Target (refs) | Held |
 | --- | --- | --- | --- | --- | --- |
-| grid | 0.084-0.124 | 0-0.192 (Manhattan 0.092, Portland 0.022, Philadelphia 0.021) | 475-733 | 38-922 (Manhattan 737) | both |
-| medieval | 0.004-0.012 | 0-0.122 (Regensburg 0.012, Siena 0.022) | 131-247 | 56-264 (Regensburg 212) | both |
-| sprawl | 0-0.019 | 0-0.201 (Plano 0.101, west Plano 0) | 1,043-1,262 | 0-134 (Plano 107, west Plano 0) | green only |
+| grid | 0.084-0.124 | 0-0.192 (Manhattan 0.092, Portland 0.022, Philadelphia 0.021) | 439-672 | 38-922 (Manhattan 737) | both |
+| medieval | 0.006-0.014 | 0-0.122 (Regensburg 0.012, Siena 0.022) | 131-247 | 56-264 (Regensburg 212) | both |
+| sprawl | 0-0.019 | 0-0.201 (Plano 0.101, west Plano 0) | 1,015-1,237 | 0-134 (Plano 107, west Plano 0) | green only |
+
+Measured with TASK-560's parking merged: its kerb bands, pads and drives take some street trees.
 
 Sprawl's references map none of their garden trees (west Plano no tree at all), so its trees are researched: a
 street tree every 18 m on 60 % of the streets (Plano's landscape code asks one a lot) and one to three a yard; a
@@ -73,8 +77,8 @@ researched); their owners measure them once built.
 - Unit: every built morphology over seeds 1-8, and every form under every profile with parking wired, keeps the
   invariants above; deterministic; communal grounds and a median on synthetic layouts.
 - City tier: every generated tree imports with its size and leaf type; every green ring imports green; the
-  renderer's own clearance keeps every tree but those at the entrance of a garage the importer adds by itself
-  (TASK-102, at most 6 %); green share (and trees for grid and medieval) in the target range, seeds 1-3.
+  renderer's own clearance keeps every tree but those at an entrance the importer infers (its own garages,
+  TASK-102; the way into a driveway pad, TASK-560), at most 6 % with TASK-560's island trees; green share (and trees for grid and medieval) in the target range, seeds 1-3.
 
 ## Parked and open
 

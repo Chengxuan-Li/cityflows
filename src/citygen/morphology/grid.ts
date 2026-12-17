@@ -3,6 +3,7 @@ import { attached, detached } from './footprints';
 import { namer } from './network';
 import type { Point } from './geometry';
 import type { Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
+import { PARKING_PRESETS } from './parking-presets';
 
 /**
  * TASK-556: the orthogonal grid. Straight streets a block length apart one way and a block width
@@ -213,7 +214,7 @@ export const grid: Morphology = {
         random,
       );
     },
-    parking: [],
+    ...PARKING_PRESETS.grid,
     greenery: GREEN_FORMS.grid,
   },
 };

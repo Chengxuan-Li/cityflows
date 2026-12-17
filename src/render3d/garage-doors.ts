@@ -11,9 +11,10 @@ import {
 import { pointInPolygon, segmentDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { buildingSeed } from '../render/lighting';
+import type { City, ContextFeature } from '../schema';
 import type { RoofSource } from './context';
 import { facadeHash } from './facade-style';
-import type { RoofRegion } from './roof-finish';
+import { roofRegion, type RoofRegion } from './roof-finish';
 import { Batch } from './rooftops';
 
 // TASK-552: garage doors in the Model city. A garage's door is where a car drives in: on a straight
@@ -41,6 +42,11 @@ export interface GarageDoor {
   kind: GarageDoorKind;
   colour: number;
 }
+
+/** TASK-555: how far from the centre of the Model city's extras doors are built: as far as the
+ * guessed roofs (TASK-552 stopped at the balconies' 400 m). Some 250 doors in Munich, three
+ * instanced draws; see docs/tasks/TASK-555.md for the cost. */
+export const garageDoorRadiusM = 1500;
 
 /** A bay along a door wall, and the depth a car needs behind it. */
 export const garageBayM = 2.6;
@@ -141,16 +147,36 @@ export function garageDoorPlan(
     x: w.a.x + ((w.b.x - w.a.x) * u) / w.length + w.out.x * outM,
     y: w.a.y + ((w.b.y - w.a.y) * u) / w.length + w.out.y * outM,
   });
-  const walls = straightWalls(ring).filter(
+  // A door wants a car's length of garage straight behind it (TASK-555: an L's wing, not the
+  // whole outline) and room to open.
+  const closed = closedRing(ring);
+  const all = straightWalls(ring);
+  const walls = all.filter(
     (w) =>
       w.bays >= 1 &&
       w.depth >= garageDepthM &&
-      doorsOn(w).every(({ u }) => !blocked(at(w, u, 0.4))),
+      doorsOn(w).every(
+        ({ u }) => !blocked(at(w, u, 0.4)) && reachIn(closed, at(w, u, 0), w.out) >= garageDepthM,
+      ),
   );
   if (!walls.length) return [];
-  // A row: the wall with the most bays. Then the one nearest the access (within half a metre is a
-  // tie), then the deeper, then the first.
   const near = walls.map((w) => access(at(w, w.length / 2, 1)));
+  // TASK-555: an L-shaped or irregular row (more than four walls) has doors along every wall that
+  // faces the access (its middle, a metre out, at least 1.5 m nearer the access than 3 m in),
+  // the longest first: a door whose garage (its width, 4 m deep) would cross one already placed is
+  // left out, so a thin row takes no doors on its far side and its ends none into its end bays.
+  const facing =
+    row && all.length > 4
+      ? walls
+          .map((w, i) => ({ w, near: near[i]! }))
+          .filter(
+            ({ w, near }) => Number.isFinite(near) && near < access(at(w, w.length / 2, -3)) - 1.5,
+          )
+          .sort((p, q) => q.w.bays - p.w.bays || p.near - q.near)
+          .map(({ w }) => w)
+      : [];
+  // Otherwise, a row: the wall with the most bays. Then the one nearest the access (within half a
+  // metre is a tie), then the deeper, then the first.
   const order = walls
     .map((w, i) => ({ w, i, near: near[i]! }))
     .sort(
@@ -162,10 +188,10 @@ export function garageDoorPlan(
         q.w.depth - p.w.depth ||
         p.i - q.i,
     );
-  const chosen = [order[0]!.w];
+  const chosen = facing.length ? facing : [order[0]!.w];
   // Back to back: a row two garages deep has doors on the far wall as well.
   const first = chosen[0]!;
-  const back = row && first.depth >= 2 * garageDepthM + 2;
+  const back = !facing.length && row && first.depth >= 2 * garageDepthM + 2;
   const opposite = back
     ? walls.find(
         (w) => w.out.x * first.out.x + w.out.y * first.out.y < -0.98 && w.bays === first.bays,
@@ -173,19 +199,287 @@ export function garageDoorPlan(
     : undefined;
   if (opposite) chosen.push(opposite);
   const palette = colours[kind];
+  const garages: Vec2[][] = [];
+  const free = (w: Wall, u: number, widthM: number) => {
+    if (!facing.length) return true;
+    const h = widthM / 2 - 0.05;
+    const box = [
+      at(w, u - h, -0.05),
+      at(w, u + h, -0.05),
+      at(w, u + h, -garageDepthM),
+      at(w, u - h, -garageDepthM),
+    ];
+    if (garages.some((other) => overlap(box, other))) return false;
+    garages.push(box);
+    return true;
+  };
   return chosen.flatMap((w, j) =>
-    doorsOn(w).map(({ u, widthM }, k) => ({
-      a: w.a,
-      b: w.b,
-      u,
-      widthM,
-      heightM,
-      kind,
-      // A row's lock-ups each in their owner's colour; a garage's doors alike.
-      colour:
-        palette[Math.floor(facadeHash(row ? seed + 7.3 * k + 31 * j : seed, 41) * palette.length)]!,
-    })),
+    doorsOn(w)
+      .filter(({ u, widthM }) => free(w, u, widthM))
+      .map(({ u, widthM }, k) => ({
+        a: w.a,
+        b: w.b,
+        u,
+        widthM,
+        heightM,
+        kind,
+        // A row's lock-ups each in their owner's colour; a garage's doors alike.
+        colour:
+          palette[
+            Math.floor(facadeHash(row ? seed + 7.3 * k + 31 * j : seed, 41) * palette.length)
+          ]!,
+      })),
   );
+}
+
+/** Whether two convex quadrilaterals overlap (separating axes). */
+function overlap(a: readonly Vec2[], b: readonly Vec2[]) {
+  for (const poly of [a, b])
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i]!,
+        q = poly[(i + 1) % poly.length]!;
+      const n = { x: q.y - p.y, y: p.x - q.x };
+      const span = (r: readonly Vec2[]) => r.map((v) => v.x * n.x + v.y * n.y);
+      const [sa, sb] = [span(a), span(b)];
+      if (Math.max(...sa) <= Math.min(...sb) || Math.max(...sb) <= Math.min(...sa)) return false;
+    }
+  return true;
+}
+
+type Area = Extract<ContextFeature, { kind: 'area' }>;
+
+/** TASK-555: the land a garage court is not on: works, rail, shops and offices, building sites,
+ * parks, gardens and allotments, water. */
+const notGarageLand = new Set(['industrial', 'railway', 'commercial', 'retail', 'construction']);
+
+/** The smallest box round `ring` with a side along one of its edges: its short and long sides. */
+function boxOf(ring: readonly Vec2[]) {
+  let best = { area: Infinity, short: 0, long: 0, u: { x: 1, y: 0 } };
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!,
+      b = ring[i]!;
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 0.5) continue;
+    const u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+    const us = ring.map((p) => p.x * u.x + p.y * u.y),
+      vs = ring.map((p) => p.y * u.x - p.x * u.y);
+    const w = Math.max(...us) - Math.min(...us),
+      h = Math.max(...vs) - Math.min(...vs);
+    if (w * h < best.area)
+      best = {
+        area: w * h,
+        short: Math.min(w, h),
+        long: Math.max(w, h),
+        u: w >= h ? u : { x: -u.y, y: u.x },
+      };
+  }
+  return best;
+}
+
+/**
+ * TASK-555: garages the map does not call garages (`building=yes`, or no use), by their footprint
+ * and where they stand; rules, no lists (the owner's). Two shapes, both one storey at most
+ * (levels absent or 1, height absent or 4 m or less), flat-roofed or with no roof mapped, without
+ * parts or a courtyard, a near rectangle (90% of their box):
+ *
+ * - a row (`garages`): 4.8 to 6.8 m deep (a car and the door), at least four 2.6 m bays long and
+ *   at least twice as long as deep; a bungalow or a shed is squarer, a terrace or flats deeper;
+ * - lock-ups mapped one per bay (`garage`): three or more like bays side by side, each 2.3 to
+ *   3.8 m wide and 4.8 to 6.8 m deep, square to one another and sharing their walls.
+ *
+ * And for both: standing free (touching no building but a garage or the bays of their run: a
+ * shed or a wing against a house is not one), with a forecourt (6 m clear of buildings along one
+ * door side), within 60 m of a road or a car park (the city's roads include its service ways),
+ * not on works, rail, shop, office or building-site land, in a park, garden or allotment, or on
+ * water, and not beside a railway or tramway (15 m from its middle). A garden shed (smaller), a
+ * house (deeper, taller, or against its neighbours) and a works shed on industrial land stay as
+ * they are. What this misses: single and double garages mapped `building=yes` (as big as a shed or
+ * an annex), rows of two or three, rows against a house, rows mapped with a pitched roof, and
+ * garages on `landuse=garages` (the importer does not keep that land use). None in North America
+ * (the shingle region): lock-up rows are rare there, and its detached frame houses (a
+ * triple-decker, 7 by 15 m, 4 to 6 m from the next) have their footprint; in East Boston this
+ * took 149 houses for garages.
+ */
+export function unlabelledGarages(
+  features: readonly ContextFeature[],
+  roads: readonly (readonly Vec2[])[],
+  region: RoofRegion,
+): Map<Area, 'garage' | 'garages'> {
+  if (region === 'shingle') return new Map();
+  const areas = features.filter((f): f is Area => f.kind === 'area');
+  const buildings = areas.filter((f) => f.class === 'building');
+  const plain = (f: Area) =>
+    (f.sub ?? 'yes') === 'yes' &&
+    !f.parts &&
+    f.rings.length === 1 &&
+    f.minHeightM === undefined &&
+    (f.levels ?? 0) <= 1 &&
+    (f.heightM ?? 0) <= 4 &&
+    ['flat', 'skillion', undefined].includes(f.roof?.shape);
+  type Shape = { f: Area; ring: Vec2[]; box: ReturnType<typeof boxOf>; mid: Vec2 };
+  const shapes: Shape[] = [];
+  for (const f of buildings) {
+    if (!plain(f)) continue;
+    const ring = closedRing(f.rings[0]!);
+    const box = boxOf(ring);
+    if (Math.abs(signedArea(ring)) < 0.9 * box.area) continue;
+    const xs = ring.map((p) => p.x),
+      ys = ring.map((p) => p.y);
+    const mid = {
+      x: (Math.min(...xs) + Math.max(...xs)) / 2,
+      y: (Math.min(...ys) + Math.max(...ys)) / 2,
+    };
+    shapes.push({ f, ring, box, mid });
+  }
+  const deep = (d: number) => d >= 4.8 && d <= 6.8;
+  const rows = shapes.filter(
+    (s) => deep(s.box.short) && s.box.long >= Math.max(4 * garageBayM, 2 * s.box.short),
+  );
+  const bays = shapes.filter((s) => s.box.short >= 2.3 && s.box.short <= 3.8 && deep(s.box.long));
+  // Every building by its box, to find what touches what.
+  const grid = new Grid<{ f: Area; ring: Vec2[] }>();
+  for (const f of buildings) {
+    const ring = closedRing(f.rings[0]!);
+    const xs = ring.map((p) => p.x),
+      ys = ring.map((p) => p.y);
+    grid.add(
+      { x: Math.min(...xs), y: Math.min(...ys) },
+      { x: Math.max(...xs), y: Math.max(...ys) },
+      { f, ring },
+    );
+  }
+  const touching = (ring: Vec2[], other: Vec2[]) => {
+    const near = (p: Vec2, r: Vec2[]) =>
+      r.some((_, i) => i > 0 && segmentDistance(p, r[i - 1]!, r[i]!) < 0.5);
+    return ring.some((p) => near(p, other)) || other.some((p) => near(p, ring));
+  };
+  const neighbours = (s: Shape) =>
+    grid
+      .near(s.mid, Math.max(s.box.long, 8))
+      .filter((n) => n.f !== s.f && touching(s.ring, n.ring))
+      .map((n) => n.f);
+  // Runs of lock-ups: like bays (square to one another, as deep within 0.8 m) sharing walls.
+  const bayOf = new Map(bays.map((s) => [s.f, s]));
+  const run = new Map<Area, Area[]>();
+  for (const s of bays) {
+    if (run.has(s.f)) continue;
+    const members = [s.f];
+    run.set(s.f, members);
+    for (let k = 0; k < members.length; k++) {
+      const p = bayOf.get(members[k]!)!;
+      for (const n of neighbours(p)) {
+        const q = bayOf.get(n);
+        if (!q || run.has(n)) continue;
+        const square = Math.abs(p.box.u.x * q.box.u.x + p.box.u.y * q.box.u.y);
+        if (square < 0.985 && square > 0.17) continue;
+        if (Math.abs(p.box.long - q.box.long) > 0.8) continue;
+        run.set(n, members);
+        members.push(n);
+      }
+    }
+  }
+  // Land use and the access, by the footprint's middle.
+  const lands = areas.filter(
+    (f) =>
+      f.class === 'water' ||
+      f.class === 'green' ||
+      (f.class === 'landuse' && notGarageLand.has(f.sub ?? '')),
+  );
+  const lots = areas.filter((f) => f.class === 'parking').map((f) => closedRing(f.rings[0]!));
+  // Track beside it: a long low shed along a railway is the railway's.
+  const track = new Grid<[Vec2, Vec2]>();
+  for (const f of features)
+    if (f.kind === 'line' && (f.class === 'rail' || f.class === 'tram'))
+      for (let i = 1; i < f.line.length; i++)
+        track.add(f.line[i - 1]!, f.line[i]!, [f.line[i - 1]!, f.line[i]!]);
+  const lines = new Grid<[Vec2, Vec2]>();
+  for (const line of [...roads, ...lots])
+    for (let i = 1; i < line.length; i++)
+      lines.add(line[i - 1]!, line[i]!, [line[i - 1]!, line[i]!]);
+  const placed = (s: Shape) =>
+    !lands.some((f) => f.rings[0]!.length > 2 && pointInPolygon(s.mid, f.rings[0]!)) &&
+    !track.near(s.mid, 15).some(([a, b]) => segmentDistance(s.mid, a, b) < 15) &&
+    (lines.near(s.mid, 60).some(([a, b]) => segmentDistance(s.mid, a, b) <= 60) ||
+      lots.some((ring) => pointInPolygon(s.mid, ring)));
+  // A forecourt: room to drive in, 6 m clear of other buildings in front of one long side (a
+  // row) or one short side (a lock-up) along its whole length; houses stand closer side by side.
+  const forecourt = (s: Shape, side: 'long' | 'short') => {
+    const u = side === 'long' ? s.box.u : { x: -s.box.u.y, y: s.box.u.x };
+    const v = { x: -u.y, y: u.x };
+    const us = s.ring.map((p) => p.x * u.x + p.y * u.y),
+      vs = s.ring.map((p) => p.x * v.x + p.y * v.y);
+    const [u0, u1, v0, v1] = [Math.min(...us), Math.max(...us), Math.min(...vs), Math.max(...vs)];
+    const inBuilding = (p: Vec2) =>
+      grid.near(p, 0).some((n) => n.f !== s.f && pointInPolygon(p, n.ring));
+    return [
+      [v0, -1],
+      [v1, 1],
+    ].some(([edge, sign]) => {
+      for (
+        let a = u0 + 1;
+        a <= u1 - 1 + 1e-9;
+        a += Math.max(1, (u1 - u0 - 2) / Math.ceil((u1 - u0 - 2) / 2.6))
+      )
+        for (const out of [1.5, 3.5, 6]) {
+          const b = edge! + sign! * out;
+          if (inBuilding({ x: u.x * a + v.x * b, y: u.y * a + v.y * b })) return false;
+        }
+      return true;
+    });
+  };
+  const found = new Map<Area, 'garage' | 'garages'>();
+  const free = (s: Shape, allowed: (f: Area) => boolean) =>
+    neighbours(s).every((f) => garageKinds.has(f.sub ?? '') || allowed(f));
+  for (const s of rows)
+    if (free(s, (f) => rows.some((r) => r.f === f)) && placed(s) && forecourt(s, 'long'))
+      found.set(s.f, 'garages');
+  for (const s of bays) {
+    const members = run.get(s.f)!;
+    if (
+      members.length >= 3 &&
+      free(s, (f) => members.includes(f)) &&
+      placed(s) &&
+      forecourt(s, 'short')
+    )
+      found.set(s.f, 'garage');
+  }
+  return found;
+}
+
+const recognised = new WeakMap<object, object>();
+/** TASK-555: `source` with its unlabelled garages (`unlabelledGarages`) taken as garages: a row
+ * `building=garages`, a lock-up `building=garage`. The 3D view draws them so in every style (a
+ * storey tall, no windows, render/building-height.ts) and the Model city gives them doors. The
+ * same object when there are none; the same result for the same source. */
+export function withUnlabelledGarages<
+  T extends {
+    context?: City['context'];
+    roads?: City['roads'];
+    country?: City['country'];
+    geo?: City['geo'];
+  },
+>(source: T): T {
+  const known = recognised.get(source);
+  if (known) return known as T;
+  const features = source.context?.features ?? [];
+  const found = unlabelledGarages(
+    features,
+    Object.values(source.roads ?? {}).map((road) => road.centerline),
+    roofRegion(source.country, source.geo?.origin),
+  );
+  const result = found.size
+    ? {
+        ...source,
+        context: {
+          ...source.context,
+          features: features.map((f) =>
+            f.kind === 'area' && found.has(f) ? { ...f, sub: found.get(f)! } : f,
+          ),
+        },
+      }
+    : source;
+  recognised.set(source, result);
+  return result;
 }
 
 /** The leaf's face, as a multiplier on its colour: sectional panels (four, each with a groove
@@ -367,6 +661,27 @@ class Grid<T> {
         for (const item of this.cells.get(`${i},${j}`) ?? []) found.add(item);
     return [...found];
   }
+}
+
+/** How far the footprint `ring` (closed) reaches in from `p` on the wall facing `out`: to the
+ * first wall straight behind it. */
+function reachIn(ring: readonly Vec2[], p: Vec2, out: Vec2) {
+  let best = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!,
+      b = ring[i]!;
+    const ex = b.x - a.x,
+      ey = b.y - a.y;
+    // p - out t = a + e s
+    const det = -out.x * -ey + out.y * -ex;
+    if (Math.abs(det) < 1e-9) continue;
+    const rx = a.x - p.x,
+      ry = a.y - p.y;
+    const t = (rx * -ey - ry * -ex) / det;
+    const s = (-out.x * ry + out.y * rx) / det;
+    if (t > 0.05 && s >= 0 && s <= 1) best = Math.min(best, t);
+  }
+  return best;
 }
 
 function closedRing(ring: readonly Vec2[]) {
