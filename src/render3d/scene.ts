@@ -189,6 +189,7 @@ import {
 import { TilePool } from './tile-pool';
 import { smoothFacadeNormals } from './facade-normals';
 import { FacadeSeams, seamCells } from './facade-seams';
+import { opaqueOrder, redrawLater } from './draw-order';
 import { clearFocusTiles, setFocusTiles } from './focus-tiles';
 import { Labels3D, loadLabelAtlas, type PreparedLabels } from './labels';
 import type { DebugSettings } from '../render/debug-settings';
@@ -1010,6 +1011,7 @@ export class Scene3D {
     renderer.setClearColor(style.background);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = PCFShadowMap;
+    renderer.setOpaqueSort(opaqueOrder);
     renderer.toneMapping = toneMappings[this.visual.toneMapping];
     this.styles = new StylePass(renderer, this.camera);
     canvas.dataset.style = 'standard';
@@ -2717,8 +2719,12 @@ export class Scene3D {
         !job.near && this.focus && this.focusHalf() < FOCUS_HALF_M
           ? focusAround(this.focus.centre, NEAR_HALF_M)
           : undefined;
-      if (this.tileOrigin) this.swapWater(focus, shapes);
-      else this.swapFocus(focus, shapes, keep, undefined, 'geometry');
+      if (this.tileOrigin) {
+        this.swapWater(focus, shapes);
+        // A focus built whole makes its meshes again here: the tiled focus's draw where those
+        // would among the rest (draw-order.ts).
+        redrawLater(this.focused);
+      } else this.swapFocus(focus, shapes, keep, undefined, 'geometry');
       // In the scene now: a drop after frees the rest alone.
       job.made = {};
       job.geometryAt = performance.now();

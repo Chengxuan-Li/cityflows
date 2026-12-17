@@ -813,6 +813,8 @@ export class StylePass {
     to.polygonOffset = from.polygonOffset;
     to.polygonOffsetFactor = from.polygonOffsetFactor;
     to.polygonOffsetUnits = from.polygonOffsetUnits;
+    // TASK-523 (tiles): drawn where the scene's material draws (draw-order.ts `redrawLater`).
+    if (source.userData.drawId !== undefined) copy.userData.drawId = source.userData.drawId;
     const defines = from.defines ?? {};
     if (!sameKeys(defines, to.defines ?? {})) {
       to.defines = { ...defines };

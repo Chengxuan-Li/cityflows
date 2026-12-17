@@ -109,3 +109,69 @@ test('TASK-523 a focus built a tile at a time, with its rim, draws the buildings
     expect(smoothed.slice(0, 5)).toEqual([]);
   }
 });
+
+test('TASK-523 a focus built a tile at a time, with its rim, draws the streets, paint and piers of one built whole', () => {
+  const imported = importOsmCached(readFileSync('fixtures/osm/luebeck-altstadt.osm', 'utf8'), {
+    importerVersion: 'test',
+  });
+  if (!imported.ok) throw new Error('Import failed');
+  const result = compile(imported.city);
+  if (!result.ok) throw new Error('Compile failed');
+  const city = result.compiled,
+    source = imported.city;
+  const xs = city.nodes.map((n) => n.pos.x),
+    ys = city.nodes.map((n) => n.pos.y);
+  const origin = {
+    x: Math.round((Math.min(...xs) + Math.max(...xs)) / 2) - TILE_M,
+    y: Math.round((Math.min(...ys) + Math.max(...ys)) / 2) - TILE_M,
+  };
+  const box = {
+    minX: origin.x,
+    minY: origin.y,
+    maxX: origin.x + 2 * TILE_M,
+    maxY: origin.y + 2 * TILE_M,
+  };
+  const whole: Focus = { ...box, centre: { x: origin.x + TILE_M, y: origin.y + TILE_M } };
+  const build = (focus: Focus) =>
+    finish(buildGeometrySteps(city, source, true, undefined, focus, undefined, true));
+  const all = build(whole);
+  const parts = [];
+  for (let i = 0; i < 2; i++)
+    for (let j = 0; j < 2; j++) {
+      parts.push(build(tileFocus(origin, i, j)));
+      if (rimSides(origin, i, j, box)) parts.push(build(rimFocus(origin, i, j, box)));
+    }
+  /** Each triangle of `geometry`: its corners' attributes (to the millimetre), in order. */
+  const triangles = (geometry: BufferGeometry) => {
+    const names = Object.keys(geometry.attributes).sort();
+    const corner = (v: number) =>
+      names
+        .map((name) => {
+          const a = geometry.getAttribute(name);
+          const values = [];
+          for (let k = 0; k < a.itemSize; k++) values.push(a.array[v * a.itemSize + k]!.toFixed(3));
+          return values.join(',');
+        })
+        .join(' ');
+    const index = geometry.index?.array;
+    const count = index ? index.length : (geometry.getAttribute('position')?.count ?? 0);
+    const out: string[] = [];
+    for (let t = 0; t + 2 < count; t += 3) {
+      const at = (k: number) => (index ? index[t + k]! : t + k);
+      out.push([corner(at(0)), corner(at(1)), corner(at(2))].join(' | '));
+    }
+    return out.sort();
+  };
+  for (const kind of ['surfaces', 'slabs', 'markings', 'crossings'] as const) {
+    const expected = triangles(all[kind]);
+    const actual = parts.flatMap((part) => triangles(part[kind])).sort();
+    console.info(kind, expected.length, actual.length);
+    expect(actual.length).toBe(expected.length);
+    expect(actual).toEqual(expected);
+  }
+  const piers = (list: typeof all.piers) => list.map((p) => JSON.stringify(p)).sort();
+  expect(piers(parts.flatMap((part) => part.piers))).toEqual(piers(all.piers));
+  expect(parts.reduce((n, part) => n + part.context.roofs.length, 0)).toBe(
+    all.context.roofs.length,
+  );
+});
