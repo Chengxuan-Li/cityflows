@@ -1,6 +1,7 @@
-import { attached, type Draft } from './footprints';
+import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
+  cleanRing,
   cross,
   dist,
   dot,
@@ -33,14 +34,17 @@ import type { Block, Context, Morphology, Network, Plot, StreetRole, Zoning } fr
  * ft by-law streets, here 13 m between the lot lines) lined on both sides by rows of narrow
  * plots, back to back with a back alley between their yards where `alleys` is on, and cross
  * streets every `terraceLength` metres, mostly staggered so that they meet the terrace streets in
- * Ts. The frame street runs just outside the area, so that the area is a window on the fabric.
+ * Ts; a share (`deadEnds`) stop short of their estate's edge. The frame street runs just outside
+ * the area, so that the area is a window on the fabric.
  *
- * Each house is two storeys on the street line or behind a small front garden (most streets have
+ * Each house is two or three storeys (the references mix both, three where attics were built
+ * into or rows built taller) on the street line or behind a small front garden (most streets have
  * them), the main body two rooms deep across the plot's whole width, and a narrower rear
  * outrigger (the back kitchen and scullery) along one party wall, paired with the neighbour's so
  * that the two share a wall and their yards open beside them; the yard behind is at least 10 ft
  * deep as the by-laws asked. The main roads are shopping parades; the terraces' end houses on them
- * are corner shops or pubs, and a share of those on the cross streets.
+ * are corner shops or pubs, and a share of those on the cross streets. A share (`works`) of the
+ * small blocks among the terraces are built over whole: a works, a depot or a board school.
  */
 
 const FRONTING: StreetRole[] = ['street', 'local', 'collector'];
@@ -54,6 +58,9 @@ const MIN_LOT_M2 = 600;
 const MIN_LOT_WIDTH_M = 8;
 /** Street pieces shorter than this (a jog between staggered cross streets) collapse. */
 const MIN_EDGE_M = 16;
+/** Blocks of this size (m²) may be a works or a school built over whole (the references'
+ * large footprints among the terraces: 500 m² and more, 30-100 m long). */
+const WORKS_M2 = [600, 3000] as const;
 
 /**
  * The streets: one or two main roads (collectors) across the area, and between them and the
@@ -302,7 +309,7 @@ export const ukTerrace: Morphology = {
     setbackM:
       '0 or a 1.8 m (6 ft) front garden; rear yard at least 150 sq ft and 10 ft deep (Manchester 1890)',
     coverage: '50-70 %; 40-60 homes a hectare',
-    storeys: '2, with a rear outrigger',
+    storeys: '2, many 3 (attics, larger rows), with a rear outrigger',
     roofs: 'Dual pitch about 35° in grey Welsh slate; red or buff brick',
     parking: 'On-street only',
     greenery: 'No street trees; yards',
@@ -322,13 +329,14 @@ export const ukTerrace: Morphology = {
     { key: 'outriggerDepth', label: 'Outrigger depth', min: 0, max: 10, step: 0.5, unit: ' m' },
     { key: 'outriggerWidth', label: 'Outrigger width', min: 2.5, max: 4.5, step: 0.1, unit: ' m' },
     { key: 'cornerShops', label: 'Corner shops on side streets', min: 0, max: 1, step: 0.05 },
+    { key: 'works', label: 'Small blocks as works or schools', min: 0, max: 1, step: 0.05 },
   ],
   defaults: {
     terraceLength: 120,
     plotDepth: 21,
     alleys: 1,
     highRoad: 1,
-    deadEnds: 0,
+    deadEnds: 0.2,
     estates: 3,
     frontageMin: 4.6,
     frontageMax: 5.4,
@@ -338,6 +346,7 @@ export const ukTerrace: Morphology = {
     outriggerDepth: 5.5,
     outriggerWidth: 2.9,
     cornerShops: 0.25,
+    works: 0.15,
   },
   styles: {
     townhouse: {
@@ -349,7 +358,7 @@ export const ukTerrace: Morphology = {
         'building:material': { brick: 9, plaster: 1 },
         'building:colour': { '#8c4a3a': 3, '#a35d43': 2, '#b89a6a': 2, '#c9a878': 1, '#efe9dc': 1 },
       },
-      levels: [2, 2],
+      levels: [2, 3],
       built: [1870, 1914],
     },
     shop: {
@@ -364,6 +373,18 @@ export const ukTerrace: Morphology = {
       levels: [2, 3],
       built: [1870, 1914],
     },
+    works: {
+      tags: {
+        building: { industrial: 3, warehouse: 2, school: 2 },
+        'roof:shape': { gabled: 3, flat: 2 },
+        'roof:material': { slate: 2, metal: 1 },
+        'roof:colour': { '#4e5257': 3, '#5a5f66': 2 },
+        'building:material': { brick: 1 },
+        'building:colour': { '#8c4a3a': 3, '#a35d43': 2, '#b89a6a': 1 },
+      },
+      levels: [1, 3],
+      built: [1870, 1914],
+    },
   },
   build: {
     streets,
@@ -374,6 +395,15 @@ export const ukTerrace: Morphology = {
         hi = Math.max(p.frontageMin!, p.frontageMax!);
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
+        // A small block among the terraces is a works, a depot or a board school, built over.
+        const area = signedArea(b.lot);
+        if (
+          area >= WORKS_M2[0] &&
+          area <= WORKS_M2[1] &&
+          minWidth(b.lot) >= 2 * MIN_BUILDING_WIDTH_M &&
+          ctx.random(`works:${b.id}`).next() < p.works!
+        )
+          return { use: 'perimeter', subdivision: { kind: 'whole' } };
         return {
           use: 'perimeter',
           subdivision: {
@@ -388,6 +418,19 @@ export const ukTerrace: Morphology = {
     },
     footprints(ctx, plot, block) {
       const p = ctx.params;
+      if (plot.kind === 'whole') {
+        const ring = cleanRing(plot.ring);
+        if (minWidth(ring) < MIN_BUILDING_WIDTH_M) return [];
+        return [
+          {
+            plot: plot.id,
+            ring,
+            role: 'works',
+            attached: false,
+            rules: ['A small block built over: a works, a depot or a board school'],
+          },
+        ];
+      }
       if (!plot.front) return [];
       const end = endRole(plot, block);
       // The main roads are shopping parades; the terraces' ends on them corner shops and pubs.

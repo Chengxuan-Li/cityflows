@@ -116,7 +116,7 @@ export interface Plot {
 
 /** A building's role: what its style table and the facts panel call it. */
 export type BuildingRole =
-  'house' | 'townhouse' | 'apartments' | 'shop' | 'garage' | 'church' | 'mall';
+  'house' | 'townhouse' | 'apartments' | 'shop' | 'garage' | 'church' | 'mall' | 'works';
 
 export interface Footprint {
   id: number;

@@ -221,7 +221,7 @@ describe('UK row houses', () => {
     const houses = g.buildings.filter((b) => b.role === 'townhouse');
     expect(houses.length).toBeGreaterThan(1000);
     for (const b of g.buildings) {
-      expect(tag(b, 'building:levels')).toMatch(b.role === 'shop' ? /^[23]$/ : /^2$/);
+      expect(tag(b, 'building:levels')).toMatch(b.role === 'works' ? /^[123]$/ : /^[23]$/);
       const plot = plots.get(b.plot)!;
       if (plot.kind !== 'middle') continue;
       // Drawn between 4.6 and 5.4 m; the last of a row takes what is left, under two.
@@ -235,12 +235,13 @@ describe('UK row houses', () => {
       expect(back).toBeLessThanOrEqual(plot.depth - 3 + 0.5);
     }
     // Outriggers: the L of a main body and a back wing.
-    // (On plots deep enough for one; a shallow plot at a patch's edge takes a plain band.)
+    // (On plots deep enough for one; a shallow plot at a patch's edge, or a house left without a
+    // partner for its paired outrigger, as at a dead end's short rows, takes a plain band.)
     const middle = houses.filter(
       (b) => plots.get(b.plot)!.kind === 'middle' && plots.get(b.plot)!.depth >= 20,
     );
     const ells = middle.filter((b) => b.ring.length === 6 && !isConvex(b.ring));
-    expect(ells.length / middle.length).toBeGreaterThan(0.8);
+    expect(ells.length / middle.length).toBeGreaterThan(0.6);
     // Front gardens on some streets, none on others.
     const gardens = houses.filter((b) => b.rules.some((r) => r.startsWith('Front garden')));
     expect(gardens.length).toBeGreaterThan(0);
