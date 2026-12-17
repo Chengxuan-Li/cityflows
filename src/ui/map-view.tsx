@@ -4,9 +4,10 @@ import { lonLatToLocal } from '../geo/projection';
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
+import { MotionClock } from '../render/motion-clock';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
-import type { Pick, Scene, VehicleSnapshot } from '../render/types';
+import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
 import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
@@ -558,9 +559,15 @@ export function MapView() {
       let snapshotTime = NaN;
       let drawnSnapshot: VehicleSnapshot | null = null;
       let parkingCounts: number[] | null = null;
+      /** The counts the store's occupancy was last built from (`pull`). */
+      let drawnParkingCounts: number[] | null = null;
       if (window.cityflows) {
         window.cityflows.drawnSnapshot = () => drawnSnapshot;
-        window.cityflows.parkedCars = () => getState().parkedCars;
+        // The latest stock, even one waiting for the frame after it arrived (`showParked`).
+        window.cityflows.parkedCars = () => {
+          if (parkedPending) showParked(parkedPending);
+          return getState().parkedCars;
+        };
         window.cityflows.worldToScreen = (point) =>
           active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
         window.cityflows.vehicleToScreen = (id) => three?.vehicleToScreen(id) ?? null;
@@ -571,7 +578,20 @@ export function MapView() {
           three?.setView(centre, zoom, pitch, bearing);
       }
       let snapshotAgeS = 0;
+      /** TASK-523: the simulated seconds a wall second brings, as the snapshots arrive: below
+       * the chosen speed when the worker can't keep up. Moving vehicles on at the chosen speed
+       * ran them ahead of the next snapshot, which then took them back: motion in jerks. */
+      let snapshotRate = 0;
+      const pullIntervalMs = 80;
+      /** TASK-523: the moment road vehicles and trains are shown at, a little behind the newest
+       * snapshot, so they move between two known places. */
+      const motion = new MotionClock();
+      let pullStarted = -Infinity;
+      let snapshotArrival = NaN;
       let lastFrame = performance.now();
+      /** The last frame's time: the shown moment moves on by whole frames (a snapshot's arrival
+       * restarts `snapshotAgeS`, not the motion; restarting both stunted that frame's motion). */
+      let lastMotionFrame = performance.now();
       // TASK-196: on a phone the inspector sheet covers the lower part of the map. When a selection
       // is made or the sheet settles at a new height with the selection's anchor under it, the
       // camera pans (in 2D and 3D, never zooms) to put the anchor in the middle of what is left.
@@ -630,47 +650,128 @@ export function MapView() {
       view.setLayerVisibility(drawnLayers);
       view.setTiles(drawnLayers.basemap);
 
+      /** TASK-523: per compiled city, its parking spaces' indices and each one's hue when empty
+       * (its owner place's, else the driving colour): every parked-car snapshot re-hues every
+       * space, and on the region hashing each owner's id for it held the page. */
+      const spaceHues = new WeakMap<
+        Session['loadedCompiled'],
+        { index: Uint32Array; empty: Uint32Array }
+      >();
+      const spaceHuesOf = (compiled: Session['loadedCompiled']) => {
+        let hues = spaceHues.get(compiled);
+        if (!hues) {
+          const spaces = compiled.parkingSpaces ?? [];
+          const index = new Uint32Array(spaces.length),
+            empty = new Uint32Array(spaces.length);
+          spaces.forEach((space, k) => {
+            const owner = compiled.parking[space.parking]!.place;
+            index[k] = space.idx;
+            empty[k] = owner >= 0 ? placeHue(compiled.places[owner]!.id) : style.driving;
+          });
+          spaceHues.set(compiled, (hues = { index, empty }));
+        }
+        return hues;
+      };
+
+      /** TASK-523 (street): per compiled city, each facility's index in the loaded city's counts
+       * (-1: none), and the store's occupancy last set from a snapshot: a snapshot whose counts
+       * match the drawn ones leaves the views and the store as they are. */
+      const parkingIndices = new WeakMap<Session['compiled'], Int32Array>();
+      const parkingIndicesOf = (session: Session) => {
+        let indices = parkingIndices.get(session.compiled);
+        if (!indices) {
+          indices = Int32Array.from(
+            session.compiled.parking,
+            ({ id }) => session.loadedCompiled.index.parking.get(id) ?? -1,
+          );
+          parkingIndices.set(session.compiled, indices);
+        }
+        return indices;
+      };
+      let occupancySet: Record<string, number> | null = null;
+      /** The compiled city `occupancySet` names its facilities from. */
+      let occupancyCompiled: Session['compiled'] | null = null;
+      let occupancyPending: Session | null = null;
+      /** The store's occupancy, by facility id, from the latest counts; when the store holds the
+       * one last set here, for the same city, the counts changed since and so does the record
+       * (no comparison). */
+      function setOccupancy(session: Session | null) {
+        occupancyPending = null;
+        if (!session || signal.aborted || getState().session !== session || !parkingCounts) return;
+        if (parkingCounts === drawnParkingCounts && getState().parkingOccupancy === occupancySet)
+          return;
+        const counts = parkingCounts;
+        const ours =
+          getState().parkingOccupancy === occupancySet &&
+          occupancyCompiled === session.compiled &&
+          drawnParkingCounts !== null;
+        drawnParkingCounts = counts;
+        const occupancy: Record<string, number> = {};
+        for (const facility of session.compiled.parking)
+          occupancy[facility.id] = counts[facility.idx]!;
+        const previous = getState().parkingOccupancy;
+        if (
+          ours ||
+          Object.keys(previous).length !== Object.keys(occupancy).length ||
+          Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
+        )
+          setState({ parkingOccupancy: occupancy });
+        occupancySet = getState().parkingOccupancy;
+        occupancyCompiled = session.compiled;
+      }
+
+      let parkedPending: { session: Session; stock: ParkedCarsSnapshot } | null = null;
+      function showParked(pending: typeof parkedPending) {
+        parkedPending = null;
+        if (!pending || signal.aborted || getState().session !== pending.session) return;
+        const { session, stock } = pending;
+        const { index, empty } = spaceHuesOf(session.loadedCompiled);
+        for (let k = 0; k < index.length; k++) {
+          const space = index[k]!,
+            id = stock.id[space]!;
+          stock.hues[space] = id ? (session.vehicleHues[id - 1] ?? style.driving) : empty[k]!;
+        }
+        setState({ parkedCars: stock });
+        const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
+        // TASK-523: the 2D map's only while it shows; it takes the latest on the way back.
+        if (!active3D) view.setParkedCars(displayed);
+        three?.setParkedCars(displayed);
+      }
+
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D));
         const current = getState();
         if (signal.aborted || current.session !== session || current.busy) return;
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
-          const stock = snapshot.parkedCars;
-          for (const space of session.loadedCompiled.parkingSpaces ?? []) {
-            const id = stock.id[space.idx]!;
-            const owner = session.loadedCompiled.parking[space.parking]!.place;
-            stock.hues[space.idx] = id
-              ? (session.vehicleHues[id - 1] ?? style.driving)
-              : owner >= 0
-                ? placeHue(session.loadedCompiled.places[owner]!.id)
-                : style.driving;
-          }
-          setState({ parkedCars: stock });
-          const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
-          view.setParkedCars(displayed);
-          three?.setParkedCars(displayed);
+          // TASK-523 (street): the parked cars after the next frame (the latest stock, should
+          // two come first), so that a snapshot's moving and parked cars are not handled
+          // between the same two frames.
+          if (!parkedPending)
+            requestAnimationFrame(() => setTimeout(() => showParked(parkedPending)));
+          parkedPending = { session, stock: snapshot.parkedCars };
         }
         if (snapshot.parkingOccupancy) {
           const counts = snapshot.parkingOccupancy;
-          parkingCounts = session.compiled.parking.map(({ id }) => {
-            const index = session.loadedCompiled.index.parking.get(id);
-            return index === undefined ? 0 : counts[index]!;
-          });
-          view.setParkingOccupancy(parkingCounts);
-          three?.setParkingOccupancy(parkingCounts);
-          const occupancy = Object.fromEntries(
-            session.compiled.parking.map((facility) => [
-              facility.id,
-              parkingCounts![facility.idx]!,
-            ]),
-          );
-          const previous = getState().parkingOccupancy;
-          if (
-            Object.keys(previous).length !== Object.keys(occupancy).length ||
-            Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
-          )
-            setState({ parkingOccupancy: occupancy });
+          const indices = parkingIndicesOf(session);
+          const drawnCounts = parkingCounts;
+          let changed = drawnCounts?.length !== indices.length;
+          for (let k = 0; k < indices.length && !changed; k++)
+            changed = drawnCounts![k] !== (indices[k]! < 0 ? 0 : counts[indices[k]!]!);
+          if (changed) {
+            parkingCounts = Array.from(indices, (index) => (index < 0 ? 0 : counts[index]!));
+            view.setParkingOccupancy(parkingCounts);
+            three?.setParkingOccupancy(parkingCounts);
+          }
+        }
+        // TASK-523 (street): the store's occupancy after the next frame, as the parked cars.
+        if (
+          snapshot.parkingOccupancy &&
+          (parkingCounts !== drawnParkingCounts || getState().parkingOccupancy !== occupancySet)
+        ) {
+          if (!occupancyPending)
+            requestAnimationFrame(() => setTimeout(() => setOccupancy(occupancyPending)));
+          occupancyPending = session;
         }
         if (snapshot.timeS !== snapshotTime && snapshot.roadSpeedRatio) {
           const ratios = snapshot.roadSpeedRatio;
@@ -702,6 +803,17 @@ export function MapView() {
                 DEFAULT_SIM_PARAMS.laneChangeDurationS,
             );
           }
+          const arrival = performance.now();
+          if (playbackSpeed > 0 && snapshot.timeS > snapshotTime && arrival > snapshotArrival) {
+            const rate = Math.min(
+              playbackSpeed,
+              (snapshot.timeS - snapshotTime) / ((arrival - snapshotArrival) / 1000),
+            );
+            snapshotRate = snapshotRate > 0 ? snapshotRate + 0.3 * (rate - snapshotRate) : rate;
+          } else if (playbackSpeed === 0) snapshotRate = 0;
+          snapshotArrival = arrival;
+          if (!Number.isFinite(snapshotTime)) motion.reset();
+          motion.arrive(snapshot.timeS, playbackSpeed > 0);
           snapshotTime = snapshot.timeS;
           snapshotAgeS = 0;
           lastFrame = performance.now();
@@ -766,6 +878,8 @@ export function MapView() {
         const { session, selection, vehicle, walker, busy, preview } = getState();
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;
+        const frameS = Math.max(0, now - lastMotionFrame) / 1000;
+        lastMotionFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session
         // then keeps this drawing (same compiled city) and fits it again to the settled map.
         // TASK-529: it is drawn a few parts per frame (up to the third frame), its details once its
@@ -1014,6 +1128,10 @@ export function MapView() {
           if (want3D && aimed !== session.editor) aim3D(session);
           aimed = null;
           if (!want3D) {
+            // The parked cars snapshots brought while 3D showed (`pull`).
+            view.setParkedCars(
+              remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
+            );
             const { centre, zoom } = three!.getView();
             view.camera.zoomAt(middle, zoom / view.camera.zoom);
             const current = view.camera.screenToWorld(middle);
@@ -1117,7 +1235,27 @@ export function MapView() {
           drawnWalkerRoute = walkerRoute;
         }
         const run = getState().run;
-        snapshotAgeS = run?.status === 'playing' ? snapshotAgeS + elapsedS * run.speed : 0;
+        if (run?.status === 'playing') {
+          // At the speed reached, not the one chosen, and no further than about a second of
+          // the run past the last snapshot (a worker stalled for a moment holds them there).
+          const rate = snapshotRate > 0 ? Math.min(snapshotRate, run.speed) : run.speed;
+          snapshotAgeS = Math.min(snapshotAgeS + elapsedS * rate, Math.max(1, 1.5 * rate));
+          motion.advance(frameS, rate);
+        } else {
+          // Measured afresh after a pause: its wall time brought no simulated time.
+          snapshotAgeS = snapshotRate = 0;
+          snapshotArrival = NaN;
+          motion.stop();
+        }
+        // Road vehicles and trains (on the timetable) are drawn where they are at the shown
+        // moment, each frame; aircraft and airside vehicles are carried on from the newest
+        // snapshot (`snapshotAgeS`).
+        const motionTimeS =
+          Number.isFinite(snapshotTime) && Number.isFinite(motion.shownS)
+            ? motion.shownS
+            : Number.isFinite(snapshotTime)
+              ? snapshotTime
+              : (run?.timeS ?? 0);
         // TASK-301: the camera follows the selected aircraft (in 2D, within the map).
         const { followAircraft } = getState();
         const followed =
@@ -1129,9 +1267,9 @@ export function MapView() {
         if (shown3D) three!.follow(followed);
         const playing = run?.status === 'playing';
         if (shown3D || !active3D) debug.prepare(view, three, active3D);
-        if (shown3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
+        if (shown3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing, motionTimeS);
         else if (!active3D) {
-          view.animateVehicles(snapshotAgeS, playing);
+          view.animateVehicles(snapshotAgeS, playing, motionTimeS);
           if (followed !== null) {
             const pose = view.aircraftPosition(followed);
             if (pose) {
@@ -1142,8 +1280,12 @@ export function MapView() {
             }
           }
         }
-        if (!pulling && failed !== session) {
+        // TASK-523: about twelve snapshots a second at most. The worker answers between steps
+        // now, and each answer takes its time from the stepping; the motion in between is
+        // carried on at the speed the snapshots show.
+        if (!pulling && failed !== session && now - pullStarted >= pullIntervalMs) {
           pulling = true;
+          pullStarted = now;
           void pull(session)
             .catch((error: unknown) => {
               if (signal.aborted || getState().session !== session) return;

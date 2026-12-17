@@ -68,6 +68,7 @@ import {
   transitionLanes,
   transitionAt,
 } from './road-paint';
+import { stripsOn } from '../network/strips';
 import type { CityGeometry } from './types';
 
 export type MarkingSource = CrossingSource & Pick<CityGeometry, 'country'>;
@@ -442,7 +443,7 @@ const KERB_LINES: Record<KerbLine, { insetsM: number[]; widthM: number }> = {
  * kerb with parking carries no UK no-waiting line. */
 export function besideNoStrip(city: CompiledCity, road: CRoad, side: number, points: Vec2[]) {
   const name = side < 0 ? 'left' : 'right';
-  const strips = (city.strips ?? []).filter((s) => s.road === road.idx && s.side === name);
+  const strips = stripsOn(city, road.idx, name);
   if (!strips.length || points.length < 2) return [points];
   const lengths = cumulativeLengths(points),
     total = lengths.at(-1)!,
@@ -1672,7 +1673,11 @@ function onOtherRoad(city: CompiledCity, lane: CLane, at: number): boolean {
   const point = pointAtDistance(lane.polyline, lane.cumulative, at);
   const heading = headingAtDistance(lane.polyline, lane.cumulative, at);
   const nodes = [road.from, road.to];
-  return city.roads.some((other) => {
+  // Only a road at one of this road's nodes can qualify: those, not every road in the city.
+  return [
+    ...nodeRoads(city, city.nodes[road.from]!),
+    ...nodeRoads(city, city.nodes[road.to]!),
+  ].some((other) => {
     if (other === road || !(nodes.includes(other.from) || nodes.includes(other.to))) return false;
     if (!pointInPolygon(point, [...other.surface, other.surface[0]!], 0)) return false;
     const line = city.lanes[other.lanes[0]!]!.polyline;
@@ -1949,7 +1954,7 @@ export function majorThroughs(city: CompiledCity, node: CNode): CMovement[][] {
       ? opposed(exit, startHeading(groups[1]![0]!.polyline)) &&
         medianOffset(city, inner, groups[1]![0]!.polyline[0]!) >=
           (city.lanes[inner.toLane]!.widthM + city.lanes[groups[1]![0]!.fromLane]!.widthM) / 4
-      : !city.roads.some(
+      : !nodeRoads(city, node).some(
           (road) =>
             road.to === node.idx &&
             road.idx !== approaches[0] &&
@@ -2035,7 +2040,7 @@ function edge(city: CompiledCity, m: CMovement, side: number): Vec2[] {
 function mouth(city: CompiledCity, node: CNode, m: CMovement, major: Set<number>, side: number) {
   const a = m.polyline[0]!;
   const b = m.polyline.at(-1)!;
-  return city.roads.some((road) => {
+  return nodeRoads(city, node).some((road) => {
     if (major.has(road.idx) || (road.from !== node.idx && road.to !== node.idx)) return false;
     const ends = [road.lanes[0]!, road.lanes.at(-1)!].map((i) => {
       const line = city.lanes[i]!.polyline;
@@ -2196,12 +2201,7 @@ export function junctionGuides(
       lines.push({ kind: 'centre', line });
   // The junction outline may stop short of a capped road end (TASK-074); keep only the parts
   // of each dash that lie on the junction or on one of its roads.
-  const rings = [
-    node.outline,
-    ...city.roads
-      .filter((road) => road.from === node.idx || road.to === node.idx)
-      .map((road) => road.surface),
-  ]
+  const rings = [node.outline, ...nodeRoads(city, node).map((road) => road.surface)]
     .filter((ring) => ring.length > 2)
     .map((ring) => [...ring, ring[0]!]);
   const inside = (p: Vec2) => rings.some((ring) => pointInPolygon(p, ring, 0.05));
@@ -2621,7 +2621,7 @@ export function paintedGores(city: CompiledCity, node: CNode): PaintedGore[] {
   if (!cached) goreCache.set(city, (cached = new Map()));
   const hit = cached.get(node.idx);
   if (hit) return hit;
-  const roads = city.roads.filter((r) => r.from === node.idx || r.to === node.idx);
+  const roads = [...nodeRoads(city, node)];
   const corners = junctionCorners(node);
   const split =
     node.control === 'uncontrolled' &&

@@ -3652,8 +3652,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
    * half the length of the aircraft lining up. */
   type LineUp = { end: number; lineUpU: number; entryU: number; halfM: number };
   /** A departure that has started its roll, its tail well clear of its line-up point, from the
-   * same end as a line-up at `lineUp` and no further down the runway than that line-up (so it
-   * rolls away from it, not toward it). TASK-360 rule 2: or one further down the runway whose
+   * same end as a line-up at `lineUp` and no further down the runway than that line-up and its
+   * entry (so it rolls away from it, not toward it). TASK-360 rule 2: or one further down the runway whose
    * tail is already `margin` past the nose of the line-up and its entry (a following aircraft
    * may line up behind a departing aircraft once it has passed the entry: a conditional clearance
    * in respect of the aircraft ahead in the departure sequence, CAP 493, Section 2, Chapter 1,
@@ -3661,7 +3661,10 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   function rollingAway(o: Craft, lineUp: LineUp) {
     if (o.mode !== 'air' || o.air?.kind !== 'takeoff' || o.end !== lineUp.end) return false;
     const fromU = graph.runways[o.runway]!.lengthM - o.air.clearM;
-    if (o.stationM >= o.lengthM + margin && lineUp.lineUpU <= fromU + 1) return true;
+    // TASK-523: its entry too: EDHL's backtrack enters down the runway, ahead of a roll just
+    // started from the end, and taxis back toward it. Such a line-up waits for rule 2.
+    if (o.stationM >= o.lengthM + margin && Math.max(lineUp.lineUpU, lineUp.entryU) <= fromU + 1)
+      return true;
     return T360R && fromU + o.stationM - o.lengthM / 2 > noseU(lineUp) + margin;
   }
   /** TASK-360: the furthest station from its end a line-up reaches (its nose lined up, or its

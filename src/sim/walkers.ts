@@ -11,6 +11,7 @@ import {
 import { createWalkRouter, type WalkLeg, type WalkRoute } from '../routing/walk';
 import { vehicleClasses, type PlaceId, type Scenario, type SimParams } from '../schema';
 import { createVehicleProfiles, type Vehicles } from './vehicle';
+import { walkLine } from '../network/walk-lines';
 
 /**
  * Test and person pedestrians and the rules between them and vehicles (architecture section 8).
@@ -866,9 +867,10 @@ export function createWalkers(
       };
       visible.forEach((id, i) => {
         const { link: index, s, forward } = where(id);
-        const line = link(index);
-        const point = pointAtDistance(line.line, line.cumulative, s);
-        let heading = headingAtDistance(line.line, line.cumulative, s);
+        const line = link(index),
+          points = walkLine(city.walk, index);
+        const point = pointAtDistance(points, line.cumulative, s);
+        let heading = headingAtDistance(points, line.cumulative, s);
         if (!forward) heading += Math.PI;
         // Keep right of the walking direction so walkers meeting on a path pass each other.
         snapshot.x[i] = point.x - Math.sin(heading) * 0.35;

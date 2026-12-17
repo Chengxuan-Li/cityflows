@@ -73,6 +73,57 @@ export function compileLevelCrossings(
 ): LevelCrossing[] {
   type Arm = { node: RailNode; road: Road; along: number; direction: Vec2 };
   const roads = Object.values(city.roads);
+  // TASK-523: an arm's road passes within a meter of its node (a mapped one within 20 m), so only roads whose box does are
+  // tried, in their order; the roads ending at a node by node (Lübeck's region measured every
+  // road for each crossing node, and scanned them all for every sample of an approach).
+  // TASK-523: the roads `sameRoad` pairs with a road (its id, or an OSM way they share), in
+  // their order, from an index by id and way rather than a test of every road per sample.
+  const order = new Map(roads.map((r, i) => [r, i]));
+  const byKey = new Map<string, Road[]>();
+  const keyed = (key: string, road: Road) => {
+    const list = byKey.get(key);
+    if (list) list.push(road);
+    else byKey.set(key, [road]);
+  };
+  for (const road of roads) {
+    keyed(`id:${road.id}`, road);
+    for (const id of new Set(road.provenance.osmIds ?? [])) keyed(`osm:${id}`, road);
+  }
+  const carriagewayOf = (road: Road) => {
+    const found = new Set(byKey.get(`id:${road.id}`) ?? []);
+    for (const id of road.provenance.osmIds ?? [])
+      for (const r of byKey.get(`osm:${id}`) ?? []) found.add(r);
+    return [...found].sort((a, b) => order.get(a)! - order.get(b)!);
+  };
+  const roadBoxes = new Flatbush(Math.max(1, roads.length));
+  for (const road of roads) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of road.centerline) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    roadBoxes.add(minX, minY, maxX, maxY);
+  }
+  if (!roads.length) roadBoxes.add(Infinity, Infinity, Infinity, Infinity);
+  roadBoxes.finish();
+  const roadsNear = (p: Vec2, reach: number) =>
+    roads.length
+      ? roadBoxes
+          .search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)
+          .sort((a, b) => a - b)
+          .map((i) => roads[i]!)
+      : [];
+  const endingAt = new Map<string, Road[]>();
+  for (const road of roads) {
+    const list = endingAt.get(road.to);
+    if (list) list.push(road);
+    else endingAt.set(road.to, [road]);
+  }
   const candidates = graph.nodes.flatMap((node) => {
     if (!node.crossing || node.crossing.kind === 'pedestrian') return [];
     const tracks = graph.tracks.filter(
@@ -80,7 +131,9 @@ export function compileLevelCrossings(
     );
     if (!tracks.length) return [];
     const arms: Arm[] = [];
-    for (const road of roads) {
+    // A mapped road may instead cross a track within 20 m of the node.
+    const reach = node.crossing.roadOsmIds !== undefined ? 20 : 1;
+    for (const road of roadsNear(node.pos, reach + 1e-6)) {
       const mappedRoad = road.provenance.osmIds?.some((id) =>
         node.crossing!.roadOsmIds?.includes(id),
       );
@@ -144,6 +197,21 @@ export function compileLevelCrossings(
   }
   if (!surface.length) spatial.add(0, 0, 0, 0);
   spatial.finish();
+  const outlines = geometry?.nodes.filter((n) => n.outline.length) ?? [];
+  const outlineBoxes = new Flatbush(Math.max(1, outlines.length));
+  for (const { outline } of outlines) {
+    const xs = outline.map((p) => p.x),
+      ys = outline.map((p) => p.y);
+    outlineBoxes.add(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  }
+  if (!outlines.length) outlineBoxes.add(Infinity, Infinity, Infinity, Infinity);
+  outlineBoxes.finish();
+  const inJunction = (p: Vec2) =>
+    outlines.length > 0 &&
+    outlineBoxes.search(p.x, p.y, p.x, p.y).some((i) => {
+      const { outline } = outlines[i]!;
+      return pointInPolygon(p, [...outline, outline[0]!]);
+    });
   const onSurface = (p: Vec2) =>
     surface.length > 0 &&
     spatial.search(p.x - 0.4, p.y - 0.4, p.x + 0.4, p.y + 0.4).some((i) => {
@@ -214,6 +282,7 @@ export function compileLevelCrossings(
         const cumulative = cumulativeLengths(road.centerline),
           width = road.lanes.reduce((n, l) => n + l.widthM, 0),
           side = city.drivingSide === 'left' ? -1 : 1;
+        const carriageway = carriagewayOf(road);
         for (let d = Math.max(0, 5 - travelled); d <= along; d += 0.5) {
           const s = along - d,
             p = pointAtDistance(road.centerline, cumulative, s),
@@ -227,16 +296,14 @@ export function compileLevelCrossings(
             b = { x: pos.x + (normal.x * width) / 2, y: pos.y + (normal.y * width) / 2 };
           if (!tracks.every((t) => crossingSegmentClear(a, b, t.line))) continue;
           // Posts stand outside the whole carriageway, including the opposite directed road.
-          const across = roads
-            .filter((r) => sameRoad(r, road))
-            .map((r) => {
-              const h = nearestOnPolyline(r.centerline, p),
-                dot = h.direction.x * Math.cos(heading) + h.direction.y * Math.sin(heading);
-              return h.away < 1 && Math.abs(dot) > 0.9
-                ? side * (r.lateralOffsetM * Math.sign(dot)) +
-                    r.lanes.reduce((n, l) => n + l.widthM, 0) / 2
-                : -Infinity;
-            });
+          const across = carriageway.map((r) => {
+            const h = nearestOnPolyline(r.centerline, p),
+              dot = h.direction.x * Math.cos(heading) + h.direction.y * Math.sin(heading);
+            return h.away < 1 && Math.abs(dot) > 0.9
+              ? side * (r.lateralOffsetM * Math.sign(dot)) +
+                  r.lanes.reduce((n, l) => n + l.widthM, 0) / 2
+              : -Infinity;
+          });
           const edge = Math.max(...across, side * road.lateralOffsetM + width / 2);
           const post = {
             x: p.x + normal.x * side * (edge + 0.8),
@@ -250,12 +317,7 @@ export function compileLevelCrossings(
             (onSurface(gate) || tracks.some((t) => nearestOnPolyline(t.line, gate).away < 3))
           )
             continue;
-          if (
-            geometry?.nodes.some(
-              (n) => n.outline.length && pointInPolygon(pos, [...n.outline, n.outline[0]!]),
-            )
-          )
-            continue;
+          if (inJunction(pos)) continue;
           const mapped = arm.node.crossing!;
           facility.approaches.push({
             roadId: road.id,
@@ -273,8 +335,8 @@ export function compileLevelCrossings(
         if (placed) break;
         travelled += along;
         const direction = nearestOnPolyline(road.centerline, road.centerline[0]!).direction;
-        const previous = roads
-          .filter((r) => r.to === road.from && r.from !== road.to)
+        const previous = (endingAt.get(road.from) ?? [])
+          .filter((r) => r.from !== road.to)
           .filter((r) => {
             const d = nearestOnPolyline(r.centerline, r.centerline.at(-1)!).direction;
             return d.x * direction.x + d.y * direction.y > 0.87;
@@ -292,6 +354,45 @@ export function compileLevelCrossings(
   return result;
 }
 
+const boxCache = new WeakMap<CompiledCity, ReturnType<typeof makeSegmentBoxes>>();
+const segmentBoxes = (city: CompiledCity) => {
+  let boxes = boxCache.get(city);
+  if (!boxes) boxCache.set(city, (boxes = makeSegmentBoxes(city)));
+  return boxes;
+};
+function makeSegmentBoxes(city: CompiledCity) {
+  const indexOf = (lines: readonly (readonly Vec2[])[]) => {
+    const index = new Flatbush(Math.max(1, lines.length));
+    for (const line of lines) {
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of line) {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x);
+        maxY = Math.max(maxY, p.y);
+      }
+      index.add(minX, minY, maxX, maxY);
+    }
+    if (!lines.length) index.add(Infinity, Infinity, Infinity, Infinity);
+    index.finish();
+    return (p: Vec2, reach: number) =>
+      lines.length ? index.search(p.x - reach, p.y - reach, p.x + reach, p.y + reach) : [];
+  };
+  const lanes = indexOf(city.lanes.map((l) => l.polyline)),
+    movements = indexOf(city.movements.map((m) => m.polyline));
+  /** Ascending indices of the lanes and movements whose box lies within `reach` (and a hair)
+   * of a point. */
+  const near = (points: Vec2[], reach: number) => {
+    const hits = (search: typeof lanes) =>
+      [...new Set(points.flatMap((p) => search(p, reach + 1e-6)))].sort((a, b) => a - b);
+    return { lanes: hits(lanes), movements: hits(movements) };
+  };
+  return { near };
+}
+
 function compileProtection(
   facility: LevelCrossing,
   rail: Pick<RailGraph, 'nodes' | 'tracks'>,
@@ -303,7 +404,7 @@ function compileProtection(
     (t) => atGrade(t) && nodes.some((n) => t.from === n.id || t.to === n.id),
   );
   facility.stops = facility.approaches.flatMap((a) => {
-    const road = city.roads.find((r) => r.id === a.roadId)!;
+    const road = city.roads[city.index.road.get(a.roadId)!]!;
     return road.lanes.map((lane) => ({
       lane,
       stopM: nearestOnPolyline(city.lanes[lane]!.polyline, a.pos).along,
@@ -315,11 +416,19 @@ function compileProtection(
     const road = source.roads[city.roads[city.lanes[lane]!.road]!.id]!;
     return (road.layer ?? source.nodes[road.from]!.layer) === facility.layer;
   };
+  // TASK-523: only lanes and movements whose box comes within 30 m of a node can (the network's
+  // boxes, read once per compile; Lübeck's region measured every lane for each crossing).
+  const near = segmentBoxes(city).near(
+    nodes.map((n) => n.pos),
+    30,
+  );
   const segments = [
-    ...city.lanes
+    ...near.lanes
+      .map((i) => city.lanes[i]!)
       .filter((l) => sameGrade(l.idx))
       .map((l) => ({ ...l, segment: l.idx, halfWidth: l.widthM / 2 })),
-    ...city.movements
+    ...near.movements
+      .map((i) => city.movements[i]!)
       .filter((m) => sameGrade(m.fromLane) && sameGrade(m.toLane))
       .map((m) => ({
         ...m,

@@ -7,9 +7,11 @@ export function stripTicks(
   city: CompiledCity,
   source?: CityGeometry,
 ): { road: number; points: Vec2[] }[] {
+  // The first facility with each id, as a `find` per strip would give.
+  const byId = new Map<string, (typeof city.parking)[number]>();
+  for (const p of city.parking) if (!byId.has(p.id)) byId.set(p.id, p);
   return (city.strips ?? []).flatMap((strip) => {
-    const facility =
-      source?.parking?.[strip.id] ?? city.parking.find((p) => p.id === strip.id)?.source;
+    const facility = source?.parking?.[strip.id] ?? byId.get(strip.id)?.source;
     if (facility?.provenance.inferred?.includes('strip')) return [];
     return strip.slots.map((index) => {
       const space = city.parkingSpaces![index]!;

@@ -51,7 +51,7 @@ import { Basemap3D } from './basemap';
 import { buildGeometry, buildGeometryParts, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
-import { buildBeacons } from './markings';
+import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
 import {
   buildWater,
@@ -95,6 +95,7 @@ import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
+import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
@@ -196,6 +197,7 @@ export class Scene3D {
   private readonly demand = new FrameDemand();
   private readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
+  private roadVehicleAgeS = 0;
   private colourByClass = false;
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(45, 1, 0.2, 50000);
@@ -307,7 +309,15 @@ export class Scene3D {
   private signalCity: CompiledCity | null = null;
   /** TASK-170: the snapshot's signal states, in the displayed city's order. */
   private signalStates: SignalStates | undefined;
-  private lastSignalKey = '';
+  /** TASK-523 (street): the signal states last coloured, node by node in the heads' order
+   * (`signalCount` of them; none after a reset), and each head's node index in the loaded city
+   * (-1: none), kept per loaded city and heads. */
+  private signalCount = 0;
+  private readonly signalNodes: number[] = [];
+  private readonly signalPhases: number[] = [];
+  private readonly signalStages: string[] = [];
+  private readonly signalNexts: number[] = [];
+  private signalIndex: { loaded: CompiledCity; heads: unknown; index: Int32Array } | null = null;
   private capture: { images: string[]; resolve: (images: string[]) => void } | null = null;
   /** TASK-510, tests only: the GPU time of each frame's draw, where the timer query exists. */
   private gpuTimer:
@@ -548,7 +558,7 @@ export class Scene3D {
     const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
     this.trackDetail = rise && new TrackDetail3D(city, geometry.heights, this.rail.heights!, rise);
     if (this.trackDetail) {
-      this.rail.group.add(this.trackDetail.group);
+      this.rail.group.add(this.trackDetail.group, this.trackDetail.samples);
       fadePaint(this.rail.paint.material, this.trackDetail.radius);
     }
     yield cityParts[2]!;
@@ -762,6 +772,7 @@ export class Scene3D {
     reflect(add(geometry.slabs, 0x899b99));
     const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
+    thinPaint(paint.material);
     this.paint = [
       paint,
       add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
@@ -784,7 +795,11 @@ export class Scene3D {
     places.name = 'places';
     if (opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
-    if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
+    for (const { kind, geometry: shape } of geometry.airside ?? []) {
+      const airside = add(shape, 0xffffff, false);
+      airside.material.vertexColors = true;
+      setGroundTier(airside.material, groundTier[kind]);
+    }
     this.buildings = add(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
@@ -809,6 +824,7 @@ export class Scene3D {
     this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
     yield cityParts[9]!;
     const transform = new Object3D();
+    setGroundTier(places.material, groundTier.places);
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -916,6 +932,7 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
+    setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
     this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
     this.applyWater();
@@ -944,7 +961,7 @@ export class Scene3D {
     this.labels.setCity(city, source, geometry.heights);
     this.updateLabelDataset();
     this.signalCity = city;
-    this.lastSignalKey = '';
+    this.signalCount = 0;
     this.setSignals(0);
     this.canvas.dataset.markingTheme = cityMarkingTheme(source);
     this.canvas.dataset.buildMs = (performance.now() - start).toFixed(1);
@@ -1156,7 +1173,7 @@ export class Scene3D {
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? [])
       put(child, child.name === 'pier feet' ? 'deck' : 'other');
-    return { roots, airside: this.geometry?.airside };
+    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
   /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
@@ -1601,7 +1618,7 @@ export class Scene3D {
     this.canvas.dataset.levelCrossingStates = JSON.stringify(
       this.railVisible ? Array.from(this.crossingStates ?? []) : [],
     );
-    this.vehicles.setSnapshot(snapshot);
+    this.vehicles.setSnapshot(snapshot, playbackSpeed > 0);
     this.aircraft?.update(snapshot.aircraft ?? [], snapshot.timeS, playbackSpeed);
     this.canvas.dataset.aircraft = String(this.aircraft?.count ?? 0);
     this.groundVehicles?.update(
@@ -1682,17 +1699,52 @@ export class Scene3D {
   setSignals(timeS: number, loaded: CompiledCity | null = this.signalCity) {
     this.signalCity = loaded;
     if (!this.geometry || !this.lamps || !this.city) return;
-    const states = new Map<number, ReturnType<typeof signalLight>>();
-    for (const head of this.geometry.heads) {
-      const index = loaded?.index.node.get(this.city.nodes[head.node]!.id);
-      const signal = index === undefined ? null : loaded!.nodes[index]!.signal;
-      if (signal && !states.has(head.node))
-        states.set(head.node, signalLight(signal, head.node, timeS, this.signalStates));
+    const { heads } = this.geometry;
+    // Each head's node in the loaded city, looked up by id once per loaded city and heads.
+    let index: Int32Array | null = null;
+    if (loaded) {
+      if (this.signalIndex?.loaded !== loaded || this.signalIndex.heads !== heads)
+        this.signalIndex = {
+          loaded,
+          heads,
+          index: Int32Array.from(
+            heads,
+            (head) => loaded.index.node.get(this.city!.nodes[head.node]!.id) ?? -1,
+          ),
+        };
+      index = this.signalIndex.index;
     }
+    // The states node by node (each node once, in the heads' order), against those last coloured.
+    const same = (a: number, b: number) => a === b || (a !== a && b !== b);
+    const states = new Map<number, ReturnType<typeof signalLight>>();
+    let count = 0,
+      changed = false;
+    for (let h = 0; h < heads.length; h++) {
+      const head = heads[h]!;
+      const at = index ? index[h]! : -1;
+      const signal = at < 0 ? null : loaded!.nodes[at]!.signal;
+      if (!signal || states.has(head.node)) continue;
+      const light = signalLight(signal, head.node, timeS, this.signalStates);
+      states.set(head.node, light);
+      if (
+        !changed &&
+        (count >= this.signalCount ||
+          this.signalNodes[count] !== head.node ||
+          !same(this.signalPhases[count]!, light.phase) ||
+          this.signalStages[count] !== `${light.state}` ||
+          !same(this.signalNexts[count]!, light.next))
+      )
+        changed = true;
+      this.signalNodes[count] = head.node;
+      this.signalPhases[count] = light.phase;
+      this.signalStages[count] = `${light.state}`;
+      this.signalNexts[count] = light.next;
+      count++;
+    }
+    if (count !== this.signalCount) changed = true;
+    this.signalCount = count;
     if (this.walkSignals?.update(timeS, loaded, this.signalStates)) this.invalidate();
-    const key = [...states].map(([n, s]) => `${n}:${s.phase}:${s.state}:${s.next}`).join('|');
-    if (key === this.lastSignalKey) return;
-    this.lastSignalKey = key;
+    if (!changed) return;
     this.invalidate();
     const color = new Color();
     this.geometry.heads.forEach((head, i) => {
@@ -2050,8 +2102,8 @@ export class Scene3D {
     };
   }
   vehicleToScreen(id: number) {
-    const index =
-      this.vehicles.poses.snapshot?.id.subarray(0, this.vehicles.mesh.count).indexOf(id) ?? -1;
+    // TASK-523: null for a car the last frame did not draw (far outside the view).
+    const index = this.vehicles.instanceOf(id);
     return index < 0
       ? null
       : vehicleScreenPoint(
@@ -2090,7 +2142,7 @@ export class Scene3D {
       this.canvas.clientWidth,
       this.canvas.clientHeight,
     );
-    if (index !== null) return { kind: 'vehicle', id: this.vehicles.poses.snapshot!.id[index]! };
+    if (index !== null) return { kind: 'vehicle', id: this.vehicles.idAt(index) };
     const walker =
       this.pedestrians && this.walkers.mesh.count
         ? pickVehicle3D(
@@ -2201,24 +2253,32 @@ export class Scene3D {
     this.followFrom = at.clone();
   }
 
-  render(elapsedS: number, timeS: number, playing: boolean) {
+  /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
+  render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
     this.setSignals(timeS);
-    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
+    // Timetabled trains at the shown moment, so they glide between the clock's ticks.
+    const trainTimeS = playing ? motionTimeS : timeS;
+    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
+      this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
-      this.trainTimeS = timeS;
+      this.trainTimeS = trainTimeS;
       this.invalidate();
     }
     if (import.meta.env.MODE === 'test') this.stations?.report(this.canvas, this.railVisible);
     const advancing = this.vehicleAgeS !== elapsedS;
-    if (advancing && this.vehicles.mesh.count) this.invalidate();
+    // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+    const shown = this.vehicles.poses.snapshot;
+    const vehicleAgeS = playing && shown ? motionTimeS - shown.timeS : elapsedS;
+    if ((advancing || vehicleAgeS !== this.roadVehicleAgeS) && this.vehicles.mesh.count)
+      this.invalidate();
     this.vehicleAgeS = elapsedS;
+    this.roadVehicleAgeS = vehicleAgeS;
     if (this.aircraft) this.animateAircraft(elapsedS, advancing, playing);
     if (this.apron?.animate(elapsedS) || (advancing && this.apron?.moving)) this.invalidate();
     // Keep centimetre-separated ground/paint resolvable at city-scale camera distances.
@@ -2310,13 +2370,15 @@ export class Scene3D {
     this.parkedCars?.setStyle(zoom, this.colourByClass);
     this.parkedCars?.setDetail(this.vehicleDetail, vehicleViewChanged);
     if (this.city && this.geometry)
-      this.vehicles.animate(elapsedS, this.city, this.geometry.heights, this.vehicleDetail);
-    const index =
-      this.selectedId === null
-        ? -1
-        : (this.vehicles.poses.snapshot?.id
-            .subarray(0, this.vehicles.mesh.count)
-            .indexOf(this.selectedId) ?? -1);
+      // TASK-523: only the cars that can be in view are posed and drawn.
+      this.vehicles.animate(
+        vehicleAgeS,
+        this.city,
+        this.geometry.heights,
+        this.vehicleDetail,
+        this.camera,
+      );
+    const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
     if (index >= 0) {
       this.vehicles.mesh.getMatrixAt(index, this.selection.matrix);
@@ -2460,6 +2522,7 @@ export class Scene3D {
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
     // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the

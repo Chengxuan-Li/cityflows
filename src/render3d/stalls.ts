@@ -4,11 +4,14 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from '../render/types';
 import { drape, triangulate, type Terrain } from './terrain';
+import { Floats } from './buffers';
 
 export function lotGeometry(city: CompiledCity, source: CityGeometry, terrain: Terrain) {
-  const surface: number[] = [],
-    paint: number[] = [];
-  const polygon = (target: number[], rings: Vec2[][], height: number) => {
+  // TASK-523: typed lists, outside the JS heap (on the full square plain lists of every vertex
+  // grew by copying into blocks of up to 17 MB during the 3D build).
+  const surface = new Floats(),
+    paint = new Floats();
+  const polygon = (target: Floats, rings: Vec2[][], height: number) => {
     for (const triangle of triangulate(rings))
       for (const p of triangle.reverse()) target.push(p.x, height, p.y);
   };
@@ -39,10 +42,10 @@ export function lotGeometry(city: CompiledCity, source: CityGeometry, terrain: T
         polygon(paint, [areaD(ring) > 0 ? ring : ring.reverse()], 0.015);
       }
     }
-  const buffer = (positions: number[], height: number) => {
+  const buffer = (positions: Floats, height: number) => {
     let geometry = new BufferGeometry().setAttribute(
       'position',
-      new Float32BufferAttribute(positions, 3),
+      new Float32BufferAttribute(positions.array(), 3),
     );
     if (terrain.grid) geometry = drape(geometry, terrain, height);
     geometry.computeVertexNormals();

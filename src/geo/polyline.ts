@@ -1,7 +1,9 @@
 import type { Vec2 } from './vec2';
 
+// TASK-523: the distances here are `hypot2`, `Math.hypot` to the bit without the builtin's heap
+// number per call (a walk-detail move of the full square took some hundreds of megabytes).
 export function distance(a: Vec2, b: Vec2): number {
-  return Math.hypot(b.x - a.x, b.y - a.y);
+  return hypot2(b.x - a.x, b.y - a.y);
 }
 
 export function cumulativeLengths(points: readonly Vec2[]): Float64Array {
@@ -18,7 +20,7 @@ export function polylineLength(points: readonly Vec2[]): number {
   return length;
 }
 
-function segmentAtDistance(lengths: Float64Array, position: number): number {
+export function segmentAtDistance(lengths: Float64Array, position: number): number {
   let start = 0;
   let end = lengths.length - 1;
   while (end - start > 1) {
@@ -53,6 +55,30 @@ export function headingAtDistance(
   const a = points[i]!;
   const b = points[i + 1]!;
   return Math.atan2(b.y - a.y, b.x - a.x);
+}
+
+/** TASK-523 (Phase E): `pointAtDistance` and `headingAtDistance` at once, the same values with one
+ * search and no object made, into `out`. */
+export function poseAtDistance(
+  points: readonly Vec2[],
+  lengths: Float64Array,
+  position: number,
+  out: { x: number; y: number; heading: number },
+): typeof out {
+  const i = segmentAtDistance(lengths, Math.max(0, position));
+  const a = points[i]!;
+  const b = points[i + 1]!;
+  out.heading = Math.atan2(b.y - a.y, b.x - a.x);
+  if (position <= 0 || position >= lengths.at(-1)!) {
+    const end = position <= 0 ? points[0]! : points.at(-1)!;
+    out.x = end.x;
+    out.y = end.y;
+  } else {
+    const fraction = (position - lengths[i]!) / (lengths[i + 1]! - lengths[i]!);
+    out.x = a.x + (b.x - a.x) * fraction;
+    out.y = a.y + (b.y - a.y) * fraction;
+  }
+  return out;
 }
 
 export function offsetPolyline(points: readonly Vec2[], offset: number): Vec2[] {
@@ -203,7 +229,7 @@ export function segmentDistance(p: Vec2, a: Vec2, b: Vec2): number {
   const length2 = dx * dx + dy * dy;
   const t =
     length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-  return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+  return hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy);
 }
 
 export function trimPolyline(points: readonly Vec2[], startM: number, endM: number): Vec2[] {
@@ -344,7 +370,17 @@ export function preparePolygon(ring: readonly Vec2[], tolerance = 1e-6) {
         length2 === 0
           ? 0
           : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
-      if (Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy) <= tolerance) return true;
+      // `Math.hypot` written out (`hypot2`): the builtin allocated its arguments on every call,
+      // gigabytes in the full square's 3D build (TASK-523).
+      const ex = point.x - a.x - t * dx,
+        ey = point.y - a.y - t * dy;
+      const ax = Math.abs(ex),
+        ay = Math.abs(ey),
+        max = ax > ay ? ax : ay;
+      const f = ax / max,
+        g = ay / max;
+      const away = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+      if (away <= tolerance) return true;
       if (a.y > point.y !== b.y > point.y && point.x < a.x + (dx * (point.y - a.y)) / dy)
         contains = !contains;
     }
@@ -364,7 +400,17 @@ export function pointInPolygon(point: Vec2, ring: readonly Vec2[], tolerance = 1
       length2 === 0
         ? 0
         : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / length2));
-    if (Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy) <= tolerance) return true;
+    // `Math.hypot` written out (`hypot2`): the builtin allocated its arguments on every call,
+    // gigabytes in the full square's 3D build (TASK-523).
+    const ex = point.x - a.x - t * dx,
+      ey = point.y - a.y - t * dy;
+    const ax = Math.abs(ex),
+      ay = Math.abs(ey),
+      max = ax > ay ? ax : ay;
+    const f = ax / max,
+      g = ay / max;
+    const away = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+    if (away <= tolerance) return true;
     if (a.y > point.y !== b.y > point.y && point.x < a.x + (dx * (point.y - a.y)) / dy)
       contains = !contains;
   }
@@ -510,38 +556,164 @@ function nearBoundary(p: Vec2, ring: readonly Vec2[], margin: number): boolean {
     const length2 = dx * dx + dy * dy;
     const t =
       length2 === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-    if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return true;
+    if (hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return true;
   }
   return false;
 }
 
 /** The point of a polyline nearest to `p`, its distance along the polyline, and the direction
  * of the segment it lies on (at a vertex, the segment ending there). */
-export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
-  let best = { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+function nearestCore(points: readonly Vec2[], p: Vec2): boolean {
+  // TASK-523: the best so far in plain numbers, its objects made once at the end (a walk-detail
+  // move asks this some millions of times); the same arithmetic as a point object per segment.
+  let found = false,
+    bestX = 0,
+    bestY = 0,
+    bestAlong = 0,
+    bestAway = Infinity,
+    bestDx = 1,
+    bestDy = 0;
   let run = 0;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!,
       b = points[i]!;
     const dx = b.x - a.x,
       dy = b.y - a.y;
-    const length = Math.hypot(dx, dy);
+    const length = hypot2(dx, dy);
     const t =
       length === 0
         ? 0
         : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
-    const point = { x: a.x + t * dx, y: a.y + t * dy };
-    const away = distance(p, point);
-    if (away < best.away && length > 0)
-      best = {
-        point,
-        along: run + t * length,
-        away,
-        direction: { x: dx / length, y: dy / length },
-      };
+    const x = a.x + t * dx,
+      y = a.y + t * dy;
+    // `Math.hypot` written out (`hypot2`, as in `pointInPolygon`): the builtin's result is a new
+    // heap number each call.
+    const ex = x - p.x,
+      ey = y - p.y;
+    const mx = Math.abs(ex),
+      my = Math.abs(ey),
+      max = mx > my ? mx : my;
+    const f = mx / max,
+      g = my / max;
+    const away = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+    if (away < bestAway && length > 0) {
+      found = true;
+      bestX = x;
+      bestY = y;
+      bestAlong = run + t * length;
+      bestAway = away;
+      bestDx = dx / length;
+      bestDy = dy / length;
+    }
     run += length;
   }
-  return best;
+  nearestBest[0] = bestX;
+  nearestBest[1] = bestY;
+  nearestBest[2] = bestAlong;
+  nearestBest[3] = bestAway;
+  nearestBest[4] = bestDx;
+  nearestBest[5] = bestDy;
+  return found;
+}
+
+/** `nearestCore`'s best: point x, y, station, distance, direction x, y. */
+const nearestBest = new Float64Array(6);
+
+/** A point of a polyline nearest another (`nearestOnPolyline`). */
+export interface Nearest {
+  point: Vec2;
+  along: number;
+  away: number;
+  direction: Vec2;
+}
+
+export function nearestOnPolyline(points: readonly Vec2[], p: Vec2): Nearest {
+  if (!nearestCore(points, p))
+    return { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
+  return {
+    point: { x: nearestBest[0]!, y: nearestBest[1]! },
+    along: nearestBest[2]!,
+    away: nearestBest[3]!,
+    direction: { x: nearestBest[4]!, y: nearestBest[5]! },
+  };
+}
+
+/** TASK-523: `nearestOnPolyline` written into `out` (its point and direction objects too), for a
+ * caller that keeps none of it past its next call. */
+export function nearestOnPolylineInto(points: readonly Vec2[], p: Vec2, out: Nearest): Nearest {
+  if (!nearestCore(points, p)) {
+    out.point.x = points[0]?.x ?? NaN;
+    out.point.y = points[0]?.y ?? NaN;
+    out.along = 0;
+    out.away = Infinity;
+    out.direction.x = 1;
+    out.direction.y = 0;
+    return out;
+  }
+  out.point.x = nearestBest[0]!;
+  out.point.y = nearestBest[1]!;
+  out.along = nearestBest[2]!;
+  out.away = nearestBest[3]!;
+  out.direction.x = nearestBest[4]!;
+  out.direction.y = nearestBest[5]!;
+  return out;
+}
+
+/** TASK-523: `nearestOnPolyline(points, p).along`, the same arithmetic with `Math.hypot` written
+ * out (`hypot2`) and no result objects: the 3D build asks it for every vertex of a raised walk. */
+export function alongOnPolyline(points: readonly Vec2[], p: Vec2): number {
+  nearestScan(points, p);
+  return scanned[0]!;
+}
+
+/** TASK-523: `nearestOnPolyline(points, p).away`, without its result objects: the engine asks it
+ * for every point of an arrival's sweep past every departing car in a lot. */
+export function awayOnPolyline(points: readonly Vec2[], p: Vec2): number {
+  nearestScan(points, p);
+  return scanned[1]!;
+}
+
+/** The nearest point's station and distance, written to `scanned`. */
+const scanned = new Float64Array(2);
+function nearestScan(points: readonly Vec2[], p: Vec2) {
+  let bestAlong = 0,
+    bestAway = Infinity,
+    run = 0;
+  const px = p.x,
+    py = p.y;
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!,
+      b = points[i]!;
+    const ax = a.x,
+      ay = a.y;
+    const dx = b.x - ax,
+      dy = b.y - ay;
+    const mx = Math.abs(dx),
+      my = Math.abs(dy),
+      lmax = mx > my ? mx : my;
+    const lf = mx / lmax,
+      lg = my / lmax;
+    const length =
+      lmax > 0 && lmax < Infinity ? Math.sqrt(lf * lf + lg * lg) * lmax : Math.hypot(dx, dy);
+    const t =
+      length === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length ** 2));
+    const ex = ax + t * dx - px,
+      ey = ay + t * dy - py;
+    const ux = Math.abs(ex),
+      uy = Math.abs(ey),
+      umax = ux > uy ? ux : uy;
+    const uf = ux / umax,
+      ug = uy / umax;
+    const away =
+      umax > 0 && umax < Infinity ? Math.sqrt(uf * uf + ug * ug) * umax : Math.hypot(ex, ey);
+    if (away < bestAway && length > 0) {
+      bestAway = away;
+      bestAlong = run + t * length;
+    }
+    run += length;
+  }
+  scanned[0] = bestAlong;
+  scanned[1] = bestAway;
 }
 
 /**
@@ -553,61 +725,12 @@ export function nearestOnPolyline(points: readonly Vec2[], p: Vec2) {
  * scan's strict `<` does, and the along-distances are the same running sums.
  */
 export function polylineNearest(points: readonly Vec2[]): (p: Vec2) => NearestOnPolyline {
-  const segments = Math.max(0, points.length - 1);
-  const runs = new Float64Array(segments),
-    lengths = new Float64Array(segments);
-  let run = 0;
-  for (let i = 0; i < segments; i++) {
-    const a = points[i]!,
-      b = points[i + 1]!;
-    runs[i] = run;
-    lengths[i] = Math.hypot(b.x - a.x, b.y - a.y);
-    run += lengths[i]!;
-  }
-  const size = 8,
-    blocks = Math.ceil(segments / size);
-  const boxes = new Float64Array(blocks * 4),
-    gaps = new Float64Array(blocks);
-  for (let k = 0; k < blocks; k++) {
-    const box = boxOf(points, k * size, Math.min(points.length, (k + 1) * size + 1));
-    boxes.set([box.minX, box.minY, box.maxX, box.maxY], k * 4);
-  }
-  let best = -1,
-    bestAway = Infinity,
-    bestT = 0;
-  const reach = () => (bestAway + 1e-9) ** 2;
-  const visit = (p: Vec2, k: number) => {
-    for (let i = k * size; i < Math.min(segments, (k + 1) * size); i++) {
-      const length = lengths[i]!;
-      if (length === 0) continue;
-      const a = points[i]!,
-        b = points[i + 1]!;
-      const dx = b.x - a.x,
-        dy = b.y - a.y;
-      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length ** 2));
-      const ex = a.x + t * dx - p.x,
-        ey = a.y + t * dy - p.y;
-      if (ex * ex + ey * ey > reach()) continue;
-      const away = Math.hypot(ex, ey);
-      if (away < bestAway || (away === bestAway && i < best)) {
-        best = i;
-        bestAway = away;
-        bestT = t;
-      }
-    }
-  };
+  const { search, found, runs, lengths } = polylineSearch(points);
   return (p) => {
-    let first = 0;
-    for (let k = 0; k < blocks; k++) {
-      const dx = Math.max(boxes[k * 4]! - p.x, 0, p.x - boxes[k * 4 + 2]!),
-        dy = Math.max(boxes[k * 4 + 1]! - p.y, 0, p.y - boxes[k * 4 + 3]!);
-      gaps[k] = dx * dx + dy * dy;
-      if (gaps[k]! < gaps[first]!) first = k;
-    }
-    best = -1;
-    bestAway = Infinity;
-    if (blocks) visit(p, first);
-    for (let k = 0; k < blocks; k++) if (k !== first && gaps[k]! <= reach()) visit(p, k);
+    search(p);
+    const best = found[0]!,
+      bestAway = found[1]!,
+      bestT = found[2]!;
     if (best < 0) return { point: points[0]!, along: 0, away: Infinity, direction: { x: 1, y: 0 } };
     const a = points[best]!,
       b = points[best + 1]!;
@@ -621,6 +744,174 @@ export function polylineNearest(points: readonly Vec2[]): (p: Vec2) => NearestOn
       direction: { x: dx / length, y: dy / length },
     };
   };
+}
+
+/** TASK-523: `polylineNearest(points)(p).along`, allocating nothing: the 3D view asks it for every
+ * vehicle on a graded or sloped road each frame. */
+export function polylineAlong(points: readonly Vec2[]): (p: Vec2) => number {
+  const { search, found, runs, lengths } = polylineSearch(points);
+  return (p) => {
+    search(p);
+    const best = found[0]!;
+    return best < 0 ? 0 : runs[best]! + found[2]! * lengths[best]!;
+  };
+}
+
+/** TASK-523: `polylineNearest(points)(p).away` (Infinity with no segment), allocating nothing. */
+export function polylineAway(points: readonly Vec2[]): (p: Vec2) => number {
+  const { search, found } = polylineSearch(points);
+  return (p) => {
+    search(p);
+    return found[1]!;
+  };
+}
+
+/** TASK-523: whether `polylineCrossings(a, b)` finds any crossing, with `b` prepared once: its
+ * points as numbers (a field read through a polymorphic load boxes its number) and its box, so
+ * a segment of `a` outside it skips the inner loop. The same pairs as `polylineCrossings` meet
+ * `segmentIntersection`, in the same order, until the first crossing. */
+export function polylineCrosser(b: readonly Vec2[]): (a: readonly Vec2[]) => boolean {
+  const xs = Float64Array.from(b, (p) => p.x),
+    ys = Float64Array.from(b, (p) => p.y);
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (let j = 0; j < b.length; j++) {
+    minX = Math.min(minX, xs[j]!);
+    minY = Math.min(minY, ys[j]!);
+    maxX = Math.max(maxX, xs[j]!);
+    maxY = Math.max(maxY, ys[j]!);
+  }
+  return (a) => {
+    for (let i = 1; i < a.length; i++) {
+      const p = a[i - 1]!,
+        q = a[i]!;
+      const px = p.x,
+        py = p.y,
+        qx = q.x,
+        qy = q.y;
+      const loX = px < qx ? px : qx,
+        hiX = px < qx ? qx : px,
+        loY = py < qy ? py : qy,
+        hiY = py < qy ? qy : py;
+      // Every segment of `b` lies in its box: a segment of `a` that misses the box meets none.
+      if (hiX < minX || maxX < loX || hiY < minY || maxY < loY) continue;
+      for (let j = 1; j < b.length; j++) {
+        const rx = xs[j - 1]!,
+          ry = ys[j - 1]!,
+          sx = xs[j]!,
+          sy = ys[j]!;
+        if (
+          hiX < (rx < sx ? rx : sx) ||
+          (rx < sx ? sx : rx) < loX ||
+          hiY < (ry < sy ? ry : sy) ||
+          (ry < sy ? sy : ry) < loY
+        )
+          continue;
+        if (segmentIntersection(p, q, b[j - 1]!, b[j]!)) return true;
+      }
+    }
+    return false;
+  };
+}
+
+/** TASK-523: `Math.hypot(x, y)` to the bit (V8's algorithm: the larger magnitude, the sum of the
+ * squared ratios, its root times the larger), without the builtin's allocation of its
+ * arguments: 69 bytes a call in the 3D view's per-vehicle station searches. Checked against
+ * `Math.hypot` on 40 million pairs and the special values. */
+export function hypot2(x: number, y: number): number {
+  const ax = Math.abs(x),
+    ay = Math.abs(y);
+  if (ax === Infinity || ay === Infinity) return Infinity;
+  if (Number.isNaN(ax) || Number.isNaN(ay)) return NaN;
+  const max = ax > ay ? ax : ay;
+  if (max === 0) return 0;
+  // With two terms the compensated sum's correction is always 0.
+  const first = ax / max,
+    second = ay / max;
+  return Math.sqrt(first * first + second * second) * max;
+}
+
+/** The search of `polylineNearest`; the best segment, its distance and its fraction land in
+ * `found` (a typed array: a double kept in a closure's variable is a heap allocation per write). */
+function polylineSearch(points: readonly Vec2[]) {
+  const segments = Math.max(0, points.length - 1);
+  const runs = new Float64Array(segments),
+    lengths = new Float64Array(segments);
+  let run = 0;
+  for (let i = 0; i < segments; i++) {
+    const a = points[i]!,
+      b = points[i + 1]!;
+    runs[i] = run;
+    lengths[i] = hypot2(b.x - a.x, b.y - a.y);
+    run += lengths[i]!;
+  }
+  const size = 8,
+    blocks = Math.ceil(segments / size);
+  const boxes = new Float64Array(blocks * 4),
+    gaps = new Float64Array(blocks);
+  for (let k = 0; k < blocks; k++) {
+    const box = boxOf(points, k * size, Math.min(points.length, (k + 1) * size + 1));
+    boxes.set([box.minX, box.minY, box.maxX, box.maxY], k * 4);
+  }
+  // The points as numbers: the app's polylines hold points of many shapes, and a field read
+  // through a polymorphic load boxed its number (TASK-523: 400 bytes a search in the browser).
+  const xs = Float64Array.from(points, (p) => p.x),
+    ys = Float64Array.from(points, (p) => p.y);
+  /** The best segment (-1 for none), its distance, and the fraction along it. */
+  const found = new Float64Array(3);
+  // One function with local numbers: inner closures returning or keeping doubles allocated a
+  // heap number per call (TASK-523: 80 MB/s in the 3D view's vehicle heights).
+  const search = (p: Vec2) => {
+    const px = p.x,
+      py = p.y;
+    let first = 0;
+    for (let k = 0; k < blocks; k++) {
+      const dx = Math.max(boxes[k * 4]! - px, 0, px - boxes[k * 4 + 2]!),
+        dy = Math.max(boxes[k * 4 + 1]! - py, 0, py - boxes[k * 4 + 3]!);
+      gaps[k] = dx * dx + dy * dy;
+      if (gaps[k]! < gaps[first]!) first = k;
+    }
+    let best = -1,
+      bestAway = Infinity,
+      bestT = 0;
+    // The nearest run by its box first, then every other run within the best distance so far.
+    for (let pass = blocks ? -1 : 0; pass < blocks; pass++) {
+      const k = pass < 0 ? first : pass;
+      if (pass >= 0 && (k === first || !(gaps[k]! <= (bestAway + 1e-9) ** 2))) continue;
+      const end = Math.min(segments, (k + 1) * size);
+      for (let i = k * size; i < end; i++) {
+        const length = lengths[i]!;
+        if (length === 0) continue;
+        const ax0 = xs[i]!,
+          ay0 = ys[i]!;
+        const dx = xs[i + 1]! - ax0,
+          dy = ys[i + 1]! - ay0;
+        const t = Math.max(0, Math.min(1, ((px - ax0) * dx + (py - ay0) * dy) / length ** 2));
+        const ex = ax0 + t * dx - px,
+          ey = ay0 + t * dy - py;
+        if (ex * ex + ey * ey > (bestAway + 1e-9) ** 2) continue;
+        // `hypot2(ex, ey)` written out: called, it boxed its result (69 bytes a search).
+        const ax = Math.abs(ex),
+          ay = Math.abs(ey),
+          max = ax > ay ? ax : ay;
+        const f = ax / max,
+          g = ay / max;
+        const away =
+          max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+        if (away < bestAway || (away === bestAway && i < best)) {
+          best = i;
+          bestAway = away;
+          bestT = t;
+        }
+      }
+    }
+    found[0] = best;
+    found[1] = bestAway;
+    found[2] = bestT;
+  };
+  return { search, found, runs, lengths };
 }
 
 export type NearestOnPolyline = ReturnType<typeof nearestOnPolyline>;
@@ -717,7 +1008,7 @@ function deepBoundary(of: PreparedRing, within: PreparedRing, margin: number): b
         length2 === 0
           ? 0
           : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length2));
-      if (Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return false;
+      if (hypot2(p.x - a.x - t * dx, p.y - a.y - t * dy) <= margin) return false;
     }
     return true;
   };

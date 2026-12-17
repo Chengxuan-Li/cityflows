@@ -165,7 +165,7 @@ self.addEventListener('message', ({ data: request }: MessageEvent<HostWireReques
         groundVehicles,
         debug,
         ...arrays
-      } = engine.snapshot(request.debug);
+      } = engine.snapshot(request.debug, { parkedRevision: lastParkedRevision });
       const transfer = Object.values(arrays).map((array) => array.buffer);
       if (parkingClaims)
         for (const array of Object.values(parkingClaims)) transfer.push(array.buffer);

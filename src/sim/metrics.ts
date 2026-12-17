@@ -61,7 +61,11 @@ export function createAccounting(
     const roadSpeedRatio = new Float32Array(compiled.roads.length).fill(1);
     const speed = new Float64Array(compiled.roads.length);
     const count = new Uint32Array(compiled.roads.length);
-    for (const lane of compiled.lanes) {
+    // TASK-523 (sim speed): the occupied lanes only, in lane order as before (the segments
+    // past the lanes are movements).
+    const { occupied } = vehicles;
+    for (let i = 0; i < occupied.length && occupied[i]! < compiled.lanes.length; i++) {
+      const lane = compiled.lanes[occupied[i]!]!;
       for (let id = vehicles.first(lane.idx); id !== -1; id = vehicles.next[id]!) {
         speed[lane.road] = speed[lane.road]! + vehicles.speed[id]!;
         count[lane.road] = count[lane.road]! + 1;

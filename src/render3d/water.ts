@@ -17,6 +17,7 @@ import {
   Vector2,
   type Material,
 } from 'three';
+import { Floats } from './buffers';
 import {
   areaD,
   booleanOpD,
@@ -31,6 +32,7 @@ import Flatbush from 'flatbush';
 import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road, WalkLink } from '../schema';
+import { boundsOf } from '../render/camera';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
 import { currentMS, waterMaterial } from './water-shader';
 
@@ -114,6 +116,27 @@ export interface WaterStats {
 const wound = (ring: Vec2[], outer: boolean) =>
   areaD(ring) > 0 === outer ? ring : [...ring].reverse();
 const closed = (ring: readonly Vec2[]) => [...ring, ring[0]!];
+/** TASK-523: the holes whose first point lies in `outer`, tested in its box (1 m wider than the
+ * edge tolerance) first and against one closed copy of it: a copy per hole was gigabytes of
+ * garbage in the full square's 3D build. The same holes in the same order. */
+function holesIn<T>(outer: readonly Vec2[], holes: readonly T[], first: (hole: T) => Vec2) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of outer) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  let ring: Vec2[] | undefined;
+  return holes.filter((h) => {
+    const p = first(h);
+    if (p.x < minX - 1 || p.x > maxX + 1 || p.y < minY - 1 || p.y > maxY + 1) return false;
+    return pointInPolygon(p, (ring ??= closed(outer)));
+  });
+}
 const perimeter = (r: Vec2[]) =>
   r.reduce((s, p, i) => {
     const q = r[(i + 1) % r.length]!;
@@ -126,7 +149,7 @@ function polygons(united: Vec2[][]) {
   const holes = united.filter((r) => areaD(r) < 0);
   return outers.map((outer) => ({
     outer,
-    holes: holes.filter((h) => pointInPolygon(h[0]!, closed(outer))),
+    holes: holesIn(outer, holes, (h) => h[0]!),
   }));
 }
 
@@ -209,7 +232,7 @@ export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
         maxX = Math.max(maxX, p.x);
         maxY = Math.max(maxY, p.y);
       }
-      const inside = holes.filter((h) => pointInPolygon(h.points[0]!, closed(outer.points)));
+      const inside = holesIn(outer.points, holes, (h) => h.points[0]!);
       return {
         minX,
         minY,
@@ -496,7 +519,7 @@ export function buildWater(
   const positions = triples(),
     normals = triples(),
     colours = triples(),
-    contact: number[] = [];
+    contact = new Floats();
   const c = (hex: number) => new Color(hex);
   const wall = c(palette.context.waterWall),
     copingTop = c(palette.context.waterCoping),
@@ -746,7 +769,8 @@ export function buildWater(
   for (const { at } of sides) nearest.add(at.x, at.y, at.x, at.y);
   if (!sides.length) nearest.add(0, 0, 0, 0);
   nearest.finish();
-  const mask: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const mask = new Floats();
   for (const t of apron) {
     const centre = { x: (t[0]!.x + t[1]!.x + t[2]!.x) / 3, y: (t[0]!.y + t[1]!.y + t[2]!.y) / 3 };
     const colour = sides[nearest.neighbors(centre.x, centre.y, 1)[0]!]?.colour ?? c(0);
@@ -765,17 +789,16 @@ export function buildWater(
   const wallVertices = positions.length / 3;
   // The surface and the footprint: one triangulation, at the water's level and at the banks' top
   // (the ground plane's level, so the footprint's edge and the banks' meet on screen).
-  const surface: number[] = [];
+  const surface = new Floats();
   // TASK-512: the reflective surface's current, boil size and fetch at each vertex, and each water
   // body's level and extent, for the mirror plane.
   const currentAt = waterCurrents(features);
-  const flow: number[] = [],
-    fetch: number[] = [];
+  const flow = new Floats(),
+    fetch = new Floats();
   const levels: WaterLevel[] = [];
+  const negative = rings.filter((r) => areaD(r.points) < 0);
   for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
-    const holes = rings.filter(
-      (r) => areaD(r.points) < 0 && pointInPolygon(r.points[0]!, closed(outer.points)),
-    );
+    const holes = holesIn(outer.points, negative, (r) => r.points[0]!);
     const y = levelOf.get(outer)!;
     const box = {
       minX: Infinity,
@@ -815,12 +838,12 @@ export function buildWater(
   const bodyGeometry = new BufferGeometry();
   const all = new Float32Array(positions.length + surface.length);
   all.set(positions.data);
-  all.set(surface, positions.length);
+  all.set(surface.array(), positions.length);
   bodyGeometry.setAttribute('position', new Float32BufferAttribute(all, 3));
   bodyGeometry.setAttribute('normal', new Float32BufferAttribute(normals.data, 3));
   bodyGeometry.setAttribute('color', new Float32BufferAttribute(colours.data, 3));
   const maskGeometry = new BufferGeometry();
-  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask, 3));
+  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask.array(), 3));
   const body = new Mesh(
     bodyGeometry,
     new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
@@ -832,10 +855,10 @@ export function buildWater(
   // TASK-512: the same surface again, for the reflective look; shown instead of the body's own
   // (`setReflective`).
   const surfaceGeometry = new BufferGeometry();
-  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface, 3));
-  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow, 3));
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface.array(), 3));
+  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow.array(), 3));
   surfaceGeometry.setAttribute('wave', new Float32BufferAttribute(fetch.length * 2, 2));
-  surfaceGeometry.userData.fetch = new Float32Array(fetch);
+  surfaceGeometry.userData.fetch = fetch.array();
   surfaceGeometry.computeVertexNormals();
   surfaceGeometry.computeBoundingBox();
   const reflective = new Mesh(surfaceGeometry, waterMaterial(palette.context.water));
@@ -845,7 +868,7 @@ export function buildWater(
   reflective.visible = false;
   // The wet line shows with the reflective surface (a child, so it hides with it).
   const contactGeometry = new BufferGeometry();
-  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact, 3));
+  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact.array(), 3));
   contactGeometry.computeVertexNormals();
   const wet = new Mesh(
     contactGeometry,
@@ -985,11 +1008,16 @@ export function waterLevelAt(levels: readonly WaterLevel[], x: number, y: number
       x <= l.maxX &&
       y >= l.minY &&
       y <= l.maxY &&
-      pointInPolygon({ x, y }, [...l.ring, l.ring[0]!])
+      pointInPolygon({ x, y }, closedRing(l.ring))
     )
       return l.y;
   return undefined;
 }
+
+/** TASK-523: each ring closed once, not for every point looked up. */
+const closedRings = new WeakMap<readonly Vec2[], Vec2[]>();
+const closedRing = (ring: readonly Vec2[]) =>
+  closedRings.get(ring) ?? closedRings.set(ring, closed(ring)).get(ring)!;
 
 /** TASK-512: the flat look draws the body whole, as TASK-488 did; the reflective look draws its
  * banks and the reflective surface in place of its own. */
@@ -1045,23 +1073,21 @@ function waterCurrents(features: readonly ContextFeature[]) {
     f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? '') ? [f.rings[0]!] : [],
   );
   const stillEdges = segmentIndex(stillRings.flatMap((ring) => ringSegments(ring, false)));
-  // A ring's box first: outside it (by more than `pointInPolygon`'s 1 µm) a point is not inside.
-  const stillBoxes = stillRings.map((ring) => {
-    const xs = ring.map((q) => q.x),
-      ys = ring.map((q) => q.y);
-    return {
-      x0: Math.min(...xs) - 1,
-      y0: Math.min(...ys) - 1,
-      x1: Math.max(...xs) + 1,
-      y1: Math.max(...ys) + 1,
-    };
-  });
+  // TASK-523: only the rings whose box holds the point (a point within 1 m of an edge is still by
+  // `stillEdges`, so the test's tolerance never reaches past a box): Lübeck's region tested its
+  // 1,000-odd ponds and lakes for every point of its water, 12.7 s of the 3D build.
+  const stillBoxes = new Flatbush(Math.max(1, stillRings.length));
+  for (const ring of stillRings) {
+    const { minX, minY, maxX, maxY } = boundsOf(ring);
+    stillBoxes.add(minX, minY, maxX, maxY);
+  }
+  if (!stillRings.length) stillBoxes.add(0, 0, 0, 0);
+  stillBoxes.finish();
   const still = (p: Vec2) =>
     stillEdges.near(p, 1) ||
-    stillRings.some((r, k) => {
-      const { x0, y0, x1, y1 } = stillBoxes[k]!;
-      return p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1 && pointInPolygon(p, r);
-    });
+    stillBoxes
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => !!stillRings[i] && pointInPolygon(p, stillRings[i]!));
   return (p: Vec2, widthM: number): readonly [number, number, number] => {
     const reach = Math.max(10, widthM);
     let best: (typeof ways)[number] | undefined,

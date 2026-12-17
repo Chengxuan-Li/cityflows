@@ -25,6 +25,7 @@ import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
+import { Floats } from './buffers';
 import { groundFootprint } from './water';
 
 type Heights = ReturnType<typeof cityHeights>;
@@ -363,9 +364,10 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
   const below = (p: Vec2) => Math.min(ground(p), heights.waterAt(p.x, p.y) ?? Infinity);
-  const deck: number[] = [],
-    rails: number[] = [],
-    canopy: number[] = [];
+  // TASK-523: typed lists, outside the JS heap (plain ones grew by copying in the 3D build).
+  const deck = new Floats(),
+    rails = new Floats(),
+    canopy = new Floats();
   const posts: { p: Vec2; base: number; top: number }[] = [];
   const postGrids = new Map<string, Set<string>>();
   /** `grid`: posts in one grid keep `spacing` apart (TASK-275: one per canopy side). */
@@ -469,7 +471,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     rampRails: 0,
     rampRailPosts: 0,
   };
-  const quad = (target: number[], a: number[], b: number[], c: number[], d: number[]) =>
+  const quad = (target: Floats, a: number[], b: number[], c: number[], d: number[]) =>
     target.push(...a, ...b, ...c, ...a, ...c, ...d);
   /** A handrail (a band and its top) and a knee rail from `p0` to `p1` at paving heights `z0`,
    * `z1`, 4 cm inside an edge whose outward normal is `n`, with its posts. */
@@ -1087,10 +1089,10 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   counts.piers = piers.length;
   const group = new Group();
   group.name = 'footbridges';
-  const mesh = (positions: number[], color: number, shadow: boolean) => {
+  const mesh = (positions: Floats, color: number, shadow: boolean) => {
     const geometry = new BufferGeometry().setAttribute(
       'position',
-      new Float32BufferAttribute(positions, 3),
+      new Float32BufferAttribute(positions.array(), 3),
     );
     geometry.computeVertexNormals();
     const result = new Mesh(geometry, new MeshLambertMaterial({ color, side: DoubleSide }));

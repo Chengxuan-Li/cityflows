@@ -72,7 +72,7 @@ function depths(links: Set<number>[], count: number, cost: (g: number) => number
  * zones of restricted roads in road order. */
 export function assignPocketZones(city: CompiledCity) {
   for (let kind = 0; kind < vehicleClasses.length; kind++) {
-    const zones = 1 + Math.max(-1, ...city.roads.map((road) => road.zone[kind]!));
+    const zones = 1 + city.roads.reduce((a, road) => Math.max(a, road.zone[kind]!), -1);
     const part = new Int32Array(city.roads.length).fill(-1);
     const sizes: number[] = [];
     const open = openRoads(city, kind);
@@ -92,7 +92,7 @@ export function assignPocketZones(city: CompiledCity) {
             }
       sizes.push(pending.length);
     }
-    const outside = sizes.indexOf(Math.max(...sizes));
+    const outside = sizes.indexOf(sizes.reduce((a, b) => Math.max(a, b), -Infinity));
     const group = (road: CRoad) =>
       restricted(road, kind)
         ? road.zone[kind]!
@@ -127,7 +127,7 @@ export function zoneReach(city: CompiledCity, kind: number): number[][] {
 }
 
 function derive(city: CompiledCity, kind: number) {
-  const count = 1 + Math.max(-1, ...city.roads.map((road) => road.zone[kind]!));
+  const count = 1 + city.roads.reduce((a, road) => Math.max(a, road.zone[kind]!), -1);
   const pocket = new Uint8Array(count);
   for (const road of city.roads)
     if (road.zone[kind]! >= 0 && !restricted(road, kind)) pocket[road.zone[kind]!] = 1;

@@ -12,6 +12,18 @@ import type { Vec2 } from '../geo/vec2';
 import type { WalkGraph } from './walk';
 import type { City } from '../schema';
 
+/** TASK-523: the key of a node-snapping bucket (20 cells a metre, by layer): a number for any
+ * place within 100 km of the origin and an ordinary layer, else a string, as before. A number
+ * key spares building a string for each of a lookup's nine cells. */
+export function bucketKey(x: number, y: number, layer: number): number | string {
+  return Math.abs(x) < 2 ** 21 &&
+    Math.abs(y) < 2 ** 21 &&
+    Number.isInteger(layer) &&
+    Math.abs(layer) < 16
+    ? ((x + 2 ** 21) * 2 ** 22 + (y + 2 ** 21)) * 32 + (layer + 16)
+    : `${x}:${y}:${layer}`;
+}
+
 /** Cover a separate sidewalk only where a mapped parallel path actually exists. Four-metre
  * samples leave each generated run close enough for the ordinary endpoint join. */
 export function uncoveredCurb(line: Vec2[], covered: (p: Vec2, heading: number) => boolean) {
@@ -59,16 +71,16 @@ export function walkRoots(
     return i;
   };
   type Representative = { pos: Vec2; link?: number };
-  const buckets = new Map<string, Representative[]>();
+  const buckets = new Map<number | string, Representative[]>();
   const nodeAt = (pos: Vec2, layer: number): Representative => {
     const x = Math.floor(pos.x * 20),
       y = Math.floor(pos.y * 20);
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
-        for (const other of buckets.get(`${x + dx}:${y + dy}:${layer}`) ?? [])
+        for (const other of buckets.get(bucketKey(x + dx, y + dy, layer)) ?? [])
           if (distance(pos, other.pos) < 0.05) return other;
     const node = { pos },
-      key = `${x}:${y}:${layer}`,
+      key = bucketKey(x, y, layer),
       list = buckets.get(key) ?? [];
     list.push(node);
     buckets.set(key, list);
@@ -130,7 +142,7 @@ export function walkComponents(
       }
     sizes.push(queue.length);
   }
-  return { labels, sizes, core: sizes.indexOf(Math.max(0, ...sizes)) };
+  return { labels, sizes, core: sizes.indexOf(sizes.reduce((a, b) => Math.max(a, b), 0)) };
 }
 
 /** Follow the outside of the existing junction curb, including driveway mouths and caps.

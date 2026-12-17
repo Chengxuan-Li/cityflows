@@ -139,3 +139,28 @@ describe('TASK-554: a storey of wall under every roof', () => {
     }
   });
 });
+
+// TASK-523 with TASK-554: an outbuilding with neither height nor levels stands one storey, its
+// roof on it (as building:levels=1); a mapped height or levels still rule it.
+describe('TASK-523: an untagged outbuilding is one storey', () => {
+  it('draws a flat shed a storey tall and a gabled one with its roof on the storey', () => {
+    const flat = building({ sub: 'shed', rings: [rect(0, 0, 4, 3)] });
+    expect(tagTopM(flat)).toBe(storeyM);
+    expect(buildingHeights(flat)).toEqual({ wallM: storeyM, roofM: 0, topM: storeyM });
+    const gabled = building({
+      sub: 'garage',
+      rings: [rect(0, 0, 6, 3)],
+      roof: { shape: 'gabled' },
+    });
+    const heights = buildingHeights(gabled);
+    expect(heights.wallM).toBe(storeyM);
+    expect(heights.roofM).toBeGreaterThan(0);
+    expect(heights.topM).toBeCloseTo(storeyM + heights.roofM, 6);
+  });
+
+  it('keeps a mapped height or levels, and 10 m for any other building', () => {
+    expect(tagTopM(building({ sub: 'shed', heightM: 5 }))).toBe(5);
+    expect(tagTopM(building({ sub: 'garage', levels: 2 }))).toBe(2 * storeyM);
+    expect(tagTopM(building({}))).toBe(10);
+  });
+});

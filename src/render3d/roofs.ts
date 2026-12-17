@@ -14,6 +14,7 @@ import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'thr
 import { straightSkeleton, type StraightSkeleton } from '../geo/straight-skeleton';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, RoofShape } from '../schema';
+import { DEFAULT_BUILDING_M, mappedHeightM, outbuildings } from '../render/building-height';
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
 type Vertex = Vec2 & { h: number };
@@ -501,8 +502,7 @@ function skeletonRoof({ nodes, faces, arcs }: StraightSkeleton, ends: Ends) {
   return { triangles, walls };
 }
 
-const top = (piece: { heightM?: number; levels?: number }) =>
-  piece.heightM ?? (piece.levels === undefined ? undefined : piece.levels * 3);
+const top = mappedHeightM;
 const positive = (ring: Vec2[]) => {
   const open = openRing(ring).map(({ x, y }) => ({ x, y }));
   return area(open) < 0 ? open.reverse() : open;
@@ -598,12 +598,24 @@ const unwalled = new Set(['roof', 'carport', 'canopy']);
 const floorOf = (piece: Pick<Area, 'sub' | 'minHeightM'>) =>
   (piece.minHeightM ?? 0) + (unwalled.has(piece.sub ?? '') ? 0 : storeyM);
 
+/** TASK-523: an outbuilding (render/building-height.ts) with neither height nor levels mapped:
+ * one storey, its roof on it, as `building:levels=1` would give. */
+const oneStorey = (piece: Pick<Area, 'sub' | 'heightM' | 'levels'>) =>
+  piece.heightM === undefined && piece.levels === undefined && outbuildings.has(piece.sub ?? '');
+
 /** TASK-554: a piece's height from its tags alone, its roof aside: the mapped height, else its
- * levels' storeys, else 10 m; a piece with walls at least a storey above its min_height. The
+ * levels' storeys, else a storey for an outbuilding (TASK-523) and 10 m for the rest; a piece
+ * with walls at least a storey above its min_height. The
  * walls' top under a flat roof; the height the style rules (facade kinds, flat-roof kits, guessed
  * roofs) read. */
 export function tagTopM(piece: Pick<Area, 'sub' | 'minHeightM' | 'heightM' | 'levels'>) {
-  const tagged = piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * storeyM);
+  const tagged =
+    piece.heightM ??
+    (piece.levels !== undefined
+      ? piece.levels * storeyM
+      : oneStorey(piece)
+        ? storeyM
+        : DEFAULT_BUILDING_M);
   return unwalled.has(piece.sub ?? '') ? tagged : Math.max(tagged, floorOf(piece));
 }
 
@@ -623,7 +635,8 @@ export function buildingHeights(feature: Area) {
  * raised to one. Canopies and carports (`unwalled`) keep their heights. */
 function roofPlan(feature: Area) {
   const floor = floorOf(feature);
-  const onTop = feature.heightM === undefined && feature.levels !== undefined;
+  const onTop =
+    feature.heightM === undefined && (feature.levels !== undefined || oneStorey(feature));
   const height = tagTopM(feature);
   const requested = feature.roof?.shape ?? 'flat';
   const rings = feature.rings.map(openRing);

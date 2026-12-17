@@ -11,6 +11,7 @@ import {
   Mesh,
   NeutralToneMapping,
   NoBlending,
+  NormalBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
@@ -113,8 +114,8 @@ export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
 /** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
   roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
-  /** The airside ground, vertex-coloured like the markings. */
-  airside?: BufferGeometry;
+  /** The airside ground, vertex-coloured like the markings: a geometry for each kind. */
+  airside?: readonly BufferGeometry[];
 }
 
 const KERB = 0xc9c9bb;
@@ -138,8 +139,29 @@ export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): El
     const e = parts.roots.get(q);
     if (e) return e === 'station' ? looks[style].stations : e === 'lot' ? looks[style].lots : e;
   }
-  if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+  if (m.vertexColors) return parts.airside?.includes((o as Mesh).geometry) ? 'airside' : 'marking';
   return byColour.get(m.color?.getHex()) ?? 'other';
+}
+
+/** Whether `a` and `b` have the same keys in the same order (TASK-523, street: as their joined
+ * keys compared, without making the lists each frame for every drawn mesh). */
+function sameKeys(a: object, b: object) {
+  let keys = keyLists.get(b);
+  if (!keys) keyLists.set(b, (keys = Object.keys(b)));
+  // A list made before `b` changed: made again.
+  else if (keys.length !== countKeys(b)) keyLists.set(b, (keys = Object.keys(b)));
+  let i = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    if (key !== keys[i++]) return false;
+  }
+  return i === keys.length;
+}
+const keyLists = new WeakMap<object, string[]>();
+function countKeys(o: object) {
+  let n = 0;
+  for (const key in o) if (Object.hasOwn(o, key)) n++;
+  return n;
 }
 
 type Synced = Material & {
@@ -562,13 +584,7 @@ export class StylePass {
       this.shown = style;
       return (this.ready = Promise.resolve());
     }
-    const swapped = this.swap(scene, style, parts);
-    let compiling: Promise<unknown>;
-    try {
-      compiling = this.renderer.compileAsync(scene, this.camera);
-    } finally {
-      this.restore(swapped);
-    }
+    const compiling = this.compileStyled(scene, scene, style, parts, true)!;
     return (this.ready = compiling.then(() => {
       if (this.wanted === style) this.shown = style;
     }));
@@ -621,9 +637,27 @@ export class StylePass {
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
-    const swapped = this.swap(scene, this.shown, parts);
+    this.compileStyled(scene, scene, this.shown, parts, false);
+  }
+
+  /** Compiles `object`'s variants in `style` as the style draws them: into the frame target (whose
+   * color space and tone mapping the programs depend on), and its hidden parts too, which a
+   * level of detail or a zoom shows later. */
+  private compileStyled(
+    object: Object3D,
+    scene: Scene,
+    style: DrawnStyle,
+    parts: StyleParts,
+    background: boolean,
+  ) {
+    const swapped = this.swap(object, style, parts, true);
     try {
-      this.renderer.compile(scene, this.camera);
+      let compiling: Promise<unknown> | undefined;
+      this.into(this.fitFrame().target, () => {
+        if (background) compiling = this.renderer.compileAsync(object, this.camera, scene);
+        else this.renderer.compile(object, this.camera, scene);
+      });
+      return compiling;
     } finally {
       this.restore(swapped);
     }
@@ -641,6 +675,15 @@ export class StylePass {
       windowed: false,
     };
     const copy = source.clone();
+    // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
+    // the alpha carries the element: a style that fades it too (the model city) writes the
+    // coverage to alpha and keeps the element of the ground under the line, by the source's
+    // blending; the others draw it widened only.
+    const fade = Boolean(source.userData.thinPaint) && Boolean(look.frame.thinPaintFade);
+    if (source.userData.thinPaint && !fade) {
+      copy.alphaToCoverage = false;
+      copy.blending = NormalBlending;
+    }
     const uniforms = this.uniforms;
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
@@ -681,6 +724,11 @@ export class StylePass {
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
+      if (fade) {
+        const end = shader.fragmentShader.lastIndexOf('}');
+        shader.fragmentShader =
+          shader.fragmentShader.slice(0, end) + 'gl_FragColor.a = vPaintCover;\n}';
+      }
     };
     const original = source.customProgramCacheKey();
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
@@ -744,8 +792,11 @@ export class StylePass {
     to.opacity = from.opacity;
     to.visible = from.visible;
     to.side = from.side;
+    to.polygonOffset = from.polygonOffset;
+    to.polygonOffsetFactor = from.polygonOffsetFactor;
+    to.polygonOffsetUnits = from.polygonOffsetUnits;
     const defines = from.defines ?? {};
-    if (Object.keys(defines).join() !== Object.keys(to.defines ?? {}).join()) {
+    if (!sameKeys(defines, to.defines ?? {})) {
       to.defines = { ...defines };
       to.needsUpdate = true;
     }
@@ -761,11 +812,12 @@ export class StylePass {
     target.removeEventListener('dispose', this.forget);
   };
 
-  /** Puts every drawn mesh's variant in place; returns what to put back. */
-  private swap(scene: Scene, style: DrawnStyle, parts: StyleParts) {
+  /** Puts every drawn mesh's variant in place (with `hidden`, the hidden ones' too); returns what
+   * to put back. */
+  private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts, hidden = false) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
-    scene.traverseVisible((o) => {
+    scene[hidden ? 'traverse' : 'traverseVisible']((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
       const source = mesh.material;
@@ -1079,12 +1131,21 @@ export class StylePass {
     reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
+    const autoUpdate = scene.matrixWorldAutoUpdate;
     try {
       // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
+      const renders = this.renderer.info.render.frame;
       reflect?.();
       scene.add(frame.sky);
+      // TASK-523 (street): when the reflection was drawn, its draw brought the scene's matrices
+      // up to date, and nothing moves before this one: only the sky's.
+      if (this.renderer.info.render.frame !== renders && autoUpdate) {
+        frame.sky.updateMatrixWorld();
+        scene.matrixWorldAutoUpdate = false;
+      }
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
+      scene.matrixWorldAutoUpdate = autoUpdate;
       scene.remove(frame.sky);
       this.restore(swapped);
       sun.shadow.radius = radius;

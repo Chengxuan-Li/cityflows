@@ -6,9 +6,15 @@ import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
 import { walkGeometry } from '../render/walk-geometry';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { cumulativeLengths, distance, nearestOnPolyline, pointInPolygon } from '../geo/polyline';
+import {
+  alongOnPolyline,
+  cumulativeLengths,
+  distance,
+  nearestOnPolyline,
+  pointInPolygon,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import { computeVertexNormals } from './buffers';
+import { computeVertexNormals, Floats, type Sink } from './buffers';
 import { outsideTrench } from './tunnels';
 
 type Heights = ReturnType<typeof cityHeights>;
@@ -97,8 +103,8 @@ export function roadIndex(city: CompiledCity) {
  * treads, side stringers and a soffit 25 cm below the pitch line close the flight.
  */
 export function stairFlight(
-  treads: number[],
-  sides: number[],
+  treads: Sink,
+  sides: Sink,
   line: Vec2[],
   width: number,
   z0: number,
@@ -151,7 +157,7 @@ export function stairFlight(
   };
   const pitch = (s: number) => z0 + ((z1 - z0) * s) / length - 0.25;
   /** A quad facing `up` (+1), `down` (-1), or along the plan direction `facing`. */
-  const quad = (target: number[], ring: [Vec2, number][], facing: Vec2 | number) => {
+  const quad = (target: Sink, ring: [Vec2, number][], facing: Vec2 | number) => {
     const [a, b, c] = ring;
     const ux = b![0].x - a![0].x,
       uy = b![1] - a![1],
@@ -273,7 +279,7 @@ export function walkHeight(
   if (ends && Math.abs(ends[1]! - ends[0]!) >= 0.3) {
     const length = cumulativeLengths(l.line).at(-1)! || 1;
     return (p) => {
-      const t = Math.min(1, Math.max(0, nearestOnPolyline(l.line, p).along / length));
+      const t = Math.min(1, Math.max(0, alongOnPolyline(l.line, p) / length));
       return ends[0]! + (ends[1]! - ends[0]!) * t;
     };
   }
@@ -300,7 +306,7 @@ export function walkHeight(
               deckM: deck * 5,
               lift: heights.walks[l.idx],
             },
-            nearestOnPolyline(l.line, p).along,
+            alongOnPolyline(l.line, p),
           )) +
       paving
     );
@@ -324,12 +330,13 @@ export function* buildWalkParts(
   trench: Vec2[][] = [],
 ) {
   const outside = outsideTrench(trench);
-  const sidewalks: number[] = [],
-    footways: number[] = [],
-    steps: number[] = [];
-  const landSidewalks: number[] = [],
-    landFootways: number[] = [],
-    landSteps: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const sidewalks = new Floats(),
+    footways = new Floats(),
+    steps = new Floats();
+  const landSidewalks = new Floats(),
+    landFootways = new Floats(),
+    landSteps = new Floats();
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
   let built = 0;
@@ -389,7 +396,7 @@ export function* buildWalkParts(
                 deckM: deck * 5,
                 lift: heights.walks[l.idx],
               },
-              nearestOnPolyline(l.line, p).along,
+              alongOnPolyline(l.line, p),
             )) +
         paving
       );
@@ -442,12 +449,15 @@ export function* buildWalkParts(
         hatchTarget.push(p.x, z(p) + 0.01, p.y);
     }
   }
-  const buffer = (data: number[]) => {
-    const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(data, 3));
+  const buffer = (data: Floats) => {
+    const g = new BufferGeometry().setAttribute(
+      'position',
+      new Float32BufferAttribute(data.array(), 3),
+    );
     computeVertexNormals(g);
     return g;
   };
-  const surface = (raised: number[], land: number[], offset: number) => {
+  const surface = (raised: Floats, land: Floats, offset: number) => {
     const a = buffer(raised),
       flat = buffer(land);
     const b = source.terrain ? drape(flat, heights.terrain, offset, false, true) : flat;

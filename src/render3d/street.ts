@@ -13,7 +13,7 @@ import {
   PlaneGeometry,
   SRGBColorSpace,
 } from 'three';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 import { cumulativeLengths, parallelOffset } from '../geo/polyline';
 import type { CompiledCity } from '../network';
 import {
@@ -70,7 +70,9 @@ export function buildCurbs(
   city: CompiledCity,
   heights: ReturnType<typeof cityHeights>,
 ) {
-  const positions: number[] = [];
+  // TASK-523: a typed list, outside the JS heap; a plain list of every curb's vertices on the full
+  // square grew by copying into blocks of up to 30 MB, which a tab near its heap's end may not have.
+  const positions = new Floats();
   for (const curb of curbs) {
     const half = curb.halfWidthM ?? 0.1;
     const a = parallelOffset(curb.points, -half),
@@ -134,7 +136,7 @@ export function buildCurbs(
   }
   const geometry = new BufferGeometry().setAttribute(
     'position',
-    new Float32BufferAttribute(positions, 3),
+    new Float32BufferAttribute(positions.array(), 3),
   );
   computeVertexNormals(geometry);
   const indexed = mergeVertices(geometry);

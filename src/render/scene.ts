@@ -232,7 +232,8 @@ function settleHidden(group: RenderGroup) {
 
 export function createScene(canvas: HTMLCanvasElement): Scene & {
   setVehicleGeometry(city: CompiledCity, laneChangeDurationS: number): void;
-  animateVehicles(elapsedS: number, playing?: boolean): void;
+  /** `motionTimeS`: the moment shown (TASK-523), timetabled trains drawn at it while playing. */
+  animateVehicles(elapsedS: number, playing?: boolean, motionTimeS?: number): void;
   setWalkerRoute(links: readonly number[] | null): void;
   setLighting(settings: VisualSettings, timeS: number, origin?: LonLat): void;
   setMapPalette(palette: MapPalette): void;
@@ -453,6 +454,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     );
   };
   let parkingCounts: ArrayLike<number> | null = null;
+  /** The parking changed while it did not show (the 3D view, or the layer off; TASK-523): drawn
+   * when it shows again. */
+  let parkingStale = false;
+  /** The zoom the parking was last drawn at (its squares and outlines keep a screen size). */
+  let parkingZoom = NaN;
+  /** TASK-523: every lot drawn again only where it shows: in the active 2D view with the layer on
+   * (off by default); otherwise drawn when it next shows. A pan keeps the drawing. */
+  const redrawParking = () => {
+    if (!city) return;
+    if (!active || !parking.visible) {
+      parkingStale = true;
+      return;
+    }
+    parkingStale = false;
+    parkingZoom = camera.zoom;
+    drawParking(parking, city, parkingCounts, camera.zoom);
+  };
   let tiles: Tiles | undefined;
   let tilesEnabled = defaultLayers.basemap;
   let sourceGeometry: CityGeometry | undefined;
@@ -684,7 +702,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       canvas.dataset.differenceRoads = String(layerVisibility.difference ? differenceCount : 0);
     heat.roads.visible = layerVisibility.heat;
     heat.queues.visible = layerVisibility.queues;
+    heat.refresh();
     parking.visible = layerVisibility.parkingOccupancy;
+    if (parking.visible && parkingStale) redrawParking();
     canvas.dataset.parkingFacilities = String(
       layerVisibility.parkingOccupancy ? (city?.parking.length ?? 0) : 0,
     );
@@ -717,6 +737,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   }
   let selection: Pick | null = null;
   let selectedVehicle = -1;
+  /** TASK-523: the view moved since the vehicles were last drawn (only those near it are). */
+  let vehicleViewMoved = true;
   let destroyed = false;
   // TASK-400: draw calls and triangles, counted from the first stats readout on.
   let counting = false;
@@ -742,6 +764,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       }
       resizeObserver = new ResizeObserver(() => {
         app.renderer.resize(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight));
+        vehicleViewMoved = true;
         invalidate();
       });
       resizeObserver.observe(canvas);
@@ -798,6 +821,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
 
   const camera = new Camera(() => {
     invalidate();
+    vehicleViewMoved = true;
     const { x, y } = camera.worldToScreen({ x: 0, y: 0 });
     world.position.set(x, y);
     world.scale.set(camera.zoom);
@@ -810,7 +834,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     drawEditOverlay(editOverlay, editPreview, camera.zoom);
     updatePlaces?.(camera.zoom);
     updateStations();
-    if (city) drawParking(parking, city, parkingCounts, camera.zoom);
+    if (city && (parkingStale || camera.zoom !== parkingZoom)) redrawParking();
     updateLabels();
     if (city) drawSelected(city);
     redrawWalkers();
@@ -894,6 +918,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setActive(next) {
       active = next;
       if (import.meta.env.MODE === 'test') canvas.dataset.active = String(active);
+      if (active && parkingStale) redrawParking();
       if (active) invalidate();
     },
     setCity(compiled, source, deferDetails = false) {
@@ -931,7 +956,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       aircraftTracks.clear();
       airfieldLights.setCity(compiled.airside, source?.airport?.approachAids);
       parkingCounts = null;
-      drawParking(parking, city, parkingCounts, camera.zoom);
+      redrawParking();
       vehicles.setLights(null);
       vehicles.setGeometry(compiled);
       if (sourceGeometry?.geo !== source?.geo) {
@@ -1421,8 +1446,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setSnapshot(snapshot, playbackSpeed = 0) {
       invalidate();
       if (!city) return;
-      trainTimeS = snapshot.timeS;
-      vehicles.update(snapshot);
+      // Playing, the next frame places the trains at the shown moment (TASK-523: behind this
+      // snapshot), not here.
+      if (!(playbackSpeed > 0)) trainTimeS = snapshot.timeS;
+      // Paused (a step, a seek), the cars are drawn where the snapshot has them: no frame moves
+      // them on from where they were.
+      vehicles.update(snapshot, playbackSpeed > 0);
       crossingStates = snapshot.rail?.crossings;
       levelCrossings?.setSnapshot(crossingStates, snapshot.timeS, snapshot.rail?.railReady);
       updateTrainPoses();
@@ -1466,12 +1495,41 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setVehicleGeometry(compiled, laneChangeDurationS) {
       vehicles.setGeometry(compiled, laneChangeDurationS);
     },
-    animateVehicles(elapsedS, playing = false) {
-      if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying) return;
+    animateVehicles(elapsedS, playing = false, motionTimeS) {
+      if (elapsedS === vehicleAgeS && !playing && !aircraftPlaying && !vehicleViewMoved) return;
+      if (vehicleViewMoved) {
+        // Paused too, a pan brings the vehicles near the new view in.
+        const a = camera.screenToWorld({ x: 0, y: 0 }),
+          b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
+        vehicles.setView({
+          minX: Math.min(a.x, b.x),
+          minY: Math.min(a.y, b.y),
+          maxX: Math.max(a.x, b.x),
+          maxY: Math.max(a.y, b.y),
+        });
+        vehicleViewMoved = false;
+      }
       aircraftPlaying = playing;
       vehicleAgeS = elapsedS;
       if (vehicles.snapshot?.count) invalidate();
-      vehicles.animate(elapsedS);
+      // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+      const shown = vehicles.snapshot;
+      vehicles.animate(
+        playing && shown && motionTimeS !== undefined ? motionTimeS - shown.timeS : elapsedS,
+      );
+      // Timetabled trains between snapshots too: else they moved in jumps, a snapshot apart.
+      if (
+        playing &&
+        motionTimeS !== undefined &&
+        motionTimeS !== trainTimeS &&
+        city?.rail &&
+        layerVisibility.rail &&
+        !vehicles.snapshot?.rail?.trains
+      ) {
+        trainTimeS = motionTimeS;
+        updateTrainPoses();
+        invalidate();
+      }
       let moved = false;
       for (const track of aircraftTracks.values())
         if (track.sample(elapsedS, playing)) moved = true;
@@ -1545,7 +1603,9 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       parkingCounts = counts;
       if (same) return;
       invalidate();
-      if (city) drawParking(parking, city, counts, camera.zoom);
+      // TASK-523: behind the 3D view, redrawing every lot for each snapshot was 15 MB/s of
+      // garbage on the full region (`redrawParking` waits until it shows).
+      redrawParking();
     },
     setDifference(roads) {
       invalidate();

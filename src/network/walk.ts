@@ -3,7 +3,11 @@ import {
   cumulativeLengths,
   distance,
   headingAtDistance,
+  hypot2,
+  alongOnPolyline,
   nearestOnPolyline,
+  nearestOnPolylineInto,
+  type Nearest,
   offsetPolyline,
   pointAtDistance,
   pointInPolygon,
@@ -27,8 +31,11 @@ import {
   type CrossedEnd,
 } from './crossings';
 import { junctionCorners } from './junctions';
-import { curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
+import { bucketKey, curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
 import type { CompiledCity, CRoad } from './types';
+import type { PackedLines } from './walk-lines';
+import { stripsOn } from './strips';
+import { nearestVisit, searchInto } from './spatial';
 
 export interface CWalkNode {
   idx: number;
@@ -85,6 +92,9 @@ export interface WalkGraph {
   parking: Map<string, number[]>;
   connectors: Map<string, number>;
   sourceNodes: Map<string, number>;
+  /** TASK-523: in the engine's worker (`simView`), the links' lines, which the links there come
+   * without (`walkLine`). */
+  packedLines?: PackedLines;
 }
 type Raw = Omit<CWalkLink, 'idx' | 'from' | 'to' | 'cumulative' | 'lengthM'> & {
   cuts: number[];
@@ -96,6 +106,8 @@ const SIDES = ['left', 'right'] as const;
 const SNAP_M = 4;
 const COVER_M = 12;
 const ACCESS_M = 150;
+/** TASK-523: a shape with this many points or more finds its probes near a target by index. */
+const INDEXED_POINTS = 32;
 export const emptyWalkGraph = (): WalkGraph => ({
   nodes: [],
   links: [],
@@ -125,67 +137,112 @@ function spatial(lines: readonly Vec2[][]) {
   return tree;
 }
 
-/** Exact nearest-point queries for the repeated polygon/curb projections used by access. */
-function prepareNearest(line: Vec2[]) {
-  if (line.length < 8) return (p: Vec2) => nearestOnPolyline(line, p);
-  const segments = line
-    .slice(1)
-    .flatMap((b, i) => (b.x === line[i]!.x && b.y === line[i]!.y ? [] : [[line[i]!, b]]));
-  if (!segments.length) return (p: Vec2) => nearestOnPolyline(line, p);
-  const tree = spatial(segments);
-  const geometry = segments.map(([a, b]) => {
-    const dx = b!.x - a!.x,
-      dy = b!.y - a!.y,
-      length = Math.hypot(dx, dy);
+/** Exact nearest-point queries for the repeated polygon/curb projections used by access.
+ * TASK-523: the segments in typed columns and the query's state in a typed array, so a query
+ * makes only its result (a walk-detail move asks some millions; numbers a closure keeps were a new
+ * heap number at each write). Same arithmetic and tie-break as before. */
+function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
+  // With `out`, the result is written there (TASK-523: a caller that keeps none of it).
+  if (line.length < 8)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
+  // The segments of nonzero length: start, step, length, length squared, box.
+  const kept: number[] = [];
+  for (let i = 1; i < line.length; i++)
+    if (line[i]!.x !== line[i - 1]!.x || line[i]!.y !== line[i - 1]!.y) kept.push(i - 1);
+  if (!kept.length)
+    return (p, out) => (out ? nearestOnPolylineInto(line, p, out) : nearestOnPolyline(line, p));
+  const n = kept.length;
+  const ax = new Float64Array(n),
+    ay = new Float64Array(n),
+    sdx = new Float64Array(n),
+    sdy = new Float64Array(n),
+    slength = new Float64Array(n),
+    square = new Float64Array(n),
+    box = new Float64Array(n * 4);
+  const tree = new Flatbush(n);
+  for (const [i, k] of kept.entries()) {
+    const a = line[k]!,
+      b = line[k + 1]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y,
+      length = hypot2(dx, dy);
+    ax[i] = a.x;
+    ay[i] = a.y;
+    sdx[i] = dx;
+    sdy[i] = dy;
+    slength[i] = length;
+    square[i] = length ** 2;
+    box[i * 4] = Math.min(a.x, b.x);
+    box[i * 4 + 1] = Math.min(a.y, b.y);
+    box[i * 4 + 2] = Math.max(a.x, b.x);
+    box[i * 4 + 3] = Math.max(a.y, b.y);
+    tree.add(box[i * 4]!, box[i * 4 + 1]!, box[i * 4 + 2]!, box[i * 4 + 3]!);
+  }
+  tree.finish();
+  // The query point, the best distance, its station and point.
+  const state = new Float64Array(6);
+  let index = -1;
+  // Best-first over segment boxes: stop once a box is farther than the best exact distance.
+  // Same result and tie-break (lowest index) as scanning every segment (lead, TASK-110 merge:
+  // a radius box search cost Sindelfingen's compile 8 times main's).
+  const visit = (i: number) => {
+    const px = state[0]!,
+      py = state[1]!,
+      away = state[2]!;
+    const dx = Math.max(box[i * 4]! - px, 0, px - box[i * 4 + 2]!),
+      dy = Math.max(box[i * 4 + 1]! - py, 0, py - box[i * 4 + 3]!);
+    if (dx * dx + dy * dy > away * away) return true;
+    const t = Math.max(
+      0,
+      Math.min(1, ((px - ax[i]!) * sdx[i]! + (py - ay[i]!) * sdy[i]!) / square[i]!),
+    );
+    const nx = ax[i]! + t * sdx[i]!,
+      ny = ay[i]! + t * sdy[i]!;
+    // TASK-523: a squared distance well past the best cannot win; Math.hypot (slow, and the
+    // distance compared) only for the rest.
+    const ex = px - nx,
+      ey = py - ny;
+    if (ex * ex + ey * ey > away * away * (1 + 1e-9)) return false;
+    // `Math.hypot` written out (`hypot2`, as in `pointInPolygon`).
+    const mx = Math.abs(ex),
+      my = Math.abs(ey),
+      max = mx > my ? mx : my;
+    const f = mx / max,
+      g = my / max;
+    const d = max > 0 && max < Infinity ? Math.sqrt(f * f + g * g) * max : Math.hypot(ex, ey);
+    if (d < away || (d === away && i < index)) {
+      state[2] = d;
+      state[3] = t * slength[i]!;
+      state[4] = nx;
+      state[5] = ny;
+      index = i;
+    }
+    return false;
+  };
+  return (p, out) => {
+    state[0] = p.x;
+    state[1] = p.y;
+    state[2] = Infinity;
+    state[3] = 0;
+    state[4] = 0;
+    state[5] = 0;
+    index = -1;
+    nearestVisit(tree, state, visit);
+    const i = index;
+    if (out) {
+      out.point.x = state[4]!;
+      out.point.y = state[5]!;
+      out.along = state[3]!;
+      out.away = state[2]!;
+      out.direction.x = sdx[i]! / slength[i]!;
+      out.direction.y = sdy[i]! / slength[i]!;
+      return out;
+    }
     return {
-      a: a!,
-      dx,
-      dy,
-      length,
-      square: length ** 2,
-      box: [Math.min(a!.x, b!.x), Math.min(a!.y, b!.y), Math.max(a!.x, b!.x), Math.max(a!.y, b!.y)],
-    };
-  });
-  return (p: Vec2) => {
-    // Best-first over segment boxes: stop once a box is farther than the best exact distance.
-    // Same result and tie-break (lowest index) as scanning every segment (lead, TASK-110 merge:
-    // a radius box search cost Sindelfingen's compile 8 times main's).
-    let index = -1,
-      away = Infinity,
-      along = 0,
-      x = 0,
-      y = 0;
-    tree.neighbors(p.x, p.y, 1, Infinity, (i) => {
-      const segment = geometry[i]!;
-      const [x0, y0, x1, y1] = segment.box;
-      const dx = Math.max(x0! - p.x, 0, p.x - x1!),
-        dy = Math.max(y0! - p.y, 0, p.y - y1!);
-      if (dx * dx + dy * dy > away * away) return true;
-      const t = Math.max(
-        0,
-        Math.min(
-          1,
-          ((p.x - segment.a.x) * segment.dx + (p.y - segment.a.y) * segment.dy) / segment.square,
-        ),
-      );
-      const nx = segment.a.x + t * segment.dx,
-        ny = segment.a.y + t * segment.dy;
-      const d = Math.hypot(p.x - nx, p.y - ny);
-      if (d < away || (d === away && i < index)) {
-        away = d;
-        x = nx;
-        y = ny;
-        along = t * segment.length;
-        index = i;
-      }
-      return false;
-    });
-    const segment = geometry[index]!;
-    return {
-      point: { x, y },
-      along,
-      away,
-      direction: { x: segment.dx / segment.length, y: segment.dy / segment.length },
+      point: { x: state[4]!, y: state[5]! },
+      along: state[3]!,
+      away: state[2]!,
+      direction: { x: sdx[i]! / slength[i]!, y: sdy[i]! / slength[i]! },
     };
   };
 }
@@ -281,33 +338,42 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     return prepared;
   };
   const roadTree = spatial(city.roads.map((r) => r.reference));
+  // TASK-523: a loop over the hits, not a closure each call (a walk-detail move asks millions).
+  // Its hits go to one array (`searchInto`); the answer does not depend on their order.
+  const hits: number[] = [];
   const clear = (a: Vec2, b: Vec2, layer: number) => {
     const length = distance(a, b);
-    return roadTree
-      .search(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y))
-      .every((i) => {
-        const r = city.roads[i];
-        // Access may cross a driveway/service aisle; an ordinary street needs a crossing.
-        if (!r || r.roadClass === 'service' || layerOf(r) !== layer) return true;
-        // polylineCrossings([a, b], reference) without its cumulative lengths of the reference.
-        const ref = r.reference;
-        for (let j = 1; j < ref.length; j++) {
-          const p = ref[j - 1]!,
-            q = ref[j]!;
-          if (
-            Math.max(a.x, b.x) < Math.min(p.x, q.x) ||
-            Math.max(p.x, q.x) < Math.min(a.x, b.x) ||
-            Math.max(a.y, b.y) < Math.min(p.y, q.y) ||
-            Math.max(p.y, q.y) < Math.min(a.y, b.y)
-          )
-            continue;
-          const point = segmentIntersection(a, b, p, q);
-          if (!point) continue;
-          const along = distance(a, point);
-          if (along > 0.2 && along < length - 0.2) return false;
-        }
-        return true;
-      });
+    const count = searchInto(
+      roadTree,
+      Math.min(a.x, b.x),
+      Math.min(a.y, b.y),
+      Math.max(a.x, b.x),
+      Math.max(a.y, b.y),
+      hits,
+    );
+    for (let h = 0; h < count; h++) {
+      const r = city.roads[hits[h]!];
+      // Access may cross a driveway/service aisle; an ordinary street needs a crossing.
+      if (!r || r.roadClass === 'service' || layerOf(r) !== layer) continue;
+      // polylineCrossings([a, b], reference) without its cumulative lengths of the reference.
+      const ref = r.reference;
+      for (let j = 1; j < ref.length; j++) {
+        const p = ref[j - 1]!,
+          q = ref[j]!;
+        if (
+          Math.max(a.x, b.x) < Math.min(p.x, q.x) ||
+          Math.max(p.x, q.x) < Math.min(a.x, b.x) ||
+          Math.max(a.y, b.y) < Math.min(p.y, q.y) ||
+          Math.max(p.y, q.y) < Math.min(a.y, b.y)
+        )
+          continue;
+        const point = segmentIntersection(a, b, p, q);
+        if (!point) continue;
+        const along = distance(a, point);
+        if (along > 0.2 && along < length - 0.2) return false;
+      }
+    }
+    return true;
   };
 
   const mappedLinks = Object.values(source.walk?.links ?? {})
@@ -364,7 +430,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       });
       if (internal) continue;
       const line = (() => {
-        const bands = city.strips?.filter((s) => s.road === r.idx && s.side === side) ?? [];
+        const bands = stripsOn(city, r.idx, side);
         if (!bands.length) return offsetPolyline(edge, sign);
         const edgeLengths = cumulativeLengths(edge),
           length = edgeLengths.at(-1)!;
@@ -372,7 +438,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
           pointAtDistance(edge, edgeLengths, Math.min(length, i * 2)),
         );
         return points.map((p) => {
-          const station = nearestOnPolyline(r.reference, p).along;
+          const station = alongOnPolyline(r.reference, p);
           const width = Math.max(
             0,
             ...bands.filter((s) => station >= s.fromM && station <= s.toM).map((s) => s.widthM),
@@ -921,6 +987,23 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     const checkEndpointLayer = type === 'connectors' && Boolean(source.airport?.jetBridges?.length);
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
+    // TASK-523: the probes' and projections' results, written in place (`prepareNearest`).
+    const probed: Nearest = { point: { x: 0, y: 0 }, along: 0, away: 0, direction: { x: 1, y: 0 } };
+    const projected: Nearest = {
+      point: { x: 0, y: 0 },
+      along: 0,
+      away: 0,
+      direction: { x: 1, y: 0 },
+    };
+    let pointTree: Flatbush | undefined;
+    const shapePoints = () => {
+      if (!pointTree) {
+        pointTree = new Flatbush(points.length);
+        for (const p of points) pointTree.add(p.x, p.y, p.x, p.y);
+        pointTree.finish();
+      }
+      return pointTree;
+    };
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -934,9 +1017,9 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     // The shape's box gap to a target's box, squared: no probe (each lies in the shape's box)
     // comes nearer the target.
     const gap = (j: number) => {
-      const [tx0, ty0, tx1, ty1] = boxOf(raw[j]!) as [number, number, number, number];
-      const dx = Math.max(tx0 - x1, 0, x0 - tx1),
-        dy = Math.max(ty0 - y1, 0, y0 - ty1);
+      const box = boxOf(raw[j]!);
+      const dx = Math.max(box[0]! - x1, 0, x0 - box[2]!),
+        dy = Math.max(box[1]! - y1, 0, y0 - box[3]!);
       return dx * dx + dy * dy;
     };
     // TASK-287: the access is the valid probe of least rank, then distance, then target index
@@ -951,33 +1034,31 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       .sort((a, b) => (preferred ? a.j - b.j : a.rank - b.rank || a.gap - b.gap || a.j - b.j));
     let best: { target: Raw; j: number; a: Vec2; b: Vec2; away: number; rank: number } | undefined;
     const tolerance = preferred ? 1e-6 : 0;
-    let limit2 = Infinity;
+    // TASK-523: the bound in a typed slot (a double a closure writes is a new heap number each write).
+    const limit = new Float64Array(1);
+    limit[0] = Infinity;
     for (const { j, rank, gap: targetGap } of candidates) {
-      if (best && !preferred && (rank > best.rank || targetGap > limit2)) break;
+      if (best && !preferred && (rank > best.rank || targetGap > limit[0]!)) break;
       if (best) {
         // Every probe lies in the shape's box, so the per-probe tests below would reject this
         // whole target; skip its polygon projections (lead, TASK-110 merge: compile time).
         if (rank > best.rank) continue;
-        if (preferred && rank === best.rank && gap(j) > limit2) continue;
+        if (preferred && rank === best.rank && gap(j) > limit[0]!) continue;
       }
       const target = raw[j]!;
-      const {
-        box: [minX, minY, maxX, maxY],
-        near,
-      } = prepare(target);
-      const probes = nearShape
-        ? [...points, ...target.line.map((p) => nearShape(p).point)]
-        : points;
-      let previousProbe: Vec2 | undefined;
-      for (const a of probes) {
-        if (previousProbe?.x === a.x && previousProbe.y === a.y) continue;
-        previousProbe = a;
+      const { box, near } = prepare(target);
+      const minX = box[0]!,
+        minY = box[1]!,
+        maxX = box[2]!,
+        maxY = box[3]!;
+      // A probe at `projected.point` is copied only if it becomes the best.
+      const probe = (a: Vec2) => {
         if (best && best.rank === rank) {
-          const dx = Math.max(minX! - a.x, 0, a.x - maxX!),
-            dy = Math.max(minY! - a.y, 0, a.y - maxY!);
-          if (dx * dx + dy * dy > limit2) continue;
+          const dx = Math.max(box[0]! - a.x, 0, a.x - box[2]!),
+            dy = Math.max(box[1]! - a.y, 0, a.y - box[3]!);
+          if (dx * dx + dy * dy > limit[0]!) return;
         }
-        const n = near(a);
+        const n = near(a, probed);
         if (
           n.away > ACCESS_M ||
           (best &&
@@ -991,9 +1072,48 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
           (checkEndpointLayer && layerAt(target, n.point) !== layer) ||
           !clear(a, n.point, layer)
         )
-          continue;
-        best = { target, j, a, b: n.point, away: n.away, rank };
-        limit2 = (n.away + tolerance) ** 2;
+          return;
+        best = {
+          target,
+          j,
+          a: a === projected.point ? { x: a.x, y: a.y } : a,
+          b: { x: n.point.x, y: n.point.y },
+          away: n.away,
+          rank,
+        };
+        limit[0] = (n.away + tolerance) ** 2;
+      };
+      // The probes, in order: the shape's points, then (a polygon) the target's points projected
+      // onto it; a probe that repeats the one before it is skipped.
+      // TASK-523: once this target's rank has a best, a large shape's points come from their
+      // index: those outside the target's box widened by the bound would fail the box test, and
+      // the bound only tightens here. The rest are tried in their order, as before (Lübeck's
+      // region: a park's every point was box-tested against each path in it).
+      if (best && best.rank === rank && !preferred && points.length >= INDEXED_POINTS) {
+        const r = Math.sqrt(limit[0]!) * (1 + 1e-9) + 1e-9;
+        const hits = shapePoints().search(minX - r, minY - r, maxX + r, maxY + r);
+        for (const i of hits.sort((a, b) => a - b)) {
+          const a = points[i]!,
+            before = points[i - 1];
+          if (before?.x !== a.x || before.y !== a.y) probe(a);
+        }
+      } else
+        for (let i = 0; i < points.length; i++) {
+          const a = points[i]!,
+            before = points[i - 1];
+          if (before?.x !== a.x || before.y !== a.y) probe(a);
+        }
+      if (nearShape) {
+        let beforeX = points.at(-1)!.x,
+          beforeY = points.at(-1)!.y;
+        for (const p of target.line) {
+          const a = nearShape(p, projected).point;
+          const x = a.x,
+            y = a.y;
+          if (beforeX !== x || beforeY !== y) probe(a);
+          beforeX = x;
+          beforeY = y;
+        }
       }
     }
     if (!best) return;
@@ -1011,13 +1131,20 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       layer,
     });
   };
-  const entrances = Object.values(source.walk?.nodes ?? {}).filter((n) => n.entrance?.placeId);
+  // A place's doors, in the mapped nodes' order (one pass, not one filter a place).
+  const entrances = new Map<string, NonNullable<City['walk']>['nodes'][string][]>();
+  for (const n of Object.values(source.walk?.nodes ?? {}))
+    if (n.entrance?.placeId) {
+      const doors = entrances.get(n.entrance.placeId);
+      if (doors) doors.push(n);
+      else entrances.set(n.entrance.placeId, [n]);
+    }
   for (const p of Object.values(source.places).sort((a, b) => a.id.localeCompare(b.id))) {
     const road =
       p.kind === 'gateway'
         ? city.roads[city.index.road.get(p.connectors[0]?.roadId ?? '')!]
         : undefined;
-    const doors = entrances.filter((n) => n.entrance!.placeId === p.id);
+    const doors = entrances.get(p.id) ?? [];
     const before = anchors.length;
     for (const d of doors) attach(p.id, 'places', { kind: 'point', pos: d.pos }, d.layer);
     if (anchors.length === before) attach(p.id, 'places', p.shape, road ? layerOf(road) : 0);
@@ -1396,16 +1523,16 @@ function addCrossingSpans(city: CompiledCity, graph: WalkGraph, layerOf: (r: CRo
 
 function materializeWalk(source: City, raw: Raw[]) {
   const graph = emptyWalkGraph();
-  const buckets = new Map<string, number[]>();
+  const buckets = new Map<number | string, number[]>();
   const nodeAt = (pos: Vec2, layer: number) => {
     const x = Math.floor(pos.x * 20),
       y = Math.floor(pos.y * 20);
     for (let dx = -1; dx <= 1; dx++)
       for (let dy = -1; dy <= 1; dy++)
-        for (const idx of buckets.get(`${x + dx}:${y + dy}:${layer}`) ?? [])
+        for (const idx of buckets.get(bucketKey(x + dx, y + dy, layer)) ?? [])
           if (distance(graph.nodes[idx]!.pos, pos) < 0.05) return idx;
     const idx = graph.nodes.length,
-      key = `${x}:${y}:${layer}`;
+      key = bucketKey(x, y, layer);
     graph.nodes.push({ idx, pos, layer, links: [], sourceIds: [] });
     const ids = buckets.get(key) ?? [];
     ids.push(idx);

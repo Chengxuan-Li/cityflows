@@ -7,6 +7,7 @@ import { disruptionsOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
+import { simView } from './sim-view';
 import type {
   HostEvent,
   HostReply,
@@ -142,7 +143,10 @@ export function createEngineClient(worker: Worker): EngineClient {
           disruptions: compiled.transit!.disruptions,
         });
       const { data, byteOffset } = compiled.laneSpatial;
-      return send({ type: 'patch', compiled: { ...compiled, laneSpatial: { data, byteOffset } } });
+      return send({
+        type: 'patch',
+        compiled: { ...simView(compiled), laneSpatial: { data, byteOffset } },
+      });
     },
     generateLines({ compiled, ...input }) {
       const { data, byteOffset } = compiled.laneSpatial;
@@ -157,7 +161,7 @@ export function createEngineClient(worker: Worker): EngineClient {
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
         type: 'load',
-        compiled: { ...compiled, laneSpatial: { data, byteOffset } },
+        compiled: { ...simView(compiled), laneSpatial: { data, byteOffset } },
         trips,
         scenario,
         population,

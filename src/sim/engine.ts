@@ -1,4 +1,4 @@
-import { headingAtDistance, pointAtDistance } from '../geo/polyline';
+import { poseAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
 import {
   createRouteProvider,
@@ -65,6 +65,7 @@ import type {
   VehicleState,
   WalkerDetail,
   WalkerSnapshot,
+  SnapshotOptions,
 } from './types';
 import {
   createVehicles,
@@ -435,6 +436,12 @@ function createRun({
     return provider.route(compiled, costs, request);
   }
 
+  /** Whether `routeFrom(id, lane, 0)` finds a route (TASK-523: the provider may know). */
+  function reachableFrom(id: number, lane: number) {
+    if (id >= firstBus || !provider.reachable) return routeFrom(id, lane, 0).ok;
+    return provider.reachable(compiled, costs, vehicleRouteRequest(vehicles, params, id, lane, 0));
+  }
+
   /** TASK-193: the route of a car that missed its turn or took a head detour, from `lane`. The
    * plain route stands unless it comes back over roads the trip has already driven (`left`, the
    * road being left, among them); then a route over fewer of them wins when one exists. Munich's
@@ -580,6 +587,8 @@ function createRun({
     );
   }
 
+  /** `planLane`'s fallback candidates: movement, then its penalty. */
+  const fallbackCandidates: number[] = [];
   function planLane(id: number, lane: number, positionM: number) {
     headRoutes.delete(id);
     intersections.invalidatePlan(id);
@@ -623,9 +632,13 @@ function createRun({
         compiled,
         vehicleRouteRequest(vehicles, params, id, lane, positionM),
       );
-      let penalty = Infinity;
       let routePenalty = Infinity;
       let alternate = -1;
+      // TASK-523 (sim speed): the fallback, the cheapest movement whose lane still reaches the
+      // destination, is wanted only without an alternate; each reachability check is a route
+      // search (a tenth of the region's simulation time at 08:00). Its candidates are kept in
+      // the lane's order and checked below, as they were in this loop.
+      fallbackCandidates.length = 0;
       for (const idx of compiled.lanes[lane]!.out) {
         const movement = compiled.movements[idx]!;
         if (
@@ -635,14 +648,7 @@ function createRun({
         )
           continue;
         const cost = movementPenaltyS(compiled, movement);
-        if (
-          !vehicles.attemptedFallbacks[id]?.has(idx) &&
-          (cost < penalty || (cost === penalty && idx < vehicles.movement[id]!)) &&
-          routeFrom(id, movement.toLane, 0).ok
-        ) {
-          penalty = cost;
-          vehicles.movement[id] = idx;
-        }
+        fallbackCandidates.push(idx, cost);
         const next = compiled.lanes[movement.toLane]!;
         if (
           next.road !== route.roads[step + 1] ||
@@ -673,8 +679,24 @@ function createRun({
         }
       }
       // TASK-076: a car that gave its held change up takes the fallback and reroutes.
-      if (alternate !== -1 && !laneChanges.gaveUp[id]) vehicles.movement[id] = alternate;
-      else if (vehicles.movement[id] !== -1) fallback[id] = 1;
+      if (alternate !== -1 && !laneChanges.gaveUp[id]) {
+        vehicles.movement[id] = alternate;
+        return;
+      }
+      let penalty = Infinity;
+      for (let i = 0; i < fallbackCandidates.length; i += 2) {
+        const idx = fallbackCandidates[i]!;
+        const cost = fallbackCandidates[i + 1]!;
+        if (
+          !vehicles.attemptedFallbacks[id]?.has(idx) &&
+          (cost < penalty || (cost === penalty && idx < vehicles.movement[id]!)) &&
+          reachableFrom(id, compiled.movements[idx]!.toLane)
+        ) {
+          penalty = cost;
+          vehicles.movement[id] = idx;
+        }
+      }
+      if (vehicles.movement[id] !== -1) fallback[id] = 1;
       else waitingForLane[id] = Number(!route.targetLanes[step]?.includes(lane));
     }
   }
@@ -2027,10 +2049,22 @@ function createRun({
     return debug;
   }
 
-  function snapshot(debug?: DebugRequest): VehicleSnapshot {
+  // TASK-523 (sim speed): whether the city has signals, once per compiled city.
+  let signalsOf: CompiledCity | undefined;
+  let hasSignals = false;
+  /** A car's pose along its lane or movement (`snapshot`), reused from car to car. */
+  const pose = { x: 0, y: 0, heading: 0 };
+  function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
     const count =
       accounting.trips.driving + accounting.trips.queuedDestination + (buses?.onRoad ?? 0);
+    if (signalsOf !== compiled) {
+      signalsOf = compiled;
+      hasSignals = compiled.nodes.some((node) => node.signal);
+    }
+    const vehiclesOnly = !!options.vehiclesOnly;
+    const parkedChanged =
+      options.parkedRevision === undefined || options.parkedRevision !== parking.revision;
     const snapshot: VehicleSnapshot = {
       timeS: time(),
       count,
@@ -2043,19 +2077,19 @@ function createRun({
       lane: new Int32Array(count),
       state: new Uint8Array(count),
       vclass: new Uint8Array(count),
-      parkingOccupancy: parking.snapshot(),
-      parkingClaims: parking.claimSnapshot(),
-      parkedCars: parking.stockSnapshot(),
       fade: new Float32Array(count),
       poseLane: new Int32Array(count).fill(-1),
-      ...(walkers && { walkers: withRiders(walkers.snapshot()) }),
-      ...(compiled.nodes.some((node) => node.signal) && {
-        signals: signalControl.snapshot(time()),
+      ...(!vehiclesOnly && {
+        parkingOccupancy: parking.snapshot(),
+        parkingClaims: parking.claimSnapshot(),
+        ...(parkedChanged && { parkedCars: parking.stockSnapshot() }),
+        ...(walkers && { walkers: withRiders(walkers.snapshot()) }),
+        ...(hasSignals && { signals: signalControl.snapshot(time()) }),
+        ...(railCrossings && { rail: railCrossings.snapshot() }),
+        ...(transit && { transit: { vehicles: transit.snapshot(time()).vehicles } }),
+        ...(fleet && { aircraft: fleet.snapshot(), airfield: fleet.airfield() }),
+        ...(ground?.network && { groundVehicles: ground.snapshot() }),
       }),
-      ...(railCrossings && { rail: railCrossings.snapshot() }),
-      ...(transit && { transit: { vehicles: transit.snapshot(time()).vehicles } }),
-      ...(fleet && { aircraft: fleet.snapshot(), airfield: fleet.airfield() }),
-      ...(ground?.network && { groundVehicles: ground.snapshot() }),
     };
     let i = 0;
     for (let id = 0; id < vehicles.count; id++) {
@@ -2070,12 +2104,11 @@ function createRun({
           : compiled.lanes[field]!;
       const position = vehicles.position[id]!;
       const point =
-        motion?.pose ?? pointAtDistance(segment!.polyline, segment!.cumulative, position);
+        motion?.pose ?? poseAtDistance(segment!.polyline, segment!.cumulative, position, pose);
       snapshot.id[i] = id + 1;
       snapshot.x[i] = point.x;
       snapshot.y[i] = point.y;
-      snapshot.heading[i] =
-        motion?.pose.heading ?? headingAtDistance(segment!.polyline, segment!.cumulative, position);
+      snapshot.heading[i] = point.heading;
       snapshot.speed[i] = motion?.speed ?? vehicles.speed[id]!;
       snapshot.lateralM[i] = motion
         ? 0
@@ -2616,7 +2649,8 @@ export function createEngine() {
     step(n = 1) {
       loaded().step(n);
     },
-    snapshot: (debug?: DebugRequest) => loaded().snapshot(debug),
+    snapshot: (debug?: DebugRequest, options?: SnapshotOptions) =>
+      loaded().snapshot(debug, options),
     metrics: () => loaded().metrics(),
     flightBoard: () => loaded().flightBoard(),
     setAirportWind: (wind: AirportWind) => loaded().setAirportWind(wind),

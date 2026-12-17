@@ -8,6 +8,15 @@ test('queue markers count stopped cars near lane ends, excluding moving cars and
   const city = setup(grid5x5());
   const layer = new HeatLayer();
   layer.setCity(city);
+  // TASK-523: nothing is built until there is heat or a queue to show, and the layer is shown.
+  layer.setHeat(null);
+  layer.roads.visible = false;
+  layer.setHeat(new Float32Array(city.roads.length).fill(0.5));
+  expect(layer.roads.children).toHaveLength(0);
+  expect(layer.queues.children).toHaveLength(0);
+  layer.roads.visible = true;
+  layer.refresh();
+  expect(layer.roads.children[0]!.tint).toBe(heatColor(0.5));
   const end = city.lanes[0]!.polyline.at(-1)!;
   const snapshot: VehicleSnapshot = {
     timeS: 0,

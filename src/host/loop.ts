@@ -3,6 +3,10 @@ import type { HostEvent, MetricsSample } from './protocol';
 
 const tickMs = 100;
 const maxStepsPerTick = 25;
+/** TASK-523: a tick steps for at most this long, then lets the worker answer its messages (the
+ * page's snapshot request above all) before stepping on. Unbounded, a large place's 25 steps of
+ * ~60 ms held every snapshot for 1.5 s: the map showed the city in jumps, seconds apart. */
+const workBudgetMs = 40;
 const stepEpsilon = 1e-8;
 
 interface LoopOptions {
@@ -21,8 +25,10 @@ export function createPlayLoop(
   engine: LoopEngine,
   { dtS, endS, now, emit, afterStep }: LoopOptions,
 ) {
-  let timer: ReturnType<typeof setInterval> | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let lastTickMs = 0;
+  let lastEmitMs = 0;
+  let stepsSinceEmit = 0;
   let accountedMs = 0;
   let multiplier = 1;
   let budget = 0;
@@ -51,7 +57,7 @@ export function createPlayLoop(
   sample();
 
   function pause() {
-    clearInterval(timer);
+    clearTimeout(timer);
     timer = undefined;
     stepsPerSecond = 0;
   }
@@ -92,27 +98,53 @@ export function createPlayLoop(
   }
 
   function tick() {
+    timer = undefined;
+    let busy = false;
     try {
       const wallMs = now();
-      const elapsedS = (wallMs - lastTickMs) / 1000;
       lastTickMs = wallMs;
       accrue(wallMs);
       const due = Math.floor(budget + stepEpsilon);
-      // Retain fractional steps, but drop whole steps the worker couldn't keep up with.
-      budget = Math.max(0, budget - due);
-      const steps = advance(Math.min(due, maxStepsPerTick));
-      stepsPerSecond = elapsedS > 0 ? steps / elapsedS : 0;
-      emit({
-        type: 'tick',
-        timeS: engine.timeS,
-        achievedMultiplier: stepsPerSecond * dtS,
-        counts: engine.metrics().trips,
-      });
+      const limit = Math.min(due, maxStepsPerTick);
+      let steps = 0;
+      // One step at a time while the tick's work budget lasts (the same steps as a batch).
+      while (steps < limit) {
+        const done = advance(1);
+        if (!done) break;
+        steps += done;
+        if (now() - wallMs >= workBudgetMs) {
+          busy = steps < limit;
+          break;
+        }
+      }
+      // Retain fractional steps and, when the work budget cut the tick short, the steps it owed
+      // (at most a tick's worth at this speed, so a slow place still drops what it can't keep up
+      // with); other whole steps the worker couldn't keep up with are dropped.
+      const owed = busy ? Math.min(limit - steps, (tickMs * multiplier) / (1000 * dtS)) : 0;
+      budget = Math.max(0, budget - due + owed);
+      stepsSinceEmit += steps;
+      // Ticks come back to back while the worker is behind; the page hears of them ten a second.
+      const sinceEmitMs = wallMs - lastEmitMs;
+      if (sinceEmitMs >= tickMs - stepEpsilon) {
+        stepsPerSecond = (stepsSinceEmit * 1000) / sinceEmitMs;
+        stepsSinceEmit = 0;
+        lastEmitMs = wallMs;
+        emit({
+          type: 'tick',
+          timeS: engine.timeS,
+          achievedMultiplier: stepsPerSecond * dtS,
+          counts: engine.metrics().trips,
+        });
+      }
       finishIfDone();
     } catch (error) {
       pause();
       emit({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+      return;
     }
+    if (finished) return;
+    // Behind: straight on once queued messages are answered. Else at the next tenth of a second.
+    timer = setTimeout(tick, busy ? 0 : Math.max(0, lastTickMs + tickMs - now()));
   }
 
   return {
@@ -120,9 +152,10 @@ export function createPlayLoop(
       if (timer !== undefined || finished) return;
       finishIfDone();
       if (finished) return;
-      lastTickMs = accountedMs = now();
+      lastTickMs = lastEmitMs = accountedMs = now();
+      stepsSinceEmit = 0;
       budget = 0;
-      timer = setInterval(tick, tickMs);
+      timer = setTimeout(tick, tickMs);
     },
     pause,
     setSpeed(value: number) {

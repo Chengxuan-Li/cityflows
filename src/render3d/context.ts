@@ -1,8 +1,10 @@
 import {
   BufferGeometry,
   Color,
-  DataTexture,
+  DataArrayTexture,
   MeshLambertMaterial,
+  NearestFilter,
+  NearestMipmapLinearFilter,
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
@@ -54,6 +56,7 @@ import {
 } from './elevators';
 import { footbridgeSize } from './footbridges';
 import type { WalkGraph } from '../network';
+import { groundTier, setGroundTier } from './ground-depth';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -100,7 +103,8 @@ export function facadeKind(
   return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
 }
 
-/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height (0
+ * on a wall without windows, where `facade.y` is a roof finish's place), and
  * where its wall run starts along the facade (`windowInfo.x`) and how long it is, so the model
  * city fits a whole number of bays to each run. Roofs and gables carry the kind alone. TASK-543:
  * `style`, the Model city's wall style (facade-style.ts) in `uv`, on walls and gables; every other
@@ -192,6 +196,29 @@ export function wallRuns(ring: readonly Vec2[]) {
   return runs;
 }
 
+/** Kinds whose walls have no windows: canopies, garages, sheds and the like, carports, containers,
+ * greenhouses (all glass), shelters, gazebos, pavilions, toilets and caravans (TASK-523). */
+const windowless = new Set([
+  'roof',
+  'garage',
+  'garages',
+  'shed',
+  'carport',
+  'container',
+  'greenhouse',
+  'shelter',
+  'gazebo',
+  'pavilion',
+  'toilets',
+  'static_caravan',
+]);
+
+/** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
+ * with no storeys mapped. */
+export const hasWindows = (feature: Building, wallM: number) =>
+  !windowless.has(feature.sub ?? '') &&
+  !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
+
 function facade(
   feature: Building,
   low: number,
@@ -202,12 +229,14 @@ function facade(
   const positions: number[] = [],
     bands: number[] = [],
     walls: number[] = [];
-  const windows =
-    !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
-    !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
+  const windows = hasWindows(feature, high - low);
   // TASK-554: building:levels=0 under a storey of wall (roofs.ts roofPlan) is one storey.
   const levels = Math.max(1, feature.levels ?? Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
+  // TASK-523: on a surface without windows `facade.y` is the model city's roof finish
+  // (roof-finish.ts), so a wall without windows carries no height there; read as a finish, it
+  // drew the wall in a colour decoded from `facade.z`, near black.
+  const wallM = windows ? high - low : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
@@ -228,7 +257,7 @@ function facade(
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, runStart, runLength);
+        walls.push(kind, wallM, runStart, runLength);
       }
       distance += length;
     }
@@ -795,7 +824,6 @@ export function buildContext(
     if (terrain?.grid) {
       if (feature.class === 'water') {
         geometry.translate(0, lowestGround(rings, terrain), 0);
-        geometry.deleteAttribute('uv');
       } else geometry = drape(geometry, terrain, lift);
     }
     const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
@@ -814,9 +842,8 @@ export function buildContext(
               : 0
           : 0;
     const p = geometry.getAttribute('position');
-    const uv = new Float32BufferAttribute(new Float32Array(p.count * 2), 2);
-    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2.56, p.getZ(i) / 2.56);
-    geometry.setAttribute('uv', uv);
+    // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
+    if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
     geometry.setAttribute(
       'surfaceIndex',
       new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
@@ -849,27 +876,44 @@ const waterSurface = 7;
 const isWater = (feature: ContextFeature) =>
   feature.class === 'water' || feature.class === 'waterway';
 
-/** One ordered context mesh, with five repeatable grains in one atlas and one draw call. */
+/** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
+ * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its
+ * `surfaceIndex` must then be its place here, below the model city's land use (5 and 6) and open
+ * water (7), which take no grain. */
+const GRAIN_SURFACES: readonly Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
+const GRAIN_LAYERS = GRAIN_SURFACES.length + 1;
+
+/** The context ground's grains, 64 x 64 texels a layer (none, then `GRAIN_SURFACES`), 2.56 m a
+ * repeat. TASK-523: a texture array mipmapped layer by layer (no tile bleeds into the next, and
+ * each repeats on its own), so far off a grain is its mean shade rather than a speckle that crawls
+ * as the camera moves; close up it is sampled texel by texel as before. One for every ground. */
+let grains: DataArrayTexture | undefined;
+function groundGrains() {
+  if (grains) return grains;
+  const pixels = new Uint8Array(64 * 64 * 4 * GRAIN_LAYERS).fill(255);
+  GRAIN_SURFACES.forEach((surface, i) => pixels.set(surfaceGrain(surface), (i + 1) * 64 * 64 * 4));
+  grains = new DataArrayTexture(pixels, 64, 64, GRAIN_LAYERS);
+  grains.format = RGBAFormat;
+  grains.wrapS = grains.wrapT = RepeatWrapping;
+  // Texel by texel within each level, as before, blended between levels.
+  grains.magFilter = NearestFilter;
+  grains.minFilter = NearestMipmapLinearFilter;
+  grains.generateMipmaps = true;
+  grains.colorSpace = SRGBColorSpace;
+  grains.needsUpdate = true;
+  return grains;
+}
+
+/** One ordered context mesh, with five repeatable grains (`groundGrains`) and one draw call. */
 export function groundMaterial() {
-  const pixels = new Uint8Array(320 * 64 * 4).fill(255);
-  const surfaces: Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
-  surfaces.forEach((surface, i) => {
-    const grain = surfaceGrain(surface);
-    for (let y = 0; y < 64; y++)
-      pixels.set(grain.subarray(y * 256, (y + 1) * 256), (y * 320 + (i + 1) * 64) * 4);
-  });
-  const map = new DataTexture(pixels, 320, 64, RGBAFormat);
-  map.wrapS = map.wrapT = RepeatWrapping;
-  map.colorSpace = SRGBColorSpace;
-  map.needsUpdate = true;
   const material = new MeshLambertMaterial({
     vertexColors: true,
-    map,
     transparent: true,
     depthWrite: false,
   });
+  setGroundTier(material, groundTier.context);
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, grassUniforms);
+    Object.assign(shader.uniforms, grassUniforms, { groundGrains: { value: groundGrains() } });
     shader.vertexShader =
       'attribute float surfaceIndex; varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
@@ -880,17 +924,23 @@ export function groundMaterial() {
     // brightness so the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
       '#define CF_SURFACES\nvarying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
       '\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
-        `if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
+        // The grain's gradients outside the branch, where neighbouring pixels may take the other;
+        // halved, so up to two texels a pixel it is drawn texel by texel as before (the near
+        // look) and the mipmaps take over beyond.
+        `vec2 grainUv = vGroundXZ / 2.56, grainDx = 0.5 * dFdx(grainUv), grainDy = 0.5 * dFdy(grainUv);
+        if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
           vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
           float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = g * own / max(lush, 1e-3);
         } else
-          diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + (vSurfaceIndex > 4.5 ? 0.0 : vSurfaceIndex) * 64.0) / 320.0, fract(vMapUv.y)));`,
+          // Across, 63 of the 64 texels as the atlas before (the same texels close up).
+          diffuseColor *= textureGrad(groundGrains, vec3((fract(grainUv.x) * 63.0 + 0.5) / 64.0, fract(grainUv.y), vSurfaceIndex > ${GRAIN_LAYERS - 0.5} ? 0.0 : vSurfaceIndex), grainDx * vec2(63.0 / 64.0, 1.0), grainDy * vec2(63.0 / 64.0, 1.0));`,
       );
   };
   return material;

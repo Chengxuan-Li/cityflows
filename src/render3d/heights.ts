@@ -1,4 +1,5 @@
 import {
+  alongOnPolyline,
   boxOf,
   cumulativeLengths,
   headingAtDistance,
@@ -7,6 +8,9 @@ import {
   pointInPolygon,
   polylineCrossings,
   preparePolygon,
+  polylineAlong,
+  polylineAway,
+  polylineCrosser,
   polylineNearest,
   segmentDistance,
   type NearestOnPolyline,
@@ -38,15 +42,15 @@ import { createTerrain } from './terrain';
 import { walkLevels } from './walk';
 import { waterLevels } from './water';
 
-const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => NearestOnPolyline>();
+const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
 
 /** `roadStation` of `network/heights`, the station on `road`'s reference line abreast of `point`,
  * to the bit, from an index of the line built on first use (TASK-278: the walk network's height
  * lookups on Sindelfingen's A 81 ramps were 3.4 s of its 3D build in TASK-266's profile). */
 export function roadStation(road: CRoad, point: Vec2): number {
-  let find = nearest.get(road.reference);
-  if (!find) nearest.set(road.reference, (find = polylineNearest(road.reference)));
-  return find(point).along - road.stations[0]!;
+  let along = nearest.get(road.reference);
+  if (!along) nearest.set(road.reference, (along = polylineAlong(road.reference)));
+  return along(point) - road.stations[0]!;
 }
 
 /** TASK-278: `height` once per distinct point. A shape's triangles split to 2 m on a ramp share
@@ -288,11 +292,14 @@ export function terrainVehicleOffset(
   heights: ReturnType<typeof cityHeights>,
   segment: number,
   point: Vec2,
+  /** The point's `roadStation` on the segment's road, where the caller has it. */
+  station?: number,
 ) {
   if (!heights.terrain.grid) return 0;
   if (segment >= 0) {
     const road = city.roads[city.lanes[segment]!.road]!;
-    return heights.roads[road.idx]!.crossfall?.(roadStation(road, point), point) ?? 0;
+    const crossfall = heights.roads[road.idx]!.crossfall;
+    return crossfall ? crossfall(station ?? roadStation(road, point), point) : 0;
   }
   const node = city.nodes[city.movements[-segment - 1]!.node]!;
   return heights.nodeGrades[node.idx] === 0
@@ -685,20 +692,30 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
       ];
     return { x0, y0, x1, y1 };
   });
+  // TASK-523: on the full square this ran to 10 GB of garbage in the 3D build (a copy of the ring
+  // for every line tested, the crossing list, a nearest-point result per lookup); the rings are
+  // closed once and searched through prepared, allocation-free tests, with the same answers.
+  const away = new Map<readonly Vec2[], (p: Vec2) => number>();
+  const awayFrom = (line: readonly Vec2[]) =>
+    away.get(line) ?? away.set(line, polylineAway(line)).get(line)!;
   const bodies = waterLevels(features).map((l) => {
-    const inside = preparePolygon([...l.ring, l.ring[0]!]);
+    const ring = [...l.ring, l.ring[0]!];
+    const inside = preparePolygon(ring);
+    const crosses = polylineCrosser(ring);
+    const holes = (l.holes ?? []).map((h) => [...h, h[0]!]);
     return {
       ...l,
       inside,
-      islands: (l.holes ?? []).map((h) => preparePolygon([...h, h[0]!])),
+      islands: holes.map((h) => preparePolygon(h)),
+      ringAway: polylineAway(ring),
+      holeAway: holes.map((h) => polylineAway(h)),
       lines: lines.filter(
         (w, i) =>
           boxes[i]!.x1 >= l.minX &&
           boxes[i]!.x0 <= l.maxX &&
           boxes[i]!.y1 >= l.minY &&
           boxes[i]!.y0 <= l.maxY &&
-          (w.line.some((p) => inside(p)) ||
-            polylineCrossings(w.line, [...l.ring, l.ring[0]!]).length > 0),
+          (w.line.some((p) => inside(p)) || crosses(w.line)),
       ),
     };
   });
@@ -714,8 +731,11 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
       let clearanceM = smallCraftClearanceM,
         nearest = Infinity;
       for (const w of b.lines) {
-        const away = nearestOnPolyline(w.line, p).away;
-        if (away < nearest) [nearest, clearanceM] = [away, navigationClearanceM(w)];
+        const awayM = awayFrom(w.line)(p);
+        if (awayM < nearest) {
+          nearest = awayM;
+          clearanceM = navigationClearanceM(w);
+        }
       }
       return { levelM: lowered ? b.y : 0, clearanceM };
     }
@@ -732,8 +752,8 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
       const b = bodies[i];
       if (!b) continue;
       const island = b.islands.findIndex((inside) => inside(p));
-      const ring = island >= 0 ? b.holes![island]! : b.ring;
-      const awayM = island < 0 && b.inside(p) ? 0 : nearestOnPolyline([...ring, ring[0]!], p).away;
+      const awayM =
+        island < 0 && b.inside(p) ? 0 : (island >= 0 ? b.holeAway[island]! : b.ringAway)(p);
       if (awayM <= reach && awayM < (best?.awayM ?? Infinity))
         best = { levelM: lowered ? b.y : 0, awayM, widthM: b.widthM ?? 0 };
     }
@@ -1757,7 +1777,7 @@ export function profileBankPaths(
         id: l.id,
         line: l.line,
         widthM: l.widthM,
-        surface: (p) => gradeAt(profile, nearestOnPolyline(l.line, p).along) + paving,
+        surface: (p) => gradeAt(profile, alongOnPolyline(l.line, p)) + paving,
         underM: footbridgeSize.deckM,
         ends: [walkNodes[l.from]!.pos, walkNodes[l.to]!.pos],
       });

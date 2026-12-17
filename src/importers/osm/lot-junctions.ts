@@ -7,7 +7,7 @@ import {
   polylineLength,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
 import { allocateId, type City, type Connector, type Node, type Road } from '../../schema';
 import type { OsmData } from './parse';
 
@@ -186,6 +186,81 @@ export function joinLotAisles(
   publicGeometry: CompiledCity,
   late = false,
 ): { compiled: CompiledCity; nodes: string[]; cut: string[] } | undefined {
+  // TASK-523: a split that leaves the network invalid (first met in Lübeck's region) no longer
+  // fails the import. The city goes back as it was, the joins at the nodes the errors name are
+  // left out, and the rest are tried again; if no join can be blamed, none is made. Reported.
+  const saved = {
+    roads: structuredClone(city.roads),
+    nodes: structuredClone(city.nodes),
+    parking: structuredClone(city.parking),
+    nextId: city.nextId,
+    publicRoads: publicRoads.length,
+    diagnostics: diagnostics.length,
+  };
+  const restore = () => {
+    const back = <T extends object>(live: Record<string, T>, kept: Record<string, T>) => {
+      for (const id of Object.keys(live)) if (!(id in kept)) delete live[id];
+      for (const [id, value] of Object.entries(kept)) {
+        const current = live[id];
+        if (!current) live[id] = value;
+        else {
+          for (const key of Object.keys(current)) delete (current as Record<string, unknown>)[key];
+          Object.assign(current, value);
+        }
+      }
+    };
+    back(city.roads, saved.roads);
+    back(city.nodes, saved.nodes);
+    if (city.parking && saved.parking) back(city.parking, saved.parking);
+    city.nextId = saved.nextId;
+    publicRoads.length = saved.publicRoads;
+    diagnostics.length = saved.diagnostics;
+  };
+  const left = new Set<number>();
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const result = joinLotAislesOnce(
+      city,
+      data,
+      positions,
+      publicRoads,
+      aisles,
+      diagnostics,
+      publicGeometry,
+      late,
+      left,
+    );
+    if (!result || !('blame' in result)) return result;
+    restore();
+    const fresh = [...result.blame].filter((source) => !left.has(source));
+    if (attempt < 3 && fresh.length) {
+      for (const source of fresh) left.add(source);
+      continue;
+    }
+    diagnostics.push({
+      severity: 'warning',
+      code: 'parking_join_invalid',
+      refs: result.errors.flatMap((d) => d.refs).slice(0, 20),
+      message: `Joining car-park aisles to streets left the network invalid (${[...new Set(result.errors.map((d) => d.code))].join(', ')}); no join made in this pass`,
+    });
+    return undefined;
+  }
+  return undefined;
+}
+
+function joinLotAislesOnce(
+  city: City,
+  data: OsmData,
+  positions: Map<number, Vec2>,
+  publicRoads: Road[],
+  aisles: { id: string; holes: Vec2[][] }[],
+  diagnostics: Diagnostic[],
+  publicGeometry: CompiledCity,
+  late: boolean,
+  left: ReadonlySet<number>,
+):
+  | { compiled: CompiledCity; nodes: string[]; cut: string[] }
+  | { blame: Set<number>; errors: Diagnostic[] }
+  | undefined {
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const grouped = new Set(Object.values(city.junctionGroups ?? {}).flatMap((g) => g.nodes));
   const nodes = new Set(
@@ -195,10 +270,28 @@ export function joinLotAisles(
       ),
     ),
   );
-  const mappedAt = (source: number) =>
-    publicRoads.filter((road) =>
-      road.provenance.osmIds?.some((osmId) => ways.get(osmId)?.nd.includes(source)),
-    );
+  // TASK-523: the public roads through each mapped node, and the public roads' ends, looked up
+  // once (Lübeck's region scanned every road's ways for every aisle end).
+  let byNode: Map<number, Road[]> | undefined;
+  const indexRoad = (road: Road) => {
+    const seen = new Set<number>();
+    for (const osmId of road.provenance.osmIds ?? [])
+      for (const nd of ways.get(osmId)?.nd ?? []) {
+        if (seen.has(nd)) continue;
+        seen.add(nd);
+        const list = byNode!.get(nd);
+        if (list) list.push(road);
+        else byNode!.set(nd, [road]);
+      }
+  };
+  const mappedAt = (source: number) => {
+    if (!byNode) {
+      byNode = new Map();
+      for (const road of publicRoads) indexRoad(road);
+    }
+    return [...(byNode.get(source) ?? [])];
+  };
+  const publicEnds = new Set(publicRoads.flatMap((road) => [road.from, road.to]));
   /** The directed roads of `mapped` through `pos`. Smoothing and relaxation may have dropped or
    * moved the vertex there (TASK-432: London City n:3427 lies 0.42 m off its street); the mapped
    * node is still on that street while it lies on its carriageway. */
@@ -237,8 +330,8 @@ export function joinLotAisles(
   const candidates = [...nodes].flatMap((id) => {
     const node = city.nodes[id]!;
     const source = node.provenance.osmIds?.[0];
-    if (source === undefined) return [];
-    if (publicRoads.some((road) => road.from === id || road.to === id)) return [];
+    if (source === undefined || left.has(source)) return [];
+    if (publicEnds.has(id)) return [];
     const mapped = mappedAt(source);
     if (!mapped.length) return [];
     // The early pass joins at the street's own vertex; the late one only what that left.
@@ -281,7 +374,7 @@ export function joinLotAisles(
     late ? aisleRoads.flatMap((road) => ways.get(road.provenance.osmIds?.[0] ?? -1)?.nd ?? []) : [],
   )) {
     const pos = positions.get(source);
-    if (!pos || known.has(source)) continue;
+    if (!pos || known.has(source) || left.has(source)) continue;
     const crossing = aisleRoads.filter((road) => vertexAt(road, pos));
     const roads = crossing.length ? through(mappedAt(source), pos) : [];
     if (!roads.length) continue;
@@ -350,7 +443,11 @@ export function joinLotAisles(
         for (const portal of lot.mappedPortals ?? [])
           if (portal.aisleRoadId === road.id && portal.nodeId === end.id) portal.aisleRoadId = id;
       }
-      (lots.length ? aisleRoads : publicRoads).push(next);
+      if (lots.length) aisleRoads.push(next);
+      else {
+        publicRoads.push(next);
+        if (byNode) indexRoad(next);
+      }
       const original = [...replacements].find(([, ids]) => ids.includes(road.id))?.[0] ?? road.id;
       replacements.set(original, [...(replacements.get(original) ?? [road.id]), id]);
     }
@@ -391,7 +488,7 @@ export function joinLotAisles(
         sections.filter((road) => (road.streetGroupId ?? road.id) === key),
       );
   }
-  const geometry = compile({
+  const geometry = compileWithoutWalk({
     ...city,
     places: Object.fromEntries(
       Object.entries(city.places).map(([id, place]) => [id, { ...place, connectors: [] }]),
@@ -403,7 +500,26 @@ export function joinLotAisles(
       ]),
     ),
   });
-  if (!geometry.ok) throw new Error('Mapped lot junction split produced invalid geometry');
+  if (!geometry.ok) {
+    const errors = geometry.diagnostics.filter((d) => d.severity === 'error');
+    const named = new Set(errors.flatMap((d) => d.refs));
+    for (const ref of [...named]) {
+      const road = city.roads[ref];
+      if (road) named.add(road.from).add(road.to);
+    }
+    for (const [original, ids] of replacements)
+      if (ids.some((id) => named.has(id))) {
+        named.add(original);
+        for (const id of ids) {
+          const road = city.roads[id];
+          if (road) named.add(road.from).add(road.to);
+        }
+      }
+    const blame = new Set(
+      candidates.filter(({ node }) => named.has(node.id)).map(({ source }) => source),
+    );
+    return { blame, errors };
+  }
   const joined = new Set(candidates.map(({ node }) => node.id));
   const affected = new Set(
     Object.values(city.roads)
