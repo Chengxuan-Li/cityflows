@@ -237,3 +237,22 @@ Defaults that hold unless the owner changes them:
 - arterials stay in the cells;
 - the region and Munich as test places;
 - 15 s to a moving 3D frame.
+
+## 10. Phase 0 result (2026-12-17)
+
+`src/network/cells.ts` (`partitionCells`, unused by the app) and `bench/cells-partition.ts`. Recursive
+bisection by inertial flow on junction units, three nested levels (groups of at most 8 cells). The
+consolidated junctions of TASK-048 are junction groups since TASK-131; roundabout rings are an editable
+roundabout's ring roads or a short round cycle of one-way roads; an airside area is the roads that stop
+at one airside crossing (the far field's 300 m box took almost all of Zurich airport). The units are
+never split. The Lübeck region (3,557 lane-km, 400 of them corridor), one core:
+
+| target | cells (levels) | lane-km p5 / p50 / p95 / max | cut roads | at plain nodes | detached lane-km | boundary roads p50 / p95 / max | ms |
+|---|---|---|---|---|---|---|---|
+| 10 | 320 / 56 / 7 | 6.4 / 9.8 / 14.1 / 18.6 | 1,567 (4.4 %) | 49 % | 1.3 % | 9 / 21 / 32 | 440 |
+| 25 | 129 / 21 / 2 | 15.9 / 23.5 / 35.7 / 38.7 | 819 (2.3 %) | 61 % | 0.6 % | 12 / 30 / 44 | 370 |
+| 60 | 54 / 9 / 1 | 35.9 / 57.7 / 80.6 / 96 | 440 (1.2 %) | 67 % | 0.5 % | 18 / 43 / 44 | 350 |
+
+Detached: a cell's roads that neither reach nor are reached from its largest strongly connected part
+without leaving the cell. Most cells are not strictly strongly connected only because of the stubs of
+cut streets. The bundled Munich has 71 lane-km: 6, 2 and 1 cells. Proposal for phase 2: 25 lane-km.
