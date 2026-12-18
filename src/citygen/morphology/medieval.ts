@@ -132,9 +132,9 @@ export const medieval: Morphology = {
   // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
   // Houses 15-22 m deep from the front, as the street wall now steps back (below): plots stay
   // over 0.57 covered (the references 0.67-0.75).
-  // TASK-566: frontages of 14-32 m and houses 13-19 m deep, as the judge measured Regensburg's
-  // footprints (mean about 300 m², upper quartile about 530 m², against 200 and 320 here), the
-  // ground coverage kept near 0.55.
+  // TASK-566: frontages of 14-36 m, houses 13-19 m deep and a quarter of neighbours joined, as the
+  // judge measured Regensburg's footprints (mean about 300 m², upper quartile about 530 m², against
+  // 200 and 320 here), the ground coverage kept near 0.55.
   defaults: {
     core: 1,
     blockSize: 70,
@@ -150,8 +150,8 @@ export const medieval: Morphology = {
     church: 1,
     squares: 1,
     frontageMin: 14,
-    frontageMax: 32,
-    joinedShare: 0.1,
+    frontageMax: 36,
+    joinedShare: 0.25,
     plotDepth: 26,
     depthMin: 13,
     depthMax: 19,
