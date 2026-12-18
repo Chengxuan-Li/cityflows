@@ -24,7 +24,7 @@ const targets = JSON.parse(readFileSync('fixtures/reference/targets.json', 'utf8
   Targets
 >;
 const manifest = JSON.parse(readFileSync('fixtures/reference/manifest.json', 'utf8')) as {
-  areas: { id: string; morphology: string; sizeM: number }[];
+  areas: { id: string; morphology: string; targets?: string; sizeM: number }[];
 };
 const seeds = (opt('seeds') ?? '1,2').split(',').map(Number);
 const runs = (opt('only') ?? 'medieval,grid,grid:Eixample,sprawl').split(',');
@@ -34,7 +34,13 @@ const rows: string[] = [];
 for (const run of runs) {
   const [id, preset] = run.split(':') as [MorphologyId, string | undefined];
   const m = morphologyOf(id);
-  const ref = manifest.areas.find((a) => a.morphology === id)!;
+  // TASK-567: a preset with its own targets (`superblock/microdistrict`) is checked against them;
+  // `--targets <key>` checks every run against that key (the Eixample preset against Barcelona's).
+  const own = preset && `${id}/${preset.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
+  const key = opt('targets') ?? (own && targets[own] ? own : id);
+  const ref =
+    manifest.areas.find((a) => (a.targets ?? a.morphology) === key) ??
+    manifest.areas.find((a) => a.morphology === id)!;
   // The study square of the first reference.
   const sizeM = Number(opt('size') ?? 0) || ref.sizeM;
   for (const seed of seeds) {
@@ -46,12 +52,12 @@ for (const run of runs) {
       sizeM,
       params: preset ? m.presets?.[preset] : undefined,
     });
-    const check = compareFingerprint(fp, targets[id]!);
+    const check = compareFingerprint(fp, targets[key]!);
     const core = check.metrics.filter((x) => CORE_METRICS.includes(x.key));
     const ok = gatePasses(check);
     const ms = Math.round(performance.now() - started);
     rows.push(
-      `\n${run} seed ${seed} (${sizeM} m, ${ms} ms): ${check.passed}/${check.checked}` +
+      `\n${run} [${key}] seed ${seed} (${sizeM} m, ${ms} ms): ${check.passed}/${check.checked}` +
         `, core ${core.filter((x) => x.pass).length}/${core.length} ${ok ? 'PASS' : 'FAIL'}`,
     );
     for (const x of check.metrics) {
