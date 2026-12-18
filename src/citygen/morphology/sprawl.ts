@@ -4,6 +4,7 @@ import {
   add,
   dist,
   dot,
+  inside,
   left,
   lerp,
   orientedBox,
@@ -34,6 +35,10 @@ import { PARKING_PRESETS } from './parking-presets';
 
 const FRONTING: StreetRole[] = ['collector', 'local', 'cul-de-sac'];
 const MALL_ROAD = ' Plaza';
+/** TASK-566: the loop's corners rounded (the references' loops curve round their corners). */
+const LOOP_RADIUS_M = 45;
+/** The shortest court, from the loop to its bulb. */
+const COURT_MIN_M = 40;
 const MALL_AREA_M2 = 130 * 100;
 
 /** A cubic Bézier sampled about every `step` metres, ends included. */
@@ -126,13 +131,17 @@ function clipTo(line: Point[], ring: Point[]): Point[] | null {
   }
   if (hits.length < 2) return null;
   hits.sort((x, y) => x.k - y.k || x.t - y.t);
-  // From outside, every other stretch between crossings is inside: the longest of them.
+  // The stretches between crossings whose middle is inside (a wave can leave the ring at a
+  // rounded corner and come back): the longest of them.
   let best: Point[] | null = null;
-  for (let j = 0; j + 1 < hits.length; j += 2) {
+  for (let j = 0; j + 1 < hits.length; j++) {
     const first = hits[j]!,
       last = hits[j + 1]!;
     const piece = [first.p, ...line.slice(first.k + 1, last.k + 1), last.p];
-    if (!best || polylineLength(piece) > polylineLength(best)) best = piece;
+    const length = polylineLength(piece);
+    if (best && length <= polylineLength(best)) continue;
+    const mid = between(piece, length / 2 - 0.01, length / 2 + 0.01)[0];
+    if (mid && inside(mid, ring)) best = piece;
   }
   return best;
 }
@@ -168,6 +177,70 @@ function firstHit(
   return best;
 }
 
+/** A ring with its corners rounded: each corner sharper than 20° replaced by a quadratic curve
+ * from `r` before it to `r` after it (at most a third of either side). */
+function rounded(ring: Point[], r: number): Point[] {
+  const out: Point[] = [];
+  const n = ring.length;
+  for (let i = 0; i < n; i++) {
+    const a = ring[(i + n - 1) % n]!,
+      b = ring[i]!,
+      c = ring[(i + 1) % n]!;
+    const u = unit(sub(b, a)),
+      v = unit(sub(c, b));
+    if (dot(u, v) > 0.94) {
+      out.push(b);
+      continue;
+    }
+    const t = Math.min(r, dist(a, b) / 3, dist(b, c) / 3);
+    const p = add(b, u, -t),
+      q = add(b, v, t);
+    for (let k = 0; k <= 6; k++) {
+      const s = k / 6;
+      out.push(add(add(scale(p, (1 - s) * (1 - s)), b, 2 * s * (1 - s)), q, s * s));
+    }
+  }
+  return out;
+}
+
+/** How far along a polyline its point nearest `q` lies, metres. */
+function along(line: Point[], q: Point): number {
+  let best = 0,
+    bestD = Infinity,
+    at = 0;
+  for (let k = 1; k < line.length; k++) {
+    const a = line[k - 1]!,
+      b = line[k]!;
+    const l = dist(a, b);
+    const t = l > 0 ? Math.min(l, Math.max(0, dot(sub(q, a), sub(b, a)) / l)) : 0;
+    const d = dist(q, add(a, unit(sub(b, a)), t));
+    if (d < bestD) [best, bestD] = [at + t, d];
+    at += l;
+  }
+  return best;
+}
+
+/** The stretch of a polyline from `a` to `b` metres along it. */
+function between(line: Point[], a: number, b: number): Point[] {
+  const out: Point[] = [];
+  let at = 0;
+  for (let k = 1; k < line.length; k++) {
+    const p = line[k - 1]!,
+      q = line[k]!;
+    const l = dist(p, q);
+    if (at + l >= a && at <= b) {
+      if (!out.length) out.push(lerp(p, q, l > 0 ? Math.max(0, a - at) / l : 0));
+      if (at + l < b) out.push(q);
+      else {
+        out.push(lerp(p, q, l > 0 ? (b - at) / l : 0));
+        break;
+      }
+    }
+    at += l;
+  }
+  return out;
+}
+
 /** A polyline less its first `m` metres. */
 function trimStart(line: Point[], m: number): Point[] {
   let rest = m;
@@ -200,6 +273,7 @@ export const sprawl: Morphology = {
   params: [
     { key: 'curvature', label: 'Collector curvature', min: 0, max: 1, step: 0.05 },
     { key: 'culShare', label: 'Cul-de-sacs', min: 0, max: 1, step: 0.05 },
+    { key: 'courtShare', label: 'Courts', min: 0, max: 1, step: 0.05 },
     { key: 'crossEvery', label: 'Cross streets every', min: 120, max: 600, step: 10, unit: ' m' },
     { key: 'mall', label: 'Strip mall', min: 0, max: 1, step: 1, toggle: true },
     { key: 'frontageMin', label: 'Lot frontage from', min: 8, max: 40, step: 0.5, unit: ' m' },
@@ -219,6 +293,7 @@ export const sprawl: Morphology = {
     // 0.43-0.77; at 0.6 seed 2 reached 0.87).
     curvature: 0.7,
     culShare: 0.8,
+    courtShare: 0.5,
     crossEvery: 220,
     mall: 1,
     frontageMin: 21,
@@ -423,9 +498,9 @@ export const sprawl: Morphology = {
           }),
         );
         if (!line || signedArea(line.lot) < gap * gap) continue;
-        const loopRing = line.lot;
+        const loopRing = process.env.NOROUND ? line.lot : rounded(line.lot, LOOP_RADIUS_M);
         const loop = street('local', [...loopRing, loopRing[0]!], ' Loop');
-        const box = orientedBox(loopRing);
+        const box = orientedBox(line.lot);
         // The streets run along the superblock's long side, every one waving alike (so the
         // strips between them keep their depth): half-waves of about 120 m, as the
         // references' curving subdivision streets (orientation order 0.33-0.87, not a grid's 1).
@@ -438,7 +513,8 @@ export const sprawl: Morphology = {
         const [u0, u1] = [Math.min(...us), Math.max(...us)];
         const [v0, v1] = [Math.min(...vs), Math.max(...vs)];
         const count = Math.round((v1 - v0) / gap) - 1;
-        const rungs: { draft: Draft; line: Point[]; dead: 'a' | 'b' | null }[] = [];
+        const rungs: { draft: Draft; line: Point[]; dead: 'a' | 'b' | null; court?: boolean }[] =
+          [];
         const ends: Point[][] = [];
         for (let k = 0; k < count; k++) {
           const at = add(box.centre, v, (v0 + v1) / 2 + (k - (count - 1) / 2) * gap);
@@ -474,15 +550,21 @@ export const sprawl: Morphology = {
         const middle = crosses ? -1 : ends.length >> 1;
         for (const [k, pts] of ends.entries()) {
           const lengthM = polylineLength(pts);
+          // TASK-566: or courts (below), the street through to the loop at both ends first.
+          const court = k !== middle && random.next() < p.courtShare!;
           // A cul-de-sac: one end stops 30 m short of the loop.
           const cul =
-            k !== middle && random.next() < p.culShare! ? (random.next() < 0.5 ? 'a' : 'b') : null;
+            !court && k !== middle && random.next() < p.culShare!
+              ? random.next() < 0.5
+                ? 'a'
+                : 'b'
+              : null;
           let body = pts;
           if (cul === 'a') body = trimStart(pts, Math.min(30, lengthM * 0.25));
           if (cul === 'b')
             body = trimStart([...pts].reverse(), Math.min(30, lengthM * 0.25)).reverse();
           const draft = street(cul ? 'cul-de-sac' : 'local', body, cul ? ' Court' : ' Drive');
-          rungs.push({ draft, line: body, dead: cul });
+          rungs.push({ draft, line: body, dead: cul, court });
           if (cul !== 'a') join(loop, pts[0]!);
           if (cul !== 'b') join(loop, pts.at(-1)!);
           if (k === middle) {
@@ -546,6 +628,41 @@ export const sprawl: Morphology = {
               return { seg: best, p: j.p };
             });
         }
+        // TASK-566: courts. Each stretch of a court street between two junctions (the loop, a
+        // cross street) long enough is taken away in its middle for two lot depths: its ends are
+        // two cul-de-sacs whose bulbs' lots meet back to back, as the references' courts of 6 to
+        // 12 houses off the loop (Plano: 60-150 m courts of 6-12 lots).
+        for (const { draft, court } of rungs) {
+          if (!court) continue;
+          const total = polylineLength(draft.line);
+          const stops = [0, ...draft.joins.map((j) => along(draft.line, j.p)), total].sort(
+            (a, b) => a - b,
+          );
+          const cuts: number[] = [0];
+          for (let k = 0; k + 1 < stops.length; k++)
+            if (stops[k + 1]! - stops[k]! >= gap + 2 * COURT_MIN_M) {
+              const m = (stops[k]! + stops[k + 1]!) / 2;
+              // Not where a bulb would come nearer the loop than a lot depth (a waved street
+              // beside a curving loop): its lots would not fit.
+              const ends = [m - gap / 2, m + gap / 2].map(
+                (c) => between(draft.line, c, c + 0.01)[0]!,
+              );
+              if (ends.some((q) => pointPolyline(q, [...loopRing, loopRing[0]!]) < D)) continue;
+              cuts.push(m - gap / 2, m + gap / 2);
+            }
+          if (cuts.length === 1) continue;
+          cuts.push(total);
+          const joins = draft.joins.map((j) => j.p);
+          const whole = draft.line;
+          for (let k = 0; k + 1 < cuts.length; k += 2) {
+            const line = between(whole, cuts[k]!, cuts[k + 1]!);
+            const piece = k === 0 ? draft : street('cul-de-sac', line, ' Court');
+            if (k === 0) draft.role = 'cul-de-sac';
+            piece.line = line;
+            piece.joins = [];
+            for (const q of joins) if (pointPolyline(q, line) < 0.01) join(piece, q);
+          }
+        }
       }
 
       return toNetwork(drafts);
@@ -582,6 +699,9 @@ export const sprawl: Morphology = {
             // A few plots dropped where the ring of lots steps from two rows to one, rather
             // than every plot of the block made shallow.
             fullest: true,
+            // TASK-566: a lot a house and its yards do not fit (7.5 m in front, 12 deep, 3 behind)
+            // goes to the lot it meets, as a yard.
+            minDepth: 24,
           },
         };
       });
@@ -608,6 +728,7 @@ export const sprawl: Morphology = {
           garage: p.garageShare!,
           joinGarage: true,
           longestFront: true,
+          slide: true,
         },
         random,
       );

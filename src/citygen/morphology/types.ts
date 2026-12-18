@@ -90,6 +90,9 @@ export type Subdivision =
       /** Of the depths tried, the one whose plots cover the most of the lot, not the first that
        * drops none (TASK-564). */
       fullest?: boolean;
+      /** With `capCorners`: a plot that meeting another would leave shallower than this (its area
+       * over its frontage) is left to the other, its ground a yard (TASK-566); absent, none. */
+      minDepth?: number;
     }
   | {
       /** Recursive cuts across the long side of each piece's oriented box until a piece is

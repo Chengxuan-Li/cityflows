@@ -12,6 +12,7 @@ import {
   lerp,
   meet,
   minWidth,
+  overlapArea,
   orientedBox,
   scale,
   signedArea,
@@ -87,7 +88,11 @@ export function attached(
     ring = cleanRing(far ? [...near, ...far.reverse()] : [...near, ...plot.back]);
     // A corner trimmed where it meets the plots across its block (`parcels.ts`, TASK-566): the L
     // within what is left of it.
-    if (plot.back.length > 1 && !valid(ring, plot) && isConvex(plot.ring))
+    if (
+      plot.back.length > 1 &&
+      isConvex(plot.ring) &&
+      (!valid(ring, plot) || overlapArea(ring, plot.ring) < signedArea(ring) - 1e-3)
+    )
       ring = clipConvex(ring, plot.ring);
   } else {
     const f = plot.front.map((p, i) => lerp(p, plot.back![i]!, t0));
@@ -222,7 +227,28 @@ export interface DetachedRule {
   /** The front setback taken from the plot's longest front side only: a corner plot's other
    * front is a side (TASK-564); absent, from the deepest point of every front. */
   longestFront?: boolean;
+  /** Where the house does not fit behind the front setback, it moves deeper or to one side
+   * (TASK-566); absent, the plot stays empty. */
+  slide?: boolean;
 }
+
+/** Moves tried for `slide`: metres deeper, and a share of the plot's width aside. */
+const SLIDES: [number, number][] = [
+  [0, -0.2],
+  [0, 0.2],
+  [4, 0],
+  [4, -0.2],
+  [4, 0.2],
+  [8, 0],
+  [8, -0.25],
+  [8, 0.25],
+  [12, 0],
+  [12, -0.25],
+  [12, 0.25],
+  [16, 0],
+  [20, 0],
+  [24, 0],
+];
 
 /** A detached house, and its garage, on the plot. */
 export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[] {
@@ -230,43 +256,116 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
   const area = signedArea(plot.ring);
   // No wider than the plot's front less its side setbacks.
   const span = u1 - u0 - 2 * rule.side - 0.1;
-  let w = Math.min(span, random.uniform(rule.width[0], rule.width[1]));
-  let d = random.uniform(rule.depth[0], rule.depth[1]);
-  const front = frontN + rule.front;
-  d = Math.min(d, backN - rule.rear - front);
-  if (d < MIN_BUILDING_WIDTH_M + 2) return [];
+  const w0 = Math.min(span, random.uniform(rule.width[0], rule.width[1]));
+  const front0 = frontN + rule.front;
+  const d0 = Math.min(random.uniform(rule.depth[0], rule.depth[1]), backN - rule.rear - front0);
+  if (d0 < MIN_BUILDING_WIDTH_M + 2) return [];
   const withGarage = random.next() < rule.garage;
   const gw = 6.5,
     gd = 6.5;
-  const mid = (u0 + u1) / 2 + random.uniform(-0.1, 0.1) * (u1 - u0);
+  const mid0 = (u0 + u1) / 2 + random.uniform(-0.1, 0.1) * (u1 - u0);
   const garageLeft = random.next() < 0.5;
-  for (let attempt = 0; attempt < 8; attempt++) {
-    // Joined, where the plot is too narrow for both side by side, the garage stands in front
-    // of one side of the house, 3 m forward of it: one outline, the house as wide as drawn.
-    if (withGarage && rule.joinGarage && attempt < 5 && w + gw > span && w >= gw + 4) {
-      const ahead = 3,
-        dd = Math.min(d, backN - rule.rear - front - ahead);
-      const a0 = mid - w / 2;
-      const [g0, g1] = garageLeft ? [a0, a0 + gw] : [a0 + w - gw, a0 + w];
-      const pt = (a: number, b: number) => add(scale(u, a), n, b);
-      const f = front + ahead;
-      const outline = garageLeft
-        ? [
-            pt(g0, front),
-            pt(g1, front),
-            pt(g1, f),
-            pt(a0 + w, f),
-            pt(a0 + w, f + dd),
-            pt(a0, f + dd),
-          ]
-        : [pt(a0, f), pt(g0, f), pt(g0, front), pt(g1, front), pt(g1, f + dd), pt(a0, f + dd)];
-      const box = rect(u, n, a0, a0 + w, front, f + dd);
-      if (
-        dd >= MIN_BUILDING_WIDTH_M + 2 &&
-        w * dd + gw * ahead <= rule.coverage * area &&
-        fitsWithMargin(box, plot, rule.side)
-      ) {
-        const ring = cleanRing(outline);
+  const place = (front: number, mid: number, w: number, d: number): Draft[] => {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      // Joined, where the plot is too narrow for both side by side, the garage stands in front
+      // of one side of the house, 3 m forward of it: one outline, the house as wide as drawn.
+      if (withGarage && rule.joinGarage && attempt < 5 && w + gw > span && w >= gw + 4) {
+        const ahead = 3,
+          dd = Math.min(d, backN - rule.rear - front - ahead);
+        const a0 = mid - w / 2;
+        const [g0, g1] = garageLeft ? [a0, a0 + gw] : [a0 + w - gw, a0 + w];
+        const pt = (a: number, b: number) => add(scale(u, a), n, b);
+        const f = front + ahead;
+        const outline = garageLeft
+          ? [
+              pt(g0, front),
+              pt(g1, front),
+              pt(g1, f),
+              pt(a0 + w, f),
+              pt(a0 + w, f + dd),
+              pt(a0, f + dd),
+            ]
+          : [pt(a0, f), pt(g0, f), pt(g0, front), pt(g1, front), pt(g1, f + dd), pt(a0, f + dd)];
+        const box = rect(u, n, a0, a0 + w, front, f + dd);
+        if (
+          dd >= MIN_BUILDING_WIDTH_M + 2 &&
+          w * dd + gw * ahead <= rule.coverage * area &&
+          fitsWithMargin(box, plot, rule.side)
+        ) {
+          const ring = cleanRing(outline);
+          if (isSimple(ring) && signedArea(ring) > 0)
+            return [
+              {
+                plot: plot.id,
+                ring,
+                role: 'house',
+                attached: false,
+                rules: [
+                  `Front setback ${fmt(rule.front)} to the garage, the house 3 m behind it`,
+                  `Side setbacks ${fmt(rule.side)} or more`,
+                  `Coverage at most ${Math.round(rule.coverage * 100)} %`,
+                  `${fmt(w)} × ${fmt(dd)}, its two-car garage in front of one side`,
+                ],
+              },
+            ];
+        }
+      }
+      const garage = withGarage && attempt < 5 && w + gw <= span;
+      const total = w + (garage ? gw : 0);
+      if (w * d + (garage ? gw * gd : 0) > rule.coverage * area) {
+        w *= 0.9;
+        d = Math.max(MIN_BUILDING_WIDTH_M + 2, d * 0.95);
+        continue;
+      }
+      const a0 = mid - total / 2;
+      const houseA = garage && garageLeft ? a0 + gw : a0;
+      const house = rect(u, n, houseA, houseA + w, front, front + d);
+      const garageRing = garage
+        ? rect(
+            u,
+            n,
+            garageLeft ? a0 : houseA + w,
+            garageLeft ? a0 + gw : houseA + w + gw,
+            front - 1,
+            front - 1 + gd,
+          )
+        : null;
+      const ok =
+        fitsWithMargin(house, plot, rule.side) &&
+        (!garageRing || fitsWithMargin(garageRing, plot, rule.side));
+      if (!ok) {
+        w *= 0.88;
+        if (w < MIN_BUILDING_WIDTH_M + 1) return [];
+        continue;
+      }
+      if (garageRing && rule.joinGarage) {
+        // One outline: the house and the garage stepped a metre forward on its side.
+        const g0 = garageLeft ? a0 : houseA + w,
+          g1 = g0 + gw;
+        const f = front,
+          g = front - 1;
+        const joined = garageLeft
+          ? [
+              add(scale(u, g0), n, g),
+              add(scale(u, g1), n, g),
+              add(scale(u, g1), n, f),
+              add(scale(u, houseA + w), n, f),
+              add(scale(u, houseA + w), n, f + d),
+              add(scale(u, g1), n, f + d),
+              add(scale(u, g1), n, g + gd),
+              add(scale(u, g0), n, g + gd),
+            ]
+          : [
+              add(scale(u, houseA), n, f),
+              add(scale(u, g0), n, f),
+              add(scale(u, g0), n, g),
+              add(scale(u, g1), n, g),
+              add(scale(u, g1), n, g + gd),
+              add(scale(u, houseA + w), n, g + gd),
+              add(scale(u, houseA + w), n, f + d),
+              add(scale(u, houseA), n, f + d),
+            ];
+        const ring = cleanRing(joined);
         if (isSimple(ring) && signedArea(ring) > 0)
           return [
             {
@@ -275,110 +374,50 @@ export function detached(plot: Plot, rule: DetachedRule, random: Random): Draft[
               role: 'house',
               attached: false,
               rules: [
-                `Front setback ${fmt(rule.front)} to the garage, the house 3 m behind it`,
+                `Front setback ${fmt(rule.front)} behind the deepest point of the front`,
                 `Side setbacks ${fmt(rule.side)} or more`,
                 `Coverage at most ${Math.round(rule.coverage * 100)} %`,
-                `${fmt(w)} × ${fmt(dd)}, its two-car garage in front of one side`,
+                `${fmt(w)} × ${fmt(d)}, its two-car garage in the same outline`,
               ],
             },
           ];
       }
+      const rules = [
+        `Front setback ${fmt(rule.front)} behind the deepest point of the front`,
+        `Side setbacks ${fmt(rule.side)} or more`,
+        `Coverage at most ${Math.round(rule.coverage * 100)} %`,
+      ];
+      const out: Draft[] = [
+        {
+          plot: plot.id,
+          ring: house,
+          role: 'house',
+          attached: false,
+          rules: [...rules, `${fmt(w)} × ${fmt(d)}`],
+        },
+      ];
+      if (garageRing)
+        out.push({
+          plot: plot.id,
+          ring: garageRing,
+          role: 'garage',
+          attached: true,
+          rules: ['Two-car garage beside the house, a metre forward of it'],
+        });
+      return out;
     }
-    const garage = withGarage && attempt < 5 && w + gw <= span;
-    const total = w + (garage ? gw : 0);
-    if (w * d + (garage ? gw * gd : 0) > rule.coverage * area) {
-      w *= 0.9;
-      d = Math.max(MIN_BUILDING_WIDTH_M + 2, d * 0.95);
-      continue;
-    }
-    const a0 = mid - total / 2;
-    const houseA = garage && garageLeft ? a0 + gw : a0;
-    const house = rect(u, n, houseA, houseA + w, front, front + d);
-    const garageRing = garage
-      ? rect(
-          u,
-          n,
-          garageLeft ? a0 : houseA + w,
-          garageLeft ? a0 + gw : houseA + w + gw,
-          front - 1,
-          front - 1 + gd,
-        )
-      : null;
-    const ok =
-      fitsWithMargin(house, plot, rule.side) &&
-      (!garageRing || fitsWithMargin(garageRing, plot, rule.side));
-    if (!ok) {
-      w *= 0.88;
-      if (w < MIN_BUILDING_WIDTH_M + 1) return [];
-      continue;
-    }
-    if (garageRing && rule.joinGarage) {
-      // One outline: the house and the garage stepped a metre forward on its side.
-      const g0 = garageLeft ? a0 : houseA + w,
-        g1 = g0 + gw;
-      const f = front,
-        g = front - 1;
-      const joined = garageLeft
-        ? [
-            add(scale(u, g0), n, g),
-            add(scale(u, g1), n, g),
-            add(scale(u, g1), n, f),
-            add(scale(u, houseA + w), n, f),
-            add(scale(u, houseA + w), n, f + d),
-            add(scale(u, g1), n, f + d),
-            add(scale(u, g1), n, g + gd),
-            add(scale(u, g0), n, g + gd),
-          ]
-        : [
-            add(scale(u, houseA), n, f),
-            add(scale(u, g0), n, f),
-            add(scale(u, g0), n, g),
-            add(scale(u, g1), n, g),
-            add(scale(u, g1), n, g + gd),
-            add(scale(u, houseA + w), n, g + gd),
-            add(scale(u, houseA + w), n, f + d),
-            add(scale(u, houseA), n, f + d),
-          ];
-      const ring = cleanRing(joined);
-      if (isSimple(ring) && signedArea(ring) > 0)
-        return [
-          {
-            plot: plot.id,
-            ring,
-            role: 'house',
-            attached: false,
-            rules: [
-              `Front setback ${fmt(rule.front)} behind the deepest point of the front`,
-              `Side setbacks ${fmt(rule.side)} or more`,
-              `Coverage at most ${Math.round(rule.coverage * 100)} %`,
-              `${fmt(w)} × ${fmt(d)}, its two-car garage in the same outline`,
-            ],
-          },
-        ];
-    }
-    const rules = [
-      `Front setback ${fmt(rule.front)} behind the deepest point of the front`,
-      `Side setbacks ${fmt(rule.side)} or more`,
-      `Coverage at most ${Math.round(rule.coverage * 100)} %`,
-    ];
-    const out: Draft[] = [
-      {
-        plot: plot.id,
-        ring: house,
-        role: 'house',
-        attached: false,
-        rules: [...rules, `${fmt(w)} × ${fmt(d)}`],
-      },
-    ];
-    if (garageRing)
-      out.push({
-        plot: plot.id,
-        ring: garageRing,
-        role: 'garage',
-        attached: true,
-        rules: ['Two-car garage beside the house, a metre forward of it'],
-      });
-    return out;
+    return [];
+  };
+  const first = place(front0, mid0, w0, d0);
+  if (first.length || !rule.slide) return first;
+  // TASK-566: a lot narrow at its front (a pie lot on the outside of a curve, a lot fanning out
+  // behind a corner) takes its house deeper or to one side, where it is wide enough.
+  for (const [dn, du] of SLIDES) {
+    const front = front0 + dn;
+    const d = Math.min(d0, backN - rule.rear - front);
+    if (d < MIN_BUILDING_WIDTH_M + 2) continue;
+    const out = place(front, mid0 + du * (u1 - u0), w0, d);
+    if (out.length) return out;
   }
   return [];
 }

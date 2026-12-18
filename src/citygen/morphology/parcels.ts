@@ -90,7 +90,12 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
       rule.capCorners,
     );
     if (!drafts) continue;
-    const { kept, dropped } = keepClean(drafts.plots, tris, rule.capCorners ? lot : undefined);
+    const { kept, dropped } = keepClean(
+      drafts.plots,
+      tris,
+      rule.capCorners ? lot : undefined,
+      rule.minDepth ?? 0,
+    );
     const area = kept.reduce((s, p) => s + signedArea(p.ring), 0);
     // The first depth that drops no plot; with `fullest` (TASK-564), the depth whose kept plots
     // cover the most of the lot, a dropped plot or two (a gap in the row) against a shallow
@@ -112,6 +117,7 @@ function keepClean(
   plots: PlotDraft[],
   tris: [Point, Point, Point][],
   lot?: Point[],
+  minDepth = 0,
 ): { kept: PlotDraft[]; dropped: number } {
   const kept: PlotDraft[] = [];
   const boxes: ReturnType<typeof boxOf>[] = [];
@@ -126,6 +132,12 @@ function keepClean(
       isSimple(ring) &&
       minWidth(ring) >= MIN_PLOT_WIDTH_M &&
       Math.abs(insideArea(ring, tris) - area) < OVERLAP_M2 + 1e-4 * area &&
+      // With `minDepth` (TASK-566): deep enough for a house, and not a wedge to a point (the
+      // inside of a bend), or it goes to its neighbour.
+      (!minDepth ||
+        (meanDepth(plot) >= minDepth &&
+          (plot.kind !== 'middle' ||
+            polylineLength(plot.back!) >= 0.25 * polylineLength(plot.front!)))) &&
       kept.every((other, k) => {
         const ring2 = (changed.get(k) ?? other).ring;
         return k === skip || !boxesMeet(box, boxOf(ring2)) || overlapArea(ring, ring2) < OVERLAP_M2;
@@ -135,7 +147,7 @@ function keepClean(
   /** The plot trimmed against the lot and the kept plots, kept if clean; whether it was. */
   const keep = (draft: PlotDraft, replace = -1): boolean => {
     const next = lot
-      ? trimmed(draft, lot, kept, boxes, replace)
+      ? trimmed(draft, lot, kept, boxes, replace, minDepth)
       : { plot: draft, changed: new Map<number, PlotDraft>() };
     if (!next || !clean(next.plot, replace, next.changed)) return false;
     for (const [k, other] of next.changed) {
@@ -207,6 +219,7 @@ function trimmed(
   kept: PlotDraft[],
   boxes: ReturnType<typeof boxOf>[],
   skip: number,
+  minDepth: number,
 ): { plot: PlotDraft; changed: Map<number, PlotDraft> } | null {
   let plot: PlotDraft = draft;
   // The lot sides it crosses: the nearest to each of its points outside the lot.
@@ -231,7 +244,8 @@ function trimmed(
   for (const i of crossed) {
     const a = lot[i]!,
       u = unit(sub(lot[(i + 1) % lot.length]!, a));
-    plot = split(plot, null, [{ a, n: left(u) }])?.[0] ?? shallower(plot, lot) ?? null!;
+    plot = split(plot, null, [{ a, n: left(u) }], minDepth)?.[0] ?? shallower(plot, lot) ?? null!;
+    if (plot && meanDepth(plot) < minDepth) return null;
     if (!plot) return null;
   }
   // A lot corner inside it (the end of a blind lane behind it): its back comes forward to there.
@@ -239,14 +253,14 @@ function trimmed(
     lot.some((v) => inside(v, plot.ring) && pointPolyline(v, [...plot.ring, plot.ring[0]!]) > 0.05)
   ) {
     const next = shallower(plot, lot);
-    if (!next) return null;
+    if (!next || meanDepth(next) < minDepth) return null;
     plot = next;
   }
   const changed = new Map<number, PlotDraft>();
   for (let k = 0; k < kept.length; k++) {
     if (k === skip || !boxesMeet(boxOf(plot.ring), boxes[k]!)) continue;
     if (overlapArea(plot.ring, kept[k]!.ring) < OVERLAP_M2) continue;
-    const next = split(plot, kept[k]!, frontLines(kept[k]!));
+    const next = split(plot, kept[k]!, frontLines(kept[k]!), minDepth);
     if (!next || !next[1]) return null;
     plot = next[0];
     changed.set(k, next[1]);
@@ -278,6 +292,12 @@ function shallower(plot: PlotDraft, lot: Point[]): PlotDraft | null {
   return cut(plot, (x) => dot(n, sub(x, a)) - depth);
 }
 
+/** A plot's area over its front's length; a corner's is not counted. */
+const meanDepth = (plot: PlotDraft) =>
+  plot.kind === 'corner'
+    ? Infinity
+    : signedArea(plot.ring) / Math.max(1e-9, polylineLength(plot.front!));
+
 interface Line {
   a: Point;
   /** The inward normal. */
@@ -296,6 +316,7 @@ function split(
   plot: PlotDraft,
   other: PlotDraft | null,
   lines: Line[],
+  minDepth: number,
 ): [PlotDraft, PlotDraft | null] | null {
   let best: [PlotDraft, PlotDraft | null] | null = null,
     bestArea = 0;
@@ -308,6 +329,7 @@ function split(
       const mine = cut(plot, g);
       const theirs = other && cut(other, (x) => -g(x));
       if (!mine || (other && !theirs)) continue;
+      if (meanDepth(mine) < minDepth || (theirs && meanDepth(theirs) < minDepth)) continue;
       if (theirs && overlapArea(mine.ring, theirs.ring) >= OVERLAP_M2) continue;
       const area = signedArea(mine.ring) + (theirs ? signedArea(theirs.ring) : 0);
       if (area > bestArea) [best, bestArea] = [[mine, theirs], area];
