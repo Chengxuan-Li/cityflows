@@ -2,6 +2,7 @@ import { describe, expect, test } from 'vitest';
 import {
   buildingSeed,
   defaultVisual,
+  nightDepth,
   sceneLight,
   sunAt,
   windowLit,
@@ -84,6 +85,22 @@ describe('V163 lighting model', () => {
         expect(Math.abs(light.ambient[i]! - previous.ambient[i]!)).toBeLessThan(0.05);
       expect(Math.abs(light.artificial - previous.artificial)).toBeLessThan(0.05);
       previous = light;
+    }
+  });
+
+  test('night deepens only after dusk: none by day or under Evening, all under Night', () => {
+    expect(nightDepth(at('day'))).toBe(0);
+    expect(nightDepth(at('evening'))).toBe(0);
+    expect(nightDepth(at('night'))).toBe(1);
+    expect(nightDepth(at('clock', 13))).toBe(0);
+    // Through a whole day by the clock it never jumps, and is 0 whenever the sun is up.
+    let previous = 1;
+    for (let minute = 0; minute <= 24 * 60; minute += 2) {
+      const light = sceneLight({ ...defaultVisual, mode: 'clock' }, minute * 60);
+      const depth = nightDepth(light);
+      if (light.shadows) expect(depth).toBe(0);
+      expect(Math.abs(depth - previous)).toBeLessThan(0.05);
+      previous = depth;
     }
   });
 });

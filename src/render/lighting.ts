@@ -1270,6 +1270,24 @@ export function sceneLight(
   );
 }
 
+const luminance = (hex: number) => {
+  const [r, g, b] = hexToLinear(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const eveningSky = luminance(evening.sky),
+  nightSky = luminance(night.sky);
+
+/** How deep into night `light` is, 0 to 1: 0 by day and under the Evening light, 1 under the
+ * Night light, and between them as the clock's sky darkens from the one to the other (the sky's
+ * colour, not its intensity, so the sky fill setting does not move it). The artificial light's
+ * level rises from 4° above the horizon to it; this rises only after, from the horizon to 12°
+ * below, so dusk is its own light and not the start of night. */
+export function nightDepth(light: SceneLight) {
+  if (light.artificial <= 0) return 0;
+  const sky = luminance(light.sky);
+  return light.artificial * clamp01((eveningSky - sky) / (eveningSky - nightSky));
+}
+
 /** A stable key: equal keys draw the same light. */
 export const lightKey = (light: SceneLight) =>
   [

@@ -293,17 +293,19 @@ export function hazeFog(fog: Fog | null, start: number, weather: Weather, toScre
 }
 
 /** The look after a filmic tone curve (AgX, ACES, Neutral), for the model city: Blender's AgX
- * Punchy, as living-boston grades. A firmer toe and a third more colour, gentler at night so the
- * dark keeps its colour, then a warm cast. In the pass that tone maps (TONE_MAPPING is defined only
- * when drawing to the screen); needs the uniforms filmic (0 or 1) and filmicNight. The curve's
+ * Punchy, as living-boston grades. A firmer toe and a little more colour, then a warm cast. At
+ * night (filmicNight, how deep: style-pass.ts styleDark) the toe is softer so the dark keeps its
+ * shapes, the colour is left as lit, and there is no warm cast over the night's blue. In the pass
+ * that tone maps (TONE_MAPPING is defined only when drawing to the screen); needs the uniforms
+ * filmic (0 or 1) and filmicNight. The curve's
  * output is linear, so a power here is the same power on the display's values. */
 export const filmicLook = `
 #ifdef TONE_MAPPING
 if (filmic > 0.5) {
-  vec3 fv = pow(max(gl_FragColor.rgb, 0.0), vec3(mix(1.5, 1.25, filmicNight)));
+  vec3 fv = pow(max(gl_FragColor.rgb, 0.0), vec3(mix(1.5, 1.15, filmicNight)));
   float fl = dot(fv, vec3(0.2126, 0.7152, 0.0722));
-  fv = max(fl + (fv - fl) * mix(1.08, 1.3, filmicNight), 0.0);
-  fv = mix(fv, fv * vec3(1.025, 1.0, 0.965), 1.0 - 0.6 * filmicNight);
+  fv = max(fl + (fv - fl) * mix(1.08, 1.0, filmicNight), 0.0);
+  fv = mix(fv, fv * vec3(1.025, 1.0, 0.965), 1.0 - filmicNight);
   gl_FragColor.rgb = min(fv, vec3(1.0));
 }
 #endif`;
