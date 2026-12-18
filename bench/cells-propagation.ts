@@ -38,6 +38,7 @@ import { COMPLETED, DRIVING, FAILED, IN_LOT, QUEUED_DESTINATION } from '../src/s
 // - --close cell|corridor --at h: at h, the cell-tier road (or corridor road) that the most cars
 //   in the cells (on the road) have ahead is closed to all traffic; its compile by the cells it
 //   touches (`createCellRecompiler`) against the whole compile; then the cars with it ahead.
+//   --road id closes that road instead (in either tier: the micro reference of a closure).
 // - --check: a census across the patch (each car held by one tier at most, every trip counted, no
 //   car on the road lost but those the patch strands), and every simulated minute each car held
 //   once.
@@ -57,7 +58,9 @@ const untilH = Number(option('until') ?? 9);
 const atH = Number(option('at') ?? 7.5);
 const farField = (option('far-field') ?? 'cells') as 'micro' | 'cells';
 const edit = option('edit') === 'on';
-const close = option('close') as 'cell' | 'corridor' | undefined;
+const closeId = option('road');
+const close = (option('close') ?? (closeId ? 'road' : undefined)) as
+  'cell' | 'corridor' | 'road' | undefined;
 const pick = args.includes('--pick');
 const check = args.includes('--check');
 const tripCount = Number(option('trips') ?? 2500);
@@ -450,8 +453,8 @@ function ahead(road: number) {
 let closing: Record<string, unknown> | undefined;
 function closeRoad() {
   const counts = new Map<number, number>();
-  const tiers = engine.cellCounts()!;
-  for (let id = 0; id < n; id++) {
+  const tiers = engine.cellCounts();
+  for (let id = 0; id < n && close !== 'road'; id++) {
     const r = probe.route[id];
     if (!r || probe.state[id] !== DRIVING) continue;
     if (close === 'cell' && (probe.recordCell?.[id] ?? -1) === -1) continue;
@@ -460,12 +463,14 @@ function closeRoad() {
       const c = layout.cellOfRoad[road]!;
       const wanted =
         close === 'cell'
-          ? c >= 0 && tiers.cellTier[c] === CELL
+          ? c >= 0 && tiers!.cellTier[c] === CELL
           : c < 0 && compiled.roads[road]!.roadClass === 'motorway';
       if (wanted) counts.set(road, (counts.get(road) ?? 0) + 1);
     }
   }
-  const [road, count] = [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]!;
+  const [road, count] = closeId
+    ? [compiled.index.road.get(closeId)!, NaN]
+    : [...counts].sort((a, b) => b[1] - a[1] || a[0] - b[0])[0]!;
   const id = compiled.roads[road]!.id;
   log(
     `closing ${id} (${compiled.roads[road]!.roadClass}, cell ${layout.cellOfRoad[road]}), ahead of ${count} cars`,
