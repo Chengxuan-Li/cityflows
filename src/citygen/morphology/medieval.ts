@@ -18,6 +18,7 @@ import {
 import { namer } from './network';
 import { pseudoAngle } from '../streets';
 import type { Morphology, NetworkStreet, StreetRole, Zoning } from './types';
+import { themed } from './style';
 import { relax, voronoiCells } from './voronoi';
 import { PARKING_PRESETS } from './parking-presets';
 
@@ -167,15 +168,10 @@ export const medieval: Morphology = {
         'roof:shape': { gabled: 8, 'half-hipped': 1, hipped: 1 },
         'roof:material': { roof_tiles: 7, slate: 1, '-': 2 },
         'roof:colour': { '#9c4a2f': 4, '#7d3b28': 3, '#a8603e': 2, '#5a5a5a': 1 },
-        'building:material': { plaster: 7, stone: 1, wood: 2 },
-        'building:colour': {
-          '#f0ead8': 3,
-          '#e9dcc0': 3,
-          '#d9b98c': 2,
-          '#c97f5a': 1,
-          '#b8c4b0': 1,
-          '#d6a8a0': 1,
-        },
+        // TASK-571: the walls' finish and colour come from the theme's palette (a seeded pick of
+        // render in cream, ochre, pink and terracotta).
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [2, 4],
       built: [1350, 1780],
@@ -771,3 +767,7 @@ export const medieval: Morphology = {
     greenery: ['garden', 'square', 'yard-trees'],
   },
 };
+
+// TASK-571: the Model city's medieval theme on the town's houses and its joined-plot halls (not
+// the church and tower, which keep the Model city's own look).
+themed(medieval.styles, (role) => (role === 'townhouse' || role === 'shop' ? 'medieval' : undefined));
