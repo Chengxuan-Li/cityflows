@@ -555,7 +555,7 @@ export const haussmann: Morphology = {
     apartments: {
       tags: {
         building: { apartments: 1 },
-        'roof:shape': { mansard: 3, flat: 2 },
+        'roof:shape': { mansard: 9, flat: 1 },
         'roof:material': { metal: 3, slate: 2 },
         'roof:colour': { '#6f7780': 3, '#5d656d': 2, '#7d858c': 1 },
         'building:material': { stone: 1 },
@@ -567,7 +567,7 @@ export const haussmann: Morphology = {
     shop: {
       tags: {
         building: { apartments: 1 },
-        'roof:shape': { mansard: 3, flat: 2 },
+        'roof:shape': { mansard: 9, flat: 1 },
         'roof:material': { metal: 3, slate: 2 },
         'roof:colour': { '#6f7780': 3, '#5d656d': 2, '#7d858c': 1 },
         'building:material': { stone: 1 },
