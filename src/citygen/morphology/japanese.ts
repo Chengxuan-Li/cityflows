@@ -1,6 +1,6 @@
 import { PARKING_PRESETS } from './parking-presets';
 import type { Random } from '../../geo/random';
-import { attached, centred, type Draft } from './footprints';
+import { attached, type Draft } from './footprints';
 import {
   add,
   cross,
@@ -395,7 +395,8 @@ export const japanese: Morphology = {
       const random = ctx.random(`footprint:${plot.id}`);
       if (plot.use === 'church') {
         const temple = signedArea(plot.ring) >= TEMPLE_M2;
-        const hall = temple ? centred(plot, 20, 16, 8, 'church') : centred(plot, 11, 8, 5, 'shrine');
+        const hall =
+          (temple ? hallIn(plot, 20, 16, 8, 'church') : null) ?? hallIn(plot, 11, 8, 5, 'shrine');
         if (hall)
           hall.rules.unshift(
             temple
@@ -474,7 +475,7 @@ function grow(
   maxM: number,
 ): Point[] | null {
   const pts = [start];
-  for (let run = 0; run < maxM; ) {
+  for (let run = 0; run < maxM;) {
     const step = random.uniform(30, 60);
     const here = pts.at(-1)!;
     const next = add(here, direction(q), step);
@@ -542,9 +543,7 @@ function fieldNet(ctx: Context): Network {
     if (!a || !b) continue;
     const road = [...b.reverse(), ...a.slice(1)];
     // No farm road alongside another road: its points away from its ends keep clear of every one.
-    const inner = road.filter(
-      (pt) => dist(pt, road[0]!) > 45 && dist(pt, road.at(-1)!) > 45,
-    );
+    const inner = road.filter((pt) => dist(pt, road[0]!) > 45 && dist(pt, road.at(-1)!) > 45);
     if (inner.some((pt) => fixed.some((l) => pointPolyline(pt, l.points) < FIELD_CLEAR_M)))
       continue;
     fixed.push({ points: road, role: 'lane', name: '', fixed: true });
@@ -594,11 +593,7 @@ function fieldNet(ctx: Context): Network {
     // beside 18 km of local streets.
     for (const line of fillPatch(patch.ring, rule, fabric)) {
       const d = unit(sub(line.points.at(-1)!, line.points[0]!));
-      if (
-        line.role === 'lane' &&
-        Math.abs(dot(d, u)) < 0.6 &&
-        random.next() < (roji ? 0.8 : 0.3)
-      )
+      if (line.role === 'lane' && Math.abs(dot(d, u)) < 0.6 && random.next() < (roji ? 0.8 : 0.3))
         line.role = 'alley';
       lines.push(line);
     }
@@ -688,8 +683,7 @@ function jog(graph: Graph, random: Random, amount: number) {
   const pts = graph.points;
   const fixed = fixedNodes(graph);
   const touches = (e: Edge, f: Edge) => e.a === f.a || e.a === f.b || e.b === f.a || e.b === f.b;
-  const gap = (e: Edge, f: Edge) =>
-    segmentDistance(pts[e.a]!, pts[e.b]!, pts[f.a]!, pts[f.b]!);
+  const gap = (e: Edge, f: Edge) => segmentDistance(pts[e.a]!, pts[e.b]!, pts[f.a]!, pts[f.b]!);
   const angles = (node: number, at: Map<number, Edge[]>) => {
     const o = pts[node]!;
     const list = at.get(node) ?? [];
@@ -768,7 +762,11 @@ function kyotoGrid(ctx: Context): Network {
   const u = direction(random.uniform(-0.02, 0.02));
   const v = left(u);
   const x0 = random.uniform(-0.35, 0.35) * size;
-  const main = clipSegment(corners, add(add({ x: 0, y: 0 }, u, x0), v, -size), add(add({ x: 0, y: 0 }, u, x0 + random.uniform(-0.03, 0.03) * size), v, size))[0];
+  const main = clipSegment(
+    corners,
+    add(add({ x: 0, y: 0 }, u, x0), v, -size),
+    add(add({ x: 0, y: 0 }, u, x0 + random.uniform(-0.03, 0.03) * size), v, size),
+  )[0];
   if (main) fixed.push({ points: main, role: 'arterial', name: name(' Dori'), fixed: true });
   const rule: FabricRule = {
     u,
@@ -796,7 +794,10 @@ function kyotoGrid(ctx: Context): Network {
       const through = random.next() < 0.4;
       const depth = through ? hi - lo : random.uniform(0.45, 0.6) * (hi - lo);
       if (!through && depth < MIN_DEAD_END_M) continue;
-      const [s, e] = random.next() < 0.5 || through ? [from, add(from, v, depth)] : [add(from, v, hi - lo), add(from, v, hi - lo - depth)];
+      const [s, e] =
+        random.next() < 0.5 || through
+          ? [from, add(from, v, depth)]
+          : [add(from, v, hi - lo), add(from, v, hi - lo - depth)];
       for (const [pa, pb] of clipSegment(corners, s, e))
         lines.push({ points: [pa, pb], role: 'alley', name: '', deadEnd: !through });
     }
@@ -805,6 +806,49 @@ function kyotoGrid(ctx: Context): Network {
   cleanGraph(graph, MIN_EDGE_M, smallFace);
   jog(graph, random, p.jog!);
   return narrow(toNetwork(graph));
+}
+
+/** A hall in its grounds, along their long side, `margin` m clear of their edge: at the middle of
+ * the grounds or, where that is not inside them (an L-shaped plot), the nearest place that fits;
+ * 10% smaller each time nothing fits, up to three times. */
+function hallIn(
+  plot: Plot,
+  length: number,
+  width: number,
+  margin: number,
+  role: 'church' | 'shrine',
+): Draft | null {
+  const box = orientedBox(plot.ring);
+  const v = left(box.u);
+  const site = new Site<'b'>(plot.ring, () => 0);
+  const spots: Point[] = [];
+  for (let s = -box.length / 2; s <= box.length / 2; s += 3)
+    for (let t = -box.width / 2; t <= box.width / 2; t += 3)
+      spots.push(add(add(box.centre, box.u, s), v, t));
+  spots.sort((a, b) => dist(a, box.centre) - dist(b, box.centre));
+  for (let k = 0, l = length, w = width; k < 4; k++, l *= 0.9, w *= 0.9)
+    for (const c of spots) {
+      const ring = rectIn(
+        box.u,
+        v,
+        dot(c, box.u) - l / 2,
+        dot(c, box.u) + l / 2,
+        dot(c, v) - w / 2,
+        dot(c, v) + w / 2,
+      );
+      if (site.fits(ring, margin))
+        return {
+          plot: plot.id,
+          ring,
+          role,
+          attached: false,
+          rules: [
+            role === 'church' ? 'Temple hall (hondō) in its precinct' : 'Shrine hall in its grove',
+            `${fmt(l)} × ${fmt(w)}, ${fmt(margin)} m clear of the precinct's edge`,
+          ],
+        };
+    }
+  return null;
 }
 
 /** A school on its block: the classroom bar along one of its longer sides, 14 m deep and 4 m in,
@@ -828,7 +872,10 @@ function schoolOn(plot: Plot): Draft[] {
           ring: bar,
           role: 'school',
           attached: false,
-          rules: ['School: the classroom bar along one side of its grounds', `${fmt(length)} × 14 m`],
+          rules: [
+            'School: the classroom bar along one side of its grounds',
+            `${fmt(length)} × 14 m`,
+          ],
         },
       ];
       if (site.fits(gym, 2))
@@ -938,11 +985,17 @@ function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
     }
   }
   // On the main roads, mansions and shops stand wall to wall along the street, half a metre back.
-  if ((use === 'slab' || use === 'shop') && ROADSIDE.includes(plot.frontRole!) && plot.kind === 'middle') {
+  if (
+    (use === 'slab' || use === 'shop') &&
+    ROADSIDE.includes(plot.frontRole!) &&
+    plot.kind === 'middle'
+  ) {
     const row = attached(plot, 0.5, Math.min(plot.depth - 1.5, use === 'slab' ? 16 : 12), use);
     if (row) {
       row.rules.unshift(
-        use === 'slab' ? 'Mid-rise mansion on the main road' : 'Shop with rooms above, on the main road',
+        use === 'slab'
+          ? 'Mid-rise mansion on the main road'
+          : 'Shop with rooms above, on the main road',
       );
       return [row];
     }
@@ -955,7 +1008,8 @@ function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
     setback: random.uniform(0.6, 2.2),
   };
   const wantW = use === 'house' ? random.uniform(7.5, 11) * p.houseSize! : Infinity;
-  const wantD = use === 'house' ? random.uniform(8.5, 12.5) * p.houseSize! : use === 'shop' ? 12 : 16;
+  const wantD =
+    use === 'house' ? random.uniform(8.5, 12.5) * p.houseSize! : use === 'shop' ? 12 : 16;
   const frames = framesOf(plot);
   // A wide deep plot sold off as a mini-development; else, two houses deep, a house at the front
   // and a flag lot behind it.
