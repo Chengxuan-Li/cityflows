@@ -253,6 +253,22 @@ export function cutRun(
   return [];
 }
 
+/** TASK-567: lengths for a run of `total` metres that fill it: as many slabs near `target` as
+ * fit, all one length within the least and most, `gap` apart; none where not even one fits. */
+export function fillRun(
+  total: number,
+  target: number,
+  [least, most]: readonly [number, number],
+  gap: number,
+): number[] {
+  if (total < least - 1e-6) return [];
+  let k = Math.max(1, Math.round((total + gap) / (target + gap)));
+  const l = () => (total - (k - 1) * gap) / k;
+  while (l() > most + 1e-6) k++;
+  while (k > 1 && l() < least - 1e-6) k--;
+  return Array.from({ length: k }, () => Math.min(most, l()));
+}
+
 /**
  * Slabs in east-west rows over a convex ground, the stack of rows centred north-south and each row
  * centred east-west; `keepOut` boxes (with their gaps) are left free. Each row's slabs are one
@@ -423,9 +439,18 @@ export interface EstateSpec {
   /** TASK-567: where the cross meets the loop, drawn per estate up to this share of the loop's
    * side off its middle, so that the courts differ in size. */
   crossShift?: number;
+  /** TASK-567: weights of each estate's access road, drawn per estate: the loop with two gates,
+   * a spur (a dead end in), a U (in and back out to the same street) or a road through. Unset:
+   * every estate a loop. */
+  access?: readonly [number, number, number, number];
 }
 
+export type Access = 'loop' | 'spur' | 'u' | 'through';
+const ACCESS: Access[] = ['loop', 'spur', 'u', 'through'];
+
 export interface Estate {
+  /** Its column and row in the grid. */
+  index: readonly [number, number];
   centre: Point;
   /** The square between its grid lines' centres, and its lot lines (the streets' clearance in). */
   cell: { x0: number; y0: number; x1: number; y1: number };
@@ -440,6 +465,11 @@ export interface Estate {
   /** Where the spurs leave the streets south and north: the near carriageway's centreline. */
   southStreet: number;
   northStreet: number;
+  /** TASK-567: the access road's form; its centrelines (the loop's ring closed, the others from a
+   * street's carriageway in); where its car park belongs. */
+  access: Access;
+  roads: Point[][];
+  hub: Point;
 }
 
 /** A grid line: where it runs, whether it is a corridor, and its carriageways' offsets. */
@@ -519,16 +549,122 @@ export function estates(ctx: Context, spec: EstateSpec): Estate[] {
       const cross = spec.crossShift
         ? { x: along(loop.x0, loop.x1, [southGate, northGate]), y: along(loop.y0, loop.y1, []) }
         : { x: mid, y: (loop.y0 + loop.y1) / 2 };
+      const lot = {
+        x0,
+        y0: south.at + reachOf(south, 1),
+        x1,
+        y1: north.at - reachOf(north, -1),
+      };
+      const southStreet = south.at + Math.max(...south.tracks),
+        northStreet = north.at + Math.min(...north.tracks);
+      const westStreet = west.at + Math.max(...west.tracks),
+        eastStreet = east.at + Math.min(...east.tracks);
+      // The access road, its own draw: from a side on a minor street where there is one.
+      const draw = ctx.random(`access:${i},${j}`);
+      const weights = spec.access ?? [1, 0, 0, 0];
+      let pick = draw.next() * weights.reduce((t, w) => t + w, 0);
+      const access = ACCESS.find((_, k) => (pick -= weights[k]!) < 0) ?? 'loop';
+      const sides = [
+        {
+          line: south,
+          vertical: false,
+          street: southStreet,
+          edge: lot.y0,
+          far: northStreet,
+          inward: 1,
+          lo: lot.x0,
+          hi: lot.x1,
+        },
+        {
+          line: north,
+          vertical: false,
+          street: northStreet,
+          edge: lot.y1,
+          far: southStreet,
+          inward: -1,
+          lo: lot.x0,
+          hi: lot.x1,
+        },
+        {
+          line: west,
+          vertical: true,
+          street: westStreet,
+          edge: lot.x0,
+          far: eastStreet,
+          inward: 1,
+          lo: lot.y0,
+          hi: lot.y1,
+        },
+        {
+          line: east,
+          vertical: true,
+          street: eastStreet,
+          edge: lot.x1,
+          far: westStreet,
+          inward: -1,
+          lo: lot.y0,
+          hi: lot.y1,
+        },
+      ];
+      const minor = sides.filter((d) => !d.line.corridor);
+      const side = (minor.length ? minor : sides)[Math.floor(draw.next() * (minor.length || 4))]!;
+      // A point at `a` along the side and `b` across it (from the street's carriageway in).
+      const P = (a: number, b: number): Point => (side.vertical ? { x: b, y: a } : { x: a, y: b });
+      const deep = Math.abs(side.far - side.street);
+      const f = draw.uniform(0.3, 0.7),
+        g = draw.uniform(0.4, 0.6),
+        w = Math.round(draw.uniform(70, 90)),
+        d = Math.round(draw.uniform(45, 65));
+      const inAt = (t: number) => Math.round(side.edge + side.inward * t);
+      let roads: Point[][];
+      let hub: Point;
+      if (access === 'spur') {
+        const a = Math.round(side.lo + 40 + (side.hi - side.lo - 80) * f);
+        const end = inAt(Math.max(50, g * deep));
+        roads = [[P(a, side.street), P(a, end)]];
+        hub = P(a, end);
+      } else if (access === 'u') {
+        const a = Math.round(side.lo + 30 + (side.hi - side.lo - 60 - w) * f);
+        roads = [[P(a, side.street), P(a, inAt(d)), P(a + w, inAt(d)), P(a + w, side.street)]];
+        hub = P(a + w / 2, inAt(d / 2));
+      } else if (access === 'through') {
+        const a = Math.round(side.lo + 40 + (side.hi - side.lo - 80) * f);
+        roads = [[P(a, side.street), P(a, side.far)]];
+        hub = P(a, (side.street + side.far) / 2);
+      } else {
+        roads = [
+          [
+            { x: loop.x0, y: loop.y0 },
+            { x: loop.x1, y: loop.y0 },
+            { x: loop.x1, y: loop.y1 },
+            { x: loop.x0, y: loop.y1 },
+            { x: loop.x0, y: loop.y0 },
+          ],
+          [
+            { x: southGate, y: southStreet },
+            { x: southGate, y: loop.y0 },
+          ],
+          [
+            { x: northGate, y: loop.y1 },
+            { x: northGate, y: northStreet },
+          ],
+        ];
+        hub = { x: northGate, y: loop.y1 };
+      }
       out.push({
+        index: [i, j],
         centre: { x: (west.at + east.at) / 2, y: (south.at + north.at) / 2 },
         cell: { x0: west.at, y0: south.at, x1: east.at, y1: north.at },
-        lot: { x0, y0: south.at + reachOf(south, 1), x1, y1: north.at - reachOf(north, -1) },
+        lot,
         cross,
         loop,
         southGate,
         northGate,
-        southStreet: south.at + Math.max(...south.tracks),
-        northStreet: north.at + Math.min(...north.tracks),
+        southStreet,
+        northStreet,
+        access,
+        roads,
+        hub,
       });
     }
   return out;
@@ -579,6 +715,22 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
   // corridor, the median opens between them.
   const opened = new Map<Track, number[]>();
   for (const e of list) {
+    if (e.access !== 'loop') {
+      // A spur, a U or a road through: stops on the carriageways it leaves from.
+      for (const road of e.roads) {
+        // An end on a street: across a carriageway running the other way from its last piece.
+        for (const [q, r] of [
+          [road[0]!, road[1]!],
+          [road.at(-1)!, road.at(-2)!],
+        ] as const) {
+          const vertical = Math.abs(q.x - r.x) > 1e-6;
+          const t = trackAt(vertical, vertical ? q.x : q.y);
+          if (t) t.stops.push(vertical ? q.y : q.x);
+        }
+        streets.push({ role: spec.road, nodes: road.map((q) => at(q.x, q.y)), name: '' });
+      }
+      continue;
+    }
     const { x0, y0, x1, y1 } = e.loop;
     const road = name(' Garden Road');
     const s = at(e.southGate, y0),
@@ -770,7 +922,7 @@ export function clearOf(a: readonly Point[], b: readonly Point[], gap: number): 
     for (let j = 0; j < b.length; j++)
       if (
         segmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!) <
-        gap - 1e-6
+        Math.max(gap - 1e-6, 1e-9)
       )
         return false;
   return true;

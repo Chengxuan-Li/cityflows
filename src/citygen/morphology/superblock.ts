@@ -20,7 +20,7 @@ import {
 import {
   box,
   clearOf,
-  cutRun,
+  fillRun,
   estateNetwork,
   estateOf,
   estates,
@@ -599,7 +599,7 @@ function stripPlan(ctx: Context, e: Estate): Draft[] {
         });
         at += l + fire;
       }
-      const lengths = cutRun(b - at, random.uniform(length[0], length[1]), length, fire);
+      const lengths = fillRun(b - at, random.uniform(length[0], length[1]), length, fire);
       for (const l of lengths) {
         out.push({
           plot: -1,
