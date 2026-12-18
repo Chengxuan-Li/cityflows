@@ -27,7 +27,6 @@ import {
   fits,
   framed,
   groupRows,
-  isInner,
   onPlot,
   plan,
   planOnce,
@@ -74,6 +73,9 @@ const THROUGH: StreetRole = 'collector';
 /** On a calmed street the building line stays where the 20 m street had it. */
 const CALMED_SETBACK_M = ROLES[THROUGH].clearance - ROLES[CALMED].clearance;
 const MICRO_ROAD: StreetRole = 'alley';
+/** TASK-569: the residential street through each microdistrict, from its main gate to its service
+ * gate along the cross's north-south road. */
+const MICRO_STREET: StreetRole = 'street';
 /** The light well left in the middle of a block whose interior is built over. */
 const LIGHT_WELL_M = 14;
 /** A passatge: a narrow street, 13 m between facades, built to its line. */
@@ -94,6 +96,7 @@ const microSpec = (ctx: Context): EstateSpec => ({
   cross: true,
   vary: ctx.params.vary!,
   crossShift: 0.2,
+  through: MICRO_STREET,
 });
 
 /** A block's passatge: a narrow street through its middle (or into it, a dead end). */
@@ -836,6 +839,11 @@ function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   return e ? onPlot(microPlan(ctx, e), plot) : [];
 }
 
+/** An inner court of a microdistrict: inside the loop, between its roads and the street through. */
+const isMicroCourt = (b: Block) =>
+  b.edgeRoles.some((r) => r === MICRO_ROAD) &&
+  b.edgeRoles.every((r) => r === MICRO_ROAD || r === MICRO_STREET);
+
 /** What an inner court of a microdistrict holds: each microdistrict draws one court a park and
  * one the school, the others housing. */
 function courtOf(ctx: Context, block: Block): 'park' | 'school' | 'housing' {
@@ -1104,7 +1112,7 @@ export const superblock: Morphology = {
           // A corridor's median is planted, not built.
           return orientedBox(b.lot).width < 20
             ? { use: 'none', subdivision: { kind: 'none' } }
-            : isInner(b, MICRO_ROAD) && courtOf(ctx, b) === 'park'
+            : isMicroCourt(b) && courtOf(ctx, b) === 'park'
               ? { use: 'park', subdivision: { kind: 'none' } }
               : { use: 'perimeter', subdivision: { kind: 'whole' } };
         // A block too narrow for two plot depths and a yard (a half block beside a passatge) is
