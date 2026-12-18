@@ -1036,7 +1036,7 @@ six hash places are bit-identical (`bench/hash-places.ts` before the first engin
 
 ### 15.1 The propagation scenario and its pass rule (written before the runs)
 
-**Scenario** (`bench/cells-propagation.ts`). The region at 100 % demand, 07:00 to 09:00, seeds 1 to 3;
+**Scenario** (`bench/cells-propagation.ts`). The region at 100 % demand, 07:00 to 10:00, seeds 1 to 3;
 the cells with phase 2's fixed focus O (the camera zoomed out over the old town) and the region's
 calibration file, the reference all micro.
 - The demand cell: of O's micro cells, the one where the most car trips of the demand end between
@@ -1057,15 +1057,21 @@ calibration file, the reference all micro.
 
 **Pass rule** (`bench/cells-propagation-pass.ts`), in the spirit of section 5's revised rule, on the
 edit's change: for each tier and seed, the edit run minus the run without it.
-- Measures, 07:30 to 09:00 by 5 minutes (18 bins): the change in arrivals at the demand cell, and the
+- Measures, 07:30 to 10:00 by 5 minutes (30 bins): the change in arrivals at the demand cell, and the
   change in passes on each road of the way. The way: the cut roads the new trips crossed in the micro
   edit runs, at least 5 % of the new trips summed over the three seeds (375 passes).
 - Band: the micro changes' min to max, widened each way by 10 % of the range. Floor: the lowest share of
   measures any micro seed has inside the band of the other two.
-- Totals: the change in arrivals at the demand cell 07:30 to 09:00; the new trips completed by 09:00;
+- Totals: the change in arrivals at the demand cell 07:30 to 09:00; the new trips completed by 10:00;
   and the lag, the minutes after 07:30 at which the change in arrivals at the demand cell reaches half
-  its 09:00 value (linear within a bin). Each total's tolerance: the farthest any micro seed lies
+  its 10:00 value (linear within a bin). Each total's tolerance: the farthest any micro seed lies
   outside the other two's band.
 - A cells seed passes when its share of measures inside the band is at least the floor and every
   total lies inside its band or within its tolerance. The scenario passes when all three cells seeds
   pass.
+
+The rule first ran the region to 09:00. After the first pair of runs (cells, seed 1, with and without
+the edit) and before any micro run, the end moved to 10:00: by 09:00 only 64 of the 2,500 new trips
+had arrived (the place lets about 830 cars an hour onto the street, and the first arrive 40 minutes
+after they leave), so the arrival curve would have held almost nothing of the edit. Nothing else
+changed.
