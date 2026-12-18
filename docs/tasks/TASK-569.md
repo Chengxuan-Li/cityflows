@@ -81,7 +81,10 @@ What still merges at 30 m:
   Pere IV, a diagonal, and the passatges along Bilbao, 15-24 m apart.
 - **Punggol and Sengkang:** each avenue crossing (four nodes and eight slip-road nodes) is now one
   junction. Punggol's study square has only avenues among its block streets, so it falls from 97
-  to 11 per km².
+  to 11 per km². This is the rule working, not streets missed: of the 62 old junction nodes, 38
+  were slip-road ends and the rest belong to the four-node avenue crossings, while the estate's
+  access roads are `highway=service` (2.4 km/km²) and footways (17 km/km²), which no fingerprint
+  version has counted as block streets (counted with the service roads, Punggol would read 45).
 
 Maps are in `D:/cityflows-wt/569-shots`. Black rings are the old junction nodes, blue dots
 single-node junctions, and red dots merged junctions.
