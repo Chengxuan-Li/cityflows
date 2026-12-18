@@ -56,19 +56,29 @@ test('T488 a river lies below the ground, walled beside a road and sloped elsewh
   expect(stats.wallM).toBeGreaterThanOrEqual(200);
   expect(stats.slopeM).toBeGreaterThanOrEqual(200);
   // The north edge is a vertical wall under a coping 0.45 m deep, its face 6 cm back under it; the
-  // south slope's foot reaches 8 m in, below the surface.
+  // south slope's foot reaches 3 to 9 m in (a drop of 2 m, its run varying along the bank), below
+  // the surface.
   const walls = all.filter((v) => same(v.colour, palette.context.waterWall));
   expect(walls.some((v) => Math.abs(v.at.y - 0.39) < 1e-3 && v.height < -2)).toBe(true);
   const copings = all.filter((v) => same(v.colour, palette.context.waterCoping));
   expect(copings.some((v) => Math.abs(v.at.y) < 1e-6 && v.at.x > 50 && v.at.x < 150)).toBe(true);
-  expect(all.some((v) => Math.abs(v.at.y - 32) < 1e-3 && v.height < -2)).toBe(true);
-  // Grass down the slope, damp earth at the waterline (and the land's colour at its top).
-  const slopes = all.filter((v) => same(v.colour, palette.context.waterBank));
-  expect(slopes.some((v) => v.at.y > 32 && v.height > -1.7)).toBe(true);
-  const wetEarth = new Color(palette.context.waterEarth).multiplyScalar(0.72).getHex();
-  expect(
-    all.some((v) => v.at.y > 32 && Math.abs(v.height + 2) < 1e-6 && same(v.colour, wetEarth)),
-  ).toBe(true);
+  const feet = all.filter((v) => v.at.y > 20 && v.at.x > 20 && v.at.x < 180 && v.height < -2.5);
+  expect(Math.min(...feet.map((v) => 40 - v.at.y))).toBeGreaterThan(3);
+  expect(Math.max(...feet.map((v) => 40 - v.at.y))).toBeLessThan(9);
+  expect(new Set(feet.map((v) => Math.round(v.at.y * 10))).size).toBeGreaterThan(5);
+  // Grass down the slope (greener than the canvas it comes from), darker damp earth at the
+  // waterline (and the land's colour at its top).
+  const green = (c: Color) => c.g - Math.max(c.r, c.b);
+  const slopes = all.filter((v) => v.at.y > 30 && v.height > -1.7 && v.height < -0.3);
+  expect(slopes.some((v) => green(v.colour) > green(new Color(palette.background)))).toBe(true);
+  const waterline = all.filter(
+    (v) => v.at.y > 30 && Math.abs(v.height + 2) < 1e-6 && !same(v.colour, palette.context.water),
+  );
+  expect(waterline.length).toBeGreaterThan(0);
+  for (const v of waterline)
+    expect(v.colour.getHSL({ h: 0, s: 0, l: 0 }).l).toBeLessThan(
+      new Color(palette.background).getHSL({ h: 0, s: 0, l: 0 }).l * 0.75,
+    );
   expect(
     all.some(
       (v) =>
@@ -126,9 +136,12 @@ test('T488 a basin is walled with nothing beside it; a pond is sloped', () => {
   );
   const pond = buildWater({}, [water(rectangle(0, 0, 60, 40), 'pond')], palette);
   expect(pond.stats.wallM).toBe(0);
-  expect(vertices(pond.body.geometry).some((v) => same(v.colour, palette.context.waterBank))).toBe(
-    true,
-  );
+  // A slope: bank between the land and the water more than a metre in from the edge.
+  expect(
+    vertices(pond.body.geometry).some(
+      (v) => v.height > -1.5 && v.height < -0.3 && inFrom(v.at, 60, 40) > 1,
+    ),
+  ).toBe(true);
 });
 
 test('T488 a slope never reaches across a narrow neck: every bank vertex stays in the water', () => {
@@ -299,7 +312,7 @@ test('the rounding gives the corners it takes off the water back as land: the fo
   ).toBe(true);
 });
 
-test('a natural bank eases down: level at the top, steepest midway, with smooth shading', () => {
+test('a natural bank eases down: level at the top, steepest midway, gentler at the toe, with smooth shading', () => {
   const { body } = buildWater({}, [water(rectangle(0, 0, 200, 40), 'river')], mapPalettes.light);
   const p = body.geometry.getAttribute('position'),
     n = body.geometry.getAttribute('normal');
@@ -312,9 +325,11 @@ test('a natural bank eases down: level at the top, steepest midway, with smooth 
   expect(rows[0]![0]).toBe(0);
   expect(rows[0]![1]).toBeGreaterThan(0.95);
   const steepest = Math.min(...rows.map(([, up]) => up));
-  // A drop of 2.56 m over 8 m on a cosine: at most 0.5 steep, a normal 0.89 up.
-  expect(steepest).toBeLessThan(0.9);
-  expect(rows.at(-1)![1]).toBeGreaterThan(steepest);
+  // A drop of 1.96 m to the water over 3 to 7 m (shaded at 0.6 of its gradient): a normal under
+  // 0.97 up somewhere midway, and the toe at the waterline flatter than that.
+  expect(steepest).toBeLessThan(0.97);
+  expect(rows.findIndex(([, up]) => up === steepest)).toBeGreaterThan(0);
+  expect(rows.at(-2)![1]).toBeGreaterThan(steepest);
 });
 
 test('green land at the edge slopes the bank though a road runs near; a paved walk at the edge walls it; a canal is walled unless green', () => {

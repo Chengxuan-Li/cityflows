@@ -1,5 +1,6 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
+import { mapPalettes } from '../render/style';
 import { grassGlsl } from './grass';
 import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
@@ -1748,6 +1749,14 @@ const linePattern: Partial<Record<Element, string>> = {
         : dots(q, 11.0, 1.8) * 0.45;`,
 };
 
+/** The map's green's luminance (linear) in each appearance, which a grassy bank's colour is
+ * measured by: every colour of the dark map is darker than `darkBelow`, the light map's green far
+ * brighter. */
+const [lightGreen, darkGreen] = [mapPalettes.light, mapPalettes.dark].map((palette) => {
+  const c = new Color(palette.context.green);
+  return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+}) as [number, number];
+const darkBelow = 0.08;
 /** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
  * a little muted. Declares \`vec3 lawn\`. */
 const modelLawn = (p: Palette, meadow = '0.0') =>
@@ -2099,9 +2108,15 @@ export const looks: Record<DrawnStyle, Look> = {
          grass = lawn;
          // A lawn is grass however dry: its surface says so, not its colour.
          sGreen = max(sGreen, step(0.5, vSurfaceIndex) * step(vSurfaceIndex, 2.5));
-         #else
+         #elif defined(USE_INSTANCING)
          // Ground cover tufts (ground-cover.ts): the lawn's colour, lighter or darker by their own.
          grass *= 0.95 + 1.8 * dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         #else
+         // The water's grassy banks (water.ts): the lawn they come down from, darker as their
+         // colour is darker than the map's green.
+         ${modelLawn(p)}
+         float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+         grass = lawn * clamp(own / (own < ${darkBelow.toFixed(2)} ? ${darkGreen.toFixed(5)} : ${lightGreen.toFixed(5)}), 0.5, 1.1);
          #endif
          base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);
          #ifdef CF_SURFACES
