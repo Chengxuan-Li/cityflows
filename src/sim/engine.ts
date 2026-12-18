@@ -1925,10 +1925,10 @@ function createRun({
     );
     // At least the free-flow time along the road; into a further far road, also the junction's
     // delay as the router counts it (a car handed back to the lanes drives the junction itself).
-    const junctionS =
-      toMicro || (cells && !cellParams.queuePenalties)
-        ? 0
-        : movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
+    const junctionS = toMicro
+      ? 0
+      : (cells ? cellParams.queuePenalties : 1) *
+        movementPenaltyS(compiled, compiled.movements[route.movements[step]!]!);
     // Into a further far road the junction's discharge for the movement's class; back to the
     // lanes the road's own flow (the lanes then give the junction its capacity).
     ff.queues.enter(

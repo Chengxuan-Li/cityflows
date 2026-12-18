@@ -21,10 +21,10 @@ export interface CellParams {
   arterials: boolean;
   /** The corridor layer outside the focus drives as queues (false: in the lanes). */
   corridorQueues: boolean;
-  /** A queue-tier car going on to a further queue or a cell waits the router's junction penalty
-   * on top of its free-flow time, as the far field's queues do (false: its free-flow time and
-   * the junction's discharge only). */
-  queuePenalties: boolean;
+  /** The share of the router's junction penalty a queue-tier car going on to a further queue or
+   * a cell waits on top of its free-flow time (1: as the far field's queues; 0: its free-flow
+   * time and the junction's discharge only). */
+  queuePenalties: number;
 }
 
 export interface SimParams {

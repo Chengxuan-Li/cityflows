@@ -46,7 +46,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   clockS: 5,
   arterials: false,
   corridorQueues: true,
-  queuePenalties: true,
+  queuePenalties: 0.5,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
