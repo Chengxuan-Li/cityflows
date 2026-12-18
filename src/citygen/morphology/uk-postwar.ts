@@ -395,6 +395,14 @@ function rounded(line: Point[], r: number): Point[] {
   return out;
 }
 
+/** A point on a line, or the line's vertex where it lies within a few centimetres of one: a street
+ * joined that near a vertex would get no node of its own on the line, and be left unjoined
+ * (TASK-568: a close at 1,000 m, seed 2). */
+function snapped(line: Point[], q: Point): Point {
+  for (const v of line) if (dist(v, q) < 0.05) return v;
+  return q;
+}
+
 /** The estate's roads: the square of existing roads, the spine, two estate roads and the closes. */
 function estateStreets(ctx: Context): Network {
   const p = ctx.params;
@@ -518,8 +526,10 @@ function estateStreets(ctx: Context): Network {
           s += 30;
           continue;
         }
-        const { p: start, u } = pointAlong(parent.line, s);
-        const { p: end, u: u2 } = pointAlong(parent.line, s + width);
+        const { p: at0, u } = pointAlong(parent.line, s);
+        const { p: at1, u: u2 } = pointAlong(parent.line, s + width);
+        const start = snapped(parent.line, at0),
+          end = snapped(parent.line, at1);
         // A loop road: half square to the road (out, across and back, corners rounded), half a
         // crescent bowed out from it (more squared loops order the network past Thamesmead's).
         const o0 = scale(left(u), side),
@@ -550,7 +560,8 @@ function estateStreets(ctx: Context): Network {
     const total = polylineLength(parent.line);
     for (const side of [1, -1]) {
       for (let s = 30; s < total - 30;) {
-        const { p: start, u } = pointAlong(parent.line, s);
+        const { p: at, u } = pointAlong(parent.line, s);
+        const start = snapped(parent.line, at);
         const out = scale(left(u), side);
         let accepted: Point[] | null = null;
         for (let length = p.closeLength!; length >= 35 && !accepted; length -= 10) {

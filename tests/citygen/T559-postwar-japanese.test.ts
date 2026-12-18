@@ -21,6 +21,27 @@ test('both are built', () => {
 
 describe('uk-postwar', () => {
   const size = morphologyOf('uk-postwar').sizeM;
+  // TASK-568: a close joined a centimetre from a vertex of its road got no node on it and was left
+  // unjoined (1,000 m, seed 2), its superblock then without a lot.
+  test(
+    'every street is joined to the rest',
+    () => {
+      for (const [sizeM, seed] of [
+        [1000, 2],
+        [700, 1],
+        [1200, 3],
+      ] as const) {
+        const g = generate({ morphology: 'uk-postwar', seed, styleSeed: 1, sizeM });
+        const parent = g.network.points.map((_, i) => i);
+        const find = (i: number): number => (parent[i] === i ? i : (parent[i] = find(parent[i]!)));
+        for (const s of g.network.streets)
+          for (const n of s.nodes.slice(1)) parent[find(n)] = find(s.nodes[0]!);
+        const roots = new Set(g.network.streets.map((s) => find(s.nodes[0]!)));
+        expect(roots.size, `${sizeM} m seed ${seed}`).toBe(1);
+      }
+    },
+    limit(60_000),
+  );
   test(
     'an estate of closes and crescents: towers, slabs, terraces, lock-ups and a parade',
     () => {
