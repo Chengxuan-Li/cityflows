@@ -3,8 +3,10 @@ import type { Random } from '../../geo/random';
 import type { Draft } from './footprints';
 import {
   add,
+  cross,
   dist,
   dot,
+  inside,
   left,
   lerp,
   orientedBox,
@@ -55,12 +57,12 @@ import type {
  *   forecourt.
  *
  * Roofs are flat on the towers, slabs, maisonettes, garages and shops; the terraces have shallow
- * gables in concrete tile. Footpaths (the Radburn network apart from the roads) wait for a footway
- * street role (docs/tasks/TASK-559.md).
+ * gables in concrete tile. Footpaths (TASK-568, TASK-565's footway): between two neighbouring
+ * closes a path runs in from the road and on to the next street (`footpaths`).
  */
 
 /** What a superblock holds; a garden is ground kept open behind a row of houses, not drawn. */
-type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop' | 'garden';
+type Kind = 'house' | 'garage' | 'tower' | 'slab' | 'maisonette' | 'shop' | 'garden' | 'path';
 
 /** Lock-up garage bay: 2.6 m wide, 5.4 m deep over its walls (council lock-ups 2.4-2.8 × 4.7-5.2
  * inside). */
@@ -87,6 +89,7 @@ const MARGIN: Record<Kind, number> = {
   maisonette: 6,
   shop: 1,
   garden: 0,
+  path: 0,
 };
 /** Superblocks smaller than this are a green. */
 const MIN_ESTATE_M2 = 2500;
@@ -115,6 +118,11 @@ function spacingOf(p: Params) {
   const S = p.highRiseSpacing!;
   const high = new Set<Kind>(['tower', 'slab']);
   return (a: Kind, b: Kind): number => {
+    // Footpaths: a house's front on one is behind a 2 m strip; the high-rise stand back.
+    if (a === 'path' || b === 'path') {
+      const other = a === 'path' ? b : a;
+      return other === 'path' || other === 'garden' ? 0 : high.has(other) ? 4 : 2;
+    }
     // Gardens keep other buildings out; they may meet each other at the fence.
     if (a === 'garden' || b === 'garden') {
       const other = a === 'garden' ? b : a;
@@ -195,6 +203,14 @@ export const ukPostwar: Morphology = {
     { key: 'garageRow', label: 'Lock-ups a row up to (0 none)', min: 0, max: 14, step: 1 },
     { key: 'parade', label: 'Parade of shops', min: 0, max: 1, step: 1, toggle: true },
     { key: 'paradeLength', label: 'Parade length', min: 30, max: 100, step: 5, unit: ' m' },
+    {
+      key: 'footpaths',
+      label: 'Footpaths between the closes',
+      min: 0,
+      max: 1,
+      step: 1,
+      toggle: true,
+    },
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
@@ -227,6 +243,7 @@ export const ukPostwar: Morphology = {
     garageRow: 8,
     parade: 1,
     paradeLength: 60,
+    footpaths: 1,
     treeSpacing: 6,
   },
   styles: {
@@ -556,6 +573,7 @@ function estateStreets(ctx: Context): Network {
     }
   }
   // Then the closes, off every road but the main one (a crescent's among them).
+  const closes: { parent: DraftStreet; s: number; side: number }[] = [];
   for (const parent of drafts.drafts.filter((d) => d.role !== 'arterial')) {
     const total = polylineLength(parent.line);
     for (const side of [1, -1]) {
@@ -574,11 +592,101 @@ function estateStreets(ctx: Context): Network {
         }
         drafts.add('cul-de-sac', accepted, name(' Close'));
         drafts.join(parent, accepted[0]!);
+        closes.push({ parent, s, side });
         s += p.closeSpacing!;
       }
     }
   }
+  if (p.footpaths === 1) footpaths(drafts, closes, h);
   return drafts.network();
+}
+
+/** A footpath keeps this far from streets other than the two it joins. */
+const PATH_CLEAR_M = 7;
+/** A footpath runs on at most this far before it meets a street. */
+const MAX_PATH_M = 220;
+
+/** The point of a polyline nearest `q`. */
+function nearestOn(line: Point[], q: Point): Point {
+  let best = line[0]!,
+    bestD = Infinity;
+  for (let k = 1; k < line.length; k++) {
+    const a = line[k - 1]!,
+      d = sub(line[k]!, a);
+    const t = Math.max(0, Math.min(1, dot(sub(q, a), d) / Math.max(dot(d, d), 1e-12)));
+    const x = add(a, d, t);
+    if (dist(x, q) < bestD) [best, bestD] = [x, dist(x, q)];
+  }
+  return best;
+}
+
+/**
+ * Estate paths (TASK-568; the footway of TASK-565): the Radburn footpath network apart from the
+ * roads (Thamesmead's and Aylesbury's 13-19 km of paths a km²). Between two neighbouring closes
+ * off the same road, a path leaves the road midway and runs on beside them, square to the road,
+ * into the superblock until it meets the next street (a close from the other side, or a road),
+ * at most `MAX_PATH_M`; it keeps `PATH_CLEAR_M` from every other street. Paths split no block;
+ * buildings keep off them (`estateLayout`).
+ */
+function footpaths(
+  drafts: StreetDrafts,
+  closes: { parent: DraftStreet; s: number; side: number }[],
+  h: number,
+) {
+  const groups = new Map<DraftStreet, Map<number, number[]>>();
+  for (const c of closes) {
+    const bySide = groups.get(c.parent) ?? new Map<number, number[]>();
+    bySide.set(c.side, [...(bySide.get(c.side) ?? []), c.s]);
+    groups.set(c.parent, bySide);
+  }
+  const inArea = (q: Point) => Math.abs(q.x) < h - 1 && Math.abs(q.y) < h - 1;
+  for (const [parent, bySide] of groups)
+    for (const [side, ss] of bySide) {
+      const sorted = ss.toSorted((a, b) => a - b);
+      for (let k = 0; k + 1 < sorted.length; k++) {
+        if (sorted[k + 1]! - sorted[k]! < 2 * PATH_CLEAR_M + 10) continue;
+        const { p: at, u } = pointAlong(parent.line, (sorted[k]! + sorted[k + 1]!) / 2);
+        const start = snapped(parent.line, at);
+        const out = scale(left(u), side);
+        // On until a street other than the road it leaves.
+        let hit: { d: DraftStreet; q: Point } | null = null;
+        let clear = true;
+        for (let t = 2; t <= MAX_PATH_M && !hit && clear; t += 2) {
+          const q = add(start, out, t);
+          if (!inArea(q)) clear = false;
+          for (const d of drafts.drafts) {
+            const e = pointPolyline(q, d.line);
+            if (d === parent ? t > 5 && e < 1 : e < 1) {
+              hit = { d, q: nearestOn(d.line, q) };
+              break;
+            }
+            if (d !== parent && t > PATH_CLEAR_M && e < PATH_CLEAR_M) {
+              // Near a street: fine only where it is the one the path is about to meet.
+              const ahead = add(start, out, t + PATH_CLEAR_M + 2);
+              if (pointPolyline(ahead, d.line) > e && !crosses(start, ahead, d.line)) clear = false;
+            }
+          }
+        }
+        if (!hit || !clear || hit.d === parent || dist(start, hit.q) < 25) continue;
+        drafts.add('footway', [start, hit.q], '');
+        drafts.join(parent, start);
+        drafts.join(hit.d, hit.q);
+      }
+    }
+}
+
+/** Whether segment a-b crosses the polyline. */
+function crosses(a: Point, b: Point, line: Point[]): boolean {
+  for (let k = 1; k < line.length; k++) {
+    const c = line[k - 1]!,
+      d = line[k]!;
+    const s1 = cross(sub(b, a), sub(c, a)),
+      s2 = cross(sub(b, a), sub(d, a)),
+      s3 = cross(sub(d, c), sub(a, c)),
+      s4 = cross(sub(d, c), sub(b, c));
+    if (s1 * s2 < 0 && s3 * s4 < 0) return true;
+  }
+  return false;
 }
 
 /** The buildings of one superblock, all on its one plot. */
@@ -600,6 +708,15 @@ function estateLayout(ctx: Context, plot: Plot, block: Block, plan: Plan): Draft
     out.push({ plot: plot.id, ring, role, attached, rules });
   };
 
+  // The footpaths across the superblock first: nothing is built on them.
+  const half = ROLES.footway.clearance;
+  for (const s of plan.network.streets) {
+    if (s.role !== 'footway') continue;
+    const [a, b] = [plan.network.points[s.nodes[0]!]!, plan.network.points[s.nodes.at(-1)!]!];
+    if (!inside(lerp(a, b, 0.5), plot.ring)) continue;
+    const u = unit(sub(b, a));
+    site.place(rectIn(u, left(u), 0, dist(a, b), -half, half, a), 'path');
+  }
   if (block.id === plan.parade && plan.spineFoot) parade(block, plan.spineFoot, p, site, put);
   if (p.garageRow! > 0) garageCourts(block, plan.network, p, site, put);
   if (!high) terraces(block, p, random, site, put);

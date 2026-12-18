@@ -7,6 +7,7 @@ import {
   dist,
   overlapArea,
   polylineLength,
+  segmentDistance,
   signedArea,
 } from '../../src/citygen/morphology/geometry';
 import { ringDistance } from '../../src/citygen/morphology/site';
@@ -29,6 +30,36 @@ test('both are built', () => {
 
 describe('uk-postwar', () => {
   const size = morphologyOf('uk-postwar').sizeM;
+  // TASK-568: footpaths between neighbouring closes, from the road to the next street; nothing is
+  // built on them.
+  test(
+    'footpaths between the closes, kept clear of buildings',
+    () => {
+      let paths = 0;
+      for (const seed of [1, 2, 3]) {
+        const g = generate({ morphology: 'uk-postwar', seed, styleSeed: 1, sizeM: size });
+        const pts = g.network.points;
+        for (const s of g.network.streets) {
+          if (s.role !== 'footway') continue;
+          paths++;
+          const a = pts[s.nodes[0]!]!,
+            b = pts[s.nodes.at(-1)!]!;
+          expect(dist(a, b)).toBeGreaterThan(25);
+          // Both ends on another street.
+          for (const end of [s.nodes[0]!, s.nodes.at(-1)!])
+            expect(g.network.streets.some((o) => o !== s && o.nodes.includes(end))).toBe(true);
+          for (const bld of g.buildings)
+            for (let k = 0; k < bld.ring.length; k++) {
+              const p = bld.ring[k]!,
+                q = bld.ring[(k + 1) % bld.ring.length]!;
+              expect(segmentDistance(p, q, a, b), `seed ${seed} ${bld.role}`).toBeGreaterThan(1.5);
+            }
+        }
+      }
+      expect(paths).toBeGreaterThan(5);
+    },
+    limit(60_000),
+  );
   // TASK-568: a close joined a centimetre from a vertex of its road got no node on it and was left
   // unjoined (1,000 m, seed 2), its superblock then without a lot.
   test(
