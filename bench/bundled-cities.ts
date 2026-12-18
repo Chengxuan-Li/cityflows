@@ -6,7 +6,7 @@ import { manifestSchema, type Manifest } from '../src/project/manifest';
 import { openProject } from '../src/project/open';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openingDetail } from '../src/network/detail';
-import { buildCellArchive, CELL_INDEX_FILE, cellFile } from '../src/network/cell-archive';
+import { buildCellArchive, CELL_INDEX_FILE } from '../src/network/cell-archive';
 import { roadLevelGraph } from '../src/routing/graph';
 import { joinParking, joinTiles, shardProject, type TileDocument } from '../src/project/shards';
 import type { Project } from '../src/project/types';
@@ -68,9 +68,9 @@ export async function writeArchive(id: string, json: string) {
   if (cellPlaces.has(id)) await writeCells(id);
 }
 
-/** Traffic cells, phase 4: the places whose archive carries their compiled city by cell
- * (`src/network/cell-archive.ts`), under `fixtures/projects/<id>/cells/`, which the app reads
- * instead of compiling. They are written from the committed archive, as the app opens it:
+/** Traffic cells, phase 4: the places whose archive carries a cell plan
+ * (`src/network/cell-archive.ts`, `fixtures/projects/<id>/cells/index.json.gz`), by which the app
+ * compiles them a cell at a time. It is written from the committed archive, as the app opens it:
  *   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts --cells luebeck-region */
 export const cellPlaces = new Set(['luebeck-region']);
 
@@ -97,7 +97,6 @@ export async function writeCells(id: string) {
   const archive = buildCellArchive(
     city,
     validation.compiled,
-    validation.diagnostics,
     cityHash,
     options,
     25,
@@ -110,22 +109,13 @@ export async function writeCells(id: string) {
   const dir = `${shardDir(id)}/cells`;
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  let bytes = 0;
-  let packed = 0;
-  const write = (file: string, text: string) => {
-    const gz = gzipSync(text, { level: 9 });
-    bytes += text.length;
-    packed += gz.length;
-    writeFileSync(`${shardDir(id)}/${file}.gz`, gz);
-  };
-  write(CELL_INDEX_FILE, archive.index);
-  const indexMB = packed / 1e6;
-  archive.cells.forEach((text, cell) => write(cellFile(cell), text));
+  const gz = gzipSync(archive.index, { level: 9 });
+  writeFileSync(`${shardDir(id)}/${CELL_INDEX_FILE}.gz`, gz);
   const halos = Array.from(archive.plan.halo);
   console.info(
     `${id}: ${archive.plan.count} cells (halo ${Math.min(...halos)}-${Math.max(...halos)} rings), ` +
-      `${(bytes / 1e6).toFixed(1)} MB, ${(packed / 1e6).toFixed(1)} MB gzipped (index ` +
-      `${indexMB.toFixed(1)}), compile ${compileS.toFixed(1)} s, ` +
+      `index ${(archive.index.length / 1e6).toFixed(2)} MB, ${(gz.length / 1e6).toFixed(2)} MB gzipped, ` +
+      `compile ${compileS.toFixed(1)} s, ` +
       Object.entries(times)
         .map(([name, s]) => `${name} ${s.toFixed(1)} s`)
         .join(', ') +

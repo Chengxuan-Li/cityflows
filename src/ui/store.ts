@@ -18,7 +18,6 @@ import {
   type Diagnostic,
 } from '../network';
 import { railPlatformWarnings } from '../network/trains';
-import { compileWalkOf } from '../network/compile';
 import { compileOpened } from '../project/fit-connectors';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -59,7 +58,7 @@ import {
 import { dayFact, largeCities, type Opening, type StageId, type StageState } from './loading';
 import {
   openInWorker,
-  readCompiledCells,
+  compileByCellPlan,
   receiveCompiled,
   receiveWalk,
   withAirportDay,
@@ -619,16 +618,23 @@ export const useAppStore = create<AppState>((set, get, store) => {
         let compileWalk = () => {};
         const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
         const compileStarted = performance.now();
-        const cells =
+        const deferWalk = (finish: () => void) => (compileWalk = finish);
+        // Traffic cells, phase 4: a place with a cell plan compiles a cell at a time, a task each.
+        const byCells =
           request.kind === 'page' && request.cells
-            ? await readCompiledCells(request.cells, request.cells.cityHash(), (done, total) =>
-                updateStage('roads', { detail: `${done} of ${total} cells`, done, total }),
+            ? await compileByCellPlan(
+                source.city,
+                request.cells,
+                request.cells.cityHash(),
+                detail ? { detail } : {},
+                deferWalk,
+                (done, total) =>
+                  updateStage('roads', { detail: `${done} of ${total} cells`, done, total }),
               )
             : undefined;
-        const { city, validation } = cells
-          ? { city: source.city, validation: { ok: true as const, ...cells } }
-          : compileOpened(source.city, (finish) => (compileWalk = finish), detail && { detail });
-        if (cells) compileWalk = () => compileWalkOf(city, cells.compiled);
+        const { city, validation } = byCells
+          ? { city: source.city, validation: byCells }
+          : compileOpened(source.city, deferWalk, detail && { detail });
         if (!validation.ok) {
           throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
         }

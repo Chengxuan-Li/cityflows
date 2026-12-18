@@ -512,8 +512,13 @@ export function MapView() {
       let drawn: Session | null = null;
       let drawnPreview: Preview | null = null;
       /** TASK-529: the 2D drawing of a city being opened, part by part (`Scene.buildCity`). */
-      let build2D: { compiled: Session['compiled']; parts: Generator; done: () => void } | null =
-        null;
+      let build2D: {
+        compiled: Session['compiled'];
+        parts: Generator;
+        done: () => void;
+        /** Traffic cells, phase 4: the parts drawn of a map built on the switch to 2D, shown. */
+        drawn?: number;
+      } | null = null;
       let detailed: Session['compiled'] | null = null;
       let showcased: Session['editor'] | null = null;
       let fittedZoom = 1;
@@ -535,7 +540,11 @@ export function MapView() {
       const detail3D = detail3DRef.current!;
       let detailShownMs = -Infinity;
       let detailText = '';
-      const showBuildProgress = (progress: ReturnType<Scene3D['buildProgress']>) => {
+      const showBuildProgress = (
+        progress:
+          | ReturnType<Scene3D['buildProgress']>
+          | { phase: 'map'; now: string; done: number; total: number },
+      ) => {
         const [label, bar, detail] = detail3D.children as unknown as [
           HTMLElement,
           HTMLElement,
@@ -543,22 +552,27 @@ export function MapView() {
         ];
         const title = !progress
           ? ''
-          : progress.phase === 'near'
-            ? 'Loading detail near the view'
-            : progress.phase === 'whole'
-              ? 'Loading detail farther out'
-              : 'Laying out footpaths farther out';
-        const line = progress
-          ? `${progress.done} of ${progress.total} parts built; now ${progress.now}`
-          : '';
+          : progress.phase === 'map'
+            ? 'Drawing the flat map'
+            : progress.phase === 'near'
+              ? 'Loading detail near the view'
+              : progress.phase === 'whole'
+                ? 'Loading detail farther out'
+                : 'Laying out footpaths farther out';
+        const line = !progress
+          ? ''
+          : progress.phase === 'map'
+            ? `${progress.done} parts drawn`
+            : `${progress.done} of ${progress.total} parts built; now ${progress.now}`;
         if (title + line === detailText) return;
         detailText = title + line;
         detail3D.hidden = !progress;
         if (!progress) return;
         label.textContent = title;
         detail.textContent = line;
-        (bar.firstElementChild as HTMLElement).style.width =
-          `${(progress.done / progress.total) * 100}%`;
+        (bar.firstElementChild as HTMLElement).style.width = progress.total
+          ? `${(progress.done / progress.total) * 100}%`
+          : '0%';
       };
       const resume3D = () => {
         const paused = pause3D === 'paused';
@@ -1103,10 +1117,18 @@ export function MapView() {
         const unmapped = preview ?? (!busy ? session : null);
         if (!build2D && unmapped && skipped2D === unmapped.editor && getState().viewMode === '2d') {
           const target = unmapped;
+          // As the opening's map (above).
+          view.setLayerVisibility(getState().layers);
+          view.setTiles(getState().layers.basemap);
+          drawnLayers = getState().layers;
+          view.setMapPalette(mapPalettes.light);
+          view.setStatefulTrains(target.project.scenarios[0]!.simParams.trains === 'stateful');
           build2D = {
             compiled: target.compiled,
             parts: view.buildCity(target.compiled, target.project.city, true),
+            drawn: 0,
             done: () => {
+              showBuildProgress(undefined);
               skipped2D = null;
               drawnPreview = target;
               drawn = null;
@@ -1119,8 +1141,15 @@ export function MapView() {
           // and runs 30 ms at least when this frame started late.
           const deadline = Math.max(now + 46, performance.now() + 30);
           let done = false;
-          while (!done && performance.now() < deadline) done = !!build2D.parts.next().done;
-          if (!done) return;
+          while (!done && performance.now() < deadline) {
+            done = !!build2D.parts.next().done;
+            if (build2D.drawn !== undefined) build2D.drawn++;
+          }
+          if (!done) {
+            if (build2D.drawn !== undefined)
+              showBuildProgress({ phase: 'map', now: '', done: build2D.drawn, total: 0 });
+            return;
+          }
           const finished = build2D;
           build2D = null;
           finished.done();

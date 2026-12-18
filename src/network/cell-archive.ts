@@ -1,58 +1,46 @@
-import type { City, SignalProgram } from '../schema';
+import type { City } from '../schema';
 import {
   cellContext,
   compileByCells,
+  compileCell,
   firstDifference,
   fitHalos,
+  joinCells,
   planNumbering,
+  type CellNetwork,
   type CellPlan,
 } from './cell-compile';
 import { partitionCells } from './cells';
 import {
-  adoptSignalPrograms,
   compileNetwork,
-  signalProgramsOf,
+  finishCompile,
   type CompiledNetwork,
   type CompileOptions,
 } from './compile';
-import { nodeExtras, restoreNodeExtras, type NodeExtras } from './junctions';
-import { buildLaneSpatial } from './spatial';
-import type { CLane, CMovement, CNode, CompiledCity, CRoad, Diagnostic } from './types';
-import { emptyWalkGraph } from './walk';
+import { nodeExtras } from './junctions';
+import type { CompiledCity, CompileResult } from './types';
 
-// Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md, 4.7): a compiled city as an
-// archive of its cells. Each cell's document holds its own nodes (with what compile keeps beside
-// them, `nodeExtras`), the roads that end at them, their lanes and the nodes' movements, as the
-// whole compile finished them. The index holds the rest of the compiled city (places, connectors,
-// parking, lots, strips, groups, rail, airside, transit), the cell plan, the signal programs the walk
-// phases come from and the compile's diagnostics. Read back and joined (`assembleCompiled`), it is
-// the compiled city it was written from (`firstDifference` finds none); the walk graph is compiled
-// after (`compileWalkOf`), as a deferred compile does. JSON, with numbers JSON cannot hold (-0,
-// infinities, NaN), typed arrays and maps tagged (`encodeJson`).
-
-/** The members of a compiled city kept by cell; `index`, `laneSpatial` and `walk` are rebuilt. */
-type CellMembers = 'nodes' | 'roads' | 'lanes' | 'movements';
-type Rebuilt = CellMembers | 'index' | 'laneSpatial' | 'walk';
+// Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md, 4.7): a place's cell plan,
+// with which the page compiles its city a cell at a time from the city it has read (each cell with
+// its halo, `cell-compile.ts`), those round the view first, and joins them to the whole compile.
+// The plan is checked at import: the cells joined deep-equal the whole compile. The compiled lane
+// network itself is not stored: written out it was 642 MB of JSON (138 MB gzipped) for the Lübeck
+// region, against its 52 MB archive (the phase 4 result in the design note).
 
 export interface CellArchiveIndex {
-  /** Bumped when the layout changes; an archive of another version is not read. */
+  /** Bumped when the layout changes; an index of another format is not read. */
   format: typeof CELL_ARCHIVE_FORMAT;
-  /** What the cells were compiled from: the archive's `city.json` hash. */
+  /** What the plan was made for: the archive's `city.json` hash. */
   city: string;
   plan: CellPlan;
-  /** Each cell's extent: the box round its nodes. */
+  /** Each cell's extent: the box round its nodes (min x, min y, max x, max y). */
   boxes: [number, number, number, number][];
-  /** Lane, node and movement counts, for the arrays the cells fill. */
-  counts: Record<CellMembers, number>;
-  compiled: Omit<CompiledCity, Rebuilt>;
-  programs: [number, { program: SignalProgram; vehicles: boolean[] }][];
-  diagnostics: Diagnostic[];
   /** The road-level graph (`routing/graph.ts` `roadLevelGraph`), where the writer gave it. */
   roads?: RoadLevelGraph;
 }
 
 /** A compiled city's roads as one graph, by road index, without lanes: what the cell tier and the
- * overlay start from before the lanes of a cell are read (phase 2's seam). */
+ * overlay start from before a cell's lanes are compiled (phase 2's seam). */
 export interface RoadLevelGraph {
   from: Int32Array;
   to: Int32Array;
@@ -66,22 +54,11 @@ export interface RoadLevelGraph {
   edgePenaltyS: Float64Array;
 }
 
-export interface CellDocument {
-  cell: number;
-  nodes: CNode[];
-  extras: NodeExtras[];
-  roads: CRoad[];
-  lanes: CLane[];
-  movements: CMovement[];
-}
-
-export const CELL_ARCHIVE_FORMAT = 1;
-
-export const cellFile = (cell: number) => `cells/${cell}.json`;
+export const CELL_ARCHIVE_FORMAT = 2;
 export const CELL_INDEX_FILE = 'cells/index.json';
 
-/** JSON of a compiled city's parts: -0, infinities and NaN as `{ $n }`, typed arrays as `{ $f64 }`
- * and `{ $i32 }`, maps as `{ $map }` (their entries). An undefined member is left out. */
+/** JSON with -0, infinities and NaN as `{ $n }`, typed arrays as `{ $f64 }` and `{ $i32 }`, maps
+ * as `{ $map }` (their entries). An undefined member is left out. */
 export function encodeJson(value: unknown): string {
   return JSON.stringify(value, (_key, v: unknown) => {
     if (typeof v === 'number')
@@ -112,176 +89,24 @@ export function decodeJson<T>(text: string): T {
   }) as T;
 }
 
-/** A compiled city (by `compile`, with its walk graph or not) as its cells' documents and an index. */
-export function writeCellArchive(
-  compiled: CompiledCity,
-  plan: CellPlan,
-  city: string,
-  diagnostics: Diagnostic[],
-  roadLevel?: RoadLevelGraph,
-): { index: string; cells: string[] } {
-  const documents: CellDocument[] = Array.from({ length: plan.count }, (_, cell) => ({
-    cell,
-    nodes: [],
-    extras: [],
-    roads: [],
-    lanes: [],
-    movements: [],
-  }));
-  const boxes = Array.from({ length: plan.count }, (): [number, number, number, number] => [
-    Infinity,
-    Infinity,
-    -Infinity,
-    -Infinity,
-  ]);
-  for (const node of compiled.nodes) {
-    const cell = plan.cell[node.idx]!;
-    const document = documents[cell]!;
-    // The walk phases come with the walk graph, compiled after reading.
-    document.nodes.push(
-      node.signal
-        ? {
-            ...node,
-            signal: { ...node.signal, phases: node.signal.phases.map((p) => ({ ...p, walk: [] })) },
-          }
-        : node,
-    );
-    document.extras.push(nodeExtras(node));
-    for (const m of node.movements) document.movements.push(compiled.movements[m]!);
-    const box = boxes[cell]!;
-    box[0] = Math.min(box[0], node.pos.x);
-    box[1] = Math.min(box[1], node.pos.y);
-    box[2] = Math.max(box[2], node.pos.x);
-    box[3] = Math.max(box[3], node.pos.y);
-  }
-  for (const road of compiled.roads) {
-    const document = documents[plan.cell[road.to]!]!;
-    document.roads.push(road);
-    for (const l of road.lanes) document.lanes.push(compiled.lanes[l]!);
-  }
-  const { nodes, roads, lanes, movements } = compiled;
-  const rest: Partial<CompiledCity> = { ...compiled };
-  for (const key of [
-    'nodes',
-    'roads',
-    'lanes',
-    'movements',
-    'index',
-    'laneSpatial',
-    'walk',
-  ] as const)
-    delete rest[key];
-  const index: CellArchiveIndex = {
-    format: CELL_ARCHIVE_FORMAT,
-    city,
-    plan,
-    boxes,
-    counts: {
-      nodes: nodes.length,
-      roads: roads.length,
-      lanes: lanes.length,
-      movements: movements.length,
-    },
-    compiled: rest as CellArchiveIndex['compiled'],
-    programs: signalProgramsOf(compiled),
-    diagnostics,
-    ...(roadLevel && { roads: roadLevel }),
-  };
-  return { index: encodeJson(index), cells: documents.map(encodeJson) };
-}
-
 export const readCellIndex = (text: string) => {
   const index = decodeJson<CellArchiveIndex>(text);
-  if (index.format !== CELL_ARCHIVE_FORMAT) throw new Error(`Cell archive format ${index.format}`);
+  if (index.format !== CELL_ARCHIVE_FORMAT) throw new Error(`Cell index format ${index.format}`);
   return index;
 };
-export const readCell = (text: string) => decodeJson<CellDocument>(text);
 
-/** The nodes, roads, lanes and movements of the cells read so far, at their places in the whole
- * city's arrays: `assembleCompiled` takes them once every cell is in. */
-export class CellArrays {
-  readonly nodes: CNode[];
-  readonly roads: CRoad[];
-  readonly lanes: CLane[];
-  readonly movements: CMovement[];
-  readonly loaded = new Set<number>();
-  readonly index: CellArchiveIndex;
-  constructor(index: CellArchiveIndex) {
-    this.index = index;
-    const { counts } = index;
-    this.nodes = new Array<CNode>(counts.nodes);
-    this.roads = new Array<CRoad>(counts.roads);
-    this.lanes = new Array<CLane>(counts.lanes);
-    this.movements = new Array<CMovement>(counts.movements);
-  }
-  add(document: CellDocument) {
-    document.nodes.forEach((node, i) => {
-      restoreNodeExtras(node, document.extras[i]!);
-      this.nodes[node.idx] = node;
-    });
-    for (const road of document.roads) this.roads[road.idx] = road;
-    for (const lane of document.lanes) this.lanes[lane.idx] = lane;
-    for (const movement of document.movements) this.movements[movement.idx] = movement;
-    this.loaded.add(document.cell);
-  }
-  get complete() {
-    return this.loaded.size === this.index.plan.count;
-  }
-}
-
-const indices = (entities: readonly { id: string; idx: number }[]) =>
-  new Map(entities.map((entity) => [entity.id, entity.idx]));
-
-/** The compiled city of a whole cell archive, its walk graph empty (`compileWalkOf` fills it). */
-export function assembleCompiled(arrays: CellArrays): CompiledCity {
-  if (!arrays.complete) throw new Error('Not every cell is read');
-  const { nodes, roads, lanes, movements, index } = arrays;
-  const rest = index.compiled;
-  const compiled: CompiledCity = {
-    ...rest,
-    walk: emptyWalkGraph(),
-    nodes,
-    roads,
-    lanes,
-    movements,
-    index: {
-      node: indices(nodes),
-      road: indices(roads),
-      lane: indices(lanes),
-      movement: indices(movements),
-      place: indices(rest.places),
-      connector: indices(rest.connectors),
-      parking: indices(rest.parking),
-      ...(rest.groups && { group: indices(rest.groups) }),
-    },
-    laneSpatial: buildLaneSpatial(lanes),
-  };
-  adoptSignalPrograms(compiled, index.programs);
-  return compiled;
-}
-
-/** The cells whose box (round their nodes) meets `box` (min x, min y, max x, max y). */
-export function cellsNear(index: CellArchiveIndex, box: [number, number, number, number]) {
-  const near: number[] = [];
-  index.boxes.forEach(([x0, y0, x1, y1], cell) => {
-    if (x0 <= box[2] && x1 >= box[0] && y0 <= box[3] && y1 >= box[1]) near.push(cell);
-  });
-  return near;
-}
-
-/** A compiled city's cell archive, from the city it was compiled from (`whole`: `compile`'s, its
- * walk graph deferred or not; `options`: the compile's) and that city's archive hash. The cells are
- * phase 0's (`partitionCells`, `targetLaneKm`), each compiled with the fewest rings of halo that
- * give its own as the whole compile does (`fitHalos`); the cells joined are checked against the
- * whole compile, and the archive refused where they differ. `lap` is called as each step ends. */
+/** A place's cell index, from the city (`city.json`, hash `cityHash`) and its compile (`whole`,
+ * by `compile` with `options`, its walk graph deferred or not). The cells are phase 0's
+ * (`partitionCells`, `targetLaneKm`), each with the fewest rings of halo that give its own as the
+ * whole compile does (`fitHalos`); the index is refused unless the cells joined deep-equal the
+ * whole compile. `lap` is called as each step ends. */
 export function buildCellArchive(
   city: City,
   whole: CompiledCity,
-  diagnostics: Diagnostic[],
   cityHash: string,
   options: CompileOptions = {},
   targetLaneKm = 25,
-  lap: (step: 'partition' | 'halos' | 'cells' | 'check' | 'write') => void = () => {},
+  lap: (step: 'partition' | 'halos' | 'cells' | 'check') => void = () => {},
   roads?: RoadLevelGraph,
 ) {
   const partition = partitionCells(whole, { targetLaneKm });
@@ -306,7 +131,56 @@ export function buildCellArchive(
   if (difference)
     throw new Error(`The cells joined differ from the whole compile at ${difference}`);
   lap('check');
-  const archive = writeCellArchive(whole, plan, cityHash, diagnostics, roads);
-  lap('write');
-  return { ...archive, plan };
+  const boxes = Array.from({ length: plan.count }, (): [number, number, number, number] => [
+    Infinity,
+    Infinity,
+    -Infinity,
+    -Infinity,
+  ]);
+  for (const node of whole.nodes) {
+    const box = boxes[plan.cell[node.idx]!]!;
+    box[0] = Math.min(box[0], node.pos.x);
+    box[1] = Math.min(box[1], node.pos.y);
+    box[2] = Math.max(box[2], node.pos.x);
+    box[3] = Math.max(box[3], node.pos.y);
+  }
+  const index: CellArchiveIndex = {
+    format: CELL_ARCHIVE_FORMAT,
+    city: cityHash,
+    plan,
+    boxes,
+    ...(roads && { roads }),
+  };
+  return { index: encodeJson(index), plan };
+}
+
+/** The cells of `index` nearest `centre` first (by their boxes' middles). */
+export function cellOrder(index: CellArchiveIndex, centre: { x: number; y: number }) {
+  return index.boxes
+    .map(([x0, y0, x1, y1], cell) => ({
+      cell,
+      d: Math.hypot((x0 + x1) / 2 - centre.x, (y0 + y1) / 2 - centre.y),
+    }))
+    .sort((a, b) => a.d - b.d || a.cell - b.cell)
+    .map(({ cell }) => cell);
+}
+
+/** `compile(city, deferWalk, options)` a cell at a time by `index`'s plan, the cells in `order`;
+ * `between` is awaited after each cell (the page's turn to draw and answer). The result is the
+ * whole compile's (`buildCellArchive` checked it). */
+export async function compileByCellsInTurns(
+  city: City,
+  index: CellArchiveIndex,
+  order: readonly number[],
+  between: (done: number, total: number) => Promise<unknown>,
+  deferWalk?: (finish: () => void) => void,
+  options: CompileOptions = {},
+): Promise<CompileResult> {
+  const context = cellContext(city, index.plan, options);
+  const cells: CellNetwork[] = new Array<CellNetwork>(index.plan.count);
+  for (let i = 0; i < order.length; i++) {
+    cells[order[i]!] = compileCell(context, order[i]!);
+    await between(i + 1, order.length);
+  }
+  return finishCompile(city, joinCells(context, cells), deferWalk, options);
 }

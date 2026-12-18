@@ -325,3 +325,59 @@ overlay seed shares its trips with the search seed of the same number, so it sit
 new seed). So the rule as written does not pass today's engine against itself: three or four seeds give too
 narrow a band for 76,000 five-minute flows on busy roads. Phase 2 needs five seeds or more, or the flows'
 pass share set against the reference's own leave-one-out share.
+
+## 12. Phase 4 result (2026-12-17)
+
+**Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
+lanes, movements, junction corners; local but for a halo) then `finishCompile` (zones, corridor
+surfaces, parking, places, transit, rail, airside, walk; global). The zones and the corridor surfaces
+moved to the second part: a restricted road's zone and a corridor's surface span more than a cell.
+`src/network/cell-compile.ts` compiles a cell as a city of its own: its nodes, a halo of road rings
+(whole junction units), the roads with both ends inside; it keeps its own nodes, the roads that end at
+them, their lanes and the nodes' movements, renumbered to the whole compile's (the plan: each road's
+first lane, each node's first movement). Joined, then `finishCompile`, the cells deep-equal the whole
+compile (`firstDifference`: numbers by `Object.is`, typed arrays, maps, the corners kept beside the
+nodes) on the region and the six hash places, at 25 and 5 lane-km; diagnostics equal as sets. Halos:
+2 to 4 rings on the hash places, 2 to 3 on the region's 129 cells. The six hash places' engine hashes
+are unchanged (`bench/hash-places.ts` before and after).
+
+**Archive.** First written as the compiled city by cell (an index with everything but the lane
+network, and a document per cell): for the region 642.6 MB of JSON, 138.4 MB gzipped, against the
+archive's 51.6 MB (core 24.7, tiles 26). No halo is stored twice (a cell keeps only its own); the bytes
+are the geometry. The index was 57.2 MB gzipped: parking 137 MB of JSON, lots 63, parking spaces 55,
+connectors 31, strips 13. The cells were 81 MB gzipped: road surfaces, corridor surfaces and
+references, lane normals and polylines, movement polylines, junction outlines. What the loader could
+rebuild cheaply is little: the lanes' and movements' `cumulative` (about 5 %, bit-identical from the
+polylines) and the corridor surfaces (about 11 %, rebuilt by `finishCompile`). So the archive keeps a
+cell plan only, `cells/index.json.gz` (format 2): the plan, each cell's box and the road-level graph
+(ends, length, free-flow time, lanes, saturation flow, road edges with their cheapest movement
+penalty): 3.1 MB, 1.0 MB gzipped. `bench/bundled-cities.ts --cells luebeck-region` writes it from the
+committed archive in 116 s (whole compile 31 s, halos 37 s, the cells and the check 42 s) and refuses a
+plan whose cells differ from the whole compile. Not committed here: the lead decides.
+
+**Load path.** The page compiles the region a cell at a time by the plan (`compileByCellsInTurns`), the
+cells round the walk detail's middle first, a task each, then the global steps; a city whose plan was
+made for another `city.json` compiles whole, as before. A large place (one with a walk detail) opening
+in 3D draws no 2D map: the map is built a slice a frame when 2D is first asked for (about 27 s on the
+region, the 3D view hidden meanwhile). Its 3D view is built once the walk graph is in, beside the trips
+and the engine's load, and the session takes it as built. Production build, headless Chromium on the
+RTX 5070 (ANGLE D3D11), `?city=luebeck-region`, seconds:
+
+| | first 3D frame | loading screen gone | clock running | download | compile | 2D map | walk | trips | post | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| before (lead) | 89 | | | 5.1 | 28.1 | 42.5 | 5.2 | 2.3 | | 11.4 | 12.3 |
+| stored cells, read (1 run) | 40.0 | 39.2 | 43.6 | 5.8 | 8.2 (read) | 0 | 4.8 | 2.2 | 1.6 | 10.0 | 16.2 |
+| plan, compiled by cell (2 runs) | 58.6, 59.1 | 57.9, 58.4 | 62.3, 62.8 | 4.1 | 28.8, 29.6 | 0 | 4.7 | 2.0 | 1.6 | 9.8 | 16.3, 15.9 |
+
+The download for opening is still the whole archive (51.6 MB) plus the 1.0 MB plan: the core and every
+tile are read before the city opens (`openProject`). Opening below it needs the tiles (context
+features, 26 MB) read by view after the city opens, or the core split (its 124.5 MB of JSON: roads 47.8,
+walk 27.5, places 27.1, parking 9.2, population 5.9). The compile by cell is the time the stored cells
+saved (20 s); the cells are independent, so compiling them in workers would win most of it back
+without the bytes.
+
+**Seam for phase 2.** The engine still loads the whole compiled city. The plan gives every road, lane
+and movement its whole-city index before any cell is compiled (`laneStart`, `movementStart`), and the
+index holds the road-level graph, so an engine that starts with the global part and the micro cells
+can take the other cells' lanes as they are compiled, at their final indices, with the queue and cell
+tiers running on the road-level graph until then.

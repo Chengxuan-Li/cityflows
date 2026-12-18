@@ -2,14 +2,16 @@ import Flatbush from 'flatbush';
 import { generatePopulation, scheduleTrips } from '../demand';
 import { createEditor } from '../editor';
 import type { CompiledCity, Diagnostic } from '../network';
-import { assembleCompiled, CellArrays, readCell, readCellIndex } from '../network/cell-archive';
+import { cellOrder, compileByCellsInTurns, readCellIndex } from '../network/cell-archive';
+import type { CompileOptions, CompileResult } from '../network';
+import { railPlatformWarnings } from '../network/trains';
 import { detailCentre } from '../network/detail';
 import type { CellArchiveReader } from './bundled-projects';
 import { nodeExtras, restoreNodeExtras, type NodeExtras } from '../network/junctions';
 import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import type { Project } from '../project/types';
-import type { Person, TripRequest } from '../schema';
+import type { City, Person, TripRequest } from '../schema';
 
 /** TASK-529: what the open worker opens: a bundled archive by its URL, a project file's bytes, or
  * a project already made in the page (a generated or imported city). */
@@ -162,31 +164,35 @@ export async function* openInWorker(
   }
 }
 
-/** Traffic cells, phase 4: a place's compiled city read from its compiled cells
- * (`network/cell-archive.ts`) instead of compiled on the page, its walk graph still empty
- * (`compileWalkOf`). The cells download together and are read a task each, those nearest the walk
- * detail's middle (where the view opens) first. Undefined where the cells were compiled from
- * another city than `cityHash` (the archive's `city.json`). */
-export async function readCompiledCells(
+/** Traffic cells, phase 4: a place's city compiled a cell at a time by its cell plan
+ * (`network/cell-archive.ts`), a task each, those nearest the walk detail's middle (where the
+ * view opens) first; its walk graph deferred (`compileWalk`), as `compileOpened` defers it.
+ * Undefined where the plan was made for another city than `cityHash` (the archive's
+ * `city.json`). The same result as `compileOpened` for a city whose connectors need no fitting
+ * (the plan's writer refuses one that does). */
+export async function compileByCellPlan(
+  city: City,
   reader: CellArchiveReader,
   cityHash: string | undefined,
+  options: CompileOptions,
+  deferWalk: (finish: () => void) => void,
   progress: (done: number, total: number) => void,
-): Promise<{ compiled: CompiledCity; diagnostics: Diagnostic[] } | undefined> {
+): Promise<CompileResult | undefined> {
   const index = readCellIndex(await reader.index());
   if (!cityHash || index.city !== cityHash) return undefined;
-  const arrays = new CellArrays(index);
-  const middle = index.compiled.detail ? detailCentre(index.compiled.detail) : { x: 0, y: 0 };
-  const away = ([x0, y0, x1, y1]: number[]) =>
-    Math.hypot((x0! + x1!) / 2 - middle.x, (y0! + y1!) / 2 - middle.y);
-  const order = index.boxes
-    .map((box, cell) => ({ cell, d: away(box) }))
-    .sort((a, b) => a.d - b.d || a.cell - b.cell)
-    .map(({ cell }) => cell);
-  const texts = order.map((cell) => reader.cell(cell));
-  for (let i = 0; i < order.length; i++) {
-    arrays.add(readCell(await texts[i]!));
-    progress(i + 1, order.length);
-    await new Promise((resolve) => setTimeout(resolve));
-  }
-  return { compiled: assembleCompiled(arrays), diagnostics: index.diagnostics };
+  const order = cellOrder(index, options.detail ? detailCentre(options.detail) : { x: 0, y: 0 });
+  const result = await compileByCellsInTurns(
+    city,
+    index,
+    order,
+    (done, total) => {
+      progress(done, total);
+      return new Promise((resolve) => setTimeout(resolve));
+    },
+    deferWalk,
+    options,
+  );
+  if (result.ok && result.compiled.rail)
+    result.diagnostics.push(...railPlatformWarnings(result.compiled.rail));
+  return result;
 }

@@ -11,7 +11,7 @@ import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthet
 import { openProject } from '../project/open';
 import type { Manifest } from '../project/manifest';
 import type { OpenResult, Project } from '../project/types';
-import { CELL_INDEX_FILE, cellFile } from '../network/cell-archive';
+import { CELL_INDEX_FILE } from '../network/cell-archive';
 import { bundledRegionWindows, windowFor } from '../project/windows';
 import { withAirportDay } from './open-city';
 import type { City } from '../schema';
@@ -111,34 +111,19 @@ export function shardedBundle(
   };
 }
 
-/** Traffic cells, phase 4: a sharded place's compiled cells (`network/cell-archive.ts`): the
- * reader of their index and of each cell, each downloaded once; undefined where the place has
- * none. `prefetch` starts every download (beside the core's and the tiles'). */
+/** Traffic cells, phase 4: a sharded place's cell plan (`network/cell-archive.ts`), downloaded
+ * once; undefined where the place has none. `prefetch` starts the download (beside the core's and
+ * the tiles'). */
 export function cellArchive(place: string) {
-  const dir = `../../fixtures/projects/${windowOf(place)}/`;
-  const indexUrl = shards[`${dir}${CELL_INDEX_FILE}.gz`];
-  if (!indexUrl) return undefined;
+  const url = shards[`../../fixtures/projects/${windowOf(place)}/${CELL_INDEX_FILE}.gz`];
+  if (!url) return undefined;
   let index: Promise<string> | undefined;
-  const cells = new Map<number, Promise<string>>();
-  const cell = (n: number) => {
-    let text = cells.get(n);
-    if (!text) {
-      const url = shards[`${dir}${cellFile(n)}.gz`];
-      text = url ? url().then(gunzipped) : Promise.reject(new Error(`Missing cell ${n}`));
-      cells.set(n, text);
-    }
-    return text;
-  };
-  const count = Object.keys(shards).filter(
-    (key) => /\/cells\/\d+\.json\.gz$/.test(key) && key.startsWith(dir),
-  ).length;
+  const read = () => (index ??= url().then(gunzipped));
   return {
-    index: () => (index ??= indexUrl().then(gunzipped)),
-    cell,
+    index: read,
     prefetch() {
-      // Failures surface where the texts are read.
-      void (index ??= indexUrl().then(gunzipped)).catch(() => {});
-      for (let n = 0; n < count; n++) void cell(n).catch(() => {});
+      // A failure surfaces where the index is read.
+      void read().catch(() => {});
     },
   };
 }

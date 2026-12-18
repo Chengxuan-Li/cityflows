@@ -5138,26 +5138,21 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
   errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
 - Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md): a bundled sharded place
-  may carry its compiled city by cell beside its core and tiles, `cells/index.json.gz` and
-  `cells/<cell>.json.gz` (`src/network/cell-archive.ts`, written by `bench/bundled-cities.ts
-  --cells <id>`). They are not project members and not in the manifest: the index names the
-  `city.json` hash the cells were compiled from (`openProject`'s `manifest` option reports it),
-  and the app reads them in place of the compile only where it matches. The index holds the
-  compiled city but its nodes, roads, lanes, movements, `index`, `laneSpatial` and walk graph; the
-  cell plan (phase 0's cell per node at 25 lane-km, junction units, each road's first lane and
-  each node's first movement, each cell's halo rings); each cell's box; the signal programs; the
-  compile's diagnostics; and the road-level graph (`routing/graph.ts` `roadLevelGraph`: ends,
-  length, free-flow time, lanes, saturation flow, road edges with their cheapest movement
-  penalty). A cell's document holds its nodes (with their corners, `nodeExtras`), the roads that
-  end at them, their lanes and the nodes' movements, at the whole compile's indices. JSON with
-  -0, infinities and NaN as `{ $n }`, `Float64Array` and `Int32Array` as `{ $f64 }` and
-  `{ $i32 }`, maps as `{ $map }`; `format` is 1. Read back and joined (`assembleCompiled`, then
-  `compileWalkOf`) the compiled city deep-equals the compile's. The cells are compiled one at a
-  time at import (`src/network/cell-compile.ts`: a cell's nodes and a halo of road rings, whole
-  junction units, compiled as a city; its own nodes, roads, lanes and movements renumbered to the
-  whole city's), and the archive is refused unless the cells joined deep-equal the whole compile.
-  `compile` is `compileNetwork` (the lane network: local but for the halo) then `finishCompile`
-  (zones, corridor surfaces, parking, places, transit, rail, airside, walk: global).
+  may carry a cell plan beside its core and tiles, `cells/index.json.gz` (`src/network/cell-archive.ts`,
+  written by `bench/bundled-cities.ts --cells <id>`). It is not a project member and not in the
+  manifest: it names the `city.json` hash it was made for (`openProject`'s `manifest` option reports
+  it), and the app uses it only where that matches. It holds the plan (phase 0's cell per node at 25
+  lane-km, the junction units, each road's first lane and each node's first movement in the whole
+  compile, each cell's rings of halo), each cell's box and the road-level graph
+  (`routing/graph.ts` `roadLevelGraph`: ends, length, free-flow time, lanes, saturation flow, road
+  edges with their cheapest movement penalty). JSON with -0, infinities and NaN as `{ $n }`,
+  `Float64Array` and `Int32Array` as `{ $f64 }` and `{ $i32 }`, maps as `{ $map }`; `format` is 2.
+  With it the page compiles the city a cell at a time (`compileByCellsInTurns`: a cell's nodes and a
+  halo of road rings, whole junction units, compiled as a city of their own, its own nodes, roads,
+  lanes and movements renumbered to the whole city's; then the global steps), the cells round the
+  view first, a task each. The writer refuses a plan unless the cells joined deep-equal the whole
+  compile. `compile` is `compileNetwork` (the lane network: local but for the halo) then
+  `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside, walk: global).
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of
