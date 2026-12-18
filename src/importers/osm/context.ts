@@ -32,7 +32,7 @@ function areaClass(tag: OsmTags): ContextArea | undefined {
   )
     return 'water';
   if (
-    ['park', 'garden', 'pitch', 'playground'].includes(tag.leisure ?? '') ||
+    ['park', 'garden', 'pitch', 'playground', 'nature_reserve'].includes(tag.leisure ?? '') ||
     [
       'grass',
       'meadow',

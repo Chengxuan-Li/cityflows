@@ -1,7 +1,7 @@
 import type { ImportOptions } from './types';
 
 export type Bbox = NonNullable<ImportOptions['bbox']>;
-export const queryVersion = 14;
+export const queryVersion = 15;
 export const defaultEndpoint =
   import.meta.env.VITE_OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
 let active = false;
@@ -37,7 +37,7 @@ export function buildQuery(bbox: Bbox, context = true): string {
         '[man_made=pier]',
         '[waterway~"^(riverbank|river|stream|canal)$"]',
         '[landuse~"^(reservoir|basin|grass|meadow|forest|recreation_ground|village_green|allotments|cemetery|residential|commercial|retail|industrial|railway|construction)$"]',
-        '[leisure~"^(park|garden|pitch|playground)$"]',
+        '[leisure~"^(park|garden|pitch|playground|nature_reserve)$"]',
         '[amenity=parking]',
         '[highway~"^(footway|path|cycleway|pedestrian|steps|track)$"]',
         '[railway~"^(rail|light_rail|subway|narrow_gauge|tram)$"]',
