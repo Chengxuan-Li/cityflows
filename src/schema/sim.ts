@@ -35,6 +35,10 @@ export interface CellParams {
   /** Seconds of an exit road's capacity it banks while nobody waits there, to let a burst of
    * records straight on (0: one car). */
   exitBurstS: number;
+  /** Traffic cells, phase 3: a cell the focus leaves keeps its finer tier this long, simulated
+   * seconds (the tiers are those of the union of the focuses set in that time), so a camera that
+   * moves back and forth does not hand the same cars over and back. */
+  dwellS: number;
 }
 
 export interface SimParams {

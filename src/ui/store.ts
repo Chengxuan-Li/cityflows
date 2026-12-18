@@ -54,7 +54,9 @@ import {
   cellArchive,
   tiledPlace,
   shardedBundle,
+  openingSwitches,
   type CellArchiveReader,
+  type OpeningSwitches,
 } from './bundled-projects';
 import { dayFact, largeCities, type Opening, type StageId, type StageState } from './loading';
 import {
@@ -320,6 +322,8 @@ type SessionRequest =
       /** Traffic cells, phase 4: a place with a walk detail (`openingDetail`), told before it is
        * read: in 3D it opens with no 2D map, and its stages are known from the start. */
       large?: boolean;
+      /** Traffic cells, phase 3: `?cells` and `?at` (`openingSwitches`). */
+      switches?: OpeningSwitches;
     };
 
 /** TASK-523 (Phase E): the last calls of `setSimFocus` and what came of each, for the bench
@@ -380,7 +384,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
   }
 
   function onEvent(engine: EngineClient, event: HostEvent) {
-    if (event.type === 'headlessProgress') return;
+    if (event.type === 'headlessProgress' || event.type === 'warmProgress') return;
     const { session, run } = get();
     if (session?.engine !== engine || !run) return;
     if (event.type === 'tick') {
@@ -782,12 +786,34 @@ export const useAppStore = create<AppState>((set, get, store) => {
           }
         }
       }
+      // Traffic cells, phase 3: `?cells` runs a place with a walk detail on the cells.
+      const switches = request.kind === 'page' ? request.switches : undefined;
+      if (switches?.cells && editor!.compiled.detail) {
+        const [first, ...rest] = project!.scenarios;
+        project = {
+          ...project!,
+          scenarios: [
+            { ...first!, simParams: { ...first!.simParams, farField: 'cells' } },
+            ...rest,
+          ],
+        };
+      }
+      const cellsCalibration =
+        project!.scenarios[0]!.simParams.farField === 'cells'
+          ? await switches?.calibration?.()
+          : undefined;
       const scenario = project!.scenarios[0]!;
       const { population } = project!;
       // TASK-523: the load's last stages, measured apart: posting the compiled city to the worker
       // (its structured clone, on the page) and the worker's load.
       const postStarted = performance.now();
-      const loading = engine.load({ compiled: editor!.compiled, trips, scenario, population });
+      const loading = engine.load({
+        compiled: editor!.compiled,
+        trips,
+        scenario,
+        population,
+        ...(cellsCalibration && { cellsCalibration }),
+      });
       performance.measure('cityflows:load-post', { start: postStarted, end: performance.now() });
       const engineStarted = performance.now();
       await loading;
@@ -795,6 +821,19 @@ export const useAppStore = create<AppState>((set, get, store) => {
         start: engineStarted,
         end: performance.now(),
       });
+      // Traffic cells, phase 3: `?at` opens the run at a later time, warmed up to it with no cell
+      // micro (without cells, all micro).
+      if (switches?.atS !== undefined && switches.atS > scenario.startS) {
+        const warmed = performance.now();
+        const stop = engine.onEvent((event) => {
+          if (event.type !== 'warmProgress') return;
+          const minutes = Math.round(event.timeS / 60);
+          const clock = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+          updateStage(current, { detail: `running to ${clock}` });
+        });
+        await engine.warmUp(switches.atS).finally(stop);
+        performance.measure('cityflows:load-warm-up', { start: warmed, end: performance.now() });
+      }
       // Traffic cells, phase 4: the session's views read the tiles.
       if (tiles) {
         const waited = performance.now();
@@ -1353,6 +1392,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
               read: sharded,
               airportDay: true,
               large: tiledPlace(source),
+              switches: openingSwitches(source),
               ...(cells && { cells: { ...cells, cityHash: () => cityHash } }),
             }
           : { kind: 'project', project: generatedBundle(source), airportDay: true };

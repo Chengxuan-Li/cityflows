@@ -796,3 +796,156 @@ and movement its whole-city index before any cell is compiled (`laneStart`, `mov
 index holds the road-level graph, so an engine that starts with the global part and the micro cells
 can take the other cells' lanes as they are compiled, at their final indices, with the queue and cell
 tiers running on the road-level graph until then.
+
+## 14. Phase 3 result (2026-12-18)
+
+Behind `simParams.farField: 'cells'` as phase 2; with the default `'micro'` the six hash places are
+bit-identical (`bench/hash-places.ts`, before the first engine change and at the end: all 18 hashes and the completions equal).
+Commits on `claude/traffic-cells-p3` (from dcaea493): 96720306 (the tiers follow the focus, the dwell,
+the warm-up), 90af57fb (the region benches), f14dd3f2 (the host and the page), 1d007269 (a record
+rerouted at its exit handed back), and this note.
+
+**Tier changes.** `setFocus(bounds)` now moves the tiers with cells on (phase 2 kept the opening's).
+The partition, the cells' neighbours by movements, their lane metres and the roads by an airside are
+worked out once a run (`cellLayout`); a change re-runs `cellTiers` on it for the new focus and writes
+the tiers in place, the queue tier's roads into the far field's mask (57 ms median, 421 ms at most on the
+region, the hand-backs included). Who moves:
+- A record of a cell that leaves the cell tier goes back to its road at once (`handBack`). Its route
+  step moves on by the free-flow time it has gone (`advanceRecord`), and it stands as far along the
+  road as that time on the road is of the road's free-flow time (at the end, standing, when due at its
+  exit). Where the car drives the road queued (a queue-tier road the far field's rules make far) it
+  joins the road's queue there (past a full queue, as the gridlock rule forces, so no car is held
+  outside every tier); else it goes onto a lane of the road (`laneSlot`): the lane its next movement
+  leaves from, then the lanes its route targets there, then any lane its class may use; in the gap
+  between the lane's cars nearest that point that leaves each its length and IDM's minimum gap, clear
+  of the space the junction reserves at the lane's start, a walker's or a lot car's span and a level
+  crossing; at the road's speed for it, no faster than it can stop by the lane's end or than a car
+  within 50 m ahead. A record with no gap on any lane stays a record of its cell (its cell lets it out
+  at its exits meanwhile) and is tried again every step: on the region at most 52 wait after a
+  scripted change, 235 after a random one.
+- A car in the lanes or in a queue keeps its road and takes the next road's tier at its end, as the
+  far field's refocus does (into a cell: `enterLane`, `stepQueues`; off a queue onto a micro road: the
+  lanes).
+- Parking, persons and trips do not move: a facility's occupancy and claims are the same in every
+  tier; a car bound for a cell-tier road keeps the facility phase 2's rule chose.
+
+**Hysteresis.** The tiers stand on the union of the latest focus and every focus set in the last
+`CellParams.dwellS` (60 simulated seconds, new): a cell the focus reaches turns finer at once, one it
+leaves keeps its finer tier until the dwell has passed, so a camera moving back and forth hands
+nothing over and back. The page sends a new focus only when the view leaves the one it has
+(`nextFocus`), at most once a second; the store passes a changed one to `engine.setFocus`.
+
+**Opening at a later time.** `engine.warmUp(untilS, progress)` (worker request `warmUp`, events
+`warmProgress`) runs to `untilS` on the tiers of an empty focus (every cell at the cell tier, the
+corridor as queues; a trip's first and last roads and the roads by an airside in the lanes), then
+turns the focus's cells micro by the same hand-back. For tests the page has two URL switches:
+`?cells` runs a place with a walk detail on the cells with its calibration file, `?at=H:MM` opens it
+warmed up to that time (the loading screen's last stage counts the minutes).
+
+**Benches.** `bench/cells-refocus.ts` runs the region as sim-speed does with the focus on a script
+(`--path 7.5=S,7.8333=O`), at random (`--random-moves 45`: a view of 4 km a side within 10 km of the
+old town every 45 simulated seconds, 3 % of them null) or after a warm-up (`--warm 8`). O is the
+camera's focus over the walk detail's middle (as phase 2), S the same view 4 km west and 4 km south:
+a suburb with 20 micro cells against O's 24, one shared, 467 lane-km and 6,577 trips from or to it
+before 08:15, chosen from ten offsets for the least overlap with O's micro and queue cells and the
+most trips. `--check` takes a census before and after each change (each car's state, route,
+destination and the tiers holding it; the trip counts; every facility's occupancy, the parked cars
+and the active claims; every person's state by `inspectPerson`), and every simulated minute checks
+that no car is held by two of lanes, queue and cell, and none but a car on the road (in a queue or a
+cell: driving; on a lane: driving, waiting for its destination's connector or in a lot's aisle).
+`bench/cells-settle.ts` judges the settling.
+
+**Conservation.** Exact everywhere: no census differed, no car was held twice, no trip was lost.
+
+| run | focus changes | hand-backs | most records waiting for room | census differences | cars held twice | trips failed |
+|---|---|---|---|---|---|---|
+| town, unit test 1 (07:36, there and back; more than 10 records at the change) | 2 | | | 0 | 0 | 0 |
+| town, unit test 2 (a new view every 15 s to 10:30; trip states summed every step) | more than 100 | more than 50 | | | 0 | 0 |
+| region, path O, S, O, seed 1 | 2 | 2,713 | 52 | 0 | 0 | 0 |
+| region, path, seed 2 | 2 | 2,603 | 28 | 0 | 0 | 0 |
+| region, path, seed 3 | 2 | 2,704 | 46 | 0 | 0 | 0 |
+| region, a random view every 45 s, seed 1, 07:00 to 08:15 (before and after the fix below: the same run) | 99 (191 tier changes) | 50,086 | 235 | 0 | 0 | 0 |
+| region, warm-up to 08:00 then O, seed 1 | 1 (the warm-up's end) | 3,457 | 127 | (minute checks) | 0 | 0 |
+
+A second random run (with a hand-back placement since dropped, below) found a fault the scripted ones
+had not reached: a record due at its exit that took the reroute check stands on its new route's first
+road, and handing it back read the movement before step 0 and threw (fixed in 1d007269; the town
+fixture never reroutes a record, so no unit test reaches it).
+
+**Settling.** After a change the cells it turns micro (S's 19 not micro in O; O's 23 not micro in S)
+are judged minute by minute against three reference runs with the target focus all along (seeds 1 to
+3, 07:00 to 08:15). Per cell and simulated minute: passes on its roads, its cars (all tiers), its cars
+on lanes, its queued cars (slower than 0.5 m/s within 50 m of their lane's end) and their mean speed.
+A minute passes as section 5's rule has a run pass: its share of the cells' measures inside the
+references' band (min to max, widened each way by 10 % of the range) is at least the lowest share any
+reference seed has against the other two that minute, and each total (the five summed over the cells,
+the speed weighted by the cars on lanes) lies in the band or within the farthest any reference seed
+lies outside the others' band over the window. The settling time is the first minute from which every
+minute to the window's end passes. The gate: 5 minutes.
+
+| change | seed 1 | seed 2 | seed 3 | minutes from the 6th passing |
+|---|---|---|---|---|
+| O to S at 07:30 (the suburb, light traffic) | 1 min | 1 min | 1 min | 15/15, 15/15, 15/15 |
+| S to O at 07:50 (the old town, jammed) | 23 min | 18 min | not in 25 min | 12/20, 17/20, 11/20 |
+| warm-up to 08:00, then O | not in 15 min | | | 0/10 |
+
+The suburb passes at once. The old town does not. Its cells held about the right number of cars when
+the camera came back (1,790 against 1,946 in the reference of seed 1, 1,664 against 1,696 for seed 2,
+1,721 against 1,766 for seed 3) but not the jam: in the first minute 191 to 215 of them queue against
+331 to 482, and 21 to 29 % more cars pass, so the old town drains (at 08:00 2,264 cars against 2,661,
+-15 %) and fills again over the next 20 minutes. After an hour on the cell tier (the warm-up) it is
+further off (2,444 against 2,946 at 08:06, -17 %): the cell tier's old town falls behind the micro one
+as it fills. A placement as a point queue would have it (a record longer on its road than the road's
+free-flow time standing at the road's end, the rest moving at free speed) was tried and dropped: no
+better (not in 25 min, 20 min, not in 25 min) and 1 and 4 trips failed on seeds 1 and 3.
+
+**Later opening** (seed 1, 100 %; the region opened as sim-speed does, its 70 s load not counted):
+
+| to 08:00 | wall |
+|---|---|
+| warm-up on the cells (no cell micro), then O micro | 158.6 s |
+| the cells with O micro from 07:00 | 301 s |
+| all micro | 699.7 s |
+
+The warm-up is 4.4 times as fast as micro and 1.9 times as fast as the cells with the focus; the load
+before it took 70 s in the first run and 121 to 123 s in the other two, so the machine was busier
+for those and the ratios are rough. The hand-back at 08:00 (3,341 records at once) is inside the
+158.6 s.
+
+**Browser.** The test-mode production build (`vite build --mode test`, served by `vite preview` on
+port 5320), headless Chromium, `?city=luebeck-region&cells`, the camera moved by `setView3D` at a
+2.5 km distance; the page plays at 1x. `npm run build` passes on its own (check stops at the two
+known T523-anticipation failures before it).
+- From 07:00: opened in 43 s; the page's opening focus put 58 cells micro, 24 queue, 47 cell. The
+  focus followed each move (tier changes 1 to 5: the union while the dwell ran, then the new focus
+  alone), and the clock ran on through them (07:00:11 to 07:01:10 in 62 s). At 07:00 few cars drive
+  (140 to 590), so the counts say little.
+- `&at=7:45`: the warm-up took 91 and 115 s on the page (two runs), the whole opening 133 and 167 s,
+  3,640 records handed back as the focus turned micro, the last 10 within 15 s. Then (the
+  second run): on the old town past the dwell the tiers shrank from the opening's 58 micro cells to
+  the camera's 17 (drawn cars 5,122 to 3,316; within 1.5 km of the old town 348 to 332); a move 4 km
+  west and 4 km south (a rural area: 5 micro cells of its own) turned 4 more micro, and 60 s later
+  the old town fell to the cell tier (within 1.5 km of it 343 drawn cars to 141); back on the old
+  town the next sample, 5 s later, drew 355 there again (1,266 records handed back, all at once).
+  The clock ran 07:45:05 to 07:48:03 in 183 s.
+- One console error in every run, `THREE.Object3D.add: object not an instance of THREE.Object3D`;
+  an earlier look at the region without these changes logged the same.
+
+**Contract changes** (recorded in docs/architecture.md):
+- `CellParams.dwellS` (src/schema/sim.ts), default 60.
+- `setFocus(bounds)` with cells moves the tiers (null: every cell micro); the engine's
+  `warmUp(untilS, progress?)`, the run's `holdCoarse(on)` under it.
+- `probe()` adds `queueRoad`, `recordCell` and `listed()`; `cellCounts()` adds `tierChanges`,
+  `handedBack`, `pendingHandBack` and `focusCells`.
+- The host protocol: request `{ type: 'warmUp'; untilS }`, event `{ type: 'warmProgress'; timeS }`,
+  the load's optional `cellsCalibration`; the metrics reply's `cells`.
+- `src/sim/cells.ts`: `cellLayout` (exported) and `cellTiers`'s optional fourth parameter.
+
+**Left.**
+- The old town's settling: the cell tier keeps the count but not where the cars stand, so a jammed
+  cell handed back drains. Ways on, for the lead and the owner: (a) hold the 5-minute gate for cells
+  that are not jammed and accept about 20 minutes where they are; (b) give the cell model where its
+  delay is (queues per exit or road that it hands back as standing cars); (c) turn the cells round
+  the camera micro before it gets there (a wider ring, as the queue ring now), so the jam is built
+  when it arrives; (d) phase 2b's calibration work, which may shrink the warm-up's -17 %.
+- Edits with cells (`patch` throws): phase 5. Bus records: buses stay in the lanes.

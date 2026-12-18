@@ -50,6 +50,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   exitShare: 1,
   queueDischarge: 0.8,
   exitBurstS: 60,
+  dwellS: 60,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -94,11 +95,18 @@ export interface CellTiers {
   laneM: Float64Array;
 }
 
-export function cellTiers(
-  compiled: CompiledCity,
-  focus: DetailArea,
-  params: CellParams,
-): CellTiers {
+/** What the tiers stand on that no focus changes: the cells, their neighbours (by movements),
+ * each cell's lane metres and the roads by an airside. Worked out once a run (the partition takes
+ * about half a second on the region); `cellTiers` reads it for each focus. */
+export interface CellLayout {
+  cellCount: number;
+  cellOfRoad: Int32Array;
+  neighbours: readonly (readonly number[])[];
+  laneM: Float64Array;
+  byAirside: Uint8Array;
+}
+
+export function cellLayout(compiled: CompiledCity, params: CellParams): CellLayout {
   const partition = partitionCells(roadBasis(compiled), { targetLaneKm: params.laneKm });
   const level = partition.levels[0]!;
   const corridor = partition.corridor.slice();
@@ -108,12 +116,6 @@ export function cellTiers(
     for (const road of compiled.roads) if (road.roadClass === 'primary') corridor[road.idx] = 1;
   const cellCount = level.count;
   const cellOfRoad = Int32Array.from(level.road, (c, r) => (corridor[r] ? -1 : c));
-  const inFocus = detailTest(focus);
-  const cellTier = new Uint8Array(cellCount).fill(CELL);
-  for (const lane of compiled.lanes) {
-    const c = cellOfRoad[lane.road]!;
-    if (c >= 0 && cellTier[c] !== MICRO && lane.polyline.some(inFocus)) cellTier[c] = MICRO;
-  }
   const neighbours: Set<number>[] = Array.from({ length: cellCount }, () => new Set());
   for (const m of compiled.movements) {
     const a = cellOfRoad[compiled.lanes[m.fromLane]!.road]!;
@@ -123,19 +125,6 @@ export function cellTiers(
       neighbours[b]!.add(a);
     }
   }
-  let frontier = [...cellTier.keys()].filter((c) => cellTier[c] === MICRO);
-  for (let depth = 0; depth < params.ring; depth++) {
-    const next: number[] = [];
-    for (const c of frontier)
-      for (const d of [...neighbours[c]!].sort((x, y) => x - y))
-        if (cellTier[d] === CELL) {
-          cellTier[d] = QUEUE;
-          next.push(d);
-        }
-    frontier = next;
-  }
-  // The far field's rules decide which roads of the queue tier drive as queues.
-  const far = farRoads(compiled, focus);
   const airside = airsideBox(compiled);
   const byAirside = new Uint8Array(compiled.roads.length);
   if (airside)
@@ -150,11 +139,49 @@ export function cellTiers(
         )
       )
         byAirside[lane.road] = 1;
-  const tier = new Uint8Array(compiled.roads.length);
   const laneM = new Float64Array(cellCount);
   for (const road of compiled.roads) {
     const c = cellOfRoad[road.idx]!;
     if (c >= 0) laneM[c]! += road.lanes.length * road.lengthM;
+  }
+  return {
+    cellCount,
+    cellOfRoad,
+    neighbours: neighbours.map((set) => [...set].sort((x, y) => x - y)),
+    laneM,
+    byAirside,
+  };
+}
+
+export function cellTiers(
+  compiled: CompiledCity,
+  focus: DetailArea,
+  params: CellParams,
+  layout: CellLayout = cellLayout(compiled, params),
+): CellTiers {
+  const { cellCount, cellOfRoad, neighbours, laneM, byAirside } = layout;
+  const inFocus = detailTest(focus);
+  const cellTier = new Uint8Array(cellCount).fill(CELL);
+  for (const lane of compiled.lanes) {
+    const c = cellOfRoad[lane.road]!;
+    if (c >= 0 && cellTier[c] !== MICRO && lane.polyline.some(inFocus)) cellTier[c] = MICRO;
+  }
+  let frontier = [...cellTier.keys()].filter((c) => cellTier[c] === MICRO);
+  for (let depth = 0; depth < params.ring; depth++) {
+    const next: number[] = [];
+    for (const c of frontier)
+      for (const d of neighbours[c]!)
+        if (cellTier[d] === CELL) {
+          cellTier[d] = QUEUE;
+          next.push(d);
+        }
+    frontier = next;
+  }
+  // The far field's rules decide which roads of the queue tier drive as queues.
+  const far = farRoads(compiled, focus);
+  const tier = new Uint8Array(compiled.roads.length);
+  for (const road of compiled.roads) {
+    const c = cellOfRoad[road.idx]!;
     if (c < 0 && !params.corridorQueues) tier[road.idx] = MICRO;
     else if (c < 0 || cellTier[c] === QUEUE) tier[road.idx] = far[road.idx] ? QUEUE : MICRO;
     else if (cellTier[c] === CELL) tier[road.idx] = byAirside[road.idx] ? MICRO : CELL;

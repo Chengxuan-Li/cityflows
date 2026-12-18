@@ -3738,6 +3738,29 @@ The engine never applies a patch mid-step; the host handles the request between 
 and pauses nothing. `restart` after a patch reloads the latest patched compiled city with the
 original trips and seed.
 
+Traffic cells (docs/decisions/2026-12-17-traffic-cells.md; `SimParams.farField: 'cells'`, off by
+default, `SimParams.cells?: Partial<CellParams>` in code only; the load input's optional
+`cellsCalibration`). Phase 2 put the roads round the focus in tiers: micro (lanes), queue (point
+queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers follow the focus:
+- `setFocus(bounds)` re-runs the tiers (`cellTiers` on the run's `cellLayout`) for the union of the
+  new focus and the focuses set in the last `CellParams.dwellS` (default 60 simulated seconds), so a
+  cell the focus leaves keeps its finer tier that long; null puts every cell in the focus. A record
+  of a cell leaving the cell tier goes back to its road at once, at its route step and as far along
+  as the free-flow time it has gone there (at the road's end, standing, when due at its exit): into
+  the road's queue where the car drives it queued, else onto a lane of it with room (none: it stays
+  a record and is tried again each step). A car on
+  the lanes or in a queue keeps its road and takes the next road's tier at its end. No car, trip,
+  person or parking space changes across a change of tier.
+- `warmUp(untilS, progress?)` runs to `untilS` with no cell micro (the corridor as queues, every
+  cell at the cell tier, a trip's first and last roads in the lanes), then turns the focus's cells
+  micro: opening at a later time. Without cells it simply runs. The page opens a place so with
+  `?cells` (cells on, with the place's calibration file) and `?at=H:MM`. The host takes it as `{ type:
+  'warmUp'; untilS }` (its play loop starts again from the time reached) and reports
+  `{ type: 'warmProgress'; timeS }` events every simulated minute.
+- `probe()` (benches and tests, read only) also gives each car's queue road and record cell and how
+  many lane or movement lists hold it; `cellCounts()` the tier changes and hand-backs.
+- `patch` throws with cells (edits are phase 5).
+
 ## 9. Demand
 
 Lives in `src/demand`. Population is persistent and saved with the project; trips are
