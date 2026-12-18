@@ -38,9 +38,9 @@ import { waterwayWidthM } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { MinHeap } from '../routing/heap';
 import { footbridgeSize, isFootbridge } from './footbridges';
-import { createTerrain } from './terrain';
+import { createTerrain, type Terrain } from './terrain';
 import { walkLevels } from './walk';
-import { waterLevels } from './water';
+import { terrainWater, waterLevels } from './water';
 
 const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
 
@@ -145,7 +145,8 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
   const roads = profiles.roads.map((road): RoadHeight => ({ ...road }));
   const walks: (Float64Array | undefined)[] = [];
   const features = source.context?.features ?? [];
-  const water = waterUnder(features, !source.terrain);
+  const terrain = createTerrain(source.terrain, source.context?.features);
+  const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
   const clearance = profileBridges(city, features, water, roads, nodes, walks);
   const bankPaths = profileBankPaths(city, source, water, roads, walks);
   const dipped = new Set(bankPaths.dipped);
@@ -158,7 +159,6 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     const road = l.road ?? (l.kind === 'crossing' ? l.crossing?.road : undefined);
     return road !== undefined && !!roads[road]!.lift;
   };
-  const terrain = createTerrain(source.terrain, source.context?.features);
   if (source.terrain) {
     for (const road of city.roads) {
       const height = roads[road.idx]!;
@@ -672,10 +672,17 @@ export interface WaterUnder {
 /**
  * TASK-518: the water under a point. The water bodies are TASK-488's (areas and waterway ribbons
  * united, islands left out), at their level, or at the bank where the view keeps the water at ground
- * level (on terrain). The clearance is that of the nearest waterway line in the body
- * (`navigationClearanceM`); a body no waterway runs through (a dock, a lake) takes a small craft's.
+ * level. On `terrain` the level is the drawn water's (`terrainWater`) above the ground there, so a
+ * bridge clears the water wherever it lies; a bank path keeps to the ground. The clearance is that
+ * of the nearest waterway line in the body (`navigationClearanceM`); a body no waterway runs
+ * through (a dock, a lake) takes a small craft's.
  */
-export function waterUnder(features: readonly ContextFeature[], lowered: boolean) {
+export function waterUnder(
+  features: readonly ContextFeature[],
+  lowered: boolean,
+  terrain?: Terrain,
+) {
+  const onTerrain = terrain && terrainWater(features, terrain);
   const lines = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
       f.kind === 'line' && f.class === 'waterway',
@@ -737,7 +744,14 @@ export function waterUnder(features: readonly ContextFeature[], lowered: boolean
           clearanceM = navigationClearanceM(w);
         }
       }
-      return { levelM: lowered ? b.y : 0, clearanceM };
+      return {
+        levelM: onTerrain
+          ? (onTerrain.levelAt(p) ?? terrain.groundAt(p.x, p.y)) - terrain.groundAt(p.x, p.y)
+          : lowered
+            ? b.y
+            : 0,
+        clearanceM,
+      };
     }
     return undefined;
   };

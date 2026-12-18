@@ -1,7 +1,8 @@
 import { expect, test } from 'vitest';
 import { Color, DoubleSide, Mesh, MeshBasicMaterial, Raycaster, Vector3 } from 'three';
-import { style } from '../../src/render/style';
+import { mapPalettes, style } from '../../src/render/style';
 import { createTerrain, groundMesh } from '../../src/render3d/terrain';
+import { buildWater } from '../../src/render3d/water';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
 import type { ContextFeature } from '../../src/schema';
 
@@ -38,15 +39,20 @@ for (const kind of ['building', 'water', 'canopy'] as const)
     const ground = groundMesh(terrain, { minX: 0, minY: 0, maxX: 20, maxY: 20 });
     const coloured = buildTerrainGround(ground, [feature]);
     const material = new MeshBasicMaterial({ side: DoubleSide });
+    // Water is cut from the ground; its banks and surface (water.ts) close the hole.
+    const water =
+      kind === 'water' ? buildWater({}, [feature], mapPalettes.light, [], terrain) : undefined;
     for (const geometry of [ground, coloured.opaque]) {
       const mesh = new Mesh(geometry, material);
+      const meshes = water ? [mesh, water.body] : [mesh];
       for (let x = 1; x < 20; x += 0.7)
         for (let y = 1; y < 20; y += 0.7)
           expect(
-            new Raycaster(new Vector3(x, 100, y), new Vector3(0, -1, 0)).intersectObject(mesh)
+            new Raycaster(new Vector3(x, 100, y), new Vector3(0, -1, 0)).intersectObjects(meshes)
               .length,
             `vertical hole at ${x},${y}`,
           ).toBeGreaterThan(0);
+      if (water) continue;
       for (const boundary of feature.rings)
         for (let i = 1; i < boundary.length; i++) {
           const a = boundary[i - 1]!,
@@ -74,6 +80,7 @@ for (const kind of ['building', 'water', 'canopy'] as const)
     ground.dispose();
     coloured.opaque.dispose();
     coloured.transparent.dispose();
+    water?.body.geometry.dispose();
   });
 
 test('V109 details have tagged facade colours, level bands and clear canopy undersides', () => {

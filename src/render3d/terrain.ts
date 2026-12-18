@@ -6,12 +6,21 @@ import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema/city';
 import type { Bounds } from '../render/camera';
+import { waterBodies } from './water';
 
 export interface Terrain {
   grid: City['terrain'];
   groundAt(x: number, y: number): number;
   surfaceAt(x: number, y: number): number;
-  patches: { rings: Vec2[][]; level: number; bounds: Bounds; building: boolean }[];
+  patches: {
+    rings: Vec2[][];
+    level: number;
+    bounds: Bounds;
+    building: boolean;
+    /** Water (water.ts `waterBodies`): cut from the ground with no floor or sides, which
+     * `buildWater` draws. */
+    water?: boolean;
+  }[];
   patchAreas?: PreparedAreas;
 }
 
@@ -175,9 +184,9 @@ export function createTerrain(
     const h = node(col + 1, row + 1);
     return h + (node(col, row + 1) - h) * (1 - dx) + (node(col + 1, row) - h) * (1 - dy);
   };
-  const patches = grid
+  const patches: Terrain['patches'] = grid
     ? features.flatMap((feature) =>
-        feature.kind === 'area' && (feature.class === 'water' || feature.class === 'building')
+        feature.kind === 'area' && feature.class === 'building'
           ? [
               {
                 rings: feature.rings.map((ring, i) =>
@@ -191,6 +200,15 @@ export function createTerrain(
           : [],
       )
     : [];
+  if (grid)
+    for (const { outer, holes } of waterBodies(features))
+      patches.push({
+        rings: [outer, ...holes],
+        level: 0,
+        bounds: ringBounds(outer),
+        building: false,
+        water: true,
+      });
   const terrain: Terrain = { grid, groundAt, surfaceAt, patches };
   if (patches.length) {
     for (const area of patches) area.level = lowestGround(area.rings, terrain, area.building);
@@ -703,6 +721,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     ];
     for (const id of patches) {
       const area = terrain.patches[id]!;
+      if (area.water) continue;
       const rings = booleanOpD(ClipType.Intersection, area.rings, [rectangle], FillRule.EvenOdd, 5);
       for (const triangle of triangulate(rings))
         for (const p of triangle.reverse()) positions.push(p.x, area.level + offset, p.y);
@@ -729,7 +748,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     Math.min(last, Math.floor((Math.max(u, v) - origin) / grid.cellM) + 1),
   ];
   for (const patch of patches.map((id) => terrain.patches[id]!))
-    for (const ring of patch.rings)
+    for (const ring of patch.water ? [] : patch.rings)
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i]!,
           b = ring[(i + 1) % ring.length]!;
@@ -871,6 +890,7 @@ export function drape(
       const centre = centreOf(triangle);
       for (const id of nearby) {
         const area = terrain.patches[id]!;
+        if (area.water) continue;
         // A patch no edge touches holds the whole triangle or none of it.
         const rings = crossing!.has(id)
           ? booleanOpD(ClipType.Intersection, [triangle], area.rings, FillRule.EvenOdd, 5)
