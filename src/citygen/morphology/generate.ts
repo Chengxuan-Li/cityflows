@@ -185,10 +185,61 @@ export function generatedXml(g: Generated): string {
       if (id === undefined) at.set(key, (id = node(p)));
       return id;
     };
-    for (const b of g.buildings) {
-      const refs = b.ring.map(shared);
-      way([...refs, refs[0]!], b.tags);
+    for (const [k, ring] of partyWalls(g.buildings.map((b) => b.ring)).entries()) {
+      const refs = ring.map(shared);
+      way([...refs, refs[0]!], g.buildings[k]!.tags);
     }
   } else for (const b of g.buildings) way(ring(b.ring), b.tags);
   return writeOsm({ nodes, ways, bounds: g.bounds, options: { country: g.country } });
+}
+
+/**
+ * TASK-566: rings that share a wall share its nodes, as OSM maps a row: a corner of one building on
+ * another's side (a house stepped back from its neighbour, a deeper one beside it) becomes a node of
+ * that side too, so the walls are one line wherever two buildings meet.
+ */
+function partyWalls(rings: Point[][]): Point[][] {
+  const CELL = 8,
+    EPS = 0.01;
+  const grid = new Map<string, { p: Point; ring: number }[]>();
+  const key = (x: number, y: number) => `${Math.floor(x / CELL)},${Math.floor(y / CELL)}`;
+  for (const [ring, r] of rings.entries())
+    for (const p of r) {
+      const k = key(p.x, p.y);
+      grid.set(k, [...(grid.get(k) ?? []), { p, ring }]);
+    }
+  return rings.map((r, ring) => {
+    const out: Point[] = [];
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i]!,
+        b = r[(i + 1) % r.length]!;
+      out.push(a);
+      const d = { x: b.x - a.x, y: b.y - a.y };
+      const l2 = d.x * d.x + d.y * d.y;
+      if (l2 < EPS * EPS) continue;
+      const on: { t: number; p: Point }[] = [];
+      for (
+        let cx = Math.floor((Math.min(a.x, b.x) - EPS) / CELL);
+        cx <= Math.floor((Math.max(a.x, b.x) + EPS) / CELL);
+        cx++
+      )
+        for (
+          let cy = Math.floor((Math.min(a.y, b.y) - EPS) / CELL);
+          cy <= Math.floor((Math.max(a.y, b.y) + EPS) / CELL);
+          cy++
+        )
+          for (const v of grid.get(`${cx},${cy}`) ?? []) {
+            if (v.ring === ring) continue;
+            const t = ((v.p.x - a.x) * d.x + (v.p.y - a.y) * d.y) / l2;
+            const off = Math.abs((v.p.x - a.x) * d.y - (v.p.y - a.y) * d.x) / Math.sqrt(l2);
+            const along = t * Math.sqrt(l2);
+            if (off < EPS && along > EPS && along < Math.sqrt(l2) - EPS) on.push({ t, p: v.p });
+          }
+      on.sort((x, y) => x.t - y.t);
+      for (const v of on)
+        if (!out.length || Math.abs(out.at(-1)!.x - v.p.x) + Math.abs(out.at(-1)!.y - v.p.y) > EPS)
+          out.push(v.p);
+    }
+    return out;
+  });
 }
