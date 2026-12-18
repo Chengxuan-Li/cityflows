@@ -316,7 +316,9 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   // a ground-level tree would grow through a deck (seen in 3D at the TASK-105 merge).
   const { nodeGrades, roadGrades } = cityGrades(city);
   let visited = 0;
-  for (const road of [...city.roads].sort((a, b) => a.id.localeCompare(b.id))) {
+  // TASK-565: a city whose street trees are all mapped (a generated town) gets none of ours.
+  const streets = source.context?.streetTrees === 'mapped' ? [] : city.roads;
+  for (const road of [...streets].sort((a, b) => a.id.localeCompare(b.id))) {
     if (++visited % 20 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;

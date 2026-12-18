@@ -609,7 +609,7 @@ function stripFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
 export const gated: Morphology = {
   id: 'gated',
   name: 'Asian estates',
-  country: 'de',
+  country: 'sg',
   sizeM: 600,
   reference: {
     blockM:
