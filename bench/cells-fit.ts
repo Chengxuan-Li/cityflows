@@ -29,7 +29,7 @@ import { FROM_DEPARTURE, ROW, TO_ARRIVAL, ENDED_OTHERWISE } from './cells-trace'
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/cells-fit.ts --reference a.accuracy.json,b.accuracy.json [--place luebeck-region]
 //     [--bins 8] [--per-bin 60] [--min 400] [--min-ff 5] [--exit-queue 1] [--exit-bins 4]
-//     [--exit-quantile 1] [--generic-quantile 0.75] --out calibration.json
+//     [--exit-quantile 1] [--exit-peak 1] [--generic-quantile 0.75] --out calibration.json
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -46,6 +46,8 @@ const exitQueue = Number(option('exit-queue') ?? 1);
 const exitBins = Number(option('exit-bins') ?? 4);
 const exitQuantile = Number(option('exit-quantile') ?? 1);
 const genericQuantile = Number(option('generic-quantile') ?? 0.75);
+// A queued exit road of a cell at its --exit-quantile alone (0), or not below its busiest bin (1).
+const exitPeak = Number(option('exit-peak') ?? 1);
 const out = option('out');
 if (!files.length || !out) throw new Error('Usage: cells-fit.ts --reference <files> --out <file>');
 const log = (line: string) => console.info(line);
@@ -181,7 +183,8 @@ byCell.forEach((points, c) => {
 // The roads' discharge: each road's flow (all its ways) in the 5-minute bins with at least
 // --exit-queue cars a lane stopped near its end on average (`queuesBy5Min`), over every reference.
 // A road with --exit-bins such bins lets out the --exit-quantile of those flows, and not less than
-// the most it let out in any bin (the cells' exits and the queue tier's roads). A cell's exit road
+// the most it let out in any bin (the cells' exits and the queue tier's roads; with --exit-peak 0 a
+// cell's exit road takes the quantile alone, the generic rate below the busiest). A cell's exit road
 // without, quiet (its flow was its demand, not what it can let out), takes the --generic-quantile
 // a lane of the cut roads with, by the control at its end, or the most it let out if more.
 const cut = new Uint8Array(compiled.roads.length);
@@ -222,7 +225,7 @@ const isSignal = (r: number) => compiled.nodes[compiled.roads[r]!.to]?.control =
 const perLane = (signal: boolean) =>
   queuedRoads.flatMap((r) =>
     cut[r] && isSignal(r) === signal
-      ? [quantile(queuedFlows.get(r)!, exitQuantile) / lanesOf(r)]
+      ? [quantile(queuedFlows.get(r)!, exitPeak ? exitQuantile : 1) / lanesOf(r)]
       : [],
   );
 const exitGeneric: [number, number] = [
@@ -238,12 +241,33 @@ for (let r = 0; r < cut.length; r++) {
   const own = queued
     ? quantile(flows, exitQuantile)
     : exitGeneric[isSignal(r) ? 0 : 1] * lanesOf(r);
-  const vph = Math.round(Math.max(own, peakFlow[r]!));
+  const held = queued && cut[r] && tiers.cellOfRoad[r]! >= 0 && !exitPeak;
+  const vph = Math.round(held ? own : Math.max(own, peakFlow[r]!));
   // (A quiet exit at its generic capacity needs no entry.)
   if (!queued && vph === Math.round(own)) continue;
   exitRoads.push(r);
   exitVph.push(vph);
 }
+// The queue tier's discharge (`CellParams.queueDischarge`): a queued road's mean flow in its
+// queued bins over the most it let out, by road kind (in a cell or on the corridor) and control.
+const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length;
+for (const corridor of [false, true])
+  for (const signal of [true, false]) {
+    const kind = queuedRoads.filter(
+      (r) => tiers.cellOfRoad[r]! < 0 === corridor && isSignal(r) === signal && peakFlow[r]! > 0,
+    );
+    const shares = (of: (flows: number[]) => number) =>
+      kind.map((r) => of(queuedFlows.get(r)!) / peakFlow[r]!);
+    for (const [name, of] of [
+      ['mean', mean],
+      ['median', (flows: number[]) => quantile(flows, 0.5)],
+    ] as const) {
+      const values = shares(of);
+      log(
+        `queue share (${name} queued flow / most) ${corridor ? 'corridor' : 'cell roads'} ${signal ? 'signal' : 'other'}: ${values.length} roads, quartiles ${[0.25, 0.5, 0.75].map((q) => quantile(values, q).toFixed(3)).join(' ')}, mean ${mean(values).toFixed(3)}`,
+      );
+    }
+  }
 let cutRoads = 0;
 for (const c of cut) cutRoads += c;
 log(

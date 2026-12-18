@@ -2132,6 +2132,7 @@ function createRun({
       }
     }
     ff.queues.step(timeS, dtS, (id, road) => {
+      if (cells && rerouter.takeDue(id)) reconsiderAt(id, vehicles.routeStep[id]!);
       const route = vehicles.route[id]!;
       const step = vehicles.routeStep[id]!;
       const movement = compiled.movements[route.movements[step]!]!;
@@ -2257,7 +2258,7 @@ function createRun({
     }
     for (const id of model.due(timeS, dueRecords)) {
       advanceRecord(id, timeS, true);
-      if (rerouteSample(id, timeS)) reconsiderAtExit(id);
+      if (rerouter.takeDue(id)) reconsiderAt(id, model.endStep[id]!);
       const route = vehicles.route[id]!;
       const end = model.endStep[id]!;
       const road = route.roads[end]!;
@@ -2268,19 +2269,20 @@ function createRun({
     );
   }
 
-  /** Traffic cells: a record due out of its cell (one in `rerouteShare`, as the cars on lanes at
-   * an update) takes the reroute check from the road after its exit: the way it leaves the cell
-   * stays, the rest of its route may change (with the rerouter's hysteresis, from the road's first
-   * lane its movement reaches). */
-  function reconsiderAtExit(id: number) {
-    const model = cells!;
+  /** Traffic cells: a car off the lanes whose reroute check fell due while it was a record of its
+   * cell or queued (`rerouter.takeDue`, as the cars on lanes: one update in `rerouteShare`) takes
+   * it where its route can change: a record due out of its cell, a queued car at its road's end.
+   * Its road `end` and the movement off it stay; the rest of its route may change (with the
+   * rerouter's hysteresis and the router's own weighing, from the next road's first lane that
+   * movement reaches). */
+  function reconsiderAt(id: number, end: number) {
     const route = vehicles.route[id]!;
-    const end = model.endStep[id]!;
     if (end + 2 >= route.roads.length) return;
     const lane = compiled.movements[route.movements[end]!]!.toLane;
     const request = vehicleRouteRequest(vehicles, params, id, lane, 0);
     const boundS =
-      (1 - params.rerouteHysteresis) * remainingRouteCost(compiled, costs, request, route, end + 1);
+      (1 - params.rerouteHysteresis) *
+      (provider.remainingCost ?? remainingRouteCost)(compiled, costs, request, route, end + 1);
     const result = provider.route(compiled, costs, request, boundS);
     if (!result.ok || result.route.costS >= boundS) return;
     const next = result.route;
@@ -2296,8 +2298,9 @@ function createRun({
       costS: next.costS,
     };
     vehicles.routeStep[id] = 0;
-    model.renumber(id, 0);
+    if (cells!.cell[id] !== -1) cells!.renumber(id, 0);
     routeReasons[id] = 'congestion';
+    rerouter.replanned(id);
     cellReroutes++;
   }
 

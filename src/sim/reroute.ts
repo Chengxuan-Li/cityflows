@@ -44,6 +44,9 @@ export function createRerouter(
   // Traffic cells (phase 1): the overlay router weighs a route as its own routes are weighed.
   const remaining = provider.remainingCost ?? remainingRouteCost;
   const replans = new Uint32Array(vehicles.count);
+  // Traffic cells (phase 2c): a car off the lanes (a record of its cell, a queued car) whose check
+  // falls due is marked here and takes it where its route can change (`takeDue`).
+  const pending = sample ? new Uint8Array(vehicles.count) : undefined;
   const nextCheck = new Float64Array(vehicles.count).fill(Infinity);
   // Min-heap of pending checks keyed by (nextCheck, id). A vehicle holds at most one entry
   // from `start` until it is popped; it is re-queued after each check while it may still
@@ -157,6 +160,16 @@ export function createRerouter(
       nextCheck[id] = timeS + params.rerouteIntervalS * phase;
       push(id);
     },
+    /** Traffic cells: whether the car off the lanes has a check due (it is then taken). */
+    takeDue(id: number) {
+      if (!pending?.[id]) return false;
+      pending[id] = 0;
+      return replans[id]! < params.maxReplans && !edits.has(id);
+    },
+    /** Traffic cells: a car off the lanes switched routes at its check. */
+    replanned(id: number) {
+      replans[id] = replans[id]! + 1;
+    },
     update(timeS: number, switched: (id: number) => void) {
       due.length = 0;
       for (let i = 0; i < deferred.length;) {
@@ -181,6 +194,10 @@ export function createRerouter(
         push(id);
         if (edits.has(id) || (sample && !sample(id, timeS))) continue;
         const lane = compiled.lanes[vehicles.lane[id]!];
+        if (!lane && pending) {
+          pending[id] = 1;
+          continue;
+        }
         if (
           !lane ||
           compiled.roads[lane.road]!.group !== undefined ||
