@@ -1172,6 +1172,9 @@ export class Scene3D {
     put(cover?.tufts, 'surroundings');
     put(cover?.blooms, 'marking');
     put(cover?.bushes, 'tree');
+    // The greenery's shrubs too; its flower beds keep their colour.
+    for (const o of this.styleExtras?.plants.group.children ?? [])
+      if (o.name.startsWith('shrub-')) put(o, 'tree');
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
     put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
@@ -1292,6 +1295,7 @@ export class Scene3D {
         ...(extras?.groves && {
           shrub: (u: number) => modelShrub(season, u),
           hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+          leafy: true,
         }),
       });
       const group = new Group().add(roofs.group, plants.group);

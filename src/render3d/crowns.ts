@@ -228,7 +228,7 @@ export function leafy<M extends Material>(
                         mix(cfLeafHash(cfI + vec3(0, 1, 0)), cfLeafHash(cfI + vec3(1, 1, 0)), cfF.x), cfF.y),
                     mix(mix(cfLeafHash(cfI + vec3(0, 0, 1)), cfLeafHash(cfI + vec3(1, 0, 1)), cfF.x),
                         mix(cfLeafHash(cfI + vec3(0, 1, 1)), cfLeafHash(cfI + vec3(1, 1, 1)), cfF.x), cfF.y), cfF.z);
-    transformed += cfD * (cfN - 0.45) * 0.3 * vec3(1.0, 0.45, 1.0);
+    transformed += cfD * (cfN - 0.45) * 0.2 * vec3(1.0, 0.45, 1.0);
   }`
       : ''
   }

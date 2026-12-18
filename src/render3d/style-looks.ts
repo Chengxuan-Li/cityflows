@@ -1787,39 +1787,46 @@ const darkBelow = 0.08;
 /** The model city's leaves on the trees that carry their seed (crowns.ts `leafy`), after `tree`'s
  * `tl`, `rich` and `green`. Each tree takes a green on an axis from yellow-green through the
  * palette's leaf green to blue-green, by its own hash and by a stand-sized noise, so neighbours
- * differ and a wood has patches; conifers take a darker, bluer band. The crown is drawn as leaf
- * clumps: cells about half a crown radius across, each lit as one dab by its direction from the
- * crown's middle, lighter and yellower toward the sun, with a dark seam between clumps. The clumps
- * fade out where a cell is a pixel or less, so far crowns do not crawl. */
+ * differ and a wood has patches; conifers take a darker green band. The crown is lit as one
+ * rounded volume, darker underneath and warm on top, with fine flakes of leaves painted over it,
+ * lighter and yellower toward the sun. */
 const modelLeaves = (p: Palette) => `{
   float axis = clamp(0.5 * vCfTree.w + 0.75 * cfNoise(vCfTree.xz / 140.0) - 0.12, 0.0, 1.0);
   vec3 leaf = CF_LEAF_NEEDLE == 1
-    ? mix(vec3(0.17, 0.33, 0.24), vec3(0.24, 0.42, 0.36), axis)
+    ? mix(vec3(0.14, 0.34, 0.19), vec3(0.2, 0.43, 0.3), axis)
     : axis < 0.5 ? mix(vec3(0.60, 0.70, 0.25), ${vec(p.tree)}, axis * 2.0)
                  : mix(${vec(p.tree)}, vec3(0.22, 0.47, 0.37), axis * 2.0 - 1.0);
-  float cell = max(vCfSize.x, 0.5) * 0.32;
-  vec3 lp = (wp - vCfTree.xyz) / cell;
+  // The crown as one painted volume, as the references paint a tree: lit by the direction from
+  // an egg round the crown's middle rather than by its lobes, so it reads as one rounded mass,
+  // darker underneath and warm on top.
+  float tall = max(vCfSize.y, 1.0), wide = max(vCfSize.x, 0.5);
+  float hf = clamp((wp.y - vCfTree.y) / tall, 0.0, 1.0);
+  vec3 rel = (wp - vCfTree.xyz - vec3(0.0, 0.62 * tall, 0.0)) / vec3(wide * 1.3, 0.38 * tall, wide * 1.3);
+  vec3 form = normalize(0.45 * sw + normalize(rel + vec3(0.0, 0.2, 0.0)));
+  // Over it, fine flakes of leaves (cells about a seventh of the crown's radius), each a dab of
+  // its own tilt and tone; they fade where a cell is a pixel or less, so far crowns do not crawl.
+  float cell = wide * 0.15;
+  vec3 lp = (wp - vCfTree.xyz) / cell + vCfTree.w * 31.0;
   float gap;
-  vec4 clump = cfLeafCell(lp + vCfTree.w * 31.0, gap);
-  vec3 middle = vec3(0.0, vCfSize.y * 0.66 / cell, 0.0) + vCfTree.w * 31.0;
-  vec3 out_ = normalize(clump.xyz - middle + vec3(0.0, 0.35, 0.0));
-  // Each clump is a little dome: its normal leans from the crown's out toward the point's place
-  // on the dome, so a clump is lit on its sunward side and dark in the crevices round it.
-  vec3 bump = lp + vCfTree.w * 31.0 - clump.xyz;
-  float rim = smoothstep(0.25, 0.75, length(bump));
-  vec3 dab = normalize(0.35 * sw + 0.45 * out_ + 0.8 * normalize(bump + 1e-4) * rim);
-  float dabNdl = dot(normalize((viewMatrix * vec4(dab, 0.0)).xyz), styleSunView);
+  vec4 flake = cfLeafCell(lp, gap);
+  vec3 bump = lp - flake.xyz;
+  float rim = smoothstep(0.3, 0.8, length(bump));
   float detail = 1.0 - smoothstep(0.35, 0.9, length(fwidth(lp)));
-  ndl = mix(ndl, dabNdl, 0.75 * detail);
+  vec3 dab = normalize(form + (0.55 * normalize(bump + 1e-4) * rim + 0.5 * (flake.w - 0.5)) * detail);
+  float formNdl = dot(normalize((viewMatrix * vec4(form, 0.0)).xyz), styleSunView);
+  float dabNdl = dot(normalize((viewMatrix * vec4(dab, 0.0)).xyz), styleSunView);
+  float paintNdl = mix(formNdl, dabNdl, detail);
+  ndl = mix(ndl, paintNdl, 0.85);
   // A crown's own shadow is soft: the map's steps would stripe it.
-  shade = mix(shade, 1.0, 0.3 * detail);
-  // Sunlit clumps warm toward yellow, shaded ones cool toward blue-green, as painted foliage is.
-  float lit = smoothstep(-0.2, 0.7, dabNdl) * detail;
-  leaf *= mix(1.0, 0.9 + 0.2 * clump.w, detail);
-  leaf = mix(leaf * vec3(0.84, 0.96, 1.06), leaf * vec3(1.12, 1.07, 0.8), lit);
+  shade = mix(shade, 1.0, 0.3);
+  // Sunlit leaves warm toward yellow, shaded ones cool toward blue-green, as painted foliage is.
+  float lit = smoothstep(-0.3, 0.6, paintNdl);
+  leaf *= mix(0.58, 1.12, smoothstep(0.15, 0.95, hf));
+  leaf *= mix(1.0, 0.9 + 0.2 * flake.w, detail);
+  leaf = mix(leaf * vec3(0.82, 0.95, 1.08), leaf * vec3(1.15, 1.08, 0.76), lit);
   vec3 tone = leaf * (0.62 + 0.7 * tl);
   base = mix(rich, mix(vec3(dot(tone, vec3(0.3333))), tone, 1.15), 0.85 * green);
-  base *= 1.0 - 0.2 * detail * rim * rim;
+  base *= 1.0 - 0.07 * detail * rim * rim;
 }`;
 
 /** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,

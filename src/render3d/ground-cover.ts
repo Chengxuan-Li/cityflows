@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ClimateZone, Season } from '../render/lighting';
+import { leafy } from './crowns';
 import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
 import type { City } from '../schema';
 
@@ -290,7 +291,8 @@ export function* groundCoverParts(
     meshes.push(mesh);
     parts[key] = mesh;
   }
-  const shrubMaterial = new MeshLambertMaterial();
+  // Shrubs painted as the model city's crowns are: one leafy volume of fine flakes.
+  const shrubMaterial = leafy(new MeshLambertMaterial(), false, false);
   const shrubs = shrubMeshes(bushes, shrubMaterial);
   if (shrubs.meshes.length) {
     parts.bushes = new Group().add(...shrubs.meshes);

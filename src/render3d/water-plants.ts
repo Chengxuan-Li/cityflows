@@ -30,7 +30,7 @@ import type { WaterLevel } from './water';
 // bank. Where they grow comes from noise over the world, so a rebuild keeps them.
 
 /** Still water takes lily pads: a pond or a lake, not a river (a long, narrow body). */
-export function stillWater(ring: readonly Vec2[]) {
+function ringStats(ring: readonly Vec2[]) {
   let area = 0,
     perimeter = 0;
   ring.forEach((p, i) => {
@@ -38,7 +38,11 @@ export function stillWater(ring: readonly Vec2[]) {
     area += p.x * q.y - q.x * p.y;
     perimeter += Math.hypot(q.x - p.x, q.y - p.y);
   });
-  area = Math.abs(area) / 2;
+  return { area: Math.abs(area) / 2, perimeter };
+}
+
+export function stillWater(ring: readonly Vec2[]) {
+  const { area, perimeter } = ringStats(ring);
   // The perimeter squared over 4π times the area: 1 for a disc, about 3 for a pond with bays, tens
   // for a river.
   return area > 40 && area < 400_000 && (perimeter * perimeter) / (4 * Math.PI * area) < 9;
@@ -137,6 +141,10 @@ export function waterPlantSpots(
     const kind = waterKind(level, mapped);
     if (kind === 'none') continue;
     const still = kind === 'still';
+    // A willow wants a pond or a stream bank, not a garden pool; reeds a little water at least.
+    const { area } = ringStats(level.ring);
+    const willowWater = area > 400,
+      reedWater = area > 120;
     const surface = (p: Vec2) => level.levelAt?.(p.x, p.y) ?? level.y;
     for (const ring of [level.ring, ...(level.holes ?? [])])
       for (let i = 0; i < ring.length; i++) {
@@ -167,7 +175,7 @@ export function waterPlantSpots(
           // street, and not in town; and not under a pier.
           const soft =
             clear(at(-1.5, 0), 0.4) && (built?.(x0, y0) ?? 0) < 0.3 && !onDeck(at(0.5, 0));
-          if (soft && reedy > 0.5 && u() < 0.85) {
+          if (reedWater && soft && reedy > 0.5 && u() < 0.85) {
             const p = at(-0.4 + 1.6 * u(), (u() - 0.5) * step);
             const wet = inWater(level, p);
             spots.reeds.push({
@@ -208,7 +216,7 @@ export function waterPlantSpots(
           }
           // Weeping willows: on the bank, a few metres from the water, apart from each other.
           const willowy = valueNoise(x0 / 45 + 9.3, y0 / 45 + 2.1);
-          if (willowy > 0.48 && u() < 0.1) {
+          if (willowWater && willowy > 0.48 && u() < 0.1) {
             const p = at(-(2.5 + 2.5 * u()), 0);
             const cell = `${Math.floor(p.x / 9)},${Math.floor(p.y / 9)}`;
             if (willowCells.has(cell)) continue;

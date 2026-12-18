@@ -202,7 +202,7 @@ function conifer(kit: 'cone' | 'cypress') {
     const r = radius * (1 - t * taper);
     const h = (span / tiers) * 1.8;
     const y = bottom + t * span + h / 2;
-    const g = new ConeGeometry(r, h, 10, 1, true);
+    const g = new ConeGeometry(r, h, 16, 1, true);
     g.deleteAttribute('uv');
     g.rotateY(i * 1.3);
     g.translate(0, y, 0);
@@ -211,7 +211,7 @@ function conifer(kit: 'cone' | 'cypress') {
     for (let v = 0; v < pos.count; v++)
       if (pos.getY(v) < y - h / 4) {
         const a = Math.atan2(pos.getZ(v), pos.getX(v));
-        const bough = Math.sin(a * 5 + i * 1.7) * 0.5 + 0.5;
+        const bough = Math.sin(a * 7 + i * 1.7) * 0.5 + 0.5;
         const k = 0.88 + 0.26 * bough;
         pos.setX(v, pos.getX(v) * k);
         pos.setZ(v, pos.getZ(v) * k);

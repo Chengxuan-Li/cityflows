@@ -344,6 +344,12 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     noise (0.34 rather than 0.42), and a park's trees grow bigger the deeper in the grove they stand, crowns 5
     to 9 m and 8 to 17 m tall, so neighbours touch. Each park tree has up to three shrubs just outside its
     crown, more at a grove's thin edge than deep inside it. Trees on residential ground keep the old sizes.
+- **Painted crowns** (18 Dec, `modelLeaves`): a crown is lit as one rounded volume (its direction from an egg
+  round the crown's middle), darker underneath and warm on top, with fine flakes of leaves over it, about a
+  seventh of its radius, that fade where a flake is a pixel or less. Before, half-radius clumps each lit on
+  their own made a crown read as a heap of lumps. Conifers are a greener band, their whorls rounder.
+- **Shrubs as foliage:** the ground cover's and the greenery's shrubs take the crowns' painted leaves. The
+  greenery's flower beds become low leafy mounds dotted with blossoms of the bed's colour.
 - **Water plants** (`water-plants.ts`, model style, a scene extra, owner request of 18 Dec): a walk along every
   bank within 1.5 km of the target, a step every 1.3 m, places them by world noise, the same on every rebuild.
   - What grows depends on the water: still water (a pond, a lake, or an untagged body that is round enough)
@@ -355,7 +361,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     soft bank: the ground 1.5 m inland clear of roads, paths and piers, and not in town. Straw in winter.
   - **Weeping willows:** a short trunk, a low dome and a curtain of ridged, streaked strands down to a ragged
     hem, 2.5 to 5 m inland, at least 9 m apart, not in town, drawn with the crowns' painted leaves. Golden
-    twigs in winter.
+    twigs in winter. Only by water over 400 m² (reeds over 120 m²), so a garden pool takes neither.
   - All drawn as trees; willows and reeds cast shadows, and every plant shows in the water.
 - **Ground cover**, changed:
   - Tufts cover lawns and meadows evenly (a jittered 1.5 m grid, sparser in a dry climate), one colour with a
