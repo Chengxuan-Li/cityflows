@@ -538,107 +538,114 @@
     },
     "green.areaShare": { "lo": 0, "hi": 0.1082, "refs": { "paris-8e": 0.0082, "paris-17e": 0 } }
   },
-  "uk-terrace": {
+  "uk-terrace/leeds-back-to-back": {
     "block.areaM2.p50": {
       "lo": 3214.3456,
-      "hi": 19908.6213,
-      "refs": { "leeds-harehills": 4017.932, "london-walthamstow": 15926.897 }
+      "hi": 5022.415,
+      "refs": { "leeds-harehills": 4017.932 }
     },
-    "block.compactness.p50": {
-      "lo": 0.331,
-      "hi": 0.679,
-      "refs": { "leeds-harehills": 0.431, "london-walthamstow": 0.579 }
-    },
+    "block.compactness.p50": { "lo": 0.331, "hi": 0.531, "refs": { "leeds-harehills": 0.431 } },
     "street.blockLengthKmPerKm2": {
-      "lo": 15.8864,
+      "lo": 16.4528,
       "hi": 25.7075,
-      "refs": { "leeds-harehills": 20.566, "london-walthamstow": 19.858 }
+      "refs": { "leeds-harehills": 20.566 }
     },
-    "junction.perKm2": {
-      "lo": 102.32,
-      "hi": 239.7625,
-      "refs": { "leeds-harehills": 191.81, "london-walthamstow": 127.9 }
-    },
-    "junction.deadEndShare": {
-      "lo": 0.0351,
-      "hi": 0.3258,
-      "refs": { "leeds-harehills": 0.2258, "london-walthamstow": 0.1351 }
-    },
-    "junction.fourWayShare": {
-      "lo": 0,
-      "hi": 0.3708,
-      "refs": { "leeds-harehills": 0.2708, "london-walthamstow": 0.0938 }
-    },
+    "junction.perKm2": { "lo": 153.448, "hi": 239.7625, "refs": { "leeds-harehills": 191.81 } },
+    "junction.deadEndShare": { "lo": 0.1258, "hi": 0.3258, "refs": { "leeds-harehills": 0.2258 } },
+    "junction.fourWayShare": { "lo": 0.1708, "hi": 0.3708, "refs": { "leeds-harehills": 0.2708 } },
     "street.orientationOrder": {
-      "lo": 0.3923,
+      "lo": 0.5371,
       "hi": 0.7371,
-      "refs": { "leeds-harehills": 0.6371, "london-walthamstow": 0.4923 }
+      "refs": { "leeds-harehills": 0.6371 }
     },
-    "plot.areaM2.p50": {
-      "lo": 135.9632,
-      "hi": 226.1088,
-      "refs": { "leeds-harehills": 169.954, "london-walthamstow": 180.887 }
-    },
-    "plot.frontageM.p50": {
-      "lo": 4.4088,
-      "hi": 14.885,
-      "refs": { "leeds-harehills": 11.908, "london-walthamstow": 5.511 }
-    },
-    "plot.depthM.p50": {
-      "lo": 11.336,
-      "hi": 35.5625,
-      "refs": { "leeds-harehills": 14.17, "london-walthamstow": 28.45 }
-    },
-    "plot.coverage.p50": {
-      "lo": 0.233,
-      "hi": 0.434,
-      "refs": { "leeds-harehills": 0.333, "london-walthamstow": 0.334 }
-    },
+    "plot.areaM2.p50": { "lo": 135.9632, "hi": 212.4425, "refs": { "leeds-harehills": 169.954 } },
+    "plot.frontageM.p50": { "lo": 9.5264, "hi": 14.885, "refs": { "leeds-harehills": 11.908 } },
+    "plot.depthM.p50": { "lo": 11.336, "hi": 17.7125, "refs": { "leeds-harehills": 14.17 } },
+    "plot.coverage.p50": { "lo": 0.233, "hi": 0.433, "refs": { "leeds-harehills": 0.333 } },
     "building.footprintM2.p50": {
       "lo": 34.4624,
+      "hi": 53.8475,
+      "refs": { "leeds-harehills": 43.078 }
+    },
+    "building.shortSideM.p50": { "lo": 4.0424, "hi": 6.3163, "refs": { "leeds-harehills": 5.053 } },
+    "building.groundCoverage": { "lo": 0.097, "hi": 0.297, "refs": { "leeds-harehills": 0.197 } },
+    "building.attachedShare": { "lo": 0.8641, "hi": 1, "refs": { "leeds-harehills": 0.9641 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "leeds-harehills": 0 } },
+    "building.streetDistanceM.p50": {
+      "lo": 7.2488,
+      "hi": 11.3263,
+      "refs": { "leeds-harehills": 9.061 }
+    },
+    "parking.areaShare": { "lo": 0, "hi": 0.1736, "refs": { "leeds-harehills": 0.0736 } },
+    "tree.perKm2": {
+      "lo": 0,
+      "hi": 0,
+      "refs": { "leeds-harehills": 0 },
+      "unreliable": "Harehills maps no trees"
+    },
+    "green.areaShare": { "lo": 0.1413, "hi": 0.3413, "refs": { "leeds-harehills": 0.2413 } }
+  },
+  "uk-terrace": {
+    "block.areaM2.p50": {
+      "lo": 12741.5176,
+      "hi": 19908.6213,
+      "refs": { "london-walthamstow": 15926.897 }
+    },
+    "block.compactness.p50": { "lo": 0.479, "hi": 0.679, "refs": { "london-walthamstow": 0.579 } },
+    "street.blockLengthKmPerKm2": {
+      "lo": 15.8864,
+      "hi": 24.8225,
+      "refs": { "london-walthamstow": 19.858 }
+    },
+    "junction.perKm2": { "lo": 102.32, "hi": 159.875, "refs": { "london-walthamstow": 127.9 } },
+    "junction.deadEndShare": {
+      "lo": 0.0351,
+      "hi": 0.2351,
+      "refs": { "london-walthamstow": 0.1351 }
+    },
+    "junction.fourWayShare": { "lo": 0, "hi": 0.1938, "refs": { "london-walthamstow": 0.0938 } },
+    "street.orientationOrder": {
+      "lo": 0.3923,
+      "hi": 0.5923,
+      "refs": { "london-walthamstow": 0.4923 }
+    },
+    "plot.areaM2.p50": {
+      "lo": 144.7096,
+      "hi": 226.1088,
+      "refs": { "london-walthamstow": 180.887 }
+    },
+    "plot.frontageM.p50": { "lo": 4.4088, "hi": 6.8888, "refs": { "london-walthamstow": 5.511 } },
+    "plot.depthM.p50": { "lo": 22.76, "hi": 35.5625, "refs": { "london-walthamstow": 28.45 } },
+    "plot.coverage.p50": { "lo": 0.234, "hi": 0.434, "refs": { "london-walthamstow": 0.334 } },
+    "building.footprintM2.p50": {
+      "lo": 46.8104,
       "hi": 73.1413,
-      "refs": { "leeds-harehills": 43.078, "london-walthamstow": 58.513 }
+      "refs": { "london-walthamstow": 58.513 }
     },
     "building.shortSideM.p50": {
-      "lo": 4.0424,
+      "lo": 4.1784,
       "hi": 6.5287,
-      "refs": { "leeds-harehills": 5.053, "london-walthamstow": 5.223 }
+      "refs": { "london-walthamstow": 5.223 }
     },
     "building.groundCoverage": {
-      "lo": 0.097,
+      "lo": 0.174,
       "hi": 0.374,
-      "refs": { "leeds-harehills": 0.197, "london-walthamstow": 0.274 }
+      "refs": { "london-walthamstow": 0.274 }
     },
     "building.attachedShare": {
       "lo": 0.7751,
-      "hi": 1,
-      "refs": { "leeds-harehills": 0.9641, "london-walthamstow": 0.8751 }
+      "hi": 0.9751,
+      "refs": { "london-walthamstow": 0.8751 }
     },
-    "block.courtyardBlockShare": {
-      "lo": 0,
-      "hi": 0.1,
-      "refs": { "leeds-harehills": 0, "london-walthamstow": 0 }
-    },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "london-walthamstow": 0 } },
     "building.streetDistanceM.p50": {
       "lo": 7.16,
-      "hi": 11.3263,
-      "refs": { "leeds-harehills": 9.061, "london-walthamstow": 8.95 }
+      "hi": 11.1875,
+      "refs": { "london-walthamstow": 8.95 }
     },
-    "parking.areaShare": {
-      "lo": 0,
-      "hi": 0.1736,
-      "refs": { "leeds-harehills": 0.0736, "london-walthamstow": 0.0137 }
-    },
-    "tree.perKm2": {
-      "lo": 0,
-      "hi": 94.875,
-      "refs": { "leeds-harehills": 0, "london-walthamstow": 75.9 }
-    },
-    "green.areaShare": {
-      "lo": 0,
-      "hi": 0.3413,
-      "refs": { "leeds-harehills": 0.2413, "london-walthamstow": 0.0548 }
-    }
+    "parking.areaShare": { "lo": 0, "hi": 0.1137, "refs": { "london-walthamstow": 0.0137 } },
+    "tree.perKm2": { "lo": 60.72, "hi": 94.875, "refs": { "london-walthamstow": 75.9 } },
+    "green.areaShare": { "lo": 0, "hi": 0.1548, "refs": { "london-walthamstow": 0.0548 } }
   },
   "uk-postwar": {
     "block.areaM2.p50": {
@@ -955,103 +962,82 @@
   "japanese": {
     "block.areaM2.p50": {
       "lo": 2784.2184,
-      "hi": 12549.2713,
-      "refs": { "tokyo-suginami": 3480.273, "kyoto-nishijin": 10039.417 }
+      "hi": 4350.3413,
+      "refs": { "tokyo-suginami": 3480.273 }
     },
-    "block.compactness.p50": {
-      "lo": 0.429,
-      "hi": 0.776,
-      "refs": { "tokyo-suginami": 0.676, "kyoto-nishijin": 0.529 }
-    },
+    "block.compactness.p50": { "lo": 0.576, "hi": 0.776, "refs": { "tokyo-suginami": 0.676 } },
     "street.blockLengthKmPerKm2": {
-      "lo": 14.0272,
+      "lo": 19.4152,
       "hi": 30.3363,
-      "refs": { "tokyo-suginami": 24.269, "kyoto-nishijin": 17.534 }
+      "refs": { "tokyo-suginami": 24.269 }
     },
-    "junction.perKm2": {
-      "lo": 67.136,
-      "hi": 269.05,
-      "refs": { "tokyo-suginami": 215.24, "kyoto-nishijin": 83.92 }
-    },
-    "junction.deadEndShare": {
-      "lo": 0,
-      "hi": 0.2692,
-      "refs": { "tokyo-suginami": 0.1692, "kyoto-nishijin": 0.0455 }
-    },
-    "junction.fourWayShare": {
-      "lo": 0.0296,
-      "hi": 0.5762,
-      "refs": { "tokyo-suginami": 0.1296, "kyoto-nishijin": 0.4762 }
-    },
-    "street.orientationOrder": {
-      "lo": 0.1968,
-      "hi": 1,
-      "refs": { "tokyo-suginami": 0.2968, "kyoto-nishijin": 0.9564 }
-    },
-    "plot.areaM2.p50": {
-      "lo": 112.3256,
-      "hi": 220.2525,
-      "refs": { "tokyo-suginami": 176.202, "kyoto-nishijin": 140.407 }
-    },
-    "plot.frontageM.p50": {
-      "lo": 9.8488,
-      "hi": 18.4013,
-      "refs": { "tokyo-suginami": 14.721, "kyoto-nishijin": 12.311 }
-    },
-    "plot.depthM.p50": {
-      "lo": 10.4592,
-      "hi": 20.8263,
-      "refs": { "tokyo-suginami": 13.074, "kyoto-nishijin": 16.661 }
-    },
-    "plot.coverage.p50": {
-      "lo": 0.286,
-      "hi": 0.616,
-      "refs": { "tokyo-suginami": 0.386, "kyoto-nishijin": 0.516 }
-    },
+    "junction.perKm2": { "lo": 172.192, "hi": 269.05, "refs": { "tokyo-suginami": 215.24 } },
+    "junction.deadEndShare": { "lo": 0.0692, "hi": 0.2692, "refs": { "tokyo-suginami": 0.1692 } },
+    "junction.fourWayShare": { "lo": 0.0296, "hi": 0.2296, "refs": { "tokyo-suginami": 0.1296 } },
+    "street.orientationOrder": { "lo": 0.1968, "hi": 0.3968, "refs": { "tokyo-suginami": 0.2968 } },
+    "plot.areaM2.p50": { "lo": 140.9616, "hi": 220.2525, "refs": { "tokyo-suginami": 176.202 } },
+    "plot.frontageM.p50": { "lo": 11.7768, "hi": 18.4013, "refs": { "tokyo-suginami": 14.721 } },
+    "plot.depthM.p50": { "lo": 10.4592, "hi": 16.3425, "refs": { "tokyo-suginami": 13.074 } },
+    "plot.coverage.p50": { "lo": 0.286, "hi": 0.486, "refs": { "tokyo-suginami": 0.386 } },
     "building.footprintM2.p50": {
-      "lo": 45.3008,
+      "lo": 45.6088,
       "hi": 71.2638,
-      "refs": { "tokyo-suginami": 57.011, "kyoto-nishijin": 56.626 }
+      "refs": { "tokyo-suginami": 57.011 }
     },
-    "building.shortSideM.p50": {
-      "lo": 4.3744,
-      "hi": 7.9138,
-      "refs": { "tokyo-suginami": 6.331, "kyoto-nishijin": 5.468 }
-    },
-    "building.groundCoverage": {
-      "lo": 0.2808,
-      "hi": 0.5504,
-      "refs": { "tokyo-suginami": 0.3808, "kyoto-nishijin": 0.4504 }
-    },
-    "building.attachedShare": {
-      "lo": 0,
-      "hi": 0.5274,
-      "refs": { "tokyo-suginami": 0.0236, "kyoto-nishijin": 0.4274 }
-    },
-    "block.courtyardBlockShare": {
-      "lo": 0,
-      "hi": 0.1,
-      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 0 }
-    },
+    "building.shortSideM.p50": { "lo": 5.0648, "hi": 7.9138, "refs": { "tokyo-suginami": 6.331 } },
+    "building.groundCoverage": { "lo": 0.2808, "hi": 0.4808, "refs": { "tokyo-suginami": 0.3808 } },
+    "building.attachedShare": { "lo": 0, "hi": 0.1236, "refs": { "tokyo-suginami": 0.0236 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "tokyo-suginami": 0 } },
     "building.streetDistanceM.p50": {
       "lo": 6.264,
-      "hi": 16.1125,
-      "refs": { "tokyo-suginami": 7.83, "kyoto-nishijin": 12.89 }
+      "hi": 9.7875,
+      "refs": { "tokyo-suginami": 7.83 }
     },
-    "parking.areaShare": {
-      "lo": 0,
-      "hi": 0.1569,
-      "refs": { "tokyo-suginami": 0.0052, "kyoto-nishijin": 0.0569 }
-    },
+    "parking.areaShare": { "lo": 0, "hi": 0.1052, "refs": { "tokyo-suginami": 0.0052 } },
     "tree.perKm2": {
       "lo": 0,
-      "hi": 204.75,
-      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 163.8 }
+      "hi": 0,
+      "refs": { "tokyo-suginami": 0 },
+      "unreliable": "Suginami maps no trees"
     },
-    "green.areaShare": {
-      "lo": 0,
-      "hi": 0.1134,
-      "refs": { "tokyo-suginami": 0.0092, "kyoto-nishijin": 0.0134 }
-    }
+    "green.areaShare": { "lo": 0, "hi": 0.1092, "refs": { "tokyo-suginami": 0.0092 } }
+  },
+  "japanese/kyoto-machiya": {
+    "block.areaM2.p50": {
+      "lo": 8031.5336,
+      "hi": 12549.2713,
+      "refs": { "kyoto-nishijin": 10039.417 }
+    },
+    "block.compactness.p50": { "lo": 0.429, "hi": 0.629, "refs": { "kyoto-nishijin": 0.529 } },
+    "street.blockLengthKmPerKm2": {
+      "lo": 14.0272,
+      "hi": 21.9175,
+      "refs": { "kyoto-nishijin": 17.534 }
+    },
+    "junction.perKm2": { "lo": 67.136, "hi": 104.9, "refs": { "kyoto-nishijin": 83.92 } },
+    "junction.deadEndShare": { "lo": 0, "hi": 0.1455, "refs": { "kyoto-nishijin": 0.0455 } },
+    "junction.fourWayShare": { "lo": 0.3762, "hi": 0.5762, "refs": { "kyoto-nishijin": 0.4762 } },
+    "street.orientationOrder": { "lo": 0.8564, "hi": 1, "refs": { "kyoto-nishijin": 0.9564 } },
+    "plot.areaM2.p50": { "lo": 112.3256, "hi": 175.5088, "refs": { "kyoto-nishijin": 140.407 } },
+    "plot.frontageM.p50": { "lo": 9.8488, "hi": 15.3888, "refs": { "kyoto-nishijin": 12.311 } },
+    "plot.depthM.p50": { "lo": 13.3288, "hi": 20.8263, "refs": { "kyoto-nishijin": 16.661 } },
+    "plot.coverage.p50": { "lo": 0.416, "hi": 0.616, "refs": { "kyoto-nishijin": 0.516 } },
+    "building.footprintM2.p50": {
+      "lo": 45.3008,
+      "hi": 70.7825,
+      "refs": { "kyoto-nishijin": 56.626 }
+    },
+    "building.shortSideM.p50": { "lo": 4.3744, "hi": 6.835, "refs": { "kyoto-nishijin": 5.468 } },
+    "building.groundCoverage": { "lo": 0.3504, "hi": 0.5504, "refs": { "kyoto-nishijin": 0.4504 } },
+    "building.attachedShare": { "lo": 0.3274, "hi": 0.5274, "refs": { "kyoto-nishijin": 0.4274 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "kyoto-nishijin": 0 } },
+    "building.streetDistanceM.p50": {
+      "lo": 10.312,
+      "hi": 16.1125,
+      "refs": { "kyoto-nishijin": 12.89 }
+    },
+    "parking.areaShare": { "lo": 0, "hi": 0.1569, "refs": { "kyoto-nishijin": 0.0569 } },
+    "tree.perKm2": { "lo": 131.04, "hi": 204.75, "refs": { "kyoto-nishijin": 163.8 } },
+    "green.areaShare": { "lo": 0, "hi": 0.1134, "refs": { "kyoto-nishijin": 0.0134 } }
   }
 }

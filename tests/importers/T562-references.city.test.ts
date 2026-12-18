@@ -85,8 +85,14 @@ describe('T562 reference library', () => {
   );
 
   it('stores the target ranges of every morphology (and preset with its own) from its references', () => {
-    // TASK-557: the superblock's microdistrict preset has Moscow's ranges, apart from Barcelona's.
-    const keys = [...MORPHOLOGIES, 'superblock/microdistrict'];
+    // TASK-557: the superblock's microdistrict preset has Moscow's ranges, apart from Barcelona's;
+    // TASK-568: the Kyoto machiya preset Nishijin's, the Leeds back-to-back preset Harehills'.
+    const keys = [
+      ...MORPHOLOGIES,
+      'superblock/microdistrict',
+      'japanese/kyoto-machiya',
+      'uk-terrace/leeds-back-to-back',
+    ];
     expect(Object.keys(targets).sort()).toEqual(keys.sort());
     for (const m of keys) {
       const refs = Object.fromEntries(

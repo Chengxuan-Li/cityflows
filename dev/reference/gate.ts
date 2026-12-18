@@ -46,7 +46,10 @@ for (const run of runs) {
       sizeM,
       params: preset ? m.presets?.[preset] : undefined,
     });
-    const check = compareFingerprint(fp, targets[id]!);
+    // A preset with references of its own is checked against them (TASK-557's split targets,
+    // `<morphology>/<preset slug>`, as capture.ts reads them).
+    const slug = preset?.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+    const check = compareFingerprint(fp, targets[`${id}/${slug}`] ?? targets[id]!);
     const core = check.metrics.filter((x) => CORE_METRICS.includes(x.key));
     const ok = gatePasses(check);
     const ms = Math.round(performance.now() - started);

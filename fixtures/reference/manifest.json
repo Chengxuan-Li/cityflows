@@ -315,6 +315,7 @@
     {
       "id": "leeds-harehills",
       "morphology": "uk-terrace",
+      "targets": "uk-terrace/leeds-back-to-back",
       "place": "Harehills back-to-backs, Leeds, England",
       "sizeM": 500,
       "bbox": [-1.5213, 53.80625, -1.5137, 53.81075],
@@ -594,6 +595,7 @@
     {
       "id": "kyoto-nishijin",
       "morphology": "japanese",
+      "targets": "japanese/kyoto-machiya",
       "place": "Nishijin machiya fabric, Kamigyo, Kyoto, Japan",
       "sizeM": 500,
       "bbox": [135.74726, 35.02675, 135.75274, 35.03125],
