@@ -12,6 +12,13 @@ checked against its own targets, `<morphology>/<preset slug>`, when they exist, 
 overrides; needed to gate the Eixample against the superilla's targets). `parking-presets.ts` is unchanged:
 the parking shares stay in range (below).
 
+Extra file after merging main ab0af029 (565): `src/importers/osm/places.ts`. Three city tests crashed on
+the gated estate (T556 import, T561 greenery import, T565 access) in `layoutSnap`: a multi-storey car park's
+centre lay exactly the nearest distance from a lane along an axis, whose index box has no height, and the box
+search round the point at that distance rounded one ulp short and found nothing. The search reach is now the
+nearest distance plus 1e-6 m. The greenery's prediction (`greenery-ground.ts`) was not at fault. Gate after
+the merge: `gate-after-merge.txt` (gated, microdistrict, superilla and Eixample all pass, core 6/6).
+
 ## Moscow microdistrict (`superblock`, preset `Microdistrict`)
 
 Reference: Cheryomushki (fixtures/reference, `moscow-cheryomushki`): 169 buildings a km², footprint p50 662 m²,
