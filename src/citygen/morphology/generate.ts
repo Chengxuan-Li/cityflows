@@ -26,9 +26,10 @@ import { MIN_BUILDING_WIDTH_M } from './footprints';
  * TASK-556: one run of the morphology pipeline (`types.ts`), and its OSM XML.
  *
  * Streets → blocks (the faces of the street graph and their lot lines) → plots → footprints →
- * parking → greenery → styles. Every stage draws from a random stream of its own, derived from the
+ * parking → styles → greenery. Every stage draws from a random stream of its own, derived from the
  * seed and the stage's name, so the same options give the same layout; the styles draw from the
- * style seed alone.
+ * style seed alone. Greenery reads the styles' uses and levels, as the importer does (TASK-565),
+ * so a style reroll may move a tree off an entrance.
  */
 
 /** Faces smaller than this hold no plot (a roundabout's island, a sliver between two streets). */
@@ -83,11 +84,14 @@ export function generate(options: GenerateOptions): Generated {
     }
   const layout: Layout = { network, blocks, plots, buildings, yards };
   const parking = m.build.parking.flatMap((form) => PARKING[form](ctx, layout));
-  const greenery = m.build.greenery.flatMap((form) => GREENERY[form](ctx, layout));
   const styled: Footprint[] = buildings.map((b) => ({
     ...b,
     tags: styleTags(b, m.styles, options.styleWeights, params, options.styleSeed),
   }));
+  // TASK-565: greenery reads the styles' uses and levels, as the importer does, to keep trees
+  // off the entrances it will make (`importerPlaces`).
+  const planted: Layout = { ...layout, buildings: styled };
+  const greenery = m.build.greenery.flatMap((form) => GREENERY[form](ctx, planted));
   const half = sizeM / 2 + 40;
   return {
     options: { ...options, sizeM, params },

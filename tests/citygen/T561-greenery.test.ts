@@ -12,10 +12,10 @@ import {
   signedArea,
   type Point,
 } from '../../src/citygen/morphology/geometry';
-import { GREENERY } from '../../src/citygen/morphology/greenery';
+import { BUILDING_MARGIN_M, GREENERY } from '../../src/citygen/morphology/greenery';
 import { JUNCTION_CLEAR_M, kerbM } from '../../src/citygen/morphology/greenery-ground';
 import { PROFILES, SPECIES } from '../../src/citygen/morphology/greenery-species';
-import { blocksOf } from '../../src/citygen/morphology/network';
+import { blocksOf, ROLES } from '../../src/citygen/morphology/network';
 import { builtMorphologies } from '../../src/citygen/morphology/registry';
 import {
   MORPHOLOGY_IDS,
@@ -85,6 +85,7 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
       a: layout.network.points[s.nodes[k]!]!,
       b: layout.network.points[b]!,
       kerb: kerbM(s.role),
+      living: !ROLES[s.role].sidewalk,
     })),
   );
   const nodes = nodesOf(layout.network);
@@ -141,7 +142,17 @@ export function greenProblems(layout: Layout, greenery: Green[]): string[] {
         if (inside(t.p, st.ring) || ringSegment(st.ring, t.p, t.p) < t.r - 1e-6)
           out.push(`${at}: crown over a car park building`);
     const lot = layout.blocks.find((b) => b.lot && inside(t.p, b.lot))?.lot;
-    if (t.street) {
+    // TASK-565: a living street's trees stand on the ground its facades leave, which may lie in
+    // the lot (a superilla's calmed street keeps the 20 m street's building line); they keep off
+    // the buildings, as every crown does.
+    const nearest = segments.reduce((a, b) =>
+      pointSegment(t.p, b.a, b.b) < pointSegment(t.p, a.a, a.b) ? b : a,
+    );
+    if (t.street && nearest.living) {
+      for (const b of layout.buildings)
+        if (ringSegment(b.ring, t.p, t.p) < t.r + BUILDING_MARGIN_M - 1e-6)
+          out.push(`${at}: a living street's crown within the margin of building ${b.id}`);
+    } else if (t.street) {
       if (lot) out.push(`${at}: a street tree inside a lot`);
       for (const b of layout.blocks)
         if (b.lot && ringSegment(b.lot, t.p, t.p) < t.r - 0.06)
@@ -346,9 +357,10 @@ test('a median between two carriageways gets a row down its middle', () => {
 });
 
 test("the kerbs are the importer's carriageway edges", () => {
-  // 3.5 m lanes on the classified roads, 3 m on the rest; a single lane centred.
+  // 3.5 m lanes on the classified roads, 3 m on the rest; a two-way single lane is one carriageway
+  // the importer draws a lane's width each way (TASK-233), so its kerb is a lane out (TASK-565).
   expect(kerbM('arterial')).toBe(7);
   expect(kerbM('collector')).toBe(3.5);
   expect(kerbM('local')).toBe(3);
-  expect(kerbM('lane')).toBe(1.5);
+  expect(kerbM('lane')).toBe(3);
 });

@@ -368,15 +368,17 @@ export const PROFILES: Record<MorphologyId, GreenProfile> = {
     square: { mix: { lime: 1 } },
   },
   // Manhattan UWS 0.092, 737, 41.5 (the grid whose trees are mapped); Portland 0.022 and
-  // Philadelphia 0.021 map few: planes, honey locusts and nettle trees on most streets, rear yards
-  // planted in half the blocks, few of their trees mapped.
+  // Philadelphia 0.021 map few: planes, honey locusts and nettle trees, rear yards planted in half
+  // the blocks, few of their trees mapped. TASK-565: with crowns sized clear of facades on the lot
+  // line, a lined street keeps its row, so a third of the streets are lined (Manhattan's 41.5
+  // mapped trees a street km against about 110 for a row each side every 10 m).
   grid: {
     ...BASE,
     street: {
       mix: { plane: 3, locust: 2, hackberry: 2 },
       spacingM: 10,
       roles: ALL_STREETS,
-      share: 0.8,
+      share: 0.3,
     },
     yards: 'courtyard',
     gardenTrees: {
@@ -396,7 +398,13 @@ export const PROFILES: Record<MorphologyId, GreenProfile> = {
   // nettle trees and planes 6-8 m apart on every street, a few courtyards public gardens.
   superblock: {
     ...BASE,
-    street: { mix: { hackberry: 3, plane: 2 }, spacingM: 7, roles: ALL_STREETS, share: 1 },
+    // TASK-565: the passatges (`street`) and the calmed streets (`lane`, living streets) too.
+    street: {
+      mix: { hackberry: 3, plane: 2 },
+      spacingM: 7,
+      roles: [...ALL_STREETS, 'street', 'lane'],
+      share: 1,
+    },
     yards: 'courtyard',
     courtyard: {
       ...BASE.courtyard,

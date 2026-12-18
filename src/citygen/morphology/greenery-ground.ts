@@ -34,11 +34,13 @@ import type { Block, Layout, Plot, StreetRole } from './types';
 
 /** Lane widths as the importer draws them: 3.5 m on the classified roads, 3 m on the rest. */
 const WIDE_LANES = new Set(['primary', 'secondary', 'tertiary']);
-/** Centreline to kerb: half the carriageway, a single-lane street's whole lane centred. */
+/** Centreline to kerb: half the carriageway. A two-way street of one lane (a living street, an
+ * alley) is one carriageway that oncoming cars share, which the importer draws a lane's width
+ * each way (`importers/osm/roads.ts`, TASK-233): its kerb is a lane's width out (TASK-565). */
 export function kerbM(role: StreetRole): number {
   const r = ROLES[role];
   const lane = WIDE_LANES.has(r.highway) ? 3.5 : 3;
-  return r.lanes === 1 ? lane / 2 : (r.lanes / 2) * lane;
+  return r.lanes === 1 ? lane : (r.lanes / 2) * lane;
 }
 /** The parking lane along a kerb (the importer's roadside strips are 2 m). */
 export const PARKING_LANE_M = 2;

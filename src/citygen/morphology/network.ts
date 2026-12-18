@@ -118,12 +118,15 @@ interface FaceEdge {
 
 /** The bounded faces of the street graph: each a ring of centreline points, with the street of
  * each edge. A dead end inside a face runs in and back out of it. Footways are left out. */
-export function faces(network: Network): { ring: Point[]; edges: FaceEdge[] }[] {
+export function faces(
+  network: Network,
+  splits: (role: StreetRole) => boolean = splitsBlocks,
+): { ring: Point[]; edges: FaceEdge[] }[] {
   const { points, streets } = network;
   const halves: { from: number; to: number; street: number }[] = [];
   const out = new Map<number, number[]>();
   for (const [s, street] of streets.entries()) {
-    if (!splitsBlocks(street.role)) continue;
+    if (!splits(street.role)) continue;
     for (let k = 1; k < street.nodes.length; k++)
       for (const [from, to] of [
         [street.nodes[k - 1]!, street.nodes[k]!],
