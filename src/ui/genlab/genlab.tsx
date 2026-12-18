@@ -48,6 +48,7 @@ import type { MeasureReply, MeasureRequest } from './measure-worker';
 import { PlanOverlay } from './overlay';
 import { planShapes, type Picked } from './plan';
 import {
+  labTargetKey,
   REFERENCE_ATTRIBUTION,
   referenceFingerprint,
   referencesOf,
@@ -61,6 +62,7 @@ import {
   defaultSettings,
   generateOptions,
   LAYERS,
+  presetOf,
   settingsFromQuery,
   settingsQuery,
   withMorphology,
@@ -506,6 +508,7 @@ function GenerationLab() {
         <aside className="lab-results" aria-label="What the rules made" aria-busy={pending}>
           <FingerprintPanel
             morphology={settings.morphology}
+            preset={presetOf(settings)}
             measured={measured}
             reference={shown?.area ?? null}
           />
@@ -560,11 +563,7 @@ function Controls({ settings, patch }: { settings: GenSettings; patch: Patch }) 
         {presets.length > 0 && (
           <Choice
             label="Preset"
-            value={
-              presets.find(([, p]) =>
-                Object.entries({ ...m.defaults, ...p }).every(([k, v]) => params[k] === v),
-              )?.[0] ?? ''
-            }
+            value={presetOf(settings) ?? ''}
             options={[
               { value: '', label: 'Custom' },
               ...presets.map(([name]) => ({ value: name, label: name })),
@@ -779,14 +778,17 @@ function shown(key: string, value: number | null): string {
 
 function FingerprintPanel({
   morphology,
+  preset,
   measured,
   reference,
 }: {
   morphology: Morphology['id'];
+  /** The preset the settings are (TASK-575): its own targets where it has them. */
+  preset: string | null;
   measured: Measured;
   reference: ReferenceArea | null;
 }) {
-  const targets = targetsOf(morphology);
+  const targets = targetsOf(morphology, preset);
   const check: Comparison | null = useMemo(
     () =>
       measured.fingerprint && targets ? compareFingerprint(measured.fingerprint, targets) : null,
@@ -856,9 +858,9 @@ function FingerprintPanel({
         </tbody>
       </table>
       <p className="genlab-muted">
-        Ranges: the references&apos; own values widened (TASK-562); the gate wants 85 % of them and
-        every starred one (TASK-564). Measured over the town&apos;s square, as
-        dev/reference/gate.ts.
+        Ranges ({labTargetKey(morphology, preset)}): the references&apos; own values widened
+        (TASK-562); the gate wants 85 % of them and every starred one (TASK-564). Measured over the
+        town&apos;s square, as dev/reference/gate.ts.
       </p>
     </section>
   );

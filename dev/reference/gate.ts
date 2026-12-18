@@ -1,8 +1,12 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { morphologyOf } from '../../src/citygen/morphology/generate';
 import type { MorphologyId } from '../../src/citygen/morphology/types';
-import { compareFingerprint, type Targets } from '../../src/importers/reference/targets';
-import { CORE_METRICS, gatePasses } from '../../src/ui/genlab/gate';
+import {
+  compareFingerprint,
+  townTargetKey,
+  type Targets,
+} from '../../src/importers/reference/targets';
+import { CORE_METRICS, gatePasses, parseRuns } from '../../src/ui/genlab/gate';
 import { measureTown } from '../../src/ui/genlab/measure';
 
 // TASK-564: the calibration gate. Each morphology (and preset) at its references' side, seeds
@@ -13,6 +17,9 @@ import { measureTown } from '../../src/ui/genlab/measure';
 //
 //   node --experimental-strip-types --import ./bench/register.ts dev/reference/gate.ts
 //        [--only grid,medieval:Eixample] [--seeds 1,2] [--out <file.json>]
+//
+// `--only` splits on ',' and keeps a preset name's own commas (`superblock:Eixample, not calmed`);
+// '|' splits instead where the list has one (`grid|superblock:Eixample, not calmed`).
 
 const argv = process.argv.slice(2);
 const opt = (name: string) => {
@@ -27,17 +34,21 @@ const manifest = JSON.parse(readFileSync('fixtures/reference/manifest.json', 'ut
   areas: { id: string; morphology: string; targets?: string; sizeM: number }[];
 };
 const seeds = (opt('seeds') ?? '1,2').split(',').map(Number);
-const runs = (opt('only') ?? 'medieval,grid,grid:Eixample,sprawl').split(',');
+const runs = parseRuns(opt('only') ?? 'medieval,grid,grid:Eixample,sprawl', (id) =>
+  Object.keys(morphologyOf(id as MorphologyId).presets ?? {}),
+);
 
 const out: unknown[] = [];
 const rows: string[] = [];
 for (const run of runs) {
-  const [id, preset] = run.split(':') as [MorphologyId, string | undefined];
+  const colon = run.indexOf(':');
+  const id = (colon < 0 ? run : run.slice(0, colon)) as MorphologyId;
+  const preset = colon < 0 ? undefined : run.slice(colon + 1);
   const m = morphologyOf(id);
-  // TASK-567: a preset with its own targets (`superblock/microdistrict`) is checked against them;
-  // `--targets <key>` checks every run against that key (the Eixample preset against Barcelona's).
-  const own = preset && `${id}/${preset.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`;
-  const key = opt('targets') ?? (own && targets[own] ? own : id);
+  // TASK-567: a preset with its own targets (`superblock/microdistrict`) is checked against them
+  // (TASK-575: the lab's rule, `townTargetKey`); `--targets <key>` checks every run against that
+  // key (the Eixample preset against Barcelona's).
+  const key = opt('targets') ?? townTargetKey(id, preset, (k) => k in targets);
   const ref =
     manifest.areas.find((a) => (a.targets ?? a.morphology) === key) ??
     manifest.areas.find((a) => a.morphology === id)!;

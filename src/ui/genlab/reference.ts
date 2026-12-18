@@ -3,7 +3,7 @@ import manifest from '../../../fixtures/reference/manifest.json';
 import targetsJson from '../../../fixtures/reference/targets.json';
 import type { MorphologyId } from '../../citygen/morphology/types';
 import type { Bbox, Fingerprint } from '../../importers/reference/fingerprint';
-import type { Targets } from '../../importers/reference/targets';
+import { townTargetKey, type Targets } from '../../importers/reference/targets';
 
 // TASK-564: the Generation lab's reference areas (TASK-562, fixtures/reference): real OSM of each
 // morphology, opened by the app's importer in the lab's own view, their fingerprints and the
@@ -32,8 +32,15 @@ export const referenceAreas: ReferenceArea[] = manifest.areas.map((a) => ({
 export const referencesOf = (morphology: MorphologyId) =>
   referenceAreas.filter((a) => a.morphology === morphology);
 
-export const targetsOf = (morphology: MorphologyId): Targets | null =>
-  (targetsJson as unknown as Record<string, Targets>)[morphology] ?? null;
+const targets = targetsJson as unknown as Record<string, Targets>;
+
+/** The target key of a town of this morphology and preset (TASK-575: the gate's rule). */
+export const labTargetKey = (morphology: MorphologyId, preset: string | null) =>
+  townTargetKey(morphology, preset, (key) => key in targets);
+
+/** The target ranges a town of this morphology and preset is checked against. */
+export const targetsOf = (morphology: MorphologyId, preset: string | null = null): Targets | null =>
+  targets[labTargetKey(morphology, preset)] ?? null;
 
 export const referenceFingerprint = (id: string): Fingerprint | null =>
   (fingerprintsJson as unknown as Record<string, Fingerprint>)[id] ?? null;
