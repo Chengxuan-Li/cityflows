@@ -196,7 +196,12 @@ vec4 cfLeafCell(vec3 p, out float gap) {
  * its crown radius and height. `needle` marks a conifer's leaves; `lumpy` moves a puffy crown's
  * surface in and out by the seed, so no two trees of a kit share a silhouette. A depth material
  * takes `lumpy` too, so the shadows keep the shapes. */
-function leafy<M extends Material>(material: M, needle: boolean, lumpy: boolean, depth = false) {
+export function leafy<M extends Material>(
+  material: M,
+  needle: boolean,
+  lumpy: boolean,
+  depth = false,
+) {
   const previous = material.onBeforeCompile.bind(material);
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {

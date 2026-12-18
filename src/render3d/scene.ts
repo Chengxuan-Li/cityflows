@@ -146,6 +146,7 @@ import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
+import { buildWaterPlants, waterPlantSpots } from './water-plants';
 import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
@@ -426,6 +427,8 @@ export class Scene3D {
         groves:
           | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
           | undefined;
+        /** The model city's lily pads, reeds and willows (water-plants.ts). */
+        waterPlants: ReturnType<typeof buildWaterPlants> | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -1170,6 +1173,7 @@ export class Scene3D {
     put(cover?.blooms, 'marking');
     put(cover?.bushes, 'tree');
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
+    put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1351,6 +1355,27 @@ export class Scene3D {
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
       }
+      // The model city's water plants: lily pads, reeds and willows along the banks.
+      const waterPlants =
+        extras?.groves && this.water
+          ? buildWaterPlants(
+              waterPlantSpots(
+                this.water.levels,
+                centre,
+                1500,
+                clear,
+                groundAt,
+                features.flatMap((f) =>
+                  f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+                    ? [{ class: f.class, sub: f.sub, rings: f.rings }]
+                    : [],
+                ),
+                this.density?.built?.at,
+              ),
+              season,
+            )
+          : undefined;
+      if (waterPlants) group.add(waterPlants.group);
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       // The guessed roofs, groves, props and plants show in the drawn styles' water.
@@ -1367,6 +1392,7 @@ export class Scene3D {
         themes: themeParts,
         cover: undefined,
         groves,
+        waterPlants,
         centre,
         season,
         style,
@@ -1380,6 +1406,7 @@ export class Scene3D {
         roofParts: guessed?.accessories ?? 0,
         pitches: pitches?.count ?? 0,
         groves: groves?.count ?? 0,
+        waterPlants: waterPlants?.counts,
         garageDoors: doorParts?.count ?? 0,
         themes: themeParts?.count ?? 0,
       });
@@ -1432,6 +1459,7 @@ export class Scene3D {
         }
       });
     }
+    this.styleExtras.waterPlants?.dispose();
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
