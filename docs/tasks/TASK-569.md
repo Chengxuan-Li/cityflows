@@ -159,40 +159,48 @@ At the first run, before the link rule, **gated** also failed (16/21, core junct
 ## Gate on main with 178, 180 and 182 (final)
 
 Main merged after PRs 178 (567), 180 (566) and 182 (568); `fingerprints.json` and `targets.json`
-re-measured with the v3 rule, keeping 568's `japanese/kyoto-machiya` target key. Presets are gated
-against their own targets where they have them.
+re-measured with the v3 rule, keeping 568's `japanese/kyoto-machiya` target key (Leeds
+back-to-back shares `uk-terrace`'s, as 568 left it). Presets are gated against their own targets
+where they have them.
 
 | Run | seed 1 | seed 2 |
 | --- | ------ | ------ |
 | medieval | 21/21 PASS | 20/21 PASS |
 | grid | 21/21 PASS | 21/21 PASS |
 | superblock | 19/21 PASS | 19/21 PASS |
-| haussmann | **20/21 FAIL (core)** | 20/21 PASS |
+| haussmann | 20/21 PASS | 20/21 PASS |
 | uk-terrace | 20/20 PASS | 19/20 PASS |
 | uk-postwar | 19/20 PASS | 19/20 PASS |
 | sprawl | 18/19 PASS | 18/19 PASS |
 | gated | 19/21 PASS | 18/21 PASS |
 | japanese | 18/19 PASS | 18/19 PASS |
 | japanese: Tokyo residential | 18/19 PASS | 18/19 PASS |
-| japanese: Kyoto machiya | **16/20 FAIL (core)** | 18/20 PASS |
+| japanese: Kyoto machiya | 18/20 PASS | 18/20 PASS |
 | uk-terrace: Leeds back-to-back | 18/20 PASS | 19/20 PASS |
-| superblock: Microdistrict | 18/21 FAIL (core) | 18/21 FAIL (core) |
+| superblock: Microdistrict | **18/21 FAIL (core)** | **18/21 FAIL (core)** |
 | grid: Eixample (Barcelona targets) | 19/21 PASS | 19/21 PASS |
 
-Sprawl passes again with 566's sprawl. Two runs drop below the gate only because of this change;
-their rules were not recalibrated:
+### Generators moved for v3 (lead's decision: the counts stand, the generators move)
 
-- **haussmann seed 1**: 161.1 junctions a km² against [93.5, 153.0]. On v2 targets the range was
-  [109.0, 173.8] and it passed 20/21. Paris 8e and 17e fell from 139 and 136 to 122 and 117 (their
-  boulevards' carriageways crossed by streets). `tests/citygen/T558-fingerprint.test.ts`
-  (haussmann seed 1) fails.
-- **Kyoto machiya seed 1**: 104 against [57.5, 89.9], and 16/20 (80 %). On v2 targets the range
-  was [67.1, 104.9] and it passed 17/20. Nishijin fell from 84 to 72 (Horikawa-dōri's
-  carriageways at three crossings). `tests/citygen/T559-fingerprint.city.test.ts` (Kyoto machiya,
-  seed 1) fails.
+- **haussmann** (`haussmann.ts` defaults): seed 1 read 161.1 junctions a km² against [93.5, 153.0]
+  (Paris 8e and 17e now 122 and 117). Connectors 0.7 → 0.5 and irregularity 0.5 → 0.6: 141.7 and
+  133.3 at seeds 1 and 2; orientation order 0.62 at seed 1 (in range; seed 2 0.75 out, as it was
+  before); block area in range. Seeds 3 and 4 (not gated): 150 PASS and 136 (18/21, FAIL; it
+  passed before).
+- **Kyoto machiya** (`japanese.ts`, `KYOTO_LONG_BLOCKS`): seed 1 read 104 against [57.5, 89.9]
+  (Nishijin 72). A quarter of the Kyoto grid's cross-street segments are left out (their own
+  random stream), so blocks along a row run on twice as long now and then, as Nishijin's do: 84
+  and 64 at seeds 1 and 2, plot frontage 10.05 and 9.86 m, block area 11,807 and 11,536 m².
+  Seeds 3 and 4: 100 (FAIL, was 136) and 76.
 
-Microdistrict fails on v2 targets as well (7.8 junctions a km² against [35.1, 54.8]); it is not
-this change's.
+### Microdistrict
+
+The `superblock/microdistrict` target key is in `targets.json` and the gate reads it (its
+junction range is Cheryomushki alone, 25.0 a km², [20.0, 31.3]). The generated microdistrict read
+43.75 on v2 (567's gate) and reads 7.81 on v3: its block streets are two dual-carriageway avenues
+crossing, with median openings about 90-110 m apart, and those 28 junction nodes are 5 junctions (one
+crossing, four at the edge) once a median opening is no junction. Its estate roads are service
+roads, which the fingerprint does not count. Not fixed here (567's `superblock.ts`/`estate.ts`, not in this task's hand-over).
 
 ## Eixample preset
 
