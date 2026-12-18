@@ -134,21 +134,21 @@
       "lo": 46.744,
       "hi": 254.275,
       "refs": {
-        "portland-pearl": 197.42,
+        "portland-pearl": 175.18,
         "manhattan-uws": 58.43,
         "philadelphia-point-breeze": 203.42
       }
     },
     "junction.deadEndShare": {
       "lo": 0,
-      "hi": 0.1533,
-      "refs": { "portland-pearl": 0.0533, "manhattan-uws": 0, "philadelphia-point-breeze": 0 }
+      "hi": 0.1597,
+      "refs": { "portland-pearl": 0.0597, "manhattan-uws": 0, "philadelphia-point-breeze": 0 }
     },
     "junction.fourWayShare": {
       "lo": 0.4479,
-      "hi": 0.9571,
+      "hi": 1,
       "refs": {
-        "portland-pearl": 0.7746,
+        "portland-pearl": 0.9048,
         "manhattan-uws": 0.8571,
         "philadelphia-point-breeze": 0.5479
       }
@@ -400,12 +400,12 @@
       "hi": 10.3,
       "refs": { "moscow-cheryomushki": 8.24 }
     },
-    "junction.perKm2": { "lo": 27.544, "hi": 43.0375, "refs": { "moscow-cheryomushki": 34.43 } },
+    "junction.perKm2": { "lo": 20.032, "hi": 31.3, "refs": { "moscow-cheryomushki": 25.04 } },
     "junction.deadEndShare": { "lo": 0, "hi": 0.1, "refs": { "moscow-cheryomushki": 0 } },
     "junction.fourWayShare": {
-      "lo": 0.2182,
-      "hi": 0.4182,
-      "refs": { "moscow-cheryomushki": 0.3182 }
+      "lo": 0.3375,
+      "hi": 0.5375,
+      "refs": { "moscow-cheryomushki": 0.4375 }
     },
     "street.orientationOrder": { "lo": 0.803, "hi": 1, "refs": { "moscow-cheryomushki": 0.903 } },
     "plot.areaM2.p50": {
@@ -661,19 +661,19 @@
       "refs": { "london-thamesmead": 17.98, "london-aylesbury": 13.573 }
     },
     "junction.perKm2": {
-      "lo": 67.032,
-      "hi": 112.375,
-      "refs": { "london-thamesmead": 83.79, "london-aylesbury": 89.9 }
+      "lo": 60.496,
+      "hi": 102.15,
+      "refs": { "london-thamesmead": 75.62, "london-aylesbury": 81.72 }
     },
     "junction.deadEndShare": {
-      "lo": 0.2016,
-      "hi": 0.5459,
-      "refs": { "london-thamesmead": 0.4459, "london-aylesbury": 0.3016 }
+      "lo": 0.222,
+      "hi": 0.5714,
+      "refs": { "london-thamesmead": 0.4714, "london-aylesbury": 0.322 }
     },
     "junction.fourWayShare": {
       "lo": 0,
-      "hi": 0.1455,
-      "refs": { "london-thamesmead": 0, "london-aylesbury": 0.0455 }
+      "hi": 0.15,
+      "refs": { "london-thamesmead": 0, "london-aylesbury": 0.05 }
     },
     "street.orientationOrder": {
       "lo": 0.5507,
@@ -763,19 +763,19 @@
       "refs": { "plano-subdivision": 10.962, "plano-west": 11.788 }
     },
     "junction.perKm2": {
-      "lo": 31.208,
+      "lo": 27.208,
       "hi": 52.5,
-      "refs": { "plano-subdivision": 42, "plano-west": 39.01 }
+      "refs": { "plano-subdivision": 42, "plano-west": 34.01 }
     },
     "junction.deadEndShare": {
-      "lo": 0.12,
-      "hi": 0.3222,
-      "refs": { "plano-subdivision": 0.2222, "plano-west": 0.22 }
+      "lo": 0.1222,
+      "hi": 0.3444,
+      "refs": { "plano-subdivision": 0.2222, "plano-west": 0.2444 }
     },
     "junction.fourWayShare": {
       "lo": 0.1143,
-      "hi": 0.3308,
-      "refs": { "plano-subdivision": 0.2143, "plano-west": 0.2308 }
+      "hi": 0.3647,
+      "refs": { "plano-subdivision": 0.2143, "plano-west": 0.2647 }
     },
     "street.orientationOrder": {
       "lo": 0.3286,
@@ -866,9 +866,9 @@
       "refs": { "singapore-punggol": 12.993, "singapore-sengkang": 14.926 }
     },
     "junction.perKm2": {
-      "lo": 51.36,
-      "hi": 121.35,
-      "refs": { "singapore-punggol": 64.2, "singapore-sengkang": 97.08 }
+      "lo": 8.768,
+      "hi": 50.8875,
+      "refs": { "singapore-punggol": 10.96, "singapore-sengkang": 40.71 }
     },
     "junction.deadEndShare": {
       "lo": 0,
@@ -876,9 +876,9 @@
       "refs": { "singapore-punggol": 0, "singapore-sengkang": 0 }
     },
     "junction.fourWayShare": {
-      "lo": 0.022,
-      "hi": 0.229,
-      "refs": { "singapore-punggol": 0.122, "singapore-sengkang": 0.129 }
+      "lo": 0.2077,
+      "hi": 0.6714,
+      "refs": { "singapore-punggol": 0.5714, "singapore-sengkang": 0.3077 }
     },
     "street.orientationOrder": {
       "lo": 0.5434,

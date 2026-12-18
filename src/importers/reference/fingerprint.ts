@@ -334,9 +334,10 @@ const centroidOf = (ring: PathD): Vec2 => {
 
 /**
  * TASK-569: OSM maps one crossing as several junction nodes where a street is drawn as two
- * carriageways (a dual carriageway, a rambla, a boulevard's side roads), crosses at an offset, or
- * parts round a square; nodes on the same streets within this distance of each other are one
- * junction. A generated town draws each crossing as one node.
+ * carriageways (a dual carriageway, a rambla, a boulevard's side roads) or crosses at an offset;
+ * nodes on the same streets within this distance of each other are one junction. Chosen from the
+ * references: 15 m leaves most of the Gran Via's side roads (20-30 m apart) apart, 40 m adds
+ * little. A generated town draws each crossing as one node, unless it draws a dual carriageway.
  */
 export const JUNCTION_MERGE_M = 30;
 /** Legs of a merged junction on one street this close in bearing are one arm. */
@@ -345,19 +346,27 @@ const SAME_STREET_ARM_DEG = 60;
 const ARM_MERGE_DEG = 20;
 
 /**
- * Dead ends and junctions of the block streets in the area, by degree (1, 3, 4, 5 or more).
+ * Dead ends and junctions of the block streets in the area, by degree (1, 3, 4, 5 or more),
+ * counting the junction nodes of one crossing as one junction (TASK-569). The same rules read the
+ * references and the generated towns.
  *
- * A street is a way's name (or ref); an unnamed way is a street of its own. Two junction nodes
- * (degree 3 or more) within `mergeM` of each other are one junction (TASK-569) when the streets at
- * one are among the streets at the other: the two carriageways of a street crossed by another, or
- * a street parting round an island. Junctions of different streets a few metres apart (a medieval
- * or Japanese town's) stay apart, and a generated town, whose ways are unnamed, is unaffected
- * unless two ways meet twice. Nodes so joined, chained, form a group, counted where its centre
- * lies. Its degree is the number of arms that leave it: each leg that leaves the group is followed
- * through plain nodes to `mergeM` from the centre (one that comes back into the group is inside
- * it), and legs of one street within `SAME_STREET_ARM_DEG`, or of any streets within
- * `ARM_MERGE_DEG`, are one arm. A group of fewer than three arms is no junction. A lone node keeps
- * its own degree.
+ * - A link (`*_link`, a slip road or ramp) is a turning lane of a junction and is left out: OSM
+ *   maps a crossing's slip roads as ways of their own, with two junction nodes each.
+ * - A street is a way's name (or ref) less a bracketed part ('Gran Via (lateral mar)'); an
+ *   unnamed way is a street of its own.
+ * - Two junction nodes (degree 3 or more) within `mergeM` of each other are one junction when
+ *   both have two streets or more and the streets at one are among the streets at the other: the
+ *   carriageways of a street crossed by another, or the two sides of an offset crossing.
+ *   Junctions of different streets a few metres apart (a medieval or Japanese town's) stay apart.
+ * - A junction node of one street only (a dual carriageway parting, a square's ways meeting)
+ *   within `mergeM` of a junction node of that street and others is part of that junction and
+ *   not counted. Elsewhere it is a junction of its own degree.
+ * - Nodes so joined, chained, are one junction, counted where their centre lies. Its degree is
+ *   the number of arms that leave it: each leg that leaves the group is followed through plain
+ *   nodes to `mergeM` from the centre (one that comes back into the group is inside it), and legs
+ *   of one street within `SAME_STREET_ARM_DEG`, or of any streets within `ARM_MERGE_DEG`, are one
+ *   arm. A group of fewer than three arms (a median opening between two carriageways) is no
+ *   junction. A lone node keeps its own degree.
  */
 export function junctionMix(
   streets: readonly { nodes: number[]; tag?: OsmTags }[],
@@ -381,6 +390,8 @@ export function junctionsOf(
   const streetsAt = new Map<number, Set<string>>();
   const streetOf = new Map<string, string>();
   for (const [k, s] of streets.entries()) {
+    // A link (`*_link`, a slip road or ramp) is a turning lane of a junction, not a street.
+    if (s.tag?.highway?.endsWith('_link')) continue;
     // A name's bracketed part tells the ways of one street apart: 'Gran Via (lateral mar)'.
     const name = (s.tag?.name ?? s.tag?.ref)?.replace(/\s*\([^)]*\)$/, '');
     const street = name || `#${k}`;

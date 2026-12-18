@@ -98,6 +98,22 @@ describe('TASK-569 junction clusters', () => {
     expect(junctionMix(lone.streets, lone.position, rect)).toMatchObject({ 3: 1, 4: 1 });
   });
 
+  it('reads a slip road (a link) as part of its junction, not a street', () => {
+    const { streets, position } = network([
+      named('Avenue A', [-200, 0], [-40, 0], [0, 0], [200, 0]),
+      named('Avenue B', [0, -200], [0, 0], [0, 40], [0, 200]),
+      {
+        points: [
+          { x: -40, y: 0 },
+          { x: -20, y: 20 },
+          { x: 0, y: 40 },
+        ],
+        tag: { highway: 'secondary_link' },
+      },
+    ]);
+    expect(junctionMix(streets, position, rect)).toMatchObject({ 1: 4, 3: 0, 4: 1 });
+  });
+
   it('counts dead ends as before and a merged T as three-way', () => {
     const { streets, position } = network([
       named('Gran Via', [-200, 0], [0, 0], [200, 0]),
