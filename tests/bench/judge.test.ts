@@ -30,8 +30,8 @@ const recorded = JSON.parse(
   readFileSync(new URL('./judge-answers.json', import.meta.url), 'utf8'),
 ) as { a: string; b: string; raw: string }[];
 
-const series = (id: string, source: Series['source'], morphology: string, seed: number | null) =>
-  ({ id, dir: `/s/${id}`, source, morphology, seed, views: {}, fingerprint: null }) as Series;
+const series = (id: string, kind: Series['kind'], morphology: string, seed: number | null) =>
+  ({ id, dir: `/s/${id}`, kind, morphology, seed, views: {}, fingerprint: null }) as Series;
 
 const dirs: string[] = [];
 afterEach(() => dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })));
@@ -264,7 +264,7 @@ test('reads the token count Codex prints', () => {
 test('judges a pair end to end with a recorded judge, blind, and reuses answered runs', async () => {
   const root = tempDir();
   const png = encode({ width: 2, height: 2, data: new Uint8Array(4), channels: 1 });
-  for (const [id, source, seed] of [
+  for (const [id, kind, seed] of [
     ['ref-freiburg', 'reference', null],
     ['gen-medieval-1', 'generated', 1],
   ] as const) {
@@ -273,7 +273,15 @@ test('judges a pair end to end with a recorded judge, blind, and reuses answered
       writeFileSync(join(root, id, `${view}.png`), png);
     writeFileSync(
       join(root, id, 'meta.json'),
-      JSON.stringify({ source, morphology: 'medieval', seed, bbox: [0, 0, 1, 1] }),
+      // As dev/reference/capture.ts writes it: `kind`, and `source` the extract or the options.
+      JSON.stringify({
+        series: id,
+        kind,
+        morphology: 'medieval',
+        seed,
+        bbox: [0, 0, 1, 1],
+        source: kind === 'reference' ? { file: `${id}.osm.gz` } : { options: { seed } },
+      }),
     );
     writeFileSync(
       join(root, id, 'fingerprint.json'),

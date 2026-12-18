@@ -33,8 +33,10 @@ import {
 //                                     junction), looking level along it, the line of sight inside
 //                                     the square for 150 m where any street allows
 //                  fingerprint.json   src/importers/reference/fingerprint.ts over the study square
-//                  meta.json          source, morphology, seed, bbox, cameras, light; a generated
-//                                     town's check against its morphology's targets
+//                  meta.json          kind (reference or generated: what the judge reads,
+//                                     bench/judge), morphology, seed, bbox, source (the extract or
+//                                     the generator's options), cameras, light; a generated town's
+//                                     check against its morphology's targets
 //   <out>/contact-sheet.png           every reference's figure-ground at 1.5 m a pixel, labelled
 //
 // Light: Fixed, 21 June 15:00 at 48° N 10° E (Europe/Berlin), summer foliage, for every series

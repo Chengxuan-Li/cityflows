@@ -21,7 +21,8 @@ import { createRandom } from '../../src/geo/random';
  * and reports which looks real, a similarity rubric and concrete differences.
  *
  * Series follow TASK-562's layout: `<root>/<series-id>/{figure-ground,map2d,oblique-a,oblique-b,
- * street}.png`, `fingerprint.json`, and `meta.json` (`source`, `morphology`, `seed`, `bbox`).
+ * street}.png`, `fingerprint.json`, and `meta.json` as `dev/reference/capture.ts` writes it: `kind` (reference or
+ * generated), `morphology`, `seed`; its `source` (the extract or the generator's options) is never read.
  */
 
 export const VIEWS = ['figure-ground', 'map2d', 'oblique-a', 'oblique-b', 'street'] as const;
@@ -45,12 +46,12 @@ export const DIMENSIONS = [
   'character',
 ] as const;
 export type Dimension = (typeof DIMENSIONS)[number];
-export type Source = 'reference' | 'generated';
+export type Kind = 'reference' | 'generated';
 
 export interface Series {
   id: string;
   dir: string;
-  source: Source;
+  kind: Kind;
   morphology: string;
   seed: number | null;
   /** The views present, by name, as absolute paths. */
@@ -59,7 +60,7 @@ export interface Series {
 }
 
 const metaSchema = z.object({
-  source: z.enum(['reference', 'generated']),
+  kind: z.enum(['reference', 'generated']),
   morphology: z.string().min(1),
   seed: z.number().nullish(),
 });
@@ -77,7 +78,7 @@ export function readSeries(root: string): Series[] {
       return {
         id: e.name,
         dir,
-        source: meta.source,
+        kind: meta.kind,
         morphology: meta.morphology,
         seed: meta.seed ?? null,
         views,
@@ -102,8 +103,8 @@ export const pairOf = (first: Series, second: Series): Pair => ({
 
 /** Every reference of the morphology against its first `generated` generated series by seed. */
 export function morphologyPairs(series: Series[], morphology: string, generated: number): Pair[] {
-  const of = (source: Source) =>
-    series.filter((s) => s.morphology === morphology && s.source === source);
+  const of = (kind: Kind) =>
+    series.filter((s) => s.morphology === morphology && s.kind === kind);
   const generatedSeries = of('generated')
     .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0) || (a.id < b.id ? -1 : 1))
     .slice(0, generated);
@@ -276,12 +277,12 @@ export interface Unblinded {
   summary: string;
 }
 
-/** Names for the report: the source when the two differ, else the series ids. */
+/** Names for the report: the kind when the two differ, else the series ids. */
 export function labelsOf(pair: Pair): Record<string, string> {
-  const distinct = pair.first.source !== pair.second.source;
+  const distinct = pair.first.kind !== pair.second.kind;
   return {
-    [pair.first.id]: distinct ? pair.first.source : pair.first.id,
-    [pair.second.id]: distinct ? pair.second.source : pair.second.id,
+    [pair.first.id]: distinct ? pair.first.kind : pair.first.id,
+    [pair.second.id]: distinct ? pair.second.kind : pair.second.id,
   };
 }
 
@@ -398,8 +399,8 @@ const round = (v: number, places = 2) => Number(v.toFixed(places));
 
 export interface PairVerdict {
   pair: string;
-  first: { id: string; source: Source; dir: string };
-  second: { id: string; source: Source; dir: string };
+  first: { id: string; kind: Kind; dir: string };
+  second: { id: string; kind: Kind; dir: string };
   labels: Record<string, string>;
   model: string;
   effort: string;
@@ -426,7 +427,7 @@ export function aggregate(pair: Pair, records: RunRecord[]): PairVerdict {
   const labels = labelsOf(pair);
   const valid = records.filter((r) => r.answer);
   const runs = valid.map((r) => unblind(r, labels));
-  const bothReal = pair.first.source === 'reference' && pair.second.source === 'reference';
+  const bothReal = pair.first.kind === 'reference' && pair.second.kind === 'reference';
   const rubric = {} as PairVerdict['rubric'];
   for (const d of DIMENSIONS) {
     const scores = runs.map((r) => r.scores[d]);
@@ -451,12 +452,12 @@ export function aggregate(pair: Pair, records: RunRecord[]): PairVerdict {
       metrics.set(key, row);
     }
   const references = new Set(
-    [pair.first, pair.second].filter((s) => s.source === 'reference').map((s) => s.id),
+    [pair.first, pair.second].filter((s) => s.kind === 'reference').map((s) => s.id),
   );
   return {
     pair: pair.id,
-    first: { id: pair.first.id, source: pair.first.source, dir: pair.first.dir },
-    second: { id: pair.second.id, source: pair.second.source, dir: pair.second.dir },
+    first: { id: pair.first.id, kind: pair.first.kind, dir: pair.first.dir },
+    second: { id: pair.second.id, kind: pair.second.kind, dir: pair.second.dir },
     labels,
     model: records[0]?.model ?? '',
     effort: records[0]?.effort ?? '',
