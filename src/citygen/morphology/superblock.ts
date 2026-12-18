@@ -38,6 +38,7 @@ import {
   type EstateSpec,
 } from './estate';
 import { namer, ROLES } from './network';
+import { themed } from './style';
 import type {
   Block,
   BuildingRole,
@@ -1144,3 +1145,13 @@ export const superblock: Morphology = {
     greenery: ['park', 'courtyard', 'street-trees', 'yard-trees'],
   },
 };
+
+// TASK-572: the superilla's blocks are the Eixample's, the microdistrict's slabs Soviet panel
+// housing; workshops, garages and schools keep the Model city's own look.
+themed(superblock.styles, (role, p) =>
+  role === 'slab' || (role === 'apartments' && p.variant === 1)
+    ? 'microdistrict'
+    : role === 'apartments'
+      ? 'eixample'
+      : undefined,
+);

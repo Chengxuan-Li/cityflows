@@ -27,6 +27,7 @@ import {
   type EstateSpec,
 } from './estate';
 import { ROLES } from './network';
+import { themed } from './style';
 import type { Block, Context, Morphology, Plot, StreetRole, Zoning } from './types';
 
 /**
@@ -921,3 +922,15 @@ export const gated: Morphology = {
     greenery: ['courtyard', 'street-trees', 'yard-trees'],
   },
 };
+
+// TASK-572: the HDB precinct (a ring of blocks), the xiaoqu (street-front shops or an enclosed
+// estate) and the condominium (neither) each draw their own theme on their apartment blocks.
+themed(gated.styles, (role, p) =>
+  role !== 'apartments'
+    ? undefined
+    : p.ring === 1
+      ? 'hdb'
+      : p.shops === 1 || p.enclosed === 1
+        ? 'xiaoqu'
+        : 'condo',
+);
