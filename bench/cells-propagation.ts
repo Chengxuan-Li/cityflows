@@ -4,7 +4,8 @@ import { gunzipSync } from 'node:zlib';
 import { createRandom } from '../src/geo/random';
 import { generatePopulation, scheduleTrips } from '../src/demand';
 import { tripVehicle } from '../src/demand/vehicle';
-import { createEditor } from '../src/editor';
+import { dispatch } from '../src/editor/commands';
+import { applyPatch } from '../src/editor/patch';
 import { drawRoadCommand } from '../src/editor/commands/topology';
 import { simView } from '../src/host/sim-view';
 import type { CompiledCity, CompileResult } from '../src/network';
@@ -13,7 +14,7 @@ import { createCellRecompiler, firstDifference } from '../src/network/cell-compi
 import { detailCentre, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
-import type { City, TripRequest } from '../src/schema';
+import type { City, Command, TripRequest } from '../src/schema';
 import { CELL, cellLayout, cellTiers, DEFAULT_CELL_PARAMS, MICRO } from '../src/sim/cells';
 import { createEngine } from '../src/sim/engine';
 import { focusArea, nextFocus } from '../src/sim/focus';
@@ -243,21 +244,26 @@ log(
   `${place} seed ${seed} ${farField} edit ${edit} close ${close ?? '-'}: trips ${trips.length} (new ${newTrips.length}), load ${((performance.now() - t0) / 1000).toFixed(1)} s`,
 );
 
+// An edit's city: the command's patch on the opened city, as the editor makes it but for the
+// implicit garages the editor adds on its first commit (they would be a second edit).
+const edited = (command: Command) => applyPatch(city, dispatch(city, command));
+const wholeCompile = (next: City) => compileOpened(next, undefined, { detail }).validation;
+
 // The edit's city, compiled whole, before the run (the patch at `atH` then costs only the engine).
-let editor: ReturnType<typeof createEditor> | undefined;
 let patched: CompiledCity | undefined;
 const compileWall: Record<string, number> = {};
 if (edit && propagation) {
   const w = performance.now();
-  editor = createEditor(city, validation);
-  const result = editor.apply(
-    drawRoadCommand(
-      editor.city,
-      [
-        { kind: 'node', nodeId: propagation.from, pos: city.nodes[propagation.from]!.pos },
-        { kind: 'node', nodeId: propagation.to, pos: city.nodes[propagation.to]!.pos },
-      ],
-      { twoWay: true, lanes: 1, roadClass: 'residential', speedKph: 30 },
+  const result = wholeCompile(
+    edited(
+      drawRoadCommand(
+        city,
+        [
+          { kind: 'node', nodeId: propagation.from, pos: city.nodes[propagation.from]!.pos },
+          { kind: 'node', nodeId: propagation.to, pos: city.nodes[propagation.to]!.pos },
+        ],
+        { twoWay: true, lanes: 1, roadClass: 'residential', speedKph: 30 },
+      ),
     ),
   );
   if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
@@ -465,16 +471,16 @@ function closeRoad() {
     `closing ${id} (${compiled.roads[road]!.roadClass}, cell ${layout.cellOfRoad[road]}), ahead of ${count} cars`,
   );
   const plan = readCellIndex(read('cells/index.json')).plan;
-  editor ??= createEditor(city, validation);
   let w = performance.now();
-  const recompiler = createCellRecompiler(editor.city, plan, { detail });
+  const recompiler = createCellRecompiler(city, plan, { detail });
   compileWall.cellsFirst = (performance.now() - w) / 1000;
   w = performance.now();
-  const whole = editor.apply({ kind: 'setRoadAccess', roadId: id, access: { all: 'no' } });
+  const nextCity = edited({ kind: 'setRoadAccess', roadId: id, access: { all: 'no' } });
+  const whole = wholeCompile(nextCity);
   compileWall.whole = (performance.now() - w) / 1000;
   if (!whole.ok) throw new Error(JSON.stringify(whole.diagnostics.slice(0, 3)));
   w = performance.now();
-  const { result, recompiled } = recompiler.compile(editor.city);
+  const { result, recompiled } = recompiler.compile(nextCity);
   compileWall.cells = (performance.now() - w) / 1000;
   const difference = compileDifference(result, whole);
   log(
