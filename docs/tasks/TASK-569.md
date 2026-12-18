@@ -1,0 +1,186 @@
+# TASK-569: Junction clusters in the fingerprint
+
+Round 2 of the Generation lab. TASK-567 found that the fingerprint (TASK-562) counted every OSM
+node where three or more block streets meet. OSM maps many real crossings as several such nodes:
+
+- dual carriageways and ramblas, drawn as two one-way ways;
+- side roads, such as the Gran Via's `(lateral mar)` and `(lateral muntanya)`;
+- offset crossings;
+- slip roads.
+
+This inflated the references' junction density. The gate then made generated towns over-build
+junctions; for example, the Eixample preset needed a passatge share of 0.45, where the real
+share is 0.14.
+
+## Rule (`src/importers/reference/fingerprint.ts`, `junctionMix` and `junctionsOf`)
+
+The same rules read the references and the generated towns.
+
+- **Links.** A link (`*_link`, a slip road or ramp) is left out of the junction count. It is a
+  turning lane of a junction, and each slip road added two junction nodes to its crossing.
+- **Streets.** A street is a way's name (or ref), less a bracketed part. An unnamed way is a
+  street of its own.
+- **Merging.** Two junction nodes within 30 m of each other are one junction when:
+  - both have two streets or more, and
+  - the streets at one are among the streets at the other.
+
+  This covers the carriageways of a street crossed by another, and the two sides of an offset
+  crossing. Junctions of different streets stay apart even a few metres apart, as in a medieval
+  lane or an unnamed Japanese block.
+- **One-street nodes.** Some junction nodes have only one street, such as a dual carriageway
+  parting or a square's ways meeting. Within 30 m of a junction node of that street and others,
+  such a node is part of that junction. Elsewhere it is a junction of its own degree.
+- **Degree.** A merged junction is counted at the centre of its nodes. Its degree is the number of
+  arms that leave it:
+  - legs are followed through plain nodes to 30 m from the centre;
+  - legs of one street within 60°, or of any streets within 20°, are one arm.
+
+  A group with fewer than three arms is not a junction. An example is a median opening between
+  two carriageways.
+- **Shares.** The four-way and dead-end shares use these junctions.
+- **Version.** The fingerprint is now version 3. `fixtures/reference/fingerprints.json` and
+  `targets.json` were re-measured with `dev/reference/measure.ts`.
+
+### Choosing the distance
+
+Densities below are junctions per km² for 0 / 15 / 20 / 30 / 40 m. The first column (0 m) is the
+old count, before the link rule.
+
+| Reference | 0 m | 15 m | 20 m | 30 m | 40 m |
+| --------- | --: | ---: | ---: | ---: | ---: |
+| Sant Antoni | 128 | 127 | 119 | 95 | 92 |
+| Poblenou | 158 | 141 | 124 | 124 | 119 |
+| Regensburg | 281 | 264 | 259 | 248 | 239 |
+| Siena | 471 | 449 | 432 | 423 | 423 |
+| Tokyo | 215 | 207 | 207 | 207 | 207 |
+| Kyoto | 84 | 80 | 76 | 72 | 72 |
+
+The distance is 30 m:
+
+- The Gran Via's side roads lie 20-30 m from its main carriageways, so 20 m leaves most of them
+  apart.
+- 40 m adds little.
+
+### What merges
+
+Merging nodes by distance alone at 30 m (Sant Antoni 128 → 91, Poblenou 158 → 108) also joins
+separate junctions. At 15 m it already takes Regensburg from 281 to 228 and Siena from 471 to 368,
+mostly lanes meeting one street a few metres apart. The street rule keeps those apart.
+
+What still merges at 30 m:
+
+- **Regensburg and Siena:**
+  - two two-node crossings each;
+  - single-street nodes next to a junction of the same street. Most are squares: Haidplatz,
+    Neupfarrplatz and Domplatz in Regensburg, Piazza del Mercato in Siena.
+  - **Limit:** a street that forks into two branches of the same name within 30 m of its own
+    junction loses the fork. These are about ten nodes in Regensburg.
+- **Kyoto:** Horikawa-dōri's carriageways at three crossings.
+- **Tokyo:** Ōme-kaidō's carriageways at two crossings.
+- **Poblenou:** the Rambla del Poblenou's crossovers. What stays apart is the offset junctions of
+  Pere IV, a diagonal, and the passatges along Bilbao, 15-24 m apart.
+- **Punggol and Sengkang:** each avenue crossing (four nodes and eight slip-road nodes) is now one
+  junction. Punggol's study square has only avenues among its block streets, so it falls from 97
+  to 11 per km².
+
+Maps are in `D:/cityflows-wt/569-shots`. Black rings are the old junction nodes, blue dots
+single-node junctions, and red dots merged junctions.
+
+### References, before → after
+
+| Reference | junctions/km² | four-way share | dead-end share |
+| --------- | ------------: | -------------: | -------------: |
+| regensburg-altstadt | 281.03 → 247.64 | 0.10 → 0.11 | 0.15 → 0.17 |
+| siena-centro | 470.84 → 423.48 | 0.17 → 0.17 | 0.18 → 0.20 |
+| portland-pearl | 197.42 → 175.18 | 0.77 → 0.90 | 0.05 → 0.06 |
+| manhattan-uws | 77.9 → 58.43 | 0.89 → 0.86 | 0 → 0 |
+| philadelphia-point-breeze | 206.2 → 203.42 | 0.51 → 0.55 | 0 → 0 |
+| barcelona-sant-antoni | 128.21 → 95.37 | 0.52 → 0.54 | 0.16 → 0.21 |
+| moscow-cheryomushki | 43.82 → 25.04 | 0.32 → 0.44 | 0 → 0 |
+| barcelona-poblenou | 157.97 → 123.56 | 0.31 → 0.39 | 0.24 → 0.29 |
+| paris-8e | 139.06 → 122.37 | 0.24 → 0.20 | 0 → 0 |
+| paris-17e | 136.3 → 116.83 | 0.24 → 0.26 | 0.02 → 0.02 |
+| leeds-harehills | 191.81 → 179.82 | 0.27 → 0.27 | 0.23 → 0.24 |
+| london-walthamstow | 127.9 → 111.91 | 0.09 → 0.11 | 0.14 → 0.15 |
+| london-thamesmead | 110.36 → 75.62 | 0.02 → 0 | 0.38 → 0.47 |
+| london-aylesbury | 110.33 → 81.72 | 0.09 → 0.05 | 0.26 → 0.32 |
+| plano-subdivision | 42 → 42 | 0.21 → 0.21 | 0.22 → 0.22 |
+| plano-west | 55.02 → 34.01 | 0.35 → 0.26 | 0.17 → 0.24 |
+| singapore-punggol | 97.08 → 10.96 | 0.32 → 0.57 | 0 → 0 |
+| singapore-sengkang | 126.83 → 40.71 | 0.30 → 0.31 | 0 → 0 |
+| tokyo-suginami | 215.24 → 207.27 | 0.13 → 0.10 | 0.17 → 0.17 |
+| kyoto-nishijin | 83.92 → 71.93 | 0.48 → 0.39 | 0.05 → 0.05 |
+
+### Generated towns
+
+Generated streets carry names, so the rule reads them too. Only gated changes: 87.5 → 45.3
+junctions per km² at seeds 1 and 2. Its spines are dual carriageways with median openings about
+200 m apart. Each opening had counted as two three-way junctions, and each crossing as two to four
+junctions.
+
+The other eight morphologies have no dual carriageways, and their junction counts are unchanged.
+
+## Gate, all nine morphologies at seeds 1 and 2
+
+`dev/reference/gate.ts`, main `ab0af029` before, this branch after.
+
+| Morphology | before (seed 1, seed 2) | after (seed 1, seed 2) |
+| ---------- | ----------------------- | ---------------------- |
+| medieval | 20/21, 20/21 PASS | 20/21, 20/21 PASS |
+| grid | 21/21, 21/21 PASS | 21/21, 21/21 PASS |
+| superblock | 19/21, 20/21 PASS | 19/21, 19/21 PASS |
+| haussmann | 20/21, 18/21 PASS | 20/21, 19/21 PASS |
+| uk-terrace | 20/20, 19/20 PASS | 20/20, 19/20 PASS |
+| uk-postwar | 19/20, 19/20 PASS | 19/20, 19/20 PASS |
+| sprawl | 17/19, 17/19 PASS | **16/19, 16/19 FAIL** |
+| gated | 18/21, 18/21 PASS | 18/21, 18/21 PASS |
+| japanese | 20/20, 20/20 PASS | 20/20, 20/20 PASS |
+
+**Sprawl** drops below the gate only because of this change. Its rules were not recalibrated (566
+owns sprawl). The generated town is unchanged at 37 and 38 junctions per km². The target ranges
+moved:
+
+- **Four-way share.** Plano West's dual-carriageway crossings and slip roads had counted as
+  several four-way nodes; its four-way share fell from 0.35 to 0.26. The sprawl range is now
+  [0.11, 0.36], was [0.11, 0.45]. The town reads 0.405 and 0.474, so seed 1 now fails it. Seed 2
+  failed it before too.
+- **Dead-end share.** The lower bound rose from 0.067 to 0.122. Seed 2 reads 0.095, so it now
+  fails this measure.
+
+At the first run, before the link rule, **gated** also failed (16/21, core junctions 45.3 against
+[51.4, 121.4]). Slip roads made up most of Punggol's and Sengkang's junction nodes (Punggol 38 of
+62). With them left out, gated's range is [8.8, 50.9], and it passes as before.
+
+## Eixample preset
+
+- `grid.ts`'s `EIXAMPLE_PASSATGES` is set to 0.14, from 0.45. `EIXAMPLE_DEAD_ENDS` stays at 0.15.
+  The file belongs to 567; this is a one-line edit.
+- Gated against the Barcelona targets only:
+  `gate.ts --only grid:Eixample --targets superblock --seeds 1,2`.
+
+| Passatge share | seed 1 | seed 2 | junctions/km² |
+| -------------- | ------ | ------ | ------------- |
+| 0.45 (567's) | 19/21 PASS | 19/21 PASS | 107.8, 117.2 |
+| **0.14** | **19/21 PASS** | **19/21 PASS** | 90.6, 85.9 |
+| 0.10 | 19/21 PASS | 19/21 PASS | 84.4, 82.8 |
+| 0.05 | 17/21 FAIL | 17/21 FAIL | 70.3, 73.4 |
+| 0.14 on fingerprint v2 | 18/21 FAIL (core) | 18/21 FAIL (core) | 90.6, 85.9 against [102.6, 197.5] |
+
+0.14 passes, so it is kept. The Eixample's dead-end share reads 0 to 0.03 at every passatge share,
+against Barcelona's [0.108, 0.388], although `EIXAMPLE_DEAD_ENDS` is 0.15. This is for 567 to
+look at.
+
+## Tests
+
+`tests/importers/T569-junction-clusters.test.ts` checks the rule on synthetic networks:
+
+- a dual carriageway crossed by a street;
+- a bracketed side road;
+- a medieval lane with junctions 12 m apart;
+- unnamed lanes 10 m apart;
+- crossings beyond the distance;
+- a carriageway parting near its junction, and a lone parting;
+- a slip road;
+- dead ends.
+
+`fingerprint.test.ts` now expects version 3.
