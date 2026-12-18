@@ -40,6 +40,9 @@ import { finishFacade, roofFinish, terraceFinish, type RoofRegion } from './roof
 import {
   buildingVerdict,
   builtShare,
+  packStyleX,
+  styleBits,
+  wallMaterials,
   mappedRoofShape,
   penthouseOf,
   wallStyle,
@@ -56,6 +59,7 @@ import {
   isElevator,
 } from './elevators';
 import { footbridgeSize } from './footbridges';
+import { buildingBase, plinthWalls } from './footing';
 import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
 
@@ -330,6 +334,17 @@ function buildingColour(feature: Building, palette: MapPalette, ring = feature.r
   return new Color(palette.context.building).multiplyScalar(0.96 + (hash % 9) / 100).getHex();
 }
 
+/** An exposed plinth (footing.ts): plain masonry, darker than the walls in either palette, with
+ * no windows. The model city draws it as grey ashlar in its own finish (facade-style.ts); a run
+ * length (`facade.w`) marks it a bare wall to the styles that would otherwise glaze it, and it
+ * carries its building's seed, so the looks that pick a finish by it pick the building's. */
+const plinthColour = (palette: MapPalette) =>
+  new Color(palette.context.buildingEdge).multiplyScalar(0.55).getHex();
+const plinthStyle: readonly [number, number] = [
+  packStyleX(0x8d8981, 0, 0),
+  styleBits.valid + styleBits.material * wallMaterials.stone + styleBits.mappedFinish,
+];
+
 function mutedColour(colour: string, base: number) {
   return new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
 }
@@ -592,6 +607,7 @@ export function buildContext(
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];
   const roofs: RoofSource[] = [];
+  const plinths = { positions: [] as number[], seeds: [] as number[] };
   const roofStats = {
     shapes: {} as Record<string, number>,
     fallbacks: {} as Record<string, number>,
@@ -657,7 +673,8 @@ export function buildContext(
     }
     if (feature.kind === 'area' && feature.class === 'building') {
       buildingCount++;
-      const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
+      // On terrain, the ground floor by the slope under the outline (footing.ts).
+      const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;
       const pieces = buildingPieces(feature);
       const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
       // TASK-570: its design theme, where the city opts in (`context.themes`).
@@ -707,6 +724,14 @@ export function buildContext(
         }).rotateX(-Math.PI / 2);
         if (terrain?.grid || low) geometry.translate(0, base + low, 0);
         buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        // Where the base stands over the ground, the walls of a piece standing on it go on down to
+        // the ground as a plain plinth, all of them one geometry (`plinths`).
+        if (terrain?.grid && !canopy && minimum <= 0) {
+          const from = plinths.positions.length;
+          plinthWalls(piece.rings, base, terrain, plinths.positions);
+          plinths.seeds.length = plinths.positions.length / 3;
+          plinths.seeds.fill(buildingSeed(feature.rings[0]!), from / 3);
+        }
         if (!roof) {
           detailed.push(
             elevatorShaft(piece.rings, low, total, landings!, palette).translate(0, base, 0),
@@ -863,6 +888,20 @@ export function buildContext(
       new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
     );
     ground.push(paint(geometry, color));
+  }
+  if (plinths.positions.length) {
+    const plinth = new BufferGeometry().setAttribute(
+      'position',
+      new Float32BufferAttribute(plinths.positions, 3),
+    );
+    computeVertexNormals(plinth);
+    paint(plinth, plinthColour(palette));
+    const count = plinths.seeds.length;
+    plinth.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
+    buildings.push(plinth.clone());
+    windowInfo(plinth, undefined, 0, [0, 0, 0, 1], plinthStyle);
+    plinth.setAttribute('windowSeed', new Float32BufferAttribute(plinths.seeds, 1));
+    detailed.push(plinth);
   }
   const legacy = windowInfo(merged(buildings)),
     details = merged(detailed);

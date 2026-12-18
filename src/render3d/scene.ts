@@ -162,6 +162,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
+import { buildingBase } from './footing';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
 import { themeExtras, themeRadiusM } from './themes/extras';
@@ -1255,7 +1256,7 @@ export class Scene3D {
           : undefined;
       const roofs = rooftopProps(
         guessed?.kept ?? features,
-        groundAt,
+        (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
         !!extras?.signs,

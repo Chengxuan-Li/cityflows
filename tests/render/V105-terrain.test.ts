@@ -24,6 +24,7 @@ import { VehicleDetailView } from '../../src/render3d/vehicle-detail';
 import { Vehicles3D } from '../../src/render3d/vehicles';
 import { clipGround, createTerrain, groundMesh } from '../../src/render3d/terrain';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
+import { footingSize } from '../../src/render3d/footing';
 import { style } from '../../src/render/style';
 import { buildGeometry } from '../../src/render3d/geometry';
 import { importOsmCached } from '../../bench/city-cache';
@@ -279,7 +280,7 @@ unitTest('TASK-514 an excavation bank off the vertical keeps its heights when co
 });
 
 unitTest(
-  'V105 mixes level water with draped ground and offsets buildings by the lowest footprint',
+  'V105 mixes level water with draped ground and stands buildings on their footing over the slope',
   () => {
     const ring = [
       { x: 0, y: 0 },
@@ -301,15 +302,17 @@ unitTest(
     expect(ground.count).toBeGreaterThan(6);
     const water = Array.from({ length: 6 }, (_, i) => ground.getY(ground.count - 1 - i));
     for (const height of water) expect(height).toBeCloseTo(99.975, 4);
+    // The outline's ground falls 30 m: the base halves it (footing.ts), and the plinth runs down
+    // past the lowest corner.
     context.buildings.computeBoundingBox();
-    expect(context.buildings.boundingBox!.min.y).toBe(100);
-    expect(context.buildings.boundingBox!.max.y).toBe(112);
+    expect(context.buildings.boundingBox!.min.y).toBe(100 - footingSize.sinkM);
+    expect(context.buildings.boundingBox!.max.y).toBe(115 + 12);
     context.ground.dispose();
     context.buildings.dispose();
   },
 );
 
-unitTest('V105 building foundations include a valley inside the footprint', () => {
+unitTest('V105 a valley inside the footprint leaves the building on its outline ground', () => {
   const samples = [1000, 1000, 1000, 1000, 0, 1000, 1000, 1000, 1000];
   const bytes = Buffer.alloc(samples.length * 2);
   samples.forEach((height, i) => bytes.writeInt16LE(height, i * 2));
@@ -330,9 +333,11 @@ unitTest('V105 building foundations include a valley inside the footprint', () =
     ],
   ];
   const context = buildContext([{ kind: 'area', class: 'building', rings, heightM: 12 }], terrain);
+  // The ground inside dips to a valley 100 m down; the building and its doors stand on the level
+  // ground round it, with no plinth (the ground cut under it hides the valley).
   context.buildings.computeBoundingBox();
-  expect(context.buildings.boundingBox!.min.y).toBeCloseTo(0, 8);
-  expect(context.buildings.boundingBox!.max.y).toBe(12);
+  expect(context.buildings.boundingBox!.min.y).toBe(100);
+  expect(context.buildings.boundingBox!.max.y).toBe(112);
   context.buildings.dispose();
   context.ground.dispose();
 });
