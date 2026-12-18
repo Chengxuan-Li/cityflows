@@ -8,11 +8,13 @@ import {
   cross,
   dist,
   dot,
+  inside,
   isSimple,
   left,
   minWidth,
   pointSegment,
   scale,
+  segmentDistance,
   signedArea,
   sub,
   unit,
@@ -415,10 +417,21 @@ export interface EstateSpec {
   openings: number;
   /** Two estate roads crossing inside the loop, from the middle of each side: four courts. */
   cross?: boolean;
+  /** TASK-567: each grid line inside the area moved by up to this share of the pitch, drawn per
+   * line, so that the estates differ in size. */
+  vary?: number;
+  /** TASK-567: where the cross meets the loop, drawn per estate up to this share of the loop's
+   * side off its middle, so that the courts differ in size. */
+  crossShift?: number;
 }
 
 export interface Estate {
   centre: Point;
+  /** The square between its grid lines' centres, and its lot lines (the streets' clearance in). */
+  cell: { x0: number; y0: number; x1: number; y1: number };
+  lot: { x0: number; y0: number; x1: number; y1: number };
+  /** Where the cross's two roads run (with `cross`): x of the north-south one, y of the other. */
+  cross: Point;
   /** The estate road's loop: its centreline's west, south, east and north. */
   loop: { x0: number; y0: number; x1: number; y1: number };
   /** Where the gates' spurs run (the main gate south, the service gate north). */
@@ -440,8 +453,10 @@ interface Line {
 
 function linesOf(ctx: Context, spec: EstateSpec): Line[] {
   const n = Math.max(1, Math.floor(ctx.sizeM / spec.pitch + 1e-6));
+  const random = ctx.random('lines');
   return Array.from({ length: n + 1 }, (_, k): Line => {
-    const at = (k - n / 2) * spec.pitch;
+    const shift = Math.round(spec.pitch * (spec.vary ?? 0) * random.uniform(-1, 1));
+    const at = (k - n / 2) * spec.pitch + (k > 0 && k < n ? shift : 0);
     const corridor = k % Math.max(1, Math.round(spec.every)) === 0;
     const m = corridor ? spec.median / 2 : 0;
     // At the area's edge only the inner carriageway is laid.
@@ -470,13 +485,11 @@ export function estates(ctx: Context, spec: EstateSpec): Estate[] {
   const lines = linesOf(ctx, spec);
   const n = lines.length - 1;
   const random = ctx.random('estates');
-  const half = spec.pitch / 2;
   // The gate on each west-east line, for each column: 25 m of the loop's side clear of its corners.
   const gates = lines.map(() => Array.from({ length: n }, () => random.uniform(-0.6, 0.6)));
   const out: Estate[] = [];
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
-      const centre = { x: (i + 0.5 - n / 2) * spec.pitch, y: (j + 0.5 - n / 2) * spec.pitch };
       const west = lines[i]!,
         east = lines[i + 1]!,
         south = lines[j]!,
@@ -491,16 +504,33 @@ export function estates(ctx: Context, spec: EstateSpec): Estate[] {
       };
       const reach = Math.max(0, (loop.x1 - loop.x0) / 2 - 25);
       const mid = (loop.x0 + loop.x1) / 2;
+      const southGate = Math.round(mid + gates[j]![i]! * reach),
+        northGate = Math.round(mid + gates[j + 1]![i]! * reach);
+      // The cross off the middle by its own draw, kept 20 m from the gates and 40 m in from the
+      // loop's corners.
+      const shift = ctx.random(`cross:${i},${j}`);
+      const along = (lo: number, hi: number, avoid: number[]) => {
+        let c = Math.round(
+          (lo + hi) / 2 + (hi - lo) * (spec.crossShift ?? 0) * shift.uniform(-1, 1),
+        );
+        for (const g of avoid) if (Math.abs(c - g) < 20) c = c < g ? g - 20 : g + 20;
+        return Math.min(hi - 40, Math.max(lo + 40, c));
+      };
+      const cross = spec.crossShift
+        ? { x: along(loop.x0, loop.x1, [southGate, northGate]), y: along(loop.y0, loop.y1, []) }
+        : { x: mid, y: (loop.y0 + loop.y1) / 2 };
       out.push({
-        centre,
+        centre: { x: (west.at + east.at) / 2, y: (south.at + north.at) / 2 },
+        cell: { x0: west.at, y0: south.at, x1: east.at, y1: north.at },
+        lot: { x0, y0: south.at + reachOf(south, 1), x1, y1: north.at - reachOf(north, -1) },
+        cross,
         loop,
-        southGate: Math.round(mid + gates[j]![i]! * reach),
-        northGate: Math.round(mid + gates[j + 1]![i]! * reach),
+        southGate,
+        northGate,
         southStreet: south.at + Math.max(...south.tracks),
         northStreet: north.at + Math.min(...north.tracks),
       });
     }
-  void half;
   return out;
 }
 
@@ -554,8 +584,7 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
     const s = at(e.southGate, y0),
       nGate = at(e.northGate, y1);
     // With the cross, the loop also stops where the cross meets it.
-    const cx = (x0 + x1) / 2,
-      cy = (y0 + y1) / 2;
+    const { x: cx, y: cy } = e.cross;
     const loopHalf = (x: number) => {
       const between = (g: number) => spec.cross && (cx - g) * (x - cx) > 0;
       return [
@@ -660,14 +689,13 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
 }
 
 /** The estate a block lies in: the one whose square holds the block's face's middle. */
-export function estateOf(list: readonly Estate[], block: Block, pitch: number): Estate | null {
+export function estateOf(list: readonly Estate[], block: Block): Estate | null {
   const lot = block.lot ?? block.face;
   const b = boxOf(lot);
   const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   return (
-    list.find(
-      (e) => Math.abs(c.x - e.centre.x) < pitch / 2 && Math.abs(c.y - e.centre.y) < pitch / 2,
-    ) ?? null
+    list.find((e) => c.x > e.cell.x0 && c.x < e.cell.x1 && c.y > e.cell.y0 && c.y < e.cell.y1) ??
+    null
   );
 }
 
@@ -726,6 +754,28 @@ export function placeNear(
   return null;
 }
 
+/** Whether two outlines of any shape or turn keep `gap` apart (TASK-567). */
+export function clearOf(a: readonly Point[], b: readonly Point[], gap: number): boolean {
+  const p = boxOf(a),
+    q = boxOf(b);
+  if (
+    p.maxX + gap <= q.minX ||
+    q.maxX + gap <= p.minX ||
+    p.maxY + gap <= q.minY ||
+    q.maxY + gap <= p.minY
+  )
+    return true;
+  if (inside(a[0]!, [...b]) || inside(b[0]!, [...a])) return false;
+  for (let i = 0; i < a.length; i++)
+    for (let j = 0; j < b.length; j++)
+      if (
+        segmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!) <
+        gap - 1e-6
+      )
+        return false;
+  return true;
+}
+
 /** Whether two axis-aligned rectangles keep `gap` apart along either axis. */
 export function apart(a: readonly Point[], b: readonly Point[], gap: number): boolean {
   const p = boxOf(a),
@@ -736,4 +786,184 @@ export function apart(a: readonly Point[], b: readonly Point[], gap: number): bo
     p.maxY + gap <= q.minY + 1e-6 ||
     q.maxY + gap <= p.minY + 1e-6
   );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* TASK-567: plans drawn once an estate, in frames turned with no angle computed. */
+
+/** A ring given in a frame's coordinates (s along `u`, t along `v`), counter-clockwise whatever
+ * the frame's handedness. */
+export function framed(
+  o: Point,
+  u: Point,
+  v: Point,
+  local: readonly (readonly [number, number])[],
+): Point[] {
+  const ring = local.map(([s, t]) => add(add(o, u, s), v, t));
+  return signedArea(ring) < 0 ? ring.reverse() : ring;
+}
+
+/**
+ * Building plans in a frame: `W` along s, `L` along t, wings `w` deep. A rectangle; an L (one wing
+ * along s, one along t); a U or Π (a base along s, two wings up along t); an H (two wings along t
+ * joined by a bar `b` deep across their middle).
+ */
+export function plan(
+  kind: 'rect' | 'L' | 'U' | 'H',
+  W: number,
+  L: number,
+  w: number,
+  b = w,
+): [number, number][] {
+  if (kind === 'L')
+    return [
+      [0, 0],
+      [W, 0],
+      [W, w],
+      [w, w],
+      [w, L],
+      [0, L],
+    ];
+  if (kind === 'U')
+    return [
+      [0, 0],
+      [W, 0],
+      [W, L],
+      [W - w, L],
+      [W - w, w],
+      [w, w],
+      [w, L],
+      [0, L],
+    ];
+  if (kind === 'H') {
+    const t1 = (L - b) / 2,
+      t2 = (L + b) / 2;
+    return [
+      [0, 0],
+      [w, 0],
+      [w, t1],
+      [W - w, t1],
+      [W - w, 0],
+      [W, 0],
+      [W, L],
+      [W - w, L],
+      [W - w, t2],
+      [w, t2],
+      [w, L],
+      [0, L],
+    ];
+  }
+  return [
+    [0, 0],
+    [W, 0],
+    [W, L],
+    [0, L],
+  ];
+}
+
+/** A direction turned off east by a slope (tan of the angle) drawn from `random`: within ±`most`,
+ * at least `least` where turned at all; unturned with chance `straight`. */
+export function turned(random: Random, straight: number, least: number, most: number): Point {
+  const keep = random.next() < straight;
+  const t = random.uniform(least, most) * (random.next() < 0.5 ? -1 : 1);
+  return keep ? EAST : unit({ x: 1, y: t });
+}
+
+const plans = new WeakMap<Context, Map<string, Draft[]>>();
+
+/** A plan made once a run (`ctx`) and key: the drafts of a whole estate, given to their plots by
+ * `onPlot`. */
+export function planOnce(ctx: Context, key: string, make: () => Draft[]): Draft[] {
+  let byKey = plans.get(ctx);
+  if (!byKey) plans.set(ctx, (byKey = new Map()));
+  let out = byKey.get(key);
+  if (!out) byKey.set(key, (out = make()));
+  return out;
+}
+
+/** The plan's drafts that lie inside the plot, as the plot's own. */
+export const onPlot = (drafts: readonly Draft[], plot: Plot): Draft[] =>
+  drafts.filter((d) => fits(d.ring, plot)).map((d) => ({ ...d, plot: plot.id }));
+
+export interface GroupRule {
+  /** Slab length, least and most. */
+  length: readonly [number, number];
+  depth: number;
+  /** Clear ground between the rows of a group (the sun spacing), and between groups (a yard). */
+  rowGap: number;
+  yard: readonly [number, number];
+  /** Weights of a group's size: 1, 2, 3, 4 rows. */
+  sizes: readonly number[];
+  /** Clear ground between two slabs of a row (the fire spacing). */
+  endGap: number;
+}
+
+/**
+ * Slabs in rows across a convex ground, the rows running along `u`: rows in groups (a group's
+ * rows `rowGap` apart, groups a yard apart), the stack centred across the ground; each row one or
+ * two slabs of a drawn length, set off along the row by its own draw (staggered). Each ring with
+ * its row's group and whether it is in the last row.
+ */
+export function groupRows(
+  ground: readonly Point[],
+  u: Point,
+  rule: GroupRule,
+  random: Random,
+): { ring: Point[]; group: number; last: boolean }[] {
+  const n = left(u);
+  const b0 = boxOf(ground);
+  const c = { x: (b0.minX + b0.maxX) / 2, y: (b0.minY + b0.maxY) / 2 };
+  const local = ground.map((p) => ({ x: dot(sub(p, c), u), y: dot(sub(p, c), n) }));
+  const b = boxOf(local);
+  const span = b.maxY - b.minY;
+  const rows: { t: number; group: number }[] = [];
+  const total = rule.sizes.reduce((s, w) => s + w, 0);
+  let t = 0;
+  for (let group = 0; t + rule.depth <= span; group++) {
+    let pick = random.next() * total,
+      size = 1;
+    for (const [k, w] of rule.sizes.entries())
+      if ((pick -= w) < 0) {
+        size = k + 1;
+        break;
+      }
+    for (let k = 0; k < size && t + rule.depth <= span; k++) {
+      rows.push({ t, group });
+      t += rule.depth + rule.rowGap;
+    }
+    t += random.uniform(rule.yard[0], rule.yard[1]) - rule.rowGap;
+  }
+  if (!rows.length) return [];
+  const used = rows.at(-1)!.t + rule.depth;
+  const out: { ring: Point[]; group: number; last: boolean }[] = [];
+  for (const [k, row] of rows.entries()) {
+    const y0 = b.minY + (span - used) / 2 + row.t,
+      y1 = y0 + rule.depth;
+    const s0 = spanAt(local, y0 + 1e-6),
+      s1 = spanAt(local, y1 - 1e-6);
+    if (!s0 || !s1) continue;
+    const lo = Math.max(s0[0], s1[0]),
+      hi = Math.min(s0[1], s1[1]);
+    const target = random.uniform(rule.length[0], rule.length[1]);
+    const two = random.next() < 0.7;
+    let count = two && hi - lo >= 2 * rule.length[0] + rule.endGap ? 2 : 1;
+    const l = Math.min(target, (hi - lo - (count - 1) * rule.endGap) / count);
+    if (l < rule.length[0] - 1e-6) continue;
+    const free = hi - lo - count * l - (count - 1) * rule.endGap;
+    let x = lo + free * random.uniform(0.15, 0.85);
+    for (; count > 0; count--) {
+      out.push({
+        ring: framed(
+          c,
+          u,
+          n,
+          plan('rect', l, rule.depth, 0).map(([s, q]) => [s + x, q + y0]),
+        ),
+        group: row.group,
+        last: k === rows.length - 1,
+      });
+      x += l + rule.endGap;
+    }
+  }
+  return out;
 }

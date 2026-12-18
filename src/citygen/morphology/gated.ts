@@ -88,7 +88,7 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const p = ctx.params;
   const random = ctx.random(`footprint:${plot.id}`);
   const { fire, sun, tallest } = spacing(ctx);
-  const estate = estateOf(estates(ctx, specOf(ctx)), block, p.pitch!);
+  const estate = estateOf(estates(ctx, specOf(ctx)), block);
   const reach = ROLES[ROAD].clearance + 10;
   const club = estate && p.ring !== 1 ? { x: estate.southGate, y: estate.loop.y0 + reach } : null;
   // Each precinct draws its own: the car park by the north or the south entrance, the point
