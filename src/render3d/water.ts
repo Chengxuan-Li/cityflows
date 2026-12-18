@@ -39,6 +39,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road, WalkLink } from '../schema';
 import { boundsOf } from '../render/camera';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
+import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
 import type { Terrain } from './terrain';
 
@@ -51,8 +52,8 @@ import type { Terrain } from './terrain';
  * footprint marks the stencil before the ground plane draws; the ground, the flat context ground
  * and the basemap tiles skip marked pixels, so the lowered surface and its banks show through.
  * By the water's mean width W (2 × area / perimeter): the surface 0.1 W below the land (0.3 to
- * 2 m), the bank's foot 0.6 m lower, a slope 0.3 W wide (0.8 to 8 m), shortened where it would
- * cross the far bank.
+ * 2 m), the bank's foot 0.6 m lower; a grassy bank's run scales with its drop (`bankProfile`), a
+ * beach's is 0.3 W (0.8 to 8 m), and neither reaches across to the far bank.
  *
  * Smooth banks: the united outline's corners are rounded in plan (`smoothRing`: fillets of radius
  * up to 1.5 W, 6 to 40 m, moving the edge at most 0.1 W, 0.3 to 2.5 m; 0.3 m where a building, a
@@ -62,8 +63,12 @@ import type { Terrain } from './terrain';
  * ground draws in the OSM outline never shows. Each edge, cut into pieces of at most `PIECE_M`,
  * is a wall or a slope (`bankOf`); every piece end has one profile of `ROWS` points shared by the
  * pieces on either side, so walls and slopes meet without a gap. A wall is a vertical cut under a
- * coping stone; a slope eases down from the land on a cosine (level at the top and the foot),
- * carrying the land's colour into the bank's grass, then damp earth from `DAMP_M` above the water.
+ * coping stone; a beach eases down from the land on a cosine (level at the top and the foot),
+ * carrying the land's colour into sand, then wet sand from `DAMP_M` above the water. A grassy bank
+ * (the owner, 2026-12-18: the even green ribbons were too steep and not organic) is rounded at its
+ * top and at its toe, as gentle as its drop and the far shore allow, wider or narrower and leaning
+ * one way or the other along the shore by a noise of position (`bankNoise`), and the land's own
+ * colour easing into an earthier grass and damp earth at the water.
  */
 const PIECE_M = 6;
 /** The stencil bit the ground skips: the lowered water, rail cuttings and tunnel trenches. */
@@ -78,7 +83,7 @@ const CONTACT_OFF_M = 0.02;
 const COPING_M = 0.45;
 const COPING_FACE_M = 0.15;
 const COPING_LIP_M = 0.06;
-/** A slope is grass down to this far above the water, then damp earth to the waterline. */
+/** A beach is sand down to this far above the water, then wet sand to the waterline. */
 const DAMP_M = 0.3;
 /** Points in each bank profile, top to foot. */
 const ROWS = 8;
@@ -349,6 +354,32 @@ function segmentIndex(segments: [Vec2, Vec2][], reaches: number[] = []) {
             !!s && segmentDistance(a, s[0], s[1]) > 1e-6 && segmentsIntersect(a, b, s[0], s[1])
           );
         }),
+    /** How far from `a` along the unit `dir` the first segment that does not touch `a` lies (at
+     * most `maxD`). */
+    hit: (a: Vec2, dir: Vec2, maxD: number) => {
+      const bx = a.x + dir.x * maxD,
+        by = a.y + dir.y * maxD;
+      let best = maxD;
+      for (const i of index.search(
+        Math.min(a.x, bx),
+        Math.min(a.y, by),
+        Math.max(a.x, bx),
+        Math.max(a.y, by),
+      )) {
+        const s = segments[i];
+        if (!s || segmentDistance(a, s[0], s[1]) <= 1e-6) continue;
+        const ex = s[1].x - s[0].x,
+          ey = s[1].y - s[0].y,
+          wx = s[0].x - a.x,
+          wy = s[0].y - a.y;
+        const den = dir.x * ey - dir.y * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = (wx * ey - wy * ex) / den,
+          u = (wx * dir.y - wy * dir.x) / den;
+        if (t >= 0 && t < best && u >= 0 && u <= 1) best = t;
+      }
+      return best;
+    },
   };
 }
 const ringSegments = (ring: Vec2[], closed: boolean) =>
@@ -443,6 +474,68 @@ function triples() {
 const ease = (s: number) => (1 - Math.cos(Math.PI * s)) / 2;
 /** The fraction of a slope's width at which the cosine has dropped `d` of its depth. */
 const easeAt = (d: number) => Math.acos(1 - 2 * Math.min(1, Math.max(0, d))) / Math.PI;
+
+/** A bank's low-frequency variation at a point, about 0 to 1: two octaves (about 40 m and 13 m) of
+ * the ground cover's value noise, a different field for each `seed`, the same on every build. */
+export const bankNoise = (p: Vec2, seed: number) =>
+  0.65 * valueNoise(p.x / 40 + seed * 17.3, p.y / 40 - seed * 9.1) +
+  0.35 * valueNoise(p.x / 13 - seed * 5.7, p.y / 13 + seed * 11.9);
+
+/** A grassy bank's run per metre of drop to the water (a mean gradient of 1 in 2.5), its least and
+ * greatest run, the share of the way to the far shore (or an island) one bank may take, and how
+ * much of its gradient its normals show. */
+const BANK_RUN = 2.5;
+const BANK_MIN_M = 1.2;
+const BANK_MAX_M = 14;
+const BANK_ROOM = 0.3;
+const BANK_SHADE = 0.6;
+/** How much wider a grassy bank may grow per metre along the shore. */
+const BANK_SPREAD = 0.5;
+/** The natural bank's rows above its foot, as fractions of the way from its top to the water. */
+const BANK_T = [0, 0.14, 0.3, 0.47, 0.64, 0.82, 1];
+
+/**
+ * A grassy bank's profile (the 'slope' bank): from its top on the land down to the waterline, a
+ * cubic that leaves the top at the ground's own fall toward the water (a convex shoulder, no crease)
+ * and meets the water at a shallow angle (a concave toe), then on under the water to its foot 0.6 m
+ * below it. Its run scales with the drop (`BANK_RUN`, `BANK_MIN_M` to `BANK_MAX_M`), and `noise`
+ * (three values in [0, 1), from `bankNoise`) varies the run (0.7 to 1.35 times), how the curve
+ * leans toward its shoulder or its toe, and the toe's angle, so the bank changes along the shore.
+ * `roomM` caps the whole run, the foot's included (`BANK_ROOM` of the way to the far shore).
+ * Rows: `u` across from the top, `y`, and `dy` (the profile's gradient there, for its normals).
+ */
+export function bankProfile(
+  top: number,
+  waterM: number,
+  groundFall: number,
+  noise: readonly number[],
+  roomM = Infinity,
+) {
+  const drop = Math.max(0.05, top - waterM);
+  let run = Math.min(BANK_MAX_M, Math.max(BANK_MIN_M, BANK_RUN * drop * (0.7 + 0.65 * noise[0]!)));
+  let under = Math.min(0.5 * run, (0.6 * run) / drop);
+  const fit = Math.min(1, Math.max(0, roomM) / (run + under));
+  run *= fit;
+  under *= fit;
+  // In t (0 at the top, 1 at the waterline) with g(t) the share of the drop: g' at the top from
+  // the ground's fall, at the toe 0.15 to 0.45 of the mean gradient. A lean t + k t (1 - t), k in
+  // ±0.45, moves the steepest part up toward the shoulder or down toward the toe; both keep the
+  // cubic monotonic (end gradients under three times the mean).
+  const mean = drop / Math.max(run, 1e-6);
+  const k = 0.9 * (noise[1]! - 0.5);
+  const m0 = Math.min(0.9, Math.max(0, groundFall) / mean / (1 + k)),
+    m1 = 0.15 + 0.3 * noise[2]!;
+  const rows = BANK_T.map((t) => {
+    const s = t + k * t * (1 - t),
+      ds = 1 + k * (1 - 2 * t);
+    const g = (s ** 3 - 2 * s ** 2 + s) * m0 + (3 * s ** 2 - 2 * s ** 3) + (s ** 3 - s ** 2) * m1;
+    const dg = (3 * s ** 2 - 4 * s + 1) * m0 + (6 * s - 6 * s ** 2) + (3 * s ** 2 - 2 * s) * m1;
+    return { u: t * run, y: top - drop * g, dy: -mean * dg * ds };
+  });
+  const toe = rows.at(-1)!.dy;
+  rows.push({ u: run + under, y: waterM - 0.6, dy: under > 1e-6 ? -0.6 / under : toe });
+  return { rows, run, fitted: fit < 1 };
+}
 
 export function buildWater(
   roads: Record<string, Road>,
@@ -544,7 +637,8 @@ export function buildWater(
   const wetEarth = earth.clone().multiplyScalar(0.72),
     mud = earth.clone().multiplyScalar(0.55),
     wetSand = sand.clone().multiplyScalar(0.8),
-    sunkSand = sand.clone().multiplyScalar(0.62);
+    sunkSand = sand.clone().multiplyScalar(0.62),
+    bankGrass = grass.clone().lerp(earth, 0.3).multiplyScalar(0.92);
   const stats: WaterStats = {
     rings: rings.length,
     wallM: 0,
@@ -679,23 +773,69 @@ export function buildWater(
       }
     }
     // Each piece start's profile, along the mean of its two pieces' normals (mitred): a wall's
-    // where either piece is walled, else the slope's, its width halved until its foot crosses no
-    // shore. On terrain its top is the ground's and its foot lies below the lower of the two
-    // pieces' water, so a bank reaches below the pool under a fall.
-    const profiles = pieces.map((piece, i) => {
+    // where either piece is walled; a beach's where both are beaches, its width halved until its
+    // foot crosses no shore; else a grassy bank's (`bankProfile`), its run at most `BANK_ROOM` of
+    // the way to the far shore or an island and widening along the shore by at most `BANK_SPREAD`
+    // a metre (from a wall's foot too), so a cap or a wall does not step it. On terrain its top is
+    // the ground's and its foot lies below the lower of the two pieces' water, so a bank reaches
+    // below the pool under a fall.
+    const plans = pieces.map((piece, i) => {
       const before = pieces[(i - 1 + pieces.length) % pieces.length]!;
       const top = topAt(piece.a);
       const waterM = Math.min(piece.level, before.level, top - 0.1);
-      const { footM, slopeS, wallRows } = profileRows(top, waterM);
       const nx = piece.n.x + before.n.x,
         ny = piece.n.y + before.n.y;
       const length = Math.hypot(nx, ny);
       const along = length < 1e-6 ? piece.n : { x: nx / length, y: ny / length };
       const mitre = 1 / Math.max(0.5, length / 2);
       const walled = piece.bank === 'wall' || before.bank === 'wall';
+      const grassy = !walled && (piece.bank === 'slope' || before.bank === 'slope');
+      const noise = [1, 2, 3, 4].map((seed) => bankNoise(piece.a, seed));
+      // How far the ground falls toward the water a metre back from the top.
+      const groundFall = model
+        ? terrain!.surfaceAt(piece.a.x - along.x, piece.a.y - along.y) -
+          terrain!.surfaceAt(piece.a.x, piece.a.y)
+        : 0;
+      let reach = walled ? COPING_M : 0;
+      const free = grassy ? bankProfile(top, waterM, groundFall, noise) : undefined;
+      if (free) {
+        const wanted = free.rows.at(-1)!.u;
+        reach = Math.min(
+          wanted,
+          (BANK_ROOM * shore.hit(piece.a, along, (wanted * mitre) / BANK_ROOM + 1)) / mitre,
+        );
+      }
+      return { piece, top, waterM, along, mitre, walled, grassy, noise, groundFall, reach, free };
+    });
+    for (const step of [1, -1])
+      for (let k = 0; k < 2 * plans.length; k++) {
+        const i = step > 0 ? k % plans.length : plans.length - 1 - (k % plans.length);
+        const plan = plans[i]!,
+          last = plans[(i - step + plans.length) % plans.length]!;
+        if (!plan.grassy || (!last.grassy && !last.walled)) continue;
+        const gap = Math.hypot(plan.piece.a.x - last.piece.a.x, plan.piece.a.y - last.piece.a.y);
+        plan.reach = Math.min(plan.reach, last.reach + BANK_SPREAD * gap);
+      }
+    const profiles = plans.map((plan) => {
+      const { piece, top, waterM, along, mitre, walled, grassy, noise } = plan;
+      const { footM, slopeS, wallRows } = profileRows(top, waterM);
       let rows: [number, number][];
+      /** Each row's gradient across the bank, where it is known. */
+      let gradients: number[] | undefined;
+      let ts = slopeS;
       if (walled) rows = wallRows.map(([u, y]) => [u * mitre, y]);
-      else {
+      else if (grassy) {
+        const profile =
+          plan.reach < plan.free!.rows.at(-1)!.u
+            ? bankProfile(top, waterM, plan.groundFall, noise, plan.reach)
+            : plan.free!;
+        if (profile.fitted) stats.shortened++;
+        rows = profile.rows.map((r) => [r.u * mitre, r.y]);
+        // Shaded as if a little gentler than built (`BANK_SHADE`): a bank turned to the sun
+        // otherwise stands out of the land as a bright band.
+        gradients = profile.rows.map((r) => (BANK_SHADE * r.dy) / mitre);
+        ts = [...BANK_T, 1];
+      } else {
         let d = slopeM * mitre,
           tries = 0;
         while (
@@ -712,27 +852,52 @@ export function buildWater(
       const points = rows.map(
         ([u, y]) => [piece.a.x + along.x * u, y, piece.a.y + along.y * u] as const,
       );
-      // Smooth normals down the profile: across it from its neighbouring rows.
+      // Smooth normals down the profile: from its gradient, or across it from its neighbouring
+      // rows.
       const shading = rows.map((_, r) => {
-        const [u0, y0] = rows[Math.max(0, r - 1)]!,
-          [u1, y1] = rows[Math.min(rows.length - 1, r + 1)]!;
-        const du = u1 - u0,
-          dy = y1 - y0;
+        let du: number, dy: number;
+        if (gradients) [du, dy] = [1, gradients[r]!];
+        else {
+          const [u0, y0] = rows[Math.max(0, r - 1)]!,
+            [u1, y1] = rows[Math.min(rows.length - 1, r + 1)]!;
+          [du, dy] = [u1 - u0, y1 - y0];
+        }
         const l = Math.sqrt(du * du + dy * dy);
         return l < 1e-9
           ? ([0, 1, 0] as const)
           : ([(along.x * -dy) / l, du / l, (along.y * -dy) / l] as const);
       });
-      return { along, points, shading, walled, slopeS, waterM };
+      return { along, points, shading, walled, slopeS: ts, waterM, drop: top - waterM, noise };
     });
-    const slopeTone = (bank: Bank, landColour: Color, s: number, y: number, waterM: number) => {
-      const top = landColour.clone().lerp(bank === 'beach' ? sand : grass, Math.min(1, s / 0.35));
-      if (y >= waterM + DAMP_M - 1e-6) return top;
-      if (y >= waterM - 1e-6)
-        return (bank === 'beach' ? sand : grass)
-          .clone()
-          .lerp(bank === 'beach' ? wetSand : wetEarth, (waterM + DAMP_M - y) / DAMP_M);
-      return bank === 'beach' ? sunkSand : mud;
+    /** A beach: the land's colour into sand, then wet sand from `DAMP_M` above the water. A grassy
+     * bank: the land's colour at its top easing into a grass a little earthier and darker than the
+     * land's (by `noise`, so it varies along the shore), then damp earth over a band that deepens
+     * with the drop. */
+    const slopeTone = (
+      bank: Bank,
+      landColour: Color,
+      s: number,
+      y: number,
+      profile: { waterM: number; drop: number; noise: readonly number[] },
+    ) => {
+      const { waterM } = profile;
+      if (bank === 'beach') {
+        const top = landColour.clone().lerp(sand, Math.min(1, s / 0.35));
+        if (y >= waterM + DAMP_M - 1e-6) return top;
+        if (y >= waterM - 1e-6) return sand.clone().lerp(wetSand, (waterM + DAMP_M - y) / DAMP_M);
+        return sunkSand;
+      }
+      if (y < waterM - 1e-6) return mud;
+      const n = profile.noise[3]!;
+      const body = landColour
+        .clone()
+        .lerp(bankGrass, 0.15 + 0.25 * n)
+        .multiplyScalar(0.9 - 0.06 * n);
+      const blend = Math.min(1, Math.max(0, (s - 0.08) / 0.6));
+      const tone = landColour.clone().lerp(body, blend * blend * (3 - 2 * blend));
+      const dampM = Math.min(0.9, 0.25 + 0.15 * profile.drop);
+      const damp = Math.min(1, Math.max(0, (waterM + dampM - y) / dampM));
+      return tone.lerp(wetEarth, 0.9 * damp * damp);
     };
     pieces.forEach((piece, i) => {
       const from = profiles[i]!,
@@ -775,9 +940,7 @@ export function buildWater(
         return;
       }
       const tones = (p: typeof from) =>
-        p.points.map((point, r) =>
-          slopeTone(piece.bank, piece.land, p.slopeS[r]!, point[1], p.waterM),
-        );
+        p.points.map((point, r) => slopeTone(piece.bank, piece.land, p.slopeS[r]!, point[1], p));
       const fromTones = tones(from),
         toTones = tones(to);
       for (let k = 0; k < ROWS - 1; k++) {

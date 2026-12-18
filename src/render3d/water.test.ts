@@ -5,7 +5,8 @@ import type { Vec2 } from '../geo/vec2';
 import { mapPalettes } from '../render/style';
 import type { City, ContextFeature, Road } from '../schema';
 import { createTerrain } from './terrain';
-import { buildWater, terrainWater, waterLevelAt } from './water';
+import { pointInPolygon } from '../geo/polyline';
+import { bankNoise, bankProfile, buildWater, terrainWater, waterLevelAt } from './water';
 
 /** A terrain grid of `cellM` cells over `width` by `depth` metres, its heights from `height`. */
 function grid(width: number, depth: number, height: (x: number, y: number) => number, cellM = 10) {
@@ -173,7 +174,8 @@ describe('water on terrain', () => {
 });
 
 describe('flat ground', () => {
-  // TASK-488's water, as the commit before terrain water drew it, to the bit.
+  // TASK-488's water to the bit, as terrain water left it, with the grassy banks of 2026-12-18
+  // (`bankProfile`: their run by their drop, varying along the shore, and their colours).
   const features: ContextFeature[] = [
     area(
       [
@@ -227,12 +229,116 @@ describe('flat ground', () => {
     return h.digest('hex');
   };
 
-  test('water on flat ground is drawn exactly as before, with or without a flat terrain', () => {
+  test('water on flat ground is drawn to its golden hash, with or without a flat terrain', () => {
     const flat = buildWater(roads, features, mapPalettes.light);
-    expect(hashOf(flat)).toBe('eab2d937b10bde47b2514dbc9c8ca62a452655a98533babea30720020432b285');
+    expect(hashOf(flat)).toBe('768b27a6ec7facec5bdc838b728a26e329ec58a3a84471ef13b568dde19770ec');
     expect(flat.onTerrain).toBe(false);
     const terrain = createTerrain(undefined, features);
     expect(terrain.patches).toHaveLength(0);
     expect(hashOf(buildWater(roads, features, mapPalettes.light, [], terrain))).toBe(hashOf(flat));
+  });
+});
+
+describe('grassy banks', () => {
+  const even = [0.5, 0.5, 0.5];
+
+  test('a bank runs further for a deeper drop, from its top to the water and on to its foot', () => {
+    const runs = [0.3, 0.6, 1, 2, 3, 5, 8].map((drop) => {
+      const { rows, run } = bankProfile(10, 10 - drop, 0, even);
+      expect(rows[0]).toMatchObject({ u: 0, y: 10 });
+      // Down all the way (a cubic that never climbs), meeting the water at the waterline row and
+      // reaching 0.6 m under it.
+      for (let i = 1; i < rows.length; i++) {
+        expect(rows[i]!.u).toBeGreaterThan(rows[i - 1]!.u);
+        expect(rows[i]!.y).toBeLessThanOrEqual(rows[i - 1]!.y + 1e-9);
+      }
+      expect(rows.at(-2)!.y).toBeCloseTo(10 - drop, 9);
+      expect(rows.at(-1)!.y).toBeCloseTo(10 - drop - 0.6, 9);
+      // Rounded: level at the top on level ground, steepest midway, gentle at the toe.
+      const steepest = Math.min(...rows.slice(0, -1).map((r) => r.dy));
+      expect(rows[0]!.dy).toBeCloseTo(0, 9);
+      expect(rows.at(-2)!.dy).toBeGreaterThan(0.5 * steepest);
+      return run;
+    });
+    for (let i = 1; i < runs.length; i++) expect(runs[i]!).toBeGreaterThanOrEqual(runs[i - 1]!);
+    // About 2.5 m out for every metre down, within 1.2 to 14 m.
+    expect(runs[3]).toBeCloseTo(2 * 2.5 * (0.7 + 0.65 * 0.5), 9);
+    expect(runs[0]).toBe(1.2);
+    expect(runs.at(-1)).toBe(14);
+  });
+
+  test("a bank's top leaves the land at the ground's own fall, and the room it has caps it", () => {
+    const { rows } = bankProfile(10, 7, 0.2, even);
+    expect(rows[0]!.dy).toBeCloseTo(-0.2, 9);
+    const free = bankProfile(10, 7, 0, even);
+    const capped = bankProfile(10, 7, 0, even, 3);
+    expect(free.rows.at(-1)!.u).toBeGreaterThan(3);
+    expect(capped.rows.at(-1)!.u).toBeCloseTo(3, 9);
+    expect(capped.fitted).toBe(true);
+  });
+
+  test('the noise varies a bank along the shore, the same on every build', () => {
+    const along = Array.from({ length: 50 }, (_, i) => bankNoise({ x: i * 4, y: 17 }, 1));
+    expect(Math.max(...along) - Math.min(...along)).toBeGreaterThan(0.25);
+    for (let i = 1; i < along.length; i++)
+      expect(Math.abs(along[i]! - along[i - 1]!)).toBeLessThan(0.15);
+    expect(bankNoise({ x: 31.5, y: -12 }, 2)).toBe(bankNoise({ x: 31.5, y: -12 }, 2));
+    expect(bankNoise({ x: 31.5, y: -12 }, 2)).not.toBe(bankNoise({ x: 31.5, y: -12 }, 3));
+    const runs = along.map((n) => bankProfile(10, 8, 0, [n, 0.5, 0.5]).run);
+    expect(Math.max(...runs) / Math.min(...runs)).toBeGreaterThan(1.2);
+  });
+
+  test('deep banks in a narrow channel round an island stop short of the far bank and of the island', () => {
+    // A lake 200 by 40 m round an island 160 by 12 m, so each channel is 14 m wide, on ground
+    // rising 10 m to the east: the drop to its one level reaches 10 m, which would want 25 m.
+    const ring = (x0: number, y0: number, x1: number, y1: number) => [
+      { x: x0, y: y0 },
+      { x: x1, y: y0 },
+      { x: x1, y: y1 },
+      { x: x0, y: y1 },
+    ];
+    const island = ring(20, 14, 180, 26);
+    const inner = [...ring(20.01, 14.01, 179.99, 25.99), { x: 20.01, y: 14.01 }];
+    const lake: ContextFeature = {
+      kind: 'area',
+      class: 'water',
+      sub: 'lake',
+      rings: [
+        [...ring(0, 0, 200, 40), { x: 0, y: 0 }],
+        [...island, island[0]!],
+      ],
+    };
+    const features = [lake];
+    const terrain = createTerrain(
+      grid(200, 40, (x) => 120 + 0.05 * x),
+      features,
+    );
+    const build = () => buildWater({}, features, mapPalettes.light, [], terrain);
+    const water = build();
+    const banks = positions(water.body.geometry).slice(0, water.wallVertices);
+    expect(water.stats.shortened).toBeGreaterThan(0);
+    for (const v of banks) {
+      // Nothing on the island but its edge, and in each channel the banks keep to their 30 %,
+      // leaving the water between them.
+      expect(pointInPolygon(v, inner), JSON.stringify(v)).toBe(false);
+      if (v.x > 30 && v.x < 170) {
+        const y = v.y < 20 ? v.y : 40 - v.y;
+        expect(y < 14 * 0.3 + 1e-6 || y > 14 * 0.7 - 1e-6, JSON.stringify(v)).toBe(true);
+      }
+    }
+    // Wider where the drop is deeper, until the channel caps it: the outer bank's reach at the
+    // east end against its west end.
+    const reach = (x0: number, x1: number) =>
+      Math.max(...banks.filter((v) => v.x > x0 && v.x < x1 && v.y < 7).map((v) => v.y));
+    expect(reach(140, 170)).toBeGreaterThan(14 * 0.3 - 0.5);
+    expect(reach(30, 60)).toBeLessThan(reach(140, 170) + 1e-6);
+    // The same bytes on a second build.
+    const again = build();
+    expect(Buffer.from(again.body.geometry.getAttribute('position').array as Float32Array)).toEqual(
+      Buffer.from(water.body.geometry.getAttribute('position').array as Float32Array),
+    );
+    expect(Buffer.from(again.body.geometry.getAttribute('color').array as Float32Array)).toEqual(
+      Buffer.from(water.body.geometry.getAttribute('color').array as Float32Array),
+    );
   });
 });
