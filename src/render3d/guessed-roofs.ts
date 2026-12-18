@@ -25,6 +25,7 @@ import {
 } from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
 import { buildRoof, tagTopM } from './roofs';
+import { themes } from './themes';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
 // buildings in the map carry no roof shape, so they draw flat; in an old town that reads as a
@@ -319,6 +320,7 @@ export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegio
         region,
         buildingSeed(source.outline.rings[0]!),
         source.style ? ageOfStyle(source.style[1]) : undefined,
+        source.theme && themes[source.theme].roof,
       );
 
 /** TASK-544: the penthouse on `source`'s roof (facade-style.ts `penthouseOf`), if it has one: a
@@ -398,6 +400,7 @@ export function modelRoof(
         finish: finishFacade(0, finishOf(source, shape, region)),
         sun,
         density: small ? 0 : 1,
+        ...(source.theme && { theme: themes[source.theme].roof?.items }),
       },
       region,
       parts,
