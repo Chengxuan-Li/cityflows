@@ -43,6 +43,10 @@ export interface CellParams {
    * camera's last move (one no longer than the focus is wide: a pan, not a jump) turn micro too,
    * for `dwellS`, so the jam is built where a panning camera arrives. 0: none. */
   lookahead: number;
+  /** Traffic cells, phase 5: the guard on a car re-choosing parking en route (it gives up after 8
+   * facilities without a route and keeps its target) also without cells, where the default engine
+   * can stall when a cell's parking fills (phase 1's 07:57). Always on with cells; off by default. */
+  parkingGuard: boolean;
 }
 
 export interface SimParams {

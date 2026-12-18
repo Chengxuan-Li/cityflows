@@ -39,6 +39,8 @@ import { COMPLETED, DRIVING, FAILED, IN_LOT, QUEUED_DESTINATION } from '../src/s
 //   in the cells (on the road) have ahead is closed to all traffic; its compile by the cells it
 //   touches (`createCellRecompiler`) against the whole compile; then the cars with it ahead.
 //   --road id closes that road instead (in either tier: the micro reference of a closure).
+// - --parking-guard: the cells' guard on re-choosing parking en route in micro too (the micro
+//   reference: the default engine stalls where the demand cell's parking fills, section 15).
 // - --check: a census across the patch (each car held by one tier at most, every trip counted, no
 //   car on the road lost but those the patch strands), and every simulated minute each car held
 //   once.
@@ -85,7 +87,11 @@ const opening = opened.project.scenarios[0]!;
 const scenario = {
   ...opening,
   seed,
-  simParams: { ...opening.simParams, farField },
+  simParams: {
+    ...opening.simParams,
+    farField,
+    ...(args.includes('--parking-guard') && { cells: { parkingGuard: true } }),
+  },
 };
 const population = opened.project.population ?? generatePopulation(city, scenario.demand);
 const baseTrips = scheduleTrips(city, population, scenario, validation.compiled);

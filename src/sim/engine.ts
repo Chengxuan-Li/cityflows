@@ -675,14 +675,16 @@ function createRun({
     // Traffic cells only, a guard (phase 1's stall at 07:57: a few cars re-choosing once a second
     // asked 180,000 routes a step, nearly all without a lane path from the lane they were on):
     // a re-choice en route gives up after `CELLS_PARKING_FAILURES` facilities without a route
-    // (the car keeps its target and asks again a second later).
+    // (the car keeps its target and asks again a second later). Without cells only with
+    // `CellParams.parkingGuard` (phase 5: the micro reference of an edit).
     let failures = 0;
+    const guarded = cells !== null || cellParams.parkingGuard;
     if (
       !parking.choose(
         id,
         timeS,
         (into) => {
-          if (cells && rechoosing && failures >= CELLS_PARKING_FAILURES) return false;
+          if (guarded && rechoosing && failures >= CELLS_PARKING_FAILURES) return false;
           vehicles.destination[id] = into;
           const result = routeFrom(id, lane, positionM);
           if (!result.ok) {

@@ -52,6 +52,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   exitBurstS: 60,
   dwellS: 60,
   lookahead: 0,
+  parkingGuard: false,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
