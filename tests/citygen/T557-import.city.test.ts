@@ -5,7 +5,8 @@ import { importOsm } from '../../src/importers/osm';
 import { limit } from '../timeouts';
 
 // TASK-557: every preset of the superblock and the gated estate imports as the Generation lab
-// imports it (context, no terrain), every footprint a building, on the right.
+// imports it (context, no terrain), every footprint a building; the superblocks on the right, the
+// estates on the left (TASK-565: they lie in Singapore, the Chinese xiaoqu too).
 
 const CASES: [MorphologyId, string][] = [
   ['superblock', 'Superilla (Barcelona)'],
@@ -40,7 +41,7 @@ test.each(CASES)(
     // TASK-560: and the car parks' own buildings (garage rows, multistorey car parks).
     const structures = g.parking.reduce((n, p) => n + (p.structures?.length ?? 0), 0);
     expect(buildings.length).toBe(g.buildings.length + structures);
-    expect(result.city.drivingSide).toBe('right');
+    expect(result.city.drivingSide).toBe(id === 'gated' ? 'left' : 'right');
   },
   limit(60_000),
 );

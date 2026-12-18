@@ -201,6 +201,7 @@ const JUNCTION_CLEAR_M: Record<StreetRole, number> = {
   street: 15,
   lane: 12,
   alley: 10,
+  footway: 10,
 };
 /** Mouths of two drives stay this far apart. */
 const MOUTH_GAP_M = 12;

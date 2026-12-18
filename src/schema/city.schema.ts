@@ -421,7 +421,9 @@ const cityFields = {
   nodes: z.record(nodeId, nodeSchema),
   roads: z.record(roadId, roadSchema),
   places: z.record(placeId, placeSchema),
-  context: z.object({ features: z.array(contextFeature) }).optional(),
+  context: z
+    .object({ features: z.array(contextFeature), streetTrees: z.literal('mapped').optional() })
+    .optional(),
   parking: z.record(parkingId, parkingFacility).optional(),
   walk: walkNetwork.optional(),
   junctionGroups: z.record(junctionGroupId, junctionGroupSchema).optional(),

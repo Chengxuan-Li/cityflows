@@ -314,6 +314,12 @@ export function osmMarkingTheme(data: OsmData): City['markingTheme'] {
   const country = countries[0]!;
   if (['US', 'USA', 'UNITED STATES', 'UNITED STATES OF AMERICA', 'CA', 'CANADA'].includes(country))
     return 'us';
-  if (['GB', 'UK', 'UNITED KINGDOM', 'IE', 'IRELAND'].includes(country)) return 'uk';
+  // TASK-565: Japan and Singapore drive on the left; the UK theme is the left-hand one.
+  if (
+    ['GB', 'UK', 'UNITED KINGDOM', 'IE', 'IRELAND', 'JP', 'JAPAN', 'SG', 'SINGAPORE'].includes(
+      country,
+    )
+  )
+    return 'uk';
   return 'de';
 }

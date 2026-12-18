@@ -210,7 +210,7 @@ export function treeContext(source: CityGeometry): CityGeometry {
   if (!source.context?.features.some(other)) return source;
   return {
     ...source,
-    context: { features: source.context.features.filter((f) => !other(f)) },
+    context: { ...source.context, features: source.context.features.filter((f) => !other(f)) },
   };
 }
 

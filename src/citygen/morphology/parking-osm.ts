@@ -1,5 +1,6 @@
 import type { PlanWay, Tags } from '../streets';
 import type { Point } from './geometry';
+import { mph } from './network';
 import { kerbTags } from './parking-kerb';
 import { morphologies } from './registry';
 import type { Generated } from './types';
@@ -52,7 +53,7 @@ export function streetParkingTags(g: Generated): Tags[] {
 
 /** Writes every parking area but kerb bands (their streets carry them). */
 export function writeParking(g: Generated, out: OsmOut): void {
-  const speed: Tags = [['maxspeed', g.country === 'de' ? '20' : '10 mph']];
+  const speed: Tags = [['maxspeed', mph(g.country) ? '10 mph' : '20']];
   for (const area of g.parking) {
     // Points shared within an area (the drive's end on an aisle, aisles at their junctions).
     const shared = new Map<string, number>();

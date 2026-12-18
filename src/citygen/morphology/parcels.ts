@@ -107,7 +107,8 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
       drafts.yard && kept.every((p) => overlapArea(drafts.yard!, p.ring) <= OVERLAP_M2)
         ? drafts.yard
         : null;
-    if (!dropped && !rule.fullest) return { plots: kept, yard, depth };
+    // A depth that draws no plot at all drops none, but is no answer (TASK-565).
+    if (!dropped && kept.length && !rule.fullest) return { plots: kept, yard, depth };
     if (area > bestArea + (rule.fullest ? 1 : 0)) {
       bestArea = area;
       best = { plots: kept, yard: dropped ? null : yard, depth };
@@ -514,6 +515,9 @@ function perimeter(
       a = add(lot[i]!, prev.u, -s);
       c = add(lot[i]!, next.u, s);
       inner = x;
+      // The yard turns at the kite's back, not at the far meeting of the back lines, which would
+      // reach into the plots beside it (TASK-565).
+      back[i] = x;
     }
     if (!a || !c) continue;
     plots.push({
@@ -783,6 +787,7 @@ function splitPlots(
 }
 
 const RANK: StreetRole[] = [
+  'footway',
   'alley',
   'lane',
   'cul-de-sac',

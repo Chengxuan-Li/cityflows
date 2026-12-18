@@ -1,6 +1,6 @@
 {
   "regensburg-altstadt": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3594,
     "scalars": {
       "street.blockLengthKmPerKm2": 24.202,
@@ -113,7 +113,7 @@
     }
   },
   "siena-centro": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3589,
     "scalars": {
       "street.blockLengthKmPerKm2": 33.476,
@@ -223,14 +223,14 @@
     }
   },
   "portland-pearl": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3596,
     "scalars": {
       "street.blockLengthKmPerKm2": 32.195,
-      "street.arterial.kmPerKm2": 8.896,
-      "street.arterial.share": 0.2293,
-      "street.collector.kmPerKm2": 11.75,
-      "street.collector.share": 0.3028,
+      "street.arterial.kmPerKm2": 15.068,
+      "street.arterial.share": 0.3883,
+      "street.collector.kmPerKm2": 5.578,
+      "street.collector.share": 0.1438,
       "street.local.kmPerKm2": 10.349,
       "street.local.share": 0.2667,
       "street.shared.kmPerKm2": 1.201,
@@ -331,14 +331,14 @@
     }
   },
   "manhattan-uws": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3594,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.778,
-      "street.arterial.kmPerKm2": 6.101,
-      "street.arterial.share": 0.3071,
-      "street.collector.kmPerKm2": 3.088,
-      "street.collector.share": 0.1554,
+      "street.arterial.kmPerKm2": 8.592,
+      "street.arterial.share": 0.4325,
+      "street.collector.kmPerKm2": 0.597,
+      "street.collector.share": 0.03,
       "street.local.kmPerKm2": 8.59,
       "street.local.share": 0.4324,
       "street.shared.kmPerKm2": 0,
@@ -442,14 +442,14 @@
     }
   },
   "philadelphia-point-breeze": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3589,
     "scalars": {
       "street.blockLengthKmPerKm2": 28.786,
-      "street.arterial.kmPerKm2": 0,
-      "street.arterial.share": 0,
-      "street.collector.kmPerKm2": 5.646,
-      "street.collector.share": 0.1828,
+      "street.arterial.kmPerKm2": 3.384,
+      "street.arterial.share": 0.1095,
+      "street.collector.kmPerKm2": 2.262,
+      "street.collector.share": 0.0732,
       "street.local.kmPerKm2": 23.14,
       "street.local.share": 0.749,
       "street.shared.kmPerKm2": 0,
@@ -549,14 +549,14 @@
     }
   },
   "barcelona-sant-antoni": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.6396,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.569,
-      "street.arterial.kmPerKm2": 0.736,
-      "street.arterial.share": 0.0253,
-      "street.collector.kmPerKm2": 5.593,
-      "street.collector.share": 0.1926,
+      "street.arterial.kmPerKm2": 2.186,
+      "street.arterial.share": 0.0753,
+      "street.collector.kmPerKm2": 4.142,
+      "street.collector.share": 0.1427,
       "street.local.kmPerKm2": 7.111,
       "street.local.share": 0.2449,
       "street.shared.kmPerKm2": 7.129,
@@ -601,8 +601,8 @@
       "green.areaShare": 0.0228
     },
     "distributions": {
-      "street.arterial.widthM": { "n": 6, "mean": 12, "q": [12, 12, 12, 12, 12] },
-      "street.collector.widthM": { "n": 2, "mean": 9.5, "q": [7.5, 8.25, 9.5, 10.75, 11.5] },
+      "street.arterial.widthM": { "n": 7, "mean": 11.286, "q": [10, 12, 12, 12, 12] },
+      "street.collector.widthM": { "n": 1, "mean": 12, "q": [12, 12, 12, 12, 12] },
       "street.local.widthM": { "n": 12, "mean": 4.25, "q": [4, 4, 4, 4.25, 5] },
       "street.shared.widthM": { "n": 2, "mean": 5, "q": [5, 5, 5, 5, 5] },
       "street.path.widthM": { "n": 42, "mean": 1.805, "q": [1, 2, 2, 2, 2] },
@@ -665,14 +665,14 @@
     }
   },
   "moscow-cheryomushki": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.639,
     "scalars": {
       "street.blockLengthKmPerKm2": 8.24,
-      "street.arterial.kmPerKm2": 1.933,
-      "street.arterial.share": 0.0448,
-      "street.collector.kmPerKm2": 6.001,
-      "street.collector.share": 0.1392,
+      "street.arterial.kmPerKm2": 5.065,
+      "street.arterial.share": 0.1175,
+      "street.collector.kmPerKm2": 2.868,
+      "street.collector.share": 0.0665,
       "street.local.kmPerKm2": 0.307,
       "street.local.share": 0.0071,
       "street.shared.kmPerKm2": 0,
@@ -778,14 +778,14 @@
     }
   },
   "barcelona-poblenou": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.6394,
     "scalars": {
       "street.blockLengthKmPerKm2": 22.152,
-      "street.arterial.kmPerKm2": 0,
-      "street.arterial.share": 0,
-      "street.collector.kmPerKm2": 5.926,
-      "street.collector.share": 0.1887,
+      "street.arterial.kmPerKm2": 2.079,
+      "street.arterial.share": 0.0662,
+      "street.collector.kmPerKm2": 3.846,
+      "street.collector.share": 0.1225,
       "street.local.kmPerKm2": 8.877,
       "street.local.share": 0.2826,
       "street.shared.kmPerKm2": 7.35,
@@ -830,7 +830,7 @@
       "green.areaShare": 0.0525
     },
     "distributions": {
-      "street.collector.widthM": { "n": 2, "mean": 5, "q": [5, 5, 5, 5, 5] },
+      "street.arterial.widthM": { "n": 2, "mean": 5, "q": [5, 5, 5, 5, 5] },
       "street.local.widthM": { "n": 9, "mean": 3.956, "q": [3, 3, 3, 3.6, 5.8] },
       "street.shared.widthM": { "n": 21, "mean": 3.076, "q": [3, 3, 3, 3, 3] },
       "street.path.widthM": { "n": 44, "mean": 2.5, "q": [2, 2.5, 2.5, 2.5, 3] },
@@ -893,7 +893,7 @@
     }
   },
   "paris-8e": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3596,
     "scalars": {
       "street.blockLengthKmPerKm2": 18.815,
@@ -1005,14 +1005,14 @@
     }
   },
   "paris-17e": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.3595,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.116,
-      "street.arterial.kmPerKm2": 0.834,
-      "street.arterial.share": 0.041,
-      "street.collector.kmPerKm2": 3.862,
-      "street.collector.share": 0.1899,
+      "street.arterial.kmPerKm2": 4.306,
+      "street.arterial.share": 0.2117,
+      "street.collector.kmPerKm2": 0.39,
+      "street.collector.share": 0.0192,
       "street.local.kmPerKm2": 15.167,
       "street.local.share": 0.7455,
       "street.shared.kmPerKm2": 0.253,
@@ -1117,7 +1117,7 @@
     }
   },
   "leeds-harehills": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.2503,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.566,
@@ -1224,14 +1224,14 @@
     }
   },
   "london-walthamstow": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.2502,
     "scalars": {
       "street.blockLengthKmPerKm2": 19.858,
-      "street.arterial.kmPerKm2": 2.51,
-      "street.arterial.share": 0.0817,
-      "street.collector.kmPerKm2": 2.257,
-      "street.collector.share": 0.0735,
+      "street.arterial.kmPerKm2": 2.99,
+      "street.arterial.share": 0.0974,
+      "street.collector.kmPerKm2": 1.777,
+      "street.collector.share": 0.0579,
       "street.local.kmPerKm2": 15.091,
       "street.local.share": 0.4914,
       "street.shared.kmPerKm2": 0,
@@ -1327,7 +1327,7 @@
     }
   },
   "london-thamesmead": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.4893,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.98,
@@ -1431,14 +1431,14 @@
     }
   },
   "london-aylesbury": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.4894,
     "scalars": {
       "street.blockLengthKmPerKm2": 13.573,
-      "street.arterial.kmPerKm2": 0,
-      "street.arterial.share": 0,
-      "street.collector.kmPerKm2": 3.66,
-      "street.collector.share": 0.0867,
+      "street.arterial.kmPerKm2": 1.928,
+      "street.arterial.share": 0.0456,
+      "street.collector.kmPerKm2": 1.732,
+      "street.collector.share": 0.041,
       "street.local.kmPerKm2": 9.887,
       "street.local.share": 0.2341,
       "street.shared.kmPerKm2": 0.026,
@@ -1535,7 +1535,7 @@
     }
   },
   "plano-subdivision": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 1.0001,
     "scalars": {
       "street.blockLengthKmPerKm2": 10.962,
@@ -1642,14 +1642,14 @@
     }
   },
   "plano-west": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.9997,
     "scalars": {
       "street.blockLengthKmPerKm2": 11.788,
-      "street.arterial.kmPerKm2": 0.039,
-      "street.arterial.share": 0.0014,
-      "street.collector.kmPerKm2": 4.248,
-      "street.collector.share": 0.1537,
+      "street.arterial.kmPerKm2": 4.135,
+      "street.arterial.share": 0.1496,
+      "street.collector.kmPerKm2": 0.151,
+      "street.collector.share": 0.0055,
       "street.local.kmPerKm2": 7.501,
       "street.local.share": 0.2714,
       "street.shared.kmPerKm2": 0,
@@ -1749,14 +1749,14 @@
     }
   },
   "singapore-punggol": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.6386,
     "scalars": {
       "street.blockLengthKmPerKm2": 12.993,
-      "street.arterial.kmPerKm2": 0,
-      "street.arterial.share": 0,
-      "street.collector.kmPerKm2": 10.563,
-      "street.collector.share": 0.28,
+      "street.arterial.kmPerKm2": 7.565,
+      "street.arterial.share": 0.2005,
+      "street.collector.kmPerKm2": 2.998,
+      "street.collector.share": 0.0795,
       "street.local.kmPerKm2": 2.429,
       "street.local.share": 0.0644,
       "street.shared.kmPerKm2": 0,
@@ -1857,14 +1857,14 @@
     }
   },
   "singapore-sengkang": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.6387,
     "scalars": {
       "street.blockLengthKmPerKm2": 14.926,
-      "street.arterial.kmPerKm2": 3.474,
-      "street.arterial.share": 0.0754,
-      "street.collector.kmPerKm2": 7.642,
-      "street.collector.share": 0.1659,
+      "street.arterial.kmPerKm2": 6.438,
+      "street.arterial.share": 0.1397,
+      "street.collector.kmPerKm2": 4.678,
+      "street.collector.share": 0.1015,
       "street.local.kmPerKm2": 3.81,
       "street.local.share": 0.0827,
       "street.shared.kmPerKm2": 0,
@@ -1964,14 +1964,14 @@
     }
   },
   "tokyo-suginami": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.2509,
     "scalars": {
       "street.blockLengthKmPerKm2": 24.269,
-      "street.arterial.kmPerKm2": 4.147,
-      "street.arterial.share": 0.1022,
-      "street.collector.kmPerKm2": 0.742,
-      "street.collector.share": 0.0183,
+      "street.arterial.kmPerKm2": 4.888,
+      "street.arterial.share": 0.1204,
+      "street.collector.kmPerKm2": 0,
+      "street.collector.share": 0,
       "street.local.kmPerKm2": 17.879,
       "street.local.share": 0.4404,
       "street.shared.kmPerKm2": 1.501,
@@ -2071,14 +2071,14 @@
     }
   },
   "kyoto-nishijin": {
-    "version": 1,
+    "version": 2,
     "areaKm2": 0.2502,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.534,
-      "street.arterial.kmPerKm2": 4.018,
-      "street.arterial.share": 0.1519,
-      "street.collector.kmPerKm2": 1.997,
-      "street.collector.share": 0.0755,
+      "street.arterial.kmPerKm2": 6.015,
+      "street.arterial.share": 0.2274,
+      "street.collector.kmPerKm2": 0,
+      "street.collector.share": 0,
       "street.local.kmPerKm2": 11.519,
       "street.local.share": 0.4355,
       "street.shared.kmPerKm2": 0,
