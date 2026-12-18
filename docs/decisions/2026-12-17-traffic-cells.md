@@ -521,6 +521,45 @@ the scene drawable between parts of its build, and the view drawn before the ses
 walk graph to a worker instead would post it the compiled city (the engine's post of it takes 1.6 s
 on the page) and bring the graph back.
 
+**Tiles beside the walk graph.** The walk graph, the trips and the engine read nothing the tiles
+bring: the base member holds every car park's shape and the lots' exclusions, and the tiles hold the
+features the views draw and the roadside facilities' exclusions, which their edits read and
+`simView` drops. A large place opening in 3D now goes on from the compiled city to its walk graph,
+trips and post without waiting for its tiles. Its `preview` is marked `tilesPending` until they are
+in, and neither view is built of it before then; its session is set once they are in, after the
+engine's load (`load-tiles-wait` is measured there now). Opening in 2D still waits for them before
+the map. At 10 Mbit/s the roads stage then ended at 47.0 and 45.4 s (55.1 s before), but the tiles
+took 31.5 and 29.6 s (21.5 s before) and the 3D build waited for them 7.9 and 8.0 s after the post:
+read on the page, a tile's bytes are taken in only when the page has a turn, so the download stalls
+while the walk graph, the trips and the post run. The tiles are now read in a worker of their own
+(`src/ui/tile-reader.ts`, which fetches and unzips them; the page checks their hashes and parses
+them as before). Measured against the branch's head before it, in turn on the same machine (table
+below): at 10 Mbit/s the roads stage ends at 42.9 and 42.7 s instead of 54.4 and 53.1 s, the tiles
+take 18.6 s from the workers' start (20.0 to 21.3 s on the page), the 3D build starts 1.0 s after
+the post, and the first 3D frame comes at 68.2 s instead of 77.5 to 79.2 s, the clock at 71.7 s
+instead of 80.9 to 82.8 s. At 50 Mbit/s nothing changes (45.0 and 45.3 s against 44.7 and 45.2 s):
+the tiles are in before the compiled city, and the page parses them during the parking's wait (0.7
+to 0.8 s longer) instead of after it. Feeding the 3D view tile by tile, nearest the camera first,
+was not done: the tiles are joined at once (`joinLater` puts every feature at its index), a tile
+holds the features whose box centre lies in it (a feature from a tile further off can reach into the
+near ones), and the far layer, the wide ground and the labels read every feature, so a scene begun
+on the near tiles would be another scene until they are all in. With the tiles read in a worker, the
+3D build waits 1.0 s for them at 10 Mbit/s and none at 50.
+
+Production build, headless Chromium as above, `?city=luebeck-region`, seconds, two runs each; the
+head before (4c) and this build were opened in turn. The tiles' wait is now measured before the
+session; the 3D build's own wait for them is the time from the post's end to its start (1.0 s at 10
+Mbit/s, 0 at 50). The runs read on the page shared the machine with a game and another worktree's
+city tests (the first of them most), so their stage times are not comparable:
+
+| | first 3D frame | loading screen gone | clock running | download | roads | cells | finish | tiles (wait) | walk | trips | post | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50 Mbit/s: before (4c) | 45.2, 44.7 | 44.3, 43.9 | 48.4, 48.0 | 8.4, 8.5 | 11.7, 11.7 | 4.3, 4.3 | 5.9, 5.9 | 10.7, 10.6 (1.0, 1.0) | 4.4, 4.4 | 1.9, 1.8 | 1.7, 1.6 | 9.4, 9.4 | 15.8, 15.6 |
+| 50 Mbit/s: tiles beside the walk graph, read in a worker | 45.0, 45.3 | 44.2, 44.5 | 48.3, 48.8 | 8.4, 8.4 | 11.7, 11.8 | 4.4, 4.3 | 6.5, 6.7 | 8.6, 8.6 (0.0, 0.0) | 4.5, 4.5 | 1.8, 1.8 | 1.7, 1.6 | 9.4, 9.5 | 15.7, 15.8 |
+| 10 Mbit/s: before (4c) | 79.2, 77.5 | 78.5, 76.7 | 82.8, 80.9 | 31.1, 31.1 | 22.4, 21.1 | 4.0, 4.0 | 6.1, 5.8 | 21.3, 20.0 (11.6, 10.8) | 4.8, 4.5 | 1.9, 1.8 | 1.7, 1.6 | 9.8, 9.8 | 15.8, 15.7 |
+| 10 Mbit/s: tiles beside the walk graph, read on the page | 86.6, 79.6 | 85.7, 78.9 | 92.9, 83.4 | 31.7, 31.7 | 14.4, 12.8 | 5.2, 4.9 | 8.4, 7.2 | 31.4, 29.6 (0.0, 0.0) | 6.0, 5.6 | 2.5, 2.4 | 2.0, 2.1 | 14.7, 10.4 | 20.3, 15.4 |
+| 10 Mbit/s: tiles beside the walk graph, read in a worker | 68.2, 68.3 | 67.4, 67.5 | 71.7, 71.8 | 31.2, 31.1 | 10.8, 10.7 | 4.0, 4.1 | 6.1, 6.0 | 18.7, 18.6 (0.0, 0.0) | 4.5, 4.5 | 1.8, 1.9 | 1.6, 1.5 | 9.8, 10.0 | 15.6, 15.8 |
+
 **Seam for phase 2.** The engine still loads the whole compiled city. The plan gives every road, lane
 and movement its whole-city index before any cell is compiled (`laneStart`, `movementStart`), and the
 index holds the road-level graph, so an engine that starts with the global part and the micro cells

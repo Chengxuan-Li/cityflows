@@ -112,6 +112,7 @@ type Preview = {
   editor: Session['editor'];
   complete?: boolean;
   unmapped?: boolean;
+  tilesPending?: boolean;
 };
 
 /** TASK-198: a bundled project's showcase 3D camera (view.json `camera['3d']`): centre in
@@ -1127,7 +1128,13 @@ export function MapView() {
         }
         // ...and when 2D is asked for (while it opens, too: "watch in 2D").
         const unmapped = preview ?? (!busy ? session : null);
-        if (!build2D && unmapped && skipped2D === unmapped.editor && getState().viewMode === '2d') {
+        if (
+          !build2D &&
+          unmapped &&
+          skipped2D === unmapped.editor &&
+          getState().viewMode === '2d' &&
+          !preview?.tilesPending
+        ) {
           const target = unmapped;
           // As the opening's map (above).
           view.setLayerVisibility(getState().layers);
@@ -1173,13 +1180,14 @@ export function MapView() {
           return;
         }
         // Traffic cells, phase 4: a large place opening in 3D builds its 3D view once its walk
-        // graph is in, beside its trips and its engine's load; its session takes the view as built.
-        // Its scene is made while the roads compile.
+        // graph and its tiles are in, beside its trips and its engine's load; its session takes
+        // the view as built. Its scene is made while the roads compile.
         if (getState().opening?.unmapped && getState().viewMode === '3d' && !three && !loading3D)
           void load3D();
         if (
           preview?.complete &&
           preview.unmapped &&
+          !preview.tilesPending &&
           getState().viewMode === '3d' &&
           prebuilt3D !== preview.editor &&
           failed3D !== preview.editor &&

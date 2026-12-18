@@ -232,6 +232,9 @@ interface AppState {
         /** Traffic cells, phase 4: no map is drawn of it (a large place opening in 3D; the map
          * is built when 2D is asked for). */
         unmapped?: boolean;
+        /** Traffic cells, phase 4: its tiles are still being read; neither view is built of it
+         * until they are in (an open in 3D goes on to its walk graph, trips and engine meanwhile). */
+        tilesPending?: boolean;
       })
     | null;
   /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
@@ -687,18 +690,42 @@ export const useAppStore = create<AppState>((set, get, store) => {
         // Draw the city before the trips and the engine: the map shows it while they load.
         // Traffic cells, phase 4: a large place opening in 3D draws none (the region's took 42 s
         // of its 89 s); its map is built when 2D is asked for (`MapView`).
-        if (tiles) {
+        const unmapped = get().viewMode === '3d' && !!detail;
+        // Traffic cells, phase 4: only the views read the tiles (the walk graph, the trips and the
+        // engine read none of what they bring), so an open in 3D goes on without them; its views
+        // are built once they are in, and its session waits for them (below).
+        let tilesPending = false;
+        if (tiles && unmapped) {
+          const shown = editor;
+          tilesPending = true;
+          void tiles.then(
+            () => {
+              tilesPending = false;
+              const { preview } = get();
+              if (preview?.editor === shown) set({ preview: { ...preview, tilesPending: false } });
+            },
+            () => {},
+          );
+        } else if (tiles) {
           const waited = performance.now();
           await tiles;
           performance.measure('cityflows:load-tiles-wait', {
             start: waited,
             end: performance.now(),
           });
+          tiles = undefined;
         }
         endStage('roads');
-        const unmapped = get().viewMode === '3d' && !!detail;
         if (!unmapped) startStage('map');
-        set({ preview: { project, compiled: editor.compiled, editor, unmapped } });
+        set({
+          preview: {
+            project,
+            compiled: editor.compiled,
+            editor,
+            unmapped,
+            ...(tilesPending && { tilesPending }),
+          },
+        });
         await new Promise<void>((resolve) => {
           // The 3D view draws no preview; a map that never draws it holds the load 2 s at most.
           if (get().viewMode !== '2d') return resolve();
@@ -768,6 +795,12 @@ export const useAppStore = create<AppState>((set, get, store) => {
         start: engineStarted,
         end: performance.now(),
       });
+      // Traffic cells, phase 4: the session's views read the tiles.
+      if (tiles) {
+        const waited = performance.now();
+        await tiles;
+        performance.measure('cityflows:load-tiles-wait', { start: waited, end: performance.now() });
+      }
       const { timeS, trips: counts } = await engine.metrics();
       const signalTiming = await engine.signalTiming();
       engine.onEvent((event) => onEvent(engine, event));

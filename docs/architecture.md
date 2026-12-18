@@ -5176,7 +5176,11 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   features the base holds, in their order; a roadside facility without its exclusions) and hands
   over the reading of the tiles, which puts their content in the opened city in place, as the
   schema reads it (`joinLater`): the city is then the one opened with every member at once. The
-  app reads the tiles while the roads compile and waits for them before the roads stage ends.
+  app reads the tiles while the roads compile, in a worker that fetches and unzips them
+  (`src/ui/tile-reader.ts`). Opening in 2D, it waits for them before the roads
+  stage ends; a large place opening in 3D goes on to its walk graph, trips and engine without them
+  (none of these reads what they bring), its `preview` marked `tilesPending` until they are in,
+  neither view built of it before, and its session set once they are in.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of
