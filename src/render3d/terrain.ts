@@ -1,6 +1,12 @@
-import { BufferGeometry, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Float32BufferAttribute,
+  ShapeUtils,
+  Vector2,
+} from 'three';
 import { booleanOpD, ClipType, FillRule, areaD, simplifyPathD } from 'clipper2-ts';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 import Flatbush from 'flatbush';
 import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -253,7 +259,7 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
  * sees a few vertices instead of whole road outlines (TASK-514: 5 s in Sindelfingen). */
 export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
   rings = rings.map((ring) => (areaD(ring) < 0 ? [...ring].reverse() : ring));
-  const positions: number[] = [];
+  const positions = new Floats();
   if (rings.length) {
     const index = new Flatbush(rings.length);
     for (const ring of rings) {
@@ -314,7 +320,7 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
   }
   const geometry = new BufferGeometry().setAttribute(
     'position',
-    new Float32BufferAttribute(positions, 3),
+    new BufferAttribute(positions.array(), 3),
   );
   const merged = mergeGroundPlanes(geometry, terrain, 0);
   computeVertexNormals(merged);
@@ -442,8 +448,8 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
     color = input.getAttribute('color');
-  const positions: number[] = [],
-    colors: number[] = [];
+  const positions = new Floats(),
+    colors = new Floats();
   for (let i = 0; i < p.count; i += 3) {
     const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
     const nearby = nearbyPatches(terrain, ringBounds(triangle));
@@ -479,9 +485,9 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   geometry.dispose();
   const result = new BufferGeometry().setAttribute(
     'position',
-    new Float32BufferAttribute(positions, 3),
+    new BufferAttribute(positions.array(), 3),
   );
-  if (color) result.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  if (color) result.setAttribute('color', new BufferAttribute(colors.array(), 3));
   return result;
 }
 
@@ -491,7 +497,7 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
   const grid = terrain.grid!;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
-    positions: number[] = [];
+    positions = new Floats();
   // TASK-514: planes and corners keyed by numbers (nested maps), not joined strings.
   interface Plane {
     id: number;
@@ -617,7 +623,7 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
   }
   if (input !== geometry) input.dispose();
   geometry.dispose();
-  return new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3));
+  return new BufferGeometry().setAttribute('position', new BufferAttribute(positions.array(), 3));
 }
 
 /** Shared-vertex mesh, also used for draped basemap tiles (with their UVs). */
@@ -804,7 +810,7 @@ export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
   const boundary = prepareAreas([[ring]]);
   const p = ground.getAttribute('position');
   const count = ground.index?.count ?? p.count;
-  const positions: number[] = [];
+  const positions = new Floats();
   for (let i = 0; i < count; i += 3) {
     const ids = [0, 1, 2].map((j) => ground.index?.getX(i + j) ?? i + j);
     const [a, b, c] = ids.map((j) => ({ x: p.getX(j), y: p.getZ(j), h: p.getY(j) })) as [
@@ -845,7 +851,7 @@ export function clipGround(ground: BufferGeometry, ring: Vec2[]) {
   }
   ground.dispose();
   return indexTerrain(
-    new BufferGeometry().setAttribute('position', new Float32BufferAttribute(positions, 3)),
+    new BufferGeometry().setAttribute('position', new BufferAttribute(positions.array(), 3)),
   );
 }
 
@@ -857,8 +863,10 @@ export function drape(
   relative = false,
   fillPatches = false,
 ) {
-  const patchPositions: number[] = [],
-    patchColors: number[] = [];
+  // TASK-523: typed lists, outside the JS heap; a city's draped paint and place tints ran to
+  // millions of vertices, and their number[] copies took the tab's heap past its limit.
+  const patchPositions = new Floats(),
+    patchColors = new Floats();
   if (fillPatches && !relative) {
     const source = geometry.index ? geometry.toNonIndexed() : geometry;
     const p = source.getAttribute('position'),
@@ -891,9 +899,9 @@ export function drape(
   if (!relative) geometry = cutGround(geometry, terrain);
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const position = input.getAttribute('position');
-  const values: number[] = [];
+  const values = new Floats();
   const inputColors = input.getAttribute('color'),
-    colors: number[] = [];
+    colors = new Floats();
   for (let i = 0; i < position.count; i += 3) {
     const at = (j: number) => ({ x: position.getX(j), y: position.getZ(j) });
     const triangle = [at(i), at(i + 1), at(i + 2)];
@@ -915,19 +923,19 @@ export function drape(
     gridPieces(triangle, terrain.grid!, (a, b, c) => {
       for (const p of [a, b, c]) {
         values.push(p.x, terrain.surfaceAt(p.x, p.y) + offset + relativeHeight(p), p.y);
-        if (inputColors) colors.push(...color);
+        if (inputColors) colors.push(color[0]!, color[1]!, color[2]!);
       }
     });
   }
   if (input !== geometry) input.dispose();
   geometry.dispose();
-  for (const n of patchPositions) values.push(n);
-  for (const n of patchColors) colors.push(n);
+  values.append(patchPositions);
+  colors.append(patchColors);
   const result = new BufferGeometry().setAttribute(
     'position',
-    new Float32BufferAttribute(values, 3),
+    new BufferAttribute(values.array(), 3),
   );
-  if (inputColors) result.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  if (inputColors) result.setAttribute('color', new BufferAttribute(colors.array(), 3));
   computeVertexNormals(result);
   return result;
 }

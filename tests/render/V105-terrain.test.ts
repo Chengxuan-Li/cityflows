@@ -203,6 +203,31 @@ unitTest('V105 paint keeps its planar footprint on grid folds and linear decks',
   }
 });
 
+unitTest('V105 paint on a level road at grade is draped whole, not in 0.5 m pieces', () => {
+  // A 100 m road over ten cells of a slope: the paint lies on the ground's planes (the test above)
+  // with about the vertices the grid's cells and folds cut it into, not a piece every 0.5 m.
+  const b = buildCity('Paint on a slope', 105);
+  b.road(b.node(0, 5), b.node(100, 5), { lanes: 2 });
+  const bytes = Buffer.alloc(11 * 2 * 2);
+  for (let r = 0; r < 2; r++)
+    for (let c = 0; c < 11; c++) bytes.writeInt16LE(c * 7 + r * 3, (r * 11 + c) * 2);
+  const result = compile(b.city);
+  if (!result.ok) throw new Error('Compile failed');
+  const plain = buildGeometry(result.compiled, b.city);
+  const relief = buildGeometry(result.compiled, {
+    ...b.city,
+    terrain: { ...slopeGrid, cols: 11, rows: 2, heights: bytes.toString('base64') },
+  });
+  expect(relief.heights.roads[0]!.surface).toBeDefined();
+  const count = (g: BufferGeometry) => g.getAttribute('position').count;
+  expect(count(plain.markings)).toBeGreaterThan(0);
+  // 150 against 66 flat; the 0.5 m pieces made 504.
+  expect(count(relief.markings)).toBeLessThan(count(plain.markings) * 4);
+  for (const g of [plain, relief])
+    for (const part of [g.surfaces, g.slabs, g.markings, g.crossings, g.places, g.context.ground])
+      part.dispose();
+});
+
 unitTest('V105 coloured terrain preserves ground heights, holes and context draw order', () => {
   const ring = (x: number, y: number, w: number, h: number) => [
     { x, y },

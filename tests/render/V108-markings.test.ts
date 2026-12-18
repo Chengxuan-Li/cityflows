@@ -302,13 +302,18 @@ unitTest.each(['grid', 'sindelfingen'] as const)(
       line: lineCount,
       polygon: polygonCount,
     });
+    // Paint draped over terrain shares its corners (an index); flat paint is a triangle list.
+    const index = geometry.markings.getIndex();
+    const corner = (i: number) => (index ? index.getX(i) : i);
     let renderedArea = 0;
-    for (let i = 0; i < position.count; i += 3)
+    for (let i = 0; i < (index?.count ?? position.count); i += 3) {
+      const [a, b, c] = [corner(i), corner(i + 1), corner(i + 2)];
       renderedArea +=
         Math.abs(
-          (position.getX(i + 1) - position.getX(i)) * (position.getZ(i + 2) - position.getZ(i)) -
-            (position.getZ(i + 1) - position.getZ(i)) * (position.getX(i + 2) - position.getX(i)),
+          (position.getX(b) - position.getX(a)) * (position.getZ(c) - position.getZ(a)) -
+            (position.getZ(b) - position.getZ(a)) * (position.getX(c) - position.getX(a)),
         ) / 2;
+    }
     expect(Math.abs(renderedArea - expectedArea) / expectedArea).toBeLessThan(0.0001);
     const rendered = Array.from({ length: position.count }, (_, i) => ({
       x: position.getX(i),

@@ -1,4 +1,5 @@
 import {
+  BufferAttribute,
   BufferGeometry,
   Color,
   DataArrayTexture,
@@ -17,7 +18,7 @@ import {
   Vector2,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -1011,18 +1012,15 @@ export function buildTerrainGround(
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));
-  const opaque = {
-    positions: [] as number[],
-    colors: [] as number[],
-    normals: [] as number[],
-    surfaces: [] as number[],
-  };
-  const transparent = {
-    positions: [] as number[],
-    colors: [] as number[],
-    normals: [] as number[],
-    surfaces: [] as number[],
-  };
+  // TASK-523: typed lists, outside the JS heap (a city's ground is millions of vertices).
+  const lists = () => ({
+    positions: new Floats(),
+    colors: new Floats(),
+    normals: new Floats(),
+    surfaces: new Floats(),
+  });
+  const opaque = lists(),
+    transparent = lists();
   const p = ground.getAttribute('position'),
     n = ground.getAttribute('normal');
   const count = ground.index?.count ?? p.count;
@@ -1105,11 +1103,11 @@ export function buildTerrainGround(
   }
   const buffer = (data: typeof opaque) => {
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new Float32BufferAttribute(data.positions, 3));
-    geometry.setAttribute('color', new Float32BufferAttribute(data.colors, 3));
-    geometry.setAttribute('normal', new Float32BufferAttribute(data.normals, 3));
+    geometry.setAttribute('position', new BufferAttribute(data.positions.array(), 3));
+    geometry.setAttribute('color', new BufferAttribute(data.colors.array(), 3));
+    geometry.setAttribute('normal', new BufferAttribute(data.normals.array(), 3));
     // TASK-513: open water's surface index keeps snow off it (wet-snow.ts).
-    geometry.setAttribute('surfaceIndex', new Float32BufferAttribute(data.surfaces, 1));
+    geometry.setAttribute('surfaceIndex', new BufferAttribute(data.surfaces.array(), 1));
     const result = mergeVertices(geometry);
     geometry.dispose();
     return result;
