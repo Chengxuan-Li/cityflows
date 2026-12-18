@@ -1028,3 +1028,44 @@ instead of standing in queues, so the micro old town handed back drains and then
 than one that was micro all along. Ways on: the cell model's g for jammed cells (phase 2c's fit), a
 per-road share of the cell's delay that the hand-back turns into standing queues, or judging
 settling on cells that are not jammed and accepting a longer settling where they are.
+
+## 15. Phase 5 result (2026-12-18)
+
+Branch `claude/traffic-cells-p5` (from cce79ffd), local only. With the default `farField: 'micro'` the
+six hash places are bit-identical (`bench/hash-places.ts` before the first engine change and at the end).
+
+### 15.1 The propagation scenario and its pass rule (written before the runs)
+
+**Scenario** (`bench/cells-propagation.ts`). The region at 100 % demand, 07:00 to 09:00, seeds 1 to 3;
+the cells with phase 2's fixed focus O (the camera zoomed out over the old town) and the region's
+calibration file, the reference all micro.
+- The demand cell: of O's micro cells, the one where the most car trips of the demand end between
+  07:00 and 09:00 (a place of the cell: its first in-connector's road there).
+- The source cell: a cell-tier cell 10 cells from the demand cell (adjacency by movements), the one
+  holding the residential place with the most residents; that place is the new development.
+- The edit, at 07:30: a new two-way residential street (one lane each way, 30 km/h) from the node at
+  the end of the place's first out-connector's road to the nearest node of the cell 80 m or more away
+  that no road joins to it (not signalled, in no junction group), as the editor draws it. From 07:30
+  2,500 car trips leave the place, uniformly to 08:30, for the demand cell's places (by jobs). The
+  engine cannot add places or trips mid-run in any tier (vehicles are allocated at load, and a patch
+  that adds a place throws), so these trips are in the load's list with departures from the patch on;
+  the run without the edit has neither the street nor the trips. Both tiers get the same trips at a
+  seed.
+- Recorded every 5 simulated minutes: the arrivals at the demand cell (trips completed at its
+  places: all, and the new ones), and the passes of each cut road (a road entered from a road of
+  another cell or of the corridor; all cars, and the new ones), by road id.
+
+**Pass rule** (`bench/cells-propagation-pass.ts`), in the spirit of section 5's revised rule, on the
+edit's change: for each tier and seed, the edit run minus the run without it.
+- Measures, 07:30 to 09:00 by 5 minutes (18 bins): the change in arrivals at the demand cell, and the
+  change in passes on each road of the way. The way: the cut roads the new trips crossed in the micro
+  edit runs, at least 5 % of the new trips summed over the three seeds (375 passes).
+- Band: the micro changes' min to max, widened each way by 10 % of the range. Floor: the lowest share of
+  measures any micro seed has inside the band of the other two.
+- Totals: the change in arrivals at the demand cell 07:30 to 09:00; the new trips completed by 09:00;
+  and the lag, the minutes after 07:30 at which the change in arrivals at the demand cell reaches half
+  its 09:00 value (linear within a bin). Each total's tolerance: the farthest any micro seed lies
+  outside the other two's band.
+- A cells seed passes when its share of measures inside the band is at least the floor and every
+  total lies inside its band or within its tolerance. The scenario passes when all three cells seeds
+  pass.
