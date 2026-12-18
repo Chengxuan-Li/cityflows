@@ -1,6 +1,6 @@
 {
   "regensburg-altstadt": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3594,
     "scalars": {
       "street.blockLengthKmPerKm2": 24.202,
@@ -21,11 +21,11 @@
       "street.orientationEntropy": 2.8678,
       "street.orientationOrder": 0.5454,
       "street.parkingShare": 0,
-      "junction.perKm2": 281.03,
+      "junction.perKm2": 247.64,
       "junction.deadEndsPerKm2": 50.08,
-      "junction.deadEndShare": 0.1513,
-      "junction.threeWayShare": 0.901,
-      "junction.fourWayShare": 0.099,
+      "junction.deadEndShare": 0.1682,
+      "junction.threeWayShare": 0.8876,
+      "junction.fourWayShare": 0.1124,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 89.04,
       "building.perKm2": 1847.5,
@@ -113,7 +113,7 @@
     }
   },
   "siena-centro": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3589,
     "scalars": {
       "street.blockLengthKmPerKm2": 33.476,
@@ -134,12 +134,12 @@
       "street.orientationEntropy": 3.5348,
       "street.orientationOrder": 0.0439,
       "street.parkingShare": 0,
-      "junction.perKm2": 470.84,
+      "junction.perKm2": 423.48,
       "junction.deadEndsPerKm2": 103.08,
-      "junction.deadEndShare": 0.1796,
-      "junction.threeWayShare": 0.8284,
-      "junction.fourWayShare": 0.1657,
-      "junction.fivePlusShare": 0.0059,
+      "junction.deadEndShare": 0.1958,
+      "junction.threeWayShare": 0.8224,
+      "junction.fourWayShare": 0.1711,
+      "junction.fivePlusShare": 0.0066,
       "block.interiorPerKm2": 175.52,
       "building.perKm2": 1028,
       "building.meanStoreysByArea": 5.86,
@@ -223,7 +223,7 @@
     }
   },
   "portland-pearl": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3596,
     "scalars": {
       "street.blockLengthKmPerKm2": 32.195,
@@ -244,12 +244,12 @@
       "street.orientationEntropy": 1.5773,
       "street.orientationOrder": 0.9924,
       "street.parkingShare": 0.0558,
-      "junction.perKm2": 197.42,
+      "junction.perKm2": 175.18,
       "junction.deadEndsPerKm2": 11.12,
-      "junction.deadEndShare": 0.0533,
-      "junction.threeWayShare": 0.1972,
-      "junction.fourWayShare": 0.7746,
-      "junction.fivePlusShare": 0.0282,
+      "junction.deadEndShare": 0.0597,
+      "junction.threeWayShare": 0.0952,
+      "junction.fourWayShare": 0.9048,
+      "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 161.27,
       "building.perKm2": 536.7,
       "building.meanStoreysByArea": 4.43,
@@ -331,7 +331,7 @@
     }
   },
   "manhattan-uws": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3594,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.778,
@@ -352,11 +352,11 @@
       "street.orientationEntropy": 1.5263,
       "street.orientationOrder": 0.9959,
       "street.parkingShare": 0,
-      "junction.perKm2": 77.9,
+      "junction.perKm2": 58.43,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.1071,
-      "junction.fourWayShare": 0.8929,
+      "junction.threeWayShare": 0.1429,
+      "junction.fourWayShare": 0.8571,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 44.52,
       "building.perKm2": 1457.9,
@@ -442,7 +442,7 @@
     }
   },
   "philadelphia-point-breeze": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3589,
     "scalars": {
       "street.blockLengthKmPerKm2": 28.786,
@@ -463,12 +463,12 @@
       "street.orientationEntropy": 1.5882,
       "street.orientationOrder": 0.9916,
       "street.parkingShare": 0,
-      "junction.perKm2": 206.2,
+      "junction.perKm2": 203.42,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.4595,
-      "junction.fourWayShare": 0.5135,
-      "junction.fivePlusShare": 0.027,
+      "junction.threeWayShare": 0.4247,
+      "junction.fourWayShare": 0.5479,
+      "junction.fivePlusShare": 0.0274,
       "block.interiorPerKm2": 117.03,
       "building.perKm2": 6436.9,
       "building.meanStoreysByArea": 2.98,
@@ -549,7 +549,7 @@
     }
   },
   "barcelona-sant-antoni": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.6396,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.569,
@@ -570,12 +570,12 @@
       "street.orientationEntropy": 2.3537,
       "street.orientationOrder": 0.8062,
       "street.parkingShare": 0,
-      "junction.perKm2": 128.21,
+      "junction.perKm2": 95.37,
       "junction.deadEndsPerKm2": 25.02,
-      "junction.deadEndShare": 0.1633,
-      "junction.threeWayShare": 0.4634,
-      "junction.fourWayShare": 0.5244,
-      "junction.fivePlusShare": 0.0122,
+      "junction.deadEndShare": 0.2078,
+      "junction.threeWayShare": 0.4262,
+      "junction.fourWayShare": 0.541,
+      "junction.fivePlusShare": 0.0328,
       "block.interiorPerKm2": 48.47,
       "building.perKm2": 1596.3,
       "building.meanStoreysByArea": 7.75,
@@ -665,7 +665,7 @@
     }
   },
   "moscow-cheryomushki": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.639,
     "scalars": {
       "street.blockLengthKmPerKm2": 8.24,
@@ -686,11 +686,11 @@
       "street.orientationEntropy": 2.0707,
       "street.orientationOrder": 0.903,
       "street.parkingShare": 0,
-      "junction.perKm2": 43.82,
+      "junction.perKm2": 25.04,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.6786,
-      "junction.fourWayShare": 0.3214,
+      "junction.threeWayShare": 0.5625,
+      "junction.fourWayShare": 0.4375,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 15.65,
       "building.perKm2": 169,
@@ -778,7 +778,7 @@
     }
   },
   "barcelona-poblenou": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.6394,
     "scalars": {
       "street.blockLengthKmPerKm2": 22.152,
@@ -799,11 +799,11 @@
       "street.orientationEntropy": 2.0065,
       "street.orientationOrder": 0.9203,
       "street.parkingShare": 0,
-      "junction.perKm2": 157.97,
+      "junction.perKm2": 123.56,
       "junction.deadEndsPerKm2": 50.05,
-      "junction.deadEndShare": 0.2406,
-      "junction.threeWayShare": 0.6931,
-      "junction.fourWayShare": 0.3069,
+      "junction.deadEndShare": 0.2883,
+      "junction.threeWayShare": 0.6076,
+      "junction.fourWayShare": 0.3924,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 62.56,
       "building.perKm2": 1495.2,
@@ -893,7 +893,7 @@
     }
   },
   "paris-8e": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3596,
     "scalars": {
       "street.blockLengthKmPerKm2": 18.815,
@@ -914,12 +914,12 @@
       "street.orientationEntropy": 2.864,
       "street.orientationOrder": 0.5477,
       "street.parkingShare": 0.1579,
-      "junction.perKm2": 139.06,
+      "junction.perKm2": 122.37,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.72,
-      "junction.fourWayShare": 0.24,
-      "junction.fivePlusShare": 0.04,
+      "junction.threeWayShare": 0.6818,
+      "junction.fourWayShare": 0.2045,
+      "junction.fivePlusShare": 0.1136,
       "block.interiorPerKm2": 44.5,
       "building.perKm2": 1182,
       "building.meanStoreysByArea": 6.43,
@@ -1005,7 +1005,7 @@
     }
   },
   "paris-17e": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.3595,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.116,
@@ -1026,12 +1026,12 @@
       "street.orientationEntropy": 2.8876,
       "street.orientationOrder": 0.5332,
       "street.parkingShare": 0.0721,
-      "junction.perKm2": 136.3,
+      "junction.perKm2": 116.83,
       "junction.deadEndsPerKm2": 2.78,
-      "junction.deadEndShare": 0.02,
-      "junction.threeWayShare": 0.7143,
-      "junction.fourWayShare": 0.2449,
-      "junction.fivePlusShare": 0.0408,
+      "junction.deadEndShare": 0.0233,
+      "junction.threeWayShare": 0.6905,
+      "junction.fourWayShare": 0.2619,
+      "junction.fivePlusShare": 0.0476,
       "block.interiorPerKm2": 30.6,
       "building.perKm2": 1627.3,
       "building.meanStoreysByArea": 6.28,
@@ -1117,7 +1117,7 @@
     }
   },
   "leeds-harehills": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.2503,
     "scalars": {
       "street.blockLengthKmPerKm2": 20.566,
@@ -1138,11 +1138,11 @@
       "street.orientationEntropy": 2.71,
       "street.orientationOrder": 0.6371,
       "street.parkingShare": 0,
-      "junction.perKm2": 191.81,
+      "junction.perKm2": 179.82,
       "junction.deadEndsPerKm2": 55.94,
-      "junction.deadEndShare": 0.2258,
-      "junction.threeWayShare": 0.7292,
-      "junction.fourWayShare": 0.2708,
+      "junction.deadEndShare": 0.2373,
+      "junction.threeWayShare": 0.7333,
+      "junction.fourWayShare": 0.2667,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 59.94,
       "building.perKm2": 2561.4,
@@ -1224,7 +1224,7 @@
     }
   },
   "london-walthamstow": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.2502,
     "scalars": {
       "street.blockLengthKmPerKm2": 19.858,
@@ -1245,11 +1245,11 @@
       "street.orientationEntropy": 2.9519,
       "street.orientationOrder": 0.4923,
       "street.parkingShare": 0.24,
-      "junction.perKm2": 127.9,
+      "junction.perKm2": 111.91,
       "junction.deadEndsPerKm2": 19.98,
-      "junction.deadEndShare": 0.1351,
-      "junction.threeWayShare": 0.9063,
-      "junction.fourWayShare": 0.0938,
+      "junction.deadEndShare": 0.1515,
+      "junction.threeWayShare": 0.8929,
+      "junction.fourWayShare": 0.1071,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 27.98,
       "building.perKm2": 3649.1,
@@ -1327,7 +1327,7 @@
     }
   },
   "london-thamesmead": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.4893,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.98,
@@ -1348,11 +1348,11 @@
       "street.orientationEntropy": 2.6849,
       "street.orientationOrder": 0.6507,
       "street.parkingShare": 0,
-      "junction.perKm2": 110.36,
+      "junction.perKm2": 75.62,
       "junction.deadEndsPerKm2": 67.44,
-      "junction.deadEndShare": 0.3793,
-      "junction.threeWayShare": 0.9815,
-      "junction.fourWayShare": 0.0185,
+      "junction.deadEndShare": 0.4714,
+      "junction.threeWayShare": 1,
+      "junction.fourWayShare": 0,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 16.35,
       "building.perKm2": 1060.7,
@@ -1431,7 +1431,7 @@
     }
   },
   "london-aylesbury": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.4894,
     "scalars": {
       "street.blockLengthKmPerKm2": 13.573,
@@ -1452,11 +1452,11 @@
       "street.orientationEntropy": 2.645,
       "street.orientationOrder": 0.6718,
       "street.parkingShare": 0.0057,
-      "junction.perKm2": 110.33,
+      "junction.perKm2": 81.72,
       "junction.deadEndsPerKm2": 38.82,
-      "junction.deadEndShare": 0.2603,
-      "junction.threeWayShare": 0.9074,
-      "junction.fourWayShare": 0.0926,
+      "junction.deadEndShare": 0.322,
+      "junction.threeWayShare": 0.95,
+      "junction.fourWayShare": 0.05,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 10.22,
       "building.perKm2": 398.4,
@@ -1535,7 +1535,7 @@
     }
   },
   "plano-subdivision": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 1.0001,
     "scalars": {
       "street.blockLengthKmPerKm2": 10.962,
@@ -1642,7 +1642,7 @@
     }
   },
   "plano-west": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.9997,
     "scalars": {
       "street.blockLengthKmPerKm2": 11.788,
@@ -1663,12 +1663,12 @@
       "street.orientationEntropy": 2.4508,
       "street.orientationOrder": 0.7653,
       "street.parkingShare": 0,
-      "junction.perKm2": 55.02,
+      "junction.perKm2": 34.01,
       "junction.deadEndsPerKm2": 11,
-      "junction.deadEndShare": 0.1667,
-      "junction.threeWayShare": 0.6182,
-      "junction.fourWayShare": 0.3455,
-      "junction.fivePlusShare": 0.0364,
+      "junction.deadEndShare": 0.2444,
+      "junction.threeWayShare": 0.6765,
+      "junction.fourWayShare": 0.2647,
+      "junction.fivePlusShare": 0.0588,
       "block.interiorPerKm2": 22.01,
       "building.perKm2": 564.2,
       "building.meanStoreysByArea": 0,
@@ -1749,7 +1749,7 @@
     }
   },
   "singapore-punggol": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.6386,
     "scalars": {
       "street.blockLengthKmPerKm2": 12.993,
@@ -1770,11 +1770,11 @@
       "street.orientationEntropy": 2.6984,
       "street.orientationOrder": 0.6434,
       "street.parkingShare": 0,
-      "junction.perKm2": 97.08,
+      "junction.perKm2": 10.96,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.6774,
-      "junction.fourWayShare": 0.3226,
+      "junction.threeWayShare": 0.4286,
+      "junction.fourWayShare": 0.5714,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 25.05,
       "building.perKm2": 192.6,
@@ -1857,7 +1857,7 @@
     }
   },
   "singapore-sengkang": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.6387,
     "scalars": {
       "street.blockLengthKmPerKm2": 14.926,
@@ -1878,11 +1878,11 @@
       "street.orientationEntropy": 2.1556,
       "street.orientationOrder": 0.8774,
       "street.parkingShare": 0,
-      "junction.perKm2": 126.83,
+      "junction.perKm2": 40.71,
       "junction.deadEndsPerKm2": 0,
       "junction.deadEndShare": 0,
-      "junction.threeWayShare": 0.7037,
-      "junction.fourWayShare": 0.2963,
+      "junction.threeWayShare": 0.6923,
+      "junction.fourWayShare": 0.3077,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 29.75,
       "building.perKm2": 189.5,
@@ -1964,7 +1964,7 @@
     }
   },
   "tokyo-suginami": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.2509,
     "scalars": {
       "street.blockLengthKmPerKm2": 24.269,
@@ -1985,11 +1985,11 @@
       "street.orientationEntropy": 3.2288,
       "street.orientationOrder": 0.2968,
       "street.parkingShare": 0,
-      "junction.perKm2": 215.24,
+      "junction.perKm2": 207.27,
       "junction.deadEndsPerKm2": 43.85,
-      "junction.deadEndShare": 0.1692,
-      "junction.threeWayShare": 0.8704,
-      "junction.fourWayShare": 0.1296,
+      "junction.deadEndShare": 0.1746,
+      "junction.threeWayShare": 0.9038,
+      "junction.fourWayShare": 0.0962,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 55.8,
       "building.perKm2": 5237.5,
@@ -2071,7 +2071,7 @@
     }
   },
   "kyoto-nishijin": {
-    "version": 2,
+    "version": 3,
     "areaKm2": 0.2502,
     "scalars": {
       "street.blockLengthKmPerKm2": 17.534,
@@ -2092,11 +2092,11 @@
       "street.orientationEntropy": 1.8449,
       "street.orientationOrder": 0.9564,
       "street.parkingShare": 0,
-      "junction.perKm2": 83.92,
+      "junction.perKm2": 71.93,
       "junction.deadEndsPerKm2": 4,
-      "junction.deadEndShare": 0.0455,
-      "junction.threeWayShare": 0.5238,
-      "junction.fourWayShare": 0.4762,
+      "junction.deadEndShare": 0.0526,
+      "junction.threeWayShare": 0.6111,
+      "junction.fourWayShare": 0.3889,
       "junction.fivePlusShare": 0,
       "block.interiorPerKm2": 23.98,
       "building.perKm2": 4515.8,

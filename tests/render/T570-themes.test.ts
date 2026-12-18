@@ -75,7 +75,8 @@ test('T570 every theme has its row; Haussmann fills its own', () => {
   expect(row('haussmann').length).toBe(THEME_TEXELS * 4);
   // Colours stay exact in float32.
   expect(row('haussmann')[27]).toBe(0x25282a);
-  expect(row('medieval').every((v) => v === 0)).toBe(true);
+  // TASK-571: medieval has its facade now.
+  expect(row('medieval').some((v) => v !== 0)).toBe(true);
   texture.dispose();
 });
 

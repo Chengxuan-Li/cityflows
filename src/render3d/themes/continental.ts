@@ -17,30 +17,33 @@ const haussmann: Theme = {
       rusticated: true,
       shop: {
         unitM: 5.4,
-        glazingM: 3.5,
+        // The shopfront and its fascia end near 3.6 m, which leaves the entresol a row of its own
+        // (small windows on the bays, 1.1 m tall) over them (the shader needs 1 m).
+        glazingM: 2.8,
         fascia: [0x26372f, 0x5a221d],
         frame: 0x2b2e31,
       },
-      base: { kind: 'base', colour: 0xd9cdb2, door: 0x33403a },
+      base: { kind: 'base', colour: 0xdcd1b7, door: 0x2c3a33 },
     },
     storeyM: 3.1,
     // Travées of about 2.7 m, one tall French window (porte-fenêtre) each, 1.2 m wide, on every
-    // storey; the étage noble's (the first over the entresol) the tallest.
+    // storey; the étage noble's (the first over the entresol) the tallest, the floors above it
+    // progressively shorter.
     windows: {
       widthM: 1.2,
       bayM: 2.7,
       sillM: 0.9,
       headM: 0.45,
-      heightScale: [1, 0.97, 0.95, 0.9],
+      heightScale: [1, 0.92, 0.88, 0.84],
       frame: { widthM: 0.07, colour: 0xe8e3d6 },
       panes: [2, 4],
       french: [0, 1, 2, 3, 4, 5],
-      surround: { widthM: 0.16, capM: 0.32, cap: 'lintel' },
+      surround: { widthM: 0.18, capM: 0.4, cap: 'lintel' },
     },
     trim: 0xece4d1,
     // A bandeau at each floor, the cornice at the top of the wall.
-    courseM: 0.2,
-    corniceM: 0.7,
+    courseM: 0.26,
+    corniceM: 0.8,
     // Balconettes across the windows of the storeys between the two balcony lines.
     balconettes: [1, 2, 3, 4],
     // The continuous wrought-iron balconies of the 2nd and 5th étages: the first storey over the
@@ -84,8 +87,66 @@ function chimneyStacks(b: ThemedBuilding, kit: ThemeKit) {
   }
 }
 
+/** A Central European old town (Regensburg's Altstadt, with Siena's centro), as the medieval
+ * generator draws it. Sources: bench/judge/places/medieval.txt and docs/tasks/TASK-571.md. */
+const medieval: Theme = {
+  facade: {
+    // Lime render in chalky colours (Regensburg: Altstadtschutzsatzung, no glaring colours):
+    // cream and pale yellow, ochre, pale pink and salmon, a pale green; terracotta for Siena's
+    // brick-red fronts. Weighted by repeats: the Regensburg tones twice as often as Siena's.
+    wall: {
+      material: 'render',
+      colours: [
+        0xeadfc4, 0xeadfc4, 0xe4d29f, 0xe4d29f, 0xd8b67f, 0xd8b67f, 0xe5c3b4, 0xe5c3b4, 0xdba990,
+        0xc98a63, 0xc47f5c, 0xc9cfb8,
+      ],
+    },
+    // Shops and workshops under round arches; elsewhere a plain stone base with a door.
+    ground: {
+      heightM: 3.5,
+      levels: 1,
+      shop: {
+        unitM: 4.4,
+        glazingM: 2.5,
+        fascia: [0x5a4330, 0x3f4a3a],
+        frame: 0x3c2f25,
+        arched: true,
+      },
+      base: { kind: 'base', colour: 0xcdbfa6, door: 0x4a3624 },
+    },
+    storeyM: 3,
+    // Small upright windows in wide bays (a lot of solid wall), 4 panes, no French windows, a
+    // plaster surround (Fasche) in a lighter tone.
+    windows: {
+      widthM: 0.9,
+      bayM: 3.3,
+      sillM: 0.9,
+      headM: 0.75,
+      heightScale: [1, 1, 0.95, 0.9],
+      frame: { widthM: 0.06, colour: 0x4a3a2c },
+      panes: [2, 2],
+      surround: { widthM: 0.12, capM: 0.12, cap: 'lintel' },
+    },
+    trim: 0xf2ecdb,
+    // No string courses: the eaves' cornice only.
+    corniceM: 0.3,
+    shutters: { kind: 'louvred', share: 0.45, colours: [0x5b6e4c, 0x6d4a33] },
+  },
+  roof: {
+    // Natural-red clay tiles: beaver-tail in Regensburg, curved in Siena.
+    pitched: { tile: 0.94, slate: 0.06 },
+    mansard: { tile: 1 },
+    flat: { tile: 0.3, gravel: 0.4, bitumen: 0.3 },
+    colours: {
+      tile: [0xa85a3c, 0x9c4f35, 0xb4673f, 0x8f4631, 0xa65f40],
+      slate: [0x5a5f66],
+    },
+    // Chimneys on most roofs, small dormers on about every other house.
+    items: { chimney: 1.4, dormer: 1.1, window: 0.1 },
+  },
+};
+
 export const continental = {
-  /** Stub: group A writes it (docs/tasks/TASK-570.md). */
-  medieval: {},
+  medieval,
   haussmann,
 } satisfies Record<'medieval' | 'haussmann', Theme>;
