@@ -55,7 +55,7 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
       while (useAppStore.getState().busy) await new Promise((resolve) => setTimeout(resolve, 10));
       await useAppStore.getState().loadProject({ city: result.city, scenarios: [scenario] });
     },
-    openOsm: async (xml, bbox, name) => {
+    openOsm: async (xml, bbox, name, themes) => {
       const [{ importOsm }, { defaultScenario }] = await Promise.all([
         import('./importers/osm'),
         import('./fixtures/scenarios'),
@@ -63,6 +63,7 @@ if (import.meta.env.DEV || import.meta.env.MODE === 'test') {
       const result = importOsm(xml, { importerVersion: '1', bbox, context: true, terrain: false });
       if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(-3)));
       result.city.name = name;
+      if (themes && result.city.context) result.city.context.themes = 'tagged';
       const scenario = defaultScenario('grid5x5');
       scenario.id = 'reference';
       scenario.name = name;
