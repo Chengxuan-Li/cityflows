@@ -112,9 +112,12 @@ export function generatedXml(g: Generated): string {
     for (const [k, id] of s.nodes.entries())
       if (k === 0 || k === s.nodes.length - 1) ends.set(id, (ends.get(id) ?? 0) + 1);
   const used = new Set(streets.flatMap((s) => s.nodes));
-  // A dead end of one street, inside the area, is a turning circle.
-  const deadEnd = (id: number) =>
-    ends.get(id) === 1 && streets.filter((s) => s.nodes.includes(id)).length === 1;
+  // A cul-de-sac's dead end inside the area is its turning head (a sprawl court, a post-war close);
+  // a lane, alley or passage simply stops (TASK-565).
+  const turningHead = (id: number) => {
+    const on = streets.filter((s) => s.nodes.includes(id));
+    return ends.get(id) === 1 && on.length === 1 && on[0]!.role === 'cul-de-sac';
+  };
   const ids = new Map<number, number>();
   for (const [i, p] of points.entries()) {
     if (!used.has(i)) continue;
@@ -126,7 +129,7 @@ export function generatedXml(g: Generated): string {
       id,
       x: p.x,
       y: p.y,
-      tags: deadEnd(i) && inside ? [['highway', 'turning_circle']] : [],
+      tags: turningHead(i) && inside ? [['highway', 'turning_circle']] : [],
     });
   }
   const node = (p: Point, tags: Tags = []) => {

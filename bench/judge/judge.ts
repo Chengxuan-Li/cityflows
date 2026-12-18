@@ -103,8 +103,7 @@ export const pairOf = (first: Series, second: Series): Pair => ({
 
 /** Every reference of the morphology against its first `generated` generated series by seed. */
 export function morphologyPairs(series: Series[], morphology: string, generated: number): Pair[] {
-  const of = (kind: Kind) =>
-    series.filter((s) => s.morphology === morphology && s.kind === kind);
+  const of = (kind: Kind) => series.filter((s) => s.morphology === morphology && s.kind === kind);
   const generatedSeries = of('generated')
     .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0) || (a.id < b.id ? -1 : 1))
     .slice(0, generated);

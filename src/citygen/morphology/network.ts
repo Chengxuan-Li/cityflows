@@ -12,6 +12,7 @@ import {
   left,
   len,
   meet,
+  pointSegment,
   segmentDistance,
   signedArea,
   sub,
@@ -27,7 +28,8 @@ import type { Block, Network, NetworkStreet, StreetRole } from './types';
  * in `buildings.ts` measures it (half the carriageway, the kerb's parking bay, the sidewalk and a
  * margin): the same 12, 10.5 and 8 m for the arterial, collector and local street; 6.5 m for a
  * medieval main street (two 3 m lanes, 2.5 m sidewalks, no parking); 4 m for a lane, a living
- * street without sidewalks; 3.5 m for a service alley.
+ * street without sidewalks; 3.5 m for a service alley; 1.5 m for a footway (TASK-565: a 2 m path,
+ * the Manual for Streets' least footway, and a 0.5 m margin).
  */
 export const ROLES: Record<
   StreetRole,
@@ -40,7 +42,17 @@ export const ROLES: Record<
   street: { clearance: 6.5, highway: 'residential', lanes: 2, sidewalk: true, speed: 30 },
   lane: { clearance: 4, highway: 'living_street', lanes: 1, sidewalk: false, speed: 10 },
   alley: { clearance: 3.5, highway: 'service', lanes: 1, sidewalk: false, speed: 10 },
+  footway: { clearance: 1.5, highway: 'footway', lanes: 0, sidewalk: false, speed: 0 },
 };
+
+/**
+ * Whether a street bounds blocks. A footway does not (TASK-565): it runs through a block's ground,
+ * as the references' do (Thamesmead's and Aylesbury's 13-16 km of paths a km², Punggol's and
+ * Sengkang's 15-16 km, cross estate grounds), and the fingerprint's blocks are the faces of the
+ * public streets alone (`BLOCK_STREETS`, no paths), so a generated block measures as a reference's
+ * does. Its morphology keeps buildings off it (its clearance).
+ */
+export const splitsBlocks = (role: StreetRole) => role !== 'footway';
 
 /** The distance a street's buildings keep from its centreline: its own, else its role's. */
 export const clearanceOf = (s: NetworkStreet) => s.clearance ?? ROLES[s.role].clearance;
@@ -54,6 +66,7 @@ const MPH: Record<StreetRole, number> = {
   street: 20,
   lane: 10,
   alley: 10,
+  footway: 0,
 };
 
 export function streetTags(role: StreetRole, name: string, country: 'de' | 'gb' | 'us'): Tags {
@@ -61,6 +74,7 @@ export function streetTags(role: StreetRole, name: string, country: 'de' | 'gb' 
   const tags: Tags = [['highway', r.highway]];
   if (role === 'alley') tags.push(['service', 'alley']);
   if (name) tags.push(['name', name]);
+  if (role === 'footway') return tags;
   if (r.lanes === 1) tags.push(['lanes', '1'], ['oneway', 'no']);
   else
     tags.push(
@@ -100,12 +114,13 @@ interface FaceEdge {
 }
 
 /** The bounded faces of the street graph: each a ring of centreline points, with the street of
- * each edge. A dead end inside a face runs in and back out of it. */
+ * each edge. A dead end inside a face runs in and back out of it. Footways are left out. */
 export function faces(network: Network): { ring: Point[]; edges: FaceEdge[] }[] {
   const { points, streets } = network;
   const halves: { from: number; to: number; street: number }[] = [];
   const out = new Map<number, number[]>();
-  for (const [s, street] of streets.entries())
+  for (const [s, street] of streets.entries()) {
+    if (!splitsBlocks(street.role)) continue;
     for (let k = 1; k < street.nodes.length; k++)
       for (const [from, to] of [
         [street.nodes[k - 1]!, street.nodes[k]!],
@@ -114,6 +129,7 @@ export function faces(network: Network): { ring: Point[]; edges: FaceEdge[] }[] 
         out.set(from, [...(out.get(from) ?? []), halves.length]);
         halves.push({ from, to, street: s });
       }
+  }
   const direction = (h: number) => sub(points[halves[h]!.to]!, points[halves[h]!.from]!);
   for (const list of out.values())
     list.sort((p, q) => pseudoAngle(direction(p)) - pseudoAngle(direction(q)));
@@ -158,13 +174,14 @@ function arc(a: Point, b: Point, steps: number): Point[] {
  * The lot line of a face: each street side moved in by its role's clearance. A dead end gets a
  * round cap at its clearance; a sharp outward bend a round corner. `chamferM` cuts each convex
  * corner between two streets by that much along both sides (Barcelona's xamfrans). Null where no
- * simple ring is left, or where it comes nearer a street than its clearance.
+ * simple ring is left, or (`check`) where it comes nearer a street of the face than its clearance.
  */
 export function lotLine(
   ring: Point[],
   edges: FaceEdge[],
   chamferM = 0,
   clearances?: number[],
+  check = true,
 ): { lot: Point[]; roles: StreetRole[]; streets: number[]; chamfer: boolean[] } | null {
   const n = ring.length;
   const clear = (k: number) =>
@@ -264,15 +281,17 @@ export function lotLine(
     }
   }
   // A ring vertex the face passes straight through leaves no point: edges keep their street.
-  const kept: typeof pts = [];
-  for (const q of pts) if (!kept.length || dist(kept.at(-1)!.p, q.p) > 1e-3) kept.push(q);
-  while (kept.length > 1 && dist(kept[0]!.p, kept.at(-1)!.p) <= 1e-3) kept.pop();
+  const deduped: typeof pts = [];
+  for (const q of pts) if (!deduped.length || dist(deduped.at(-1)!.p, q.p) > 1e-3) deduped.push(q);
+  while (deduped.length > 1 && dist(deduped[0]!.p, deduped.at(-1)!.p) <= 1e-3) deduped.pop();
+  const kept = untwist(deduped);
+  if (!kept) return null;
   const lot = kept.map((q) => q.p);
   if (lot.length < 3 || signedArea(lot) <= 0 || !isSimple(lot)) return null;
   if (cleanRing(lot).length < 3) return null;
   // Every edge of the lot line at least its street's clearance (less half a metre) from every
   // street of the face.
-  for (let i = 0; i < lot.length; i++) {
+  for (let i = 0; check && i < lot.length; i++) {
     const p = lot[i]!,
       q = lot[(i + 1) % lot.length]!;
     for (let k = 0; k < n; k++)
@@ -288,16 +307,73 @@ export function lotLine(
 }
 
 /**
+ * A lot line that crosses itself, cut at its crossings into loops; the largest counter-clockwise
+ * one, or null (TASK-565). A dead end's round cap that reaches past another street's lot line (a
+ * 4 m lane ending a few metres short of an alley, a stub near the face's far side) crosses that
+ * line, and the cap's tip beyond it turns clockwise: cut off, it leaves the lot short of both
+ * streets instead of no lot at all. A crossing point starts an edge along the edge it cuts.
+ */
+function untwist<T extends { p: Point }>(ring: T[]): T[] | null {
+  const loops = [ring];
+  let best: T[] | null = null,
+    bestArea = 0;
+  for (let guard = 0; loops.length && guard < 4 * ring.length; guard++) {
+    const r = loops.pop()!;
+    const x = firstCrossing(r.map((q) => q.p));
+    if (!x) {
+      const area = signedArea(r.map((q) => q.p));
+      if (area > bestArea) [best, bestArea] = [r, area];
+      continue;
+    }
+    const { i, j, at } = x;
+    loops.push(
+      [{ ...r[i]!, p: at }, ...r.slice(i + 1, j + 1)],
+      [{ ...r[j]!, p: at }, ...r.slice(j + 1), ...r.slice(0, i + 1)],
+    );
+  }
+  return loops.length ? null : best;
+}
+
+/** The first proper crossing of two edges of a ring that are not neighbours: edge i (from
+ * ring[i]) and edge j > i, and where they cross. */
+function firstCrossing(ring: Point[]): { i: number; j: number; at: Point } | null {
+  const n = ring.length;
+  for (let i = 0; i < n; i++)
+    for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const a = ring[i]!,
+        b = ring[i + 1]!,
+        c = ring[j]!,
+        d = ring[(j + 1) % n]!;
+      const u = sub(b, a),
+        v = sub(d, c),
+        w = sub(c, a);
+      const den = cross(u, v);
+      if (Math.abs(den) < 1e-12) continue;
+      const t = cross(w, v) / den,
+        s = cross(w, u) / den;
+      if (t > 1e-9 && t < 1 - 1e-9 && s > 1e-9 && s < 1 - 1e-9) return { i, j, at: add(a, u, t) };
+    }
+  return null;
+}
+
+/**
  * A face's lot line clear of every street, not only the face's own: a wider street leaving a
  * junction of the face at a narrow angle (a medieval fork, a lane off a main street) raises the
  * clearance of the two face edges at that junction to its own. Null where that leaves no lot, or
  * where a street not meeting the face comes nearer than its clearance.
+ *
+ * The face's own streets are held to the same rule (TASK-565): a face that passes a junction
+ * twice, round a dead end or a spur inside it, has the wider street's end across the narrower
+ * one from its lot (an 8 m local street ending at a 6.5 m street, a 4 m lane at a 3.5 m alley);
+ * that raises the narrower street's run at the junction, on each pass, instead of leaving the
+ * whole block without a lot.
  */
 function clearLot(network: Network, ring: Point[], edges: FaceEdge[], chamferM: number) {
   const n = ring.length;
   const clearances = edges.map((e) => clearanceOf(network.streets[e.street]!));
   const segments = network.streets.flatMap((s) =>
-    s.nodes.slice(1).map((b, k) => ({
+    (splitsBlocks(s.role) ? s.nodes.slice(1) : []).map((b, k) => ({
       a: network.points[s.nodes[k]!]!,
       b: network.points[b]!,
       clearance: clearanceOf(s),
@@ -305,7 +381,7 @@ function clearLot(network: Network, ring: Point[], edges: FaceEdge[], chamferM: 
     })),
   );
   for (let round = 0; round < 4; round++) {
-    const line = lotLine(ring, edges, chamferM, clearances);
+    const line = lotLine(ring, edges, chamferM, clearances, false);
     if (!line) return null;
     const box = boxOf(line.lot);
     let raised = false,
@@ -318,20 +394,28 @@ function clearLot(network: Network, ring: Point[], edges: FaceEdge[], chamferM: 
         Math.min(g.a.y, g.b.y) > box.maxY + g.clearance
       )
         continue;
-      let near = Infinity;
-      for (let i = 0; i < line.lot.length; i++)
-        near = Math.min(
-          near,
-          segmentDistance(g.a, g.b, line.lot[i]!, line.lot[(i + 1) % line.lot.length]!),
-        );
+      let near = Infinity,
+        nearest = 0;
+      for (let i = 0; i < line.lot.length; i++) {
+        const d = segmentDistance(g.a, g.b, line.lot[i]!, line.lot[(i + 1) % line.lot.length]!);
+        if (d < near) [near, nearest] = [d, i];
+      }
       if (near >= g.clearance - 0.5) continue;
-      // The junction of the face it leaves from: its own end there, else (a street drawn in
-      // several pieces, TASK-564) the street's point on the face.
-      let k = ring.findIndex((v) => dist(v, g.a) < 1e-6 || dist(v, g.b) < 1e-6);
-      if (k < 0) k = ring.findIndex((v) => g.nodes.some((i) => network.points[i] === v));
-      if (k < 0) return null;
+      // The junction of the face it leaves from: its end nearer the lot, at every pass of the face
+      // there, else (a street drawn in several pieces, TASK-564) the street's point on the face.
+      const p = line.lot[nearest]!,
+        q = line.lot[(nearest + 1) % line.lot.length]!;
+      const ends = pointSegment(g.a, p, q) <= pointSegment(g.b, p, q) ? [g.a, g.b] : [g.b, g.a];
+      let at: number[] = [];
+      for (const end of ends)
+        if (!at.length) at = ring.flatMap((v, k) => (dist(v, end) < 1e-6 ? [k] : []));
+      if (!at.length) {
+        const k = ring.findIndex((v) => g.nodes.some((i) => network.points[i] === v));
+        if (k < 0) return null;
+        at = [k];
+      }
       violated = true;
-      for (const e of [(k + n - 1) % n, k]) {
+      for (const e of at.flatMap((k) => [(k + n - 1) % n, k])) {
         // The face's whole run of that street: a street in pieces moved in by one step only
         // where it is one piece (no step in the middle of a street).
         const run = [e];

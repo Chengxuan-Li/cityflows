@@ -25,9 +25,10 @@ export const MORPHOLOGY_IDS = [
 ] as const;
 export type MorphologyId = (typeof MORPHOLOGY_IDS)[number];
 
-/** A street's role: its OSM tags and its clearance (`network.ts`, `ROLES`). */
+/** A street's role: its OSM tags and its clearance (`network.ts`, `ROLES`). A `footway` is a
+ * path for people on foot (TASK-565): it bounds no block and fronts no plot (`splitsBlocks`). */
 export type StreetRole =
-  'arterial' | 'collector' | 'local' | 'street' | 'lane' | 'alley' | 'cul-de-sac';
+  'arterial' | 'collector' | 'local' | 'street' | 'lane' | 'alley' | 'cul-de-sac' | 'footway';
 
 /** Streets as a planar graph: they meet only at shared points. */
 export interface Network {
@@ -38,7 +39,7 @@ export interface Network {
 }
 export interface NetworkStreet {
   role: StreetRole;
-  /** Indices into `points`; a dead end's last point carries a turning circle. */
+  /** Indices into `points`; a cul-de-sac's dead end carries a turning circle. */
   nodes: number[];
   name: string;
   /** Runs past the area's bounds (the importer clips it there). */
