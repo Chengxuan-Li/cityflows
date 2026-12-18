@@ -5,6 +5,9 @@ import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
 import { defaultVisual, qualityPresets, type VisualSettings } from '../src/render/lighting';
 import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
+import { generate, generatedXml } from '../src/citygen/morphology/generate';
+import type { MorphologyId } from '../src/citygen/morphology/types';
+import { planLonLat } from '../src/citygen/xml';
 
 // The model city style's frame cost (docs/decisions/2026-12-09-model-city-style.md), measured as
 // bench/visual-fx.ts measures TASK-510's: 3D, canvas 1920 x 1080, Chromium on the GPU without
@@ -18,6 +21,8 @@ import { railFrameTiming } from '../tests/e2e/rail-frame-timing';
 // sampling, so the water's reflected scene draws every frame; --at times that view, not the first.
 //   [--variants model,modelNight,...]
 // Set CITYFLOWS_SHOTS_URL to use a running `vite --mode test` server.
+// TASK-570: a place `gen-<morphology>-<seed>-<size>-<themes|plain>` is a generated town, opened as
+// the Generation lab opens it, its design themes drawn (`themes`) or not (`plain`).
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -174,12 +179,40 @@ async function sample(page: Page) {
   return { frameMs, gpuMs: (after.totalMs - before.totalMs) / (after.frames - before.frames) };
 }
 
+/** TASK-570: a generated town's OSM XML and box (`gen-<morphology>-<seed>-<size>-<themes|plain>`). */
+function generatedPlace(place: string) {
+  const match = /^gen-(.+)-(\d+)-(\d+)-(themes|plain)$/.exec(place);
+  if (!match) return undefined;
+  const plan = generate({
+    morphology: match[1] as MorphologyId,
+    seed: Number(match[2]),
+    styleSeed: Number(match[2]),
+    sizeM: Number(match[3]),
+  });
+  const half = plan.options.sizeM / 2;
+  const sw = planLonLat(plan.country, { x: -half, y: -half });
+  const ne = planLonLat(plan.country, { x: half, y: half });
+  return {
+    xml: generatedXml(plan),
+    bbox: [sw.lon, sw.lat, ne.lon, ne.lat] as [number, number, number, number],
+    themes: match[4] === 'themes',
+  };
+}
+
 async function open(page: Page, url: string, place: string) {
   const address = new URL(url);
-  address.searchParams.set('city', place);
+  const generated = generatedPlace(place);
+  address.searchParams.set('city', generated ? 'grid5x5' : place);
   await page.goto(address.href, { waitUntil: 'domcontentloaded', timeout: 420_000 });
   const button = (name: string) => page.getByRole('button', { name, exact: true });
   await button('Play').click({ trial: true, timeout: 420_000 });
+  if (generated) {
+    await page.evaluate(
+      (g) => window.cityflows!.openOsm(g.xml, g.bbox, 'Generated', g.themes),
+      generated,
+    );
+    await button('Play').click({ trial: true, timeout: 420_000 });
+  }
   for (const name of ['Hide sidebar', 'Hide inspector'])
     if (await button(name).isVisible()) await button(name).click();
   await button('3D').click();

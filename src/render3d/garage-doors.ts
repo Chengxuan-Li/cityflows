@@ -632,7 +632,7 @@ function lay(reveals: Batch, leaves: Batch, door: GarageDoor, base: number) {
 }
 
 /** A coarse grid of items by their bounding boxes, for the near ones of a point. */
-class Grid<T> {
+export class Grid<T> {
   private readonly cells = new Map<string, T[]>();
   private static readonly size = 32;
   add(min: Vec2, max: Vec2, item: T) {

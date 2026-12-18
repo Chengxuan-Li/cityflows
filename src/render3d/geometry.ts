@@ -376,6 +376,7 @@ export function buildMapContext(
     city.walk,
     !!source.airport,
     roofRegion(source.country, source.geo?.origin),
+    source.context?.themes === 'tagged',
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

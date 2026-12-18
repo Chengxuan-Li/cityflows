@@ -21,7 +21,8 @@ import { computeVertexNormals, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { ContextFeature } from '../schema';
+import type { BuildingTheme, ContextFeature } from '../schema';
+import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
@@ -562,6 +563,8 @@ export interface RoofSource {
   /** TASK-546: the verdict its walls were drawn by (facade-style.ts `buildingVerdict`), which its
    * guessed roof reads too. */
   verdict?: BuildingVerdict;
+  /** TASK-570: its design theme (themes/index.ts), where the city draws themes. */
+  theme?: BuildingTheme;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -582,6 +585,7 @@ export function buildContext(
   walk?: WalkGraph,
   aerodrome = false,
   region: RoofRegion = 'neutral',
+  themed = false,
 ) {
   const start = performance.now();
   const buildings: BufferGeometry[] = [],
@@ -656,6 +660,12 @@ export function buildContext(
       const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
       const pieces = buildingPieces(feature);
       const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
+      // TASK-570: its design theme, where the city opts in (`context.themes`).
+      const theme = themeOf(feature.architecture, themed);
+      const facadeTheme = theme?.theme.facade && {
+        row: themeRow(theme.id),
+        facade: theme.theme.facade,
+      };
       for (const piece of pieces) {
         const canopy = piece.sub === 'roof';
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
@@ -717,7 +727,9 @@ export function buildContext(
         const seed = buildingSeed(feature.rings[0]!);
         // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
         // verdict the walls and the guessed roof share; a penthouse's roof terrace.
-        const verdict = buildingVerdict(outline, piece, region);
+        const verdict = facadeTheme
+          ? themedVerdict(buildingVerdict(outline, piece, region))
+          : buildingVerdict(outline, piece, region);
         const terrace =
           piece === feature &&
           roof.shape === 'flat' &&
@@ -729,7 +741,7 @@ export function buildContext(
                 kind,
                 terrace
                   ? terraceFinish(piece.rings[0]!, seed)
-                  : roofFinish(piece, roof.shape, region, seed, verdict.age),
+                  : roofFinish(piece, roof.shape, region, seed, verdict.age, theme?.theme.roof),
               );
         const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
@@ -743,6 +755,7 @@ export function buildContext(
           region,
           fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
           verdict,
+          facadeTheme,
         );
         if (canopy) roof.infill.dispose();
         else
@@ -782,6 +795,7 @@ export function buildContext(
           wallM: roof.wallHeightM,
           office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
           verdict,
+          ...(theme && { theme: theme.id }),
         });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)

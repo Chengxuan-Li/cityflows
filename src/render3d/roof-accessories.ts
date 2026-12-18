@@ -340,6 +340,8 @@ export interface AccessoryRoof {
   sun: 1 | -1;
   /** How many of each to place, times: 0 places none. */
   density: number;
+  /** TASK-570: a design theme's shares in place of the region's (themes/index.ts `ThemeRoof`). */
+  theme?: { chimney?: number; dormer?: number; window?: number; dormerBayM?: number } | undefined;
 }
 
 /** Chimneys, dormers, roof windows, solar panels and vents on one roof, into `out`. TASK-543:
@@ -373,7 +375,8 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
   const walls = [0, 0, 0, 0];
 
   // Chimneys, in the upper third of a face, rising past the ridge.
-  if (home && roof.shape !== 'skillion' && chance(share.chimney[region])) {
+  const t = roof.theme;
+  if (home && roof.shape !== 'skillion' && chance(t?.chimney ?? share.chimney[region])) {
     const count =
       byArea[0]!.maxS - byArea[0]!.minS > 12 && rand() < (region === 'slate' ? 0.6 : 0.3) ? 2 : 1;
     for (let c = 0, tries = 0; c < count && tries < 12; tries++) {
@@ -406,7 +409,7 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
   // Dormers: a row along the lower part of the broadest faces (along each lower slope of a
   // mansard), gabled, with a window in front.
   const mansard = roof.shape === 'mansard' || roof.shape === 'gambrel';
-  if (home && (mansard ? chance(0.85) : chance(share.dormer[region]))) {
+  if (home && chance(t?.dormer ?? (mansard ? 0.85 : share.dormer[region]))) {
     const candidates = byArea.filter(
       (f) => f.area >= (mansard ? 10 : 25) && f.slope >= 0.55 && f.maxS - f.minS >= 4,
     );
@@ -416,7 +419,10 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
       rise = (w / 2) * 0.84;
     for (const f of rows) {
       const width = f.maxS - f.minS;
-      const n = Math.min(4, Math.max(1, Math.floor((width - 1.5) / 3.2)));
+      // TASK-570: a theme's dormers stand one to each window bay of `dormerBayM`.
+      const n = t?.dormerBayM
+        ? Math.max(1, Math.floor(width / t.dormerBayM))
+        : Math.min(4, Math.max(1, Math.floor((width - 1.5) / 3.2)));
       const gap = width / n;
       // The front a metre or so up from the eave; on a mansard's steep slope, low on it.
       const tf = f.maxT - (mansard ? 0.4 : 0.9 + rand() * 0.6);
@@ -467,7 +473,7 @@ export function roofAccessories(roof: AccessoryRoof, region: RoofRegion, out: Pa
   }
 
   // Roof windows, flush with the slope, on homes' larger faces.
-  if (home && chance(share.window[region]))
+  if (home && chance(t?.window ?? share.window[region]))
     for (const f of byArea.slice(0, 2)) {
       if (f.area < 12 || f.slope < 0.35 || f.slope > 1.7) continue;
       const n = 1 + Math.floor(rand() * 2);

@@ -1,0 +1,45 @@
+Apartment buildings of Haussmann's Paris (built about 1853-1914), as in the 8th and 17th
+arrondissements.
+
+Walls: dressed limestone (ashlar) on the street fronts, cream to pale grey-buff, with fine joints;
+one material along whole streets, the buildings of a street aligned in height and in their
+horizontal lines. Courtyard and back walls are often plain render.
+
+Height and storeys: usually five or six storeys over the street, about 12 to 20 m to the cornice,
+under a mansard roof of one or two further storeys. The ground floor and a low mezzanine
+(entresol) above it form a taller base, often with horizontal grooves cut in the stone
+(rustication). The first floor over the mezzanine (the "noble" floor) has the tallest ceilings,
+about 3.2 to 3.5 m; the floors above are progressively lower.
+
+Windows: tall French windows, much taller than wide, one per bay in regular vertical rows over
+the whole front, with moulded stone surrounds; the windows of the noble floor are the most
+decorated (cornices or pediments over them).
+
+Street storey: on main streets, shops with large glazed fronts and signs between stone piers;
+elsewhere a stone base with a large carriage door (porte cochère) and windows.
+
+Ornament: horizontal bands (string courses) at the floors, a projecting cornice under the roof,
+carved consoles under balconies; ornament concentrated on the lower floors.
+
+Balconies: continuous wrought-iron balconies running the whole width of the front on the second
+floor and on the fifth floor; on the floors between them, small iron railings across individual
+French windows (balconettes). Railings are black or very dark.
+
+Roofs: mansards with a steep lower slope (about 45 degrees or steeper) and a shallow top, covered
+in grey zinc, sometimes slate on the steep slope; rows of dormer windows in the steep slope, one
+over each bay of windows below.
+
+Roof objects: rows of chimney stacks on the walls shared with neighbours, with clay chimney pots;
+zinc details.
+
+Round the buildings: buildings stand directly on the pavement line with no front gardens, fences
+or walls; doors and shops open onto the street.
+---
+Sources (references only; no image stored):
+- Galeries Lafayette, "Haussmannian architecture", haussmann.galerieslafayette.com/en/haussmannian-architecture/ (limestone fronts, aligned facades, French windows, balconies, mansards, ornament on the lower floors)
+- Paris Zigzag, "Immeubles haussmanniens", pariszigzag.fr/insolite/histoire-insolite-paris/immeubles-haussmanniens-paris/ (continuous balconies on the 2nd and 5th floors)
+- My Modern Met, "Haussmann's Paris architecture", mymodernmet.com/haussmann-paris-architecture/ (12-20 m, at most six storeys, 45-degree mansards)
+- Maverick Frame, "Le style haussmannien", maverickframe.com/fr/blog/style-haussmannien/ (ground floor and entresol with grooved stone, porte cochère)
+- Ministère de la Culture, "Les savoir-faire du couvreur-zingueur parisien", culture.gouv.fr (zinc and slate on the mansard, chimney stacks)
+- Paris Property Group, "How to spot a Haussmannian building", parispropertygroup.com/blog/2019/paris-architecture-how-to-spot-a-hausmannian-building (noble floor ceilings, storey heights)
+- Street and aerial views of boulevard Malesherbes, rue de Rome (8e), avenue de Villiers and rue de Lévis (17e)

@@ -89,6 +89,14 @@ const palette: Record<Exclude<FinishName, 'plain'>, readonly number[]> = {
 const slateRegionTile = [0x8a5242, 0x7a4b3d, 0x94604b];
 
 type Weights = Partial<Record<FinishName, number>>;
+/** TASK-570: a design theme's roofs (themes/index.ts): the finishes by shape, and their colours,
+ * where the map gives no `roof:material`; the region's for what it leaves out. */
+export interface ThemeRoofFinish {
+  pitched?: Weights;
+  mansard?: Weights;
+  flat?: Weights;
+  colours?: Partial<Record<FinishName, readonly number[]>>;
+}
 const pitchedWeights: Record<RoofRegion, Weights> = {
   tile: { tile: 0.73, concrete: 0.1, slate: 0.07, metal: 0.08, copper: 0.02 },
   slate: { slate: 0.6, tile: 0.24, concrete: 0.1, metal: 0.05, copper: 0.01 },
@@ -355,13 +363,15 @@ export function sawtoothFinish(
 
 /** A roof's finish: the mapped material and colour where there are, else a pick by `seed`.
  * TASK-543: a shed's or a retail box's (facade-style.ts) roof is mostly ribbed metal; a ribbed
- * flat roof's tone carries the direction of its ribs, along the building's long side. */
+ * flat roof's tone carries the direction of its ribs, along the building's long side. TASK-570:
+ * `theme`, a design theme's finishes and colours, in place of the region's where it names them. */
 export function roofFinish(
   piece: Pick<Area, 'roof'> & Partial<Pick<Area, 'sub' | 'rings' | 'heightM' | 'levels'>>,
   shape: RoofShape,
   region: RoofRegion,
   seed: number,
   age?: Age,
+  theme?: ThemeRoofFinish,
 ): RoofFinish {
   const pitched = shape !== 'flat';
   const mapped = piece.roof?.material ? mappedFinish(piece.roof.material, pitched) : undefined;
@@ -389,21 +399,23 @@ export function roofFinish(
         )
       : undefined) ??
     pick(
-      !pitched
-        ? age !== undefined
-          ? bareFlatWeights[region]
-          : flatWeights[region]
-        : shape === 'mansard'
-          ? mansardWeights
-          : shape === 'skillion'
-            ? skillionWeights
-            : pitchedWeights[region],
+      (!pitched ? theme?.flat : shape === 'mansard' ? theme?.mansard : theme?.pitched) ??
+        (!pitched
+          ? age !== undefined
+            ? bareFlatWeights[region]
+            : flatWeights[region]
+          : shape === 'mansard'
+            ? mansardWeights
+            : shape === 'skillion'
+              ? skillionWeights
+              : pitchedWeights[region]),
       roofHash(seed, 1),
     );
   const colours =
-    finish === 'tile' && region === 'slate'
+    theme?.colours?.[finish] ??
+    (finish === 'tile' && region === 'slate'
       ? slateRegionTile
-      : palette[finish === 'plain' ? 'membrane' : finish];
+      : palette[finish === 'plain' ? 'membrane' : finish]);
   const colour =
     (piece.roof?.colour ? mutedMapped(piece.roof.colour) : undefined) ??
     colours[Math.floor(roofHash(seed, 2) * colours.length)]!;

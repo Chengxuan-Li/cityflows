@@ -397,11 +397,11 @@ async function capture(browser: Browser, s: Series) {
       join(dir, 'figure-ground.png'),
     );
   if (only.has('map2d') || only.has('oblique') || only.has('street')) {
-    await page.evaluate(({ xml, bbox, name }) => window.cityflows!.openOsm(xml, bbox, name), {
-      xml: s.xml,
-      bbox: s.bbox,
-      name: s.name,
-    });
+    // TASK-570: a generated town draws its design themes, as in the lab.
+    await page.evaluate(
+      ({ xml, bbox, name, themes }) => window.cityflows!.openOsm(xml, bbox, name, themes),
+      { xml: s.xml, bbox: s.bbox, name: s.name, themes: s.kind === 'generated' },
+    );
     await page.evaluate((light) => window.cityflows!.setModelStyle(light), LIGHT);
     // Map labels off: street names would tell a generated town from a real one.
     const show = page
