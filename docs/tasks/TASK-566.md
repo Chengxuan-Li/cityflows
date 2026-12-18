@@ -14,11 +14,11 @@ from the references, no per-id curation.
   - `src/citygen/morphology/types.ts`: `PerimeterRule.minDepth` and `DetachedRule.slide`, both opt-in (sprawl).
   - `src/citygen/morphology/generate.ts` (565's): `partyWalls`, the party-wall node healing for morphologies
     with `sharedNodes` (medieval only).
+  - `src/importers/osm/places.ts`: the snap tie (below), with `tests/citygen/T566-import.city.test.ts`.
 
 ## Out of scope
 
-- Greenery (`greenery*.ts`, 565's): medieval's trees came into range without it (below); the one greenery
-  mismatch found is reported to the lead, not edited.
+- Greenery (`greenery*.ts`, 565's): medieval's trees came into range without it (below); not edited.
 - Other morphologies: their XML is unchanged (hash of every morphology and preset, seeds 1 and 2, against main).
 
 ## Rules
@@ -81,7 +81,9 @@ Medieval after: courtyard blocks 0.60 / 0.53 (was 0.02), block area p50 4,787 / 
 242 m² (was 205 / 196), ground coverage 0.55 / 0.55. Seeds 3 to 6: medieval 19 to 21 of 21 (courtyard share 0.66
 to 0.83 on three seeds, above Siena's 0.65), sprawl 17 to 19 of 19 (seed 6: plot area p50 1,594 against at most 1,581;
 street length 14.8 against 14.7 on seeds 3, 4 and 6). Every core measure passes on every seed but sprawl seed 6's
-plot area. Files: `D:/cityflows-wt/566-gate-before.txt`, `566-gate-after.txt` / `.json`.
+plot area. Files: `D:/cityflows-wt/566-gate-before.txt`, `566-gate-after.txt` / `.json`. After merging main with TASK-565
+(`ab0af029`) and the finer loop corners: medieval 21/21 and 21/21, sprawl 19/19 and 19/19, core 6/6 on all
+(`566-gate-after-merge.txt`).
 
 ## Judge (`npm run judge`, one run per pair, seed 1)
 
@@ -123,33 +125,33 @@ Findings reported by two runs:
 - Medieval: yards are star-shaped where wings meet, not Regensburg's rectangular yards; street orientation
   order 0.34 against Regensburg's 0.55 (one run).
 
-## Greenery mismatch found (reported to the lead, 565's files)
+## Greenery mismatch (fixed by TASK-565)
 
-`T561-greenery-import` fails for medieval seed 1: a square tree (crown 8 m) 6.6 m from a lane's centreline is
-dropped by the renderer. The importer draws a one-lane two-way street (`lane`, `alley`) as one 3 m lane offset to
-the driving side, so the carriageway reaches 3 m from the centreline on that side; `kerbM` in
-`greenery-ground.ts` takes 1.5 m. Setting `kerbM` to a whole lane for one-lane roles fixes it and changes
-medieval's and uk-terrace's XML (seed 1).
+`T561-greenery-import` failed for medieval seed 1: a square tree 6.6 m from a lane's centreline was dropped by
+the renderer, because `kerbM` took half a lane for one-lane streets while the importer draws a lane's width each
+way. TASK-565 (PR 179, merged into this branch) sets it to a whole lane, as the lead asked. After the merge sprawl
+seed 1 (800 m) failed the same test: a street tree on a rounded loop corner, 0.25 m off the kerb in the plan but
+over it in the importer's drawing, whose curve strayed up to 0.4 m from the 7-point corners. The corners are now
+sampled about every 4 m (chords within 0.1 m); the test passes.
 
-## Importer crash (reported, not changed)
+## Importer crash (fixed)
 
-Opening some sprawl towns throws in the importer (`places.ts`, `layoutSnap`: `snap(point)` returns nothing, so
-`.connector` of undefined): on this branch seed 3 (full town and the capture's study square), on main seed 1
-at the study square (TASK-565). The geometry: a driveway's parking place exactly square to an exactly
-horizontal lane segment (a sprawl cross street, y constant), 9.654 m away. The importer takes the nearest
-distance from its 8 nearest boxes as `reach` and then searches the box `point ± reach`; rounding puts
-`point.y - reach` a hair above the segment's y, the segment falls outside the box, and nothing is found. Any
-generator with axis-aligned streets can meet it (grid, Eixample), so it is the importer's to fix, not the
-generator's. Minimal fix, one line after the `reach` loop in `layoutSnap`'s returned function:
-`reach += 1e-6;` (only an exact tie at the box's edge can change which lane is chosen; with it, `test:city`
-passed with no re-pins). Tried on this branch and reverted at the lead's word (commits `6ca88292`, `c3486d2b`).
+Opening some sprawl towns threw in the importer (`places.ts`, `layoutSnap`: `snap(point)` returned nothing, so
+`.connector` of undefined; main seed 1 at the study square, TASK-565). The geometry: a driveway's parking place
+exactly square to an exactly horizontal lane segment (a sprawl cross street, y constant), 9.654 m away. The
+importer takes the nearest distance from its 8 nearest boxes as `reach` and searches the box `point ± reach`;
+rounding put `point.y - reach` a hair above the segment's y, the segment fell outside the box, nothing was
+found. Any generator with axis-aligned streets can meet it, so it is fixed in the importer, at the lead's word:
+`reach += 1e-6;` after the `reach` loop (only an exact tie at the box's edge can change which lane is chosen).
+`tests/citygen/T566-import.city.test.ts` opens sprawl seeds 5 and 8 at 1000 m, which threw before. `test:city`
+passed every real-city hash with it: no re-pins.
 
 ## Yards
 
 A block's yard (the ring the strips leave inside it, for greenery) is now kept only where no kept plot reaches
 into it: trimmed or joined plots need not follow the strips' back lines. On this branch sprawl draws no yards
 (its blocks front an arterial or drop a plot), medieval one on seed 1 overlapped by 0.4 m² (now none). TASK-565's
-capped-corner yard fix in `parcels.ts` (`back[i] = x`) complements it.
+capped-corner yard fix in `parcels.ts` (`back[i] = x`) and its zero-plot rule are merged in beside it.
 
 ## Evidence
 
