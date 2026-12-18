@@ -114,6 +114,36 @@ export function gradeProfiles(city: CompiledCity) {
   return profiles;
 }
 
+/** Traffic cells, phase 4: `city`'s profiles as numbers, for a part of it that cannot work them
+ * out (`givenProfiles`): the node heights, then six numbers per road. */
+export function packedProfiles(city: CompiledCity): Float64Array {
+  const { nodes, roads } = gradeProfiles(city);
+  const packed = new Float64Array(nodes.length + roads.length * 6);
+  packed.set(nodes);
+  roads.forEach((road, r) =>
+    packed.set(
+      [road.lengthM, road.deckM, road.fromM, road.toM, road.fromSlope!, road.toSlope!],
+      nodes.length + r * 6,
+    ),
+  );
+  return packed;
+}
+
+/** Gives `city` (a part of a whole city, by the whole's indices) the whole's `packedProfiles`. */
+export function givenProfiles(city: CompiledCity, packed: Float64Array, nodes: number): void {
+  const roads: RoadProfile[] = [];
+  for (let at = nodes; at < packed.length; at += 6)
+    roads.push({
+      lengthM: packed[at]!,
+      deckM: packed[at + 1]!,
+      fromM: packed[at + 2]!,
+      toM: packed[at + 3]!,
+      fromSlope: packed[at + 4]!,
+      toSlope: packed[at + 5]!,
+    });
+  cache.set(roadBasis(city), { nodes: Array.from(packed.subarray(0, nodes)), roads });
+}
+
 /** Station zero is the compiled surface cut, where the flat junction meets the ramp. */
 export function roadStation(road: CRoad, point: Vec2): number {
   return nearestOnPolyline(road.reference, point).along - road.stations[0]!;

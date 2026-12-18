@@ -1,4 +1,5 @@
 import type { CompiledCity } from '../network';
+import type { RoadLevelGraph } from '../network/cell-archive';
 import { isLaneDrop } from '../network/lane-drop';
 import type { VehicleClass } from '../schema';
 import { vehicleClasses } from '../schema';
@@ -120,5 +121,25 @@ export function createGraphCache() {
       entry.graphs.set(vehicleClass, graph);
     }
     return graph;
+  };
+}
+
+/** Traffic cells, phase 4: the road-level graph a cell archive's index keeps
+ * (`network/cell-archive.ts`), for the cell tier and the overlay without the lanes: each road's
+ * ends, length, free-flow time, lanes and saturation flow (1,800 veh/h a lane, `sim/meso.ts`), and
+ * the unrestricted graph's road edges with their cheapest movement penalties. */
+export function roadLevelGraph(compiled: CompiledCity): RoadLevelGraph {
+  const { edgeStart, edgeTo, edgePenalty } = buildGraph(compiled, null);
+  const { roads } = compiled;
+  return {
+    from: Int32Array.from(roads, (road) => road.from),
+    to: Int32Array.from(roads, (road) => road.to),
+    lengthM: Float64Array.from(roads, (road) => road.lengthM),
+    freeFlowS: Float64Array.from(roads, (road) => road.lengthM / road.speedLimitMps),
+    lanes: Int32Array.from(roads, (road) => road.lanes.length),
+    capacityVps: Float64Array.from(roads, (road) => 0.5 * Math.max(1, road.lanes.length)),
+    edgeStart,
+    edgeTo,
+    edgePenaltyS: edgePenalty,
   };
 }

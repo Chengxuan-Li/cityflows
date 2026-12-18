@@ -461,3 +461,243 @@ engine's `drivesCell`, `enterCell`, `leaveCell` and `stepCells` are the hand-ove
 re-run `cellTiers` for the new focus, hand each record of a cell turning micro or queue back to the lanes or a
 queue at its current route step (`advanceRecord` gives it), and let cars on roads turning cell-tier become
 records at their next road.
+
+## 13. Phase 4 result (2026-12-17)
+
+**Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
+lanes, movements, junction corners; local but for a halo) then `finishCompile` (zones, corridor
+surfaces, parking, places, transit, rail, airside, walk; global). The zones and the corridor surfaces
+moved to the second part: a restricted road's zone and a corridor's surface span more than a cell.
+`src/network/cell-compile.ts` compiles a cell as a city of its own: its nodes, a halo of road rings
+(whole junction units), the roads with both ends inside; it keeps its own nodes, the roads that end at
+them, their lanes and the nodes' movements, renumbered to the whole compile's (the plan: each road's
+first lane, each node's first movement). Joined, then `finishCompile`, the cells deep-equal the whole
+compile (`firstDifference`: numbers by `Object.is`, typed arrays, maps, the corners kept beside the
+nodes) on the region and the six hash places, at 25 and 5 lane-km; diagnostics equal as sets. Halos:
+2 to 4 rings on the hash places, 2 to 3 on the region's 129 cells. The six hash places' engine hashes
+are unchanged (`bench/hash-places.ts` before and after).
+
+**Archive.** First written as the compiled city by cell (an index with everything but the lane
+network, and a document per cell): for the region 642.6 MB of JSON, 138.4 MB gzipped, against the
+archive's 51.6 MB (core 24.7, tiles 26). No halo is stored twice (a cell keeps only its own); the bytes
+are the geometry. The index was 57.2 MB gzipped: parking 137 MB of JSON, lots 63, parking spaces 55,
+connectors 31, strips 13. The cells were 81 MB gzipped: road surfaces, corridor surfaces and
+references, lane normals and polylines, movement polylines, junction outlines. What the loader could
+rebuild cheaply is little: the lanes' and movements' `cumulative` (about 5 %, bit-identical from the
+polylines) and the corridor surfaces (about 11 %, rebuilt by `finishCompile`). So the archive keeps a
+cell plan only, `cells/index.json.gz` (format 2): the plan, each cell's box and the road-level graph
+(ends, length, free-flow time, lanes, saturation flow, road edges with their cheapest movement
+penalty): 3.1 MB, 1.0 MB gzipped. `bench/bundled-cities.ts --cells luebeck-region` writes it from the
+committed archive in 116 s (whole compile 31 s, halos 37 s, the cells and the check 42 s) and refuses a
+plan whose cells differ from the whole compile. Not committed here: the lead decides.
+
+**Load path.** The page compiles the region a cell at a time by the plan (first in turns on the page), the
+cells round the walk detail's middle first, a task each, then the global steps; a city whose plan was
+made for another `city.json` compiles whole, as before. A large place (one with a walk detail) opening
+in 3D draws no 2D map: the map is built a slice a frame when 2D is first asked for (about 27 s on the
+region, the 3D view hidden meanwhile). Its 3D view is built once the walk graph is in, beside the trips
+and the engine's load, and the session takes it as built. Production build, headless Chromium on the
+RTX 5070 (ANGLE D3D11), `?city=luebeck-region`, seconds:
+
+| | first 3D frame | loading screen gone | clock running | download | compile | 2D map | walk | trips | post | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| before (lead) | 89 | | | 5.1 | 28.1 | 42.5 | 5.2 | 2.3 | | 11.4 | 12.3 |
+| stored cells, read (1 run) | 40.0 | 39.2 | 43.6 | 5.8 | 8.2 (read) | 0 | 4.8 | 2.2 | 1.6 | 10.0 | 16.2 |
+| plan, compiled by cell (2 runs) | 58.6, 59.1 | 57.9, 58.4 | 62.3, 62.8 | 4.1 | 28.8, 29.6 | 0 | 4.7 | 2.0 | 1.6 | 9.8 | 16.3, 15.9 |
+
+The download for opening is still the whole archive (51.6 MB) plus the 1.0 MB plan: the core and every
+tile are read before the city opens (`openProject`). Opening below it needs the tiles (context
+features, 26 MB) read by view after the city opens, or the core split (its 124.5 MB of JSON: roads 47.8,
+walk 27.5, places 27.1, parking 9.2, population 5.9). The compile by cell is the time the stored cells
+saved (20 s); the cells are independent, so compiling them in workers would win most of it back
+without the bytes.
+
+**Compile in workers.** The page now compiles the cells in workers (`src/ui/cell-worker.ts`), as many
+as the computer has cores but one, at most 12; each takes a run of cells by number (about as many
+nodes as the others; the partition's numbers run through the city, so a run is a compact area) and
+compiles it nearest the view first. A worker is sent only the part of the city its cells read
+(`cellShare`: their halos' nodes, the roads between them, the walk links near each halo, the lots and
+junction groups), 8.5 to 11.6 MB of JSON each, 115 MB for 12; the page cuts and writes them in 1.1 s,
+a worker reads its share in about 45 ms. Each cell comes back by structured clone (187 MB in all for
+the region, about 2 s to write in the workers and 2 s to read on the page, spread over the run), its
+nodes' junction corners beside it. The whole reduced city (71.6 MB of JSON) in each of 16 workers
+stalled the region's open in Chromium (no error; the tab's heap at 2.2 GB, probably the renderer's
+shared heap limit); 6 workers with the whole city opened, which is why each now gets its share. The
+cells take 4.2 to 5.4 s of wall time against 14.7 s summed on one core; the global steps
+(`finishCompile`) stay on the page at 14.4 to 17.2 s, and are now the compile. Their profile on the
+region (17.4 s): stall generation 6.8 s (lots placed in turn on a shared grid of occupied cells, and
+`compileStrip` 3.1 s), visible parking 3.4 s, lot circulation 3 s, rail 1.5 s, stops 1.25 s, GC 2 s.
+A compile well under 10 s needs those parking steps split by facility or by cell; not done here.
+
+**Tiles after opening.** A sharded place's manifest may name one more member, `tiles/base.json`, with
+what the compile reads of the tiles' content: the waterway lines (a rail bridge's clearance), every
+car park's shape and the lots' exclusions (8.5 MB gzipped). The 2 km tiles keep the buildings and
+other context features, and the roadside facilities' exclusions (91.5 MB of the 118 MB of parking
+geometry JSON). `city.json` and its hash do not change. The page opens the place with the core and the
+base, reads the 121 tiles while the roads compile (4.8 s), puts their content in place, and waits for
+them before the roads stage ends (0 s on the local preview). Opened with the base only, the compile
+deep-equals the whole compile of the city opened with every member, and the city after the join equals
+it (`firstDifference` null, same hash); `bench/bundled-cities.ts --reshard <id>` rewrote the region's
+archive so, and refuses to if `city.json`'s hash would change. The 3D view does not add the tiles as
+they arrive, nearest the camera first: with the wait at 0 s it gains nothing here, but on a slow
+network the roads stage would wait for them.
+
+**Loading screen.** The opening's stage list is decided as it starts (a large place opening in 3D has
+no 2D map stage), so it counts 1 to 5 throughout, not "2 / 6" then "3 / 5". The 2D map built on the
+switch to 2D shows its box from the frame of the switch, and the box counts on through the details
+(trees, street furniture, walk network) drawn after it. Until then the view showed 3D, hidden, so the
+screen was blank for seconds after the box went.
+
+Production build, headless Chromium on the RTX 5070 (ANGLE D3D11), `?city=luebeck-region`, seconds;
+"download to open" is what the page fetched before the roads stage began:
+
+| | first 3D frame | loading screen gone | clock running | download to open (MB) | download | roads | cells | finish | walk | trips | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| plan, compiled by cell (above) | 58.6, 59.1 | 57.9, 58.4 | 62.3, 62.8 | 52.6 | 4.1 | 28.8, 29.6 | | | 4.7 | | 9.8 | 16.3, 15.9 |
+| cells in 12 workers | 55.0, 56.9 | 54.1, 55.9 | 59.5, 61.3 | 50.8 | 4.5, 4.4 | 21.3, 22.1 | 4.2, 4.3 | 16.5, 17.2 | 5.4, 5.6 | 16.6, 16.8 | 12.2, 12.3 | 18.5, 19.3 |
+| and the tiles after opening | 51.1, 48.9 | 50.2, 48.1 | 55.3, 52.5 | 34.2 | 3.0, 2.8 | 21.3, 20.4 | 5.4, 5.2 | 14.9, 14.4 | 4.8, 4.6 | 14.7, 14.2 | 10.8, 10.6 | 17.1, 16.7 |
+
+The download to open is now the core (24.7 MB), the base (8.5 MB) and the plan (1.0 MB); the tiles
+follow (49.3 to 49.9 MB in all). The open is still about 50 s: the global steps (15 s), the walk (5 s),
+the trips and the engine's load (14 s, the 3D build beside it, 17 s) run one after another on the page.
+
+**First 3D frame before the whole compile.** Not done; it is not contained. The 3D build reads the
+whole compiled city as it starts: heights and grade profiles across the network, the stalls and
+parking, the signals and their groups, the walk graph, the far layers. Drawing the camera's cells
+first would need a compiled city that grows by cell, `finishCompile` split by cell (the lots' stall
+placement depends on the order of the lots, through a shared grid), and a 3D focus built from part of
+the cells, then extended as the rest arrive.
+
+**Parking in the workers.** The workers that compiled the cells now place the parking
+(`src/network/cell-parking.ts`). The lots' bays are placed in turn on a shared grid of 8 m cells, but
+two lots interact only where their boxes (with 1 m round them) share a cell, so the lots fall into
+groups that never test each other's bays (`lotGroups`: 930 groups of the region's 1,265 lots), each
+placed in its order. Each worker takes the lot groups and roadside facilities round its cells (the
+one that compiled most of the cells within 50 m of a lot, 60 m of a strip's road), the cells of other
+workers they read (sent over a channel between the two workers: 7 to 23 cells each on the region),
+and the whole city's grade profiles, packed by the page. It places the bays (`placeStalls`, one
+obstacle index per worker), works out the lots' circulation (`lotCirculation`, its entries numbered
+in the order the page makes the lot's connectors), the roadside layouts (`stripLayout`) and, for a
+place compiled by detail, the simplified references and junction outlines of its own cells. Its
+part of the city is joined by the whole city's numbering with gaps; a read in a gap throws, and that
+facility is left to the page (none on the region and the six places). The circulation of the 5 lots
+whose aisles meet a signal is worked out on the page: it reads the turns the signals' compile finds
+never green. `finishCompile` is now `startFinish` (zones, places, groups, signals, stop lines, rail:
+none reads the parking, and the stop lines read the lots' aisles alone) and `endFinish` (the
+parking, transit, airside, simplification, walk); the page runs `startFinish` while the workers
+place the parking. The compile by cell deep-equals the whole compile on the region (12 workers
+simulated in one process, `firstDifference` null, diagnostics equal), on the six places of the city
+test and on the unit fixtures (the town also by a walk detail); the six hash places' 18 hashes are
+unchanged. A worker places its share in 0.6 to 2.3 s (node); on the page in Chromium the parking
+takes 4.7 to 5.1 s from posting to the last result, `startFinish` 4.1 to 4.5 s beside it, then a
+wait of 0.4 to 0.5 s and `endFinish` 1.0 s. From the cells to the compiled city: 14.4 to 14.9 s
+before, 5.8 to 6.1 s now.
+
+**Tiles once the workers run.** On a slow network the 121 tiles' requests went out as the core was
+read, and the workers' scripts queued behind them: at 10 Mbit/s the cells took 17.5 s instead of 5.
+The page now reads the tiles once every cell worker has started (a `ready` reply). Throttled by
+Chromium's network emulation (CDP `Network.emulateNetworkConditions`, 20 ms latency), the cells
+take 4.2 to 5.0 s at 50 and 10 Mbit/s. The roads stage then waits for the tiles at 10 Mbit/s (9.3
+s; the tiles take 21.5 s from the workers' start) and about 1 s at 50 Mbit/s (the tiles are read on
+the page, which the compile keeps busy). Adding them to the 3D view as they arrive, nearest the
+camera first, would remove that wait; not done.
+
+Production build, headless Chromium on the RTX 5070 (ANGLE D3D11), `?city=luebeck-region`, seconds
+(two runs each but at 10 Mbit/s, one); "finish" is the global steps from the cells to the compiled
+city (now `startFinish` beside the workers' parking, the wait for it, then `endFinish`):
+
+| | first 3D frame | loading screen gone | clock running | download | roads | cells | finish | tiles (wait) | walk | trips | post | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| tiles after opening (above) | 51.1, 48.9 | 50.2, 48.1 | 55.3, 52.5 | 3.0, 2.8 | 21.3, 20.4 | 5.4, 5.2 | 14.9, 14.4 | 4.9, 4.8 (0) | 4.8, 4.6 | 2.0, 1.9 | 1.7, 1.6 | 10.8, 10.6 | 17.1, 16.7 |
+| parking in the workers | 39.2, 38.6 | 38.4, 37.7 | 42.4, 41.8 | 2.7, 2.7 | 11.7, 11.5 | 4.8, 4.7 | 6.0, 5.9 | 4.6, 4.4 (0) | 4.5, 4.3 | 1.8, 1.8 | 1.6, 1.6 | 9.4, 9.4 | 15.9, 15.6 |
+| and the tiles once the workers run | 39.5, 39.4 | 38.8, 38.6 | 42.9, 42.7 | 2.7, 2.7 | 11.9, 12.1 | 5.1, 5.1 | 5.9, 6.1 | 3.9, 3.9 (0) | 4.3, 4.3 | 1.8, 1.8 | 1.7, 1.6 | 9.6, 9.4 | 16.1, 15.8 |
+| 50 Mbit/s: tiles after opening | 55.0, 54.5 | 54.1, 53.7 | 58.4, 58.2 | 8.5, 8.4 | 21.7, 21.3 | 6.8, 6.3 | 14.1, 14.1 | 4.9, 4.9 (0) | 4.4, 4.4 | 1.8, 1.8 | 1.5, 1.5 | 9.9, 10.0 | 15.8, 15.9 |
+| 50 Mbit/s: parking in the workers | 45.9, 46.3 | 45.2, 45.5 | 49.2, 49.5 | 8.4, 8.4 | 13.0, 13.4 | 6.1, 6.8 | 6.0, 5.8 | 4.9, 4.9 (0) | 4.4, 4.4 | 1.8, 1.8 | 1.6, 1.6 | 9.5, 9.5 | 15.5, 15.5 |
+| 50 Mbit/s: and the tiles once the workers run | 44.9, 44.9 | 44.1, 44.1 | 48.4, 48.2 | 8.4, 8.4 | 11.6, 11.7 | 4.4, 4.2 | 5.8, 5.9 | 10.5, 10.7 (0.9, 1.1) | 4.5, 4.4 | 1.8, 1.8 | 1.6, 1.6 | 9.5, 9.4 | 15.8, 15.7 |
+| 10 Mbit/s: parking in the workers | 80.2 | 79.4 | 83.8 | 31.1 | 24.5 | 17.5 | 6.0 | 17.0 (0) | 4.4 | 1.8 | 1.6 | 9.8 | 15.2 |
+| 10 Mbit/s: and the tiles once the workers run | 86.2 | 85.4 | 91.6 | 31.5 | 22.8 | 5.0 | 7.8 | 21.5 (9.3) | 6.3 | 2.6 | 2.1 | 13.0 | 19.3 |
+
+At 10 Mbit/s the roads stage now ends 1.4 s sooner (55.1 s against 56.5 s), but in that one run every
+stage after it was about 35 % slower than in the run before (walk 6.3 s against 4.4 s, 3D build 19.3
+s against 15.2 s), which no change here explains; a second run each would settle it.
+
+**What is left on the critical path.** A CPU profile of the page through the open (local preview)
+shows it busy 93 to 100 % of every stage: the download and the cells (reading and writing the cells'
+shares, receiving the cells, reading the tiles), the finish, the walk, the trips, the post and the 3D
+build. The open is now the page's own work, one stage after another: about 12 s to the compiled city
+(5 of them the cells), 4.4 s walk, 1.8 s trips, 1.6 s post, then the 3D build (16 s, the engine's
+load of 9.4 s in its worker beside it). The 3D build starts only once the walk graph, the trips and
+the post are done; it reads the walk graph (heights, footbridges), so it cannot start before the
+walk. The trips do not read the walk graph but read the compiled parking (`carService`) and write
+the persons' agendas on the page. Overlapping more needs page work moved to workers: `startFinish`'s
+stop lines (1.5 s) and rail (1.5 s) read the junction groups and signals the page compiles just
+before; the walk (4.4 s) reads the whole compiled city; the trips (1.8 s) could run where the engine
+loads if it were sent the parts of the city they read. None of these was done here.
+
+**A first 3D frame before the walk graph.** Not done: no part of the 3D build that draws anything
+can start before the walk graph without drawing something else. Every part stands on the heights
+(`cityHeightsSteps`), and the heights read the walk graph: a structure's decks are profiled with the
+walk links on it, roads and footways on one deck graph (`profileBridgesSteps`). Profiled with an
+empty walk graph, 33 of Lübeck's 1,533 roads and 12 of its 820 junctions take other heights (51 of
+4,171 and 18 of 2,024 on the region's cell w3-3; none in Sindelfingen). The buildings and land cover
+read it too (an elevator's landings, `elevatorPoints`), as do the rail build (the paving beside the
+platforms) and the tunnels (the sidewalks' widths). The largest part of the build reads none of it:
+the trees' and street furniture's placement (`placeDetailsSteps`, cached by city and source; 6.8 s
+of the build's 20.2 s of samples in the profiled open, whose 3D build took 23.9 s against 16 s
+unprofiled). With an empty walk graph it places the same trees and furniture (Lübeck, Sindelfingen
+and the region's cell w3-3, compared as JSON). Running it before the walk would only move it: the
+page is busy from the compiled city to the end of the 3D build, so the walk, trips and post would
+end later by as much and the build would end when it does now (the engine's load, 9.4 s in its
+worker, ends 6.5 s before the build, so it would not end later either). Nor is anything drawn before
+the session: the 3D view is drawn once the session is set, and nothing may be asked of the view
+between the parts of its build. A first frame before the walk graph would need the heights in two
+passes (the roads' structures first, then those with walk links on them and the tiles they touch
+built again), the elevators, the platforms' paving and the tunnels' sidewalks added after the walk,
+the scene drawable between parts of its build, and the view drawn before the session. Moving the
+walk graph to a worker instead would post it the compiled city (the engine's post of it takes 1.6 s
+on the page) and bring the graph back.
+
+**Tiles beside the walk graph.** The walk graph, the trips and the engine read nothing the tiles
+bring: the base member holds every car park's shape and the lots' exclusions, and the tiles hold the
+features the views draw and the roadside facilities' exclusions, which their edits read and
+`simView` drops. A large place opening in 3D now goes on from the compiled city to its walk graph,
+trips and post without waiting for its tiles. Its `preview` is marked `tilesPending` until they are
+in, and neither view is built of it before then; its session is set once they are in, after the
+engine's load (`load-tiles-wait` is measured there now). Opening in 2D still waits for them before
+the map. At 10 Mbit/s the roads stage then ended at 47.0 and 45.4 s (55.1 s before), but the tiles
+took 31.5 and 29.6 s (21.5 s before) and the 3D build waited for them 7.9 and 8.0 s after the post:
+read on the page, a tile's bytes are taken in only when the page has a turn, so the download stalls
+while the walk graph, the trips and the post run. The tiles are now read in a worker of their own
+(`src/ui/tile-reader.ts`, which fetches and unzips them; the page checks their hashes and parses
+them as before). Measured against the branch's head before it, in turn on the same machine (table
+below): at 10 Mbit/s the roads stage ends at 42.9 and 42.7 s instead of 54.4 and 53.1 s, the tiles
+take 18.6 s from the workers' start (20.0 to 21.3 s on the page), the 3D build starts 1.0 s after
+the post, and the first 3D frame comes at 68.2 s instead of 77.5 to 79.2 s, the clock at 71.7 s
+instead of 80.9 to 82.8 s. At 50 Mbit/s nothing changes (45.0 and 45.3 s against 44.7 and 45.2 s):
+the tiles are in before the compiled city, and the page parses them during the parking's wait (0.7
+to 0.8 s longer) instead of after it. Feeding the 3D view tile by tile, nearest the camera first,
+was not done: the tiles are joined at once (`joinLater` puts every feature at its index), a tile
+holds the features whose box centre lies in it (a feature from a tile further off can reach into the
+near ones), and the far layer, the wide ground and the labels read every feature, so a scene begun
+on the near tiles would be another scene until they are all in. With the tiles read in a worker, the
+3D build waits 1.0 s for them at 10 Mbit/s and none at 50.
+
+Production build, headless Chromium as above, `?city=luebeck-region`, seconds, two runs each; the
+head before (4c) and this build were opened in turn. The tiles' wait is now measured before the
+session; the 3D build's own wait for them is the time from the post's end to its start (1.0 s at 10
+Mbit/s, 0 at 50). The runs read on the page shared the machine with a game and another worktree's
+city tests (the first of them most), so their stage times are not comparable:
+
+| | first 3D frame | loading screen gone | clock running | download | roads | cells | finish | tiles (wait) | walk | trips | post | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 50 Mbit/s: before (4c) | 45.2, 44.7 | 44.3, 43.9 | 48.4, 48.0 | 8.4, 8.5 | 11.7, 11.7 | 4.3, 4.3 | 5.9, 5.9 | 10.7, 10.6 (1.0, 1.0) | 4.4, 4.4 | 1.9, 1.8 | 1.7, 1.6 | 9.4, 9.4 | 15.8, 15.6 |
+| 50 Mbit/s: tiles beside the walk graph, read in a worker | 45.0, 45.3 | 44.2, 44.5 | 48.3, 48.8 | 8.4, 8.4 | 11.7, 11.8 | 4.4, 4.3 | 6.5, 6.7 | 8.6, 8.6 (0.0, 0.0) | 4.5, 4.5 | 1.8, 1.8 | 1.7, 1.6 | 9.4, 9.5 | 15.7, 15.8 |
+| 10 Mbit/s: before (4c) | 79.2, 77.5 | 78.5, 76.7 | 82.8, 80.9 | 31.1, 31.1 | 22.4, 21.1 | 4.0, 4.0 | 6.1, 5.8 | 21.3, 20.0 (11.6, 10.8) | 4.8, 4.5 | 1.9, 1.8 | 1.7, 1.6 | 9.8, 9.8 | 15.8, 15.7 |
+| 10 Mbit/s: tiles beside the walk graph, read on the page | 86.6, 79.6 | 85.7, 78.9 | 92.9, 83.4 | 31.7, 31.7 | 14.4, 12.8 | 5.2, 4.9 | 8.4, 7.2 | 31.4, 29.6 (0.0, 0.0) | 6.0, 5.6 | 2.5, 2.4 | 2.0, 2.1 | 14.7, 10.4 | 20.3, 15.4 |
+| 10 Mbit/s: tiles beside the walk graph, read in a worker | 68.2, 68.3 | 67.4, 67.5 | 71.7, 71.8 | 31.2, 31.1 | 10.8, 10.7 | 4.0, 4.1 | 6.1, 6.0 | 18.7, 18.6 (0.0, 0.0) | 4.5, 4.5 | 1.8, 1.9 | 1.6, 1.5 | 9.8, 10.0 | 15.6, 15.8 |
+
+**Seam for phase 2.** The engine still loads the whole compiled city. The plan gives every road, lane
+and movement its whole-city index before any cell is compiled (`laneStart`, `movementStart`), and the
+index holds the road-level graph, so an engine that starts with the global part and the micro cells
+can take the other cells' lanes as they are compiled, at their final indices, with the queue and cell
+tiers running on the road-level graph until then.

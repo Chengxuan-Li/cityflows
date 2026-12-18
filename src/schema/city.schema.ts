@@ -303,7 +303,7 @@ const buildingPart = z.object({
   material: z.string().optional(),
   minHeightM: nonnegative.optional(),
 });
-const contextFeature = z.discriminatedUnion('kind', [
+export const contextFeatureSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('area'),
     class: z.enum(['building', 'water', 'green', 'landuse', 'parking']),
@@ -335,7 +335,7 @@ const contextFeature = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const parkingFacility = z.object({
+export const parkingFacilitySchema = z.object({
   id: parkingId,
   kind: z.enum(['garage', 'roadside', 'lot']),
   name: z.string().nullable(),
@@ -422,8 +422,8 @@ const cityFields = {
   nodes: z.record(nodeId, nodeSchema),
   roads: z.record(roadId, roadSchema),
   places: z.record(placeId, placeSchema),
-  context: z.object({ features: z.array(contextFeature) }).optional(),
-  parking: z.record(parkingId, parkingFacility).optional(),
+  context: z.object({ features: z.array(contextFeatureSchema) }).optional(),
+  parking: z.record(parkingId, parkingFacilitySchema).optional(),
   walk: walkNetwork.optional(),
   junctionGroups: z.record(junctionGroupId, junctionGroupSchema).optional(),
   terrain: z

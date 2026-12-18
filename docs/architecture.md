@@ -5137,6 +5137,50 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
   `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
   errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
+- Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md): a bundled sharded place
+  may carry a cell plan beside its core and tiles, `cells/index.json.gz` (`src/network/cell-archive.ts`,
+  written by `bench/bundled-cities.ts --cells <id>`). It is not a project member and not in the
+  manifest: it names the `city.json` hash it was made for (`openProject`'s `manifest` option reports
+  it), and the app uses it only where that matches. It holds the plan (phase 0's cell per node at 25
+  lane-km, the junction units, each road's first lane and each node's first movement in the whole
+  compile, each cell's rings of halo), each cell's box and the road-level graph
+  (`routing/graph.ts` `roadLevelGraph`: ends, length, free-flow time, lanes, saturation flow, road
+  edges with their cheapest movement penalty). JSON with -0, infinities and NaN as `{ $n }`,
+  `Float64Array` and `Int32Array` as `{ $f64 }` and `{ $i32 }`, maps as `{ $map }`; `format` is 2.
+  With it the page compiles the city a cell at a time in workers (`src/ui/cell-worker.ts`: a
+  cell's nodes and a halo of road rings, whole junction units, compiled as a city of their own, its
+  own nodes, roads, lanes and movements renumbered to the whole city's), the cells round the view
+  first, and joins them (`joinCells`, then the global steps). Each worker takes a run of cells by
+  number and only the part of the city they read (`cellShare`: their halos' nodes, the roads
+  between them, the walk links near each halo, the junction groups and lots; `cellContext`'s `at`
+  places it in the whole), as `encodeJson` writes it (read back by `JSON.parse` where nothing was
+  tagged), and posts each cell's network by structured clone with its nodes' `nodeExtras`. The writer refuses a plan unless the cells joined
+  deep-equal the whole compile. `compile` is `compileNetwork` (the lane network: local but for the
+  halo) then `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside,
+  walk: global). `finishCompile` is `startFinish` (zones, places, groups, signals, stop lines and
+  the rail, which read none of the parking steps; the stop lines read the lots' aisles alone,
+  `lotAisles`) then `endFinish` (parking, airside, transit, walk); its `parked` argument takes
+  parking worked out apart in place of its own (`ParkedWork`: lots' bays by id, `placeStalls` on
+  whole `lotGroups`; roadside layouts by id, `stripLayout`; lots' circulations, `compileLotPaths`'
+  `GivenCirculation`). After the cells the page's workers work out that parking
+  (`src/network/cell-parking.ts`): each the facilities round its cells, on its cells and those it
+  takes from the others over a channel between the two, joined by the whole city's numbering with
+  gaps (a read in a gap throws, and the facility is left to the page), with the grade profiles the
+  page packs for them; the page runs `startFinish` meanwhile. The result equals the whole compile.
+- Traffic cells, phase 4: a sharded place's `manifest.shards.base` (optional; archives written
+  before it have none) names one more member, `tiles/base.json`, a tile document (`indices`,
+  `features`, `parking`) with what the compile reads of the tiles' content: the waterway lines (a
+  rail bridge's clearance) and every car park's shape and lot's exclusions; the 2 km tiles keep the
+  other context features and the roadside facilities' exclusions. `city.json` and its hash do not
+  change. `openProject`'s `later` option opens such a place with the core and the base alone (the
+  features the base holds, in their order; a roadside facility without its exclusions) and hands
+  over the reading of the tiles, which puts their content in the opened city in place, as the
+  schema reads it (`joinLater`): the city is then the one opened with every member at once. The
+  app reads the tiles while the roads compile, in a worker that fetches and unzips them
+  (`src/ui/tile-reader.ts`). Opening in 2D, it waits for them before the roads
+  stage ends; a large place opening in 3D goes on to its walk graph, trips and engine without them
+  (none of these reads what they bring), its `preview` marked `tilesPending` until they are in,
+  neither view built of it before, and its session set once they are in.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

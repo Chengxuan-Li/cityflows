@@ -10,8 +10,8 @@ import {
   type VehicleClass,
   type TripRequest,
 } from '../schema';
-import type { CLot, CompiledCity, CParking, Diagnostic } from './types';
-import { compileStrip, pairedRoads } from './strips';
+import type { CConnector, CLane, CLot, CompiledCity, CParking, Diagnostic } from './types';
+import { compileStrip, pairedRoads, type StripLayout } from './strips';
 import { parkingEgress } from './parking-egress';
 import { STALL_LINK_M } from './lot-paths';
 import { isLaneDrop } from './lane-drop';
@@ -83,11 +83,14 @@ export function addImplicitGarages(city: City, carShare = 1): void {
   }
 }
 
-/** Appended after garages and generated geometry, retaining every existing connector index. */
+/** Appended after garages and generated geometry, retaining every existing connector index.
+ * Traffic cells, phase 4: `strips` holds roadside facilities' layouts worked out elsewhere (none
+ * where the road has no curb lane for them). */
 export function compileVisibleParking(
   city: City,
   compiled: CompiledCity,
   centroid: (shape: Place['shape']) => Vec2 | null,
+  strips?: ReadonlyMap<string, StripLayout | null>,
 ): void {
   // TASK-523: looked up once, not per facility.
   const paired = pairedRoads(city);
@@ -145,66 +148,25 @@ export function compileVisibleParking(
       return idx;
     };
     if (source.kind === 'roadside' && strip) {
-      compileStrip(city, compiled, facility, paired);
+      const given = strips?.get(source.id);
+      if (given === undefined) compileStrip(city, compiled, facility, paired);
+      else compileStrip(city, compiled, facility, paired, given ?? undefined);
       for (const [localIdx, idx] of facility.spaces!.entries()) {
         const space = compiled.parkingSpaces![idx]!;
         space.connector = connector(space.lane, space.positionM, `c:${source.id}:${localIdx}`);
       }
     } else if (source.kind === 'lot' && lot) {
-      const entries = source.connectors
-        .map((entry) => {
-          const r = compiled.roads[compiled.index.road.get(entry.roadId)!];
-          const l = r && compiled.lanes[r.lanes[entry.lane]!];
-          if (!l) return -1;
-          const idx = connector(l.idx, Math.min(entry.positionM, l.lengthM), entry.id);
-          compiled.connectors[idx]!.direction = entry.direction;
-          compiled.connectors[idx]!.throughputPerMin = entry.throughputPerMin;
-          if (entry.direction === 'out')
-            facility.connectorsIn = facility.connectorsIn.filter((i) => i !== idx);
-          if (entry.direction === 'in')
-            facility.connectorsOut = facility.connectorsOut.filter((i) => i !== idx);
-          return idx;
-        })
-        .filter((i) => i !== -1);
-      const lanes = (source.aisles ?? []).flatMap((id) => {
-        const r = compiled.roads[compiled.index.road.get(id)!];
-        return (
-          r?.lanes
-            .map((i) => compiled.lanes[i]!)
-            .filter(
-              (l) =>
-                l.allowed.includes('car') &&
-                !['no', 'delivery'].includes(
-                  city.roads[id]!.access?.car ?? city.roads[id]!.access?.all ?? 'yes',
-                ),
-            ) ?? []
-        );
+      const lanes = lotCarLanes(city, compiled, source);
+      const entries = lotEntrances(city, compiled, source, lot, lanes).map((e) => {
+        const idx = connector(e.lane, e.positionM, e.id);
+        compiled.connectors[idx]!.direction = e.direction;
+        compiled.connectors[idx]!.throughputPerMin = e.throughputPerMin;
+        if (e.direction === 'out')
+          facility.connectorsIn = facility.connectorsIn.filter((i) => i !== idx);
+        if (e.direction === 'in')
+          facility.connectorsOut = facility.connectorsOut.filter((i) => i !== idx);
+        return idx;
       });
-      // Mapped aisles stay in the vehicle network, but parking search ends at their entry.
-      // A hand-drawn standalone aisle uses its first stall access as its local portal.
-      if (!entries.length)
-        for (const lane of lanes) {
-          const r = city.roads[compiled.roads[lane.road]!.id]!;
-          const start = source.entries?.includes(r.from) || !source.entries?.length;
-          const end = source.entries?.includes(r.to);
-          if (!start && !end) continue;
-          if (source.provenance.source === 'osm' && !source.entries?.length) continue;
-          entries.push(
-            connector(
-              lane.idx,
-              !source.entries?.length && lot.stalls.length
-                ? Math.min(
-                    ...lot.stalls.map(
-                      (s) => nearestOnPolyline(lane.polyline, s.access ?? s.position).along,
-                    ),
-                  )
-                : start
-                  ? 0
-                  : lane.lengthM,
-              `c:${source.id}:entry:${lane.id}`,
-            ),
-          );
-        }
       const entry = compiled.connectors[entries[0]!];
       if (!entry) continue;
       for (const [lotStall, stall] of lot.stalls.entries()) {
@@ -236,6 +198,78 @@ export function compileVisibleParking(
       facility.capacity = facility.spaces!.length;
     }
   }
+}
+
+/** A lot's aisle lanes that cars may drive. */
+function lotCarLanes(city: City, compiled: CompiledCity, source: ParkingFacility): CLane[] {
+  return (source.aisles ?? []).flatMap((id) => {
+    const r = compiled.roads[compiled.index.road.get(id)!];
+    return (
+      r?.lanes
+        .map((i) => compiled.lanes[i]!)
+        .filter(
+          (l) =>
+            l.allowed.includes('car') &&
+            !['no', 'delivery'].includes(
+              city.roads[id]!.access?.car ?? city.roads[id]!.access?.all ?? 'yes',
+            ),
+        ) ?? []
+    );
+  });
+}
+
+/** A lot's connectors as `compileVisibleParking` makes them, in order: its mapped entries on
+ * lanes that exist; without any, its aisles' entries (`lanes`: `lotCarLanes`). Traffic cells,
+ * phase 4: also what a worker's lot circulation takes for them (`network/cell-parking.ts`). */
+export function lotEntrances(
+  city: City,
+  compiled: CompiledCity,
+  source: ParkingFacility,
+  lot: CLot,
+  lanes = lotCarLanes(city, compiled, source),
+): Pick<CConnector, 'id' | 'lane' | 'positionM' | 'direction' | 'throughputPerMin'>[] {
+  const entries = source.connectors.flatMap((entry) => {
+    const r = compiled.roads[compiled.index.road.get(entry.roadId)!];
+    const l = r && compiled.lanes[r.lanes[entry.lane]!];
+    return l
+      ? [
+          {
+            id: entry.id,
+            lane: l.idx,
+            positionM: Math.min(entry.positionM, l.lengthM),
+            direction: entry.direction,
+            throughputPerMin: entry.throughputPerMin,
+          },
+        ]
+      : [];
+  });
+  // Mapped aisles stay in the vehicle network, but parking search ends at their entry.
+  // A hand-drawn standalone aisle uses its first stall access as its local portal.
+  if (!entries.length)
+    for (const lane of lanes) {
+      const r = city.roads[compiled.roads[lane.road]!.id]!;
+      const start = source.entries?.includes(r.from) || !source.entries?.length;
+      const end = source.entries?.includes(r.to);
+      if (!start && !end) continue;
+      if (source.provenance.source === 'osm' && !source.entries?.length) continue;
+      entries.push({
+        id: `c:${source.id}:entry:${lane.id}`,
+        lane: lane.idx,
+        positionM:
+          !source.entries?.length && lot.stalls.length
+            ? Math.min(
+                ...lot.stalls.map(
+                  (s) => nearestOnPolyline(lane.polyline, s.access ?? s.position).along,
+                ),
+              )
+            : start
+              ? 0
+              : lane.lengthM,
+        direction: 'both',
+        throughputPerMin: 30,
+      });
+    }
+  return entries;
 }
 
 export function compileParking(

@@ -9,9 +9,13 @@ import { signalApproach } from '../fixtures/signal-approach';
 import { station } from '../fixtures/station';
 import { syntheticAirport, syntheticAirportBacktrack } from '../fixtures/synthetic-airport';
 import { openProject } from '../project/open';
+import type { Manifest } from '../project/manifest';
 import type { OpenResult, Project } from '../project/types';
+import { CELL_INDEX_FILE } from '../network/cell-archive';
 import { bundledRegionWindows, windowFor } from '../project/windows';
 import { withAirportDay } from './open-city';
+import { gunzipped } from './gunzip';
+import type { TileReaderReply, TileReaderRequest } from './tile-reader';
 import type { City } from '../schema';
 
 /** TASK-529: each archive is a file of its own, fetched where it is opened (the open worker), so
@@ -27,14 +31,42 @@ const shards = import.meta.glob<string>('../../fixtures/projects/*/**/*.json.gz'
   import: 'default',
 });
 
-/** A gzipped asset's text (a server may already have undone the gzip). */
-async function gunzipped(url: string) {
-  const response = await fetch(url);
-  if (!response.ok) throw new Error(`${url}: ${response.status}`);
-  const bytes = new Uint8Array(await response.arrayBuffer());
-  if (bytes[0] !== 0x1f || bytes[1] !== 0x8b) return new TextDecoder().decode(bytes);
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).text();
+/** Traffic cells, phase 4: `gunzipped` in a worker of its own (`tile-reader.ts`), started at the
+ * first read and ended once none is left; on the page where there are no workers. Read on the page,
+ * the region's tiles took 29.6 and 31.5 s at 10 Mbit/s (two runs) once the walk graph, the trips
+ * and the post no longer waited for them (21.5 s while they did): their bytes waited behind the
+ * page's work. */
+function tileReader(): (url: string) => Promise<string> {
+  if (typeof Worker === 'undefined' || typeof location === 'undefined') return gunzipped;
+  let worker: Worker | undefined;
+  let next = 0;
+  const waiting = new Map<
+    number,
+    { resolve: (text: string) => void; reject: (e: Error) => void }
+  >();
+  const end = (error?: Error) => {
+    if (error) for (const { reject } of waiting.values()) reject(error);
+    if (error) waiting.clear();
+    worker?.terminate();
+    worker = undefined;
+  };
+  return (url) =>
+    new Promise<string>((resolve, reject) => {
+      if (!worker) {
+        worker = new Worker(new URL('./tile-reader.ts', import.meta.url), { type: 'module' });
+        worker.onmessage = ({ data }: MessageEvent<TileReaderReply>) => {
+          const read = waiting.get(data.id);
+          waiting.delete(data.id);
+          if ('error' in data) read?.reject(new Error(data.error));
+          else read?.resolve(data.text);
+          if (!waiting.size) end();
+        };
+        worker.onerror = (event) => end(new Error(event.message || 'The tile reader failed'));
+      }
+      const id = next++;
+      waiting.set(id, { resolve, reject });
+      worker.postMessage({ id, url: new URL(url, location.href).href } satisfies TileReaderRequest);
+    });
 }
 
 const generators: Record<string, (seed: number) => City> = {
@@ -87,23 +119,55 @@ export const archiveUrl = (id: string): string | undefined =>
   archives[`../../fixtures/projects/${windowOf(id)}.cityflows.json`];
 
 /** TASK-523: the reader of a sharded place (its core, and its tiles as they are asked for), read on
- * the page; undefined for any other place. */
-export function shardedBundle(place: string): (() => Promise<Project>) | undefined {
+ * the page; undefined for any other place. Traffic cells, phase 4: given `later`, it opens with the
+ * core and the base member alone, and `later` gets the reading of the tiles (`openProject`). */
+export function shardedBundle(
+  place: string,
+  manifest?: (manifest: Manifest) => void,
+): ((later?: (tiles: () => Promise<void>) => void) => Promise<Project>) | undefined {
   const dir = `../../fixtures/projects/${windowOf(place)}/`;
   const core = shards[`${dir}core.cityflows.json.gz`];
   if (!core) return undefined;
-  return async () => {
+  return async (later) => {
+    const read = tileReader();
     const result = await openProject(await gunzipped(await core()), {
+      manifest,
+      ...(later && { later }),
       tile: async (file) => {
         const tile = shards[`${dir}${file}.gz`];
         if (!tile) throw new Error(`Missing tile ${file}`);
-        return gunzipped(await tile());
+        return read(await tile());
       },
     });
     if (!result.ok) throw new Error(`${result.file} — ${result.error}`);
     return result.project;
   };
 }
+
+/** Traffic cells, phase 4: whether a sharded place keeps its context in tiles (a place too large
+ * for one archive: the full region, not its windows), known before it is read. */
+export const tiledPlace = (place: string) => {
+  const dir = `../../fixtures/projects/${windowOf(place)}/tiles/`;
+  return Object.keys(shards).some((key) => key.startsWith(dir));
+};
+
+/** Traffic cells, phase 4: a sharded place's cell plan (`network/cell-archive.ts`), downloaded
+ * once; undefined where the place has none. `prefetch` starts the download (beside the core's and
+ * the tiles'). */
+export function cellArchive(place: string) {
+  const url = shards[`../../fixtures/projects/${windowOf(place)}/${CELL_INDEX_FILE}.gz`];
+  if (!url) return undefined;
+  let index: Promise<string> | undefined;
+  const read = () => (index ??= url().then(gunzipped));
+  return {
+    index: read,
+    prefetch() {
+      // A failure surfaces where the index is read.
+      void read().catch(() => {});
+    },
+  };
+}
+export type CellArchiveReader = NonNullable<ReturnType<typeof cellArchive>>;
 
 /** A bundled city made by its generator (`archiveUrl` is undefined for it). */
 export function generatedBundle(id: string): Project {

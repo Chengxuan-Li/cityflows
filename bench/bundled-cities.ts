@@ -4,6 +4,10 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import process from 'node:process';
 import { manifestSchema, type Manifest } from '../src/project/manifest';
 import { openProject } from '../src/project/open';
+import { compileOpened } from '../src/project/fit-connectors';
+import { openingDetail } from '../src/network/detail';
+import { buildCellArchive, CELL_INDEX_FILE } from '../src/network/cell-archive';
+import { roadLevelGraph } from '../src/routing/graph';
 import { joinParking, joinTiles, shardProject, type TileDocument } from '../src/project/shards';
 import type { Project } from '../src/project/types';
 import type { City } from '../src/schema';
@@ -61,6 +65,62 @@ export async function writeArchive(id: string, json: string) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, gzipSync(text, { level: 9 }));
   }
+  if (cellPlaces.has(id)) await writeCells(id);
+}
+
+/** Traffic cells, phase 4: the places whose archive carries a cell plan
+ * (`src/network/cell-archive.ts`, `fixtures/projects/<id>/cells/index.json.gz`), by which the app
+ * compiles them a cell at a time. It is written from the committed archive, as the app opens it:
+ *   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts --cells luebeck-region */
+export const cellPlaces = new Set(['luebeck-region']);
+
+export async function writeCells(id: string) {
+  const started = performance.now();
+  const { core, tile } = await readArchive(id);
+  let cityHash = '';
+  const opened = await openProject(core, {
+    tile,
+    manifest: (manifest) => (cityHash = manifest.files['city.json'] ?? ''),
+  });
+  if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
+  const { city: source } = opened.project;
+  const detail = openingDetail(Object.values(source.nodes).map(({ pos }) => pos));
+  const options = detail ? { detail } : {};
+  const compileStarted = performance.now();
+  const { city, validation, moved } = compileOpened(source, () => {}, options);
+  const compileS = (performance.now() - compileStarted) / 1000;
+  if (!validation.ok) throw new Error(`${id} does not compile`);
+  // The app compiles the city as read; one whose connectors are fitted first is not this one.
+  if (moved.length) throw new Error(`${id}: ${moved.length} connectors fitted, no cells`);
+  const times: Record<string, number> = {};
+  let lapped = performance.now();
+  const archive = buildCellArchive(
+    city,
+    validation.compiled,
+    cityHash,
+    options,
+    25,
+    (step) => {
+      times[step] = (performance.now() - lapped) / 1000;
+      lapped = performance.now();
+    },
+    roadLevelGraph(validation.compiled),
+  );
+  const dir = `${shardDir(id)}/cells`;
+  rmSync(dir, { recursive: true, force: true });
+  mkdirSync(dir, { recursive: true });
+  const gz = gzipSync(archive.index, { level: 9 });
+  writeFileSync(`${shardDir(id)}/${CELL_INDEX_FILE}.gz`, gz);
+  const halos = Array.from(archive.plan.halo);
+  console.info(
+    `${id}: ${archive.plan.count} cells (halo ${Math.min(...halos)}-${Math.max(...halos)} rings), ` +
+      `index ${(archive.index.length / 1e6).toFixed(2)} MB, ${(gz.length / 1e6).toFixed(2)} MB gzipped, ` +
+      `compile ${compileS.toFixed(1)} s, ` +
+      Object.entries(times)
+        .map(([name, s]) => `${name} ${s.toFixed(1)} s`)
+        .join(', ') +
+      `, all ${((performance.now() - started) / 1000).toFixed(1)} s`,
+  );
 }
 
 /** The committed archive as one parsed document, as `saveProjectJson` writes it: a sharded place's
@@ -83,13 +143,39 @@ async function joinedDocument(core: string, tile: (file: string) => Promise<stri
   const shards = document.manifest.shards;
   if (shards) {
     const tiles = await Promise.all(
-      shards.tiles.map(async ({ file }) => JSON.parse(await tile(file)) as TileDocument),
+      [...shards.tiles, ...(shards.base ? [shards.base] : [])].map(
+        async ({ file }) => JSON.parse(await tile(file)) as TileDocument,
+      ),
     );
     document.city.context = { ...document.city.context, features: joinTiles(tiles) };
     joinParking(document.city as unknown as Parameters<typeof joinParking>[0], tiles);
     delete document.manifest.shards;
   }
   return document;
+}
+
+/** Traffic cells, phase 4: a committed sharded archive written again as `shardProject` lays it out
+ * now (with the base member), its city and its cell plan unchanged:
+ *   node --experimental-strip-types --import ./bench/register.ts bench/bundled-cities.ts --reshard luebeck-region */
+export async function reshard(id: string) {
+  const { core, tile } = await readArchive(id);
+  const before = manifestSchema.parse((JSON.parse(core) as { manifest: unknown }).manifest);
+  const opened = await openProject(core, { tile });
+  if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
+  const { projectId, savedAt, licenses } = before;
+  const sharded = await shardProject(opened.project, { projectId, savedAt, licenses });
+  const after = manifestSchema.parse((JSON.parse(sharded.core) as { manifest: unknown }).manifest);
+  if (JSON.stringify(after.files) !== JSON.stringify(before.files))
+    throw new Error(`${id}: the members' hashes changed`);
+  rmSync(`${shardDir(id)}/tiles`, { recursive: true, force: true });
+  for (const [file, text] of Object.entries({
+    'core.cityflows.json': sharded.core,
+    ...sharded.tiles,
+  })) {
+    const path = `${shardDir(id)}/${file}.gz`;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, gzipSync(text, { level: 9 }));
+  }
 }
 
 /** The committed archive's document (a sharded place's core) and a reader of its tiles. */
@@ -396,7 +482,17 @@ export async function openBundled(id: string): Promise<Project> {
   return result.project;
 }
 
-if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) {
+if (
+  process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts') &&
+  process.argv[2] === '--cells'
+) {
+  for (const id of process.argv.slice(3)) await writeCells(id);
+} else if (
+  process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts') &&
+  process.argv[2] === '--reshard'
+) {
+  for (const id of process.argv.slice(3)) await reshard(id);
+} else if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/bundled-cities.ts')) {
   const ids = process.argv.slice(2);
   const windows = (id: string) =>
     id.endsWith('-windows')

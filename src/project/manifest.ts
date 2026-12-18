@@ -39,8 +39,22 @@ export const manifestSchema = z.object({
   ),
   licenses: z.array(z.string()),
   attribution: z.string().nullable(),
-  /** TASK-523: a place too large for one file keeps its context in tiles; absent otherwise. */
-  shards: z.object({ tileM: z.number().positive(), tiles: z.array(tileShardSchema) }).optional(),
+  /** TASK-523: a place too large for one file keeps its context in tiles; absent otherwise.
+   * Traffic cells, phase 4: `base`, the member of what the compile reads of the tiles' content
+   * (`shards.ts`); an archive written before it has none. */
+  shards: z
+    .object({
+      tileM: z.number().positive(),
+      tiles: z.array(tileShardSchema),
+      base: z
+        .object({
+          file: z.string(),
+          sha256: z.string().regex(/^[0-9a-f]{64}$/),
+          features: z.int().nonnegative(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 export type Manifest = z.infer<typeof manifestSchema>;

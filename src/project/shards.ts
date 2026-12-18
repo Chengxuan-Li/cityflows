@@ -1,9 +1,11 @@
 import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature, ParkingFacility } from '../schema';
+import { contextFeatureSchema, parkingFacilitySchema } from '../schema/city.schema';
 import { sha256 } from './hash';
-import type { SaveMetadata, TileShard } from './manifest';
+import type { Manifest, SaveMetadata, TileShard } from './manifest';
 import { saveProjectJson } from './save';
+import { shareExclusionRings } from './share-rings';
 import type { Project } from './types';
 
 // TASK-523: a place too large for one archive file (Lübeck and surroundings) keeps its context in
@@ -56,6 +58,15 @@ function boxOf(points: Iterable<Vec2>): [number, number, number, number] | null 
 }
 
 export const tileFile = (id: string) => `tiles/${id}.json`;
+/** Traffic cells, phase 4: the member of what the compile reads (`manifest.shards.base`). */
+export const BASE_FILE = 'tiles/base.json';
+
+/** Traffic cells, phase 4: the context features the compile reads (a rail bridge's clearance over
+ * a waterway, `network/rail.ts`), kept with the car parks' shapes and the lots' exclusions in the
+ * base member, read before the city opens; the tiles keep the rest (what the 2D map, the 3D view
+ * and the parking edits read), read after it opens. */
+const compileReads = (feature: ContextFeature) =>
+  feature.kind === 'line' && feature.class === 'waterway';
 
 /** The core document and the cells' members (JSON text by member name), uncompressed. The grid
  * starts at the boundary's (else the features') south-west corner and covers it whole; a feature
@@ -78,13 +89,18 @@ export async function shardProject(
     features: [] as ContextFeature[],
     parking: [] as ParkingGeometry[],
   }));
+  const base = {
+    indices: [] as number[],
+    features: [] as ContextFeature[],
+    parking: [] as ParkingGeometry[],
+  };
   const cellOf = ([minX, minY, maxX, maxY]: [number, number, number, number]) => {
     const col = Math.min(cols - 1, Math.max(0, Math.floor(((minX + maxX) / 2 - x0) / tileM)));
     const row = Math.min(rows - 1, Math.max(0, Math.floor(((minY + maxY) / 2 - y0) / tileM)));
     return cells[row * cols + col]!;
   };
   features.forEach((feature, index) => {
-    const cell = cellOf(boxOf(featurePoints(feature))!);
+    const cell = compileReads(feature) ? base : cellOf(boxOf(featurePoints(feature))!);
     cell.indices.push(index);
     cell.features.push(feature);
   });
@@ -92,20 +108,29 @@ export async function shardProject(
   for (const [id, facility] of Object.entries(parking ?? {})) {
     const box = boxOf(parkingPoints(facility));
     if (!box) continue;
-    const moved: ParkingGeometry = { id };
     const kept: Record<string, unknown> = { ...facility };
+    // The compile reads every shape and a lot's exclusions; a roadside facility's exclusions
+    // (the buildings its strips kept clear of at import) are read by its edits alone.
+    const inBase: ParkingGeometry = { id };
+    const inTile: ParkingGeometry = { id };
     if (facility.shape) {
-      moved.shape = facility.shape;
+      inBase.shape = facility.shape;
       kept.shape = null;
     }
     if (facility.exclusions) {
-      moved.exclusions = facility.exclusions;
+      (facility.kind === 'roadside' ? inTile : inBase).exclusions = facility.exclusions;
       kept.exclusions = null;
     }
-    cellOf(box).parking.push(moved);
+    if (Object.keys(inBase).length > 1) base.parking.push(inBase);
+    if (Object.keys(inTile).length > 1) cellOf(box).parking.push(inTile);
     parking![id] = kept as unknown as ParkingFacility;
   }
-  const tiles: Record<string, string> = {};
+  const baseJson = JSON.stringify({
+    indices: base.indices,
+    features: base.features,
+    parking: base.parking,
+  } satisfies TileDocument);
+  const tiles: Record<string, string> = { [BASE_FILE]: baseJson };
   const shards: TileShard[] = [];
   for (let row = 0; row < rows; row++)
     for (let col = 0; col < cols; col++) {
@@ -145,7 +170,15 @@ export async function shardProject(
       metadata,
     ),
   ) as { manifest: Record<string, unknown> };
-  core.manifest.shards = { tileM, tiles: shards };
+  core.manifest.shards = {
+    tileM,
+    tiles: shards,
+    base: {
+      file: BASE_FILE,
+      sha256: await sha256(new TextEncoder().encode(baseJson)),
+      features: base.features.length,
+    },
+  } satisfies NonNullable<Manifest['shards']>;
   return { core: JSON.stringify(core), tiles };
 }
 
@@ -168,4 +201,25 @@ export function joinTiles(documents: readonly TileDocument[]): ContextFeature[] 
   for (const { indices, features: part } of documents)
     indices.forEach((index, i) => (features[index] = part[i]!));
   return features;
+}
+
+/** Traffic cells, phase 4: the tiles' content put in a city opened with its base member alone
+ * (`openProject`'s `later`), in place: its features at their indices among the base's, each
+ * facility's fields where opening with them would have put them, all as the city's schema reads
+ * them, and equal exclusion rings shared again (`shareExclusionRings`). */
+export function joinLater(city: City, base: TileDocument, tiles: readonly TileDocument[]) {
+  const features: ContextFeature[] = [];
+  base.indices.forEach((index, i) => (features[index] = city.context!.features[i]!));
+  for (const { indices, features: part } of tiles)
+    indices.forEach((index, i) => (features[index] = contextFeatureSchema.parse(part[i])));
+  city.context!.features = features;
+  for (const { parking } of tiles)
+    for (const { id, ...fields } of parking ?? []) {
+      const facility = city.parking?.[id] as Record<string, unknown> | undefined;
+      if (!facility) continue;
+      const read = parkingFacilitySchema.parse({ ...facility, ...fields });
+      for (const key of Object.keys(facility)) delete facility[key];
+      Object.assign(facility, read);
+    }
+  shareExclusionRings(city);
 }

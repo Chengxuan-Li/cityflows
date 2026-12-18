@@ -4,7 +4,7 @@ import { withHouseholds } from '../demand/households';
 import type { City, Person } from '../schema';
 import { migrateCity } from '../schema/migrate';
 import { sha256 } from './hash';
-import { manifestSchema, type ProjectFile } from './manifest';
+import { manifestSchema, type Manifest, type ProjectFile } from './manifest';
 import {
   historySchema,
   populationSchema,
@@ -13,7 +13,7 @@ import {
   type OpenResult,
 } from './types';
 import { readZip } from './zip';
-import { joinParking, joinTiles, type TileDocument } from './shards';
+import { joinLater, joinParking, joinTiles, type TileDocument } from './shards';
 import { baselineSchema } from './scenarios';
 
 const jsonDocumentSchema = z.record(z.string(), z.unknown());
@@ -28,6 +28,14 @@ function households(city: City, persons: z.infer<typeof populationSchema>, seed:
 export interface OpenOptions {
   /** TASK-523: reads a sharded place's tile member (`manifest.shards`) by name. */
   tile?: (file: string) => Promise<string>;
+  /** Traffic cells, phase 4: is given the manifest once read (a place's compiled cells name the
+   * `city.json` hash they were compiled from). */
+  manifest?: (manifest: Manifest) => void;
+  /** Traffic cells, phase 4: a sharded place with a base member (`manifest.shards.base`) opens with
+   * it alone, the context features and car-park geometry its compile reads, and its tiles are left
+   * to `tiles`, given here: it reads them and puts their content in the opened city in place (each
+   * feature at its index, each facility's fields where they were), as opening with them would. */
+  later?: (tiles: () => Promise<void>) => void;
 }
 
 export async function openProject(
@@ -54,6 +62,7 @@ export async function openProject(
     const manifest = manifestSchema.parse(
       document ? document.manifest : JSON.parse(decoder.decode(files![file]!)),
     );
+    options.manifest?.(manifest);
 
     // Members outside the layout (archive metadata, future files) are ignored, not rejected.
     async function read<T>(name: ProjectFile, parse: (value: unknown) => T): Promise<T> {
@@ -73,25 +82,41 @@ export async function openProject(
       if (!shards) return migrateCity(value);
       // TASK-523: the context features come back from the tiles, in their order, before migration.
       if (!options.tile) throw new Error('Missing tile loader');
-      const documents = await Promise.all(
-        shards.tiles.map(async ({ file: name, sha256: expected }) => {
-          const json = await options.tile!(name);
-          if ((await sha256(encoder.encode(json))) !== expected) {
-            file = name;
-            throw new Error('SHA-256 hash mismatch');
-          }
-          return JSON.parse(json) as TileDocument;
-        }),
-      );
+      const member = async ({ file: name, sha256: expected }: { file: string; sha256: string }) => {
+        const json = await options.tile!(name);
+        if ((await sha256(encoder.encode(json))) !== expected) {
+          file = name;
+          throw new Error('SHA-256 hash mismatch');
+        }
+        return JSON.parse(json) as TileDocument;
+      };
+      const later = shards.base && options.later;
+      const members: { file: string; sha256: string }[] = later ? [] : [...shards.tiles];
+      if (shards.base) members.push(shards.base);
+      const documents = await Promise.all(members.map(member));
       const raw = value as {
         context?: { features: unknown[] };
         parking?: Record<string, Record<string, unknown>>;
       };
-      raw.context = { ...raw.context, features: joinTiles(documents) };
+      // With the base alone, its features in their order (`joinLater` puts each at its index).
+      raw.context = {
+        ...raw.context,
+        features: later ? documents[0]!.features : joinTiles(documents),
+      };
       joinParking(raw, documents);
+      if (later)
+        // Traffic cells, phase 4: what is in the tiles is not there until `tiles` (a roadside
+        // facility's exclusions).
+        for (const facility of Object.values(raw.parking ?? {}))
+          if (facility.exclusions === null) delete facility.exclusions;
       file = 'city.json';
       const city = migrateCity(raw);
       shareExclusionRings(city);
+      if (later)
+        later(async () => {
+          const tiles = await Promise.all(shards.tiles.map(member));
+          joinLater(city, documents[0]!, tiles);
+        });
       return city;
     });
     const scenarios = await read('scenarios.json', (value) => scenariosSchema.parse(value));
