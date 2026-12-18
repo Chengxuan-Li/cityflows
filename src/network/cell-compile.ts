@@ -65,9 +65,31 @@ export function planNumbering(compiled: Pick<CompiledCity, 'nodes' | 'roads'>) {
   return { laneStart, movementStart };
 }
 
+/** What of a city a cell's compile reads (`cellCity`): its nodes, roads, junction groups, lots
+ * (`compileNetwork` reads their shapes and aisles) and walk links, with no places, other parking,
+ * rail, airport, transit or context. What the page cuts its workers' shares from (`cellShare`). */
+export function cellSource(city: City): City {
+  return {
+    ...city,
+    places: {},
+    ...(city.parking && {
+      parking: Object.fromEntries(
+        Object.entries(city.parking).filter(([, facility]) => facility.kind === 'lot'),
+      ),
+    }),
+    ...(city.walk && { walk: { nodes: {}, links: city.walk.links } }),
+    rail: undefined,
+    airport: undefined,
+    transit: undefined,
+    context: undefined,
+  };
+}
+
 /** The city in compiled order, with what a cell's compile looks up, worked out once. */
 export interface CellContext {
   city: City;
+  /** `cellSource(city)`. */
+  source: City;
   plan: CellPlan;
   options: CompileOptions;
   nodes: Node[];
@@ -84,11 +106,32 @@ export interface CellContext {
   walkBoxes: { id: string; minX: number; minY: number; maxX: number; maxY: number }[];
 }
 
-export function cellContext(city: City, plan: CellPlan, options: CompileOptions = {}): CellContext {
-  const { nodes, roads } = compileOrder(city);
-  const nodeIndex = new Map(nodes.map((node, i) => [node.id, i]));
-  const roadIndex = new Map(roads.map((road, i) => [road.id, i]));
-  const incident: number[][] = nodes.map(() => []);
+/** Where a part of a city (`cellShare`) lies in the whole: the whole city's index of each of its
+ * nodes and roads, in compiled order. */
+export interface CellShareIndex {
+  nodes: Int32Array;
+  roads: Int32Array;
+}
+
+/** `at`: the city is a part of the whole (`cellShare`), its nodes and roads at these indices of
+ * the whole; the context is indexed as the whole city's, and compiles the part's cells as it. */
+export function cellContext(
+  city: City,
+  plan: CellPlan,
+  options: CompileOptions = {},
+  at?: CellShareIndex,
+): CellContext {
+  const order = compileOrder(city);
+  let { nodes, roads } = order;
+  if (at) {
+    nodes = new Array<Node>(plan.cell.length);
+    roads = new Array<Road>(plan.laneStart.length - 1);
+    order.nodes.forEach((node, k) => (nodes[at.nodes[k]!] = node));
+    order.roads.forEach((road, k) => (roads[at.roads[k]!] = road));
+  }
+  const nodeIndex = new Map(order.nodes.map((node, k) => [node.id, at ? at.nodes[k]! : k]));
+  const roadIndex = new Map(order.roads.map((road, k) => [road.id, at ? at.roads[k]! : k]));
+  const incident: number[][] = Array.from({ length: nodes.length }, () => []);
   roads.forEach((road, r) => {
     incident[nodeIndex.get(road.from)!]!.push(r);
     incident[nodeIndex.get(road.to)!]!.push(r);
@@ -116,6 +159,7 @@ export function cellContext(city: City, plan: CellPlan, options: CompileOptions 
   });
   return {
     city,
+    source: cellSource(city),
     plan,
     options,
     nodes,
@@ -159,10 +203,83 @@ export function haloNodes(context: CellContext, cell: number, rings: number): Se
  * of the footways beside them). */
 const WALK_MARGIN_M = 200;
 
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+/** Whether a walk link's box comes within `WALK_MARGIN_M` of a halo's box. */
+const nearBox =
+  ({ minX, minY, maxX, maxY }: Box) =>
+  (box: Box) =>
+    box.maxX >= minX - WALK_MARGIN_M &&
+    box.minX <= maxX + WALK_MARGIN_M &&
+    box.maxY >= minY - WALK_MARGIN_M &&
+    box.minY <= maxY + WALK_MARGIN_M;
+
+/** The box round some nodes (by index). */
+function nodeBox(context: CellContext, inside: Iterable<number>): Box {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const n of inside) {
+    const { x, y } = context.nodes[n]!.pos;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+/** The part of the city that the compiles of `cells` read (`cellSource` cut down to their halos'
+ * nodes, the roads between those, and the walk links near each halo), and where it lies in the
+ * whole: what the page gives a worker that compiles those cells (`cellContext`'s `at`). */
+export function cellShare(
+  context: CellContext,
+  cells: readonly number[],
+): { city: City; at: CellShareIndex } {
+  const inside = new Set<number>();
+  const boxes: Box[] = [];
+  for (const cell of cells) {
+    const halo = haloNodes(context, cell, context.plan.halo[cell]!);
+    for (const n of halo) inside.add(n);
+    boxes.push(nodeBox(context, halo));
+  }
+  const nodeAt = [...inside].sort((a, b) => a - b);
+  const roadAt: number[] = [];
+  context.roads.forEach((road, r) => {
+    if (
+      inside.has(context.nodeIndex.get(road.from)!) &&
+      inside.has(context.nodeIndex.get(road.to)!)
+    )
+      roadAt.push(r);
+  });
+  const { source } = context;
+  const near = boxes.map(nearBox);
+  const links = source.walk?.links ?? {};
+  return {
+    city: {
+      ...source,
+      nodes: Object.fromEntries(nodeAt.map((n) => [context.nodes[n]!.id, context.nodes[n]!])),
+      roads: Object.fromEntries(roadAt.map((r) => [context.roads[r]!.id, context.roads[r]!])),
+      ...(source.walk && {
+        walk: {
+          nodes: {},
+          links: Object.fromEntries(
+            context.walkBoxes
+              .filter((box) => near.some((test) => test(box)))
+              .map(({ id }) => [id, links[id]!]),
+          ),
+        },
+      }),
+    },
+    at: { nodes: Int32Array.from(nodeAt), roads: Int32Array.from(roadAt) },
+  };
+}
+
 /** The city cut down to `inside` (node indices): its roads between those nodes, the junction
- * groups wholly inside, the walk links near, and no places, rail, airside, transit or context. */
+ * groups wholly inside, the walk links near, its lots, and no places, other parking, rail,
+ * airside, transit or context (`cellSource`). */
 export function cellCity(context: CellContext, inside: Set<number>): City {
-  const { city, nodes: order, roads: roadOrder, incident } = context;
+  const { source: city, nodes: order, roads: roadOrder, incident } = context;
   const roadIds = new Set<RoadId>();
   for (const n of inside)
     for (const r of incident[n]!) {
@@ -202,26 +319,15 @@ export function cellCity(context: CellContext, inside: Set<number>): City {
       group.nodes.every((id) => nodes[id]) && group.innerRoads.every((id) => roads[id]),
   );
   const links = city.walk?.links ?? {};
-  const near = context.walkBoxes.filter(
-    (box) =>
-      box.maxX >= minX - WALK_MARGIN_M &&
-      box.minX <= maxX + WALK_MARGIN_M &&
-      box.maxY >= minY - WALK_MARGIN_M &&
-      box.minY <= maxY + WALK_MARGIN_M,
-  );
+  const near = context.walkBoxes.filter(nearBox({ minX, minY, maxX, maxY }));
   return {
     ...city,
     nodes,
     roads,
-    places: {},
     ...(city.junctionGroups && { junctionGroups: Object.fromEntries(groups) }),
     ...(city.walk && {
       walk: { nodes: {}, links: Object.fromEntries(near.map(({ id }) => [id, links[id]!])) },
     }),
-    rail: undefined,
-    airport: undefined,
-    transit: undefined,
-    context: undefined,
   };
 }
 

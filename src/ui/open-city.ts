@@ -2,7 +2,16 @@ import Flatbush from 'flatbush';
 import { generatePopulation, scheduleTrips } from '../demand';
 import { createEditor } from '../editor';
 import type { CompiledCity, Diagnostic } from '../network';
-import { cellOrder, compileByCellsInTurns, readCellIndex } from '../network/cell-archive';
+import { cellOrder, encodeJson, readCellIndex, receiveCell } from '../network/cell-archive';
+import {
+  cellContext,
+  cellShare,
+  joinCells,
+  type CellContext,
+  type CellNetwork,
+} from '../network/cell-compile';
+import { finishCompile } from '../network/compile';
+import type { CellWorkerReply, CellWorkerRequest } from './cell-worker';
 import type { CompileOptions, CompileResult } from '../network';
 import { railPlatformWarnings } from '../network/trains';
 import { detailCentre } from '../network/detail';
@@ -164,12 +173,80 @@ export async function* openInWorker(
   }
 }
 
+/** Traffic cells, phase 4: at most this many workers compile a place's cells. */
+const MAX_CELL_WORKERS = 12;
+
+/** Traffic cells, phase 4: the cells of `index`'s plan compiled in workers (`cell-worker.ts`), as
+ * many as the computer has cores but one (the page's), up to `MAX_CELL_WORKERS`. Each takes a run
+ * of cells by number (the partition's numbers run through the city, so a run is a compact area)
+ * with about as many nodes as the others, and only the part of the city they read (`cellShare`):
+ * the whole city in every worker passed the tab's heap. Each run in the order of `order`. */
+async function compileInCellWorkers(
+  context: CellContext,
+  order: readonly number[],
+  progress: (done: number, total: number) => void,
+): Promise<CellNetwork[]> {
+  const { plan, options } = context;
+  const count = Math.max(
+    1,
+    Math.min(plan.count, MAX_CELL_WORKERS, (navigator.hardwareConcurrency || 4) - 1),
+  );
+  const rank = new Int32Array(plan.count);
+  order.forEach((cell, i) => (rank[cell] = i));
+  const runs: number[][] = Array.from({ length: count }, () => []);
+  const total = plan.cell.length;
+  let nodes = 0;
+  for (let cell = 0; cell < plan.count; cell++) {
+    runs[Math.min(count - 1, Math.floor((nodes / total) * count))]!.push(cell);
+    nodes += context.cellNodes[cell]!.length;
+  }
+  const cells = new Array<CellNetwork>(plan.count);
+  const workers: Worker[] = [];
+  let done = 0;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      for (const run of runs) {
+        if (!run.length) continue;
+        run.sort((a, b) => rank[a]! - rank[b]!);
+        const worker = new Worker(new URL('./cell-worker.ts', import.meta.url), {
+          type: 'module',
+        });
+        workers.push(worker);
+        worker.addEventListener('message', ({ data }: MessageEvent<CellWorkerReply>) => {
+          if (data.type === 'error') return reject(new Error(data.message));
+          const network = receiveCell(data);
+          cells[network.cell] = network;
+          progress(++done, plan.count);
+          if (done === plan.count) resolve();
+        });
+        worker.addEventListener('error', (event) =>
+          reject(new Error(event.message || 'The roads could not be compiled')),
+        );
+        const share = cellShare(context, run);
+        const tags = { used: false };
+        const city = encodeJson(share.city, tags);
+        worker.postMessage({
+          city,
+          tagged: tags.used,
+          at: share.at,
+          plan,
+          options,
+          cells: run,
+        } satisfies CellWorkerRequest);
+      }
+    });
+  } finally {
+    for (const worker of workers) worker.terminate();
+  }
+  return cells;
+}
+
 /** Traffic cells, phase 4: a place's city compiled a cell at a time by its cell plan
- * (`network/cell-archive.ts`), a task each, those nearest the walk detail's middle (where the
- * view opens) first; its walk graph deferred (`compileWalk`), as `compileOpened` defers it.
- * Undefined where the plan was made for another city than `cityHash` (the archive's
- * `city.json`). The same result as `compileOpened` for a city whose connectors need no fitting
- * (the plan's writer refuses one that does). */
+ * (`network/cell-archive.ts`), in workers, those nearest the walk detail's middle (where the view
+ * opens) first, then joined on the page; its walk graph deferred (`compileWalk`), as
+ * `compileOpened` defers it. Undefined where the plan was made for another city than `cityHash`
+ * (the archive's `city.json`). The same result as `compileOpened` for a city whose connectors need
+ * no fitting (the plan's writer refuses one that does). */
 export async function compileByCellPlan(
   city: City,
   reader: CellArchiveReader,
@@ -181,17 +258,13 @@ export async function compileByCellPlan(
   const index = readCellIndex(await reader.index());
   if (!cityHash || index.city !== cityHash) return undefined;
   const order = cellOrder(index, options.detail ? detailCentre(options.detail) : { x: 0, y: 0 });
-  const result = await compileByCellsInTurns(
-    city,
-    index,
-    order,
-    (done, total) => {
-      progress(done, total);
-      return new Promise((resolve) => setTimeout(resolve));
-    },
-    deferWalk,
-    options,
-  );
+  const started = performance.now();
+  const context = cellContext(city, index.plan, options);
+  const cells = await compileInCellWorkers(context, order, progress);
+  const joined = performance.now();
+  performance.measure('cityflows:load-cells', { start: started, end: joined });
+  const result = finishCompile(city, joinCells(context, cells), deferWalk, options);
+  performance.measure('cityflows:load-finish', { start: joined, end: performance.now() });
   if (result.ok && result.compiled.rail)
     result.diagnostics.push(...railPlatformWarnings(result.compiled.rail));
   return result;

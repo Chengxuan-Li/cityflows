@@ -52,6 +52,7 @@ import {
   previewPlaces,
   realPlaces,
   cellArchive,
+  tiledPlace,
   shardedBundle,
   type CellArchiveReader,
 } from './bundled-projects';
@@ -306,11 +307,16 @@ type SessionRequest =
   | OpenRequest
   | {
       kind: 'page';
-      read: () => Promise<Project>;
+      /** Traffic cells, phase 4: `later` gets the reading of the tiles where the place has a base
+       * member (`openProject`). */
+      read: (later?: (tiles: () => Promise<void>) => void) => Promise<Project>;
       airportDay?: boolean;
-      /** Traffic cells, phase 4: the place's compiled cells, read instead of a compile when they
-       * were compiled from the `city.json` the read gave (`cityHash`). */
+      /** Traffic cells, phase 4: the place's cell plan, by which it compiles when the plan was
+       * made for the `city.json` the read gave (`cityHash`). */
       cells?: CellArchiveReader & { cityHash: () => string | undefined };
+      /** Traffic cells, phase 4: a place with a walk detail (`openingDetail`), told before it is
+       * read: in 3D it opens with no 2D map, and its stages are known from the start. */
+      large?: boolean;
     };
 
 /** TASK-523 (Phase E): the last calls of `setSimFocus` and what came of each, for the bench
@@ -601,11 +607,27 @@ export const useAppStore = create<AppState>((set, get, store) => {
             },
           });
       };
-      // Traffic cells, phase 4: a place's compiled cells download beside its core and tiles.
+      // Traffic cells, phase 4: a place's cell plan downloads beside its core.
       if (request.kind === 'page') request.cells?.prefetch();
+      // Traffic cells, phase 4: a place whose archive has a base member opens with it, and its
+      // tiles (buildings, land cover, the roadside car parks' exclusions) are read while its roads
+      // compile; the city is drawn once they are in.
+      let tiles: Promise<void> | undefined;
       const onPage =
         request.kind === 'page'
-          ? await request.read()
+          ? await request.read((join) => {
+              const started = performance.now();
+              tiles = join()
+                .then(() =>
+                  performance.measure('cityflows:load-tiles', {
+                    start: started,
+                    end: performance.now(),
+                  }),
+                )
+                .then(() => {});
+              // Its failure surfaces where it is awaited.
+              tiles.catch(() => {});
+            })
           : request.kind === 'project' &&
               openingDetail(Object.values(request.project.city.nodes).map(({ pos }) => pos))
             ? request.project
@@ -656,11 +678,17 @@ export const useAppStore = create<AppState>((set, get, store) => {
         // Draw the city before the trips and the engine: the map shows it while they load.
         // Traffic cells, phase 4: a large place opening in 3D draws none (the region's took 42 s
         // of its 89 s); its map is built when 2D is asked for (`MapView`).
+        if (tiles) {
+          const waited = performance.now();
+          await tiles;
+          performance.measure('cityflows:load-tiles-wait', {
+            start: waited,
+            end: performance.now(),
+          });
+        }
         endStage('roads');
         const unmapped = get().viewMode === '3d' && !!detail;
-        const { opening } = get();
-        if (unmapped && opening) set({ opening: { ...opening, unmapped } });
-        else startStage('map');
+        if (!unmapped) startStage('map');
         set({ preview: { project, compiled: editor.compiled, editor, unmapped } });
         await new Promise<void>((resolve) => {
           // The 3D view draws no preview; a map that never draws it holds the load 2 s at most.
@@ -812,6 +840,12 @@ export const useAppStore = create<AppState>((set, get, store) => {
   ) {
     retry = () => openCity(request, { name, note, id, play });
     loaded = false;
+    // Traffic cells, phase 4: a large place opening in 3D lists no map stage, from the start.
+    const large =
+      request.kind === 'page'
+        ? !!request.large
+        : request.kind === 'project' &&
+          !!openingDetail(Object.values(request.project.city.nodes).map(({ pos }) => pos));
     // TASK-529: a bundled city opens playing, except in the test build, whose specs start paused.
     autoplay = play && import.meta.env.MODE !== 'test';
     set({
@@ -821,6 +855,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
         largeS: id ? largeCities[id] : undefined,
         view: get().viewMode,
         download: request.kind === 'url' || request.kind === 'page',
+        unmapped: get().viewMode === '3d' && large,
         startMs: performance.now(),
         stages: {},
       },
@@ -1275,6 +1310,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
               kind: 'page',
               read: sharded,
               airportDay: true,
+              large: tiledPlace(source),
               ...(cells && { cells: { ...cells, cityHash: () => cityHash } }),
             }
           : { kind: 'project', project: generatedBundle(source), airportDay: true };

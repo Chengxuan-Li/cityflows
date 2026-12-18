@@ -34,12 +34,41 @@ describe('a sharded place', () => {
     );
     const manifest = manifestSchema.parse(JSON.parse(core).manifest);
     expect(manifest.shards!.tiles.length).toBeGreaterThan(4);
-    expect(manifest.shards!.tiles.reduce((sum, t) => sum + t.features, 0)).toBe(features);
+    expect(
+      manifest.shards!.tiles.reduce((sum, t) => sum + t.features, manifest.shards!.base!.features),
+    ).toBe(features);
     expect(JSON.parse(core).city.context.features).toEqual([]);
     const reopened = await openProject(core, { tile: async (file) => tiles[file]! });
     if (!reopened.ok) throw new Error(reopened.error);
     expect(hash(reopened.project.city)).toBe(hash(project.city));
     expect(reopened.project).toEqual(project);
+    // Traffic cells, phase 4: opened with the base member alone, then the tiles put in place, the
+    // same city; before the tiles, the features the compile reads and every car park's shape.
+    let tilesLater: (() => Promise<void>) | undefined;
+    const read: string[] = [];
+    const based = await openProject(core, {
+      tile: async (file) => {
+        read.push(file);
+        return tiles[file]!;
+      },
+      later: (join) => (tilesLater = join),
+    });
+    if (!based.ok) throw new Error(based.error);
+    expect(read).toEqual(['tiles/base.json']);
+    const early = based.project.city;
+    expect(early.context!.features.length).toBe(manifest.shards!.base!.features);
+    expect(early.context!.features.every((f) => f.kind === 'line' && f.class === 'waterway')).toBe(
+      true,
+    );
+    for (const [id, facility] of Object.entries(early.parking ?? {})) {
+      expect(facility.shape).toEqual(project.city.parking![id]!.shape);
+      if (facility.kind !== 'roadside')
+        expect(facility.exclusions).toEqual(project.city.parking![id]!.exclusions);
+    }
+    await tilesLater!();
+    expect(read.length).toBe(Object.keys(tiles).length);
+    expect(hash(early)).toBe(hash(project.city));
+    expect(based.project).toEqual(project);
     // A tile whose bytes changed is refused, and a core without a tile loader.
     const [first] = Object.keys(tiles);
     const bad = await openProject(core, {

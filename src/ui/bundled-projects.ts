@@ -89,17 +89,19 @@ export const archiveUrl = (id: string): string | undefined =>
   archives[`../../fixtures/projects/${windowOf(id)}.cityflows.json`];
 
 /** TASK-523: the reader of a sharded place (its core, and its tiles as they are asked for), read on
- * the page; undefined for any other place. */
+ * the page; undefined for any other place. Traffic cells, phase 4: given `later`, it opens with the
+ * core and the base member alone, and `later` gets the reading of the tiles (`openProject`). */
 export function shardedBundle(
   place: string,
   manifest?: (manifest: Manifest) => void,
-): (() => Promise<Project>) | undefined {
+): ((later?: (tiles: () => Promise<void>) => void) => Promise<Project>) | undefined {
   const dir = `../../fixtures/projects/${windowOf(place)}/`;
   const core = shards[`${dir}core.cityflows.json.gz`];
   if (!core) return undefined;
-  return async () => {
+  return async (later) => {
     const result = await openProject(await gunzipped(await core()), {
       manifest,
+      ...(later && { later }),
       tile: async (file) => {
         const tile = shards[`${dir}${file}.gz`];
         if (!tile) throw new Error(`Missing tile ${file}`);
@@ -110,6 +112,13 @@ export function shardedBundle(
     return result.project;
   };
 }
+
+/** Traffic cells, phase 4: whether a sharded place keeps its context in tiles (a place too large
+ * for one archive: the full region, not its windows), known before it is read. */
+export const tiledPlace = (place: string) => {
+  const dir = `../../fixtures/projects/${windowOf(place)}/tiles/`;
+  return Object.keys(shards).some((key) => key.startsWith(dir));
+};
 
 /** Traffic cells, phase 4: a sharded place's cell plan (`network/cell-archive.ts`), downloaded
  * once; undefined where the place has none. `prefetch` starts the download (beside the core's and

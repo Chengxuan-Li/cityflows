@@ -4,18 +4,53 @@ import { town } from '../../src/fixtures/town';
 import type { City } from '../../src/schema';
 import {
   buildCellArchive,
-  compileByCellsInTurns,
+  compiledCell,
   decodeJson,
   encodeJson,
   readCellIndex,
+  readEncoded,
+  receiveCell,
 } from '../../src/network/cell-archive';
-import { firstDifference } from '../../src/network/cell-compile';
-import { compile } from '../../src/network/compile';
+import {
+  cellContext,
+  cellShare,
+  firstDifference,
+  joinCells,
+  type CellNetwork,
+  type CellPlan,
+} from '../../src/network/cell-compile';
+import { compile, finishCompile, type CompileOptions } from '../../src/network/compile';
 import { nodeExtras } from '../../src/network/junctions';
 
 // Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md): the city compiled a cell
-// at a time, each with its halo, by the cell plan read back, in any order, is the whole compile.
+// at a time, each with its halo, by the cell plan read back, in any order, is the whole compile;
+// so as the page's workers do it (`ui/cell-worker.ts`): from the city cut and written as JSON
+// (`cellShare`, `encodeJson`), each cell's network brought back by a structured clone.
 // tests/city/traffic-cells-compile.city.test.ts checks the same on the real places.
+
+/** The city compiled by cell as the page's workers do it (`ui/cell-worker.ts`): three runs of
+ * cells by number, each worker given its share of the city written as JSON (`cellShare`), each
+ * cell's network brought back by a structured clone, in `order`, then joined. */
+function asWorkers(
+  city: City,
+  plan: CellPlan,
+  order: readonly number[],
+  options: CompileOptions,
+  deferWalk?: (finish: () => void) => void,
+) {
+  const page = cellContext(city, plan, options);
+  const cells: CellNetwork[] = [];
+  for (let w = 0; w < 3; w++) {
+    const run = order.filter((cell) => Math.floor((cell * 3) / plan.count) === w);
+    if (!run.length) continue;
+    const share = cellShare(page, run);
+    const tags = { used: false };
+    const text = encodeJson(share.city, tags);
+    const worker = cellContext(readEncoded<City>(text, tags.used), plan, options, share.at);
+    for (const cell of run) cells.push(receiveCell(structuredClone(compiledCell(worker, cell))));
+  }
+  return finishCompile(city, joinCells(page, cells), deferWalk, options);
+}
 
 /** Each city with the cell size that cuts it into a few cells. */
 const cities: [string, () => City, number][] = [
@@ -26,7 +61,7 @@ const cities: [string, () => City, number][] = [
 describe('traffic cells (phase 4 compile by cell)', () => {
   it.each(cities)(
     '%s: the cells by the plan read back are the whole compile',
-    async (_, make, laneKm) => {
+    (_, make, laneKm) => {
       const city = make();
       const whole = compile(city, () => {});
       if (!whole.ok) throw new Error(JSON.stringify(whole.diagnostics.slice(0, 3)));
@@ -35,15 +70,7 @@ describe('traffic cells (phase 4 compile by cell)', () => {
       const index = readCellIndex(archive.index);
       expect(index.city).toBe('hash');
       const order = Array.from({ length: index.plan.count }, (_, cell) => cell).reverse();
-      let turns = 0;
-      const joined = await compileByCellsInTurns(
-        city,
-        index,
-        order,
-        async () => turns++,
-        () => {},
-      );
-      expect(turns).toBe(index.plan.count);
+      const joined = asWorkers(city, index.plan, order, {}, () => {});
       if (!joined.ok) throw new Error('The cells do not compile');
       expect(firstDifference(joined.compiled, whole.compiled)).toBeNull();
       expect(

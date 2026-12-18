@@ -355,7 +355,7 @@ penalty): 3.1 MB, 1.0 MB gzipped. `bench/bundled-cities.ts --cells luebeck-regio
 committed archive in 116 s (whole compile 31 s, halos 37 s, the cells and the check 42 s) and refuses a
 plan whose cells differ from the whole compile. Not committed here: the lead decides.
 
-**Load path.** The page compiles the region a cell at a time by the plan (`compileByCellsInTurns`), the
+**Load path.** The page compiles the region a cell at a time by the plan (first in turns on the page), the
 cells round the walk detail's middle first, a task each, then the global steps; a city whose plan was
 made for another `city.json` compiles whole, as before. A large place (one with a walk detail) opening
 in 3D draws no 2D map: the map is built a slice a frame when 2D is first asked for (about 27 s on the
@@ -375,6 +375,62 @@ features, 26 MB) read by view after the city opens, or the core split (its 124.5
 walk 27.5, places 27.1, parking 9.2, population 5.9). The compile by cell is the time the stored cells
 saved (20 s); the cells are independent, so compiling them in workers would win most of it back
 without the bytes.
+
+**Compile in workers.** The page now compiles the cells in workers (`src/ui/cell-worker.ts`), as many
+as the computer has cores but one, at most 12; each takes a run of cells by number (about as many
+nodes as the others; the partition's numbers run through the city, so a run is a compact area) and
+compiles it nearest the view first. A worker is sent only the part of the city its cells read
+(`cellShare`: their halos' nodes, the roads between them, the walk links near each halo, the lots and
+junction groups), 8.5 to 11.6 MB of JSON each, 115 MB for 12; the page cuts and writes them in 1.1 s,
+a worker reads its share in about 45 ms. Each cell comes back by structured clone (187 MB in all for
+the region, about 2 s to write in the workers and 2 s to read on the page, spread over the run), its
+nodes' junction corners beside it. The whole reduced city (71.6 MB of JSON) in each of 16 workers
+stalled the region's open in Chromium (no error; the tab's heap at 2.2 GB, probably the renderer's
+shared heap limit); 6 workers with the whole city opened, which is why each now gets its share. The
+cells take 4.2 to 5.4 s of wall time against 14.7 s summed on one core; the global steps
+(`finishCompile`) stay on the page at 14.4 to 17.2 s, and are now the compile. Their profile on the
+region (17.4 s): stall generation 6.8 s (lots placed in turn on a shared grid of occupied cells, and
+`compileStrip` 3.1 s), visible parking 3.4 s, lot circulation 3 s, rail 1.5 s, stops 1.25 s, GC 2 s.
+A compile well under 10 s needs those parking steps split by facility or by cell; not done here.
+
+**Tiles after opening.** A sharded place's manifest may name one more member, `tiles/base.json`, with
+what the compile reads of the tiles' content: the waterway lines (a rail bridge's clearance), every
+car park's shape and the lots' exclusions (8.5 MB gzipped). The 2 km tiles keep the buildings and
+other context features, and the roadside facilities' exclusions (91.5 MB of the 118 MB of parking
+geometry JSON). `city.json` and its hash do not change. The page opens the place with the core and the
+base, reads the 121 tiles while the roads compile (4.8 s), puts their content in place, and waits for
+them before the roads stage ends (0 s on the local preview). Opened with the base only, the compile
+deep-equals the whole compile of the city opened with every member, and the city after the join equals
+it (`firstDifference` null, same hash); `bench/bundled-cities.ts --reshard <id>` rewrote the region's
+archive so, and refuses to if `city.json`'s hash would change. The 3D view does not add the tiles as
+they arrive, nearest the camera first: with the wait at 0 s it gains nothing here, but on a slow
+network the roads stage would wait for them.
+
+**Loading screen.** The opening's stage list is decided as it starts (a large place opening in 3D has
+no 2D map stage), so it counts 1 to 5 throughout, not "2 / 6" then "3 / 5". The 2D map built on the
+switch to 2D shows its box from the frame of the switch, and the box counts on through the details
+(trees, street furniture, walk network) drawn after it. Until then the view showed 3D, hidden, so the
+screen was blank for seconds after the box went.
+
+Production build, headless Chromium on the RTX 5070 (ANGLE D3D11), `?city=luebeck-region`, seconds;
+"download to open" is what the page fetched before the roads stage began:
+
+| | first 3D frame | loading screen gone | clock running | download to open (MB) | download | roads | cells | finish | walk | trips | engine (beside) | 3D build |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| plan, compiled by cell (above) | 58.6, 59.1 | 57.9, 58.4 | 62.3, 62.8 | 52.6 | 4.1 | 28.8, 29.6 | | | 4.7 | | 9.8 | 16.3, 15.9 |
+| cells in 12 workers | 55.0, 56.9 | 54.1, 55.9 | 59.5, 61.3 | 50.8 | 4.5, 4.4 | 21.3, 22.1 | 4.2, 4.3 | 16.5, 17.2 | 5.4, 5.6 | 16.6, 16.8 | 12.2, 12.3 | 18.5, 19.3 |
+| and the tiles after opening | 51.1, 48.9 | 50.2, 48.1 | 55.3, 52.5 | 34.2 | 3.0, 2.8 | 21.3, 20.4 | 5.4, 5.2 | 14.9, 14.4 | 4.8, 4.6 | 14.7, 14.2 | 10.8, 10.6 | 17.1, 16.7 |
+
+The download to open is now the core (24.7 MB), the base (8.5 MB) and the plan (1.0 MB); the tiles
+follow (49.3 to 49.9 MB in all). The open is still about 50 s: the global steps (15 s), the walk (5 s),
+the trips and the engine's load (14 s, the 3D build beside it, 17 s) run one after another on the page.
+
+**First 3D frame before the whole compile.** Not done; it is not contained. The 3D build reads the
+whole compiled city as it starts: heights and grade profiles across the network, the stalls and
+parking, the signals and their groups, the walk graph, the far layers. Drawing the camera's cells
+first would need a compiled city that grows by cell, `finishCompile` split by cell (the lots' stall
+placement depends on the order of the lots, through a shared grid), and a 3D focus built from part of
+the cells, then extended as the rest arrive.
 
 **Seam for phase 2.** The engine still loads the whole compiled city. The plan gives every road, lane
 and movement its whole-city index before any cell is compiled (`laneStart`, `movementStart`), and the

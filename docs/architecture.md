@@ -5147,12 +5147,27 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   (`routing/graph.ts` `roadLevelGraph`: ends, length, free-flow time, lanes, saturation flow, road
   edges with their cheapest movement penalty). JSON with -0, infinities and NaN as `{ $n }`,
   `Float64Array` and `Int32Array` as `{ $f64 }` and `{ $i32 }`, maps as `{ $map }`; `format` is 2.
-  With it the page compiles the city a cell at a time (`compileByCellsInTurns`: a cell's nodes and a
-  halo of road rings, whole junction units, compiled as a city of their own, its own nodes, roads,
-  lanes and movements renumbered to the whole city's; then the global steps), the cells round the
-  view first, a task each. The writer refuses a plan unless the cells joined deep-equal the whole
-  compile. `compile` is `compileNetwork` (the lane network: local but for the halo) then
-  `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside, walk: global).
+  With it the page compiles the city a cell at a time in workers (`src/ui/cell-worker.ts`: a
+  cell's nodes and a halo of road rings, whole junction units, compiled as a city of their own, its
+  own nodes, roads, lanes and movements renumbered to the whole city's), the cells round the view
+  first, and joins them (`joinCells`, then the global steps). Each worker takes a run of cells by
+  number and only the part of the city they read (`cellShare`: their halos' nodes, the roads
+  between them, the walk links near each halo, the junction groups and lots; `cellContext`'s `at`
+  places it in the whole), as `encodeJson` writes it (read back by `JSON.parse` where nothing was
+  tagged), and posts each cell's network by structured clone with its nodes' `nodeExtras`. The writer refuses a plan unless the cells joined
+  deep-equal the whole compile. `compile` is `compileNetwork` (the lane network: local but for the
+  halo) then `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside,
+  walk: global).
+- Traffic cells, phase 4: a sharded place's `manifest.shards.base` (optional; archives written
+  before it have none) names one more member, `tiles/base.json`, a tile document (`indices`,
+  `features`, `parking`) with what the compile reads of the tiles' content: the waterway lines (a
+  rail bridge's clearance) and every car park's shape and lot's exclusions; the 2 km tiles keep the
+  other context features and the roadside facilities' exclusions. `city.json` and its hash do not
+  change. `openProject`'s `later` option opens such a place with the core and the base alone (the
+  features the base holds, in their order; a roadside facility without its exclusions) and hands
+  over the reading of the tiles, which puts their content in the opened city in place, as the
+  schema reads it (`joinLater`): the city is then the one opened with every member at once. The
+  app reads the tiles while the roads compile and waits for them before the roads stage ends.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

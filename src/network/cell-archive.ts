@@ -5,20 +5,15 @@ import {
   compileCell,
   firstDifference,
   fitHalos,
-  joinCells,
   planNumbering,
+  type CellContext,
   type CellNetwork,
   type CellPlan,
 } from './cell-compile';
 import { partitionCells } from './cells';
-import {
-  compileNetwork,
-  finishCompile,
-  type CompiledNetwork,
-  type CompileOptions,
-} from './compile';
-import { nodeExtras } from './junctions';
-import type { CompiledCity, CompileResult } from './types';
+import { compileNetwork, type CompiledNetwork, type CompileOptions } from './compile';
+import { nodeExtras, restoreNodeExtras, type NodeExtras } from './junctions';
+import type { CompiledCity } from './types';
 
 // Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md, 4.7): a place's cell plan,
 // with which the page compiles its city a cell at a time from the city it has read (each cell with
@@ -58,16 +53,22 @@ export const CELL_ARCHIVE_FORMAT = 2;
 export const CELL_INDEX_FILE = 'cells/index.json';
 
 /** JSON with -0, infinities and NaN as `{ $n }`, typed arrays as `{ $f64 }` and `{ $i32 }`, maps
- * as `{ $map }` (their entries). An undefined member is left out. */
-export function encodeJson(value: unknown): string {
+ * as `{ $map }` (their entries). An undefined member is left out. `tags.used` is set when anything
+ * was tagged: text with none reads back with `JSON.parse` (the region's city for the compile's
+ * workers: 0.3 s against 2.5 s by `decodeJson`). */
+export function encodeJson(value: unknown, tags = { used: false }): string {
   return JSON.stringify(value, (_key, v: unknown) => {
-    if (typeof v === 'number')
-      return Number.isFinite(v) && !Object.is(v, -0)
-        ? v
-        : { $n: Object.is(v, -0) ? '-0' : String(v) };
-    if (v instanceof Float64Array) return { $f64: Array.from(v) };
-    if (v instanceof Int32Array) return { $i32: Array.from(v) };
-    if (v instanceof Map) return { $map: [...v] };
+    if (typeof v === 'number') {
+      if (Number.isFinite(v) && !Object.is(v, -0)) return v;
+      tags.used = true;
+      return { $n: Object.is(v, -0) ? '-0' : String(v) };
+    }
+    if (v instanceof Float64Array || v instanceof Int32Array || v instanceof Map) {
+      tags.used = true;
+      if (v instanceof Float64Array) return { $f64: Array.from(v) };
+      if (v instanceof Int32Array) return { $i32: Array.from(v) };
+      return { $map: [...v] };
+    }
     return v;
   });
 }
@@ -88,6 +89,10 @@ export function decodeJson<T>(text: string): T {
     return v;
   }) as T;
 }
+
+/** `encodeJson`'s text read back, by `JSON.parse` where it tagged nothing (`tagged`). */
+export const readEncoded = <T>(text: string, tagged: boolean): T =>
+  tagged ? decodeJson<T>(text) : (JSON.parse(text) as T);
 
 export const readCellIndex = (text: string) => {
   const index = decodeJson<CellArchiveIndex>(text);
@@ -165,22 +170,20 @@ export function cellOrder(index: CellArchiveIndex, centre: { x: number; y: numbe
     .map(({ cell }) => cell);
 }
 
-/** `compile(city, deferWalk, options)` a cell at a time by `index`'s plan, the cells in `order`;
- * `between` is awaited after each cell (the page's turn to draw and answer). The result is the
- * whole compile's (`buildCellArchive` checked it). */
-export async function compileByCellsInTurns(
-  city: City,
-  index: CellArchiveIndex,
-  order: readonly number[],
-  between: (done: number, total: number) => Promise<unknown>,
-  deferWalk?: (finish: () => void) => void,
-  options: CompileOptions = {},
-): Promise<CompileResult> {
-  const context = cellContext(city, index.plan, options);
-  const cells: CellNetwork[] = new Array<CellNetwork>(index.plan.count);
-  for (let i = 0; i < order.length; i++) {
-    cells[order[i]!] = compileCell(context, order[i]!);
-    await between(i + 1, order.length);
-  }
-  return finishCompile(city, joinCells(context, cells), deferWalk, options);
+/** A cell compiled in a worker for the page (`ui/cell-worker.ts`): its network, and its nodes'
+ * `nodeExtras`, which a structured clone does not carry. */
+export interface CompiledCell {
+  network: CellNetwork;
+  extras: NodeExtras[];
+}
+
+export function compiledCell(context: CellContext, cell: number): CompiledCell {
+  const network = compileCell(context, cell);
+  return { network, extras: network.nodes.map(nodeExtras) };
+}
+
+/** A `CompiledCell` as a structured clone brings it, its nodes given their extras back. */
+export function receiveCell({ network, extras }: CompiledCell): CellNetwork {
+  network.nodes.forEach((node, i) => restoreNodeExtras(node, extras[i]!));
+  return network;
 }

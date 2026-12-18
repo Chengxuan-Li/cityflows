@@ -512,14 +512,18 @@ export function MapView() {
       let drawn: Session | null = null;
       let drawnPreview: Preview | null = null;
       /** TASK-529: the 2D drawing of a city being opened, part by part (`Scene.buildCity`). */
-      let build2D: {
+      type Build2D = {
         compiled: Session['compiled'];
         parts: Generator;
         done: () => void;
         /** Traffic cells, phase 4: the parts drawn of a map built on the switch to 2D, shown. */
         drawn?: number;
-      } | null = null;
+      };
+      let build2D: Build2D | null = null as Build2D | null;
       let detailed: Session['compiled'] | null = null;
+      /** Traffic cells, phase 4: the parts drawn of a map built on the switch to 2D, for the box
+       * of the details drawn after it. */
+      let switchedParts: number | undefined;
       let showcased: Session['editor'] | null = null;
       let fittedZoom = 1;
       let drawn3D: Session | null = null;
@@ -1107,10 +1111,18 @@ export function MapView() {
           : !busy && !!session && drawnPreview?.compiled === session.compiled;
         if (!build2D && walked && detailed !== drawnPreview!.compiled) {
           detailed = drawnPreview!.compiled;
+          // Traffic cells, phase 4: after a map built on the switch to 2D (the view shows 3D until
+          // both are drawn), its box counts on through the details: seconds on the region.
+          const counted = switchedParts;
+          switchedParts = undefined;
           build2D = {
             compiled: detailed,
             parts: view.buildDetails(),
-            done: () => getState().previewShown(),
+            ...(counted !== undefined && { drawn: counted }),
+            done: () => {
+              if (counted !== undefined) showBuildProgress(undefined);
+              getState().previewShown();
+            },
           };
         }
         // ...and when 2D is asked for (while it opens, too: "watch in 2D").
@@ -1123,18 +1135,22 @@ export function MapView() {
           drawnLayers = getState().layers;
           view.setMapPalette(mapPalettes.light);
           view.setStatefulTrains(target.project.scenarios[0]!.simParams.trains === 'stateful');
-          build2D = {
+          const job: Build2D = {
             compiled: target.compiled,
             parts: view.buildCity(target.compiled, target.project.city, true),
             drawn: 0,
             done: () => {
-              showBuildProgress(undefined);
+              switchedParts = job.drawn;
               skipped2D = null;
               drawnPreview = target;
               drawn = null;
               keepFit = true;
             },
           };
+          build2D = job;
+          // Shown from the frame of the switch, not the end of its first slice of parts.
+          showBuildProgress({ phase: 'map', now: '', done: 0, total: 0 });
+          return;
         }
         if (build2D) {
           // Ends just before the third frame from this one's start, so no frame waits idle for it,
@@ -1158,6 +1174,9 @@ export function MapView() {
         }
         // Traffic cells, phase 4: a large place opening in 3D builds its 3D view once its walk
         // graph is in, beside its trips and its engine's load; its session takes the view as built.
+        // Its scene is made while the roads compile.
+        if (getState().opening?.unmapped && getState().viewMode === '3d' && !three && !loading3D)
+          void load3D();
         if (
           preview?.complete &&
           preview.unmapped &&
