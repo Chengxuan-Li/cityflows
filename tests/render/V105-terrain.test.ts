@@ -563,20 +563,45 @@ unitTest('V105 water is cut out of the ground for its own banks, keeping its isl
 });
 
 unitTest('V105 ramps blend sampled ground into the straight deck baseline', () => {
-  const b = buildCity('Ramp over valley', 105),
-    a = b.node(0, 0),
-    end = b.node(100, 0, 1);
-  b.road(a, end).layer = 1;
-  b.city.terrain = {
-    ...slopeGrid,
-    cols: 3,
-    cellM: 50,
-    heights: Buffer.from([0, 0, 156, 255, 100, 0, 0, 0, 156, 255, 100, 0]).toString('base64'),
+  // The ground midway is `midM` above the 100 m start; the raised end is on 110 m.
+  const ramp = (midM: number) => {
+    const b = buildCity('Ramp over valley', 105),
+      a = b.node(0, 0),
+      end = b.node(100, 0, 1);
+    b.road(a, end).layer = 1;
+    const mid = Buffer.alloc(2);
+    mid.writeInt16LE(midM * 10);
+    b.city.terrain = {
+      ...slopeGrid,
+      cols: 3,
+      cellM: 50,
+      heights: Buffer.from([
+        0,
+        0,
+        mid[0]!,
+        mid[1]!,
+        100,
+        0,
+        0,
+        0,
+        mid[0]!,
+        mid[1]!,
+        100,
+        0,
+      ]).toString('base64'),
+    };
+    const result = compile(b.city);
+    if (!result.ok) throw new Error('Compile failed');
+    return cityHeights(result.compiled, b.city).roads[0]!;
   };
-  const result = compile(b.city);
-  if (!result.ok) throw new Error('Compile failed');
-  const height = cityHeights(result.compiled, b.city).roads[0]!;
-  expect(heightAt(height, height.lengthM / 2)).toBeCloseTo(99.875);
+  const shallow = ramp(4);
+  expect(heightAt(shallow, shallow.lengthM / 2)).toBeCloseTo(107.05);
+  // Over a valley deeper than `gorgeDepthM` below the line between its ends, the ramp spans it
+  // (`bridgeSpans`) instead of dipping into it.
+  const deep = ramp(-10);
+  for (let s = 0; s <= deep.lengthM; s += 5)
+    expect(heightAt(deep, s)).toBeGreaterThanOrEqual(100 + (10 * s) / deep.lengthM - 0.5);
+  expect(heightAt(deep, deep.lengthM / 2)).toBeCloseTo(106.75);
 });
 
 unitTest('V105 a deck adds an end-to-end linear ground baseline to its grade profile', () => {

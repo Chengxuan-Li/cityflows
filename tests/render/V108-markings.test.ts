@@ -5,8 +5,14 @@
 // TASK-104: appended lot aisles and their junction mouths; T49 proves main hashes with aisles removed.
 import { vehicleJson } from '../vehicle-json';
 import { cityHeights } from '../../src/render3d/heights';
-import { goreTriangles, triangleHeight, buildMarkings } from '../../src/render3d/markings';
+import {
+  goreTriangles,
+  triangleHeight,
+  buildMarkings,
+  type GoreTriangle,
+} from '../../src/render3d/markings';
 import { laneEdges } from '../../src/network/lanes';
+import type { Vec2 } from '../../src/geo/vec2';
 import { booleanOpD, ClipType, FillRule, areaD } from 'clipper2-ts';
 import type { Graphics } from 'pixi.js';
 import { buildLine, GraphicsContext } from 'pixi.js';
@@ -554,9 +560,21 @@ test.each(tierCities(['sindelfingen', 'munich'] as const))(
             !pointInPolygon(p, boundary, 0)
           )
             continue;
-          const triangle = triangles.find((t) =>
-            pointInPolygon(p, [...t.points, t.points[0]!], 0.0002),
-          );
+          // The piece the point lies deepest in: a sliver along the boundary that it only touches
+          // within the tolerance extends its plane steeply past its edge.
+          const depth = (t: GoreTriangle) => {
+            const [a, b, c] = t.points;
+            const area = (u: Vec2, v: Vec2, w: Vec2) =>
+              (v.x - u.x) * (w.y - u.y) - (w.x - u.x) * (v.y - u.y);
+            const whole = area(a, b, c);
+            return Math.min(area(p, b, c) / whole, area(a, p, c) / whole, area(a, b, p) / whole);
+          };
+          const triangle = triangles
+            .filter((t) => pointInPolygon(p, [...t.points, t.points[0]!], 0.0002))
+            .reduce<GoreTriangle | undefined>(
+              (a, b) => (a && depth(a) >= depth(b) ? a : b),
+              undefined,
+            );
           if (!triangle) continue;
           const clearance = positions.getY(i) - triangleHeight(triangle, p);
           // Other road paint can touch the gore boundary; only strictly interior points count.
