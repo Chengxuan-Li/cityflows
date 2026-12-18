@@ -949,3 +949,82 @@ known T523-anticipation failures before it).
   the camera micro before it gets there (a wider ring, as the queue ring now), so the jam is built
   when it arrives; (d) phase 2b's calibration work, which may shrink the warm-up's -17 %.
 - Edits with cells (`patch` throws): phase 5. Bus records: buses stay in the lanes.
+
+### 14.1 Phase 3b: after the drain (2026-12-18)
+
+On 6263d598 (phase 3 merged with phase 2b's fitted exits and queue discharge) the six hash places are
+identical to the baseline above, and `npm run check` fails only T523 grid5x5 and town (3,393 passed).
+Commits on `claude/traffic-cells-p3`: c941a621 (option (b)), cef5afc1 (option (c), off by default),
+and this note. The runs below use a copy of the tree frozen at each commit (the merge for the first
+table), so edits in the worktree could not reach a run under way. The machine was quieter than for
+section 14, so walls are lower.
+
+**Conservation** (the merge, (b) and (c)): still exact.
+
+| run | focus changes | hand-backs | most records waiting for room | census differences | cars held twice | trips failed |
+|---|---|---|---|---|---|---|
+| region, path O, S, O, seeds 1, 2, 3 | 2 each | 2,653, 2,579, 2,623 | 40, 50, 22 | 0 | 0 | 0 |
+| region, a random view every 45 s, seed 1 | 99 (191 tier changes) | 50,581 | 211 | 0 | 0 | 0 |
+| region, warm-up to 08:00 then O, seed 1 | 1 | 3,250 | 62 | (minute checks) | 0 | 0 |
+| (b): region, path, seeds 1, 2, 3 | 2 each | 2,654, 2,580, 2,623 | 39, 50, 22 | 0 | 0 | 0 |
+| (b): region, warm-up to 08:00 then O, seed 1 | 1 | 3,312 | 62 | (minute checks) | 0 | 0 |
+| (c): region, pan S to O, lookahead 0, seeds 1, 2, 3 | 10 each (8 tier changes) | 2,983, 3,107, 3,011 | 11, 19, 10 | 0 | 0 | 0 |
+| (c): region, pan S to O, lookahead 1, seeds 1, 2, 3 | 10 each (8 tier changes) | 3,119, 3,171, 3,125 | 27, 19, 25 | 0 | 0 | 0 |
+
+**Settling** (references again with the drain, seeds 1 to 3, 07:00 to 08:15; the rule as in section
+14):
+
+| change | seed 1 | seed 2 | seed 3 | minutes from the 6th passing |
+|---|---|---|---|---|
+| O to S at 07:30 | 1 min | 1 min | 1 min | 15/15 each |
+| S to O at 07:50 | not in 25 min | not in 25 min | not in 25 min | 0/20 each |
+| warm-up to 08:00, then O | not in 15 min | | | 0/10 |
+| (b): S to O at 07:50 | not in 25 min | not in 25 min | not in 25 min | 0/20 each |
+| (b): warm-up to 08:00, then O | not in 15 min | | | 0/10 |
+| (c): pan S to O 07:55 to 08:00, lookahead 0 | not in 15 min | not in 15 min | not in 15 min | 0/10 each |
+| (c): the same, lookahead 1 | not in 15 min | not in 15 min | not in 15 min | 0/10 each |
+
+The suburb still passes at once; the old town now fails every minute (in section 14 it passed 11 to 17
+of 20). The drain narrowed the references' spread (the band) and the old town still comes back short:
+at the change its cells hold 1,769, 1,678 and 1,643 cars against 1,906, 1,813 and 1,733 in the
+references (-7, -7, -5 %), in the first minute 193 to 213 queue against 312 to 449 and 14 to 25 % more
+cars pass, and from then on fewer pass than in the references, so the gap grows (2,127 against 2,714
+at 08:00, -22 %, seed 1) and is -21 % at 08:06. After the warm-up it is -23 % (2,443 against
+3,178 at 08:06).
+
+**Option (b)** (c941a621): a record in its exit's FIFO or past its due time comes back standing at its
+exit road's end, these first and in FIFO order, so each road's queue keeps its front; the rest as
+before. It changes nothing measurable: when the camera comes back only 25 to 44 records wait at exits
+in the whole region (14 to 26 when it leaves), against 300 to 450 cars queued in the old town's
+cells in the micro reference. The cell model's delay is in g (the records go on
+slowly), not in its exits' FIFOs, so there is no queue to hand back; its old town also holds 5 to 7 %
+too few cars. Kept: it costs nothing and puts the few standing records where they stand.
+
+**Option (c)** (cef5afc1): `CellParams.lookahead` k (default 0). When the focus moves by no more than
+it is wide (a pan, not a jump), the focus moved on by k times that move joins the dwell union for
+`dwellS`, so the cells the camera is heading for turn micro before it arrives. A jump (as the path
+above) gets nothing; measured on a pan instead: the focus at S from 07:00, then from 07:55 a new
+focus every 30 s along the line to O (10 steps of 566 m), O at 08:00, judged from 08:00 against the O
+references.
+
+| | lookahead 0 | lookahead 1 |
+|---|---|---|
+| settling from 08:00 (seeds 1, 2, 3) | none in 15 min | none in 15 min |
+| the old town's cars on lanes at 08:00 (seed 1, 2, 3; reference 2,581, 2,522, 2,474) | 937, 895, 883 | 1,538, 1,500, 1,479 |
+| its cars in all tiers at 08:00 (reference 2,714, 2,660, 2,612) | 2,194, 2,245, 2,163 | 2,178, 2,225, 2,142 |
+| most micro cells during the pan | 39 | 41 |
+| x over 07:55 to 08:00 (seeds 1, 2, 3) | 9.4, 8.8, 9.2 | 9.1, 8.7, 8.6 |
+| x over 08:00 to 08:05 | 8.9, 9.3, 8.8 | 9.6, 9.3, 9.1 |
+
+The lookahead turns more of the old town micro before the camera arrives (1,500 cars on its lanes
+at 08:00 against 900) at about 4 % of x over the pan (8.8 against 9.1 on average; two runs shared the machine,
+so a few per cent is within the noise), but the old town is just as short (-16 to -20 % at 08:00
+either way) and does not settle: it starts micro from the same short cell tier, only sooner. Kept off by
+default.
+
+**Left.** Neither (b) nor (c) brings the old town within 5 minutes. What decides it is the cell
+tier's own old town: 5 to 7 % short when the camera arrives, with its delay spread over its records
+instead of standing in queues, so the micro old town handed back drains and then fills more slowly
+than one that was micro all along. Ways on: the cell model's g for jammed cells (phase 2c's fit), a
+per-road share of the cell's delay that the hand-back turns into standing queues, or judging
+settling on cells that are not jammed and accepting a longer settling where they are.
