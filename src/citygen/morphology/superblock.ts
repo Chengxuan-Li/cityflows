@@ -37,6 +37,7 @@ import {
   type EstateSpec,
 } from './estate';
 import { namer, ROLES } from './network';
+import { themed } from './style';
 import type {
   Block,
   BuildingRole,
@@ -1037,18 +1038,11 @@ export const superblock: Morphology = {
     apartments: {
       tags: {
         building: { apartments: 7, residential: 3 },
-        'roof:shape': { flat: 9, '-': 1 },
-        'roof:material': { '-': 6, roof_tiles: 2, gravel: 1 },
-        'roof:colour': { '-': 6, '#b46a4c': 2, '#8f8a82': 1 },
-        'building:material': { plaster: 5, stone: 3, brick: 1 },
-        'building:colour': {
-          '-': 2,
-          '#d9c3a0': 3,
-          '#e6d8bf': 3,
-          '#c9a27e': 2,
-          '#b98a6a': 1,
-          '#efe4d0': 2,
-        },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [5, 8],
       built: [1870, 1935],
@@ -1069,10 +1063,10 @@ export const superblock: Morphology = {
       tags: {
         building: { apartments: 9, residential: 1 },
         'roof:shape': { flat: 1 },
-        'roof:material': { '-': 6, concrete: 2, asphalt: 2 },
-        'roof:colour': { '-': 6, '#6f6f6f': 2 },
-        'building:material': { concrete: 6, brick: 3, plaster: 1 },
-        'building:colour': { '-': 2, '#c9c5bd': 3, '#d8d2c4': 3, '#b9b2a6': 2, '#e2dccd': 2 },
+        'roof:material': { '-': 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [4, 5],
       built: [1960, 1990],
@@ -1152,3 +1146,13 @@ export const superblock: Morphology = {
     greenery: ['park', 'courtyard', 'street-trees', 'yard-trees'],
   },
 };
+
+// TASK-572: the superilla's blocks are the Eixample's, the microdistrict's slabs Soviet panel
+// housing; workshops, garages and schools keep the Model city's own look.
+themed(superblock.styles, (role, p) =>
+  role === 'slab' || (role === 'apartments' && p.variant === 1)
+    ? 'microdistrict'
+    : role === 'apartments'
+      ? 'eixample'
+      : undefined,
+);

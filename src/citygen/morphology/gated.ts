@@ -27,6 +27,7 @@ import {
   type EstateSpec,
 } from './estate';
 import { ROLES } from './network';
+import { themed } from './style';
 import type { Block, Context, Morphology, Plot, StreetRole, Zoning } from './types';
 
 /**
@@ -820,17 +821,10 @@ export const gated: Morphology = {
       tags: {
         building: { apartments: 8, residential: 2 },
         'roof:shape': { flat: 9, '-': 1 },
-        'roof:material': { '-': 6, concrete: 2, roof_tiles: 1 },
-        'roof:colour': { '-': 6, '#8a8a8a': 2, '#9c5a43': 1 },
-        'building:material': { plaster: 5, concrete: 3, tiles: 2, glass: 1 },
-        'building:colour': {
-          '-': 2,
-          '#efe9dc': 3,
-          '#e3d3b8': 3,
-          '#d9c9b0': 2,
-          '#c7cdd3': 1,
-          '#e8c9a8': 1,
-        },
+        'roof:material': { '-': 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [11, 18],
       built: [1998, 2022],
@@ -921,3 +915,15 @@ export const gated: Morphology = {
     greenery: ['courtyard', 'street-trees', 'yard-trees'],
   },
 };
+
+// TASK-572: the HDB precinct (a ring of blocks), the xiaoqu (street-front shops or an enclosed
+// estate) and the condominium (neither) each draw their own theme on their apartment blocks.
+themed(gated.styles, (role, p) =>
+  role !== 'apartments'
+    ? undefined
+    : p.ring === 1
+      ? 'hdb'
+      : p.shops === 1 || p.enclosed === 1
+        ? 'xiaoqu'
+        : 'condo',
+);
