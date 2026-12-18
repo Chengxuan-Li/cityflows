@@ -2464,8 +2464,12 @@ function createRun({
             (model.gone(id, timeS) - model.passedS[id]!) / Math.max(roadFreeFlowS[road]!, 1e-9),
           ),
         );
-    // A record never stands on its route's first road, so a movement led onto this one.
-    const entry = compiled.movements[route.movements[step - 1]!]!.toLane;
+    // The lane a movement led it onto; a record rerouted at its exit (`reconsiderAtExit`) stands
+    // on its new route's first road, at that road's end: the lane it leaves from.
+    const entry =
+      step > 0
+        ? compiled.movements[route.movements[step - 1]!]!.toLane
+        : compiled.movements[route.movements[step]!]!.fromLane;
     if (drivesQueued(id, road, step)) {
       const room = queueRoom(id, road, step);
       model.leave(id);
