@@ -28,9 +28,13 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
   // Open addressing on the truncated components; a slot holds a kept vertex's number + 1.
   let capacity = 1 << Math.max(4, Math.ceil(Math.log2(vertexCount * 2 + 1)));
   let slots = new Int32Array(capacity);
-  const keys = new Float64Array(Math.max(1, vertexCount) * width);
-  const sourceIndices: number[] = [];
-  const newIndices: number[] = [];
+  // The kept vertices' keys, grown as they are kept: sized for every vertex up front, they took
+  // hundreds of megabytes on a terrain city's ground and paint, most of it never used.
+  let keys = new Float64Array(Math.max(1, Math.min(vertexCount, 1 << 16)) * width);
+  // Typed, outside the JS heap: the terrain's meshes run to millions of vertices.
+  const sourceIndices = new Uint32Array(vertexCount);
+  const newIndices = new Uint32Array(vertexCount);
+  let unique = 0;
   const hashOf = (k: Float64Array, offset: number) => {
     let h = 0x811c9dc5;
     for (let j = 0; j < width; j++) {
@@ -65,14 +69,19 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
       }
     }
     if (found >= 0) {
-      newIndices.push(found);
+      newIndices[i] = found;
       continue;
     }
-    const next = sourceIndices.length;
+    const next = unique++;
+    if (unique * width > keys.length) {
+      const grown = new Float64Array(keys.length * 2);
+      grown.set(keys);
+      keys = grown;
+    }
     keys.set(key, next * width);
     slots[slot] = next + 1;
-    sourceIndices.push(index);
-    newIndices.push(next);
+    sourceIndices[next] = index;
+    newIndices[i] = next;
     if ((next + 1) * 2 > capacity) {
       // Grow and rehash the kept vertices.
       capacity *= 2;
@@ -96,9 +105,9 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
   ][]) {
     const { array, itemSize } = attribute;
     const remapped = new (array.constructor as new (length: number) => typeof array)(
-      sourceIndices.length * itemSize,
+      unique * itemSize,
     );
-    for (let i = 0; i < sourceIndices.length; i++)
+    for (let i = 0; i < unique; i++)
       for (let j = 0; j < itemSize; j++)
         remapped[i * itemSize + j] = array[sourceIndices[i]! * itemSize + j]!;
     const copy = new BufferAttribute(remapped, itemSize, attribute.normalized);
@@ -107,7 +116,10 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
     copy.gpuType = attribute.gpuType;
     result.setAttribute(name, copy);
   }
-  result.setIndex(newIndices);
+  // As `setIndex` would make of a number[]: 16-bit while every index fits below 65535.
+  result.setIndex(
+    new BufferAttribute(unique > 65535 ? newIndices : Uint16Array.from(newIndices), 1),
+  );
   return result;
 }
 
@@ -215,6 +227,17 @@ export class Floats {
     }
     for (const value of values) this.data[this.length++] = value;
     return this.length;
+  }
+  /** Adds another list's values after these. */
+  append(other: Floats) {
+    const need = this.length + other.length;
+    if (need > this.data.length) {
+      const grown = new Float32Array(need);
+      grown.set(this.data.subarray(0, this.length));
+      this.data = grown;
+    }
+    this.data.set(other.data.subarray(0, other.length), this.length);
+    this.length = need;
   }
   /** The values, in an array of their own length. */
   array() {

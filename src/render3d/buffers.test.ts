@@ -37,6 +37,24 @@ describe('mergeVertices', () => {
   });
 });
 
+describe('mergeVertices past 65,535 kept vertices', () => {
+  test('keeps a 32-bit index and every key, as three does', () => {
+    const positions: number[] = [];
+    for (let i = 0; i < 70_000; i++) positions.push(i % 300, 0, Math.floor(i / 300), i % 300, 0, 0);
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+    const expected = threeMergeVertices(geometry),
+      actual = mergeVertices(geometry);
+    expect(actual.getAttribute('position').count).toBeGreaterThan(65_535);
+    expect(actual.getIndex()!.array.constructor).toBe(Uint32Array);
+    expect(actual.getIndex()!.array.constructor).toBe(expected.getIndex()!.array.constructor);
+    expect(Array.from(actual.getIndex()!.array)).toEqual(Array.from(expected.getIndex()!.array));
+    expect(Array.from(actual.getAttribute('position').array)).toEqual(
+      Array.from(expected.getAttribute('position').array),
+    );
+  });
+});
+
 describe('computeVertexNormals', () => {
   test('matches three for triangle soup and for indexed geometry with repeated corners', () => {
     let seed = 11;
