@@ -384,12 +384,12 @@ const result = {
   minuteWallMs: binWall.map((ms) => Math.round(ms)),
   completed: final.trips.completed,
   failed: final.trips.failed,
-  failedByReason: final.trips.failedByReason,
+  failedByReason: final.failedByReason,
   cells: engine.cellCounts(),
   minutes,
 };
 log(
-  `done: completed ${final.trips.completed} failed ${final.trips.failed} ${JSON.stringify(final.trips.failedByReason)}, ${changes.length} focus changes, ${failures.length} failures${failures.length ? ': ' + failures.slice(0, 10).join('; ') : ''}`,
+  `done: completed ${final.trips.completed} failed ${final.trips.failed} ${JSON.stringify(final.failedByReason)}, ${changes.length} focus changes, ${failures.length} failures${failures.length ? ': ' + failures.slice(0, 10).join('; ') : ''}`,
 );
 if (out) writeFileSync(out, JSON.stringify(result));
 process.exit(0);
