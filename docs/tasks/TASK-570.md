@@ -188,7 +188,9 @@ A theme is data plus an optional geometry hook.
    - in the lab (`?lab=generation`, Model city);
    - with `dev/reference/capture.ts --generated <morphology>:1 --refs <its references>
      --only oblique,street`;
-   - judged with `npm run judge -- --series <dir> --morphology <id> --rubric facade --runs 1`.
+   - judged against its written description:
+     `npm run judge -- --series <dir> --morphology <id> --rubric facade --describe <theme id>
+     --describe <a control's id> --runs 1`.
 
 ## Haussmann (group A, worked example)
 
@@ -226,6 +228,34 @@ image is stored anywhere in the repo):
     town is "uniformly pale stone with balconies, mansards and dormers" and the reference is
     not. So a facade judge against these references measures distance from the renderer's
     guess, not from Paris (owner question 5).
+- **Judge against a written description** (lead, 2026-12-18; owner question 5's default).
+  - `npm run judge -- --rubric facade --describe <id or file> [--describe ...]` scores the
+    morphology's generated series (oblique and street views only) against
+    `bench/judge/places/<id>.txt`. It uses `bench/judge/brief-describe.txt`, the same nine
+    dimensions, scored 1 (contradicts) to 5 (matches), plus mismatches stated as rules.
+  - No rendered reference and no image of the place.
+  - A description file is the text the judge reads, then a line `---`, then its sources, which
+    stay out of the prompt.
+  - The first `--describe` is the theme's own. Any further one is a control and must score
+    clearly lower, which shows the judge reads the description.
+  - Code: `bench/judge/describe.ts`. Tests: `tests/bench/judge-describe.test.ts`.
+  - Haussmann, seed 1, one run each (gpt-6.3-astra, medium):
+
+    | Town | Own description (Haussmann) | Control (Tokyo) |
+    | --- | --- | --- |
+    | before (main) | 2.56 | 1.89 |
+    | after | **3.56** | 1.33 |
+
+    After, the dimensions score: wallFinish 5, windows 4, balconies 4, character 4, and 3 for
+    the rest.
+  - The remaining mismatches, for group A:
+    - flat roofs where mansards are expected;
+    - the entresol not read as its own row;
+    - no distinct carriage door;
+    - the noble floor too little distinguished;
+    - plain consoles;
+    - a green strip between the shops and the pavement, which comes from the generator, not
+      the theme.
 - **Frame time.**
   - `bench/model-city-fx.ts` opens a generated town as `gen-<morphology>-<seed>-<size>-<themes|plain>`.
   - The same 1,000 m Haussmann town, timed with themes on and off (Model city, Balanced,
@@ -271,6 +301,15 @@ image is stored anywhere in the repo):
 > - Prefer several sources over one photo, and note the place each one shows.
 > - Keep it proportionate: a few minutes per theme.
 >
+> **First, the descriptions.** Before any theme code, write each theme's description of its
+> place in `bench/judge/places/<theme id>.txt`. The description says what the buildings are:
+> walls, storeys, windows, street storey, ornament, balconies, roofs, roof objects, and what
+> stands round the buildings. Follow it with a line `---` and the sources, with the place each
+> one shows. The description is what the judge scores your theme against, so write it from the
+> sources, not from your theme. Commit it before the theme. `places/haussmann.txt` is the
+> example. `places/tokyo.txt` is a short control for group D to extend into `tokyo` and
+> `machiya`.
+>
 > **Checklist per theme.**
 > 1. Wall material and 3-6 colours, plus half-timbering if any.
 > 2. Street storey: height, levels spanned, shop (unit, glazing, fascia, frame, arches) and base
@@ -286,8 +325,11 @@ image is stored anywhere in the repo):
 >    `themeDetailM` (`building.distanceM`). Count the instances in a 1,000 m town (the canvas's
 >    `data-style-extras` `themes`) and keep them bounded: Haussmann's are about 71,000.
 > 9. The morphology's `themed(...)` line, and its style table consistent with the palette.
-> 10. Before/after street and oblique captures next to the references; one facade judge run per
->     reference, before and after; frame time with `gen-<m>-1-1000-themes` against `-plain`.
+> 10. Before/after street and oblique captures (`capture.ts --generated <m>:1 --refs none
+>     --only oblique,street`). One description-judge run before and after
+>     (`--rubric facade --describe <theme> --describe <another group's place>`): the own
+>     description should score higher after, and the control clearly lower than the own. Frame
+>     time with `gen-<m>-1-1000-themes` against `-plain`.
 > 11. Real cities unchanged: test:city hashes and the screenshot e2e.
 > 12. Light tiers, `npm run check`, and a PR that ends with the parameter table and its sources.
 
@@ -302,11 +344,12 @@ image is stored anywhere in the repo):
 3. **Theme ids.** The ids are the lab's own, not real OSM `building:architecture` values, so no
    real map collides. *Default: keep.* If real cities ever opt in, map real values onto ids
    then.
-4. **Haussmann railings.** The continuous balconies are geometry within 400 m (rails and
-   balusters every 0.3 m). Beyond that, the balcony line shows only as a shadowed band.
-   *Default: keep.* Coarsen the balusters if the frame time asks for it.
+4. **Haussmann railings.** Balusters every 0.3 m within 150 m of the target, and a dark screen
+   out to 400 m. *Default: keep.*
 5. **References for the facade judge.** The rendered references do not show real facades.
    *Default: a reference-free facade rubric*, which scores a town against the written, sourced
-   description of its place (the parameter table above). The alternative is real photos shown
-   to the judge at run time from outside the repo, which needs the owner's word under the image
-   rule.
+   description of its place. The alternative is real photos shown to the judge at run time
+   from outside the repo, which needs the owner's word under the image rule.
+
+The lead took all five defaults on 2026-12-18. The description judge (question 5) is built: see
+Validation.

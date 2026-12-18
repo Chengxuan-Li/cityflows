@@ -14,6 +14,12 @@ import {
   summarize,
   summaryMarkdown,
 } from './judge/judge';
+import {
+  describeSummaryMarkdown,
+  judgeDescribed,
+  readDescription,
+  type DescribeVerdict,
+} from './judge/describe';
 
 // TASK-563: the blind judge. Never run in CI: every pair costs Codex sessions.
 //   npm run judge -- --series <dir> --morphology <id> [--generated 3] [--runs 3] [--out <dir>]
@@ -21,7 +27,10 @@ import {
 // Options: --seed (A/B assignment, default 1), --model (gpt-6.3-astra), --effort (medium),
 // --codex <path to codex.exe>, --timeout <s per run, 900>, --fresh (ask again where answered),
 // --rubric facade (TASK-570: the buildings' facades and roofs only, brief-facade.txt, from the 3D
-// views; its runs and summaries go to <out>/facade unless --out says otherwise).
+// views; its runs and summaries go to <out>/facade unless --out says otherwise),
+// --describe <id or file> [--describe ...] (TASK-570, with --rubric facade: the morphology's
+// generated series against written descriptions, bench/judge/places/<id>.txt, instead of rendered
+// references; the first is the theme's own, the others controls; to <out>/describe).
 const { values } = parseArgs({
   options: {
     series: { type: 'string' },
@@ -38,12 +47,52 @@ const { values } = parseArgs({
     timeout: { type: 'string', default: '900' },
     fresh: { type: 'boolean', default: false },
     rubric: { type: 'string', default: 'morphology' },
+    describe: { type: 'string', multiple: true },
   },
 });
 if (!values.series || (!values.morphology && !values.pair))
   throw new Error('Expected --series <dir> and --morphology <id> or --pair <id>,<id>');
 const root = resolve(values.series);
 const series = readSeries(root);
+if (values.describe) {
+  if (values.rubric !== 'facade') throw new Error('--describe goes with --rubric facade');
+  if (!values.morphology) throw new Error('--describe needs --morphology <id>');
+  const descriptions = values.describe.map(readDescription);
+  const towns = series
+    .filter((s) => s.kind === 'generated' && s.morphology === values.morphology)
+    .sort((a, b) => (a.seed ?? 0) - (b.seed ?? 0) || (a.id < b.id ? -1 : 1))
+    .slice(0, Number(values.generated));
+  if (!towns.length) throw new Error(`No generated ${values.morphology} series in ${root}`);
+  const out = resolve(values.out ?? join(root, '..', 'judge', 'describe'));
+  mkdirSync(out, { recursive: true });
+  const ask = codexAsk({
+    bin: values.codex,
+    model: values.model,
+    effort: values.effort,
+    timeoutS: Number(values.timeout),
+  });
+  const brief = readFileSync(new URL('./judge/brief-describe.txt', import.meta.url), 'utf8');
+  const verdicts: { verdict: DescribeVerdict; path: string }[] = [];
+  for (const town of towns)
+    for (const description of descriptions)
+      verdicts.push(
+        await judgeDescribed(town, description, {
+          out,
+          runs: Number(values.runs),
+          brief,
+          model: values.model,
+          effort: values.effort,
+          ask,
+          fresh: values.fresh,
+          log: (line) => console.info(line),
+        }),
+      );
+  const name = values.name ?? values.morphology;
+  writeFileSync(join(out, `summary-${name}.json`), JSON.stringify(verdicts, null, 2));
+  writeFileSync(join(out, `summary-${name}.md`), describeSummaryMarkdown(name, verdicts));
+  console.info(`Summary: ${join(out, `summary-${name}.md`)}`);
+  process.exit(0);
+}
 const byId = new Map(series.map((s) => [s.id, s]));
 const pairs = values.pair
   ? values.pair.map((p) => {
