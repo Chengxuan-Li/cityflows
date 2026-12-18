@@ -283,6 +283,12 @@ const IMPORTER_USE: Record<string, string> = {
   industrial: 'industrial',
   warehouse: 'industrial',
 };
+/** The importer's people or jobs a m² of land with no footprint on it (0.35 built over x its
+ * levels by use / m² a person: importers/osm/buildings.ts). */
+const LAND_PER_M2: Partial<Record<string, number>> = {
+  residential: (0.35 * 4) / 45,
+  retail: (0.35 * 1) / 45,
+};
 /** The importer's land use of a block's lot (`generatedXml`): a shop block is retail land. */
 const LAND_USE: Partial<Record<string, string>> = {
   commercial: 'retail',
@@ -307,6 +313,13 @@ export function importerPlaces(layout: Layout): Point[] {
     .sort((a, b) => signedArea(a) - signedArea(b));
   const plots = new Map(layout.plots.map((p) => [p.id, p]));
   const centres = new Map<string, { x: number; y: number; w: number }>();
+  const add = (use: string, c: Point, w: number, block: number) => {
+    const at = blocks.findIndex((ring) => inside(c, ring));
+    const key = `${use}|${at >= 0 ? `b${at}` : `p${block}`}`;
+    const acc = centres.get(key) ?? { x: 0, y: 0, w: 0 };
+    centres.set(key, { x: acc.x + c.x * w, y: acc.y + c.y * w, w: acc.w + w });
+  };
+  const used: Point[] = [];
   for (const b of layout.buildings) {
     const plot = plots.get(b.plot);
     if (!plot) continue;
@@ -316,12 +329,19 @@ export function importerPlaces(layout: Layout): Point[] {
     const use = value === 'yes' ? (land ?? 'residential') : IMPORTER_USE[value];
     if (!use) continue;
     const levels = Number(tags.find(([k]) => k === 'building:levels')?.[1] ?? 1) || 1;
-    const c = centroid(b.ring),
-      w = signedArea(b.ring) * levels;
-    const at = blocks.findIndex((ring) => inside(c, ring));
-    const key = `${use}|${at >= 0 ? `b${at}` : `p${plot.block}`}`;
-    const acc = centres.get(key) ?? { x: 0, y: 0, w: 0 };
-    centres.set(key, { x: acc.x + c.x * w, y: acc.y + c.y * w, w: acc.w + w });
+    const c = centroid(b.ring);
+    used.push(c);
+    add(use, c, signedArea(b.ring) * levels, plot.block);
+  }
+  // The importer's land with no footprint of a use on it (a block of schools) is demand of the
+  // land's use, its area 35 % built over at the use's levels; under half a person or job, as a
+  // sliver of a lot, it makes no place (TASK-568).
+  for (const [i, block] of layout.blocks.entries()) {
+    const use = block.lot ? LAND_USE[block.use] : undefined;
+    if (!use || used.some((c) => inside(c, block.lot!))) continue;
+    const area = signedArea(block.lot!);
+    if (area * LAND_PER_M2[use]! < 0.5) continue;
+    add(use, centroid(block.lot!), area * 0.35, i);
   }
   return [...centres.values()].map(({ x, y, w }) => ({ x: x / w, y: y / w }));
 }

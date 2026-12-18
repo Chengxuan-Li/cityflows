@@ -959,103 +959,82 @@
   "japanese": {
     "block.areaM2.p50": {
       "lo": 2784.2184,
-      "hi": 12549.2713,
-      "refs": { "tokyo-suginami": 3480.273, "kyoto-nishijin": 10039.417 }
+      "hi": 4350.3413,
+      "refs": { "tokyo-suginami": 3480.273 }
     },
-    "block.compactness.p50": {
-      "lo": 0.429,
-      "hi": 0.776,
-      "refs": { "tokyo-suginami": 0.676, "kyoto-nishijin": 0.529 }
-    },
+    "block.compactness.p50": { "lo": 0.576, "hi": 0.776, "refs": { "tokyo-suginami": 0.676 } },
     "street.blockLengthKmPerKm2": {
-      "lo": 14.0272,
+      "lo": 19.4152,
       "hi": 30.3363,
-      "refs": { "tokyo-suginami": 24.269, "kyoto-nishijin": 17.534 }
+      "refs": { "tokyo-suginami": 24.269 }
     },
-    "junction.perKm2": {
-      "lo": 57.544,
-      "hi": 259.0875,
-      "refs": { "tokyo-suginami": 207.27, "kyoto-nishijin": 71.93 }
-    },
-    "junction.deadEndShare": {
-      "lo": 0,
-      "hi": 0.2746,
-      "refs": { "tokyo-suginami": 0.1746, "kyoto-nishijin": 0.0526 }
-    },
-    "junction.fourWayShare": {
-      "lo": 0,
-      "hi": 0.4889,
-      "refs": { "tokyo-suginami": 0.0962, "kyoto-nishijin": 0.3889 }
-    },
-    "street.orientationOrder": {
-      "lo": 0.1968,
-      "hi": 1,
-      "refs": { "tokyo-suginami": 0.2968, "kyoto-nishijin": 0.9564 }
-    },
-    "plot.areaM2.p50": {
-      "lo": 112.3256,
-      "hi": 220.2525,
-      "refs": { "tokyo-suginami": 176.202, "kyoto-nishijin": 140.407 }
-    },
-    "plot.frontageM.p50": {
-      "lo": 9.8488,
-      "hi": 18.4013,
-      "refs": { "tokyo-suginami": 14.721, "kyoto-nishijin": 12.311 }
-    },
-    "plot.depthM.p50": {
-      "lo": 10.4592,
-      "hi": 20.8263,
-      "refs": { "tokyo-suginami": 13.074, "kyoto-nishijin": 16.661 }
-    },
-    "plot.coverage.p50": {
-      "lo": 0.286,
-      "hi": 0.616,
-      "refs": { "tokyo-suginami": 0.386, "kyoto-nishijin": 0.516 }
-    },
+    "junction.perKm2": { "lo": 165.816, "hi": 259.0875, "refs": { "tokyo-suginami": 207.27 } },
+    "junction.deadEndShare": { "lo": 0.0746, "hi": 0.2746, "refs": { "tokyo-suginami": 0.1746 } },
+    "junction.fourWayShare": { "lo": 0, "hi": 0.1962, "refs": { "tokyo-suginami": 0.0962 } },
+    "street.orientationOrder": { "lo": 0.1968, "hi": 0.3968, "refs": { "tokyo-suginami": 0.2968 } },
+    "plot.areaM2.p50": { "lo": 140.9616, "hi": 220.2525, "refs": { "tokyo-suginami": 176.202 } },
+    "plot.frontageM.p50": { "lo": 11.7768, "hi": 18.4013, "refs": { "tokyo-suginami": 14.721 } },
+    "plot.depthM.p50": { "lo": 10.4592, "hi": 16.3425, "refs": { "tokyo-suginami": 13.074 } },
+    "plot.coverage.p50": { "lo": 0.286, "hi": 0.486, "refs": { "tokyo-suginami": 0.386 } },
     "building.footprintM2.p50": {
-      "lo": 45.3008,
+      "lo": 45.6088,
       "hi": 71.2638,
-      "refs": { "tokyo-suginami": 57.011, "kyoto-nishijin": 56.626 }
+      "refs": { "tokyo-suginami": 57.011 }
     },
-    "building.shortSideM.p50": {
-      "lo": 4.3744,
-      "hi": 7.9138,
-      "refs": { "tokyo-suginami": 6.331, "kyoto-nishijin": 5.468 }
-    },
-    "building.groundCoverage": {
-      "lo": 0.2808,
-      "hi": 0.5504,
-      "refs": { "tokyo-suginami": 0.3808, "kyoto-nishijin": 0.4504 }
-    },
-    "building.attachedShare": {
-      "lo": 0,
-      "hi": 0.5274,
-      "refs": { "tokyo-suginami": 0.0236, "kyoto-nishijin": 0.4274 }
-    },
-    "block.courtyardBlockShare": {
-      "lo": 0,
-      "hi": 0.1,
-      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 0 }
-    },
+    "building.shortSideM.p50": { "lo": 5.0648, "hi": 7.9138, "refs": { "tokyo-suginami": 6.331 } },
+    "building.groundCoverage": { "lo": 0.2808, "hi": 0.4808, "refs": { "tokyo-suginami": 0.3808 } },
+    "building.attachedShare": { "lo": 0, "hi": 0.1236, "refs": { "tokyo-suginami": 0.0236 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "tokyo-suginami": 0 } },
     "building.streetDistanceM.p50": {
       "lo": 6.264,
-      "hi": 16.1125,
-      "refs": { "tokyo-suginami": 7.83, "kyoto-nishijin": 12.89 }
+      "hi": 9.7875,
+      "refs": { "tokyo-suginami": 7.83 }
     },
-    "parking.areaShare": {
-      "lo": 0,
-      "hi": 0.1569,
-      "refs": { "tokyo-suginami": 0.0052, "kyoto-nishijin": 0.0569 }
-    },
+    "parking.areaShare": { "lo": 0, "hi": 0.1052, "refs": { "tokyo-suginami": 0.0052 } },
     "tree.perKm2": {
       "lo": 0,
-      "hi": 204.75,
-      "refs": { "tokyo-suginami": 0, "kyoto-nishijin": 163.8 }
+      "hi": 0,
+      "refs": { "tokyo-suginami": 0 },
+      "unreliable": "Suginami maps no trees"
     },
-    "green.areaShare": {
-      "lo": 0,
-      "hi": 0.1134,
-      "refs": { "tokyo-suginami": 0.0092, "kyoto-nishijin": 0.0134 }
-    }
+    "green.areaShare": { "lo": 0, "hi": 0.1092, "refs": { "tokyo-suginami": 0.0092 } }
+  },
+  "japanese/kyoto-machiya": {
+    "block.areaM2.p50": {
+      "lo": 8031.5336,
+      "hi": 12549.2713,
+      "refs": { "kyoto-nishijin": 10039.417 }
+    },
+    "block.compactness.p50": { "lo": 0.429, "hi": 0.629, "refs": { "kyoto-nishijin": 0.529 } },
+    "street.blockLengthKmPerKm2": {
+      "lo": 14.0272,
+      "hi": 21.9175,
+      "refs": { "kyoto-nishijin": 17.534 }
+    },
+    "junction.perKm2": { "lo": 57.544, "hi": 89.9125, "refs": { "kyoto-nishijin": 71.93 } },
+    "junction.deadEndShare": { "lo": 0, "hi": 0.1526, "refs": { "kyoto-nishijin": 0.0526 } },
+    "junction.fourWayShare": { "lo": 0.2889, "hi": 0.4889, "refs": { "kyoto-nishijin": 0.3889 } },
+    "street.orientationOrder": { "lo": 0.8564, "hi": 1, "refs": { "kyoto-nishijin": 0.9564 } },
+    "plot.areaM2.p50": { "lo": 112.3256, "hi": 175.5088, "refs": { "kyoto-nishijin": 140.407 } },
+    "plot.frontageM.p50": { "lo": 9.8488, "hi": 15.3888, "refs": { "kyoto-nishijin": 12.311 } },
+    "plot.depthM.p50": { "lo": 13.3288, "hi": 20.8263, "refs": { "kyoto-nishijin": 16.661 } },
+    "plot.coverage.p50": { "lo": 0.416, "hi": 0.616, "refs": { "kyoto-nishijin": 0.516 } },
+    "building.footprintM2.p50": {
+      "lo": 45.3008,
+      "hi": 70.7825,
+      "refs": { "kyoto-nishijin": 56.626 }
+    },
+    "building.shortSideM.p50": { "lo": 4.3744, "hi": 6.835, "refs": { "kyoto-nishijin": 5.468 } },
+    "building.groundCoverage": { "lo": 0.3504, "hi": 0.5504, "refs": { "kyoto-nishijin": 0.4504 } },
+    "building.attachedShare": { "lo": 0.3274, "hi": 0.5274, "refs": { "kyoto-nishijin": 0.4274 } },
+    "block.courtyardBlockShare": { "lo": 0, "hi": 0.1, "refs": { "kyoto-nishijin": 0 } },
+    "building.streetDistanceM.p50": {
+      "lo": 10.312,
+      "hi": 16.1125,
+      "refs": { "kyoto-nishijin": 12.89 }
+    },
+    "parking.areaShare": { "lo": 0, "hi": 0.1569, "refs": { "kyoto-nishijin": 0.0569 } },
+    "tree.perKm2": { "lo": 131.04, "hi": 204.75, "refs": { "kyoto-nishijin": 163.8 } },
+    "green.areaShare": { "lo": 0, "hi": 0.1134, "refs": { "kyoto-nishijin": 0.0134 } }
   }
 }

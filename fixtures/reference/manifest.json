@@ -594,6 +594,7 @@
     {
       "id": "kyoto-nishijin",
       "morphology": "japanese",
+      "targets": "japanese/kyoto-machiya",
       "place": "Nishijin machiya fabric, Kamigyo, Kyoto, Japan",
       "sizeM": 500,
       "bbox": [135.74726, 35.02675, 135.75274, 35.03125],
