@@ -98,6 +98,13 @@ const SCHOOL_M2 = [6000, 16000] as const;
 const TEMPLE_M2 = 2000;
 /** Kyoto's grid: the share of its cross streets offset from band to band (T junctions). */
 const KYOTO_STAGGER = 0.4;
+/**
+ * TASK-569: the share of Kyoto's cross-street segments (one band's) left out, so that two blocks
+ * along a row are one twice as long. Nishijin's blocks vary (tanzaku blocks run on along the
+ * streets past where a cross street would be); a uniform grid of one length reads 104 junctions a
+ * km² at seed 1 against Nishijin's 72 (fingerprint v3).
+ */
+export const KYOTO_LONG_BLOCKS = 0.25;
 
 /** A machiya's small inner garden (tsuboniwa) and service yard behind it, at least. */
 const MACHIYA_YARD_M = 3;
@@ -774,8 +781,11 @@ function kyotoGrid(ctx: Context): Network {
   // One fabric over the whole area, so that its streets run on across the main road.
   const fabric = layout(corners, rule, random);
   const lines: Line[] = [...fixed];
+  // Its own stream, so that the rest of the grid is the same with long blocks or without.
+  const long = ctx.random('long blocks');
   for (const patch of patches(fixed))
-    for (const line of fillPatch(patch.ring, rule, fabric)) lines.push(line);
+    for (const line of fillPatch(patch.ring, rule, fabric))
+      if (line.role !== rule.cross.role || long.next() >= KYOTO_LONG_BLOCKS) lines.push(line);
   // The main road (Imadegawa-dori through Nishijin) is one of the grid's streets, the row nearest
   // the middle third's random point: no street of its own across the grid.
   const v = left(u);
