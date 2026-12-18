@@ -62,6 +62,7 @@ import { footbridgeSize } from './footbridges';
 import { buildingBase, plinthWalls } from './footing';
 import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
+import { slopeCover } from './slopes';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -865,21 +866,7 @@ export function buildContext(
         geometry.translate(0, lowestGround(rings, terrain), 0);
       } else geometry = drape(geometry, terrain, lift);
     }
-    const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
-    // 5 and 6: residential and hard land use (the model city's ground; Standard draws them plain);
-    // 7 (`waterSurface`): open water.
-    const hard = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
-    const surfaceIndex = isWater(feature)
-      ? waterSurface
-      : surface
-        ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
-        : feature.kind === 'area' && feature.class === 'landuse'
-          ? hard.includes(feature.sub ?? '')
-            ? 6
-            : feature.sub === 'residential'
-              ? 5
-              : 0
-          : 0;
+    const surfaceIndex = surfaceOf(feature);
     const p = geometry.getAttribute('position');
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
@@ -928,6 +915,23 @@ export function buildContext(
 const waterSurface = 7;
 const isWater = (feature: ContextFeature) =>
   feature.class === 'water' || feature.class === 'waterway';
+/** Residential land: the model city's lawn where open, paving where built up (style-looks.ts). */
+const residentialSurface = 5;
+const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
+
+/** A context feature's `surfaceIndex`: its grain (`GRAIN_SURFACES`), 5 and 6 for residential and
+ * hard land use (the model city's ground; Standard draws them plain), 7 for open water. */
+function surfaceOf(feature: ContextFeature) {
+  if (isWater(feature)) return waterSurface;
+  const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
+  if (surface) return GRAIN_SURFACES.indexOf(surface) + 1;
+  if (feature.kind !== 'area' || feature.class !== 'landuse') return 0;
+  return hardLanduse.includes(feature.sub ?? '')
+    ? 6
+    : feature.sub === 'residential'
+      ? residentialSurface
+      : 0;
+}
 
 /** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
  * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its
@@ -1059,7 +1063,9 @@ export function buildTerrainGround(
             : feature.kind === 'area'
               ? palette.context[feature.class]
               : style.context[feature.class];
-      return [{ rings, color: new Color(colour), surface: isWater(feature) ? waterSurface : 0 }];
+      // As the flat ground's surfaces, so the lawns and grains are the same on terrain.
+      const surface = surfaceOf(feature);
+      return [{ rings, color: new Color(colour), surface, bank: surface === residentialSurface }];
     });
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
@@ -1080,6 +1086,7 @@ export function buildTerrainGround(
     n = ground.getAttribute('normal');
   const count = ground.index?.count ?? p.count;
   const background = new Color(palette.background);
+  const green = new Color(palette.context.green);
   for (let i = 0; i < count; i += 3) {
     const ids = [0, 1, 2].map((j) => ground.index?.getX(i + j) ?? i + j);
     const vertices = ids.map((j) => ({ x: p.getX(j), y: p.getZ(j), h: p.getY(j) }));
@@ -1107,7 +1114,10 @@ export function buildTerrainGround(
     if (areaD(triangle) < 0) triangle.reverse();
     const whole = triangle;
     let pieces = [triangle];
-    const emit = (paths: Vec2[][], color: Color, covered: boolean, surface = 0) => {
+    // Open ground and residential land on a steep slope turn to wooded bank (slopes.ts), by
+    // each vertex's normal so the edge follows the ground rather than its triangles.
+    const tint = new Color();
+    const emit = (paths: Vec2[][], color: Color, covered: boolean, surface = 0, bank = false) => {
       // The whole triangle, wound as triangulating it would wind it.
       for (const triangle of paths.length === 1 && paths[0] === whole
         ? [[...whole]]
@@ -1116,16 +1126,19 @@ export function buildTerrainGround(
           const u = ((v.x - a.x) * (c.y - a.y) - (v.y - a.y) * (c.x - a.x)) / det;
           const w = ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x)) / det;
           const h = a.h + u * (b.h - a.h) + w * (c.h - a.h);
+          const normal = [0, 1, 2].map(
+            (axis) =>
+              n.getComponent(ids[0]!, axis) * (1 - u - w) +
+              n.getComponent(ids[1]!, axis) * u +
+              n.getComponent(ids[2]!, axis) * w,
+          ) as [number, number, number];
+          tint.copy(color);
+          if (bank) tint.lerp(green, slopeCover(normal[1] / Math.hypot(...normal)));
           for (const target of covered ? [opaque, transparent] : [opaque]) {
             target.positions.push(v.x, h, v.y);
-            target.colors.push(color.r, color.g, color.b);
+            target.colors.push(tint.r, tint.g, tint.b);
             target.surfaces.push(surface);
-            for (let axis = 0; axis < 3; axis++)
-              target.normals.push(
-                n.getComponent(ids[0]!, axis) * (1 - u - w) +
-                  n.getComponent(ids[1]!, axis) * u +
-                  n.getComponent(ids[2]!, axis) * w,
-              );
+            target.normals.push(...normal);
           }
         }
     };
@@ -1140,7 +1153,7 @@ export function buildTerrainGround(
       const area = areas[j]!;
       if (!crossing!.has(j)) {
         if (!prepared.contains(j, centre)) continue;
-        emit(pieces, area.color, true, area.surface);
+        emit(pieces, area.color, true, area.surface, area.bank);
         pieces = [];
         break;
       }
@@ -1150,11 +1163,14 @@ export function buildTerrainGround(
         area.color,
         true,
         area.surface,
+        area.bank,
       );
       pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
     }
-    emit(pieces, background, false);
+    // Open ground draws as residential land does: in the model city a lawn where it is not built
+    // up, as the flat ground's base is (style-looks.ts `openGround`).
+    emit(pieces, background, false, residentialSurface, true);
   }
   const buffer = (data: typeof opaque) => {
     const geometry = new BufferGeometry();

@@ -33,7 +33,7 @@ function areaClass(tag: OsmTags): ContextArea | undefined {
   )
     return 'water';
   if (
-    ['park', 'garden', 'pitch', 'playground'].includes(tag.leisure ?? '') ||
+    ['park', 'garden', 'pitch', 'playground', 'nature_reserve'].includes(tag.leisure ?? '') ||
     [
       'grass',
       'meadow',
@@ -492,7 +492,7 @@ export function importContext(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
       f.class === 'green' &&
-      ['wood', 'forest', 'scrub', 'park'].includes(f.sub ?? ''),
+      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub ?? ''),
   );
   const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {

@@ -163,6 +163,7 @@ export function* groundCoverParts(
         f.sub !== 'pitch' &&
         f.sub !== 'wood' &&
         f.sub !== 'forest' &&
+        f.sub !== 'nature_reserve' &&
         !!f.rings[0],
     )
     .map((f) => {
