@@ -471,6 +471,9 @@ function layoutSnap(
     let reach = Infinity;
     for (const i of index.neighbors(point.x, point.y, 8))
       reach = Math.min(reach, snap(i, point).distance);
+    // TASK-566: a little more, or rounding leaves out the nearest segment, when it runs along an
+    // axis exactly `reach` away, and no segment is found.
+    reach += 1e-6;
     let best: ReturnType<typeof snap> | undefined,
       bestIndex = Infinity;
     for (const i of index.search(
