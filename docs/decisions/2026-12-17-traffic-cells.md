@@ -498,6 +498,29 @@ stop lines (1.5 s) and rail (1.5 s) read the junction groups and signals the pag
 before; the walk (4.4 s) reads the whole compiled city; the trips (1.8 s) could run where the engine
 loads if it were sent the parts of the city they read. None of these was done here.
 
+**A first 3D frame before the walk graph.** Not done: no part of the 3D build that draws anything
+can start before the walk graph without drawing something else. Every part stands on the heights
+(`cityHeightsSteps`), and the heights read the walk graph: a structure's decks are profiled with the
+walk links on it, roads and footways on one deck graph (`profileBridgesSteps`). Profiled with an
+empty walk graph, 33 of Lübeck's 1,533 roads and 12 of its 820 junctions take other heights (51 of
+4,171 and 18 of 2,024 on the region's cell w3-3; none in Sindelfingen). The buildings and land cover
+read it too (an elevator's landings, `elevatorPoints`), as do the rail build (the paving beside the
+platforms) and the tunnels (the sidewalks' widths). The largest part of the build reads none of it:
+the trees' and street furniture's placement (`placeDetailsSteps`, cached by city and source; 6.8 s
+of the build's 20.2 s of samples in the profiled open, whose 3D build took 23.9 s against 16 s
+unprofiled). With an empty walk graph it places the same trees and furniture (Lübeck, Sindelfingen
+and the region's cell w3-3, compared as JSON). Running it before the walk would only move it: the
+page is busy from the compiled city to the end of the 3D build, so the walk, trips and post would
+end later by as much and the build would end when it does now (the engine's load, 9.4 s in its
+worker, ends 6.5 s before the build, so it would not end later either). Nor is anything drawn before
+the session: the 3D view is drawn once the session is set, and nothing may be asked of the view
+between the parts of its build. A first frame before the walk graph would need the heights in two
+passes (the roads' structures first, then those with walk links on them and the tiles they touch
+built again), the elevators, the platforms' paving and the tunnels' sidewalks added after the walk,
+the scene drawable between parts of its build, and the view drawn before the session. Moving the
+walk graph to a worker instead would post it the compiled city (the engine's post of it takes 1.6 s
+on the page) and bring the graph back.
+
 **Seam for phase 2.** The engine still loads the whole compiled city. The plan gives every road, lane
 and movement its whole-city index before any cell is compiled (`laneStart`, `movementStart`), and the
 index holds the road-level graph, so an engine that starts with the global part and the micro cells
