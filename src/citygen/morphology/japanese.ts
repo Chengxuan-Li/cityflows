@@ -62,9 +62,10 @@ import type {
  * short (dead ends), a roji (alley) down a strip now and then. Junctions jog and lanes bend, so no
  * lane runs straight for long (`fieldNet`).
  *
- * Kyoto machiya (a preset; Nishijin): the old city's grid of streets about 120 m apart, the
+ * Kyoto machiya (a preset; Nishijin): the old city's grid of long blocks (about 60 × 200 m), the
  * blocks' insides reached by roji, the street fronts lined with machiya, narrow deep row houses
- * wall to wall, among later detached houses (`kyotoGrid`).
+ * wall to wall with a rear room or storehouse behind their inner garden, among later detached
+ * houses (`kyotoGrid`).
  *
  * Every block is cut into perimeter plots (`parcels.ts`), a deep block's plots into a front house
  * and a flag lot behind it. On them:
@@ -94,6 +95,9 @@ const PENCIL_W_M = 4;
 const SCHOOL_M2 = [6000, 16000] as const;
 /** A quiet block this large (m²) or larger may be a temple's grounds. */
 const TEMPLE_M2 = 2000;
+/** Kyoto's grid: the share of its cross streets offset from band to band (T junctions). */
+const KYOTO_STAGGER = 0.4;
+
 /** A machiya's small inner garden (tsuboniwa) and service yard behind it, at least. */
 const MACHIYA_YARD_M = 3;
 
@@ -177,17 +181,18 @@ export const japanese: Morphology = {
   },
   presets: {
     'Tokyo residential': {},
-    // Nishijin: blocks of about 10,000 m² on a grid 110-120 m each way, machiya 5.5-8 m wide.
+    // Nishijin: long blocks of about 10,000 m² (Hideyoshi's 1590 tanzaku blocks, a street run down
+    // the middle of the old 120 m squares), roji into them, machiya 6-9 m wide and 20 m deep.
     'Kyoto machiya': {
       kyoto: 1,
-      laneSpacing: 112,
-      crossSpacing: 118,
-      alleyShare: 0.5,
+      laneSpacing: 58,
+      crossSpacing: 200,
+      alleyShare: 0.8,
       irregularity: 0.4,
       jog: 1.5,
       machiya: 0.55,
-      frontageMin: 5.5,
-      frontageMax: 8.5,
+      frontageMin: 6,
+      frontageMax: 9,
       plotDepth: 20,
       apartmentShare: 0.2,
       vacantShare: 0.06,
@@ -423,9 +428,10 @@ const MIN_LOT_WIDTH_M = 8;
 const MIN_EDGE_M = 12;
 /**
  * Lot lines from a lane's or an alley's centre: a 4 m road's lots set back 2 m from its centre
- * (Building Standards Act art. 42-2), and half a metre of eaves and gutter; a roji about 3 m wide.
+ * (Building Standards Act art. 42-2), and half a metre of eaves and gutter; a roji about 3 m wide;
+ * a two-way street 8 m between its lot lines (the old city's streets, 4-4.5 ken).
  */
-const NARROW_CLEARANCE: Partial<Record<StreetRole, number>> = { lane: 2.5, alley: 2 };
+const NARROW_CLEARANCE: Partial<Record<StreetRole, number>> = { street: 4, lane: 2.5, alley: 2 };
 const clearanceFor = (role: StreetRole) => NARROW_CLEARANCE[role] ?? ROLES[role].clearance;
 /** The network with the narrow roads' own clearances. */
 function narrow(network: Network): Network {
@@ -741,10 +747,10 @@ function jog(graph: Graph, random: Random, amount: number) {
 }
 
 /**
- * Kyoto's machiya grid (Nishijin): the city's old grid of streets about 120 m apart each way,
- * nearly square and running on across the main road (four-way crossings), the blocks' insides
- * reached by roji, narrow alleys from the street to the middle of the block (a dead end, 45 m or
- * more) or through it; a main road runs north across the area (Horikawa-dori).
+ * Kyoto's machiya grid (Nishijin): one fabric of long blocks over the area, its streets running
+ * on from band to band (four-way crossings) or, `KYOTO_STAGGER` of the time, offset (T junctions);
+ * one of its streets is the main road (Imadegawa-dori). Roji, narrow alleys, run into the blocks
+ * from their streets: through, or stopping a plot depth short of the far street.
  */
 function kyotoGrid(ctx: Context): Network {
   const p = ctx.params;
@@ -760,19 +766,11 @@ function kyotoGrid(ctx: Context): Network {
     fixed: true,
   }));
   const u = direction(random.uniform(-0.02, 0.02));
-  const v = left(u);
-  const x0 = random.uniform(-0.35, 0.35) * size;
-  const main = clipSegment(
-    corners,
-    add(add({ x: 0, y: 0 }, u, x0), v, -size),
-    add(add({ x: 0, y: 0 }, u, x0 + random.uniform(-0.03, 0.03) * size), v, size),
-  )[0];
-  if (main) fixed.push({ points: main, role: 'arterial', name: name(' Dori'), fixed: true });
   const rule: FabricRule = {
     u,
     rowSpacing: p.laneSpacing!,
     crossSpacing: p.crossSpacing!,
-    stagger: 0.15,
+    stagger: KYOTO_STAGGER,
     jitter: 0.1 * irr,
     skew: 0,
     row: { role: 'street', name: () => name(' Dori') },
@@ -783,16 +781,26 @@ function kyotoGrid(ctx: Context): Network {
   const lines: Line[] = [...fixed];
   for (const patch of patches(fixed))
     for (const line of fillPatch(patch.ring, rule, fabric)) lines.push(line);
-  // Roji: from a street into its block, every so often along it.
+  // The main road (Imadegawa-dori through Nishijin) is one of the grid's streets, the row nearest
+  // the middle third's random point: no street of its own across the grid.
+  const v = left(u);
+  const y0 = random.uniform(-0.3, 0.3) * size;
+  const rows = lines.filter((l) => !l.fixed && l.role === 'street');
+  const main = rows.sort(
+    (a, b) => Math.abs(dot(a.points[0]!, v) - y0) - Math.abs(dot(b.points[0]!, v) - y0),
+  )[0];
+  if (main) Object.assign(main, { role: 'arterial', fixed: true });
+  // Roji: from a street into its block every 25-45 m along it, through to the far street or
+  // stopping a plot depth (18-24 m) short of it.
   const bands = [-Infinity, ...fabric.rows, Infinity];
   for (let k = 1; k + 2 < bands.length; k++) {
     const lo = bands[k]!,
       hi = bands[k + 1]!;
-    for (let a = -size / 2 + random.uniform(10, 40); a < size / 2; a += random.uniform(25, 60)) {
+    for (let a = -size / 2 + random.uniform(10, 40); a < size / 2; a += random.uniform(25, 45)) {
       if (random.next() >= p.alleyShare!) continue;
       const from = add({ x: u.x * a, y: u.y * a }, v, lo);
-      const through = random.next() < 0.4;
-      const depth = through ? hi - lo : random.uniform(0.45, 0.6) * (hi - lo);
+      const through = random.next() < 0.3;
+      const depth = through ? hi - lo : hi - lo - random.uniform(18, 24);
       if (!through && depth < MIN_DEAD_END_M) continue;
       const [s, e] =
         random.next() < 0.5 || through
@@ -977,11 +985,14 @@ function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
   if (use === 'vacant') return [];
   // A machiya: wall to wall across the plot's front, a small yard (tsuboniwa) behind.
   if (use === 'house' && plot.kind === 'middle' && random.next() < p.machiya!) {
-    const depth = Math.min(plot.depth - MACHIYA_YARD_M, random.uniform(11, 16));
+    const depth = Math.min(plot.depth - MACHIYA_YARD_M, random.uniform(9, 13));
     const row = depth >= 7 ? attached(plot, 0, depth, 'townhouse') : null;
     if (row) {
       row.rules.unshift('Machiya: a row house wall to wall along the street, its yard behind');
-      return [row];
+      // Behind the inner garden (tsuboniwa), the rear room or storehouse (kura).
+      const frame = framesOf(plot)[0];
+      const rear = frame ? rearRoom(plot, row, frame, random) : null;
+      return rear ? [row, rear] : [row];
     }
   }
   // On the main roads, mansions and shops stand wall to wall along the street, half a metre back.
@@ -1030,7 +1041,40 @@ function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
     const a = out ? signedArea(out.ring) : 0;
     if (out && a > bestArea * (k === 0 ? 1 : 1.2)) [best, bestArea] = [out, a];
   }
-  return best ? [best] : [];
+  if (!best) return [];
+  const rear =
+    p.kyoto === 1 && use === 'house' && frames[0] ? rearRoom(plot, best, frames[0], random) : null;
+  return rear ? [best, rear] : [best];
+}
+
+/** Kyoto: behind a house on a long plot, past a garden 2-3.5 m deep, its rear room or storehouse
+ * (hanare, kura), 4-6.5 m deep and as wide as the house, half a metre clear of the plot's lines. */
+function rearRoom(
+  plot: Plot,
+  house: Draft,
+  { u, n, backN }: ReturnType<typeof framesOf>[number],
+  random: Random,
+): Draft | null {
+  const t0 = Math.max(...house.ring.map((q) => dot(q, n))) + random.uniform(2, 3.5);
+  const t1 = Math.min(t0 + random.uniform(4, 6.5), backN - SIDE_M);
+  if (t1 - t0 < 4) return null;
+  const band = bandOf(plot, u, n, t0, t1);
+  const a = house.ring.map((q) => dot(q, u));
+  const a0 = Math.max(band?.[0] ?? Infinity, Math.min(...a)),
+    a1 = Math.min(band?.[1] ?? -Infinity, Math.max(...a));
+  if (a1 - a0 < MIN_HOUSE_W_M) return null;
+  const ring = rectIn(u, n, a0, a1, t0, t1);
+  if (!new Site<'b'>(plot.ring, () => 0).fits(ring, SIDE_M - 0.01)) return null;
+  return {
+    plot: plot.id,
+    ring,
+    role: 'house',
+    attached: false,
+    rules: [
+      'Rear room or storehouse (hanare, kura) behind the house and its garden',
+      `${fmt(a1 - a0)} × ${fmt(t1 - t0)}`,
+    ],
+  };
 }
 
 /** The band from depth `t0` to `t1` that is the plot's own at both ends, less the side gaps. */
