@@ -39,7 +39,7 @@ export const CELL = 2;
 export const DEFAULT_CELL_PARAMS: CellParams = {
   laneKm: 25,
   ring: 1,
-  updateS: 300,
+  updateS: 60,
   alpha: 0.3,
   rerouteShare: 0.15,
   jamShare: 0.3,
