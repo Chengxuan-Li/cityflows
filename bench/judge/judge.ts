@@ -59,10 +59,10 @@ export const FACADE_DIMENSIONS = [
   'character',
 ] as const;
 export const FACADE_VIEWS = ['oblique-a', 'oblique-b', 'street'] as const satisfies View[];
-export type Dimension = string;
+export type Dimension = (typeof DIMENSIONS)[number] | (typeof FACADE_DIMENSIONS)[number];
 /** The dimensions a set of answers scored: the first answer's, else the morphology rubric. */
 const dimensionsOf = (rubric: object | undefined): readonly Dimension[] =>
-  rubric ? Object.keys(rubric) : DIMENSIONS;
+  rubric ? (Object.keys(rubric) as Dimension[]) : DIMENSIONS;
 export type Kind = 'reference' | 'generated';
 
 export interface Series {
@@ -208,7 +208,7 @@ export const answerSchemaFor = (dimensions: readonly Dimension[]) =>
     ),
     differences: z.array(
       z.object({
-        dimension: z.enum(dimensions as [string, ...string[]]),
+        dimension: z.enum(dimensions as [Dimension, ...Dimension[]]),
         view: z.enum(VIEWS),
         image: z.enum(['A', 'B', 'both']),
         location: z.string(),
@@ -315,8 +315,8 @@ export function unblind(record: RunRecord, labels: Record<string, string>): Unbl
   const scores = {} as Record<Dimension, number>;
   const notes = {} as Record<Dimension, string>;
   for (const d of dimensionsOf(answer.rubric)) {
-    scores[d] = answer.rubric[d]!.score;
-    notes[d] = text(answer.rubric[d]!.note);
+    scores[d] = answer.rubric[d].score;
+    notes[d] = text(answer.rubric[d].note);
   }
   return {
     run: record.run,
@@ -452,12 +452,12 @@ export function aggregate(pair: Pair, records: RunRecord[]): PairVerdict {
   const rubric = {} as PairVerdict['rubric'];
   const dimensions = dimensionsOf(valid[0]?.answer?.rubric);
   for (const d of dimensions) {
-    const scores = runs.map((r) => r.scores[d]!);
+    const scores = runs.map((r) => r.scores[d]);
     rubric[d] = scores.length
       ? { median: median(scores), min: Math.min(...scores), max: Math.max(...scores), scores }
       : { median: NaN, min: NaN, max: NaN, scores };
   }
-  const perRun = runs.map((r) => round(mean(dimensions.map((d) => r.scores[d]!))));
+  const perRun = runs.map((r) => round(mean(dimensions.map((d) => r.scores[d]))));
   const metrics = new Map<string, PairVerdict['metrics'][number]>();
   for (const r of runs)
     for (const m of r.metrics) {
@@ -559,7 +559,9 @@ export function verdictMarkdown(v: PairVerdict, pair: Pair, records: RunRecord[]
     '',
     '| dimension | median | runs |',
     '| --- | --- | --- |',
-    ...Object.entries(v.rubric).map(([d, r]) => `| ${d} | ${r.median} | ${r.scores.join(', ')} |`),
+    ...dimensionsOf(v.rubric).map(
+      (d) => `| ${d} | ${v.rubric[d].median} | ${v.rubric[d].scores.join(', ')} |`,
+    ),
     '',
     '## Differences, by how many runs reported them',
     '',
@@ -889,7 +891,7 @@ export function summaryMarkdown(s: Summary): string {
     '',
     '| dimension | ' + s.pairs.map((p) => p.pair).join(' | ') + ' | all |',
     '| --- | ' + s.pairs.map(() => '---').join(' | ') + ' | --- |',
-    ...Object.keys(s.rubric).map(
+    ...dimensionsOf(s.rubric).map(
       (d) => `| ${d} | ${s.pairs.map((p) => p.rubric[d]).join(' | ')} | ${s.rubric[d]} |`,
     ),
     '',
