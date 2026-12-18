@@ -89,6 +89,8 @@ const CASES: [MorphologyId, string][] = [
   ['gated', 'Singapore condominium'],
   ['gated', 'Chinese xiaoqu'],
   ['gated', 'Xiaoqu in rows'],
+  // TASK-567: the grid's Eixample, the superilla's blocks without its calmed streets.
+  ['grid', 'Eixample'],
 ];
 
 describe.each(CASES)('%s: %s', (id, preset) => {
@@ -258,6 +260,18 @@ function northSouthGaps(rings: Point[][]): number[] {
   return gaps;
 }
 
+/** The least distance between two outlines (0 where they meet or overlap). */
+function gap(a: Point[], b: Point[]): number {
+  let d = Infinity;
+  for (let i = 0; i < a.length; i++)
+    for (let j = 0; j < b.length; j++)
+      d = Math.min(
+        d,
+        segmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!),
+      );
+  return d;
+}
+
 function eastWestGaps(rings: Point[][]): number[] {
   const gaps: number[] = [];
   const boxes = rings.map(boxOf);
@@ -272,42 +286,40 @@ function eastWestGaps(rings: Point[][]): number[] {
 }
 
 describe('slabs, rows and spacings', () => {
-  test.each([1, 2, 3, 4])('the microdistrict, seed %i: rows the sun spacing apart', (seed) => {
-    const g = run('superblock', seed, { variant: 1 });
-    const slabs = g.buildings.filter((b) => b.role === 'slab').map((b) => b.ring);
-    expect(slabs.length).toBeGreaterThan(20);
-    // Four courts a microdistrict: one the school's, one a park, two of housing.
-    const schools = g.buildings.filter((b) => b.role === 'school');
-    expect(schools.filter((b) => b.rules[0]!.startsWith('The school')).length).toBe(4);
-    expect(g.blocks.filter((b) => b.use === 'park').length).toBe(4);
-    // Ends 18 m apart; rows 2 × five storeys of 3 m, east-west or north-south in each court.
-    for (const d of northSouthGaps(slabs)) expect(d).toBeGreaterThan(18 - 0.01);
-    const rows = g.buildings.filter((b) => b.rules[0]!.startsWith('Long side facing'));
-    const across = g.buildings.filter((b) => b.rules[0]!.startsWith('Long sides'));
-    for (const plot of new Set(rows.map((b) => b.plot))) {
-      const court = rows.filter((b) => b.plot === plot).map((b) => b.ring);
-      for (const d of northSouthGaps(court)) expect(d).toBeGreaterThan(30 - 0.01);
-    }
-    for (const plot of new Set(across.map((b) => b.plot))) {
-      const court = across.filter((b) => b.plot === plot).map((b) => b.ring);
-      for (const d of eastWestGaps(court)) expect(d).toBeGreaterThan(30 - 0.01);
-    }
-    for (const b of rows) {
-      const box = boxOf(b.ring);
-      expect(box.maxX - box.minX).toBeGreaterThan(box.maxY - box.minY);
-    }
-    for (const b of across) {
-      const box = boxOf(b.ring);
-      expect(box.maxY - box.minY).toBeGreaterThan(box.maxX - box.minX);
-    }
-    // At most one tall slab a housing court, in its last row.
-    const tall = g.buildings.filter((b) => b.rules[1]?.startsWith('The tall slab'));
-    expect(tall.length).toBeGreaterThan(0);
-    expect(tall.length).toBeLessThanOrEqual(8);
-    // The avenues: two carriageways each, their median left open.
-    expect(g.network.streets.filter((s) => s.role === 'collector').length).toBeGreaterThan(8);
-    expect(g.blocks.some((b) => b.use === 'none' && b.lot)).toBe(true);
-  });
+  test.each([1, 2, 3, 4])(
+    'the microdistrict, seed %i: drawn whole, rows the gaps apart',
+    (seed) => {
+      // TASK-567: corner L blocks, U blocks and slabs along the avenues; groups of five-storey rows
+      // turned with their court; a school and kindergartens as H or Pi plans in their own grounds.
+      const g = run('superblock', seed, { variant: 1 });
+      const slabs = g.buildings.filter((b) => b.role === 'slab');
+      expect(slabs.length).toBeGreaterThan(20);
+      expect(g.buildings.some((b) => b.rules[0]!.startsWith('L-shaped block'))).toBe(true);
+      const schools = g.buildings.filter((b) => b.rules[0]!.startsWith('The school'));
+      const kindergartens = g.buildings.filter((b) => b.rules[0]!.startsWith('Kindergarten'));
+      expect(schools.length).toBeGreaterThanOrEqual(2);
+      expect(kindergartens.length).toBeGreaterThanOrEqual(schools.length);
+      // H plans have twelve corners, Pi plans eight.
+      for (const b of [...schools, ...kindergartens]) expect([8, 12]).toContain(b.ring.length);
+      // Rows: 18 m apart at least (fire, end to end), some of them turned off the grid.
+      const rows = g.buildings.filter((b) => b.rules[0]!.startsWith('Row of'));
+      expect(rows.length).toBeGreaterThan(10);
+      for (let i = 0; i < rows.length; i++)
+        for (const other of rows.slice(i + 1))
+          expect(gap(rows[i]!.ring, other.ring)).toBeGreaterThan(18 - 0.01);
+      const turned = rows.filter((b) => {
+        const box = boxOf(b.ring);
+        return (box.maxX - box.minX) * (box.maxY - box.minY) > 1.05 * signedArea(b.ring);
+      });
+      expect(turned.length).toBeGreaterThan(0);
+      // At most one tall slab a housing court, in its last row.
+      const tall = g.buildings.filter((b) => b.rules[1]?.startsWith('The tall slab'));
+      expect(tall.length).toBeLessThanOrEqual(8);
+      // The avenues: two carriageways each, their median left open.
+      expect(g.network.streets.filter((s) => s.role === 'collector').length).toBeGreaterThan(8);
+      expect(g.blocks.some((b) => b.use === 'none' && b.lot)).toBe(true);
+    },
+  );
 
   test.each([1, 2, 3, 4, 5])('the xiaoqu, seed %i: slabs face south, the spacings held', (seed) => {
     for (const enclosed of [1, 0]) {
@@ -357,18 +369,37 @@ describe('slabs, rows and spacings', () => {
   });
 
   test.each([1, 2])(
-    'the HDB precinct, seed %i: a ring of blocks, point blocks, a car park',
+    'the HDB precinct, seed %i: blocks along the streets, a car park each, access roads differ',
     (seed) => {
       const g = run('gated', seed, {}, 800);
       expect(g.buildings.filter((b) => b.role === 'gatehouse')).toEqual([]);
-      // 800 m at 200 m: sixteen precincts, a car park each.
+      // 800 m at 200 m: sixteen precincts, a multi-storey car park each.
       expect(g.buildings.filter((b) => b.role === 'garage').length).toBe(16);
-      const ring = g.buildings.filter((b) => b.rules[0]!.includes('ring'));
-      const points = g.buildings.filter((b) => b.rules[0]!.includes('Point block'));
-      expect(ring.length).toBeGreaterThan(80);
-      expect(points.length).toBeGreaterThan(16);
-      expect(ring.filter((b) => b.attached).length).toBeGreaterThan(10);
-      // Corridors of two carriageways, slip roads bowed into the corners where they cross.
+      const along = g.buildings.filter((b) => b.rules[0]!.includes('along the street'));
+      expect(along.length).toBeGreaterThan(60);
+      expect(along.filter((b) => b.attached).length).toBeGreaterThan(10);
+      // Homes 18 m apart at least; the low buildings 10 m from everything.
+      const homes = g.buildings.filter((b) => b.role === 'apartments');
+      for (let i = 0; i < homes.length; i++)
+        for (const other of homes.slice(i + 1))
+          if (homes[i]!.plot === other.plot && !(homes[i]!.attached && other.attached))
+            expect(gap(homes[i]!.ring, other.ring)).toBeGreaterThan(18 - 0.01);
+      // The neighbourhood centres: a hawker centre and a community club, low and broad.
+      expect(g.buildings.some((b) => b.rules[0]!.startsWith('Hawker centre'))).toBe(true);
+      expect(g.buildings.some((b) => b.rules[0]!.startsWith('Community club'))).toBe(true);
+      expect(g.buildings.some((b) => b.rules[0]!.startsWith('Precinct pavilion'))).toBe(true);
+      // Access roads of more than one form: dead ends (a spur) as well as loops.
+      const ends = new Map<number, number>();
+      for (const st of g.network.streets.filter((x) => x.role === 'alley'))
+        for (const n of [st.nodes[0]!, st.nodes.at(-1)!]) ends.set(n, (ends.get(n) ?? 0) + 1);
+      const degree = new Map<number, number>();
+      for (const st of g.network.streets)
+        st.nodes.forEach((n, k) =>
+          degree.set(n, (degree.get(n) ?? 0) + (k === 0 || k === st.nodes.length - 1 ? 1 : 2)),
+        );
+      expect([...ends.keys()].some((n) => degree.get(n) === 1)).toBe(true);
+      // Corridors of two carriageways 10 m apart (Punggol's, Sengkang's), slip roads bowed into
+      // the corners where they cross.
       expect(
         g.network.streets.filter((s) => s.role === 'collector' && s.nodes.length === 3).length,
       ).toBe(4);
