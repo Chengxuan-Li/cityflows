@@ -90,3 +90,17 @@ Remaining mismatches, from the after verdicts (judge findings, not gates):
 Parked: back-yard fences and overhead wires (they need lot lines and street polylines in the
 extras API), per-role wall materials within one theme (the shader has one wall material per
 theme).
+
+## Follow-up after TASK-569 (lead review of PR 186)
+
+- Machiya ridges: the `townhouse` role (the Kyoto machiya) carries `roof:orientation=across`
+  (`fixed` in its style row), so the ridge runs along the street (hirairi) on a plot deeper than
+  wide; the importer and `roofs.ts` already read the tag. Kyoto's generated geometry is
+  unchanged: `dev/reference/gate.ts --only "japanese:Kyoto machiya,japanese" --seeds 1,2` gives
+  an identical comparison JSON before and after, and Kyoto passes (18/20, core 6/6) at both seeds.
+- Judge, machiya, seed 1, after the orientation: own 3.00, control haussmann 1.67 (was 2.44 and
+  1.56).
+- Parked: a Kyoto-only house roof table. The style tables are per role, not per preset, so
+  Kyoto's ordinary `house` role still draws Tokyo's gabled, hipped, skillion and flat mix; a
+  preset-keyed table needs a change in `style.ts` (the framework). The lattice's light posts and
+  the missing sliding entrance stay contract follow-ups.

@@ -55,3 +55,16 @@ test('T574 the themed roles leave the walls to the theme', () => {
     expect(tag(b.tags, 'building:colour')).toBeUndefined();
   }
 });
+
+test('T574 Kyoto machiya roofs run parallel to the street (hirairi)', () => {
+  const g = generate({
+    morphology: 'japanese',
+    seed: 1,
+    styleSeed: 1,
+    sizeM: 500,
+    params: japanese.presets!['Kyoto machiya'],
+  });
+  const rows = g.buildings.filter((b) => b.role === 'townhouse');
+  expect(rows.length).toBeGreaterThan(5);
+  for (const b of rows) expect(tag(b.tags, 'roof:orientation')).toBe('across');
+});

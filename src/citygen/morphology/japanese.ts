@@ -307,6 +307,9 @@ export const japanese: Morphology = {
       },
       levels: [2, 2],
       built: [1870, 1960],
+      // TASK-574: hirairi, the ridge parallel to the street. A machiya is deeper than it is wide,
+      // and a roof's ridge runs along the longer side unless told otherwise.
+      fixed: [['roof:orientation', 'across']],
     },
   },
   build: {
