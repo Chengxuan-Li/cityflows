@@ -34,7 +34,8 @@ Files outside this task's ownership, kept minimal (TASK-565 owns them):
 - `src/citygen/morphology/greenery.ts` (TASK-565's), `importerPlaces`: land with no footprint of a use on it
   is a place of the land's use, as the importer makes it (`footprintCoverage`). Garden sheds shifted the UK
   terrace style draws so that a works block at seed 2 drew only school tags; its residential lot became an
-  importer place that the prediction lacked (T565-access: 90 against 91).
+  importer place that the prediction lacked (T565-access: 90 against 91). Land under half a person or job (TASK-566's
+  3 m² sprawl sliver at seed 1) makes no place there either, as the importer rounds it away.
 
 ## Japanese
 
