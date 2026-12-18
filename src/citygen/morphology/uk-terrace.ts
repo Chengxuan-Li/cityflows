@@ -556,7 +556,7 @@ export const ukTerrace: Morphology = {
       frontageMin: 4.5,
       frontageMax: 5,
       terraceLength: 140,
-      deadEnds: 0.7,
+      deadEnds: 0.5,
       estates: 3,
       parks: 0.3,
       // Harehills maps no street trees: few, far apart.
