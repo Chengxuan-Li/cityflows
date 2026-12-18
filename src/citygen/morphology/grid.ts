@@ -31,13 +31,12 @@ const FRONTING: StreetRole[] = ['arterial', 'collector', 'local'];
  * blocks between named grid streets, those with an open-air internal street or a way named
  * Passatge (garden paths through building passages and garage ramps left out). Sant Antoni 2 of
  * 29, Poblenou 5 of 21: 7 of 50, 0.14; one of the seven ends inside its block (Pere Calders).
- * At 0.15 the gate fails on seeds 1 and 2: junctions 83-91 a km² against Barcelona's 103-197
- * (its OSM maps many a crossing as several nodes: merged within 30 m, Sant Antoni has 91 a km²,
- * Poblenou 108) and the median face 17,400 m² against the US grid's 4,900-14,500. 0.45 is the
- * least share that passes both (0.4 passes Barcelona's alone). Dead ends stay at the measured
- * share. The superilla keeps its own 0.6 and 0.35.
+ * Since fingerprint v3 (TASK-569) counts the nodes of one crossing as one junction, Barcelona's
+ * junction range is 76-154 a km² and 0.14 passes Barcelona's targets on seeds 1 and 2 (19/21;
+ * 0.10 passes too, 0.05 does not); TASK-567 needed 0.45 against the inflated v2 count. Dead ends
+ * stay at the measured share. The superilla keeps its own 0.6 and 0.35.
  */
-const EIXAMPLE_PASSATGES = 0.45;
+const EIXAMPLE_PASSATGES = 0.14;
 const EIXAMPLE_DEAD_ENDS = 0.15;
 
 /** The superilla's context for the Eixample: its defaults, streets not calmed, the grid's shared

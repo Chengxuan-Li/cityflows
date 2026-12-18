@@ -532,12 +532,16 @@ export const haussmann: Morphology = {
     { key: 'rearDepth', label: 'Rear building depth', min: 5, max: 12, step: 0.5, unit: ' m' },
     { key: 'treeSpacing', label: 'Tree spacing', min: 5, max: 20, step: 1, unit: ' m' },
   ],
+  // TASK-569: connectors 0.5 (was 0.7) and irregularity 0.6 (was 0.5). With fingerprint v3 Paris
+  // reads 117-122 junctions a km² (a boulevard's carriageways crossed by a street are one
+  // junction), its range 93-153; seed 1 read 161 with 0.7. Fewer connectors keep the junctions in
+  // range; a little more irregularity keeps the street orientation as varied as before.
   defaults: {
     blockLength: 250,
     blockDepth: 68,
     stagger: 0.1,
-    connectors: 0.7,
-    irregularity: 0.5,
+    connectors: 0.5,
+    irregularity: 0.6,
     arms: 6,
     placeRadius: 32,
     crossBoulevard: 1,
