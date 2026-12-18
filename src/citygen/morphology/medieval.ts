@@ -98,6 +98,7 @@ export const medieval: Morphology = {
     { key: 'blockSize', label: 'Street spacing', min: 40, max: 140, step: 1, unit: ' m' },
     { key: 'elongation', label: 'Block elongation', min: 1, max: 3, step: 0.1 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
+    { key: 'variety', label: 'Block size variety', min: 0, max: 0.6, step: 0.05 },
     { key: 'bend', label: 'Street curvature', min: 0, max: 1, step: 0.05 },
     { key: 'deadEnds', label: 'Blind lanes', min: 0, max: 0.4, step: 0.01 },
     {
@@ -134,8 +135,9 @@ export const medieval: Morphology = {
   defaults: {
     core: 1,
     blockSize: 70,
-    elongation: 2.4,
+    elongation: 2,
     irregularity: 0.6,
+    variety: 0.3,
     bend: 0.6,
     deadEnds: 0.15,
     streetWidth: 10,
@@ -148,8 +150,8 @@ export const medieval: Morphology = {
     frontageMax: 26,
     joinedShare: 0.1,
     plotDepth: 26,
-    depthMin: 15,
-    depthMax: 22,
+    depthMin: 12,
+    depthMax: 18,
     wingShare: 0.7,
     rearShare: 0.4,
     minLevels: 3,
@@ -442,6 +444,43 @@ export const medieval: Morphology = {
         main.has(String([Math.min(a, b), Math.max(a, b)]))
           ? 'street'
           : 'lane';
+
+      // Blocks of varied size (TASK-566): a share of the inner lanes is taken away, the two
+      // blocks beside it joined into one larger, less regular block (the references' blocks
+      // range over about 1,000 to 9,000 m² round medians of 2,000 and 4,450 m²). Its ends keep
+      // two streets each, no two taken lanes meet, and the lanes round the squares stay.
+      if (core && p.variety! > 0) {
+        const degree = (i: number) => adjacency.get(i)?.length ?? 0;
+        const touched = new Set<number>();
+        for (const edge of [...edges]) {
+          const [a, b] = edge;
+          if (
+            roleOf(edge) !== 'lane' ||
+            onBoundary(a) ||
+            onBoundary(b) ||
+            square.has(a) ||
+            square.has(b) ||
+            degree(a) !== 3 ||
+            degree(b) !== 3 ||
+            touched.has(a) ||
+            touched.has(b) ||
+            random.next() >= p.variety!
+          )
+            continue;
+          // Not where a neighbour at either end was taken already.
+          if ([a, b].some((v) => adjacency.get(v)!.some((w) => touched.has(w)))) continue;
+          touched.add(a).add(b);
+          edges.splice(edges.indexOf(edge), 1);
+          for (const [u, v] of [
+            [a, b],
+            [b, a],
+          ] as const)
+            adjacency.set(
+              u,
+              adjacency.get(u)!.filter((w) => w !== v),
+            );
+        }
+      }
 
       // Blind lanes (TASK-564): a share of the inner lanes stops short of one end, its two
       // blocks joined round it: the references' dead ends (5 to 28 % of street ends) and the

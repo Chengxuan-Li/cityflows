@@ -465,9 +465,12 @@ function perimeter(
     // be a long wedge narrowing to a point. Capped, its two fronts are at most `CAP` of the depth and
     // its back is where the cuts square to them meet (on the corner's bisector): a short kite,
     // the runs beside it deepening from there.
+    // TASK-566: and its fronts take at most half of either side, so that the corners at the two
+    // ends of a short side meet instead of overlapping along it.
     const reach = dot(sub(lot[i]!, inner), prev.u);
-    if (capCorners && (!a || !c || reach > CAP * depth)) {
-      const s = Math.min(CAP * depth, prev.length - 1, next.length - 1);
+    const half = Math.min(prev.length, next.length) / 2 - 0.25;
+    if (capCorners && (!a || !c || reach > CAP * depth || reach > half)) {
+      const s = Math.min(CAP * depth, half);
       const x =
         s > 2 ? meet(add(lot[i]!, prev.u, -s), prev.n, add(lot[i]!, next.u, s), next.n) : null;
       if (!x) continue;

@@ -122,25 +122,29 @@ export function attachedWing(
   role: BuildingRole,
 ): Draft | null {
   const band = attached(plot, setback, depth, role);
-  if (!band || plot.kind !== 'middle' || plot.front!.length !== 2) return band;
+  if (!band || plot.kind !== 'middle' || plot.front!.length !== plot.back!.length) return band;
   const reach = setback + depth + wing.depth;
   if (reach > plot.depth - 1 || wing.depth < MIN_BUILDING_WIDTH_M) return band;
-  const [f0, f1] = plot.front as [Point, Point];
-  const [b0, b1] = plot.back as [Point, Point];
+  // TASK-566: on a plot of more than one piece (a bend, a trimmed back) the wing stands in the
+  // piece at its side, a share of that piece wide.
+  const front = plot.front!,
+    back = plot.back!;
   const t0 = setback / plot.depth,
     t1 = (setback + depth) / plot.depth,
     t2 = reach / plot.depth;
-  const F0 = lerp(f0, b0, t0),
-    F1 = lerp(f1, b1, t0),
-    P0 = lerp(f0, b0, t1),
-    P1 = lerp(f1, b1, t1),
-    Q0 = lerp(f0, b0, t2),
-    Q1 = lerp(f1, b1, t2);
-  if (wing.share * Math.min(dist(P0, P1), dist(Q0, Q1)) < MIN_BUILDING_WIDTH_M) return band;
+  const F = front.map((f, k) => lerp(f, back[k]!, t0)),
+    P = front.map((f, k) => lerp(f, back[k]!, t1)),
+    Q = front.map((f, k) => lerp(f, back[k]!, t2));
+  const m = front.length - 1;
+  const [i, j] = wing.side === 0 ? [0, 1] : [m, m - 1];
+  if (wing.share * Math.min(dist(P[i]!, P[j]!), dist(Q[i]!, Q[j]!)) < MIN_BUILDING_WIDTH_M)
+    return band;
+  const Ps = lerp(P[i]!, P[j]!, wing.share),
+    Qs = lerp(Q[i]!, Q[j]!, wing.share);
   const ring = cleanRing(
     wing.side === 0
-      ? [F0, F1, P1, lerp(P0, P1, wing.share), lerp(Q0, Q1, wing.share), Q0]
-      : [F0, F1, Q1, lerp(Q0, Q1, 1 - wing.share), lerp(P0, P1, 1 - wing.share), P0],
+      ? [...F, ...P.slice(1).reverse(), Ps, Qs, Q[0]!]
+      : [...F, Q[m]!, Qs, Ps, ...P.slice(0, m).reverse()],
   );
   if (!valid(ring, plot)) return band;
   band.ring = ring;
