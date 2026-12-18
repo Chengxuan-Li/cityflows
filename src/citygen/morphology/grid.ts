@@ -314,6 +314,10 @@ themed(
         ? 'eixample'
         : undefined
       : 'us-grid',
-  // TASK-572: the Eixample's walls and roofs are the theme's; the US grid keeps its tags until its theme lands.
-  (role, p) => !!p.chamfer && ['apartments', 'shop', 'townhouse'].includes(role),
+  // TASK-572: the Eixample's walls and roofs are the theme's. TASK-574: so are the US grid's
+  // apartments and shops (brick, flat roofs); its houses keep their clapboard and brick mix.
+  (role, p) =>
+    p.chamfer
+      ? ['apartments', 'shop', 'townhouse'].includes(role)
+      : ['apartments', 'shop'].includes(role),
 );

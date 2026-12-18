@@ -14,12 +14,10 @@ sources, committed before the theme code). Image references: street views only, 
   Shrines, temples and schools stay themeless. Both presets' house and townhouse tables leave
   `building:material` and `building:colour` out, so the theme's wall applies (siding in Tokyo,
   plaster in Kyoto); Tokyo's roof colours lose their green and drop to six greys and a dark red.
-- `us-grid`: the theme data is here, but `grid.ts` is group B's: it adds
-  `themed(grid.styles, (_r, p) => (p.chamfer ? 'eixample' : 'us-grid'))`. Until that lands the
-  US grid is not themed in this branch (the captures below used that line locally, not committed).
-  The grid table's `building:material: brick` on apartments and shops is mapped, so those keep
-  the Model city's brick colours over the theme's palette; dropping material and colour from
-  those two roles (B's file) lets the palette apply.
+- `us-grid`: group B's `themed(grid.styles, ...)` line (PR 185) draws it for every building of the
+  non-chamfer preset. Its `bare` rule, which leaves wall and roof tags to the theme, now covers
+  the US grid's apartments and shops too (this task's edit in `grid.ts`); houses keep their
+  clapboard and brick mix.
 
 ## Parameters and sources
 
@@ -104,3 +102,6 @@ theme).
   Kyoto's ordinary `house` role still draws Tokyo's gabled, hipped, skillion and flat mix; a
   preset-keyed table needs a change in `style.ts` (the framework). The lattice's light posts and
   the missing sliding entrance stay contract follow-ups.
+
+- US grid after PR 185 and the `bare` rule: judge seed 1 own 3.22, control 1.33 (was 3.22 and
+  1.67 with the table's brick colours); apartments and shops now take the theme's brick.

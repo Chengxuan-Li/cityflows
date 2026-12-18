@@ -68,3 +68,13 @@ test('T574 Kyoto machiya roofs run parallel to the street (hirairi)', () => {
   expect(rows.length).toBeGreaterThan(5);
   for (const b of rows) expect(tag(b.tags, 'roof:orientation')).toBe('across');
 });
+
+test('T574 the US grid: every building is us-grid, its apartments and shops leave walls and roofs to the theme', () => {
+  const g = generate({ morphology: 'grid', seed: 1, styleSeed: 1, sizeM: 500 });
+  const flats = g.buildings.filter((b) => b.role === 'apartments' || b.role === 'shop');
+  expect(flats.length).toBeGreaterThan(5);
+  for (const b of g.buildings) expect(tag(b.tags, 'building:architecture')).toBe('us-grid');
+  for (const b of flats)
+    for (const k of ['building:material', 'building:colour', 'roof:material', 'roof:colour'])
+      expect(tag(b.tags, k), `${b.role} ${k}`).toBeUndefined();
+});
