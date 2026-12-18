@@ -95,6 +95,7 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
       tris,
       rule.capCorners ? lot : undefined,
       rule.minDepth ?? 0,
+      JOIN_MAX * rule.frontage[1],
     );
     const area = kept.reduce((s, p) => s + signedArea(p.ring), 0);
     // The first depth that drops no plot; with `fullest` (TASK-564), the depth whose kept plots
@@ -118,6 +119,7 @@ function keepClean(
   tris: [Point, Point, Point][],
   lot?: Point[],
   minDepth = 0,
+  maxFrontage = Infinity,
 ): { kept: PlotDraft[]; dropped: number } {
   const kept: PlotDraft[] = [];
   const boxes: ReturnType<typeof boxOf>[] = [];
@@ -167,13 +169,14 @@ function keepClean(
   for (const draft of plots) {
     const before = orphan;
     orphan = null;
-    if (lot && before && follows(before, draft) && keep(joinPlots(before, draft))) continue;
+    if (lot && before && follows(before, draft, maxFrontage) && keep(joinPlots(before, draft)))
+      continue;
     if (keep(draft)) continue;
     const last = kept.length - 1;
     if (
       lot &&
       last >= 0 &&
-      follows(kept[last]!, draft) &&
+      follows(kept[last]!, draft, maxFrontage) &&
       keep(joinPlots(kept[last]!, draft), last)
     )
       continue;
@@ -183,8 +186,14 @@ function keepClean(
   return { kept, dropped };
 }
 
-/** Whether `b` is the next plot of `a`'s run along the street. */
-const follows = (a: PlotDraft, b: PlotDraft) =>
+/** A plot joined with its neighbour is at most this many widest plots wide: a run of plots each
+ * too shallow alone is not joined into one long strip, its ground stays yard. */
+const JOIN_MAX = 2;
+
+/** Whether `b` is the next plot of `a`'s run along the street (and the two together are no
+ * wider than `maxFrontage`). */
+const follows = (a: PlotDraft, b: PlotDraft, maxFrontage = Infinity) =>
+  a.frontage + b.frontage <= maxFrontage &&
   a.kind === 'middle' &&
   b.kind === 'middle' &&
   a.front!.length === a.back!.length &&
