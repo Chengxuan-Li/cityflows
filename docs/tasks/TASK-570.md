@@ -219,10 +219,22 @@ image is stored anywhere in the repo):
     dimensions (wallFinish, windows, groundStorey, ornament, balconies, roofs, roofObjects,
     relatedObjects, character) from the oblique and street views only.
   - Without `--rubric`, the judge is unchanged.
-  - Results are in the PR.
+  - Haussmann, one run per pair (gpt-6.3-astra, medium). Similarity, before then after:
+    17e 3.78 then 2.44, 8e 3.44 then 2.56. The judge picked the reference in every run.
+  - The references are real cities, drawn without themes: the Model city's generic guesses
+    (glass, pink render, brick, terracotta and flat roofs). The after findings say the generated
+    town is "uniformly pale stone with balconies, mansards and dormers" and the reference is
+    not. So a facade judge against these references measures distance from the renderer's
+    guess, not from Paris (owner question 5).
 - **Frame time.**
   - `bench/model-city-fx.ts` opens a generated town as `gen-<morphology>-<seed>-<size>-<themes|plain>`.
-  - The same 1,000 m Haussmann town is timed with themes on and off: numbers in the PR.
+  - The same 1,000 m Haussmann town, timed with themes on and off (Model city, Balanced,
+    1920 × 1080):
+    - close oblique: 2.06 ms against 2.09 ms frame time, 2.04 ms against 2.08 ms GPU;
+    - whole town: 0.74 ms against 0.77 ms;
+    - extras build: 217 ms against 194 ms.
+  - Theme instances: 70,752 with the 150 m detail limit, 203,223 without it (about +1 ms a
+    frame).
 
 ## Brief template for the group agents
 
@@ -293,3 +305,8 @@ image is stored anywhere in the repo):
 4. **Haussmann railings.** The continuous balconies are geometry within 400 m (rails and
    balusters every 0.3 m). Beyond that, the balcony line shows only as a shadowed band.
    *Default: keep.* Coarsen the balusters if the frame time asks for it.
+5. **References for the facade judge.** The rendered references do not show real facades.
+   *Default: a reference-free facade rubric*, which scores a town against the written, sourced
+   description of its place (the parameter table above). The alternative is real photos shown
+   to the judge at run time from outside the repo, which needs the owner's word under the image
+   rule.
