@@ -94,6 +94,9 @@ A theme is data plus an optional geometry hook.
   - `building.walls`: each wall with its kind (`street`, `party`, `court`, `back`), length, angle
     and window bay centres.
   - `building.layout`: street storey height, storeys and pitch, as the shader draws them.
+  - `building.distanceM`: its distance from the camera's target. Build fine parts (balusters,
+    pots, slats) only within `themeDetailM` (150 m), and a coarse stand-in beyond it. The shared
+    balcony lines put a dark screen in place of their balusters beyond 150 m.
 
 ## Contract
 
@@ -267,8 +270,9 @@ image is stored anywhere in the repo):
 > 6. Shutters or lattices: kind, share, colours.
 > 7. Roof: finish weights per shape, colours, chimney, dormer and roof-window shares, dormer bay.
 > 8. Extras (optional, `kit.box` and `kit.cylinder`): bay windows, fire escapes, chimney stacks,
->    water tanks, boundary walls, fences, hedges, railings, gates. Count the instances in a
->    1,000 m town and keep them bounded.
+>    water tanks, boundary walls, fences, hedges, railings, gates. Fine parts only within
+>    `themeDetailM` (`building.distanceM`). Count the instances in a 1,000 m town (the canvas's
+>    `data-style-extras` `themes`) and keep them bounded: Haussmann's are about 71,000.
 > 9. The morphology's `themed(...)` line, and its style table consistent with the palette.
 > 10. Before/after street and oblique captures next to the references; one facade judge run per
 >     reference, before and after; frame time with `gen-<m>-1-1000-themes` against `-plain`.

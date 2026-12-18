@@ -1,5 +1,5 @@
 import type { Theme } from '.';
-import type { ThemedBuilding, ThemeKit } from './extras';
+import { themeDetailM, type ThemedBuilding, type ThemeKit } from './extras';
 
 // TASK-570, group A: continental historic towns. Sources and their places in
 // docs/tasks/TASK-570.md, by parameter.
@@ -75,6 +75,7 @@ function chimneyStacks(b: ThemedBuilding, kit: ThemeKit) {
     const colour = b.hash(k + 3) < 0.7 ? 0xd3c7ae : 0x9a5a45;
     kit.box(c.x, foot, c.y, wall.angle, { along: len, up: high - foot, across: 0.7 }, colour);
     kit.box(c.x, high, c.y, wall.angle, { along: len + 0.1, up: 0.08, across: 0.8 }, 0xbdb3a0);
+    if (b.distanceM > themeDetailM) continue;
     const pots = Math.max(2, Math.floor(len / 0.34));
     for (let i = 0; i < pots; i++) {
       const p = kit.at(wall, u - len / 2 + (i + 0.5) * (len / pots), -0.45);

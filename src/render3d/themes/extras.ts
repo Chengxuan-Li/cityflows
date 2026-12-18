@@ -50,11 +50,17 @@ export interface ThemedBuilding {
   topM: number;
   layout?: ReturnType<typeof themeLayout>;
   walls: ThemeWall[];
+  /** Its distance from the camera's target when the extras were built: fine parts (balusters,
+   * pots, slats) only within `themeDetailM`, so that a town's instances stay bounded. */
+  distanceM: number;
   /** A number in [0, 1) by the building and `salt`. */
   hash(salt: number): number;
 }
 
 /** What a theme builds with: upright boxes and cylinders, each standing on its base point. */
+/** How far from the camera's target a theme builds fine parts (see `ThemedBuilding.distanceM`). */
+export const themeDetailM = 150;
+
 export interface ThemeKit {
   /** A box whose base's centre is at (x, z) in the city's plan (x east, z south) and `y` up, turned
    * by `angle` (a wall's lines it up with the wall), `along` by `up` by `across`. */
@@ -160,6 +166,10 @@ export function themeExtras(
         walls: wallsOf(source, facade?.windows.bayM ?? 3, street, (p) =>
           inOther(p, source.outline.rings[0]!),
         ),
+        distanceM: Math.hypot(
+          source.outline.rings[0]![0]!.x - focus.x,
+          source.outline.rings[0]![0]!.y - focus.y,
+        ),
         hash: (salt) => facadeHash(seed, 100 + salt),
       };
       if (facade?.balconyLines && layout) balconyLines(building, facade.balconyLines, kit);
@@ -244,8 +254,8 @@ function wallsOf(
 }
 
 /** A continuous balcony along each street wall on the storeys `lines` names: a stone slab on
- * consoles, an iron railing (a handrail, a bottom rail, uprights every 0.3 m), stopping 0.25 m
- * short of the wall's ends. */
+ * consoles, an iron railing (a handrail, a bottom rail, uprights every 0.3 m; beyond
+ * `themeDetailM` a dark screen in their place), stopping 0.25 m short of the wall's ends. */
 function balconyLines(
   b: ThemedBuilding,
   lines: NonNullable<NonNullable<Theme['facade']>['balconyLines']>,
@@ -295,17 +305,28 @@ function balconyLines(
         { along: w, up: 0.05, across: 0.04 },
         lines.rail,
       );
-      for (let u = u0 + 0.05; u <= u1 - 0.04; u += 0.3) {
-        const p = kit.at(wall, u, d - 0.03);
+      if (b.distanceM > themeDetailM) {
+        const screen = kit.at(wall, mid, d - 0.025);
         kit.box(
-          p.x,
+          screen.x,
           y + 0.09,
-          p.y,
+          screen.y,
           wall.angle,
-          { along: 0.025, up: 0.83, across: 0.025 },
+          { along: w, up: 0.83, across: 0.01 },
           lines.rail,
         );
-      }
+      } else
+        for (let u = u0 + 0.05; u <= u1 - 0.04; u += 0.3) {
+          const p = kit.at(wall, u, d - 0.03);
+          kit.box(
+            p.x,
+            y + 0.09,
+            p.y,
+            wall.angle,
+            { along: 0.025, up: 0.83, across: 0.025 },
+            lines.rail,
+          );
+        }
       for (const u of [u0 + 0.03, u1 - 0.03]) {
         const p = kit.at(wall, u, d / 2);
         kit.box(p.x, y, p.y, wall.angle, { along: 0.04, up: 0.98, across: d }, lines.rail);
