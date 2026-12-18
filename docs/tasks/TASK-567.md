@@ -80,6 +80,28 @@ and still miss the passatges and the light wells. Against the Barcelona targets 
 10/21 and 11/21 (core 3/6) to 19/21 and 20/21 (core 6/6); against the grid's own targets from 17/21 (core 4/6)
 to 19/21 and 20/21 (core 6/6).
 
+### Passatge share (lead review of PR 178)
+
+The alias first inherited the superilla's passatge share 0.6 and dead-end share 0.35: about half the blocks
+split, several with comb or E-shaped buildings along dead ends. Measured in the two Barcelona references: the
+faces of the named grid streets (ways named Passatge left out), interior blocks of at least 2,000 m², and in
+each an open-air internal street (block-street class or service) or a way named Passatge at least 15 m long;
+garden paths through building passages, tunnels and garage ramps are not passatges. Sant Antoni 2 of 29
+blocks (Passatge de Sant Antoni Abat through, Pere Calders a dead end), Poblenou 5 of 21 (Masoliver, Ferrer i
+Vidal, Caminal, Passatget and Cantí, Pere Ripoll and Bosch i Labrús, all through): 7 of 50, 0.14, one dead end
+in seven. With edge blocks too: 3 of 56 and 14 of 48. Counting every internal footway instead gives 0.31 and
+0.48, nearly all of it interior-garden paths.
+
+Attempt 1, the measured 0.15 and 0.15: both seeds fail a core measure against both target sets. Barcelona's:
+junctions 83-91 a km² (< 103); the reference counts each OSM node of degree 3 or more, and many crossings are
+mapped as several nodes (merged within 30 m, Sant Antoni has 91 a km² and Poblenou 108, not 128 and 158). The
+US grid's: median face 17,400 m² (> 14,500). Attempt 2, the least share that passes: 0.35 passes seed 2 only,
+0.4 passes Barcelona's targets but not the grid's block area on seed 2, 0.45 passes both on both seeds. The
+preset sets 0.45 and dead ends 0.15 (`EIXAMPLE_PASSATGES`, `EIXAMPLE_DEAD_ENDS` in `grid.ts`); the
+superilla keeps 0.6 and 0.35. Seeds 1-6 show 1-3 dead-end combs per 16 blocks. Files:
+`gate-eixample-passatges.txt` (0.15), `gate-eixample-final.txt` (0.45), `sheet-eixample-figure-ground.png`,
+`sheet-eixample-oblique-a.png`, `scan-grid-eixample-figure-ground-s1-6.png` (0.6 sheets: `*-p060.png`).
+
 ## Parking (goal 4)
 
 | | before s1 / s2 | after s1 / s2 | range |
@@ -90,14 +112,15 @@ to 19/21 and 20/21 (core 6/6).
 
 ## Gate (fingerprints, seeds 1 and 2; core: block area, junctions, plot area, footprint, coverage, attached)
 
-Files: `D:/cityflows-wt/567-shots/gate-before.txt`, `gate-after.txt`, `gate-after-eixample-vs-superilla.txt`.
+Files: `D:/cityflows-wt/567-shots/gate-before.txt`, `gate-after.txt`, `gate-after-eixample-vs-superilla.txt`;
+the Eixample rows are from `gate-eixample-final.txt` (passatge share 0.45).
 
 | morphology (targets) | before s1 / s2 | after s1 / s2 | after, what fails |
 | --- | --- | --- | --- |
 | Microdistrict (`superblock/microdistrict`) | 19/21, 19/21, core 6/6 | 19/21, 19/21, core 6/6 | four-way share 0.14 / 0.13 (< 0.22), trees |
 | HDB (`gated`) | 18/21, 18/21, core 6/6 | 19/21, 18/21, core 6/6 | orientation order 0.998, trees; s2 plot frontage 114.9 (> 110.5) |
-| Eixample (`grid`) | 17/21, 17/21, core 4/6 | 19/21, 20/21, core 6/6 | four-way share 0.23 / 0.25 (< 0.41, the US grids'); s1 plot coverage 0.65 (> 0.64) |
-| Eixample (`superblock`, Barcelona) | 10/21, 11/21, core 3/6 | 19/21, 20/21, core 6/6 | trees 461 / 484 (< 1,172, see TASK-557); s1 dead ends 0.060 (< 0.063) |
+| Eixample (`grid`) | 17/21, 17/21, core 4/6 | 20/21, 19/21, core 6/6 | four-way share 0.26 / 0.27 (< 0.41, the US grids'); s2 plot coverage 0.71 (> 0.64) |
+| Eixample (`superblock`, Barcelona) | 10/21, 11/21, core 3/6 | 19/21, 19/21, core 6/6 | trees 439 / 453 (< 1,172, see TASK-557); dead ends 0.028 / 0.013 (< 0.063) |
 
 HDB seeds 3 and 4 (not gated): 19/21 and 17/21 (seed 4: block area p50 14,600 m² and compactness, few median
 strips on that seed's corridors). Microdistrict seeds 3 and 4: 19/21 each.
