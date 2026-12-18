@@ -338,6 +338,9 @@ function GenerationLab() {
           const city: City = {
             ...read,
             name: `Generation lab: ${m.name}`,
+            // TASK-565: the generator plants and maps every street tree it wants; the renderer
+            // adds none of its own beside them.
+            context: { features: read.context?.features ?? [], streetTrees: 'mapped' },
             geo: read.geo && {
               ...read.geo,
               source: { ...read.geo.source, kind: 'file', attribution: 'Generated town' },

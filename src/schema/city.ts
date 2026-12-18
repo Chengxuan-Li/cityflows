@@ -384,7 +384,9 @@ export interface City {
   roads: Record<RoadId, Road>;
   places: Record<PlaceId, Place>;
   markingTheme?: MarkingThemeId; // display only; absent = geography default
-  context?: { features: ContextFeature[] };
+  /** `streetTrees: 'mapped'` (TASK-565): every street tree is in `features`, as in a generated
+   * town; the renderer adds none of its own along the streets. */
+  context?: { features: ContextFeature[]; streetTrees?: 'mapped' };
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2; absent = none
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131; absent = none
