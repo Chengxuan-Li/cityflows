@@ -2,8 +2,9 @@ import { GREEN_FORMS } from './greenery-species';
 import { attached, attachedWing, detached } from './footprints';
 import { namer } from './network';
 import type { Point } from './geometry';
-import type { Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
+import type { Context, Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
 import { PARKING_PRESETS } from './parking-presets';
+import { superblock } from './superblock';
 
 /**
  * TASK-556: the orthogonal grid. Straight streets a block length apart one way and a block width
@@ -12,10 +13,39 @@ import { PARKING_PRESETS } from './parking-presets';
  * back onto it. Plots are perimeter strips (`parcels.ts`) of the drawn frontage; a share of them
  * carries attached buildings on the build-to line (row houses, apartment blocks, shops on the
  * avenues), the rest detached houses behind a front yard. With `chamfer`, each block's corners are
- * cut (Barcelona's Eixample, the preset). A share of the blocks are parks.
+ * cut. A share of the blocks are parks.
+ *
+ * TASK-567: the Eixample preset (`eixample` on) is the superilla's generator (`superblock.ts`)
+ * with its streets left uncalmed: Cerdà's 133.3 m blocks, chamfers, passatges cutting a share of
+ * the blocks, plots 7-16 m wide and 28 m deep, interiors built over in a share of them. Those are
+ * the rules that bring Barcelona's plots, footprints, coverage and junctions into range (Sant
+ * Antoni, Poblenou); the grid's own sliders that the superilla shares (block length as the
+ * pitch, chamfer, frontage, plot and building depth, storeys, tree spacing) steer it.
  */
 
 const FRONTING: StreetRole[] = ['arterial', 'collector', 'local'];
+
+/** The superilla's context for the Eixample: its defaults, streets not calmed, the grid's shared
+ * sliders mapped onto its own (within its ranges). */
+function eixample(ctx: Context): Context {
+  const p = ctx.params;
+  const clamp = (key: string, v: number) => {
+    const spec = superblock.params.find((x) => x.key === key)!;
+    return Math.min(spec.max, Math.max(spec.min, v));
+  };
+  const shared = ['chamfer', 'frontageMin', 'frontageMax', 'plotDepth', 'buildingDepth'];
+  return {
+    ...ctx,
+    params: {
+      ...superblock.defaults,
+      ...p,
+      ...Object.fromEntries(shared.map((k) => [k, clamp(k, p[k]!)])),
+      variant: 0,
+      calmed: 0,
+      blockPitch: clamp('blockPitch', p.blockLength!),
+    },
+  };
+}
 
 export const grid: Morphology = {
   id: 'grid',
@@ -53,6 +83,14 @@ export const grid: Morphology = {
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 30, step: 1 },
     { key: 'parkShare', label: 'Park share', min: 0, max: 0.4, step: 0.01 },
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 60, step: 1, unit: ' m' },
+    {
+      key: 'eixample',
+      label: "Eixample (the superilla's blocks and passatges)",
+      min: 0,
+      max: 1,
+      step: 1,
+      toggle: true,
+    },
   ],
   // TASK-564: calibrated on Portland's Pearl District, Manhattan's Upper West Side and
   // Philadelphia's Point Breeze (fixtures/reference): faces of 6,100-11,600 m² (here 140 by 70),
@@ -79,25 +117,21 @@ export const grid: Morphology = {
     parkShare: 0.05,
     // TASK-561's street spacing (8-12 m where the references map street trees).
     treeSpacing: 10,
+    eixample: 0,
   },
   presets: {
     'US grid': {},
+    // TASK-567: the superilla's rules, streets not calmed (Sant Antoni, Poblenou).
     Eixample: {
+      eixample: 1,
       blockLength: 133,
-      blockWidth: 133,
-      avenueEvery: 0,
-      alleys: 0,
       chamfer: 15,
-      frontageMin: 14,
-      frontageMax: 22,
+      frontageMin: 7,
+      frontageMax: 16,
       plotDepth: 28,
-      attachedShare: 1,
-      setback: 0,
-      buildingDepth: 22,
-      minLevels: 5,
-      maxLevels: 8,
-      parkShare: 0,
-      wingShare: 0,
+      buildingDepth: 24,
+      minLevels: 3,
+      maxLevels: 9,
       treeSpacing: 9,
     },
   },
@@ -138,9 +172,12 @@ export const grid: Morphology = {
       levels: [1, 2],
       built: [1900, 1950],
     },
+    // The Eixample's built-over block interiors (TASK-567).
+    workshop: superblock.styles.workshop!,
   },
   build: {
     streets(ctx) {
+      if (ctx.params.eixample === 1) return superblock.build!.streets(eixample(ctx));
       const p = ctx.params;
       const name = namer(ctx.random('names'));
       // Whole blocks only, centred: at least two each way.
@@ -179,7 +216,8 @@ export const grid: Morphology = {
         streets.push({ role: 'alley', nodes: xs.map((x) => at(x, y)), name: '' });
       return { points, streets } satisfies Network;
     },
-    zone(ctx, blocks) {
+    zone(ctx, blocks, network) {
+      if (ctx.params.eixample === 1) return superblock.build!.zone(eixample(ctx), blocks, network);
       const p = ctx.params;
       const random = ctx.random('zone');
       const lo = Math.min(p.frontageMin!, p.frontageMax!),
@@ -202,7 +240,9 @@ export const grid: Morphology = {
         };
       });
     },
-    footprints(ctx, plot) {
+    footprints(ctx, plot, block) {
+      if (ctx.params.eixample === 1)
+        return superblock.build!.footprints(eixample(ctx), plot, block);
       const p = ctx.params;
       const random = ctx.random(`footprint:${plot.id}`);
       const shop = plot.frontRole === 'arterial';
