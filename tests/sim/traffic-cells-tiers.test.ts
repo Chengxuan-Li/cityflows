@@ -23,11 +23,14 @@ const box = (x: number, y: number, size = 400): Bounds => ({
   maxY: y + size,
 });
 
-function start(dwellS = 60) {
+function start(
+  dwellS = 60,
+  tuning: { cells?: object; rerouteHysteresis?: number; personsPerResident?: number } = {},
+) {
   const city = town();
   const compiled = setup(city);
   const settings = { ...defaultScenario('town', 1), startS: 7 * 3600, endS: 11 * 3600 };
-  settings.demand.personsPerResident = 0.3;
+  settings.demand.personsPerResident = tuning.personsPerResident ?? 0.3;
   settings.demand.modeChoice = { enabled: false };
   const population = generatePopulation(city, settings.demand);
   const trips = scheduleTrips(city, population, settings, compiled);
@@ -38,7 +41,13 @@ function start(dwellS = 60) {
     population,
     scenario: {
       ...settings,
-      simParams: { farField: 'cells', cells: { laneKm: 6, dwellS } },
+      simParams: {
+        farField: 'cells',
+        cells: { laneKm: 6, dwellS, ...tuning.cells },
+        ...(tuning.rerouteHysteresis !== undefined && {
+          rerouteHysteresis: tuning.rerouteHysteresis,
+        }),
+      },
     },
     farFieldFocus: focusArea(box(0, 0), CELL_M),
   });
@@ -189,6 +198,53 @@ test(
     expect(Math.max(...seen)).toBe(0);
     expect(micro()).toBeGreaterThan(0);
     expectHeldOnce(engine);
+  },
+  limit(120_000),
+);
+
+test(
+  "a record rerouted at its exit is handed back from its new route's first road",
+  () => {
+    // Regression (1d007269): every record due at its exit takes the reroute check with no
+    // hysteresis; with demand over three times the other tests', cells that hold few records
+    // (a fiftieth of their jam density) and exits at a tenth of their discharge, records wait at
+    // their exits and some of them reroute there. One such stands on its new route's first road
+    // (route step 0), with no movement that led it on; handing it back once read the movement
+    // before step 0 and threw.
+    const { engine, population } = start(0, {
+      cells: { rerouteShare: 1, exitShare: 0.1, jamShare: 0.02 },
+      rerouteHysteresis: 0,
+      personsPerResident: 1,
+    });
+    const persons = population.map(({ id }) => id);
+    const rerouted = () => {
+      const probe = engine.probe();
+      for (let id = 0; id < probe.firstBus; id++)
+        if (probe.recordCell![id] !== -1 && probe.routeStep[id] === 0) return id;
+      return -1;
+    };
+    let id = -1;
+    while (id === -1 && engine.timeS < 9 * 3600) {
+      engine.step(1);
+      id = rerouted();
+    }
+    expect(id).not.toBe(-1);
+    expect(engine.cellCounts()!.reroutes).toBeGreaterThan(0);
+    // Every cell micro: the record goes back to its road's lanes (or its queue) as the others do.
+    const before = census(engine, persons);
+    engine.setFocus(null);
+    const after = census(engine, persons);
+    expect(engine.probe().recordCell![id]).toBe(-1);
+    expect(after.state).toEqual(before.state);
+    expect(after.route).toEqual(before.route);
+    expect(after.destination).toEqual(before.destination);
+    expect(after.holders).toEqual(before.holders);
+    expect(after.trips).toEqual(before.trips);
+    expect(after.parking).toEqual(before.parking);
+    expect(after.persons).toEqual(before.persons);
+    stepTo(engine, engine.timeS + 300);
+    expectHeldOnce(engine);
+    expect(engine.metrics().trips.failed).toBe(0);
   },
   limit(120_000),
 );
