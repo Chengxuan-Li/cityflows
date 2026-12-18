@@ -529,7 +529,7 @@ unitTest(
   },
 );
 
-unitTest('V105 level water excavates land while preserving an island hole', () => {
+unitTest('V105 water is cut out of the ground for its own banks, keeping its island', () => {
   const ring = [
     { x: 0, y: 0 },
     { x: 10, y: 0 },
@@ -548,9 +548,11 @@ unitTest('V105 level water excavates land while preserving an island hole', () =
   const geometry = groundMesh(terrain, { minX: -10, minY: -10, maxX: 20, maxY: 20 }, -0.04);
   const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }));
   const hitAt = (x: number, y: number) =>
-    new Raycaster(new Vector3(x, 200, y), new Vector3(0, -1, 0)).intersectObject(mesh)[0]!.point.y;
-  expect(hitAt(2, 2)).toBeCloseTo(99.96, 4);
+    new Raycaster(new Vector3(x, 200, y), new Vector3(0, -1, 0)).intersectObject(mesh)[0]?.point.y;
+  // The water (water.ts `buildWater`) draws its banks and surface in the hole.
+  expect(hitAt(2, 2)).toBeUndefined();
   expect(hitAt(5, 5)).toBeCloseTo(114.96, 4);
+  expect(hitAt(-5, 5)).toBeCloseTo(terrain.surfaceAt(-5, 5) - 0.04, 4);
   geometry.dispose();
   mesh.material.dispose();
 });
