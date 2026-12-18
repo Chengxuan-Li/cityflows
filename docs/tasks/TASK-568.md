@@ -142,10 +142,10 @@ Files outside this task's ownership, kept minimal (TASK-565 owns them):
 
 ## Gate (`dev/reference/gate.ts`, seeds 1 and 2; core = block area, junctions/km², plot area, footprint area, ground coverage, attached share)
 
-| Run | Targets | Before (main 6e328b1e) s1 / s2 | After (with main ab0af029) s1 / s2 |
+| Run | Targets | Before (main 6e328b1e) s1 / s2 | After (with main 3e3d24bb) s1 / s2 |
 | --- | --- | --- | --- |
 | japanese (Tokyo residential) | `japanese` (Suginami) | 14/19 FAIL (core 5/6) / 14/19 FAIL (5/6) | 18/19 PASS / 18/19 PASS |
-| japanese: Kyoto machiya | `japanese/kyoto-machiya` (Nishijin) | default: 13/20 FAIL (3/6) / 12/20 FAIL (2/6) | 18/20 PASS / 17/20 PASS |
+| japanese: Kyoto machiya | `japanese/kyoto-machiya` (Nishijin) | default: 13/20 FAIL (3/6) / 12/20 FAIL (2/6) | 17/20 PASS / 18/20 PASS |
 | uk-postwar | `uk-postwar` | 19/20 PASS / 19/20 PASS | 19/20 PASS / 19/20 PASS |
 | uk-terrace | `uk-terrace` (shared) | 20/20 PASS / 19/20 PASS | 20/20 PASS / 19/20 PASS |
 | uk-terrace: Leeds back-to-back | `uk-terrace` (shared) | (no preset) | 18/20 PASS / 19/20 PASS |
@@ -157,7 +157,8 @@ p50 9.46 m against 9.53-14.89, block length, orientation), seed 2 17/19 PASS. Re
 
 - japanese: building street distance p50 4.0 m (Suginami 6.3-9.8 m; Nishijin 10.3-16.1 m against Kyoto's
   5.5 m). The fingerprint measures to the street's centre line; the narrow clearances put buildings near it.
-- Kyoto: trees (84 and 116 /km² against 131-205), four-way share at seed 2 (0.67).
+- Kyoto: trees at seed 1 (76 /km² against 131-205), frontage p50 at seed 1 (9.84 m against 9.85-15.39, since
+  TASK-566's parcels), four-way share at seed 2 (0.67).
 - Leeds: block length density 27.0 at seed 1 (15.9-25.7), orientation order 0.76/0.80 (to 0.74).
 - haussmann: orientation 0.716 at seed 2; seed 1 four-way share 0.138 (from 0.14).
 
