@@ -412,7 +412,7 @@ function split(draft: Draft): Draft[] {
 export const haussmann: Morphology = {
   id: 'haussmann',
   name: 'Paris Haussmann',
-  country: 'de',
+  country: 'fr',
   sizeM: 600,
   reference: {
     blockM: 'Irregular, often triangular ilots 50-150',

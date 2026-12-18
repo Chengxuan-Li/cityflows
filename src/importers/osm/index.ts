@@ -5,7 +5,7 @@ import { groupAngle, groupExits } from '../../network/groups';
 import { MINI_ROUNDABOUT, STOP_POSITION, STOP_POSITION_CROSSING } from '../../network/junctions';
 import { addImplicitGarages } from '../../network/parking';
 import { geographicMarkingTheme } from '../../schema/marking-theme';
-import { geographicCountry } from '../country';
+import { countryMarkingTheme, geographicCountry } from '../country';
 import { osmMarkingTheme } from './controls';
 import { allocateId, citySchema, type City, type Node } from '../../schema';
 import type { ImportOptions, ImportResult } from '../types';
@@ -189,8 +189,9 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     const ring = geo.boundary.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
     bounds.ring = [...ring, ring[0]!];
   }
-  const markingTheme = osmMarkingTheme(data) ?? geographicMarkingTheme(geo);
   const country = geographicCountry(geo);
+  const markingTheme =
+    osmMarkingTheme(data) ?? countryMarkingTheme(country) ?? geographicMarkingTheme(geo);
   const city: City = {
     schemaVersion: 3,
     version: 0,

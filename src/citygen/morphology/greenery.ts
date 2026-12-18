@@ -90,7 +90,7 @@ const POOL: Tags = [
   ['access', 'private'],
 ];
 const HOUSES: BuildingRole[] = ['house', 'townhouse'];
-const BUILDING_MARGIN_M = 0.5;
+export const BUILDING_MARGIN_M = 0.5;
 
 interface Site {
   profile: GreenProfile;
@@ -226,21 +226,9 @@ function site(ctx: Context, layout: Layout): Site {
     const hit = onStreet(centroid(b.ring));
     if (hit) entrance(hit[0], hit[1]);
   }
-  // The homes and workplaces of a block: the importer gathers a block's buildings into one place
-  // and joins it to the lane nearest their centre (importers/osm/buildings.ts, `buildingConnector`).
-  const blockOf = new Map(layout.plots.map((p) => [p.id, p.block]));
-  const centres = new Map<number, { x: number; y: number; n: number }>();
-  for (const b of layout.buildings) {
-    const block = blockOf.get(b.plot);
-    if (block === undefined || b.role === 'garage') continue;
-    const c = centroid(b.ring),
-      acc = centres.get(block) ?? { x: 0, y: 0, n: 0 };
-    centres.set(block, { x: acc.x + c.x, y: acc.y + c.y, n: acc.n + 1 });
-  }
-  for (const { x, y, n } of centres.values()) {
-    const hit = onStreet({ x: x / n, y: y / n }, 400);
-    if (hit) entrance(hit[0], hit[1]);
-  }
+  // The places the importer makes, homes and workplaces by block and car parks, and their ways
+  // onto the streets (TASK-565).
+  for (const [at, street] of importerAccess(layout)) entrance(at, street);
   const s: Site = {
     profile: profileOf(ctx.options.morphology, ctx.params),
     clearance,
@@ -254,6 +242,141 @@ function site(ctx: Context, layout: Layout): Site {
   };
   sites.set(layout, s);
   return s;
+}
+
+/**
+ * TASK-565: where the importer will join its places to the streets, and on which street: the
+ * homes and workplaces of a block (`importerPlaces`) and each car park mapped as an area
+ * (`amenity=parking`, a place of its own joined at its centre, importers/osm/places.ts,
+ * `addOsmPlaces`), each at the lane nearest its centre (`laneSnap`). The renderer keeps crowns off
+ * round each; a test runs the importer and checks the two agree.
+ */
+export function importerAccess(layout: Layout): [Point, number][] {
+  const uses = new Map<number, number>();
+  for (const s of layout.network.streets)
+    for (const [k, id] of s.nodes.entries())
+      uses.set(id, (uses.get(id) ?? 0) + (k === 0 || k === s.nodes.length - 1 ? 1 : 2));
+  const carParks = (layout.parking ?? []).flatMap((p) =>
+    [p, ...(p.structures ?? [])].filter((x) =>
+      x.tags?.some(([k, v]) => k === 'amenity' && v === 'parking'),
+    ),
+  );
+  return [...importerPlaces(layout), ...carParks.map((x) => centroid(x.ring))].flatMap((at) => {
+    const hit = laneSnap(layout, uses, at);
+    return hit ? [hit] : [];
+  });
+}
+
+/** The importer's uses of a `building=*` value (importers/osm/buildings.ts); `yes` takes the
+ * land use's, else residential. Other values (a church, a school, garages) make no place. */
+const IMPORTER_USE: Record<string, string> = {
+  apartments: 'residential',
+  residential: 'residential',
+  house: 'residential',
+  detached: 'residential',
+  dormitory: 'residential',
+  terrace: 'residential',
+  office: 'commercial',
+  commercial: 'commercial',
+  hotel: 'commercial',
+  retail: 'retail',
+  industrial: 'industrial',
+  warehouse: 'industrial',
+};
+/** The importer's land use of a block's lot (`generatedXml`): a shop block is retail land. */
+const LAND_USE: Partial<Record<string, string>> = {
+  commercial: 'retail',
+  perimeter: 'residential',
+};
+
+/**
+ * TASK-565: the centres of the places the importer will make of the buildings (`addBuildings`):
+ * one for the buildings of one use in one street block, the faces of the streets that are no
+ * service way over 1,000 m², the smallest holding a building's centre; buildings in none by the
+ * plan's block. Each building weighs its floor area, footprint times its levels. With the
+ * styles' tags (`generate` styles before planting); a layout without them counts every building
+ * a home of one level.
+ */
+export function importerPlaces(layout: Layout): Point[] {
+  const blocks = faces(
+    layout.network,
+    (role) => ROLES[role].lanes > 0 && ROLES[role].highway !== 'service',
+  )
+    .map((f) => f.ring)
+    .filter((ring) => signedArea(ring) > 1000)
+    .sort((a, b) => signedArea(a) - signedArea(b));
+  const plots = new Map(layout.plots.map((p) => [p.id, p]));
+  const centres = new Map<string, { x: number; y: number; w: number }>();
+  for (const b of layout.buildings) {
+    const plot = plots.get(b.plot);
+    if (!plot) continue;
+    const tags = 'tags' in b ? (b.tags as Tags) : [];
+    const value = tags.find(([k]) => k === 'building')?.[1] ?? 'house';
+    const land = layout.blocks[plot.block]?.lot ? LAND_USE[plot.use ?? ''] : undefined;
+    const use = value === 'yes' ? (land ?? 'residential') : IMPORTER_USE[value];
+    if (!use) continue;
+    const levels = Number(tags.find(([k]) => k === 'building:levels')?.[1] ?? 1) || 1;
+    const c = centroid(b.ring),
+      w = signedArea(b.ring) * levels;
+    const at = blocks.findIndex((ring) => inside(c, ring));
+    const key = `${use}|${at >= 0 ? `b${at}` : `p${plot.block}`}`;
+    const acc = centres.get(key) ?? { x: 0, y: 0, w: 0 };
+    centres.set(key, { x: acc.x + c.x * w, y: acc.y + c.y * w, w: acc.w + w });
+  }
+  return [...centres.values()].map(({ x, y, w }) => ({ x: x / w, y: y / w }));
+}
+
+/** TASK-565: the importer's lane for a place at `q` (`layoutSnap`): the nearest car street, the
+ * entrance kept 10 m (or half the lane) off the ends of the lane between its nodes, which start
+ * past a crossing street's carriageway. */
+function laneSnap(layout: Layout, uses: Map<number, number>, q: Point): [Point, number] | null {
+  const { points, streets } = layout.network;
+  let best: { street: number; k: number; t: number } | null = null,
+    bestD = 400;
+  for (const [i, st] of streets.entries()) {
+    if (ROLES[st.role].lanes === 0) continue;
+    for (let k = 1; k < st.nodes.length; k++) {
+      const a = points[st.nodes[k - 1]!]!,
+        b = points[st.nodes[k]!]!;
+      const ab = sub(b, a),
+        l2 = ab.x * ab.x + ab.y * ab.y;
+      if (l2 === 0) continue;
+      const t = Math.max(0, Math.min(1, ((q.x - a.x) * ab.x + (q.y - a.y) * ab.y) / l2));
+      const d = dist(q, add(a, ab, t));
+      if (d < bestD) [best, bestD] = [{ street: i, k, t }, d];
+    }
+  }
+  if (!best) return null;
+  const st = streets[best.street]!;
+  // The lane: the run of the street between nodes the importer keeps (a junction, an end).
+  let from = best.k - 1,
+    to = best.k;
+  while (from > 0 && uses.get(st.nodes[from]!) === 2) from--;
+  while (to < st.nodes.length - 1 && uses.get(st.nodes[to]!) === 2) to++;
+  const run = st.nodes.slice(from, to + 1).map((id) => points[id]!);
+  const lengths = [0];
+  for (let k = 1; k < run.length; k++) lengths.push(lengths[k - 1]! + dist(run[k - 1]!, run[k]!));
+  const total = lengths.at(-1)!;
+  const crossing = (end: number) => {
+    const id = st.nodes[end]!;
+    let back = 0;
+    for (const [j, other] of streets.entries())
+      if (j !== best!.street && other.nodes.includes(id)) back = Math.max(back, kerbM(other.role));
+    return back;
+  };
+  const start = crossing(from),
+    end = crossing(to);
+  const along =
+    lengths[best.k - 1 - from]! + best.t * (lengths[best.k - from]! - lengths[best.k - 1 - from]!);
+  const inset = Math.min(10, (total - start - end) / 2);
+  const at = Math.max(start + inset, Math.min(total - end - inset, along));
+  for (let k = 1; k < run.length; k++)
+    if (at <= lengths[k]! || k === run.length - 1) {
+      const seg = lengths[k]! - lengths[k - 1]!;
+      const t = seg > 0 ? Math.max(0, Math.min(1, (at - lengths[k - 1]!) / seg)) : 0;
+      return [add(run[k - 1]!, sub(run[k]!, run[k - 1]!), t), best.street];
+    }
+  return null;
 }
 
 /** Where segments a–b and c–d cross; null if they do not. */
@@ -346,20 +469,81 @@ function ringsApart(a: Point[], b: Point[]) {
 // ---------------------------------------------------------------------------------------------
 // Street trees
 
+/** How far a facade search reaches from a living street's centreline. */
+const FACADE_SEARCH_M = 25;
+
+/**
+ * TASK-565: the least distance from a street's centreline to the facades along one side of it
+ * (`side` 1 left of its node order, -1 right), over buildings within `FACADE_SEARCH_M`; that
+ * reach where none stands.
+ */
+function facadeM(layout: Layout, line: Point[], side: number): number {
+  const box = boxOf(line);
+  let best = FACADE_SEARCH_M;
+  for (const b of layout.buildings) {
+    const bb = boxOf(b.ring);
+    if (
+      bb.minX > box.maxX + FACADE_SEARCH_M ||
+      bb.maxX < box.minX - FACADE_SEARCH_M ||
+      bb.minY > box.maxY + FACADE_SEARCH_M ||
+      bb.maxY < box.minY - FACADE_SEARCH_M
+    )
+      continue;
+    let near = Infinity,
+      onSide = false;
+    for (let k = 1; k < line.length; k++) {
+      const a = line[k - 1]!,
+        d = ringSegment(b.ring, a, line[k]!);
+      if (d >= near) continue;
+      near = d;
+      const u = sub(line[k]!, a),
+        c = sub(centroid(b.ring), a);
+      onSide = side * (u.x * c.y - u.y * c.x) > 0;
+    }
+    if (onSide) best = Math.min(best, near);
+  }
+  return best;
+}
+
 function streetTrees(ctx: Context, layout: Layout): Green[] {
   const s = site(ctx, layout);
   const { points, streets } = layout.network;
   const { mix, spacingM, roles } = s.profile.street;
   const out: Green[] = [];
-  for (const [i, street] of streets.entries()) {
-    if (!roles.includes(street.role) || !ROLES[street.role].sidewalk) continue;
-    const kerb = kerbM(street.role),
-      clearance = ROLES[street.role].clearance;
-    // The crown fits between the carriageway and the lot line.
-    const rMax = (clearance - kerb) / 2 - 0.25;
-    if (rMax < 1.25) continue;
+  // Each street with room for a row: its line, kerb, and the crown's outer limit.
+  const candidates = streets.flatMap((street, i) => {
+    if (!roles.includes(street.role)) return [];
+    const kerb = kerbM(street.role);
+    const line = street.nodes.map((k) => points[k]!);
+    // A living street has no sidewalk: its lot line lies at the carriageway's edge, and its trees
+    // stand on the ground its facades leave (a superilla's calmed street keeps the 20 m street's
+    // building line), measured from the buildings (TASK-565).
+    const living = !ROLES[street.role].sidewalk;
+    const clearance = living
+      ? Math.min(facadeM(layout, line, 1), facadeM(layout, line, -1))
+      : ROLES[street.role].clearance;
+    // The crown fits between the carriageway and the lot line, or the facades, less the margin
+    // every crown keeps from a building (TASK-565: the Eixample's facades stand on the lot line).
+    const outer = clearance - BUILDING_MARGIN_M;
+    const rMax = (outer - kerb) / 2 - 0.25;
+    if (rMax < 1.25) return [];
     const random = ctx.random(`street-trees:${i}`);
-    if (random.next() >= s.profile.street.share) continue;
+    let length = 0;
+    for (let k = 1; k < line.length; k++) length += dist(line[k - 1]!, line[k]!);
+    return [{ i, kerb, line, living, clearance, outer, rMax, random, key: random.next(), length }];
+  });
+  // TASK-565: the profile's share of the street length is lined, the streets taken in a random
+  // order, not each street drawn on its own: a town of few long streets then keeps its share.
+  const total = candidates.reduce((sum, c) => sum + c.length, 0);
+  const lined = new Set<number>();
+  let sum = 0;
+  for (const c of [...candidates].sort((a, b) => a.key - b.key || a.i - b.i)) {
+    if (sum + c.length / 2 > s.profile.street.share * total) break;
+    lined.add(c.i);
+    sum += c.length;
+  }
+  for (const { i, kerb, line, living, clearance, outer, rMax, random } of candidates) {
+    if (!lined.has(i)) continue;
     const id = pickSpecies(mix, random);
     // TASK-558: beyond a kerb band's bays the crown is the size that still clears the lot line
     // (a boulevard's parking lane leaves less sidewalk); a side with no room for the smallest
@@ -367,30 +551,26 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
     const rooms = [1, -1]
       .map((side) => s.kerbOuter.get(`${i}|${side}`))
       .filter((bays): bays is number => bays !== undefined)
-      .map((bays) => clearance - (bays + 0.75) - 0.25)
+      .map((bays) => outer - (bays + 0.75) - 0.25)
       .filter((room) => room >= 1.25);
     const size = treeSize(id, random, 2 * Math.min(rMax, ...rooms));
     const r = size.crownM / 2;
     // At the sidewalk edge of the parking lane, or out as far as the crown needs.
-    const d1 = Math.min(
-      Math.max(kerb + PARKING_LANE_M + 0.5, kerb + r + 0.25),
-      clearance - r - 0.25,
-    );
+    const d1 = Math.min(Math.max(kerb + PARKING_LANE_M + 0.5, kerb + r + 0.25), outer - r - 0.25);
     // Beyond the bays of a kerb band, the trunk in the sidewalk (TASK-560); none where the crown
     // would then pass the lot line.
     const rowsOf = (side: number) => {
       const bays = s.kerbOuter.get(`${i}|${side}`);
       const first = bays === undefined ? d1 : Math.max(d1, bays + 0.75);
-      if (first > clearance - r - 0.25 + 1e-9) return [];
+      if (first > outer - r - 0.25 + 1e-9) return [];
       const rows = [first];
       const d2 = first + Math.max(2 * r + 0.5, 4);
-      if (d2 <= clearance - r - 0.25) rows.push(d2);
+      if (d2 <= outer - r - 0.25) rows.push(d2);
       return rows;
     };
     const rows = new Map([1, -1].map((side) => [side, rowsOf(side)]));
     const tags = treeTags(id, size, 'avenue');
     const green: Green = { form: 'street-trees', points: [], block: -1, tags };
-    const line = street.nodes.map((k) => points[k]!);
     let carry = spacingM / 2;
     for (let k = 1; k < line.length; k++) {
       const a = line[k - 1]!,
@@ -404,10 +584,11 @@ function streetTrees(ctx: Context, layout: Layout): Green[] {
           for (const d of rows.get(side)!) {
             const q = add(p, n, side * d);
             if (Math.abs(q.x) > s.half || Math.abs(q.y) > s.half) continue;
-            // Outside every lot, the crown at most to the lot line.
-            const lot = s.lots
-              .near(q, r)
-              .find((l) => inside(q, l) || ringSegment(l, q, q) < r - 0.05);
+            // Outside every lot, the crown at most to the lot line; on a living street, before
+            // the facades (the clearance below keeps it off them).
+            const lot =
+              !living &&
+              s.lots.near(q, r).find((l) => inside(q, l) || ringSegment(l, q, q) < r - 0.05);
             if (lot) continue;
             // A drive crosses the sidewalk where a garage or a parking area lies behind it.
             const edge = add(p, n, side * clearance);

@@ -58,7 +58,7 @@ export const japanese: Morphology = {
   id: 'japanese',
   name: 'Japanese neighbourhood',
   // Left-hand traffic, as in Japan; the importer's left-hand origin is the United Kingdom's.
-  country: 'gb',
+  country: 'jp',
   sizeM: 500,
   reference: {
     blockM:

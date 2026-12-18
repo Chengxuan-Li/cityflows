@@ -25,7 +25,7 @@ final eye.
 ## Input
 
 TASK-562's series: `<dir>/<series-id>/{figure-ground,map2d,oblique-a,oblique-b,street}.png`,
-`fingerprint.json`, `meta.json` (`source` reference or generated, `morphology`, `seed`, `bbox`). A view
+`fingerprint.json`, `meta.json` (`kind` reference or generated, `morphology`, `seed`; TASK-565). A view
 missing from either series of a pair is left out of that pair.
 
 ## The judge
