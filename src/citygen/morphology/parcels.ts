@@ -101,10 +101,16 @@ export function subdivide(block: Block, rule: Subdivision, random: Random): Parc
     // The first depth that drops no plot; with `fullest` (TASK-564), the depth whose kept plots
     // cover the most of the lot, a dropped plot or two (a gap in the row) against a shallow
     // block all round.
-    if (!dropped && !rule.fullest) return { plots: kept, yard: drafts.yard, depth };
+    // TASK-566: the yard only where no plot reaches into it (plots trimmed or joined where they
+    // meet do not follow the strips' back lines).
+    const yard =
+      drafts.yard && kept.every((p) => overlapArea(drafts.yard!, p.ring) <= OVERLAP_M2)
+        ? drafts.yard
+        : null;
+    if (!dropped && !rule.fullest) return { plots: kept, yard, depth };
     if (area > bestArea + (rule.fullest ? 1 : 0)) {
       bestArea = area;
-      best = { plots: kept, yard: dropped ? null : drafts.yard, depth };
+      best = { plots: kept, yard: dropped ? null : yard, depth };
     }
   }
   return best ?? { plots: [], yard: null, depth: 0 };
