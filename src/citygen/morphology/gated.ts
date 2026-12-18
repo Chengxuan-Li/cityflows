@@ -1,10 +1,18 @@
 import { PARKING_PRESETS } from './parking-presets';
 import type { Draft } from './footprints';
-import { dist, inside, orientedBox, type Point } from './geometry';
+import { add, boxOf, contains, dist, inside, orientedBox, type Point } from './geometry';
 import {
   articulated,
   bandsAlong,
+  box,
+  clearOf,
   cross4,
+  fillRun,
+  framed,
+  onPlot,
+  plan,
+  planOnce,
+  type Estate,
   estateNetwork,
   estateOf,
   estates,
@@ -57,8 +65,15 @@ const specOf = (ctx: Context): EstateSpec => {
     minor: 'local',
     slip: p.slip!,
     openings: p.openings!,
+    // TASK-567: the HDB precincts differ in size and in their access roads.
+    ...(p.ring === 1 && { vary: p.vary!, access: HDB_ACCESS }),
   };
 };
+
+/** TASK-567: the HDB precinct's access road, by weight: a loop with two entrances, a spur to the
+ * car park, a U in and out of one street, a road through (Punggol, Sengkang: no two precincts
+ * alike, most served from the minor street). */
+const HDB_ACCESS = [0.2, 0.35, 0.25, 0.2] as const;
 
 /** The spacings: the fire spacing between any two buildings, the sun spacing between rows. */
 function spacing(ctx: Context) {
@@ -88,7 +103,7 @@ function innerFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
   const p = ctx.params;
   const random = ctx.random(`footprint:${plot.id}`);
   const { fire, sun, tallest } = spacing(ctx);
-  const estate = estateOf(estates(ctx, specOf(ctx)), block, p.pitch!);
+  const estate = estateOf(estates(ctx, specOf(ctx)), block);
   const reach = ROLES[ROAD].clearance + 10;
   const club = estate && p.ring !== 1 ? { x: estate.southGate, y: estate.loop.y0 + reach } : null;
   // Each precinct draws its own: the car park by the north or the south entrance, the point
@@ -245,6 +260,290 @@ function link(drafts: Draft[], gap: number, share: number, random: () => number)
     drafts[k + 1] = { ...drafts[k + 1]!, attached: true };
   }
   return drafts;
+}
+
+/**
+ * TASK-567: an HDB precinct drawn whole, once (`planOnce`), each building then given to the plot
+ * it lies in. Read from Punggol and Sengkang (fixtures/reference): blocks along the streets 9 m
+ * behind the lot line (URA's road buffer), articulated, some linked by a shared lift core; side by
+ * side some precincts line a street with point blocks or leave it open; the multi-storey car park
+ * by the access road's end; point blocks or slab blocks inside, as each precinct draws; a precinct
+ * pavilion and a playground lawn; in one precinct of each neighbourhood (the precincts between
+ * two corridors) the neighbourhood centre: a hawker centre, a row of shops and a community club,
+ * low and broad beside the towers.
+ */
+function precinctPlan(ctx: Context, e: Estate): Draft[] {
+  const key = `${e.centre.x},${e.centre.y}`;
+  return planOnce(ctx, `hdb:${key}`, () => {
+    const p = ctx.params;
+    const own = ctx.random(`precinct:${key}`);
+    const random = ctx.random(`precinct-plan:${key}`);
+    const towerSize = Math.round(p.tower! * own.uniform(0.85, 1.15));
+    const towerGap = Math.round(p.towerGap! * random.uniform(0.85, 1.1));
+    const r = ROLES[ROAD].clearance;
+    const S = p.roadSetback!;
+    const { lot } = e;
+    const DD = Math.round(random.uniform(p.slabDepth!, p.slabDepth! + 4));
+    const fire = p.blockGap!;
+    const lotRing = box(lot.x0, lot.y0, lot.x1, lot.y1);
+    const out: Draft[] = [];
+    const keep: Point[][] = [];
+    // What each kept outline asks of its neighbours: the fire spacing between homes, 10 m from the
+    // low buildings and the playground.
+    const keepGap: number[] = [];
+    // The access roads' ground: each piece's clearance.
+    const roads = e.roads.flatMap((road) =>
+      road.slice(1).map((q, k) => {
+        const a = road[k]!;
+        const m = r;
+        return box(
+          Math.min(a.x, q.x) - m,
+          Math.min(a.y, q.y) - m,
+          Math.max(a.x, q.x) + m,
+          Math.max(a.y, q.y) + m,
+        );
+      }),
+    );
+    const clear = (ring: Point[], gap: number) =>
+      contains(lotRing, ring) &&
+      roads.every((b) => clearOf(ring, b, 0)) &&
+      keep.every((k, i) => clearOf(ring, k, Math.min(gap, keepGap[i]!)));
+    const put = (d: Omit<Draft, 'plot'>) => {
+      out.push({ ...d, plot: -1 });
+      keep.push(d.ring);
+      keepGap.push(d.role === 'apartments' ? fire : 10);
+    };
+    /** A box of `a` × `b` (either way round) as near a point as is clear. */
+    const near = (at: Point, a: number, b: number, gap: number) => {
+      const spots: { c: Point; d: number }[] = [];
+      for (let dx = -96; dx <= 96; dx += 8)
+        for (let dy = -96; dy <= 96; dy += 8)
+          spots.push({ c: { x: at.x + dx, y: at.y + dy }, d: dx * dx + dy * dy });
+      spots.sort((x, y) => x.d - y.d);
+      for (const { c } of spots)
+        for (const [w, h] of [
+          [a, b],
+          [b, a],
+        ] as const) {
+          const ring = box(c.x - w / 2, c.y - h / 2, c.x + w / 2, c.y + h / 2);
+          if (clear(ring, gap)) return ring;
+        }
+      return null;
+    };
+
+    // The blocks along the streets, side by side: counter-clockwise from the south-west corner.
+    const E = { x: 1, y: 0 },
+      W = { x: -1, y: 0 },
+      N = { x: 0, y: 1 },
+      Sd = { x: 0, y: -1 };
+    // The multi-storey car park by the access road's end (by a gate, on a loop).
+    if (p.carPark === 1) {
+      const parkSouth = e.access === 'loop' && own.next() < 0.5;
+      const hub = parkSouth ? { x: e.southGate, y: e.loop.y0 } : e.hub;
+      // Full size where there is room (about 400 lots on five decks), smaller where not.
+      const ring = near(hub, 60, 32, 10) ?? near(hub, 48, 30, 10) ?? near(hub, 36, 30, 8);
+      if (ring)
+        put({
+          ring,
+          role: 'garage',
+          attached: false,
+          rules: ["Multi-storey car park by the access road's end", '60 m × 32 m'],
+        });
+    }
+
+    // The neighbourhood centre: in one precinct of the precincts between two corridors.
+    const every = Math.max(1, Math.round(p.every!));
+    const [i, j] = e.index;
+    const hood = ctx.random(`centre:${Math.floor(i / every)},${Math.floor(j / every)}`);
+    const pick = [Math.floor(hood.next() * every), Math.floor(hood.next() * every)];
+    const mid = { x: (lot.x0 + lot.x1) / 2, y: (lot.y0 + lot.y1) / 2 };
+    if (p.centres === 1 && i % every === pick[0] && j % every === pick[1])
+      for (const [a, b, role, what] of [
+        [44, 34, 'mall', 'Hawker centre'],
+        [56, 16, 'mall', 'Row of neighbourhood shops'],
+        [46, 30, 'clubhouse', 'Community club'],
+      ] as const) {
+        const ring = near(mid, a, b, 12);
+        if (ring)
+          put({
+            ring,
+            role,
+            attached: false,
+            rules: [`${what}, the neighbourhood centre`, `${fmt(a)} × ${fmt(b)}, low and broad`],
+          });
+      }
+
+    // Each side's room: up to a loop's road where the loop runs close to the street.
+    const loop = e.access === 'loop';
+    const sides = [
+      { o: { x: lot.x0, y: lot.y0 }, u: E, v: N, len: lot.x1 - lot.x0, room: e.loop.y0 - lot.y0 },
+      { o: { x: lot.x1, y: lot.y0 }, u: N, v: W, len: lot.y1 - lot.y0, room: lot.x1 - e.loop.x1 },
+      { o: { x: lot.x1, y: lot.y1 }, u: W, v: Sd, len: lot.x1 - lot.x0, room: lot.y1 - e.loop.y1 },
+      { o: { x: lot.x0, y: lot.y1 }, u: Sd, v: E, len: lot.y1 - lot.y0, room: e.loop.x0 - lot.x0 },
+    ]
+      .map((side) => ({ ...side, room: loop ? side.room - r - S - 2 : Infinity }))
+      .map((side) => ({ ...side, D: Math.min(DD, side.room) }));
+    sides.forEach((side, k) => Object.assign(side, { next: sides[(k + 1) % 4]!.D }));
+    for (const side of sides) {
+      const kind = random.next();
+      const at = (s: number, t: number) => add(add(side.o, side.u, s), side.v, t);
+      const D = side.D;
+      // The run stops short of the next side's band (counter-clockwise).
+      const end = side.len - S - Math.max(10, (side as { next?: number }).next ?? D);
+      if (D < 12) continue;
+      if (kind < 0.2 && towerSize <= side.room) {
+        // Point blocks along the street.
+        for (let s = S + 4; s + towerSize <= end - fire; s += towerSize + towerGap) {
+          const ring = framed(
+            at(0, 0),
+            side.u,
+            side.v,
+            plan('rect', towerSize, towerSize, 0).map(([a, b]) => [a + s, b + S]),
+          );
+          if (clear(ring, towerGap))
+            put({
+              ring: cross4(ring, 0.6 * towerSize),
+              role: 'apartments',
+              attached: false,
+              rules: [
+                'Point block along the street, a cross of four wings',
+                `${fmt(S)} behind the lot line (URA road buffer)`,
+              ],
+            });
+        }
+        continue;
+      }
+      // The band's free runs: its length less what the access roads and the buildings already
+      // drawn take of it, a fire gap either side.
+      let free: [number, number][] = [[S, end - fire]];
+      for (const [k, gap] of [
+        ...roads.map((k) => [k, 0] as const),
+        ...keep.map((k, i) => [k, keepGap[i]!] as const),
+      ]) {
+        const ss = k.map((q) => (q.x - side.o.x) * side.u.x + (q.y - side.o.y) * side.u.y);
+        const tt = k.map((q) => (q.x - side.o.x) * side.v.x + (q.y - side.o.y) * side.v.y);
+        if (Math.min(...tt) >= S + D + gap || Math.max(...tt) <= S - gap) continue;
+        const lo = Math.min(...ss) - gap,
+          hi = Math.max(...ss) + gap;
+        free = free.flatMap(([a, b]): [number, number][] =>
+          [
+            [a, Math.min(b, lo)] as [number, number],
+            [Math.max(a, hi), b] as [number, number],
+          ].filter(([x, y]) => y - x > 0),
+        );
+      }
+      const target = random.uniform(p.slabMin!, p.slabMax!);
+      const drafts: Draft[] = [];
+      // Runs either side of an access road keep the fire spacing across it too.
+      let last = -Infinity;
+      for (const [a0, b] of free) {
+        const a = Math.max(a0, last + fire);
+        let s = a;
+        for (const l of fillRun(b - a, target, lengthOf(ctx), fire)) {
+          last = s + l;
+          const ring = framed(
+            at(0, 0),
+            side.u,
+            side.v,
+            plan('rect', l, D, 0).map(([x, y]) => [x + s, y + S]),
+          );
+          s += l + fire;
+          if (!clear(ring, fire - 1e-6)) continue;
+          drafts.push({
+            plot: -1,
+            ring,
+            role: 'apartments',
+            attached: false,
+            rules: [
+              `Block along the street, ${fmt(S)} behind the lot line (URA road buffer)`,
+              `${fmt(fire)} from the next block`,
+            ],
+          });
+        }
+      }
+      for (const d of link(drafts, fire, p.linked!, () => random.next()))
+        put({ ...d, ring: articulated(d.ring, 6, 2.5, 12) });
+    }
+
+    // Inside: a playground lawn (40 m × 30 m) and the pavilion beside it, then point blocks or
+    // slab blocks where room is left.
+    const points = random.next() < 0.65;
+    const rule = points
+      ? {
+          length: [towerSize, towerSize] as const,
+          depth: towerSize,
+          rowGap: towerGap,
+          endGap: towerGap,
+        }
+      : { length: lengthOf(ctx), depth: DD, rowGap: Math.max(towerGap, 18), endGap: fire };
+    const inner = inset(
+      lotRing,
+      lotRing.map(() => S + DD + Math.max(rule.rowGap, rule.endGap)),
+    );
+    if (inner) {
+      const b = boxOf(inner);
+      const lawn = near(
+        {
+          x: b.minX + (b.maxX - b.minX) * random.uniform(0.3, 0.7),
+          y: b.minY + (b.maxY - b.minY) * random.uniform(0.3, 0.7),
+        },
+        40,
+        30,
+        8,
+      );
+      if (lawn) {
+        keep.push(lawn);
+        keepGap.push(10);
+      }
+      const pavilion =
+        lawn && near({ x: boxOf(lawn).maxX + 12, y: boxOf(lawn).minY + 6 }, 14, 10, 6);
+      if (pavilion)
+        put({
+          ring: pavilion,
+          role: 'clubhouse',
+          attached: false,
+          rules: ['Precinct pavilion beside the playground', '14 m × 10 m, open-sided, one storey'],
+        });
+      // Row by row, each building slid along its row to the first place clear of the roads and
+      // of what is already drawn (the car park, the centre), the gaps kept.
+      const rows = Math.floor((b.maxY - b.minY + rule.rowGap) / (rule.depth + rule.rowGap));
+      const used = rows * rule.depth + (rows - 1) * rule.rowGap;
+      const placed: Point[][] = [];
+      for (let k = 0; k < rows; k++) {
+        const y0 = b.minY + (b.maxY - b.minY - used) / 2 + k * (rule.depth + rule.rowGap);
+        let x = b.minX + (k % 2) * random.uniform(0, rule.endGap);
+        while (x < b.maxX) {
+          const l = Math.round(random.uniform(rule.length[0], rule.length[1]));
+          const ring = box(x, y0, x + l, y0 + rule.depth);
+          const ok =
+            x + l <= b.maxX &&
+            contains(inner, ring) &&
+            clear(ring, rule.endGap) &&
+            placed.every((q) => clearOf(ring, q, Math.min(rule.endGap, rule.rowGap)));
+          if (!ok) {
+            x += 4;
+            continue;
+          }
+          placed.push(ring);
+          x += l + rule.endGap;
+        }
+      }
+      for (const ring of placed) {
+        put({
+          ring: points ? cross4(ring, 0.6 * towerSize) : articulated(ring, 6, 2.5, 12),
+          role: 'apartments',
+          attached: false,
+          rules: points
+            ? [
+                'Point block inside the precinct, a cross of four wings',
+                `${fmt(towerGap)} from the next point block`,
+              ]
+            : ['Slab block inside the precinct', `${fmt(rule.rowGap)} from the next row`],
+        });
+      }
+    }
+    return out;
+  });
 }
 
 /** The strip outside the loop: the HDB precinct's ring of blocks, or shops along the street, and
@@ -418,16 +717,25 @@ export const gated: Morphology = {
     { key: 'minLevels', label: 'Storeys from', min: 1, max: 50, step: 1 },
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 50, step: 1 },
     { key: 'treeSpacing', label: 'Street trees every', min: 5, max: 30, step: 0.5, unit: ' m' },
+    { key: 'vary', label: 'HDB: precinct sizes vary by', min: 0, max: 0.3, step: 0.01 },
+    {
+      key: 'centres',
+      label: 'HDB: neighbourhood centres',
+      min: 0,
+      max: 1,
+      step: 1,
+      toggle: true,
+    },
   ],
   defaults: {
     pitch: 200,
     every: 2,
-    median: 16,
-    slip: 40,
+    median: 10,
+    slip: 25,
     openings: 80,
     strip: 32,
     ring: 1,
-    linked: 0.5,
+    linked: 0.6,
     tower: 26,
     towerGap: 20,
     shops: 0,
@@ -438,17 +746,21 @@ export const gated: Morphology = {
     slabMin: 28,
     slabMax: 46,
     slabDepth: 22,
-    blockGap: 14,
+    blockGap: 18,
     sunRatio: 0,
-    roadSetback: 9,
+    roadSetback: 14,
     minLevels: 12,
     maxLevels: 18,
     treeSpacing: 10,
+    vary: 0.15,
+    centres: 1,
   },
   presets: {
     'HDB precinct (Singapore)': {},
     'Singapore condominium': {
       pitch: 240,
+      median: 16,
+      slip: 40,
       strip: 15,
       ring: 0,
       gates: 1,
@@ -582,7 +894,8 @@ export const gated: Morphology = {
         // A corridor's median and a slip road's island are planted, not built.
         if (!b.lot || orientedBox(b.lot).width < 20)
           return { use: 'none', subdivision: { kind: 'none' } };
-        if (isInner(b, ROAD) && p.enclosed === 1 && p.ring !== 1)
+        if (p.ring === 1) return { use: 'perimeter', subdivision: { kind: 'whole' } };
+        if (isInner(b, ROAD) && p.enclosed === 1)
           return {
             use: 'perimeter',
             subdivision: {
@@ -596,6 +909,10 @@ export const gated: Morphology = {
       });
     },
     footprints(ctx, plot, block) {
+      if (ctx.params.ring === 1) {
+        const e = estateOf(estates(ctx, specOf(ctx)), block);
+        return e ? onPlot(precinctPlan(ctx, e), plot) : [];
+      }
       return isInner(block, ROAD)
         ? innerFootprints(ctx, plot, block)
         : stripFootprints(ctx, plot, block);
