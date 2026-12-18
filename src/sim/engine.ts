@@ -2442,23 +2442,39 @@ function createRun({
    * (still records of their cell, which lets them out at its exits meanwhile). */
   function handBackRecords(timeS: number) {
     const model = cells!;
-    for (const id of [...handBackPending].sort((a, b) => a - b)) {
+    // Those standing at their exit road's end first, in the order their FIFOs hold them (the
+    // order they fell due), so each road's queue comes back front first; then the rest.
+    const order = [...handBackPending].sort((a, b) => {
+      const standingA = standsAtExit(a, timeS);
+      const standingB = standsAtExit(b, timeS);
+      if (standingA !== standingB) return standingA ? -1 : 1;
+      return (standingA ? model.dueS[a]! - model.dueS[b]! : 0) || a - b;
+    });
+    for (const id of order) {
       const c = model.cell[id]!;
       if (c === -1 || model.tiers.cellTier[c] === CELL || handBack(id, timeS))
         handBackPending.delete(id);
     }
   }
 
+  /** A record in its exit's FIFO, or past its due time: it stands at its exit road's end. */
+  function standsAtExit(id: number, timeS: number) {
+    const model = cells!;
+    return model.cell[id] !== -1 && (model.waiting[id] === 1 || model.dueS[id]! <= timeS + 1e-9);
+  }
+
   /** A record leaves its cell for its road now: as far along it as the free-flow time it has gone
-   * there (at its end once due), into the road's queue when the car drives it queued, else onto a
-   * lane of it with room (`laneSlot`; false: none has, it stays a record for now). */
+   * there; one standing at its exit (`standsAtExit`) stands at its exit road's end, behind those
+   * handed back before it (in FIFO order). Into the road's queue when the car drives it queued,
+   * else onto a lane of it with room (`laneSlot`; false: none has, it stays a record for now). */
   function handBack(id: number, timeS: number) {
     const model = cells!;
-    if (!model.waiting[id]) advanceRecord(id, timeS, false);
+    const standing = standsAtExit(id, timeS);
+    if (!model.waiting[id]) advanceRecord(id, timeS, standing);
     const route = vehicles.route[id]!;
     const step = vehicles.routeStep[id]!;
     const road = route.roads[step]!;
-    const share = model.waiting[id]
+    const share = standing
       ? 1
       : Math.min(
           1,
@@ -2489,7 +2505,7 @@ function createRun({
     const { lane, positionM, ahead } = slot;
     const at = compiled.lanes[lane]!;
     // No faster than it drives, than it can stop by the lane's end, or than a car just ahead.
-    let speed = model.waiting[id]
+    let speed = standing
       ? 0
       : Math.min(
           at.speedLimitMps * vehicles.speedFactor[id]!,

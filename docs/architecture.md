@@ -3746,9 +3746,9 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   new focus and the focuses set in the last `CellParams.dwellS` (default 60 simulated seconds), so a
   cell the focus leaves keeps its finer tier that long; null puts every cell in the focus. A record
   of a cell leaving the cell tier goes back to its road at once, at its route step and as far along
-  as the free-flow time it has gone there (at the road's end, standing, when due at its exit): into
-  the road's queue where the car drives it queued, else onto a lane of it with room (none: it stays
-  a record and is tried again each step). A car on
+  as the free-flow time it has gone there (at the road's end, standing, when in its exit's FIFO or
+  past its due time, those in FIFO order): into the road's queue where the car drives it queued,
+  else onto a lane of it with room (none: it stays a record and is tried again each step). A car on
   the lanes or in a queue keeps its road and takes the next road's tier at its end. No car, trip,
   person or parking space changes across a change of tier.
 - `warmUp(untilS, progress?)` runs to `untilS` with no cell micro (the corridor as queues, every
