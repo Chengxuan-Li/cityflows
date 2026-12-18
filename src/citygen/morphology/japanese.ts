@@ -206,7 +206,7 @@ export const japanese: Morphology = {
         building: { house: 6, detached: 2 },
         'roof:shape': { gabled: 5, hipped: 3, skillion: 2, flat: 1 },
         'roof:material': { roof_tiles: 4, metal: 4, '-': 1 },
-        'roof:colour': { '#3f4348': 4, '#2d3a4a': 2, '#5a3a2e': 1, '#6b6f72': 2, '#4a5a48': 1 },
+        'roof:colour': { '#3f4348': 6, '#2d3a4a': 1, '#5a3a2e': 1, '#6b6f72': 3 },
         // TASK-574: the walls are the theme's (siding in Tokyo, plaster in Kyoto).
         'building:material': { '-': 1 },
         'building:colour': { '-': 1 },

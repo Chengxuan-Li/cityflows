@@ -356,7 +356,7 @@ const machiya: Theme = {
       heightM: 3,
       levels: 1,
       shop: { unitM: 3, glazingM: 2.2, fascia: [0x3b2c22, 0x4a3a2e], frame: 0x3b2c22 },
-      base: { kind: 'lattice', colour: 0x3a2e26, door: 0x3b2c22 },
+      base: { kind: 'lattice', colour: 0x3a2e26, door: 0x5c3f2b },
     },
     // The upper storey is low (tsushi nikai).
     storeyM: 2.8,
