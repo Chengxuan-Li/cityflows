@@ -39,6 +39,10 @@ export interface CellParams {
    * seconds (the tiers are those of the union of the focuses set in that time), so a camera that
    * moves back and forth does not hand the same cars over and back. */
   dwellS: number;
+  /** Traffic cells, phase 3b: the cells of the focus moved on again by this multiple of the
+   * camera's last move (one no longer than the focus is wide: a pan, not a jump) turn micro too,
+   * for `dwellS`, so the jam is built where a panning camera arrives. 0: none. */
+  lookahead: number;
 }
 
 export interface SimParams {

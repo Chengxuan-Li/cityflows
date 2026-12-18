@@ -248,3 +248,27 @@ test(
   },
   limit(120_000),
 );
+
+test(
+  'a panning camera turns the cells ahead of it micro for the dwell, a jump does not',
+  () => {
+    const microAfter = (lookahead: number, moves: Bounds[]) => {
+      const { engine } = start(60, { cells: { lookahead } });
+      stepTo(engine, 7.1 * 3600);
+      for (const bounds of moves) engine.setFocus(bounds);
+      const micro = engine.cellCounts()!.tiers[0]!;
+      // Past the dwell only the camera's own focus is left.
+      stepTo(engine, engine.timeS + 61);
+      return [micro, engine.cellCounts()!.tiers[0]!];
+    };
+    const pan = [box(0, 0), box(200, 0)];
+    const [withAhead, laterAhead] = microAfter(1, pan);
+    const [without, later] = microAfter(0, pan);
+    expect(withAhead).toBeGreaterThan(without);
+    expect(laterAhead).toBe(later);
+    // A move wider than the focus is a jump: nothing ahead.
+    const jump = [box(0, 0), box(1300, 1300)];
+    expect(microAfter(1, jump)[0]).toBe(microAfter(0, jump)[0]);
+  },
+  limit(120_000),
+);

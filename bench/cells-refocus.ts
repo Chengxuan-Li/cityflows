@@ -63,7 +63,22 @@ const opening = opened.project.scenarios[0]!;
 const scenario = {
   ...opening,
   seed,
-  simParams: { ...opening.simParams, farField, ...(farField === 'cells' && { cells: {} }) },
+  simParams: {
+    ...opening.simParams,
+    farField,
+    // --cells lookahead=1,dwellS=30: cell params over the defaults.
+    ...(farField === 'cells' && {
+      cells: Object.fromEntries(
+        (option('cells') ?? '')
+          .split(',')
+          .filter(Boolean)
+          .map((pair) => {
+            const [key, value] = pair.split('=');
+            return [key!, Number(value)];
+          }),
+      ),
+    }),
+  },
 };
 const population =
   opened.project.population ?? generatePopulation(opened.project.city, scenario.demand);
@@ -84,6 +99,22 @@ const path = (option('path') ?? '')
     const [h, name] = step.split('=');
     return { atS: Number(h) * 3600, name: name!, bounds: focusOf(name!) };
   });
+// --pan 7.75-7.8333=S:O: the focus pans from S to O over that time, a step every 30 simulated
+// seconds (as the page sends a new focus when the view leaves the last one), O at the end.
+if (option('pan')) {
+  const [span, ends] = option('pan')!.split('=');
+  const [fromH, toH] = span!.split('-').map(Number);
+  const offset = (name: string) =>
+    name === 'O' ? [0, 0] : name === 'S' ? suburb : name.split(',').map(Number);
+  const [a, b] = ends!.split(':').map(offset);
+  const steps = Math.max(1, Math.round(((toH! - fromH!) * 3600) / 30));
+  for (let i = 1; i <= steps; i++) {
+    const f = i / steps;
+    const name = `${Math.round(a![0]! + f * (b![0]! - a![0]!))},${Math.round(a![1]! + f * (b![1]! - a![1]!))}`;
+    path.push({ atS: (fromH! + f * (toH! - fromH!)) * 3600, name, bounds: focusOf(name) });
+  }
+  path.sort((x, y) => x.atS - y.atS);
+}
 // --candidates "x,y;x,y": each candidate suburb's micro cells, their overlap with O's micro and
 // ring cells, its lane-km and the trips that start or end in its focus, then exit.
 if (option('candidates')) {
@@ -230,6 +261,7 @@ function setFocus(bounds: Bounds | null, label: string) {
     handedBack: (c1?.handedBack ?? 0) - (c0?.handedBack ?? 0),
     pending: c1?.pendingHandBack ?? 0,
     records: [c0?.records, c1?.records],
+    waitingAtExits: [c0?.waiting, c1?.waiting],
     microCells: [c0?.tiers[0], c1?.tiers[0]],
     ...(before && compareCensus(label, before, census(true))),
   };

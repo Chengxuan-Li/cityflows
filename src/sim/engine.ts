@@ -2409,7 +2409,28 @@ function createRun({
 
   /** Traffic cells, phase 3: the camera's focus moves to `area`; the one it leaves counts towards
    * the tiers for `dwellS` more. */
-  function refocusCells(area: DetailArea, timeS: number) {
+  /** Traffic cells, phase 3b: the focus moved on by `CellParams.lookahead` times the camera's
+   * last move, from `previous` to `bounds`, when that move is a pan (no longer than the focus is
+   * wide); undefined otherwise. */
+  function lookaheadArea(previous: Bounds | null, bounds: Bounds | null, cellM?: number) {
+    const k = cellParams.lookahead;
+    if (!k || !previous || !bounds) return undefined;
+    const dx = (bounds.minX + bounds.maxX - previous.minX - previous.maxX) / 2;
+    const dy = (bounds.minY + bounds.maxY - previous.minY - previous.maxY) / 2;
+    const width = Math.min(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+    if (Math.hypot(dx, dy) === 0 || Math.hypot(dx, dy) > width) return undefined;
+    return focusArea(
+      {
+        minX: bounds.minX + k * dx,
+        minY: bounds.minY + k * dy,
+        maxX: bounds.maxX + k * dx,
+        maxY: bounds.maxY + k * dy,
+      },
+      cellM,
+    );
+  }
+
+  function refocusCells(area: DetailArea, timeS: number, ahead?: DetailArea) {
     const before = latestFocus;
     if (
       before &&
@@ -2417,6 +2438,7 @@ function createRun({
         before.cells.some((key, i) => key !== area.cells[i]))
     )
       recentFocus.push({ cells: before.cells, untilS: timeS + cellParams.dwellS });
+    if (ahead) recentFocus.push({ cells: ahead.cells, untilS: timeS + cellParams.dwellS });
     latestFocus = area;
     applyFocus(timeS);
   }
@@ -3498,6 +3520,7 @@ function createRun({
      * in it. */
     setFocus(bounds: Bounds | null) {
       if (cellsOn) {
+        const previous = focusBounds;
         focusSet = true;
         focusBounds = bounds;
         const cellM = focus?.cellM ?? compiled.detail?.cellM;
@@ -3516,7 +3539,7 @@ function createRun({
             cellM,
           );
         }
-        if (cells) refocusCells(area, time());
+        if (cells) refocusCells(area, time(), lookaheadArea(previous, bounds, cellM));
         else {
           focus = area;
           farField = createFar();
