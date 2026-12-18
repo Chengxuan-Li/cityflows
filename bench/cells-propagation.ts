@@ -403,7 +403,7 @@ function compareCensus(before: ReturnType<typeof census>, after: ReturnType<type
 }
 
 let patchRecord: Record<string, unknown> | undefined;
-function applyPatch(next: CompiledCity, label: string) {
+function patchEngine(next: CompiledCity, label: string) {
   const before = check ? census() : undefined;
   const c0 = engine.cellCounts();
   const w = performance.now();
@@ -488,7 +488,7 @@ function closeRoad() {
   );
   const next = simView((result as Extract<CompileResult, { ok: true }>).compiled);
   const before = ahead(road);
-  applyPatch(next, `close ${id}`);
+  patchEngine(next, `close ${id}`);
   const closed = next.index.road.get(id)!;
   closing = {
     road: id,
@@ -517,7 +517,7 @@ const minutes: unknown[] = [];
 observe();
 while (engine.timeS + 1e-8 < untilH * 3600) {
   if (!patchRecord && engine.timeS + 1e-8 >= atH * 3600) {
-    if (patched) applyPatch(patched, 'new street');
+    if (patched) patchEngine(patched, 'new street');
     else if (close) closedRoad = closeRoad();
   }
   engine.step(1);
