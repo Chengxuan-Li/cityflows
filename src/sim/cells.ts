@@ -535,7 +535,7 @@ export function createCellModel(
      * indices (a new road at the generic rate), and each cell's storage follows its lane metres. */
     patch(next: CompiledCity, roads: readonly number[], nextTiers: CellTiers) {
       const n = next.roads.length;
-      const moved = (from: Float64Array, to: Float64Array) => {
+      const moved = <T extends Float64Array>(from: Float64Array, to: T): T => {
         roads.forEach((r, old) => {
           if (r >= 0) to[r] = from[old]!;
         });

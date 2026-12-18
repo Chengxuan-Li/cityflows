@@ -259,7 +259,7 @@ test(
       const micro = engine.cellCounts()!.tiers[0]!;
       // Past the dwell only the camera's own focus is left.
       stepTo(engine, engine.timeS + 61);
-      return [micro, engine.cellCounts()!.tiers[0]!];
+      return [micro, engine.cellCounts()!.tiers[0]!] as const;
     };
     const pan = [box(0, 0), box(200, 0)];
     const [withAhead, laterAhead] = microAfter(1, pan);
