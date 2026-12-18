@@ -63,7 +63,8 @@ const YARD_MIN_M = 3;
 export const MIN_HOUSE_DEPTH_M = 7;
 /** A back-to-back is one room deep: 4-5 m (Leeds' through-less houses, 1787-1937). */
 const MIN_BACK_TO_BACK_DEPTH_M = 4;
-/** A face this large (m²) among the terraces is a recreation ground, where `parks` asks for one. */
+/** A face this large (m²) among the terraces is a recreation ground, where `parks` asks for one:
+ * open grass, unplanted (Harehills' are mapped without trees), not a park with tree rows. */
 const PARK_M2 = 8000;
 /** Back-to-back estates: the share of cross streets offset from one street to the next. */
 const B2B_STAGGER = 0.7;
@@ -624,7 +625,7 @@ export const ukTerrace: Morphology = {
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
         if (p.parks! > 0 && signedArea(b.lot) >= PARK_M2)
-          return { use: 'park', subdivision: { kind: 'none' } };
+          return { use: 'open', subdivision: { kind: 'none' } };
         // A small block among the terraces is a works, a depot or a board school, built over.
         // (Compact blocks only: a strip between a terrace street and an alley stays houses.)
         if (isWorks(ctx, b)) return { use: 'perimeter', subdivision: { kind: 'whole' } };
