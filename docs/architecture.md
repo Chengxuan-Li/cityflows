@@ -264,7 +264,7 @@ interface City {
   roads: Record<RoadId, Road>;
   places: Record<PlaceId, Place>;
   markingTheme?: 'de' | 'us' | 'uk'; // display only; absent = geography default
-  context?: { features: ContextFeature[] }; // display-only OSM surroundings, see below
+  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged' }; // display-only OSM surroundings, see below
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2 format, see below
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131, absent = none
@@ -422,6 +422,17 @@ body, so 3D also draws the outline's area that no part covers (pieces under 1 m 
 out) with the outline's tags, and a part with neither height nor levels takes the outline's height
 or levels; an outline as tall as its tallest part only envelopes its parts, as before. Display only;
 the data are unchanged.
+TASK-570 adds an optional `architecture` on a building area: a design theme id from
+`buildingThemes` (src/schema/city.ts: `medieval`, `haussmann`, `eixample`, `microdistrict`, `hdb`,
+`condo`, `xiaoqu`, `uk-terrace`, `back-to-back`, `uk-postwar`, `us-grid`, `sprawl`, `tokyo`,
+`machiya`), read from `building:architecture` only when its trimmed value is one of them. The ids
+are the Generation lab's own and none is a value real OSM uses, so imported real cities never
+carry one. Building parts do not carry it. `context.themes: 'tagged'` is the city's opt-in: the
+Generation lab sets it on the towns it generates (as it sets `streetTrees: 'mapped'`), no import
+does. Only then does the Model city style draw a building's theme (src/render3d/themes: its walls,
+street storey, windows, ornament and roofs from the theme's table, and the theme's own objects:
+balcony lines, chimney stacks, near the camera); Standard and the other styles never do, and
+without the opt-in the field is ignored. No schema-version bump; old files omit both fields.
 TASK-106 adds tree points (`sub` is `leaf_type`, dimensions are metres) and tree-row lines
 with optional `spacingM` (minimum 2 m) from OSM `spacing` (default 8 m). This is an optional context
 extension without a schema-version bump. Only imported context is saved; generated trees
@@ -5614,6 +5625,9 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    shapes to flat, with grouped mapping counts in `osm_unsupported_tag` diagnostics.
    Roof metadata without a shape retains flat. Direction accepts degrees or compass
    points and normalizes to [0, 360). Building parts remain excluded.
+   TASK-570 reads `building:architecture` on building ways and multipolygons into
+   `architecture` when its trimmed value is a theme id (`buildingThemes`); any other value
+   (`gothic`, `baroque`, ...) is dropped without a diagnostic.
 10. Diagnostics (T18): everything in section 5.5 plus `osm_unsupported_tag`, `osm_clipped`,
     `osm_coastline_open` (TASK-488: the sea left out),
     counts of inferred lanes and speeds. The wizard shows them before the city is accepted.
