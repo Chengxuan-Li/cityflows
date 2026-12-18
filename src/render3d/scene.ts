@@ -164,6 +164,7 @@ import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
+import { themeExtras, themeRadiusM } from './themes/extras';
 import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
@@ -416,6 +417,8 @@ export class Scene3D {
         balconies: ReturnType<typeof balconies> | undefined;
         /** TASK-552: the model city's garage doors. */
         garageDoors: ReturnType<typeof garageDoors> | undefined;
+        /** TASK-570: the design themes' objects, in a city that draws themes. */
+        themes: ReturnType<typeof themeExtras> | undefined;
         cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
         /** The model city's groves: their trees and puffy crowns (groves.ts). */
         groves:
@@ -1304,6 +1307,18 @@ export class Scene3D {
           )
         : undefined;
       if (doorParts) group.add(doorParts.group);
+      // TASK-570: the design themes' own objects (balcony lines, chimney stacks and the like),
+      // in a city that draws themes.
+      const themeParts =
+        extras?.guessedRoofs && this.source?.context?.themes === 'tagged'
+          ? themeExtras(
+              this.geometry.context.roofs,
+              Object.values(this.source.roads ?? {}).map((road) => road.centerline),
+              centre,
+              themeRadiusM,
+            )
+          : undefined;
+      if (themeParts) group.add(themeParts.group);
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
@@ -1334,6 +1349,7 @@ export class Scene3D {
         pitches,
         balconies: balconyParts,
         garageDoors: doorParts,
+        themes: themeParts,
         cover: undefined,
         groves,
         centre,
@@ -1350,6 +1366,7 @@ export class Scene3D {
         pitches: pitches?.count ?? 0,
         groves: groves?.count ?? 0,
         garageDoors: doorParts?.count ?? 0,
+        themes: themeParts?.count ?? 0,
       });
     }
     yield* this.groundCoverParts(centre, season);
@@ -1407,6 +1424,7 @@ export class Scene3D {
     this.styleExtras.pitches?.dispose();
     this.styleExtras.balconies?.dispose();
     this.styleExtras.garageDoors?.dispose();
+    this.styleExtras.themes?.dispose();
     this.styleExtras = undefined;
   }
 

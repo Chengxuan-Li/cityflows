@@ -2,6 +2,7 @@ import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import type { City, RoofShape } from '../schema';
 import type { RoofRegion } from './roof-finish';
+import type { ThemeFacade } from './themes';
 
 // TASK-543: what the Model city's walls are. A building's wall finish and colour, its age and its
 // street storey come from the map where it says and otherwise from rules on its type, size and
@@ -49,6 +50,11 @@ export const styleBits = {
   /** TASK-546: a retail box (`isBigBox`): cladding, a fascia band in its brand's colour (`accent`,
    * `bigBoxBrand`), a glazed entrance on its first wall run. */
   bigBox: 2097152,
+  /** TASK-570: a design theme draws the walls (themes/index.ts), its row in the shader's table in
+   * the six bits from 14 (`themeRow`), where a new block's and a retail box's bits are otherwise:
+   * a themed wall is neither. */
+  themed: 4194304,
+  theme: 16384,
 } as const;
 
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
@@ -786,8 +792,28 @@ const pitchedMaterials = new Set([
   'shingles',
 ]);
 
+/** TASK-570: a theme's walls: the map's finish where it gives one, else the theme's material and
+ * one of its colours by the building's seed. */
+function themedFinish(
+  outline: Outline,
+  piece: Pick<Area, 'colour' | 'material'>,
+  region: RoofRegion,
+  facade: ThemeFacade,
+): { material: WallMaterial; colour: number } {
+  const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
+  const list = mapped ? colours[mappedPalette(mapped, region)] : facade.wall.colours;
+  return {
+    material: mapped ?? facade.wall.material,
+    colour:
+      (piece.colour ? mutedMapped(piece.colour) : undefined) ??
+      list[Math.floor(facadeHash(outline.seed, 3) * list.length)]!,
+  };
+}
+
 /** A wall's `uv` in the Model city: its colour and its bits. TASK-546: `verdict`, the building's
- * shared verdict (context.ts gives it; computed here otherwise). */
+ * shared verdict (context.ts gives it; computed here otherwise). TASK-570: `theme`, the design
+ * theme that draws its walls (its row in the shader's table and its facade), except on sheds,
+ * works and retail boxes, which keep their own. */
 export function wallStyle(
   outline: Outline,
   piece: Pick<Area, 'levels' | 'colour' | 'material'> & { roof?: Area['roof'] },
@@ -795,8 +821,29 @@ export function wallStyle(
   region: RoofRegion,
   office = false,
   verdict: BuildingVerdict = buildingVerdict(outline, piece, region),
+  theme?: { row: number; facade: ThemeFacade },
 ): [number, number] {
   const { age, flats } = verdict;
+  if (
+    theme &&
+    !industrialKinds.has(outline.sub ?? '') &&
+    !isBigBox(outline.sub, outline.areaM2, outline.heightM)
+  ) {
+    const { material, colour } = themedFinish(outline, piece, region, theme.facade);
+    let code =
+      styleBits.valid +
+      styleBits.material * wallMaterials[material] +
+      styleBits.age * ages[age] +
+      styleBits.themed +
+      styleBits.theme * theme.row;
+    if (piece.colour || (piece.material && mappedMaterial(piece.material)))
+      code += styleBits.mappedFinish;
+    if (elevated) code += styleBits.elevated;
+    else code += styleBits.ground * grounds[groundOf(outline) === 'shop' ? 'shop' : 'base'];
+    if (piece.levels !== undefined) code += styleBits.mappedLevels;
+    if (houseKinds.has(outline.sub ?? '')) code += styleBits.house;
+    return [packStyleX(colour, 0, 0), code];
+  }
   const { material, colour } = wallFinish(outline, piece, region, age, !!flats);
   let code =
     styleBits.valid + styleBits.material * wallMaterials[material] + styleBits.age * ages[age];

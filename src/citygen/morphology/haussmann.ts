@@ -33,6 +33,7 @@ import {
 } from './patchwork';
 import { cleanGraph, planarize, toNetwork, type Line } from './planar';
 import { subdivide } from './parcels';
+import { themed } from './style';
 import { across, behind, frameOf, outline, widthBetween } from './plot-frame';
 import type { Context, Morphology, Network, Plot, StreetRole, Zoning } from './types';
 
@@ -708,3 +709,6 @@ export const haussmann: Morphology = {
     greenery: GREEN_FORMS.haussmann,
   },
 };
+
+// TASK-570: every building in the Model city's Haussmann theme (src/render3d/themes).
+themed(haussmann.styles, () => 'haussmann');

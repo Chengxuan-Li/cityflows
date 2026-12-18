@@ -1281,8 +1281,14 @@ declare global {
       /** TASK-461: generate, import and open a city, as the dialog (TASK-464) will. */
       openGenerated(options: GeneratedCityOptions): Promise<void>;
       /** TASK-562: import OSM XML over `bbox` with its context, as the Generation lab does, and
-       * open it with no residents. */
-      openOsm(xml: string, bbox: [number, number, number, number], name: string): Promise<void>;
+       * open it with no residents. TASK-570: `themes`, a generated town's: the Model city draws
+       * its buildings' design themes (`context.themes`), as the lab does. */
+      openOsm(
+        xml: string,
+        bbox: [number, number, number, number],
+        name: string,
+        themes?: boolean,
+      ): Promise<void>;
       /** TASK-562: the Model city style with these visual settings. */
       setModelStyle(fields: Partial<VisualSettings>): Promise<void>;
     };

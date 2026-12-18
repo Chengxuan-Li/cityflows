@@ -59,6 +59,7 @@ import {
   type Part,
 } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
+import { themeTexture } from './themes';
 import type { SurfaceKind } from './wet-snow';
 
 /** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
@@ -513,6 +514,8 @@ export class StylePass {
     /** The lamps' level and the lit windows' (1 at a usual evening's share). */
     styleCityLight: { value: new Vector2(0, 0) },
     styleGround: { value: 0 },
+    /** TASK-570: the design themes' table (themes/index.ts). */
+    styleThemes: { value: themeTexture() },
     /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
     styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
@@ -1333,6 +1336,7 @@ export class StylePass {
   }
 
   dispose() {
+    this.uniforms.styleThemes.value.dispose();
     if (this.frameFx) {
       this.frameFx.quad.dispose();
       this.frameFx.occlusion.dispose();

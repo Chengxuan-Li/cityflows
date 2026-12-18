@@ -8,12 +8,13 @@ import type { Vec2 } from '../../geo/vec2';
 import Flatbush from 'flatbush';
 import type { Diagnostic } from '../../network';
 import { cemtClearanceM } from '../../network/navigation';
-import type {
-  ContextArea,
-  ContextAreaFeature,
-  ContextFeature,
-  ContextLine,
-  RoofShape,
+import {
+  buildingThemes,
+  type ContextArea,
+  type ContextAreaFeature,
+  type ContextFeature,
+  type ContextLine,
+  type RoofShape,
 } from '../../schema';
 import { clip, polygonSources } from './buildings';
 import { clipPart, contains, type Bounds } from './clip';
@@ -297,6 +298,13 @@ function buildingDetails(
   };
 }
 
+/** TASK-570: a building's design theme, where `building:architecture` names one of the Model
+ * city's (`buildingThemes`); real OSM values (gothic, baroque, modern) name none. */
+function architectureOf(value: string | undefined) {
+  const theme = buildingThemes.find((t) => t === value?.trim());
+  return theme ? { architecture: theme } : {};
+}
+
 /** TASK-274: the largest building outline (m²) read as the tower of the elevator node inside it. */
 export const elevatorTowerM2 = 16;
 
@@ -408,6 +416,7 @@ export function importContext(
         ...(heightM !== undefined && { heightM }),
         ...(levels !== undefined && { levels }),
         ...(kind === 'building' && buildingDetails(tag, mappedShapes)),
+        ...(kind === 'building' && architectureOf(tag['building:architecture'])),
       });
     }
   }

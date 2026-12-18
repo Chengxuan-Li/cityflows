@@ -284,6 +284,27 @@ export interface GeneratedCityOptions {
   airport?: { runwayM: number; stands: number };
 }
 
+/** TASK-570: the Model city's design themes for generated towns, one per morphology or preset
+ * (docs/tasks/TASK-570.md), carried in OSM `building:architecture`. Ids that are not real OSM
+ * values, so that no mapped building reads as one. */
+export const buildingThemes = [
+  'medieval',
+  'haussmann',
+  'eixample',
+  'microdistrict',
+  'hdb',
+  'condo',
+  'xiaoqu',
+  'uk-terrace',
+  'back-to-back',
+  'uk-postwar',
+  'us-grid',
+  'sprawl',
+  'tokyo',
+  'machiya',
+] as const;
+export type BuildingTheme = (typeof buildingThemes)[number];
+
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';
 /** TASK-274: `elevator` is a `highway=elevator` node outside every building outline. */
 export type ContextPoint = 'tree' | 'street_lamp' | 'elevator';
@@ -324,8 +345,11 @@ export interface ContextAreaFeature {
    * than a wrapper as tall as its tallest part; 2D draws the outline. Absent for a building without
    * parts. */
   parts?: BuildingPart[];
+  /** TASK-570: a building's design theme, from `building:architecture` when its value is one of
+   * `buildingThemes`; drawn only where the city's `context.themes` is `tagged`. */
+  architecture?: BuildingTheme;
 }
-export type BuildingPart = Omit<ContextAreaFeature, 'kind' | 'class' | 'parts'>;
+export type BuildingPart = Omit<ContextAreaFeature, 'kind' | 'class' | 'parts' | 'architecture'>;
 export type ContextFeature =
   | ContextAreaFeature
   | {
@@ -385,8 +409,10 @@ export interface City {
   places: Record<PlaceId, Place>;
   markingTheme?: MarkingThemeId; // display only; absent = geography default
   /** `streetTrees: 'mapped'` (TASK-565): every street tree is in `features`, as in a generated
-   * town; the renderer adds none of its own along the streets. */
-  context?: { features: ContextFeature[]; streetTrees?: 'mapped' };
+   * town; the renderer adds none of its own along the streets. `themes: 'tagged'` (TASK-570): the
+   * Model city draws each building's `architecture` theme; a city without it draws none, whatever
+   * its buildings carry. The Generation lab sets it on the towns it generates; no import does. */
+  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged' };
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2; absent = none
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131; absent = none

@@ -20,6 +20,19 @@ import {
  * city's rules choose. The lab's weights replace the table's value by value.
  */
 
+/** TASK-570: a morphology's design theme for a building of `role` under `params` (a preset's
+ * parameters tell the preset), or undefined for none: an id of the Model city's themes (src/schema
+ * `buildingThemes`; this folder imports no schema, tests/citygen/T570-themes.test.ts checks the
+ * ids), written as `building:architecture`. */
+export type ThemeRule = (role: BuildingRole, params: Params) => string | undefined;
+const themeRules = new WeakMap<StyleTable, ThemeRule>();
+
+/** TASK-570: `table` with its morphology's theme rule (`ThemeRule`); `styleTags` writes it. */
+export function themed<T extends StyleTable>(table: T, rule: ThemeRule): T {
+  themeRules.set(table, rule);
+  return table;
+}
+
 /** A value that writes no tag. */
 export const UNSET = '-';
 
@@ -82,5 +95,15 @@ export function styleTags(
     Math.floor(random.derive('built').next() * (style.built[1] - style.built[0] + 1));
   tags.push(['start_date', String(year)]);
   if (style.fixed) tags.push(...style.fixed);
+  // TASK-570: the design theme, and a themed mansard's storeys (OSM counts them apart from
+  // `building:levels`): one, two over six storeys or more (Paris's combles). No draws: the other
+  // tags stay as they were.
+  const theme = themeRules.get(table)?.(building.role, params);
+  if (theme) {
+    tags.push(['building:architecture', theme]);
+    const shape = tags.find(([k]) => k === 'roof:shape')?.[1];
+    if ((shape === 'mansard' || shape === 'gambrel') && !tags.some(([k]) => k === 'roof:levels'))
+      tags.push(['roof:levels', levels >= 6 ? '2' : '1']);
+  }
   return tags;
 }
