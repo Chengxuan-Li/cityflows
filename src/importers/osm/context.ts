@@ -483,7 +483,7 @@ export function importContext(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
       f.class === 'green' &&
-      ['wood', 'forest', 'scrub', 'park'].includes(f.sub ?? ''),
+      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub ?? ''),
   );
   const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {

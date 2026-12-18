@@ -152,6 +152,8 @@ unitTest(
 unitTest.each([
   ['wood', 40],
   ['forest', 40],
+  // A nature reserve is planted as a wood (Ithaca's Cascadilla Gorge).
+  ['nature_reserve', 40],
   ['scrub', 60],
   ['park', 300],
 ] as const)(

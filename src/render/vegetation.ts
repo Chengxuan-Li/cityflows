@@ -212,6 +212,10 @@ export function vegetationClearance(
   return clear;
 }
 
+/** The most trees generated for a city (all but the mapped ones), for the draw and memory cost;
+ * the 3D view's wooded banks (render3d/slopes.ts) take what the placement leaves of it. */
+export const treeCap = 60000;
+
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
 export function placeTrees(...args: Parameters<typeof placeTreesParts>) {
   const parts = placeTreesParts(...args);
@@ -255,7 +259,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       )
     )
       return false;
-    if (tree.source !== 'osm' && generated >= 60000) {
+    if (tree.source !== 'osm' && generated >= treeCap) {
       capped = true;
       return false;
     }
@@ -299,7 +303,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     const lengths = cumulativeLengths(feature.line),
       rng = root.derive(`row:${i}`);
     for (let s = 0; s <= lengths.at(-1)!; s += feature.spacingM ?? 8) {
-      if (generated >= 60000) {
+      if (generated >= treeCap) {
         capped = true;
         break;
       }
@@ -327,7 +331,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       const lengths = cumulativeLengths(edge),
         rng = root.derive(`${road.id}:${side}`);
       for (let station = 15; station < lengths.at(-1)! - 15; station += 12) {
-        if (generated >= 60000) {
+        if (generated >= treeCap) {
           capped = true;
           break;
         }
@@ -349,17 +353,15 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       }
     }
   }
-  for (const [i, feature] of features.entries()) {
-    if (feature.kind !== 'area' || feature.class !== 'green') continue;
-    const sub = feature.sub;
-    if (!['wood', 'forest', 'scrub', 'park'].includes(sub ?? '')) continue;
-    yield;
-    const kind = sub === 'scrub' ? 'scrub' : sub === 'park' ? 'park' : 'wood';
-    const density = kind === 'wood' ? 40 : kind === 'scrub' ? 60 : 300;
-    const area =
-      ringArea(feature.rings[0]!) - feature.rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
-    const target = Math.round(area / density),
-      rng = root.derive(`area:${i}`);
+  // Planted from the city's middle out: where the generated trees reach the cap, the woods at
+  // its edge go short rather than the ones in town (whole Ithaca's hillside forests filled it
+  // before its gorges).
+  const planted = features.flatMap((feature, i) => {
+    if (feature.kind !== 'area' || feature.class !== 'green') return [];
+    // A nature reserve is planted as a wood: in a city it is mostly a wooded gorge, ravine or
+    // bank (Ithaca's Cascadilla Gorge), and the clearance keeps its water and paths open.
+    if (!['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(feature.sub ?? ''))
+      return [];
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -370,10 +372,23 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       x1 = Math.max(x1, p.x);
       y1 = Math.max(y1, p.y);
     }
+    const away = Math.hypot(Math.max(x0, 0, -x1), Math.max(y0, 0, -y1));
+    return [{ i, feature, x0, y0, x1, y1, away }];
+  });
+  planted.sort((a, b) => a.away - b.away || a.i - b.i);
+  for (const { i, feature, x0, y0, x1, y1 } of planted) {
+    yield;
+    const sub = feature.sub;
+    const kind = sub === 'scrub' ? 'scrub' : sub === 'park' ? 'park' : 'wood';
+    const density = kind === 'wood' ? 40 : kind === 'scrub' ? 60 : 300;
+    const area =
+      ringArea(feature.rings[0]!) - feature.rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
+    const target = Math.round(area / density),
+      rng = root.derive(`area:${i}`);
     let placed = 0;
-    for (let attempt = 0; placed < target && attempt < Math.min(target, 60000) * 40; attempt++) {
+    for (let attempt = 0; placed < target && attempt < Math.min(target, treeCap) * 40; attempt++) {
       if (attempt % 500 === 499) yield;
-      if (generated >= 60000) {
+      if (generated >= treeCap) {
         capped = true;
         break;
       }
@@ -393,8 +408,7 @@ export type Surface = 'grass' | 'meadow' | 'forest' | 'pavement' | 'asphalt';
 export function groundSurface(feature: Area): Surface | undefined {
   if (feature.class === 'parking' || feature.sub === 'path') return 'pavement';
   if (feature.class !== 'green') return;
-  if (feature.sub === 'wood' || feature.sub === 'forest' || feature.sub === 'scrub')
-    return 'forest';
+  if (['wood', 'forest', 'nature_reserve', 'scrub'].includes(feature.sub ?? '')) return 'forest';
   return feature.sub === 'meadow' ? 'meadow' : 'grass';
 }
 
