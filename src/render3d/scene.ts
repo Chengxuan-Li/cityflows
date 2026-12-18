@@ -82,7 +82,7 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
+import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
@@ -146,6 +146,7 @@ import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
+import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
 import { pitchMarkings } from './pitches';
@@ -162,6 +163,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
+import { buildingBase } from './footing';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
 import { themeExtras, themeRadiusM } from './themes/extras';
@@ -730,16 +732,27 @@ export class Scene3D {
     const placementStart = performance.now();
     const details = yield* placeDetailsParts(city, source);
     const placed = details.trees;
-    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
-    this.treeCounts = placed.counts;
-    this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
     const clear = this.vegetationClear();
+    const kept = placed.trees.filter((t) =>
+      clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+    );
+    // Wooded banks on the terrain's steep open ground (slopes.ts), within what the placement
+    // leaves of the tree cap; none on flat ground.
+    const generated = placed.trees.length - placed.counts.osm;
+    const banks = slopeTrees(
+      terrain,
+      renderedSource.context?.features ?? [],
+      clear,
+      kept,
+      Math.max(0, treeCap - generated),
+    );
+    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
+    this.treeCounts = { ...placed.counts, wood: placed.counts.wood + banks.length };
+    this.canvas.dataset.treeCounts = JSON.stringify(this.treeCounts);
     this.trees = {
-      trees: placed.trees.filter((t) =>
-        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
-      ),
+      trees: kept.concat(banks),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
@@ -938,8 +951,8 @@ export class Scene3D {
     );
     this.ground.renderOrder = 2;
     setGroundTier(this.ground.material, groundTier.base);
-    // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
-    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
+    // TASK-488: water below the land behind its banks; on terrain it follows the ground.
+    this.water = this.addWater(renderedSource, this.palette);
     this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
@@ -1143,8 +1156,10 @@ export class Scene3D {
     const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
-    // The lowered water's banks and surface take the style's ground, grass and water by colour.
+    // The lowered water's banks and surface take the style's ground, grass and water by colour;
+    // the falls on terrain and their foam keep their own colours, as markings do.
     put(this.water?.body, 'surroundings');
+    put(this.water?.body.getObjectByName('water falls'), 'marking');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.styleExtras?.pitches?.group, 'marking');
@@ -1253,7 +1268,7 @@ export class Scene3D {
           : undefined;
       const roofs = rooftopProps(
         guessed?.kept ?? features,
-        groundAt,
+        (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
         !!extras?.signs,
@@ -1538,6 +1553,7 @@ export class Scene3D {
         this.water.body,
         this.water.footprint,
         this.water.surface,
+        ...(this.water.body.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
         ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
       ]) {
         mesh.removeFromParent();
@@ -1920,6 +1936,7 @@ export class Scene3D {
       source.context?.features ?? [],
       palette,
       Object.values(source.walk?.links ?? {}),
+      source.terrain ? this.geometry?.heights.terrain : undefined,
     );
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
@@ -1959,9 +1976,10 @@ export class Scene3D {
     water.surface.add(mesh);
   }
   /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
-   * its footprint while it shows. Below ground it is translucent, as the ground is. */
+   * its footprint while it shows. Below ground it is translucent, as the ground is. On terrain it
+   * fills the ground's hole, so it shows with the ground, and it has no footprint. */
   private applyWater(water = this.water) {
-    const shown = !!water && this.surroundingsVisible;
+    const shown = !!water && (this.surroundingsVisible || water.onTerrain);
     if (water) {
       water.body.visible = water.footprint.visible = shown;
       setReflective(water, this.waterLook.reflective);
@@ -1975,7 +1993,11 @@ export class Scene3D {
     }
     // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too;
     // TASK-519: and the bank paths' cuts.
-    const skip = shown || !!this.rail?.opensGround || !!this.tunnels?.opensGround || this.bankCuts;
+    const skip =
+      (shown && !water!.onTerrain) ||
+      !!this.rail?.opensGround ||
+      !!this.tunnels?.opensGround ||
+      this.bankCuts;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;
@@ -2986,7 +3008,8 @@ export class Scene3D {
     let changed = false;
     this.scene.traverse((o) => {
       const mesh = o as Mesh;
-      if (!mesh.isMesh || !mesh.material) return;
+      // The falls on terrain (drawn as markings) are water: they take no weather.
+      if (!mesh.isMesh || !mesh.material || mesh.name === 'water falls') return;
       const element = elementOf(mesh, 'model', parts);
       // Besides the surfaces: the drawn styles' shrubs take snow as trees do, a tram's grass bed as
       // the ground, and the props (street furniture, stops, roof props, bus stops) on their tops.

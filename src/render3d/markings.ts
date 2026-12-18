@@ -38,7 +38,7 @@ import type { CityGeometry } from '../render/types';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
 import { drape } from './terrain';
-import { computeVertexNormals, Floats } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 
 export function goreHeight(
   city: CompiledCity,
@@ -289,7 +289,12 @@ export function buildMarkings(
       ],
       // A line's 0.5 m pieces share their ends.
       once((p) => roadSurfaceAt(road, profile, p)),
-      !terrain && profile.fromM === profile.toM && profile.fromM === profile.deckM,
+      // A level road at grade on terrain lies on the ground's own surface (`surface`), which the
+      // drape below follows cell by cell: 0.5 m pieces there only multiplied the paint (15 million
+      // vertices, 730 MB, in the City of Ithaca).
+      terrain
+        ? !!profile.surface
+        : profile.fromM === profile.toM && profile.fromM === profile.deckM,
     );
   }
   for (const node of city.nodes) {
@@ -331,9 +336,13 @@ export function buildMarkings(
       'paintLine',
       new Float32BufferAttribute(new Float32Array(lines.getAttribute('position').count * 3), 3),
     );
-    geometry = mergeGeometries([flat, lines])!;
+    const soup = mergeGeometries([flat, lines])!;
     flat.dispose();
     draped.dispose();
+    // The drape cuts paint into fans that repeat their corners: shared, the City of Ithaca's
+    // paint keeps 2 of its 6.4 million vertices (305 MB to 122 MB, and as much on the GPU).
+    geometry = mergeVertices(soup);
+    soup.dispose();
   }
   geometry.userData.markingCounts = counts;
   computeVertexNormals(geometry);

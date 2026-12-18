@@ -276,7 +276,8 @@ describe('V513 no snow on open water', () => {
       )[0]!;
       return result.opaque.getAttribute('surfaceIndex').getX(hit.face!.a);
     };
-    expect(surfaceAt(2, 5)).toBe(0);
+    // The lawn takes its grass surface on terrain as on flat ground (render3d/context.ts).
+    expect(surfaceAt(2, 5)).toBe(1);
     expect(surfaceAt(8, 5)).toBe(7);
   });
 });

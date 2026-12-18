@@ -344,11 +344,12 @@ export const penthousePlanKey = (
 
 /** Roof props and signs for the buildings within `radiusM` of `focus`: the group, `setNight`
  * (0 day, 1 night) to light the signs, its disposer, and the plans of the roofs with props.
+ * `baseAt`: a building's base from its outline's rings, as the buildings are drawn (footing.ts).
  * TASK-541: `model`, the model city's kit: skylights and the odd solar array as well, and water
  * tanks only in North America (its roofing region; the panels face the sun at noon). */
 export function rooftopProps(
   features: Features,
-  groundAt: (x: number, z: number) => number,
+  baseAt: (rings: readonly (readonly P[])[]) => number,
   focus: P,
   radiusM: number,
   signs = true,
@@ -548,9 +549,7 @@ export function rooftopProps(
     const outline = feature.rings[0];
     const c = outline[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
-    let base = Infinity;
-    for (const p of outline) base = Math.min(base, groundAt(p.x, p.y));
-    if (!Number.isFinite(base)) base = 0;
+    const base = baseAt(feature.rings);
     const seed = seedOf(outline);
     for (const piece of buildingPieces(feature as Area)) {
       // TASK-546: in the model city, garages' and sheds' roofs carry the low roofs' kit.

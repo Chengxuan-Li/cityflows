@@ -71,7 +71,12 @@ export function stairEnds(
       const road = under.find((r) => r.grade === link.layer) ?? under[0];
       if (road) return roadSurfaceAt(road, heights.roads[road.idx]!, p) + paving;
     }
-    return heights.terrain.groundAt(p.x, p.y) + levels[index]! * 5 + paving;
+    // A landing on a footbridge's span (`bridgeSpans`) stands on the span.
+    return (
+      (heights.walkNodeGround[index] ?? heights.terrain.groundAt(p.x, p.y)) +
+      (heights.walkNodeLift[index] ?? levels[index]! * 5) +
+      paving
+    );
   });
 }
 
@@ -283,6 +288,7 @@ export function walkHeight(
       return ends[0]! + (ends[1]! - ends[0]!) * t;
     };
   }
+  const span = heights.walkGround[l.idx];
   return (p) => {
     if (l.road !== undefined)
       return roadSurfaceAt(city.roads[l.road]!, heights.roads[l.road]!, p) + paving;
@@ -293,7 +299,8 @@ export function walkHeight(
         heights.terrain.groundAt(l.line[0]!.x, l.line[0]!.y)
       );
     return (
-      heights.terrain.groundAt(p.x, p.y) +
+      // A footbridge on terrain stands on the line it spans (`bridgeSpans`).
+      (span ? span(alongOnPolyline(l.line, p)) : heights.terrain.groundAt(p.x, p.y)) +
       // TASK-520: a corner carried up to a raised sidewalk follows its profile.
       (l.node !== undefined && !heights.walks[l.idx]
         ? heights.nodes[l.node]! -
@@ -373,6 +380,7 @@ export function* buildWalkParts(
         ? landFootways
         : footways;
     const hatchTarget = ground ? landSteps : steps;
+    const span = heights.walkGround[l.idx];
     const z = once((p: Vec2) => {
       if (l.road !== undefined)
         return roadSurfaceAt(city.roads[l.road]!, heights.roads[l.road]!, p) + paving;
@@ -383,7 +391,7 @@ export function* buildWalkParts(
           heights.terrain.groundAt(l.line[0]!.x, l.line[0]!.y)
         );
       return (
-        heights.terrain.groundAt(p.x, p.y) +
+        (span ? span(alongOnPolyline(l.line, p)) : heights.terrain.groundAt(p.x, p.y)) +
         // TASK-520: a corner carried up to a raised sidewalk follows its profile.
         (l.node !== undefined && !heights.walks[l.idx]
           ? heights.nodes[l.node]! -

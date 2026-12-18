@@ -101,7 +101,9 @@ function roadSurface(surfaces: Sink, slabs: Sink, road: CRoad, height: RoadHeigh
         [d, z0 + (height.crossfall?.(s0 + (s1 - s0) * t0, d) ?? 0)],
       ]);
       polygon(surfaces, [a, b, c, d], (p) => zs.get(p)!);
+      // A bridge on terrain is over the ground under it, not the line it spans.
       if (
+        height.spans ||
         z0 - (height.ground?.(s0 + (s1 - s0) * t0) ?? 0) > 0 ||
         z1 - (height.ground?.(s0 + (s1 - s0) * t1) ?? 0) > 0
       ) {

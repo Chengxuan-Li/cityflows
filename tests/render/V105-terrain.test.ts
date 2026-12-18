@@ -24,6 +24,7 @@ import { VehicleDetailView } from '../../src/render3d/vehicle-detail';
 import { Vehicles3D } from '../../src/render3d/vehicles';
 import { clipGround, createTerrain, groundMesh } from '../../src/render3d/terrain';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
+import { footingSize } from '../../src/render3d/footing';
 import { style } from '../../src/render/style';
 import { buildGeometry } from '../../src/render3d/geometry';
 import { importOsmCached } from '../../bench/city-cache';
@@ -203,6 +204,31 @@ unitTest('V105 paint keeps its planar footprint on grid folds and linear decks',
   }
 });
 
+unitTest('V105 paint on a level road at grade is draped whole, not in 0.5 m pieces', () => {
+  // A 100 m road over ten cells of a slope: the paint lies on the ground's planes (the test above)
+  // with about the vertices the grid's cells and folds cut it into, not a piece every 0.5 m.
+  const b = buildCity('Paint on a slope', 105);
+  b.road(b.node(0, 5), b.node(100, 5), { lanes: 2 });
+  const bytes = Buffer.alloc(11 * 2 * 2);
+  for (let r = 0; r < 2; r++)
+    for (let c = 0; c < 11; c++) bytes.writeInt16LE(c * 7 + r * 3, (r * 11 + c) * 2);
+  const result = compile(b.city);
+  if (!result.ok) throw new Error('Compile failed');
+  const plain = buildGeometry(result.compiled, b.city);
+  const relief = buildGeometry(result.compiled, {
+    ...b.city,
+    terrain: { ...slopeGrid, cols: 11, rows: 2, heights: bytes.toString('base64') },
+  });
+  expect(relief.heights.roads[0]!.surface).toBeDefined();
+  const count = (g: BufferGeometry) => g.getAttribute('position').count;
+  expect(count(plain.markings)).toBeGreaterThan(0);
+  // 150 against 66 flat; the 0.5 m pieces made 504.
+  expect(count(relief.markings)).toBeLessThan(count(plain.markings) * 4);
+  for (const g of [plain, relief])
+    for (const part of [g.surfaces, g.slabs, g.markings, g.crossings, g.places, g.context.ground])
+      part.dispose();
+});
+
 unitTest('V105 coloured terrain preserves ground heights, holes and context draw order', () => {
   const ring = (x: number, y: number, w: number, h: number) => [
     { x, y },
@@ -210,7 +236,11 @@ unitTest('V105 coloured terrain preserves ground heights, holes and context draw
     { x: x + w, y: y + h },
     { x, y: y + h },
   ];
-  const terrain = createTerrain(slopeGrid);
+  // A gentle slope (13 degrees): steeper open ground turns to wooded bank (render3d/slopes.ts).
+  const terrain = createTerrain({
+    ...slopeGrid,
+    heights: Buffer.from([0, 0, 10, 0, 20, 0, 30, 0]).toString('base64'),
+  });
   const ground = groundMesh(terrain, { minX: 0, minY: 0, maxX: 10, maxY: 10 });
   const result = buildTerrainGround(ground, [
     { kind: 'area', class: 'green', rings: [ring(0, 0, 10, 10), ring(3, 3, 4, 4)] },
@@ -279,7 +309,7 @@ unitTest('TASK-514 an excavation bank off the vertical keeps its heights when co
 });
 
 unitTest(
-  'V105 mixes level water with draped ground and offsets buildings by the lowest footprint',
+  'V105 mixes level water with draped ground and stands buildings on their footing over the slope',
   () => {
     const ring = [
       { x: 0, y: 0 },
@@ -301,15 +331,17 @@ unitTest(
     expect(ground.count).toBeGreaterThan(6);
     const water = Array.from({ length: 6 }, (_, i) => ground.getY(ground.count - 1 - i));
     for (const height of water) expect(height).toBeCloseTo(99.975, 4);
+    // The outline's ground falls 30 m: the base halves it (footing.ts), and the plinth runs down
+    // past the lowest corner.
     context.buildings.computeBoundingBox();
-    expect(context.buildings.boundingBox!.min.y).toBe(100);
-    expect(context.buildings.boundingBox!.max.y).toBe(112);
+    expect(context.buildings.boundingBox!.min.y).toBe(100 - footingSize.sinkM);
+    expect(context.buildings.boundingBox!.max.y).toBe(115 + 12);
     context.ground.dispose();
     context.buildings.dispose();
   },
 );
 
-unitTest('V105 building foundations include a valley inside the footprint', () => {
+unitTest('V105 a valley inside the footprint leaves the building on its outline ground', () => {
   const samples = [1000, 1000, 1000, 1000, 0, 1000, 1000, 1000, 1000];
   const bytes = Buffer.alloc(samples.length * 2);
   samples.forEach((height, i) => bytes.writeInt16LE(height, i * 2));
@@ -330,9 +362,11 @@ unitTest('V105 building foundations include a valley inside the footprint', () =
     ],
   ];
   const context = buildContext([{ kind: 'area', class: 'building', rings, heightM: 12 }], terrain);
+  // The ground inside dips to a valley 100 m down; the building and its doors stand on the level
+  // ground round it, with no plinth (the ground cut under it hides the valley).
   context.buildings.computeBoundingBox();
-  expect(context.buildings.boundingBox!.min.y).toBeCloseTo(0, 8);
-  expect(context.buildings.boundingBox!.max.y).toBe(12);
+  expect(context.buildings.boundingBox!.min.y).toBe(100);
+  expect(context.buildings.boundingBox!.max.y).toBe(112);
   context.buildings.dispose();
   context.ground.dispose();
 });
@@ -529,7 +563,7 @@ unitTest(
   },
 );
 
-unitTest('V105 level water excavates land while preserving an island hole', () => {
+unitTest('V105 water is cut out of the ground for its own banks, keeping its island', () => {
   const ring = [
     { x: 0, y: 0 },
     { x: 10, y: 0 },
@@ -548,28 +582,55 @@ unitTest('V105 level water excavates land while preserving an island hole', () =
   const geometry = groundMesh(terrain, { minX: -10, minY: -10, maxX: 20, maxY: 20 }, -0.04);
   const mesh = new Mesh(geometry, new MeshBasicMaterial({ side: DoubleSide }));
   const hitAt = (x: number, y: number) =>
-    new Raycaster(new Vector3(x, 200, y), new Vector3(0, -1, 0)).intersectObject(mesh)[0]!.point.y;
-  expect(hitAt(2, 2)).toBeCloseTo(99.96, 4);
+    new Raycaster(new Vector3(x, 200, y), new Vector3(0, -1, 0)).intersectObject(mesh)[0]?.point.y;
+  // The water (water.ts `buildWater`) draws its banks and surface in the hole.
+  expect(hitAt(2, 2)).toBeUndefined();
   expect(hitAt(5, 5)).toBeCloseTo(114.96, 4);
+  expect(hitAt(-5, 5)).toBeCloseTo(terrain.surfaceAt(-5, 5) - 0.04, 4);
   geometry.dispose();
   mesh.material.dispose();
 });
 
 unitTest('V105 ramps blend sampled ground into the straight deck baseline', () => {
-  const b = buildCity('Ramp over valley', 105),
-    a = b.node(0, 0),
-    end = b.node(100, 0, 1);
-  b.road(a, end).layer = 1;
-  b.city.terrain = {
-    ...slopeGrid,
-    cols: 3,
-    cellM: 50,
-    heights: Buffer.from([0, 0, 156, 255, 100, 0, 0, 0, 156, 255, 100, 0]).toString('base64'),
+  // The ground midway is `midM` above the 100 m start; the raised end is on 110 m.
+  const ramp = (midM: number) => {
+    const b = buildCity('Ramp over valley', 105),
+      a = b.node(0, 0),
+      end = b.node(100, 0, 1);
+    b.road(a, end).layer = 1;
+    const mid = Buffer.alloc(2);
+    mid.writeInt16LE(midM * 10);
+    b.city.terrain = {
+      ...slopeGrid,
+      cols: 3,
+      cellM: 50,
+      heights: Buffer.from([
+        0,
+        0,
+        mid[0]!,
+        mid[1]!,
+        100,
+        0,
+        0,
+        0,
+        mid[0]!,
+        mid[1]!,
+        100,
+        0,
+      ]).toString('base64'),
+    };
+    const result = compile(b.city);
+    if (!result.ok) throw new Error('Compile failed');
+    return cityHeights(result.compiled, b.city).roads[0]!;
   };
-  const result = compile(b.city);
-  if (!result.ok) throw new Error('Compile failed');
-  const height = cityHeights(result.compiled, b.city).roads[0]!;
-  expect(heightAt(height, height.lengthM / 2)).toBeCloseTo(99.875);
+  const shallow = ramp(4);
+  expect(heightAt(shallow, shallow.lengthM / 2)).toBeCloseTo(107.05);
+  // Over a valley deeper than `gorgeDepthM` below the line between its ends, the ramp spans it
+  // (`bridgeSpans`) instead of dipping into it.
+  const deep = ramp(-10);
+  for (let s = 0; s <= deep.lengthM; s += 5)
+    expect(heightAt(deep, s)).toBeGreaterThanOrEqual(100 + (10 * s) / deep.lengthM - 0.5);
+  expect(heightAt(deep, deep.lengthM / 2)).toBeCloseTo(106.75);
 });
 
 unitTest('V105 a deck adds an end-to-end linear ground baseline to its grade profile', () => {
@@ -648,7 +709,9 @@ function unitOrCity(name: string) {
         const cumulative = cumulativeLengths(road.reference);
         for (let s = 0; s <= heights.roads[road.idx]!.lengthM; s += 2) {
           const p = pointAtDistance(road.reference, cumulative, s + road.stations[0]!);
-          const gap = sampler.groundAt(p.x, p.y) - heightAt(heights.roads[road.idx]!, s);
+          // Against the ground as drawn: graded for the roads, cut where a road runs below the
+          // bare hillside.
+          const gap = heights.terrain.groundAt(p.x, p.y) - heightAt(heights.roads[road.idx]!, s);
           if (gap > worstM) {
             worstM = gap;
             worst = JSON.stringify({

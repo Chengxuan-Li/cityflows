@@ -40,7 +40,7 @@ import type { ContextFeature } from '../schema';
 import { gradeAt, heightAt, type cityHeights } from './heights';
 import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
-import { lowestGround } from './terrain';
+import { buildingBase } from './footing';
 
 /**
  * TASK-183: TASK-167's labels in the 3D view. When the camera settles, every candidate is
@@ -257,8 +257,8 @@ export class Occluders {
   }
 }
 
-/** The buildings as drawn (TASK-109's walls from the minimum height to the top, on the lowest
- * ground under them). */
+/** The buildings as drawn (TASK-109's walls from the minimum height to the top, on their base
+ * over the ground under them, footing.ts). */
 export function buildingPrisms(
   features: readonly ContextFeature[],
   terrain: ReturnType<typeof cityHeights>['terrain'],
@@ -268,7 +268,7 @@ export function buildingPrisms(
   const { towers } = elevatorPoints(features, walk);
   for (const f of features) {
     if (f.kind !== 'area' || f.class !== 'building') continue;
-    const base = terrain.grid ? lowestGround(f.rings, terrain, true) : 0;
+    const base = terrain.grid ? buildingBase(f.rings, terrain) : 0;
     for (const piece of buildingPieces(f)) {
       const minimum = piece.minHeightM ?? (piece.sub === 'roof' ? 3 : 0);
       const height =

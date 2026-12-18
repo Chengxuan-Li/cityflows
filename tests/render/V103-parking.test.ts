@@ -146,11 +146,17 @@ test('V103 a straight parking band follows a mid-road terrain fold', () => {
     baseM: 0,
     heights: Buffer.from(samples.buffer).toString('base64'),
   };
-  const geometry = stripGeometry(city, source, cityHeights(city, source));
+  const heights = cityHeights(city, source);
+  const geometry = stripGeometry(city, source, heights);
   const positions = geometry.surface.getAttribute('position');
   expect(positions.count).toBeGreaterThan(100);
+  // The band climbs onto the fold's crest (eased from the bare 10 m by the road's grading).
+  const crest = heights.terrain.groundAt(60, 0);
+  expect(crest).toBeGreaterThan(5);
   expect(
-    Array.from({ length: positions.count }, (_, i) => positions.getY(i)).some((y) => y > 9.9),
+    Array.from({ length: positions.count }, (_, i) => positions.getY(i)).some(
+      (y) => y > crest - 0.3,
+    ),
   ).toBe(true);
   geometry.surface.dispose();
   geometry.paint.dispose();
