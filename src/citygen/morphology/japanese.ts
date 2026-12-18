@@ -1,4 +1,5 @@
 import { PARKING_PRESETS } from './parking-presets';
+import { themed } from './style';
 import type { Random } from '../../geo/random';
 import { attached, type Draft } from './footprints';
 import {
@@ -206,15 +207,9 @@ export const japanese: Morphology = {
         'roof:shape': { gabled: 5, hipped: 3, skillion: 2, flat: 1 },
         'roof:material': { roof_tiles: 4, metal: 4, '-': 1 },
         'roof:colour': { '#3f4348': 4, '#2d3a4a': 2, '#5a3a2e': 1, '#6b6f72': 2, '#4a5a48': 1 },
-        'building:material': { plaster: 5, wood: 1, metal: 2 },
-        'building:colour': {
-          '#f2efe8': 4,
-          '#e2d6c0': 3,
-          '#b9b6ae': 2,
-          '#d9c9a8': 2,
-          '#8a7a68': 1,
-          '#3d4450': 1,
-        },
+        // TASK-574: the walls are the theme's (siding in Tokyo, plaster in Kyoto).
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [2, 3],
       built: [1965, 2020],
@@ -300,8 +295,8 @@ export const japanese: Morphology = {
         'roof:shape': { gabled: 1 },
         'roof:material': { roof_tiles: 1 },
         'roof:colour': { '#3f4348': 3, '#4a4d52': 2 },
-        'building:material': { wood: 2, plaster: 1 },
-        'building:colour': { '#4a3a2e': 3, '#6e5640': 2, '#e9e2d2': 1, '#c8b694': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [2, 2],
       built: [1870, 1960],
@@ -1293,3 +1288,13 @@ function inFrame(
   }
   return null;
 }
+
+// TASK-574: Tokyo's houses, mansions and shops are `tokyo`, Kyoto's machiya and houses `machiya`
+// (the Kyoto preset's `kyoto` parameter); shrines, temples and schools keep the Model city's look.
+themed(japanese.styles, (role, p) => {
+  if (role === 'townhouse' || (p.kyoto === 1 && (role === 'house' || role === 'shop')))
+    return 'machiya';
+  return role === 'house' || role === 'apartments' || role === 'slab' || role === 'shop'
+    ? 'tokyo'
+    : undefined;
+});

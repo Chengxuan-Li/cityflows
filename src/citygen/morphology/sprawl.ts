@@ -19,6 +19,7 @@ import {
 import { faces, lotLine, namer, ROLES } from './network';
 import type { Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
 import { PARKING_PRESETS } from './parking-presets';
+import { themed } from './style';
 
 /**
  * TASK-556: US suburban sprawl. A square of arterials (south and west) and collectors (north and
@@ -318,13 +319,14 @@ export const sprawl: Morphology = {
         'roof:shape': { gabled: 5, hipped: 4, '-': 1 },
         'roof:material': { asphalt: 6, '-': 3, roof_tiles: 1 },
         'roof:colour': { '#4a4a4a': 3, '#6b5a4a': 2, '#3d4a52': 1, '#7a7a72': 2 },
-        'building:material': { wood: 4, brick: 2, plaster: 2 },
+        'building:material': { wood: 4, brick: 3, plaster: 2 },
         'building:colour': {
           '#ece6d6': 3,
           '#c8b89a': 2,
           '#9fb2bf': 2,
           '#b5583f': 1,
           '#e2d4b0': 2,
+          '#a9b49d': 1,
         },
       },
       levels: [1, 2],
@@ -740,3 +742,7 @@ export const sprawl: Morphology = {
     greenery: GREEN_FORMS.sprawl,
   },
 };
+
+// TASK-574: the subdivision's houses are `sprawl`; its garages and retail boxes keep the Model
+// city's look.
+themed(sprawl.styles, (role) => (role === 'house' ? 'sprawl' : undefined));
