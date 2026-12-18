@@ -38,7 +38,7 @@ The facade judge's list for group A, and what was done in `continental.ts`:
 | noble floor too little distinguished | window height scale `[1, 0.97, 0.95, 0.9]` to `[1, 0.92, 0.88, 0.84]`; surround 0.16 to 0.18 m, cap 0.32 to 0.4 m; string courses 0.2 to 0.26 m; cornice 0.7 to 0.8 m |
 | no distinct carriage door | the stone base already draws a 2.6 m arched door on the first run of a wall; its stone and door colours are a little lighter and darker so that it reads. Its size, a surround and a double leaf are not in the table |
 | plain balcony supports | not in the table: the consoles are drawn by the shared balcony lines (`themes/extras.ts`) |
-| flat roofs where mansards are expected | **generator, not theme**: haussmann.ts's apartment roles write `roof:shape` `mansard: 3, flat: 2`, and a mapped shape wins over the theme. Not changed (haussmann.ts is not ours) |
+| flat roofs where mansards are expected | generator: the apartment roles wrote `roof:shape` `mansard: 3, flat: 2`, and a mapped shape wins over the theme. Lead's review: changed to `mansard: 9, flat: 1` in both roles (haussmann.ts, roof weights only). The Haussmann fingerprint gate at seeds 1 and 2 is byte-identical before and after |
 | green strip between shops and pavement | generator (unchanged) |
 
 ## Validation
@@ -73,4 +73,4 @@ Medieval adds no extras. Haussmann's extras are unchanged (about 71,000 parts).
 2. Window reveals (a recessed frame) and per-bay irregularity are not in the table.
 3. Haussmann's base (non-shop) street storey has no entresol row, a carriage-door surround or a
    second leaf; per-storey surrounds (pediments on the noble floor only) are not expressible.
-4. Haussmann flat roofs: the generator's `flat: 2` weight (haussmann.ts).
+4. Done: Haussmann roofs are mostly mansards (see above).
