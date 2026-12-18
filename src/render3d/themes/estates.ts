@@ -236,7 +236,7 @@ const eixample: Theme = {
     courseM: 0.18,
     corniceM: 0.6,
     // A small iron balcony at every window; the principal floor has a continuous stone balcony.
-    balconettes: [1, 2, 3, 4, 5, 6, 7],
+    balconettes: [0, 1, 2, 3, 4, 5, 6, 7],
     balconyLines: { storeys: [0], top: false, depthM: 0.5, rail: 0x1f2123, slab: 0xcfc3aa },
     // Louvred persianas, green or brown, on half of the windows.
     shutters: { kind: 'louvred', share: 0.45, colours: [0x3f5a3a, 0x5a4030] },

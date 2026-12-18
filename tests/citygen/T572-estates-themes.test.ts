@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest';
 import { generate, morphologyOf } from '../../src/citygen/morphology/generate';
+import type { MorphologyId } from '../../src/citygen/morphology/types';
 import { limit } from '../timeouts';
 
 // TASK-572: which preset draws which estate theme (docs/tasks/TASK-572.md).
@@ -7,7 +8,7 @@ import { limit } from '../timeouts';
 const tag = (tags: readonly (readonly [string, string])[], key: string) =>
   tags.find(([k]) => k === key)?.[1];
 
-const themesOf = (morphology: string, preset: string) => {
+const themesOf = (morphology: MorphologyId, preset: string) => {
   const presets = morphologyOf(morphology).presets ?? {};
   const g = generate({ morphology, seed: 1, styleSeed: 1, sizeM: 500, params: presets[preset] });
   const out = new Map<string, number>();
@@ -18,7 +19,7 @@ const themesOf = (morphology: string, preset: string) => {
   return out;
 };
 
-test.each([
+test.each<[MorphologyId, string, string]>([
   ['grid', 'Eixample', 'eixample'],
   ['superblock', 'Superilla (Barcelona)', 'eixample'],
   ['superblock', 'Eixample, not calmed', 'eixample'],
