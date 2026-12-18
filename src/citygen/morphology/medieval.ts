@@ -115,7 +115,7 @@ export const medieval: Morphology = {
     { key: 'church', label: 'Church on the square', min: 0, max: 1, step: 1, toggle: true },
     { key: 'squares', label: 'Other squares', min: 0, max: 4, step: 1 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 3.5, max: 20, step: 0.5, unit: ' m' },
-    { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 30, step: 0.5, unit: ' m' },
+    { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 40, step: 0.5, unit: ' m' },
     { key: 'joinedShare', label: 'Joined plots', min: 0, max: 0.5, step: 0.01 },
     { key: 'plotDepth', label: 'Plot depth', min: 10, max: 60, step: 1, unit: ' m' },
     { key: 'depthMin', label: 'House depth from', min: 6, max: 25, step: 0.5, unit: ' m' },
@@ -132,6 +132,9 @@ export const medieval: Morphology = {
   // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
   // Houses 15-22 m deep from the front, as the street wall now steps back (below): plots stay
   // over 0.57 covered (the references 0.67-0.75).
+  // TASK-566: frontages of 14-32 m and houses 13-19 m deep, as the judge measured Regensburg's
+  // footprints (mean about 300 m², upper quartile about 530 m², against 200 and 320 here), the
+  // ground coverage kept near 0.55.
   defaults: {
     core: 1,
     blockSize: 70,
@@ -146,12 +149,12 @@ export const medieval: Morphology = {
     wall: 1,
     church: 1,
     squares: 1,
-    frontageMin: 12,
-    frontageMax: 26,
+    frontageMin: 14,
+    frontageMax: 32,
     joinedShare: 0.1,
     plotDepth: 26,
-    depthMin: 12,
-    depthMax: 18,
+    depthMin: 13,
+    depthMax: 19,
     wingShare: 0.7,
     rearShare: 0.4,
     minLevels: 3,
