@@ -136,7 +136,8 @@ export function crownGeometry(kit: TreeKit) {
   return geometry;
 }
 
-/** The kits that get a puffy twin: the broadleaves. Conifers and palms keep their shapes. */
+/** The kits that get a puffy twin: the broadleaves. Conifers' twins are their tiers of boughs
+ * (`crownTwins`); palms keep their shape. */
 export const puffyKits = new Set<TreeKit>(Object.keys(lobes) as TreeKit[]);
 
 export interface CrownTwins {
@@ -268,10 +269,13 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
         lumpy,
         true,
       );
-    if (!bare && puffyKits.has(kit)) {
+    const puffy = !bare && puffyKits.has(kit);
+    if (puffy || needle) {
+      // A conifer's twin is its branched tree, a tier of boughs light enough to draw at any
+      // distance the kits draw.
       const twin = new InstancedMesh(
-        crownGeometry(kit),
-        leafy(skipNear(new MeshLambertMaterial({ vertexColors: true }), near), false, true),
+        puffy ? crownGeometry(kit) : branchedGeometry(kit, false),
+        leafy(skipNear(new MeshLambertMaterial({ vertexColors: true }), near), needle, puffy),
         source.count,
       );
       twin.instanceMatrix = source.instanceMatrix;
@@ -280,14 +284,13 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
       twin.castShadow = source.castShadow;
       twin.receiveShadow = source.receiveShadow;
       twin.boundingSphere = source.boundingSphere;
-      twin.customDepthMaterial = depth(true);
+      twin.customDepthMaterial = depth(puffy);
       twin.name = `crowns-${kit}`;
       twin.visible = false;
       entry.twin = twin;
     } else if (branchedKits.has(kit)) {
       // The kit itself is what the model city draws away from the camera: it skips the near ones.
       skipNear(entry.material, near);
-      if (needle) leafy(entry.material, true, false);
       entry.material.needsUpdate = true;
       source.customDepthMaterial = depth();
     }

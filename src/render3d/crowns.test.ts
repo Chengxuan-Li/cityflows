@@ -51,9 +51,10 @@ describe('crowns', () => {
     const twin = group.getObjectByName('crowns-round') as InstancedMesh;
     expect(twin.instanceMatrix).toBe(kit.instanceMatrix);
     expect(twin.count).toBe(3);
-    expect(group.getObjectByName('crowns-cone')).toBeUndefined();
+    // A conifer's twin is its tiers of boughs.
+    expect(group.getObjectByName('crowns-cone')).toBeDefined();
     twins.show(true);
-    expect([kit.visible, twin.visible, cone.visible]).toEqual([false, true, true]);
+    expect([kit.visible, twin.visible, cone.visible]).toEqual([false, true, false]);
     twins.show(false);
     expect([kit.visible, twin.visible]).toEqual([true, false]);
     twins.dispose();
@@ -124,7 +125,7 @@ describe('crowns', () => {
     expect(puffy.vertexShader).toContain('transformed += cfD');
     expect(puffy.fragmentShader).toContain('#define CF_LEAF_NEEDLE 0');
     expect(compiled(twin.customDepthMaterial!).vertexShader).toContain('transformed += cfD');
-    const cone = group.getObjectByName('tree-cone') as InstancedMesh;
+    const cone = group.getObjectByName('crowns-cone') as InstancedMesh;
     const needle = compiled(cone.material as Material);
     expect(needle.fragmentShader).toContain('#define CF_LEAF_NEEDLE 1');
     expect(needle.vertexShader).not.toContain('transformed += cfD');
