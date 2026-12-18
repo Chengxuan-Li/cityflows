@@ -105,8 +105,8 @@ const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
 export const japanese: Morphology = {
   id: 'japanese',
+  name: 'Japanese neighbourhood',
   // Japan's origin (TASK-565): left-hand traffic.
-  // Left-hand traffic, as in Japan; the importer's left-hand origin is the United Kingdom's.
   country: 'jp',
   sizeM: 500,
   reference: {
