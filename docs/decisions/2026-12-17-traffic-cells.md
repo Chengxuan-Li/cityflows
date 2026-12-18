@@ -462,6 +462,101 @@ re-run `cellTiers` for the new focus, hand each record of a cell turning micro o
 queue at its current route step (`advanceRecord` gives it), and let cars on roads turning cell-tier become
 records at their next road.
 
+### 12.1 Phase 2b: the drain (2026-12-18)
+
+On dcaea493 (phase 4 merged) the six hash places were identical to phase 2's baseline, `npm run check` failed
+only T523 grid5x5 and town, and `npm run build` passed; nothing needed fixing. Commit d6c88de7 holds the change
+below; updates stay every 60 s. On it the six hash places are again identical, `npm run check` fails only the
+same two tests (3,389 passed) and the build passes.
+
+**Where the drain was.** Not in g. Through crossings of the cell tier took the same time over free flow as the
+reference's in every quarter hour (G at 130 %, seed 1, by quarter hour of entry: 2.01, 2.05 and 1.88 from 08:00
+to 08:45 against 1.86 to 2.10), and a loading-against-unloading test found no hysteresis in the reference: crossings after 08:30, against
+a g fitted per cell on crossings before 08:15, took 0.96 to 1.02 times that g's time at 130 % and 0.99 to 1.08 at
+100 %, so a g with memory was not built. What differed was the work coming in: from 08:15 to 08:45 G's corridor (the
+queue tier outside the focus) carried 41,000 and 41,800 vehicle-km a quarter hour against the reference's 32,200
+to 34,700, and the cell tier 33,600 and 24,400 against 39,800 to 41,500 and 33,300 to 34,100 in the last two. The far field's queues let
+a road out at its movement class's 0.5 vehicles a second a lane, or its busiest flow if higher, so the corridor
+never filled and the router moved the peak onto it, where it drained fast.
+
+**The fit.** `bench/cells-fit.ts` reads each road's 5-minute flows and its stopped cars near the end
+(`queuesBy5Min`, the trace's) in the six references. A road with at least 4 bins of 1 or more stopped cars a lane
+gets the most it let out in any bin, veh/h for the road: 2,344 roads (212 of the 1,270 cut roads). A quiet cut
+road (its flow was its demand) takes a generic rate a lane by the control at its end, the 75th percentile of the
+queued cut roads' (530 veh/h a lane at a signal, 687 otherwise), or its own busiest flow if higher. The
+calibration's `discharge` holds 2,489 roads; the file is 38.1 KB (14.0 before), g unchanged.
+
+**The model.** The cell model's exits are one FIFO per exit road at its fitted rate, shared by its ways; a way
+without room holds only its own records. An exit banks up to 60 s of its time while nobody waits there
+(`exitBurstS`), since g already holds the reference's junction delays; it changed little (attempt 7). The queue tier's roads discharge at their fitted rate, each car taking
+the road's time (a far road's queue is one FIFO): corridor roads as fitted, a cell's roads at 0.8 of it
+(`queueDischarge`). The router's junction penalty on queue roads is gone (`queuePenalties` 0): with fitted
+discharge it only added to the low-load delay (attempts 3 and 5). In the gate's runs at 130 % the queue cells'
+crossings take 1.32 to 1.35 times free flow before 07:30 (the reference 1.23 to 1.26), 1.57 to 1.84 from 07:45 to
+08:15 (1.63 to 2.32) and 2.20 to 2.36 after (2.24 to 2.69).
+
+**Attempts** (130 %, seed 1, 07:00 to 09:00 unless noted; limits: completions at most 41,160, travel time 1,340.2
+to 1,360.5 s, vehicle-hours 24,714 to 25,597):
+
+| | change | share | completions | travel s | veh-h |
+|---|---|---|---|---|---|
+| G | phase 2's gate | 60.9 % | 43,171 | 1,325 | 23,599 |
+| 1 | exits per road at the mean flow of their queued bins, to 08:15 | | 19,306 on the road at 08:15 against 17,225 | | |
+| 2 | exits at the most a queued road let out, to 08:15 | | 17,169 on the road against 17,225 | | |
+| 3 | 2, and the queue tier at its fitted rate split by lanes, half penalty | 61.0 % | 40,134 | 1,420 | 25,778 |
+| 4 | 3 at 1.25 of the fit | 61.8 % | 41,165 | 1,387 | 24,898 |
+| 5 | 3 without the penalty | 61.7 % | 40,260 | 1,405 | 25,558 |
+| 6 | 5, each car at the road's rate (not its lanes' share) | 61.3 % | 41,905 | 1,370 | 24,480 |
+| 7 | 5 with the 60-s bank at the exits | 61.2 % | 40,039 | 1,411 | 25,681 |
+| 8 | 7 at 100 % (limits 35,404 to 36,097; 1,181.1 to 1,232.6 s; 15,619 to 16,339) | 61.6 % | 35,276 | 1,268 | 16,658 |
+| 9 | 6 with the bank, every queue road at 0.8 of the fit | 61.4 % | 41,112 | 1,370 | 24,858 |
+| 10 | 9 at 100 % | 61.2 % | 35,546 | 1,255 | 16,444 |
+| B | 9 with the corridor as fitted (the gate) | see below | | | |
+
+Splitting a road's rate by its ways' lanes (3 to 5, 7) slowed the queue tier at low load (1.31 against 1.23) and
+starved the corridor (24,300 vehicle-km against 28,000 at 07:45); each car at the road's rate (6) gave the
+corridor the reference's flows but let the ring of queue cells run fast at the peak (1.47 and 1.67 against 1.81
+and 2.22). At 0.8 for the cells' roads with the corridor as fitted (B) both lie close to the reference.
+
+**Gate** (configuration B, the defaults now, d6c88de7; speed with the trace on, the lock held, nothing else of
+this phase running; other agents' jobs outside the lock may have run):
+
+| demand | seed | share (floor) | completions | travel s | veh-h | result | x at 07:30 / 08:00 / 08:15 |
+|---|---|---|---|---|---|---|---|
+| 100 % | 1 | 61.9 % (43.9) | 35,683 | 1,233.3 FAIL | 16,177 | FAIL | 25.5 / 11.9 / 9.5 |
+| 100 % | 2 | 60.8 % | 35,427 | 1,238.9 FAIL | 16,367 FAIL | FAIL | 15.5 / 10.7 / 8.6 |
+| 100 % | 3 | 61.6 % | 35,931 | 1,225.3 | 16,080 | PASS | 23.5 / 10.8 / 9.8 |
+| 130 % | 1 | 61.3 % (44.4) | 41,301 FAIL | 1,362.6 FAIL | 24,763 | FAIL | 20.6 / 8.3 / 6.5 |
+| 130 % | 2 | 60.8 % | 41,141 | 1,347.9 | 24,564 FAIL | FAIL | 15.2 / 7.7 / 6.4 |
+| 130 % | 3 | 61.3 % | 41,496 FAIL | 1,381.4 FAIL | 24,598 FAIL | FAIL | 18.7 / 6.9 / 6.5 |
+
+The gate fails: one seed of six passes. Against G every total moved into or next to its limit. At 100 %
+completions now pass in every seed (G: none) and the misses are travel time by 0.7 and 6.3 s and vehicle-hours by
+29 in one seed; at 130 % completions miss by 141 and 336 trips (G: 1,600 to 2,300), vehicle-hours by 116 to 150
+(G: 1,100), travel time by 2 and 21 s in two seeds. Trips on the road at 09:00: 7,207 to 7,581 against the
+reference's 7,319 to 7,517 at 100 % (G 6,600), 14,093 to 14,367 against 15,328 to 16,151 at 130 % (G 12,400).
+Oscillation of the cut roads' flows: 0.74 to 0.77 of the reference's at 100 %, 0.57 to 0.64 at 130 %. Heap 1.8
+to 2.6 GB, rss 4.0 to 8.1 GB at 08:00 (phase 2's gate: 1.5 to 2.1 and 4.2).
+
+Speed at 08:00: x10.7 to x11.9 at 100 % (the reference x4.0 to x4.4), x6.9 to x8.3 at 130 % (x2.3 to x2.9).
+After 08:00 the dip is as in phase 2 (x8.6 to x9.8 at 08:15 at 100 %, x6.4 to x6.5 at 130 %), the micro cells'
+cost; attempt 4's profile at 07:45 (130 %) splits the step as before (`resolve` 23 %, `stepQueues` 7 %).
+
+**What still fails.** The cell tier still empties too fast after its peak: its cars between their first and last
+road fill earlier (7,200 to 7,300 at 08:15 against 6,300 to 6,700 at 130 %) and fall to 4,250 to 4,350 at 09:00
+against 5,750 to 5,880 (G 3,700); the trips on the road are made up on the corridor and the queue ring. Its
+crossings are slower than the reference's from 08:00 to 08:30 (2.15 to 2.37 times free flow against 1.80 to
+2.11) but the free-flow time coming in after 08:30 is 20 % short (653 to 668 vehicle-hours against 812 to 835). Trip
+times are a little long for departures before 08:00 and completions a little high after 08:15: the reference's
+trips are faster in the bulk with a slower tail than the cells give. Candidates for the next round: where the
+cell tier's late work goes (the routes into it after the peak), and the share for the queue cells' roads (0.8 is
+one value tried, not fitted).
+
+**Contract changes (2b).** `CellParams` gains `queueDischarge` (0.8) and `exitBurstS` (60); `queuePenalties`
+defaults to 0; `exitShare` now scales the fitted exit rate. `CellsCalibration` gains `discharge` (generic rate a
+lane by control; roads; veh/h). `createFarField` takes an optional per-road discharge (veh/h). The cell model's
+`wait(id, road, next, dischargeS?)` keys a FIFO by exit road; it adds `exitS(road)` and `dischargeVph`.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
