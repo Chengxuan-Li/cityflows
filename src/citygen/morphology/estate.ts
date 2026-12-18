@@ -443,6 +443,11 @@ export interface EstateSpec {
    * a spur (a dead end in), a U (in and back out to the same street) or a road through. Unset:
    * every estate a loop. */
   access?: readonly [number, number, number, number];
+  /** TASK-569: with `cross`, the loop's way from the main gate along the cross to the service gate
+   * (the south street to the north one) is a street of this role, the rest of the loop and the
+   * cross staying estate roads: the residential street through a microdistrict (Cheryomushki's
+   * 25 junctions a km² are its streets meeting the avenues). Unset: estate roads only. */
+  through?: StreetRole;
 }
 
 export type Access = 'loop' | 'spur' | 'u' | 'through';
@@ -737,29 +742,54 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
       nGate = at(e.northGate, y1);
     // With the cross, the loop also stops where the cross meets it.
     const { x: cx, y: cy } = e.cross;
+    const through = spec.cross && spec.through;
     const loopHalf = (x: number) => {
       const between = (g: number) => spec.cross && (cx - g) * (x - cx) > 0;
+      // With a street through, the loop's piece between a gate and the cross is the street's.
+      const south = between(e.southGate) ? [at(cx, y0)] : [];
+      const north = between(e.northGate) ? [at(cx, y1)] : [];
       return [
-        s,
-        ...(between(e.southGate) ? [at(cx, y0)] : []),
+        ...(through && south.length ? [] : [s]),
+        ...south,
         at(x, y0),
         ...(spec.cross ? [at(x, cy)] : []),
         at(x, y1),
-        ...(between(e.northGate) ? [at(cx, y1)] : []),
-        nGate,
+        ...north,
+        ...(through && north.length ? [] : [nGate]),
       ];
     };
     streets.push(
       { role: spec.road, nodes: loopHalf(x0), name: road },
       { role: spec.road, nodes: loopHalf(x1), name: road },
-      { role: spec.road, nodes: [at(e.southGate, e.southStreet), s], name: '' },
-      { role: spec.road, nodes: [at(e.northGate, e.northStreet), nGate], name: '' },
     );
-    if (spec.cross) {
+    if (through) {
+      const ends = (g: number, y: number) => (Math.abs(g - cx) > 1e-6 ? [at(cx, y)] : []);
       streets.push(
-        { role: spec.road, nodes: [at(cx, y0), at(cx, cy), at(cx, y1)], name: '' },
+        {
+          role: through,
+          nodes: [
+            at(e.southGate, e.southStreet),
+            s,
+            ...ends(e.southGate, y0),
+            at(cx, cy),
+            ...ends(e.northGate, y1).reverse(),
+            nGate,
+            at(e.northGate, e.northStreet),
+          ],
+          name: name(' Street'),
+        },
         { role: spec.road, nodes: [at(x0, cy), at(cx, cy), at(x1, cy)], name: '' },
       );
+    } else {
+      streets.push(
+        { role: spec.road, nodes: [at(e.southGate, e.southStreet), s], name: '' },
+        { role: spec.road, nodes: [at(e.northGate, e.northStreet), nGate], name: '' },
+      );
+      if (spec.cross)
+        streets.push(
+          { role: spec.road, nodes: [at(cx, y0), at(cx, cy), at(cx, y1)], name: '' },
+          { role: spec.road, nodes: [at(x0, cy), at(cx, cy), at(x1, cy)], name: '' },
+        );
     }
     for (const [c, x] of [
       [e.southStreet, e.southGate],
