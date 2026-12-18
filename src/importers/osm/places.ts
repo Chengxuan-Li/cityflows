@@ -471,7 +471,7 @@ function layoutSnap(
     let reach = Infinity;
     for (const i of index.neighbors(point.x, point.y, 8))
       reach = Math.min(reach, snap(i, point).distance);
-    // TASK-567: a hair wider than the nearest distance, so the box around the point still meets
+    // TASK-566/567: a hair wider than the nearest distance, so the box around the point still meets
     // that segment's box when the sum rounds short (a lane along an axis has a box of no height).
     reach += 1e-6;
     let best: ReturnType<typeof snap> | undefined,
