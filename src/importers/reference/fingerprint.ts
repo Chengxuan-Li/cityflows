@@ -37,7 +37,7 @@ export interface Distribution {
 
 /** Numbers only: the judge (TASK-563) reads it blind, so no place, bbox or source. */
 export interface Fingerprint {
-  version: 2;
+  version: 3;
   areaKm2: number;
   scalars: Record<string, number>;
   distributions: Record<string, Distribution>;
@@ -45,8 +45,11 @@ export interface Fingerprint {
   quality: Record<string, number>;
 }
 
-/** 2: `secondary` is an arterial (TASK-565). */
-export const FINGERPRINT_VERSION = 2;
+/**
+ * 2: `secondary` is an arterial (TASK-565). 3: junction nodes of one crossing are one junction
+ * (TASK-569, `junctionMix`).
+ */
+export const FINGERPRINT_VERSION = 3;
 const PRECISION = 2;
 
 /** Streets that bound blocks: the public network, not service roads, alleys or paths. */
@@ -329,6 +332,166 @@ const centroidOf = (ring: PathD): Vec2 => {
   return { x: x / (3 * a), y: y / (3 * a) };
 };
 
+/**
+ * TASK-569: OSM maps one crossing as several junction nodes where a street is drawn as two
+ * carriageways (a dual carriageway, a rambla, a boulevard's side roads), crosses at an offset, or
+ * parts round a square; nodes on the same streets within this distance of each other are one
+ * junction. A generated town draws each crossing as one node.
+ */
+export const JUNCTION_MERGE_M = 30;
+/** Legs of a merged junction on one street this close in bearing are one arm. */
+const SAME_STREET_ARM_DEG = 60;
+/** Legs of a merged junction this close in bearing are one arm, whatever their streets. */
+const ARM_MERGE_DEG = 20;
+
+/**
+ * Dead ends and junctions of the block streets in the area, by degree (1, 3, 4, 5 or more).
+ *
+ * A street is a way's name (or ref); an unnamed way is a street of its own. Two junction nodes
+ * (degree 3 or more) within `mergeM` of each other are one junction (TASK-569) when the streets at
+ * one are among the streets at the other: the two carriageways of a street crossed by another, or
+ * a street parting round an island. Junctions of different streets a few metres apart (a medieval
+ * or Japanese town's) stay apart, and a generated town, whose ways are unnamed, is unaffected
+ * unless two ways meet twice. Nodes so joined, chained, form a group, counted where its centre
+ * lies. Its degree is the number of arms that leave it: each leg that leaves the group is followed
+ * through plain nodes to `mergeM` from the centre (one that comes back into the group is inside
+ * it), and legs of one street within `SAME_STREET_ARM_DEG`, or of any streets within
+ * `ARM_MERGE_DEG`, are one arm. A group of fewer than three arms is no junction. A lone node keeps
+ * its own degree.
+ */
+export function junctionMix(
+  streets: readonly { nodes: number[]; tag?: OsmTags }[],
+  position: ReadonlyMap<number, Vec2>,
+  rect: Rect,
+  mergeM = JUNCTION_MERGE_M,
+): { 1: number; 3: number; 4: number; 5: number } {
+  const mix = { 1: 0, 3: 0, 4: 0, 5: 0 };
+  for (const j of junctionsOf(streets, position, mergeM))
+    if (j.degree !== 2 && inside(j.at, rect)) mix[j.degree >= 5 ? 5 : (j.degree as 1 | 3 | 4)]++;
+  return mix;
+}
+
+/** The dead ends and junctions of `junctionMix`, each with its nodes, place and degree. */
+export function junctionsOf(
+  streets: readonly { nodes: number[]; tag?: OsmTags }[],
+  position: ReadonlyMap<number, Vec2>,
+  mergeM = JUNCTION_MERGE_M,
+): { nodes: number[]; at: Vec2; degree: number }[] {
+  const next = new Map<number, number[]>();
+  const streetsAt = new Map<number, Set<string>>();
+  const streetOf = new Map<string, string>();
+  for (const [k, s] of streets.entries()) {
+    // A name's bracketed part tells the ways of one street apart: 'Gran Via (lateral mar)'.
+    const name = (s.tag?.name ?? s.tag?.ref)?.replace(/\s*\([^)]*\)$/, '');
+    const street = name || `#${k}`;
+    for (let i = 0; i < s.nodes.length; i++) {
+      const id = s.nodes[i]!;
+      if (!streetsAt.has(id)) streetsAt.set(id, new Set());
+      streetsAt.get(id)!.add(street);
+      if (i === 0) continue;
+      const prev = s.nodes[i - 1]!;
+      for (const [from, to] of [
+        [prev, id],
+        [id, prev],
+      ] as const) {
+        if (!next.has(from)) next.set(from, []);
+        next.get(from)!.push(to);
+        streetOf.set(`${from},${to}`, street);
+      }
+    }
+  }
+  const degree = (id: number) => next.get(id)?.length ?? 0;
+  const out: { nodes: number[]; at: Vec2; degree: number }[] = [];
+  for (const id of next.keys())
+    if (degree(id) === 1) out.push({ nodes: [id], at: position.get(id)!, degree: 1 });
+  const junctions = [...next.keys()].filter((id) => degree(id) >= 3);
+  const parent = new Map(junctions.map((id) => [id, id]));
+  const find = (id: number): number => {
+    let r = id;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(id, r);
+    return r;
+  };
+  const within = (a: Set<string>, b: Set<string>) => [...a].every((x) => b.has(x));
+  const absorbed = new Set<number>();
+  if (mergeM > 0) {
+    const cell = (p: Vec2) => [Math.floor(p.x / mergeM), Math.floor(p.y / mergeM)] as const;
+    const grid = new Map<string, number[]>();
+    for (const id of junctions) {
+      const [cx, cy] = cell(position.get(id)!);
+      const key = `${cx},${cy}`;
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key)!.push(id);
+    }
+    for (const id of junctions) {
+      const p = position.get(id)!;
+      const [cx, cy] = cell(p);
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (const other of grid.get(`${cx + dx},${cy + dy}`) ?? []) {
+            if (other <= id) continue;
+            const q = position.get(other)!;
+            if (Math.hypot(p.x - q.x, p.y - q.y) >= mergeM) continue;
+            const a = streetsAt.get(id)!,
+              b = streetsAt.get(other)!;
+            if ((a.size >= 2 && within(a, b)) || (b.size >= 2 && within(b, a)))
+              parent.set(find(id), find(other));
+            else if (a.size === 1 && b.size >= 2 && within(a, b)) absorbed.add(id);
+            else if (b.size === 1 && a.size >= 2 && within(b, a)) absorbed.add(other);
+          }
+    }
+  }
+  const groups = new Map<number, number[]>();
+  for (const id of junctions) {
+    if (absorbed.has(id)) continue;
+    const r = find(id);
+    if (!groups.has(r)) groups.set(r, []);
+    groups.get(r)!.push(id);
+  }
+  for (const group of groups.values()) {
+    if (group.length === 1) {
+      out.push({ nodes: group, at: position.get(group[0]!)!, degree: degree(group[0]!) });
+      continue;
+    }
+    const members = new Set(group);
+    const centre = {
+      x: group.reduce((s, id) => s + position.get(id)!.x, 0) / group.length,
+      y: group.reduce((s, id) => s + position.get(id)!.y, 0) / group.length,
+    };
+    const legs: { bearing: number; street: string }[] = [];
+    for (const id of group)
+      for (const first of next.get(id)!) {
+        const street = streetOf.get(`${id},${first}`)!;
+        let prev = id,
+          cur = first;
+        for (let guard = 0; guard < 1000 && !members.has(cur); guard++) {
+          const p = position.get(cur)!;
+          if (degree(cur) !== 2 || Math.hypot(p.x - centre.x, p.y - centre.y) >= mergeM) break;
+          const [a, b] = next.get(cur)!;
+          [prev, cur] = [cur, a === prev ? b! : a!];
+        }
+        if (members.has(cur)) continue;
+        const p = position.get(cur)!;
+        legs.push({ bearing: Math.atan2(p.y - centre.y, p.x - centre.x), street });
+      }
+    // Arms: legs joined to their neighbours round the circle.
+    legs.sort((a, b) => a.bearing - b.bearing);
+    const deg = Math.PI / 180;
+    const joins = (a: (typeof legs)[number], b: (typeof legs)[number], turn: number) =>
+      turn < ARM_MERGE_DEG * deg || (a.street === b.street && turn < SAME_STREET_ARM_DEG * deg);
+    let arms = 0;
+    for (let i = 0; i < legs.length; i++) {
+      const before = legs[i === 0 ? legs.length - 1 : i - 1]!;
+      const turn = legs[i]!.bearing - before.bearing + (i === 0 ? 2 * Math.PI : 0);
+      if (legs.length === 1 || !joins(before, legs[i]!, turn)) arms++;
+    }
+    // Legs all joined round the circle: one arm.
+    if (legs.length > 1 && arms === 0) arms = 1;
+    if (arms >= 3) out.push({ nodes: group, at: centre, degree: arms });
+  }
+  return out;
+}
+
 export function fingerprintXml(xml: string, bbox: Bbox): Fingerprint {
   const data = parseOsm(xml);
   if (typeof data === 'string') throw new Error(`Not OSM XML: ${data}`);
@@ -477,19 +640,9 @@ export function fingerprint(data: OsmData, bbox: Bbox): Fingerprint {
   }
   quality.sidewalkWaysPerStreetKm = round(blockStreetM ? sidewalkWayM / blockStreetM : 0, 3);
 
-  // Junctions: the degree of each node of the block streets inside the area.
-  const degree = new Map<number, number>();
-  for (const s of blockStreets)
-    for (let i = 0; i < s.nodes.length; i++) {
-      const id = s.nodes[i]!;
-      const d = (i > 0 ? 1 : 0) + (i < s.nodes.length - 1 ? 1 : 0);
-      degree.set(id, (degree.get(id) ?? 0) + d);
-    }
-  const mix = { 1: 0, 3: 0, 4: 0, 5: 0 };
-  for (const [id, d] of degree) {
-    if (d === 2 || d === 0 || !inside(position.get(id)!, rect)) continue;
-    mix[d >= 5 ? 5 : (d as 1 | 3 | 4)]++;
-  }
+  // Junctions: the degree of each node of the block streets; junction nodes close together are
+  // one junction (`junctionMix`, TASK-569).
+  const mix = junctionMix(blockStreets, position, rect);
   const ends = mix[1] + mix[3] + mix[4] + mix[5];
   const junctions = mix[3] + mix[4] + mix[5];
   scalars['junction.perKm2'] = round(junctions / km2, 2);

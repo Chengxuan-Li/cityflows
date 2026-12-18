@@ -16,19 +16,19 @@
       "refs": { "regensburg-altstadt": 24.202, "siena-centro": 33.476 }
     },
     "junction.perKm2": {
-      "lo": 224.824,
-      "hi": 588.55,
-      "refs": { "regensburg-altstadt": 281.03, "siena-centro": 470.84 }
+      "lo": 198.112,
+      "hi": 529.35,
+      "refs": { "regensburg-altstadt": 247.64, "siena-centro": 423.48 }
     },
     "junction.deadEndShare": {
-      "lo": 0.0513,
-      "hi": 0.2796,
-      "refs": { "regensburg-altstadt": 0.1513, "siena-centro": 0.1796 }
+      "lo": 0.0682,
+      "hi": 0.2958,
+      "refs": { "regensburg-altstadt": 0.1682, "siena-centro": 0.1958 }
     },
     "junction.fourWayShare": {
-      "lo": 0,
-      "hi": 0.2657,
-      "refs": { "regensburg-altstadt": 0.099, "siena-centro": 0.1657 }
+      "lo": 0.0124,
+      "hi": 0.2711,
+      "refs": { "regensburg-altstadt": 0.1124, "siena-centro": 0.1711 }
     },
     "street.orientationOrder": {
       "lo": 0,
@@ -131,12 +131,12 @@
       }
     },
     "junction.perKm2": {
-      "lo": 62.32,
-      "hi": 257.75,
+      "lo": 46.744,
+      "hi": 254.275,
       "refs": {
         "portland-pearl": 197.42,
-        "manhattan-uws": 77.9,
-        "philadelphia-point-breeze": 206.2
+        "manhattan-uws": 58.43,
+        "philadelphia-point-breeze": 203.42
       }
     },
     "junction.deadEndShare": {
@@ -145,12 +145,12 @@
       "refs": { "portland-pearl": 0.0533, "manhattan-uws": 0, "philadelphia-point-breeze": 0 }
     },
     "junction.fourWayShare": {
-      "lo": 0.4135,
-      "hi": 0.9929,
+      "lo": 0.4479,
+      "hi": 0.9571,
       "refs": {
         "portland-pearl": 0.7746,
-        "manhattan-uws": 0.8929,
-        "philadelphia-point-breeze": 0.5135
+        "manhattan-uws": 0.8571,
+        "philadelphia-point-breeze": 0.5479
       }
     },
     "street.orientationOrder": {
@@ -298,19 +298,19 @@
       "refs": { "barcelona-sant-antoni": 20.569, "barcelona-poblenou": 22.152 }
     },
     "junction.perKm2": {
-      "lo": 102.568,
-      "hi": 197.4625,
-      "refs": { "barcelona-sant-antoni": 128.21, "barcelona-poblenou": 157.97 }
+      "lo": 76.296,
+      "hi": 154.45,
+      "refs": { "barcelona-sant-antoni": 95.37, "barcelona-poblenou": 123.56 }
     },
     "junction.deadEndShare": {
-      "lo": 0.0633,
-      "hi": 0.3406,
-      "refs": { "barcelona-sant-antoni": 0.1633, "barcelona-poblenou": 0.2406 }
+      "lo": 0.1078,
+      "hi": 0.3883,
+      "refs": { "barcelona-sant-antoni": 0.2078, "barcelona-poblenou": 0.2883 }
     },
     "junction.fourWayShare": {
-      "lo": 0.2069,
-      "hi": 0.6244,
-      "refs": { "barcelona-sant-antoni": 0.5244, "barcelona-poblenou": 0.3069 }
+      "lo": 0.2924,
+      "hi": 0.641,
+      "refs": { "barcelona-sant-antoni": 0.541, "barcelona-poblenou": 0.3924 }
     },
     "street.orientationOrder": {
       "lo": 0.7062,
@@ -400,12 +400,12 @@
       "hi": 10.3,
       "refs": { "moscow-cheryomushki": 8.24 }
     },
-    "junction.perKm2": { "lo": 35.056, "hi": 54.775, "refs": { "moscow-cheryomushki": 43.82 } },
+    "junction.perKm2": { "lo": 27.544, "hi": 43.0375, "refs": { "moscow-cheryomushki": 34.43 } },
     "junction.deadEndShare": { "lo": 0, "hi": 0.1, "refs": { "moscow-cheryomushki": 0 } },
     "junction.fourWayShare": {
-      "lo": 0.2214,
-      "hi": 0.4214,
-      "refs": { "moscow-cheryomushki": 0.3214 }
+      "lo": 0.2182,
+      "hi": 0.4182,
+      "refs": { "moscow-cheryomushki": 0.3182 }
     },
     "street.orientationOrder": { "lo": 0.803, "hi": 1, "refs": { "moscow-cheryomushki": 0.903 } },
     "plot.areaM2.p50": {
@@ -464,15 +464,19 @@
       "refs": { "paris-8e": 18.815, "paris-17e": 20.116 }
     },
     "junction.perKm2": {
-      "lo": 109.04,
-      "hi": 173.825,
-      "refs": { "paris-8e": 139.06, "paris-17e": 136.3 }
+      "lo": 93.464,
+      "hi": 152.9625,
+      "refs": { "paris-8e": 122.37, "paris-17e": 116.83 }
     },
-    "junction.deadEndShare": { "lo": 0, "hi": 0.12, "refs": { "paris-8e": 0, "paris-17e": 0.02 } },
+    "junction.deadEndShare": {
+      "lo": 0,
+      "hi": 0.1233,
+      "refs": { "paris-8e": 0, "paris-17e": 0.0233 }
+    },
     "junction.fourWayShare": {
-      "lo": 0.14,
-      "hi": 0.3449,
-      "refs": { "paris-8e": 0.24, "paris-17e": 0.2449 }
+      "lo": 0.1045,
+      "hi": 0.3619,
+      "refs": { "paris-8e": 0.2045, "paris-17e": 0.2619 }
     },
     "street.orientationOrder": {
       "lo": 0.4332,
@@ -555,19 +559,19 @@
       "refs": { "leeds-harehills": 20.566, "london-walthamstow": 19.858 }
     },
     "junction.perKm2": {
-      "lo": 102.32,
-      "hi": 239.7625,
-      "refs": { "leeds-harehills": 191.81, "london-walthamstow": 127.9 }
+      "lo": 89.528,
+      "hi": 224.775,
+      "refs": { "leeds-harehills": 179.82, "london-walthamstow": 111.91 }
     },
     "junction.deadEndShare": {
-      "lo": 0.0351,
-      "hi": 0.3258,
-      "refs": { "leeds-harehills": 0.2258, "london-walthamstow": 0.1351 }
+      "lo": 0.0515,
+      "hi": 0.3373,
+      "refs": { "leeds-harehills": 0.2373, "london-walthamstow": 0.1515 }
     },
     "junction.fourWayShare": {
-      "lo": 0,
-      "hi": 0.3708,
-      "refs": { "leeds-harehills": 0.2708, "london-walthamstow": 0.0938 }
+      "lo": 0.0071,
+      "hi": 0.3667,
+      "refs": { "leeds-harehills": 0.2667, "london-walthamstow": 0.1071 }
     },
     "street.orientationOrder": {
       "lo": 0.3923,
@@ -657,19 +661,19 @@
       "refs": { "london-thamesmead": 17.98, "london-aylesbury": 13.573 }
     },
     "junction.perKm2": {
-      "lo": 88.264,
-      "hi": 137.95,
-      "refs": { "london-thamesmead": 110.36, "london-aylesbury": 110.33 }
+      "lo": 67.032,
+      "hi": 112.375,
+      "refs": { "london-thamesmead": 83.79, "london-aylesbury": 89.9 }
     },
     "junction.deadEndShare": {
-      "lo": 0.1603,
-      "hi": 0.4793,
-      "refs": { "london-thamesmead": 0.3793, "london-aylesbury": 0.2603 }
+      "lo": 0.2016,
+      "hi": 0.5459,
+      "refs": { "london-thamesmead": 0.4459, "london-aylesbury": 0.3016 }
     },
     "junction.fourWayShare": {
       "lo": 0,
-      "hi": 0.1926,
-      "refs": { "london-thamesmead": 0.0185, "london-aylesbury": 0.0926 }
+      "hi": 0.1455,
+      "refs": { "london-thamesmead": 0, "london-aylesbury": 0.0455 }
     },
     "street.orientationOrder": {
       "lo": 0.5507,
@@ -759,19 +763,19 @@
       "refs": { "plano-subdivision": 10.962, "plano-west": 11.788 }
     },
     "junction.perKm2": {
-      "lo": 33.6,
-      "hi": 68.775,
-      "refs": { "plano-subdivision": 42, "plano-west": 55.02 }
+      "lo": 31.208,
+      "hi": 52.5,
+      "refs": { "plano-subdivision": 42, "plano-west": 39.01 }
     },
     "junction.deadEndShare": {
-      "lo": 0.0667,
+      "lo": 0.12,
       "hi": 0.3222,
-      "refs": { "plano-subdivision": 0.2222, "plano-west": 0.1667 }
+      "refs": { "plano-subdivision": 0.2222, "plano-west": 0.22 }
     },
     "junction.fourWayShare": {
       "lo": 0.1143,
-      "hi": 0.4455,
-      "refs": { "plano-subdivision": 0.2143, "plano-west": 0.3455 }
+      "hi": 0.3308,
+      "refs": { "plano-subdivision": 0.2143, "plano-west": 0.2308 }
     },
     "street.orientationOrder": {
       "lo": 0.3286,
@@ -862,9 +866,9 @@
       "refs": { "singapore-punggol": 12.993, "singapore-sengkang": 14.926 }
     },
     "junction.perKm2": {
-      "lo": 77.664,
-      "hi": 158.5375,
-      "refs": { "singapore-punggol": 97.08, "singapore-sengkang": 126.83 }
+      "lo": 51.36,
+      "hi": 121.35,
+      "refs": { "singapore-punggol": 64.2, "singapore-sengkang": 97.08 }
     },
     "junction.deadEndShare": {
       "lo": 0,
@@ -872,9 +876,9 @@
       "refs": { "singapore-punggol": 0, "singapore-sengkang": 0 }
     },
     "junction.fourWayShare": {
-      "lo": 0.1963,
-      "hi": 0.4226,
-      "refs": { "singapore-punggol": 0.3226, "singapore-sengkang": 0.2963 }
+      "lo": 0.022,
+      "hi": 0.229,
+      "refs": { "singapore-punggol": 0.122, "singapore-sengkang": 0.129 }
     },
     "street.orientationOrder": {
       "lo": 0.5434,
@@ -969,19 +973,19 @@
       "refs": { "tokyo-suginami": 24.269, "kyoto-nishijin": 17.534 }
     },
     "junction.perKm2": {
-      "lo": 67.136,
-      "hi": 269.05,
-      "refs": { "tokyo-suginami": 215.24, "kyoto-nishijin": 83.92 }
+      "lo": 57.544,
+      "hi": 259.0875,
+      "refs": { "tokyo-suginami": 207.27, "kyoto-nishijin": 71.93 }
     },
     "junction.deadEndShare": {
       "lo": 0,
-      "hi": 0.2692,
-      "refs": { "tokyo-suginami": 0.1692, "kyoto-nishijin": 0.0455 }
+      "hi": 0.2746,
+      "refs": { "tokyo-suginami": 0.1746, "kyoto-nishijin": 0.0526 }
     },
     "junction.fourWayShare": {
-      "lo": 0.0296,
-      "hi": 0.5762,
-      "refs": { "tokyo-suginami": 0.1296, "kyoto-nishijin": 0.4762 }
+      "lo": 0,
+      "hi": 0.4889,
+      "refs": { "tokyo-suginami": 0.0962, "kyoto-nishijin": 0.3889 }
     },
     "street.orientationOrder": {
       "lo": 0.1968,
