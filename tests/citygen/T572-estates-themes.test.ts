@@ -40,3 +40,24 @@ test.each<[MorphologyId, string, string]>([
   },
   limit(60_000),
 );
+
+test(
+  'T572 the grid Eixample leaves wall and roof colours to its theme, the US grid keeps its tags',
+  () => {
+    const run = (preset: string) =>
+      generate({
+        morphology: 'grid',
+        seed: 1,
+        styleSeed: 1,
+        sizeM: 500,
+        params: morphologyOf('grid').presets![preset],
+      }).buildings;
+    const keys = ['building:colour', 'building:material', 'roof:colour', 'roof:material'];
+    for (const b of run('Eixample'))
+      if (tag(b.tags, 'building:architecture') === 'eixample')
+        for (const k of keys) expect(tag(b.tags, k), k).toBeUndefined();
+    const us = run('US grid');
+    expect(us.some((b) => tag(b.tags, 'building:colour') !== undefined)).toBe(true);
+  },
+  limit(60_000),
+);

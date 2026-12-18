@@ -307,10 +307,14 @@ export const grid: Morphology = {
 };
 
 // TASK-571/572: the Eixample preset (chamfered corners) draws Barcelona's theme, the US grid its own.
-themed(grid.styles, (role, p) =>
-  p.chamfer
-    ? ['apartments', 'shop', 'townhouse'].includes(role)
-      ? 'eixample'
-      : undefined
-    : 'us-grid',
+themed(
+  grid.styles,
+  (role, p) =>
+    p.chamfer
+      ? ['apartments', 'shop', 'townhouse'].includes(role)
+        ? 'eixample'
+        : undefined
+      : 'us-grid',
+  // TASK-572: the Eixample's walls and roofs are the theme's; the US grid keeps its tags until its theme lands.
+  (role, p) => !!p.chamfer && ['apartments', 'shop', 'townhouse'].includes(role),
 );

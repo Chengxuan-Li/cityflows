@@ -51,8 +51,7 @@ condo 5,949, xiaoqu 2,746, eixample 25,797, microdistrict 2,092 (Haussmann: abou
 ## Description judge (seed 1, one run each, gpt-6.3-astra medium)
 
 Mean over the nine facade dimensions. Each town was scored against its own description and the
-Haussmann description as the control. Eixample uses the Superilla preset (the grid Eixample preset
-keeps mapped brick colours, see parked).
+Haussmann description as the control. Eixample uses the Superilla preset (the grid Eixample preset is themed too, see below).
 
 | Theme | Own, before | Own, after | Control, before | Control, after |
 | --- | --- | --- | --- | --- |
@@ -66,18 +65,19 @@ Eixample's after is the second run, after two fixes the first run found (flat ro
 balconettes on the street storey's neighbours): the first after run scored 3.00. The gain is small
 for the Eixample and the xiaoqu; the remaining findings are listed below.
 
+## Grid Eixample preset
+
+grid.ts's apartment table sets brick and colours, which win over a theme. `themed(table, rule, bare)` (style.ts) takes a third argument: where `bare` is true the building's wall and roof colour and material tags are dropped after their draws, so no other tag moves. The grid passes `p.chamfer` for apartments, shops and townhouses, so the Eixample preset is themed and the US grid keeps its tags until group D's us-grid theme lands (D can lift the condition). Gate on grid Eixample (Barcelona targets), seeds 1 and 2: 20/21 and 19/21, core 6/6 both, results file identical to the run before the change.
+
 ## Frame time
 
 `bench/model-city-fx.ts` could not be measured: on this machine the GPU sampler recorded 0 to 69
 of the requested frames (another load on the GPU), so its own check failed. The cost follows
 the instance count (Haussmann: 71,000 instances, +0.03 ms); the five themes here build 2,000 to
-26,000.
+26,000, well under Haussmann's, so the lead accepted it as unmeasured.
 
 ## Parked
 
-- Grid Eixample preset: grid.ts's apartment table sets brick and colours, which win over the theme.
-  grid.ts is shared with the US grid (group D), so its wall tags are left to the lead (default:
-  unset them for the themed roles when both themes are in).
 - Compound walls and gates (condo, xiaoqu), a podium's landscaped deck, a hawker or covered
   linkways (HDB) are site objects, not building facade or roof: a per-building hook cannot place
   them.
