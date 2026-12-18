@@ -23,10 +23,12 @@ import { createConnectors } from './connectors';
 import { createFarField, farRoads } from './far-field';
 import {
   CELL,
+  cellLayout,
   cellTiers,
   createCellModel,
   DEFAULT_CELL_PARAMS,
   QUEUE,
+  type CellLayout,
   type CellModel,
 } from './cells';
 import { focusArea, type Bounds } from './focus';
@@ -446,15 +448,30 @@ function createRun({
   // The camera's last focus (`setFocus`): kept while the place has no walk detail yet, and
   // applied when a patch brings it (the page loads the region without one).
   let focusBounds: Bounds | null = null;
-  // Traffic cells (phase 2): the tiers round the focus (fixed in this phase), the cell model, and
-  // the far field's queues on the queue tier's roads.
+  // Traffic cells (phase 2): the tiers round the focus, the cell model, and the far field's queues
+  // on the queue tier's roads. Phase 3: the tiers follow the focus (`setFocus`, `refocusCells`).
   let cells: CellModel | null = null;
+  let layout: CellLayout | null = null;
+  // Traffic cells, phase 3: the tiers stand on the union of the camera's latest focus and those
+  // it set in the last `dwellS` (a cell the focus leaves keeps its finer tier that long; one it
+  // reaches turns finer at once); during a warm-up (`holdCoarse`) on no focus at all.
+  let latestFocus: DetailArea | undefined;
+  const recentFocus: { cells: readonly number[]; untilS: number }[] = [];
+  let appliedCells: readonly number[] = [];
+  let coarse = false;
+  let tierChanges = 0;
+  let handedBack = 0;
+  /** Records of cells no longer at the cell tier whose road's lanes had no room for them yet. */
+  const handBackPending = new Set<number>();
   const roadFreeFlowS = freeFlowLinkCosts(compiled).roadTravelTimeS;
   const createFar = () => {
     if (cellsOn && focus) {
-      const tiers = cellTiers(compiled, focus, cellParams);
+      layout = cellLayout(compiled, cellParams);
+      const tiers = cellTiers(compiled, focus, cellParams, layout);
       cells = createCellModel(compiled, vehicles.count, tiers, cellParams, cellsCalibration);
       cells.tick(time());
+      latestFocus = focus;
+      appliedCells = focus.cells.slice().sort((a, b) => a - b);
       const queueRoads = Uint8Array.from(tiers.tier, (t) => Number(t === QUEUE));
       return createFarField(compiled, vehicles.count, focus, farFieldCapacity, queueRoads);
     }
@@ -2224,6 +2241,8 @@ function createRun({
   let customizedVersion = costs.version;
   function stepCells(timeS: number) {
     const model = cells!;
+    if (recentFocus.some(({ untilS }) => untilS <= timeS + 1e-9)) applyFocus(timeS);
+    if (handBackPending.size) handBackRecords(timeS);
     if (timeS + 1e-9 >= nextCellClockS) {
       model.tick(timeS);
       for (const id of model.records) if (!model.waiting[id]) advanceRecord(id, timeS, false);
@@ -2365,6 +2384,167 @@ function createRun({
     vehicles.junctionWaiting[id] = 0;
     if (destination && at >= destination.positionM) reachDestination(id, destination, timeS);
     return true;
+  }
+
+  /** Traffic cells, phase 3: the tiers for `latestFocus` and the focuses of the last `dwellS`
+   * (none while `coarse`), applied when they differ from those in force. */
+  function applyFocus(timeS: number) {
+    for (let i = recentFocus.length - 1; i >= 0; i--)
+      if (recentFocus[i]!.untilS <= timeS + 1e-9) recentFocus.splice(i, 1);
+    const union = new Set<number>();
+    if (!coarse && latestFocus) {
+      for (const key of latestFocus.cells) union.add(key);
+      for (const { cells: keys } of recentFocus) for (const key of keys) union.add(key);
+    }
+    const keys = [...union].sort((a, b) => a - b);
+    if (keys.length === appliedCells.length && keys.every((key, i) => key === appliedCells[i]))
+      return;
+    appliedCells = keys;
+    focus = { cellM: latestFocus!.cellM, cells: keys };
+    retier(focus, timeS);
+  }
+
+  /** Traffic cells, phase 3: the camera's focus moves to `area`; the one it leaves counts towards
+   * the tiers for `dwellS` more. */
+  function refocusCells(area: DetailArea, timeS: number) {
+    const before = latestFocus;
+    if (
+      before &&
+      (before.cells.length !== area.cells.length ||
+        before.cells.some((key, i) => key !== area.cells[i]))
+    )
+      recentFocus.push({ cells: before.cells, untilS: timeS + cellParams.dwellS });
+    latestFocus = area;
+    applyFocus(timeS);
+  }
+
+  /** Traffic cells, phase 3: the tiers for `area`, in place. Cars move to their new tier as they
+   * go: a car in the lanes or a queue on a road that changed keeps it to its end and takes the
+   * next road's tier there (as the far field's refocus); a record of a cell no longer at the cell
+   * tier goes back to its road now, at its route step (`handBack`). */
+  function retier(area: DetailArea, timeS: number) {
+    const model = cells!;
+    const next = cellTiers(compiled, area, cellParams, layout!);
+    model.tiers.cellTier.set(next.cellTier);
+    model.tiers.tier.set(next.tier);
+    const far = farField!.far;
+    for (let road = 0; road < far.length; road++) far[road] = Number(next.tier[road] === QUEUE);
+    tierChanges++;
+    for (const id of model.records)
+      if (model.tiers.cellTier[model.cell[id]!] !== CELL) handBackPending.add(id);
+    handBackRecords(timeS);
+  }
+
+  /** Hands back the pending records in id order; those with no room yet wait for the next step
+   * (still records of their cell, which lets them out at its exits meanwhile). */
+  function handBackRecords(timeS: number) {
+    const model = cells!;
+    for (const id of [...handBackPending].sort((a, b) => a - b)) {
+      const c = model.cell[id]!;
+      if (c === -1 || model.tiers.cellTier[c] === CELL || handBack(id, timeS))
+        handBackPending.delete(id);
+    }
+  }
+
+  /** A record leaves its cell for its road now: as far along it as the free-flow time it has gone
+   * there (at its end once due), into the road's queue when the car drives it queued, else onto a
+   * lane of it with room (`laneSlot`; false: none has, it stays a record for now). */
+  function handBack(id: number, timeS: number) {
+    const model = cells!;
+    if (!model.waiting[id]) advanceRecord(id, timeS, false);
+    const route = vehicles.route[id]!;
+    const step = vehicles.routeStep[id]!;
+    const road = route.roads[step]!;
+    const share = model.waiting[id]
+      ? 1
+      : Math.min(
+          1,
+          Math.max(
+            0,
+            (model.gone(id, timeS) - model.passedS[id]!) / Math.max(roadFreeFlowS[road]!, 1e-9),
+          ),
+        );
+    // A record never stands on its route's first road, so a movement led onto this one.
+    const entry = compiled.movements[route.movements[step - 1]!]!.toLane;
+    if (drivesQueued(id, road, step)) {
+      const room = queueRoom(id, road, step);
+      model.leave(id);
+      handedBack++;
+      joiningForced = !room;
+      enterQueue(id, entry, share * compiled.lanes[entry]!.lengthM, timeS);
+      joiningForced = false;
+      return true;
+    }
+    const slot = laneSlot(id, road, step, share);
+    if (!slot) return false;
+    model.leave(id);
+    handedBack++;
+    const { lane, positionM, ahead } = slot;
+    const at = compiled.lanes[lane]!;
+    // No faster than it drives, than it can stop by the lane's end, or than a car just ahead.
+    let speed = model.waiting[id]
+      ? 0
+      : Math.min(
+          at.speedLimitMps * vehicles.speedFactor[id]!,
+          profile(id).maxSpeedMps,
+          Math.sqrt(2 * profile(id).idm.bMps2 * Math.max(0, at.lengthM - positionM)),
+        );
+    if (ahead !== -1 && vehicles.position[ahead]! - positionM < 50)
+      speed = Math.min(speed, vehicles.speed[ahead]!);
+    planLane(id, lane, positionM);
+    vehicles.insert(id, lane, positionM);
+    vehicles.speed[id] = speed;
+    vehicles.stopped[id] = 0;
+    vehicles.junctionWaiting[id] = 0;
+    return true;
+  }
+
+  /** Where on road `road` (its route step `step`) a car handed back may stand, nearest `share` of
+   * the way along: in a gap between the lane's cars with the least gap to each, clear of the space
+   * the junction reserves at the lane's start, a walker's or a lot car's span and a level crossing. The lane its movement leaves from first, then the lanes its
+   * route targets there, then any lane it may use. */
+  function laneSlot(id: number, road: number, step: number, share: number) {
+    const route = vehicles.route[id]!;
+    const permitted = allowedLanes[vehicles.vclass[id]!]!;
+    const exit = compiled.movements[route.movements[step]!]!.fromLane;
+    const targets = route.targetLanes[step] ?? [];
+    const lengthM = profile(id).lengthM;
+    const gap = idm.minGapM;
+    let best: { lane: number; positionM: number; ahead: number } | null = null;
+    let bestCost = Infinity;
+    const tried = new Set<number>();
+    for (const lane of [exit, ...targets, ...compiled.roads[road]!.lanes]) {
+      if (tried.has(lane) || !permitted[lane]) continue;
+      tried.add(lane);
+      const penalty = lane === exit ? 0 : targets.includes(lane) ? 25 : 200;
+      if (penalty >= bestCost) continue;
+      const laneM = compiled.lanes[lane]!.lengthM;
+      const want = share * laneM;
+      const reserved = intersections.reservedSpace[lane]!;
+      const floor = Math.max(lengthM, reserved > 0 ? reserved + lengthM + gap : 0);
+      let high = laneM;
+      let ahead = -1;
+      for (let other = vehicles.first(lane); ; other = vehicles.next[other]!) {
+        const low =
+          other === -1 ? floor : Math.max(floor, vehicles.position[other]! + lengthM + gap);
+        if (low <= high) {
+          const positionM = Math.min(high, Math.max(low, want));
+          const cost = Math.abs(positionM - want) + penalty;
+          if (
+            cost < bestCost &&
+            !landingBlocked(lane, positionM - lengthM - gap, positionM + gap) &&
+            (!railCrossings || railCrossings.canSpawn(lane, positionM, lengthM))
+          ) {
+            best = { lane, positionM, ahead };
+            bestCost = cost;
+          }
+        }
+        if (other === -1) break;
+        high = vehicles.position[other]! - profile(other).lengthM - gap;
+        ahead = other;
+      }
+    }
+    return best;
   }
 
   function enterLane(id: number, lane: number, position: number, timeS: number) {
@@ -3290,8 +3470,36 @@ function createRun({
      * `bounds` and one road beyond; null: all of them. The roads are marked again in place: a
      * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
      * car in the lanes on a road now far drives it out and queues from its next one. Only a place
-     * with a walk detail has a focus; one set before the detail comes waits for it (`patch`). */
+     * with a walk detail has a focus; one set before the detail comes waits for it (`patch`).
+     * Traffic cells (phase 3): the tiers follow the focus (`refocusCells`); null puts every cell
+     * in it. */
     setFocus(bounds: Bounds | null) {
+      if (cellsOn) {
+        focusSet = true;
+        focusBounds = bounds;
+        const cellM = focus?.cellM ?? compiled.detail?.cellM;
+        let area: DetailArea;
+        if (bounds) area = focusArea(bounds, cellM);
+        else {
+          const xs = compiled.nodes.map((node) => node.pos.x);
+          const ys = compiled.nodes.map((node) => node.pos.y);
+          area = focusArea(
+            {
+              minX: Math.min(...xs),
+              minY: Math.min(...ys),
+              maxX: Math.max(...xs),
+              maxY: Math.max(...ys),
+            },
+            cellM,
+          );
+        }
+        if (cells) refocusCells(area, time());
+        else {
+          focus = area;
+          farField = createFar();
+        }
+        return;
+      }
       if (params.farField !== 'meso') return;
       focusSet = true;
       focusBounds = bounds;
@@ -3300,11 +3508,25 @@ function createRun({
       if (farField) farField.refocus(focus);
       else farField = createFar();
     },
+    /** Traffic cells, phase 3: while `on` no cell is micro (a warm-up, `warmUp`); off, the
+     * tiers are the focus's again. */
+    holdCoarse(on: boolean) {
+      if (!cells) return;
+      coarse = on;
+      recentFocus.length = 0;
+      applyFocus(time());
+    },
     /** Traffic cells (phase 2): the cell tier's records and changes (null without it). */
     cellCounts: () =>
       cells
         ? {
             records: cells.records.length,
+            /** Phase 3: the tier changes so far, the records handed back to their roads, those
+             * waiting for room there, and the detail cells the tiers stand on. */
+            tierChanges,
+            handedBack,
+            pendingHandBack: handBackPending.size,
+            focusCells: appliedCells.length,
             waiting: cells.records.reduce((n, id) => n + cells!.waiting[id]!, 0),
             entries: cellEntries,
             handovers: cellHandovers,
@@ -3345,6 +3567,16 @@ function createRun({
       route: vehicles.route as readonly (Route | null)[],
       routeStep: vehicles.routeStep as Readonly<Uint32Array>,
       destination: vehicles.destination as Readonly<Int32Array>,
+      /** Traffic cells, phase 3 (the conservation checks): each car's queue road and record cell
+       * (-1: none), and how many lane or movement lists hold it. */
+      queueRoad: (farField?.queues.road ?? null) as Readonly<Int32Array> | null,
+      recordCell: (cells?.cell ?? null) as Readonly<Int32Array> | null,
+      listed() {
+        const count = new Uint8Array(vehicles.count);
+        for (const segment of vehicles.occupied)
+          for (let id = vehicles.head[segment]!; id !== -1; id = vehicles.next[id]!) count[id]!++;
+        return count;
+      },
     }),
     flightBoard: () => operations?.board?.(time()) ?? null,
     /** TASK-300: the airport's wind, from the UI's wind control. */
@@ -3543,6 +3775,22 @@ export function createEngine() {
     },
     /** TASK-523 (plan Task 8): the camera's focus (`sim/focus.ts`); null: all microscopic. */
     setFocus: (bounds: Bounds | null) => loaded().setFocus(bounds),
+    /** Traffic cells, phase 3: runs to `untilS` (opening at a later time) with no cell micro, then
+     * turns the focus's cells micro; without cells, simply runs. `progress` hears the time every
+     * simulated minute. */
+    warmUp(untilS: number, progress?: (timeS: number) => void) {
+      const run = loaded();
+      run.holdCoarse(true);
+      let nextS = run.time() + 60;
+      while (run.time() + 1e-8 < untilS) {
+        run.step(1);
+        if (progress && run.time() + 1e-8 >= nextS) {
+          progress(run.time());
+          nextS += 60;
+        }
+      }
+      run.holdCoarse(false);
+    },
     /** TASK-523 (plan Task 8): the far field's queued cars, and the changes between lanes and
      * queues so far (null without a far field). */
     farFieldCounts: () => loaded().farFieldCounts(),
@@ -3574,6 +3822,7 @@ export function createEngine() {
     setAirportWind(wind: AirportWind): void;
     releaseCaches(): void;
     setFocus(bounds: Bounds | null): void;
+    warmUp(untilS: number, progress?: (timeS: number) => void): void;
     probe(): ReturnType<ReturnType<typeof createRun>['probe']>;
     cellCounts(): ReturnType<ReturnType<typeof createRun>['cellCounts']>;
     farFieldCounts(): {
