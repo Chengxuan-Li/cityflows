@@ -7,6 +7,8 @@ import {
   aggregate,
   answerJsonSchema,
   DIMENSIONS,
+  FACADE_DIMENSIONS,
+  FACADE_VIEWS,
   fingerprintTable,
   firstIsA,
   judgePair,
@@ -118,11 +120,12 @@ function answer(
   confidence: number,
   score: number,
   differences: Partial<Answer['differences'][number]>[] = [],
+  dimensions: readonly string[] = DIMENSIONS,
 ): Answer {
   return {
     real: { pick, confidence, cues: [`{${pick}} has irregular plots`] },
     rubric: Object.fromEntries(
-      DIMENSIONS.map((d) => [d, { score, note: `{A} and {B} on ${d}` }]),
+      dimensions.map((d) => [d, { score, note: `{A} and {B} on ${d}` }]),
     ) as Answer['rubric'],
     differences: differences.map((d) => ({
       dimension: 'blockSize',
@@ -206,6 +209,61 @@ test('aggregates runs in terms of the series, whichever side each was shown on',
   expect(verdict.metrics).toEqual([
     { measurement: 'coverage', confirmed: 3, contradicted: 0, notVisible: 0 },
   ]);
+});
+
+test('TASK-570: the facade rubric scores its own dimensions, from the 3D views only', async () => {
+  const facade = answer('A', 60, 4, [{ dimension: 'windows' }], FACADE_DIMENSIONS);
+  const text = JSON.stringify(facade);
+  expect(parseAnswer(text, FACADE_DIMENSIONS)).toMatchObject({ ok: true });
+  expect(parseAnswer(text)).toMatchObject({ ok: false });
+  expect(parseAnswer(JSON.stringify(answer('A', 60, 4)), FACADE_DIMENSIONS)).toMatchObject({
+    ok: false,
+  });
+  const pair = pairOf(
+    series('ref', 'reference', 'haussmann', null),
+    series('gen', 'generated', 'haussmann', 1),
+  );
+  const verdict = aggregate(pair, [record(1, 'ref', 'gen', facade)]);
+  expect(Object.keys(verdict.rubric)).toEqual([...FACADE_DIMENSIONS]);
+  expect(Object.keys(summarize('h', [{ verdict, path: 'v.md' }]).rubric)).toEqual([
+    ...FACADE_DIMENSIONS,
+  ]);
+  // judgePair shows the rubric's views only, and checks the answer against its dimensions.
+  const root = tempDir();
+  const png = encode({ width: 2, height: 2, data: new Uint8Array(4), channels: 1 });
+  for (const [id, kind, seed] of [
+    ['ref-paris', 'reference', null],
+    ['gen-haussmann-1', 'generated', 1],
+  ] as const) {
+    mkdirSync(join(root, id));
+    for (const view of ['figure-ground', 'oblique-a', 'street'])
+      writeFileSync(join(root, id, `${view}.png`), png);
+    writeFileSync(
+      join(root, id, 'meta.json'),
+      JSON.stringify({ kind, morphology: 'haussmann', seed }),
+    );
+    writeFileSync(join(root, id, 'fingerprint.json'), '{}');
+  }
+  const [gen, ref] = readSeries(root);
+  const shown: string[][] = [];
+  const ask: Ask = async (_prompt, images, _schema, workDir) => {
+    shown.push(images.map((i) => i.slice(workDir.length + 1)));
+    return { exitCode: 0, last: text, log: '' };
+  };
+  const { verdict: judged } = await judgePair(pairOf(ref!, gen!), {
+    out: tempDir(),
+    runs: 1,
+    seed: 1,
+    brief: 'Compare the buildings.',
+    model: 'm',
+    effort: 'medium',
+    ask,
+    dimensions: FACADE_DIMENSIONS,
+    views: FACADE_VIEWS,
+  });
+  expect(shown).toEqual([['A-oblique-a.png', 'B-oblique-a.png', 'A-street.png', 'B-street.png']]);
+  expect(judged.failedRuns).toEqual([]);
+  expect(judged.rubric.windows!.median).toBe(4);
 });
 
 test('two references have no identification rate, and keep their own names', () => {

@@ -5,6 +5,8 @@ import { parseArgs } from 'node:util';
 import {
   CODEX_DEFAULT,
   codexAsk,
+  FACADE_DIMENSIONS,
+  FACADE_VIEWS,
   judgePair,
   morphologyPairs,
   pairOf,
@@ -17,7 +19,9 @@ import {
 //   npm run judge -- --series <dir> --morphology <id> [--generated 3] [--runs 3] [--out <dir>]
 //   npm run judge -- --series <dir> --pair <id>,<id> [--pair ...] --name <summary name>
 // Options: --seed (A/B assignment, default 1), --model (gpt-6.3-astra), --effort (medium),
-// --codex <path to codex.exe>, --timeout <s per run, 900>, --fresh (ask again where answered).
+// --codex <path to codex.exe>, --timeout <s per run, 900>, --fresh (ask again where answered),
+// --rubric facade (TASK-570: the buildings' facades and roofs only, brief-facade.txt, from the 3D
+// views; its runs and summaries go to <out>/facade unless --out says otherwise).
 const { values } = parseArgs({
   options: {
     series: { type: 'string' },
@@ -33,6 +37,7 @@ const { values } = parseArgs({
     codex: { type: 'string', default: process.env.CODEX_BIN ?? CODEX_DEFAULT },
     timeout: { type: 'string', default: '900' },
     fresh: { type: 'boolean', default: false },
+    rubric: { type: 'string', default: 'morphology' },
   },
 });
 if (!values.series || (!values.morphology && !values.pair))
@@ -52,10 +57,16 @@ const pairs = values.pair
     })
   : morphologyPairs(series, values.morphology!, Number(values.generated));
 if (!pairs.length) throw new Error(`No pairs for ${values.morphology ?? values.pair} in ${root}`);
+if (values.rubric !== 'morphology' && values.rubric !== 'facade')
+  throw new Error(`--rubric is morphology or facade: ${values.rubric}`);
+const facade = values.rubric === 'facade';
 const name = values.name ?? values.morphology!;
-const out = resolve(values.out ?? join(root, '..', 'judge'));
+const out = resolve(values.out ?? join(root, '..', 'judge', ...(facade ? ['facade'] : [])));
 mkdirSync(out, { recursive: true });
-const brief = readFileSync(new URL('./judge/brief.txt', import.meta.url), 'utf8');
+const brief = readFileSync(
+  new URL(facade ? './judge/brief-facade.txt' : './judge/brief.txt', import.meta.url),
+  'utf8',
+);
 const ask = codexAsk({
   bin: values.codex,
   model: values.model,
@@ -74,6 +85,7 @@ for (const pair of pairs)
       effort: values.effort,
       ask,
       fresh: values.fresh,
+      ...(facade && { dimensions: FACADE_DIMENSIONS, views: FACADE_VIEWS }),
       log: (line) => console.info(line),
     }),
   );

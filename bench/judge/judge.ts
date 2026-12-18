@@ -45,7 +45,24 @@ export const DIMENSIONS = [
   'greenery',
   'character',
 ] as const;
-export type Dimension = (typeof DIMENSIONS)[number];
+/** TASK-570: the facade rubric (`--rubric facade`, brief-facade.txt): the buildings' design only,
+ *  from the 3D views; a run answers one rubric or the other, and the reports list its own. */
+export const FACADE_DIMENSIONS = [
+  'wallFinish',
+  'windows',
+  'groundStorey',
+  'ornament',
+  'balconies',
+  'roofs',
+  'roofObjects',
+  'relatedObjects',
+  'character',
+] as const;
+export const FACADE_VIEWS = ['oblique-a', 'oblique-b', 'street'] as const satisfies View[];
+export type Dimension = string;
+/** The dimensions a set of answers scored: the first answer's, else the morphology rubric. */
+const dimensionsOf = (rubric: object | undefined): readonly Dimension[] =>
+  rubric ? Object.keys(rubric) : DIMENSIONS;
 export type Kind = 'reference' | 'generated';
 
 export interface Series {
@@ -174,49 +191,54 @@ export function promptOf(brief: string, views: readonly View[], table: string): 
 const side = z.enum(['A', 'B']);
 const score = (n: z.ZodType) => z.object({ score: n, note: z.string() });
 
-/** The judge's answer. Also its JSON Schema (`--output-schema`), so the two never disagree. */
-export const answerSchema = z.object({
-  real: z.object({
-    pick: side,
-    confidence: z.int().min(50).max(100),
-    cues: z.array(z.string()),
-  }),
-  rubric: z.object(
-    Object.fromEntries(DIMENSIONS.map((d) => [d, score(z.int().min(1).max(5))])) as Record<
-      Dimension,
-      ReturnType<typeof score>
-    >,
-  ),
-  differences: z.array(
-    z.object({
-      dimension: z.enum(DIMENSIONS),
-      view: z.enum(VIEWS),
-      image: z.enum(['A', 'B', 'both']),
-      location: z.string(),
-      aspect: z.string(),
-      more: z.enum(['A', 'B', 'neither']),
-      rule: z.string(),
+/** The judge's answer. Also its JSON Schema (`--output-schema`), so the two never disagree.
+ *  TASK-570: on a rubric's dimensions (the morphology rubric's by default). */
+export const answerSchemaFor = (dimensions: readonly Dimension[]) =>
+  z.object({
+    real: z.object({
+      pick: side,
+      confidence: z.int().min(50).max(100),
+      cues: z.array(z.string()),
     }),
-  ),
-  metrics: z.array(
-    z.object({
-      measurement: z.string(),
-      images: z.enum(['confirmed', 'contradicted', 'not visible']),
-      view: z.enum([...VIEWS, 'none']),
-      note: z.string(),
-    }),
-  ),
-  summary: z.string(),
-});
+    rubric: z.object(
+      Object.fromEntries(dimensions.map((d) => [d, score(z.int().min(1).max(5))])) as Record<
+        Dimension,
+        ReturnType<typeof score>
+      >,
+    ),
+    differences: z.array(
+      z.object({
+        dimension: z.enum(dimensions as [string, ...string[]]),
+        view: z.enum(VIEWS),
+        image: z.enum(['A', 'B', 'both']),
+        location: z.string(),
+        aspect: z.string(),
+        more: z.enum(['A', 'B', 'neither']),
+        rule: z.string(),
+      }),
+    ),
+    metrics: z.array(
+      z.object({
+        measurement: z.string(),
+        images: z.enum(['confirmed', 'contradicted', 'not visible']),
+        view: z.enum([...VIEWS, 'none']),
+        note: z.string(),
+      }),
+    ),
+    summary: z.string(),
+  });
+export const answerSchema = answerSchemaFor(DIMENSIONS);
 export type Answer = z.infer<typeof answerSchema> & {
   rubric: Record<Dimension, { score: number; note: string }>;
 };
-export const answerJsonSchema = () => z.toJSONSchema(answerSchema);
+export const answerJsonSchema = (dimensions: readonly Dimension[] = DIMENSIONS) =>
+  z.toJSONSchema(answerSchemaFor(dimensions));
 
 /** The judge's last message as an answer: the JSON object, or the first `{` to the last `}` of
  *  the text when the model wrapped it. */
 export function parseAnswer(
   text: string,
+  dimensions: readonly Dimension[] = DIMENSIONS,
 ): { ok: true; answer: Answer } | { ok: false; reason: string } {
   const start = text.indexOf('{');
   const end = text.lastIndexOf('}');
@@ -227,7 +249,7 @@ export function parseAnswer(
   } catch (error) {
     return { ok: false, reason: `invalid JSON: ${(error as Error).message}` };
   }
-  const parsed = answerSchema.safeParse(value);
+  const parsed = answerSchemaFor(dimensions).safeParse(value);
   if (!parsed.success)
     return { ok: false, reason: `not the answer schema: ${z.prettifyError(parsed.error)}` };
   return { ok: true, answer: parsed.data as Answer };
@@ -292,9 +314,9 @@ export function unblind(record: RunRecord, labels: Record<string, string>): Unbl
     t.replaceAll('{A}', labels[record.a]!).replaceAll('{B}', labels[record.b]!);
   const scores = {} as Record<Dimension, number>;
   const notes = {} as Record<Dimension, string>;
-  for (const d of DIMENSIONS) {
-    scores[d] = answer.rubric[d].score;
-    notes[d] = text(answer.rubric[d].note);
+  for (const d of dimensionsOf(answer.rubric)) {
+    scores[d] = answer.rubric[d]!.score;
+    notes[d] = text(answer.rubric[d]!.note);
   }
   return {
     run: record.run,
@@ -428,13 +450,14 @@ export function aggregate(pair: Pair, records: RunRecord[]): PairVerdict {
   const runs = valid.map((r) => unblind(r, labels));
   const bothReal = pair.first.kind === 'reference' && pair.second.kind === 'reference';
   const rubric = {} as PairVerdict['rubric'];
-  for (const d of DIMENSIONS) {
-    const scores = runs.map((r) => r.scores[d]);
+  const dimensions = dimensionsOf(valid[0]?.answer?.rubric);
+  for (const d of dimensions) {
+    const scores = runs.map((r) => r.scores[d]!);
     rubric[d] = scores.length
       ? { median: median(scores), min: Math.min(...scores), max: Math.max(...scores), scores }
       : { median: NaN, min: NaN, max: NaN, scores };
   }
-  const perRun = runs.map((r) => round(mean(DIMENSIONS.map((d) => r.scores[d]))));
+  const perRun = runs.map((r) => round(mean(dimensions.map((d) => r.scores[d]!))));
   const metrics = new Map<string, PairVerdict['metrics'][number]>();
   for (const r of runs)
     for (const m of r.metrics) {
@@ -536,7 +559,7 @@ export function verdictMarkdown(v: PairVerdict, pair: Pair, records: RunRecord[]
     '',
     '| dimension | median | runs |',
     '| --- | --- | --- |',
-    ...DIMENSIONS.map((d) => `| ${d} | ${v.rubric[d].median} | ${v.rubric[d].scores.join(', ')} |`),
+    ...Object.entries(v.rubric).map(([d, r]) => `| ${d} | ${r.median} | ${r.scores.join(', ')} |`),
     '',
     '## Differences, by how many runs reported them',
     '',
@@ -585,8 +608,9 @@ export function summarize(
   verdicts: { verdict: PairVerdict; path: string }[],
 ): Summary {
   const rubric = {} as Record<Dimension, number>;
-  for (const d of DIMENSIONS) {
-    const medians = verdicts.map((v) => v.verdict.rubric[d].median).filter(Number.isFinite);
+  const dimensions = dimensionsOf(verdicts[0]?.verdict.rubric);
+  for (const d of dimensions) {
+    const medians = verdicts.map((v) => v.verdict.rubric[d]?.median ?? NaN).filter(Number.isFinite);
     rubric[d] = medians.length ? median(medians) : NaN;
   }
   const scored = verdicts.filter((v) => v.verdict.identification.rate !== null);
@@ -604,7 +628,7 @@ export function summarize(
       meanConfidence: v.identification.meanConfidence,
       similarity: v.similarity?.median ?? null,
       spread: v.similarity?.spread ?? null,
-      rubric: Object.fromEntries(DIMENSIONS.map((d) => [d, v.rubric[d].median])) as Record<
+      rubric: Object.fromEntries(dimensions.map((d) => [d, v.rubric[d]?.median ?? NaN])) as Record<
         Dimension,
         number
       >,
@@ -758,13 +782,19 @@ export interface JudgeOptions {
   ask: Ask;
   /** Ask again even where a run with this brief and model already answered. */
   fresh?: boolean;
+  /** TASK-570: the rubric's dimensions (the morphology rubric's by default) and the views it
+   *  shows (every view the two series share by default). */
+  dimensions?: readonly Dimension[];
+  views?: readonly View[];
   log?: (line: string) => void;
 }
 
 /** Runs the judge on one pair, `options.runs` fresh sessions, and writes
  *  `<out>/<pair>/runs/run-<n>.json` (and `.log`), `verdict.json` and `verdict.md`. */
 export async function judgePair(pair: Pair, options: JudgeOptions) {
-  const views = sharedViews(pair.first, pair.second);
+  const views = sharedViews(pair.first, pair.second).filter(
+    (v) => !options.views || options.views.includes(v),
+  );
   if (!views.length) throw new Error(`${pair.id}: the two series share no view`);
   const dir = join(options.out, pair.id);
   mkdirSync(join(dir, 'runs'), { recursive: true });
@@ -802,11 +832,11 @@ export async function judgePair(pair: Pair, options: JudgeOptions) {
         }),
       );
       const schema = join(work, 'schema.json');
-      writeFileSync(schema, JSON.stringify(answerJsonSchema()));
+      writeFileSync(schema, JSON.stringify(answerJsonSchema(options.dimensions)));
       options.log?.(`${pair.id} run ${run}: A = ${a.id}, B = ${b.id}`);
       const started = Date.now();
       const reply = await options.ask(prompt, images, schema, work);
-      const parsed = parseAnswer(reply.last);
+      const parsed = parseAnswer(reply.last, options.dimensions);
       const record: RunRecord = {
         pair: pair.id,
         run,
@@ -859,7 +889,7 @@ export function summaryMarkdown(s: Summary): string {
     '',
     '| dimension | ' + s.pairs.map((p) => p.pair).join(' | ') + ' | all |',
     '| --- | ' + s.pairs.map(() => '---').join(' | ') + ' | --- |',
-    ...DIMENSIONS.map(
+    ...Object.keys(s.rubric).map(
       (d) => `| ${d} | ${s.pairs.map((p) => p.rubric[d]).join(' | ')} | ${s.rubric[d]} |`,
     ),
     '',
