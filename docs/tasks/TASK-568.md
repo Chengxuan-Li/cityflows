@@ -31,6 +31,10 @@ Files outside this task's ownership, kept minimal (TASK-565 owns them):
   else against the morphology's.
 - `src/citygen/morphology/parcels.ts` (TASK-566's), one line: a perimeter yard the plots reach into is none
   (below, "Found by TASK-565").
+- `src/citygen/morphology/greenery.ts` (TASK-565's), `importerPlaces`: land with no footprint of a use on it
+  is a place of the land's use, as the importer makes it (`footprintCoverage`). Garden sheds shifted the UK
+  terrace style draws so that a works block at seed 2 drew only school tags; its residential lot became an
+  importer place that the prediction lacked (T565-access: 90 against 91).
 
 ## Japanese
 
