@@ -92,7 +92,11 @@ describe('japanese', () => {
           expect(levels).toBeLessThanOrEqual(3);
           expect(b.attached).toBe(false);
         }
-        expect(g.buildings.filter((b) => b.role === 'shrine').length, `seed ${seed}`).toBe(1);
+        // TASK-568: one sacred site, a shrine or (on a larger plot) a temple hall.
+        expect(
+          g.buildings.filter((b) => b.role === 'shrine' || b.role === 'church').length,
+          `seed ${seed}`,
+        ).toBe(1);
       }
     },
     limit(60_000),

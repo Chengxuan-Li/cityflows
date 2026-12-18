@@ -1,6 +1,6 @@
 import { PARKING_PRESETS } from './parking-presets';
 import type { Random } from '../../geo/random';
-import { centred, type Draft } from './footprints';
+import { attached, centred, type Draft } from './footprints';
 import {
   add,
   cross,
@@ -9,35 +9,72 @@ import {
   left,
   len,
   lerp,
-  meet,
+  minWidth,
   orientedBox,
-  polylineLength,
+  pointPolyline,
+  segmentDistance,
   signedArea,
   sub,
   unit,
   type Point,
 } from './geometry';
-import { namer } from './network';
-import { rectIn, Site } from './site';
-import { project, StreetDrafts, type DraftStreet } from './street-drafts';
-import type { Context, Morphology, Params, Plot, StreetRole, Zoning } from './types';
+import { faces, namer, ROLES } from './network';
+import {
+  clipSegment,
+  direction,
+  fillPatch,
+  layout,
+  patches,
+  recoverLots,
+  type FabricRule,
+} from './patchwork';
+import {
+  cleanGraph,
+  fixedNodes,
+  incidence,
+  MIN_DEAD_END_M,
+  planarize,
+  toNetwork,
+  type Edge,
+  type Graph,
+  type Line,
+} from './planar';
+import { frameAlong, rectIn, Site } from './site';
+import type {
+  Block,
+  Context,
+  Morphology,
+  Network,
+  Params,
+  Plot,
+  StreetRole,
+  Zoning,
+} from './types';
 
 /**
- * TASK-559: a Japanese residential neighbourhood (a Tokyo ward or a suburb of the 1960s-90s).
+ * TASK-559, TASK-568: a Japanese residential neighbourhood, in two fabrics.
  *
- * A grid of larger roads (an arterial along the south side and one through the middle running
- * north, collectors on the other sides, a two-lane street across) cuts the area into superblocks. Inside each, a fine mesh of
- * lanes without sidewalks (`lane`, a living street: Japanese 4 m roads): long lanes from side to
- * side about two plot depths apart, wobbling and slanting a little, and short cross lanes between
- * neighbouring ones at staggered places (T-junctions), with an occasional dead end. Every lane-block
- * is cut into perimeter plots of about 80-150 m2 (`parcels.ts`). On them:
+ * Tokyo residential (the default; Suginami): the farmland it was built over in the 1920s-60s
+ * still shapes it. A main road crosses, bending, a two-lane street leaves it, and old farm roads
+ * wander between them; every field between those was laid out on its own, at its own angle: 4 m
+ * lanes (`lane`, a living street: the 4 m roads of Building Standards Act art. 42) about two plot
+ * depths apart, short cross lanes between them at staggered places (T-junctions), some stopping
+ * short (dead ends), a roji (alley) down a strip now and then. Junctions jog and lanes bend, so no
+ * lane runs straight for long (`fieldNet`).
+ *
+ * Kyoto machiya (a preset; Nishijin): the old city's grid of streets about 120 m apart, the
+ * blocks' insides reached by roji, the street fronts lined with machiya, narrow deep row houses
+ * wall to wall, among later detached houses (`kyotoGrid`).
+ *
+ * Every block is cut into perimeter plots (`parcels.ts`), a deep block's plots into a front house
+ * and a flag lot behind it. On them:
  *
  * - detached houses of two or three storeys, half a metre or more from the side lines (Civil Code
- *   art. 234), a metre or so behind the front, many with a one-car pad beside or in front;
+ *   art. 234), 0.5-2 m behind the front, many with a one-car pad beside or in front;
  * - small apartment blocks (apaato, mansions) on the wider plots;
- * - corner shops; mid-rise mansions and shops along the arterials and collectors;
+ * - corner shops; mid-rise mansions and shops along the main roads;
  * - now and then a vacant plot (half of them coin parking lots, TASK-560's presets);
- * - a small shrine on a block of its own, and a pocket park or two.
+ * - a shrine and a temple on quiet blocks of their own, and a pocket park or two.
  *
  * Roofs are gabled or hipped in dark tile or metal, some sloped one way or flat; walls are siding
  * and render in white, beige, grey and a few dark colours.
@@ -51,6 +88,14 @@ const SIDE_M = 0.5;
 const PAD_W_M = 2.7;
 const PAD_D_M = 5.5;
 const MIN_HOUSE_W_M = 4.5;
+/** A pencil house (kyōshō jūtaku): three storeys on a lot 4-6 m wide. */
+const PENCIL_W_M = 4;
+/** A school's block (m²): Suginami's elementary schools stand on 8,000-15,000 m². */
+const SCHOOL_M2 = [6000, 16000] as const;
+/** A quiet block this large (m²) or larger may be a temple's grounds. */
+const TEMPLE_M2 = 2000;
+/** A machiya's small inner garden (tsuboniwa) and service yard behind it, at least. */
+const MACHIYA_YARD_M = 3;
 
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
@@ -75,46 +120,79 @@ export const japanese: Morphology = {
     greenery: 'Few street trees; pot plants and small gardens; pocket parks and shrine groves',
   },
   params: [
-    { key: 'laneSpacing', label: 'Lane spacing', min: 40, max: 140, step: 1, unit: ' m' },
-    { key: 'crossSpacing', label: 'Cross lane spacing', min: 50, max: 240, step: 5, unit: ' m' },
-    { key: 'alleyShare', label: 'Alleys between lanes', min: 0, max: 1, step: 0.05 },
+    { key: 'kyoto', label: 'Kyoto grid', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'fields', label: 'Old farm roads', min: 0, max: 10, step: 1 },
+    { key: 'laneSpacing', label: 'Lane spacing', min: 30, max: 140, step: 1, unit: ' m' },
+    { key: 'crossSpacing', label: 'Cross lane spacing', min: 40, max: 240, step: 5, unit: ' m' },
+    { key: 'alleyShare', label: 'Roji (alleys)', min: 0, max: 1, step: 0.05 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
+    { key: 'jog', label: 'Junction jog', min: 0, max: 8, step: 0.5, unit: ' m' },
     { key: 'deadEnds', label: 'Dead ends', min: 0, max: 0.5, step: 0.05 },
+    { key: 'machiya', label: 'Machiya (row houses)', min: 0, max: 1, step: 0.05 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 5, max: 12, step: 0.5, unit: ' m' },
     { key: 'frontageMax', label: 'Plot frontage to', min: 6, max: 20, step: 0.5, unit: ' m' },
     { key: 'plotDepth', label: 'Plot depth', min: 8, max: 24, step: 0.5, unit: ' m' },
     { key: 'setback', label: 'Front setback', min: 0.5, max: 3, step: 0.1, unit: ' m' },
     { key: 'coverage', label: 'Coverage', min: 0.3, max: 0.8, step: 0.05 },
     { key: 'carPads', label: 'Car pads', min: 0, max: 1, step: 0.05 },
+    { key: 'miniDev', label: 'Mini-developments', min: 0, max: 1, step: 0.05 },
+    { key: 'houseSize', label: 'House size', min: 0.7, max: 1.4, step: 0.05 },
     { key: 'apartmentShare', label: 'Apartments (wide plots)', min: 0, max: 1, step: 0.05 },
     { key: 'cornerShops', label: 'Corner shops', min: 0, max: 1, step: 0.05 },
     { key: 'vacantShare', label: 'Vacant plots', min: 0, max: 0.2, step: 0.01 },
     { key: 'parkShare', label: 'Pocket parks', min: 0, max: 0.1, step: 0.005 },
-    { key: 'shrine', label: 'Shrine', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'shrine', label: 'Shrine and temple', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'school', label: 'School', min: 0, max: 1, step: 1, toggle: true },
     { key: 'minLevels', label: 'Storeys from', min: 1, max: 4, step: 1 },
     { key: 'maxLevels', label: 'Storeys to', min: 1, max: 4, step: 1 },
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
-    laneSpacing: 80,
-    crossSpacing: 110,
-    alleyShare: 0.9,
+    kyoto: 0,
+    fields: 4,
+    laneSpacing: 48,
+    crossSpacing: 92,
+    alleyShare: 0.5,
     irregularity: 0.6,
-    deadEnds: 0.35,
+    jog: 4,
+    deadEnds: 0.25,
+    machiya: 0,
     frontageMin: 6,
     frontageMax: 10.5,
     plotDepth: 16,
     setback: 0.8,
-    coverage: 0.7,
-    carPads: 0.35,
-    apartmentShare: 0.3,
+    coverage: 0.8,
+    carPads: 0.25,
+    miniDev: 0.25,
+    houseSize: 1.25,
+    apartmentShare: 0.55,
     cornerShops: 0.15,
-    vacantShare: 0.03,
+    vacantShare: 0.02,
     parkShare: 0.02,
     shrine: 1,
+    school: 1,
     minLevels: 2,
     maxLevels: 3,
     treeSpacing: 32,
+  },
+  presets: {
+    'Tokyo residential': {},
+    // Nishijin: blocks of about 10,000 m² on a grid 110-120 m each way, machiya 5.5-8 m wide.
+    'Kyoto machiya': {
+      kyoto: 1,
+      laneSpacing: 112,
+      crossSpacing: 118,
+      alleyShare: 0.5,
+      irregularity: 0.4,
+      jog: 1.5,
+      machiya: 0.55,
+      frontageMin: 5.5,
+      frontageMax: 8.5,
+      plotDepth: 20,
+      apartmentShare: 0.2,
+      vacantShare: 0.06,
+      treeSpacing: 12,
+    },
   },
   styles: {
     house: {
@@ -184,13 +262,53 @@ export const japanese: Morphology = {
       levels: [1, 1],
       built: [1700, 1960],
     },
+    school: {
+      tags: {
+        building: { school: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { '-': 1 },
+        'roof:colour': { '-': 1 },
+        'building:material': { concrete: 1 },
+        'building:colour': { '#e9e4da': 2, '#d8cfc0': 1 },
+      },
+      levels: [3, 4],
+      built: [1960, 2000],
+    },
+    // A temple's main hall (hondo): a large hipped tile roof over a timber hall.
+    church: {
+      tags: {
+        building: { temple: 1 },
+        'roof:shape': { hipped: 3, gabled: 1 },
+        'roof:material': { roof_tiles: 3, copper: 1 },
+        'roof:colour': { '#3f4348': 3, '#5d8a76': 1 },
+        'building:material': { wood: 1 },
+        'building:colour': { '#6e5640': 2, '#8a6a4a': 1 },
+      },
+      levels: [1, 1],
+      built: [1600, 1930],
+    },
+    // Kyoto machiya: two low storeys (tsushi-nikai) under a gabled kawara roof, dark timber
+    // lattice fronts and white or earth-coloured plaster.
+    townhouse: {
+      tags: {
+        building: { house: 3, terrace: 1 },
+        'roof:shape': { gabled: 1 },
+        'roof:material': { roof_tiles: 1 },
+        'roof:colour': { '#3f4348': 3, '#4a4d52': 2 },
+        'building:material': { wood: 2, plaster: 1 },
+        'building:colour': { '#4a3a2e': 3, '#6e5640': 2, '#e9e2d2': 1, '#c8b694': 1 },
+      },
+      levels: [2, 2],
+      built: [1870, 1960],
+    },
   },
   build: {
     streets(ctx) {
-      return laneMesh(ctx);
+      return ctx.params.kyoto === 1 ? kyotoGrid(ctx) : fieldNet(ctx);
     },
-    zone(ctx, blocks) {
+    zone(ctx, blocks, network) {
       const p = ctx.params;
+      recoverLots(blocks, network, clearanceFor, MIN_LOT_M2);
       const random = ctx.random('zone');
       const lo = Math.min(p.frontageMin!, p.frontageMax!),
         hi = Math.max(p.frontageMin!, p.frontageMax!);
@@ -206,8 +324,39 @@ export const japanese: Morphology = {
           !blocks[id]!.edgeRoles.some((r) => ROADSIDE.includes(r)),
       );
       const shrine = p.shrine === 1 ? pick(quiet) : null;
+      // A temple and its grounds on a larger quiet block (the hall in the middle, `footprints`).
+      const temple =
+        p.shrine === 1
+          ? pick(
+              usable.filter(
+                (id) =>
+                  id !== shrine &&
+                  area(id) >= TEMPLE_M2 &&
+                  area(id) <= 7000 &&
+                  !blocks[id]!.edgeRoles.some((r) => ROADSIDE.includes(r)),
+              ),
+            )
+          : null;
+      // A school on a large block (Suginami's elementary schools: a three- or four-storey bar
+      // and a gym beside a sports ground).
+      const school =
+        p.school === 1
+          ? pick(
+              usable.filter(
+                (id) =>
+                  id !== shrine &&
+                  id !== temple &&
+                  area(id) >= SCHOOL_M2[0] &&
+                  area(id) <= SCHOOL_M2[1] &&
+                  orientedBox(blocks[id]!.lot!).width >= 50,
+              ),
+            )
+          : null;
       const parks = new Set<number>();
-      const small = usable.filter((id) => id !== shrine && area(id) >= 500 && area(id) <= 4000);
+      const small = usable.filter(
+        (id) =>
+          id !== shrine && id !== temple && id !== school && area(id) >= 500 && area(id) <= 4000,
+      );
       for (let k = Math.round(p.parkShare! * usable.length); k > 0; k--) {
         const id = pick(small);
         if (id !== null) parks.add(id);
@@ -216,20 +365,28 @@ export const japanese: Morphology = {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
         if (signedArea(b.lot) < 450 || parks.has(b.id))
           return { use: 'park', subdivision: { kind: 'none' } };
-        if (b.id === shrine) return { use: 'church', subdivision: { kind: 'whole' } };
-        // A block too wide for two plot depths takes deeper plots: two houses deep, the back one
-        // a flag lot (`flagLot`).
+        if (b.id === shrine || b.id === temple)
+          return { use: 'church', subdivision: { kind: 'whole' } };
+        if (b.id === school) return { use: 'open', subdivision: { kind: 'whole' } };
+        // Each block its own plot depth (fields were sold off plot by plot). A block too wide for
+        // two plot depths takes deeper plots: in Tokyo two houses deep, the back one a flag lot
+        // (`flagLot`); in Kyoto the machiya's long plot (unagi no nedoko, the eel's bed).
+        const plotDepth = p.plotDepth! * random.uniform(0.85, 1.2);
         const half = orientedBox(b.lot).width / 2;
-        const deep = half > 1.6 * p.plotDepth!;
-        const depth = deep ? Math.min(half - 1, 2 * p.plotDepth!) : p.plotDepth!;
+        const deep = half > 1.6 * plotDepth;
+        const kyoto = p.kyoto === 1;
+        // Plots reach the block's middle (no yard left over inside), up to two plot depths.
+        const depth = Math.min(half - 0.5, (kyoto ? 1.6 : 2) * plotDepth);
         return {
           use: 'perimeter',
           subdivision: {
             kind: 'perimeter',
             depth,
             // A lot split into a front house and a flag lot is wider: the pole takes 2.5 m.
-            frontage: deep ? [lo + 3, hi + 3] : [lo, hi],
+            frontage: deep && !kyoto ? [lo + 3, hi + 3] : [lo, hi],
             fronting: FRONTING,
+            capCorners: true,
+            fullest: true,
           },
         };
       });
@@ -237,10 +394,17 @@ export const japanese: Morphology = {
     footprints(ctx, plot) {
       const random = ctx.random(`footprint:${plot.id}`);
       if (plot.use === 'church') {
-        const hall = centred(plot, 11, 8, 5, 'shrine');
-        if (hall) hall.rules.unshift('Neighbourhood shrine in its grove, the hall at the middle');
+        const temple = signedArea(plot.ring) >= TEMPLE_M2;
+        const hall = temple ? centred(plot, 20, 16, 8, 'church') : centred(plot, 11, 8, 5, 'shrine');
+        if (hall)
+          hall.rules.unshift(
+            temple
+              ? 'Temple: the main hall (hondo) in the middle of its grounds'
+              : 'Neighbourhood shrine in its grove, the hall at the middle',
+          );
         return hall ? [hall] : [];
       }
+      if (plot.use === 'open') return schoolOn(plot);
       if (plot.use !== 'perimeter') return [];
       return plotBuildings(ctx.params, plot, random);
     },
@@ -249,215 +413,435 @@ export const japanese: Morphology = {
   },
 };
 
-/** A quadrilateral superblock: corners P0..P3 counter-clockwise, and the street of each side
- * (P0P1, P1P2, P2P3, P3P0). */
-interface Quad {
-  corners: [Point, Point, Point, Point];
-  sides: [DraftStreet, DraftStreet, DraftStreet, DraftStreet];
+/** The area's frame runs this far outside it, so that the area is a window on the fabric. */
+const FRAME_MARGIN_M = 15;
+/** A face smaller than this, or narrower, is merged with a neighbour. */
+const MIN_LOT_M2 = 450;
+const MIN_LOT_WIDTH_M = 8;
+/** Street pieces shorter than this collapse; a jog never makes one. */
+const MIN_EDGE_M = 12;
+/**
+ * Lot lines from a lane's or an alley's centre: a 4 m road's lots set back 2 m from its centre
+ * (Building Standards Act art. 42-2), and half a metre of eaves and gutter; a roji about 3 m wide.
+ */
+const NARROW_CLEARANCE: Partial<Record<StreetRole, number>> = { lane: 2.5, alley: 2 };
+const clearanceFor = (role: StreetRole) => NARROW_CLEARANCE[role] ?? ROLES[role].clearance;
+/** The network with the narrow roads' own clearances. */
+function narrow(network: Network): Network {
+  for (const s of network.streets) if (NARROW_CLEARANCE[s.role]) s.clearance = clearanceFor(s.role);
+  return network;
 }
+/** A farm road starts this far from any road at least, and runs no nearer alongside one. */
+const FIELD_CLEAR_M = 22;
 
-/** The larger roads and every superblock's lanes. */
-function laneMesh(ctx: Context) {
-  const p = ctx.params;
-  const random = ctx.random('streets');
-  const name = namer(ctx.random('names'));
-  const h = ctx.sizeM / 2;
-  const drafts = new StreetDrafts();
-  const sw = { x: -h, y: -h },
-    se = { x: h, y: -h },
-    ne = { x: h, y: h },
-    nw = { x: -h, y: h };
-  const south = drafts.add('arterial', [sw, se], name(' Dori'));
-  const east = drafts.add('collector', [se, ne], name(' Dori'));
-  const north = drafts.add('collector', [ne, nw], name(' Dori'));
-  const west = drafts.add('collector', [nw, sw], name(' Dori'));
-  let quads: Quad[] = [{ corners: [sw, se, ne, nw], sides: [south, east, north, west] }];
-  // A street each way across, a little off square, meeting at X: superblocks of 200-400 m, each
-  // with lanes its own way (old field strips, one patch this way and the next that).
-  if (ctx.sizeM >= 300) {
-    const xa = random.uniform(-0.2, 0.2) * h,
-      xb = xa + random.uniform(-0.25, 0.25) * h;
-    const ya = random.uniform(-0.2, 0.2) * h,
-      yb = ya + random.uniform(-0.25, 0.25) * h;
-    const s0 = { x: xa, y: -h },
-      n0 = { x: xb, y: h },
-      w0 = { x: -h, y: ya },
-      e0 = { x: h, y: yb };
-    const X = meet(s0, unit(sub(n0, s0)), w0, unit(sub(e0, w0)))!;
-    // Each half its own street, so that a superblock's side is one straight line. The one
-    // running north is a main road through the neighbourhood (Suginami's Nakasugi-dori).
-    const nsS = drafts.add('arterial', [s0, X], name(' Dori'));
-    const nsN = drafts.add('arterial', [X, n0], nsS.name);
-    const ewW = drafts.add('street', [w0, X], name(' Street'));
-    const ewE = drafts.add('street', [X, e0], ewW.name);
-    drafts.join(south, s0);
-    drafts.join(north, n0);
-    drafts.join(west, w0);
-    drafts.join(east, e0);
-    quads = [
-      { corners: [sw, s0, X, w0], sides: [south, nsS, ewW, west] },
-      { corners: [s0, se, e0, X], sides: [south, east, ewE, nsS] },
-      { corners: [X, e0, ne, n0], sides: [ewE, east, north, nsN] },
-      { corners: [w0, X, n0, nw], sides: [ewW, nsN, north, west] },
-    ];
-  }
-  for (const [k, quad] of quads.entries()) lanes(quad, p, ctx.random(`lanes:${k}`), drafts);
-  return drafts.network();
-}
+const frame = (half: number): Point[] => [
+  { x: -half, y: -half },
+  { x: half, y: -half },
+  { x: half, y: half },
+  { x: -half, y: half },
+];
 
-/** A line across a superblock: a side, a lane or an alley, its points and their parameters. */
-interface Line {
-  draft: DraftStreet | null;
-  s: number[];
-  pts: Point[];
-}
-
-/** Where segment a→b crosses a polyline: the point and its arc length along the polyline. */
-function crossing(a: Point, b: Point, line: Point[]): { p: Point; at: number } | null {
-  let start = 0;
-  for (let k = 1; k < line.length; k++) {
-    const q0 = line[k - 1]!,
-      q1 = line[k]!;
-    const d = sub(b, a),
-      e = sub(q1, q0);
-    const c = cross(d, e);
-    if (Math.abs(c) > 1e-9) {
-      const t = cross(sub(q0, a), e) / c,
-        u = cross(sub(q0, a), d) / c;
-      if (t > 0 && t < 1 && u >= 0 && u <= 1) return { p: add(a, d, t), at: start + u * len(e) };
+/** Where segment a→b first meets one of `lines` (as a share of a→b, past `from`), and the
+ * direction of the line it meets there. */
+function firstHit(a: Point, b: Point, lines: Line[], from = 1e-6) {
+  let best: { t: number; dir: Point } | null = null;
+  const r = sub(b, a);
+  for (const line of lines)
+    for (let i = 1; i < line.points.length; i++) {
+      const c = line.points[i - 1]!,
+        q = sub(line.points[i]!, c);
+      const den = cross(r, q);
+      if (Math.abs(den) < 1e-12) continue;
+      const t = cross(sub(c, a), q) / den,
+        s = cross(sub(c, a), r) / den;
+      if (t > from && t <= 1 && s >= 0 && s <= 1 && (!best || t < best.t))
+        best = { t, dir: unit(q) };
     }
-    start += len(e);
+  return best;
+}
+
+/**
+ * A road grown from `start` in steps of 30-60 m, turning up to `turn` (pseudo-angle) at each,
+ * until it meets one of `lines`: the polyline, or null where it meets none within `maxM` or meets
+ * one at under 30°.
+ */
+function grow(
+  start: Point,
+  q: number,
+  turn: number,
+  lines: Line[],
+  random: Random,
+  maxM: number,
+): Point[] | null {
+  const pts = [start];
+  for (let run = 0; run < maxM; ) {
+    const step = random.uniform(30, 60);
+    const here = pts.at(-1)!;
+    const next = add(here, direction(q), step);
+    const hit = firstHit(here, next, lines, pts.length === 1 ? 1 / step : 1e-6);
+    if (hit) {
+      if (Math.abs(cross(direction(q), hit.dir)) < 0.5) return null;
+      pts.push(lerp(here, next, hit.t));
+      return pts;
+    }
+    pts.push(next);
+    run += step;
+    q += random.uniform(-turn, turn);
   }
   return null;
 }
 
 /**
- * One superblock's streets. Lanes (the block streets, Japanese 4 m roads) run from one side to the
- * opposite along its longer way (a squarish one's either way), `laneSpacing` apart, wobbling and
- * slanting a little; cross lanes
- * join neighbouring ones every `crossSpacing` or so at staggered places (T-junctions; one within
- * 15 m of another junction meets it there instead). Down the middle between two lanes runs an
- * alley (a service road, roji) where `alleyShare` says, crossed by the cross lanes; a cross lane
- * may stop short of the alley (a dead end). An alley runs through from lane to lane: one ending
- * short leaves a face whose lot line `lotLine` cannot draw where a lane meets the alley.
+ * Tokyo's residential wards (Suginami): the fabric of the farmland it was built over in the
+ * 1920s-60s, field by field. A main road crosses the area, bending once, and a two-lane street
+ * leaves it; old farm roads wander across between them, each ending where it meets a road (a T).
+ * Every field between them was laid out on its own: lanes along it about two plot depths apart
+ * and short cross lanes between them, staggered (T-junctions), at the field's own angle, some
+ * stopping short (dead ends), with now and then a roji (alley) down a strip. The junctions then
+ * jog a few metres and the lanes bend: no lane runs straight for long.
  */
-function lanes(quad: Quad, p: Params, random: Random, drafts: StreetDrafts) {
-  let [c0, c1, c2, c3] = quad.corners;
-  let [b, r, t, l] = quad.sides;
-  const along = (dist(c0, c1) + dist(c3, c2)) / 2,
-    across = (dist(c0, c3) + dist(c1, c2)) / 2;
-  // Lanes along the longer way; a squarish superblock's either way.
-  const ratio = across / along;
-  if (ratio > 1.25 || (ratio > 0.8 && random.next() < 0.5)) {
-    [c0, c1, c2, c3] = [c1, c2, c3, c0];
-    [b, r, t, l] = [r, t, l, b];
-  }
-  const L = Math.max(dist(c0, c1), dist(c3, c2));
-  const W = (dist(c0, c3) + dist(c1, c2)) / 2;
+function fieldNet(ctx: Context): Network {
+  const p = ctx.params;
+  const random = ctx.random('streets');
+  const name = namer(ctx.random('names'));
   const irr = p.irregularity!;
-  const bilinear = (s: number, u: number) => lerp(lerp(c0, c1, s), lerp(c3, c2, s), u);
-  const m = Math.max(1, Math.round(W / p.laneSpacing!));
-  const seg = Math.max(1, Math.round(L / 40));
-  /** A line at `tL` on the left side and `tR` on the right, wobbling `wobble` metres between. */
-  const lineAt = (tL: number, tR: number, wobble: number): Line => {
-    const s: number[] = [0];
-    for (let j = 1; j < seg; j++) s.push((j + random.uniform(-0.25, 0.25) * irr) / seg);
-    s.push(1);
-    const pts = s.map((sj, j) => {
-      const wob = j === 0 || j === seg ? 0 : (random.uniform(-wobble, wobble) * irr) / W;
-      return bilinear(sj, tL + (tR - tL) * sj + wob);
-    });
-    return { draft: null, s, pts };
-  };
-  const ts: [number, number][] = [[0, 0]];
-  const jitter = 0.3 * irr;
-  for (let k = 1; k < m; k++)
-    ts.push([(k + random.uniform(-jitter, jitter)) / m, (k + random.uniform(-jitter, jitter)) / m]);
-  ts.push([1, 1]);
-  const laneLines: Line[] = ts.map(([tL, tR], k) => {
-    if (k === 0) return { draft: b, s: [0, 1], pts: [c0, c1] };
-    if (k === ts.length - 1) return { draft: t, s: [0, 1], pts: [c3, c2] };
-    const line = lineAt(tL, tR, 6);
-    line.draft = drafts.add('lane', line.pts, '');
-    drafts.join(l, line.pts[0]!);
-    drafts.join(r, line.pts.at(-1)!);
-    return line;
-  });
-  const pointAt = (line: Line, s: number) => {
-    let j = 0;
-    while (j + 2 < line.s.length && line.s[j + 1]! <= s) j++;
-    const f = (s - line.s[j]!) / (line.s[j + 1]! - line.s[j]!);
-    return lerp(line.pts[j]!, line.pts[j + 1]!, Math.min(1, Math.max(0, f)));
-  };
-  const taken = laneLines.map(() => [] as number[]);
-  const snap = (k: number, s: number) => {
-    for (const q of taken[k]!) if (Math.abs(q - s) * L < 15) return q;
-    return s;
-  };
-  // Cross lanes keep two plot depths and the side road's clearance from the superblock's ends.
-  const margin = (2 * p.plotDepth! + 18) / L;
-  for (let k = 0; k + 1 < laneLines.length; k++) {
-    const lower = laneLines[k]!,
-      upper = laneLines[k + 1]!;
-    // The alley down the middle of this strip, if any, and where cross lanes meet it.
-    const alley =
-      random.next() < p.alleyShare!
-        ? lineAt((ts[k]![0] + ts[k + 1]![0]) / 2, (ts[k]![1] + ts[k + 1]![1]) / 2, 2)
-        : null;
-    const meets: { p: Point; at: number }[] = [];
-    for (
-      let s = margin + random.uniform(0, 0.8) * (p.crossSpacing! / L);
-      s < 1 - margin;
-      s += (p.crossSpacing! / L) * random.uniform(0.75, 1.25)
-    ) {
-      const sa = snap(k, s);
-      const sb = snap(
-        k + 1,
-        Math.min(1 - margin, Math.max(margin, sa + (random.uniform(-15, 15) * irr) / L)),
-      );
-      const a = pointAt(lower, sa),
-        z = pointAt(upper, sb);
-      if (dist(a, z) < 16) continue;
-      const x = alley ? crossing(a, z, alley.pts) : null;
-      if (alley && !x) continue;
-      drafts.join(lower.draft!, a);
-      taken[k]!.push(sa);
-      if (x) meets.push(x);
-      if (random.next() < p.deadEnds!) {
-        // A dead end: the lane stops a plot short of the alley, or half way where there is none.
-        // (Ending at the alley, a 4 m lane on a 3.5 m alley, leaves the face across the alley no
-        // lot line: `clearLot` raises its clearance there and the step comes too near.)
-        const stop = x ? Math.max(0.5, 1 - 8 / dist(a, x.p)) : 0.5;
-        if (x) meets.pop();
-        drafts.add('lane', [a, lerp(a, x ? x.p : z, stop)], '');
-        continue;
-      }
-      drafts.add('lane', x ? [a, x.p, z] : [a, z], '');
-      drafts.join(upper.draft!, z);
-      taken[k + 1]!.push(sb);
-    }
-    if (!alley) continue;
-    // The alley in lengths between the cross lanes.
-    const total = polylineLength(alley.pts);
-    const stops = [
-      { p: alley.pts[0]!, at: 0 },
-      ...meets.sort((x, y) => x.at - y.at),
-      { p: alley.pts.at(-1)!, at: total },
-    ];
-    for (let j = 0; j + 1 < stops.length; j++) {
-      const from = stops[j]!,
-        to = stops[j + 1]!;
-      if (to.at - from.at < 20) continue;
-      const inner = alley.pts.filter((_, i) => {
-        const at = project(alley.pts, alley.pts[i]!).a;
-        return at > from.at + 1 && at < to.at - 1;
-      });
-      const piece = [from.p, ...inner, to.p];
-      drafts.add('alley', piece, '');
-      if (j === 0) drafts.join(l, from.p);
-      if (j + 2 === stops.length) drafts.join(r, to.p);
+  const size = ctx.sizeM;
+  const corners = frame(size / 2 + FRAME_MARGIN_M);
+  const fixed: Line[] = corners.map((c, k) => ({
+    points: [c, corners[(k + 1) % 4]!],
+    role: 'lane',
+    name: '',
+    fixed: true,
+  }));
+  // The main road: through the middle third, bending once (Suginami's Ome-kaido).
+  const c = { x: random.uniform(-0.15, 0.15) * size, y: random.uniform(-0.15, 0.15) * size };
+  const q = random.uniform(0, 4);
+  const q2 = q + random.uniform(-0.25, 0.25);
+  const end1 = clipSegment(corners, c, add(c, direction(q), -3 * size))[0]?.[1];
+  const end2 = clipSegment(corners, c, add(c, direction(q2), 3 * size))[0]?.[1];
+  if (end1 && end2)
+    fixed.push({ points: [end1, c, end2], role: 'arterial', name: name(' Dori'), fixed: true });
+  // A two-lane street off it, to the frame (a T), wandering a little.
+  if (end1 && end2) {
+    const at = lerp(c, random.next() < 0.5 ? end1 : end2, random.uniform(0.2, 0.6));
+    const side = random.next() < 0.5 ? 1 : -1;
+    const road = grow(at, q + side + random.uniform(-0.2, 0.2), 0.08, fixed, random, 2 * size);
+    if (road) fixed.push({ points: road, role: 'street', name: name(' Dori'), fixed: true });
+  }
+  // Old farm roads: grown both ways from a point clear of the roads, each way to the first road
+  // it meets.
+  for (let k = 0, tries = 0; k < p.fields! && tries < 40; tries++) {
+    const start = {
+      x: random.uniform(-0.42, 0.42) * size,
+      y: random.uniform(-0.42, 0.42) * size,
+    };
+    if (fixed.some((l) => pointPolyline(start, l.points) < FIELD_CLEAR_M)) continue;
+    const q0 = random.uniform(0, 4);
+    const a = grow(start, q0, 0.15 * irr, fixed, random, 2 * size);
+    const b = a && grow(start, q0 + 2, 0.15 * irr, fixed, random, 2 * size);
+    if (!a || !b) continue;
+    const road = [...b.reverse(), ...a.slice(1)];
+    // No farm road alongside another road: its points away from its ends keep clear of every one.
+    const inner = road.filter(
+      (pt) => dist(pt, road[0]!) > 45 && dist(pt, road.at(-1)!) > 45,
+    );
+    if (inner.some((pt) => fixed.some((l) => pointPolyline(pt, l.points) < FIELD_CLEAR_M)))
+      continue;
+    fixed.push({ points: road, role: 'lane', name: '', fixed: true });
+    k++;
+  }
+  const lines: Line[] = [...fixed];
+  for (const patch of patches(fixed)) {
+    if (Math.abs(signedArea(patch.ring)) < 2 * MIN_LOT_M2) continue;
+    // The field's lanes run along one of its sides (the road it was laid out from), or square to
+    // it, turned a little.
+    const n = patch.ring.length;
+    const weights = patch.ring.map((pt, k) => dist(pt, patch.ring[(k + 1) % n]!));
+    let pick = random.uniform(
+        0,
+        weights.reduce((x, y) => x + y, 0),
+      ),
+      side = 0;
+    while (side < n - 1 && pick > weights[side]!) pick -= weights[side++]!;
+    const along = unit(sub(patch.ring[(side + 1) % n]!, patch.ring[side]!));
+    const turn = random.uniform(-0.3, 0.3) * irr;
+    const u =
+      random.next() < 0.8 * irr
+        ? direction(random.uniform(0, 4))
+        : unit(random.next() < 0.5 ? add(along, left(along), turn) : add(left(along), along, turn));
+    // Fields were laid out by different owners: some with lanes only, small blocks; some
+    // (`alleyShare`) coarser, a roji down each strip and most cross lanes roji too.
+    const roji = random.next() < p.alleyShare!;
+    const rule: FabricRule = {
+      u,
+      rowSpacing: p.laneSpacing! * (roji ? random.uniform(1.1, 1.35) : random.uniform(0.85, 1.1)),
+      crossSpacing: p.crossSpacing! * random.uniform(0.85, 1.2),
+      stagger: 0.9,
+      jitter: 0.2 * irr,
+      skew: random.uniform(-0.3, 0.3) * irr,
+      alley: roji,
+      row: { role: 'lane', name: () => '' },
+      cross: { role: 'lane', name: () => '' },
+    };
+    const fabric = layout(
+      patch.ring,
+      rule,
+      random,
+      rule.skew,
+      add(patch.ring[side]!, left(u), random.uniform(0, rule.rowSpacing)),
+    );
+    // Roji are alleys a car can barely use (`service=alley`): Suginami maps 12 km of them a km²
+    // beside 18 km of local streets.
+    for (const line of fillPatch(patch.ring, rule, fabric)) {
+      const d = unit(sub(line.points.at(-1)!, line.points[0]!));
+      if (
+        line.role === 'lane' &&
+        Math.abs(dot(d, u)) < 0.6 &&
+        random.next() < (roji ? 0.8 : 0.3)
+      )
+        line.role = 'alley';
+      lines.push(line);
     }
   }
+  const graph = planarize(lines, 0.5);
+  cleanGraph(graph, MIN_EDGE_M, smallFace);
+  stopShort(graph, random, p.deadEnds!);
+  jog(graph, random, p.jog!);
+  return narrow(rojiThrough(toNetwork(graph), random));
+}
+
+/** A block wider than this (m) is reached by a roji down its middle. */
+const ROJI_WIDTH_M = 52;
+
+/**
+ * Blocks too wide for two rows of plots and their flag lots are reached by a roji down the middle,
+ * along the block's length: through, or (half of them) stopping a plot depth short of the far
+ * side, 45 m long or more.
+ */
+function rojiThrough(network: Network, random: Random): Network {
+  const lines: Line[] = network.streets.map((st) => ({
+    points: st.nodes.map((i) => network.points[i]!),
+    role: st.role,
+    name: st.name,
+    fixed: true,
+  }));
+  for (const face of faces(network)) {
+    if (Math.abs(signedArea(face.ring)) < 2500) continue;
+    const box = orientedBox(face.ring);
+    if (box.width < ROJI_WIDTH_M) continue;
+    const c = add(box.centre, box.v, random.uniform(-0.08, 0.08) * box.width);
+    const pieces = clipSegment(face.ring, add(c, box.u, -box.length), add(c, box.u, box.length));
+    const piece = pieces.sort((x, y) => dist(y[0], y[1]) - dist(x[0], x[1]))[0];
+    if (!piece || dist(piece[0], piece[1]) < 2 * MIN_DEAD_END_M) continue;
+    let [a, b] = piece;
+    let deadEnd = false;
+    if (random.next() < 0.5) {
+      b = add(b, unit(sub(a, b)), random.uniform(18, 24));
+      if (random.next() < 0.5) [a, b] = [b, a];
+      deadEnd = true;
+    }
+    lines.push({ points: [a, b], role: 'alley', name: '', deadEnd });
+  }
+  const graph = planarize(lines, 0.5);
+  cleanGraph(graph, MIN_EDGE_M, smallFace);
+  return toNetwork(graph);
+}
+
+/**
+ * A share (`deadEnds`) of lane pieces between two junctions stop short of the far one by a plot
+ * depth (18-24 m), as lanes do where a field's owner never sold the last plot: a dead end, 45 m
+ * long or more from its junction, and one block where there were two. A junction left with two
+ * streets is a bend.
+ */
+function stopShort(graph: Graph, random: Random, share: number) {
+  const pts = graph.points;
+  for (const e of [...graph.edges].sort((x, y) => x.line - y.line || x.order - y.order)) {
+    if (graph.lines[e.line]!.fixed || graph.lines[e.line]!.role === 'arterial') continue;
+    const at = incidence(graph);
+    const gap = random.uniform(18, 24);
+    const l = dist(pts[e.a]!, pts[e.b]!);
+    if (random.next() >= share || l - gap < MIN_DEAD_END_M) continue;
+    // Both ends junctions of three or more, the far one keeping three (no new dead end there).
+    const [near, far] = random.next() < 0.5 ? [e.a, e.b] : [e.b, e.a];
+    if (at.get(near)!.length < 3 || at.get(far)!.length < 3) continue;
+    if (at.get(far)!.some((f) => f !== e && at.get(f.a === far ? f.b : f.a)!.length === 1))
+      continue;
+    const end = pts.push(lerp(pts[near]!, pts[far]!, (l - gap) / l)) - 1;
+    if (e.a === far) e.a = end;
+    else e.b = end;
+  }
+}
+
+const smallFace = (block: Block) =>
+  block.lot
+    ? signedArea(block.lot) < MIN_LOT_M2 || minWidth(block.lot) < MIN_LOT_WIDTH_M
+    : block.area < 4 * MIN_LOT_M2;
+
+/**
+ * Junctions jog and lanes bend: each junction off the fixed roads moves up to `amount` metres,
+ * and each lane piece longer than 40 m bends at points every 30 m or so, by up to half that,
+ * wherever the move keeps every piece 12 m long or more, every angle at a junction 20° or more,
+ * and every street as far from those it does not meet as before (or 10 m).
+ */
+function jog(graph: Graph, random: Random, amount: number) {
+  if (amount <= 0) return;
+  const pts = graph.points;
+  const fixed = fixedNodes(graph);
+  const touches = (e: Edge, f: Edge) => e.a === f.a || e.a === f.b || e.b === f.a || e.b === f.b;
+  const gap = (e: Edge, f: Edge) =>
+    segmentDistance(pts[e.a]!, pts[e.b]!, pts[f.a]!, pts[f.b]!);
+  const angles = (node: number, at: Map<number, Edge[]>) => {
+    const o = pts[node]!;
+    const list = at.get(node) ?? [];
+    for (let i = 0; i < list.length; i++)
+      for (let j = i + 1; j < list.length; j++) {
+        const e = list[i]!,
+          f = list[j]!;
+        const u = sub(pts[e.a === node ? e.b : e.a]!, o),
+          v = sub(pts[f.a === node ? f.b : f.a]!, o);
+        if (dot(u, v) > 0 && Math.abs(cross(u, v)) < 0.34 * len(u) * len(v)) return false;
+      }
+    return true;
+  };
+  /** Moves node `n` to `to` if the pieces at it stay clear; reports whether it did. */
+  const tryMove = (n: number, to: Point, at: Map<number, Edge[]>) => {
+    const moved = at.get(n) ?? [];
+    const others = graph.edges.filter((f) => !moved.includes(f));
+    const before = moved.map((e) => others.map((f) => (touches(e, f) ? Infinity : gap(e, f))));
+    const from = pts[n]!;
+    pts[n] = to;
+    const ok =
+      moved.every((e) => dist(pts[e.a]!, pts[e.b]!) >= MIN_EDGE_M) &&
+      moved.every((e, i) =>
+        others.every((f, j) => touches(e, f) || gap(e, f) >= Math.min(before[i]![j]!, 10) - 1e-6),
+      ) &&
+      [n, ...moved.map((e) => (e.a === n ? e.b : e.a))].every((m) => angles(m, at));
+    if (!ok) pts[n] = from;
+    return ok;
+  };
+  let at = incidence(graph);
+  for (const [n] of [...at].sort((x, y) => x[0] - y[0])) {
+    if (fixed.has(n)) continue;
+    const d = direction(random.uniform(0, 4));
+    tryMove(n, add(pts[n]!, d, random.uniform(0.3, 1) * amount), at);
+  }
+  // Bends: a new point on each long lane piece, moved off its line.
+  for (const e of [...graph.edges]) {
+    if (graph.lines[e.line]!.fixed) continue;
+    const a = pts[e.a]!,
+      b = pts[e.b]!;
+    const l = dist(a, b);
+    if (l < 40) continue;
+    const count = Math.max(1, Math.round(l / 30) - 1);
+    let prev = e;
+    for (let k = 1; k <= count; k++) {
+      const m = pts.push(lerp(a, b, k / (count + 1))) - 1;
+      const next: Edge = { a: m, b: prev.b, line: e.line, order: e.order + k / (count + 1) };
+      prev.b = m;
+      graph.edges.push(next);
+      at = incidence(graph);
+      tryMove(m, add(pts[m]!, left(unit(sub(b, a))), random.uniform(-0.5, 0.5) * amount), at);
+      prev = next;
+    }
+  }
+}
+
+/**
+ * Kyoto's machiya grid (Nishijin): the city's old grid of streets about 120 m apart each way,
+ * nearly square and running on across the main road (four-way crossings), the blocks' insides
+ * reached by roji, narrow alleys from the street to the middle of the block (a dead end, 45 m or
+ * more) or through it; a main road runs north across the area (Horikawa-dori).
+ */
+function kyotoGrid(ctx: Context): Network {
+  const p = ctx.params;
+  const random = ctx.random('streets');
+  const name = namer(ctx.random('names'));
+  const irr = p.irregularity!;
+  const size = ctx.sizeM;
+  const corners = frame(size / 2 + FRAME_MARGIN_M);
+  const fixed: Line[] = corners.map((c, k) => ({
+    points: [c, corners[(k + 1) % 4]!],
+    role: 'lane',
+    name: '',
+    fixed: true,
+  }));
+  const u = direction(random.uniform(-0.02, 0.02));
+  const v = left(u);
+  const x0 = random.uniform(-0.35, 0.35) * size;
+  const main = clipSegment(corners, add(add({ x: 0, y: 0 }, u, x0), v, -size), add(add({ x: 0, y: 0 }, u, x0 + random.uniform(-0.03, 0.03) * size), v, size))[0];
+  if (main) fixed.push({ points: main, role: 'arterial', name: name(' Dori'), fixed: true });
+  const rule: FabricRule = {
+    u,
+    rowSpacing: p.laneSpacing!,
+    crossSpacing: p.crossSpacing!,
+    stagger: 0.15,
+    jitter: 0.1 * irr,
+    skew: 0,
+    row: { role: 'street', name: () => name(' Dori') },
+    cross: { role: 'lane', name: () => name(' Dori') },
+  };
+  // One fabric over the whole area, so that its streets run on across the main road.
+  const fabric = layout(corners, rule, random);
+  const lines: Line[] = [...fixed];
+  for (const patch of patches(fixed))
+    for (const line of fillPatch(patch.ring, rule, fabric)) lines.push(line);
+  // Roji: from a street into its block, every so often along it.
+  const bands = [-Infinity, ...fabric.rows, Infinity];
+  for (let k = 1; k + 2 < bands.length; k++) {
+    const lo = bands[k]!,
+      hi = bands[k + 1]!;
+    for (let a = -size / 2 + random.uniform(10, 40); a < size / 2; a += random.uniform(25, 60)) {
+      if (random.next() >= p.alleyShare!) continue;
+      const from = add({ x: u.x * a, y: u.y * a }, v, lo);
+      const through = random.next() < 0.4;
+      const depth = through ? hi - lo : random.uniform(0.45, 0.6) * (hi - lo);
+      if (!through && depth < MIN_DEAD_END_M) continue;
+      const [s, e] = random.next() < 0.5 || through ? [from, add(from, v, depth)] : [add(from, v, hi - lo), add(from, v, hi - lo - depth)];
+      for (const [pa, pb] of clipSegment(corners, s, e))
+        lines.push({ points: [pa, pb], role: 'alley', name: '', deadEnd: !through });
+    }
+  }
+  const graph = planarize(lines, 0.5);
+  cleanGraph(graph, MIN_EDGE_M, smallFace);
+  jog(graph, random, p.jog!);
+  return narrow(toNetwork(graph));
+}
+
+/** A school on its block: the classroom bar along one of its longer sides, 14 m deep and 4 m in,
+ * and the gym behind one end of it, the sports ground beyond. */
+function schoolOn(plot: Plot): Draft[] {
+  const site = new Site<'b'>(plot.ring, () => 0);
+  const ring = signedArea(plot.ring) > 0 ? plot.ring : [...plot.ring].reverse();
+  const edges = ring
+    .map((a, i) => frameAlong(a, ring[(i + 1) % ring.length]!))
+    .filter((f) => f.length >= 40)
+    .sort((x, y) => y.length - x.length);
+  for (const f of edges)
+    for (let length = Math.min(72, f.length - 4); length >= 26; length -= 6) {
+      const s0 = (f.length - length) / 2;
+      const bar = f.rect(s0, s0 + length, 4, 18);
+      if (!site.fits(bar, 2)) continue;
+      const gym = f.rect(s0 + length - 30, s0 + length, 22, 42);
+      const out: Draft[] = [
+        {
+          plot: plot.id,
+          ring: bar,
+          role: 'school',
+          attached: false,
+          rules: ['School: the classroom bar along one side of its grounds', `${fmt(length)} × 14 m`],
+        },
+      ];
+      if (site.fits(gym, 2))
+        out.push({
+          plot: plot.id,
+          ring: gym,
+          role: 'school',
+          attached: false,
+          rules: ['School gym behind the classroom bar, the sports ground beyond', '30 × 20 m'],
+        });
+      return out;
+    }
+  return [];
 }
 
 /** The plot's frames, best first: `u` along one of its front sides (the longest first), `n` into
@@ -480,11 +864,11 @@ function framesOf(plot: Plot) {
   const ccw = signedArea(plot.ring) > 0;
   const fronts = sides(front, false).slice(0, 3);
   const main = fronts[0] ? unit(sub(fronts[0].b, fronts[0].a)) : null;
-  // The plot's other sides only where square to its front or along it: no house turned askew.
+  // The plot's other sides only where within 25° of square to its front or along it.
   const square = (e: { a: Point; b: Point }) => {
     if (!main) return true;
     const c = Math.abs(dot(unit(sub(e.b, e.a)), main));
-    return c > 0.94 || c < 0.34;
+    return c > 0.9 || c < 0.43;
   };
   const candidates = [
     ...fronts,
@@ -544,21 +928,55 @@ function sectionAt(ring: Point[], u: Point, n: Point, t: number): [number, numbe
 function plotBuildings(p: Params, plot: Plot, random: Random): Draft[] {
   const use = plotUse(p, plot, random);
   if (use === 'vacant') return [];
+  // A machiya: wall to wall across the plot's front, a small yard (tsuboniwa) behind.
+  if (use === 'house' && plot.kind === 'middle' && random.next() < p.machiya!) {
+    const depth = Math.min(plot.depth - MACHIYA_YARD_M, random.uniform(11, 16));
+    const row = depth >= 7 ? attached(plot, 0, depth, 'townhouse') : null;
+    if (row) {
+      row.rules.unshift('Machiya: a row house wall to wall along the street, its yard behind');
+      return [row];
+    }
+  }
+  // On the main roads, mansions and shops stand wall to wall along the street, half a metre back.
+  if ((use === 'slab' || use === 'shop') && ROADSIDE.includes(plot.frontRole!) && plot.kind === 'middle') {
+    const row = attached(plot, 0.5, Math.min(plot.depth - 1.5, use === 'slab' ? 16 : 12), use);
+    if (row) {
+      row.rules.unshift(
+        use === 'slab' ? 'Mid-rise mansion on the main road' : 'Shop with rooms above, on the main road',
+      );
+      return [row];
+    }
+  }
   const site = new Site<'b'>(plot.ring, () => 0);
-  const draw = { pad: random.next(), padLeft: random.next() < 0.5, place: random.next() };
-  const wantW = use === 'house' ? random.uniform(7.5, 11) : Infinity;
-  const wantD = use === 'house' ? random.uniform(8.5, 12.5) : use === 'shop' ? 12 : 16;
+  const draw = {
+    pad: random.next(),
+    padLeft: random.next() < 0.5,
+    place: random.next(),
+    setback: random.uniform(0.6, 2.2),
+  };
+  const wantW = use === 'house' ? random.uniform(7.5, 11) * p.houseSize! : Infinity;
+  const wantD = use === 'house' ? random.uniform(8.5, 12.5) * p.houseSize! : use === 'shop' ? 12 : 16;
   const frames = framesOf(plot);
-  // A plot two houses deep: a house at the front and a flag lot behind it.
+  // A wide deep plot sold off as a mini-development; else, two houses deep, a house at the front
+  // and a flag lot behind it.
+  if (use === 'house' && frames.length && random.next() < p.miniDev!) {
+    const lots = miniDev(p, plot, frames[0]!, site) ?? pencilPair(p, plot, frames[0]!, site, wantD);
+    if (lots) return lots;
+  }
   if (use === 'house' && frames.length) {
     const pair = flagLot(p, plot, frames[0]!, site, draw.padLeft, wantW);
     if (pair) return pair;
   }
-  for (const frame of frames) {
+  // The largest house of the frames; a front's own unless another's is much larger (a plot
+  // askew to its street on a bending lane takes the house square to its sides).
+  let best: Draft | null = null,
+    bestArea = 0;
+  for (const [k, frame] of frames.entries()) {
     const out = inFrame(p, plot, use, frame, site, draw, wantW, wantD);
-    if (out) return [out];
+    const a = out ? signedArea(out.ring) : 0;
+    if (out && a > bestArea * (k === 0 ? 1 : 1.2)) [best, bestArea] = [out, a];
   }
-  return [];
+  return best ? [best] : [];
 }
 
 /** The band from depth `t0` to `t1` that is the plot's own at both ends, less the side gaps. */
@@ -630,6 +1048,84 @@ function flagLot(
   ];
 }
 
+/**
+ * A mini-development (mini-kaihatsu): a plot 11.5 m wide or more and deep enough for two rows,
+ * cut into four lots of 40-75 m² for narrow three-storey houses: two at the front either side of
+ * a 2.5 m shared drive (art. 43's 2 m of frontage), two behind reached by it.
+ */
+function miniDev(
+  p: Params,
+  plot: Plot,
+  { u, n, frontN, backN }: ReturnType<typeof framesOf>[number],
+  site: Site<'b'>,
+): Draft[] | null {
+  const pole = 2.5;
+  const t0 = frontN + p.setback!;
+  const d1 = 7.5;
+  const t1 = t0 + d1 + 1;
+  const d2 = Math.min(8, backN - SIDE_M - t1);
+  if (d2 < 6) return null;
+  const band1 = bandOf(plot, u, n, t0, t0 + d1),
+    band2 = bandOf(plot, u, n, t1, t1 + d2);
+  if (!band1 || !band2) return null;
+  const w1 = (band1[1] - band1[0] - pole) / 2,
+    w2 = (band2[1] - band2[0] - 2 * SIDE_M) / 2;
+  if (w1 < MIN_HOUSE_W_M || w2 < MIN_HOUSE_W_M || w1 > 6.5 || w2 > 7) return null;
+  const rings = [
+    rectIn(u, n, band1[0], band1[0] + w1, t0, t0 + d1),
+    rectIn(u, n, band1[1] - w1, band1[1], t0, t0 + d1),
+    rectIn(u, n, band2[0], band2[0] + w2, t1, t1 + d2),
+    rectIn(u, n, band2[1] - w2, band2[1], t1, t1 + d2),
+  ];
+  if (!rings.every((r) => site.fits(r, SIDE_M - 0.01))) return null;
+  return rings.map((ring, k) => ({
+    plot: plot.id,
+    ring,
+    role: 'house' as const,
+    attached: false,
+    rules: [
+      'Mini-development: one plot sold as four lots of narrow houses',
+      k < 2
+        ? `At the front, either side of a ${fmt(pole)} shared drive`
+        : 'Behind, reached by the shared drive',
+      `Side gaps at least ${fmt(SIDE_M)} (Civil Code art. 234)`,
+    ],
+  }));
+}
+
+/** A plot 9.5 m wide or more sold as two narrow lots: two pencil houses side by side, a metre
+ * apart (Civil Code art. 234), 4-6 m wide. */
+function pencilPair(
+  p: Params,
+  plot: Plot,
+  { u, n, frontN, backN }: ReturnType<typeof framesOf>[number],
+  site: Site<'b'>,
+  wantD: number,
+): Draft[] | null {
+  const t0 = frontN + p.setback!;
+  const d = Math.min(wantD, backN - SIDE_M - t0, 11);
+  if (d < 6) return null;
+  const band = bandOf(plot, u, n, t0, t0 + d);
+  if (!band) return null;
+  const w = (band[1] - band[0] - 2 * SIDE_M) / 2;
+  if (w < PENCIL_W_M || w > 6) return null;
+  const rings = [
+    rectIn(u, n, band[0], band[0] + w, t0, t0 + d),
+    rectIn(u, n, band[1] - w, band[1], t0, t0 + d),
+  ];
+  if (!rings.every((r) => site.fits(r, SIDE_M - 0.01))) return null;
+  return rings.map((ring) => ({
+    plot: plot.id,
+    ring,
+    role: 'house' as const,
+    attached: false,
+    rules: [
+      'Pencil house: one plot sold as two narrow lots',
+      `${fmt(w)} × ${fmt(d)}, side gaps at least ${fmt(SIDE_M)} (Civil Code art. 234)`,
+    ],
+  }));
+}
+
 /** The plot's building in one frame, or null where none fits. */
 function inFrame(
   p: Params,
@@ -637,13 +1133,14 @@ function inFrame(
   use: Exclude<Use, 'vacant'>,
   { u, n, frontN, backN }: ReturnType<typeof framesOf>[number],
   site: Site<'b'>,
-  draw: { pad: number; padLeft: boolean; place: number },
+  draw: { pad: number; padLeft: boolean; place: number; setback: number },
   wantW: number,
   wantD: number,
 ): Draft | null {
   const area = signedArea(plot.ring);
   const roadside = use === 'slab' || (use === 'shop' && ROADSIDE.includes(plot.frontRole!));
-  const front = roadside ? 0.5 : use === 'apartments' ? 1.5 : p.setback!;
+  // Houses stand 0.5-2 m back, each as its builder chose.
+  const front = roadside ? 0.5 : use === 'apartments' ? 1.5 : p.setback! * draw.setback;
   const rear = SIDE_M;
   const coverage = roadside ? 0.8 : use === 'shop' ? 0.7 : p.coverage!;
   const span = (t0: number, t1: number) => {
