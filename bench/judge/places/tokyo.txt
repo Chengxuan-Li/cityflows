@@ -5,11 +5,11 @@ brick, stone, tile or wood patterns, in white, beige, grey, brown or dark grey; 
 metal sheet; colours change from house to house.
 
 Height and storeys: mostly detached houses of two storeys, some three, about 6 to 9 m tall,
-standing close together on small plots with narrow gaps between them; low apartment buildings of
-two or three storeys among them.
+standing close together on small plots with narrow gaps between them; low apartment buildings
+("mansions") of three to five storeys in tiled or painted concrete among them.
 
-Windows: small and medium windows set without surrounds, often sliding aluminium windows,
-irregularly placed by the rooms behind; some with roller shutters or frosted glass.
+Windows: small and medium windows set without surrounds, often sliding aluminium windows with
+silver frames, irregularly placed by the rooms behind; some with roller shutters or frosted glass.
 
 Street storey: front doors, often under a small canopy, and a parking space for one car at the
 front of many houses; few shops away from the station streets.
@@ -18,20 +18,23 @@ Ornament: almost none; plain eaves and gutters, external pipes, air-conditioning
 walls.
 
 Balconies: small balconies on the upper floor, often used for drying laundry, with solid panels
-or metal railings; low apartment buildings have open external corridors and steel stairs.
+or metal railings; the apartment buildings have open external corridors and steel stairs, and
+a balcony with a rail on every flat.
 
 Roofs: pitched roofs, gabled or hipped, of thin grey or dark slate-like sheet or clay tile, some
-metal; some flat roofs on apartment buildings.
+metal; low pitch with a small eave; flat roofs with a parapet on the apartment buildings.
 
-Roof objects: few chimneys; solar panels and aerials on some roofs.
+Roof objects: few chimneys; solar panels and aerials on some roofs; water tanks on the apartment
+roofs.
 
 Round the buildings: low concrete-block walls, metal fences and small gates along the lot lines,
-hedges and potted plants; narrow streets without pavements.
+hedges and potted plants; utility poles with overhead wires along narrow streets without
+pavements.
 ---
-Sources (references only; no image stored; a control description for TASK-570, group D to
-extend):
+Sources (references only; no image stored):
 - athome, "サイディングのデザイン", athome.co.jp/contents/custom/build-design/siding-design/ (siding on over 80 % of new detached houses, after the Japan Sash Manufacturers Association's 2023 survey; brick, tile, stone and wood patterns)
 - Wikipedia, "Housing in Japan" (detached two-storey houses the most common home)
 - JEEPE, "Japanese house exterior guide", jeepe.jp/en/articles/japanese-house-exterior-guide-1813 (sloped tile or slate roofs, calm wall colours)
 - MLIT, housing in Japan (English), mlit.go.jp/jutakukentiku/house/content/english.pdf (sloped roofs against heavy rain)
 - Tokyo residential street studies (narrow streets without pavements, small wooden single-family houses), so04.tci-thaijo.org NAJUA-Arch 48650
+- World-Architects / De Gruyter, "Harumi Apartments", bdt.degruyter.com/?p=19804 (open-access gallery corridor, a balcony to each flat); small-lot Tokyo houses with external stairs (Drawer Balcony House, world-architects.com)
