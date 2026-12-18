@@ -22,6 +22,23 @@ export const MIN_STOREYS_KNOWN = 0.3;
 export const targetKeyOf = (area: { morphology: string; targets?: string }) =>
   area.targets ?? area.morphology;
 
+/** A preset's name as a target key's second part: "Microdistrict" → `microdistrict`. */
+export const presetSlug = (preset: string) => preset.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+
+/**
+ * TASK-575: the target key a generated town is checked against, the same in the lab and in the
+ * gate (dev/reference/gate.ts): its preset's own (`<morphology>/<preset slug>`, as
+ * `superblock/microdistrict`) where the targets have one, else its morphology's.
+ */
+export function townTargetKey(
+  morphology: string,
+  preset: string | null | undefined,
+  has: (key: string) => boolean,
+): string {
+  const own = preset ? `${morphology}/${presetSlug(preset)}` : null;
+  return own && has(own) ? own : morphology;
+}
+
 export interface TargetMetric {
   key: string;
   label: string;

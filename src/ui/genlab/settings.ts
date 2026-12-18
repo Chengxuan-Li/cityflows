@@ -67,6 +67,17 @@ export function withMorphology(s: GenSettings, morphology: MorphologyId): GenSet
   };
 }
 
+/** TASK-575: the preset the settings' parameters are, all of them as it sets them; null when
+ * they are no preset's (the lab's Preset control reads "Custom"). */
+export function presetOf(s: GenSettings): string | null {
+  const m = morphologyOf(s.morphology);
+  const params = paramsOf(m, s.params);
+  const found = Object.entries(m.presets ?? {}).find(([, p]) =>
+    Object.entries({ ...m.defaults, ...p }).every(([k, v]) => params[k] === v),
+  );
+  return found?.[0] ?? null;
+}
+
 /** The options of `generate` for these settings. */
 export function generateOptions(s: GenSettings) {
   const m = morphologyOf(s.morphology);

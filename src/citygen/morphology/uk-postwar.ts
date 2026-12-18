@@ -1,3 +1,4 @@
+import { themed } from './style';
 import { PARKING_PRESETS } from './parking-presets';
 import type { Random } from '../../geo/random';
 import type { Draft } from './footprints';
@@ -283,8 +284,9 @@ export const ukPostwar: Morphology = {
         'roof:shape': { flat: 1 },
         'roof:material': { '-': 3, asphalt: 1 },
         'roof:colour': { '-': 1 },
-        'building:material': { concrete: 6, brick: 3 },
-        'building:colour': { '#b8b4aa': 3, '#cfc8b8': 2, '#9a958c': 1, '#c9b48a': 1, '-': 1 },
+        // TASK-573: the theme's concrete panels and greys apply.
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [6, 12],
       built: [1952, 1975],
@@ -295,8 +297,8 @@ export const ukPostwar: Morphology = {
         'roof:shape': { flat: 1 },
         'roof:material': { '-': 3, asphalt: 1 },
         'roof:colour': { '-': 1 },
-        'building:material': { concrete: 8, brick: 1 },
-        'building:colour': { '#b8b4aa': 3, '#cfc8b8': 2, '#a9a59c': 2, '#d8d2c4': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [12, 22],
       built: [1958, 1975],
@@ -1080,3 +1082,8 @@ function highRise(
     }
   }
 }
+
+// TASK-573: the estates in the Model city's postwar theme (garages and sheds keep their own look).
+themed(ukPostwar.styles, (role) =>
+  role === 'garage' || role === 'workshop' ? undefined : 'uk-postwar',
+);

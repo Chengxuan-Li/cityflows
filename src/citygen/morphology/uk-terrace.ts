@@ -1,3 +1,4 @@
+import { themed } from './style';
 import { GREEN_FORMS } from './greenery-species';
 import { PARKING_PRESETS } from './parking-presets';
 import { bodies } from './bodies';
@@ -571,8 +572,9 @@ export const ukTerrace: Morphology = {
         'roof:shape': { gabled: 9, hipped: 1 },
         'roof:material': { slate: 9, roof_tiles: 1 },
         'roof:colour': { '#4e5257': 4, '#5a5f66': 3, '#3f4347': 2 },
-        'building:material': { brick: 9, plaster: 1 },
-        'building:colour': { '#8c4a3a': 3, '#a35d43': 2, '#b89a6a': 2, '#c9a878': 1, '#efe9dc': 1 },
+        // TASK-573: no walls here, so that the theme's palette applies (yellow stock, red brick).
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [2, 3],
       built: [1870, 1914],
@@ -583,8 +585,8 @@ export const ukTerrace: Morphology = {
         'roof:shape': { gabled: 6, hipped: 4 },
         'roof:material': { slate: 1 },
         'roof:colour': { '#4e5257': 3, '#5a5f66': 2 },
-        'building:material': { brick: 4, plaster: 1 },
-        'building:colour': { '#8c4a3a': 3, '#a35d43': 2, '#b89a6a': 2, '#e9e2d0': 1 },
+        'building:material': { '-': 1 },
+        'building:colour': { '-': 1 },
       },
       levels: [2, 3],
       built: [1870, 1914],
@@ -698,3 +700,13 @@ export const ukTerrace: Morphology = {
     greenery: GREEN_FORMS['uk-terrace'].filter((form) => form !== 'yard-trees'),
   },
 };
+
+// TASK-573: the through terraces are London's, the back-to-back rows (the preset's `backToBack`) are
+// Leeds's; sheds and works keep the Model city's own look.
+themed(ukTerrace.styles, (role, p) =>
+  role === 'townhouse' || role === 'shop'
+    ? p.backToBack === 1
+      ? 'back-to-back'
+      : 'uk-terrace'
+    : undefined,
+);
