@@ -98,6 +98,7 @@ export const medieval: Morphology = {
     { key: 'blockSize', label: 'Street spacing', min: 40, max: 140, step: 1, unit: ' m' },
     { key: 'elongation', label: 'Block elongation', min: 1, max: 3, step: 0.1 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
+    { key: 'variety', label: 'Block size variety', min: 0, max: 0.6, step: 0.05 },
     { key: 'bend', label: 'Street curvature', min: 0, max: 1, step: 0.05 },
     { key: 'deadEnds', label: 'Blind lanes', min: 0, max: 0.4, step: 0.01 },
     {
@@ -114,7 +115,7 @@ export const medieval: Morphology = {
     { key: 'church', label: 'Church on the square', min: 0, max: 1, step: 1, toggle: true },
     { key: 'squares', label: 'Other squares', min: 0, max: 4, step: 1 },
     { key: 'frontageMin', label: 'Plot frontage from', min: 3.5, max: 20, step: 0.5, unit: ' m' },
-    { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 30, step: 0.5, unit: ' m' },
+    { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 40, step: 0.5, unit: ' m' },
     { key: 'joinedShare', label: 'Joined plots', min: 0, max: 0.5, step: 0.01 },
     { key: 'plotDepth', label: 'Plot depth', min: 10, max: 60, step: 1, unit: ' m' },
     { key: 'depthMin', label: 'House depth from', min: 6, max: 25, step: 0.5, unit: ' m' },
@@ -131,11 +132,15 @@ export const medieval: Morphology = {
   // OSM maps neighbouring houses as one), rear wings, ground coverage 0.53-0.55; 3-5 storeys.
   // Houses 15-22 m deep from the front, as the street wall now steps back (below): plots stay
   // over 0.57 covered (the references 0.67-0.75).
+  // TASK-566: frontages of 14-36 m, houses 13-19 m deep and a quarter of neighbours joined, as the
+  // judge measured Regensburg's footprints (mean about 300 m², upper quartile about 530 m², against
+  // 200 and 320 here), the ground coverage kept near 0.55.
   defaults: {
     core: 1,
     blockSize: 70,
-    elongation: 2.4,
+    elongation: 2,
     irregularity: 0.6,
+    variety: 0.3,
     bend: 0.6,
     deadEnds: 0.15,
     streetWidth: 10,
@@ -144,12 +149,12 @@ export const medieval: Morphology = {
     wall: 1,
     church: 1,
     squares: 1,
-    frontageMin: 12,
-    frontageMax: 26,
-    joinedShare: 0.1,
+    frontageMin: 14,
+    frontageMax: 36,
+    joinedShare: 0.25,
     plotDepth: 26,
-    depthMin: 15,
-    depthMax: 22,
+    depthMin: 13,
+    depthMax: 19,
     wingShare: 0.7,
     rearShare: 0.4,
     minLevels: 3,
@@ -442,6 +447,43 @@ export const medieval: Morphology = {
         main.has(String([Math.min(a, b), Math.max(a, b)]))
           ? 'street'
           : 'lane';
+
+      // Blocks of varied size (TASK-566): a share of the inner lanes is taken away, the two
+      // blocks beside it joined into one larger, less regular block (the references' blocks
+      // range over about 1,000 to 9,000 m² round medians of 2,000 and 4,450 m²). Its ends keep
+      // two streets each, no two taken lanes meet, and the lanes round the squares stay.
+      if (core && p.variety! > 0) {
+        const degree = (i: number) => adjacency.get(i)?.length ?? 0;
+        const touched = new Set<number>();
+        for (const edge of [...edges]) {
+          const [a, b] = edge;
+          if (
+            roleOf(edge) !== 'lane' ||
+            onBoundary(a) ||
+            onBoundary(b) ||
+            square.has(a) ||
+            square.has(b) ||
+            degree(a) !== 3 ||
+            degree(b) !== 3 ||
+            touched.has(a) ||
+            touched.has(b) ||
+            random.next() >= p.variety!
+          )
+            continue;
+          // Not where a neighbour at either end was taken already.
+          if ([a, b].some((v) => adjacency.get(v)!.some((w) => touched.has(w)))) continue;
+          touched.add(a).add(b);
+          edges.splice(edges.indexOf(edge), 1);
+          for (const [u, v] of [
+            [a, b],
+            [b, a],
+          ] as const)
+            adjacency.set(
+              u,
+              adjacency.get(u)!.filter((w) => w !== v),
+            );
+        }
+      }
 
       // Blind lanes (TASK-564): a share of the inner lanes stops short of one end, its two
       // blocks joined round it: the references' dead ends (5 to 28 % of street ends) and the

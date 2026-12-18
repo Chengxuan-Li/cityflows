@@ -29,8 +29,8 @@ Files outside this task's ownership, kept minimal (TASK-565 owns them):
   range of 0-0).
 - `dev/reference/gate.ts`: a preset is checked against its own key (`<id>/<preset slug>`) where it has one,
   else against the morphology's.
-- `src/citygen/morphology/parcels.ts` (TASK-566's), one line: a perimeter yard the plots reach into is none
-  (below, "Found by TASK-565").
+- `src/citygen/morphology/parcels.ts` (TASK-566's): none now. This branch's one-line yard guard was dropped
+  when TASK-566 landed with its own ("a block's yard is dropped wherever a plot reaches into it").
 - `src/citygen/morphology/greenery.ts` (TASK-565's), `importerPlaces`: land with no footprint of a use on it
   is a place of the land's use, as the importer makes it (`footprintCoverage`). Garden sheds shifted the UK
   terrace style draws so that a works block at seed 2 drew only school tags; its residential lot became an
@@ -134,7 +134,8 @@ Files outside this task's ownership, kept minimal (TASK-565 owns them):
 - **Yards over plots** (Japanese up to 25 m² at 500 m seed 2; Haussmann up to 27 m² at 1,000 m seed 3).
   Where a block is narrower than two plot depths the back lines cross (Japanese plots reach the block's
   middle by design), or a run's back line is folded and untangled, and the yard drawn from the back points
-  lies over the plots. In `parcels.ts` a yard any plot reaches into is now none. Japanese, Haussmann, UK
+  lies over the plots. A yard any plot reaches into is now none (this branch's guard in `parcels.ts`, since
+  replaced by TASK-566's equivalent one). Japanese, Haussmann, UK
   terrace, medieval, grid and sprawl yards keep off their plots at the sizes and seeds checked (sprawl 600 m
   seed 4 among them, TASK-565's third case). Greenery already cut plots out of a yard (`less`), so no
   drawn garden changes where a yard was dropped.
