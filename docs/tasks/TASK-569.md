@@ -177,7 +177,7 @@ where they have them.
 | japanese: Tokyo residential | 18/19 PASS | 18/19 PASS |
 | japanese: Kyoto machiya | 18/20 PASS | 18/20 PASS |
 | uk-terrace: Leeds back-to-back | 18/20 PASS | 19/20 PASS |
-| superblock: Microdistrict | **18/21 FAIL (core)** | **18/21 FAIL (core)** |
+| superblock: Microdistrict | 19/21 PASS | 19/21 PASS |
 | grid: Eixample (Barcelona targets) | 19/21 PASS | 19/21 PASS |
 
 ### Generators moved for v3 (lead's decision: the counts stand, the generators move)
@@ -200,7 +200,32 @@ junction range is Cheryomushki alone, 25.0 a km², [20.0, 31.3]). The generated 
 43.75 on v2 (567's gate) and reads 7.81 on v3: its block streets are two dual-carriageway avenues
 crossing, with median openings about 90-110 m apart, and those 28 junction nodes are 5 junctions (one
 crossing, four at the edge) once a median opening is no junction. Its estate roads are service
-roads, which the fingerprint does not count. Not fixed here (567's `superblock.ts`/`estate.ts`, not in this task's hand-over).
+roads, which the fingerprint does not count.
+
+Fixed in the generator (the lead's hand-over of the microdistrict streets in `superblock.ts` and
+`estate.ts`): with `through` set on the estate spec, the loop's way from the main gate along the
+cross's north-south road to the service gate is one residential street (`highway=residential`,
+role `street`), named per estate; the rest of the loop and the cross's east-west road stay
+service roads. The streets meet the avenues at the gates, as Cheryomushki's residential streets
+do. The inner courts beside the street stay courts (`isMicroCourt`: the loop's roads and the
+street), so the park is kept. Gated against `superblock/microdistrict`:
+
+| | seed 1 | seed 2 | seeds 3, 4 (not gated) |
+| --- | --- | --- | --- |
+| junctions/km² | 20.31 | 20.31 | 20.31, 20.31 |
+| four-way share | 0.38 | 0.38 | 0.38, 0.38 |
+| block area p50 (m²) | 3,510 | 3,726 | 3,524, 3,563 |
+| measures | 19/21 PASS | 19/21 PASS | 19/21, 19/21 |
+
+Junctions are 13 in the 0.64 km² area at every seed, just inside the range's low end (20.0).
+Still out: trees (1,878 a km² against [12.5, 19.5], as before; the reference maps few trees) and
+block-street length, 12.8 km a km² against [6.6, 10.3] (10.0 before the street; the avenues'
+two carriageways count twice). Other presets of the superblock, gated at seeds 1-2: the
+superilla 19/21 and 19/21, Superilla (Barcelona) 19/21 and 19/21, Eixample, not calmed 19/21 and
+19/21 (through `sweep`; the gate's `--only` splits its name at the comma), gated 19/21 and 18/21.
+Work-unit superblock (China) fails against `superblock` (Barcelona) targets, 7/21 and 6/21, and
+failed the same way before this change (6/21 and 6/21): it has no target key of its own, and its
+buildings (one storey at p50, 3 % ground coverage) are far from any reference. Not fixed here.
 
 ## Eixample preset
 
