@@ -25,6 +25,8 @@ export interface CellParams {
    * a cell waits on top of its free-flow time (1: as the far field's queues; 0: its free-flow
    * time and the junction's discharge only). */
   queuePenalties: number;
+  /** A cell exit's capacity: the far field's discharge for the movement times this. */
+  exitShare: number;
 }
 
 export interface SimParams {

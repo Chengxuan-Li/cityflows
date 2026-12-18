@@ -2238,7 +2238,7 @@ function createRun({
       model.wait(
         id,
         road * compiled.roads.length + route.roads[end + 1]!,
-        farField!.dischargeS(route.movements[end]!),
+        farField!.dischargeS(route.movements[end]!) / cellParams.exitShare,
       );
     }
     model.stepExits(dtS, (id) =>
