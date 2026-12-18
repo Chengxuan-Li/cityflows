@@ -37,7 +37,7 @@ export interface Distribution {
 
 /** Numbers only: the judge (TASK-563) reads it blind, so no place, bbox or source. */
 export interface Fingerprint {
-  version: 1;
+  version: 2;
   areaKm2: number;
   scalars: Record<string, number>;
   distributions: Record<string, Distribution>;
@@ -45,7 +45,8 @@ export interface Fingerprint {
   quality: Record<string, number>;
 }
 
-export const FINGERPRINT_VERSION = 1;
+/** 2: `secondary` is an arterial (TASK-565). */
+export const FINGERPRINT_VERSION = 2;
 const PRECISION = 2;
 
 /** Streets that bound blocks: the public network, not service roads, alleys or paths. */
@@ -78,10 +79,19 @@ export const STREET_CLASSES = [
 ] as const;
 export type StreetClass = (typeof STREET_CLASSES)[number];
 
+/**
+ * A street's class. Arterials are the main roads, `secondary` among them (TASK-565): OSM's
+ * functional reading tags a principal arterial `primary` and a minor arterial `secondary`, and a
+ * collector `tertiary` (OSM wiki, United States roads tagging; Germany's Landesstraße and
+ * Kreisstraße the same way), and the references tag their main roads `primary` and `secondary`
+ * interchangeably (Punggol's avenues and Plano's arterials `secondary`, Sengkang's and Tokyo's
+ * `primary`). The generator writes its arterial `secondary` and its collector `tertiary`
+ * (`network.ts`), so both read alike.
+ */
 export function streetClass(tag: OsmTags): StreetClass | null {
   const h = (tag.highway ?? '').replace(/_link$/, '');
-  if (['motorway', 'trunk', 'primary'].includes(h)) return 'arterial';
-  if (['secondary', 'tertiary'].includes(h)) return 'collector';
+  if (['motorway', 'trunk', 'primary', 'secondary'].includes(h)) return 'arterial';
+  if (h === 'tertiary') return 'collector';
   if (['unclassified', 'residential', 'road'].includes(h)) return 'local';
   if (['living_street', 'pedestrian'].includes(h)) return 'shared';
   if (h === 'service') return tag.service === 'alley' ? 'alley' : 'service';

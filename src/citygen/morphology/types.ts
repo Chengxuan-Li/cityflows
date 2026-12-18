@@ -1,4 +1,5 @@
 import type { Random } from '../../geo/random';
+import type { OriginCountry } from '../xml';
 import type { Point, Tags } from '../streets';
 
 /**
@@ -25,9 +26,10 @@ export const MORPHOLOGY_IDS = [
 ] as const;
 export type MorphologyId = (typeof MORPHOLOGY_IDS)[number];
 
-/** A street's role: its OSM tags and its clearance (`network.ts`, `ROLES`). */
+/** A street's role: its OSM tags and its clearance (`network.ts`, `ROLES`). A `footway` is a
+ * path for people on foot (TASK-565): it bounds no block and fronts no plot (`splitsBlocks`). */
 export type StreetRole =
-  'arterial' | 'collector' | 'local' | 'street' | 'lane' | 'alley' | 'cul-de-sac';
+  'arterial' | 'collector' | 'local' | 'street' | 'lane' | 'alley' | 'cul-de-sac' | 'footway';
 
 /** Streets as a planar graph: they meet only at shared points. */
 export interface Network {
@@ -38,7 +40,7 @@ export interface Network {
 }
 export interface NetworkStreet {
   role: StreetRole;
-  /** Indices into `points`; a dead end's last point carries a turning circle. */
+  /** Indices into `points`; a cul-de-sac's dead end carries a turning circle. */
   nodes: number[];
   name: string;
   /** Runs past the area's bounds (the importer clips it there). */
@@ -297,7 +299,7 @@ export interface GenerateOptions {
 /** Everything one run of the pipeline makes. */
 export interface Generated {
   options: GenerateOptions & { params: Params };
-  country: 'de' | 'gb' | 'us';
+  country: OriginCountry;
   network: Network;
   blocks: Block[];
   plots: Plot[];
@@ -368,8 +370,8 @@ export interface Morphology {
   id: MorphologyId;
   name: string;
   /** Where the generated area lies, for the importer's country rules and the Model city's
-   * region (`xml.ts`). */
-  country: 'de' | 'gb' | 'us';
+   * region (`xml.ts`): `fr` drives on the right, `jp` and `sg` on the left (TASK-565). */
+  country: OriginCountry;
   reference: Reference;
   params: ParamSpec[];
   defaults: Params;
