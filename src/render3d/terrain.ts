@@ -136,17 +136,25 @@ export function indexTerrain(geometry: BufferGeometry) {
   return indexed;
 }
 
-export function createTerrain(
-  grid?: City['terrain'],
-  features: readonly ContextFeature[] = [],
-): Terrain {
-  // TASK-514: decoded once into metres above `baseM`; every 3D vertex on terrain reads it.
+/** TASK-514: the grid's heights decoded once into metres above `baseM`, by row; every 3D vertex
+ * on terrain reads them. */
+export function terrainHeights(grid?: City['terrain']) {
   const binary = grid ? atob(grid.heights) : '';
   const heights = new Float64Array(binary.length / 2);
   for (let i = 0; i < heights.length; i++) {
     const value = binary.charCodeAt(2 * i) | (binary.charCodeAt(2 * i + 1) << 8);
     heights[i] = ((value << 16) >> 16) / 10;
   }
+  return heights;
+}
+
+export function createTerrain(
+  grid?: City['terrain'],
+  features: readonly ContextFeature[] = [],
+  /** The grid's heights (`terrainHeights`), or the ground graded for its roads (heights.ts
+   * `gradedGround`). */
+  heights: Float64Array = terrainHeights(grid),
+): Terrain {
   const groundAt = (x: number, y: number): number => {
     if (!grid) return 0;
     const col = Math.max(0, Math.min(grid.cols - 1, (x - grid.originM.x) / grid.cellM));
