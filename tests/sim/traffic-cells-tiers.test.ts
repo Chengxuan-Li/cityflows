@@ -4,7 +4,7 @@ import { defaultScenario } from '../../src/fixtures/scenarios';
 import { town } from '../../src/fixtures/town';
 import { createEngine } from '../../src/sim/engine';
 import { focusArea, type Bounds } from '../../src/sim/focus';
-import { DRIVING } from '../../src/sim/vehicle';
+import { DRIVING, IN_LOT, QUEUED_DESTINATION } from '../../src/sim/vehicle';
 import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
@@ -78,7 +78,12 @@ function expectHeldOnce(engine: Engine) {
     const holders =
       listed[id]! + Number(probe.queueRoad![id] !== -1) + Number(probe.recordCell![id] !== -1);
     if (holders > 1) throw new Error(`Car ${id} is held ${holders} times`);
-    if (holders && probe.state[id] !== DRIVING)
+    // In a queue or a cell a car drives; on a lane it may also wait for its destination or be in
+    // a lot's aisle.
+    const tiered = probe.queueRoad![id] !== -1 || probe.recordCell![id] !== -1;
+    if (tiered && probe.state[id] !== DRIVING)
+      throw new Error(`Car ${id} is in a queue or a cell in state ${probe.state[id]}`);
+    if (holders && ![DRIVING, QUEUED_DESTINATION, IN_LOT].includes(probe.state[id] as never))
       throw new Error(`Car ${id} is held but in state ${probe.state[id]}`);
   }
 }
