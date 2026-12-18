@@ -770,4 +770,6 @@ export const medieval: Morphology = {
 
 // TASK-571: the Model city's medieval theme on the town's houses and its joined-plot halls (not
 // the church and tower, which keep the Model city's own look).
-themed(medieval.styles, (role) => (role === 'townhouse' || role === 'shop' ? 'medieval' : undefined));
+themed(medieval.styles, (role) =>
+  role === 'townhouse' || role === 'shop' ? 'medieval' : undefined,
+);
