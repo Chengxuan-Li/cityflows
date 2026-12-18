@@ -171,6 +171,72 @@ function skipNear<M extends Material>(material: M, near: { value: Vector3 }) {
   return material;
 }
 
+/** GLSL for the leaf clumps (style-looks.ts, the model city's `tree`): a hash and the nearest of
+ * the jittered cells round `p`, as (its centre, its hash) and the gap to the second nearest. */
+const leafGlsl = `
+float cfLeafHash(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+vec4 cfLeafCell(vec3 p, out float gap) {
+  vec3 i = floor(p);
+  float d1 = 9.0, d2 = 9.0;
+  vec4 best = vec4(0.0);
+  for (int z = -1; z <= 1; z++) for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec3 c = i + vec3(float(x), float(y), float(z));
+    float h = cfLeafHash(c);
+    vec3 at = c + 0.15 + 0.7 * vec3(h, cfLeafHash(c + 7.1), cfLeafHash(c + 3.7));
+    float d = length(at - p);
+    if (d < d1) { d2 = d1; d1 = d; best = vec4(at, h); } else if (d < d2) d2 = d;
+  }
+  gap = d2 - d1;
+  return best;
+}`;
+
+/** Gives a tree material each tree's own seed and size for the model city's leaf colour and clumps
+ * (style-looks.ts `tree`): `vCfTree` is the tree's base in the world and a hash of it, `vCfSize`
+ * its crown radius and height. `needle` marks a conifer's leaves; `lumpy` moves a puffy crown's
+ * surface in and out by the seed, so no two trees of a kit share a silhouette. A depth material
+ * takes `lumpy` too, so the shadows keep the shapes. */
+function leafy<M extends Material>(material: M, needle: boolean, lumpy: boolean, depth = false) {
+  const previous = material.onBeforeCompile.bind(material);
+  const key = material.customProgramCacheKey();
+  material.onBeforeCompile = (shader, renderer) => {
+    previous(shader, renderer);
+    shader.vertexShader =
+      `varying vec4 vCfTree;\nvarying vec2 vCfSize;\n${leafGlsl}\n` +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+#ifdef USE_INSTANCING
+  vec3 cfO = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+  float cfSeed = cfLeafHash(vec3(mod(floor(cfO.xz * 2.0), 4096.0), 0.5));
+  vCfTree = vec4(cfO, cfSeed);
+  vCfSize = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
+  ${
+    lumpy
+      ? `// The crown, not the trunk: out along the crown from its middle, by a smooth field.
+  if (position.y > 0.62 || dot(position.xz, position.xz) > 0.03) {
+    vec3 cfD = normalize(vec3(position.x, (position.y - 0.66) * 2.4, position.z) + 1e-5);
+    vec3 cfP = position * vec3(1.6, 3.2, 1.6) + cfSeed * 37.0;
+    vec3 cfI = floor(cfP), cfF = fract(cfP);
+    cfF = cfF * cfF * (3.0 - 2.0 * cfF);
+    float cfN = mix(mix(mix(cfLeafHash(cfI), cfLeafHash(cfI + vec3(1, 0, 0)), cfF.x),
+                        mix(cfLeafHash(cfI + vec3(0, 1, 0)), cfLeafHash(cfI + vec3(1, 1, 0)), cfF.x), cfF.y),
+                    mix(mix(cfLeafHash(cfI + vec3(0, 0, 1)), cfLeafHash(cfI + vec3(1, 0, 1)), cfF.x),
+                        mix(cfLeafHash(cfI + vec3(0, 1, 1)), cfLeafHash(cfI + vec3(1, 1, 1)), cfF.x), cfF.y), cfF.z);
+    transformed += cfD * (cfN - 0.45) * 0.3 * vec3(1.0, 0.45, 1.0);
+  }`
+      : ''
+  }
+#endif`,
+      );
+    if (!depth)
+      shader.fragmentShader =
+        `#define CF_LEAFY\n#define CF_LEAF_NEEDLE ${needle ? '1' : '0'}\nvarying vec4 vCfTree;\nvarying vec2 vCfSize;\n${leafGlsl}\n` +
+        shader.fragmentShader;
+  };
+  material.customProgramCacheKey = () => `${key}-cf-leafy-${+needle}${+lumpy}${+depth}`;
+  return material;
+}
+
 /** Adds a puffy twin beside each broadleaf kit mesh under `vegetation` (named `tree-<kit>` by
  * `buildVegetation`), and a branched tree for the kits near the camera. In winter the
  * broadleaves are bare: no puffy twins, and the branched trees are bare too. */
@@ -194,11 +260,18 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
       depth: source.customDepthMaterial,
       material: source.material as Material,
     };
-    const depth = () => skipNear(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), near);
+    const needle = kit === 'cone' || kit === 'cypress';
+    const depth = (lumpy = false) =>
+      leafy(
+        skipNear(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), near),
+        needle,
+        lumpy,
+        true,
+      );
     if (!bare && puffyKits.has(kit)) {
       const twin = new InstancedMesh(
         crownGeometry(kit),
-        skipNear(new MeshLambertMaterial({ vertexColors: true }), near),
+        leafy(skipNear(new MeshLambertMaterial({ vertexColors: true }), near), false, true),
         source.count,
       );
       twin.instanceMatrix = source.instanceMatrix;
@@ -207,21 +280,23 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
       twin.castShadow = source.castShadow;
       twin.receiveShadow = source.receiveShadow;
       twin.boundingSphere = source.boundingSphere;
-      twin.customDepthMaterial = depth();
+      twin.customDepthMaterial = depth(true);
       twin.name = `crowns-${kit}`;
       twin.visible = false;
       entry.twin = twin;
     } else if (branchedKits.has(kit)) {
       // The kit itself is what the model city draws away from the camera: it skips the near ones.
       skipNear(entry.material, near);
+      if (needle) leafy(entry.material, true, false);
       entry.material.needsUpdate = true;
       source.customDepthMaterial = depth();
     }
     if (branchedKits.has(kit) && source.count > 0) {
-      const needle = kit === 'cone' || kit === 'cypress';
+      const leaved = !bare || needle;
+      const material = new MeshLambertMaterial({ vertexColors: true });
       const detail = new InstancedMesh(
-        branchedGeometry(kit, bare && !needle),
-        new MeshLambertMaterial({ vertexColors: true }),
+        branchedGeometry(kit, !leaved),
+        leaved ? leafy(material, needle, false) : material,
         source.count,
       );
       detail.count = 0;

@@ -1306,7 +1306,7 @@ const modelThemed = `
           sc *= mix(1.0, 0.85 + 0.15 * smoothstep(0.3, 0.6, fract(sy / 0.07)), 1.0 - smoothstep(0.012, 0.03, ay));
           base = mix(base, sc, leaf * nearD);
         } else {
-          // A lattice of thin uprights over the window (kōshi).
+          // A lattice of thin uprights over the window (kÅshi).
           float lu = fract((bx + 0.5 * ww) / 0.06);
           float slat = (1.0 - smoothstep(0.35, 0.35 + 1.5 * ax / 0.06, min(lu, 1.0 - lu))) * glazed;
           base = mix(base, sc, mix(slat, 0.55 * glazed, far));
@@ -1421,7 +1421,7 @@ const modelThemedGround = `
         base = mix(base, cfRgb(t10.y) * 0.7, pd);
         pane = 0.0;
       } else {
-        // Timber lattice fronts (kōshi) over the openings, a door in each unit.
+        // Timber lattice fronts (kÅshi) over the openings, a door in each unit.
         float nu = max(1.0, floor(runL / t8.x + 0.5)), uw = runL / nu;
         float ux = fract(runU / uw) * uw;
         float inO = smoothstep(0.25 - ax, 0.25 + ax, ux) * (1.0 - smoothstep(uw - 0.25 - ax, uw - 0.25 + ax, ux))
@@ -1757,6 +1757,44 @@ const [lightGreen, darkGreen] = [mapPalettes.light, mapPalettes.dark].map((palet
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 }) as [number, number];
 const darkBelow = 0.08;
+/** The model city's leaves on the trees that carry their seed (crowns.ts `leafy`), after `tree`'s
+ * `tl`, `rich` and `green`. Each tree takes a green on an axis from yellow-green through the
+ * palette's leaf green to blue-green, by its own hash and by a stand-sized noise, so neighbours
+ * differ and a wood has patches; conifers take a darker, bluer band. The crown is drawn as leaf
+ * clumps: cells about half a crown radius across, each lit as one dab by its direction from the
+ * crown's middle, lighter and yellower toward the sun, with a dark seam between clumps. The clumps
+ * fade out where a cell is a pixel or less, so far crowns do not crawl. */
+const modelLeaves = (p: Palette) => `{
+  float axis = clamp(0.5 * vCfTree.w + 0.75 * cfNoise(vCfTree.xz / 140.0) - 0.12, 0.0, 1.0);
+  vec3 leaf = CF_LEAF_NEEDLE == 1
+    ? mix(vec3(0.17, 0.33, 0.24), vec3(0.24, 0.42, 0.36), axis)
+    : axis < 0.5 ? mix(vec3(0.60, 0.70, 0.25), ${vec(p.tree)}, axis * 2.0)
+                 : mix(${vec(p.tree)}, vec3(0.22, 0.47, 0.37), axis * 2.0 - 1.0);
+  float cell = max(vCfSize.x, 0.5) * 0.32;
+  vec3 lp = (wp - vCfTree.xyz) / cell;
+  float gap;
+  vec4 clump = cfLeafCell(lp + vCfTree.w * 31.0, gap);
+  vec3 middle = vec3(0.0, vCfSize.y * 0.66 / cell, 0.0) + vCfTree.w * 31.0;
+  vec3 out_ = normalize(clump.xyz - middle + vec3(0.0, 0.35, 0.0));
+  // Each clump is a little dome: its normal leans from the crown's out toward the point's place
+  // on the dome, so a clump is lit on its sunward side and dark in the crevices round it.
+  vec3 bump = lp + vCfTree.w * 31.0 - clump.xyz;
+  float rim = smoothstep(0.25, 0.75, length(bump));
+  vec3 dab = normalize(0.35 * sw + 0.45 * out_ + 0.8 * normalize(bump + 1e-4) * rim);
+  float dabNdl = dot(normalize((viewMatrix * vec4(dab, 0.0)).xyz), styleSunView);
+  float detail = 1.0 - smoothstep(0.35, 0.9, length(fwidth(lp)));
+  ndl = mix(ndl, dabNdl, 0.75 * detail);
+  // A crown's own shadow is soft: the map's steps would stripe it.
+  shade = mix(shade, 1.0, 0.3 * detail);
+  // Sunlit clumps warm toward yellow, shaded ones cool toward blue-green, as painted foliage is.
+  float lit = smoothstep(-0.2, 0.7, dabNdl) * detail;
+  leaf *= mix(1.0, 0.9 + 0.2 * clump.w, detail);
+  leaf = mix(leaf * vec3(0.84, 0.96, 1.06), leaf * vec3(1.12, 1.07, 0.8), lit);
+  vec3 tone = leaf * (0.62 + 0.7 * tl);
+  base = mix(rich, mix(vec3(dot(tone, vec3(0.3333))), tone, 1.15), 0.85 * green);
+  base *= 1.0 - 0.2 * detail * rim * rim;
+}`;
+
 /** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
  * a little muted. Declares \`vec3 lawn\`. */
 const modelLawn = (p: Palette, meadow = '0.0') =>
@@ -2149,7 +2187,11 @@ export const looks: Record<DrawnStyle, Look> = {
          vec3 rich = mix(vec3(tl), diffuseColor.rgb, 1.45);
          // Greens lean to the palette's leaf green; autumn and blossom keep their own colour.
          float green = smoothstep(0.0, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
-         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;`,
+         #ifdef CF_LEAFY
+         ${modelLeaves(p)}
+         #else
+         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;
+         #endif`,
       building: modelBuilding,
     },
     shade: modelShade,
