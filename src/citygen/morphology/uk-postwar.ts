@@ -46,7 +46,10 @@ import type {
  *   deck-access maisonette blocks of three to five storeys on the ground left in the middle;
  * - high-rise superblocks ("towers in the park"): point blocks and slab blocks on a lattice along
  *   the superblock's long axis, set in communal green (the superblock is a park) and spaced by the
- *   daylight rule;
+ *   daylight rule; slabs 110 m long and, half of them (`turnShare`), turning a corner in an L
+ *   (TASK-568: Aylesbury's slabs run 100-200 m and join round corners);
+ * - square rows linked in pairs (`linkShare`) by a link block across the footpath at their far
+ *   ends, a court open to the road (TASK-568: Thamesmead's linked terraces);
  * - every close ends in a garage court: rows of lock-up garages facing its turning head;
  * - a parade of shops with flats above stands on the main road where the spine leaves it, behind a
  *   forecourt.
@@ -69,7 +72,12 @@ const TOWER_M: readonly [number, number] = [18, 22];
 /** Deck-access slabs about 10 m deep (Aylesbury's run 100-150 m long). */
 const SLAB_DEPTH_M = 10.5;
 const MAISONETTE_DEPTH_M = 11;
+/** Deck-access maisonette blocks up to this long (Thamesmead's and Aylesbury's low blocks
+ * 60-90 m). */
+const MAISONETTE_LENGTH_M = 72;
 const PARADE_DEPTH_M = 12;
+/** A link block between two rows: a house deep. */
+const LINK_DEPTH_M = 8;
 /** Ground kept open between an outline and the superblock's lot line. */
 const MARGIN: Record<Kind, number> = {
   house: 2,
@@ -161,7 +169,8 @@ export const ukPostwar: Morphology = {
     { key: 'highRiseShare', label: 'High-rise superblocks', min: 0, max: 1, step: 0.05 },
     { key: 'parkShare', label: 'Park', min: 0, max: 0.5, step: 0.05 },
     { key: 'towerShare', label: 'Towers among high-rise', min: 0, max: 1, step: 0.05 },
-    { key: 'slabLength', label: 'Slab length', min: 30, max: 160, step: 5, unit: ' m' },
+    { key: 'slabLength', label: 'Slab length', min: 30, max: 200, step: 5, unit: ' m' },
+    { key: 'turnShare', label: 'Blocks turning a corner (L)', min: 0, max: 1, step: 0.05 },
     {
       key: 'highRiseSpacing',
       label: 'High-rise spacing',
@@ -181,6 +190,7 @@ export const ukPostwar: Morphology = {
     { key: 'gableGap', label: 'Gable end from the road', min: 0.5, max: 6, step: 0.5, unit: ' m' },
     { key: 'squarePiece', label: 'Houses between steps (square rows)', min: 1, max: 8, step: 1 },
     { key: 'stagger', label: 'Stagger', min: 0, max: 4, step: 0.25, unit: ' m' },
+    { key: 'linkShare', label: 'Rows linked into courts', min: 0, max: 1, step: 0.05 },
     { key: 'maisonettes', label: 'Maisonette blocks', min: 0, max: 1, step: 1, toggle: true },
     { key: 'garageRow', label: 'Lock-ups a row up to (0 none)', min: 0, max: 14, step: 1 },
     { key: 'parade', label: 'Parade of shops', min: 0, max: 1, step: 1, toggle: true },
@@ -198,7 +208,8 @@ export const ukPostwar: Morphology = {
     highRiseShare: 0.25,
     parkShare: 0.15,
     towerShare: 0.4,
-    slabLength: 70,
+    slabLength: 110,
+    turnShare: 0.5,
     highRiseSpacing: 30,
     houseFrontage: 5.4,
     rowHouses: 12,
@@ -211,6 +222,7 @@ export const ukPostwar: Morphology = {
     gableGap: 1.5,
     squarePiece: 6,
     stagger: 1.5,
+    linkShare: 0.5,
     maisonettes: 1,
     garageRow: 8,
     parade: 1,
@@ -708,10 +720,9 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
   const garden = p.frontGarden!;
   const ROWS: StreetRole[] = ['cul-de-sac', 'local', 'collector'];
   let group = 0;
-  const row = (pieces: Point[][], houses: number, hd: number, rules: string[]) => {
-    const g = group;
+  const row = (pieces: Point[][], houses: number, hd: number, rules: string[], g = group) => {
     if (!pieces.every((r) => site.fits(r, MARGIN.house) && site.clear(r, 'house', g))) return false;
-    group++;
+    if (g === group) group++;
     for (const r of pieces)
       put(
         r,
@@ -776,6 +787,9 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
     for (let tier = 0; tier < 8; tier++) {
       let any = false;
       let k = 0;
+      // The rows of a tier, one group: a pair of them may be linked into a court (below).
+      const tierGroup = group++;
+      const placed: { k: number; s: number; hd: number; t1: number; shift: number }[] = [];
       for (let s = 4; s + HOUSE_DEPTH_M[1] + stagger <= f.length - 4; s += pitch, k++) {
         const hd = depthOf();
         // Alternate rows step in from the road, so that the gable ends do not line up.
@@ -794,11 +808,38 @@ function terraces(block: Block, p: Params, random: Random, site: Site<Kind>, put
               ? `Gable end ${fmt(t0)} from the road; rows ${fmt(pitch)} apart, fronts to footpaths`
               : `Rows ${fmt(pitch)} apart, square to the road, fronts to footpaths`,
           ];
-          if (row(pieces, houses, hd, rules)) {
+          if (row(pieces, houses, hd, rules, tierGroup)) {
+            const last = Math.ceil(houses / per) - 1;
+            placed.push({ k, s, hd, t1: t0 + houses * fw, shift: (last % 2) * stagger });
             any = true;
             break;
           }
         }
+      }
+      // Linked terraces: two neighbouring rows joined at their far ends by a link block across
+      // the footpath between them, a court open to the road (Thamesmead's linked rows).
+      for (let i = 0; i + 1 < placed.length; i++) {
+        const r0 = placed[i]!,
+          r1 = placed[i + 1]!;
+        if (r1.k !== r0.k + 1 || random.next() >= p.linkShare!) continue;
+        const t1 = Math.min(r0.t1, r1.t1);
+        const s0 = r0.s + r0.shift + r0.hd,
+          s1 = r1.s + r1.shift;
+        if (s1 - s0 < 4) continue;
+        const ring = f.rect(s0, s1, t1 - LINK_DEPTH_M, t1);
+        if (!site.fits(ring, MARGIN.house) || !site.clear(ring, 'house', tierGroup)) continue;
+        put(
+          ring,
+          'house',
+          'townhouse',
+          [
+            'Link block: two rows joined at their far ends round a court',
+            `${fmt(s1 - s0)} across the footpath, ${fmt(LINK_DEPTH_M)} deep`,
+          ],
+          tierGroup,
+          true,
+        );
+        i++;
       }
       if (!any && tier > 0) break;
     }
@@ -818,7 +859,7 @@ function highRise(
   if (!high && p.maisonettes !== 1) return;
   const box = orientedBox(plot.ring);
   const S = p.highRiseSpacing!;
-  const length = high ? p.slabLength! : Math.min(p.slabLength!, 48);
+  const length = high ? p.slabLength! : Math.min(p.slabLength!, MAISONETTE_LENGTH_M);
   const depth = high ? SLAB_DEPTH_M : MAISONETTE_DEPTH_M;
   const pu = length + (high ? 0.8 * S : 18),
     pv = depth + (high ? 0.8 * S : 18);
@@ -846,28 +887,58 @@ function highRise(
     ]);
     return true;
   };
+  /** A slab, or with `turnShare` of the time an L: a wing turning square at one end, joined to
+   * it at the deck (Aylesbury's and Thamesmead's blocks run on round corners). */
+  const ell = (c: Point, l: number, w: number, side: 1 | -1, end: 1 | -1): Point[] => {
+    const local = [
+      [-l / 2, -depth / 2],
+      [l / 2, -depth / 2],
+      [l / 2, depth / 2 + w],
+      [l / 2 - depth, depth / 2 + w],
+      [l / 2 - depth, depth / 2],
+      [-l / 2, depth / 2],
+    ];
+    const ring = local.map(([a, b]) => add(add(c, u, end * a!), v, side * b!));
+    return signedArea(ring) > 0 ? ring : ring.reverse();
+  };
   const trySlab = (c: Point) => {
     const kind: Kind = high ? 'slab' : 'maisonette';
+    const turn = random.next() < p.turnShare!;
+    const wing = random.uniform(0.3, 0.5) * length;
+    const first = random.next() < 0.5 ? 1 : -1;
+    const turns: [1 | -1, 1 | -1][] = [
+      [first, 1],
+      [first, -1],
+      [-first as 1 | -1, 1],
+      [-first as 1 | -1, -1],
+    ];
     for (const share of [1, 0.8, 0.6]) {
       const l = length * share;
       if (l < 24) break;
-      const ring = at(c, l, depth);
-      if (!site.fits(ring, MARGIN[kind]) || !site.clear(ring, kind)) continue;
-      put(
-        ring,
-        kind,
-        high ? 'slab' : 'apartments',
-        high
-          ? [
-              `Slab block, ${fmt(l)} × ${fmt(depth)}, deck access`,
-              `Along the superblock's long axis, ${fmt(0.8 * S)} from other slabs`,
-            ]
-          : [
-              `Deck-access maisonettes, ${fmt(l)} × ${fmt(depth)}`,
-              'On the ground the terraces leave',
-            ],
-      );
-      return true;
+      const shapes: [number, 1 | -1, 1 | -1][] = [
+        ...(turn ? turns.map(([sd, en]): [number, 1 | -1, 1 | -1] => [wing, sd, en]) : []),
+        [0, 1, 1],
+      ];
+      for (const [w, side, end] of shapes) {
+        const ring = w > 0 ? ell(c, l, w, side, end) : at(c, l, depth);
+        if (!site.fits(ring, MARGIN[kind]) || !site.clear(ring, kind)) continue;
+        const shape = w > 0 ? `an L: ${fmt(l)} and a ${fmt(w)} wing` : fmt(l);
+        put(
+          ring,
+          kind,
+          high ? 'slab' : 'apartments',
+          high
+            ? [
+                `Slab block, ${shape}, ${fmt(depth)} deep, deck access`,
+                `Along the superblock's long axis, ${fmt(0.8 * S)} from other slabs`,
+              ]
+            : [
+                `Deck-access maisonettes, ${shape}, ${fmt(depth)} deep`,
+                'On the ground the terraces leave',
+              ],
+        );
+        return true;
+      }
     }
     return false;
   };
