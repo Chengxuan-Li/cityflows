@@ -25,13 +25,17 @@ import {
  * `buildingThemes`; this folder imports no schema, tests/citygen/T570-themes.test.ts checks the
  * ids), written as `building:architecture`. */
 export type ThemeRule = (role: BuildingRole, params: Params) => string | undefined;
-const themeRules = new WeakMap<StyleTable, ThemeRule>();
+/** TASK-572: whether a building of `role` under `params` leaves its wall and roof colours and materials to the theme (a mapped tag wins over a theme's palette). */
+export type ThemeBare = (role: BuildingRole, params: Params) => boolean;
+const themeRules = new WeakMap<StyleTable, { rule: ThemeRule; bare?: ThemeBare | undefined }>();
 
 /** TASK-570: `table` with its morphology's theme rule (`ThemeRule`); `styleTags` writes it. */
-export function themed<T extends StyleTable>(table: T, rule: ThemeRule): T {
-  themeRules.set(table, rule);
+export function themed<T extends StyleTable>(table: T, rule: ThemeRule, bare?: ThemeBare): T {
+  themeRules.set(table, { rule, bare });
   return table;
 }
+
+const BARE_TAGS = ['building:material', 'building:colour', 'roof:material', 'roof:colour'];
 
 /** A value that writes no tag. */
 export const UNSET = '-';
@@ -98,8 +102,13 @@ export function styleTags(
   // TASK-570: the design theme, and a themed mansard's storeys (OSM counts them apart from
   // `building:levels`): one, two over six storeys or more (Paris's combles). No draws: the other
   // tags stay as they were.
-  const theme = themeRules.get(table)?.(building.role, params);
+  const themeRule = themeRules.get(table);
+  const theme = themeRule?.rule(building.role, params);
   if (theme) {
+    // The draws are made, so no other tag moves; the tags are dropped after.
+    if (themeRule!.bare?.(building.role, params))
+      for (let i = tags.length - 1; i >= 0; i--)
+        if (BARE_TAGS.includes(tags[i]![0])) tags.splice(i, 1);
     tags.push(['building:architecture', theme]);
     const shape = tags.find(([k]) => k === 'roof:shape')?.[1];
     if ((shape === 'mansard' || shape === 'gambrel') && !tags.some(([k]) => k === 'roof:levels'))

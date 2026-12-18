@@ -4,6 +4,7 @@ import { namer } from './network';
 import type { Point } from './geometry';
 import type { Context, Morphology, Network, NetworkStreet, StreetRole, Zoning } from './types';
 import { PARKING_PRESETS } from './parking-presets';
+import { themed } from './style';
 import { superblock } from './superblock';
 
 /**
@@ -303,3 +304,16 @@ export const grid: Morphology = {
     greenery: GREEN_FORMS.grid,
   },
 };
+
+// TASK-571/572: the Eixample preset (chamfered corners) draws Barcelona's theme, the US grid its own.
+themed(
+  grid.styles,
+  (role, p) =>
+    p.chamfer
+      ? ['apartments', 'shop', 'townhouse'].includes(role)
+        ? 'eixample'
+        : undefined
+      : 'us-grid',
+  // TASK-572: the Eixample's walls and roofs are the theme's; the US grid keeps its tags until its theme lands.
+  (role, p) => !!p.chamfer && ['apartments', 'shop', 'townhouse'].includes(role),
+);
