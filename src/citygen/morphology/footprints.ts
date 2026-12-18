@@ -2,9 +2,11 @@ import type { Random } from '../../geo/random';
 import {
   add,
   cleanRing,
+  clipConvex,
   contains,
   dist,
   dot,
+  isConvex,
   isSimple,
   left,
   lerp,
@@ -82,7 +84,11 @@ export function attached(
     const near = setback > 0 ? offsetLine(plot.front, setback) : plot.front;
     const far = t1 >= 0.97 ? null : offsetLine(plot.front, setback + depth);
     if (!near) return null;
-    ring = cleanRing(far ? [...near, ...far.reverse()] : [...near, plot.back[0]!]);
+    ring = cleanRing(far ? [...near, ...far.reverse()] : [...near, ...plot.back]);
+    // A corner trimmed where it meets the plots across its block (`parcels.ts`, TASK-566): the L
+    // within what is left of it.
+    if (plot.back.length > 1 && !valid(ring, plot) && isConvex(plot.ring))
+      ring = clipConvex(ring, plot.ring);
   } else {
     const f = plot.front.map((p, i) => lerp(p, plot.back![i]!, t0));
     const b = plot.back.map((p, i) => lerp(plot.front![i]!, p, t1));
