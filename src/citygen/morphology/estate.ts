@@ -8,11 +8,13 @@ import {
   cross,
   dist,
   dot,
+  inside,
   isSimple,
   left,
   minWidth,
   pointSegment,
   scale,
+  segmentDistance,
   signedArea,
   sub,
   unit,
@@ -251,6 +253,22 @@ export function cutRun(
   return [];
 }
 
+/** TASK-567: lengths for a run of `total` metres that fill it: as many slabs near `target` as
+ * fit, all one length within the least and most, `gap` apart; none where not even one fits. */
+export function fillRun(
+  total: number,
+  target: number,
+  [least, most]: readonly [number, number],
+  gap: number,
+): number[] {
+  if (total < least - 1e-6) return [];
+  let k = Math.max(1, Math.round((total + gap) / (target + gap)));
+  const l = () => (total - (k - 1) * gap) / k;
+  while (l() > most + 1e-6) k++;
+  while (k > 1 && l() < least - 1e-6) k--;
+  return Array.from({ length: k }, () => Math.min(most, l()));
+}
+
 /**
  * Slabs in east-west rows over a convex ground, the stack of rows centred north-south and each row
  * centred east-west; `keepOut` boxes (with their gaps) are left free. Each row's slabs are one
@@ -415,10 +433,30 @@ export interface EstateSpec {
   openings: number;
   /** Two estate roads crossing inside the loop, from the middle of each side: four courts. */
   cross?: boolean;
+  /** TASK-567: each grid line inside the area moved by up to this share of the pitch, drawn per
+   * line, so that the estates differ in size. */
+  vary?: number;
+  /** TASK-567: where the cross meets the loop, drawn per estate up to this share of the loop's
+   * side off its middle, so that the courts differ in size. */
+  crossShift?: number;
+  /** TASK-567: weights of each estate's access road, drawn per estate: the loop with two gates,
+   * a spur (a dead end in), a U (in and back out to the same street) or a road through. Unset:
+   * every estate a loop. */
+  access?: readonly [number, number, number, number];
 }
 
+export type Access = 'loop' | 'spur' | 'u' | 'through';
+const ACCESS: Access[] = ['loop', 'spur', 'u', 'through'];
+
 export interface Estate {
+  /** Its column and row in the grid. */
+  index: readonly [number, number];
   centre: Point;
+  /** The square between its grid lines' centres, and its lot lines (the streets' clearance in). */
+  cell: { x0: number; y0: number; x1: number; y1: number };
+  lot: { x0: number; y0: number; x1: number; y1: number };
+  /** Where the cross's two roads run (with `cross`): x of the north-south one, y of the other. */
+  cross: Point;
   /** The estate road's loop: its centreline's west, south, east and north. */
   loop: { x0: number; y0: number; x1: number; y1: number };
   /** Where the gates' spurs run (the main gate south, the service gate north). */
@@ -427,6 +465,11 @@ export interface Estate {
   /** Where the spurs leave the streets south and north: the near carriageway's centreline. */
   southStreet: number;
   northStreet: number;
+  /** TASK-567: the access road's form; its centrelines (the loop's ring closed, the others from a
+   * street's carriageway in); where its car park belongs. */
+  access: Access;
+  roads: Point[][];
+  hub: Point;
 }
 
 /** A grid line: where it runs, whether it is a corridor, and its carriageways' offsets. */
@@ -440,8 +483,10 @@ interface Line {
 
 function linesOf(ctx: Context, spec: EstateSpec): Line[] {
   const n = Math.max(1, Math.floor(ctx.sizeM / spec.pitch + 1e-6));
+  const random = ctx.random('lines');
   return Array.from({ length: n + 1 }, (_, k): Line => {
-    const at = (k - n / 2) * spec.pitch;
+    const shift = Math.round(spec.pitch * (spec.vary ?? 0) * random.uniform(-1, 1));
+    const at = (k - n / 2) * spec.pitch + (k > 0 && k < n ? shift : 0);
     const corridor = k % Math.max(1, Math.round(spec.every)) === 0;
     const m = corridor ? spec.median / 2 : 0;
     // At the area's edge only the inner carriageway is laid.
@@ -470,13 +515,11 @@ export function estates(ctx: Context, spec: EstateSpec): Estate[] {
   const lines = linesOf(ctx, spec);
   const n = lines.length - 1;
   const random = ctx.random('estates');
-  const half = spec.pitch / 2;
   // The gate on each west-east line, for each column: 25 m of the loop's side clear of its corners.
   const gates = lines.map(() => Array.from({ length: n }, () => random.uniform(-0.6, 0.6)));
   const out: Estate[] = [];
   for (let j = 0; j < n; j++)
     for (let i = 0; i < n; i++) {
-      const centre = { x: (i + 0.5 - n / 2) * spec.pitch, y: (j + 0.5 - n / 2) * spec.pitch };
       const west = lines[i]!,
         east = lines[i + 1]!,
         south = lines[j]!,
@@ -491,16 +534,139 @@ export function estates(ctx: Context, spec: EstateSpec): Estate[] {
       };
       const reach = Math.max(0, (loop.x1 - loop.x0) / 2 - 25);
       const mid = (loop.x0 + loop.x1) / 2;
+      const southGate = Math.round(mid + gates[j]![i]! * reach),
+        northGate = Math.round(mid + gates[j + 1]![i]! * reach);
+      // The cross off the middle by its own draw, kept 20 m from the gates and 40 m in from the
+      // loop's corners.
+      const shift = ctx.random(`cross:${i},${j}`);
+      const along = (lo: number, hi: number, avoid: number[]) => {
+        let c = Math.round(
+          (lo + hi) / 2 + (hi - lo) * (spec.crossShift ?? 0) * shift.uniform(-1, 1),
+        );
+        for (const g of avoid) if (Math.abs(c - g) < 20) c = c < g ? g - 20 : g + 20;
+        return Math.min(hi - 40, Math.max(lo + 40, c));
+      };
+      const cross = spec.crossShift
+        ? { x: along(loop.x0, loop.x1, [southGate, northGate]), y: along(loop.y0, loop.y1, []) }
+        : { x: mid, y: (loop.y0 + loop.y1) / 2 };
+      const lot = {
+        x0,
+        y0: south.at + reachOf(south, 1),
+        x1,
+        y1: north.at - reachOf(north, -1),
+      };
+      const southStreet = south.at + Math.max(...south.tracks),
+        northStreet = north.at + Math.min(...north.tracks);
+      const westStreet = west.at + Math.max(...west.tracks),
+        eastStreet = east.at + Math.min(...east.tracks);
+      // The access road, its own draw: from a side on a minor street where there is one.
+      const draw = ctx.random(`access:${i},${j}`);
+      const weights = spec.access ?? [1, 0, 0, 0];
+      let pick = draw.next() * weights.reduce((t, w) => t + w, 0);
+      const access = ACCESS.find((_, k) => (pick -= weights[k]!) < 0) ?? 'loop';
+      const sides = [
+        {
+          line: south,
+          vertical: false,
+          street: southStreet,
+          edge: lot.y0,
+          far: northStreet,
+          inward: 1,
+          lo: lot.x0,
+          hi: lot.x1,
+        },
+        {
+          line: north,
+          vertical: false,
+          street: northStreet,
+          edge: lot.y1,
+          far: southStreet,
+          inward: -1,
+          lo: lot.x0,
+          hi: lot.x1,
+        },
+        {
+          line: west,
+          vertical: true,
+          street: westStreet,
+          edge: lot.x0,
+          far: eastStreet,
+          inward: 1,
+          lo: lot.y0,
+          hi: lot.y1,
+        },
+        {
+          line: east,
+          vertical: true,
+          street: eastStreet,
+          edge: lot.x1,
+          far: westStreet,
+          inward: -1,
+          lo: lot.y0,
+          hi: lot.y1,
+        },
+      ];
+      const minor = sides.filter((d) => !d.line.corridor);
+      const side = (minor.length ? minor : sides)[Math.floor(draw.next() * (minor.length || 4))]!;
+      // A point at `a` along the side and `b` across it (from the street's carriageway in).
+      const P = (a: number, b: number): Point => (side.vertical ? { x: b, y: a } : { x: a, y: b });
+      const deep = Math.abs(side.far - side.street);
+      const f = draw.uniform(0.3, 0.7),
+        g = draw.uniform(0.4, 0.6),
+        w = Math.round(draw.uniform(70, 90)),
+        d = Math.round(draw.uniform(45, 65));
+      const inAt = (t: number) => Math.round(side.edge + side.inward * t);
+      let roads: Point[][];
+      let hub: Point;
+      if (access === 'spur') {
+        const a = Math.round(side.lo + 40 + (side.hi - side.lo - 80) * f);
+        const end = inAt(Math.max(50, g * deep));
+        roads = [[P(a, side.street), P(a, end)]];
+        hub = P(a, end);
+      } else if (access === 'u') {
+        const a = Math.round(side.lo + 30 + (side.hi - side.lo - 60 - w) * f);
+        roads = [[P(a, side.street), P(a, inAt(d)), P(a + w, inAt(d)), P(a + w, side.street)]];
+        hub = P(a + w / 2, inAt(d / 2));
+      } else if (access === 'through') {
+        const a = Math.round(side.lo + 40 + (side.hi - side.lo - 80) * f);
+        roads = [[P(a, side.street), P(a, side.far)]];
+        hub = P(a, (side.street + side.far) / 2);
+      } else {
+        roads = [
+          [
+            { x: loop.x0, y: loop.y0 },
+            { x: loop.x1, y: loop.y0 },
+            { x: loop.x1, y: loop.y1 },
+            { x: loop.x0, y: loop.y1 },
+            { x: loop.x0, y: loop.y0 },
+          ],
+          [
+            { x: southGate, y: southStreet },
+            { x: southGate, y: loop.y0 },
+          ],
+          [
+            { x: northGate, y: loop.y1 },
+            { x: northGate, y: northStreet },
+          ],
+        ];
+        hub = { x: northGate, y: loop.y1 };
+      }
       out.push({
-        centre,
+        index: [i, j],
+        centre: { x: (west.at + east.at) / 2, y: (south.at + north.at) / 2 },
+        cell: { x0: west.at, y0: south.at, x1: east.at, y1: north.at },
+        lot,
+        cross,
         loop,
-        southGate: Math.round(mid + gates[j]![i]! * reach),
-        northGate: Math.round(mid + gates[j + 1]![i]! * reach),
-        southStreet: south.at + Math.max(...south.tracks),
-        northStreet: north.at + Math.min(...north.tracks),
+        southGate,
+        northGate,
+        southStreet,
+        northStreet,
+        access,
+        roads,
+        hub,
       });
     }
-  void half;
   return out;
 }
 
@@ -549,13 +715,28 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
   // corridor, the median opens between them.
   const opened = new Map<Track, number[]>();
   for (const e of list) {
+    if (e.access !== 'loop') {
+      // A spur, a U or a road through: stops on the carriageways it leaves from.
+      for (const road of e.roads) {
+        // An end on a street: across a carriageway running the other way from its last piece.
+        for (const [q, r] of [
+          [road[0]!, road[1]!],
+          [road.at(-1)!, road.at(-2)!],
+        ] as const) {
+          const vertical = Math.abs(q.x - r.x) > 1e-6;
+          const t = trackAt(vertical, vertical ? q.x : q.y);
+          if (t) t.stops.push(vertical ? q.y : q.x);
+        }
+        streets.push({ role: spec.road, nodes: road.map((q) => at(q.x, q.y)), name: '' });
+      }
+      continue;
+    }
     const { x0, y0, x1, y1 } = e.loop;
     const road = name(' Garden Road');
     const s = at(e.southGate, y0),
       nGate = at(e.northGate, y1);
     // With the cross, the loop also stops where the cross meets it.
-    const cx = (x0 + x1) / 2,
-      cy = (y0 + y1) / 2;
+    const { x: cx, y: cy } = e.cross;
     const loopHalf = (x: number) => {
       const between = (g: number) => spec.cross && (cx - g) * (x - cx) > 0;
       return [
@@ -660,14 +841,13 @@ export function estateNetwork(ctx: Context, spec: EstateSpec, suffix: string): N
 }
 
 /** The estate a block lies in: the one whose square holds the block's face's middle. */
-export function estateOf(list: readonly Estate[], block: Block, pitch: number): Estate | null {
+export function estateOf(list: readonly Estate[], block: Block): Estate | null {
   const lot = block.lot ?? block.face;
   const b = boxOf(lot);
   const c = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
   return (
-    list.find(
-      (e) => Math.abs(c.x - e.centre.x) < pitch / 2 && Math.abs(c.y - e.centre.y) < pitch / 2,
-    ) ?? null
+    list.find((e) => c.x > e.cell.x0 && c.x < e.cell.x1 && c.y > e.cell.y0 && c.y < e.cell.y1) ??
+    null
   );
 }
 
@@ -726,6 +906,28 @@ export function placeNear(
   return null;
 }
 
+/** Whether two outlines of any shape or turn keep `gap` apart (TASK-567). */
+export function clearOf(a: readonly Point[], b: readonly Point[], gap: number): boolean {
+  const p = boxOf(a),
+    q = boxOf(b);
+  if (
+    p.maxX + gap <= q.minX ||
+    q.maxX + gap <= p.minX ||
+    p.maxY + gap <= q.minY ||
+    q.maxY + gap <= p.minY
+  )
+    return true;
+  if (inside(a[0]!, [...b]) || inside(b[0]!, [...a])) return false;
+  for (let i = 0; i < a.length; i++)
+    for (let j = 0; j < b.length; j++)
+      if (
+        segmentDistance(a[i]!, a[(i + 1) % a.length]!, b[j]!, b[(j + 1) % b.length]!) <
+        Math.max(gap - 1e-6, 1e-9)
+      )
+        return false;
+  return true;
+}
+
 /** Whether two axis-aligned rectangles keep `gap` apart along either axis. */
 export function apart(a: readonly Point[], b: readonly Point[], gap: number): boolean {
   const p = boxOf(a),
@@ -736,4 +938,184 @@ export function apart(a: readonly Point[], b: readonly Point[], gap: number): bo
     p.maxY + gap <= q.minY + 1e-6 ||
     q.maxY + gap <= p.minY + 1e-6
   );
+}
+
+/* ---------------------------------------------------------------------------------------------- */
+/* TASK-567: plans drawn once an estate, in frames turned with no angle computed. */
+
+/** A ring given in a frame's coordinates (s along `u`, t along `v`), counter-clockwise whatever
+ * the frame's handedness. */
+export function framed(
+  o: Point,
+  u: Point,
+  v: Point,
+  local: readonly (readonly [number, number])[],
+): Point[] {
+  const ring = local.map(([s, t]) => add(add(o, u, s), v, t));
+  return signedArea(ring) < 0 ? ring.reverse() : ring;
+}
+
+/**
+ * Building plans in a frame: `W` along s, `L` along t, wings `w` deep. A rectangle; an L (one wing
+ * along s, one along t); a U or Π (a base along s, two wings up along t); an H (two wings along t
+ * joined by a bar `b` deep across their middle).
+ */
+export function plan(
+  kind: 'rect' | 'L' | 'U' | 'H',
+  W: number,
+  L: number,
+  w: number,
+  b = w,
+): [number, number][] {
+  if (kind === 'L')
+    return [
+      [0, 0],
+      [W, 0],
+      [W, w],
+      [w, w],
+      [w, L],
+      [0, L],
+    ];
+  if (kind === 'U')
+    return [
+      [0, 0],
+      [W, 0],
+      [W, L],
+      [W - w, L],
+      [W - w, w],
+      [w, w],
+      [w, L],
+      [0, L],
+    ];
+  if (kind === 'H') {
+    const t1 = (L - b) / 2,
+      t2 = (L + b) / 2;
+    return [
+      [0, 0],
+      [w, 0],
+      [w, t1],
+      [W - w, t1],
+      [W - w, 0],
+      [W, 0],
+      [W, L],
+      [W - w, L],
+      [W - w, t2],
+      [w, t2],
+      [w, L],
+      [0, L],
+    ];
+  }
+  return [
+    [0, 0],
+    [W, 0],
+    [W, L],
+    [0, L],
+  ];
+}
+
+/** A direction turned off east by a slope (tan of the angle) drawn from `random`: within ±`most`,
+ * at least `least` where turned at all; unturned with chance `straight`. */
+export function turned(random: Random, straight: number, least: number, most: number): Point {
+  const keep = random.next() < straight;
+  const t = random.uniform(least, most) * (random.next() < 0.5 ? -1 : 1);
+  return keep ? EAST : unit({ x: 1, y: t });
+}
+
+const plans = new WeakMap<Context, Map<string, Draft[]>>();
+
+/** A plan made once a run (`ctx`) and key: the drafts of a whole estate, given to their plots by
+ * `onPlot`. */
+export function planOnce(ctx: Context, key: string, make: () => Draft[]): Draft[] {
+  let byKey = plans.get(ctx);
+  if (!byKey) plans.set(ctx, (byKey = new Map()));
+  let out = byKey.get(key);
+  if (!out) byKey.set(key, (out = make()));
+  return out;
+}
+
+/** The plan's drafts that lie inside the plot, as the plot's own. */
+export const onPlot = (drafts: readonly Draft[], plot: Plot): Draft[] =>
+  drafts.filter((d) => fits(d.ring, plot)).map((d) => ({ ...d, plot: plot.id }));
+
+export interface GroupRule {
+  /** Slab length, least and most. */
+  length: readonly [number, number];
+  depth: number;
+  /** Clear ground between the rows of a group (the sun spacing), and between groups (a yard). */
+  rowGap: number;
+  yard: readonly [number, number];
+  /** Weights of a group's size: 1, 2, 3, 4 rows. */
+  sizes: readonly number[];
+  /** Clear ground between two slabs of a row (the fire spacing). */
+  endGap: number;
+}
+
+/**
+ * Slabs in rows across a convex ground, the rows running along `u`: rows in groups (a group's
+ * rows `rowGap` apart, groups a yard apart), the stack centred across the ground; each row one or
+ * two slabs of a drawn length, set off along the row by its own draw (staggered). Each ring with
+ * its row's group and whether it is in the last row.
+ */
+export function groupRows(
+  ground: readonly Point[],
+  u: Point,
+  rule: GroupRule,
+  random: Random,
+): { ring: Point[]; group: number; last: boolean }[] {
+  const n = left(u);
+  const b0 = boxOf(ground);
+  const c = { x: (b0.minX + b0.maxX) / 2, y: (b0.minY + b0.maxY) / 2 };
+  const local = ground.map((p) => ({ x: dot(sub(p, c), u), y: dot(sub(p, c), n) }));
+  const b = boxOf(local);
+  const span = b.maxY - b.minY;
+  const rows: { t: number; group: number }[] = [];
+  const total = rule.sizes.reduce((s, w) => s + w, 0);
+  let t = 0;
+  for (let group = 0; t + rule.depth <= span; group++) {
+    let pick = random.next() * total,
+      size = 1;
+    for (const [k, w] of rule.sizes.entries())
+      if ((pick -= w) < 0) {
+        size = k + 1;
+        break;
+      }
+    for (let k = 0; k < size && t + rule.depth <= span; k++) {
+      rows.push({ t, group });
+      t += rule.depth + rule.rowGap;
+    }
+    t += random.uniform(rule.yard[0], rule.yard[1]) - rule.rowGap;
+  }
+  if (!rows.length) return [];
+  const used = rows.at(-1)!.t + rule.depth;
+  const out: { ring: Point[]; group: number; last: boolean }[] = [];
+  for (const [k, row] of rows.entries()) {
+    const y0 = b.minY + (span - used) / 2 + row.t,
+      y1 = y0 + rule.depth;
+    const s0 = spanAt(local, y0 + 1e-6),
+      s1 = spanAt(local, y1 - 1e-6);
+    if (!s0 || !s1) continue;
+    const lo = Math.max(s0[0], s1[0]),
+      hi = Math.min(s0[1], s1[1]);
+    const target = random.uniform(rule.length[0], rule.length[1]);
+    const two = random.next() < 0.7;
+    let count = two && hi - lo >= 2 * rule.length[0] + rule.endGap ? 2 : 1;
+    const l = Math.min(target, (hi - lo - (count - 1) * rule.endGap) / count);
+    if (l < rule.length[0] - 1e-6) continue;
+    const free = hi - lo - count * l - (count - 1) * rule.endGap;
+    let x = lo + free * random.uniform(0.15, 0.85);
+    for (; count > 0; count--) {
+      out.push({
+        ring: framed(
+          c,
+          u,
+          n,
+          plan('rect', l, rule.depth, 0).map(([s, q]) => [s + x, q + y0]),
+        ),
+        group: row.group,
+        last: k === rows.length - 1,
+      });
+      x += l + rule.endGap;
+    }
+  }
+  return out;
 }

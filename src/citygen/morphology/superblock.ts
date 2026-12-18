@@ -5,6 +5,7 @@ import {
   boxOf,
   cleanRing,
   clipConvex,
+  contains,
   dist,
   signedArea,
   left,
@@ -17,23 +18,29 @@ import {
   type Point,
 } from './geometry';
 import {
-  apart,
-  bandsAlong,
   box,
+  clearOf,
+  fillRun,
   estateNetwork,
   estateOf,
   estates,
   fits,
-  inset,
+  framed,
+  groupRows,
   isInner,
-  packRows,
+  onPlot,
+  plan,
+  planOnce,
   sideRole,
   STOREY_M,
+  turned,
+  type Estate,
   type EstateSpec,
 } from './estate';
 import { namer, ROLES } from './network';
 import type {
   Block,
+  BuildingRole,
   Context,
   Morphology,
   Network,
@@ -84,6 +91,8 @@ const microSpec = (ctx: Context): EstateSpec => ({
   slip: 0,
   openings: ctx.params.openings!,
   cross: true,
+  vary: ctx.params.vary!,
+  crossShift: 0.2,
 });
 
 /** A block's passatge: a narrow street through its middle (or into it, a dead end). */
@@ -408,135 +417,433 @@ function superillaDrafts(ctx: Context, plot: Plot, block: Block): Draft[] {
 /** The tallest slab, metres: the height the rows' sun spacing is measured from. */
 const slabHeight = () => superblock.styles.slab!.levels[1] * STOREY_M;
 
-function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
+const NORTH_DIR: Point = { x: 0, y: 1 };
+
+/**
+ * TASK-567: a microdistrict drawn whole, once (`planOnce`), each building then given to the plot
+ * it lies in. Read from Cheryomushki (fixtures/reference `moscow-cheryomushki`) and the Soviet
+ * norms:
+ *
+ * - The avenues' strip: an L-shaped block turning each corner (`cornerShare`), its arms 40-90 m;
+ *   along each side five-storey slabs, or a long nine- to fourteen-storey slab, or a U (Π) block
+ *   whose wings reach into the strip, drawn side by side; slabs 11-14 m deep, 15 m behind the lot
+ *   line, ends `blockGap` apart, clear of the entrances.
+ * - The courts: the cross off the middle (`crossShift`) so they differ in size; one a park, one the
+ *   school's (an H or Π school, SNiP 2.07.01-89's grounds round it), two of housing: five-storey
+ *   rows in groups of one to four (the sun spacing between rows of a group, a yard between groups),
+ *   each court's rows turned to its own direction (`turn`), the last row's slab the tall one;
+ *   a kindergarten (H or Π, two storeys) in its own corner of a court; garages and a boiler house.
+ */
+function microPlan(ctx: Context, e: Estate): Draft[] {
+  return planOnce(ctx, `micro:${e.centre.x},${e.centre.y}`, () => [
+    ...stripPlan(ctx, e),
+    ...courtsPlan(ctx, e),
+  ]);
+}
+
+/** The ring of buildings along the avenues. */
+function stripPlan(ctx: Context, e: Estate): Draft[] {
   const p = ctx.params;
-  const random = ctx.random(`footprint:${plot.id}`);
+  const random = ctx.random(`strip:${e.centre.x},${e.centre.y}`);
+  const S = 15;
+  const fire = p.blockGap!;
+  const r = ROLES[MICRO_ROAD].clearance;
+  const { lot, loop } = e;
+  const length = [Math.min(p.slabMin!, p.slabMax!), Math.max(p.slabMin!, p.slabMax!)] as const;
+  // The sides, counter-clockwise from the south-west corner: origin, along, inward, length, the
+  // strip's depth, the entrances along it.
+  const E = { x: 1, y: 0 },
+    W = { x: -1, y: 0 },
+    N = NORTH_DIR,
+    Sd = { x: 0, y: -1 };
+  const sides = [
+    {
+      o: { x: lot.x0, y: lot.y0 },
+      u: E,
+      v: N,
+      len: lot.x1 - lot.x0,
+      deep: loop.y0 - r - lot.y0,
+      gates: [e.southGate - lot.x0],
+    },
+    {
+      o: { x: lot.x1, y: lot.y0 },
+      u: N,
+      v: W,
+      len: lot.y1 - lot.y0,
+      deep: lot.x1 - loop.x1 - r,
+      gates: [] as number[],
+    },
+    {
+      o: { x: lot.x1, y: lot.y1 },
+      u: W,
+      v: Sd,
+      len: lot.x1 - lot.x0,
+      deep: lot.y1 - loop.y1 - r,
+      gates: [lot.x1 - e.northGate],
+    },
+    {
+      o: { x: lot.x0, y: lot.y1 },
+      u: Sd,
+      v: E,
+      len: lot.y1 - lot.y0,
+      deep: loop.x0 - r - lot.x0,
+      gates: [] as number[],
+    },
+  ];
+  const out: Draft[] = [];
+  const depthOf = () => Math.round(random.uniform(11, 14) * 2) / 2;
+  // Corner blocks: an L at the start of each side, its arms along this side and the one before.
+  const corners = sides.map((side, k) => {
+    const prev = sides[(k + 3) % 4]!;
+    const D = depthOf();
+    const has = random.next() < p.cornerShare!;
+    const a1 = Math.round(random.uniform(40, 90)),
+      a2 = Math.round(random.uniform(40, 90));
+    const tall = random.next() < 0.5;
+    if (!has || side.deep < S + D + 4 || prev.deep < S + D + 4) return null;
+    const A1 = Math.min(a1, side.len / 2 - S - fire),
+      A2 = Math.min(a2, prev.len / 2 - S - fire);
+    if (A1 < D + 20 || A2 < D + 20) return null;
+    out.push({
+      plot: -1,
+      ring: framed(
+        side.o,
+        side.u,
+        side.v,
+        plan('L', A1, A2, D).map(([s, t]) => [s + S, t + S]),
+      ),
+      role: tall ? 'apartments' : 'slab',
+      attached: false,
+      rules: [
+        "L-shaped block turning the avenues' corner",
+        `Arms ${fmt(A1)} and ${fmt(A2)}, ${fmt(D)} deep, ${fmt(S)} behind both lot lines`,
+      ],
+    });
+    return { A1, A2 };
+  });
+  for (const [k, side] of sides.entries()) {
+    const next = corners[(k + 1) % 4];
+    const here = corners[k];
+    const D = depthOf();
+    if (side.deep < S + D + 3) continue;
+    const from = here ? S + here.A1 + fire : S;
+    const to = side.len - (next ? S + next.A2 + fire : S + 14 + fire);
+    // The free runs between the entrances (their spurs and 12 m each side).
+    let runs: [number, number][] = [[from, to]];
+    for (const g of side.gates)
+      runs = runs.flatMap(([a, b]): [number, number][] =>
+        [
+          [a, Math.min(b, g - r - 12)] as [number, number],
+          [Math.max(a, g + r + 12), b] as [number, number],
+        ].filter(([x, y]) => y - x > 0),
+      );
+    const kind = random.next();
+    for (const [ri, [a, b]] of runs.entries()) {
+      let at = a;
+      // The shop (universam) by the main entrance, on the avenue, one storey.
+      if (k === 0 && ri === 1 && b - at >= 60) {
+        const l = Math.round(random.uniform(30, 42));
+        out.push({
+          plot: -1,
+          ring: framed(
+            side.o,
+            side.u,
+            side.v,
+            plan('rect', l, 20, 20).map(([s, t]) => [s + at, t + 8]),
+          ),
+          role: 'workshop',
+          attached: false,
+          rules: [
+            'Shop by the main entrance, on the avenue',
+            `${fmt(l)} × 20 m, one storey, 8 m behind the lot line`,
+          ],
+        });
+        at += l + fire;
+      }
+      // A U block (wings into the strip), or a long slab, at the start of the run; slabs after.
+      const wing = Math.min(24, side.deep - S - 4);
+      const uW = Math.round(random.uniform(70, 110));
+      if (kind < 0.3 && wing >= D + 8 && b - at >= uW) {
+        out.push({
+          plot: -1,
+          ring: framed(
+            side.o,
+            side.u,
+            side.v,
+            plan('U', uW, wing, D).map(([s, t]) => [s + at, t + S]),
+          ),
+          role: 'slab',
+          attached: false,
+          rules: [
+            'U (Π) block on the avenue, its wings into the strip',
+            `${fmt(uW)} × ${fmt(wing)}, ${fmt(D)} deep`,
+          ],
+        });
+        at += uW + fire;
+      } else if (kind < 0.55 && b - at >= 90) {
+        const l = Math.min(150, Math.round(random.uniform(90, 150)), b - at);
+        out.push({
+          plot: -1,
+          ring: framed(
+            side.o,
+            side.u,
+            side.v,
+            plan('rect', l, D, D).map(([s, t]) => [s + at, t + S]),
+          ),
+          role: 'apartments',
+          attached: false,
+          rules: [
+            'Long slab on the avenue',
+            `${fmt(l)} × ${fmt(D)}, ${fmt(S)} behind the lot line`,
+          ],
+        });
+        at += l + fire;
+      }
+      const lengths = fillRun(b - at, random.uniform(length[0], length[1]), length, fire);
+      for (const l of lengths) {
+        out.push({
+          plot: -1,
+          ring: framed(
+            side.o,
+            side.u,
+            side.v,
+            plan('rect', l, D, D).map(([s, t]) => [s + at, t + S]),
+          ),
+          role: 'slab',
+          attached: false,
+          rules: ['Slab lining the avenue, 15 m behind its lot line', `Ends ${fmt(fire)} apart`],
+        });
+        at += l + fire;
+      }
+    }
+  }
+  return out;
+}
+
+/** The four courts inside the loop: south-west, south-east, north-west, north-east. */
+function courtsOf(e: Estate) {
+  const r = ROLES[MICRO_ROAD].clearance;
+  const xs = [e.loop.x0 + r, e.cross.x - r, e.cross.x + r, e.loop.x1 - r];
+  const ys = [e.loop.y0 + r, e.cross.y - r, e.cross.y + r, e.loop.y1 - r];
+  return [0, 1, 2, 3].map((q) => ({
+    x0: xs[(q % 2) * 2]!,
+    x1: xs[(q % 2) * 2 + 1]!,
+    y0: ys[(q >> 1) * 2]!,
+    y1: ys[(q >> 1) * 2 + 1]!,
+  }));
+}
+
+/** A court's ground: 6 m in from its service roads, its corners cut clear of the lot's chamfer. */
+function courtGround(c: { x0: number; y0: number; x1: number; y1: number }, cut: number): Point[] {
+  const x0 = c.x0 + 6,
+    y0 = c.y0 + 6,
+    x1 = c.x1 - 6,
+    y1 = c.y1 - 6;
+  return [
+    { x: x0 + cut, y: y0 },
+    { x: x1 - cut, y: y0 },
+    { x: x1, y: y0 + cut },
+    { x: x1, y: y1 - cut },
+    { x: x1 - cut, y: y1 },
+    { x: x0 + cut, y: y1 },
+    { x: x0, y: y1 - cut },
+    { x: x0, y: y0 + cut },
+  ];
+}
+
+/** Which court is the school's (the largest: its grounds) and which the park (drawn among the
+ * rest), by their index in `courtsOf`. */
+function courtRoles(ctx: Context, e: Estate) {
+  const random = ctx.random(`courts:${e.centre.x},${e.centre.y}`);
+  const area = courtsOf(e).map((c) => (c.x1 - c.x0) * (c.y1 - c.y0));
+  const school = area.indexOf(Math.max(...area));
+  const park = (school + 1 + Math.floor(random.next() * 3)) % 4;
+  return { park, school };
+}
+
+function courtsPlan(ctx: Context, e: Estate): Draft[] {
+  const p = ctx.params;
   const fire = p.blockGap!;
   const sun = Math.max(fire, p.sunRatio! * slabHeight());
-  const length = [Math.min(p.slabMin!, p.slabMax!), Math.max(p.slabMin!, p.slabMax!)] as const;
-  if (!isInner(block, MICRO_ROAD))
-    return bandsAlong(
-      plot,
-      block,
+  const { park, school } = courtRoles(ctx, e);
+  const random = ctx.random(`courts-plan:${e.centre.x},${e.centre.y}`);
+  const cut = 12;
+  const out: Draft[] = [];
+  // A kindergarten in one housing court, a second in the school's court where it is large.
+  const housing = [0, 1, 2, 3].filter((q) => q !== park && q !== school);
+  const kgCourt = housing[Math.floor(random.next() * housing.length)]!;
+  for (const [q, c] of courtsOf(e).entries()) {
+    if (q === park) continue;
+    const ground = courtGround(c, cut);
+    const g = boxOf(ground);
+    const keep: Point[][] = [];
+    const add1 = (d: Draft) => {
+      out.push(d);
+      keep.push(d.ring);
+    };
+    const clear = (ring: Point[], gap: number) =>
+      contains(ground, ring) && keep.every((k) => clearOf(ring, k, gap));
+    if (q === school) {
+      // The school in its grounds: an H (two classroom wings and the hall between) or a Π.
+      const h = random.next() < 0.5;
+      const [W, L] = h ? [52, 66] : [72, 44];
+      const shape = h ? plan('H', W, L, 14, 12) : plan('U', W, L, 14);
+      const cx = (g.minX + g.maxX) / 2 + random.uniform(-0.15, 0.15) * (g.maxX - g.minX - W),
+        cy = (g.minY + g.maxY) / 2 + random.uniform(-0.15, 0.15) * (g.maxY - g.minY - L);
+      const flip = random.next() < 0.5;
+      const ring = framed(
+        { x: cx + (flip ? W / 2 : -W / 2), y: cy + (flip ? L / 2 : -L / 2) },
+        flip ? { x: -1, y: 0 } : { x: 1, y: 0 },
+        flip ? { x: 0, y: -1 } : NORTH_DIR,
+        shape,
+      );
+      if (contains(ground, ring))
+        add1({
+          plot: -1,
+          ring,
+          role: 'school',
+          attached: false,
+          rules: [
+            `The school in the middle of its court, its grounds round it`,
+            h
+              ? `H plan: two classroom wings ${fmt(L)} long and the hall between`
+              : `Π plan, ${fmt(W)} × ${fmt(L)}`,
+          ],
+        });
+    }
+    const large = (c.x1 - c.x0) * (c.y1 - c.y0) > 24_000;
+    if (q === kgCourt || (q === school && large)) {
+      // In the court's corner away from the school or the rows' start: its own fenced plot.
+      const h = random.next() < 0.5;
+      const [W, L] = h ? [36, 40] : [44, 30];
+      const shape = h ? plan('H', W, L, 11, 10) : plan('U', W, L, 11);
+      const east = random.next() < 0.5,
+        north = random.next() < 0.5;
+      const o = { x: east ? g.maxX - W : g.minX, y: north ? g.maxY - L : g.minY };
+      // Off the cut corner by its own size along one side.
+      const ring = framed(
+        add(o, east ? { x: 0, y: 0 } : { x: 0, y: 0 }),
+        { x: 1, y: 0 },
+        NORTH_DIR,
+        shape,
+      ).map((pt) => ({ x: pt.x + (east ? -cut : cut), y: pt.y }));
+      if (clear(ring, fire))
+        add1({
+          plot: -1,
+          ring,
+          role: 'school',
+          attached: false,
+          rules: [
+            'Kindergarten in its own corner of the court',
+            h ? 'H plan, two storeys' : 'Π plan, two storeys',
+          ],
+        });
+    }
+    if (q === school) continue;
+    // The rows: east-west or north-south, the court's own turn off them.
+    const turn = turned(random, 1 - p.turn!, 0.15, 0.45);
+    const u = random.next() < 0.5 ? turn : left(turn);
+    const depth = Math.round(random.uniform(11, 13) * 2) / 2;
+    const rows = groupRows(
+      ground,
+      u,
       {
-        roles: ['arterial', 'collector'],
-        setback: 15,
-        depth: p.slabDepth!,
-        length,
-        gap: fire,
-        endClear: 12,
-        role: 'slab',
-        turnCorners: true,
-        rules: ['Slab lining the avenue, 15 m behind its lot line', `Ends ${fmt(fire)} apart`],
+        length: [Math.min(p.slabMin!, p.slabMax!), Math.max(p.slabMin!, p.slabMax!) + 15],
+        depth,
+        rowGap: sun,
+        yard: [30, 46],
+        sizes: [0.15, 0.4, 0.3, 0.15],
+        endGap: fire,
       },
       random,
     );
-  const court = courtOf(ctx, block);
-  if (court === 'park') return [];
-  const ground = inset(
-    plot.ring,
-    plot.ring.map(() => 6),
-  );
-  if (!ground) return [];
-  const b = boxOf(ground);
-  const mid = { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
-  if (court === 'school') {
-    // The school in the middle of its court, the grounds round it (SNiP 2.07.01-89: 2-2.5 ha for
-    // 1,176 pupils, less in the 1960s plans); a kindergarten in a corner.
-    const out: Draft[] = [];
-    const school = box(mid.x - 35, mid.y - 9, mid.x + 35, mid.y + 9);
-    if (fits(school, plot))
-      out.push({
-        plot: plot.id,
-        ring: school,
-        role: 'school',
+    let tall = p.tallSlab === 1;
+    for (const row of rows) {
+      if (!clear(row.ring, 6)) continue;
+      const isTall = tall && row.last;
+      if (isTall) tall = false;
+      add1({
+        plot: -1,
+        ring: row.ring,
+        role: isTall ? 'apartments' : 'slab',
         attached: false,
-        rules: ['The school in the middle of its court, its grounds round it', '70 m × 18 m'],
+        rules: [
+          u.x === 1 || u.y === 1
+            ? 'Row of five-storey slabs'
+            : 'Row of slabs turned with its court',
+          isTall
+            ? 'The tall slab, in the last row so it shades no other'
+            : `Rows of a group ${fmt(sun)} apart: ${p.sunRatio} × the tallest slab's ${fmt(slabHeight())}`,
+          `Group ${row.group + 1} of the court; ends ${fmt(fire)} apart`,
+        ],
       });
-    const kindergarten = box(b.minX, b.minY, b.minX + 36, b.minY + 24);
-    if (fits(kindergarten, plot) && apart(kindergarten, school, fire))
-      out.push({
-        plot: plot.id,
-        ring: kindergarten,
-        role: 'school',
-        attached: false,
-        rules: ['Kindergarten in a corner of the school court', '36 m × 24 m'],
-      });
-    return out;
-  }
-  // A housing court: slabs in rows, the rows east-west (long sides south) or north-south (sun on
-  // both long sides, morning and evening), each court its own; the northernmost (or westernmost)
-  // slab is the tall one, so it shades no row; a row of garages in a corner.
-  const northSouth = random.next() < 0.5;
-  // Swapping x and y mirrors a ring, so its winding turns too.
-  const flip = (ring: readonly Point[]): Point[] =>
-    northSouth ? ring.map((q) => ({ x: q.y, y: q.x })).reverse() : [...ring];
-  const garages = northSouth
-    ? box(b.maxX - 6, b.minY, b.maxX, b.minY + 36)
-    : box(b.minX, b.minY, b.minX + 36, b.minY + 6);
-  const keepOut = [flip(garages)];
-  const rows = packRows(
-    flip(ground),
-    { length, depth: p.slabDepth!, rowGap: sun, endGap: fire },
-    random,
-    keepOut,
-  ).map(flip);
-  const out: Draft[] = [];
-  const kept = rows.filter((ring) => fits(ring, plot));
-  // The tall slab: the last row (north, or east where the rows run north-south).
-  const last = Math.max(...kept.map((r) => (northSouth ? boxOf(r).maxX : boxOf(r).maxY)));
-  let tall = p.tallSlab === 1;
-  for (const ring of kept) {
-    const top = (northSouth ? boxOf(ring).maxX : boxOf(ring).maxY) === last;
-    const isTall = tall && top;
-    if (isTall) tall = false;
-    out.push({
-      plot: plot.id,
-      ring,
-      role: isTall ? 'apartments' : 'slab',
-      attached: false,
-      rules: [
-        northSouth ? 'Long sides facing east and west' : 'Long side facing south',
-        isTall
-          ? 'The tall slab, in the last row so it shades no other'
-          : `Rows ${fmt(sun)} apart: ${p.sunRatio} × the tallest slab's ${fmt(slabHeight())}`,
-        `Ends ${fmt(fire)} apart; 6 m from the service road`,
+    }
+    // Garages along one side, a boiler house in a corner.
+    // Service buildings along the court's edges where they find room: one or two rows of
+    // garage boxes, the boiler house, a transformer substation.
+    const service: [number, number, BuildingRole, string, string][] = [
+      [
+        Math.round(random.uniform(30, 48)),
+        6,
+        'garage',
+        'A row of garage boxes at the edge of the court',
+        'One storey',
       ],
-    });
+      [
+        Math.round(random.uniform(24, 42)),
+        6,
+        'garage',
+        'A second row of garage boxes',
+        'One storey',
+      ],
+      [12, 9, 'workshop', "The court's boiler house", '12 m × 9 m, one storey'],
+      [6, 4.5, 'workshop', 'Transformer substation', '6 m × 4.5 m'],
+    ];
+    const at = [0.2, 0.8, 0.5, 0.35, 0.65];
+    const start = Math.floor(random.next() * 4);
+    for (const [k, [a, d, role, what, size]] of service.entries()) {
+      found: for (let side = 0; side < 4; side++)
+        for (const f of at) {
+          const e2 = (start + side + k) % 4;
+          const along = e2 % 2 === 0;
+          const span = along ? g.maxX - g.minX : g.maxY - g.minY;
+          const c = (along ? g.minX : g.minY) + f * span;
+          const ring = along
+            ? box(
+                c - a / 2,
+                e2 === 0 ? g.minY : g.maxY - d,
+                c + a / 2,
+                e2 === 0 ? g.minY + d : g.maxY,
+              )
+            : box(
+                e2 === 1 ? g.maxX - d : g.minX,
+                c - a / 2,
+                e2 === 1 ? g.maxX : g.minX + d,
+                c + a / 2,
+              );
+          if (!clear(ring, 6)) continue;
+          add1({ plot: -1, ring, role, attached: false, rules: [what, size] });
+          break found;
+        }
+    }
   }
-  if (fits(garages, plot) && out.every((d) => apart(d.ring, garages, 6)))
-    out.push({
-      plot: plot.id,
-      ring: garages,
-      role: 'garage',
-      attached: false,
-      rules: ['A row of garages in the corner of the court', '36 m × 6 m, one storey'],
-    });
-  // The court's boiler house (or substation) in the opposite corner.
-  const boiler = box(b.maxX - 12, b.maxY - 9, b.maxX, b.maxY);
-  if (fits(boiler, plot) && out.every((d) => apart(d.ring, boiler, 6)))
-    out.push({
-      plot: plot.id,
-      ring: boiler,
-      role: 'workshop',
-      attached: false,
-      rules: ["The court's boiler house or substation, in a corner", '12 m × 9 m, one storey'],
-    });
   return out;
+}
+
+function microFootprints(ctx: Context, plot: Plot, block: Block): Draft[] {
+  const e = estateOf(estates(ctx, microSpec(ctx)), block);
+  return e ? onPlot(microPlan(ctx, e), plot) : [];
 }
 
 /** What an inner court of a microdistrict holds: each microdistrict draws one court a park and
  * one the school, the others housing. */
 function courtOf(ctx: Context, block: Block): 'park' | 'school' | 'housing' {
-  const spec = microSpec(ctx);
-  const estate = estateOf(estates(ctx, spec), block, spec.pitch);
+  const estate = estateOf(estates(ctx, microSpec(ctx)), block);
   if (!estate) return 'housing';
   const c = boxOf(block.lot ?? block.face);
-  const q = (c.minX + c.maxX) / 2 > estate.centre.x ? 1 : 0;
-  const r = (c.minY + c.maxY) / 2 > estate.centre.y ? 2 : 0;
-  const random = ctx.random(`courts:${estate.centre.x},${estate.centre.y}`);
-  const park = Math.floor(random.next() * 4);
-  const school = (park + 1 + Math.floor(random.next() * 3)) % 4;
+  const q = (c.minX + c.maxX) / 2 > estate.cross.x ? 1 : 0;
+  const r = (c.minY + c.maxY) / 2 > estate.cross.y ? 2 : 0;
+  const { park, school } = courtRoles(ctx, estate);
   return q + r === park ? 'park' : q + r === school ? 'school' : 'housing';
 }
 
@@ -656,6 +963,21 @@ export const superblock: Morphology = {
       unit: ' m',
     },
     { key: 'sunRatio', label: 'Microdistrict: row spacing (× height)', min: 0, max: 3, step: 0.05 },
+    {
+      key: 'vary',
+      label: 'Microdistrict: sizes vary by',
+      min: 0,
+      max: 0.3,
+      step: 0.01,
+    },
+    {
+      key: 'cornerShare',
+      label: 'Microdistrict: L blocks at the corners',
+      min: 0,
+      max: 1,
+      step: 0.05,
+    },
+    { key: 'turn', label: 'Microdistrict: courts with turned rows', min: 0, max: 1, step: 0.05 },
   ],
   defaults: {
     variant: 0,
@@ -683,6 +1005,9 @@ export const superblock: Morphology = {
     slabMax: 65,
     blockGap: 18,
     sunRatio: 2,
+    vary: 0.15,
+    cornerShare: 0.75,
+    turn: 0.5,
   },
   presets: {
     'Superilla (Barcelona)': {},
