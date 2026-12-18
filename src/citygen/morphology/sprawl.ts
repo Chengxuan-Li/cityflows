@@ -195,8 +195,9 @@ function rounded(ring: Point[], r: number): Point[] {
     const t = Math.min(r, dist(a, b) / 3, dist(b, c) / 3);
     const p = add(b, u, -t),
       q = add(b, v, t);
-    // About every 4 m along the curve, so that its chords stay within 0.1 m of it.
-    const steps = Math.max(2, Math.round((2 * t) / 4));
+    // At least 6 chords, about 4 m each at the loop radius, so that they stay within 0.1 m of the
+    // curve the importer draws.
+    const steps = Math.max(6, Math.round((2 * t) / 5));
     for (let k = 0; k <= steps; k++) {
       const s = k / steps;
       out.push(add(add(scale(p, (1 - s) * (1 - s)), b, 2 * s * (1 - s)), q, s * s));

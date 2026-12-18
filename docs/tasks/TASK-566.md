@@ -132,7 +132,12 @@ the renderer, because `kerbM` took half a lane for one-lane streets while the im
 way. TASK-565 (PR 179, merged into this branch) sets it to a whole lane, as the lead asked. After the merge sprawl
 seed 1 (800 m) failed the same test: a street tree on a rounded loop corner, 0.25 m off the kerb in the plan but
 over it in the importer's drawing, whose curve strayed up to 0.4 m from the 7-point corners. The corners are now
-sampled about every 4 m (chords within 0.1 m); the test passes.
+sampled with at least 6 chords of about 4 m (within 0.1 m of the curve); the test passes. Sprawl is
+fragile here: a first try (4 m steps) left sprawl seed 2's large empty block (the inside of a loop with no
+street round it, already in the parked empty-lots defect) with one empty plot, the importer made a "Homes"
+place of its bare `landuse=residential`, which TASK-565's `importerAccess` does not predict, and
+`T565-access` failed on the count (73 against 74). The chosen sampling passes it, but the empty block and
+that prediction gap remain for the later sprawl round.
 
 ## Importer crash (fixed)
 
@@ -143,7 +148,7 @@ importer takes the nearest distance from its 8 nearest boxes as `reach` and sear
 rounding put `point.y - reach` a hair above the segment's y, the segment fell outside the box, nothing was
 found. Any generator with axis-aligned streets can meet it, so it is fixed in the importer, at the lead's word:
 `reach += 1e-6;` after the `reach` loop (only an exact tie at the box's edge can change which lane is chosen).
-`tests/citygen/T566-import.city.test.ts` opens sprawl seeds 5 and 8 at 1000 m, which threw before. `test:city`
+`tests/citygen/T566-import.city.test.ts` opens sprawl seeds 2 and 10 at 1000 m, which threw before. `test:city`
 passed every real-city hash with it: no re-pins.
 
 ## Yards

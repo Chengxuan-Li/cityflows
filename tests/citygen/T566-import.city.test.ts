@@ -3,11 +3,12 @@ import { generate, generatedXml } from '../../src/citygen/morphology/generate';
 import { importOsm } from '../../src/importers/osm';
 import { limit } from '../timeouts';
 
-// TASK-566: US sprawl seeds 5 and 8 (1000 m) each have a driveway's place exactly square to an
+// TASK-566: US sprawl seeds 2 and 10 (1000 m) each have a driveway's place exactly square to an
 // exactly horizontal lane; the importer's search box round it was exactly the nearest distance
-// wide, rounding left the lane out and the import threw. They open.
+// wide, rounding left the lane out and the import threw. They open. (Which seeds meet the tie moves with
+// the generator: re-find them with the fix taken out when sprawl changes.)
 
-test.each([5, 8])(
+test.each([2, 10])(
   'sprawl seed %i, a place square to an axis-aligned lane, imports',
   (seed) => {
     const g = generate({ morphology: 'sprawl', seed, styleSeed: 1, sizeM: 1000 });
