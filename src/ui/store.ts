@@ -611,22 +611,29 @@ export const useAppStore = create<AppState>((set, get, store) => {
       if (request.kind === 'page') request.cells?.prefetch();
       // Traffic cells, phase 4: a place whose archive has a base member opens with it, and its
       // tiles (buildings, land cover, the roadside car parks' exclusions) are read while its roads
-      // compile; the city is drawn once they are in.
+      // compile; the city is drawn once they are in. A place compiled by cell reads them once its
+      // workers run: their scripts came after the 121 tiles' requests on a slow network (10 Mbit/s:
+      // the cells 17.5 s, not 5).
       let tiles: Promise<void> | undefined;
+      let readTiles = () => {};
       const onPage =
         request.kind === 'page'
           ? await request.read((join) => {
-              const started = performance.now();
-              tiles = join()
-                .then(() =>
-                  performance.measure('cityflows:load-tiles', {
-                    start: started,
-                    end: performance.now(),
-                  }),
-                )
-                .then(() => {});
-              // Its failure surfaces where it is awaited.
-              tiles.catch(() => {});
+              readTiles = () => {
+                readTiles = () => {};
+                const started = performance.now();
+                tiles = join()
+                  .then(() =>
+                    performance.measure('cityflows:load-tiles', {
+                      start: started,
+                      end: performance.now(),
+                    }),
+                  )
+                  .then(() => {});
+                // Its failure surfaces where it is awaited.
+                tiles.catch(() => {});
+              };
+              if (!request.cells) readTiles();
             })
           : request.kind === 'project' &&
               openingDetail(Object.values(request.project.city.nodes).map(({ pos }) => pos))
@@ -652,8 +659,10 @@ export const useAppStore = create<AppState>((set, get, store) => {
                 deferWalk,
                 (done, total) =>
                   updateStage('roads', { detail: `${done} of ${total} cells`, done, total }),
+                () => readTiles(),
               )
             : undefined;
+        readTiles();
         const { city, validation } = byCells
           ? { city: source.city, validation: byCells }
           : compileOpened(source.city, deferWalk, detail && { detail });

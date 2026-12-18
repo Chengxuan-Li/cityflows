@@ -8,7 +8,7 @@ import {
   pointInPolygon,
   prepareRing,
 } from '../geo/polyline';
-import type { City, ParkingLayout, Road, WalkLink } from '../schema';
+import type { City, ParkingFacility, ParkingLayout, Road, WalkLink } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import Flatbush from 'flatbush';
@@ -422,18 +422,72 @@ export function safeStripRuns(
   return clear;
 }
 
+/** Traffic cells, phase 4: what `compileStrip` works out for a roadside facility, before it is
+ * numbered among the others: its curb lane, its polygon (none where the source maps its area) and
+ * its bays. Undefined where the road has no curb lane for it. */
+export interface StripLayout {
+  lane: number;
+  polygon?: Vec2[];
+  slots: Pick<CParkingSpace, 'positionM' | 'position' | 'heading' | 'widthM' | 'layout'>[];
+}
+
 export function compileStrip(
   city: City,
   compiled: CompiledCity,
   facility: CParking,
   paired?: ReadonlySet<string>,
+  layout = stripLayout(city, compiled, facility.source, facility.capacity, paired),
 ): void {
-  const source = facility.source.strip!;
-  const lane = curbLane(city, compiled, source.roadId, source.side, paired);
-  if (!lane) {
+  if (!layout) {
     facility.capacity = 0;
     return;
   }
+  const source = facility.source.strip!;
+  const strip: CStrip = {
+    id: facility.id,
+    road: compiled.lanes[layout.lane]!.road,
+    side: source.side,
+    fromM: source.fromM,
+    toM: source.toM,
+    widthM: stripWidth(source.layout),
+    layout: source.layout,
+    slots: [],
+    polygon: source.ring ?? layout.polygon!,
+  };
+  for (const slot of layout.slots) {
+    const idx = (compiled.parkingSpaces ??= []).length;
+    const space: CParkingSpace = {
+      idx,
+      parking: facility.idx,
+      lane: layout.lane,
+      positionM: slot.positionM,
+      position: slot.position,
+      heading: slot.heading,
+      widthM: slot.widthM,
+      lengthM: 5,
+      layout: slot.layout,
+      connector: -1,
+      manoeuvre: true,
+    };
+    compiled.parkingSpaces.push(space);
+    (facility.spaces ??= []).push(idx);
+    strip.slots.push(idx);
+  }
+  facility.capacity = strip.slots.length;
+  (compiled.strips ??= []).push(strip);
+}
+
+/** A roadside facility's `StripLayout` (`capacity` bays at most). */
+export function stripLayout(
+  city: City,
+  compiled: CompiledCity,
+  facility: Pick<ParkingFacility, 'strip'>,
+  capacity: number,
+  paired?: ReadonlySet<string>,
+): StripLayout | undefined {
+  const source = facility.strip!;
+  const lane = curbLane(city, compiled, source.roadId, source.side, paired);
+  if (!lane) return undefined;
   const road = city.roads[source.roadId]!;
   const cumulative = cumulativeLengths(road.centerline);
   const width = stripWidth(source.layout),
@@ -446,19 +500,15 @@ export function compileStrip(
     const heading = headingAtDistance(lane.polyline, lane.cumulative, s);
     return { x: p.x - Math.sin(heading) * offset, y: p.y + Math.cos(heading) * offset };
   };
-  const strip: CStrip = {
-    id: facility.id,
-    road: lane.road,
-    side: source.side,
-    fromM: source.fromM,
-    toM: source.toM,
-    widthM: width,
-    layout: source.layout,
+  const layout: StripLayout = {
+    lane: lane.idx,
+    ...(!source.ring && {
+      polygon: bandPolygon(road, lane, source.side, source.fromM, source.toM, width),
+    }),
     slots: [],
-    polygon: source.ring ?? bandPolygon(road, lane, source.side, source.fromM, source.toM, width),
   };
   const pitch = stripPitch(source.layout);
-  const count = Math.min(facility.capacity, Math.floor((source.toM - source.fromM + 1e-8) / pitch));
+  const count = Math.min(capacity, Math.floor((source.toM - source.fromM + 1e-8) / pitch));
   const inset = (source.toM - source.fromM - count * pitch) / 2;
   for (let i = 0; i < count; i++) {
     const station = source.fromM + inset + (i + 0.5) * pitch;
@@ -517,24 +567,13 @@ export function compileStrip(
     const shiftM = clearShift(VAN_BODY) ?? clearShift(CAR_BODY);
     if (shiftM === undefined) continue;
     position = { x: position.x + outward.x * shiftM, y: position.y + outward.y * shiftM };
-    const idx = (compiled.parkingSpaces ??= []).length;
-    const space: CParkingSpace = {
-      idx,
-      parking: facility.idx,
-      lane: lane.idx,
+    layout.slots.push({
       positionM,
       position,
       heading,
       widthM: source.layout === 'parallel' ? 2 : 2.5,
-      lengthM: 5,
       layout: source.layout,
-      connector: -1,
-      manoeuvre: true,
-    };
-    compiled.parkingSpaces.push(space);
-    (facility.spaces ??= []).push(idx);
-    strip.slots.push(idx);
+    });
   }
-  facility.capacity = strip.slots.length;
-  (compiled.strips ??= []).push(strip);
+  return layout;
 }

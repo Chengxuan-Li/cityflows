@@ -10,8 +10,9 @@ import {
   type CellContext,
   type CellNetwork,
 } from '../network/cell-compile';
-import { finishCompile } from '../network/compile';
-import type { CellWorkerReply, CellWorkerRequest } from './cell-worker';
+import { endFinish, startFinish, type CompiledNetwork, type ParkedWork } from '../network/compile';
+import type { CellWorkerParking, CellWorkerReply, CellWorkerRequest } from './cell-worker';
+import { parkedWork, parkingBasis, planParking, type ParkingResult } from '../network/cell-parking';
 import type { CompileOptions, CompileResult } from '../network';
 import { railPlatformWarnings } from '../network/trains';
 import { detailCentre } from '../network/detail';
@@ -177,15 +178,21 @@ export async function* openInWorker(
 const MAX_CELL_WORKERS = 12;
 
 /** Traffic cells, phase 4: the cells of `index`'s plan compiled in workers (`cell-worker.ts`), as
- * many as the computer has cores but one (the page's), up to `MAX_CELL_WORKERS`. Each takes a run
- * of cells by number (the partition's numbers run through the city, so a run is a compact area)
- * with about as many nodes as the others, and only the part of the city they read (`cellShare`):
- * the whole city in every worker passed the tab's heap. Each run in the order of `order`. */
-async function compileInCellWorkers(
+ * many as the computer has cores but one (the page's), up to `MAX_CELL_WORKERS`, then joined, and
+ * the parking they read (`network/cell-parking.ts`) worked out by the same workers. Each takes a
+ * run of cells by number (the partition's numbers run through the city, so a run is a compact
+ * area) with about as many nodes as the others, and only the part of the city they read
+ * (`cellShare`): the whole city in every worker passed the tab's heap. Each run in the order of
+ * `order`. For its parking a worker takes the facilities round its cells, and the cells of other
+ * runs they read from those workers, over a channel between the two; meanwhile the page works
+ * `meanwhile` on the joined network (the half of the finish that reads no parking). */
+async function compileInCellWorkers<T>(
   context: CellContext,
   order: readonly number[],
   progress: (done: number, total: number) => void,
-): Promise<CellNetwork[]> {
+  meanwhile: (network: CompiledNetwork) => T,
+  running: () => void,
+): Promise<{ result: T; parked: ParkedWork }> {
   const { plan, options } = context;
   const count = Math.max(
     1,
@@ -193,20 +200,25 @@ async function compileInCellWorkers(
   );
   const rank = new Int32Array(plan.count);
   order.forEach((cell, i) => (rank[cell] = i));
-  const runs: number[][] = Array.from({ length: count }, () => []);
+  const slices: number[][] = Array.from({ length: count }, () => []);
   const total = plan.cell.length;
   let nodes = 0;
   for (let cell = 0; cell < plan.count; cell++) {
-    runs[Math.min(count - 1, Math.floor((nodes / total) * count))]!.push(cell);
+    slices[Math.min(count - 1, Math.floor((nodes / total) * count))]!.push(cell);
     nodes += context.cellNodes[cell]!.length;
   }
+  const runs = slices.filter((run) => run.length);
   const cells = new Array<CellNetwork>(plan.count);
+  const extents = new Array<[number, number, number, number]>(plan.count);
+  const results: ParkingResult[] = [];
   const workers: Worker[] = [];
-  let done = 0;
+  let done = 0,
+    ready = 0;
+  let joined: () => void = () => {};
+  let parked: () => void = () => {};
   try {
-    await new Promise<void>((resolve, reject) => {
+    const failed = new Promise<never>((_, reject) => {
       for (const run of runs) {
-        if (!run.length) continue;
         run.sort((a, b) => rank[a]! - rank[b]!);
         const worker = new Worker(new URL('./cell-worker.ts', import.meta.url), {
           type: 'module',
@@ -214,10 +226,20 @@ async function compileInCellWorkers(
         workers.push(worker);
         worker.addEventListener('message', ({ data }: MessageEvent<CellWorkerReply>) => {
           if (data.type === 'error') return reject(new Error(data.message));
+          if (data.type === 'ready') {
+            if (++ready === runs.length) running();
+            return;
+          }
+          if (data.type === 'parked') {
+            results.push(data.result);
+            if (results.length === runs.length) parked();
+            return;
+          }
           const network = receiveCell(data);
           cells[network.cell] = network;
+          extents[network.cell] = data.extent;
           progress(++done, plan.count);
-          if (done === plan.count) resolve();
+          if (done === plan.count) joined();
         });
         worker.addEventListener('error', (event) =>
           reject(new Error(event.message || 'The roads could not be compiled')),
@@ -235,10 +257,57 @@ async function compileInCellWorkers(
         } satisfies CellWorkerRequest);
       }
     });
+    failed.catch(() => {});
+    await Promise.race([failed, new Promise<void>((resolve) => (joined = resolve))]);
+    const started = performance.now();
+    const network = joinCells(context, cells);
+    const basis = parkingBasis(context, network);
+    const plans = planParking(context, runs, extents);
+    // A channel between each two workers one of which sends the other cells.
+    const owner = new Int32Array(plan.count);
+    runs.forEach((run, w) => run.forEach((cell) => (owner[cell] = w)));
+    const ports = runs.map((): MessagePort[] => []);
+    const give = runs.map((): { port: number; cells: number[] }[] => []);
+    const channels = new Map<string, [number, number]>();
+    plans.forEach(({ cells: wanted }, w) => {
+      for (const cell of wanted) {
+        const from = owner[cell]!;
+        const key = `${Math.min(from, w)},${Math.max(from, w)}`;
+        let pair = channels.get(key);
+        if (!pair) {
+          const { port1, port2 } = new MessageChannel();
+          pair = [ports[from]!.push(port1) - 1, ports[w]!.push(port2) - 1];
+          if (from > w) pair.reverse();
+          channels.set(key, pair);
+        }
+        const port = from < w ? pair[0] : pair[1];
+        let list = give[from]!.find((entry) => entry.port === port);
+        if (!list) give[from]!.push((list = { port, cells: [] }));
+        list.cells.push(cell);
+      }
+    });
+    workers.forEach((worker, w) =>
+      worker.postMessage(
+        {
+          request: { ...basis, job: plans[w]!.job },
+          ports: ports[w]!,
+          give: give[w]!,
+          expect: plans[w]!.cells.length,
+        } satisfies CellWorkerParking,
+        ports[w]!,
+      ),
+    );
+    const ahead = performance.now();
+    const result = meanwhile(network);
+    performance.measure('cityflows:load-finish-ahead', { start: ahead, end: performance.now() });
+    const waited = performance.now();
+    await Promise.race([failed, new Promise<void>((resolve) => (parked = resolve))]);
+    performance.measure('cityflows:load-parking', { start: started, end: performance.now() });
+    performance.measure('cityflows:load-parking-wait', { start: waited, end: performance.now() });
+    return { result, parked: parkedWork(results) };
   } finally {
     for (const worker of workers) worker.terminate();
   }
-  return cells;
 }
 
 /** Traffic cells, phase 4: a place's city compiled a cell at a time by its cell plan
@@ -254,17 +323,26 @@ export async function compileByCellPlan(
   options: CompileOptions,
   deferWalk: (finish: () => void) => void,
   progress: (done: number, total: number) => void,
+  running: () => void = () => {},
 ): Promise<CompileResult | undefined> {
   const index = readCellIndex(await reader.index());
   if (!cityHash || index.city !== cityHash) return undefined;
   const order = cellOrder(index, options.detail ? detailCentre(options.detail) : { x: 0, y: 0 });
   const started = performance.now();
   const context = cellContext(city, index.plan, options);
-  const cells = await compileInCellWorkers(context, order, progress);
-  const joined = performance.now();
-  performance.measure('cityflows:load-cells', { start: started, end: joined });
-  const result = finishCompile(city, joinCells(context, cells), deferWalk, options);
-  performance.measure('cityflows:load-finish', { start: joined, end: performance.now() });
+  const { result: begun, parked } = await compileInCellWorkers(
+    context,
+    order,
+    (done, total) => {
+      progress(done, total);
+      if (done === total) performance.measure('cityflows:load-cells', { start: started });
+    },
+    (network) => startFinish(city, network, options),
+    running,
+  );
+  const finishing = performance.now();
+  const result = 'ok' in begun ? begun : endFinish(begun, deferWalk, parked);
+  performance.measure('cityflows:load-finish', { start: finishing, end: performance.now() });
   if (result.ok && result.compiled.rail)
     result.diagnostics.push(...railPlatformWarnings(result.compiled.rail));
   return result;

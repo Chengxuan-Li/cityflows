@@ -1,4 +1,4 @@
-import { compileRail } from './rail';
+import { compileRail, type RailGraph } from './rail';
 import { compileAirside } from './airside';
 import { compileTransit } from './transit';
 import {
@@ -47,12 +47,13 @@ import { compileWalk, compileWalkSteps, emptyWalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
 import { forgetParkingEgress } from './parking-egress';
-import { forgetDrivenSegments } from './strips';
-import { generateStalls } from './stalls';
-import { compileLotPaths } from './lot-paths';
+import { forgetDrivenSegments, type StripLayout } from './strips';
+import { generateStalls, lotAisles } from './stalls';
+import { compileLotPaths, type GivenCirculation } from './lot-paths';
 import { assignPocketZones } from './zones';
 import type {
   CConnector,
+  CLot,
   CLane,
   CMovement,
   CNode,
@@ -209,6 +210,21 @@ export interface CompiledNetwork {
   roads: CRoad[];
   lanes: CLane[];
   movements: CMovement[];
+}
+
+/** Traffic cells, phase 4: parking worked out apart from `finishCompile` (`./cell-parking`), which
+ * takes it in place of its own: lots by id (`placeStalls`, whole `lotGroups`), roadside
+ * facilities' layouts by id (`stripLayout`; null where the road has no curb lane for one) and
+ * lots' circulations. */
+export interface ParkedWork {
+  lots: ReadonlyMap<string, CLot>;
+  strips: ReadonlyMap<string, StripLayout | null>;
+  /** Lots' circulations, by id (`compileLotPaths`). */
+  circulations: ReadonlyMap<string, GivenCirculation>;
+  /** A place compiled by detail: its roads' references and its junctions' outlines simplified, by
+   * index (`simplifyLine`, as `endFinish` simplifies them). */
+  references?: ReadonlyMap<number, Vec2[]>;
+  outlines?: ReadonlyMap<number, Vec2[]>;
 }
 
 /** The city's nodes and roads in compiled order: their dense indices. */
@@ -791,7 +807,31 @@ export function finishCompile(
   network: CompiledNetwork,
   deferWalk?: (finish: () => void) => void,
   options: CompileOptions = {},
+  parked?: ParkedWork,
 ): CompileResult {
+  const started = startFinish(city, network, options);
+  return 'ok' in started ? started : endFinish(started, deferWalk, parked);
+}
+
+/** Traffic cells, phase 4: `finishCompile` halfway, before its parking steps. */
+export interface Finishing {
+  city: City;
+  options: CompileOptions;
+  compiled: CompiledCity;
+  diagnostics: Diagnostic[];
+  programs: Map<number, { program: SignalProgram; vehicles: boolean[] }>;
+  rail?: RailGraph;
+}
+
+/** Traffic cells, phase 4: the half of `finishCompile` that reads none of its parking steps (the
+ * zones, places, groups, signals, stops and rail), so a page runs it while workers place the
+ * parking (`./cell-parking`); the stops and the rail ahead of the parking, which reads neither
+ * of them nor writes what they read, and the rail kept aside until its place. */
+export function startFinish(
+  city: City,
+  network: CompiledNetwork,
+  options: CompileOptions = {},
+): Finishing | Extract<CompileResult, { ok: false }> {
   const { diagnostics, sourceNodes, sourceRoads, sourcePlaces, nodes, roads, lanes, movements } =
     network;
   // TASK-523: a large place keeps a corridor's surface only where a mini-roundabout reads it.
@@ -967,17 +1007,33 @@ export function finishCompile(
     });
   }
   warnAboutProvenance([...sourceNodes, ...sourceRoads, ...sourcePlaces], diagnostics);
+  // The stops read the lots' aisles (`./crossings`): the lots ahead of their bays, in their
+  // place, which `endFinish` fills.
+  if (Object.values(city.parking ?? {}).some((lot) => lot.kind === 'lot'))
+    compiled.lots = lotAisles(city);
+  populateStops(compiled, city);
+  const rail = city.rail ? compileRail(city, compiled) : undefined;
+  return { city, options, compiled, diagnostics, programs, ...(rail && { rail }) };
+}
+
+/** Traffic cells, phase 4: the rest of `finishCompile` after `startFinish`: the parking, airside,
+ * transit and the walk graph. */
+export function endFinish(
+  { city, options, compiled, diagnostics, programs, rail }: Finishing,
+  deferWalk?: (finish: () => void) => void,
+  parked?: ParkedWork,
+): CompileResult {
+  const { lanes, connectors, nodes, roads } = compiled;
   // Before the stops: a stop keeps clear of crossings, and lot aisles add none (`crossingDefault`).
   if (Object.values(city.parking ?? {}).some((lot) => lot.kind === 'lot'))
-    compiled.lots = generateStalls(city, compiled);
-  populateStops(compiled, city);
-  compileVisibleParking(city, compiled, centroid);
-  compileLotPaths(city, compiled, diagnostics);
+    compiled.lots = generateStalls(city, compiled, parked?.lots);
+  compileVisibleParking(city, compiled, centroid, parked?.strips);
+  compileLotPaths(city, compiled, diagnostics, parked?.circulations);
   compileBayDepartures(compiled);
   for (const lane of lanes)
     lane.connectors.sort((a, b) => connectors[a]!.positionM - connectors[b]!.positionM || a - b);
   warnAboutConnectivity(compiled, diagnostics);
-  if (city.rail) compiled.rail = compileRail(city, compiled);
+  if (rail) compiled.rail = rail;
   if (city.airport) compiled.airside = compileAirside(city.airport, city, compiled);
   if (city.transit) {
     const transit = compileTransit(city, city.transit, compiled, diagnostics);
@@ -988,11 +1044,13 @@ export function finishCompile(
     // without the vertices they do not bend at.
     const references = new Map<Vec2[], Vec2[]>();
     for (const road of roads) {
-      let reference = references.get(road.reference);
+      let reference = parked?.references?.get(road.idx) ?? references.get(road.reference);
       if (!reference) references.set(road.reference, (reference = simplifyLine(road.reference)));
       road.reference = reference;
     }
-    for (const node of nodes) node.outline = simplifyLine(node.outline, SIMPLIFY_M, true);
+    for (const node of nodes)
+      node.outline =
+        parked?.outlines?.get(node.idx) ?? simplifyLine(node.outline, SIMPLIFY_M, true);
     for (const strip of compiled.strips ?? [])
       strip.polygon = simplifyLine(strip.polygon, SIMPLIFY_M, true);
     // TASK-523: a corridor's surface is read again only for a mini-roundabout's circle; a large

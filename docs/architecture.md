@@ -5157,7 +5157,16 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   tagged), and posts each cell's network by structured clone with its nodes' `nodeExtras`. The writer refuses a plan unless the cells joined
   deep-equal the whole compile. `compile` is `compileNetwork` (the lane network: local but for the
   halo) then `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside,
-  walk: global).
+  walk: global). `finishCompile` is `startFinish` (zones, places, groups, signals, stop lines and
+  the rail, which read none of the parking steps; the stop lines read the lots' aisles alone,
+  `lotAisles`) then `endFinish` (parking, airside, transit, walk); its `parked` argument takes
+  parking worked out apart in place of its own (`ParkedWork`: lots' bays by id, `placeStalls` on
+  whole `lotGroups`; roadside layouts by id, `stripLayout`; lots' circulations, `compileLotPaths`'
+  `GivenCirculation`). After the cells the page's workers work out that parking
+  (`src/network/cell-parking.ts`): each the facilities round its cells, on its cells and those it
+  takes from the others over a channel between the two, joined by the whole city's numbering with
+  gaps (a read in a gap throws, and the facility is left to the page), with the grade profiles the
+  page packs for them; the page runs `startFinish` meanwhile. The result equals the whole compile.
 - Traffic cells, phase 4: a sharded place's `manifest.shards.base` (optional; archives written
   before it have none) names one more member, `tiles/base.json`, a tile document (`indices`,
   `features`, `parking`) with what the compile reads of the tiles' content: the waterway lines (a

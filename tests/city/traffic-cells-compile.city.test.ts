@@ -8,10 +8,22 @@ import {
   readCellIndex,
   readEncoded,
   receiveCell,
+  type CompiledCell,
 } from '../../src/network/cell-archive';
+import {
+  cellExtent,
+  cellPart,
+  parkedWork,
+  simplifiedLines,
+  parkingBasis,
+  parkingView,
+  planParking,
+  workParking,
+} from '../../src/network/cell-parking';
 import {
   cellContext,
   cellShare,
+  type CellContext,
   firstDifference,
   joinCells,
   type CellNetwork,
@@ -32,7 +44,8 @@ import { limit } from '../timeouts';
 
 /** The city compiled by cell as the page's workers do it (`ui/cell-worker.ts`): three runs of
  * cells by number, each worker given its share of the city written as JSON (`cellShare`), each
- * cell's network brought back by a structured clone, in `order`, then joined. */
+ * cell's network brought back by a structured clone, in `order`, then joined; then each worker's
+ * parking (`planParking`) on its own cells and those the others send it, by structured clone. */
 function asWorkers(
   city: City,
   plan: CellPlan,
@@ -42,17 +55,46 @@ function asWorkers(
 ) {
   const page = cellContext(city, plan, options);
   const cells: CellNetwork[] = [];
+  const extents: ReturnType<typeof cellExtent>[] = [];
+  const workers: { context: CellContext; own: Map<number, CompiledCell> }[] = [];
+  const runs: number[][] = [];
   for (let w = 0; w < 3; w++) {
     const run = order.filter((cell) => Math.floor((cell * 3) / plan.count) === w);
-    if (!run.length) continue;
     const share = cellShare(page, run);
     const tags = { used: false };
     const text = encodeJson(share.city, tags);
     const worker = cellContext(readEncoded<City>(text, tags.used), plan, options, share.at);
-    for (const cell of run) cells.push(receiveCell(structuredClone(compiledCell(worker, cell))));
+    const own = new Map<number, CompiledCell>();
+    for (const cell of run) {
+      const compiled = compiledCell(worker, cell);
+      own.set(cell, compiled);
+      extents[cell] = cellExtent(compiled.network);
+      cells.push(receiveCell(structuredClone(compiled)));
+    }
+    workers.push({ context: worker, own });
+    runs.push(run);
   }
-  return finishCompile(city, joinCells(page, cells), deferWalk, options);
+  const joined = joinCells(page, cells);
+  const basis = parkingBasis(page, joined);
+  const results = planParking(page, runs, extents).map(({ job, cells: wanted }, w) => {
+    const { context, own } = workers[w]!;
+    const sent = wanted.map((cell) => {
+      const from = workers.find((worker) => worker.own.has(cell))!;
+      const { network, extras } = from.own.get(cell)!;
+      return structuredClone(cellPart(from.context, network, extras));
+    });
+    const networks = [...own.values()].map(({ network }) => network);
+    const view = parkingView(context, networks, sent, structuredClone(basis));
+    const result = workParking(view.city, view.compiled, structuredClone(job));
+    if (options.detail) result.lines = simplifiedLines(networks);
+    return structuredClone(result);
+  });
+  outside.push(...results.flatMap((result) => result.outside));
+  return finishCompile(city, joined, deferWalk, options, parkedWork(results));
 }
+
+/** The lots and strips the last `asWorkers` left to the page. */
+const outside: string[] = [];
 
 const places = [
   'luebeck',
@@ -75,8 +117,15 @@ test.each(places)(
     expect(archive.plan.count).toBeGreaterThan(1);
     const index = readCellIndex(archive.index);
     const order = cellOrder(index, detail ? detailCentre(detail) : { x: 0, y: 0 });
+    outside.length = 0;
     const joined = asWorkers(city, index.plan, order, options);
     if (!joined.ok) throw new Error('No compile');
+    const facilities = Object.values(city.parking ?? {}).filter((f) => f.kind !== 'garage');
+    console.log(
+      `${place}: ${outside.length} of ${facilities.length} lots and strips left to the page`,
+    );
+    // The workers place nearly all (a read outside a worker's part leaves a facility to the page).
+    expect(outside.length).toBeLessThanOrEqual(Math.max(2, facilities.length * 0.02));
     expect(firstDifference(joined.compiled, whole.compiled)).toBeNull();
     expect(
       firstDifference(joined.compiled.nodes.map(nodeExtras), whole.compiled.nodes.map(nodeExtras)),
