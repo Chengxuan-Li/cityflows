@@ -156,11 +156,48 @@ At the first run, before the link rule, **gated** also failed (16/21, core junct
 [51.4, 121.4]). Slip roads made up most of Punggol's and Sengkang's junction nodes (Punggol 38 of
 62). With them left out, gated's range is [8.8, 50.9], and it passes as before.
 
+## Gate on main with 178, 180 and 182 (final)
+
+Main merged after PRs 178 (567), 180 (566) and 182 (568); `fingerprints.json` and `targets.json`
+re-measured with the v3 rule, keeping 568's `japanese/kyoto-machiya` target key. Presets are gated
+against their own targets where they have them.
+
+| Run | seed 1 | seed 2 |
+| --- | ------ | ------ |
+| medieval | 21/21 PASS | 20/21 PASS |
+| grid | 21/21 PASS | 21/21 PASS |
+| superblock | 19/21 PASS | 19/21 PASS |
+| haussmann | **20/21 FAIL (core)** | 20/21 PASS |
+| uk-terrace | 20/20 PASS | 19/20 PASS |
+| uk-postwar | 19/20 PASS | 19/20 PASS |
+| sprawl | 18/19 PASS | 18/19 PASS |
+| gated | 19/21 PASS | 18/21 PASS |
+| japanese | 18/19 PASS | 18/19 PASS |
+| japanese: Tokyo residential | 18/19 PASS | 18/19 PASS |
+| japanese: Kyoto machiya | **16/20 FAIL (core)** | 18/20 PASS |
+| uk-terrace: Leeds back-to-back | 18/20 PASS | 19/20 PASS |
+| superblock: Microdistrict | 18/21 FAIL (core) | 18/21 FAIL (core) |
+| grid: Eixample (Barcelona targets) | 19/21 PASS | 19/21 PASS |
+
+Sprawl passes again with 566's sprawl. Two runs drop below the gate only because of this change;
+their rules were not recalibrated:
+
+- **haussmann seed 1**: 161.1 junctions a km² against [93.5, 153.0]. On v2 targets the range was
+  [109.0, 173.8] and it passed 20/21. Paris 8e and 17e fell from 139 and 136 to 122 and 117 (their
+  boulevards' carriageways crossed by streets). `tests/citygen/T558-fingerprint.test.ts`
+  (haussmann seed 1) fails.
+- **Kyoto machiya seed 1**: 104 against [57.5, 89.9], and 16/20 (80 %). On v2 targets the range
+  was [67.1, 104.9] and it passed 17/20. Nishijin fell from 84 to 72 (Horikawa-dōri's
+  carriageways at three crossings). `tests/citygen/T559-fingerprint.city.test.ts` (Kyoto machiya,
+  seed 1) fails.
+
+Microdistrict fails on v2 targets as well (7.8 junctions a km² against [35.1, 54.8]); it is not
+this change's.
+
 ## Eixample preset
 
 - `grid.ts`'s `EIXAMPLE_PASSATGES` goes to 0.14, from 0.45. `EIXAMPLE_DEAD_ENDS` stays at 0.15.
-  The file belongs to 567, and the constants come with 567's PR 178; this is a one-line edit made
-  once 178 is in main. Measured on this branch merged with `task/567-estates`.
+  The file belongs to 567; this is a one-line edit (and its comment), made after 178 merged.
 - Gated against the Barcelona targets only:
   `gate.ts --only grid:Eixample --targets superblock --seeds 1,2`.
 
