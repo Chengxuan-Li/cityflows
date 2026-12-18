@@ -46,8 +46,10 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   clockS: 5,
   arterials: false,
   corridorQueues: true,
-  queuePenalties: 0.5,
+  queuePenalties: 0,
   exitShare: 1,
+  queueDischarge: 0.8,
+  exitBurstS: 60,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -62,7 +64,19 @@ export interface CellsCalibration {
   generic: { g0: number; a: number; b: number };
   /** By cell: accumulation breakpoints (ascending) and `g` at each. */
   g: Record<string, [n: number[], g: number[]]>;
+  /** The roads' discharge: what left a road while cars waited at its end in the reference runs,
+   * veh/h for the whole road (every road with enough such time, and the cut roads, those leading
+   * into another cell, that let out more than generic); a cell's exit road without an entry takes
+   * `generic`, veh/h a lane, by the control at its end. */
+  discharge?: { generic: [signal: number, other: number]; roads: number[]; vph: number[] };
 }
+
+/** How far down an exit's FIFO a step looks past records held for room (their way blocked). */
+const EXIT_SCAN = 32;
+
+/** Until a place has its exits fitted: the region's cut roads, veh/h a lane while cars waited at
+ * their end (bench/cells-fit.ts on its references, the roads' median). */
+export const GENERIC_EXIT_VPH: [signal: number, other: number] = [280, 280];
 
 /** Until a place has its fit: the region's reference at 100 % demand, through crossings at low
  * accumulation, took 1.45 times their free-flow time (bench/cells-trace.ts). */
@@ -204,14 +218,40 @@ export function createCellModel(
   const records: number[] = [];
   /** Records due out in the current tick, by due time. */
   const heap = new MinHeap();
-  // The exits' FIFOs, by exit key (the engine's: a road and the road it leads to, so the ways off
-  // a road discharge side by side, as its lanes do); the keys with cars, ascending; each exit's
-  // time in hand.
+  // The exits' FIFOs, by exit road (the road a record leaves its cell from: its ways on share the
+  // road's capacity); the roads with records waiting, ascending; each road's time in hand; and
+  // each waiting record's road and way on.
   const exits = new Map<number, number[]>();
   const active: number[] = [];
   const credit = new Map<number, number>();
+  /** Each exit road's time in hand when its FIFO last emptied, and the exits' clock then (it
+   * refills while nobody waits, up to `exitBurstS`). */
+  const bank = new Float64Array(compiled.roads.length).fill(Infinity);
+  const bankAtS = new Float64Array(compiled.roads.length);
+  let exitClockS = 0;
   const dischargeOf = new Float64Array(vehicleCount);
-  const waitRoad = new Float64Array(vehicleCount).fill(-1);
+  const waitRoad = new Int32Array(vehicleCount).fill(-1);
+  const waitNext = new Int32Array(vehicleCount).fill(-1);
+  /** Each road's time between two cars out of its cell while they queue at its end, and its
+   * fitted discharge for the queue tier (veh/h; a cell's road times `queueDischarge`, a corridor
+   * road's as fitted; 0 without one: the far field's queues keep their own). */
+  const exitS = new Float64Array(compiled.roads.length);
+  const dischargeVph = new Float64Array(compiled.roads.length);
+  {
+    const [signal, other] = calibration?.discharge?.generic ?? GENERIC_EXIT_VPH;
+    compiled.roads.forEach((road, r) => {
+      const control = compiled.nodes[road.to]?.control === 'signal' ? signal : other;
+      exitS[r] = 3600 / (control * Math.max(1, road.lanes.length));
+    });
+    const fitted = calibration?.discharge;
+    fitted?.roads.forEach((r, i) => {
+      exitS[r] = 3600 / fitted.vph[i]!;
+      dischargeVph[r] = fitted.vph[i]! * (tiers.cellOfRoad[r]! < 0 ? 1 : params.queueDischarge);
+    });
+    for (let r = 0; r < exitS.length; r++) exitS[r]! /= params.exitShare;
+  }
+  /** The ways on a front record found without room this step (`stepExits`). */
+  const blocked: number[] = [];
 
   function rank(value: number) {
     let low = 0;
@@ -266,6 +306,7 @@ export function createCellModel(
     waiting: waiting as Readonly<Uint8Array>,
     records: records as readonly number[],
     activeExits: active as readonly number[],
+    dischargeVph: dischargeVph as Readonly<Float64Array>,
     g,
     room: (c: number) => count[c]! < storage[c]!,
     /** The cell clock's tick at `timeS`: each cell's rate from its records now, till `timeS +
@@ -317,13 +358,15 @@ export function createCellModel(
       listed[id] = -1;
       if (waiting[id]) {
         waiting[id] = 0;
-        const key = waitRoad[id]!;
-        const queue = exits.get(key)!;
+        const road = waitRoad[id]!;
+        const queue = exits.get(road)!;
         queue.splice(queue.indexOf(id), 1);
         if (!queue.length) {
-          exits.delete(key);
-          active.splice(rank(key), 1);
-          credit.delete(key);
+          exits.delete(road);
+          active.splice(rank(road), 1);
+          bank[road] = credit.get(road)!;
+          bankAtS[road] = exitClockS;
+          credit.delete(road);
         }
       }
     },
@@ -337,36 +380,65 @@ export function createCellModel(
       }
       return out;
     },
-    /** A due record joins the FIFO of exit `key` (a non-negative integer), taking `dischargeS`
-     * of it at the front. */
-    wait(id: number, key: number, dischargeS: number) {
-      let queue = exits.get(key);
+    /** The time between two records out of their cells by `road` while they queue at its end. */
+    exitS: (road: number) => exitS[road]!,
+    /** A due record joins the FIFO at the end of its exit road `road`, to go on to road `next`,
+     * taking `dischargeS` of the road's time at the front. */
+    wait(id: number, road: number, next: number, dischargeS = exitS[road]!) {
+      let queue = exits.get(road);
       if (!queue) {
-        exits.set(key, (queue = []));
-        active.splice(rank(key), 0, key);
-        // An exit nobody waits at lets its first car straight on: the junction's own delay is in
-        // `g` (fitted on whole crossings), so only a queue at the exit waits for its capacity.
-        credit.set(key, dischargeS);
+        exits.set(road, (queue = []));
+        active.splice(rank(road), 0, road);
+        // An exit nobody waits at lets its first car straight on, and a burst of them while it has
+        // time in hand (`exitBurstS`, banked while nobody waits): the junction's own delay is in
+        // `g` (fitted on whole crossings), so only a queue beyond its capacity waits for it.
+        credit.set(
+          road,
+          Math.min(
+            Math.max(dischargeS, params.exitBurstS),
+            bank[road]! + exitClockS - bankAtS[road]!,
+          ),
+        );
       }
       queue.push(id);
       waiting[id] = 1;
-      waitRoad[id] = key;
+      waitRoad[id] = road;
+      waitNext[id] = next;
       dischargeOf[id] = dischargeS;
     },
-    /** Lets each exit's front records leave in key order while its capacity allows and `exit`
-     * takes them (false: the way on has no room, the FIFO waits). */
+    /** Lets each exit road's records leave in due order, in road order, while the road's capacity
+     * allows and `exit` takes them (false: the way on has no room; the records after it for the
+     * same way wait, those for other ways may pass, as in their own lanes). */
     stepExits(dtS: number, exit: (id: number) => boolean) {
-      for (const key of active.slice()) {
-        const queue = exits.get(key)!;
-        let inHand = Math.min(credit.get(key)! + dtS, dischargeOf[queue[0]!]!);
-        while (inHand >= dischargeOf[queue[0]!]! - 1e-9) {
-          const id = queue[0]!;
-          if (!exit(id)) break;
+      exitClockS += dtS;
+      for (const road of active.slice()) {
+        const queue = exits.get(road)!;
+        let inHand = Math.min(
+          credit.get(road)! + dtS,
+          Math.max(dischargeOf[queue[0]!]!, params.exitBurstS),
+        );
+        blocked.length = 0;
+        for (let i = 0; i < queue.length && i < EXIT_SCAN;) {
+          const id = queue[i]!;
+          if (inHand < dischargeOf[id]! - 1e-9) break;
+          if (blocked.includes(waitNext[id]!)) {
+            i++;
+            continue;
+          }
+          if (!exit(id)) {
+            blocked.push(waitNext[id]!);
+            i++;
+            continue;
+          }
           // `exit` took it out of its cell (`leave`), which dropped it from the FIFO.
           inHand -= dischargeOf[id]!;
-          if (!exits.has(key)) break;
+          if (!exits.has(road)) break;
         }
-        if (exits.has(key)) credit.set(key, inHand);
+        if (exits.has(road)) credit.set(road, inHand);
+        else {
+          bank[road] = inHand;
+          bankAtS[road] = exitClockS;
+        }
       }
     },
     hash(hash: number) {

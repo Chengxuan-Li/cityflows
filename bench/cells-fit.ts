@@ -3,7 +3,12 @@ import process from 'node:process';
 import { openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { simView } from '../src/host/sim-view';
-import { cellTiers, DEFAULT_CELL_PARAMS, type CellsCalibration } from '../src/sim/cells';
+import {
+  cellTiers,
+  DEFAULT_CELL_PARAMS,
+  GENERIC_EXIT_VPH,
+  type CellsCalibration,
+} from '../src/sim/cells';
 import { MESO_SPACING_M } from '../src/sim/meso';
 import { openBundled } from './bundled-cities';
 import { FROM_DEPARTURE, ROW, TO_ARRIVAL, ENDED_OTHERWISE } from './cells-trace';
@@ -19,11 +24,12 @@ import { FROM_DEPARTURE, ROW, TO_ARRIVAL, ENDED_OTHERWISE } from './cells-trace'
 // --per-bin; each bin's g is its time over its free-flow time (sums), made non-decreasing in the
 // accumulation (pooled adjacent violators). A cell with fewer than --min crossings keeps the
 // generic curve g0 x (1 + a x (n / storage)^b), fitted on all cells' crossings pooled by n over
-// the cell's storage (lane metres / 7.5).
+// the cell's storage (lane metres / 7.5). The exits' discharge: see below.
 // Usage:
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/cells-fit.ts --reference a.accuracy.json,b.accuracy.json [--place luebeck-region]
-//     [--bins 8] [--per-bin 60] [--min 400] [--min-ff 5] --out calibration.json
+//     [--bins 8] [--per-bin 60] [--min 400] [--min-ff 5] [--exit-queue 1] [--exit-bins 4]
+//     [--exit-quantile 1] [--generic-quantile 0.75] --out calibration.json
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -36,6 +42,10 @@ const maxBins = Number(option('bins') ?? 8);
 const perBin = Number(option('per-bin') ?? 60);
 const minCrossings = Number(option('min') ?? 400);
 const minFF = Number(option('min-ff') ?? 5);
+const exitQueue = Number(option('exit-queue') ?? 1);
+const exitBins = Number(option('exit-bins') ?? 4);
+const exitQuantile = Number(option('exit-quantile') ?? 1);
+const genericQuantile = Number(option('generic-quantile') ?? 0.75);
 const out = option('out');
 if (!files.length || !out) throw new Error('Usage: cells-fit.ts --reference <files> --out <file>');
 const log = (line: string) => console.info(line);
@@ -168,12 +178,84 @@ byCell.forEach((points, c) => {
   g[c] = [bins.map(([n]) => +n.toFixed(2)), values.map((v) => +v.toFixed(4))];
   fitted++;
 });
+// The roads' discharge: each road's flow (all its ways) in the 5-minute bins with at least
+// --exit-queue cars a lane stopped near its end on average (`queuesBy5Min`), over every reference.
+// A road with --exit-bins such bins lets out the --exit-quantile of those flows, and not less than
+// the most it let out in any bin (the cells' exits and the queue tier's roads). A cell's exit road
+// without, quiet (its flow was its demand, not what it can let out), takes the --generic-quantile
+// a lane of the cut roads with, by the control at its end, or the most it let out if more.
+const cut = new Uint8Array(compiled.roads.length);
+for (const m of compiled.movements) {
+  const from = compiled.lanes[m.fromLane]!.road;
+  if (tiers.cellOfRoad[from] !== tiers.cellOfRoad[compiled.lanes[m.toLane]!.road]) cut[from] = 1;
+}
+const lanesOf = (r: number) => Math.max(1, compiled.roads[r]!.lanes.length);
+const queuedFlows = new Map<number, number[]>();
+const peakFlow = new Float64Array(compiled.roads.length);
+for (const file of files) {
+  const accuracy = JSON.parse(readFileSync(file, 'utf8')) as {
+    passesBy5Min: Record<string, number[]>;
+    queuesBy5Min: Record<string, Record<string, number>>;
+  };
+  const keys = Object.keys(accuracy.passesBy5Min).sort((a, b) => +a - +b);
+  for (let k = 1; k < keys.length; k++) {
+    const before = accuracy.passesBy5Min[keys[k - 1]!]!;
+    const after = accuracy.passesBy5Min[keys[k]!]!;
+    const toVph = 3600 / ((+keys[k]! - +keys[k - 1]!) * 3600);
+    for (let r = 0; r < cut.length; r++)
+      peakFlow[r] = Math.max(peakFlow[r]!, (after[r]! - before[r]!) * toVph);
+    for (const [road, queued] of Object.entries(accuracy.queuesBy5Min[keys[k]!] ?? {})) {
+      const r = +road;
+      if (queued < exitQueue * lanesOf(r)) continue;
+      let flows = queuedFlows.get(r);
+      if (!flows) queuedFlows.set(r, (flows = []));
+      flows.push((after[r]! - before[r]!) * toVph);
+    }
+  }
+}
+const quantile = (values: number[], q: number) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted.length ? sorted[Math.round((sorted.length - 1) * q)]! : NaN;
+};
+const queuedRoads = [...queuedFlows.keys()].filter((r) => queuedFlows.get(r)!.length >= exitBins);
+const isSignal = (r: number) => compiled.nodes[compiled.roads[r]!.to]?.control === 'signal';
+const perLane = (signal: boolean) =>
+  queuedRoads.flatMap((r) =>
+    cut[r] && isSignal(r) === signal
+      ? [quantile(queuedFlows.get(r)!, exitQuantile) / lanesOf(r)]
+      : [],
+  );
+const exitGeneric: [number, number] = [
+  Math.round(quantile(perLane(true), genericQuantile) || GENERIC_EXIT_VPH[0]),
+  Math.round(quantile(perLane(false), genericQuantile) || GENERIC_EXIT_VPH[1]),
+];
+const exitRoads: number[] = [];
+const exitVph: number[] = [];
+for (let r = 0; r < cut.length; r++) {
+  const flows = queuedFlows.get(r);
+  const queued = flows !== undefined && flows.length >= exitBins;
+  if (!queued && !cut[r]) continue;
+  const own = queued
+    ? quantile(flows, exitQuantile)
+    : exitGeneric[isSignal(r) ? 0 : 1] * lanesOf(r);
+  const vph = Math.round(Math.max(own, peakFlow[r]!));
+  // (A quiet exit at its generic capacity needs no entry.)
+  if (!queued && vph === Math.round(own)) continue;
+  exitRoads.push(r);
+  exitVph.push(vph);
+}
+let cutRoads = 0;
+for (const c of cut) cutRoads += c;
+log(
+  `discharge: ${queuedRoads.length} roads (${queuedRoads.filter((r) => cut[r]).length} of ${cutRoads} cut roads) with ${exitBins}+ bins at ${exitQueue}+ cars a lane queued, ${exitRoads.length} entries; generic a lane ${JSON.stringify(exitGeneric)} (signal, other)`,
+);
 const calibration: CellsCalibration = {
   laneKm: DEFAULT_CELL_PARAMS.laneKm,
   cells: tiers.cellCount,
   roads: compiled.roads.length,
   generic,
   g,
+  discharge: { generic: exitGeneric, roads: exitRoads, vph: exitVph },
 };
 const json = JSON.stringify(calibration);
 writeFileSync(out, json);

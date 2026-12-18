@@ -456,7 +456,14 @@ function createRun({
       cells = createCellModel(compiled, vehicles.count, tiers, cellParams, cellsCalibration);
       cells.tick(time());
       const queueRoads = Uint8Array.from(tiers.tier, (t) => Number(t === QUEUE));
-      return createFarField(compiled, vehicles.count, focus, farFieldCapacity, queueRoads);
+      return createFarField(
+        compiled,
+        vehicles.count,
+        focus,
+        farFieldCapacity,
+        queueRoads,
+        cellParams.queueDischarge ? cells.dischargeVph : undefined,
+      );
     }
     return params.farField === 'meso' && focus
       ? createFarField(compiled, vehicles.count, focus, farFieldCapacity)
@@ -2235,11 +2242,7 @@ function createRun({
       const route = vehicles.route[id]!;
       const end = model.endStep[id]!;
       const road = route.roads[end]!;
-      model.wait(
-        id,
-        road * compiled.roads.length + route.roads[end + 1]!,
-        farField!.dischargeS(route.movements[end]!) / cellParams.exitShare,
-      );
+      model.wait(id, road, route.roads[end + 1]!);
     }
     model.stepExits(dtS, (id) =>
       leaveCell(id, vehicles.route[id]!.roads[model.endStep[id]!]!, timeS),

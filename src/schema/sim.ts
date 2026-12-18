@@ -25,8 +25,16 @@ export interface CellParams {
    * a cell waits on top of its free-flow time (1: as the far field's queues; 0: its free-flow
    * time and the junction's discharge only). */
   queuePenalties: number;
-  /** A cell exit's capacity: the far field's discharge for the movement times this. */
+  /** A cell exit road's capacity: its fitted discharge (the calibration's exits, else a generic
+   * one a lane) times this. */
   exitShare: number;
+  /** The queue tier's roads discharge at their fitted rate where the calibration has one, a
+   * cell's road (not the corridor's) at this share of it (0: the far field's, by movement class,
+   * on every road). */
+  queueDischarge: number;
+  /** Seconds of an exit road's capacity it banks while nobody waits there, to let a burst of
+   * records straight on (0: one car). */
+  exitBurstS: number;
 }
 
 export interface SimParams {

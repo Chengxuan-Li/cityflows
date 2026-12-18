@@ -122,6 +122,10 @@ export function createFarField(
   capacity?: Record<string, number>,
   /** The far roads, when another rule marks them (traffic cells: the queue tier). */
   far = farRoads(compiled, focus),
+  /** Traffic cells: a road's fitted discharge, veh/h for the whole road (0: none), in place of the
+   * movement class's and `capacity`'s: its queue is one FIFO (`meso.ts`), so each car takes the
+   * road's time whichever way it goes on. */
+  roadVph?: Float64Array,
 ): FarField {
   const roadVps = compiled.roads.map((road) => capacity?.[road.id] ?? 0);
   const queues = createMesoQueues(
@@ -155,6 +159,8 @@ export function createFarField(
       const from = compiled.lanes[m.fromLane]!.road;
       const lanes =
         ways.get(from * compiled.roads.length + compiled.lanes[m.toLane]!.road)?.size ?? 1;
+      const fitted = roadVph?.[from];
+      if (fitted) return 3600 / fitted;
       const kind = dischargeClass(compiled, movement);
       const share = kind === 'signal' ? SIGNAL_GREEN_SHARE : 1;
       return 1 / (Math.max(DISCHARGE_VPS[kind] * share, roadVps[from]!) * lanes);
