@@ -1,6 +1,7 @@
 import { GREEN_FORMS } from './greenery-species';
 import { PARKING_PRESETS } from './parking-presets';
 import { pseudoAngle } from '../streets';
+import type { Random } from '../../geo/random';
 import { bodies, onEdge } from './bodies';
 import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
@@ -8,6 +9,7 @@ import {
   cleanRing,
   contains,
   dist,
+  dot,
   inside,
   left,
   minWidth,
@@ -184,6 +186,8 @@ function streets(ctx: Context): Network {
   // the same boulevard for their rows share one fabric, so their cross streets run on across it.
   const lines: Line[] = [...fixed];
   const fabrics = new Map<number, Layout>();
+  // Their own stream, so that the fabric is the same with them or without.
+  const links = ctx.random('connectors');
   const rule = (u: Point): FabricRule => ({
     u,
     rowSpacing: p.blockDepth!,
@@ -222,6 +226,8 @@ function streets(ctx: Context): Network {
       fabrics.set(street, fabric);
     }
     lines.push(...fillPatch(patch.ring, rule(fabric.u), fabric));
+    if (p.connectors! > 0)
+      lines.push(...connectors(patch.ring, rule(fabric.u), fabric, p.connectors!, links, name));
   }
 
   const graph = planarize(lines, 0.5);
@@ -267,6 +273,86 @@ function streets(ctx: Context): Network {
     }
   }
   return network;
+}
+
+/** Connectors keep this far from a cross street where they meet a row. */
+const CONNECTOR_CLEAR_M = 30;
+
+/**
+ * Short angled streets across the fabric's bands (TASK-568): the passages and older lanes the
+ * percements left (rue de Miromesnil's and rue de la Bienfaisance's turns in the 8e, the angled
+ * streets of the Batignolles in the 17e) that break the grid of rows and cross streets. Each band
+ * of the patch, the open ones at its edges too, takes about `share` of a street a cross-street
+ * spacing of its length: one leaving a row (or the patch's edge) and reaching the next row (or
+ * the edge) 35-45° off the cross streets, running on over the next band a third of the time. It
+ * keeps `CONNECTOR_CLEAR_M` from the band's cross streets and from the others where it meets a row.
+ */
+function connectors(
+  poly: Point[],
+  rule: FabricRule,
+  fabric: Layout,
+  share: number,
+  random: Random,
+  name: (suffix: string) => string,
+): Line[] {
+  const u = fabric.u,
+    v = left(u);
+  const us = poly.map((q) => dot(q, u)),
+    vs = poly.map((q) => dot(q, v));
+  const u0 = Math.min(...us),
+    u1 = Math.max(...us);
+  const v0 = Math.min(...vs),
+    v1 = Math.max(...vs);
+  const at = (a: number, b: number) => add({ x: u.x * a, y: u.y * a }, v, b);
+  const cs = rule.crossSpacing;
+  // Band k lies between bands[k] and bands[k + 1]; the first and last are open to the patch's
+  // edge, which a street there runs to (a row beyond the patch stands in for it).
+  const rows = fabric.rows;
+  const depth = rule.rowSpacing;
+  const bands = [
+    Math.min(v0, (rows[0] ?? v1) - depth),
+    ...rows,
+    Math.max(v1, (rows.at(-1) ?? v0) + depth),
+  ];
+  /** Where a band's cross streets meet the line `b`, and the connectors already there. */
+  const taken = new Map<number, number[]>();
+  const clearOf = (k: number, a: number, b: number) => {
+    const lo = bands[k]!,
+      hi = bands[k + 1]!;
+    const at0 = fabric.offsets[k]! + fabric.skew * (b - (lo + hi) / 2);
+    const r = (((a - at0) % cs) + cs) % cs;
+    const others = taken.get(b) ?? [];
+    return Math.min(r, cs - r, ...others.map((o) => Math.abs(o - a)));
+  };
+  const out: Line[] = [];
+  for (let k = 0; k + 1 < bands.length; k++) {
+    if (bands[k + 1]! <= v0 || bands[k]! >= v1) continue;
+    const count = Math.floor((share * (u1 - u0)) / cs + random.next());
+    for (let c = 0; c < count; c++) {
+      const runs = random.next() < 1 / 3 ? 1 : 0;
+      const sign = random.next() < 0.5 ? 1 : -1;
+      let a = random.uniform(u0, u1);
+      const title = `Rue ${name('')}`;
+      const pieces: [Point, Point][] = [];
+      const ends: [number, number][] = [];
+      for (let j = k; j <= Math.min(k + runs, bands.length - 2); j++) {
+        const lo = bands[j]!,
+          hi = bands[j + 1]!;
+        const run = sign * random.uniform(0.7, 1) * (hi - lo);
+        if (clearOf(j, a, lo) < CONNECTOR_CLEAR_M || clearOf(j, a + run, hi) < CONNECTOR_CLEAR_M)
+          break;
+        // Inside the patch in one piece, or it would leave a scrap by the patch's edge.
+        const clipped = clipSegment(poly, at(a, lo), at(a + run, hi));
+        if (clipped.length !== 1 || dist(clipped[0]![0], clipped[0]![1]) < 30) break;
+        pieces.push(clipped[0]!);
+        ends.push([lo, a], [hi, a + run]);
+        a += run;
+      }
+      for (const [b, x] of ends) taken.set(b, [...(taken.get(b) ?? []), x]);
+      for (const [q, r] of pieces) out.push({ points: [q, r], role: rule.cross.role, name: title });
+    }
+  }
+  return out;
 }
 
 /** A plot whose back has shrunk to under a quarter of its front: one of a fan inside a bend. */
@@ -430,6 +516,7 @@ export const haussmann: Morphology = {
     { key: 'blockLength', label: 'Block length', min: 60, max: 300, step: 1, unit: ' m' },
     { key: 'blockDepth', label: 'Block depth', min: 40, max: 140, step: 1, unit: ' m' },
     { key: 'stagger', label: 'Staggered cross streets', min: 0, max: 1, step: 0.05 },
+    { key: 'connectors', label: 'Angled connectors', min: 0, max: 1, step: 0.05 },
     { key: 'irregularity', label: 'Irregularity', min: 0, max: 1, step: 0.05 },
     { key: 'arms', label: 'Avenues from the star', min: 3, max: 8, step: 1 },
     { key: 'placeRadius', label: 'Place radius', min: 15, max: 90, step: 1, unit: ' m' },
@@ -445,9 +532,10 @@ export const haussmann: Morphology = {
     { key: 'treeSpacing', label: 'Tree spacing', min: 5, max: 20, step: 1, unit: ' m' },
   ],
   defaults: {
-    blockLength: 220,
+    blockLength: 250,
     blockDepth: 68,
     stagger: 0.1,
+    connectors: 0.7,
     irregularity: 0.5,
     arms: 6,
     placeRadius: 32,

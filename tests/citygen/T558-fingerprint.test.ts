@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
-import { generate, generatedXml } from '../../src/citygen/morphology/generate';
+import { generate, generatedXml, morphologyOf } from '../../src/citygen/morphology/generate';
 import type { MorphologyId } from '../../src/citygen/morphology/types';
 import { planLonLat } from '../../src/citygen/xml';
 import { fingerprintXml } from '../../src/importers/reference/fingerprint';
@@ -24,9 +24,11 @@ const CORE = [
 ];
 const SIDES: Partial<Record<MorphologyId, number>> = { haussmann: 600, 'uk-terrace': 500 };
 
-function gate(morphology: MorphologyId, seed: number) {
+function gate(morphology: MorphologyId, seed: number, preset?: string) {
   const sizeM = SIDES[morphology]!;
-  const g = generate({ morphology, seed, styleSeed: seed, sizeM });
+  const m = morphologyOf(morphology);
+  const params = preset ? { ...m.defaults, ...m.presets![preset] } : undefined;
+  const g = generate({ morphology, seed, styleSeed: seed, sizeM, params });
   const half = sizeM / 2;
   const sw = planLonLat(g.country, { x: -half, y: -half });
   const ne = planLonLat(g.country, { x: half, y: half });
@@ -39,10 +41,13 @@ test.each([
   ['haussmann', 2],
   ['uk-terrace', 1],
   ['uk-terrace', 2],
+  // TASK-568: the back-to-back preset, on the same (shared) terrace targets.
+  ['uk-terrace', 1, 'Leeds back-to-back'],
+  ['uk-terrace', 2, 'Leeds back-to-back'],
 ] as const)(
-  '%s seed %i meets its references’ targets',
-  (morphology, seed) => {
-    const c = gate(morphology, seed);
+  '%s seed %i (%s) meets its references’ targets',
+  (morphology, seed, preset?: string) => {
+    const c = gate(morphology, seed, preset);
     const failed = c.metrics.filter((m) => !m.pass);
     const report = failed.map((m) => `${m.key} ${m.value?.toFixed(3)} not in ${m.lo}-${m.hi}`);
     expect(c.passed / c.checked, report.join('; ')).toBeGreaterThanOrEqual(0.85);
