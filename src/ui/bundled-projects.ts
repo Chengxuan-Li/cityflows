@@ -17,6 +17,7 @@ import { withAirportDay } from './open-city';
 import { gunzipped } from './gunzip';
 import type { TileReaderReply, TileReaderRequest } from './tile-reader';
 import type { City } from '../schema';
+import type { CellsCalibration } from '../sim/cells';
 
 /** TASK-529: each archive is a file of its own, fetched where it is opened (the open worker), so
  * its download can report its progress. */
@@ -150,6 +151,29 @@ export const tiledPlace = (place: string) => {
   const dir = `../../fixtures/projects/${windowOf(place)}/tiles/`;
   return Object.keys(shards).some((key) => key.startsWith(dir));
 };
+
+/** Traffic cells, phase 3: each place's fit of g (`bench/cells-fit.ts`), where it has one. */
+const calibrations = import.meta.glob<CellsCalibration>(
+  '../../fixtures/projects/*/cells-calibration.json',
+  { import: 'default' },
+);
+
+/** Traffic cells, phase 3, switches for tests (as `?window`): `?cells` runs a place with a walk
+ * detail with `farField: 'cells'` (and its fit of g, where it has one); `?at=8:00` opens it at
+ * that time, run to it with no cell micro (`engine.warmUp`). */
+export function openingSwitches(place: string) {
+  const query = new URLSearchParams(globalThis.location?.search ?? '');
+  const at = /^(\d{1,2}):(\d{2})$/.exec(query.get('at') ?? '');
+  const cells = query.has('cells');
+  return {
+    cells,
+    calibration: cells
+      ? calibrations[`../../fixtures/projects/${windowOf(place)}/cells-calibration.json`]
+      : undefined,
+    atS: at ? Number(at[1]) * 3600 + Number(at[2]) * 60 : undefined,
+  };
+}
+export type OpeningSwitches = ReturnType<typeof openingSwitches>;
 
 /** Traffic cells, phase 4: a sharded place's cell plan (`network/cell-archive.ts`), downloaded
  * once; undefined where the place has none. `prefetch` starts the download (beside the core's and

@@ -41,6 +41,9 @@ export interface EngineClient {
   setSpeed(multiplier: number): Promise<void>;
   /** TASK-523 (plan Task 8): the camera's focus on the ground (`sim/focus.ts`); null: none. */
   setFocus(bounds: Bounds | null): Promise<void>;
+  /** Traffic cells, phase 3: runs to `untilS` with no cell micro, then the focus's cells micro
+   * (opening at a later time); progress comes as `warmProgress` events. */
+  warmUp(untilS: number): Promise<void>;
   step(steps: number): Promise<void>;
   restart(): Promise<void>;
   /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run. */
@@ -176,7 +179,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         compiled: { ...compiled, laneSpatial: { data, byteOffset } },
       });
     },
-    load({ compiled, trips, scenario, population, busService }) {
+    load({ compiled, trips, scenario, population, busService, cellsCalibration }) {
       sent = compiled;
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
@@ -186,6 +189,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         scenario,
         population,
         ...(busService && { busService }),
+        ...(cellsCalibration && { cellsCalibration }),
       });
     },
     play: () => send({ type: 'play' }),
@@ -193,6 +197,7 @@ export function createEngineClient(worker: Worker): EngineClient {
     releaseCaches: () => send({ type: 'releaseCaches' }),
     setSpeed: (multiplier) => send({ type: 'setSpeed', multiplier }),
     setFocus: (bounds) => send({ type: 'setFocus', bounds }),
+    warmUp: (untilS) => send({ type: 'warmUp', untilS }),
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),
     snapshot(debug) {

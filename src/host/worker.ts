@@ -38,11 +38,18 @@ function load(input: Parameters<typeof engine.load>[0]) {
   if (!Number.isFinite(dtS) || dtS <= 0) throw new Error('Simulation step must be positive');
   engine.load(input);
   if (cameraFocus !== undefined) engine.setFocus(cameraFocus);
-  loop?.pause();
   inputs = input;
   lastOverlayMs = -Infinity;
   lastParkedRevision = undefined;
   recorder = createExportRecorder(engine, input.compiled);
+  startLoop();
+}
+
+/** The play loop from the engine's time now (a load, or the end of a warm-up). */
+function startLoop() {
+  const { scenario } = inputs!;
+  const dtS = scenario.simParams.dtS ?? DEFAULT_SIM_PARAMS.dtS;
+  loop?.pause();
   loop = createPlayLoop(engine, {
     dtS,
     endS: scenario.endS,
@@ -107,7 +114,7 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
       return { ...result, timeS: engine.timeS };
     }
     case 'load': {
-      const { compiled, trips, scenario, population, busService } = request;
+      const { compiled, trips, scenario, population, busService, cellsCalibration } = request;
       openingFocus = compiled.detail;
       cameraFocus = undefined;
       const { data, byteOffset } = compiled.laneSpatial;
@@ -117,8 +124,15 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
         scenario,
         population,
         ...(busService && { busService }),
+        ...(cellsCalibration && { cellsCalibration }),
       });
     }
+    case 'warmUp':
+      loadedLoop();
+      engine.warmUp(request.untilS, (timeS) =>
+        self.postMessage({ type: 'warmProgress', timeS } satisfies HostEvent),
+      );
+      return startLoop();
     case 'generateLines': {
       const { city, seed, demand } = request;
       const { data, byteOffset } = request.compiled.laneSpatial;
@@ -155,6 +169,7 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
         ...engine.metrics(),
         stepsPerSecond: loadedLoop().stepsPerSecond,
         farField: engine.farFieldCounts(),
+        cells: engine.cellCounts(),
       };
     case 'flightBoard':
       return engine.flightBoard();
