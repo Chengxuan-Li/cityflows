@@ -383,6 +383,12 @@ export function createOverlay({ targetLaneKm = 25 }: OverlayOptions = {}) {
 
   return {
     layoutFor,
+    /** Traffic cells, phase 5: `compiled`'s cells are `cell` (each road's, -1 on the corridor), for
+     * the layouts made for it from now on. */
+    adoptCells(compiled: CompiledCity, cell: Int32Array, count: number) {
+      const basis = roadBasis(compiled);
+      partitions.set(basis, { version: basis.version, cell, count });
+    },
     /**
      * Phase 2's customization: brings the tables of every class graph's cells worked out so far
      * for `costs` (`times`: their travel times, a copy the caller does not change while the version

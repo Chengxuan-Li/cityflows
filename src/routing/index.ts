@@ -73,6 +73,10 @@ export interface RouteProvider {
    * `costs` to their version now, recomputing only the cells whose roads' times changed; returns
    * the cells recomputed. Without it (or before a call) tables follow the costs as routes ask. */
   customize?(compiled: CompiledCity, costs: LinkCosts): number;
+  /** Traffic cells, phase 5: the overlay router's cells for `compiled` are these (each road's cell,
+   * -1 searched by every query), not a partition of its own: an edited city keeps the cells of
+   * the city it was edited from. */
+  adoptCells?(compiled: CompiledCity, cell: Int32Array, count: number): void;
 }
 
 export interface RoutingParams {
@@ -328,6 +332,7 @@ export function createRouteProvider({
   if (overlay) {
     provider.customize = (compiled, costs) =>
       overlay.customize(compiled, costs, costsFor(costs).roadTravelTimeS);
+    provider.adoptCells = (compiled, cell, count) => overlay.adoptCells(compiled, cell, count);
     provider.remainingCost = (compiled, costs, request, route, step) => {
       const graph = graphFor(compiled, request.vehicleClass);
       const from = compiled.lanes[request.fromLane]!.road;

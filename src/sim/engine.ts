@@ -25,6 +25,7 @@ import {
   CELL,
   cellLayout,
   cellTiers,
+  extendLayout,
   createCellModel,
   DEFAULT_CELL_PARAMS,
   QUEUE,
@@ -43,7 +44,13 @@ import { createMerges } from './merge';
 import { createAccounting } from './metrics';
 import { createParking } from './parking';
 import { DEFAULT_SIM_PARAMS } from './params';
-import { createProjector, disruptionsOnly, patchChanges, remapRoute } from './patch';
+import {
+  createProjector,
+  disruptionsOnly,
+  patchChanges,
+  remapRoute,
+  type PatchChanges,
+} from './patch';
 import {
   createSignalControl,
   patchSignals,
@@ -463,7 +470,11 @@ function createRun({
   let handedBack = 0;
   /** Records of cells no longer at the cell tier whose road's lanes had no room for them yet. */
   const handBackPending = new Set<number>();
-  const roadFreeFlowS = freeFlowLinkCosts(compiled).roadTravelTimeS;
+  let roadFreeFlowS = freeFlowLinkCosts(compiled).roadTravelTimeS;
+  /** Traffic cells, phase 5: the records an edit took back to the lanes, and those of them put on
+   * their lane with no gap there (`handBack`'s `force`). */
+  let editHandBacks = 0;
+  let editForced = 0;
   const createFar = () => {
     if (cellsOn && focus) {
       layout = cellLayout(compiled, cellParams);
@@ -2489,7 +2500,7 @@ function createRun({
    * there; one standing at its exit (`standsAtExit`) stands at its exit road's end, behind those
    * handed back before it (in FIFO order). Into the road's queue when the car drives it queued,
    * else onto a lane of it with room (`laneSlot`; false: none has, it stays a record for now). */
-  function handBack(id: number, timeS: number) {
+  function handBack(id: number, timeS: number, force = false) {
     const model = cells!;
     const standing = standsAtExit(id, timeS);
     if (!model.waiting[id]) advanceRecord(id, timeS, standing);
@@ -2520,7 +2531,7 @@ function createRun({
       joiningForced = false;
       return true;
     }
-    const slot = laneSlot(id, road, step, share);
+    const slot = laneSlot(id, road, step, share) ?? (force ? forcedSlot(id, entry, share) : null);
     if (!slot) return false;
     model.leave(id);
     handedBack++;
@@ -2542,6 +2553,77 @@ function createRun({
     vehicles.stopped[id] = 0;
     vehicles.junctionWaiting[id] = 0;
     return true;
+  }
+
+  /** Traffic cells, phase 5: an edit takes a record back to its road at once (`patch`); with no gap
+   * on any lane it stands on the lane its movement led it onto, where its share of the road puts
+   * it, between the cars there. */
+  function forcedSlot(id: number, lane: number, share: number) {
+    const laneM = compiled.lanes[lane]!.lengthM;
+    const positionM = Math.min(
+      laneM,
+      Math.max(Math.min(profile(id).lengthM, laneM), share * laneM),
+    );
+    let ahead = -1;
+    for (
+      let other = vehicles.first(lane);
+      other !== -1 && vehicles.position[other]! > positionM;
+      other = vehicles.next[other]!
+    )
+      ahead = other;
+    editForced++;
+    return { lane, positionM, ahead };
+  }
+
+  /** Traffic cells, phase 5: whether an edit (`changes`, to `next`) changes record `id`'s way
+   * ahead as `patch` judges a car on a lane affected: a road it has yet to drive removed or
+   * changed (its lanes, its access, a junction at either end), a movement or target lane removed,
+   * or its destination moved. */
+  function editedWay(id: number, changes: PatchChanges, next: CompiledCity) {
+    const route = vehicles.route[id]!;
+    for (let i = vehicles.routeStep[id]!; i < route.roads.length; i++) {
+      const road = route.roads[i]!;
+      if (
+        changes.roads[road] === -1 ||
+        changes.changedRoads.has(road) ||
+        changes.accessChangedRoads.has(road)
+      )
+        return true;
+      const movement = route.movements[i] ?? -1;
+      if (movement !== -1 && changes.movements[movement] === -1) return true;
+      if (route.targetLanes[i]?.some((lane) => changes.lanes[lane] === -1)) return true;
+    }
+    const destination = compiled.connectors[vehicles.destination[id]!];
+    const mapped = destination ? (changes.connectors[destination.idx] ?? -1) : -1;
+    const after = next.connectors[mapped];
+    return (
+      !destination ||
+      !after ||
+      after.direction === 'out' ||
+      after.lane !== changes.lanes[destination.lane] ||
+      after.positionM !== destination.positionM
+    );
+  }
+
+  /** Traffic cells, phase 5: the cells' side of an edit, once `compiled` is `next`. The cells stay
+   * those of the opening (`extendLayout`: a road the edit adds joins its downstream node's cell)
+   * and the overlay router takes them, so it partitions nothing again and the cell model's
+   * calibration still holds; the tiers are worked out again for the focus on them, and the cell
+   * model's roads move to their new indices. */
+  function patchCells(
+    before: CompiledCity,
+    next: CompiledCity,
+    changes: PatchChanges,
+    sameBasis: boolean,
+  ) {
+    const model = cells!;
+    if (!sameBasis) {
+      layout = extendLayout(layout!, before, next, cellParams);
+      provider.adoptCells?.(next, layout.cellOfRoad, layout.cellCount);
+    }
+    roadFreeFlowS = freeFlowLinkCosts(next).roadTravelTimeS;
+    const tiers = cellTiers(next, focus!, cellParams, layout!);
+    model.patch(next, changes.roads, tiers);
   }
 
   /** Where on road `road` (its route step `step`) a car handed back may stand, nearest `share` of
@@ -3212,7 +3294,6 @@ function createRun({
   }
 
   function patch(next: CompiledCity): PatchResult {
-    if (cells) throw new Error("farField 'cells' takes no edits yet (traffic cells, phase 3)");
     if (
       next.places.length !== compiled.places.length ||
       compiled.places.some((place) => !next.index.place.has(place.id))
@@ -3240,6 +3321,16 @@ function createRun({
         : withBusPoints(next, params.vehicleClasses.bus.lengthM);
     const sameBasis = keptRoads && keepRoads(next, compiled);
     if (sameBasis) loadedCity = roadBasis(loadedCity);
+    const changes = patchChanges(compiled, next, sameBasis);
+    // Traffic cells, phase 5: a record whose way ahead the edit changes goes back to its road's
+    // lanes first, so the patch below maps, relocates or reroutes it as it does the cars there.
+    if (cells)
+      for (const id of cells.records.slice())
+        if (editedWay(id, changes, next)) {
+          handBack(id, time(), true);
+          handBackPending.delete(id);
+          editHandBacks++;
+        }
     // TASK-523 (sim speed): queued cars join their lanes where they are drawn, and the patch
     // maps them as any other; the far field is worked out again for the patched city.
     if (farField)
@@ -3253,7 +3344,6 @@ function createRun({
     unresolvedHeads.fill(undefined);
     visited.fill(undefined);
     pendingHead.fill(-1);
-    const changes = patchChanges(before, next, sameBasis);
     const project = createProjector(next);
     const oldGrants = intersections.grants.slice();
     const oldRedGrants = intersections.redGrants.slice();
@@ -3275,6 +3365,7 @@ function createRun({
     compiled = next;
     originCourtesy.patch(next);
     rerouter.patch(next);
+    if (cells) patchCells(before, next, changes, sameBasis);
     vehicles.resetSegments(next.lanes.length, next.movements.length);
     merges = createMerges(next, vehicles, params, (id, ramp, movement) =>
       intersections.blocksEntry(id, ramp, movement),
@@ -3346,6 +3437,8 @@ function createRun({
             .map((i) => changes.movements[i]!)
             .filter((i) => i !== -1),
         );
+      // Traffic cells: a record the edit left on its way keeps it (its route mapped above).
+      if (cells && cells.cell[id] !== -1) continue;
       const motion = parking.motion(id);
       if (motion) {
         if (lostParking) {
@@ -3497,6 +3590,21 @@ function createRun({
     );
     giveWay = airsideGiveWay(next);
     buses?.patched((road) => changes.roads[road] ?? -1, time());
+    if (cells) {
+      farField = createFarField(
+        next,
+        vehicles.count,
+        focus,
+        farFieldCapacity,
+        Uint8Array.from(cells.tiers.tier, (t) => Number(t === QUEUE)),
+        cellParams.queueDischarge ? cells.dischargeVph : undefined,
+      );
+      // A cell whose tier the edit changed (its neighbours did) hands its records back.
+      for (const id of cells.records)
+        if (cells.tiers.cellTier[cells.cell[id]!] !== CELL) handBackPending.add(id);
+      handBackRecords(time());
+      return result;
+    }
     if (!focus && compiled.detail)
       focus = !focusSet
         ? (farFieldFocus ?? compiled.detail)
@@ -3572,6 +3680,9 @@ function createRun({
             tierChanges,
             handedBack,
             pendingHandBack: handBackPending.size,
+            /** Phase 5: the records edits took back to the lanes, those with no gap there. */
+            editHandBacks,
+            editForced,
             focusCells: appliedCells.length,
             waiting: cells.records.reduce((n, id) => n + cells!.waiting[id]!, 0),
             entries: cellEntries,
