@@ -325,3 +325,139 @@ overlay seed shares its trips with the search seed of the same number, so it sit
 new seed). So the rule as written does not pass today's engine against itself: three or four seeds give too
 narrow a band for 76,000 five-minute flows on busy roads. Phase 2 needs five seeds or more, or the flows'
 pass share set against the reference's own leave-one-out share.
+
+## 12. Phase 2 result (2026-12-17)
+
+Behind `simParams.farField: 'cells'`; with the default `'micro'` the six hash places are bit-identical
+(`bench/hash-places.ts`, before the first engine change and at the end). Commits on `claude/traffic-cells`:
+289089ac (the cell tier), 7b5fa442 (the pass rule as revised, the trace's cut roads), b7447ccc (exits by way,
+records reconsider at their exit, the parking guard), 3229555f (the region's calibration, the queue tier's
+junction penalty as a share), 074a4146 (updates every minute), 6e0dfe00 (the exits' capacity as a share).
+
+**Tiers** (`cellTiers` in `src/sim/cells.ts`), from a fixed focus: the camera's as the page gives it zoomed
+out over the walk detail's middle (sim-speed's `--capped-focus`, 4 by 4 km over the old town; the opening's
+6 by 6 km walk detail is `--cells-focus detail`). Micro: the cells with a lane in the focus. Queue: one ring of
+cells round them (adjacency by movements) and the corridor layer outside the focus, as the far field's point
+queues (`meso.ts`) where the far field's rules make a road far, else in the lanes. Cell: every other cell (roads
+by an airside area stay in the lanes). The region: 24 / 22 / 83 cells, 9,353 / 7,864 / 19,519 roads. A car
+drives a cell-tier road as a record from the second road of its route to the one before its last (its first and
+last roads, where it leaves and parks, are in the lanes); buses always drive in the lanes. Hand-overs both ways:
+lanes or queue into a cell (`enterLane`, `stepQueues`), cell into a further cell, a queue (its room, or forced
+after the gridlock time) or the lanes (room behind the last car at the start of a lane the route goes on from).
+
+**Cell model** (`createCellModel`). A record holds its cell, the route step of its exit (the last road of its
+route in the cell), when it came in, its free-flow time over those roads and when it is due out. As first
+written the due time was fixed at entry (entry + free-flow x g(cell, n at entry)); on the w3-3 window that let a
+filling cell keep its early records fast and its late ones slow, and the congested cells ran away from the
+reference (g 7.4 against 3.4). Now every record of a cell goes on at the cell's rate 1 / g(cell, n), set every
+5 s from the cell's records then (a bathtub model); due records sit in a heap. Due, a record joins its exit's
+FIFO (one per road and the road it leads to, so the ways off a road discharge side by side); the FIFO lets it
+on at the far field's discharge for its movement (from the compile's capacities) while the next road has room:
+another cell below its storage (lane metres / 7.5 x 0.3), a queue's room, or the lanes' room. An exit nobody
+waits at lets its first car straight on (the junction's delay is in g). On the 5-s clock a record's route step
+moves along its roads by the free-flow time it has gone, and each road passed records the model's time as its
+observed cost. Parking for a trip bound for a cell-tier road: the first facility with room in the parking's
+own order (rank, then straight distance), with one route search. Not built: bus records (buses stay in the
+lanes; the region's benches run without buses, as the app does).
+
+**g.** `bench/cells-fit.ts` fits it per cell on the reference's crossings (`bench/sim-speed.ts --trace`): a car
+that came in from another cell and left to another, with 5 s or more of free-flow time there, against the cell's
+cars between their first and last road averaged over the crossing's stay. Each cell's crossings fall in up to 8
+bins by that accumulation; a bin's g is its time over its free-flow time, made non-decreasing. Cells with fewer
+than 400 crossings take the generic curve g0 x (1 + a x (n / (lane-m / 7.5))^b), fitted on all crossings
+pooled. `fixtures/projects/luebeck-region/cells-calibration.json`, 14.0 KB: from the reference at 100 % (seeds 1
+to 3) and 130 % (seeds 1 to 3), 1,056,746 crossings, 124 of 129 cells with their own table, the generic curve
+g0 1.153, a 58.0, b 1.25. sim-speed loads it with `--far-field cells`; the engine takes it as the load input
+`cellsCalibration`.
+
+**Routing.** With cells the engine routes with the overlay and updates the link costs every `updateS` (alpha
+0.3), customizing the overlay's tables then: micro and queue roads from their measured times, cell-tier roads
+from the cell model's. At each update 15 % of the cars on lanes take the bounded reroute check (a hash of car
+and update), and a record due out of its cell takes it at one exit in 15 % from the road after its exit.
+Corridors only: motorway, trunk and their ramps (arterials were not tried).
+
+**Guard (cells only).** Phase 1's stall at 07:57 (cars re-choosing parking once a second, 180,000 routes a
+step): with cells an en-route re-choice gives up after 8 facilities without a route and keeps its target. No
+cells run met the stall.
+
+**Reference** (the default engine, 07:00 to 09:00, the reduced plan of section 5): at 100 % seeds 1 to 3
+complete 35,636 to 35,865 trips, travel time mean 1,198 to 1,216 s, 15,823 to 16,134 vehicle-hours; at 130 %
+seeds 1 to 3 complete 39,517 to 40,474, 1,346 to 1,355 s. Each seed against the other two passes 43.9 to 44.9 %
+of the measures (the floor: 43.9 % at 100 %, 44.3 % at 130 %); the tolerances at 100 % are completions 209,
+travel time 14.9 s, vehicle-hours 204; at 130 % 591, 4.4 s, 260. Seeds 4 at 100 % was also run (kept for the
+final check).
+
+**Attempts** (seed 1 at 100 %, against seeds 1 to 3; speed at 08:00 with the trace on):
+
+| | change | share | completions | travel s | veh-h | x at 08:00 |
+|---|---|---|---|---|---|---|
+| 1 | first cut: 5-min updates, queue tier with the far field's penalties, g from seed 1 | 57.8 % | 35,731 | 1,270 FAIL | 16,675 FAIL | 10.6 |
+| 2 | corridor outside the focus in the lanes | stopped | | | | 2.3 to 4.4 at 08:25 |
+| 3 | 1 with updates every minute | 61.0 % | 36,283 FAIL | 1,223 | 15,995 | 10.9 |
+| 4 | 3 without the queue tier's junction penalty | 61.5 % | 36,931 FAIL | 1,180 FAIL | 15,282 FAIL | 10.3 |
+| 5 | 3 with g from five references | 60.7 % | 36,265 FAIL | 1,242 FAIL | 16,132 | 10.4 |
+| 6 | 4 with g from all six | 61.3 % | 36,716 FAIL | 1,173 FAIL | 15,401 FAIL | 9.7 |
+| 7 | 6 with storage at 0.12 of jam | 61.6 % | 36,763 FAIL | 1,185 | 15,481 FAIL | |
+| G | half the penalty, g from all six (the gate) | see below | | | | |
+
+What the attempts showed. The 5-minute update left routes stale: trips 4.5 % slow, most of it in the micro cells
+and on the corridor. The queue tier is the far field's queues, which add the router's junction penalty (10 s at a
+signal, plus the turn's) to each road: at low load the queue tier's crossings took 1.60 x free flow against the
+reference's 1.28 (07:00 to 07:30), the cell tier's 1.24 against 1.24; without the penalty the queue tier ran at
+1.21 at low load but 1.43 to 1.51 at the peak against 1.95 to 2.02. Half the penalty sits between. The cell
+tier's storage never bound at 0.3 of jam density (the reference's busiest cells peak at 0.12 to 0.18); at 0.12
+it binds, and changes little.
+
+**Gate** (configuration G, the defaults now: updates every minute, half the queue penalty, the calibration
+file):
+
+| demand | seed | share (floor) | completions | travel s | veh-h | result | x at 07:30 / 08:00 / 08:15 |
+|---|---|---|---|---|---|---|---|
+| 100 % | 1 | 62.2 % (43.9) | 36,565 FAIL | 1,198 | 15,740 | FAIL | 15.6 / 9.3 / 7.6 |
+| 100 % | 2 | 61.6 % | 36,559 FAIL | 1,193 | 15,578 FAIL | FAIL | 14.6 / 10.4 / 7.7 |
+| 100 % | 3 | 62.1 % | 36,808 FAIL | 1,209 | 15,662 | FAIL | 11.3 / 7.3 / 7.4 |
+| 130 % | 1 | 60.9 % (44.4) | 43,171 FAIL | 1,325 FAIL | 23,599 FAIL | FAIL | 15.6 / 7.6 / 5.8 |
+| 130 % | 2 | 60.8 % | 42,782 FAIL | 1,313 FAIL | 23,578 FAIL | FAIL | (machine shared) |
+| 130 % | 3 | 61.2 % | 43,466 FAIL | 1,351 | 23,639 FAIL | FAIL | (machine shared) |
+
+At 100 % the share of measures and the travel time pass in every seed; completions fail in every seed, vehicle-
+hours in one. At 130 % every seed fails all totals but one travel time: the reference completes 39,517 to 40,474
+trips with 24,974 to 25,337 vehicle-hours, the cells 42,782 to 43,466 with 23,578 to 23,639. Oscillation of
+the cut roads' flows: 0.72 to 0.78 of the reference's at 100 %, 0.63 to 0.65 at 130 % (the cells smooth them).
+The gate fails.
+
+One attempt after the gate, on the drain: G with the exits' capacity at 0.4 of the far field's discharge
+(`exitShare`), 130 %, seed 1: 61.5 % of the measures, completions 41,976 (G 43,171; the limit 41,160),
+travel time 1,363 s (G 1,325; the limit 1,360.5), vehicle-hours 24,320 (G 23,599; the limit 24,714). It moves
+all three totals towards the reference and overshoots the travel time: the exits are where the peak is held,
+but a uniform share is too coarse.
+
+The speeds of the gate runs were taken while other agents' jobs ran on the machine (07:30 at x11 to x16
+against x21 to x23 in the attempts' runs, taken alone); the attempts' x10.3 to x10.9 at 08:00 are the cleaner
+measure, against the reference's x4.0 to x4.4 (seeds 1 to 3, 100 %) and x2.3 to x2.9 at 130 %. After 08:00 the
+cells dip below x10 (x7.9 to x8.7 at 08:15 alone); the cost is the micro cells (24 cells, about 3,700 to 5,300
+cars in the focus at 08:00 to 08:30); the cell model's own step is under 1 % of a step (`stepCells`, profile at
+08:00), the queue tier's about 8 %. Memory: heap 1.5 to 2.1 GB, rss 4.2 GB, as the reference's.
+
+**What fails.** Completions, in every attempt: the cells finish 2 to 3 % more trips by 09:00 than the reference
+at 100 % and 6 to 10 % more at 130 %, early quarters slightly low and 08:15 to 09:00 high. The cell tier drains
+its peak faster: at 100 % its cars between their first and last road average 4,224 at 08:30 and 1,886 at 09:00
+against 4,550 to 4,560 and 2,849 to 2,912 in the reference (6,600 trips on the road at 09:00 against 7,300 to
+7,500); at 130 % 6,920 and 3,814 against 7,757 to 7,822 and 5,897 to 5,898 (12,400 trips on the road against
+15,300 to 16,200). A g of the accumulation now cannot hold a cell's queue as it drains; a g that also reads the cell's exits' queues or the accumulation's
+trend, or exit capacities below the far field's 0.5 vehicles a second a lane, are the next candidates. The five-
+minute update of the design fails the travel time; the gate uses one minute.
+
+**Contract changes.** `SimParams.farField` gains `'cells'` (schema and zod); `SimParams.cells?:
+Partial<CellParams>` (code only: laneKm, ring, updateS, alpha, rerouteShare, jamShare, clockS, arterials,
+corridorQueues, queuePenalties, exitShare); the engine's load input `cellsCalibration?: CellsCalibration`; the engine's
+`probe()` (read-only views of the vehicle arrays, for the benches) and `cellCounts()`; `createFarField`'s optional
+far-road mask; the rerouter's optional `sample`; `MinHeap.length` and `peekCost()`. With cells, `patch` throws
+(edits are phase 3).
+
+**For phase 3.** `cellTiers(compiled, focus, params)` gives each cell's and road's tier; `createCellModel` holds
+the records (`enter`, `leave`, `due`, `wait`, `stepExits`, `tick`, `room`, `gone`, `renumber`, `hash`); the
+engine's `drivesCell`, `enterCell`, `leaveCell` and `stepCells` are the hand-overs. A tier change mid-run would
+re-run `cellTiers` for the new focus, hand each record of a cell turning micro or queue back to the lanes or a
+queue at its current route step (`advanceRecord` gives it), and let cars on roads turning cell-tier become
+records at their next road.
