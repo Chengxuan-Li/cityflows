@@ -95,9 +95,8 @@ const r = (v: number) => Math.round(v * 1e4) / 1e4;
 export const UNRELIABLE_METRICS: Record<string, Record<string, string>> = {
   // Plano's yards are full of trees; OSM maps the street trees only, rarely a garden's.
   sprawl: { 'tree.perKm2': 'references do not map garden trees' },
-  // TASK-568: split targets of one reference each, whose area maps no tree at all (a range of 0-0).
+  // TASK-568: split targets of one reference, whose area maps no tree at all (a range of 0-0).
   japanese: { 'tree.perKm2': 'Suginami maps no trees' },
-  'uk-terrace/leeds-back-to-back': { 'tree.perKm2': 'Harehills maps no trees' },
 };
 
 /** The target ranges from a morphology's references (`id` → fingerprint); `unreliable` marks

@@ -91,7 +91,6 @@ describe('T562 reference library', () => {
       ...MORPHOLOGIES,
       'superblock/microdistrict',
       'japanese/kyoto-machiya',
-      'uk-terrace/leeds-back-to-back',
     ];
     expect(Object.keys(targets).sort()).toEqual(keys.sort());
     for (const m of keys) {

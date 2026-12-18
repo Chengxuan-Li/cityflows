@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { generate } from '../../src/citygen/morphology/generate';
+import { generate, morphologyOf } from '../../src/citygen/morphology/generate';
 import {
   contains,
   dot,
@@ -243,6 +243,11 @@ describe('UK row houses', () => {
     const houses = g.buildings.filter((b) => b.role === 'townhouse');
     expect(houses.length).toBeGreaterThan(1000);
     for (const b of g.buildings) {
+      // TASK-568: garden sheds (workshop) are one storey, at the foot of the yard.
+      if (b.role === 'workshop') {
+        expect(tag(b, 'building:levels')).toBe('1');
+        continue;
+      }
       expect(tag(b, 'building:levels')).toMatch(b.role === 'works' ? /^[123]$/ : /^[23]$/);
       const plot = plots.get(b.plot)!;
       if (plot.kind !== 'middle') continue;
@@ -283,6 +288,7 @@ describe('UK row houses', () => {
           if (isConvex(b.ring)) expect(minWidth(b.ring)).toBeLessThanOrEqual(25.01);
           continue;
         }
+        if (b.role === 'workshop') continue;
         expect(orientedBox(b.ring).length, `seed ${seed} building ${b.id}`).toBeLessThan(40);
         const plot = plots.get(b.plot)!;
         if (plot.kind !== 'middle') continue;
@@ -311,6 +317,34 @@ describe('UK row houses', () => {
               MIN_DEAD_END_M - 0.5,
             );
       }
+    }
+  });
+
+  test('TASK-568: Leeds back-to-backs, one room deep, a pair under one roof, no yard', () => {
+    const preset = morphologyOf('uk-terrace').presets!['Leeds back-to-back']!;
+    for (const seed of [1, 2]) {
+      const g = run(seed, preset, 500);
+      expect(
+        g.network.streets.some((s) => s.role === 'alley'),
+        `seed ${seed}`,
+      ).toBe(false);
+      expect(
+        g.buildings.some((b) => b.role === 'workshop'),
+        `seed ${seed}`,
+      ).toBe(false);
+      const pairs = g.buildings.filter((b) => b.rules[0]!.startsWith('Back-to-back pair'));
+      expect(pairs.length, `seed ${seed}`).toBeGreaterThan(300);
+      for (const b of pairs) {
+        // Two houses 4.5 m deep, back to back: 9 m across the row, 4.5-5 m wide (a row's end may
+        // cut a quarter off).
+        const box = orientedBox(b.ring);
+        expect(box.length, `seed ${seed} building ${b.id}`).toBeLessThan(9 + 0.01);
+        expect(box.width, `seed ${seed} building ${b.id}`).toBeGreaterThan(3.5 - 0.01);
+        expect(signedArea(b.ring)).toBeGreaterThan(0.75 * 4.5 * 9 - 0.01);
+      }
+      // Rows: nearly every pair shares its side walls.
+      expect(pairs.filter((b) => b.attached).length / pairs.length).toBeGreaterThan(0.9);
+      expect(problems(g), `seed ${seed}`).toEqual([]);
     }
   });
 

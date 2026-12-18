@@ -5,12 +5,16 @@ import { attached, MIN_BUILDING_WIDTH_M, type Draft } from './footprints';
 import {
   add,
   cleanRing,
+  clipConvex,
+  isSimple,
+  overlapArea,
   cross,
   dist,
   dot,
   left,
   lerp,
   minWidth,
+  orientedBox,
   signedArea,
   sub,
   unit,
@@ -18,6 +22,7 @@ import {
 } from './geometry';
 import { namer, ROLES } from './network';
 import { across, behind, frameOf, outline } from './plot-frame';
+import { ringDistance } from './site';
 import {
   clipSegment,
   direction,
@@ -29,6 +34,7 @@ import {
 } from './patchwork';
 import { cleanGraph, planarize, toNetwork, type Line } from './planar';
 import type { Block, Context, Morphology, Network, Plot, StreetRole, Zoning } from './types';
+import type { Random } from '../../geo/random';
 
 /**
  * TASK-558: Victorian and Edwardian by-law terraces. One or two main roads cross the area and a
@@ -55,6 +61,14 @@ const FRONTING: StreetRole[] = ['street', 'local', 'collector'];
 const YARD_MIN_M = 3;
 /** No house shallower than this, front to back (two rooms of 3.5 m). */
 export const MIN_HOUSE_DEPTH_M = 7;
+/** A back-to-back is one room deep: 4-5 m (Leeds' through-less houses, 1787-1937). */
+const MIN_BACK_TO_BACK_DEPTH_M = 4;
+/** A face this large (m²) among the terraces is a recreation ground, where `parks` asks for one. */
+const PARK_M2 = 8000;
+/** Back-to-back estates: the share of cross streets offset from one street to the next. */
+const B2B_STAGGER = 0.7;
+/** A back-to-back's front garden, at the least. */
+const MIN_GARDEN_M = 2;
 /** A corner plot's frontage on its two streets, at most, for a house: the usual corner's two
  * plot depths and the corner (56-73 m); past it the corner is sharp and the plot runs on. */
 const MAX_CORNER_FRONTAGE_M = 75;
@@ -142,11 +156,28 @@ function streets(ctx: Context): Network {
         });
     }
   }
-  const alleys = p.alleys === 1;
+  // Back-to-backs share their rear wall: no alley between the rows.
+  const alleys = p.alleys === 1 && p.backToBack !== 1;
   const period =
     2 * (ROLES.street.clearance + p.plotDepth!) + (alleys ? 2 * ROLES.alley.clearance : 0);
   const lines: Line[] = [...fixed];
-  for (const patch of patches(fixed)) {
+  // Recreation grounds: whole estates left open (Harehills' park and cemetery among the rows),
+  // `parks` of the area at most, the larger estates first among those that fit.
+  const all = patches(fixed);
+  const total = all.reduce((t, q) => t + Math.abs(signedArea(q.ring)), 0);
+  let open = p.parks! * total;
+  const parks = new Set<number>();
+  for (const k of all
+    .map((_, k) => k)
+    .sort((a, b) => Math.abs(signedArea(all[b]!.ring)) - Math.abs(signedArea(all[a]!.ring)))) {
+    const area = Math.abs(signedArea(all[k]!.ring));
+    if (area >= PARK_M2 && area <= open) {
+      parks.add(k);
+      open -= area;
+    }
+  }
+  for (const [k, patch] of all.entries()) {
+    if (parks.has(k)) continue;
     // The estate's terrace streets: square to one of its sides (a main road's more often, the
     // shops at their ends) or along it, each estate laid out on its own.
     const n = patch.ring.length;
@@ -168,7 +199,9 @@ function streets(ctx: Context): Network {
       u,
       rowSpacing: period,
       crossSpacing: p.terraceLength! + 2 * ROLES.local.clearance,
-      stagger: 0.85,
+      // Back-to-back streets mostly run on across their cross streets (Harehills: a quarter of
+      // the junctions four-way, against a tenth among through terraces).
+      stagger: p.backToBack === 1 ? B2B_STAGGER : 0.85,
       jitter: 0,
       alley: alleys,
       row: {
@@ -312,6 +345,131 @@ function house(
   return null;
 }
 
+/** A small block among the terraces is a works, a depot or a board school, built over whole.
+ * (Compact blocks only: a strip between a terrace street and an alley stays houses.) */
+function isWorks(ctx: Context, b: Block): boolean {
+  if (!b.lot) return false;
+  const area = signedArea(b.lot),
+    width = minWidth(b.lot);
+  return (
+    area >= WORKS_M2[0] &&
+    area <= WORKS_M2[1] &&
+    width >= 2 * MIN_BUILDING_WIDTH_M &&
+    area <= 3 * width * width &&
+    ctx.random(`works:${b.id}`).next() < ctx.params.works!
+  );
+}
+
+/**
+ * A row of back-to-backs, the whole row one plot: pairs of houses along its middle line, each two
+ * houses `houseDepth` (one room) deep back to back under one roof (as Harehills' are mapped, one
+ * outline a pair), 4.5-5 m wide (`frontageMin`-`frontageMax`), wall to wall; a front garden each
+ * between them and their streets; no yard. A row too shallow for a pair takes single houses; a
+ * house the row's end cuts to less than three quarters of its width is left out.
+ */
+function rowOfPairs(plot: Plot, p: Record<string, number>, random: Random): Draft[] {
+  const box = orientedBox(plot.ring);
+  const d = p.houseDepth!;
+  const pair = box.width >= 2 * d + 2;
+  const reach = pair ? d : Math.min(d, box.width - 2) / 2;
+  if (2 * reach < MIN_BACK_TO_BACK_DEPTH_M) return [];
+  const lo = Math.min(p.frontageMin!, p.frontageMax!),
+    hi = Math.max(p.frontageMin!, p.frontageMax!);
+  const out: Draft[] = [];
+  // Rows along the lot's middle line; a lot deep enough for two rows and their gardens, two,
+  // a quarter of the way in from each side.
+  const rows =
+    box.width >= 2 * (2 * reach + 2 * MIN_GARDEN_M) + 6 ? [-box.width / 4, box.width / 4] : [0];
+  for (const row of rows)
+    for (let s = -box.length / 2; s < box.length / 2;) {
+      const w = random.uniform(lo, hi);
+      const s0 = s;
+      s += w;
+      // On the row's line or, where the lot's edge cuts it (a skewed or tapering lot), up to 4 m
+      // to either side of it.
+      for (const shift of [0, -2, 2, -4, 4]) {
+        const v0 = row + shift - reach,
+          v1 = row + shift + reach;
+        const rect = [
+          add(add(box.centre, box.u, s0), box.v, v0),
+          add(add(box.centre, box.u, s0 + w), box.v, v0),
+          add(add(box.centre, box.u, s0 + w), box.v, v1),
+          add(add(box.centre, box.u, s0), box.v, v1),
+        ];
+        const ccw = signedArea(rect) > 0 ? rect : rect.reverse();
+        const ring = cleanRing(clipConvex(plot.ring, ccw));
+        if (
+          ring.length < 3 ||
+          signedArea(ring) < 0.75 * w * 2 * reach ||
+          minWidth(ring) < MIN_BUILDING_WIDTH_M ||
+          !isSimple(ring) ||
+          out.some((o) => overlapArea(o.ring, ring) > 0.01)
+        )
+          continue;
+        out.push({
+          plot: plot.id,
+          ring,
+          role: 'townhouse',
+          attached: true,
+          rules: pair
+            ? [
+                'Back-to-back pair: two houses one room deep, back to back across the row, one roof',
+                `${fmt(2 * d)} across the row, ${fmt(w)} wide; a front garden each`,
+              ]
+            : [
+                'Back-to-back: a single house where the row is too shallow for a pair',
+                `${fmt(2 * reach)} deep`,
+              ],
+        });
+        break;
+      }
+    }
+  // Houses side by side share their walls; a lone one does not.
+  for (const b of out) b.attached = out.some((o) => o !== b && ringDistance(b.ring, o.ring) < 0.01);
+  return out;
+}
+
+/** A shed or garden room at the foot of the back garden, 3.6 × 4.2 m (the smallest outline a
+ * building may have), 0.6 m in from the back and side fences, on the yard's side away from the
+ * outrigger, a metre or more clear of the house. */
+function gardenShed(plot: Plot, house: Draft): Draft | null {
+  const frame = frameOf(plot);
+  if (!frame || !plot.front || plot.front.length !== 2) return null;
+  if (frame.depth < 0.6 + 4.2 + MIN_HOUSE_DEPTH_M + 1) return null;
+  const t0 = behind(frame, frame.depth - 4.8),
+    t1 = behind(frame, frame.depth - 0.6);
+  // An even plot's outrigger is on its far side, an odd plot's on its near side (`house`).
+  const near = plot.id % 2 === 0;
+  const a0 = across(frame, 0.6),
+    a1 = across(frame, 4.2);
+  if (a1 > 1) return null;
+  const st: [number, number][] = near
+    ? [
+        [a0, t0],
+        [a1, t0],
+        [a1, t1],
+        [a0, t1],
+      ]
+    : [
+        [1 - a1, t0],
+        [1 - a0, t0],
+        [1 - a0, t1],
+        [1 - a1, t1],
+      ];
+  const ring = outline(plot, frame, st);
+  if (!ring || ringDistance(ring, house.ring) < 1) return null;
+  return {
+    plot: plot.id,
+    ring,
+    role: 'workshop',
+    attached: false,
+    rules: [
+      'Shed or garden room at the foot of the back garden',
+      '3.6 × 4.2 m, 0.6 m in from the back fence',
+    ],
+  };
+}
+
 const fmt = (m: number) => `${Math.round(m * 10) / 10} m`;
 
 /** Whether a house's outline is one: 30 m² or more and, in a row, `MIN_HOUSE_DEPTH_M` deep from
@@ -345,8 +503,9 @@ export const ukTerrace: Morphology = {
   },
   params: [
     { key: 'terraceLength', label: 'Terrace length', min: 50, max: 220, step: 1, unit: ' m' },
-    { key: 'plotDepth', label: 'Plot depth', min: 14, max: 32, step: 0.5, unit: ' m' },
+    { key: 'plotDepth', label: 'Plot depth', min: 6, max: 32, step: 0.5, unit: ' m' },
     { key: 'alleys', label: 'Back alleys', min: 0, max: 1, step: 1, toggle: true },
+    { key: 'backToBack', label: 'Back-to-backs', min: 0, max: 1, step: 1, toggle: true },
     { key: 'highRoad', label: 'Main roads', min: 0, max: 1, step: 1, toggle: true },
     { key: 'deadEnds', label: 'Dead-end terraces', min: 0, max: 0.5, step: 0.05 },
     { key: 'estates', label: 'Estate boundary lanes', min: 0, max: 6, step: 1 },
@@ -354,17 +513,20 @@ export const ukTerrace: Morphology = {
     { key: 'frontageMax', label: 'Plot frontage to', min: 4, max: 9, step: 0.1, unit: ' m' },
     { key: 'gardenShare', label: 'Streets with front gardens', min: 0, max: 1, step: 0.05 },
     { key: 'gardenDepth', label: 'Front garden depth', min: 0.5, max: 4, step: 0.1, unit: ' m' },
-    { key: 'houseDepth', label: 'Main body depth', min: 6, max: 11, step: 0.1, unit: ' m' },
+    { key: 'houseDepth', label: 'Main body depth', min: 4, max: 11, step: 0.1, unit: ' m' },
     { key: 'outriggerDepth', label: 'Outrigger depth', min: 0, max: 10, step: 0.5, unit: ' m' },
     { key: 'outriggerWidth', label: 'Outrigger width', min: 2.5, max: 4.5, step: 0.1, unit: ' m' },
     { key: 'cornerShops', label: 'Corner shops on side streets', min: 0, max: 1, step: 0.05 },
     { key: 'works', label: 'Small blocks as works or schools', min: 0, max: 1, step: 0.05 },
+    { key: 'parks', label: 'Recreation grounds', min: 0, max: 0.4, step: 0.05 },
+    { key: 'sheds', label: 'Garden sheds', min: 0, max: 1, step: 0.05 },
     { key: 'treeSpacing', label: 'Street tree spacing', min: 6, max: 40, step: 1, unit: ' m' },
   ],
   defaults: {
     terraceLength: 120,
     plotDepth: 21,
     alleys: 1,
+    backToBack: 0,
     highRoad: 1,
     deadEnds: 0.2,
     estates: 3,
@@ -377,7 +539,29 @@ export const ukTerrace: Morphology = {
     outriggerWidth: 2.9,
     cornerShops: 0.25,
     works: 0.3,
+    parks: 0,
+    sheds: 0.2,
     treeSpacing: 24,
+  },
+  presets: {
+    'Through terraces': {},
+    // Leeds (Harehills, 1890-1909): rows of back-to-backs, two houses one room deep (4.5 m) sharing
+    // a rear wall, 4.5-5 m wide, a 4.5 m front garden, no yard; streets about every 31 m; a
+    // recreation ground and a cemetery among the rows.
+    'Leeds back-to-back': {
+      backToBack: 1,
+      alleys: 0,
+      plotDepth: 9,
+      houseDepth: 4.5,
+      frontageMin: 4.5,
+      frontageMax: 5,
+      terraceLength: 140,
+      deadEnds: 0.7,
+      estates: 3,
+      parks: 0.3,
+      // Harehills maps no street trees: few, far apart.
+      treeSpacing: 40,
+    },
   },
   styles: {
     townhouse: {
@@ -404,6 +588,19 @@ export const ukTerrace: Morphology = {
       levels: [2, 3],
       built: [1870, 1914],
     },
+    // Garden sheds: timber, a felt pent roof, one storey.
+    workshop: {
+      tags: {
+        building: { shed: 1 },
+        'roof:shape': { flat: 1 },
+        'roof:material': { roof_felt: 1 },
+        'roof:colour': { '#3f4347': 1 },
+        'building:material': { wood: 1 },
+        'building:colour': { '#7a6a55': 2, '#5e6b52': 1 },
+      },
+      levels: [1, 1],
+      built: [1950, 2020],
+    },
     works: {
       tags: {
         building: { industrial: 3, warehouse: 2, school: 2 },
@@ -426,18 +623,13 @@ export const ukTerrace: Morphology = {
         hi = Math.max(p.frontageMin!, p.frontageMax!);
       return blocks.map((b): Zoning => {
         if (!b.lot) return { use: 'none', subdivision: { kind: 'none' } };
+        if (p.parks! > 0 && signedArea(b.lot) >= PARK_M2)
+          return { use: 'park', subdivision: { kind: 'none' } };
         // A small block among the terraces is a works, a depot or a board school, built over.
         // (Compact blocks only: a strip between a terrace street and an alley stays houses.)
-        const area = signedArea(b.lot),
-          width = minWidth(b.lot);
-        if (
-          area >= WORKS_M2[0] &&
-          area <= WORKS_M2[1] &&
-          width >= 2 * MIN_BUILDING_WIDTH_M &&
-          area <= 3 * width * width &&
-          ctx.random(`works:${b.id}`).next() < p.works!
-        )
-          return { use: 'perimeter', subdivision: { kind: 'whole' } };
+        if (isWorks(ctx, b)) return { use: 'perimeter', subdivision: { kind: 'whole' } };
+        // Back-to-backs: the row is one plot, the pairs of houses along its middle (`rowOfPairs`).
+        if (p.backToBack === 1) return { use: 'perimeter', subdivision: { kind: 'whole' } };
         return {
           use: 'perimeter',
           subdivision: {
@@ -452,6 +644,8 @@ export const ukTerrace: Morphology = {
     },
     footprints(ctx, plot, block) {
       const p = ctx.params;
+      if (plot.kind === 'whole' && p.backToBack === 1 && !isWorks(ctx, block))
+        return rowOfPairs(plot, p, ctx.random(`row:${plot.id}`));
       if (plot.kind === 'whole') {
         const ring = cleanRing(plot.ring);
         if (minWidth(ring) < MIN_BUILDING_WIDTH_M) return [];
@@ -491,7 +685,11 @@ export const ukTerrace: Morphology = {
       if (parade) b.rules.unshift('A shop in the parade on the main road');
       else if (shop) b.rules.unshift('Corner shop or pub at the end of the terrace');
       else if (end) b.rules.unshift('End of terrace: its side wall on the cross street');
-      return [b];
+      const shed =
+        plot.kind === 'middle' && ctx.random(`shed:${plot.id}`).next() < p.sheds!
+          ? gardenShed(plot, b)
+          : null;
+      return shed ? [b, shed] : [b];
     },
     ...PARKING_PRESETS['uk-terrace'],
     // TASK-558: no trees in the yards and gardens: the references map next to none (Harehills 0,
