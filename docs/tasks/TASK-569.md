@@ -137,7 +137,9 @@ The other eight morphologies have no dual carriageways, and their junction count
 | japanese | 20/20, 20/20 PASS | 20/20, 20/20 PASS |
 
 **Sprawl** drops below the gate only because of this change. Its rules were not recalibrated (566
-owns sprawl). The generated town is unchanged at 37 and 38 junctions per km². The target ranges
+owns sprawl), and `tests/citygen/T564-calibration.test.ts` (sprawl, seed 1) fails on this branch
+alone. With 566's branch (PR 180) merged in, sprawl passes at 18/19 on both seeds (only the
+four-way share, 0.415, is out) and medieval at 21/21 and 20/21. The generated town is unchanged at 37 and 38 junctions per km². The target ranges
 moved:
 
 - **Four-way share.** Plano West's dual-carriageway crossings and slip roads had counted as
@@ -153,8 +155,9 @@ At the first run, before the link rule, **gated** also failed (16/21, core junct
 
 ## Eixample preset
 
-- `grid.ts`'s `EIXAMPLE_PASSATGES` is set to 0.14, from 0.45. `EIXAMPLE_DEAD_ENDS` stays at 0.15.
-  The file belongs to 567; this is a one-line edit.
+- `grid.ts`'s `EIXAMPLE_PASSATGES` goes to 0.14, from 0.45. `EIXAMPLE_DEAD_ENDS` stays at 0.15.
+  The file belongs to 567, and the constants come with 567's PR 178; this is a one-line edit made
+  once 178 is in main. Measured on this branch merged with `task/567-estates`.
 - Gated against the Barcelona targets only:
   `gate.ts --only grid:Eixample --targets superblock --seeds 1,2`.
 
