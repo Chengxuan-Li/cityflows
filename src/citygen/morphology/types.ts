@@ -129,8 +129,11 @@ export interface Plot {
   frontRole?: StreetRole;
 }
 
-/** A building's role: what its style table and the facts panel call it. TASK-559 adds the
- * post-war tower and slab block (storeys of their own, apart from the houses') and the shrine. */
+/** A building's role: what its style table and the facts panel call it. TASK-557 adds a
+ * microdistrict's slab block, a school, an estate's clubhouse and its gatehouse, and a one-storey
+ * workshop over a block's interior; TASK-559 the post-war tower and slab block (storeys of their
+ * own, apart from the houses') and the shrine; TASK-558 the works on a terrace estate's small
+ * blocks. */
 export type BuildingRole =
   | 'house'
   | 'townhouse'
@@ -139,8 +142,12 @@ export type BuildingRole =
   | 'garage'
   | 'church'
   | 'mall'
-  | 'tower'
   | 'slab'
+  | 'school'
+  | 'clubhouse'
+  | 'gatehouse'
+  | 'workshop'
+  | 'tower'
   | 'shrine'
   | 'works';
 

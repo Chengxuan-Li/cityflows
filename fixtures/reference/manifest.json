@@ -190,6 +190,7 @@
     {
       "id": "moscow-cheryomushki",
       "morphology": "superblock",
+      "targets": "superblock/microdistrict",
       "place": "Novye Cheryomushki mikrorayon (kvartal 9 and neighbours), Moscow, Russia",
       "sizeM": 800,
       "bbox": [37.57163, 55.68391, 37.58437, 55.69109],

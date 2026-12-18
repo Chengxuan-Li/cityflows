@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { fingerprintXml, type Fingerprint } from '../../src/importers/reference/fingerprint';
 import {
   TARGET_METRICS,
+  targetKeyOf,
   targetRanges,
   UNRELIABLE_METRICS,
   type Targets,
@@ -19,6 +20,7 @@ const read = (name: string) => JSON.parse(readFileSync(`${dir}/${name}`, 'utf8')
 interface Area {
   id: string;
   morphology: string;
+  targets?: string;
   place: string;
   sizeM: number;
   bbox: [number, number, number, number];
@@ -82,12 +84,15 @@ describe('T562 reference library', () => {
     },
   );
 
-  it('stores the target ranges of every morphology from its references', () => {
-    expect(Object.keys(targets).sort()).toEqual([...MORPHOLOGIES].sort());
-    for (const m of MORPHOLOGIES) {
+  it('stores the target ranges of every morphology (and preset with its own) from its references', () => {
+    // TASK-557: the superblock's microdistrict preset has Moscow's ranges, apart from Barcelona's.
+    const keys = [...MORPHOLOGIES, 'superblock/microdistrict'];
+    expect(Object.keys(targets).sort()).toEqual(keys.sort());
+    for (const m of keys) {
       const refs = Object.fromEntries(
-        manifest.areas.filter((a) => a.morphology === m).map((a) => [a.id, fingerprints[a.id]!]),
+        manifest.areas.filter((a) => targetKeyOf(a) === m).map((a) => [a.id, fingerprints[a.id]!]),
       );
+      expect(Object.keys(refs).length).toBeGreaterThan(0);
       // With the measures marked unreliable for the morphology (TASK-564).
       expect(targets[m]).toEqual(targetRanges(refs, UNRELIABLE_METRICS[m]));
       // Every measure has a target but storeys, which needs mapped levels or heights.

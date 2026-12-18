@@ -180,6 +180,12 @@ grid) with Moscow's mikrorayon (slabs in open ground); grid joins Portland's sma
 row houses and Manhattan's long blocks. The judge (TASK-563) sees the images; these ranges only bound a
 generated town's numbers.
 
+Split targets (TASK-557, lead decision 2026-12-17): a manifest area may name its own target key (`"targets":
+"superblock/microdistrict"`); `targetKeyOf` groups by it. Superblock's ranges now come from the two Barcelona
+areas alone (the superilla, its default), and `superblock/microdistrict` from Moscow alone (its microdistrict
+preset). The table above predates the split. `capture.ts --generated m:seed[:size[:preset]]` captures a preset
+(its slug, the name lower-cased with dashes) and checks it against `m/slug` where that key exists.
+
 ## Capture series
 
 `dev/reference/capture.ts` (Playwright, a test build of the app) writes one series per reference or generated
