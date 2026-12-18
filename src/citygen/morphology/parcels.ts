@@ -312,6 +312,9 @@ function perimeter(
     const clean = cleanRing(ring);
     if (clean.length >= 3 && signedArea(clean) > 20 && isSimple(clean)) yard = clean;
   }
+  // A yard the plots reach into (back lines that cross in a block narrower than two depths, or
+  // folded and untangled) is not the ground they leave: none (TASK-568).
+  if (yard && plots.some((p) => overlapArea(yard!, p.ring) > OVERLAP_M2)) yard = null;
   return { plots, yard };
 }
 

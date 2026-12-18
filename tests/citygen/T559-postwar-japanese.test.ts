@@ -1,6 +1,14 @@
 import { describe, expect, test } from 'vitest';
-import { generate, morphologyOf } from '../../src/citygen/morphology/generate';
-import { dist, polylineLength, signedArea } from '../../src/citygen/morphology/geometry';
+import { generate, morphologyOf, paramsOf } from '../../src/citygen/morphology/generate';
+import { blocksOf } from '../../src/citygen/morphology/network';
+import { subdivide } from '../../src/citygen/morphology/parcels';
+import { createRandom } from '../../src/geo/random';
+import {
+  dist,
+  overlapArea,
+  polylineLength,
+  signedArea,
+} from '../../src/citygen/morphology/geometry';
 import { ringDistance } from '../../src/citygen/morphology/site';
 import { builtMorphologies } from '../../src/citygen/morphology/registry';
 import type { Generated } from '../../src/citygen/morphology/types';
@@ -133,4 +141,31 @@ describe('japanese', () => {
         expect(ringDistance(a.ring, b.ring)).toBeGreaterThanOrEqual(1 - 1e-6);
       }
   });
+});
+
+// TASK-568: a yard the plots reach into is none (back lines that cross in a block narrower than two
+// depths): Japanese at 500 m, seed 2 (25 m²), and Haussmann at 1,000 m, seed 3 (27 m²), found by
+// TASK-565.
+test.each([
+  ['japanese', 500, 2],
+  ['haussmann', 1000, 3],
+] as const)("%s at %i m, seed %i: each block's yard keeps off its plots", (id, sizeM, seed) => {
+  const m = morphologyOf(id);
+  const params = paramsOf(m, undefined);
+  const root = createRandom(seed);
+  const ctx = {
+    options: { morphology: id, seed, styleSeed: 1, sizeM },
+    params,
+    sizeM,
+    random: (stage: string) => root.derive(stage),
+  };
+  const network = m.build!.streets(ctx);
+  const blocks = blocksOf(network, 400, params.chamfer ?? 0);
+  const zoning = m.build!.zone(ctx, blocks, network);
+  for (const [i, block] of blocks.entries()) {
+    block.use = zoning[i]!.use;
+    const { plots, yard } = subdivide(block, zoning[i]!.subdivision, root.derive(`plots:${i}`));
+    if (yard)
+      for (const p of plots) expect(overlapArea(yard, p.ring), `block ${i}`).toBeLessThan(0.05);
+  }
 });
