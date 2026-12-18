@@ -82,7 +82,7 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
+import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
 import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
@@ -146,6 +146,7 @@ import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
+import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
 import { pitchMarkings } from './pitches';
@@ -727,16 +728,27 @@ export class Scene3D {
     const placementStart = performance.now();
     const details = yield* placeDetailsParts(city, source);
     const placed = details.trees;
-    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
-    this.treeCounts = placed.counts;
-    this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
     const clear = this.vegetationClear();
+    const kept = placed.trees.filter((t) =>
+      clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+    );
+    // Wooded banks on the terrain's steep open ground (slopes.ts), within what the placement
+    // leaves of the tree cap; none on flat ground.
+    const generated = placed.trees.length - placed.counts.osm;
+    const banks = slopeTrees(
+      terrain,
+      renderedSource.context?.features ?? [],
+      clear,
+      kept,
+      Math.max(0, treeCap - generated),
+    );
+    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
+    this.treeCounts = { ...placed.counts, wood: placed.counts.wood + banks.length };
+    this.canvas.dataset.treeCounts = JSON.stringify(this.treeCounts);
     this.trees = {
-      trees: placed.trees.filter((t) =>
-        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
-      ),
+      trees: kept.concat(banks),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';

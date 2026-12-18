@@ -210,7 +210,11 @@ unitTest('V105 coloured terrain preserves ground heights, holes and context draw
     { x: x + w, y: y + h },
     { x, y: y + h },
   ];
-  const terrain = createTerrain(slopeGrid);
+  // A gentle slope (13 degrees): steeper open ground turns to wooded bank (render3d/slopes.ts).
+  const terrain = createTerrain({
+    ...slopeGrid,
+    heights: Buffer.from([0, 0, 10, 0, 20, 0, 30, 0]).toString('base64'),
+  });
   const ground = groundMesh(terrain, { minX: 0, minY: 0, maxX: 10, maxY: 10 });
   const result = buildTerrainGround(ground, [
     { kind: 'area', class: 'green', rings: [ring(0, 0, 10, 10), ring(3, 3, 4, 4)] },
