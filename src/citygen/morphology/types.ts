@@ -1,4 +1,5 @@
 import type { Random } from '../../geo/random';
+import type { OriginCountry } from '../xml';
 import type { Point, Tags } from '../streets';
 
 /**
@@ -298,7 +299,7 @@ export interface GenerateOptions {
 /** Everything one run of the pipeline makes. */
 export interface Generated {
   options: GenerateOptions & { params: Params };
-  country: 'de' | 'gb' | 'us';
+  country: OriginCountry;
   network: Network;
   blocks: Block[];
   plots: Plot[];
@@ -369,8 +370,8 @@ export interface Morphology {
   id: MorphologyId;
   name: string;
   /** Where the generated area lies, for the importer's country rules and the Model city's
-   * region (`xml.ts`). */
-  country: 'de' | 'gb' | 'us';
+   * region (`xml.ts`): `fr` drives on the right, `jp` and `sg` on the left (TASK-565). */
+  country: OriginCountry;
   reference: Reference;
   params: ParamSpec[];
   defaults: Params;

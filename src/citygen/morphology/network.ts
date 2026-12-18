@@ -1,6 +1,7 @@
 import { NAME_WORDS } from '../names';
 import { pseudoAngle, type Tags } from '../streets';
 import type { Random } from '../../geo/random';
+import type { OriginCountry } from '../xml';
 import {
   add,
   boxOf,
@@ -57,6 +58,8 @@ export const splitsBlocks = (role: StreetRole) => role !== 'footway';
 /** The distance a street's buildings keep from its centreline: its own, else its role's. */
 export const clearanceOf = (s: NetworkStreet) => s.clearance ?? ROLES[s.role].clearance;
 
+/** Speed limits in miles an hour: the United Kingdom and the United States. */
+export const mph = (country: OriginCountry) => country === 'gb' || country === 'us';
 /** Miles an hour where the plan lies in the United Kingdom or the United States. */
 const MPH: Record<StreetRole, number> = {
   arterial: 40,
@@ -69,7 +72,7 @@ const MPH: Record<StreetRole, number> = {
   footway: 0,
 };
 
-export function streetTags(role: StreetRole, name: string, country: 'de' | 'gb' | 'us'): Tags {
+export function streetTags(role: StreetRole, name: string, country: OriginCountry): Tags {
   const r = ROLES[role];
   const tags: Tags = [['highway', r.highway]];
   if (role === 'alley') tags.push(['service', 'alley']);
@@ -83,7 +86,7 @@ export function streetTags(role: StreetRole, name: string, country: 'de' | 'gb' 
       ['lanes:backward', String(r.lanes / 2)],
       ['oneway', 'no'],
     );
-  tags.push(['maxspeed', country === 'de' ? String(r.speed) : `${MPH[role]} mph`]);
+  tags.push(['maxspeed', mph(country) ? `${MPH[role]} mph` : String(r.speed)]);
   tags.push(['sidewalk', r.sidewalk ? 'both' : 'no']);
   return tags;
 }

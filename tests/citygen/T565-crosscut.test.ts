@@ -17,7 +17,10 @@ import {
   streetTags,
 } from '../../src/citygen/morphology/network';
 import { builtMorphologies } from '../../src/citygen/morphology/registry';
+import { planLonLat, type OriginCountry } from '../../src/citygen/xml';
+import { countryMarkingTheme, geographicCountry } from '../../src/importers/country';
 import type { BlockUse, Generated } from '../../src/citygen/morphology/types';
+import type { City } from '../../src/schema';
 import { limit } from '../timeouts';
 
 // TASK-565: the generation pipeline's shared rules. Footways run through blocks without bounding
@@ -182,4 +185,16 @@ test('only a cul-de-sac ends in a turning circle', () => {
   }
   // Sprawl's courts and the post-war closes have them.
   expect(heads).toBeGreaterThan(0);
+});
+
+test('every origin lies in its own country, the largest plan too; Japan and Singapore drive on the left', () => {
+  for (const country of ['de', 'gb', 'us', 'fr', 'jp', 'sg'] as OriginCountry[])
+    for (const x of [-640, 640])
+      for (const y of [-640, 640]) {
+        const origin = planLonLat(country, { x, y });
+        expect(geographicCountry({ origin } as City['geo']), country).toBe(country);
+      }
+  expect(countryMarkingTheme('jp')).toBe('uk');
+  expect(countryMarkingTheme('sg')).toBe('uk');
+  expect(countryMarkingTheme('fr')).toBeUndefined();
 });
