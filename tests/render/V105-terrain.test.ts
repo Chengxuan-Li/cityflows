@@ -680,7 +680,9 @@ function unitOrCity(name: string) {
         const cumulative = cumulativeLengths(road.reference);
         for (let s = 0; s <= heights.roads[road.idx]!.lengthM; s += 2) {
           const p = pointAtDistance(road.reference, cumulative, s + road.stations[0]!);
-          const gap = sampler.groundAt(p.x, p.y) - heightAt(heights.roads[road.idx]!, s);
+          // Against the ground as drawn: graded for the roads, cut where a road runs below the
+          // bare hillside.
+          const gap = heights.terrain.groundAt(p.x, p.y) - heightAt(heights.roads[road.idx]!, s);
           if (gap > worstM) {
             worstM = gap;
             worst = JSON.stringify({

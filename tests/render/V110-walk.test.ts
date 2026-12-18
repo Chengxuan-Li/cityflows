@@ -71,11 +71,16 @@ test('V110 3D paving follows terrain folds at curb height', () => {
   const h = cityHeights(r.compiled, city),
     mesh = buildWalk(r.compiled, city, h);
   const positions = mesh.sidewalks.getAttribute('position');
+  // The paving is cut at the fold (x = 60) and stands on its crest, which the road's grading
+  // eases from the bare 10 m.
   expect(
-    Array.from({ length: positions.count }, (_, i) => positions.getY(i)).some(
-      (y) => Math.abs(y - 10.14) < 0.01,
+    Array.from({ length: positions.count }, (_, i) => i).some(
+      (i) =>
+        Math.abs(positions.getX(i) - 60) < 0.01 &&
+        Math.abs(positions.getY(i) - h.terrain.groundAt(60, positions.getZ(i)) - 0.14) < 0.01,
     ),
   ).toBe(true);
+  expect(h.terrain.groundAt(60, 0)).toBeGreaterThan(5);
   for (let i = 0; i < positions.count; i++)
     expect(positions.getY(i)).toBeCloseTo(
       h.terrain.groundAt(positions.getX(i), positions.getZ(i)) + 0.14,
