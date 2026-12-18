@@ -246,6 +246,9 @@ function perimeter(
       a = add(lot[i]!, prev.u, -s);
       c = add(lot[i]!, next.u, s);
       inner = x;
+      // The yard turns at the kite's back, not at the far meeting of the back lines, which would
+      // reach into the plots beside it (TASK-565).
+      back[i] = x;
     }
     if (!a || !c) continue;
     plots.push({

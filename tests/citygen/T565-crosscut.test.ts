@@ -1,10 +1,16 @@
 import { areaD, EndType, inflatePathsD, JoinType } from 'clipper2-ts';
 import { describe, expect, test } from 'vitest';
-import { generate, generatedXml, morphologyOf } from '../../src/citygen/morphology/generate';
+import {
+  generate,
+  generatedXml,
+  morphologyOf,
+  paramsOf,
+} from '../../src/citygen/morphology/generate';
 import {
   add,
   dist,
   isSimple,
+  overlapArea,
   segmentDistance,
   signedArea,
   sub,
@@ -16,7 +22,9 @@ import {
   insertPoint,
   streetTags,
 } from '../../src/citygen/morphology/network';
+import { subdivide } from '../../src/citygen/morphology/parcels';
 import { builtMorphologies } from '../../src/citygen/morphology/registry';
+import { createRandom } from '../../src/geo/random';
 import { planLonLat, type OriginCountry } from '../../src/citygen/xml';
 import { countryMarkingTheme, geographicCountry } from '../../src/importers/country';
 import type { BlockUse, Generated } from '../../src/citygen/morphology/types';
@@ -197,4 +205,35 @@ test('every origin lies in its own country, the largest plan too; Japan and Sing
   expect(countryMarkingTheme('jp')).toBe('uk');
   expect(countryMarkingTheme('sg')).toBe('uk');
   expect(countryMarkingTheme('fr')).toBeUndefined();
+});
+
+// TASK-565: at a capped corner (TASK-564) the yard turns at the corner plot's back, not at the far
+// meeting of the two back lines, which reached into the plots beside it (medieval, 1,000 m, seed 2:
+// 4.1 m²).
+test("a perimeter block's yard keeps off its plots", () => {
+  for (const [sizeM, seed] of [
+    [1000, 2],
+    [800, 3],
+    [1200, 1],
+  ] as const) {
+    const m = morphologyOf('medieval');
+    const params = paramsOf(m, undefined);
+    const root = createRandom(seed);
+    const ctx = {
+      options: { morphology: 'medieval' as const, seed, styleSeed: 1, sizeM },
+      params,
+      sizeM,
+      random: (stage: string) => root.derive(stage),
+    };
+    const network = m.build!.streets(ctx);
+    const blocks = blocksOf(network, 400, params.chamfer ?? 0);
+    const zoning = m.build!.zone(ctx, blocks, network);
+    for (const [i, block] of blocks.entries()) {
+      block.use = zoning[i]!.use;
+      const { plots, yard } = subdivide(block, zoning[i]!.subdivision, root.derive(`plots:${i}`));
+      if (!yard) continue;
+      for (const p of plots)
+        expect(overlapArea(yard, p.ring), `${sizeM} m seed ${seed} block ${i}`).toBeLessThan(0.05);
+    }
+  }
 });
