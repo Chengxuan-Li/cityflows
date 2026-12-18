@@ -6668,6 +6668,46 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-18 (lead): report on the unsupervised Generation lab run (owner 2026-12-17: "continue the work and assume
+  no human supervision until completion of objective"). Objective done: nine morphologies and six presets on main
+  (45788896), every one gated against real OSM references, plus design themes for all fourteen lab themes.
+  - Merged: PRs 167 to 188 (22 PRs). Full on 45788896 green (run 50300224161).
+  - Process error: the nightly Full on 4d720203 (2026-12-18) was red on Boston Logan's "one render submission per
+    captured continuous frame" in e2e (rest), and the lead merged 181, 184, 185, 186, 187 and 188 after it without
+    checking. Boston passed locally on 45788896 and the re-run Full on 45788896 is green in every job, so the failure
+    is recorded as a flaky timing check, not a regression. The lead now checks the last Full before each merge.
+  - Final gate (fingerprint v3, seeds 1 / 2, metrics in range; all core metrics in range for all 22 runs): medieval
+    21/21, 20/21; grid 21/21, 21/21; superblock 19/21, 19/21; Haussmann 20/21, 20/21; UK terrace 20/20, 19/20; UK
+    postwar 19/20, 19/20; sprawl 18/19, 18/19; gated 19/21, 18/21; Japanese 18/19, 18/19; microdistrict 19/21, 19/21;
+    Kyoto machiya 18/20, 18/20. Sheets and gate output: D:/cityflows-wt/genlab-final-shots.
+  - Theme description judge (seed 1, one run, own description before -> after, control after): Haussmann 2.56 ->
+    3.89 (1.56); medieval 3.00 -> 3.89 (1.44); eixample 2.78 -> 3.11 (2.00); microdistrict 3.11 -> 3.89 (1.44); hdb
+    2.56 -> 3.00 (1.56); condo 3.00 -> 3.33 (1.56); xiaoqu 2.67 -> 2.78 (1.56); uk-terrace 2.56 -> 3.22 (1.67);
+    back-to-back 2.44 -> 3.11 (1.67); uk-postwar 2.33 -> 2.56 (1.33); us-grid 2.78 -> 3.22 (1.67); sprawl 2.67 -> 3.56
+    (1.33); tokyo 2.44 -> 3.22 (1.44); machiya 1.67 -> 3.00 with ridges along the street (1.56). Frame time themed
+    vs plain unchanged within noise on 1,000 m towns.
+  - Real-city side effects (no pinned real-city hash changed): JP and SG imports drive on the left and fr/jp/sg are
+    recognised as countries (src/importers/country.ts); importer layoutSnap widens its reach by 1e-6 m so a lane
+    along an axis still meets its segment's box; schema adds optional City.context.streetTrees and
+    City.context.themes, and building:architecture is read for lab theme ids only (themes draw in generated towns,
+    Model city only).
+  - Defaults the lead took: terraces share their targets; back-to-back is gated as the pair outline; tree targets
+    are unreliable where references map no garden trees; Japanese street distance accepted; Eixample passages 0.14
+    gated against Barcelona's targets; TASK-570's five (no real-city themes yet, mapped tags win, lab ids as theme
+    ids, railings within 150 m and balconies within 400 m, facade judge against a written sourced description with
+    a mismatched control).
+  - Parked for a later round: sprawl streets too straight; HDB blocks on two axes (needs oblique streets); medieval
+    star-shaped yards; Eixample Barcelona style; Haussmann orientation order; Kyoto plot frontage margin; UK postwar
+    fragmented and low-rise on seed 1; work-unit superblock (no references: one storey, 3% coverage); footpath
+    density; back-to-back ridges and one ridge per terrace row; a UK terrace wedge block drawn as one works
+    building with one giant roof; sprawl's empty block at the importer's study square.
+  - Theme follow-ups: contract additions (half-timbering share, window reveals, per-storey surrounds, entresol on
+    non-shop storeys, carriage doors, balcony consoles, machiya lattice posts and sliding doors); a plot hook for
+    garden depth so front walls can be drawn; site objects (compound walls, condo podiums, HDB linkways); a
+    per-preset roof table (Kyoto houses); medieval windows too tall; a frame-time bench on an idle machine.
+  - Owner questions: should real cities get themes (from building:architecture or by region)? Importer additions
+    proposed earlier: swimming pools, hedges, leaf_cycle, paved squares; renderer: multistorey car parks drawn
+    with office windows, untagged US houses at 10 m.
 - 2026-12-14 (owner): "visual quality should adjust quality within a theme": a quality preset adjusts quality within
   the chosen style and never changes its look (TASK-538, `presetFor`). The Model city keeps AgX, sky, haze, soft edges
   and no bloom at every preset; shadows, occlusion and the costly effects stay the preset's.
