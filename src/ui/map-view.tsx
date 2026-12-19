@@ -525,6 +525,8 @@ export function MapView() {
         drawn?: number;
       };
       let build2D: Build2D | null = null as Build2D | null;
+      /** Traffic cells, Track 4: the edited city whose map was built a slice a frame. */
+      let rebuiltFor: Session['compiled'] | null = null;
       let detailed: Session['compiled'] | null = null;
       /** Traffic cells, phase 4: the parts drawn of a map built on the switch to 2D, for the box
        * of the details drawn after it. */
@@ -845,7 +847,12 @@ export function MapView() {
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D), snapshotView());
         const current = getState();
-        if (signal.aborted || current.session !== session || current.busy) return;
+        if (
+          signal.aborted ||
+          current.session !== session ||
+          (current.busy && !current.editInWorker)
+        )
+          return;
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
           // TASK-523 (street): the parked cars after the next frame (the latest stock, should
@@ -1246,7 +1253,7 @@ export function MapView() {
             getState().finishStage('view3d');
           }
         }
-        if (!session || busy) return;
+        if (!session || (busy && !getState().editInWorker)) return;
         if (active3D && (shift3D.x || shift3D.y))
           three!.panScreen(three!.getView().centre, shift3D.x, shift3D.y);
         shift3D = { x: 0, y: 0 };
@@ -1301,6 +1308,31 @@ export function MapView() {
         const origin = session.project.city.geo?.origin;
         const palette = mapPalettes.light;
         view.setMapPalette(palette);
+        // Traffic cells, Track 4: an edit in a large place draws its map again a slice a frame
+        // (the region's took most of a minute in one task), its progress shown as on the switch
+        // to 2D; then the city is the one drawn, as below.
+        if (
+          session.compiled.detail &&
+          drawn?.editor === session.editor &&
+          drawn.compiled !== session.compiled &&
+          skipped2D !== session.editor &&
+          rebuiltFor !== session.compiled &&
+          !build2D
+        ) {
+          const target = session.compiled;
+          view.setStatefulTrains(session.project.scenarios[0]!.simParams.trains === 'stateful');
+          build2D = {
+            compiled: target,
+            parts: view.buildCity(target, session.project.city),
+            drawn: 0,
+            done: () => {
+              rebuiltFor = target;
+              showBuildProgress(undefined);
+            },
+          };
+          showBuildProgress({ phase: 'map', now: '', done: 0, total: 0 });
+          return;
+        }
         if (
           drawn?.compiled !== session.compiled ||
           drawn?.project.city.markingTheme !== session.project.city.markingTheme

@@ -27,6 +27,10 @@ type WithoutId<T> = T extends HostWireRequest ? Omit<T, 'id'> : never;
 export interface EngineClient {
   load(input: LoadInput): Promise<void>;
   patch(compiled: CompiledCity): Promise<HostPatchResult>;
+  /** Traffic cells, Track 4: the channel an edit worker sends compiled cities over... */
+  attachEditPort(port: MessagePort): Promise<void>;
+  /** ...and `patch` with `compiled` as that worker sent it under `key`. */
+  patchFrom(key: number, compiled: CompiledCity): Promise<HostPatchResult>;
   /** TASK-453: bus lines for the city, without a run. */
   generateLines(input: {
     city: City;
@@ -123,7 +127,7 @@ export function createEngineClient(worker: Worker): EngineClient {
   worker.addEventListener('message', onMessage);
   worker.addEventListener('error', onError);
 
-  function send<T>(request: WithoutId<HostWireRequest>): Promise<T> {
+  function send<T>(request: WithoutId<HostWireRequest>, transfer: Transferable[] = []): Promise<T> {
     if (closed || retired) return Promise.reject(new Error(closed ?? 'Traffic worker retired'));
     const id = nextId++;
     return new Promise((resolve, reject) => {
@@ -132,7 +136,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         else reject(new Error(reply.error));
       });
       try {
-        worker.postMessage({ id, ...request } satisfies HostWireRequest);
+        worker.postMessage({ id, ...request } satisfies HostWireRequest, transfer);
       } catch (error) {
         pending.delete(id);
         reject(error);
@@ -140,7 +144,7 @@ export function createEngineClient(worker: Worker): EngineClient {
     });
   }
 
-  return {
+  const client: EngineClient = {
     patch(compiled) {
       const before = sent;
       sent = compiled;
@@ -172,6 +176,15 @@ export function createEngineClient(worker: Worker): EngineClient {
         type: 'patch',
         compiled: { ...simView(compiled), laneSpatial: { data, byteOffset } },
       });
+    },
+    attachEditPort: (port) => send({ type: 'editPort', port }, [port]),
+    patchFrom(key, compiled) {
+      // A patch the engine takes in short (none an edit compiles) goes as before.
+      if (sent && (disruptionsOnly(sent, compiled) || walkDetailOnly(sent, compiled)))
+        return client.patch(compiled);
+      sent = compiled;
+      snapshotsInFlight.clear();
+      return send({ type: 'patchFrom', key });
     },
     generateLines({ compiled, ...input }) {
       const { data, byteOffset } = compiled.laneSpatial;
@@ -243,4 +256,5 @@ export function createEngineClient(worker: Worker): EngineClient {
       if (!pending.size) close('Traffic worker terminated');
     },
   };
+  return client;
 }

@@ -7,7 +7,8 @@ import { patchSignals } from '../sim/signals';
 import { nextFocus, sameBounds, type Bounds } from '../sim/focus';
 import type { Vec2 } from '../geo/vec2';
 import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } from '../demand';
-import { createEditor, type CommitResult, type Editor } from '../editor';
+import { createEditor, type CommitResult, type Editor, type EditorWork } from '../editor';
+import { startEditWorker, type EditWorker } from './edit-client';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
 import {
@@ -126,6 +127,9 @@ export interface Session {
   demandSummary: DemandSummary;
   /** TASK-170: the loaded run's demand-split phase greens, by junction group or node id. */
   signalTiming: Record<string, number[]>;
+  /** Traffic cells, Track 4: a large place's edits make their patch and compile in a worker
+   * (`edit-client.ts`); without it they run on the page. */
+  editWorker?: EditWorker;
 }
 
 interface Run {
@@ -282,6 +286,9 @@ interface AppState {
   diagnosticsOpen: boolean;
   rejectedEdit: Diagnostic[];
   busy: boolean;
+  /** Traffic cells, Track 4: busy with an edit whose patch and compile run in a worker; the map
+   * keeps drawing the session as it is until the edit ends. */
+  editInWorker: boolean;
   error: string | null;
   select: (selection: MapPick | null) => void;
   toggleDiagnostics: () => void;
@@ -413,17 +420,38 @@ export const useAppStore = create<AppState>((set, get, store) => {
   const cityEdit: EditEntry = { kind: 'city' };
 
   function edit(
-    apply: (editor: Editor) => CommitResult | null,
+    apply: (
+      editor: Editor,
+      work: EditorWork | undefined,
+    ) => CommitResult | null | Promise<CommitResult | null>,
     displayOnly = false,
     mode: 'commit' | 'undo' | 'redo' = 'commit',
   ) {
     return perform(async () => {
-      const { session, run, selection } = get();
-      if (!session || !run || (get().viewMode === '3d' && !displayOnly)) return;
-      const { editor, engine, project } = session;
+      const started = get();
+      if (!started.session || !started.run || (get().viewMode === '3d' && !displayOnly)) return;
+      const { editor } = started.session;
       const before = editor.history.at(-1);
-      const result = apply(editor);
-      if (!result) return;
+      const editStarted = performance.now();
+      // Traffic cells, Track 4: in a large place the patch and the compile run in a worker; the
+      // page answers meanwhile (the run plays on, one edit at a time: `perform`).
+      const work = started.session.editWorker?.work;
+      if (work) set({ editInWorker: true });
+      let result: CommitResult | null;
+      try {
+        result = await Promise.resolve(apply(editor, work)).finally(
+          () => work && set({ editInWorker: false }),
+        );
+      } catch (error) {
+        // A city opened meanwhile closed the worker: the edit went with its session.
+        if (get().session?.editor !== editor) return;
+        throw error;
+      }
+      performance.measure('cityflows:edit-apply', { start: editStarted, end: performance.now() });
+      // The session the edit ends in: another city opened meanwhile drops it.
+      const { session, run, selection } = get();
+      if (!result || !session || !run || session.editor !== editor) return;
+      const { engine, project } = session;
       const entry = mode === 'undo' ? before : editor.history.at(-1);
       if (!result.ok) {
         set({ rejectedEdit: result.diagnostics });
@@ -475,7 +503,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       });
       if (!stale) {
         try {
-          const patch = await engine.patch(compiled);
+          const patch = await (session.editWorker?.patchEngine(compiled) ?? engine.patch(compiled));
           const loadedCompiled = patchSignals(
             session.compiled,
             compiled,
@@ -877,6 +905,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       engine.onEvent((event) => onEvent(engine, event));
       const flights = editor!.compiled.airside ? ((await engine.flightBoard())?.scheduled ?? 0) : 0;
       const replaced = get().session?.engine;
+      get().session?.editWorker?.terminate();
       signalEpochs.clear();
       cancelComparison();
       endStage('trips');
@@ -909,6 +938,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
             placeHue(destinationPlaceId),
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
+          ...(editor!.compiled.detail &&
+            typeof Worker !== 'undefined' && { editWorker: startEditWorker(editor!, engine) }),
         },
         run: {
           status: 'paused',
@@ -1020,7 +1051,12 @@ export const useAppStore = create<AppState>((set, get, store) => {
       // the worker both keep the old one. Then, in one step, the worker is sent the new walk and
       // the session takes it: snapshots asked for after that are answered behind the patch.
       const steps = session.editor.moveDetailSteps(detailAround(centre));
-      void inFrames(steps, DETAIL_STEP_MS, () => get().session?.editor !== session.editor)
+      // Track 4: an edit in a worker drops it, as an edit on the page does (`moveDetailSteps`).
+      void inFrames(
+        steps,
+        DETAIL_STEP_MS,
+        () => get().session?.editor !== session.editor || get().editInWorker,
+      )
         .then((compiled) => {
           const now = get().session;
           const nowRun = get().run;
@@ -1327,6 +1363,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
     diagnosticsOpen: false,
     rejectedEdit: [],
     busy: false,
+    editInWorker: false,
     preview: null,
     previewShown: () => {
       previewDrawn?.();
@@ -1392,16 +1429,27 @@ export const useAppStore = create<AppState>((set, get, store) => {
       }),
     toggleDiagnostics: () => set(({ diagnosticsOpen }) => ({ diagnosticsOpen: !diagnosticsOpen })),
     commit: (command) =>
-      edit((editor) => editor.apply(command), command.kind === 'setMarkingTheme'),
+      edit(
+        (editor, work) => (work ? editor.applyWith(command, work) : editor.apply(command)),
+        command.kind === 'setMarkingTheme',
+      ),
     undo: () => {
       const last = get().session?.undoStack.at(-1);
       if (last?.kind === 'walkers') return changeWalkers(last, 'undo');
-      return edit((editor) => editor.undo(), get().session?.editor.canUndoDisplayOnly, 'undo');
+      return edit(
+        (editor, work) => (work ? editor.undoWith(work) : editor.undo()),
+        get().session?.editor.canUndoDisplayOnly,
+        'undo',
+      );
     },
     redo: () => {
       const next = get().session?.redoStack.at(-1);
       if (next?.kind === 'walkers') return changeWalkers(next, 'redo');
-      return edit((editor) => editor.redo(), get().session?.editor.canRedoDisplayOnly, 'redo');
+      return edit(
+        (editor, work) => (work ? editor.redoWith(work) : editor.redo()),
+        get().session?.editor.canRedoDisplayOnly,
+        'redo',
+      );
     },
     setTestWalkers: (walkers) => {
       const before = get().session?.project.scenarios[0]!.walkers ?? [];

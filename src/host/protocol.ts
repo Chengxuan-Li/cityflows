@@ -58,6 +58,11 @@ export type HostRequest =
       cellsCalibration?: CellsCalibration;
     }
   | { id: number; type: 'patch'; compiled: CompiledCity }
+  /** Traffic cells, Track 4: the channel an edit worker sends compiled cities over
+   * (`src/ui/edit-worker.ts`), and a patch with the one it sent under `key` (as `patch`'s). The
+   * worker answers requests after a `patchFrom` once that city is in. */
+  | { id: number; type: 'editPort'; port: MessagePort }
+  | { id: number; type: 'patchFrom'; key: number }
   /** TASK-489: a patch of the plan's disruptions alone, on the city of version `from`, the last
    * loaded or patched. */
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] }

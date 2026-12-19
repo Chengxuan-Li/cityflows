@@ -60,7 +60,22 @@ function startLoop() {
   loop.setSpeed(multiplier);
 }
 
-function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
+/** Traffic cells, Track 4: compiled cities an edit worker sent (`editPort`), by key, and those
+ * awaited. */
+const editCities = new Map<number, WireCompiled>();
+const awaited = new Map<number, (compiled: WireCompiled) => void>();
+type WireCompiled = Extract<HostWireRequest, { type: 'patch' }>['compiled'];
+function editCity(key: number) {
+  const compiled = editCities.get(key);
+  editCities.delete(key);
+  return compiled
+    ? Promise.resolve(compiled)
+    : new Promise<WireCompiled>((resolve) => awaited.set(key, resolve));
+}
+
+function handle(
+  request: Exclude<HostWireRequest, { type: 'snapshot' | 'editPort' | 'patchFrom' }>,
+) {
   switch (request.type) {
     case 'patch':
     case 'walkDetail':
@@ -208,7 +223,38 @@ function handle(request: Exclude<HostWireRequest, { type: 'snapshot' }>) {
   }
 }
 
+/** Requests after a `patchFrom` wait for its city, in order. */
+let queue: Promise<void> | null = null;
+let queued = 0;
 self.addEventListener('message', ({ data: request }: MessageEvent<HostWireRequest>) => {
+  if (request.type === 'editPort') {
+    request.port.onmessage = ({ data }: MessageEvent<{ key: number; compiled: WireCompiled }>) => {
+      const waiter = awaited.get(data.key);
+      awaited.delete(data.key);
+      if (waiter) waiter(data.compiled);
+      else {
+        // Edits come one at a time: an earlier city was not wanted (its edit left the run stale).
+        editCities.clear();
+        editCities.set(data.key, data.compiled);
+      }
+    };
+    self.postMessage({ id: request.id, ok: true, result: undefined } satisfies HostReply);
+    return;
+  }
+  if (request.type !== 'patchFrom' && !queue) return respond(request);
+  queued++;
+  queue = (queue ?? Promise.resolve())
+    .then(async () => {
+      if (request.type !== 'patchFrom') return respond(request);
+      const compiled = await editCity(request.key);
+      respond({ id: request.id, type: 'patch', compiled });
+    })
+    .finally(() => {
+      if (--queued === 0) queue = null;
+    });
+});
+
+function respond(request: Exclude<HostWireRequest, { type: 'editPort' | 'patchFrom' }>) {
   const { id } = request;
   try {
     if (request.type === 'snapshot') {
@@ -298,4 +344,4 @@ self.addEventListener('message', ({ data: request }: MessageEvent<HostWireReques
       error: error instanceof Error ? error.message : String(error),
     } satisfies HostReply);
   }
-});
+}
