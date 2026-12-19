@@ -8,10 +8,12 @@ import {
   landCoverKeys,
   landCoverOf,
   landCoverTypes,
+  modelExtra,
   type Cover,
 } from '../../src/render/land-cover';
 import { placeCover, type Tree } from '../../src/render/vegetation';
 import { compile } from '../../src/network';
+import { groveTrees } from '../../src/render3d/groves';
 import { placeTrees } from '../../src/render/vegetation';
 
 test('every kind the importer makes has a look', () => {
@@ -147,4 +149,48 @@ test("the sampler's vegetation is repeatable and keeps off open kinds", () => {
   for (const tree of first.trees)
     for (const area of open)
       if (area.kind === 'area') expect(pointInPolygon(tree.pos, area.rings[0]!)).toBe(false);
+});
+
+// The model city keeps a lawn open (an occasional grove tree, no shrubs), a town's meadow takes
+// sparse clumps and a park its full groves (docs/findings/2026-12-12-land-cover, section 5).
+test("the model city's groves: full in a park, sparse on a meadow, rare on a lawn", () => {
+  const ring = [
+    { x: 0, y: 0 },
+    { x: 120, y: 0 },
+    { x: 120, y: 120 },
+    { x: 0, y: 120 },
+  ];
+  const groves = (sub: string) =>
+    groveTrees(
+      [{ kind: 'area', class: 'green', sub, rings: [ring] }],
+      { x: 60, y: 60 },
+      400,
+      () => true,
+      undefined,
+      [],
+    ).length;
+  const [park, meadow, lawn] = [groves('park'), groves('meadow'), groves('grass')];
+  expect(park).toBeGreaterThan(40);
+  expect(meadow).toBeLessThan(park * 0.35);
+  expect(lawn).toBeLessThan(park * 0.1);
+  expect(modelExtra({ class: 'green', sub: 'grass', rings: [ring] }, 'shrubs')).toBe(false);
+  expect(modelExtra({ class: 'green', sub: 'village_green', rings: [ring] }, 'beds')).toBe(true);
+  expect(modelExtra({ class: 'green', sub: 'park', rings: [ring] }, 'shrubs')).toBe(true);
+});
+
+test('every kind has a category and a weather; sown and ploughed fields lie mostly white under snow', () => {
+  for (const [key, type] of Object.entries(landCoverTypes)) {
+    expect(['rural', 'woodland', 'managed', 'built', 'bare'], key).toContain(type.category);
+    for (const v of [type.weather.wetDark, type.weather.snow]) {
+      expect(v, key).toBeGreaterThan(0);
+      expect(v, key).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(landCoverTypes['forest']!.category).toBe('woodland');
+  expect(landCoverTypes['grass']!.category).toBe('managed');
+  expect(landCoverTypes['meadow']!.category).toBe('rural');
+  expect(landCoverTypes['farmland:ploughed']!.weather.snow).toBeGreaterThanOrEqual(0.8);
+  expect(landCoverTypes['farmland']!.weather.snow).toBeGreaterThanOrEqual(0.8);
+  expect(landCoverTypes['farmland']!.weather.puddles).toBe(1);
+  expect(landCoverTypes['grass']!.weather.puddles).toBe(0);
 });

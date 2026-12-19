@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { landCover } from './land-cover';
+import { landCover, landCoverSinceV16 } from './land-cover';
 import type { OsmTags } from './parse';
 
 test.each<[OsmTags, string | undefined, 'green' | 'landuse' | undefined]>([
@@ -41,4 +41,24 @@ test.each<[OsmTags, string | undefined, 'green' | 'landuse' | undefined]>([
   const cover = landCover(tag);
   expect(cover?.key).toBe(key);
   expect(cover?.class).toBe(kind);
+});
+
+// Land cover fetched only since the query of version 16 makes no places and owns no parking, so a
+// field's multipolygon cannot take a place's way as its member; what was fetched before still can.
+test.each<[OsmTags, boolean]>([
+  [{ landuse: 'farmland', type: 'multipolygon' }, true],
+  [{ natural: 'heath' }, true],
+  [{ natural: 'wetland', wetland: 'reedbed' }, true],
+  [{ leisure: 'golf_course' }, true],
+  [{ golf: 'hole' }, true],
+  [{ amenity: 'grave_yard' }, true],
+  [{ landuse: 'farmland', building: 'yes' }, false],
+  [{ landuse: 'meadow' }, false],
+  [{ natural: 'wood' }, false],
+  [{ leisure: 'park' }, false],
+  [{ leisure: 'nature_reserve' }, false],
+  [{ landuse: 'industrial' }, false],
+  [{ amenity: 'parking' }, false],
+])('%o is land cover since version 16: %s', (tag, since) => {
+  expect(landCoverSinceV16(tag)).toBe(since);
 });

@@ -109,15 +109,15 @@ vec3 grassColour(vec2 p, float meadow) {
   return c;
 }
 // The grass in a kind's own colour \`own\` (land cover, 2026-12-12): the place's grass gives the
-// shading, as its change from a temperate summer's lush green (brightness in full, the hue's shift,
-// dry patches yellower and a winter's olive, at half), and \`own\` gives the colour, so a mown lawn,
+// shading, as its change from a temperate summer's lush green (brightness at four fifths, the hue's
+// shift, dry patches yellower and a winter's olive, at a third), and \`own\` gives the colour, so a mown lawn,
 // a pasture and rough grassland stay apart and none turns lime.
 vec3 grassTinted(vec3 own, vec2 p, float meadow) {
   const vec3 w = vec3(0.2126, 0.7152, 0.0722);
   const vec3 ref = ${glslVec(new Color(zones.temperate.lush))};
   vec3 g = grassColour(p, meadow);
   float y = max(dot(g, w), 1e-4);
-  vec3 hue = clamp((g / y) / (ref / dot(ref, w)), 0.6, 1.6);
-  return own * (y / dot(ref, w)) * mix(vec3(1.0), hue, 0.5);
+  vec3 hue = clamp((g / y) / (ref / dot(ref, w)), 0.75, 1.35);
+  return own * mix(1.0, y / dot(ref, w), 0.8) * mix(vec3(1.0), hue, 0.3);
 }
 #endif`;

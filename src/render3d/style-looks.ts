@@ -3,7 +3,8 @@ import type { MapStyle } from '../render/lighting';
 import { mapPalettes } from '../render/style';
 import { CHURCH_FROM } from './church-lights';
 import { grassGlsl } from './grass';
-import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
+import { COVER_SURFACE } from './land-cover';
+import { coverWeatherCall, surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
 // The drawn styles (docs/decisions/2026-12-08-map-styles.md). Each of the scene's materials is
 // sorted into an element and drawn by a variant whose colour code is the style's: `lowpoly` flat
@@ -2254,6 +2255,14 @@ export const looks: Record<DrawnStyle, Look> = {
          if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
          // Residential land: lawn and gardens where it is open, paving where it is built up.
          if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround('wp.xz')});
+         // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
+         // grassy kinds over the place's grass.
+         if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
+           // A band over its neighbour (cover-edges.ts), stippled out.
+           if (cfCoverDrop(vCoverEdge, wp.xz)) discard;
+           base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
+           sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
+         }
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
       marking: (p, { coloured }) =>
@@ -2413,7 +2422,14 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   if (style === 'line' || !kind) return undefined;
   const surroundings = kind === 'surroundings';
   const call = surroundings
-    ? surfaceCall(kind, 'base', 'wp', 'sw', 'cfwPaved', '(1.0 - max(sBlue, cfwOpenWater))')
+    ? surfaceCall(
+        kind,
+        'cfwAlbedo',
+        'wp',
+        'sw',
+        'cfwPaved',
+        '(1.0 - max(sBlue, cfwOpenWater)) * cfwCoverHold',
+      )
     : surfaceCall(kind, 'base', 'wp', 'sw');
   const before = `#ifdef CF_WEATHER
     ${
@@ -2421,11 +2437,12 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
         ? `#ifdef CF_SURFACES
     float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
     // TASK-513's open water (context.ts's waterSurface): no snow lies on it.
-    float cfwOpenWater = step(6.5, vSurfaceIndex);
+    float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);
     #else
     float cfwPaved = 0.0;
     float cfwOpenWater = 0.0;
-    #endif`
+    #endif
+    ${coverWeatherCall('base', 'wp')}`
         : ''
     }
     base = ${call};

@@ -5,6 +5,7 @@ import type { Vec2 } from '../../geo/vec2';
 import type { CompiledCity } from '../../network';
 import { allocateId, type City, type Place } from '../../schema';
 import { contains, type Bounds } from './clip';
+import { landCoverSinceV16 } from './land-cover';
 import type { OsmData, OsmTags } from './parse';
 import { addPlace, buildingConnector, polygonCenter } from './places';
 
@@ -154,7 +155,15 @@ function streetBlocks(city: City): Vec2[][] {
   return result.sort((a, b) => signedArea(a) - signedArea(b));
 }
 
-export function polygonSources(data: OsmData, accepts: (tags: OsmTags) => boolean) {
+/** The closed ways and multipolygons `accepts` takes, each a shape. A relation's member ways are
+ * its, not shapes of their own; with `ownInners`, an inner way with accepted tags of its own is a
+ * shape as well (a pond in a wetland, scrub or a farmyard in a field: 266 in the Lübeck region's
+ * land cover, 2026-12-12). */
+export function polygonSources(
+  data: OsmData,
+  accepts: (tags: OsmTags) => boolean,
+  { ownInners = false } = {},
+) {
   const ways = new Map(data.way.map((way) => [way.id, way]));
   const used = new Set<number>();
   const shapes: {
@@ -182,7 +191,10 @@ export function polygonSources(data: OsmData, accepts: (tags: OsmTags) => boolea
         }
         if (chain.length >= 4 && chain[0] === chain.at(-1)) rings.push({ role, ids: chain });
       }
-      parts.forEach((w) => used.add(w.id));
+      // An outer way is the relation's (old-style tagging put the area's tags on it).
+      parts.forEach((w) => {
+        if (!ownInners || role === 'outer' || !accepts(w.tag)) used.add(w.id);
+      });
     }
     shapes.push({ id: relation.id, tag: relation.tag, rings });
   }
@@ -194,7 +206,13 @@ export function polygonSources(data: OsmData, accepts: (tags: OsmTags) => boolea
 }
 
 function polygons(data: OsmData, positions: Map<number, Vec2>, bounds: Bounds) {
-  const shapes = polygonSources(data, (tag) => Boolean(tag.building || tag.landuse));
+  // A building or a land use, but not land cover fetched since the query of version 16
+  // (`landCoverSinceV16`): a field's multipolygon would hold its tagged inner ways (an industrial
+  // plot in a field) as its own and lose them.
+  const shapes = polygonSources(
+    data,
+    (tag) => Boolean(tag.building || tag.landuse) && !landCoverSinceV16(tag),
+  );
   return shapes.flatMap(({ id, tag, rings }) => {
     const projected = rings
       .map(({ ids }) => ids.slice(0, -1).map((ref) => positions.get(ref)))

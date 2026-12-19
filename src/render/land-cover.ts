@@ -77,9 +77,15 @@ export interface LandCoverType {
   periodM: number;
   /** How strongly the texture shows, 0 to 1. */
   contrast: number;
+  /** A sown field's tramlines (the sprayer's wheel tracks), this far apart along its long axis,
+   * metres: the field's drilling direction still shows where its rows are finer than a pixel. */
+  tramM?: number;
   /** Draw order among land cover: 1 the broad cover, 2 the details over it (a bunker on a
    * fairway on the course). Built land use (residential and the like) is 0. */
   layer: 1 | 2;
+  /** A grassy kind's ground is the place's grass (render3d/grass.ts) in its colour: mown (a lawn)
+   * or long (a meadow); its pattern goes over that. */
+  grass?: 'lawn' | 'meadow';
   /** Plants on it, and along its edge (a forest's margin). */
   cover?: Cover;
   edge?: { spacingM: number; plant: Plant };
@@ -87,6 +93,32 @@ export interface LandCoverType {
   open?: boolean;
   /** Drawn over the water it reaches into (TASK-488's beaches). */
   overWater?: boolean;
+  /** Its broad category (`coverCategory`), which decides how its edge meets its neighbour's. */
+  category: CoverCategory;
+  /** How it takes rain and snow (`coverWeather`). */
+  weather: CoverWeather;
+}
+
+/** The broad categories of land cover: open country (fields, meadows, heath, wetland), woods,
+ * managed green (parks, lawns, golf, cemeteries), built or paved ground, and bare ground. */
+export type CoverCategory = 'rural' | 'woodland' | 'managed' | 'built' | 'bare';
+
+/**
+ * How a kind takes the weather (TASK-516's wet and snowy surfaces, render3d/wet-snow.ts), drawn by
+ * render3d/land-cover.ts over its texture. `wetDark`: its albedo soaked, over dry (soil darkens
+ * more than grass), more saturated as it darkens; `sheen`: the share of a wet surface's sky
+ * reflection it shows (mud and wetland glisten, grass does not); `puddles`: how readily water
+ * stands in its lows (a field's tramlines and furrows, a wetland's pools; 0, none); `snow`: how
+ * much of it a full snow covers where its pattern is light (1 all of it); `snowSign`: +1 the snow
+ * gathers in the pattern (furrows, ruts), -1 the pattern pokes through (heather, reeds, clumps),
+ * 0 neither (a forest floor's snow is patchy under the crowns).
+ */
+export interface CoverWeather {
+  wetDark: number;
+  sheen: number;
+  puddles: number;
+  snow: number;
+  snowSign: -1 | 0 | 1;
 }
 
 const tree = (needle: number, heightM: [number, number], crownM: [number, number]): Plant => ({
@@ -132,12 +164,42 @@ function mixHex(a: number, b: number, t: number): number {
     Math.round(((a >> shift) & 255) * (1 - t) + ((b >> shift) & 255) * t) << shift;
   return channel(16) | channel(8) | channel(0);
 }
+/** The weather of each category, and of the kinds that differ from theirs (`coverWeather`). */
+const weathers = {
+  rural: { wetDark: 0.82, sheen: 0, puddles: 0, snow: 1, snowSign: 0 },
+  // Under the crowns the snow lies in patches; no water stands on the litter.
+  woodland: { wetDark: 0.8, sheen: 0, puddles: 0, snow: 0.55, snowSign: 0 },
+  managed: { wetDark: 0.86, sheen: 0, puddles: 0, snow: 1, snowSign: 0 },
+  built: { wetDark: 0.7, sheen: 0.3, puddles: 0.6, snow: 1, snowSign: 0 },
+  bare: { wetDark: 0.74, sheen: 0.15, puddles: 0.3, snow: 1, snowSign: 0 },
+  // Sown and ploughed soil: dark and saturated wet, puddles along the tramlines and in the
+  // furrows' lows; under snow mostly white, the furrows full and the ridges a little darker.
+  sown: { wetDark: 0.6, sheen: 0.15, puddles: 1, snow: 0.86, snowSign: 1 },
+  ploughed: { wetDark: 0.55, sheen: 0.2, puddles: 1, snow: 0.82, snowSign: 1 },
+  // Heather, scrub and reeds poke through the snow.
+  clumps: { wetDark: 0.8, sheen: 0, puddles: 0, snow: 0.5, snowSign: -1 },
+  // Wet ground: a sheen, water in its pools, its pools and tussocks showing through the snow.
+  wet: { wetDark: 0.74, sheen: 0.6, puddles: 1, snow: 0.6, snowSign: -1 },
+  mud: { wetDark: 0.7, sheen: 0.8, puddles: 1, snow: 1, snowSign: 0 },
+} satisfies Record<string, CoverWeather>;
+
 type Entry = Omit<
   LandCoverType,
-  'dark' | 'ground' | 'accent' | 'pattern' | 'periodM' | 'contrast' | 'layer'
+  | 'dark'
+  | 'ground'
+  | 'accent'
+  | 'pattern'
+  | 'periodM'
+  | 'contrast'
+  | 'layer'
+  | 'category'
+  | 'weather'
 > &
   Partial<LandCoverType>;
 const entry = (e: Entry): LandCoverType => ({
+  // Set below by kind (`coverCategories`, `coverWeather`).
+  category: 'rural',
+  weather: weathers.rural,
   dark: dark(e.light),
   ground: mixHex(e.light, e.model, 0.5),
   accent: 0xffffff,
@@ -148,7 +210,13 @@ const entry = (e: Entry): LandCoverType => ({
   ...e,
 });
 const lawn = (light: number, model: number, more: Partial<LandCoverType> = {}) =>
-  entry({ light, model, pattern: 'lawn', ...more });
+  entry({
+    light,
+    model,
+    pattern: 'lawn',
+    grass: more.pattern === 'meadow' ? 'meadow' : 'lawn',
+    ...more,
+  });
 const field = (light: number, model: number, more: Partial<LandCoverType> = {}) =>
   entry({
     light,
@@ -157,6 +225,7 @@ const field = (light: number, model: number, more: Partial<LandCoverType> = {}) 
     accent: 0xe8dcc8,
     periodM: 0.75,
     contrast: 0.6,
+    tramM: 21,
     ...more,
   });
 
@@ -191,6 +260,7 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     layer: 2,
   }),
   greenfield: entry({
+    grass: 'meadow',
     light: 0xdfe6c9,
     model: 0x98a05e,
     pattern: 'mottle',
@@ -198,6 +268,7 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     periodM: 5,
   }),
   animal_keeping: entry({
+    grass: 'lawn',
     light: 0xd8e3c0,
     model: 0x8e9c58,
     pattern: 'mottle',
@@ -210,6 +281,7 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     cover: { kind: 'scatter', m2: 6000, plant: tree(0.05, [10, 16], [6, 9]) },
   }),
   grassland: entry({
+    grass: 'meadow',
     light: 0xdce4bf,
     model: 0xa0a464,
     pattern: 'mottle',
@@ -236,10 +308,16 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     accent: 0xc8e0b8,
     periodM: 0.8,
   }),
-  'farmland:ploughed': field(0xe4d6c2, 0x8f7558, { accent: 0xc4ae94, periodM: 0.6, contrast: 0.7 }),
+  'farmland:ploughed': field(0xe4d6c2, 0x8f7558, {
+    accent: 0xc4ae94,
+    periodM: 0.6,
+    contrast: 0.7,
+    tramM: 0,
+  }),
   'farmland:young': field(0xdbe6c0, 0x93ad58, { accent: 0xd8c8ae, periodM: 0.15, contrast: 0.5 }),
   // Planted rows: orchards, vineyards, nurseries.
   orchard: entry({
+    grass: 'lawn',
     light: 0xd4e6bd,
     model: 0x88a551,
     pattern: 'rows',
@@ -405,12 +483,14 @@ export const landCoverTypes: Record<string, LandCoverType> = {
   }),
   'wetland:wet_meadow': lawn(0xcfe7cc, 0x7aa05a, {
     pattern: 'wet',
+    grass: 'meadow',
     accent: 0xbcd8c8,
     periodM: 10,
     contrast: 0.35,
   }),
   // Golf: the course is rough with stands of trees; its parts are drawn over it, open.
   golf_course: entry({
+    grass: 'lawn',
     light: 0xcfe6bf,
     model: 0x7da04c,
     pattern: 'mottle',
@@ -425,6 +505,7 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     },
   }),
   'golf:rough': entry({
+    grass: 'meadow',
     light: 0xcfe5bc,
     model: 0x82a04e,
     pattern: 'mottle',
@@ -549,6 +630,51 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     contrast: 0.7,
   }),
 };
+const kindsOf = (category: CoverCategory, keys: string[]) =>
+  keys.map((key) => [key, category] as const);
+/** Each kind's category (`CoverCategory`); the rest is open country. */
+const coverCategories = new Map<string, CoverCategory>([
+  ...kindsOf('managed', [
+    'park',
+    'garden',
+    'grass',
+    'village_green',
+    'recreation_ground',
+    'pitch',
+    'playground',
+    'flowerbed',
+    'allotments',
+    'cemetery',
+    'golf_course',
+    'golf:fairway',
+    'golf:tee',
+    'golf:green',
+    'golf:rough',
+  ]),
+  ...kindsOf('woodland', ['forest', 'forest:broadleaved', 'forest:needleleaved', 'forest:mixed']),
+  ...kindsOf('built', ['farmyard', 'greenhouse_horticulture', 'brownfield', 'landfill']),
+  ...kindsOf('bare', ['golf:bunker', 'quarry', 'beach', 'sand', 'shingle', 'dune', 'mud', 'rock']),
+]);
+/** The weather of the kinds that differ from their category's. */
+const kindWeathers: Record<string, CoverWeather> = {
+  'farmland:ploughed': weathers.ploughed,
+  heath: weathers.clumps,
+  scrub: weathers.clumps,
+  'wetland:reedbed': { ...weathers.clumps, sheen: 0.4 },
+  'wetland:bog': { ...weathers.wet, snow: 0.55 },
+  mud: weathers.mud,
+};
+for (const [key, type] of Object.entries(landCoverTypes)) {
+  type.category = coverCategories.get(key) ?? 'rural';
+  type.weather =
+    kindWeathers[key] ??
+    (key.startsWith('farmland') && type.pattern !== 'stripes'
+      ? weathers.sown
+      : type.pattern === 'wet'
+        ? weathers.wet
+        : weathers[type.category]);
+}
+
 /** The keys of `landCoverTypes` in a fixed order: a key's index is its number on the 3D ground. */
 export const landCoverKeys = Object.keys(landCoverTypes);
 
@@ -622,24 +748,35 @@ export const landCoverColours = (appearance: 'light' | 'dark' | 'model' | 'groun
   Object.fromEntries(landCoverKeys.map((key) => [key, landCoverTypes[key]![appearance]]));
 
 /** The model city's extras by kind (docs/decisions/2026-12-09-model-city-style.md): its groves
- * (groves.ts) on parks and open grass, its tufts (ground-cover.ts) on grass, scrub, heath and wet
- * ground, its shrubs and beds (greenery.ts) in parks and gardens. Fields, woods, greens and bare
- * ground have their own cover or none. */
-const urbanGreen = [
+ * (groves.ts) on parks and open green, its tufts (ground-cover.ts) on grass, scrub, heath and wet
+ * ground, its shrubs and flower beds (greenery.ts) in parks and gardens. Fields, woods and bare
+ * ground have their own cover or none. A lawn (grass, a village green, a recreation ground) stays
+ * open: an occasional grove tree, tufts and flower beds, no shrubs; a meadow sparse clumps. */
+const groveShares: Readonly<Record<string, number>> = {
+  park: 1,
+  garden: 1,
+  cemetery: 1,
+  allotments: 1,
+  meadow: 0.2,
+  grassland: 0.2,
+  grass: 0.04,
+  village_green: 0.04,
+  recreation_ground: 0.04,
+};
+const lawns = ['grass', 'village_green', 'recreation_ground'];
+const shrubbed = [
   'park',
   'garden',
-  'grass',
-  'meadow',
-  'grassland',
-  'village_green',
-  'recreation_ground',
   'allotments',
   'cemetery',
+  'playground',
+  'scrub',
+  'flowerbed',
+  ...landCoverKeys.filter((key) => key.startsWith('forest')),
 ];
 const extras = {
-  groves: new Set(urbanGreen),
   tufts: new Set([
-    ...urbanGreen,
+    ...Object.keys(groveShares),
     'playground',
     'scrub',
     'heath',
@@ -652,24 +789,24 @@ const extras = {
     'dune',
     ...landCoverKeys.filter((key) => key.startsWith('wetland')),
   ]),
-  plants: new Set([
-    ...urbanGreen,
-    'playground',
-    'scrub',
-    'flowerbed',
-    ...landCoverKeys.filter((key) => key.startsWith('forest')),
-  ]),
+  shrubs: new Set(shrubbed),
+  beds: new Set([...shrubbed, ...lawns]),
+};
+/** The share of the model city's groves an area takes, 0 for none: a town's meadow takes its
+ * sparse clumps, an open pasture of the country (2 ha and more) none. */
+export const modelGroveShare = (feature: Pick<Area, 'class' | 'sub' | 'rings'>) => {
+  if (feature.class !== 'green') return 0;
+  const key = landCoverOf(feature)?.key ?? '';
+  if ((key === 'meadow' || key === 'grassland') && ringArea(feature.rings[0]!) >= 20000) return 0;
+  return groveShares[key] ?? 0;
 };
 export const modelExtra = (
   feature: Pick<Area, 'class' | 'sub' | 'rings'>,
-  extra: keyof typeof extras,
+  extra: keyof typeof extras | 'groves',
 ) => {
+  if (extra === 'groves') return modelGroveShare(feature) > 0;
   if (feature.class !== 'green') return false;
-  const key = landCoverOf(feature)?.key ?? '';
-  // Groves on a town's meadow, not over the open pastures of the country (2 ha and more).
-  if (extra === 'groves' && (key === 'meadow' || key === 'grassland'))
-    return ringArea(feature.rings[0]!) < 20000;
-  return extras[extra].has(key);
+  return extras[extra].has(landCoverOf(feature)?.key ?? '');
 };
 const ringArea = (ring: readonly Vec2[]) => {
   let sum = 0;

@@ -23,8 +23,10 @@ import {
   type TreeKit,
   type VisualSettings,
 } from '../../src/render/lighting';
+import { landCoverKeys } from '../../src/render/land-cover';
 import type { Tree } from '../../src/render/vegetation';
 import { buildTerrainGround, groundMaterial } from '../../src/render3d/context';
+import { COVER_SURFACE } from '../../src/render3d/land-cover';
 import { createTerrain, groundMesh } from '../../src/render3d/terrain';
 import {
   blossomShare,
@@ -248,7 +250,9 @@ describe('V513 no snow on open water', () => {
       defines: {},
     };
     material.onBeforeCompile(shader as never, undefined as never);
-    expect(shader.fragmentShader).toContain('float cfwOpenWater = step(6.5, vSurfaceIndex);');
+    expect(shader.fragmentShader).toContain(
+      'float cfwOpenWater = step(6.5, vSurfaceIndex) * step(vSurfaceIndex, 7.5);',
+    );
     const ring = (x: number, y: number, w: number, h: number) => [
       { x, y },
       { x: x + w, y },
@@ -276,8 +280,9 @@ describe('V513 no snow on open water', () => {
       )[0]!;
       return result.opaque.getAttribute('surfaceIndex').getX(hit.face!.a);
     };
-    // The lawn takes its grass surface on terrain as on flat ground (render3d/context.ts).
-    expect(surfaceAt(2, 5)).toBe(1);
+    // The lawn takes its grass surface on terrain as on flat ground (render3d/context.ts): a green
+    // of no kind is the land cover kind `grass`.
+    expect(surfaceAt(2, 5)).toBe(COVER_SURFACE + landCoverKeys.indexOf('grass'));
     expect(surfaceAt(8, 5)).toBe(7);
   });
 });

@@ -66,6 +66,53 @@ export const landCoverValues = {
   golf: ['fairway', 'green', 'tee', 'rough', 'bunker', 'driving_range'],
 } as const;
 
+/** What the app's query asked for before version 16: areas with these values were imported. */
+const beforeV16 = {
+  landuse: new Set([
+    'reservoir',
+    'basin',
+    'grass',
+    'meadow',
+    'forest',
+    'recreation_ground',
+    'village_green',
+    'allotments',
+    'cemetery',
+    'residential',
+    'commercial',
+    'retail',
+    'industrial',
+    'railway',
+    'construction',
+  ]),
+  natural: new Set([
+    'water',
+    'wood',
+    'scrub',
+    'grassland',
+    'coastline',
+    'beach',
+    'sand',
+    'shingle',
+  ]),
+  leisure: new Set(['park', 'garden', 'pitch', 'playground', 'nature_reserve']),
+};
+
+/**
+ * Whether an area is land cover only the query of version 16 asks for (a field, an orchard, heath,
+ * wetland, golf, a grave yard), with nothing an earlier query fetched it for. Such an area makes
+ * no place and owns no parking: the places and parking importers pass over it, so a multipolygon
+ * of it does not take a place's way as its member (an industrial plot inside a field), and an
+ * extract fetched with version 16 builds the same city as before but for its land cover.
+ */
+export function landCoverSinceV16(tag: OsmTags): boolean {
+  if (tag.building || tag['building:part']) return false;
+  if (tag.landuse && beforeV16.landuse.has(tag.landuse)) return false;
+  if (tag.natural && beforeV16.natural.has(tag.natural)) return false;
+  if (tag.leisure && beforeV16.leisure.has(tag.leisure)) return false;
+  return landCover(tag) !== undefined || tag.golf !== undefined;
+}
+
 const leafTypes = new Set(['broadleaved', 'needleleaved', 'mixed']);
 const wetlands: Record<string, string> = {
   marsh: 'marsh',
