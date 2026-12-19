@@ -425,6 +425,12 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     water is a dark blue lit by the same sky. The lamps' and windows' warm light still comes with the lamps.
   - **Grade:** AgX's look takes `styleDark` (and 0.7 of dusk) as its night: a power of 1.15 instead of 1.5,
     no extra colour and no warm cast. Bloom and the glow floor follow `styleDark`, so dusk does not bloom.
+  - **The dusk sky** (owner, 19 Dec: under the Evening light the sky was the day's). TASK-510's sky takes its
+    zenith from the horizon through the clear air's blue, so the dusk's zenith never showed and the horizon,
+    only 55% mauve, stayed the day's pale beige. Now the horizon goes 85% of the way to a warm mauve
+    (0xb98f9c) and dims by a fifth, and above it the sky gives way to the dusk's blue (0x4a5c9e, 90% of the
+    zenith), fully by about 17° up (`styleSkyDusk`); the water reflects the same sky. Toward the sun the glow
+    stays warm and fades to lavender above.
 - **Grey days and fog** (owner, 18 Dec: overcast and foggy days were oversaturated; fog at night was not
   foggy). `styleOvercast` is how grey the day is: cloud cover from a half to whole, or visibility from 3 km
   down to 800 m, by day. It lifts the shade ×2.1, takes 35% of a surface's own colour and gives AgX's look
