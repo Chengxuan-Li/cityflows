@@ -1892,20 +1892,28 @@ const styleSky = (r: string) =>
  * cat's-paws ripple more and mirror the sky higher up, duller, with the low sun glittering on
  * their ripples. In high dynamic range, as the rest of the style. */
 const modelWater: Code = () => `${waterFrame}
-    // Soft ripples over the physical waves (water-shader.ts): three octaves of value noise drifting
-    // with the wind, gentle on a canal, more on a river (by the waves' height), calmer by the quays,
-    // more in a cat's-paw, each fading where it would be finer than a few pixels.
+    // Wind ripples over the physical waves (water-shader.ts): the baked ripple spectrum
+    // (water-ripples.ts) in two layers drifting downwind, a 9 m tile and a 23 m one turned 22°
+    // off the wind, over a slow swell of value noise. Gentle on a canal, more on a river (by the
+    // waves' height), calmer by the quays, more in a cat's-paw; the mipmaps average them out where
+    // they would be finer than a pixel, so far water is a mirror.
     float t = waterTime;
     float amp = clamp(vWave.x * 1.4, 0.012, 0.05) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore)) * mix(1.6, 0.7, wSmoke);
-    vec2 rs = waterNoiseGradient(vWaterWorld.xz / 6.5 + wWind * t * 0.07) * 0.9 * clamp(6.5 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
-      + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.9 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
-      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 0.7;
+    vec2 wDir = length(wWind) > 1e-3 ? normalize(wWind) : vec2(0.8, 0.6);
+    vec2 wPerp = vec2(-wDir.y, wDir.x);
+    vec2 wq = vec2(dot(vWaterWorld.xz, wDir), dot(vWaterWorld.xz, wPerp));
+    const mat2 wTurn = mat2(0.927, 0.375, -0.375, 0.927);
+    vec2 ra = waterRippleSlope(waterRippleAt(wq - vec2(t * 0.45, 0.0), 9.0, wPixel));
+    vec2 rb = waterRippleSlope(waterRippleAt(wTurn * wq - vec2(t * 0.28, 0.0) + 7.3, 23.0, wPixel)) * wTurn;
+    vec2 ripple = ra * 1.3 + rb * 0.9;
+    vec2 rs = wDir * ripple.x + wPerp * ripple.y
+      + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 0.25;
     vec3 n = normalize(waterN + vec3(-rs.x, 0.0, -rs.y) * amp);
     // Glassier than the other styles: a slick sharp but for its ripples, a cat's-paw rougher.
     float s2 = mix(0.0008, waterSigma2, 0.08) + amp * amp * 0.5 + 0.003 * (1.0 - wSmoke);
     float fresnel = 0.0201 + 0.9799 * pow(1.0 - clamp(dot(n, wv), 0.0, 1.0), 5.0);
     vec3 r = reflect(-wv, n);
-    r.y = abs(r.y) + 0.14 * (1.0 - wSmoke);
+    r.y = abs(r.y) + 0.04 * (1.0 - wSmoke);
     r = normalize(r);
     vec3 sky = ${styleSky('r')};
     // The scene drawn out along the view in streaks (water-shader.ts waterStreaks).
@@ -1928,20 +1936,18 @@ const modelWater: Code = () => `${waterFrame}
     body = mix(body, vec3(0.012, 0.02, 0.04) * pow(dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722)), 0.8) * ${NIGHT_SKY} * 6.0, styleDark);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
     // where the scene stands over it and on a slick.
-    float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.55, 1.15, wSmoke), 0.85));
+    float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.88, 1.04, wSmoke), 0.85));
     col = mix(body, env, k);
     // Painted wavelets, as a diorama's water is painted: short crests across the wind in broken
-    // strokes, lighter on the crest and a little darker between, drifting downwind. They read from
-    // a model's height, where the ripples' reflections are too fine to; fewer on a slick and by the
-    // quays, and gone where a crest would be finer than a few pixels.
-    vec2 wDir = length(wWind) > 1e-3 ? normalize(wWind) : vec2(0.8, 0.6);
-    vec2 wq = vec2(dot(vWaterWorld.xz, wDir), dot(vWaterWorld.xz, vec2(-wDir.y, wDir.x)));
+    // strokes, lighter on the crest and a little darker between, drifting downwind; faint, under
+    // the ripples' own texture. Fewer on a slick and by the quays, and gone where a crest would be
+    // finer than a few pixels.
     float phase = wq.x / 2.6 - t * 0.35 + 2.4 * cfNoise(wq * vec2(0.11, 0.21));
     float crestBand = smoothstep(0.78, 0.97, sin(phase * 6.2832) * 0.5 + 0.5);
     float stroke = smoothstep(0.5, 0.8, cfNoise(wq * vec2(0.3, 0.95) + wWind * t * 0.04));
     float wavelets = clamp(2.6 / (6.0 * wPixel) - 0.5, 0.0, 1.0) * edge * mix(1.0, 0.4, wSmoke) * stroke * (1.0 - 0.7 * waterRain);
-    col = mix(col, col * 1.3 + styleHorizon * 0.05 * (1.0 - styleDark), crestBand * wavelets * 0.38);
-    col *= 1.0 - 0.06 * (1.0 - crestBand) * wavelets;
+    col = mix(col, col * 1.3 + styleHorizon * 0.05 * (1.0 - styleDark), crestBand * wavelets * 0.2);
+    col *= 1.0 - 0.03 * (1.0 - crestBand) * wavelets;
     // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
     // only what is brighter than daylight surfaces would be carries.
     if (reflectScene > 0.5 && styleNight > 0.02) {

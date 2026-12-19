@@ -13,6 +13,7 @@ import {
   type Texture,
 } from 'three';
 import { fairWeather, skyGlsl, skyUniforms, type Weather } from './effects';
+import { rippleGlsl, rippleTexture } from './water-ripples';
 
 // TASK-512: reflective water for the 3D view's Standard style; the drawn styles take its waves,
 // roughness and reflection and colour it their own way (style-looks.ts). The surface keeps today's lit water
@@ -291,6 +292,8 @@ export const waterUniforms = {
   waterShoreRect: { value: new Vector4(0, 0, 0, 0) },
   /** TASK-522: the baked ripple and smoke noise (`waterNoise`). */
   waterNoise: { value: noiseTexture() as Texture },
+  /** The model city's ripples (water-ripples.ts). */
+  waterRippleMap: { value: rippleTexture() as Texture },
 };
 
 const vertexDeclarations = `
@@ -314,7 +317,7 @@ const f = (x: number) => x.toFixed(4);
 const fragmentDeclarations = `
 uniform float waterTime, waterRain, waterWindMs, reflectScene, reflectHeight, reflectLods, tanHalfFov;
 uniform vec2 waterWind;
-uniform sampler2D reflectMap, reflectDepth, waterNoise;
+uniform sampler2D reflectMap, reflectDepth, waterNoise, waterRippleMap;
 uniform mat4 reflectTextureMatrix, reflectView, reflectProjectionInverse;
 varying vec3 vWaterWorld, vFlow, vReflectView;
 varying vec2 vWave;
@@ -371,6 +374,7 @@ vec4 waterNoiseAt( vec2 cells, float cellsPerPixel ) {
   float lod = log2( max( cellsPerPixel * NOISE_TEXELS / NOISE_PERIOD, 1.0 ) );
   return textureLod( waterNoise, cells / NOISE_PERIOD, lod );
 }
+${rippleGlsl}
 // TASK-522: the smoke field at p (m, already moved by its drift) for a pixel 'pixel' m across:
 // domain-warped value noise (baked) in the wind's frame, longer along the wind; 0 in a cat's-paw,
 // 1 on a slick.
