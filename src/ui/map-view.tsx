@@ -27,6 +27,8 @@ import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
 import { activeDebug } from '../render/debug-settings';
 import { unusedBusStops } from '../render/bus-stops';
+import { placeDetails } from '../render/street';
+import { detailFocus } from '../render/focus';
 import { developerTools, useDebug } from './lighting-store';
 
 function snapshotForMap(
@@ -114,6 +116,7 @@ type Preview = {
   complete?: boolean;
   unmapped?: boolean;
   tilesPending?: boolean;
+  walkPending?: boolean;
 };
 
 /** TASK-198: a bundled project's showcase 3D camera (view.json `camera['3d']`): centre in
@@ -591,6 +594,8 @@ export function MapView() {
       let skipped2D: Session['editor'] | null = null;
       /** ...and the editor whose 3D view was built while it opened, before its session. */
       let prebuilt3D: Session['editor'] | null = null;
+      /** ...and the compiled city whose trees and street furniture were placed ahead of it. */
+      let placedAhead: Session['compiled'] | null = null;
       /** A 2D map built after the 3D view keeps the 2D camera the switch set. */
       let keepFit = false;
       /** TASK-529: a session's first 3D view, built a few parts per frame (`Scene3D.buildCity`). */
@@ -1207,6 +1212,25 @@ export function MapView() {
         // the view as built. Its scene is made while the roads compile.
         if (getState().opening?.unmapped && getState().viewMode === '3d' && !three && !loading3D)
           void load3D();
+        // Traffic cells, Track 4: while its walk graph compiles in a worker, the trees and street
+        // furniture are placed (the 3D build's largest part, which reads no walk graph); the build
+        // takes them from the placement's cache (`placeDetailsSteps`), as it places them.
+        if (
+          preview?.unmapped &&
+          preview.walkPending &&
+          !preview.complete &&
+          !preview.tilesPending &&
+          getState().viewMode === '3d' &&
+          placedAhead !== preview.compiled
+        ) {
+          placedAhead = preview.compiled;
+          const started = performance.now();
+          placeDetails(preview.compiled, preview.project.city, detailFocus(preview.compiled));
+          performance.measure('cityflows:load-place-ahead', {
+            start: started,
+            end: performance.now(),
+          });
+        }
         if (
           preview?.complete &&
           preview.unmapped &&

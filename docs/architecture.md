@@ -5238,6 +5238,24 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   stage ends; a large place opening in 3D goes on to its walk graph, trips and engine without them
   (none of these reads what they bring), its `preview` marked `tilesPending` until they are in,
   neither view built of it before, and its session set once they are in.
+- Traffic cells, Track 4: a place opened with a walk detail compiles its walk graph in a worker
+  (`src/ui/walk-worker.ts`, started as the open starts so its script is in when the roads are
+  compiled). `src/network/walk-wire.ts` `walkInput` posts what `compileWalk` reads, from the source
+  city the compile's deferred step reads (`deferredWalkSource`): of the compiled city its nodes,
+  roads, lanes, places, connectors, groups and detail with fields the walk does not read left out,
+  the movements as whether each is ever green, the lots' aisles and entries, the strips without
+  polygons, the index maps of nodes, roads, places, connectors and parking, the lane index's buffer
+  and the nodes' `nodeExtras`; of the source city its nodes, walk, airport and country whole and
+  named fields of its roads, places and parking (no context, rail or transit). The lines with most
+  points travel packed in one transferred buffer, each line once. The crossing placements and
+  styles the compile worked out before it simplified the junction outlines go with it
+  (`crossings.ts` `crossingCacheOf`, `adoptCrossingCache`): the walk graph reads them. The worker
+  posts the graph with its links' lines packed; the page fills the compiled city's empty graph with
+  it and the signals' walk phases (`compile.ts` `adoptWalk`). The graph equals the page's
+  (`tests/network/walk-wire.test.ts`; the region checked in node, note section 18). Meanwhile the
+  page schedules the trips and, its `preview` marked `walkPending`, the map places the trees and
+  street furniture (`placeDetails`, which reads no walk graph; the 3D build takes them from its
+  cache). A place without a walk detail compiles its walk graph on the page as before.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

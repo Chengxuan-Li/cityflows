@@ -1807,3 +1807,68 @@ snapshot in flight by its debug views only); the key now holds the view too (7d4
    road's start, the junction left to the renderer's glide between snapshots.
 2. Records are placed only within a lane; a queue longer than its road piles up at the road's start.
 3. Without cells a walk-detail move still changes the cars (as before Track 3).
+
+## 18. Track 4: loading and edits (2026-12-19)
+
+Branch `claude/traffic-cells-t4`, cut from cc41bda3 (Track 3). Timings: production build on the local
+server (`vite preview`), headless GPU Chromium (d3d11), the region opened in 3D, each under the bench
+lock; scripts and timing files in the scratch outputs, not in git.
+
+### 18.1 Step 1: the walk graph in a worker
+
+**Target and result.** First 3D frame in 15 s: missed. Before, 38.5 and 39.3 s; after, 36.5 and
+36.1 s (the loading screen gone at 35.7 and 35.4 s against 37.8 and 38.4 s, the clock running at 39.8
+and 39.4 s against 41.9 and 42.4 s).
+
+**What the profile showed.** Of the 38.5 s, the compile ended at 14.6 s (download 2.7 s, roads 11.7 s);
+the walk graph took 4.4 s, the trips 1.7 s and the engine's post 1.5 s, all on the page; then the 3D
+build 15.5 s, beside the engine's load in its worker (9.4 s). In the build, the trees and street
+furniture (`placeDetails`) took 4.3 s and read no walk graph; the heights read it but took 1.2 s.
+So the walk moved to a worker and the placement moved ahead of it, not two-pass heights (decision log).
+
+**What changed.**
+- `src/network/walk-wire.ts`, `src/ui/walk-worker.ts`: the walk graph compiled in a worker. The post
+  carries what the walk compile reads (traced on Sindelfingen, Zurich's airport and the region with a
+  proxy over every object), with the lines of most points packed in one transferred buffer: 207 MB in
+  node's serializer and 0.8 s to write, against 374 MB and 2.9 s for the compiled and source city
+  without context, rail and transit. The reply carries the graph with its lines packed (0.3 s).
+- The crossings. On the region the first worker's graph differed from the page's in 131 links: the
+  compile works out crossing placements before it simplifies the junction outlines of a place with a
+  walk detail (`endFinish`), the page's walk reads those cached placements, and a copy of the city
+  works them out again on the simplified outlines. The post now carries the cached placements and
+  styles (`crossingCacheOf`, `adoptCrossingCache`), and the source city the deferred step reads
+  (`deferredWalkSource`). The page's own graph is unchanged; whether it should read placements of
+  simplified outlines is a question for later, not changed here.
+- The worker starts as the open starts. Started at the post, its first message waited 8.2 s (the
+  script's start behind the page's work); started early, 1.7 s.
+- `src/ui/store.ts`: a large place posts the walk, schedules the trips, marks its `preview`
+  `walkPending`; the map then places the trees and street furniture (`map-view.tsx`, measured as
+  `load-place-ahead`), and the 3D build takes them from the placement's cache. Then the page adopts
+  the graph (`adoptWalk`). A place without a walk detail is unchanged.
+
+**The open after** (the first run; the second within 0.2 s):
+
+| step | start, s | duration, s |
+|---|---|---|
+| walk post (page) | 14.8 | 0.9 |
+| post received in the worker | 14.8 | 1.7 |
+| graph compiled in the worker | 16.5 | 4.8 |
+| trips (page) | 15.7 | 1.9 |
+| trees and street furniture placed (page) | 17.7 | 5.1 |
+| reply (waits for the placement) | 21.3 | 1.6 |
+| engine post (page) | 22.9 | 1.8 |
+| 3D build (page; 15.5 s before) | 24.9 | 10.8 |
+
+**What stands between this and 15 s.** The page itself: the roads' compile ends at 14.8 s (the cells
+in workers, then 5.5 s of joining and finishing on the page), and after it the page has its own work
+before the 3D build (walk post 0.9 s, trips 1.9 s, placement 5.1 s: 7.9 s; the worker's 6.5 s fits inside
+it), the engine's post 1.8 s and the 3D build 10.8 s (rail 2.5 s, tiled geometry 3.2 s, the heights
+1.2 s of it). Each of these is on the page's thread; 15 s needs the 3D build or the compile's finish
+off it, a larger change than this step.
+
+**Checks.** The worker's graph deep-equal to the page's (`isDeepStrictEqual` of the whole graph,
+post and reply by structured clone) on the region, Lübeck, Zurich's airport, Munich, Sindelfingen and
+the region's windows w3-3 and w1-2, and in `tests/network/walk-wire.test.ts` (grid and town, with and
+without a walk detail). The six hash places identical (15.7's values). A missing field would read as
+undefined; a walk compile that comes to read one is caught by the region's deep-equal, which is not in
+`npm run check` (it takes 2 minutes).

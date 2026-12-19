@@ -18,6 +18,7 @@ import {
   type Diagnostic,
 } from '../network';
 import { railPlatformWarnings } from '../network/trains';
+import { adoptWalk, deferredWalkSource } from '../network/compile';
 import { compileOpened } from '../project/fit-connectors';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -62,6 +63,7 @@ import { dayFact, largeCities, type Opening, type StageId, type StageState } fro
 import {
   openInWorker,
   compileByCellPlan,
+  startWalkWorker,
   receiveCompiled,
   receiveWalk,
   withAirportDay,
@@ -237,6 +239,9 @@ interface AppState {
         /** Traffic cells, phase 4: its tiles are still being read; neither view is built of it
          * until they are in (an open in 3D goes on to its walk graph, trips and engine meanwhile). */
         tilesPending?: boolean;
+        /** Traffic cells, Track 4: its walk graph compiles in a worker; the map places its trees
+         * and street furniture meanwhile. */
+        walkPending?: boolean;
       })
     | null;
   /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
@@ -584,6 +589,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
     );
     let current: StageId = get().opening?.download ? 'download' : 'roads';
     startStage(current);
+    let walkWorker: ReturnType<typeof startWalkWorker> | undefined;
     try {
       // TASK-529: the open worker parses and compiles the city, its walk graph and its trips; the
       // page draws the city (2D) while the walk graph and the trips are worked out. TASK-523: a
@@ -653,6 +659,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
         // pedestrian graph compiles once the city is on screen (TASK-198).
         let compileWalk = () => {};
         const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
+        // Traffic cells, Track 4: a large place's walk graph compiles in a worker (below).
+        if (detail && typeof Worker !== 'undefined') walkWorker = startWalkWorker();
         const compileStarted = performance.now();
         const deferWalk = (finish: () => void) => (compileWalk = finish);
         // Traffic cells, phase 4: a place with a cell plan compiles a cell at a time, a task each.
@@ -747,15 +755,39 @@ export const useAppStore = create<AppState>((set, get, store) => {
           performance.measure(`cityflows:load-${name}`, { start, end: performance.now() });
         moveTo('walk');
         let started = performance.now();
-        compileWalk();
-        stage('walk', started);
-        // The walk graph is compiled: the map draws the city's details while the engine loads.
-        const { preview } = get();
-        if (preview) set({ preview: { ...preview, complete: true } });
-        moveTo('trips');
-        started = performance.now();
-        trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
-        stage('trips', started);
+        if (walkWorker) {
+          // Traffic cells, Track 4: a large place's walk graph compiles in a worker while the page
+          // schedules the trips (which read no walk graph) and the map places the trees and street
+          // furniture (`MapView`); the page then adopts it, as compile's deferred step fills it.
+          const walk = walkWorker.compile(
+            deferredWalkSource(editor.compiled) ?? editor.city,
+            editor.compiled,
+          );
+          stage('walk-post', started);
+          const posted = get().preview;
+          if (posted) set({ preview: { ...posted, walkPending: true } });
+          const scheduled = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', scheduled);
+          const waited = performance.now();
+          const graph = await walk;
+          stage('walk-wait', waited);
+          adoptWalk(editor.compiled, graph);
+          stage('walk', started);
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true, walkPending: false } });
+          moveTo('trips');
+        } else {
+          compileWalk();
+          stage('walk', started);
+          // The walk graph is compiled: the map draws the city's details while the engine loads.
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true } });
+          moveTo('trips');
+          started = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', started);
+        }
       } else {
         for await (const message of openInWorker(request as OpenRequest, transfer)) {
           if (message.type === 'download') {
@@ -904,6 +936,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       loaded = true;
     } catch (error) {
       engine.terminate();
+      walkWorker?.terminate();
       const opening = get().opening;
       if (!opening) throw error;
       const message = error instanceof Error ? error.message : String(error);

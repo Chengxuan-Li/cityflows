@@ -95,6 +95,14 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   read only. Off without cells (no records), so a run without cells sends the same snapshot.
 - 2026-12-19, Track 3: a record's lane on a road is the lane its next movement leaves from; where its
   route changes lane at a road's start it steps aside there (no lateral glide), the simpler of the two.
+- 2026-12-19, Track 4: the walk graph moves to a worker of its own, not two-pass heights: the profile
+  put the walk at 4.4 s and the 3D build's walk-free placement (trees, street furniture) at 4.3 s, which
+  the page now does while the worker compiles; heights would split the build's 1.2 s. Only a place opened
+  with a walk detail uses the worker; a small place compiles its walk on the page as before.
+- 2026-12-19, Track 4: the worker gets only the fields the walk compile reads (traced on three places,
+  checked deep-equal on seven) and the crossing placements the compile cached before it simplified the
+  junction outlines: without them the region's graph differed in 131 links. A missing field would read
+  as undefined, so the deep-equal test on the region is the guard (note section 18).
 
 ## Run ledger
 
