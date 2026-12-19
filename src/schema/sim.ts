@@ -50,6 +50,14 @@ export interface CellParams {
   /** Traffic cells, step 3 of the owner's plan: cells micro whatever the focus (cell indices of
    * the layout), with the focus's micro cells; their ring as the focus's (`ring`). Default none. */
   pinned: number[];
+  /** Traffic cells, Track 1 (note 12.7): spillback. A coarse cell takes cars in from another cell's
+   * roads (or the corridor's) at most at its supply, the calibration's `supply` (cars a 5 minutes,
+   * falling as the cell fills); a car it cannot take waits where it is, a record at its exit, and
+   * counts there. Off by default (no supply: as before). */
+  spillback: boolean;
+  /** The supply's floor, a share of the cell's most: a full cell still takes a car now and then,
+   * which releases a loop of full cells. */
+  spillbackFloor: number;
 }
 
 export interface SimParams {

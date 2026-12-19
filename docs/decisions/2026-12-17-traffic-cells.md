@@ -1029,6 +1029,27 @@ full and take more: 440, 429, 416, 395, 361, 308, 218 and 0 by quarter, all 1,35
 as this one for comparison. That is a contract change in `src/schema` (one optional field), to be
 approved first.
 
+### 12.7 Spillback in the engine (standing plan, Track 1, 2026-12-19)
+
+The standing plan (`docs/decisions/2026-12-19-traffic-cells-standing-plan.md`) approves the change.
+Two `CellParams`: `spillback` (default off) and `spillbackFloor` (0.05). The cells' calibration may
+carry `supply: { peak, xj }` by cell; with `spillback` on and no supply the engine stops with an error.
+The values are 12.6's, fitted on seeds 1 and 2 at 130 % (not the halved xj, nothing from seed 3):
+`fixtures/projects/luebeck-region/cells-calibration-spill.json` is `cells-calibration-b125.json` (B's g,
+step 2's rates) with the supply added; 110 cells take the median xj, 0.388.
+
+- Each cell banks its supply, A max(floor, 1 - n / (xj storage)) cars a 5 minutes, set at each tick of
+  its clock (5 s) as g is, up to 60 s of supply and at least one car; the bank starts empty.
+- A car comes into a coarse cell from a road of another cell or of the corridor, whether it is a
+  record at its exit, at the head of a queue or on the lanes at its line, only while the cell has room
+  (as before) and a car in its bank; it takes one. A car from its own cell's road (a departure's first
+  road) takes none, as in the fit. One that cannot go waits where it is, a record counting in its cell.
+- Off, no bank exists and every check is the room check as before; the hash places are unchanged.
+
+`tests/sim/cells-spillback.test.ts`: the loop of 12.6 in the cell model itself. Without the floor all
+1,350 cars stay for 3 h; with 0.05 the cells hold 1,287, 924 and 0 at 30, 60 and 90 minutes, and every
+car leaves by its own way.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,

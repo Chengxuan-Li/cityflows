@@ -54,6 +54,8 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   lookahead: 0,
   parkingGuard: false,
   pinned: [],
+  spillback: false,
+  spillbackFloor: 0.05,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -73,6 +75,10 @@ export interface CellsCalibration {
    * into another cell, that let out more than generic); a cell's exit road without an entry takes
    * `generic`, veh/h a lane, by the control at its end. */
   discharge?: { generic: [signal: number, other: number]; roads: number[]; vph: number[] };
+  /** Spillback (`CellParams.spillback`): by cell, the most cars it took in 5 minutes (`peak`) and
+   * the share of its storage (lane metres / 7.5) in records at which it would take none (`xj`),
+   * fitted on the reference bins with cars waiting to enter it (bench/cells-chain.ts). */
+  supply?: { peak: number[]; xj: number[] };
 }
 
 /** How far down an exit's FIFO a step looks past records held for room (their way blocked). */
@@ -240,6 +246,9 @@ export function cellTiers(
   return { cellCount, cellOfRoad, cellTier, tier, laneM };
 }
 
+/** Spillback: the supply's period (the calibration's `peak` is cars in it). */
+const SUPPLY_BIN_S = 300;
+
 function word(hash: number, value: number) {
   let h = hash;
   for (let shift = 0; shift < 32; shift += 8) {
@@ -274,6 +283,19 @@ export function createCellModel(
   let [fullStorage, storage] = storageOf(tiers.laneM);
   const generic = calibration?.generic ?? GENERIC_G;
   const tables = Array.from({ length: cellCount }, (_, c) => calibration?.g[c]);
+  // Spillback (`CellParams.spillback`): each cell's cars in hand to take in from other cells' roads,
+  // filled at its supply, peak x max(floor, 1 - records / (xj x storage)) cars a 5 minutes (set at
+  // each tick of the clock, as g), up to the supply of `exitBurstS` (at least one car); none at
+  // the start.
+  const supply = params.spillback ? calibration?.supply : undefined;
+  if (params.spillback && (!supply || supply.peak.length !== cellCount))
+    throw new Error("Spillback needs the calibration's supply for every cell");
+  const intake = new Float64Array(cellCount);
+  const intakeRate = new Float64Array(cellCount);
+  const supplyPerS = (c: number) =>
+    (supply!.peak[c]! *
+      Math.max(params.spillbackFloor, 1 - count[c]! / (supply!.xj[c]! * fullStorage[c]!))) /
+    SUPPLY_BIN_S;
   /** Records in each cell (those waiting at its exits too). */
   const count = new Int32Array(cellCount);
   const cell = new Int32Array(vehicleCount).fill(-1);
@@ -401,9 +423,28 @@ export function createCellModel(
     },
     g,
     room: (c: number) => count[c]! < storage[c]!,
+    /** Whether cell `c` takes a car in from a road of cell `from` (-1: the corridor): its room, and
+     * with spillback its supply when `from` is another cell (a car's own cell takes it on, as from
+     * its first road, without). */
+    accepts: (c: number, from: number) =>
+      count[c]! < storage[c]! && (!supply || from === c || intake[c]! >= 1),
+    /** A car came into cell `c` from a road of cell `from`: with spillback, one of its supply. */
+    take(c: number, from: number) {
+      if (supply && from !== c) intake[c]!--;
+    },
     /** The cell clock's tick at `timeS`: each cell's rate from its records now, till `timeS +
      * clockS`. */
     tick(timeS: number) {
+      if (supply)
+        for (let c = 0; c < cellCount; c++) {
+          const perS = supplyPerS(c);
+          const cap = Math.max(1, perS * params.exitBurstS);
+          intake[c] =
+            clockAtS > -Infinity
+              ? Math.min(cap, intake[c]! + (timeS - clockAtS) * intakeRate[c]!)
+              : 0;
+          intakeRate[c] = perS;
+        }
       for (let c = 0; c < cellCount; c++) {
         if (clockAtS > -Infinity) progress[c]! += (timeS - clockAtS) * rate[c]!;
         rate[c] = 1 / g(c, count[c]!);
@@ -576,6 +617,7 @@ export function createCellModel(
     hash(hash: number) {
       let h = hash;
       for (let c = 0; c < cellCount; c++) h = word(h, count[c]!);
+      if (supply) for (let c = 0; c < cellCount; c++) h = word(h, Math.round(intake[c]! * 1000));
       for (const key of active) {
         h = word(h, key % 4294967296);
         for (const id of exits.get(key)!) h = word(h, id + 1);

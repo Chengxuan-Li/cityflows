@@ -1928,7 +1928,10 @@ function createRun({
     const step = vehicles.routeStep[id]!;
     if (!route || route.movements[step] !== movement) return false;
     const road = route.roads[step + 1]!;
-    if (drivesCell(id, road, step + 1)) return !cells!.room(cells!.tiers.cellOfRoad[road]!);
+    if (drivesCell(id, road, step + 1)) {
+      const { cellOfRoad } = cells!.tiers;
+      return !cells!.accepts(cellOfRoad[road]!, cellOfRoad[route.roads[step]!]!);
+    }
     return drivesQueued(id, road, step + 1) && !queueRoom(id, road, step + 1);
   }
 
@@ -2152,7 +2155,8 @@ function createRun({
       const next = route.roads[step + 1]!;
       const forced = timeS - ff.queues.readyS[id]! >= params.gridlock.respawnS;
       if (drivesCell(id, next, step + 1)) {
-        if (!forced && !cells!.room(cells!.tiers.cellOfRoad[next]!)) return false;
+        const { cellOfRoad } = cells!.tiers;
+        if (!forced && !cells!.accepts(cellOfRoad[next]!, cellOfRoad[road]!)) return false;
         observedCosts.record(road, timeS - roadEnteredS[id]!, ff.queues.toM[id]!);
         vehicles.routeStep[id] = step + 1;
         enterCell(id, timeS);
@@ -2214,6 +2218,7 @@ function createRun({
       end++;
       travelS += roadFreeFlowS[route.roads[end]!]!;
     }
+    model.take(cell, step > 0 ? cellOfRoad[route.roads[step - 1]!]! : cell);
     model.enter(id, cell, end, travelS, timeS);
     cellEntries++;
     vehicles.lane[id] = OFF_LANE;
@@ -2341,7 +2346,7 @@ function createRun({
       roadEnteredM[id] = 0;
     };
     if (drivesCell(id, next, step)) {
-      if (!forced && !model.room(model.tiers.cellOfRoad[next]!)) {
+      if (!forced && !model.accepts(model.tiers.cellOfRoad[next]!, model.tiers.cellOfRoad[road]!)) {
         cellBlocked[0]!++;
         return false;
       }
