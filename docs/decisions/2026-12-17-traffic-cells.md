@@ -1830,3 +1830,59 @@ cell.
    place throws; vehicles are allocated at load), so a new development is an edit plus a restart.
    The scenario put its trips in the load's list, leaving from the patch on. Whether a later phase
    should add demand mid-run is open.
+
+## 17. Track 2: speed (2026-12-19)
+
+The standing plan's Track 2, on `claude/traffic-cells-t2` (cut from e496fd6b). Target, all coarse at
+100 %: at least x10 in every 5-minute stretch and no step above 100 ms.
+
+**Step 1, departures.** Two `CellParams`, off by default:
+
+- `departuresPerStep`: at most this many trips start a step (persons, by departure time then id) and
+  at most this many cars leave their origins (spawn, the origins in compiled order from where a
+  limited step stopped); the rest go on the following steps. A count, never a time. 20, from step 3's
+  and step 4's timers: persons and spawn cost 2.0 to 2.5 ms a departure, at most 1.28 departures a
+  step on a 5-minute mean (130 %), the other phases at most 3.8 ms a step.
+- `departureFacilities`: as it departs, a car choosing its parking looks at most this many facilities
+  with room (then the forecast, the first with places at all) and asks no more routes after 8
+  facilities without one, as a re-choice en route already did. 20.
+
+Profiled from 07:00 to 07:25, the steps over 100 ms were single departures, not their number: a
+parking choice that sorted the region's facilities for each new destination (50 to 700 ms), cars
+asking up to 101,695 routes at departure (1 to 1.6 s), and a van's bay checks in a large lot (TASK-503,
+about 1 s). The first is now exact and lazy for every run (the facilities beyond the search radius
+sorted only when a search reaches them, the same order); the second is what `departureFacilities`
+bounds. `tests/sim/cells-departures.test.ts`: with a limit of one no step lets more than one car leave.
+
+**Step 2, the queue tier and spawn.** At 08:12, 130 %, the queue tier cost 20 ms a simulated second
+(its loop over the queued cars' drawn positions, 0.4 us a car a step) and spawn 38 ms, half of it the
+van bay sweep. Exact changes only: the sweep tests a pose only when the body's circle reaches the parked
+outline's, `pathPose` finds its segment by a binary search, the queue loop takes each car's exit lane
+once. The six hash places and a cells window's hashes are unchanged. In run 5 the queue tier is 10 to
+16 % cheaper than in step 4's run at the same times (for example 7.0 against 8.3 ms a simulated second
+at 08:20).
+
+**Step 3, the measured run** (ledger run 5, `coarse-t2-d100-s3`, bc18b9a0: all coarse, 100 %, seed 3,
+spillback, both options 20, timers, the lock held):
+
+- **x10 in every 5-minute stretch: met.** The slowest is x15.3 (07:50 to 07:55), x16.3 at 08:00.
+- **No step above 100 ms: missed.** 32 steps over 100 ms: the first steps at 07:00 (973 and 756 ms:
+  warm-up, persons and spawn), single departures with a van's bay checks (104 to 546 ms, at 07:24,
+  07:58, 08:12 and others), and at 07:54:49 a parking re-choice en route (in the lanes phase) of 4.6 s
+  followed by 17 steps of 110 to 200 ms, the same bay geometry (`nearestCore`, `pathPose`, `nearBays`).
+- Trips completed by 09:00: 37,497 against 35,655, **+5.2 %** (step 4: +5.9 %); the ten jammed cells
+  7 of 10 within 30 % (as step 4). Part of the change is 371 trips that **failed `no_parking`** at
+  departure (step 4: none): after 8 facilities without a route the car gives up, where without the
+  option it went on searching and, for these cars, found a route. The departure option changes
+  results more than intended.
+- Departure delay against step 4's run, trip by trip (the 42,942 that departed in both): mean -0.01 s,
+  p99 1.6 s, p99.9 4.4 s, worst 96.9 s; 948 trips later, 62 earlier.
+- Spawn costs more than in step 4's run at 08:00 (19.7 against 13.7 ms a simulated second), the
+  forecast pass walking every facility for the cars that end up failing.
+
+The second run was not used: no single clear fix remains. What would come next: at departure a larger
+fixed count of routes before giving up (or a reachability test first), so the 371 trips do not fail;
+the facility bound also for a re-choice en route; the bay geometry of TASK-503 (`nearBays`' levels,
+the sweep) worked out once a lot rather than at a car's first choice; and the warm-up of the first
+steps. **For the product's label:** at 100 % the all-coarse region runs at x15 or better throughout,
+but single steps of up to seconds remain where a van looks for a bay in a large lot.

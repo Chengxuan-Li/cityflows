@@ -113,6 +113,9 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   reaches the outline's, and finds its segment by a binary search (the same segment); the queue loop takes each
   car's exit lane once. Hash places and a cells window's hashes unchanged. Skipping settled queue roads was left
   out: its exactness depends on the lanes' tails, which the loop would still have to read.
+- 2026-12-19, Track 2, step 3: the second run is not used. Run 5 misses "no step above 100 ms" for several separate
+  causes (the first steps' warm-up, a van's bay geometry at departure and en route, and the departure guard that
+  fails 371 trips), so no single clear fix remains; the code stays as measured and the fixes are listed in note 17.
 
 ## Run ledger
 
