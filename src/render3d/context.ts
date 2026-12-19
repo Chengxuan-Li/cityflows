@@ -27,7 +27,8 @@ import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
-import { coverEdges } from './cover-edges';
+import { coverEdgesSteps } from './cover-edges';
+import { finish } from './steps';
 import { coverAxis, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
@@ -694,6 +695,7 @@ export function buildContext(
   };
   let groundCount = 0,
     buildingCount = 0;
+  const surfaces = groundSurfaces();
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
   const commercial = features.filter(
@@ -723,7 +725,7 @@ export function buildContext(
   }
   const ordered = contextDrawOrder(features);
   // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
-  const edges = groundMeshes && !terrain?.grid ? coverEdges(ordered) : undefined;
+  const edges = groundMeshes && !terrain?.grid ? finish(coverEdgesSteps(ordered)) : undefined;
   for (const feature of ordered) {
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
@@ -933,24 +935,17 @@ export function buildContext(
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
     const axis = axisOf(feature);
-    const surfaceAttributes = (target: BufferGeometry, edge?: BufferGeometry) => {
-      const count = target.getAttribute('position').count;
-      target.setAttribute(
-        'surfaceIndex',
-        new Float32BufferAttribute(new Float32Array(count).fill(surfaceIndex), 1),
-      );
-      target.setAttribute(
-        'coverAxis',
-        new Float32BufferAttribute(new Float32Array(count).fill(axis), 1),
-      );
-      if (!edge) target.setAttribute('coverEdge', new Float32BufferAttribute(count, 1));
-      return paint(target, color);
-    };
-    ground.push(surfaceAttributes(geometry));
+    ground.push(paint(geometry, color));
+    surfaces.add(geometry.getAttribute('position').count, surfaceIndex, axis);
     // Its band over its neighbours, right after it: over the areas drawn before, under those after.
     // Not on terrain, whose ground (`buildTerrainGround`) is one mesh cut by the areas.
     const band = edges?.bandsOf(feature);
-    if (band) ground.push(surfaceAttributes(band.translate(0, lift, 0), band));
+    if (band) {
+      const edge = band.getAttribute('coverEdge').array as Float32Array;
+      band.deleteAttribute('coverEdge');
+      ground.push(paint(band.translate(0, lift, 0), color));
+      surfaces.add(edge.length, surfaceIndex, axis, edge);
+    }
   }
   if (plinths.positions.length) {
     const plinth = new BufferGeometry().setAttribute(
@@ -978,9 +973,51 @@ export function buildContext(
       plain: legacy.getAttribute('position').count / 3,
       detailed: details.getAttribute('position').count / 3,
     },
-    ground: merged(ground),
+    ground: surfaces.onto(merged(ground)),
     buildingCount,
     groundCount,
+  };
+}
+
+/** The ground pieces' per-vertex surface, land cover axis and band edge (`coverEdge`), set on the
+ * merged ground rather than on each piece, which the merge would copy and drop (TASK-523). */
+function groundSurfaces() {
+  let runs = new Float64Array(3 * 256),
+    count = 0,
+    vertices = 0;
+  const edges: { at: number; edge: Float32Array }[] = [];
+  return {
+    /** The next piece: its vertex count, surface index, axis, and band edge if a band. */
+    add(n: number, surfaceIndex: number, axis: number, edge?: Float32Array) {
+      if (3 * (count + 1) > runs.length) {
+        const grown = new Float64Array(runs.length * 2);
+        grown.set(runs);
+        runs = grown;
+      }
+      runs[3 * count] = n;
+      runs[3 * count + 1] = surfaceIndex;
+      runs[3 * count + 2] = axis;
+      count++;
+      if (edge) edges.push({ at: vertices, edge });
+      vertices += n;
+    },
+    onto(geometry: BufferGeometry) {
+      const total = geometry.getAttribute('position').count;
+      const surface = new Float32Array(total),
+        axes = new Float32Array(total),
+        edge = new Float32Array(total);
+      for (let r = 0, at = 0; r < count; r++) {
+        const n = runs[3 * r]!;
+        surface.fill(runs[3 * r + 1]!, at, at + n);
+        axes.fill(runs[3 * r + 2]!, at, at + n);
+        at += n;
+      }
+      for (const band of edges) edge.set(band.edge, band.at);
+      geometry.setAttribute('surfaceIndex', new Float32BufferAttribute(surface, 1));
+      geometry.setAttribute('coverAxis', new Float32BufferAttribute(axes, 1));
+      geometry.setAttribute('coverEdge', new Float32BufferAttribute(edge, 1));
+      return geometry;
+    },
   };
 }
 

@@ -648,6 +648,13 @@ export class StylePass {
     return Promise.all([plain, styled]);
   }
 
+  /** Compiles `object`'s programs for `style` in the background, before it is added to the scene
+   * (the crop plants, crops.ts): resolves once the GPU has them. */
+  prepare(object: Object3D, scene: Scene, style: MapStyle, parts: StyleParts) {
+    if (style === 'standard') return this.renderer.compileAsync(object, this.camera, scene);
+    return this.compileStyled(object, scene, style, parts, true)!;
+  }
+
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
