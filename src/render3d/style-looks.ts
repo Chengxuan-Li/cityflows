@@ -1896,7 +1896,7 @@ const modelWater: Code = () => `${waterFrame}
     // with the wind, gentle on a canal, more on a river (by the waves' height), calmer by the quays,
     // more in a cat's-paw, each fading where it would be finer than a few pixels.
     float t = waterTime;
-    float amp = clamp(vWave.x * 1.1, 0.008, 0.035) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore)) * mix(1.6, 0.7, wSmoke);
+    float amp = clamp(vWave.x * 1.4, 0.012, 0.05) * mix(0.45, 1.0, smoothstep(1.0, 8.0, wShore)) * mix(1.6, 0.7, wSmoke);
     vec2 rs = waterNoiseGradient(vWaterWorld.xz / 6.5 + wWind * t * 0.07) * 0.9 * clamp(6.5 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
       + waterNoiseGradient(vWaterWorld.xz / 2.4 - wWind.yx * t * 0.16 + 3.7) * 0.9 * clamp(2.4 / (4.0 * wPixel) - 1.0, 0.0, 1.0)
       + waterNoiseGradient(vWaterWorld.xz / 21.0 + wWind * t * 0.03 + 1.3) * 0.7;
@@ -1930,6 +1930,18 @@ const modelWater: Code = () => `${waterFrame}
     // where the scene stands over it and on a slick.
     float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.55, 1.15, wSmoke), 0.85));
     col = mix(body, env, k);
+    // Painted wavelets, as a diorama's water is painted: short crests across the wind in broken
+    // strokes, lighter on the crest and a little darker between, drifting downwind. They read from
+    // a model's height, where the ripples' reflections are too fine to; fewer on a slick and by the
+    // quays, and gone where a crest would be finer than a few pixels.
+    vec2 wDir = length(wWind) > 1e-3 ? normalize(wWind) : vec2(0.8, 0.6);
+    vec2 wq = vec2(dot(vWaterWorld.xz, wDir), dot(vWaterWorld.xz, vec2(-wDir.y, wDir.x)));
+    float phase = wq.x / 2.6 - t * 0.35 + 2.4 * cfNoise(wq * vec2(0.11, 0.21));
+    float crestBand = smoothstep(0.78, 0.97, sin(phase * 6.2832) * 0.5 + 0.5);
+    float stroke = smoothstep(0.5, 0.8, cfNoise(wq * vec2(0.3, 0.95) + wWind * t * 0.04));
+    float wavelets = clamp(2.6 / (6.0 * wPixel) - 0.5, 0.0, 1.0) * edge * mix(1.0, 0.4, wSmoke) * stroke * (1.0 - 0.7 * waterRain);
+    col = mix(col, col * 1.3 + styleHorizon * 0.05 * (1.0 - styleDark), crestBand * wavelets * 0.38);
+    col *= 1.0 - 0.06 * (1.0 - crestBand) * wavelets;
     // After dark, lamps and lit windows far up the water become broken columns toward the viewer:
     // only what is brighter than daylight surfaces would be carries.
     if (reflectScene > 0.5 && styleNight > 0.02) {

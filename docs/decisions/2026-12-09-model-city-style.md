@@ -486,6 +486,12 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   water went dark with them).
 - Left: the reflected windows blur to colour at a distance. The diorama draws its flat water near white (as
   before), so switching it to reflective, slate, is a visible change.
+- **Painted wavelets** (owner, 18 Dec: "show some wavy"; with TASK-522's smoke field merged from
+  `claude/water-smoke`): from the model's usual height the ripples' reflections are too fine to read and the
+  water looked glassy. Short broken crests across the wind, about 2.6 m apart, lighter on the crest (×1.3 and a
+  touch of the horizon) and 6% darker between, drift downwind; fewer on a slick (×0.4), by the quays and in
+  rain, and gone where a crest would span under a few pixels. The ripples' amplitude is 0.012 to 0.05 (was
+  0.008 to 0.035).
 
 ### Labels
 
