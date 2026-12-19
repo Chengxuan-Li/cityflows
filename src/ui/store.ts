@@ -127,8 +127,8 @@ export interface Session {
   demandSummary: DemandSummary;
   /** TASK-170: the loaded run's demand-split phase greens, by junction group or node id. */
   signalTiming: Record<string, number[]>;
-  /** Traffic cells, Track 4: a large place's edits make their patch and compile in a worker
-   * (`edit-client.ts`); without it they run on the page. */
+  /** Traffic cells, Track 4: where the heap has room for a copy of the city, edits make their
+   * patch and compile in a worker (`edit-client.ts`); without it they run on the page. */
   editWorker?: EditWorker;
 }
 
@@ -938,8 +938,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
             placeHue(destinationPlaceId),
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
-          ...(editor!.compiled.detail &&
-            typeof Worker !== 'undefined' &&
+          ...(typeof Worker !== 'undefined' &&
             editWorkerFits() && { editWorker: startEditWorker(editor!, engine) }),
         },
         run: {

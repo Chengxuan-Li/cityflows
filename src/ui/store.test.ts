@@ -278,7 +278,7 @@ it('keeps the walk detail until its move has compiled, then sends and takes it a
   expect(compiled.places).toBe(before.compiled.places);
 });
 
-it('makes the patch and the compile of an edit in a large place in its edit worker (Track 4)', async () => {
+it('makes the patch and the compile of an edit in its edit worker (Track 4)', async () => {
   vi.stubGlobal('Worker', FakeWorker);
   // Chrome's heap, with room for the worker's copy (`editWorkerFits`).
   Object.defineProperty(performance, 'memory', {
@@ -327,7 +327,7 @@ it('makes the patch and the compile of an edit in a large place in its edit work
   expect(engine.sent.filter((type) => type === 'patchFrom')).toHaveLength(2);
 });
 
-it('edits a large place on the page when the heap has no room for a copy (Track 4)', async () => {
+it('edits on the page when the heap has no room for a copy (Track 4)', async () => {
   const { editWorkerFits } = await import('./edit-client');
   expect(editWorkerFits()).toBe(false); // No heap to read: on the page.
   for (const [used, fits] of [

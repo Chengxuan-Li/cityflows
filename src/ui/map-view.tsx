@@ -1308,11 +1308,11 @@ export function MapView() {
         const origin = session.project.city.geo?.origin;
         const palette = mapPalettes.light;
         view.setMapPalette(palette);
-        // Traffic cells, Track 4: an edit in a large place draws its map again a slice a frame
-        // (the region's took most of a minute in one task), its progress shown as on the switch
-        // to 2D; then the city is the one drawn, as below.
+        // Traffic cells, Track 4: an edit made in the session's edit worker draws its map again a
+        // slice a frame, its progress shown (as on the switch to 2D) once it takes more than one;
+        // then the city is the one drawn, as below.
         if (
-          session.compiled.detail &&
+          session.editWorker &&
           drawn?.editor === session.editor &&
           drawn.compiled !== session.compiled &&
           skipped2D !== session.editor &&
@@ -1332,7 +1332,6 @@ export function MapView() {
               performance.measure('cityflows:edit-map', { start: started, end: performance.now() });
             },
           };
-          showBuildProgress({ phase: 'map', now: '', done: 0, total: 0 });
           return;
         }
         if (

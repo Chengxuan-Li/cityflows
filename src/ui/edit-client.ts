@@ -132,8 +132,9 @@ export function createEditClient(editor: Editor, transport: EditTransport) {
 /** Track 4: in Chrome a page and its workers share one JS heap (`jsHeapSizeLimit`, about 3.7 GB
  * whatever the flags: the V8 sandbox's cage), and a renderer that runs out dies whole. The edit
  * worker's copy of the city and its compile take about what the page's city and compiled city
- * take, so it is started only while the page uses under half the heap, and only where the heap can
- * be read; otherwise the place edits on the page as before. The region's page uses 3.3 to 3.7 GB. */
+ * take, so it is started only while the page uses under half the heap, and only where the heap
+ * can be read; otherwise the place edits on the page as before. The region's page uses 3.3 to
+ * 3.7 GB. */
 export function editWorkerFits() {
   const { memory } = performance as {
     memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
