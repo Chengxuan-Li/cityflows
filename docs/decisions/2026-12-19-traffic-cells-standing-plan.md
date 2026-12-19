@@ -103,3 +103,4 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
 |---|---|---|---|---|---|
 | 1 | full detail | 130 %, seed 4 | Track 1 step 1: the new reference, not looked at until step 5 | the engine of ref-d130-s1..3 (snapshot f2fb7260, `out/phase2/refcode4`), same options | done 2026-12-19, 11:48 to 12:26, exit 0 (restarted after a load error, see the log); not looked at until step 5 |
 | 2 | all coarse | 130 %, seed 3 | Track 1 step 3: spillback on (`{"spillback":true}`), `cells-calibration-spill.json`, timers on; `coarse-spill-d130-s3` | `claude/traffic-cells-s2` 525cf612 | 12:41 to 12:50; completed 43,056 against 40,139 (+2,917, +7.3 %); jammed cells 3 of 10 within 30 %; no lasting lock-up (7 cars respawned as gridlocked) |
+| 3 | all coarse | 100 %, seed 3 | Track 1 step 4: spillback on, `cells-calibration-spill.json`, timers on; `coarse-spill-d100-s3` | `claude/traffic-cells-s2` (this commit) | started 2026-12-19 |
