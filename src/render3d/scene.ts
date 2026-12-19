@@ -34,6 +34,8 @@ import {
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
+import { pointInPolygon } from '../geo/polyline';
+import type { ContextFeature } from '../schema';
 import type { CompiledCity } from '../network';
 import { movementLight, signalLight } from '../render/layers/signals';
 import type { SignalStates } from '../render/types';
@@ -146,6 +148,7 @@ import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
 import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
+import { buildWaterPlants, waterPlantSpots } from './water-plants';
 import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
@@ -426,6 +429,8 @@ export class Scene3D {
         groves:
           | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
           | undefined;
+        /** The model city's lily pads, reeds and willows (water-plants.ts). */
+        waterPlants: ReturnType<typeof buildWaterPlants> | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -1169,7 +1174,11 @@ export class Scene3D {
     put(cover?.tufts, 'surroundings');
     put(cover?.blooms, 'marking');
     put(cover?.bushes, 'tree');
+    // The greenery's shrubs too; its flower beds keep their colour.
+    for (const o of this.styleExtras?.plants.group.children ?? [])
+      if (o.name.startsWith('shrub-')) put(o, 'tree');
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
+    put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1288,6 +1297,7 @@ export class Scene3D {
         ...(extras?.groves && {
           shrub: (u: number) => modelShrub(season, u),
           hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+          leafy: true,
         }),
       });
       const group = new Group().add(roofs.group, plants.group);
@@ -1351,6 +1361,27 @@ export class Scene3D {
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
       }
+      // The model city's water plants: lily pads, reeds and willows along the banks.
+      const waterPlants =
+        extras?.groves && this.water
+          ? buildWaterPlants(
+              waterPlantSpots(
+                this.water.levels,
+                centre,
+                1500,
+                clear,
+                groundAt,
+                features.flatMap((f) =>
+                  f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+                    ? [{ class: f.class, sub: f.sub, rings: f.rings }]
+                    : [],
+                ),
+                this.density?.built?.at,
+              ),
+              season,
+            )
+          : undefined;
+      if (waterPlants) group.add(waterPlants.group);
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       // The guessed roofs, groves, props and plants show in the drawn styles' water.
@@ -1367,6 +1398,7 @@ export class Scene3D {
         themes: themeParts,
         cover: undefined,
         groves,
+        waterPlants,
         centre,
         season,
         style,
@@ -1380,6 +1412,7 @@ export class Scene3D {
         roofParts: guessed?.accessories ?? 0,
         pitches: pitches?.count ?? 0,
         groves: groves?.count ?? 0,
+        waterPlants: waterPlants?.counts,
         garageDoors: doorParts?.count ?? 0,
         themes: themeParts?.count ?? 0,
       });
@@ -1410,12 +1443,52 @@ export class Scene3D {
       zone,
       season,
       this.vegetationClear(),
+      undefined,
+      this.openLawn(features, centre, 300),
     );
     extras.group.add(built.group);
     extras.cover = { ...built, centre };
     this.canvas.dataset.groundCover = String(built.count);
     // TASK-524: its materials take the weather's code at the next frame, not up to 2 s later.
     this.surfacesMarkedMs = -Infinity;
+  }
+
+  /** Where the model city draws open ground as lawn within `radiusM` of `centre`: residential
+   * land (style-looks.ts openGround) under about half built up. Bare ground elsewhere may be sand,
+   * a yard or a site, so it takes none. Buildings, water and roads are the cover's `clear`. */
+  private openLawn(features: readonly ContextFeature[], centre: Vec2, radiusM: number) {
+    const built = this.density?.built;
+    if (!built) return undefined;
+    const homes = features.flatMap((f) => {
+      if (f.kind !== 'area' || !f.rings[0] || f.class !== 'landuse' || f.sub !== 'residential')
+        return [];
+      const ring = f.rings[0];
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      if (minX > centre.x + radiusM || maxX < centre.x - radiusM) return [];
+      if (minY > centre.y + radiusM || maxY < centre.y - radiusM) return [];
+      return [{ ring, holes: f.rings.slice(1), minX, minY, maxX, maxY }];
+    });
+    if (!homes.length) return undefined;
+    return (x: number, y: number) =>
+      built.at(x, y) < 0.42 &&
+      homes.some(
+        (a) =>
+          x >= a.minX &&
+          x <= a.maxX &&
+          y >= a.minY &&
+          y <= a.maxY &&
+          pointInPolygon({ x, y }, a.ring) &&
+          !a.holes.some((h) => pointInPolygon({ x, y }, h)),
+      );
   }
 
   private disposeStyleExtras() {
@@ -1432,6 +1505,7 @@ export class Scene3D {
         }
       });
     }
+    this.styleExtras.waterPlants?.dispose();
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();

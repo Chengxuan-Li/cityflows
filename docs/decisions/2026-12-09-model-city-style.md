@@ -338,11 +338,42 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   over 600 m², and on open residential ground (under about a third built up), within 1.5 km of the target.
   - A world noise map (`groveDensity`, about 60 m drifts broken by 19 m clumps) places them: groves where it
     is high, thinning at their edges, clearings where it is low. At most one tree per 8 m cell, none on an
-    existing tree's cell, at most 3,000.
+    existing tree's cell, at most 6,000.
   - Drawn by the same kit and puffy-crown code as the map's trees, in the same look, branched up close.
+  - A canopy (owner, 18 Dec: denser, with more volume, as the references' parks): groves start lower on the
+    noise (0.34 rather than 0.42), and a park's trees grow bigger the deeper in the grove they stand, crowns 5
+    to 9 m and 8 to 17 m tall, so neighbours touch. Each park tree has up to three shrubs just outside its
+    crown, more at a grove's thin edge than deep inside it. Trees on residential ground keep the old sizes.
+- **Painted crowns** (18 Dec, `modelLeaves`): a crown is lit as one rounded volume (its direction from an egg
+  round the crown's middle), darker underneath and warm on top, with fine flakes of leaves over it, about a
+  seventh of its radius, that fade where a flake is a pixel or less. Before, half-radius clumps each lit on
+  their own made a crown read as a heap of lumps. Conifers are a greener band, their whorls rounder.
+- **Shrubs as foliage:** the ground cover's and the greenery's shrubs take the crowns' painted leaves. The
+  greenery's flower beds become low leafy mounds dotted with blossoms of the bed's colour.
+- **Water plants** (`water-plants.ts`, model style, a scene extra, owner request of 18 Dec): a walk along every
+  bank within 1.5 km of the target, a step every 1.3 m, places them by world noise, the same on every rebuild.
+  - What grows depends on the water: still water (a pond, a lake, or an untagged body that is round enough)
+    takes lily pads, reeds and willows; flowing water (river, canal, stream) reeds and willows; a fountain,
+    pool, harbour, dock, marina or lock nothing.
+  - **Lily pads:** notched discs 0.9 to 2 m across in drifts from about a metre off the bank, at least a metre
+    from every bank, none under a pier; one in ten has a pink or white flower in summer. None in winter.
+  - **Reeds:** clumps of blades about 1.5 to 3 m tall with a few seed heads, straddling the edge, only off a
+    soft bank: the ground 1.5 m inland clear of roads, paths and piers, and not in town. Straw in winter.
+  - **Bank trees** (`willows` in the code): a short trunk under a rounded crown of seven overlapping blobs, as
+    the other trees' crowns (owner, 18 Dec: no hanging curtain), 2.5 to 5 m inland,
+    at least 8 m apart, not in town, drawn with the crowns' painted leaves. Golden in winter. Only by
+    water over 400 m² (reeds over 120 m²), so a garden pool takes neither.
+  - **Bank shrubs:** a thicket of the season's shrubs 1 to 4 m inland along a soft bank, by its own noise.
+  - Denser (18 Dec): reeds in stands of one to three clumps a step wherever their noise passes 0.36, pads
+    in larger drifts, more willows.
+  - All drawn as trees; willows and reeds cast shadows, and every plant shows in the water.
 - **Ground cover**, changed:
-  - Tufts cover lawns and meadows evenly (a jittered 1.5 m grid, sparser in a dry climate), one colour with a
-    slight shade per tuft; the nearest 24,000 to the target.
+  - Tufts cover lawns and meadows evenly (a jittered 1.1 m grid, sparser in a dry climate; 1.5 m before 18
+    Dec), one colour with a slight shade per tuft; the nearest 60,000 to the target (24,000 before).
+  - They also grow on open residential land within 260 m of the target, where the ground's shader draws
+    lawn (under about two fifths built up), off roads, lots, buildings and water. Other bare ground may
+    be sand or a yard and takes none. Farther off the lawn's shader grain stands for them.
+  - Shrubs twice as many (18 Dec), on a 2 m grid.
   - Shrubs gather by the groves' noise map: thickets at the groves' edges, an understorey under them, a lone
     shrub now and then. Flowers grow in patches of one colour.
   - Greenery's loose shrub groups gather in the same thickets in the model style.
@@ -367,18 +398,40 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   light times about 0.08 went to black under AgX). The style's night still dims the day's light; a night light is
   added in its place (`nightLight` in `modelShade`), all of it linear before the tone curve:
   - **Sky:** the scene's sky fill, as luminance to the 0.8th power (the eye adapts a little), tinted blue-violet
-    (0.6, 0.72, 1.4), times 0.47; full on what faces up, 0.3 on what faces down. It follows the scene's sky, so
+    (0.6, 0.72, 1.4), times 0.47 (18 Dec: bluer and ×3.6, below); full on what faces up, 0.3 on what faces down. It follows the scene's sky, so
     twilight dims smoothly into night: the blue hour is about four times as light as 02:00. Roofs read blue-grey
     against the sky.
-  - **Moon:** the moon's level, cool (0.62, 0.72, 1.0), on what faces it, times 0.03.
+  - **Moon:** the moon's level, cool (0.62, 0.72, 1.0), on what faces it, times 0.03 (18 Dec: ×0.3).
   - **City glow, warm (1, 0.6, 0.32):** from the light grid below. Lamps light walls within about 14 m of the ground
     (a quarter of that on what faces up: the pools already light the ground), lit streets lift walls and ground
     below about 20 m, and a built-up block lifts its walls a little more than its roofs, by the lit windows'
     share. Its levels are the scene's lamps and lit windows, so 02:00, with fewer windows lit, is darker.
   - **Sky colour:** a dark blue (0.008, 0.011, 0.028), lighter at the horizon, is added to the sky and the fog's air
     at night, where TASK-510's sky goes black.
-  - Day and golden hour are untouched: every term is multiplied by the style's night, 0 by day. Noon and 20:45 in
-    Lübeck and Munich are the same pixels before and after.
+  - Day is untouched: every term is multiplied by the style's night, 0 by day.
+- **Dusk and a blue night** (owner, 18 Dec: early evening was oversaturated, dark and without the evening's blue;
+  night lacked the sky's light and was too dark). The style's night had been the lamps' level, which is full from
+  the sun 4° up and under the Evening light, so dusk was drawn as night: the day's light times about 0.08
+  through a green tint, the low sun's angle flattened, and AgX's grade at ×1.3 colour.
+  - **Two levels.** `styleNight` stays the lamps' and windows' level. A new `styleDark` (`nightDepth` in
+    `lighting.ts`) is how dark the sky is: 0 by day and under the Evening light, 1 under the Night light, rising
+    with the clock's sky from the horizon to 12° below. The day's light fades by `styleDark`, not by the lamps.
+  - **Dusk** (`eve`, from the sun 15° up, or the lamps on, until the sky darkens): the low sun is peach and gold
+    rather than the scene's orange; the shade lavender and lifted (×2.6 at full dusk), the warm bounce off walls
+    less; a surface's own colour greys by about half; the sky's horizon turns mauve and its zenith soft blue,
+    and the haze takes the horizon. The sun keeps its angle until the sky darkens.
+  - **Night:** the sky's light (×3.6, bluer, 0.42 : 0.62 : 1.65) and the moon (×0.3) replace the day's;
+    surfaces lose 70% of their own colour, as the eye does; crowns take a little more of it, so they read teal;
+    water is a dark blue lit by the same sky. The lamps' and windows' warm light still comes with the lamps.
+  - **Grade:** AgX's look takes `styleDark` (and 0.7 of dusk) as its night: a power of 1.15 instead of 1.5,
+    no extra colour and no warm cast. Bloom and the glow floor follow `styleDark`, so dusk does not bloom.
+- **Grey days and fog** (owner, 18 Dec: overcast and foggy days were oversaturated; fog at night was not
+  foggy). `styleOvercast` is how grey the day is: cloud cover from a half to whole, or visibility from 3 km
+  down to 800 m, by day. It lifts the shade ×2.1, takes 35% of a surface's own colour and gives AgX's look
+  three quarters of its night grade, as dusk does. At night thick air (`styleFog`) takes 40% of the sky's
+  and moon's light off the city, its haze is a lit grey (0x7c7884) instead of the night sky, and it
+  starts at a third of the distance to the target instead of nine tenths, so the street under the camera
+  is veiled too.
 - **Light grid** (`light-grid.ts`), built with the built density, when the model style is chosen: one RGBA8 texture
   over the city in 4 m cells (at most 2048 a side). R: each lamp's pool (its radius times 1.3), 1 at the foot;
   G: R averaged over about 50 m, scaled so a lit street reads about 1; B: the built density averaged the same way.

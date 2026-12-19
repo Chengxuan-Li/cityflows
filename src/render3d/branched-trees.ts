@@ -190,26 +190,32 @@ function broadleaf(kit: TreeKit, p: Params, bare: boolean) {
 }
 
 function conifer(kit: 'cone' | 'cypress') {
-  const tiers = kit === 'cone' ? 5 : 6;
-  const [bottom, radius] = kit === 'cone' ? [0.3, 1] : [0.12, 0.38];
+  // A spruce's boughs from near the ground; a cypress a narrow column of them.
+  const tiers = kit === 'cone' ? 7 : 8;
+  const [bottom, radius, taper] = kit === 'cone' ? [0.1, 0.95, 0.86] : [0.08, 0.38, 0.6];
   const trunk = new Color(style.vegetation.trunk);
   const parts = [paint(limb(new Vector3(), new Vector3(0, 0.98, 0), 0.06, 0.02, 5), trunk)];
   const span = 1 - bottom;
   for (let i = 0; i < tiers; i++) {
     const t = i / tiers;
     // Each whorl a short, wide cone, narrower toward the top, overlapping the next.
-    const r = radius * (1 - t * 0.78);
-    const h = (span / tiers) * 1.7;
+    const r = radius * (1 - t * taper);
+    const h = (span / tiers) * 1.8;
     const y = bottom + t * span + h / 2;
-    const g = new ConeGeometry(r, h, 8, 1, true);
+    const g = new ConeGeometry(r, h, 16, 1, true);
     g.deleteAttribute('uv');
+    g.rotateY(i * 1.3);
     g.translate(0, y, 0);
     const pos = g.getAttribute('position');
-    // The lower rim drooping a little, uneven, like a bough.
+    // The lower rim ragged, boughs out and in, each drooping at its tip.
     for (let v = 0; v < pos.count; v++)
       if (pos.getY(v) < y - h / 4) {
         const a = Math.atan2(pos.getZ(v), pos.getX(v));
-        pos.setY(v, pos.getY(v) - (0.02 + 0.02 * Math.sin(a * 3 + i)) * (1 - t));
+        const bough = Math.sin(a * 7 + i * 1.7) * 0.5 + 0.5;
+        const k = 0.88 + 0.26 * bough;
+        pos.setX(v, pos.getX(v) * k);
+        pos.setZ(v, pos.getZ(v) * k);
+        pos.setY(v, pos.getY(v) - (0.015 + 0.035 * bough) * (1 - t));
       }
     g.computeVertexNormals();
     parts.push(paint(g, trunk, true));

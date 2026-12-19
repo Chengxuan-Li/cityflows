@@ -159,6 +159,13 @@ export const vec = (hex: number) => {
 /** Declarations every variant's fragment shader gets. */
 export const head = `
 uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, styleShadowDepth;
+// How deep into night the scene's light is (lighting.ts nightDepth): 0 by day and at dusk, while
+// the sky is still the evening's, 1 under the Night light. styleNight is the lamps' and windows'.
+uniform float styleDark;
+// How grey the day is (style-pass.ts): 0 in sun, 1 under full overcast or in fog, by day.
+uniform float styleOvercast;
+// How thick the air is (style-pass.ts): 0 clear, 1 in fog. At night fog hides the sky and moon.
+uniform float styleFog;
 // 1 while the water's reflection draws: alpha is coverage there, not the element.
 uniform float styleCoverage;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
@@ -1306,7 +1313,7 @@ const modelThemed = `
           sc *= mix(1.0, 0.85 + 0.15 * smoothstep(0.3, 0.6, fract(sy / 0.07)), 1.0 - smoothstep(0.012, 0.03, ay));
           base = mix(base, sc, leaf * nearD);
         } else {
-          // A lattice of thin uprights over the window (kōshi).
+          // A lattice of thin uprights over the window (kÅshi).
           float lu = fract((bx + 0.5 * ww) / 0.06);
           float slat = (1.0 - smoothstep(0.35, 0.35 + 1.5 * ax / 0.06, min(lu, 1.0 - lu))) * glazed;
           base = mix(base, sc, mix(slat, 0.55 * glazed, far));
@@ -1421,7 +1428,7 @@ const modelThemedGround = `
         base = mix(base, cfRgb(t10.y) * 0.7, pd);
         pane = 0.0;
       } else {
-        // Timber lattice fronts (kōshi) over the openings, a door in each unit.
+        // Timber lattice fronts (kÅshi) over the openings, a door in each unit.
         float nu = max(1.0, floor(runL / t8.x + 0.5)), uw = runL / nu;
         float ux = fract(runU / uw) * uw;
         float inO = smoothstep(0.25 - ax, 0.25 + ax, ux) * (1.0 - smoothstep(uw - 0.25 - ax, uw - 0.25 + ax, ux))
@@ -1664,10 +1671,19 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
 
 // The model city's night light, linear, before the tone curve: the sky's (times the scene's sky
 // fill), the moon's (times the moon's level) and the city's warm light (times the light grid).
-const NIGHT_SKY = '0.47',
-  NIGHT_MOON = '0.03',
+const NIGHT_SKY = '3.6',
+  NIGHT_MOON = '0.3',
   NIGHT_LAMPS = '0.1',
-  NIGHT_WINDOWS = '0.04';
+  NIGHT_WINDOWS = '0.04',
+  // How much of a surface's own colour the night and the dusk take away, and how much the dusk
+  // lifts the shade.
+  NIGHT_GREY = '0.7',
+  DUSK_GREY = '0.55',
+  DUSK_LIFT = '1.6',
+  // Under overcast or in fog the sky's light lifts the shade (the sun gave most of the day's
+  // light) and colours mute, as on a grey day.
+  OVERCAST_LIFT = '1.1',
+  OVERCAST_GREY = '0.35';
 
 /** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
@@ -1676,11 +1692,18 @@ const NIGHT_SKY = '0.47',
 const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 0.0, 1.0);
       float skyward = 0.5 + 0.5 * sw.y;
       float golden = 1.0 - smoothstep(0.12, 0.6, styleSunUp);
+      // Dusk: from the sun 15° up (and the Evening light, and the lamps coming on) until the sky
+      // darkens into night.
+      float eve = max(1.0 - smoothstep(0.0, 0.26, styleSunUp), styleNight) * (1.0 - styleDark);
       vec3 sunC = styleSunColour;
-      // The dome: the scene's sky, a little bluer overhead.
-      vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0);
-      // Bounce: sunlight off pale ground and brick, warm, and more of it from walls at a low sun.
-      vec3 bounce = sunC * vec3(0.95, 0.7, 0.52) * (0.2 + 0.12 * golden) + styleSkyFill * 0.06;
+      // A setting sun paints peach and gold, not the scene's saturated orange.
+      sunC = mix(sunC, dot(sunC, vec3(0.2126, 0.7152, 0.0722)) * vec3(1.3, 0.95, 0.68), 0.45 * eve);
+      // The dome: the scene's sky, a little bluer overhead; at dusk lavender, the blue sky and the
+      // pink glow opposite the sun.
+      vec3 dome = styleSkyFill * vec3(0.8, 0.88, 1.0) * mix(vec3(1.0), vec3(1.35, 1.0, 1.2), eve);
+      // Bounce: sunlight off pale ground and brick, warm, and more of it from walls at a low sun;
+      // less once the sun is down to the horizon, when the shade is the sky's.
+      vec3 bounce = sunC * vec3(0.95, 0.7, 0.52) * (0.2 + 0.12 * golden) * (1.0 - 0.6 * eve) + styleSkyFill * 0.06;
       vec3 amb = dome * mix(0.42, 1.0, skyward) + bounce * (1.0 - skyward) * 1.7;
       ${
         e === 'tree'
@@ -1695,19 +1718,25 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
       if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));`
           : ''
       }
+      // A low sun lights little but the sky is still bright: the shade at dusk is lit, not black.
+      amb *= 1.0 + ${DUSK_LIFT} * eve + ${OVERCAST_LIFT} * styleOvercast;
+      // The eye loses colour as the light fails, as painted dusks and nights do: a surface's own
+      // colour greys toward its brightness, a third at dusk and more at night.
+      vec3 seen = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 1.0 - ${DUSK_GREY} * eve - ${NIGHT_GREY} * styleDark - ${OVERCAST_GREY} * styleOvercast);
       // In high dynamic range the sun is about five times the shade's light, as outdoors; not once
       // it is at the horizon, where nothing casts a shadow and its light reaches everything.
-      col = base * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
+      col = seen * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
       col = mix(col, winCol * (0.85 + 0.35 * s) * mix(1.0, 0.8, styleHdr), pane * (1.0 - litw));
-      // Night: the day's light above fades (the style's night), and this takes over. The sky's
-      // light is the scene's, made blue-violet, so twilight dims into night with it (to the 0.8th
-      // power: the eye adapts a little). The moon lights what faces it. The city's light (the
-      // light grid) lifts walls and ground near lamps and along lit streets, and walls across a
-      // built-up block with lit windows; roofs keep the sky's blue.
-      vec3 nightLight = vec3(0.0);
+      // Night: the day's light above fades as the sky darkens (styleDark), and this takes over. The
+      // sky's light is the scene's, made blue (to the 0.8th power: the eye adapts a little), from
+      // above; the moon lights what faces it, so crowns and roofs catch a cool light on top. The
+      // city's light (the light grid) comes with the lamps (styleNight), dusk and night: it lifts
+      // walls and ground near lamps and along lit streets, and walls across a built-up block with
+      // lit windows; roofs keep the sky's blue.
+      vec3 nightLight = vec3(0.0), cityLight = vec3(0.0);
       if (styleNight > 0.0) {
         float skyLum = dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722));
-        vec3 nightSky = pow(skyLum, 0.8) * vec3(0.6, 0.72, 1.4);
+        vec3 nightSky = pow(skyLum, 0.8) * vec3(0.42, 0.62, 1.65);
         vec3 moonDir = normalize((vec4(styleSunView, 0.0) * viewMatrix).xyz);
         float moon = clamp(dot(sw, moonDir), 0.0, 1.0);
         vec3 city = cfLights(wp.xz);
@@ -1716,9 +1745,17 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
         float lamps = city.x * (1.0 - smoothstep(3.0, 14.0, above)) * mix(0.25, 1.0, wall)
           + city.y * 0.2 * (1.0 - smoothstep(4.0, 20.0, above));
         float windows = city.z * mix(0.12, 0.4, wall);
-        nightLight = nightSky * mix(0.3, 1.0, skyward) * ${NIGHT_SKY}
-          + vec3(0.62, 0.72, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON}
-          + vec3(1.0, 0.6, 0.32) * (lamps * ${NIGHT_LAMPS} + windows * ${NIGHT_WINDOWS});
+        nightLight = nightSky * mix(0.35, 1.0, skyward) * ${NIGHT_SKY}
+          + vec3(0.55, 0.75, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON};
+        cityLight = vec3(1.0, 0.6, 0.32) * (lamps * ${NIGHT_LAMPS} + windows * ${NIGHT_WINDOWS});
+        // Fog hides the sky and the moon: what lights the city is the lamps and the fog's glow.
+        nightLight *= mix(vec3(1.0), vec3(0.62, 0.6, 0.55), styleFog);
+        ${
+          e === 'tree'
+            ? `// Leaves scatter the night sky and the moon: crowns read teal, not black.
+        nightLight *= vec3(1.25, 1.5, 1.4);`
+            : ''
+        }
       }`;
 
 /** The night of lowpoly and cartoon: blue dark with a warm dusk on the way. */
@@ -1757,6 +1794,51 @@ const [lightGreen, darkGreen] = [mapPalettes.light, mapPalettes.dark].map((palet
   return 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 }) as [number, number];
 const darkBelow = 0.08;
+/** The model city's leaves on the trees that carry their seed (crowns.ts `leafy`), after `tree`'s
+ * `tl`, `rich` and `green`. Each tree takes a green on an axis from yellow-green through the
+ * palette's leaf green to blue-green, by its own hash and by a stand-sized noise, so neighbours
+ * differ and a wood has patches; conifers take a darker green band. The crown is lit as one
+ * rounded volume, darker underneath and warm on top, with fine flakes of leaves painted over it,
+ * lighter and yellower toward the sun. */
+const modelLeaves = (p: Palette) => `{
+  float axis = clamp(0.5 * vCfTree.w + 0.75 * cfNoise(vCfTree.xz / 140.0) - 0.12, 0.0, 1.0);
+  vec3 leaf = CF_LEAF_NEEDLE == 1
+    ? mix(vec3(0.14, 0.34, 0.19), vec3(0.2, 0.43, 0.3), axis)
+    : axis < 0.5 ? mix(vec3(0.60, 0.70, 0.25), ${vec(p.tree)}, axis * 2.0)
+                 : mix(${vec(p.tree)}, vec3(0.22, 0.47, 0.37), axis * 2.0 - 1.0);
+  // The crown as one painted volume, as the references paint a tree: lit by the direction from
+  // an egg round the crown's middle rather than by its lobes, so it reads as one rounded mass,
+  // darker underneath and warm on top.
+  float tall = max(vCfSize.y, 1.0), wide = max(vCfSize.x, 0.5);
+  float hf = clamp((wp.y - vCfTree.y) / tall, 0.0, 1.0);
+  vec3 rel = (wp - vCfTree.xyz - vec3(0.0, 0.62 * tall, 0.0)) / vec3(wide * 1.3, 0.38 * tall, wide * 1.3);
+  vec3 form = normalize(0.45 * sw + normalize(rel + vec3(0.0, 0.2, 0.0)));
+  // Over it, fine flakes of leaves (cells about a seventh of the crown's radius), each a dab of
+  // its own tilt and tone; they fade where a cell is a pixel or less, so far crowns do not crawl.
+  float cell = wide * 0.15;
+  vec3 lp = (wp - vCfTree.xyz) / cell + vCfTree.w * 31.0;
+  float gap;
+  vec4 flake = cfLeafCell(lp, gap);
+  vec3 bump = lp - flake.xyz;
+  float rim = smoothstep(0.3, 0.8, length(bump));
+  float detail = 1.0 - smoothstep(0.35, 0.9, length(fwidth(lp)));
+  vec3 dab = normalize(form + (0.55 * normalize(bump + 1e-4) * rim + 0.5 * (flake.w - 0.5)) * detail);
+  float formNdl = dot(normalize((viewMatrix * vec4(form, 0.0)).xyz), styleSunView);
+  float dabNdl = dot(normalize((viewMatrix * vec4(dab, 0.0)).xyz), styleSunView);
+  float paintNdl = mix(formNdl, dabNdl, detail);
+  ndl = mix(ndl, paintNdl, 0.85);
+  // A crown's own shadow is soft: the map's steps would stripe it.
+  shade = mix(shade, 1.0, 0.3);
+  // Sunlit leaves warm toward yellow, shaded ones cool toward blue-green, as painted foliage is.
+  float lit = smoothstep(-0.3, 0.6, paintNdl);
+  leaf *= mix(0.58, 1.12, smoothstep(0.15, 0.95, hf));
+  leaf *= mix(1.0, 0.9 + 0.2 * flake.w, detail);
+  leaf = mix(leaf * vec3(0.82, 0.95, 1.08), leaf * vec3(1.15, 1.08, 0.76), lit);
+  vec3 tone = leaf * (0.62 + 0.7 * tl);
+  base = mix(rich, mix(vec3(dot(tone, vec3(0.3333))), tone, 1.15), 0.85 * green);
+  base *= 1.0 - 0.07 * detail * rim * rim;
+}`;
+
 /** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
  * a little muted. Declares \`vec3 lawn\`. */
 const modelLawn = (p: Palette, meadow = '0.0') =>
@@ -1842,7 +1924,8 @@ const modelWater: Code = () => `${waterFrame}
     body *= dome * mix(0.95, 0.42, styleHdr) * 1.2
       + styleSunColour * shade * max(styleSunUp, 0.0) * mix(1.12, 2.8, styleHdr) * 0.5;
     body *= mix(0.55, 1.0, edge);
-    body *= mix(vec3(1.0), vec3(0.08, 0.095, 0.125), styleNight);
+    // Night: the body dark blue, lit by the night sky as the ground is.
+    body = mix(body, vec3(0.012, 0.02, 0.04) * pow(dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722)), 0.8) * ${NIGHT_SKY} * 6.0, styleDark);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
     // where the scene stands over it.
     float k = max(fresnel, mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a));
@@ -2149,22 +2232,18 @@ export const looks: Record<DrawnStyle, Look> = {
          vec3 rich = mix(vec3(tl), diffuseColor.rgb, 1.45);
          // Greens lean to the palette's leaf green; autumn and blossom keep their own colour.
          float green = smoothstep(0.0, 0.06, diffuseColor.g - max(diffuseColor.r, diffuseColor.b));
-         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;`,
+         #ifdef CF_LEAFY
+         ${modelLeaves(p)}
+         #else
+         base = mix(rich, ${vec(p.tree)} * (0.55 + 0.9 * tl), 0.6 * green) * 0.92;
+         #endif`,
       building: modelBuilding,
     },
     shade: modelShade,
-    // Night: deep blue-green, the ground and greens still read; lit windows and lamps carry it.
-    // Snow (TASK-524) takes the stone's cool night, not the greens'.
-    night: (_p, { e }) =>
-      e === 'surroundings' || e === 'tree' || e === 'ground'
-        ? `#ifdef CF_WEATHER
-      col = col * mix(vec3(1.0), mix(vec3(0.07, 0.1, 0.075), vec3(0.08, 0.095, 0.125), cfwSnowy), styleNight) + base * nightLight * styleNight;
-      #else
-      col = col * mix(vec3(1.0), vec3(0.07, 0.1, 0.075), styleNight) + base * nightLight * styleNight;
-      #endif`
-        : `col = col * mix(vec3(1.0), ${
-            e === 'road' ? 'vec3(0.075, 0.09, 0.13)' : 'vec3(0.08, 0.095, 0.125)'
-          }, styleNight) + base * nightLight * styleNight;`,
+    // Night: the day's light fades as the sky darkens and the night's blue takes its place; the
+    // lamps' and windows' warm light comes with the lamps, at dusk too.
+    night: () =>
+      `col = col * (1.0 - 0.94 * styleDark) + seen * nightLight * styleDark + base * cityLight * styleNight;`,
     after: () => 'col = mix(col, litCol * mix(0.9, 1.6, styleNight), pane * litw);',
     water: modelWater,
     emissive: 2.4,
@@ -2344,7 +2423,9 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
         : 'smoothstep(0.40, 0.60, raw / smoothNdl)'
     } : 0.0;
     shade = mix(shade, 1.0, styleLow);
-    ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), styleNight);
+    // At night light comes from above, not along the sun's (the moon's) line; the model city's
+    // dusk keeps its low sun.
+    ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), ${look.frame.effects ? 'styleDark' : 'styleNight'});
     wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
     q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);`
         : ''

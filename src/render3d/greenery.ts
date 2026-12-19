@@ -2,6 +2,7 @@ import {
   Color,
   CylinderGeometry,
   Group,
+  IcosahedronGeometry,
   InstancedMesh,
   Matrix4,
   MeshLambertMaterial,
@@ -10,6 +11,7 @@ import {
 } from 'three';
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
+import { leafy } from './crowns';
 import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
@@ -68,6 +70,8 @@ export interface GreeneryOptions {
   shrub?: (u: number) => { colour: number; shape?: ShrubShape };
   /** Where a loose group of shrubs may gather (a noise map's thickets); more are tried. */
   hub?: (p: P) => boolean;
+  /** Paints the shrubs as the model city's crowns (crowns.ts `leafy`). */
+  leafy?: boolean;
 }
 
 /** Shrubs and flower beds in the green areas within `radiusM` of `focus`. */
@@ -192,11 +196,35 @@ export function* greeneryParts(
     }
   }
 
+  // The model city's flower beds are low leafy bushes in flower, as in a painted park: a green
+  // mound each, with blossoms of the bed's colour dotted over its top.
+  const blossoms: { at: Vector3; colour: number }[] = [];
+  if (options.leafy) {
+    let h = 0x51ed27;
+    const u = () => (h = (Math.imul(h ^ (h >>> 15), 0x2c1b3c6d) + 0x6d2b79f5) >>> 0) / 4294967296;
+    for (const f of flowers.splice(0)) {
+      const r = f.r * 0.85;
+      shrubs.push({ at: f.at, r, colour: 0x6f9c48, shape: 'mound' });
+      for (let k = 0, n = 6 + Math.floor(10 * r); k < n; k++) {
+        const a = u() * Math.PI * 2,
+          d = Math.sqrt(u()) * r * 0.85;
+        // On the mound's dome: higher in the middle.
+        const y = r * 0.62 * Math.sqrt(Math.max(0, 1 - (d / r) ** 2)) + 0.04;
+        blossoms.push({
+          at: new Vector3(f.at.x + Math.cos(a) * d, f.at.y + y, f.at.z + Math.sin(a) * d),
+          colour: f.colour,
+        });
+      }
+    }
+  }
   const bed = new CylinderGeometry(1, 1, 0.35, 8).translate(0, 0.17, 0);
   const material = new MeshLambertMaterial({ color: 0xffffff });
   const group = new Group();
   group.name = 'diorama-greenery';
-  const bushes = shrubMeshes(shrubs, material);
+  const shrubMaterial = options.leafy
+    ? leafy(new MeshLambertMaterial({ color: 0xffffff }), false, false)
+    : material;
+  const bushes = shrubMeshes(shrubs, shrubMaterial);
   if (bushes.meshes.length) group.add(...bushes.meshes);
   let beds: InstancedMesh | undefined;
   if (flowers.length) {
@@ -213,14 +241,33 @@ export function* greeneryParts(
     beds.frustumCulled = false;
     group.add(beds);
   }
+  let blooms: InstancedMesh | undefined;
+  const blossom = new IcosahedronGeometry(1, 0);
+  if (blossoms.length) {
+    blooms = new InstancedMesh(blossom, material, blossoms.length);
+    blooms.name = 'blossoms';
+    const matrix = new Matrix4(),
+      size = new Vector3(0.09, 0.07, 0.09),
+      still = new Quaternion();
+    blossoms.forEach((b, i) => {
+      blooms!.setMatrixAt(i, matrix.compose(b.at, still, size));
+      blooms!.setColorAt(i, new Color(b.colour));
+    });
+    blooms.receiveShadow = true;
+    blooms.frustumCulled = false;
+    group.add(blooms);
+  }
   return {
     group,
     dispose() {
       group.removeFromParent();
       bushes.dispose();
+      blooms?.dispose();
+      blossom.dispose();
       beds?.dispose();
       bed.dispose();
       material.dispose();
+      shrubMaterial.dispose();
     },
   };
 }

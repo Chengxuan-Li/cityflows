@@ -8,6 +8,8 @@ import { groveDensity } from './ground-cover';
 // The model city's groves (docs/decisions/2026-12-09-model-city-style.md): more trees on parks,
 // meadows and open urban ground, in clumps and groves with clearings between them rather than an
 // even scatter. Where they stand comes from a noise map over the world, so a rebuild keeps them.
+// A grove is a canopy, as a painted park's is: big crowns close enough to touch, and shrubs round
+// their feet and along the grove's edge.
 
 type Features = NonNullable<City['context']>['features'];
 
@@ -56,7 +58,7 @@ export function groveTrees(
   clear: (p: Vec2, radius: number) => boolean,
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
-  budget = 3000,
+  budget = 6000,
 ): Tree[] {
   const cell = 8;
   const taken = new Set<string>();
@@ -98,6 +100,28 @@ export function groveTrees(
 
   // Every candidate within the radius, then the `budget` nearest the focus.
   const found: { tree: Tree; d: number }[] = [];
+  /** Shrubs at a park tree's feet: one to three just outside its crown, more at a grove's thin
+   * edge (where the noise falls) than deep inside it, where the shade is. */
+  const understory = (tree: Tree, g: number, u: () => number, d: number) => {
+    const count = Math.floor(u() * (1.5 + 2.5 * (1 - smooth(0.5, 0.75, g))));
+    for (let i = 0; i < count; i++) {
+      const a = u() * Math.PI * 2,
+        r = tree.crownM * 0.4 + 0.5 + 2 * u();
+      const crownM = 1.4 + 1.8 * u();
+      const pos = { x: tree.pos.x + Math.cos(a) * r, y: tree.pos.y + Math.sin(a) * r };
+      if (!clear(pos, crownM / 2)) continue;
+      found.push({
+        tree: {
+          pos,
+          heightM: 0.9 + 1.4 * u(),
+          crownM,
+          leafType: u() < 0.12 ? 'needleleaved' : 'broadleaved',
+          source: 'park',
+        },
+        d: d + 0.01,
+      });
+    }
+  };
   const step = 6;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
     const holes = f.rings.slice(1);
@@ -115,22 +139,24 @@ export function groveTrees(
         const b = urban ? (built?.(p.x, p.y) ?? 1) : 0;
         const chance = urban
           ? Math.max(b > 0.35 ? 0 : 0.5 * smooth(0.55, 0.72, g), yardChance(b))
-          : 0.95 * smooth(0.42, 0.62, g);
+          : 0.95 * smooth(0.34, 0.54, g);
         if (u() >= chance) continue;
         if (!inside(ring, p) || holes.some((r) => inside(r, p))) continue;
         const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
         if (taken.has(key)) continue;
-        const crownM = 4 + 3 * u();
+        // Parks' trees grow big, deeper in the grove the bigger; urban ones stay garden-sized.
+        const crownM = urban ? 4 + 3 * u() : 5 + 4 * u() * (0.6 + 0.4 * g);
         if (!clear(p, crownM / 2)) continue;
         taken.add(key);
         const tree: Tree = {
           pos: p,
-          heightM: 7 + 7 * u() * (0.6 + 0.4 * g),
+          heightM: urban ? 7 + 7 * u() * (0.6 + 0.4 * g) : 8 + 9 * u() * (0.6 + 0.4 * g),
           crownM,
           leafType: u() < 0.15 ? 'needleleaved' : 'broadleaved',
           source: 'park',
         };
         found.push({ tree, d });
+        if (!urban) understory(tree, g, u, d);
       }
   }
   if (built) {
