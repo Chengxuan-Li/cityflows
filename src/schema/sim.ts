@@ -47,6 +47,9 @@ export interface CellParams {
    * facilities without a route and keeps its target) also without cells, where the default engine
    * can stall when a cell's parking fills (phase 1's 07:57). Always on with cells; off by default. */
   parkingGuard: boolean;
+  /** Traffic cells, step 3 of the owner's plan: cells micro whatever the focus (cell indices of
+   * the layout), with the focus's micro cells; their ring as the focus's (`ring`). Default none. */
+  pinned: number[];
 }
 
 export interface SimParams {

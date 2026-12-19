@@ -13,10 +13,10 @@ import { MESO_SPACING_M } from './meso';
  *
  * Tiers. The cells are phase 0's (`partitionCells`, as the overlay router's); a road belongs to the
  * cell of its downstream node, and the corridor layer (motorways, trunk roads, their ramps) to
- * none. Cells with a lane in the focus are micro (lane by lane, as today); `ring` rings of cells
- * round them and the corridor roads outside the focus are the queue tier (`meso.ts`, with the far
- * field's rules: a junction group's roads, the roads its paths cross and those by an airside stay
- * in the lanes); every other cell is the cell tier.
+ * none. Cells with a lane in the focus are micro (lane by lane, as today), and the `pinned` ones;
+ * `ring` rings of cells round them and the corridor roads outside the focus are the queue tier
+ * (`meso.ts`, with the far field's rules: a junction group's roads, the roads its paths cross and
+ * those by an airside stay in the lanes); every other cell is the cell tier.
  *
  * The cell model. A car on a road of a cell-tier cell between the first and the last road of its
  * route (a trip departs and arrives in the lanes, as in the far field) is a record: its cell, the
@@ -53,6 +53,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   dwellS: 60,
   lookahead: 0,
   parkingGuard: false,
+  pinned: [],
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -214,6 +215,7 @@ export function cellTiers(
     const c = cellOfRoad[lane.road]!;
     if (c >= 0 && cellTier[c] !== MICRO && lane.polyline.some(inFocus)) cellTier[c] = MICRO;
   }
+  for (const c of params.pinned) if (c >= 0 && c < cellCount) cellTier[c] = MICRO;
   let frontier = [...cellTier.keys()].filter((c) => cellTier[c] === MICRO);
   for (let depth = 0; depth < params.ring; depth++) {
     const next: number[] = [];

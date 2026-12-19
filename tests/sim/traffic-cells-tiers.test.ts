@@ -272,3 +272,19 @@ test(
   },
   limit(120_000),
 );
+
+test(
+  'pinned cells stay micro wherever the focus goes',
+  () => {
+    const coarse = start(60).engine.cellCounts()!.cellTier;
+    const pinned = [coarse.indexOf(2), coarse.lastIndexOf(2)];
+    const { engine } = start(60, { cells: { pinned, ring: 0 } });
+    stepTo(engine, 7.3 * 3600);
+    for (const c of pinned) expect(engine.cellCounts()!.cellTier[c]).toBe(0);
+    engine.setFocus(box(1300, 1300));
+    stepTo(engine, engine.timeS + 61);
+    for (const c of pinned) expect(engine.cellCounts()!.cellTier[c]).toBe(0);
+    expectHeldOnce(engine);
+  },
+  limit(120_000),
+);
