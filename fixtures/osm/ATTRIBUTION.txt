@@ -175,7 +175,8 @@ luebeck-wulfsdorf.osm — Wulfsdorf and Beidendorf, south of Lübeck, Schleswig-
 docs/findings/2026-12-12-land-cover): a land cover test place of fields and hedges (Knicks),
 meadows, scrub, woods, allotments, a reedbed and a nursery.
 Bbox (west, south, east, north): 10.662, 53.814, 10.703, 53.838, about 2.7 km square.
-Query: the app's Overpass query (buildQuery in src/importers/overpass.ts, queryVersion 15), from
+Query: the app's Overpass query as the land cover work first wrote it (buildQuery in
+src/importers/overpass.ts: queryVersion 16 without `leisure=nature_reserve`), from
 https://overpass-api.de/api/interpreter, 2026-12-12T22:18Z; OSM snapshot 2026-12-12T22:17:17Z.
 21,207 nodes, 4,118 ways, 50 relations; 3,193,789 bytes, SHA-256
 01c1405c0bdb944e601016429e24d892fda95703f35de056c32020df94c52e83

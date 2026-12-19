@@ -496,6 +496,23 @@ water is drawn at, plus the headroom, never below the bank); the rail, which has
 from the bank. `compileRail` records where bridge track crosses an
 open waterway, with that clearance (`RailGraph.waterways`), for the rail heights (section 5); nothing
 else in the network, demand or simulation reads it. No schema-version bump; old files still open.
+Land cover (docs/findings/2026-12-12-land-cover): a `green` or `landuse` area's `sub` is its land
+cover key (`importers/osm/land-cover.ts`), the OSM value or the value and its refinement:
+`landuse=*` (forest by `leaf_type`, farmland by its `crop` or `produce` group, orchard, meadow,
+farmyard, quarry and the rest), `natural=*` (wood by `leaf_type`, scrub, grassland, heath, wetland by
+`wetland=*`, beach, sand, shingle, dune, mud, rock), `leisure=*` (park, garden, pitch, playground,
+golf course, dog park, common, nature reserve), `golf=*` parts (`golf:fairway`, `golf:bunker`) and
+`amenity=grave_yard` (`cemetery`); vegetated kinds are `green`, bare and hard ones `landuse`, and a
+golf water hazard is water. A beach, sand or shingle area so keeps its own key instead of TASK-488's
+`beach`; a pier is still `sub: 'pier'`, built land use its `landuse` value. A `barrier=hedge` way
+is a `tree_row` line with `sub: 'hedge'`. The context importer draws a multipolygon's tagged inner
+way as an area of its own (a pond in a wetland, a farmyard in a field); land cover that only query
+version 16 asks for makes no places and no parking footprints, so an older extract builds the same
+city. Query version 16 adds these values and `[golf]`, `[amenity=grave_yard]` and `[barrier=hedge]`
+ways and multipolygons to the surroundings. Display only: src/render/land-cover.ts gives each key its 2D colour and
+pattern, its 3D ground (a surface index from 16 up, a `coverAxis` attribute, edge bands between
+areas), its weather and its vegetation; crop plants grow on fields near the 3D camera. No
+schema-version bump; old files still open, their areas drawn by their keys.
 
 Invariants (checked by compile, section 5):
 
