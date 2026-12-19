@@ -168,6 +168,7 @@ import { rooftopProps } from './rooftops';
 import { buildingBase } from './footing';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
+import { asMapped } from './mapped-source';
 import { themeExtras, themeRadiusM } from './themes/extras';
 import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
@@ -733,7 +734,8 @@ export class Scene3D {
     asphalt.material.map = surfaceTexture('asphalt');
     yield cityParts[6]!;
     const placementStart = performance.now();
-    const details = yield* placeDetailsParts(city, source);
+    // From the map's own source, as the 2D view places them: placed once for both (TASK-198).
+    const details = yield* placeDetailsParts(city, asMapped(source));
     const placed = details.trees;
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.

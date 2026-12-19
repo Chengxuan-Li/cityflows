@@ -101,6 +101,9 @@ for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg')
     await page.goto(`/?city=${id}`);
     // Zurich's and Heathrow's archives load longest (TASK-302); CI runners need longer.
     await opened(page, name, id === 'zurich-airport' || id === 'heathrow' ? 180_000 : undefined);
+    // TASK-578: the city can play before the map is wholly drawn. What the drawing still does (the
+    // labels' texture is a render of its own) must not fall within the frames sampled below.
+    await expect(page.locator('[aria-label^="Opening "]')).toHaveCount(0, { timeout: 120_000 });
     // TASK-295: an airport's airside is drawn as paving (aprons, taxiways, the runway).
     if (id === 'london-city-airport' || id === 'zurich-airport' || id === 'boston-logan')
       expect(
@@ -127,6 +130,14 @@ for (const { id, name } of realPlaces.filter((place) => place.id !== 'freiburg')
     const buildMs = Number(
       await page.locator('canvas[data-view="3d"]').getAttribute('data-build-ms'),
     );
+    // TASK-578: the 3D view takes the trees the 2D view placed; placing Zurich's again took 30 s.
+    if (id === 'zurich-airport') {
+      const placementMs = async (view: string) =>
+        Number(
+          await page.locator(`canvas[data-view="${view}"]`).getAttribute('data-tree-placement-ms'),
+        );
+      expect(await placementMs('3d')).toBeLessThan((await placementMs('2d')) / 4);
+    }
     const threeD = await railFrameTiming(page, 'cityflows:render3d', sample);
     await button(page, 'Pause').click();
     await page.screenshot({ path: info.outputPath(`${id}-3d.png`) });
