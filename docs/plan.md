@@ -6670,6 +6670,11 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
 
 ## Owner decisions log
 
+- 2026-12-19 (owner): design themes stay in generated towns only ("keep in generated town only"). Real cities get no
+  themes, neither from mapped `building:architecture` tags nor by region (TASK-570, owner question 1).
+- 2026-12-19 (lead): correction to the 2026-12-18 report: the Boston Logan render-count failure should not be read as
+  flaky. The nightly Full on 6a1cc899 (2026-12-19) failed it again on both tries, and Heathrow and Zurich did not draw
+  a first 3D frame within 120 s on either try. The cause is not known yet.
 - 2026-12-18 (lead): report on the unsupervised Generation lab run (owner 2026-12-17: "continue the work and assume
   no human supervision until completion of objective"). Objective done: nine morphologies and six presets on main
   (45788896), every one gated against real OSM references, plus design themes for all fourteen lab themes.
@@ -6707,7 +6712,7 @@ each merge (44095d5, 60f2cdc, be205a5, 263ab29, da7179c); the city job took 29.6
     non-shop storeys, carriage doors, balcony consoles, machiya lattice posts and sliding doors); a plot hook for
     garden depth so front walls can be drawn; site objects (compound walls, condo podiums, HDB linkways); a
     per-preset roof table (Kyoto houses); medieval windows too tall; a frame-time bench on an idle machine.
-  - Owner questions: should real cities get themes (from building:architecture or by region)? Importer additions
+  - Owner questions: should real cities get themes (answered 2026-12-19: no)? Importer additions
     proposed earlier: swimming pools, hedges, leaf_cycle, paved squares; renderer: multistorey car parks drawn
     with office windows, untagged US houses at 10 m.
 - 2026-12-14 (owner): "visual quality should adjust quality within a theme": a quality preset adjusts quality within

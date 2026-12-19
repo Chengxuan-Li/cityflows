@@ -335,7 +335,7 @@ image is stored anywhere in the repo):
 
 ## Owner questions
 
-1. **Real cities.** Should real cities use themes by their own tags, for example
+1. **Real cities.** *Decided 2026-12-19 (owner): generated towns only.* Should real cities use themes by their own tags, for example
    `building:architecture` values mapped to themes, or a whole city opting in?
    *Default: no.* Themes stay a Generation lab feature until the four groups are done and
    judged.
