@@ -85,3 +85,4 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
 
 | # | kind | demand, seed | purpose | branch and commit | result |
 |---|---|---|---|---|---|
+| 1 | full detail | 130 %, seed 4 | Track 1 step 1: the new reference, not looked at until step 5 | the engine of ref-d130-s1..3 (snapshot f2fb7260, `out/phase2/refcode`), same options | started 2026-12-19 |
