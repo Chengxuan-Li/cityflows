@@ -282,7 +282,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // rules leave them (no id moves; nextId unchanged).
     // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
     // TASK-509: rebuilt; 41 waterway lines keep their `boat` tag (navigation clearance), context only.
-    '6b058db411f4d5df2205c51e1c7f398201b78d3a189cd9636d968b5fbb9a1239',
+    // Land cover (2026-12-12): rebuilt; context only: land cover kinds in `sub` and three tagged inner
+    // ways of multipolygons as areas of their own (a building, grass, a construction site).
+    'd26958f739cbad4f163f47bc1b5fab6dcd066721d4a9df195a77ecbf75520a1c',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).

@@ -32,6 +32,8 @@ const expected: Record<string, [string, number, number, number, number, number, 
   heathrow: ['left', 172, 154, 108, 0, 0, 133, 0],
   'zurich-airport': ['right', 151, 89, 46, 0, 1, 0, 14],
   'boston-logan': ['right', 91, 49, 46, 1, 0, 0, 44],
+  // Land cover's test place (2026-12-12), held out of the panel.
+  'luebeck-wulfsdorf': ['right', 59, 36, 18, 0, 0, 0, 16],
 };
 
 describe.for(Object.keys(realPlaceBuilds))('%s', (id) => {

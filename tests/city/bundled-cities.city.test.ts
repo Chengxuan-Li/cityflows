@@ -63,7 +63,9 @@ test.for([
   // exits at them); airside ids unchanged.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
-  ['london-city-airport', 'b311ad8f874464425d2ddba54f4b6d6394c9ca5f34633c2f20eef2120af6a6f3'],
+  // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
+  // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
+  ['london-city-airport', '4b436e98994fef109827514055dcb1757af2861495ac0edea37880f6b502d803'],
   // TASK-449/439: rebuilt with the slip-lane placement (Zurich's motorway trunks, Boston r:2840,
   // r:4300, Heathrow r:7529, r:9638) and the guessed widths fitted to the mapped spacing, every lane
   // 2.5 m or more (Zurich r:4129 to r:4132, Boston r:3907, r:3910, Heathrow's r:5070 to r:5079,
@@ -75,12 +77,16 @@ test.for([
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // TASK-509: rebuilt; five waterway lines keep their `boat` tag (navigation clearance), nothing else.
-  ['zurich-airport', 'ba482b3b72be7627e157aa472b7ecdde3e5c91bccf31c3b4f680f6acb2401d84'],
+  // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
+  // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
+  ['zurich-airport', 'c815c3e0e52bc590d4f1f2da66be545af52814dffe735c53561a9389277f5bb6'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
-  ['boston-logan', 'b6b5f935509442f8efaab3e860b1cd2515498d51065dd5dc55fd1983b401148e'],
+  // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
+  // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
+  ['boston-logan', '0a944c2e7a8b1095aad2310492d9ae9ff5fbf32540ba477d030c2e355a95a2a3'],
   // TASK-440 phase 2: rebuilt with the gain tapers; pk:11453's entry road r:9814 now starts at full
   // width, so the lot holds 1 bay, not 2.
   // TASK-437 phase 4, on top: rebuilt on the merged code (Rule B moves p:10691's connector and the strips
@@ -90,7 +96,9 @@ test.for([
   // p:10691, and the Chester Road strips pk:29161, pk:29164 follow the moved lanes; bays unchanged).
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
-  ['heathrow', '7a02866fa255c56efdf71477074026b367a59f923098de77c16a58fd356d1c40'],
+  // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
+  // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
+  ['heathrow', '7afc6268189a2951adc34f6de899aefb78e017e136c86c9ee37d79cf08989572'],
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
   const archive = readFileSync(projectFile(id));
   expect(createHash('sha256').update(archive).digest('hex')).toBe(sha256);
