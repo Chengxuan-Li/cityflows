@@ -22,11 +22,11 @@ import {
   labelFont,
   labelFonts,
   labelInk,
-  labelScale,
   measureText,
   placeLabels,
   shownCandidates,
   type LabelCandidate,
+  type PointCandidate,
   type LabelLayers,
   type LabelFrame,
   type LabelStyle,
@@ -52,9 +52,12 @@ import { buildingBase } from './footing';
  * TASK-192: a stretch of street hidden from the camera by a building or a road deck carries no
  * label, and a station, stop or place whose point is hidden is dropped (`Occluders`, tested once
  * per placement). Visible labels draw on top of the scene and the lighting does not darken them.
- * While the camera moves, a point label hangs screen-sized from its world point, and each glyph of
- * a street label sits on its own road point, turned along the road on screen and sized for its
- * distance (`glyphsOnScreen`), until the camera settles and the labels are placed again.
+ * Labels lie flat on the ground (owner, 2026-12-19), tilted by the camera's perspective like the
+ * map under them: each glyph of a street label on the road, turned along it, and a place name bent
+ * along a gentle arc, like a region's name on a printed map (`glyphsOnGround`). Each label has a
+ * size in metres set by its object (`labelMetres`), so zooming only changes which labels are large
+ * enough on screen to show. While the camera moves they stay where they lie, turning half round
+ * where they would read upside down, until the camera settles and the labels are placed again.
  */
 
 /** Street lines are sampled this often, so a projected line follows the perspective. */
@@ -63,6 +66,31 @@ const sampleM = 8;
  * GPU the frame after a camera change still shows the labels as they were. */
 export const settleMs = 120;
 export const settleFrames = 3;
+/** The size of a label's text on the ground, as the height of its font's em in metres: a street
+ * name `street` times its carriageway's width (so it fits the road), within `streetMin` to
+ * `streetMax`; a station or stop name its own size; a place name at least `placeMin`, and with an
+ * area large enough to run across `placeSpan` of the area's width in its reading direction, up to
+ * `placeMax`. A label shows once its em is `minPx` on screen, fading in up to `fadePx`. */
+export const labelMetres = {
+  street: 0.8,
+  streetMin: 3,
+  streetMax: 12,
+  station: 14,
+  stop: 6,
+  placeMin: 8,
+  placeSpan: 0.5,
+  placeMax: 150,
+  minPx: 10,
+  fadePx: 13,
+};
+/** Glyphs are drawn into the atlas this many times their font size, as signed distance fields
+ * reaching `sdfSpread` atlas pixels either side of the outline: the shader cuts the outline and
+ * the halo from the distances, sharp at any size on screen. */
+const atlasScale = 4;
+const sdfSpread = 12;
+
+/** A point label placed again keeps its old direction within 30 degrees of the new one. */
+const keepCos = Math.cos(Math.PI / 6);
 /** Labels are placed up to this far outside the view (in normalised device coordinates, where
  * the view spans -1 to 1), so a short pan still finds labels in place. */
 const marginNdc = 2;
@@ -380,6 +408,10 @@ export interface Placed3D {
   /** A street label's glyphs along the road as placed, and as they would read the other way
    * round. */
   along?: { placed: GlyphPath[]; flipped: GlyphPath[] };
+  /** Metres on the ground per pixel of the placed text: the map scale at the anchor's depth. */
+  mpp: number;
+  /** A point label's reading direction on the ground, in radians from +x towards +y. */
+  angle?: number;
 }
 
 /** Projects world points for one camera to screen pixels and view depth. */
@@ -690,8 +722,7 @@ export function pointAreas(
  * TASK-195: when a street's name comes up (its first candidate), it is first tried on each
  * visible stretch of every line of that name, the stretch with the most road in view first: at
  * the street's own anchor nearest the middle of that part (else the middle itself), then against
- * either end of it. Where a stretch is too short for the name at its size, the name is tried
- * there at a smaller size, down to TASK-167's smallest, after every other label of its style. A
+ * either end of it. A stretch too short for the name at its size in metres carries none. A
  * hidden point label moves to a visible point of its own area in `areas`, if it has one. */
 export function placeLabels3D(
   candidates: readonly LabelCandidate[],
@@ -728,9 +759,46 @@ export function placeLabels3D(
       zoom: p.focal / (w0 + (w1 - w0) * u),
     };
   };
-  /** A street candidate on a run, its anchor `along` pixels along it, at the text size of
-   * `zoom`. */
+  /** A label of `metres` at the map scale `zoom`: its size factor and fade, or null where it is
+   * too small on screen to show. */
+  const sized = (style: LabelStyle, metres: number, zoom: number) => {
+    const px = metres * zoom;
+    if (px < labelMetres.minPx) return null;
+    return {
+      scale: px / labelFonts[style].sizePx,
+      alpha: Math.min(1, (px - labelMetres.minPx) / (labelMetres.fadePx - labelMetres.minPx)),
+    };
+  };
+  /** A street name's em in metres: from its carriageway's width, averaged along its line. */
+  const streetMetres = (c: StreetCandidate) => {
+    let area = 0;
+    for (let i = 0; i < c.widths.length; i++)
+      area += (c.lengths[i + 1]! - c.lengths[i]!) * c.widths[i]!;
+    const width = area / c.lengths.at(-1)!;
+    return Math.min(
+      labelMetres.streetMax,
+      Math.max(labelMetres.streetMin, labelMetres.street * width),
+    );
+  };
+  /** A point label's em in metres, for text read along `angle` on the ground. */
+  const pointMetres = (c: PointCandidate, angle: number) => {
+    if (c.kind !== 'place') return labelMetres[c.kind];
+    const area = areas.get(c);
+    if (!area) return labelMetres.placeMin;
+    const along = area.map((q) => q.x * Math.cos(angle) + q.y * Math.sin(angle));
+    const width = Math.max(...along) - Math.min(...along);
+    const ems = measure(c.text, c.style).width / labelFonts[c.style].sizePx;
+    return Math.min(
+      labelMetres.placeMax,
+      Math.max(labelMetres.placeMin, (labelMetres.placeSpan * width) / ems),
+    );
+  };
+  const right = groundRight(view);
+  /** A street candidate on a run, its anchor `along` pixels along it, at the map scale `zoom`;
+   * null where its name is too small on screen. */
   const onRun = (c: StreetCandidate, run: Run, along: number, zoom: number) => {
+    const size = sized(c.style, streetMetres(c), zoom);
+    if (!size) return null;
     // Junction surfaces on the visible stretch, in pixels along it.
     run.junctions ??= c.junctions
       .filter((j) => j.atM + j.radiusM >= run.s[0]! && j.atM - j.radiusM <= run.s.at(-1)!)
@@ -748,6 +816,7 @@ export function placeLabels3D(
         anchorM: along,
       },
       zoom,
+      ...size,
     };
   };
 
@@ -762,15 +831,14 @@ export function placeLabels3D(
     list.push(c);
   }
   // The tries made for this camera (TASK-195), already on screen: copies of their streets' candidates.
-  const framed = new Map<LabelCandidate, NonNullable<ReturnType<LabelFrame>>>();
-  const extra = (c: StreetCandidate, run: Run, along: number, zoom?: number) => {
+  const framed = new Map<LabelCandidate, ReturnType<LabelFrame>>();
+  const extra = (c: StreetCandidate, run: Run, along: number) => {
     const tried = { ...c };
-    framed.set(tried, onRun(tried, run, along, zoom ?? p.focal / depthAt(run, along).depth));
+    framed.set(tried, onRun(tried, run, along, p.focal / depthAt(run, along).depth));
     return tried;
   };
   const stretches = (name: string) => {
     const first: LabelCandidate[] = [];
-    const smaller: LabelCandidate[] = [];
     const parts: { run: Run; part: [number, number]; list: StreetCandidate[] }[] = [];
     for (const [line, list] of streets.get(name)!) {
       for (const run of runsOf(line)) {
@@ -783,19 +851,13 @@ export function placeLabels3D(
       const c = list[0]!;
       const m = measure(c.text, c.style);
       const length = run.lengths.at(-1)!;
-      // Too short even at the smallest size.
-      if (m.width > length) continue;
       const middle = (part[0] + part[1]) / 2;
       const { depth, s } = depthAt(run, middle);
-      const zoom = p.focal / depth;
-      const scale = labelScale(c.style, zoom);
-      const text = m.width * scale;
-      if (text > length) {
-        // At the size whose zoom fits the name in the stretch, as TASK-167 grows names with zoom.
-        const fit = Math.max(1, (0.99 * length) / m.width);
-        smaller.push(extra(c, run, length / 2, 2 * fit ** (1 / 0.3)));
-        continue;
-      }
+      const size = sized(c.style, streetMetres(c), p.focal / depth);
+      // Too small on screen, or longer than the stretch.
+      if (!size) continue;
+      const text = m.width * size.scale;
+      if (text > length) continue;
       // The street's own anchor nearest the middle, so a small move of the camera keeps it.
       let own: StreetCandidate | undefined;
       for (const o of list)
@@ -809,52 +871,46 @@ export function placeLabels3D(
       if (part[1] - part[0] > text)
         first.push(extra(c, run, part[0] + text / 2), extra(c, run, part[1] - text / 2));
     }
-    return { first, smaller };
+    return first;
   };
-  // Every candidate in order, each street name's tries before its first candidate, and its
-  // smaller tries after the last candidate of its style.
+  // Every candidate in order, each street name's tries before its first candidate.
   const order: LabelCandidate[] = [];
-  const later = new Map<LabelStyle, LabelCandidate[]>();
   const named = new Set<string>();
   for (const c of candidates) {
-    for (const [s, list] of later)
-      if (s !== c.style) {
-        order.push(...list);
-        later.delete(s);
-      }
     if (c.kind === 'street' && !named.has(c.text)) {
       named.add(c.text);
-      const { first, smaller } = stretches(c.text);
-      order.push(...first);
-      if (smaller.length) later.set(c.style, [...(later.get(c.style) ?? []), ...smaller]);
+      order.push(...stretches(c.text));
     }
     order.push(c);
   }
-  for (const list of later.values()) order.push(...list);
 
   const placed = placeLabels(order, 1, measure, (c) => {
-    const ready = framed.get(c);
-    if (ready) return ready;
+    if (framed.has(c)) return framed.get(c)!;
     if (c.kind !== 'street') {
       let pos = c.pos;
       let h = pointHeight(pos);
       if (!p.project(pos.x, pos.y, h)) return null;
+      const metres = pointMetres(c, right);
+      // Too small on screen, it would not be placed anyway.
+      if (!sized(c.style, metres, p.focal / p.depth)) return null;
       if (hidden.some((o) => o.blocked(p.eye, pos.x, pos.y, h, true))) {
         const area = areas.get(c);
-        const zoom = p.focal / p.depth;
-        // Out of its zoom range it would not be placed anyway.
-        const spot =
-          area && zoom >= c.minZoom && zoom < c.maxZoom
-            ? visibleSpot(area, pos, p, hidden, pointHeight)
-            : null;
+        const spot = area ? visibleSpot(area, pos, p, hidden, pointHeight) : null;
         if (!spot) return null;
         pos = { x: spot.x, y: spot.y };
         h = spot.h;
         p.project(pos.x, pos.y, h);
       }
+      const size = sized(c.style, metres, p.focal / p.depth);
+      if (!size) return null;
       const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
       points.set(framedPoint, pos);
-      return { candidate: framedPoint, zoom: p.focal / p.depth };
+      // Lying on the ground, the text is foreshortened by the camera's elevation over it.
+      const squash = Math.max(
+        0.2,
+        (p.eye.h - h) / Math.hypot(p.eye.x - pos.x, p.eye.y - pos.y, p.eye.h - h),
+      );
+      return { candidate: framedPoint, zoom: p.focal / p.depth, ...size, squash };
     }
     const run = runsOf(c.line).find((r) => c.anchorM >= r.s[0]! && c.anchorM <= r.s.at(-1)!);
     if (!run) return null;
@@ -902,6 +958,9 @@ export function placeLabels3D(
       offsets: label.glyphs.map((g) => ({ x: g.x - ox, y: g.y - oy })),
       inView: ox >= 0 && ox <= view.width && oy >= 0 && oy <= view.height,
       ...(along && { along }),
+      mpp: p.depth / p.focal,
+      // A point reads along the ground direction that is right on screen when placed.
+      ...(!along && { angle: groundRight(view) }),
     };
   });
   // Between tested samples a sliver of a stretch may be hidden: a glyph on one is dropped with its
@@ -924,11 +983,9 @@ export interface GlyphPose {
   scale: number;
 }
 
-/** A placed street label's glyphs for another camera (TASK-192): each on its road point, turned
- * along the road on screen and sized for its distance, reading the other way round once the road
- * has turned past upright. At the placement camera this is the placement. */
-export function glyphsOnScreen(placed: Placed3D, view: LabelView): GlyphPose[] {
-  const p = new Projector(view);
+/** A placed street label's road points for a camera: as placed, or the other way round once the
+ * road has turned past upright on screen. */
+function readingPaths(placed: Placed3D, p: Projector) {
   const { placed: glyphs, flipped } = placed.along!;
   const screen = (s: Spot) => (p.project(s.x, s.y, s.h), { x: p.sx, y: p.sy, w: p.depth });
   const start = screen(glyphs[0]!.back),
@@ -938,7 +995,16 @@ export function glyphsOnScreen(placed: Placed3D, view: LabelView): GlyphPose[] {
     end.x - start.x < -0.1 * Math.hypot(end.x - start.x, end.y - start.y) &&
     start.w > p.near &&
     end.w > p.near;
-  return (flip ? flipped : glyphs).map(({ at, back, ahead, depth }) => {
+  return flip ? flipped : glyphs;
+}
+
+/** A placed street label's glyphs for another camera (TASK-192): each on its road point, turned
+ * along the road on screen and sized for its distance, reading the other way round once the road
+ * has turned past upright. At the placement camera this is the placement. */
+export function glyphsOnScreen(placed: Placed3D, view: LabelView): GlyphPose[] {
+  const p = new Projector(view);
+  const screen = (s: Spot) => (p.project(s.x, s.y, s.h), { x: p.sx, y: p.sy, w: p.depth });
+  return readingPaths(placed, p).map(({ at, back, ahead, depth }) => {
     const a = screen(back),
       b = screen(ahead),
       c = screen(at);
@@ -953,6 +1019,62 @@ export function glyphsOnScreen(placed: Placed3D, view: LabelView): GlyphPose[] {
   });
 }
 
+/** The ground direction that is right on screen for a camera, in radians from +x towards +y (the
+ * camera's right axis, which an orbit camera keeps level). */
+function groundRight(view: LabelView) {
+  const e = view.camera.matrixWorld.elements;
+  return Math.atan2(e[2]!, e[0]!);
+}
+
+/** How far a place name bends along its arc, in radians from its first glyph to its last. */
+export const placeBend = 0.45;
+
+/** A glyph lying on the ground: its centre, its reading direction in radians from +x towards +y,
+ * and the metres per pixel of its cell. */
+export interface GroundGlyph {
+  at: Spot;
+  angle: number;
+  mpp: number;
+}
+
+/** A placed label's glyphs on the ground for a camera, at the size in metres they were placed at.
+ * A street label's glyphs lie on their road points, turned along the road, reading the other way
+ * round once the road has turned past upright. A point label lies as placed around its anchor, a
+ * place name bent along an arc that bulges away from the reader, and the whole label turns half
+ * round about its anchor where it would read upside down. */
+export function glyphsOnGround(placed: Placed3D, view: LabelView): GroundGlyph[] {
+  const { anchor, offsets, mpp } = placed;
+  if (placed.along)
+    return readingPaths(placed, new Projector(view)).map(({ at, back, ahead }) => ({
+      at,
+      angle: Math.atan2(ahead.y - back.y, ahead.x - back.x),
+      mpp,
+    }));
+  const right = groundRight(view);
+  let angle = placed.angle ?? right;
+  if (Math.cos(angle - right) < 0) angle += Math.PI;
+  const xs = offsets.map((o) => o.x);
+  const span = Math.max(...xs) - Math.min(...xs);
+  const bend = placed.label.candidate.kind === 'place' && span > 0 ? placeBend / span : 0;
+  const cos = Math.cos(angle),
+    sin = Math.sin(angle);
+  return offsets.map(({ x, y }) => {
+    // Along the arc: the glyph x pixels from the middle, its circle's centre below the text.
+    const phi = x * bend;
+    const u = bend ? Math.sin(phi) / bend : x,
+      v = y + (bend ? (1 - Math.cos(phi)) / bend : 0);
+    return {
+      at: {
+        x: anchor.x + mpp * (u * cos - v * sin),
+        y: anchor.y + mpp * (u * sin + v * cos),
+        h: anchor.h,
+      },
+      angle: angle + phi,
+      mpp,
+    };
+  });
+}
+
 /** Glyph cells for the 3D labels: where each glyph sits in `texture`, in the units of `width`. */
 export interface LabelAtlas {
   measure: Measure;
@@ -963,16 +1085,95 @@ export interface LabelAtlas {
   upload(): void;
 }
 
-/** One canvas texture holding every glyph with its halo in the red channel and its fill in the
- * green one, so both passes read one texture and the inks stay uniforms. */
+/** Squared Euclidean distances to the nearest feature along one row or column (Felzenszwalb and
+ * Huttenlocher's lower envelope of parabolas), in place over `f`, from `offset` by `stride`. */
+function distance1d(
+  f: Float64Array,
+  offset: number,
+  stride: number,
+  n: number,
+  d: Float64Array,
+  v: Int32Array,
+  z: Float64Array,
+) {
+  v[0] = 0;
+  z[0] = -Infinity;
+  z[1] = Infinity;
+  for (let q = 0; q < n; q++) d[q] = f[offset + q * stride]!;
+  let k = 0;
+  for (let q = 1; q < n; q++) {
+    let s: number;
+    do {
+      const r = v[k]!;
+      s = (d[q]! - d[r]! + q * q - r * r) / (2 * q - 2 * r);
+    } while (s <= z[k]! && --k > -1);
+    k++;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = Infinity;
+  }
+  for (let q = 0, j = 0; q < n; q++) {
+    while (z[j + 1]! < q) j++;
+    const r = v[j]!;
+    f[offset + q * stride] = (q - r) * (q - r) + d[r]!;
+  }
+}
+
+/** Squared distances to the nearest feature over a `width` x `height` grid, in place. */
+function distance2d(grid: Float64Array, width: number, height: number) {
+  const n = Math.max(width, height);
+  const d = new Float64Array(n),
+    v = new Int32Array(n),
+    z = new Float64Array(n + 1);
+  for (let x = 0; x < width; x++) distance1d(grid, x, width, height, d, v, z);
+  for (let y = 0; y < height; y++) distance1d(grid, y * width, 1, width, d, v, z);
+}
+
+/** A glyph's coverage (0 to 1 per pixel) as a signed distance field: 0.5 on the outline, rising
+ * inside and falling outside by 0.5 over `spread` pixels. Partly covered pixels place the outline
+ * within them, as Mapbox's TinySDF does. */
+export function signedDistances(
+  coverage: Float64Array,
+  width: number,
+  height: number,
+  spread: number,
+) {
+  // Large but finite, so the parabolas' intersections stay numbers.
+  const far = 1e20;
+  const outer = new Float64Array(coverage.length),
+    inner = new Float64Array(coverage.length);
+  coverage.forEach((a, i) => {
+    if (a >= 1) {
+      outer[i] = 0;
+      inner[i] = far;
+    } else if (a <= 0) {
+      outer[i] = far;
+      inner[i] = 0;
+    } else {
+      outer[i] = Math.max(0, 0.5 - a) ** 2;
+      inner[i] = Math.max(0, a - 0.5) ** 2;
+    }
+  });
+  distance2d(outer, width, height);
+  distance2d(inner, width, height);
+  return coverage.map((_, i) =>
+    Math.min(1, Math.max(0, 0.5 + (Math.sqrt(inner[i]!) - Math.sqrt(outer[i]!)) / (2 * spread))),
+  );
+}
+
+/** One canvas texture holding every glyph as a signed distance field (`signedDistances`), drawn
+ * at `atlasScale` times its font size: both passes read it, the halo cut further out than the
+ * fill, and the inks stay uniforms. */
 class GlyphAtlas implements LabelAtlas {
-  // Twice the drawing resolution: street names are drawn up to 1.45 times their atlas size.
-  private readonly resolution = 2 * Math.min(2, Math.ceil(window.devicePixelRatio));
   readonly width = 1024;
   height = 0;
   texture = new Texture();
   private canvas = document.createElement('canvas');
   private context = this.canvas.getContext('2d')!;
+  /** Where each glyph is drawn before its distances are taken. */
+  private readonly scratch = document.createElement('canvas').getContext('2d', {
+    willReadFrequently: true,
+  })!;
   private readonly cells = new Map<string, ReturnType<LabelAtlas['glyph']>>();
   private readonly metrics = new Map<string, TextMetrics>();
   private x = 0;
@@ -996,22 +1197,18 @@ class GlyphAtlas implements LabelAtlas {
 
   private grow(height: number) {
     const canvas = document.createElement('canvas');
-    canvas.width = this.width * this.resolution;
-    canvas.height = height * this.resolution;
+    canvas.width = this.width;
+    canvas.height = height;
     const context = canvas.getContext('2d')!;
     context.fillStyle = '#000000';
     context.fillRect(0, 0, canvas.width, canvas.height);
     if (this.height) context.drawImage(this.canvas, 0, 0);
-    context.scale(this.resolution, this.resolution);
-    context.textAlign = 'center';
-    context.textBaseline = 'middle';
-    context.lineJoin = 'round';
-    context.globalCompositeOperation = 'lighter';
     this.canvas = canvas;
     this.context = context;
     this.height = height;
     this.texture.dispose();
     const texture = (this.texture = new CanvasTexture(canvas));
+    // No mipmaps: averaged distances would thin the serif's hairlines away at small sizes.
     texture.minFilter = texture.magFilter = LinearFilter;
     texture.generateMipmaps = false;
     texture.flipY = false;
@@ -1021,10 +1218,11 @@ class GlyphAtlas implements LabelAtlas {
     const key = `${s}/${char}`;
     let cell = this.cells.get(key);
     if (!cell) {
-      const halo = style.label.haloPx;
-      this.context.font = labelFont(s);
-      const width = Math.ceil(this.context.measureText(char).width + 2 * halo + 2);
-      const height = Math.ceil(labelFonts[s].sizePx * 1.4 + 2 * halo);
+      const font = labelFont(s, labelFonts[s].sizePx * atlasScale);
+      const c = this.scratch;
+      c.font = font;
+      const width = Math.ceil(c.measureText(char).width + 2 * sdfSpread);
+      const height = Math.ceil(labelFonts[s].sizePx * atlasScale * 1.4 + 2 * sdfSpread);
       if (this.x + width > this.width) {
         this.x = 0;
         this.y += this.row;
@@ -1032,14 +1230,28 @@ class GlyphAtlas implements LabelAtlas {
       }
       while (this.y + height > this.height) this.grow(this.height * 2);
       cell = { x: this.x, y: this.y, width, height };
-      // A grown atlas has a new context.
-      const c = this.context;
-      c.font = labelFont(s);
-      c.lineWidth = 2 * halo;
-      c.strokeStyle = '#ff0000';
-      c.strokeText(char, cell.x + width / 2, cell.y + height / 2);
-      c.fillStyle = '#00ff00';
-      c.fillText(char, cell.x + width / 2, cell.y + height / 2);
+      if (c.canvas.width < width || c.canvas.height < height) {
+        c.canvas.width = Math.max(c.canvas.width, width);
+        c.canvas.height = Math.max(c.canvas.height, height);
+      }
+      c.clearRect(0, 0, width, height);
+      c.font = font;
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.fillStyle = '#ffffff';
+      c.fillText(char, width / 2, height / 2);
+      const pixels = c.getImageData(0, 0, width, height).data;
+      const coverage = new Float64Array(width * height);
+      for (let i = 0; i < coverage.length; i++) coverage[i] = pixels[4 * i + 3]! / 255;
+      const field = signedDistances(coverage, width, height, sdfSpread);
+      const image = this.context.createImageData(width, height);
+      field.forEach((v, i) => {
+        const byte = Math.round(v * 255);
+        image.data[4 * i] = byte;
+        image.data[4 * i + 1] = byte;
+        image.data[4 * i + 3] = 255;
+      });
+      this.context.putImageData(image, cell.x, cell.y);
       this.x += width;
       this.row = Math.max(this.row, height);
       this.cells.set(key, cell);
@@ -1076,12 +1288,13 @@ varying vec2 vUv;
 varying vec3 vInk;
 varying float vAlpha;
 void main() {
-  vec4 clip = projectionMatrix * viewMatrix * vec4(anchor.xyz, 1.0);
+  // The glyph lies on the ground: its cell's x along the reading direction (anchor.w, from +x
+  // towards +z), and its y, which runs down the cell, a quarter turn on from that.
   float c = cos(anchor.w), s = sin(anchor.w);
   vec2 corner = position.xy * box.zw;
-  vec2 px = box.xy + vec2(corner.x * c - corner.y * s, corner.x * s + corner.y * c);
-  clip.xy += vec2(px.x, -px.y) * 2.0 / viewport * clip.w;
-  // On top of the scene; an anchor behind the camera (w < 0) is clipped with its label.
+  vec3 world = anchor.xyz + vec3(corner.x * c - corner.y * s, 0.0, corner.x * s + corner.y * c);
+  vec4 clip = projectionMatrix * viewMatrix * vec4(world, 1.0);
+  // On top of the scene; a corner behind the camera (w < 0) is clipped.
   clip.z = 0.0;
   gl_Position = clip;
   vUv = mix(cell.xy, cell.zw, position.xy + 0.5);
@@ -1091,16 +1304,20 @@ void main() {
 const fragmentShader = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 halo;
+uniform float haloEdge;
 varying vec2 vUv;
 varying vec3 vInk;
 varying float vAlpha;
 void main() {
-  vec4 t = texture2D(map, vUv);
+  // A signed distance field: 0.5 on the glyph's outline, the halo's edge at haloEdge. The edges
+  // are smoothed over about a pixel on screen, whatever the glyph's size.
+  float d = texture2D(map, vUv).g;
+  float w = max(0.7 * fwidth(d), 1e-4);
 #ifdef HALO
-  float a = t.r * vAlpha;
+  float a = smoothstep(haloEdge - w, haloEdge + w, d) * vAlpha;
   vec3 colour = halo;
 #else
-  float a = t.g * vAlpha;
+  float a = smoothstep(0.5 - w, 0.5 + w, d) * vAlpha;
   vec3 colour = vInk;
 #endif
   // Most of a glyph's cell is empty: skip its blending.
@@ -1142,6 +1359,8 @@ export class Labels3D {
     viewport: { value: new Vector2(1, 1) },
     inks: { value: [0, 0, 0].map(() => new Vector3()) },
     halo: { value: new Vector3() },
+    // The halo reaches `haloPx` out from the outline at the font's own size.
+    haloEdge: { value: 0.5 - (style.label.haloPx * atlasScale) / (2 * sdfSpread) },
   };
   private readonly meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[];
   private capacity = 0;
@@ -1261,6 +1480,11 @@ export class Labels3D {
     )
       return false;
     this.placedCurrent = true;
+    // A point label placed again keeps its direction on the ground while that still reads about
+    // level, so it does not turn each time the camera settles.
+    const before = new Map<string, number>();
+    for (const { label, angle } of this.placed)
+      if (angle !== undefined) before.set(`${label.candidate.kind}/${label.candidate.text}`, angle);
     this.placed = placeLabels3D(
       this.shown,
       this.lines,
@@ -1270,6 +1494,11 @@ export class Labels3D {
       this.buildingsShown ? [this.buildings, this.decks] : [this.decks],
       this.areas,
     );
+    for (const placed of this.placed) {
+      const old = before.get(`${placed.label.candidate.kind}/${placed.label.candidate.text}`);
+      if (placed.angle !== undefined && old !== undefined && Math.cos(old - placed.angle) > keepCos)
+        placed.angle = old;
+    }
     this.fill(view);
     return true;
   }
@@ -1326,8 +1555,8 @@ export class Labels3D {
       glyphs.forEach((glyph, k) => {
         const { label } = glyph.placed;
         const c = cells[k]!;
-        glyph.width = c.width * label.scale;
-        glyph.height = c.height * label.scale;
+        glyph.width = (c.width / atlasScale) * label.scale;
+        glyph.height = (c.height / atlasScale) * label.scale;
         cell.setXYZW(
           k,
           c.x / atlas!.width,
@@ -1357,25 +1586,19 @@ export class Labels3D {
     this.group.visible = this.visible && glyphs.length > 0;
   }
 
-  /** Each glyph's world point, rotation and size for the camera in `view`: point labels as
-   * placed, street glyphs along their road (`glyphsOnScreen`). */
+  /** Each glyph's place, direction and size on the ground for the camera in `view`
+   * (`glyphsOnGround`). */
   private pose(view: LabelView) {
     if (!this.glyphs.length) return;
     const geometry = this.meshes[0]!.geometry;
     const anchor = geometry.getAttribute('anchor') as InstancedBufferAttribute,
       box = geometry.getAttribute('box') as InstancedBufferAttribute;
-    let last: Placed3D | undefined, poses: GlyphPose[] | undefined;
+    let last: Placed3D | undefined, poses: GroundGlyph[] | undefined;
     this.glyphs.forEach(({ placed, i, width, height }, k) => {
-      if (!placed.along) {
-        const a = placed.anchor;
-        anchor.setXYZW(k, a.x, a.h, a.y, placed.label.glyphs[i]!.rotation);
-        box.setXYZW(k, placed.offsets[i]!.x, placed.offsets[i]!.y, width, height);
-        return;
-      }
-      if (placed !== last) poses = glyphsOnScreen((last = placed), view);
-      const { at, rotation, scale } = poses![i]!;
-      anchor.setXYZW(k, at.x, at.h, at.y, rotation);
-      box.setXYZW(k, 0, 0, width * scale, height * scale);
+      if (placed !== last) poses = glyphsOnGround((last = placed), view);
+      const { at, angle, mpp } = poses![i]!;
+      anchor.setXYZW(k, at.x, at.h, at.y, angle);
+      box.setXYZW(k, 0, 0, width * mpp, height * mpp);
     });
     for (const a of [anchor, box]) {
       a.clearUpdateRanges();

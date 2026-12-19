@@ -13,17 +13,19 @@ import type { CityGeometry, LayerVisibility } from './types';
 export type LabelStyle = 'major' | 'minor' | 'station' | 'stop' | 'place';
 /** Font sizes in pixels. Street names grow with the map from 2 px/m, as (zoom / 2)^0.3, up to
  * `maxPx`: 11 to 16 px for minor streets, 12 to 17 px for major ones. */
-export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number; bold: boolean }> = {
-  station: { sizePx: 13, maxPx: 13, bold: true },
-  major: { sizePx: 12, maxPx: 17, bold: true },
-  stop: { sizePx: 11, maxPx: 11, bold: false },
-  place: { sizePx: 12, maxPx: 12, bold: true },
-  minor: { sizePx: 11, maxPx: 16, bold: false },
+export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number }> = {
+  station: { sizePx: 13, maxPx: 13 },
+  major: { sizePx: 12, maxPx: 17 },
+  stop: { sizePx: 11, maxPx: 11 },
+  place: { sizePx: 12, maxPx: 12 },
+  minor: { sizePx: 11, maxPx: 16 },
 };
-/** The canvas font of a style, as the glyph atlases draw it: a serif (owner, 2026-12-19), from the
- * system since none is bundled, regular or bold. */
-export const labelFont = (s: LabelStyle) =>
-  `${labelFonts[s].bold ? 'bold ' : ''}${labelFonts[s].sizePx}px Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif`;
+/** The canvas font of a style, as the glyph atlases draw it: the serif of the wiki-ui-alignment
+ * look (owner, 2026-12-19), Cormorant Garamond italic 500, bundled with the site
+ * (src/site/site.css), which index.html also loads for the app. It has that one face, so the
+ * styles differ by size and ink, not weight. */
+export const labelFont = (s: LabelStyle, sizePx = labelFonts[s].sizePx) =>
+  `italic 500 ${sizePx}px "Cormorant Garamond", Georgia, serif`;
 /** Space added between neighbouring glyphs, as a fraction of the font size. */
 export const labelTracking = 0.12;
 /** The palette ink of each style. */
@@ -505,7 +507,17 @@ function layoutStreet(
  * with the map's scale at it in pixels per metre, or null where it is off screen. The layout then
  * runs at one pixel per unit, and the zoom rules (text size, fades, zoom ranges, repeats, nudges)
  * read the candidate's own scale. */
-export type LabelFrame = (c: LabelCandidate) => { candidate: LabelCandidate; zoom: number } | null;
+export type LabelFrame = (c: LabelCandidate) => {
+  candidate: LabelCandidate;
+  zoom: number;
+  /** The text's size factor and opacity, where the frame sets them (the 3D labels, sized in
+   * metres): no zoom range or fade applies then. */
+  scale?: number;
+  alpha?: number;
+  /** How much of its height a point label takes on screen: below 1 for text lying on the ground
+   * and seen at a slant. */
+  squash?: number;
+} | null;
 
 /** Lays out `candidates` (in placement order) at `zoom`: collision-free and deterministic. */
 export function placeLabels(
@@ -535,10 +547,10 @@ export function placeLabels(
     if (
       c.kind === 'street'
         ? same(c, pointAtDistance(c.line, c.lengths, c.anchorM), g, z)
-        : z < c.minZoom || z >= c.maxZoom
+        : framed.scale === undefined && (z < c.minZoom || z >= c.maxZoom)
     )
       continue;
-    const scale = labelScale(c.style, z);
+    const scale = framed.scale ?? labelScale(c.style, z);
     const base = measure(c.text, c.style);
     const m =
       scale === 1
@@ -557,6 +569,7 @@ export function placeLabels(
       const layout = layoutStreet(c, m, g, scale, labelRules.nudgeM * (z / g));
       if (!layout) continue;
       ({ glyphs, alpha } = layout);
+      alpha *= framed.alpha ?? 1;
       boxes = glyphs.map((p, i) => {
         const a = m.widths[i]! / 2 + pad,
           b = m.height / 2 + pad;
@@ -578,17 +591,11 @@ export function placeLabels(
         y,
         rotation: 0,
       }));
-      alpha = Math.min(1, (z / c.minZoom - 1) / (labelRules.pointFade - 1));
+      alpha = framed.alpha ?? Math.min(1, (z / c.minZoom - 1) / (labelRules.pointFade - 1));
       const x = c.pos.x * g,
-        sy = y * g;
-      boxes = [
-        [
-          x - m.width / 2 - pad,
-          sy - m.height / 2 - pad,
-          x + m.width / 2 + pad,
-          sy + m.height / 2 + pad,
-        ],
-      ];
+        sy = y * g,
+        half = (m.height * (framed.squash ?? 1)) / 2;
+      boxes = [[x - m.width / 2 - pad, sy - half - pad, x + m.width / 2 + pad, sy + half + pad]];
     }
     const centre = glyphs[Math.floor(glyphs.length / 2)]!;
     if (same(c, centre, g, z) || !boxes.every((box) => occupied.free(box))) continue;

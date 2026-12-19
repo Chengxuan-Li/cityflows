@@ -65,7 +65,9 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   await look(page, cameras.overview);
   const overview = await labelCounts(page);
   expect(overview.station).toBe(1);
-  expect(overview.street).toBeGreaterThan(3);
+  // Labels are sized in metres by their objects: from this far only the widest streets' names
+  // are large enough on screen to show.
+  expect(overview.street).toBeGreaterThan(0);
   await shot('munich-3d-overview-light-day');
 
   await look(page, cameras.street);
