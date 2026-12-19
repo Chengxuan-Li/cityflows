@@ -580,8 +580,17 @@ cityTest(
         {},
       );
     });
-    for (const n of counts) expect(n.street).toBeGreaterThan(0);
-    expect(counts[3]!.station).toBe(1);
+    // Names are a fixed size on the ground (plan v2): the streets read at street level and from
+    // 700 m, and are too small to read from the overview, where none is placed.
+    for (const n of counts.slice(0, 3)) expect(n.street).toBeGreaterThan(0);
+    expect(counts[3]!.street).toBeUndefined();
+    // There the station shows as its icon chip (plan v2 step 3): in 3D a station is an icon.
+    const overview = view(station, 2500, 60, 200, terrain.groundAt(station.x, station.y));
+    const stations = iconCandidates(result.compiled, imported.city).filter(
+      (c) => c.kind === 'station',
+    );
+    const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
+    expect(placeIcons(stations, overview, ground, hidden, new Occupancy())).toHaveLength(1);
   },
 );
 
