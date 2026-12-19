@@ -5,7 +5,9 @@ import {
   labelInk as ink,
   measureText,
   placeLabels,
+  shownCandidates,
   type LabelCandidate,
+  type LabelLayers,
   type LabelStyle,
   type PlacedLabel,
   type TextMetrics,
@@ -123,6 +125,8 @@ export function createLabelLayer() {
   sheet.addChild(scaled);
   let atlas: GlyphAtlas | undefined;
   let candidates: readonly LabelCandidate[] = [];
+  let shown: LabelLayers | undefined;
+  let shownList: readonly LabelCandidate[] = [];
   let colours: MapPalette['label'] = style.label;
   let placed: PlacedLabel[] = [];
   let placedZoom = NaN;
@@ -290,17 +294,28 @@ export function createLabelLayer() {
     },
     setCandidates(next: readonly LabelCandidate[]) {
       candidates = next;
+      shown = undefined;
       placedZoom = NaN;
     },
-    /** Places labels for a new zoom step and draws those near the view. */
-    update(zoom: number, view: ViewBounds, visible: boolean, renderer: Renderer) {
+    /** Places the labels of the layers `layers` shows for a new zoom step and draws those near
+     * the view. */
+    update(zoom: number, view: ViewBounds, layers: LabelLayers, renderer: Renderer) {
+      const visible = Object.values(layers).some(Boolean);
       container.visible = visible;
       if (!visible || !atlas) return;
+      if (
+        !shown ||
+        (Object.keys(layers) as (keyof LabelLayers)[]).some((key) => layers[key] !== shown![key])
+      ) {
+        shown = { ...layers };
+        shownList = shownCandidates(candidates, shown);
+        placedZoom = NaN;
+      }
       // Placement runs at zoom steps of 2^(1/8): between steps the text scales with the map by
       // at most 4.4 %, and a zoom gesture re-places labels a few times instead of every frame.
       const step = 2 ** (Math.round(Math.log2(zoom) * 8) / 8);
       if (step !== placedZoom) {
-        placed = placeLabels(candidates, step, (text, s) => atlas!.measure(text, s));
+        placed = placeLabels(shownList, step, (text, s) => atlas!.measure(text, s));
         placedZoom = step;
         covered = null;
       }

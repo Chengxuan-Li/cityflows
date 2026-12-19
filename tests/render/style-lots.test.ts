@@ -9,7 +9,7 @@ import { elementOf } from '../../src/render3d/style-pass';
 // dark palette's matched nothing and drew the map's dark grey as it was, which the model city's
 // filmic curve took to black. Lots are now a part of their own, drawn as each style says.
 describe('drawn styles: parking lots', () => {
-  const drawn = mapStyles.filter((s): s is DrawnStyle => s !== 'standard');
+  const drawn = [...mapStyles, 'white' as const].filter((s): s is DrawnStyle => s !== 'standard');
   const lot = (colour: number) =>
     new Mesh(new PlaneGeometry(), new MeshLambertMaterial({ color: colour }));
 

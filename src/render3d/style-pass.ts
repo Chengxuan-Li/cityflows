@@ -4,11 +4,13 @@ import {
   AgXToneMapping,
   Color,
   CustomBlending,
+  DataTexture,
   DepthStencilFormat,
   DepthTexture,
   HalfFloatType,
   Matrix4,
   Mesh,
+  NearestFilter,
   NeutralToneMapping,
   NoBlending,
   NormalBlending,
@@ -16,11 +18,13 @@ import {
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
   PlaneGeometry,
+  RedFormat,
   Scene,
   ShaderChunk,
   LessEqualDepth,
   ShaderMaterial,
   SrcAlphaFactor,
+  UnsignedByteType,
   Vector2,
   Vector3,
   Vector4,
@@ -36,7 +40,8 @@ import {
   UnsignedInt248Type,
   type WebGLRenderer,
 } from 'three';
-import { nightDepth, type MapStyle, type SceneLight } from '../render/lighting';
+import { nightDepth, type DrawnMapStyle, type SceneLight } from '../render/lighting';
+import { buildingUses } from '../render/overlays';
 import {
   filmicGrain,
   filmicLook,
@@ -47,6 +52,7 @@ import {
 } from './effects';
 import { smoothFacadeNormals } from './facade-normals';
 import { grassUniforms } from './grass';
+import type { UseMap } from './overlays';
 import type { LightGrid } from './light-grid';
 import { styleReflectionLayer } from './reflection';
 import {
@@ -115,9 +121,16 @@ export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
 /** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
   roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
+  /** Owner, 2026-12-19: the buildings' parts outside their element (rooftop props, balconies,
+   * doors) the building use overlay colours too. */
+  tinted?: ReadonlySet<Object3D>;
   /** The airside ground, vertex-coloured like the markings: a geometry for each kind. */
   airside?: readonly BufferGeometry[];
 }
+
+/** No building use map: one empty cell. */
+const noUses = new DataTexture(new Uint8Array(1), 1, 1, RedFormat, UnsignedByteType);
+noUses.needsUpdate = true;
 
 const KERB = 0xc9c9bb;
 /** The app's plain-coloured meshes (render/style.ts), by their colour. */
@@ -142,6 +155,13 @@ export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): El
   }
   if (m.vertexColors) return parts.airside?.includes((o as Mesh).geometry) ? 'airside' : 'marking';
   return byColour.get(m.color?.getHex()) ?? 'other';
+}
+
+/** Whether `o` is under one of the parts the building use overlay colours with the buildings. */
+function tintedBy(o: Object3D, parts: StyleParts) {
+  if (!parts.tinted?.size) return false;
+  for (let q: Object3D | null = o; q; q = q.parent) if (parts.tinted.has(q)) return true;
+  return false;
 }
 
 /** Whether `a` and `b` have the same keys in the same order (TASK-523, street: as their joined
@@ -467,6 +487,31 @@ export class StylePass {
     this.clouds.cloudSlab.value.set(clouds?.base ?? 0, clouds?.top ?? 0, clouds ? 1 : 0);
   }
   /** The model city's building colours: saturation as a factor, hue turned in degrees. */
+  /** Plan v2 step 6: whether the city draws all white (style-looks.ts `whiteTone`). */
+  setAllWhite(on: boolean) {
+    this.uniforms.styleWhite.value = on ? 1 : 0;
+  }
+  /** Plan v2 step 7: the building use overlay's map (overlays.ts), or none while it is off. A new
+   * map makes a new texture; the last one is freed. */
+  setUseMap(map: UseMap | undefined) {
+    const u = this.uniforms;
+    u.styleUseOn.value = map ? 1 : 0;
+    if (!map || map === this.useMap) return;
+    this.useMap = map;
+    if (u.styleUseMap.value !== noUses) u.styleUseMap.value.dispose();
+    const texture = new DataTexture(map.cells, map.width, map.height, RedFormat, UnsignedByteType);
+    texture.magFilter = texture.minFilter = NearestFilter;
+    texture.generateMipmaps = false;
+    texture.needsUpdate = true;
+    u.styleUseMap.value = texture;
+    u.styleUseBox.value.set(
+      map.minX,
+      map.minZ,
+      1 / (map.width * map.cellM),
+      1 / (map.height * map.cellM),
+    );
+    u.styleUseCell.value = map.cellM;
+  }
   setBuildingColour(saturation: number, hueDegrees: number) {
     this.uniforms.styleBuildingSat.value = saturation;
     this.uniforms.styleBuildingHue.value = (hueDegrees * Math.PI) / 180;
@@ -496,8 +541,9 @@ export class StylePass {
   }
   /** The model city's ambient occlusion and bloom, made when first wanted. */
   private frameFx?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
-  private wanted: MapStyle = 'standard';
-  private shown: MapStyle = 'standard';
+  private useMap: UseMap | undefined;
+  private wanted: DrawnMapStyle = 'standard';
+  private shown: DrawnMapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
   private readonly uniforms = {
     styleSun: { value: 1 },
@@ -515,6 +561,17 @@ export class StylePass {
     styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
     styleBuildingSat: { value: 1 },
     styleBuildingHue: { value: 0 },
+    styleWhite: { value: 0 },
+    styleUseMap: { value: noUses },
+    styleUseBox: { value: new Vector4(0, 0, 0, 0) },
+    styleUseCell: { value: 1 },
+    styleUseOn: { value: 0 },
+    styleUses: {
+      value: [0x000000, ...buildingUses.map((u) => u.colour)].map((hex) => {
+        const c = new Color(hex);
+        return new Vector3(c.r, c.g, c.b);
+      }),
+    },
     styleSunColour: { value: new Vector3(1, 1, 1) },
     styleSkyFill: { value: new Vector3(1, 1, 1) },
     styleHdr: { value: 0 },
@@ -591,7 +648,7 @@ export class StylePass {
 
   /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
    * scene draws in the style before until then. Resolves when `style` draws. */
-  select(style: MapStyle, scene: Scene, parts: StyleParts) {
+  select(style: DrawnMapStyle, scene: Scene, parts: StyleParts) {
     if (style === this.wanted) return this.ready;
     this.wanted = style;
     if (style === 'standard') {
@@ -687,6 +744,8 @@ export class StylePass {
       lambert,
       coloured: (source as Synced & { vertexColors: boolean }).vertexColors || e === 'surroundings',
       windowed: false,
+      overlay: Boolean(source.userData.overlay),
+      tinted: tintedBy(o, parts),
     };
     const copy = source.clone();
     // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
@@ -749,7 +808,7 @@ export class StylePass {
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
-      `style-${style}-${e}-${part.coloured}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
+      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     if (source.transparent) copy.blending = NoBlending;
     return copy;
   }

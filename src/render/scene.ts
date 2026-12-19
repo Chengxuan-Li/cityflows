@@ -37,7 +37,7 @@ import { AirfieldLights2D } from './layers/airfield-lights';
 import { boxOf, type Box } from '../geo/polyline';
 import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
-import { labelCandidates } from './labels';
+import { labelCandidates, labelLayersOf } from './labels';
 import { drawTramStops } from './layers/tram-stops';
 import { drawBusLines, noBusLines } from './layers/bus-lines';
 import { drawBusStops } from './layers/bus-stops';
@@ -428,7 +428,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     labels.update(
       camera.zoom,
       { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y },
-      layerVisibility.labels,
+      labelLayersOf(layerVisibility),
       app.renderer,
     );
     if (import.meta.env.MODE === 'test') canvas.dataset.labels = JSON.stringify(labels.counts);

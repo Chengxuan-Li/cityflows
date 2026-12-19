@@ -416,6 +416,13 @@ export function LookPage() {
           disabled={!view3d}
           onChange={(style) => update({ style })}
         />
+        {/* Plan v2 step 6: any style drawn all white, for the data overlays to colour. */}
+        <Switch
+          label="All white"
+          checked={visual.allWhite}
+          disabled={!view3d}
+          onChange={(event) => update({ allWhite: event.currentTarget.checked })}
+        />
       </Block>
       <Block label="Quality">
         <SegmentedControl

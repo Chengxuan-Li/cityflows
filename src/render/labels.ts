@@ -3,34 +3,38 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { cityGrades } from './grades';
 import { style as mapStyle, type MapPalette } from './style';
-import type { CityGeometry } from './types';
+import type { CityGeometry, LayerVisibility } from './types';
 
 /**
  * TASK-167: map labels. Candidates are built once per city; `placeLabels` lays them out for one
  * zoom over the whole city, so the result does not depend on where the camera looks and labels
  * do not jitter while panning. Text sizes are screen pixels; positions are world metres.
  */
-export type LabelStyle = 'major' | 'minor' | 'station' | 'stop' | 'place' | 'area';
+export type LabelStyle = 'major' | 'minor' | 'station' | 'stop' | 'place';
 /** Font sizes in pixels. Street names grow with the map from 2 px/m, as (zoom / 2)^0.3, up to
  * `maxPx`: 11 to 16 px for minor streets, 12 to 17 px for major ones. */
-export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number; bold: boolean }> = {
-  station: { sizePx: 13, maxPx: 13, bold: true },
-  major: { sizePx: 12, maxPx: 17, bold: true },
-  stop: { sizePx: 11, maxPx: 11, bold: false },
-  place: { sizePx: 11, maxPx: 11, bold: true },
-  minor: { sizePx: 11, maxPx: 16, bold: false },
-  area: { sizePx: 11, maxPx: 11, bold: false },
+export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number }> = {
+  station: { sizePx: 13, maxPx: 13 },
+  major: { sizePx: 12, maxPx: 17 },
+  stop: { sizePx: 11, maxPx: 11 },
+  place: { sizePx: 12, maxPx: 12 },
+  minor: { sizePx: 11, maxPx: 16 },
 };
-/** The face labels are set in: the app's sans, or the model city style's serif
- * (docs/decisions/2026-12-09-model-city-style.md), a system stack since no serif is bundled. */
-export type LabelFamily = 'sans' | 'serif';
-const serifStack = 'Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif';
-/** The canvas font of a style, as the glyph atlases draw it. The serif is set lighter: bold
- * only for stations, semibold for places, regular for streets. */
-export const labelFont = (s: LabelStyle, family: LabelFamily = 'sans') =>
-  family === 'serif'
-    ? `${s === 'station' ? 'bold ' : s === 'place' || s === 'area' ? '600 ' : ''}${labelFonts[s].sizePx + 1}px ${serifStack}`
-    : `${labelFonts[s].bold ? 'bold ' : ''}${labelFonts[s].sizePx}px Arimo, Arial, sans-serif`;
+/** The canvas font of a style, as the glyph atlases draw it: the serif of the wiki-ui-alignment
+ * look (owner, 2026-12-19), Cormorant Garamond italic 500, bundled with the site
+ * (src/site/site.css), which index.html also loads for the app. It has that one face, so the
+ * styles differ by size and ink, not weight. */
+export const labelFont = (s: LabelStyle, sizePx = labelFonts[s].sizePx) =>
+  `italic 500 ${sizePx}px "Cormorant Garamond", Georgia, serif`;
+/** Space added between neighbouring glyphs, as a fraction of the font size: place names are
+ * spaced out like a region's name on a printed map; streets, stations and stops are not. */
+export const labelTracking: Record<LabelStyle, number> = {
+  place: 0.12,
+  station: 0,
+  stop: 0,
+  major: 0,
+  minor: 0,
+};
 /** The palette ink of each style. */
 export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'halo'>> = {
   station: 'station',
@@ -38,8 +42,25 @@ export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'ha
   major: 'street',
   minor: 'street',
   place: 'place',
-  area: 'area',
 };
+/** Each label layer (a Show switch, `LayerVisibility`) holds one kind of feature. */
+export const labelLayers = {
+  street: 'roadNames',
+  place: 'placeNames',
+  stop: 'stopNames',
+  station: 'stationNames',
+} as const satisfies Record<LabelCandidate['kind'], keyof LayerVisibility>;
+export type LabelLayers = Pick<LayerVisibility, (typeof labelLayers)[LabelCandidate['kind']]>;
+/** The label layers' switches of `layers`. */
+export const labelLayersOf = (layers: LabelLayers): LabelLayers => ({
+  roadNames: layers.roadNames,
+  placeNames: layers.placeNames,
+  stopNames: layers.stopNames,
+  stationNames: layers.stationNames,
+});
+/** The candidates of the layers `shown`, in their order. */
+export const shownCandidates = (candidates: readonly LabelCandidate[], shown: LabelLayers) =>
+  candidates.filter((c) => shown[labelLayers[c.kind]]);
 /** The factor a style's text is drawn at, relative to `sizePx`, at `zoom`. */
 export function labelScale(style: LabelStyle, zoom: number) {
   const { sizePx, maxPx } = labelFonts[style];
@@ -60,9 +81,8 @@ export function measureText(
   context: CanvasRenderingContext2D,
   text: string,
   s: LabelStyle,
-  family: LabelFamily = 'sans',
 ): TextMetrics {
-  context.font = labelFont(s, family);
+  context.font = labelFont(s);
   const glyphs = Array.from(text);
   const offsets: number[] = [];
   let prefix = '';
@@ -72,7 +92,15 @@ export function measureText(
   }
   const width = context.measureText(text).width;
   const widths = offsets.map((o, i) => (offsets[i + 1] ?? width) - o);
-  return { glyphs, offsets, widths, width, height: labelFonts[s].sizePx * 1.2 };
+  // Tracking moves each glyph right of the one before; a glyph keeps its own advance as its width.
+  const track = labelTracking[s] * labelFonts[s].sizePx;
+  return {
+    glyphs,
+    offsets: offsets.map((o, i) => o + i * track),
+    widths,
+    width: width + Math.max(0, glyphs.length - 1) * track,
+    height: labelFonts[s].sizePx * 1.2,
+  };
 }
 
 interface Common {
@@ -99,8 +127,6 @@ export interface PointCandidate extends Common {
   pos: Vec2;
   minZoom: number;
   maxZoom: number;
-  /** For an unnamed place: the size of its outline, which the text must fit inside. */
-  areaM?: { width: number; height: number };
   /** For a place drawn as a marker: the text sits under it, clear of the marker's radius. */
   markerM?: number;
 }
@@ -152,7 +178,7 @@ export const labelRules = {
   nudgeM: 25,
 };
 
-const tiers = { station: 0, major: 1, stop: 2, place: 3, minor: 4, area: 5 } as const;
+const tiers = { station: 0, major: 1, stop: 2, place: 3, minor: 4 } as const;
 
 function polygonBox(ring: readonly Vec2[]) {
   let minX = Infinity,
@@ -322,6 +348,25 @@ function streetCandidates(city: CompiledCity, source: CityGeometry): StreetCandi
   return result;
 }
 
+/** Where a tram stop is shown: the middle of its mapped or generated platform, else of its
+ * halts; null without either. */
+export function tramStopPos(
+  city: CompiledCity,
+  stop: NonNullable<NonNullable<CompiledCity['rail']>['tramStops']>[number],
+): Vec2 | null {
+  const mapped = stop.platform?.kind === 'mapped' ? stop.platform.platform : null;
+  const platform = mapped ? city.rail!.platforms.find((p) => p.id === mapped) : undefined;
+  return platform
+    ? platform.shape.kind === 'point'
+      ? platform.shape.pos
+      : mean(platform.shape.kind === 'polygon' ? platform.shape.ring : platform.shape.line)
+    : stop.platform?.kind === 'generated'
+      ? mean(stop.platform.ring)
+      : stop.halts.length
+        ? mean(stop.halts.map((h) => h.pos))
+        : null;
+}
+
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Every label the city can show, in placement order. */
@@ -329,14 +374,17 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
   const result: LabelCandidate[] = streetCandidates(city, source);
   for (const place of city.places) {
     const sourcePlace = source.places[place.id];
-    if (!sourcePlace || place.kind === 'gateway') continue;
-    // The importer names an untagged place by its kind or, for aggregated buildings, by their
-    // use ("Homes", "Workplaces"): show those smaller, and only where the text fits the outline.
-    const generic =
+    if (!sourcePlace || place.kind === 'gateway' || place.kind === 'parking') continue;
+    // The importer names an untagged place by its kind or, for aggregated buildings, by their use
+    // ("Homes", "Workplaces"): the place colours already say that, so those carry no label. Car
+    // parks are left to a parking view.
+    if (
       sourcePlace.name.toLowerCase() === place.kind ||
-      !!sourcePlace.provenance.inferred?.includes('blockAggregation');
+      sourcePlace.provenance.inferred?.includes('blockAggregation')
+    )
+      continue;
     const station = place.kind === 'station';
-    const style: LabelStyle = station ? 'station' : generic ? 'area' : 'place';
+    const style: LabelStyle = station ? 'station' : 'place';
     const box = sourcePlace.shape.kind === 'polygon' ? polygonBox(sourcePlace.shape.ring) : null;
     result.push({
       kind: station ? 'station' : 'place',
@@ -347,29 +395,16 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
         Math.min(1e5, box ? (box.maxX - box.minX) * (box.maxY - box.minY) : 0) / 10,
       key: `${sourcePlace.name}/${place.id}`,
       pos: place.centroid,
-      minZoom: station ? 0.1 : generic ? (box ? 0.8 : 1.5) : 0.6,
+      minZoom: station ? 0.1 : 0.6,
       // From 6 px/m a station's entrances carry its name (layers/stations.ts).
       maxZoom: station && sourcePlace.station?.entrances.length ? 6 : Infinity,
-      ...(generic && box
-        ? { areaM: { width: box.maxX - box.minX, height: box.maxY - box.minY } }
-        : {}),
       ...(box ? {} : { markerM: mapStyle.pointRadiusM }),
     });
   }
   const rail = city.rail;
   for (const stop of rail?.tramStops ?? []) {
     if (stop.layer < 0) continue;
-    const mapped = stop.platform?.kind === 'mapped' ? stop.platform.platform : null;
-    const platform = mapped ? rail!.platforms.find((p) => p.id === mapped) : undefined;
-    const pos = platform
-      ? platform.shape.kind === 'point'
-        ? platform.shape.pos
-        : mean(platform.shape.kind === 'polygon' ? platform.shape.ring : platform.shape.line)
-      : stop.platform?.kind === 'generated'
-        ? mean(stop.platform.ring)
-        : stop.halts.length
-          ? mean(stop.halts.map((h) => h.pos))
-          : null;
+    const pos = tramStopPos(city, stop);
     if (!pos) continue;
     result.push({
       kind: 'stop',
@@ -387,7 +422,8 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
 }
 
 /** Axis-aligned boxes in screen-scaled coordinates (world metres times zoom), hashed on a grid. */
-class Occupancy {
+/** Boxes taken on screen, [minX, minY, maxX, maxY] in pixels, in a grid of buckets. */
+export class Occupancy {
   private cells = new Map<number, number[][]>();
   private static size = 48;
   private keys(box: number[]) {
@@ -488,7 +524,17 @@ function layoutStreet(
  * with the map's scale at it in pixels per metre, or null where it is off screen. The layout then
  * runs at one pixel per unit, and the zoom rules (text size, fades, zoom ranges, repeats, nudges)
  * read the candidate's own scale. */
-export type LabelFrame = (c: LabelCandidate) => { candidate: LabelCandidate; zoom: number } | null;
+export type LabelFrame = (c: LabelCandidate) => {
+  candidate: LabelCandidate;
+  zoom: number;
+  /** The text's size factor and opacity, where the frame sets them (the 3D labels, sized in
+   * metres): no zoom range or fade applies then. */
+  scale?: number;
+  alpha?: number;
+  /** How much of its height a point label takes on screen: below 1 for text lying on the ground
+   * and seen at a slant. */
+  squash?: number;
+} | null;
 
 /** Lays out `candidates` (in placement order) at `zoom`: collision-free and deterministic. */
 export function placeLabels(
@@ -496,8 +542,9 @@ export function placeLabels(
   zoom: number,
   measure: Measure,
   frame?: LabelFrame,
+  /** Boxes already taken, by labels or icons placed before these. */
+  occupied = new Occupancy(),
 ): PlacedLabel[] {
-  const occupied = new Occupancy();
   const seen = new Map<string, Vec2[]>();
   const pad = labelRules.paddingPx;
   const placed: PlacedLabel[] = [];
@@ -518,10 +565,10 @@ export function placeLabels(
     if (
       c.kind === 'street'
         ? same(c, pointAtDistance(c.line, c.lengths, c.anchorM), g, z)
-        : z < c.minZoom || z >= c.maxZoom
+        : framed.scale === undefined && (z < c.minZoom || z >= c.maxZoom)
     )
       continue;
-    const scale = labelScale(c.style, z);
+    const scale = framed.scale ?? labelScale(c.style, z);
     const base = measure(c.text, c.style);
     const m =
       scale === 1
@@ -540,6 +587,7 @@ export function placeLabels(
       const layout = layoutStreet(c, m, g, scale, labelRules.nudgeM * (z / g));
       if (!layout) continue;
       ({ glyphs, alpha } = layout);
+      alpha *= framed.alpha ?? 1;
       boxes = glyphs.map((p, i) => {
         const a = m.widths[i]! / 2 + pad,
           b = m.height / 2 + pad;
@@ -550,8 +598,6 @@ export function placeLabels(
         return [p.x * g - hw, p.y * g - hh, p.x * g + hw, p.y * g + hh];
       });
     } else {
-      if (c.areaM && (m.width > c.areaM.width * z * 0.9 || m.height > c.areaM.height * z * 0.6))
-        continue;
       const left = c.pos.x - m.width / 2 / g;
       // Markers are at least 8 px in radius (layers/places.ts).
       const y =
@@ -563,17 +609,11 @@ export function placeLabels(
         y,
         rotation: 0,
       }));
-      alpha = Math.min(1, (z / c.minZoom - 1) / (labelRules.pointFade - 1));
+      alpha = framed.alpha ?? Math.min(1, (z / c.minZoom - 1) / (labelRules.pointFade - 1));
       const x = c.pos.x * g,
-        sy = y * g;
-      boxes = [
-        [
-          x - m.width / 2 - pad,
-          sy - m.height / 2 - pad,
-          x + m.width / 2 + pad,
-          sy + m.height / 2 + pad,
-        ],
-      ];
+        sy = y * g,
+        half = (m.height * (framed.squash ?? 1)) / 2;
+      boxes = [[x - m.width / 2 - pad, sy - half - pad, x + m.width / 2 + pad, sy + half + pad]];
     }
     const centre = glyphs[Math.floor(glyphs.length / 2)]!;
     if (same(c, centre, g, z) || !boxes.every((box) => occupied.free(box))) continue;

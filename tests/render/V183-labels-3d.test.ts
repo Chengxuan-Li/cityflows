@@ -15,15 +15,19 @@ import {
   labelCandidates,
   labelFonts,
   labelRules,
-  labelScale,
+  Occupancy,
   type Measure,
 } from '../../src/render/labels';
+import { iconCandidates, iconSize, placeIcons } from '../../src/render3d/map-icons';
 import type { CityGeometry } from '../../src/render/types';
 import { cityHeights } from '../../src/render3d/heights';
 import type { ContextFeature } from '../../src/schema';
 import {
   buildingPrisms,
   deckPrisms,
+  glyphsOnGround,
+  signedDistances,
+  labelMetres,
   glyphsOnScreen,
   Labels3D,
   Occluders,
@@ -211,7 +215,7 @@ unitTest('V183 3D labels are deterministic, collision-free and upright for fixed
     [300, 55, 180],
     [500, 30, 90],
     [150, 20, 30],
-    [1000, 70, 0],
+    [700, 70, 0],
   ] as const) {
     const placed = expectGoodPlacement(
       compiled,
@@ -253,7 +257,7 @@ unitTest(
 );
 
 unitTest(
-  'V183 3D labels place once the camera settles, never while it is still, and hide with their layer',
+  'V183 3D labels place once the camera settles, never while it is still, and hide with their layers',
   async () => {
     const { compiled, city } = town();
     const atlas: LabelAtlas = {
@@ -289,36 +293,56 @@ unitTest(
     for (let frame = 1; frame < settleFrames; frame++)
       expect(labels.update(moved, 2000 + 500 * frame)).toBe(false);
     expect(labels.update(moved, 2000 + 500 * settleFrames)).toBe(true);
-    // TASK-192: while the camera moves on, street glyphs follow their roads without placing.
+    // TASK-192: while the camera moves on, the glyphs lie on the ground without placing, street
+    // glyphs on their roads.
     const orbit = view({ x: 650, y: -60 }, 260, 45, 40);
     expect(labels.update(orbit, 4000)).toBe(false);
-    const anchor = (labels.group.children[0] as Mesh).geometry.getAttribute(
-      'anchor',
-    ) as InstancedBufferAttribute;
+    const attribute = (name: string) =>
+      (labels.group.children[0] as Mesh).geometry.getAttribute(name) as InstancedBufferAttribute;
+    const anchor = attribute('anchor'),
+      box = attribute('box');
     let k = 0;
     for (const p of labels.labels) {
-      const poses = p.along && glyphsOnScreen(p, orbit);
+      const poses = glyphsOnGround(p, orbit);
       p.label.glyphs.forEach((g, i) => {
         if (g.char.trim() === '') return;
-        if (poses) {
-          expect(anchor.getX(k)).toBeCloseTo(poses[i]!.at.x, 2);
-          expect(anchor.getZ(k)).toBeCloseTo(poses[i]!.at.y, 2);
-          expect(anchor.getW(k)).toBeCloseTo(poses[i]!.rotation, 5);
-        }
+        expect(anchor.getX(k)).toBeCloseTo(poses[i]!.at.x, 2);
+        expect(anchor.getZ(k)).toBeCloseTo(poses[i]!.at.y, 2);
+        expect(anchor.getW(k)).toBeCloseTo(poses[i]!.angle, 5);
+        // At the size in metres it was placed at.
+        expect(poses[i]!.mpp).toBe(p.mpp);
+        expect(box.getZ(k) / p.mpp).toBeLessThan(400);
         k++;
       });
     }
     expect(k).toBe(labels.counts.glyphs);
-    // The Labels layer hides them and shows them again as they were.
+    // At the camera they were placed for, street glyphs lie on their placed road points.
+    for (const p of labels.labels)
+      glyphsOnGround(p, moved).forEach((g, i) => {
+        expect(g.mpp).toBeCloseTo(p.mpp, 9);
+        if (p.along) {
+          expect(g.at.x).toBeCloseTo(p.along.placed[i]!.at.x, 6);
+          expect(g.at.y).toBeCloseTo(p.along.placed[i]!.at.y, 6);
+        }
+      });
+    // The label layers hide them and show them again as they were.
+    const all = { roadNames: true, placeNames: true, stopNames: true, stationNames: true };
+    const none = { roadNames: false, placeNames: false, stopNames: false, stationNames: false };
     const shown = labels.labels;
-    expect(labels.setVisible(false)).toBe(true);
+    expect(labels.setLayers(none)).toBe(true);
     expect(labels.group.visible).toBe(false);
     expect(labels.counts).toEqual({ street: 0, station: 0, stop: 0, place: 0, glyphs: 0 });
     expect(labels.labels).toEqual([]);
     expect(labels.update(moved, 5000)).toBe(false);
-    expect(labels.setVisible(true)).toBe(true);
+    expect(labels.setLayers(all)).toBe(true);
+    expect(labels.setLayers(all)).toBe(false);
     expect(labels.group.visible).toBe(true);
     expect(labels.labels).toBe(shown);
+    // Each layer holds one kind: without road names the next placement has no street.
+    expect(labels.setLayers({ ...all, roadNames: false })).toBe(true);
+    expect(labels.update(orbit, 6000, true)).toBe(true);
+    expect(labels.labels.some((p) => p.label.candidate.kind === 'street')).toBe(false);
+    expect(labels.counts.street).toBe(0);
     labels.destroy();
   },
 );
@@ -441,26 +465,23 @@ unitTest('V195 a street hidden for most of its length keeps its name where it sh
     expect(allSeen(placed, east, hidden)).toBe(true);
     return placed.filter((p) => p.label.candidate.text === 'Weg 600' && p.inView);
   };
-  // Through a 17 m gap the camera sees about 19 m of the street: its name runs there, at its
-  // size, on road the camera sees.
-  const shown = weg(gap(-121, -104));
+  // Through a 32 m gap the camera sees enough of the street for its name at its size in metres
+  // (`labelMetres`): it runs there, on road the camera sees.
+  const shown = weg(gap(-129, -97));
   expect(shown).toHaveLength(1);
-  const { label, along } = shown[0]!;
+  const { label, along, mpp } = shown[0]!;
   for (const { at } of along!.placed) {
-    expect(at.y).toBeGreaterThan(-123);
-    expect(at.y).toBeLessThan(-102);
+    expect(at.y).toBeGreaterThan(-131);
+    expect(at.y).toBeLessThan(-95);
   }
-  const zoom = (v: LabelView, at: { x: number; y: number; h: number }) =>
-    v.height / (2 * Math.tan((v.camera.fov * Math.PI) / 360)) / depth(v, at);
-  const middle = along!.placed[Math.floor(along!.placed.length / 2)]!.at;
-  expect(label.scale).toBeCloseTo(labelScale(label.candidate.style, zoom(east, middle)), 6);
-  // Through a 8.5 m gap the name fits only smaller, down to TASK-167's smallest size.
-  const smaller = weg(gap(-116.75, -108.25));
-  expect(smaller).toHaveLength(1);
-  expect(smaller[0]!.label.scale).toBeGreaterThanOrEqual(1);
-  expect(smaller[0]!.label.scale).toBeLessThan(labelScale('minor', zoom(east, middle)) - 0.05);
-  // Through a 2 m gap, or behind one block, it stays unnamed.
-  expect(weg(gap(-113.5, -111.5))).toEqual([]);
+  // Its em is 0.8 of the 6 m carriageway, whatever the camera.
+  expect(label.scale * labelFonts[label.candidate.style].sizePx * mpp).toBeCloseTo(
+    labelMetres.street * 6,
+    0,
+  );
+  // Through a 17 m gap it does not fit at its size, and no smaller size is tried; behind one
+  // block it stays unnamed.
+  expect(weg(gap(-121, -104))).toEqual([]);
   expect(weg([block(615, -315, 700, -8, 30)])).toEqual([]);
 });
 
@@ -559,7 +580,158 @@ cityTest(
         {},
       );
     });
-    for (const n of counts) expect(n.street).toBeGreaterThan(0);
-    expect(counts[3]!.station).toBe(1);
+    // Names are a fixed size on the ground (plan v2): the streets read at street level and from
+    // 700 m, and are too small to read from the overview, where none is placed.
+    for (const n of counts.slice(0, 3)) expect(n.street).toBeGreaterThan(0);
+    expect(counts[3]!.street).toBeUndefined();
+    // There the station shows as its icon chip (plan v2 step 3): in 3D a station is an icon.
+    const overview = view(station, 2500, 60, 200, terrain.groundAt(station.x, station.y));
+    const stations = iconCandidates(result.compiled, imported.city).filter(
+      (c) => c.kind === 'station',
+    );
+    const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
+    expect(placeIcons(stations, overview, ground, hidden, new Occupancy())).toHaveLength(1);
+  },
+);
+
+unitTest(
+  'V183 a place name lies flat on an arc and turns half round rather than read upside down',
+  () => {
+    const placed = (kind: 'place' | 'station', angle: number) =>
+      ({
+        label: { candidate: { kind, text: 'Altstadt' } },
+        anchor: { x: 100, y: 50, h: 4 },
+        offsets: [-30, -10, 10, 30].map((x) => ({ x, y: 0 })),
+        inView: true,
+        mpp: 0.5,
+        angle,
+      }) as unknown as Parameters<typeof glyphsOnGround>[0];
+    const camera = new PerspectiveCamera();
+    camera.updateMatrixWorld();
+    const v = { camera, width: 800, height: 600 };
+    // The default camera's right axis is +x.
+    const arc = glyphsOnGround(placed('place', 0), v);
+    // Symmetric about the anchor, the ends lower (+y here) than the middle, turned along the arc.
+    expect(arc[0]!.at.x).toBeCloseTo(200 - arc[3]!.at.x, 6);
+    expect(arc[0]!.at.y).toBeCloseTo(arc[3]!.at.y, 6);
+    expect(arc[0]!.at.y).toBeGreaterThan(arc[1]!.at.y);
+    expect(arc[3]!.angle - arc[0]!.angle).toBeCloseTo(0.45, 6);
+    expect(arc.every((g) => g.at.h === 4)).toBe(true);
+    // A station reads straight, 0.5 m per pixel apart.
+    const straight = glyphsOnGround(placed('station', 0), v);
+    expect(straight.map((g) => g.at.x)).toEqual([85, 95, 105, 115]);
+    expect(straight.every((g) => g.angle === 0 && g.at.y === 50)).toBe(true);
+    // Placed facing the other way, it turns half round about its anchor.
+    const turned = glyphsOnGround(placed('station', Math.PI), v);
+    turned.forEach((g, i) => expect(g.at.x).toBeCloseTo(straight[i]!.at.x, 6));
+    expect(Math.cos(turned[0]!.angle)).toBeCloseTo(1, 6);
+  },
+);
+
+unitTest('V183 glyphs are stored as signed distance fields, 0.5 on their outline', () => {
+  // A 10 px square in a 30 px cell, its edges half covered.
+  const size = 30;
+  const coverage = new Float64Array(size * size);
+  for (let y = 10; y < 20; y++)
+    for (let x = 10; x < 20; x++)
+      coverage[y * size + x] = x === 10 || x === 19 || y === 10 || y === 19 ? 0.5 : 1;
+  const field = signedDistances(coverage, size, size, 6);
+  const at = (x: number, y: number) => field[y * size + x]!;
+  // On the outline, inside by up to 4.5 px, and outside falling to 0 beyond the spread.
+  expect(at(10, 15)).toBeCloseTo(0.5, 6);
+  expect(at(15, 15)).toBeCloseTo(0.5 + 4.5 / 12, 1);
+  expect(at(7, 15)).toBeCloseTo(0.5 - 3 / 12, 1);
+  expect(at(0, 15)).toBe(0);
+  // Symmetric, and falling steadily away from the middle.
+  expect(at(15, 12)).toBeCloseTo(at(15, 17), 6);
+  for (let x = 1; x < 15; x++) expect(at(x, 15)).toBeGreaterThanOrEqual(at(x - 1, 15));
+});
+
+unitTest('V183 a damped camera drifting below a pixel a frame lets the labels settle', async () => {
+  const { compiled, city } = town();
+  const atlas: LabelAtlas = {
+    measure,
+    glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+    width: 1024,
+    height: 256,
+    texture: new Texture(),
+    upload: () => {},
+  };
+  const loaded = Promise.resolve(atlas);
+  const labels = new Labels3D(loaded);
+  await loaded;
+  labels.setCity(compiled, city, cityHeights(compiled, city));
+  // The camera eases towards x = 600 like damped controls, by a tenth of the rest each frame.
+  let x = 640;
+  let placedAt = -1;
+  for (let frame = 0; frame < 200 && placedAt < 0; frame++) {
+    x += (600 - x) * 0.1;
+    if (labels.update(view({ x, y: -60 }, 300, 55), frame * 16)) placedAt = frame;
+  }
+  // Placed once the drift falls below `stillPx`, long before it ends (below 1e-4 m after some
+  // 120 frames).
+  expect(placedAt).toBeGreaterThan(0);
+  expect(placedAt).toBeLessThan(80);
+  expect(labels.counts.street).toBeGreaterThan(0);
+});
+
+unitTest(
+  'V183 stations and stops are icon chips: one per stop name, placed before the names, hidden zoomed out',
+  async () => {
+    const stop = (id: string, name: string, x: number, y: number) =>
+      ({ id, name, kind: 'road', pos: { x, y } }) as const;
+    const city = {
+      places: [],
+      rail: { platforms: [], tramStops: [] },
+      transit: {
+        stops: [
+          // Both sides of the road, one name: one chip between them.
+          stop('a1', 'Markt', 300, 10),
+          stop('a2', 'Markt', 300, -10),
+          // The same name across town is another stop.
+          stop('b', 'Markt', 900, 0),
+          stop('c', 'Rathaus', 600, 0),
+        ],
+      },
+    } as unknown as CompiledCity;
+    const icons = iconCandidates(city, { places: {} } as unknown as CityGeometry);
+    expect(icons.map((c) => [c.name, c.pos.x, c.pos.y, c.glyphs.join()])).toEqual([
+      ['Markt', 300, 0, 'bus'],
+      ['Markt', 900, 0, 'bus'],
+      ['Rathaus', 600, 0, 'bus'],
+    ]);
+    expect(iconSize({ glyphs: ['tram', 'bus'] }).width).toBeGreaterThan(iconSize(icons[0]!).width);
+    // Icons go first on the shared grid; a stop too far away for its chip is not placed.
+    const near = view({ x: 600, y: 0 }, 700, 55);
+    const occupied = new Occupancy();
+    const placed = placeIcons(icons, near, () => 0, [], occupied);
+    expect(placed.map((p) => p.candidate.key)).toEqual(icons.map((c) => c.key));
+    const at = near.width / 2;
+    expect(occupied.free([at - 2, near.height / 2 - 2, at + 2, near.height / 2 + 2])).toBe(false);
+    expect(
+      placeIcons(icons, view({ x: 600, y: 0 }, 4000, 55), () => 0, [], new Occupancy()),
+    ).toEqual([]);
+    // Labels3D counts its icons as its stations and stops; names are text only.
+    const { compiled, city: source } = town();
+    const labels = new Labels3D(
+      Promise.resolve({
+        measure,
+        glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+        width: 1024,
+        height: 256,
+        texture: new Texture(),
+        upload: () => {},
+      }),
+    );
+    await Promise.resolve();
+    labels.setCity(compiled, source, cityHeights(compiled, source));
+    const v = view({ x: 600, y: -60 }, 300, 55);
+    labels.update(v, 0, true);
+    expect(
+      labels.labels.every(
+        (p) => p.label.candidate.kind === 'street' || p.label.candidate.kind === 'place',
+      ),
+    ).toBe(true);
+    expect(labels.counts.station + labels.counts.stop).toBe(labels.icons.placed.length);
   },
 );

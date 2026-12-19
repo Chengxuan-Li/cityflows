@@ -230,10 +230,12 @@ describe('TASK-552: garage doors', () => {
     doors.dispose();
   });
 
-  it('is the Model city’s alone: no other style builds the extras the doors come with', () => {
+  it('is the Model city’s and its white model’s alone: no other style builds the extras the doors come with', () => {
+    // The white model (Standard with All white) draws the model city's geometry in white
+    // (owner, 2026-12-19).
     const styles = Object.entries(looks)
       .filter(([, look]) => look.extras?.guessedRoofs)
       .map(([style]) => style);
-    expect(styles).toEqual(['model']);
+    expect(styles.sort()).toEqual(['model', 'white']);
   });
 });

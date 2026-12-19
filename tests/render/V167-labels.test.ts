@@ -8,6 +8,7 @@ import {
   labelFonts,
   labelRules,
   placeLabels,
+  shownCandidates,
   type Measure,
   type PlacedLabel,
 } from '../../src/render/labels';
@@ -156,9 +157,22 @@ unitTest('V167 street names show where the street is wide enough and repeat alon
   }
   // The zigzag turns too sharply to carry a label longer than one leg.
   for (const zoom of [2, 3]) expect(streets(zoom, 'Zickzack')).toHaveLength(0);
-  // A named place shows its name; an unnamed one its type, capitalised.
+  // A named place shows its name; an unnamed car park, named by its kind, shows none.
   const places = placeLabels(candidates, 2, measure).filter((l) => l.candidate.kind === 'place');
-  expect(places.map((l) => l.candidate.text).sort()).toEqual(['Parking', 'Rathaus']);
+  expect(places.map((l) => l.candidate.text)).toEqual(['Rathaus']);
+});
+
+unitTest('V167 each label layer shows its own kind of feature', () => {
+  const { compiled, city } = town();
+  const candidates = labelCandidates(compiled, city);
+  const all = { roadNames: true, placeNames: true, stopNames: true, stationNames: true };
+  const kinds = (shown: typeof all) =>
+    new Set(
+      placeLabels(shownCandidates(candidates, shown), 2, measure).map((l) => l.candidate.kind),
+    );
+  expect(kinds(all)).toEqual(new Set(['street', 'place']));
+  expect(kinds({ ...all, roadNames: false })).toEqual(new Set(['place']));
+  expect(kinds({ ...all, placeNames: false })).toEqual(new Set(['street']));
 });
 
 cityTest('V167 Munich labels are deterministic, collision-free and upright at every zoom', () => {

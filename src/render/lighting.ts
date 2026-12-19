@@ -20,6 +20,18 @@ export type RenderScale = 1 | 1.5 | 2;
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
 /** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
 export type MapStyle = 'standard' | 'diorama' | 'model' | 'line' | 'lowpoly' | 'cartoon';
+/** The style the 3D view draws: the chosen one, or (plan v2 step 6) Standard's white model while
+ * All white is on. The other styles take All white in their own draw (style-looks.ts). */
+export type DrawnMapStyle = MapStyle | 'white';
+export function drawnStyle(v: Pick<VisualSettings, 'style' | 'allWhite'>): DrawnMapStyle {
+  return v.allWhite && v.style === 'standard' ? 'white' : v.style;
+}
+/** The settings the 3D view lights by: while All white is on, the Day light with its fixed sun in
+ * every style, whatever the time of day, the clock or the date (owner, 2026-12-19), so the white
+ * model and the colours on it always read the same. */
+export function litBy(v: VisualSettings): VisualSettings {
+  return v.allWhite && v.mode !== 'day' ? { ...v, mode: 'day' } : v;
+}
 export const mapStyles: readonly MapStyle[] = [
   'standard',
   'diorama',
@@ -110,6 +122,9 @@ export interface VisualSettings {
   renderScale: RenderScale;
   dropLines: boolean;
   style: MapStyle;
+  /** Plan v2 step 6 (owner, 2026-12-19): the city drawn all white, in whichever style, for the data
+   * overlays to colour; vehicles, people and aircraft keep their colours. */
+  allWhite: boolean;
   /** Contact shadows from the frame's depth (docs/decisions/2026-12-09-model-city-style.md). */
   ambientOcclusion: boolean;
   /** How dark the occlusion draws (the viewer's; no preset of its own). */
@@ -248,6 +263,7 @@ export const defaultVisual: VisualSettings = {
   renderScale: 1,
   dropLines: true,
   style: 'standard',
+  allWhite: false,
   ambientOcclusion: true,
   occlusionStrength: 0.45,
   buildingSaturation: 1,
@@ -738,6 +754,7 @@ export function parseVisual(value: unknown): VisualSettings {
     renderScale: oneOf(v.renderScale, [1, 1.5, 2] as const, d.renderScale),
     dropLines: typeof v.dropLines === 'boolean' ? v.dropLines : d.dropLines,
     style: oneOf(v.style, mapStyles, d.style),
+    allWhite: typeof v.allWhite === 'boolean' ? v.allWhite : d.allWhite,
     ambientOcclusion:
       typeof v.ambientOcclusion === 'boolean' ? v.ambientOcclusion : d.ambientOcclusion,
     occlusionStrength: finite(

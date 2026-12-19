@@ -24,7 +24,7 @@ import {
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
-import { hexToLinear, mix32, type MapStyle, type SceneLight } from '../render/lighting';
+import { hexToLinear, mix32, type DrawnMapStyle, type SceneLight } from '../render/lighting';
 import { fairWeather, skyUniforms, type CloudLayer, type Weather } from './effects';
 import { looks } from './style-looks';
 import { diffuseFraction, weatherBalance } from './weather';
@@ -423,7 +423,7 @@ const luminance = (c: readonly number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.
 /** The colors the cloud's sunlight and skylight take in a style, linear: Standard's physical light
  * (and the model city's, its night bases lit by the city), the diorama's and low poly's softer and
  * grayer, the cartoon's banded and the line style's ink. */
-export function cloudColors(style: MapStyle, light: SceneLight, weather: Weather) {
+export function cloudColors(style: DrawnMapStyle, light: SceneLight, weather: Weather) {
   // The map's light is mostly the sky's, so that shadows stay soft; a cloud lit so would be flat.
   // A cloud takes the light a white surface facing up receives (three's Lambert: irradiance / π):
   // - from the sun, above the layer, the clear day's: the light before the weather dimmed it, with
@@ -485,7 +485,7 @@ export class Clouds {
   private layer: CloudLayer | null = null;
   private light?: SceneLight;
   private weather?: Weather;
-  private style: MapStyle = 'standard';
+  private style: DrawnMapStyle = 'standard';
 
   constructor() {
     this.march = new ShaderMaterial({
@@ -586,7 +586,7 @@ export class Clouds {
   /** The style the clouds are drawn in, and the sky the haze fades them into: Standard's horizon,
    * or a drawn style's own sky (style-pass.ts). */
   setStyle(
-    style: MapStyle,
+    style: DrawnMapStyle,
     sky: { horizon: { value: Vector3 }; zenith: { value: Vector3 }; cie: { value: number } },
   ) {
     const drawn = style !== 'standard';

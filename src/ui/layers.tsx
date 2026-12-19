@@ -15,7 +15,17 @@ const labels: Partial<Record<Layer, string>> = {
   basemap: 'Basemap',
   terrain: 'Terrain',
   context: 'Surroundings',
-  labels: 'Labels',
+  roadNames: 'Road names',
+  placeNames: 'Place names',
+  stopNames: 'Stops',
+  stationNames: 'Stations',
+  callouts: 'Callouts',
+  boundary: 'Boundary',
+  lineOverlay: 'Bus lines',
+  speedOverlay: 'Road speeds',
+  parkingOverlay: 'Parking',
+  useOverlay: 'Building use',
+  airportOverlay: 'Airport refs',
   rail: 'Rail',
   busStops: 'Bus stops',
   busLines: 'Bus lines',
@@ -41,7 +51,7 @@ const labels: Partial<Record<Layer, string>> = {
   routes: 'Selected vehicle route',
 };
 
-/** TASK-531 (TASK-526 inventory): the Show page's six groups, most used first. Road speeds, queues
+/** TASK-531 (TASK-526 inventory): the Show page's groups, most used first; the label layers have their own. Road speeds, queues
  *  and parking occupancy are data views (Data); comparison road usage and disconnected roads sit
  *  with Compare and Validation (Develop). */
 const groups: { key: string; title: string; layers: Layer[] }[] = [
@@ -57,7 +67,19 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     title: 'Buildings and nature',
     layers: ['context', 'buildingDetails', 'terrain', 'trees', 'streetTrees', 'basemap'],
   },
-  { key: 'labels', title: 'Labels and places', layers: ['labels', 'connectors', 'places'] },
+  {
+    key: 'labels',
+    title: 'Labels',
+    layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
+  },
+  // Plan v2 step 7: the 3D view's overlays, off by default; road speeds, parking and building use
+  // draw on the white model.
+  {
+    key: 'overlays',
+    title: 'Overlays',
+    layers: ['lineOverlay', 'speedOverlay', 'parkingOverlay', 'useOverlay', 'airportOverlay'],
+  },
+  { key: 'places', title: 'Places and entrances', layers: ['places', 'connectors'] },
   {
     key: 'roads',
     title: 'Road details',
@@ -105,6 +127,20 @@ function useAvailable(): (layer: Layer) => boolean {
     (key !== 'basemap' || Boolean(city?.geo)) &&
     (key !== 'context' || Boolean(city?.context)) &&
     (key !== 'rail' || Boolean(city?.rail)) &&
+    // In 3D a bus stop has an icon too.
+    (key !== 'stopNames' ||
+      Object.keys(city?.rail?.tramStops ?? {}).length > 0 ||
+      (view3d && Boolean(session?.compiled.transit?.stops.length))) &&
+    (key !== 'callouts' || Boolean(view3d)) &&
+    (key !== 'lineOverlay' || Boolean(view3d && hasBusLines)) &&
+    (key !== 'speedOverlay' || Boolean(view3d)) &&
+    (key !== 'parkingOverlay' || Boolean(view3d && session?.compiled.parking.length)) &&
+    (key !== 'useOverlay' ||
+      Boolean(view3d && city?.context?.features.some((f) => f.class === 'building'))) &&
+    (key !== 'airportOverlay' || Boolean(view3d && city?.airport)) &&
+    (key !== 'boundary' || Boolean(view3d && city?.geo?.boundary?.length)) &&
+    (key !== 'stationNames' ||
+      Object.values(city?.places ?? {}).some(({ kind }) => kind === 'station')) &&
     (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
     // TASK-534: the bus lines belong to the Bus lines feature, which the public site hides.
     (key !== 'busLines' || (featureEnabled('busLines') && !view3d && Boolean(hasBusLines))) &&
@@ -136,7 +172,7 @@ export function LayerCheck({ layer, label }: { layer: Layer; label?: string }) {
   );
 }
 
-/** The Show page: what the map draws, in six groups, each with a switch for all of its layers. */
+/** The Show page: what the map draws, in groups, each with a switch for all of its layers. */
 export function ShowPage() {
   const layers = useAppStore((state) => state.layers);
   const expanded = useAppStore((state) => state.expanded);

@@ -135,7 +135,21 @@ export interface LayerVisibility {
   rail: boolean;
   busStops: boolean;
   busLines: boolean;
-  labels: boolean;
+  /** The label layers (src/render/labels.ts `labelLayers`), one kind of feature each. */
+  roadNames: boolean;
+  placeNames: boolean;
+  stopNames: boolean;
+  stationNames: boolean;
+  /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
+  callouts: boolean;
+  boundary: boolean;
+  /** 3D only, off by default (src/render/overlays.ts): bus lines, road speeds, parking, building
+   * use and the airport's refs. */
+  lineOverlay: boolean;
+  speedOverlay: boolean;
+  parkingOverlay: boolean;
+  useOverlay: boolean;
+  airportOverlay: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
   parkingStalls: boolean;
@@ -170,7 +184,17 @@ export const defaultLayers: LayerVisibility = {
   rail: true,
   busStops: true,
   busLines: false,
-  labels: true,
+  roadNames: true,
+  placeNames: true,
+  stopNames: true,
+  stationNames: true,
+  callouts: true,
+  boundary: true,
+  lineOverlay: false,
+  speedOverlay: false,
+  parkingOverlay: false,
+  useOverlay: false,
+  airportOverlay: false,
   overheadLines: true,
   buildingDetails: true,
   parkingStalls: true,

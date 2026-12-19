@@ -1,3 +1,4 @@
+import { OverlayLegend } from './overlay-legend';
 import type { CSSProperties } from 'react';
 import { speeds, useAppStore } from './store';
 import { useEnabled } from './commands';
@@ -139,6 +140,7 @@ export function MapCorners() {
             Edit applied · {run.patch.rerouted} cars rerouted · {run.patch.stranded} removed
           </span>
         )}
+        <OverlayLegend />
         <small className="chip traffic-notice">Synthetic traffic, not observed traffic</small>
         {isPreview && (
           <small className="chip preview-note">Preview: unreleased features from main</small>

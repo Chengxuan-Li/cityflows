@@ -143,7 +143,7 @@ test('TASK-167 map labels show by default and follow their Layers toggle', async
   await toggleLayers(page);
   const toggle = page
     .getByRole('region', { name: 'Map layers' })
-    .getByLabel('Labels', { exact: true });
+    .getByRole('switch', { name: 'All labels layers' });
   await expect(toggle).toBeChecked();
   await toggle.uncheck();
   await toggleLayers(page);

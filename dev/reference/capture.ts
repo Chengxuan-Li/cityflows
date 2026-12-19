@@ -411,7 +411,7 @@ async function capture(browser: Browser, s: Series) {
     const layers = page.getByRole('region', { name: 'Map layers' });
     const closed = layers.locator('.disclosure-header[aria-expanded="false"]');
     while ((await closed.count()) > 0) await closed.first().click();
-    const labels = layers.getByLabel('Labels', { exact: true });
+    const labels = layers.getByRole('switch', { name: 'All labels layers' });
     if (await labels.isChecked()) await labels.uncheck();
     await show.click();
     for (const name of ['Hide sidebar', 'Hide inspector'])
