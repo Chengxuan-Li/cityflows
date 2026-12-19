@@ -94,6 +94,19 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   about 3 % (share median 0.976); the rest of the gap is cars too few in cells upstream of 69 and 82 with free ways
   out (60, 79, 72, 78, 67, 81), a slowdown error the supply does not reach, and a slowdown refit is the kind 12.5
   rejected. Skipping keeps the run budget and avoids tuning toward seed 3; the spillback version stays (note 12.8).
+- 2026-12-19, Track 2: on `claude/traffic-cells-t2`, cut from e496fd6b. Short profiling windows (07:00 to at most
+  07:25, all coarse, 100 %, seed 3, under the lock) are offline profiling, not ledger runs.
+- 2026-12-19, Track 2, step 1: the options are two `CellParams` (set in code, as the cells' others), off by default:
+  `departuresPerStep` and `departureFacilities`. The limit is 20 departures a step, from step 3's and step 4's
+  timers: persons and spawn cost 2.0 to 2.5 ms a departure outside the start and the outlier bins (worst 5-minute
+  mean 1.28 departures a step, at 130 %), the other phases at most 3.8 ms a step, so 20 departures take about
+  50 ms; it binds only in bursts. Spawn takes its origins in compiled order from where a limited step stopped.
+- 2026-12-19, Track 2, step 1: the steps over 100 ms are single departures, not their number (profiled 07:00 to
+  07:25): a parking choice that sorted the region's facilities for each new destination (50 to 700 ms; made
+  exact and lazy, for all runs: the hash places are unchanged), cars that ask up to 101,695 routes at departure
+  without one (1 to 1.6 s; behind `departureFacilities`: 20 facilities with room, then the forecast, and no
+  more routes after 8 facilities without one, as en route), and a van's bay checks in a large lot (TASK-503's
+  geometry, about 1 s; not changed: no exact change found, recorded for the label).
 
 ## Run ledger
 

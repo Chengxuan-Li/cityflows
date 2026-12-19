@@ -58,6 +58,16 @@ export interface CellParams {
   /** The supply's floor, a share of the cell's most: a full cell still takes a car now and then,
    * which releases a loop of full cells. */
   spillbackFloor: number;
+  /** Track 2 (note 17): at most this many trips start a step (the persons' starts) and at most this
+   * many cars leave their origins (the spawn's departures), each in a fixed order (the trips by
+   * departure time then id; the origins in compiled order, the next step from where this one
+   * stopped); the rest go on the following steps. A count, never a measured time. 0: no limit. */
+  departuresPerStep: number;
+  /** Track 2 (note 17): a car choosing its parking as it departs looks at most this many facilities
+   * with room before it heads for the first with places at all (as when all are full), and stops
+   * asking routes after `CELLS_PARKING_FAILURES` facilities without one (as a re-choice en route).
+   * 0: no limit. */
+  departureFacilities: number;
 }
 
 export interface SimParams {

@@ -139,6 +139,8 @@ export function createConnectors(
   // whose time no longer matches `wake` are stale.
   let awake = origins.map((c) => c.idx);
   let heap: { t: number; idx: number }[] = [];
+  // Track 2: the origin a limited step stopped at (-1: none), where the next step starts.
+  let resumeAt = -1;
   const before = (a: { t: number; idx: number }, b: { t: number; idx: number }) =>
     a.t < b.t || (a.t === b.t && a.idx < b.idx);
   function pushWake(entry: { t: number; idx: number }) {
@@ -179,6 +181,9 @@ export function createConnectors(
     hasGap: (connector: CConnector, id: number) => boolean,
     /** `wait` (TASK-442): the trip stays queued and its exit is tried again. */
     release: (id: number, connector: CConnector, timeS: number) => boolean | 'wait',
+    /** Track 2: at most this many cars released (tried) this step; the origins left over go first
+     * in the next. */
+    limit = Infinity,
   ) {
     disconnected = disconnected.filter((id) => {
       if (queuedSince(id) > timeS + 1e-9) return true;
@@ -191,11 +196,24 @@ export function createConnectors(
       const { t, idx } = popWake();
       if (wake[idx] === t) due.push(idx);
     }
-    // Compiled order, as when every queue was visited; a queue left out would do nothing.
+    // Compiled order, as when every queue was visited; a queue left out would do nothing. With a
+    // limit, from the origin where the last step stopped (`resumeAt`), then round.
     due.sort((a, b) => a - b);
+    if (resumeAt > 0) {
+      const from = due.findIndex((idx) => idx >= resumeAt);
+      if (from > 0) due.push(...due.splice(0, from));
+    }
+    resumeAt = -1;
+    let budget = limit;
     for (let d = 0; d < due.length; d++) {
       const idx = due[d]!;
       if (d && due[d - 1] === idx) continue;
+      if (budget <= 0) {
+        // The limit is spent: this origin and the rest are due again next step, from here.
+        if (resumeAt < 0) resumeAt = idx;
+        awake.push(idx);
+        continue;
+      }
       const queue = queues[idx]!;
       if (!queue.length) continue;
       let available = ready[idx]!;
@@ -288,6 +306,8 @@ export function createConnectors(
         }
         const candidates = exits.map((idx) => compiled.connectors[idx]!).filter(usable);
         if (!candidates.length) break;
+        if (budget <= 0) break;
+        budget--;
         [queue[i], queue[candidate]] = [queue[candidate]!, queue[i]!];
         const id = queue[i]!;
         let waits = false;
@@ -324,6 +344,7 @@ export function createConnectors(
       head[idx] = i;
       wake[idx] =
         i < available ? 0 : available < queue.length ? queuedSince(queue[available]!) : Infinity;
+      if (budget <= 0 && i < available && resumeAt < 0) resumeAt = idx;
       if (wake[idx] === 0) awake.push(idx);
       else if (wake[idx]! < Infinity) pushWake({ t: wake[idx]!, idx });
     }

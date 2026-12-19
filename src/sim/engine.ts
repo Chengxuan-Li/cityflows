@@ -661,13 +661,17 @@ function createRun({
     // parking's own order (nearest first), without a route to each; routed as below only when
     // there is no route to it.
     const into = compiled.connectors[vehicles.destination[id]!];
+    // Track 2: as it departs, a car looks at a bounded number of facilities with room
+    // (`CellParams.departureFacilities`) and gives up routing after `CELLS_PARKING_FAILURES`.
+    const bounded = atDeparture && cellParams.departureFacilities > 0;
+    const maxFacilities = bounded ? cellParams.departureFacilities : Infinity;
     if (
       cells &&
       id < firstBus &&
       into &&
       cells.tiers.tier[compiled.lanes[into.lane]!.road] === CELL
     ) {
-      if (!parking.choose(id, timeS, () => true, atDeparture)) return undefined;
+      if (!parking.choose(id, timeS, () => true, atDeparture, maxFacilities)) return undefined;
       const result = routeFrom(id, lane, positionM);
       if (result.ok) return result;
     }
@@ -684,7 +688,8 @@ function createRun({
         id,
         timeS,
         (into) => {
-          if (guarded && rechoosing && failures >= CELLS_PARKING_FAILURES) return false;
+          if (guarded && (rechoosing || bounded) && failures >= CELLS_PARKING_FAILURES)
+            return false;
           vehicles.destination[id] = into;
           const result = routeFrom(id, lane, positionM);
           if (!result.ok) {
@@ -695,6 +700,7 @@ function createRun({
           return result.route.costS;
         },
         atDeparture,
+        maxFacilities,
       )
     )
       return undefined;
@@ -3836,13 +3842,13 @@ function createRun({
         ground?.step(timeS);
         giveWay?.update();
         lap?.(1);
-        persons.step(timeS);
+        persons.step(timeS, cellParams.departuresPerStep || Infinity);
         lap?.(2);
         walkers?.step(timeS);
         lap?.(3);
         buses?.enter(timeS);
         lap?.(4);
-        connectors.spawn(timeS, spawnGap, releaseTrip);
+        connectors.spawn(timeS, spawnGap, releaseTrip, cellParams.departuresPerStep || Infinity);
         originCourtesy.refresh(timeS);
         lap?.(5);
         rerouter.updateEdits(timeS, editChecked);

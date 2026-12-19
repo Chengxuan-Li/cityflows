@@ -752,39 +752,77 @@ export function createParking(
       b = compiled.parking[facility]!.centroid;
     return Math.hypot(a.x - b.x, a.y - b.y);
   };
-  const candidates = new Map<string, CompiledCity['parking']>();
-  const facilitiesFor = (id: number) => {
+  type Facility = CompiledCity['parking'][number];
+  // Track 2 (note 17): each destination's facilities in choice order (rank, then distance, then
+  // index), those within reach (ranks -1 to 2) sorted when first asked, those beyond the search
+  // radius (rank 3, by far the most) only when a search goes past the near ones: the same order as
+  // one sort of all, without sorting the region's parking for every destination.
+  const candidates = new Map<string, { near: Facility[]; far: Facility[]; farSorted: boolean }>();
+  /** Sorts `list` by its keys, then distance, then index (ranks and distances computed once). */
+  const sortedBy = (list: Facility[], rankOf: Int8Array, distanceOf: Float64Array) =>
+    Array.from(list.keys())
+      .sort(
+        (a, b) =>
+          rankOf[a]! - rankOf[b]! || distanceOf[a]! - distanceOf[b]! || list[a]!.idx - list[b]!.idx,
+      )
+      .map((i) => list[i]!);
+  function* facilitiesFor(id: number): Generator<Facility> {
     const destination = destinationPlace(id);
-    if (destination.kind === 'gateway') return [];
+    if (destination.kind === 'gateway') return;
     const streetFirst = destination.kind === 'residential' && small(id) && prefersStreet(id);
     const key = `${destination.idx}:${small(id)}:${streetFirst}`;
-    const cached = candidates.get(key);
-    if (cached) return cached;
-    const visit = !['residential', 'work', 'school'].includes(destination.kind);
-    const rank = (f: CompiledCity['parking'][number]) => {
-      // A lot serving the destination as its own car park comes first (lead, TASK-103 follow-up).
-      if (f.access !== 'public' && served[f.idx]?.has(destination.idx)) return -1;
-      const beyond = distance(id, f.idx) > params.parkingSearchRadiusM;
-      const visible = f.kind !== 'garage';
-      const ownGarage = f.kind === 'garage' && f.place === destination.idx;
-      if ((visit || streetFirst) && visible && !beyond) return 0;
-      if (ownGarage) return visit || streetFirst ? 1 : 0;
-      if (visible && !beyond) return 1;
-      return beyond ? 3 : 2;
-    };
-    const result = compiled.parking
-      .filter(
-        (f) =>
-          f.connectorsIn.length &&
-          (small(id) || f.kind === 'garage') &&
-          (serves(f, destination.idx) || f.access === 'public'),
-      )
-      .sort(
-        (a, b) => rank(a) - rank(b) || distance(id, a.idx) - distance(id, b.idx) || a.idx - b.idx,
+    let entry = candidates.get(key);
+    if (!entry) {
+      const visit = !['residential', 'work', 'school'].includes(destination.kind);
+      const rank = (f: Facility, distanceM: number) => {
+        // A lot serving the destination as its own car park comes first (lead, TASK-103 follow-up).
+        if (f.access !== 'public' && served[f.idx]?.has(destination.idx)) return -1;
+        const beyond = distanceM > params.parkingSearchRadiusM;
+        const visible = f.kind !== 'garage';
+        const ownGarage = f.kind === 'garage' && f.place === destination.idx;
+        if ((visit || streetFirst) && visible && !beyond) return 0;
+        if (ownGarage) return visit || streetFirst ? 1 : 0;
+        if (visible && !beyond) return 1;
+        return beyond ? 3 : 2;
+      };
+      const near: Facility[] = [];
+      const nearRank: number[] = [];
+      const nearDistance: number[] = [];
+      const far: Facility[] = [];
+      for (const f of compiled.parking) {
+        if (
+          !f.connectorsIn.length ||
+          !(small(id) || f.kind === 'garage') ||
+          !(serves(f, destination.idx) || f.access === 'public')
+        )
+          continue;
+        const distanceM = distance(id, f.idx);
+        const r = rank(f, distanceM);
+        if (r === 3) far.push(f);
+        else {
+          near.push(f);
+          nearRank.push(r);
+          nearDistance.push(distanceM);
+        }
+      }
+      entry = {
+        near: sortedBy(near, Int8Array.from(nearRank), Float64Array.from(nearDistance)),
+        far,
+        farSorted: false,
+      };
+      candidates.set(key, entry);
+    }
+    yield* entry.near;
+    if (!entry.farSorted) {
+      entry.far = sortedBy(
+        entry.far,
+        new Int8Array(entry.far.length),
+        Float64Array.from(entry.far, (f) => distance(id, f.idx)),
       );
-    candidates.set(key, result);
-    return result;
-  };
+      entry.farSorted = true;
+    }
+    yield* entry.far;
+  }
   function required(id: number) {
     const destination = destinationPlace(id);
     // Zero-demand legacy portals (including event gates) retain their admission semantics.
@@ -796,12 +834,14 @@ export function createParking(
   /** `atDeparture`: room now is only a forecast. When every admissible facility is full, the car
    * still heads for the first one in choice order that has slots at all; the entry check
    * rejects it if that one is still full on arrival (a home garage empties as its residents
-   * leave). */
+   * leave). `maxFacilities` (Track 2, `CellParams.departureFacilities`): a pass that needs room
+   * looks at most this many facilities with room. */
   function choose(
     id: number,
     timeS: number,
     accept: (connector: number) => boolean | number,
     atDeparture = false,
+    maxFacilities = Infinity,
   ) {
     clockS = timeS;
     release(id, timeS);
@@ -818,7 +858,8 @@ export function createParking(
       // legacy choice, rather than forecasting an occupied safe strip and cruising until it
       // empties. TASK-125: a choice with room claims its space (strip) or one place (garage, lot).
       for (const checkExit of requiresExit(id) ? [true, false] : [false])
-        for (const needRoom of checkExit || !(atDeparture || within) ? [true] : [true, false])
+        for (const needRoom of checkExit || !(atDeparture || within) ? [true] : [true, false]) {
+          let looked = 0;
           for (const f of facilitiesFor(id)) {
             if (within !== null && withinHome(f) !== within) continue;
             if (checkExit && distance(id, f.idx) > params.parkingSearchRadiusM) continue;
@@ -834,6 +875,7 @@ export function createParking(
             )
               continue;
             if (checkExit && !departure(nextTrip[id]!).facilities[f.idx]) continue;
+            if (needRoom && ++looked > maxFacilities) break;
             let selected = -1;
             let bestCostS = Infinity;
             for (const connector of f.kind === 'roadside'
@@ -903,6 +945,7 @@ export function createParking(
             if (!serves(f, destinationPlace(id).idx)) searching[id] = 1;
             return true;
           }
+        }
     }
     if (searching[id] && !Number.isNaN(searchStart[id])) searchTime[id] = timeS - searchStart[id]!;
     return false;
@@ -910,7 +953,7 @@ export function createParking(
   /** Why a car going home looks beyond the radius: nothing there admits it at all, or each
    * facility there is full or claimed, or has room the car cannot reach. */
   function beyondReason(id: number, within: (f: CompiledCity['parking'][number]) => boolean) {
-    const near = facilitiesFor(id).filter(within);
+    const near = [...facilitiesFor(id)].filter(within);
     if (!near.length) return 'no facility within the radius';
     const room = near.some(
       (f) =>

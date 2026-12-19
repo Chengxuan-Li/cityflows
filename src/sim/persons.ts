@@ -1067,9 +1067,14 @@ export function createPersons(
     ready: (id: number) => !managed[id] || !!ready[id],
     /** TASK-230: whether trip `id` still drives (its mode is 'car'). */
     drives: (id: number) => driving[id] === 1,
-    step(timeS: number) {
+    /** `limit` (Track 2): at most this many trips start in the step, the rest in the next. */
+    step(timeS: number, limit = Infinity) {
       nowS = timeS;
-      while (next < ids.length && trips[ids[next]!]!.departS <= timeS + 1e-9)
+      for (
+        let started = 0;
+        started < limit && next < ids.length && trips[ids[next]!]!.departS <= timeS + 1e-9;
+        started++
+      )
         start(ids[next++]!, timeS);
       for (const [id, fallback] of fallbackWalks)
         if (timeS + 1e-9 >= fallback.endS) {
