@@ -612,6 +612,9 @@ if (out)
       xj: Array.from(xj),
       medianXj,
       peak: Array.from(peak),
+      // The fit references' through cars over the cars held, by cell: the engine counts a cell's
+      // records, the through cars, so its supply takes xj times this (note 12.8).
+      throughShare: Array.from(throughShare),
       waitingBins: Array.from(waitingBins),
       storage: Array.from(storage),
       results,

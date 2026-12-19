@@ -1050,6 +1050,41 @@ step 2's rates) with the supply added; 110 cells take the median xj, 0.388.
 1,350 cars stay for 3 h; with 0.05 the cells hold 1,287, 924 and 0 at 30, 60 and 90 minutes, and every
 car leaves by its own way.
 
+### 12.8 Track 1, step 3: all coarse, 130 %, seed 3, with spillback (2026-12-19)
+
+Run 2 of the plan's ledger: `coarse-spill-d130-s3`, at 525cf612, `{"spillback":true}`,
+`cells-calibration-spill.json`, timers on, otherwise as `coarse-d-d130-s3` (12.6). Against
+`ref-d130-s3`, with coarse-d (B, no spillback) for comparison:
+
+| | reference | coarse-d | spillback |
+|---|---|---|---|
+| completed by 09:00 | 40,139 | 45,108 (+12.4 %) | 43,056 (+2,917, +7.3 %) |
+| travel time, mean | 1,345.6 s | 1,389.0 s | 1,409.2 s |
+| vehicle-hours to 09:00 | 25,043 | 23,208 | 24,064 (-3.9 %) |
+| ten jammed cells, held, last quarter | 3,078 | 2,990 | 2,755 |
+| of them within 30 % | | 0 of 10 | 3 of 10 |
+
+By cell, last quarter, run / reference: 90 714 / 540 (+32 %), 47 287 / 397 (-28 %), 17 519 / 383
+(+36 %), 18 231 / 304 (-24 %), 37 412 / 230 (+79 %), 39 299 / 272 (+10 %), 126 70 / 424 (-83 %), 48
+86 / 167 (-49 %), 9 85 / 209 (-59 %), 50 51 / 151 (-66 %). Spillback moves cell 90 from twice the
+reference to a third over and fills 47 and 18 to within 30 %; 126, 48, 9 and 50 stay nearly empty
+and 37 and 17 too full. **Both targets missed: +7.3 % (target within 5 %), 3 of 10 cells (target 7).**
+
+No lasting lock-up: records waiting at their exits peak at 1,665 (08:45) and fall to 1,444 at 09:00
+while the records fall from 14,446 (08:30) to 9,969; 7 cars were respawned as gridlocked (coarse-d
+none). Speed: x10.95 at the slowest 5 minutes (07:45 to 07:50), x13.9 at 08:00; phases at 09:00 in
+ms per simulated second: queue tier 5.95, cells 4.14, lanes 3.24, signals 3.1, persons 2.66, spawn 2.55.
+
+Where the extra trips are (`bench/cells-missing.ts`): they end in cells 69 and 82, which take in
+more than the reference (trips ending in 69, 371 to 429 a quarter after 07:45 against about 300; in
+82, 223 to 244 against 107 to 168). The coarse cells hold 3,397 fewer at 09:00 than the reference
+(the corridor 410 more), the largest gaps 60 566, 79 476, 72 456, 126 405, 78 395, 91 315, 67 298, 81 285:
+the cells upstream of 82 and 69, most with free ways out. The supply cannot hold those: their cars
+leave as fast as their slowdown lets them. One correction fitted on seeds 1 and 2 alone was checked
+and not run: the engine's fill is its records, the through cars, and the fit's the cars held, but
+the through share is 0.976 at the median (0.90 at the 10th percentile), a change in xj of about 3 %.
+No correction was made (decision log); the spillback version stays for steps 4 and 5.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,

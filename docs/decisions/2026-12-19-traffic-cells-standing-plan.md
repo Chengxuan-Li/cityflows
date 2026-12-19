@@ -89,6 +89,11 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   calibrations stay as they are. A cell's own cars (from its own roads, departures) take no supply, as fitted.
 - 2026-12-19, Track 1: a cell's intake bank starts empty and holds at most `exitBurstS` of supply but always one car,
   so a cell with a small supply still takes a car now and then; the safer choice of the two (no burst at the start).
+- 2026-12-19, Track 1, step 3 (+7.3 %, the 5-10 % band): no correction and no rerun. The one candidate fitted on seeds
+  1 and 2 alone, counting the supply's fill in records as the engine does (xj times the through share), moves xj by
+  about 3 % (share median 0.976); the rest of the gap is cars too few in cells upstream of 69 and 82 with free ways
+  out (60, 79, 72, 78, 67, 81), a slowdown error the supply does not reach, and a slowdown refit is the kind 12.5
+  rejected. Skipping keeps the run budget and avoids tuning toward seed 3; the spillback version stays (note 12.8).
 
 ## Run ledger
 
@@ -97,4 +102,4 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
 | # | kind | demand, seed | purpose | branch and commit | result |
 |---|---|---|---|---|---|
 | 1 | full detail | 130 %, seed 4 | Track 1 step 1: the new reference, not looked at until step 5 | the engine of ref-d130-s1..3 (snapshot f2fb7260, `out/phase2/refcode4`), same options | done 2026-12-19, 11:48 to 12:26, exit 0 (restarted after a load error, see the log); not looked at until step 5 |
-| 2 | all coarse | 130 %, seed 3 | Track 1 step 3: spillback on (`{"spillback":true}`), `cells-calibration-spill.json`, timers on; `coarse-spill-d130-s3` | `claude/traffic-cells-s2` d54948c0 | started 2026-12-19 |
+| 2 | all coarse | 130 %, seed 3 | Track 1 step 3: spillback on (`{"spillback":true}`), `cells-calibration-spill.json`, timers on; `coarse-spill-d130-s3` | `claude/traffic-cells-s2` 525cf612 | 12:41 to 12:50; completed 43,056 against 40,139 (+2,917, +7.3 %); jammed cells 3 of 10 within 30 %; no lasting lock-up (7 cars respawned as gridlocked) |
