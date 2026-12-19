@@ -1893,11 +1893,11 @@ the heap can be read (`editWorkerFits`).
 **The region edits on the page, and its renderer dies there too.** Phase 5's closure (r:2828 closed
 to all) on the region, on the page: the renderer was lost about 100 s after the commit, with the
 cells on, on cc41bda3 (before Track 4) and on this branch, just after the page came back (its clock
-had moved on 90 s); with the cells off on this branch, 110 s after it. Phase 5 committed the same closure in
-115 s with the cells on, on an earlier branch. One of eight opens of the region on this branch also lost
-its renderer during the open, before any edit; step 1's walk worker shares the same heap while the
-page builds up to 3.3 GB, which may be why. These are the heap's limits, not new failures of the edit
-path, but they mean the region cannot be edited in Chrome as it is.
+had moved on 90 s); with the cells off on this branch, 110 s after it. Phase 5 committed the same
+closure in 115 s with the cells on, on an earlier branch. One of eight opens of the region on this
+branch also lost its renderer during the open, before any edit; step 1's walk worker shares the
+same heap while the page builds up to 3.3 GB, which may be why. These are the heap's limits, not new
+failures of the edit path, but they mean the region cannot be edited in Chrome as it is.
 
 **What would meet the region's target** (on the owner's list, not started): a page heap under about
 1.8 GB, for instance the largest structures moved into ArrayBuffers, which do not count against the
@@ -1924,8 +1924,9 @@ every edit, and `createCellRecompiler` does not apply to an edit that adds roads
 - `src/ui/store.ts`: an edit awaits the worker with the page free (`editInWorker`): the map draws and
   pulls snapshots, a walk detail move under way is dropped. `src/ui/map-view.tsx`: the 2D map after such
   an edit is drawn a slice a frame (`cityflows:edit-map`).
-- `src/ui/store.test.ts`: the fake worker runs the walk and edit workers' own code; step 1's walk worker
-  had never answered it, so a test there timed out.
+- `src/ui/store.test.ts`, `tests/sim/focus-store.test.ts`: the fake workers run the walk worker's
+  (and the edit worker's) own code; step 1's walk worker had never answered them, so a test in each
+  timed out.
 
 **Edits in the browser** (test-mode build, local server, headless GPU Chromium; a residential road in
 the place's far half closed to all; one run each):
@@ -1950,4 +1951,6 @@ city with its lane index, nodes' extras, signal programs and crossing cache, and
 deep-equal to the page's after each step. Each facility's `source` is the city's own object, and the
 engine's city is deep-equal to `simView` of the page's. `src/ui/store.test.ts`: an edit and its undo
 in the store go through the worker and patch the engine with `patchFrom`, and the gate's
-thresholds. The six hash places identical (15.7's values; the engine is untouched but for the two requests).
+thresholds. The six hash places identical (15.7's values; the engine is untouched but for the two
+requests). `npm run check`: typecheck, lint and format pass; tests 3,414 passed, 2 failed (the known
+T523 grid5x5 and town), 5 skipped; `npm run build` passes.
