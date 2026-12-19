@@ -98,5 +98,7 @@ cartoon, and be ready for more styles later. The style switches live, while a si
 - While All white is on, every drawn style also takes the white model's even light in place of its own
   shading (owner, 2026-12-19), so colours on it read alike on every face; outlines, sky, frame and night
   stay the style's. The model city's high-range light is raised to match under its filmic curve.
+- Standard with All white draws the model city's geometry in white (owner, 2026-12-19): its guessed
+  roofs, roof props, crowns, groves, shrubs, ground cover and pitches, without rooftop signs.
 - The data overlays draw through the style rather than over it: each is a vertex-coloured mesh the style
   shades with its plain code, as the building, road or marking it colours.

@@ -1,8 +1,11 @@
+import { parkingColor } from '../render/parking';
+
 /**
- * Plan v2, step 7: the parking overlay's counts, TAKEN/TOTAL, as small interface chips over the 3D
- * canvas at each garage and lot (roadside spaces are too many to count one by one). Every frame
- * they follow their facilities; where two would overlap, the larger facility keeps its chip, and
- * none shows once a facility is too far off to tell apart.
+ * Plan v2, step 7: the parking overlay, one interface chip over the 3D canvas at each garage and
+ * lot (roadside spaces are too many to count one by one): a P icon whose ground is how full it is
+ * (render/parking.ts `parkingColor`, green to red), then TAKEN/TOTAL, in one box (owner,
+ * 2026-12-19). Every frame they follow their facilities; where two would overlap, the larger
+ * facility keeps its chip, and none shows once a facility is too far off to tell apart.
  */
 
 export interface ParkingSpot {
@@ -20,8 +23,10 @@ export const parkingChipRules = {
   minMpp: 0.6,
   fullSpaces: 1000,
   charPx: 6.2,
+  /** The P icon's square, and the text's padding beside it. */
+  iconPx: 16,
   padPx: 10,
-  heightPx: 16,
+  heightPx: 18,
   gapPx: 4,
 };
 
@@ -33,41 +38,44 @@ export function parkingChipsAt(
   spots: readonly ParkingSpot[],
   counts: ArrayLike<number> | null,
   toScreen: ToScreen,
-): { text: string; at: { x: number; y: number } | null }[] {
-  const { charPx, padPx, heightPx, gapPx, maxMpp, minMpp, fullSpaces } = parkingChipRules;
-  const taken: [number, number, number, number][] = [];
+): { text: string; fill: string; at: { x: number; y: number } | null }[] {
+  const { charPx, iconPx, padPx, heightPx, gapPx, maxMpp, minMpp, fullSpaces } = parkingChipRules;
+  const placed: [number, number, number, number][] = [];
   return spots.map((spot) => {
-    const text = `${Math.min(counts?.[spot.idx] ?? 0, spot.capacity)}/${spot.capacity}`;
+    const taken = Math.min(counts?.[spot.idx] ?? 0, spot.capacity);
+    const text = `${taken}/${spot.capacity}`;
+    const fill = `#${parkingColor(taken, spot.capacity).toString(16).padStart(6, '0')}`;
     const at = toScreen(spot);
     const east = at && toScreen({ ...spot, x: spot.x + 10 });
     const mpp =
       at && east ? 10 / Math.max(1e-6, Math.hypot(east.x - at.x, east.y - at.y)) : Infinity;
     const reach = minMpp + (maxMpp - minMpp) * Math.min(1, spot.capacity / fullSpaces);
-    if (!at || mpp > reach) return { text, at: null };
-    const half = (text.length * charPx + padPx) / 2;
+    if (!at || mpp > reach) return { text, fill, at: null };
+    const half = (iconPx + text.length * charPx + padPx) / 2;
     const box: [number, number, number, number] = [
       at.x - half,
       at.y - heightPx / 2,
       at.x + half,
       at.y + heightPx / 2,
     ];
-    const clash = taken.some(
+    const clash = placed.some(
       (b) =>
         box[0] < b[2] + gapPx &&
         b[0] < box[2] + gapPx &&
         box[1] < b[3] + gapPx &&
         b[1] < box[3] + gapPx,
     );
-    if (clash) return { text, at: null };
-    taken.push(box);
-    return { text, at };
+    if (clash) return { text, fill, at: null };
+    placed.push(box);
+    return { text, fill, at };
   });
 }
 
 export class ParkingChips {
   private spots: readonly ParkingSpot[] = [];
-  private elements: HTMLElement[] = [];
+  private items: { element: HTMLElement; icon: HTMLElement; count: HTMLElement }[] = [];
   private texts: string[] = [];
+  private fills: string[] = [];
 
   constructor(private readonly root: HTMLElement) {}
 
@@ -75,9 +83,10 @@ export class ParkingChips {
   update(spots: readonly ParkingSpot[], counts: ArrayLike<number> | null, toScreen: ToScreen) {
     if (spots !== this.spots) this.build(spots);
     let shown = 0;
-    parkingChipsAt(spots, counts, toScreen).forEach(({ text, at }, i) => {
-      const element = this.elements[i]!;
-      if (text !== this.texts[i]) element.textContent = this.texts[i] = text;
+    parkingChipsAt(spots, counts, toScreen).forEach(({ text, fill, at }, i) => {
+      const { element, icon, count } = this.items[i]!;
+      if (text !== this.texts[i]) count.textContent = this.texts[i] = text;
+      if (fill !== this.fills[i]) icon.style.background = this.fills[i] = fill;
       element.hidden = !at;
       if (at) {
         shown++;
@@ -97,12 +106,20 @@ export class ParkingChips {
     this.spots = spots;
     this.root.replaceChildren();
     this.texts = spots.map(() => '');
-    this.elements = spots.map(() => {
+    this.fills = spots.map(() => '');
+    this.items = spots.map(() => {
       const element = document.createElement('span');
       element.className = 'map-parking-chip';
       element.hidden = true;
+      const icon = document.createElement('span');
+      icon.className = 'map-parking-icon';
+      icon.textContent = 'P';
+      icon.setAttribute('aria-hidden', 'true');
+      const count = document.createElement('span');
+      count.className = 'map-parking-count';
+      element.append(icon, count);
       this.root.append(element);
-      return element;
+      return { element, icon, count };
     });
   }
 }

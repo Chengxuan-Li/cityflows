@@ -262,7 +262,6 @@ export class Scene3D {
   private railVisible = true;
   /** Plan v2 step 7: the data overlays drawn in the scene. */
   private readonly overlays = new Overlays3D();
-  private parkingOverlay = false;
   /** The garages and lots of the shown city, for the parking overlay's counts. */
   parkingSpots: readonly { idx: number; x: number; y: number; h: number; capacity: number }[] = [];
   /** Plan v2 step 4: the dashed edge of a polygon import. */
@@ -1858,8 +1857,6 @@ export class Scene3D {
     this.invalidate();
   }
   setParkingVisible(visible: boolean) {
-    // Plan v2 step 7: the parking overlay shows the car parks' occupancy too.
-    visible ||= this.parkingOverlay;
     if (visible !== this.parkingVisible) this.invalidate();
     this.parkingVisible = visible;
     if (this.parking) this.parking.group.visible = visible;
@@ -2000,7 +1997,6 @@ export class Scene3D {
   }) {
     const drawn = this.overlays.setShown(layers);
     const refs = this.labels.setAirportRefs(layers.airportOverlay);
-    this.parkingOverlay = layers.parkingOverlay;
     if (drawn || refs) {
       this.invalidate();
       this.updateOverlayDataset();

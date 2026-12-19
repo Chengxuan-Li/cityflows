@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { CityGeometry } from '../render/types';
 import { buildingUse, colourOfUse, speedColour, speedStops } from '../render/overlays';
 import { airportRefs } from './map-icons';
-import { buildingUseMesh, Overlays3D, speedMesh } from './overlays';
+import { Builder, buildingUseMesh, Overlays3D, ribbon, speedMesh } from './overlays';
 import type { CompiledCity } from '../network';
 
 const square = (x: number, side: number) => [
@@ -66,6 +66,34 @@ describe('overlay meshes', () => {
     const tint = geometry.getAttribute('color');
     expect(tint.getX(0)).toBeCloseTo(new Color(colourOfUse('religious')).r);
     expect(geometry.getAttribute('position').getY(0)).toBe(12);
+  });
+});
+
+describe('bus line ribbons', () => {
+  it('stay in one piece round a corner, mitred, and follow the surface along long spans', () => {
+    const b = new Builder();
+    // East 8 m, then north 8 m: two spans of 4 m each way.
+    const path = [
+      { x: 0, y: 0 },
+      { x: 8, y: 0 },
+      { x: 8, y: 8 },
+    ];
+    ribbon(path, 1, (p) => p.x / 10, [1, 0, 0, 1], b);
+    const g = b.build().getAttribute('position');
+    // Four quads, two triangles each.
+    expect(g.count).toBe(4 * 6);
+    const key = (k: number) => `${g.getX(k).toFixed(3)},${g.getZ(k).toFixed(3)}`;
+    // Each quad starts where the one before ended: no gap at the corner or along the way.
+    for (let q = 1; q < 4; q++) {
+      expect(key(q * 6)).toBe(key((q - 1) * 6 + 2));
+      expect(key(q * 6 + 1)).toBe(key((q - 1) * 6 + 5));
+    }
+    // The corner's outer point is mitred: sqrt(2) times the half width from the path.
+    const corner = [key(2 * 6), key(2 * 6 + 1)].map((k) => k.split(',').map(Number));
+    const far = Math.max(...corner.map(([x, z]) => Math.hypot(x! - 8, z!)));
+    expect(far).toBeCloseTo(Math.SQRT2);
+    // A point halfway along the first span takes the surface's height there.
+    expect(g.getY(2)).toBeCloseTo(0.4);
   });
 });
 

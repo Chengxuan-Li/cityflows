@@ -3418,17 +3418,35 @@ a.menu-item:hover {
   position: absolute;
   top: 0;
   left: 0;
-  margin: -8px 0 0 0;
-  padding: 0 5px;
-  height: 16px;
+  display: flex;
+  align-items: stretch;
+  margin: -9px 0 0 0;
+  height: 18px;
   box-sizing: border-box;
   border: 1px solid var(--ui-border-subtle);
   color: var(--ui-text-primary);
   background: var(--ui-scrim);
-  font: 600 9.5px/14px var(--font-mono);
+  font: 600 9.5px/16px var(--font-mono);
   letter-spacing: 0.04em;
   white-space: nowrap;
   translate: -50% 0;
+}
+
+.map-parking-chip[hidden] {
+  display: none;
+}
+
+/* The P on a ground as full as the facility: green when empty, through amber, red when full. */
+.map-parking-icon {
+  width: 16px;
+  color: #fff;
+  font: 700 10px/16px var(--font-sans);
+  text-align: center;
+  text-shadow: 0 0 2px rgb(0 0 0 / 35%);
+}
+
+.map-parking-count {
+  padding: 0 5px;
 }
 
 /* Plan v2 step 7: the key to the overlays that are on, beside the map's notices. */

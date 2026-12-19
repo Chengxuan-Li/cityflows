@@ -99,7 +99,7 @@ export function roadSurfaceHeights(city: CompiledCity, heights: Heights) {
 }
 
 /** Accumulates triangles with a colour per vertex. */
-class Builder {
+export class Builder {
   readonly position: number[] = [];
   readonly normal: number[] = [];
   readonly colour: number[] = [];
@@ -149,36 +149,80 @@ export function speedMesh(city: CompiledCity, surfaceAt: (p: Vec2) => number) {
   return { geometry: b.build(), ranges };
 }
 
-/** The bus lines as ribbons along their streets, lines that share a street side by side. */
+/** A ribbon `halfM` either side of `path`, in one piece: each corner mitred (the miter capped at
+ * `maxMiter` times the half width), long spans cut every `stepM` so the ribbon follows the surface
+ * across a junction, and every point lifted to `heightAt`. */
+export function ribbon(
+  path: readonly Vec2[],
+  halfM: number,
+  heightAt: (p: Vec2) => number,
+  colour: readonly number[],
+  b: Builder,
+  stepM = 4,
+  maxMiter = 3,
+) {
+  // Points closer than 5 cm are one.
+  const pts: Vec2[] = [];
+  for (const p of path) {
+    const q = pts.at(-1);
+    if (!q || Math.hypot(p.x - q.x, p.y - q.y) > 0.05) pts.push(p);
+  }
+  if (pts.length < 2) return;
+  const dense: Vec2[] = [pts[0]!];
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1]!,
+      c = pts[i]!;
+    const n = Math.ceil(Math.hypot(c.x - a.x, c.y - a.y) / stepM);
+    for (let k = 1; k <= n; k++)
+      dense.push({ x: a.x + ((c.x - a.x) * k) / n, y: a.y + ((c.y - a.y) * k) / n });
+  }
+  const normalOf = (a: Vec2, c: Vec2) => {
+    const len = Math.hypot(c.x - a.x, c.y - a.y);
+    return { x: -(c.y - a.y) / len, y: (c.x - a.x) / len };
+  };
+  const sides = dense.map((p, i) => {
+    const before = i > 0 ? normalOf(dense[i - 1]!, p) : undefined;
+    const after = i + 1 < dense.length ? normalOf(p, dense[i + 1]!) : undefined;
+    const n1 = before ?? after!,
+      n2 = after ?? before!;
+    let mx = n1.x + n2.x,
+      my = n1.y + n2.y;
+    const ml = Math.hypot(mx, my);
+    // A full turn back: square across the end rather than a spike.
+    if (ml < 1e-6) {
+      mx = n1.x;
+      my = n1.y;
+    } else {
+      mx /= ml;
+      my /= ml;
+    }
+    const scale = halfM / Math.max(mx * n1.x + my * n1.y, 1 / maxMiter);
+    const h = heightAt(p);
+    return {
+      left: [p.x + mx * scale, h, p.y + my * scale] as [number, number, number],
+      right: [p.x - mx * scale, h, p.y - my * scale] as [number, number, number],
+    };
+  });
+  for (let i = 0; i + 1 < sides.length; i++) {
+    const quad = [sides[i]!.left, sides[i]!.right, sides[i + 1]!.left, sides[i + 1]!.right];
+    for (const k of [0, 1, 2, 2, 1, 3]) b.vertex(...quad[k]!, [0, 1, 0], colour);
+  }
+}
+
+/** The bus lines as ribbons along their streets, each direction in one piece, lines that share a
+ * street side by side. */
 export function lineMesh(city: CompiledCity, source: CityGeometry, surfaceAt: (p: Vec2) => number) {
   const b = new Builder();
   const halfM = 1.2,
     spacingM = 2.6;
   for (const shape of busLineShapes(city, source)) {
     const [r, g, bl] = rgb(Number.parseInt(shape.color.slice(1), 16) || 0x1f5fa8);
-    const c = [r, g, bl, 1];
     // Each line its own way off the kerb lane's centre, towards the middle of the street.
-    const at = shape.points.map(({ pos, kerb, order }) => ({
+    const path = shape.points.map(({ pos, kerb, order }) => ({
       x: pos.x - kerb.x * order * spacingM,
       y: pos.y - kerb.y * order * spacingM,
     }));
-    for (let i = 0; i + 1 < at.length; i++) {
-      const p = at[i]!,
-        q = at[i + 1]!;
-      const len = Math.hypot(q.x - p.x, q.y - p.y);
-      if (len < 0.05) continue;
-      const nx = (-(q.y - p.y) / len) * halfM,
-        ny = ((q.x - p.x) / len) * halfM;
-      const hp = surfaceAt(p) + 0.3,
-        hq = surfaceAt(q) + 0.3;
-      const quad: [number, number, number][] = [
-        [p.x + nx, hp, p.y + ny],
-        [p.x - nx, hp, p.y - ny],
-        [q.x + nx, hq, q.y + ny],
-        [q.x - nx, hq, q.y - ny],
-      ];
-      for (const k of [0, 1, 2, 2, 1, 3]) b.vertex(...quad[k]!, [0, 1, 0], c);
-    }
+    ribbon(path, halfM, (p) => surfaceAt(p) + 0.3, [r, g, bl, 1], b);
   }
   return b.build();
 }

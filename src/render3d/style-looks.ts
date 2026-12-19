@@ -2241,6 +2241,19 @@ export const looks: Record<DrawnStyle, Look> = {
     emissive: 1.0,
     stations: 'furniture',
     lots: 'walk',
+    // The model city's geometry (owner, 2026-12-19): its smooth facades, guessed roofs, roof props,
+    // puffy crowns, groves, shrubs, ground cover and pitches, all drawn white. No rooftop signs.
+    smoothFacades: true,
+    extras: {
+      roofs: true,
+      signs: false,
+      plants: true,
+      crowns: true,
+      guessedRoofs: true,
+      pitches: true,
+      groundCover: true,
+      groves: true,
+    },
     frame: {
       outline: 0.35,
       haze: false,

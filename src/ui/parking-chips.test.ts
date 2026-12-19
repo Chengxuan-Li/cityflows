@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parkingColor } from '../render/parking';
 import { parkingChipsAt, type ParkingSpot } from './parking-chips';
 
 const spot = (idx: number, x: number, capacity: number): ParkingSpot => ({
@@ -18,6 +19,11 @@ describe('parking chips', () => {
     const near = parkingChipsAt(spots, counts, view(0.5));
     expect(near.map((c) => c.text)).toEqual(['300/1200', '40/40']);
     expect(near.every((c) => c.at)).toBe(true);
+    // The icon's ground: green for a quarter full, red for full.
+    expect(near.map((c) => c.fill)).toEqual([
+      `#${parkingColor(300, 1200).toString(16).padStart(6, '0')}`,
+      `#${parkingColor(1, 1).toString(16).padStart(6, '0')}`,
+    ]);
     const far = parkingChipsAt(spots, counts, view(2));
     expect(far.map((c) => Boolean(c.at))).toEqual([true, false]);
     expect(parkingChipsAt(spots, counts, view(4)).some((c) => c.at)).toBe(false);
