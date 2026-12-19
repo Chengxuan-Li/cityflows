@@ -103,6 +103,30 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   checked deep-equal on seven) and the crossing placements the compile cached before it simplified the
   junction outlines: without them the region's graph differed in 131 links. A missing field would read
   as undefined, so the deep-equal test on the region is the guard (note section 18).
+- 2026-12-19, Track 4: "does not block the page" is read as no task on the page's thread over 200 ms
+  while an edit runs (a long-task observer, in the test-mode build), and the clock shown on the page
+  moving.
+- 2026-12-19, Track 4: an edit's patch and compile run on a copy of the city in a worker, not on the
+  page. Any place may get one (the heap permitting, below): an edit's compile blocked the page for
+  1.4 to 1.6 s in Lübeck and Munich, and no bundled place but the region opens with a walk detail.
+  The copy is sent in pieces (1000 entries each, about 30 ms of sending before the page yields).
+- 2026-12-19, Track 4: the edit is not made cheaper. The street's patch is four whole-city compiles
+  (`relocateConnectors`, before and after, for each of the batch's two roads: 115 of 132 s). Compiling
+  the copy's "before" ahead would save one of the four, but it costs a whole compile after every edit
+  and a second compiled city in the worker's memory. `createCellRecompiler` is not wired: phase 5
+  measured 39–44 s against 44–51 s, and a new street adds nodes and roads, so it compiles whole. Both
+  are left out.
+- 2026-12-19, Track 4 (accepted by the coordinator): in Chrome a page and its dedicated or shared
+  workers share one JS heap, `jsHeapSizeLimit` 3,760 MB whatever `--max-old-space-size` says, and a
+  renderer that runs out dies whole. Tested on a blank page: a worker alone passed its test's cap;
+  beside a page holding 1.7 GB, it died at about 60 % of that, and the page with it. On the region
+  (page 3.3 to 3.7 GB) the edit worker killed the renderer mid-edit, for the street and for phase 5's
+  closure. The edit worker therefore starts only while the page uses under half the heap, and only
+  where the heap can be read; the region edits on the page as before. What would meet the region
+  target goes on the owner's list: a page heap under about 1.8 GB (large structures in ArrayBuffers,
+  outside the cap), or the compile sliced into frames on the page.
+- 2026-12-19, Track 4: after an edit made in the edit worker the 2D map is drawn again a slice a
+  frame, its progress shown (as on the switch to 2D) once it takes more than one. As with `setCity` before, the old map is cleared first.
 
 ## Run ledger
 

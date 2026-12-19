@@ -2035,9 +2035,19 @@ interface Editor {
   apply(command: Command): CommitResult;
   undo(): CommitResult | null;
   redo(): CommitResult | null;
+  // Traffic cells, Track 4: the same, the patch and the compile made by `work`.
+  applyWith(command: Command, work: EditorWork): Promise<CommitResult>;
+  undoWith(work: EditorWork): Promise<CommitResult | null>;
+  redoWith(work: EditorWork): Promise<CommitResult | null>;
+  onChange(listener: (patch: Patch, version: number) => void): () => void;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly history: readonly HistoryEntry[];
+}
+
+interface EditorWork {
+  patch(command: Command): Promise<CommandPatch>; // dispatch(city, command)
+  compile(patch: Patch, candidate: City, options: CompileOptions): Promise<CompileResult>;
 }
 ```
 
@@ -4182,6 +4192,8 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'editPort'; port: MessagePort }         // Track 4: an edit worker's channel
+  | { id: number; type: 'patchFrom'; key: number }              // Track 4: 'patch' with the city sent on it
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] } // TASK-489
   | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
@@ -5256,6 +5268,27 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   page schedules the trips and, its `preview` marked `walkPending`, the map places the trees and
   street furniture (`placeDetails`, which reads no walk graph; the 3D build takes them from its
   cache). A place without a walk detail compiles its walk graph on the page as before.
+- Traffic cells, Track 4: an edit runs in a worker where the page's heap has room for it. The editor's
+  `apply`, `undo` and `redo` are step generators; `applyWith`, `undoWith` and `redoWith` hand
+  the command's patch (`dispatch`) and the compile to an `EditorWork`, and `onChange` reports each
+  new city as the patch it took. The session's edit worker (`src/ui/edit-worker.ts`,
+  `edit-wire.ts`, page side `edit-client.ts`) holds a copy of the editor's city, sent in pieces
+  (`chunks.ts`: arrays and records cut into runs of 1000, the page yielding every 30 ms) and then
+  followed patch by patch. It answers `patch` with `dispatch` on the copy; for `compile` it applies
+  the patch to the copy and compiles. The compiled city goes back in pieces, with the nodes'
+  `nodeExtras`, the lane index's buffer, the signal programs (`signalProgramsOf`) and the crossing
+  cache (`crossingCacheOf`), which the page restores for its own candidate city. Each facility's
+  `source` is the page's own object. The engine's view of the city (`simView`) goes straight from
+  the edit worker to the engine worker over a `MessageChannel` (`editPort`). The page then asks
+  for the patch by key (`patchFrom`); the engine worker answers requests after it in order, once
+  that city is in, and keeps only the latest city it was sent. While the edit runs the store is busy
+  (`editInWorker`): the map keeps drawing and pulling snapshots, and a walk detail move under way
+  is dropped. The 2D map is then drawn again a slice a frame. The result equals the page's
+  (`src/ui/edit-wire.test.ts`, `src/ui/store.test.ts`). In Chrome a page and its workers share one
+  JS heap (`jsHeapSizeLimit`, 3,760 MB), and a renderer that runs out dies whole; the session starts
+  its edit worker only while the page uses under half of it (`edit-client.ts` `editWorkerFits`), and
+  only where the heap can be read. Otherwise, the region included (3.3 to 3.7 GB), edits run on the
+  page as before.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

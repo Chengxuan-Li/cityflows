@@ -1872,3 +1872,82 @@ the region's windows w3-3 and w1-2, and in `tests/network/walk-wire.test.ts` (gr
 without a walk detail). The six hash places identical (15.7's values). A missing field would read as
 undefined; a walk compile that comes to read one is caught by the region's deep-equal, which is not in
 `npm run check` (it takes 2 minutes).
+
+### 18.2 Step 2: an edit off the page
+
+**Target and result.** No task on the page's thread over 200 ms while an edit runs (a long-task
+observer in the test-mode build), the clock live, and the edit's result as today's. In the full region:
+not met, and not reachable with a worker, because of the heap (below); the region edits on the page as
+before. In a place whose heap has room, such as Lübeck or Munich, the edit's patch and compile now run
+in a worker: the page stays live, but one or two tasks of 230 to 460 ms remain (below).
+
+**The heap.** In Chrome a page and its workers, dedicated or shared, share one JS heap:
+`jsHeapSizeLimit` is 3,760 MB whatever `--max-old-space-size` says, and a renderer that runs out dies
+whole, page included. On a blank page a worker alone passed its test's cap; beside a page holding
+1.7 GB, it died at about 60 % of that and took the page with it. The region's page uses 3.3 to 3.7 GB
+after it opens, so a worker's copy of its city and a compile do not fit: the first version (a worker
+for every place with a walk detail) lost the renderer 40 s into the street's edit and again in phase
+5's closure. The edit worker now starts only while the page uses under half its heap, and only where
+the heap can be read (`editWorkerFits`).
+
+**The region edits on the page, and its renderer dies there too.** Phase 5's closure (r:2828 closed
+to all) on the region, on the page: the renderer was lost about 100 s after the commit, with the
+cells on, on cc41bda3 (before Track 4) and on this branch, just after the page came back (its clock
+had moved on 90 s); with the cells off on this branch, 110 s after it. Phase 5 committed the same closure in
+115 s with the cells on, on an earlier branch. One of eight opens of the region on this branch also lost
+its renderer during the open, before any edit; step 1's walk worker shares the same heap while the
+page builds up to 3.3 GB, which may be why. These are the heap's limits, not new failures of the edit
+path, but they mean the region cannot be edited in Chrome as it is.
+
+**What would meet the region's target** (on the owner's list, not started): a page heap under about
+1.8 GB, for instance the largest structures moved into ArrayBuffers, which do not count against the
+3,760 MB; or the compile cut into steps that run a few milliseconds a frame on the page, as the walk
+detail's move already does.
+
+**The street's patch.** In node (16 GB heap), phase 5's street on the region (n:22699 to n:47261):
+`dispatch` 140 s, the whole `apply` 184 s. A profile of `dispatch`: 115.5 of 131.8 s in four
+whole-city `compileWays` (`relocateConnectors`, before and after, for each of the batch's two roads;
+one alone 33 to 38 s), 15.9 s in the garbage collector, the rest under 1 s. Not made cheaper (decision
+log): compiling the copy's "before" ahead saves one of four compiles at the cost of a whole compile after
+every edit, and `createCellRecompiler` does not apply to an edit that adds roads.
+
+**What changed.**
+- `src/editor/editor.ts`: `apply`, `undo` and `redo` are step generators, driven on the page as
+  before or with an `EditorWork` (`applyWith`, `undoWith`, `redoWith`) that makes the patch and the
+  compile elsewhere; `onChange` reports each new city as its patch.
+- `src/ui/edit-worker.ts`, `edit-wire.ts`, `edit-client.ts`, `chunks.ts`: the session's edit worker.
+  The page sends its city in pieces (the region's: 4,483 pieces, 173 MB, 1.7 s of writing in all, the
+  page yielding every 30 ms), then each change as its patch. The worker answers `dispatch` and compiles;
+  the compiled city comes back in pieces (the region's: 961, 421 MB) with what compile keeps beside it
+  (nodes' extras, signal programs, crossing cache), and its engine view goes straight to the engine's
+  worker over a channel (`editPort`, `patchFrom` in the host protocol).
+- `src/ui/store.ts`: an edit awaits the worker with the page free (`editInWorker`): the map draws and
+  pulls snapshots, a walk detail move under way is dropped. `src/ui/map-view.tsx`: the 2D map after such
+  an edit is drawn a slice a frame (`cityflows:edit-map`).
+- `src/ui/store.test.ts`: the fake worker runs the walk and edit workers' own code; step 1's walk worker
+  had never answered it, so a test there timed out.
+
+**Edits in the browser** (test-mode build, local server, headless GPU Chromium; a residential road in
+the place's far half closed to all; one run each):
+
+| place | path | commit, s | apply, ms | map, ms | tasks over 200 ms, ms | clock |
+|---|---|---|---|---|---|---|
+| Lübeck | page (before) | 2.56 | 1,524 | in one task | 1,581, 1,359 | live |
+| Lübeck | worker | 2.69 | 1,763 | 1,615 in slices | 462 | live |
+| Munich | page (before) | 1.39 | 1,168 | in one task | 1,217, 1,097 | live |
+| Munich | worker, cells off | 1.51 | 1,370 | 1,225 in slices | 244, 228 | live |
+| Munich | worker, cells on | 1.50 | 1,357 | 1,219 in slices | 256, 243 | live |
+
+The tasks left are the 2D map's, not the edit's: a profile of Lübeck's (unminified build) puts the
+busy 2 s after the commit in `buildCity` (1.5 s, sliced), with single steps over 200 ms: the walk
+network's shapes (`redrawWalk` calls the one-shot `walkGeometry`, 411 ms, where the 3D build uses
+`walkGeometrySteps`) and the terrain (`drawTerrain`, 433 ms, mostly polygon clipping in one call).
+The switch to 2D builds the same steps. Cutting them finer is the next step for this target.
+
+**Checks.** `src/ui/edit-wire.test.ts`: on the town, plain and with a walk detail, a street drawn, a
+road closed, undo, redo and undo again, with every message a structured clone. The city, the compiled
+city with its lane index, nodes' extras, signal programs and crossing cache, and the history are
+deep-equal to the page's after each step. Each facility's `source` is the city's own object, and the
+engine's city is deep-equal to `simView` of the page's. `src/ui/store.test.ts`: an edit and its undo
+in the store go through the worker and patch the engine with `patchFrom`, and the gate's
+thresholds. The six hash places identical (15.7's values; the engine is untouched but for the two requests).
