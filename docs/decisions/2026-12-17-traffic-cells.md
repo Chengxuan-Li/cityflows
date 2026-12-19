@@ -1070,7 +1070,7 @@ By cell, last quarter, run / reference: 90 714 / 540 (+32 %), 47 287 / 397 (-28 
 reference to a third over and fills 47 and 18 to within 30 %; 126, 48, 9 and 50 stay nearly empty
 and 37 and 17 too full. **Both targets missed: +7.3 % (target within 5 %), 3 of 10 cells (target 7).**
 
-No lasting lock-up: records waiting at their exits peak at 1,665 (08:45) and fall to 1,444 at 09:00
+No lasting lock-up: records waiting at their exits peak at 1,801 and are 1,444 at 09:00
 while the records fall from 14,446 (08:30) to 9,969; 7 cars were respawned as gridlocked (coarse-d
 none). Speed: x10.95 at the slowest 5 minutes (07:45 to 07:50), x13.9 at 08:00; phases at 09:00 in
 ms per simulated second: queue tier 5.95, cells 4.14, lanes 3.24, signals 3.1, persons 2.66, spawn 2.55.
@@ -1084,6 +1084,18 @@ leave as fast as their slowdown lets them. One correction fitted on seeds 1 and 
 and not run: the engine's fill is its records, the through cars, and the fit's the cars held, but
 the through share is 0.976 at the median (0.90 at the 10th percentile), a change in xj of about 3 %.
 No correction was made (decision log); the spillback version stays for steps 4 and 5.
+
+### 12.9 Track 1, step 4: all coarse, 100 %, seed 3, with spillback (2026-12-19)
+
+Run 3: `coarse-spill-d100-s3`, at 9ea8815e, as 12.8 at 100 %. Against `ref-d100-s3`: completed by 09:00
+37,751 against 35,655 (+2,096, **+5.9 %, target within 3 % missed**); travel time 1,239.2 s against
+1,213.1; vehicle-hours to 09:00 15,420 against 16,059 (-4.0 %). The extra arrivals come after 07:45
+(+151 to +796 a quarter) and the trips on the road at 09:00 are 1,949 fewer, as at 130 %. The ten
+jammed cells (those of 130 %) in the last quarter, run / reference: 90 359 / 297 (+21 %), 47 86 / 279
+(-69 %), 17 332 / 304 (+9 %), 18 79 / 76 (+4 %), 37 205 / 209 (-2 %), 39 109 / 91 (+20 %), 126 44 / 74
+(-41 %), 48 49 / 50 (-2 %), 9 22 / 61 (-64 %), 50 32 / 38 (-16 %): **7 of 10 within 30 % (target
+met)**; all ten held 1,317 against 1,479. No lock-up: records waiting peak at 738 and fall after 08:30, none
+respawned. Speed x15.8 at the slowest 5 minutes (07:50 to 07:55), x18.9 at 08:00.
 
 ## 13. Phase 4 result (2026-12-17)
 
