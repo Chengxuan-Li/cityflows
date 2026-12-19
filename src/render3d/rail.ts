@@ -29,6 +29,7 @@ import { walkGeometry } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
 import { Floats } from './buffers';
+import { asMapped } from './mapped-source';
 import { surfaceTexture } from './vegetation';
 import type { Vec2 } from '../geo/vec2';
 import {
@@ -710,7 +711,7 @@ export function railPassages(
             ? heights.terrain.surfaceAt(p.x, p.y) - heights.terrain.groundAt(n.pos.x, n.pos.y)
             : 0),
       });
-  for (const { link, layer, polygons } of walkGeometry(city, source)) {
+  for (const { link, layer, polygons } of walkGeometry(city, asMapped(source))) {
     const pitch = walkHeight(city, heights, link);
     const rise =
       link.kind === 'steps' ? Math.abs(pitch(link.line[0]!) - pitch(link.line.at(-1)!)) : 0;

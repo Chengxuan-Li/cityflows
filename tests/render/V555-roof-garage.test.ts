@@ -10,6 +10,7 @@ import {
   withUnlabelledGarages,
   type GarageDoor,
 } from '../../src/render3d/garage-doors';
+import { asMapped } from '../../src/render3d/mapped-source';
 import { penthouseRoofFinish, type RoofRegion } from '../../src/render3d/roof-finish';
 import type { ContextFeature } from '../../src/schema';
 
@@ -133,6 +134,9 @@ describe('TASK-555: garages the map leaves unlabelled', () => {
     expect(shown).not.toBe(city);
     expect(withUnlabelledGarages(city)).toBe(shown);
     expect(withUnlabelledGarages(shown)).toBe(shown);
+    // TASK-578: what the 2D view computed by the city's own data is found again from the copy.
+    expect(asMapped(shown)).toBe(city);
+    expect(asMapped(city)).toBe(city);
     const feature = shown.context!.features[0] as Extract<ContextFeature, { kind: 'area' }>;
     expect(feature.sub).toBe('garages');
     // The city's own data is untouched.

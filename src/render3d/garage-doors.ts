@@ -14,6 +14,7 @@ import { buildingSeed } from '../render/lighting';
 import type { City, ContextFeature } from '../schema';
 import type { RoofSource } from './context';
 import { facadeHash } from './facade-style';
+import { copiedFrom } from './mapped-source';
 import { roofRegion, type RoofRegion } from './roof-finish';
 import { Batch } from './rooftops';
 
@@ -479,6 +480,7 @@ export function withUnlabelledGarages<
       }
     : source;
   recognised.set(source, result);
+  if (result !== source) copiedFrom(result, source);
   return result;
 }
 
