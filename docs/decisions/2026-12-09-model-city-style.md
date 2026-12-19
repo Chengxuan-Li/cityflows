@@ -359,10 +359,10 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     from every bank, none under a pier; one in ten has a pink or white flower in summer. None in winter.
   - **Reeds:** clumps of blades about 1.5 to 3 m tall with a few seed heads, straddling the edge, only off a
     soft bank: the ground 1.5 m inland clear of roads, paths and piers, and not in town. Straw in winter.
-  - **Weeping willows:** a short trunk under one canopy, a rounded top that turns at the shoulder into a
-    curtain of ridged strands down to a ragged hem (18 Dec: one surface, not a dome over a skirt), 2.5 to
-    5 m inland, at least 8 m apart, not in town, drawn with the crowns' painted leaves. Golden
-    twigs in winter. Only by water over 400 m² (reeds over 120 m²), so a garden pool takes neither.
+  - **Bank trees** (`willows` in the code): a short trunk under one rounded canopy, a broad dome a little
+    flattened at its foot (owner, 18 Dec: a rounded canopy only, no hanging curtain), 2.5 to 5 m inland,
+    at least 8 m apart, not in town, drawn with the crowns' painted leaves. Golden in winter. Only by
+    water over 400 m² (reeds over 120 m²), so a garden pool takes neither.
   - **Bank shrubs:** a thicket of the season's shrubs 1 to 4 m inland along a soft bank, by its own noise.
   - Denser (18 Dec): reeds in stands of one to three clumps a step wherever their noise passes 0.36, pads
     in larger drifts, more willows.

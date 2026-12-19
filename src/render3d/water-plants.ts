@@ -12,6 +12,7 @@ import {
   MeshLambertMaterial,
   Quaternion,
   RGBADepthPacking,
+  SphereGeometry,
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -26,7 +27,7 @@ import type { WaterLevel } from './water';
 
 // The model city's water plants (docs/decisions/2026-12-09-model-city-style.md), as a painted
 // park's pond has them: lily pads in drifts on still water a few metres out from the bank, with a
-// flower here and there; reeds in clumps along the water's edge; weeping willows leaning over the
+// flower here and there; reeds in clumps along the water's edge; round-crowned trees over the
 // bank. Where they grow comes from noise over the world, so a rebuild keeps them.
 
 /** Still water takes lily pads: a pond or a lake, not a river (a long, narrow body). */
@@ -229,7 +230,7 @@ export function waterPlantSpots(
             if (!levels.some((l) => inWater(l, p)) && clear(p, r * 0.6))
               spots.shrubs.push({ pos: p, y: groundAt(p.x, p.y), r });
           }
-          // Weeping willows: on the bank, a few metres from the water, apart from each other.
+          // Bank trees (willows by name): on the bank, a few metres from the water, apart.
           const willowy = valueNoise(x0 / 45 + 9.3, y0 / 45 + 2.1);
           if (willowWater && willowy > 0.42 && u() < 0.16) {
             const p = at(-(2.5 + 2.5 * u()), 0);
@@ -244,7 +245,7 @@ export function waterPlantSpots(
               pos: p,
               y: groundAt(p.x, p.y),
               heightM: 8 + 5 * u(),
-              crownM: 9 + 5 * u(),
+              crownM: 8 + 4 * u(),
             });
           }
         }
@@ -329,9 +330,8 @@ function reedGeometry() {
   return geometry;
 }
 
-/** A weeping willow in its unit (one tree height tall, one crown radius wide): a short trunk, a
- * low dome of a crown and a curtain of hanging branches round it, ridged and ragged at the foot,
- * darker toward the hem. */
+/** A bank tree in its unit (one tree height tall, one crown radius wide): a short trunk under
+ * one rounded canopy, a broad dome a little flattened at its foot, lighter toward the top. */
 export function willowGeometry() {
   const trunk = new CylinderGeometry(0.035, 0.065, 0.6, 6).translate(0, 0.3, 0);
   trunk.deleteAttribute('uv');
@@ -346,52 +346,25 @@ export function willowGeometry() {
       3,
     ),
   );
-  // One canopy: a rounded top that turns at the shoulder into a curtain hanging to a ragged hem,
-  // flaring a little, with strands ridging it more the lower they hang. No seam between the two.
-  const columns = 116,
-    rows = 16,
-    shoulder = 0.4;
-  const positions: number[] = [],
-    colours: number[] = [],
-    index: number[] = [];
-  for (let c = 0; c <= columns; c++) {
-    const a = (c / columns) * Math.PI * 2;
-    const hem = 0.16 + 0.12 * (Math.sin(a * 7 + 1.3) * 0.5 + 0.5) + 0.06 * Math.sin(a * 17);
-    for (let r = 0; r <= rows; r++) {
-      const t = r / rows;
-      let y: number, radius: number, f: number;
-      if (t < shoulder) {
-        const th = (t / shoulder) * (Math.PI / 2);
-        radius = 0.78 * Math.sin(th);
-        y = 0.7 + 0.28 * Math.cos(th);
-        f = 0;
-      } else {
-        f = (t - shoulder) / (1 - shoulder);
-        y = 0.7 - (0.7 - hem) * f;
-        radius = 0.78 + 0.2 * f * f;
-      }
-      const strand = Math.sin(a * 29 + f * 1.5);
-      const hang = Math.min(1, t / shoulder) ** 2;
-      radius *= 1 + 0.1 * strand * hang * (0.4 + f);
-      positions.push(Math.cos(a) * radius, y, Math.sin(a) * radius);
-      colours.push(...Array(3).fill((1.05 - 0.2 * f) * (0.88 + 0.12 * strand * hang)));
-    }
+  const crown = new SphereGeometry(1, 28, 16);
+  crown.deleteAttribute('uv');
+  const pos = crown.getAttribute('position');
+  const colours: number[] = [];
+  for (let i = 0; i < pos.count; i++) {
+    const y = pos.getY(i);
+    // A rounder top than foot: the lower half is squashed, so the canopy sits as a mound.
+    pos.setY(i, y * (y < 0 ? 0.27 : 0.36));
+    pos.setX(i, pos.getX(i) * 0.86);
+    pos.setZ(i, pos.getZ(i) * 0.86);
+    colours.push(...Array(3).fill(0.86 + 0.2 * (y * 0.5 + 0.5)));
   }
-  for (let c = 0; c < columns; c++)
-    for (let r = 0; r < rows; r++) {
-      const i = c * (rows + 1) + r,
-        j = i + rows + 1;
-      index.push(i, j, i + 1, j, j + 1, i + 1);
-    }
-  const curtain = new BufferGeometry();
-  curtain.setAttribute('position', new Float32BufferAttribute(positions, 3));
-  curtain.setAttribute('color', new Float32BufferAttribute(colours, 3));
-  curtain.setIndex(index);
-  const parts = [trunk.toNonIndexed(), curtain.toNonIndexed()];
+  crown.translate(0, 0.62, 0);
+  crown.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  const parts = [trunk.toNonIndexed(), crown.toNonIndexed()];
   for (const g of parts) g.deleteAttribute('normal');
   const geometry = mergeGeometries(parts, false)!;
   geometry.computeVertexNormals();
-  for (const g of [trunk, curtain, ...parts]) g.dispose();
+  for (const g of [trunk, crown, ...parts]) g.dispose();
   return geometry;
 }
 

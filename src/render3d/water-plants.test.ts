@@ -132,6 +132,6 @@ describe('water plants', () => {
     const willow = willowGeometry();
     willow.computeBoundingBox();
     expect(willow.boundingBox!.max.y).toBeLessThanOrEqual(1.01);
-    expect(willow.boundingBox!.max.x).toBeGreaterThan(0.9);
+    expect(willow.boundingBox!.max.x).toBeGreaterThan(0.8);
   });
 });
