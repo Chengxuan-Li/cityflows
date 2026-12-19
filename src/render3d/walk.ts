@@ -1,6 +1,7 @@
 import Flatbush from 'flatbush';
 import { BufferGeometry, Float32BufferAttribute } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { asMapped } from './mapped-source';
 import { drape } from './terrain';
 import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
 import { walkGeometry } from '../render/walk-geometry';
@@ -347,7 +348,7 @@ export function* buildWalkParts(
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
   let built = 0;
-  for (const shape of walkGeometry(city, source)) {
+  for (const shape of walkGeometry(city, asMapped(source))) {
     if (++built % 50 === 0) yield;
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];

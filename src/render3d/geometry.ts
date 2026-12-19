@@ -21,6 +21,7 @@ import {
 import { buildMarkings, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContext } from './context';
+import { asMapped } from './mapped-source';
 import { roofRegion } from './roof-finish';
 import { liftCanopies } from './footbridges';
 import { drape, indexTerrain, terrainAreas } from './terrain';
@@ -287,7 +288,7 @@ export function* buildGeometryParts(
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
   yield;
-  const markings = buildMarkings(city, source, heights);
+  const markings = buildMarkings(city, asMapped(source), heights);
   yield;
   return {
     context,

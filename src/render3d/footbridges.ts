@@ -23,6 +23,7 @@ import type { CityGeometry } from '../render/types';
 import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
+import { asMapped } from './mapped-source';
 import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
 import { Floats } from './buffers';
@@ -157,7 +158,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   const cached = models.get(heights);
   if (cached?.source === source) return cached.model;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
-  const shapes = walkGeometry(city, source);
+  const shapes = walkGeometry(city, asMapped(source));
   const floors: Floor[] = [];
   const bridges: Way[] = [],
     cuts: Way[] = [],
