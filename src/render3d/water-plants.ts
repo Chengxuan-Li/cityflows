@@ -330,8 +330,8 @@ function reedGeometry() {
   return geometry;
 }
 
-/** A bank tree in its unit (one tree height tall, one crown radius wide): a short trunk under
- * one rounded canopy, a broad dome a little flattened at its foot, lighter toward the top. */
+/** A bank tree in its unit (one tree height tall, one crown radius wide): a short trunk under a
+ * rounded crown of a few overlapping blobs, lighter toward the top. */
 export function willowGeometry() {
   const trunk = new CylinderGeometry(0.035, 0.065, 0.6, 6).translate(0, 0.3, 0);
   trunk.deleteAttribute('uv');
@@ -346,20 +346,42 @@ export function willowGeometry() {
       3,
     ),
   );
-  const crown = new SphereGeometry(1, 28, 16);
-  crown.deleteAttribute('uv');
-  const pos = crown.getAttribute('position');
-  const colours: number[] = [];
-  for (let i = 0; i < pos.count; i++) {
-    const y = pos.getY(i);
-    // A rounder top than foot: the lower half is squashed, so the canopy sits as a mound.
-    pos.setY(i, y * (y < 0 ? 0.27 : 0.36));
-    pos.setX(i, pos.getX(i) * 0.86);
-    pos.setZ(i, pos.getZ(i) * 0.86);
-    colours.push(...Array(3).fill(0.86 + 0.2 * (y * 0.5 + 0.5)));
+  // The crown: a few overlapping blobs, as the other trees' puffy crowns are, a big one in the
+  // middle, five round it and one on top. The unit is twice as tall as it is wide in a tree, so a
+  // blob's height is about half its width here to look round.
+  const blobs: [number, number, number, number][] = [
+    [0, 0.66, 0, 0.55],
+    [0.1, 0.8, -0.06, 0.4],
+  ];
+  for (let k = 0; k < 5; k++) {
+    const a = (k / 5) * Math.PI * 2 + 0.4 * Math.sin(k * 2.3);
+    const d = 0.42 + 0.06 * Math.sin(k * 1.7);
+    blobs.push([
+      Math.cos(a) * d,
+      0.6 + 0.08 * Math.sin(k * 3.1),
+      Math.sin(a) * d,
+      0.38 + 0.06 * Math.cos(k * 2.9),
+    ]);
   }
-  crown.translate(0, 0.62, 0);
-  crown.setAttribute('color', new Float32BufferAttribute(colours, 3));
+  const lobes = blobs.map(([x, y, z, r]) => {
+    const g = new SphereGeometry(r, 14, 9);
+    g.deleteAttribute('uv');
+    g.scale(1, 0.52, 1).translate(x, y, z);
+    const pos = g.getAttribute('position');
+    const colours: number[] = [];
+    // Lighter toward the crown's top, darker underneath.
+    for (let i = 0; i < pos.count; i++)
+      colours.push(
+        ...Array(3).fill(0.78 + 0.32 * Math.min(1, Math.max(0, (pos.getY(i) - 0.42) / 0.56))),
+      );
+    g.setAttribute('color', new Float32BufferAttribute(colours, 3));
+    return g;
+  });
+  const crown = mergeGeometries(
+    lobes.map((g) => g.toNonIndexed()),
+    false,
+  )!;
+  for (const g of lobes) g.dispose();
   const parts = [trunk.toNonIndexed(), crown.toNonIndexed()];
   for (const g of parts) g.deleteAttribute('normal');
   const geometry = mergeGeometries(parts, false)!;
