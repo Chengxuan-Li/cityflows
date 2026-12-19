@@ -1737,3 +1737,73 @@ cell.
    place throws; vehicles are allocated at load), so a new development is an edit plus a restart.
    The scenario put its trips in the load's list, leaving from the patch on. Whether a later phase
    should add demand mid-run is open.
+
+## 16. Track 3: the display under the camera rule (2026-12-19)
+
+Branch `claude/traffic-cells-t3`, cut from af9a2d54 (`claude/traffic-cells-s2` with the standing plan);
+local only. No region run was used: the tests run on the fixture town, the browser pass on the region's
+page. With cells off the six hash places' 18 hashes are those of phase 3 (`bench/hash-places.ts` on
+a22be7c0: luebeck 3268268084 3127079114 2520027330 ... munich 1147492675 1268507508 4002456265).
+
+**Step 1, the camera never changes traffic** (a1c97de8). With cells on, `setFocus` changes nothing
+unless `CellParams.followCamera` (new, default false) is set. The tiers stand on the run's fixed focus
+(a headless run's `farFieldFocus`, else the place's opening walk detail, else none) and `pinned`, so a
+run that never moved the camera, the saved references and benches among them, is unchanged. Phases 3
+and 3b's camera-driven tiers (`dwellS`, `lookahead`, the hand-back on a change of focus) stay behind
+`followCamera`, on in their own tests and in `bench/cells-refocus.ts`. Test (the town, cells of 6
+lane-km, 07:00 to 07:15, seed 1): a run with no camera, one panning the focus 100 m a minute along the
+diagonal and one jumping each minute between the far corner and none give the same state hash every
+minute, with no change of tier; with `followCamera` the two paths part.
+
+The walk detail is the other way the camera reached the run: at street zoom the page moves it to the
+view (`moveDetail`, a patch). Measured on the town compiled with a walk detail of one 1 km cell (cells
+on, `followCamera` off, 15 minutes): two paths that move it at minute 3 and back or on at minute 8 and a
+run that never moves it agree to minute 3; from minute 4 the cars stand elsewhere and the trips
+completed differ by one (56, 55, 55 at minute 4; 71, 71, 72 at minute 7), with no walker out, so the
+patch itself moves cars. Without cells the same moves change the cars too (as before; not changed
+here). With cells on and `followCamera` off the page now holds the walk detail where the run opened it
+(cba81041); walkers away from it keep their coarse walks, drawn as before. A store test checks that
+the detail stays with cells and moves with `followCamera`. So the camera test covers the focus at every
+zoom (the page sends one from any view, capped at 4 km), and street zoom by the store test.
+
+**Step 2, coarse cars drawn along their routes** (a22be7c0). `snapshot(debug, { coarseView })` also
+draws, after the cars on lanes, the records of the cell-tier cells whose box meets the view. A record
+stands at its progress along its stored route: the free-flow time its cell's clock has taken it
+(`gone`) laid over its roads' free-flow times, a road with its movement on (the exit road without), on
+the lane it turns from. On a lane the records keep, in order of arrival (the one further on came
+first, since a cell's records all go at its rate; at the end by due time), at least `MESO_SPACING_M`
+(7.5 m) apart, so an exit's FIFO stands back along its road. The code reads the cell model only and is
+apart from the hand-overs; a car is drawn at the same place whatever the view (a cell's records are
+placed together), and only those whose point lies in the view are sent. The page sends its view on
+the ground, widened by `vehicleCullMarginM` (300 m), with each snapshot request. Tests on the town
+(cells of 6 lane-km, all coarse but the south-west corner): the whole town draws each record once, at
+distinct places; a quarter of it the same cars at the same x and y and no others, and again after
+zooming out and in; drawing every simulated second for 10 minutes leaves the state hash that of a run
+that never draws; over 1,200 steps of 0.1 s in which the cells' counts (and so g) changed, no car drawn
+moving in two snapshots moved further than its speed takes it (to 0.01 m; a route's lane change at a
+road's start is a step aside, counted apart); a view with no coarse cell looks at no record
+(`cellCounts().coarseScanned`).
+
+**Step 3, the browser pass** (7d48ff8e; scripts and pictures in the scratch outputs, not in git). The
+test-mode build on port 5320, headless Chromium, the region with `?cells&at=7:50` (opened in 121 s,
+the warm-up included), in 3D. The pass looked for the 1 km square with the most coarse cars (86 of
+1,407 drawn over the region at 07:50, 1,415 records) and looked at it from 1.2 km. Paused: 98 coarse
+cars within 600 m of it; within 3 km 229, the 98 among them at the same x and y; the same 98 again,
+and again after zooming out to 6 km and back; the 3D view drew all 98 at each of the three zooms.
+Playing: the clock ran from 07:50:08.7 to 07:50:19.8 in 10 s of wall time; over 40 snapshots 0.25 s
+apart, 4,285 pairs of a coarse car drawn moving in both moved at most 0.004 m further than their speed
+took them. Close up (350 m), 71 coarse cars within 400 m, all drawn, queued along their roads (Kieler
+Straße, Reepschlägerstraße). One console error, the pre-existing `THREE.Object3D.add` of phase 3. The
+first pass found the test hook's views answered by the page's own snapshot (the client shared a
+snapshot in flight by its debug views only); the key now holds the view too (7d48ff8e).
+
+**Contract additions** (docs/architecture.md): `CellParams.followCamera` (default false);
+`SnapshotOptions.coarseView`; the host's `{ type: 'snapshot'; view?: Bounds }` and
+`EngineClient.snapshot(debug, view)`; `cellCounts().coarseScanned`. With cells off nothing changes.
+
+**Left open.**
+1. A route's lane change at a road's start is drawn as a step aside (a lane or two), not a glide; and
+   a record going from one coarse cell into the next is drawn from its exit's stop line to the next
+   road's start, the junction left to the renderer's glide between snapshots.
+2. Records are placed only within a lane; a queue longer than its road piles up at the road's start.
+3. Without cells a walk-detail move still changes the cars (as before Track 3).
