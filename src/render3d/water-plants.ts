@@ -12,7 +12,6 @@ import {
   MeshLambertMaterial,
   Quaternion,
   RGBADepthPacking,
-  SphereGeometry,
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -21,7 +20,8 @@ import { pointInPolygon } from '../geo/polyline';
 import { mix32, type Season } from '../render/lighting';
 import { style } from '../render/style';
 import { leafy } from './crowns';
-import { valueNoise } from './ground-cover';
+import { modelShrub, valueNoise } from './ground-cover';
+import { shrubMeshes } from './shrubs';
 import type { WaterLevel } from './water';
 
 // The model city's water plants (docs/decisions/2026-12-09-model-city-style.md), as a painted
@@ -109,6 +109,8 @@ export interface WaterPlantSpots {
   pads: { pos: Vec2; y: number; r: number; turn: number; flower: boolean }[];
   reeds: { pos: Vec2; y: number; size: number; turn: number }[];
   willows: { pos: Vec2; y: number; heightM: number; crownM: number }[];
+  /** Bank shrubs: a thicket between the reeds and the willows. */
+  shrubs: { pos: Vec2; y: number; r: number }[];
 }
 
 /** Where the water plants stand within `radiusM` of `focus`: a walk along every bank, a step a
@@ -125,7 +127,7 @@ export function waterPlantSpots(
   mapped: readonly MappedArea[] = [],
   built?: (x: number, y: number) => number,
 ): WaterPlantSpots {
-  const spots: WaterPlantSpots = { pads: [], reeds: [], willows: [] };
+  const spots: WaterPlantSpots = { pads: [], reeds: [], willows: [], shrubs: [] };
   const willowCells = new Set<string>();
   const decks = mapped.filter((f) => f.sub === 'pier' && f.rings[0]?.length);
   const onDeck = (p: Vec2) => decks.some((f) => pointInPolygon(p, closed(f.rings[0]!)));
@@ -175,21 +177,26 @@ export function waterPlantSpots(
           // street, and not in town; and not under a pier.
           const soft =
             clear(at(-1.5, 0), 0.4) && (built?.(x0, y0) ?? 0) < 0.3 && !onDeck(at(0.5, 0));
-          if (reedWater && soft && reedy > 0.5 && u() < 0.85) {
-            const p = at(-0.4 + 1.6 * u(), (u() - 0.5) * step);
-            const wet = inWater(level, p);
-            spots.reeds.push({
-              pos: p,
-              y: wet ? surface(p) - 0.15 : groundAt(p.x, p.y),
-              size: 1.1 + 0.8 * u() * (0.5 + reedy),
-              turn: u() * Math.PI * 2,
-            });
+          if (reedWater && soft && reedy > 0.36) {
+            // A stand: one to three clumps a step, more where the noise is high, in a band from
+            // half a metre inland to a metre and a half out.
+            const clumps = 1 + Math.floor(u() * (1 + 2.5 * (reedy - 0.36)));
+            for (let k = 0; k < clumps; k++) {
+              const p = at(-0.5 + 2 * u(), (u() - 0.5) * step);
+              const wet = inWater(level, p);
+              spots.reeds.push({
+                pos: p,
+                y: wet ? surface(p) - 0.15 : groundAt(p.x, p.y),
+                size: 1.1 + 0.8 * u() * (0.5 + reedy),
+                turn: u() * Math.PI * 2,
+              });
+            }
           }
           // Lily pads: drifts on still water from a metre or so out, wider where the noise is high.
           const lily = valueNoise(x0 / 16 - 11.7, y0 / 16 + 4.9);
-          if (still && lily > 0.42) {
-            const drift = (lily - 0.42) / 0.58;
-            const count = 1 + Math.floor(u() * (2 + 8 * drift));
+          if (still && lily > 0.34) {
+            const drift = (lily - 0.34) / 0.66;
+            const count = 2 + Math.floor(u() * (3 + 10 * drift));
             for (let k = 0; k < count; k++) {
               const out = 1.2 + u() * (3 + 14 * drift);
               const p = at(out, (u() - 0.5) * step);
@@ -214,17 +221,25 @@ export function waterPlantSpots(
               });
             }
           }
+          // Bank shrubs: a thicket a metre or four inland along a soft bank, by their own noise.
+          const thicket = valueNoise(x0 / 22 - 5.7, y0 / 22 + 13.1);
+          if (soft && reedWater && thicket > 0.45 && u() < 0.7) {
+            const p = at(-(1.2 + 3 * u()), (u() - 0.5) * step);
+            const r = 0.6 + 0.9 * u() * (0.5 + thicket);
+            if (!levels.some((l) => inWater(l, p)) && clear(p, r * 0.6))
+              spots.shrubs.push({ pos: p, y: groundAt(p.x, p.y), r });
+          }
           // Weeping willows: on the bank, a few metres from the water, apart from each other.
           const willowy = valueNoise(x0 / 45 + 9.3, y0 / 45 + 2.1);
-          if (willowWater && willowy > 0.48 && u() < 0.1) {
+          if (willowWater && willowy > 0.42 && u() < 0.16) {
             const p = at(-(2.5 + 2.5 * u()), 0);
-            const cell = `${Math.floor(p.x / 9)},${Math.floor(p.y / 9)}`;
+            const cell = `${Math.floor(p.x / 8)},${Math.floor(p.y / 8)}`;
             if (willowCells.has(cell)) continue;
             if ((built?.(p.x, p.y) ?? 0) > 0.3) continue;
             if (levels.some((l) => inWater(l, p)) || !clear(p, 1.2)) continue;
             for (let dx = -1; dx <= 1; dx++)
               for (let dy = -1; dy <= 1; dy++)
-                willowCells.add(`${Math.floor(p.x / 9) + dx},${Math.floor(p.y / 9) + dy}`);
+                willowCells.add(`${Math.floor(p.x / 8) + dx},${Math.floor(p.y / 8) + dy}`);
             spots.willows.push({
               pos: p,
               y: groundAt(p.x, p.y),
@@ -331,17 +346,11 @@ export function willowGeometry() {
       3,
     ),
   );
-  const dome = new SphereGeometry(1, 18, 6, 0, Math.PI * 2, 0, Math.PI / 2);
-  dome.deleteAttribute('uv');
-  dome.scale(0.74, 0.3, 0.74).translate(0, 0.68, 0);
-  const domeColours: number[] = [];
-  const pos = dome.getAttribute('position');
-  for (let i = 0; i < pos.count; i++)
-    domeColours.push(...Array(3).fill(0.85 + 0.25 * ((pos.getY(i) - 0.64) / 0.34)));
-  dome.setAttribute('color', new Float32BufferAttribute(domeColours, 3));
-  // The curtain: rows from the dome's rim down to a ragged hem, flaring a little, in ridges.
+  // One canopy: a rounded top that turns at the shoulder into a curtain hanging to a ragged hem,
+  // flaring a little, with strands ridging it more the lower they hang. No seam between the two.
   const columns = 116,
-    rows = 6;
+    rows = 16,
+    shoulder = 0.4;
   const positions: number[] = [],
     colours: number[] = [],
     index: number[] = [];
@@ -349,14 +358,23 @@ export function willowGeometry() {
     const a = (c / columns) * Math.PI * 2;
     const hem = 0.16 + 0.12 * (Math.sin(a * 7 + 1.3) * 0.5 + 0.5) + 0.06 * Math.sin(a * 17);
     for (let r = 0; r <= rows; r++) {
-      const f = r / rows;
-      const y = 0.68 - (0.68 - hem) * f;
-      // Strands: deep ridges, wider toward the hem, each lighter on its crest.
+      const t = r / rows;
+      let y: number, radius: number, f: number;
+      if (t < shoulder) {
+        const th = (t / shoulder) * (Math.PI / 2);
+        radius = 0.78 * Math.sin(th);
+        y = 0.7 + 0.28 * Math.cos(th);
+        f = 0;
+      } else {
+        f = (t - shoulder) / (1 - shoulder);
+        y = 0.7 - (0.7 - hem) * f;
+        radius = 0.78 + 0.2 * f * f;
+      }
       const strand = Math.sin(a * 29 + f * 1.5);
-      const ridge = 1 + 0.12 * strand * (0.3 + f);
-      const radius = (0.74 + 0.22 * f * f) * ridge;
+      const hang = Math.min(1, t / shoulder) ** 2;
+      radius *= 1 + 0.1 * strand * hang * (0.4 + f);
       positions.push(Math.cos(a) * radius, y, Math.sin(a) * radius);
-      colours.push(...Array(3).fill((0.95 - 0.35 * f) * (0.82 + 0.18 * strand)));
+      colours.push(...Array(3).fill((1.05 - 0.2 * f) * (0.88 + 0.12 * strand * hang)));
     }
   }
   for (let c = 0; c < columns; c++)
@@ -369,11 +387,11 @@ export function willowGeometry() {
   curtain.setAttribute('position', new Float32BufferAttribute(positions, 3));
   curtain.setAttribute('color', new Float32BufferAttribute(colours, 3));
   curtain.setIndex(index);
-  const parts = [trunk.toNonIndexed(), dome.toNonIndexed(), curtain.toNonIndexed()];
+  const parts = [trunk.toNonIndexed(), curtain.toNonIndexed()];
   for (const g of parts) g.deleteAttribute('normal');
   const geometry = mergeGeometries(parts, false)!;
   geometry.computeVertexNormals();
-  for (const g of [trunk, dome, curtain, ...parts]) g.dispose();
+  for (const g of [trunk, curtain, ...parts]) g.dispose();
   return geometry;
 }
 
@@ -502,11 +520,29 @@ export function buildWaterPlants(spots: WaterPlantSpots, season: Season) {
       mesh.setColorAt(i, colour.setHex(pick(list, willow.pos.x, willow.pos.y)));
     });
   }
+  // Bank shrubs, in the seasons' shrub colours, painted as the crowns are.
+  const bank = shrubMeshes(
+    spots.shrubs.map((b) => ({
+      at: new Vector3(b.pos.x, b.y, b.pos.y),
+      r: b.r,
+      ...modelShrub(season, valueNoise(b.pos.x * 0.37 + 1.7, b.pos.y * 0.41 - 3.3)),
+    })),
+    leafy(new MeshLambertMaterial(), false, false),
+  );
+  for (const mesh of bank.meshes) group.add(mesh);
   for (const mesh of meshes) mesh.computeBoundingSphere();
   return {
     group,
-    counts: { pads: pads.length, reeds: spots.reeds.length, willows: spots.willows.length },
+    counts: {
+      pads: pads.length,
+      reeds: spots.reeds.length,
+      willows: spots.willows.length,
+      shrubs: spots.shrubs.length,
+    },
     dispose() {
+      const shrubMaterial = bank.meshes[0]?.material as MeshLambertMaterial | undefined;
+      bank.dispose();
+      shrubMaterial?.dispose();
       for (const mesh of meshes) {
         mesh.geometry.dispose();
         (mesh.material as MeshLambertMaterial).dispose();

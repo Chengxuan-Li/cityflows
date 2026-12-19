@@ -359,13 +359,21 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     from every bank, none under a pier; one in ten has a pink or white flower in summer. None in winter.
   - **Reeds:** clumps of blades about 1.5 to 3 m tall with a few seed heads, straddling the edge, only off a
     soft bank: the ground 1.5 m inland clear of roads, paths and piers, and not in town. Straw in winter.
-  - **Weeping willows:** a short trunk, a low dome and a curtain of ridged, streaked strands down to a ragged
-    hem, 2.5 to 5 m inland, at least 9 m apart, not in town, drawn with the crowns' painted leaves. Golden
+  - **Weeping willows:** a short trunk under one canopy, a rounded top that turns at the shoulder into a
+    curtain of ridged strands down to a ragged hem (18 Dec: one surface, not a dome over a skirt), 2.5 to
+    5 m inland, at least 8 m apart, not in town, drawn with the crowns' painted leaves. Golden
     twigs in winter. Only by water over 400 m² (reeds over 120 m²), so a garden pool takes neither.
+  - **Bank shrubs:** a thicket of the season's shrubs 1 to 4 m inland along a soft bank, by its own noise.
+  - Denser (18 Dec): reeds in stands of one to three clumps a step wherever their noise passes 0.36, pads
+    in larger drifts, more willows.
   - All drawn as trees; willows and reeds cast shadows, and every plant shows in the water.
 - **Ground cover**, changed:
-  - Tufts cover lawns and meadows evenly (a jittered 1.5 m grid, sparser in a dry climate), one colour with a
-    slight shade per tuft; the nearest 24,000 to the target.
+  - Tufts cover lawns and meadows evenly (a jittered 1.1 m grid, sparser in a dry climate; 1.5 m before 18
+    Dec), one colour with a slight shade per tuft; the nearest 60,000 to the target (24,000 before).
+  - They also grow on open residential land within 260 m of the target, where the ground's shader draws
+    lawn (under about two fifths built up), off roads, lots, buildings and water. Other bare ground may
+    be sand or a yard and takes none. Farther off the lawn's shader grain stands for them.
+  - Shrubs twice as many (18 Dec), on a 2 m grid.
   - Shrubs gather by the groves' noise map: thickets at the groves' edges, an understorey under them, a lone
     shrub now and then. Flowers grow in patches of one colour.
   - Greenery's loose shrub groups gather in the same thickets in the model style.
@@ -417,6 +425,13 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
     water is a dark blue lit by the same sky. The lamps' and windows' warm light still comes with the lamps.
   - **Grade:** AgX's look takes `styleDark` (and 0.7 of dusk) as its night: a power of 1.15 instead of 1.5,
     no extra colour and no warm cast. Bloom and the glow floor follow `styleDark`, so dusk does not bloom.
+- **Grey days and fog** (owner, 18 Dec: overcast and foggy days were oversaturated; fog at night was not
+  foggy). `styleOvercast` is how grey the day is: cloud cover from a half to whole, or visibility from 3 km
+  down to 800 m, by day. It lifts the shade ×2.1, takes 35% of a surface's own colour and gives AgX's look
+  three quarters of its night grade, as dusk does. At night thick air (`styleFog`) takes 40% of the sky's
+  and moon's light off the city, its haze is a lit grey (0x7c7884) instead of the night sky, and it
+  starts at a third of the distance to the target instead of nine tenths, so the street under the camera
+  is veiled too.
 - **Light grid** (`light-grid.ts`), built with the built density, when the model style is chosen: one RGBA8 texture
   over the city in 4 m cells (at most 2048 a side). R: each lamp's pool (its radius times 1.3), 1 at the foot;
   G: R averaged over about 50 m, scaled so a lit street reads about 1; B: the built density averaged the same way.

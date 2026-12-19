@@ -145,7 +145,11 @@ export function* groundCoverParts(
   zone: ClimateZone,
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
-  budget = 24000,
+  budget = 60000,
+  /** Open ground outside the green areas that is drawn as lawn (the model city's `openGround`):
+   * it takes tufts too, within `openM` of the focus. */
+  openAt?: (x: number, y: number) => boolean,
+  openM = 260,
 ): Generator<undefined, GroundCover> {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
@@ -189,9 +193,9 @@ export function* groundCoverParts(
     .sort((a, b) => a.d - b.d);
 
   // Even tufts: a jittered grid, denser where more grows.
-  const step = 1.5 / Math.sqrt(amount);
+  const step = 1.1 / Math.sqrt(amount);
   // Shrubs and flowers: a coarser grid, by the noise maps.
-  const coarse = 2.4;
+  const coarse = 2.0;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
     yield;
     const holes = f.rings.slice(1);
@@ -217,7 +221,7 @@ export function* groundCoverParts(
         const g = groveDensity(p.x, p.y);
         // Thickets at the groves' edges, an understorey under them, a lone shrub now and then.
         const thicket = Math.max(0, 1 - Math.abs(g - 0.55) / 0.1);
-        const chance = amount * (0.008 + 0.4 * thicket + (g > 0.65 ? 0.1 : 0));
+        const chance = amount * (0.02 + 0.55 * thicket + (g > 0.65 ? 0.16 : 0));
         if (r < chance) {
           const s = 0.55 + 0.6 * hash2(p.y, p.x);
           if (!on(p, s)) continue;
@@ -245,6 +249,31 @@ export function* groundCoverParts(
             blooms.push({ at: new Vector3(q.x, groundAt(q.x, q.y), q.y), s: 0.6 + 0.5 * r, c });
           }
         }
+      }
+    }
+  }
+  // Grass on the open ground round the focus that the green areas leave out: the verges, yards
+  // and unbuilt plots the ground's shader draws as lawn.
+  if (openAt) {
+    const inGreen = (p: P) =>
+      areas.some(
+        (a) =>
+          p.x >= a.minX &&
+          p.x <= a.maxX &&
+          p.y >= a.minY &&
+          p.y <= a.maxY &&
+          inside(a.ring, p) &&
+          !a.f.rings.slice(1).some((h) => inside(h, p)),
+      );
+    const near = areas.filter((a) => a.d < openM);
+    for (let gx = Math.floor((focus.x - openM) / step) * step; gx < focus.x + openM; gx += step) {
+      yield;
+      for (let gy = Math.floor((focus.y - openM) / step) * step; gy < focus.y + openM; gy += step) {
+        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+        const d = Math.hypot(p.x - focus.x, p.y - focus.y);
+        if (d > openM || !openAt(p.x, p.y)) continue;
+        if (near.length && inGreen(p)) continue;
+        if (clear(p, 0.2)) tuftSpots.push({ ...p, d, meadow: 0 });
       }
     }
   }

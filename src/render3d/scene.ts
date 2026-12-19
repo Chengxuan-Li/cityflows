@@ -34,6 +34,8 @@ import {
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
+import { pointInPolygon } from '../geo/polyline';
+import type { ContextFeature } from '../schema';
 import type { CompiledCity } from '../network';
 import { movementLight, signalLight } from '../render/layers/signals';
 import type { SignalStates } from '../render/types';
@@ -1441,12 +1443,52 @@ export class Scene3D {
       zone,
       season,
       this.vegetationClear(),
+      undefined,
+      this.openLawn(features, centre, 300),
     );
     extras.group.add(built.group);
     extras.cover = { ...built, centre };
     this.canvas.dataset.groundCover = String(built.count);
     // TASK-524: its materials take the weather's code at the next frame, not up to 2 s later.
     this.surfacesMarkedMs = -Infinity;
+  }
+
+  /** Where the model city draws open ground as lawn within `radiusM` of `centre`: residential
+   * land (style-looks.ts openGround) under about half built up. Bare ground elsewhere may be sand,
+   * a yard or a site, so it takes none. Buildings, water and roads are the cover's `clear`. */
+  private openLawn(features: readonly ContextFeature[], centre: Vec2, radiusM: number) {
+    const built = this.density?.built;
+    if (!built) return undefined;
+    const homes = features.flatMap((f) => {
+      if (f.kind !== 'area' || !f.rings[0] || f.class !== 'landuse' || f.sub !== 'residential')
+        return [];
+      const ring = f.rings[0];
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      if (minX > centre.x + radiusM || maxX < centre.x - radiusM) return [];
+      if (minY > centre.y + radiusM || maxY < centre.y - radiusM) return [];
+      return [{ ring, holes: f.rings.slice(1), minX, minY, maxX, maxY }];
+    });
+    if (!homes.length) return undefined;
+    return (x: number, y: number) =>
+      built.at(x, y) < 0.42 &&
+      homes.some(
+        (a) =>
+          x >= a.minX &&
+          x <= a.maxX &&
+          y >= a.minY &&
+          y <= a.maxY &&
+          pointInPolygon({ x, y }, a.ring) &&
+          !a.holes.some((h) => pointInPolygon({ x, y }, h)),
+      );
   }
 
   private disposeStyleExtras() {
