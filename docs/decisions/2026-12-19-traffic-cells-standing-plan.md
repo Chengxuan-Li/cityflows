@@ -107,6 +107,12 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   without one (1 to 1.6 s; behind `departureFacilities`: 20 facilities with room, then the forecast, and no
   more routes after 8 facilities without one, as en route), and a van's bay checks in a large lot (TASK-503's
   geometry, about 1 s; not changed: no exact change found, recorded for the label).
+- 2026-12-19, Track 2, step 2: profiled at 08:12, 130 %, 30 simulated seconds: the queue tier's loop over its queued
+  cars costs 20 ms a simulated second (0.4 us a car a step) and spawn 38 ms, half of it a van's bay checks
+  (TASK-503's sweep). Only exact changes, none behind an option: the sweep tests a pose only when the body's circle
+  reaches the outline's, and finds its segment by a binary search (the same segment); the queue loop takes each
+  car's exit lane once. Hash places and a cells window's hashes unchanged. Skipping settled queue roads was left
+  out: its exactness depends on the lanes' tails, which the loop would still have to read.
 
 ## Run ledger
 

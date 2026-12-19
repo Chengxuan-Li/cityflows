@@ -2002,8 +2002,8 @@ function createRun({
   }
 
   /** How far along its exit lane a queued car may be drawn: short of the lane's last car. */
-  function queueCap(id: number) {
-    const tail = vehicles.last(exitLane(id));
+  function queueCap(id: number, lane = exitLane(id)) {
+    const tail = vehicles.last(lane);
     return tail === -1 ? Infinity : vehicles.position[tail]! - profile(tail).lengthM - idm.minGapM;
   }
 
@@ -2128,6 +2128,7 @@ function createRun({
     }
     for (const road of ff.queues.active) {
       const cars = ff.queues.cars(road);
+      const speedLimitMps = compiled.roads[road]!.speedLimitMps;
       queueStamp++;
       for (let rank = 0; rank < cars.length; rank++) {
         const id = cars[rank]!;
@@ -2137,13 +2138,10 @@ function createRun({
         // A car held at or behind its limit stays where it is, whatever its queue has for it.
         let positionM = previous;
         if (limit > previous) {
-          const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id));
+          const target = Math.min(ff.queues.positionM(id, timeS, rank), queueCap(id, exit));
           const speed = Math.max(
             0.1,
-            Math.min(
-              compiled.roads[road]!.speedLimitMps * vehicles.speedFactor[id]!,
-              profile(id).maxSpeedMps,
-            ),
+            Math.min(speedLimitMps * vehicles.speedFactor[id]!, profile(id).maxSpeedMps),
           );
           positionM = Math.max(previous, Math.min(target, previous + speed * dtS, limit));
         }
