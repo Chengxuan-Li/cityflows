@@ -26,8 +26,15 @@ export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number }> =
  * styles differ by size and ink, not weight. */
 export const labelFont = (s: LabelStyle, sizePx = labelFonts[s].sizePx) =>
   `italic 500 ${sizePx}px "Cormorant Garamond", Georgia, serif`;
-/** Space added between neighbouring glyphs, as a fraction of the font size. */
-export const labelTracking = 0.12;
+/** Space added between neighbouring glyphs, as a fraction of the font size: place names are
+ * spaced out like a region's name on a printed map; streets, stations and stops are not. */
+export const labelTracking: Record<LabelStyle, number> = {
+  place: 0.12,
+  station: 0,
+  stop: 0,
+  major: 0,
+  minor: 0,
+};
 /** The palette ink of each style. */
 export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'halo'>> = {
   station: 'station',
@@ -86,7 +93,7 @@ export function measureText(
   const width = context.measureText(text).width;
   const widths = offsets.map((o, i) => (offsets[i + 1] ?? width) - o);
   // Tracking moves each glyph right of the one before; a glyph keeps its own advance as its width.
-  const track = labelTracking * labelFonts[s].sizePx;
+  const track = labelTracking[s] * labelFonts[s].sizePx;
   return {
     glyphs,
     offsets: offsets.map((o, i) => o + i * track),

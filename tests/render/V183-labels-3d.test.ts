@@ -630,3 +630,31 @@ unitTest('V183 glyphs are stored as signed distance fields, 0.5 on their outline
   expect(at(15, 12)).toBeCloseTo(at(15, 17), 6);
   for (let x = 1; x < 15; x++) expect(at(x, 15)).toBeGreaterThanOrEqual(at(x - 1, 15));
 });
+
+unitTest('V183 a damped camera drifting below a pixel a frame lets the labels settle', async () => {
+  const { compiled, city } = town();
+  const atlas: LabelAtlas = {
+    measure,
+    glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+    width: 1024,
+    height: 256,
+    texture: new Texture(),
+    upload: () => {},
+  };
+  const loaded = Promise.resolve(atlas);
+  const labels = new Labels3D(loaded);
+  await loaded;
+  labels.setCity(compiled, city, cityHeights(compiled, city));
+  // The camera eases towards x = 600 like damped controls, by a tenth of the rest each frame.
+  let x = 640;
+  let placedAt = -1;
+  for (let frame = 0; frame < 200 && placedAt < 0; frame++) {
+    x += (600 - x) * 0.1;
+    if (labels.update(view({ x, y: -60 }, 300, 55), frame * 16)) placedAt = frame;
+  }
+  // Placed once the drift falls below `stillPx`, long before it ends (below 1e-4 m after some
+  // 120 frames).
+  expect(placedAt).toBeGreaterThan(0);
+  expect(placedAt).toBeLessThan(80);
+  expect(labels.counts.street).toBeGreaterThan(0);
+});

@@ -64,8 +64,12 @@ import { buildingBase } from './footing';
 const sampleM = 8;
 /** The camera counts as settled after this long and this many frames without moving: on a slow
  * GPU the frame after a camera change still shows the labels as they were. */
-export const settleMs = 120;
-export const settleFrames = 3;
+export const settleMs = 60;
+export const settleFrames = 2;
+/** A camera that moves the view less than this many pixels in a frame counts as still: damped
+ * controls glide on for a second or more after a drag, slower and slower, and labels lying on the
+ * ground may be placed while the last of that glide carries them along. */
+export const stillPx = 3;
 /** The size of a label's text on the ground, as the height of its font's em in metres: a street
  * name `street` times its carriageway's width (so it fits the road), within `streetMin` to
  * `streetMax`; a station or stop name its own size; a place name at least `placeMin`, and with an
@@ -1461,12 +1465,20 @@ export class Labels3D {
     this.uniforms.viewport.value.set(view.width, view.height);
     if (!this.visible || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
-    let moved = false;
-    for (let i = 0; i < 19; i++) {
-      const value = values[i]!;
-      if (Math.abs(value - this.viewKey[i]!) > 1e-4) moved = true;
-      this.viewKey[i] = value;
+    // How far the view moved since the last frame, in pixels at the middle of the screen: a turn
+    // of the camera's axes by `focal` pixels per radian, a step of its position by `focal` pixels
+    // per height above the ground. A change of field of view or size always counts.
+    const e = view.camera.matrixWorld.elements;
+    const focal = view.height / (2 * Math.tan((view.camera.fov * Math.PI) / 360));
+    const height = Math.max(1, e[13]! - this.pointHeight({ x: e[12]!, y: e[14]! }));
+    let motion = 0;
+    for (let i = 0; i < 16; i++) {
+      const step = Math.abs(values[i]! - this.viewKey[i]!);
+      motion = Math.max(motion, i >= 12 && i <= 14 ? step / height : step);
     }
+    let moved = motion * focal > stillPx;
+    for (let i = 16; i < 19; i++) if (values[i] !== this.viewKey[i]) moved = true;
+    this.viewKey.set(values);
     if (moved) {
       this.movedAt = now;
       this.stillFrames = 0;

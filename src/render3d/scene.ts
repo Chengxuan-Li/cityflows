@@ -2390,7 +2390,7 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const now = performance.now();
-    // Labels settle by the clock (120 ms and three animation frames still), so a test capture's two
+    // Labels settle by the clock (60 ms and two animation frames still), so a test capture's two
     // frames could straddle the settling: a capture places them at once instead.
     if (
       this.labels.update(
