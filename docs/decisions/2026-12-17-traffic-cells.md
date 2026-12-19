@@ -803,6 +803,128 @@ The target of x 10 is missed in every 5 minutes from 07:50 to 08:55 (x 3.5 at th
 
 **Contract change (step 3).** `CellParams.pinned` (default none): cells micro whatever the focus.
 
+### 12.5 The saved-data check after step 3 (2026-12-19)
+
+The owner held step 4 back: 12.3's rates stay on this branch and are not the default, and no region
+run is made until he approves one. This check reads the saved runs only: the references of 130 %
+(seeds 1 to 3), 12.4's run (pinned-a-d130-s3) and 12.3's all-coarse run (coarse-b-d130-s3). Scripts:
+`bench/cells-missing.ts` (part 1), `bench/cells-replay.ts` (parts 2 and 3), and `--timers` in
+`bench/sim-speed.ts` (part 4). Where the owner's numbers differ from the logs, the logs are quoted.
+
+**1. The missing cars.** At 09:00 the reference has 15,714 cars on the road and 12.4's run 10,927
+(4,787 fewer; the owner's "about 4,800" holds). On the cells' and the corridor's roads in the last 5
+minutes: 16,344 against 11,748. By tier of the run: the coarse cells 11,009 against 7,086 (3,924
+short), the ten micro cells 2,933 against 3,015 (82 over), the corridor's queue roads 2,401 against
+1,646 (755 short). The largest gaps by cell: the corridor 755, cells 79 528, 72 425, 78 422, 60 381,
+81 311, 75 285, 91 280, 67 271, 82 231, 77 229, 71 214: the cells on the way to 82 (15.4's path runs
+86, 91, 70, 72, 80, 79, 78, 82). 1,583 trips end in cells 69 and 82 in the run and have not ended by
+09:00 in the reference. Where the reference has them then (the cell after the last one it finished,
+on the run's path; the trace writes a crossing only when it ends): 105 not departed (at their origin);
+768 in coarse cells of the run, 202 of them in their destination cell (82 141, 69 61), the rest on
+the way (78 94, 70 93, 67 57, 81 44, 72 38, 60 38, 91 26, ...); 141 in the ten micro cells (cell 90
+132); 14 in the corridor; 10 in their first cell. 544 (34 %) cannot be placed: the cell the reference
+last finished is not on the run's path (79 83, 81 48, 91 47, 72 35, 71 32, 92 28, 68 22, 80 22, ...),
+so the cell after it is not known. Parking again for 69 and 82: in the reference a crossing that ends
+a trip in 69 takes 1.18 to 1.91 times free flow by quarter of entry, a through crossing 1.53 to 2.53;
+in 82 2.91 to 4.55 against 2.87 to 5.65 from 07:30. The cars ending there are no slower than those
+passing, so nothing points to a parking search holding them; the 202 in their destination cell have
+been there 2, 7 and 15 minutes (quartiles). The run lets more into 82 (crossings ending a trip there
+by quarter of entry, 07:45 to 08:45: 216, 233, 278, 271 against 153, 168, 107, 109) and passes them at
+2.2 to 2.5 times free flow (the reference 3.5 to 4.6). The search time itself is not in the trace.
+
+**2. How each cell behaves.** Per cell and 5 minutes of each reference: cars held (the trace's
+accumulation), outflow (crossings ending in the bin: cars leaving plus trips ending), slowdown (the
+bin's car-seconds of finished crossings over the free-flow time they covered in it, pro rata of their
+time). The finished crossings cover all of a typical cell's car-seconds to 08:55; in the jammed cells
+the worst covers 0.87 to 0.90 at 08:30, 0.61 to 0.71 at 08:45, 0.29 to 0.33 at 08:55 and 0.11 to 0.13
+at 09:00. The slowdown counts only bins covered 90 %; the slowdown the outflow implies (car-seconds
+over the free-flow time of the crossings ending in the bin, which needs no open crossing) is 0.92 to
+1.30 times it (deciles 1 and 9) where both are known, but it is biased upwards while a cell fills (the
+outflow lags), and g fitted on it runs away in every replay, so it is shown, not used. The plot
+(outflow against cars held, filling and emptying apart, every chosen cell, the current g and the
+refitted one) is `replay-b/outflow.html` in the scratch outputs.
+
+The owner's claim holds: the generic curve (g0 1.1527, a 57.98, b 1.25) gives n / g(n) of 68.1 at 390
+cars of a 25 lane-km cell (its peak, 393), 64.8 at 780 (-4.8 %) and 58.2 at 1,500. The references
+fall further, but not far: the jammed cells' outflow (15 minutes smoothed, to 08:45) at their most
+cars held is 1 to 24 % under their peak (cell 90 -15, -16 and -24 % on seeds 1 to 3, 82 -13 to -22 %,
+50 -8 to -22 %, 37 -1 to -6 %, 9 -1 to -5 %), at 6 to 17 % of their storage. The slowdown refitted
+on seeds 1 to 2 pooled over every cell is g0 1.07, a 61.8, b 1.25: the generic curve's shape again.
+Filling and emptying do not differ clearly: in the jammed cells the slowdown over the refitted curve
+is 0.97 filling and 1.01 emptying (held-weighted geometric mean), and the current curves give 1.10
+and 0.98 of the outflow at the cars held (B's 1.03 and 0.98): the emptying cells let out slightly
+more, not less, than the curve, so there is no slower recovery to model. Version D is not justified.
+
+**3. One cell at a time.** `bench/cells-replay.ts` runs one coarse cell alone on seed 3's saved
+crossings into it (entry time, free-flow time, whether the trip ends there, the cell it goes on to);
+the crossings open at 09:00 are estimated from the change in cars held and drawn like the ones before
+08:00 by free-flow time. The model as in `src/sim/cells.ts`: records go on at 1 / g(n), n set every
+5 s, a due record ends its trip or joins its way on's FIFO (that way's exit roads' rates summed, 60 s
+banked), cars enter only while the cell has room (0.3 of its storage), the way on always has room.
+Fitted on seeds 1 to 2, tested on seed 3. Cells: the ten jammed, 69 and 82, and ten ordinary ones,
+two from each fifth by lane metres, the least and most loaded at their peak: 30 (17.8 lane-km, peak
+0.5 % of storage), 19 (16.3, 14.1 %), 128 (20.4, 0.9 %), 67 (21.6, 19.3 %), 7 (22.9, 0.8 %), 70 (22.7,
+13.4 %), 109 (28.0, 0.6 %), 79 (28.0, 18.6 %), 113 (29.4, 0.2 %), 78 (30.3, 15.5 %).
+
+Cars held, mean absolute error by quarter over the mean held / the last quarter's held over the
+reference's -1 (mean, range) / outflow's absolute error to 08:45:
+
+| | ten jammed | 69 and 82 | ten ordinary |
+| --- | --- | --- | --- |
+| A, current model | 32 % / -31 % (-79 to 15) / 11 % | 23 % / 21 % (1 to 41) / 13 % | 21 % / -26 % (-61 to 7) / 7 % |
+| B, g refitted, b 1 or 1.25 | 27 % / -26 % (-68 to 5) / 9 % | 17 % / 7 % (-5 to 18) / 12 % | 25 % / -9 % (-49 to 100) / 6 % |
+| B, b up to 4 | 44 % / 44 % (-68 to 334) / 11 % | 17 % / 7 % / 12 % | 25 % / -9 % / 6 % |
+| C, B + congested rate a way | 37 % / -4 % (-54 to 101) / 10 % | 52 % / 66 % (18 to 115) / 13 % | 28 % / -1 % (-49 to 168) / 7 % |
+| D, C + slow recovery (900 s) | 39 % / 20 % (-17 to 102) / 9 % | 55 % / 72 % (26 to 118) / 12 % | 28 % / 11 % (-32 to 176) / 7 % |
+
+A steeper curve (b 2 to 2.5 in cells 39, 50 and 69 when allowed) runs away in 39 and 50 once the
+cell holds more than its fit saw (39: 1,055 held at 09:00 against 272, outflow down to 100 a quarter): with the saved
+arrivals fixed, a falling outflow fills the cell without end, where the reference's spill back and
+slow the cells before it. C's rate (the exit roads' cars out in the bins with a car a lane stopped at
+their ends) carries the jam beyond the cell, and it brings it back to a cell whose way on has room:
+82 holds 760 at 08:45 to 09:00 against 354. Cell by cell, B against the reference at 08:45 to 09:00 (A's in
+brackets): 90 172 / 540 (598), 47 359 / 397 (302), 17 404 / 383 (80), 18 182 / 304 (187), 37 212 /
+230 (115), 39 249 / 272 (223), 126 338 / 424 (284), 48 77 / 167 (82), 9 170 / 209 (241), 50 92 / 151
+(94), 69 128 / 108 (153), 82 336 / 354 (357); ordinary 19 216 / 282 (132), 67 302 / 515 (288), 70 643
+/ 321 (126), 78 260 / 507 (219), 79 317 / 603 (358), the five quiet cells within a few cars. B slows
+two ordinary cells (70: 324 held at 07:30 against 157; 67 twice the reference to 07:30, its own g0
+3.2). Every version empties the jammed cells too fast in the last half hour (their
+outflow 08:30 to 09:00 above the reference's in 90, 18, 67, 78 and 79): the reference's late jam
+is held by the cells after it, which a single cell with free ways on cannot show.
+
+**Recommendation: B with b 1 or 1.25.** It is the simplest that keeps the most: better than A on the
+jammed cells (held error 27 against 32 %, the last quarter -26 against -31 %) and on 69 and 82 (17
+against 23 %, +7 against +21 %), the ordinary cells' outflow as A's (6 against 7 %), at the cost of
+cells 70 and 67 early. It does not keep the late jams; nothing tested here does without running away
+elsewhere. Its calibration (A's exit rates, B's g as a table on the records up to each cell's
+storage, the pooled curve as the generic one) is written by `--calibration-out`
+(`s2/b125.calibration.json`).
+
+**4. The all-coarse speed.** 12.3's all-coarse run at 08:00: x 11.73, the median step 5.47 ms, 12,572
+cars driving of which 9,731 records (103 waiting), so about 2,840 in the lanes, the queue tier or in
+lots; the reference 38.6 ms with 12,991, 12.4's run 9.23 ms with 4,453 not records. No profile of an
+all-coarse run exists: the saved ones (phase 2, `prof-r2` 08:00 and `prof-x4` 07:45) are focus runs
+with 24 micro cells, where the step went to `resolve` 23 to 26 %, `spawn` 7.5 to 8.8 % (and, as self
+time, `prepareTravel` 8 to 10 %, the walk routes 4 to 5 %), the airside give-way 8 to 9 %, the queue tier 7 to 8 %, signals 4 %, parking 2 to 2.5 %, walkers 2.4 %, rerouting 1 %, the cells
+under 1 %, the profiler itself about 20 %. `--timers` now logs each 5 minutes the step's phases in ms a
+simulated second (`STEP_PHASES` in `src/sim/engine.ts`: signals, airside and rail, persons, walkers,
+buses, spawn, reroute, lanes, queue tier, cells, parking, gridlock and checks, link costs) and a census
+of the vehicles: records, queue tier, buses, in lots, and the lane cars by their cell's tier and
+whether they are on their route's first road, last road or between. The timers only read the clock:
+a 10-minute run of the region (130 %, seed 3, focus) gives the same three hashes with and without
+them (1352247683, 2784758804, 3544689008). In that run, 07:05 and 07:10: spawn 48.5 and 8.0 ms a
+simulated second, persons 11.7 and 3.9, lanes 6.5 and 6.4, signals 4.0 and 2.8, queue tier 1.2 and
+2.0, parking 1.4 and 1.0, link costs 0.9, cells 0.7 and 1.1, reroute 0.3, buses 0. Departures (each
+car's route and its first road in the lanes) are the likely cost at 08:00, the peak of departures; the
+next run will say.
+
+**Proposed region run (waits for the owner's approval):** all coarse, 130 %, seed 3, 07:00 to 09:00,
+B's calibration (`s2/b125.calibration.json`), `queueDischarge` 0.8 as on the default branch, with
+`--timers`, the trace and accuracy (`s2/coarse3.sh c <calibration> 3 '{"queueDischarge":0.8}'`).
+
+**Contract changes:** none. `STEP_PHASES` and `StepTimers` are new exports of `src/sim/engine.ts`, and
+the engine reads `globalThis.__stepTimers` (a bench's clock and its phases' slots) once a step call.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,

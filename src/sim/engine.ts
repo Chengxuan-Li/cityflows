@@ -3810,19 +3810,36 @@ function createRun({
       return buses ? buses.hash(recorded) : recorded;
     },
     step(n: number) {
+      // A bench's phase timers (`STEP_PHASES`): its clock and a slot of milliseconds a phase. They
+      // only read the bench's clock, so the run is the same.
+      const timers = (globalThis as { __stepTimers?: StepTimers }).__stepTimers;
+      let lapAt = timers ? timers.now() : 0;
+      const lap = timers
+        ? (phase: number) => {
+            const now = timers.now();
+            timers.ms[phase]! += now - lapAt;
+            lapAt = now;
+          }
+        : undefined;
       for (let i = 0; i < n; i++) {
         const timeS = time();
         intersections.signals(timeS);
+        lap?.(0);
         railCrossings?.step(timeS);
         operations?.step(timeS);
         fleet?.step(timeS);
         ground?.step(timeS);
         giveWay?.update();
+        lap?.(1);
         persons.step(timeS);
+        lap?.(2);
         walkers?.step(timeS);
+        lap?.(3);
         buses?.enter(timeS);
+        lap?.(4);
         connectors.spawn(timeS, spawnGap, releaseTrip);
         originCourtesy.refresh(timeS);
+        lap?.(5);
         rerouter.updateEdits(timeS, editChecked);
         rerouter.update(timeS, (id) => {
           if (intersections.grants[id] !== -1) intersections.release(id);
@@ -3831,6 +3848,7 @@ function createRun({
           vehicles.stopped[id] = 0;
           vehicles.junctionWaiting[id] = 0;
         });
+        lap?.(6);
         proposeLaneChanges();
         resolve(timeS);
         detourHeads();
@@ -3838,9 +3856,13 @@ function createRun({
         commit(time());
         if (coarseSegments)
           for (let i = 0; i < orderCount; i++) stepPos[order[i]!] = vehicles.position[order[i]!]!;
+        lap?.(7);
         if (farField) stepQueues(time());
+        lap?.(8);
         if (cells) stepCells(time());
+        lap?.(9);
         buses?.step(time());
+        lap?.(4);
         parking.advance(time(), {
           clearLane,
           occupy(id, lane, positionM, speed) {
@@ -3909,18 +3931,45 @@ function createRun({
             }
           },
         });
+        lap?.(10);
         recoverGridlock(time());
         if (debugParkingClaims) parking.assertClaims();
         if (debugLaneOrder) vehicles.assertOrdered();
+        lap?.(11);
         observedCosts.update(time());
         if (cells && costs.version !== customizedVersion) {
           customizedVersion = costs.version;
           provider.customize?.(compiled, costs);
         }
+        lap?.(12);
       }
     },
   };
 }
+
+/** A bench's timers of the engine step (`globalThis.__stepTimers`): its clock (ms) and the
+ * milliseconds of each of `STEP_PHASES`, added to by every step. */
+export interface StepTimers {
+  now: () => number;
+  ms: Float64Array;
+}
+
+/** The engine step's phases for a bench's timers, in `ms`' order. */
+export const STEP_PHASES = [
+  'signals',
+  'airside and rail',
+  'persons',
+  'walkers',
+  'buses',
+  'spawn',
+  'reroute',
+  'lanes (lane changes, resolve, commit)',
+  'queue tier',
+  'cells',
+  'parking',
+  'gridlock and checks',
+  'link costs',
+] as const;
 
 export function createEngine() {
   let run: ReturnType<typeof createRun> | undefined;

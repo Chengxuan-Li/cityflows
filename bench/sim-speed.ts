@@ -13,9 +13,10 @@ import { simView } from '../src/host/sim-view';
 import { detailCentre, detailTest, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
-import { createEngine } from '../src/sim/engine';
+import { createEngine, STEP_PHASES, type StepTimers } from '../src/sim/engine';
+import { DRIVING, IN_LOT, OFF_LANE, QUEUED_DESTINATION } from '../src/sim/vehicle';
 import { focusArea, nextFocus } from '../src/sim/focus';
-import { createCellsTrace } from './cells-trace';
+import { cellOfRoads, createCellsTrace } from './cells-trace';
 
 // Sim speed on a bundled place as the app's worker runs it (TASK-523 sim speed): the archive
 // opened and compiled as the app does (walk detail round the middle), the place's own scenario
@@ -89,36 +90,18 @@ const capacityHourly = args.includes('--capacity-hourly');
 const PEAK_5MIN_FACTOR = 1.25;
 // --low-priority: below-normal process priority, so a long run yields to the machine's other work.
 if (args.includes('--low-priority')) os.setPriority(os.constants.priority.PRIORITY_BELOW_NORMAL);
-// Engine phases, in `step`'s order, when the engine is built with its phase timers (a scratch
-// patch: `globalThis.__phaseMs` accumulates each phase's milliseconds).
-const phaseNames = [
-  'signals',
-  'rail',
-  'operations',
-  'fleet',
-  'ground',
-  'giveWay',
-  'persons',
-  'walkers',
-  'buses.enter',
-  'spawn',
-  'courtesy',
-  'reroute.edits',
-  'reroute',
-  'laneChanges',
-  'resolve',
-  'detourHeads',
-  'tick',
-  'commit',
-  'buses.step',
-  'parking',
-  'gridlock',
-  'assertClaims',
-  'assertOrder',
-  'linkCosts',
-];
-const phaseMs = new Float64Array(phaseNames.length);
-(globalThis as { __phaseMs?: Float64Array }).__phaseMs = phaseMs;
+// --timers: the engine step's phase timers (`STEP_PHASES`, milliseconds a simulated second in each
+// 5-minute line, and a slow step's phases), and a census of the vehicles at each line: the cars in
+// the lanes by the tier of their road's cell and their step on their route, those of the cells and
+// the queue tier, and the buses. The timers read the clock only: the run and its hashes are the same.
+const timers = args.includes('--timers');
+const phaseMs = new Float64Array(STEP_PHASES.length);
+const binPhaseMs = new Float64Array(STEP_PHASES.length);
+if (timers)
+  (globalThis as { __stepTimers?: StepTimers }).__stepTimers = {
+    now: () => performance.now(),
+    ms: phaseMs,
+  };
 const routeCounts: Record<string, number> = {};
 (globalThis as { __routeCounts?: Record<string, number> }).__routeCounts = routeCounts;
 interface Outlier {
@@ -283,8 +266,69 @@ const quantile = (values: Float64Array | number[], q: number) => {
   return sorted.length ? sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * q))]! : NaN;
 };
 
+/** The roads' cells for --timers' census (the cells' partition, -1 the corridor). */
+const censusCells = timers ? cellOfRoads(compiled).cell : null;
+/** --timers: where the vehicles are (see the option). */
+function census() {
+  const probe = engine.probe();
+  const tier = engine.cellCounts()?.cellTier;
+  const out: Record<string, number> = {};
+  const add = (key: string) => (out[key] = (out[key] ?? 0) + 1);
+  for (let id = 0; id < probe.count; id++) {
+    const st = probe.state[id]!;
+    if (st === IN_LOT) {
+      add('in a lot');
+      continue;
+    }
+    if (st === QUEUED_DESTINATION) {
+      add('queued at the destination');
+      continue;
+    }
+    if (st !== DRIVING) continue;
+    if (id >= probe.firstBus) {
+      add('buses');
+      continue;
+    }
+    if ((probe.recordCell?.[id] ?? -1) >= 0) {
+      add('cell records');
+      continue;
+    }
+    if ((probe.queueRoad?.[id] ?? -1) >= 0) {
+      add('queue tier');
+      continue;
+    }
+    const lane = probe.lane[id]!;
+    if (lane === OFF_LANE || lane < 0) {
+      add('off the lanes');
+      continue;
+    }
+    const road = compiled.lanes[lane]!.road;
+    const c = censusCells![road]!;
+    const route = probe.route[id];
+    const step = probe.routeStep[id]!;
+    const place = !route
+      ? 'no route'
+      : step === 0
+        ? 'first road'
+        : step >= route.roads.length - 1
+          ? 'last road'
+          : 'on its way';
+    const where =
+      c < 0
+        ? 'corridor'
+        : !tier
+          ? 'lanes'
+          : (['micro cell', 'ring cell', 'coarse cell'][tier[c]!] ?? 'cell');
+    add(`lanes, ${where}, ${place}`);
+  }
+  return out;
+}
+
 interface Bin {
   untilH: number;
+  /** --timers: each step phase's milliseconds a simulated second, and the vehicles' census. */
+  phases?: Record<string, number>;
+  census?: Record<string, number>;
   driving: number;
   /** Vehicles on the road inside the walk detail (the focus). */
   inDetail: number;
@@ -453,6 +497,7 @@ while (engine.timeS + 1e-8 < untilS) {
   engine.step(1);
   stepCpuUs += process.cpuUsage(c0).user;
   const s1 = performance.now();
+  if (timers) for (let i = 0; i < phaseMs.length; i++) binPhaseMs[i]! += phaseMs[i]!;
   recorder.observe();
   if (trace && stepCount % 10 === 9) trace.observe();
   const s2 = performance.now();
@@ -465,7 +510,7 @@ while (engine.timeS + 1e-8 < untilS) {
   }
   if (s3 - s0 >= outlierMs) {
     const phases = [...phaseMs]
-      .map((ms, i) => [phaseNames[i]!, ms] as const)
+      .map((ms, i) => [STEP_PHASES[i]!, ms] as const)
       .filter(([, ms]) => ms >= 5)
       .sort((a, b) => b[1] - a[1])
       .map(([name, ms]) => `${name} ${ms.toFixed(0)}`)
@@ -582,9 +627,22 @@ while (engine.timeS + 1e-8 < untilS) {
         .map((stat) => stat.vehiclesPassed);
       nextHourS += 3600;
     }
+    if (timers) {
+      bin.phases = Object.fromEntries(
+        STEP_PHASES.map((name, i) => [name, +(binPhaseMs[i]! / (k * dtS)).toFixed(2)]),
+      );
+      bin.census = census();
+      binPhaseMs.fill(0);
+    }
     log(
       `${bin.untilH.toFixed(3)} h  driving ${bin.driving} (${bin.inDetail} in focus)  step p50 ${bin.stepP50} p95 ${bin.stepP95} ms  worker p50 ${bin.workerP50} p95 ${bin.workerP95}  observe ${bin.observeMean}  metrics ${bin.metricsMean}  snapshot ${bin.snapshotMs} (min/veh ${bin.snapDetail})  x${bin.simPerWall}  cpu ${bin.cpuMsPerSimS} ms/sim-s  heap ${bin.heapMB} rss ${bin.rssMB} MB${bin.cells ? `  records ${bin.cells.records} (${bin.cells.waiting} waiting)` : ''}${bin.hash ? '  hash ' + bin.hash : ''}`,
     );
+    if (bin.phases)
+      log(
+        `  phases ms/sim-s: ${Object.entries(bin.phases)
+          .map(([name, ms]) => `${name} ${ms}`)
+          .join(', ')}; census ${JSON.stringify(bin.census)}`,
+      );
     await new Promise((resolve) => setImmediate(resolve));
     settleOutliers();
     k = stepCpuUs = 0;
