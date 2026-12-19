@@ -53,6 +53,18 @@ import {
 } from './facade-style';
 import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
+  CHURCH_FROM,
+  CHURCH_GLASS,
+  FLOOD_ATTRIBUTE,
+  floodFragmentHead,
+  floodLevel,
+  floodlit,
+  floodUniforms,
+  floodVertex,
+  floodVertexHead,
+  STANDARD_FLOOD,
+} from './church-lights';
+import {
   elevatorLandings,
   elevatorPoints,
   elevatorShaft,
@@ -360,6 +372,8 @@ export function buildingMaterial(windowColour = style.buildings.window as number
     windowShare: { value: 0 },
     windowGlow: { value: 0 },
     litColour: { value: new Color(lampColors.window) },
+    floodLevel: { value: 0 },
+    floodColour: floodUniforms.floodColour,
   };
   material.onBeforeCompile = (shader) => {
     shader.uniforms.windowColour = { value: new Color(windowColour) };
@@ -367,10 +381,12 @@ export function buildingMaterial(windowColour = style.buildings.window as number
     shader.vertexShader =
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
       '#ifdef LIT_WINDOWS\nattribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
+      floodVertexHead +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
-          '#ifdef LIT_WINDOWS\nvWindowSeed = windowSeed;\n#endif',
+          '#ifdef LIT_WINDOWS\nvWindowSeed = windowSeed;\n#endif\n' +
+          floodVertex,
       );
     shader.fragmentShader =
       'uniform vec3 windowColour; varying vec3 vWindowInfo;\n' +
@@ -378,12 +394,17 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       'uniform float windowShare; uniform float windowGlow; uniform vec3 litColour;\n' +
       windowLitGlsl +
       '\n#endif\n' +
+      floodFragmentHead +
       shader.fragmentShader
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
         #ifdef LIT_WINDOWS
-        if (vWindowInfo.z > 0.0) {
+        if (vWindowInfo.z > 0.0
+        #ifdef CHURCH_LIGHTS
+          && vChurch.x < ${CHURCH_FROM}
+        #endif
+        ) {
           float litLevel = fract(vWindowInfo.y / vWindowInfo.z);
           float litAlong = fract(vWindowInfo.x / 2.8);
           float pane = smoothstep(0.28, 0.33, litLevel) * (1.0 - smoothstep(0.72, 0.77, litLevel));
@@ -402,34 +423,73 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           // TASK-263: an elevator shaft's glass, lit evenly from inside.
           totalEmissiveRadiance += windowGlow * vec3(0.18, 0.2, 0.23);
         }
+        #ifdef CHURCH_LIGHTS
+        // TASK-521: a church's lancets glow softly and warmly, every one, each a little apart;
+        // their mean where they are under a few pixels.
+        if (vWindowInfo.z > 0.0 && vChurch.x > ${CHURCH_FROM}) {
+          float aa = max(max(fwidth(vWindowInfo.x), fwidth(vWindowInfo.y)), 0.004);
+          float win = mix(cfChurchWindow(vWindowInfo.x, vWindowInfo.y, aa), 0.2, smoothstep(0.15, 0.5, aa));
+          float tone = float(cfWindowHash(uint(vWindowSeed + 0.5), 7u, uint(floor(vWindowInfo.x / 5.6))) & 0xffu) / 255.0;
+          totalEmissiveRadiance += windowGlow * ${CHURCH_GLASS} * (0.75 + 0.5 * tone) * win;
+        }
+        #endif
+        #endif
+        #if defined(CHURCH_LIGHTS) && !defined(CF_DRAWN)
+        // TASK-521: the floodlight, on the albedo (the glass is dark: little of it).
+        totalEmissiveRadiance += diffuseColor.rgb * ${STANDARD_FLOOD}
+          * cfFloodLight(dot(normal, (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz), vWindowInfo.x, vWindowInfo.z > 0.0);
         #endif`,
         )
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
-        if (vWindowInfo.z > 0.0) {
+        if (vWindowInfo.z > 0.0
+        #ifdef CHURCH_LIGHTS
+          && vChurch.x < ${CHURCH_FROM}
+        #endif
+        ) {
           float level = fract(vWindowInfo.y / vWindowInfo.z);
           float along = fract(vWindowInfo.x / 2.8);
           float band = smoothstep(0.28, 0.33, level) * (1.0 - smoothstep(0.72, 0.77, level));
           band *= smoothstep(0.16, 0.21, along) * (1.0 - smoothstep(0.74, 0.79, along));
           band *= 1.0 - smoothstep(${style.buildings.windowFadeM[0]}.0, ${style.buildings.windowFadeM[1]}.0, length(vViewPosition));
           diffuseColor.rgb = mix(diffuseColor.rgb, windowColour, band * ${style.buildings.windowStrength});
-        }`,
+        }
+        #ifdef CHURCH_LIGHTS
+        // A church's lancets in dark glass, in place of the office grid.
+        if (vWindowInfo.z > 0.0 && vChurch.x > ${CHURCH_FROM}) {
+          float aa = max(max(fwidth(vWindowInfo.x), fwidth(vWindowInfo.y)), 0.004);
+          float win = mix(cfChurchWindow(vWindowInfo.x, vWindowInfo.y, aa), 0.2, smoothstep(0.15, 0.5, aa));
+          diffuseColor.rgb = mix(diffuseColor.rgb, windowColour, win * 0.85);
+        }
+        #endif`,
         );
   };
   return material;
 }
 
-/** TASK-163: `share` of the windows lit with `glow`; a zero glow restores the Day shader. */
-export function setBuildingLights(material: MeshLambertMaterial, share: number, glow: number) {
-  const on = glow > 0;
-  if (on !== (material.defines?.LIT_WINDOWS !== undefined)) {
-    material.defines = on ? { LIT_WINDOWS: '' } : {};
+/** TASK-163: `share` of the windows lit with `glow`; a zero glow restores the Day shader. TASK-521:
+ * `flood`, the churches' floodlights (the street lamps' level), or undefined where they are
+ * switched off; the churches' night shader while either light is on. */
+export function setBuildingLights(
+  material: MeshLambertMaterial,
+  share: number,
+  glow: number,
+  flood?: number,
+) {
+  const defines = (material.defines ??= {});
+  const set = (name: string, on: boolean) => {
+    if (name in defines === on) return;
+    if (on) defines[name] = '';
+    else delete defines[name];
     material.needsUpdate = true;
-  }
+  };
+  set('LIT_WINDOWS', glow > 0);
+  set('CHURCH_LIGHTS', flood !== undefined && (flood > 0 || glow > 0));
   const lights = material.userData.lights as Record<string, { value: number }>;
   lights.windowShare!.value = share;
   lights.windowGlow!.value = glow;
+  lights.floodLevel!.value = flood ?? 0;
 }
 
 function shape(rings: Vec2[][]) {
@@ -585,6 +645,14 @@ export interface RoofSource {
 }
 
 function merged(geometries: BufferGeometry[]) {
+  // TASK-521: the churches' floodlight attribute, zero on every other piece, so they merge.
+  if (geometries.some((g) => g.getAttribute(FLOOD_ATTRIBUTE)))
+    for (const g of geometries)
+      if (!g.getAttribute(FLOOD_ATTRIBUTE))
+        g.setAttribute(
+          FLOOD_ATTRIBUTE,
+          new Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2),
+        );
   const geometry = geometries.length
     ? mergeGeometries(geometries, false)!
     : new BufferGeometry().setAttribute('position', new Float32BufferAttribute([], 3));
@@ -679,6 +747,8 @@ export function buildContext(
       const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;
       const pieces = buildingPieces(feature);
       const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
+      // TASK-521: its floodlight level (church-lights.ts).
+      const flood = floodLevel(feature.sub, outline.heightM, outline.areaM2);
       // TASK-570: its design theme, where the city opts in (`context.themes`).
       const theme = themeOf(feature.architecture, themed);
       const facadeTheme = theme?.theme.facade && {
@@ -808,8 +878,8 @@ export function buildContext(
           parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
           walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
-        for (const part of parts) detailed.push(part.translate(0, base, 0));
-        for (const wall of walls) detailed.push(wall.translate(0, base, 0));
+        for (const part of parts) detailed.push(floodlit(part, base, flood).translate(0, base, 0));
+        for (const wall of walls) detailed.push(floodlit(wall, base, flood).translate(0, base, 0));
         const flats = verdict.flats;
         roofs.push({
           outline: feature,

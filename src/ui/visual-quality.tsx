@@ -309,6 +309,7 @@ const fieldLabels: Record<keyof Preset, string> = {
   precipitation: 'Rain and snow',
   seasonalTrees: 'Seasonal trees',
   surfaceWeather: 'Wet and snowy surfaces',
+  churchLights: 'Floodlit churches',
 };
 
 /** A field's value as the panel names it. */
@@ -594,6 +595,11 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
               <option value="off">Off</option>
             </select>
           </Field>
+          <Switch
+            label="Floodlit churches"
+            checked={visual.churchLights}
+            onChange={(event) => update({ churchLights: event.currentTarget.checked })}
+          />
           {/* One "Lit windows" slider sets both how many windows light up and how bright they
               glow (TASK-526 inventory row 92); a stored pair that differs shows the share. */}
           <Level

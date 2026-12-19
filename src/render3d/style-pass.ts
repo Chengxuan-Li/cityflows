@@ -714,7 +714,8 @@ export class StylePass {
         // (TASK-543) its walls' style in their uv (facade-style.ts).
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
-          'attribute vec4 facade;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
+          // (TASK-521: the churches' night shader declares `facade` itself.)
+          '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
             '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;\nvStyle = uv;',

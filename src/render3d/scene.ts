@@ -1645,7 +1645,7 @@ export class Scene3D {
 
   private applyLight() {
     const light = this.light;
-    const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible},${this.visual.weather}`;
+    const key = `${lightKey(light)},${this.visual.shadows},${this.streetLightsVisible},${this.railVisible},${this.visual.weather},${this.visual.churchLights}`;
     if (key === this.lightKey) return;
     this.lightKey = key;
     this.invalidate();
@@ -1685,7 +1685,13 @@ export class Scene3D {
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
-    if (this.buildings) setBuildingLights(this.buildings.material, light.windows, light.windowGlow);
+    if (this.buildings)
+      setBuildingLights(
+        this.buildings.material,
+        light.windows,
+        light.windowGlow,
+        this.visual.churchLights ? lamps : undefined,
+      );
     if (this.night) {
       const { lampPools, lampHalos, platformPools, signalHalos } = this.night;
       lampPools.visible = lampHalos.visible = lamps > 0 && this.streetLightsVisible;
