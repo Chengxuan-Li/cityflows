@@ -95,10 +95,16 @@ cartoon, and be ready for more styles later. The style switches live, while a si
   style shades it. Standard, which has no drawn variant, draws in the white model look (`looks.white`:
   soft sun and sky shading, ambient occlusion, a light outline) while the switch is on. Road speeds,
   parking and building use turn it on while they show.
-- While All white is on, every drawn style also takes the white model's even light in place of its own
-  shading (owner, 2026-12-19), so colours on it read alike on every face; outlines, sky, frame and night
-  stay the style's. The model city's high-range light is raised to match under its filmic curve.
+- While All white is on, every drawn style also takes the white model's light in place of its own
+  shading (owner, 2026-12-19): a sky light, cooler on the faces turned from it, and a warm sun by
+  each face's angle, so colours on it read alike on every face; outlines, sky, frame and night stay
+  the style's. It tone-maps as the other styles do (the shoulder on the highlights), so the model
+  city's filmic curve no longer flattens its white model or pales the colours on it.
+- All white is always lit by the Day light with its fixed sun, in every style, whatever the time of
+  day, the clock, the date or the weather (owner, 2026-12-19); rain and snow still fall.
 - Standard with All white draws the model city's geometry in white (owner, 2026-12-19): its guessed
   roofs, roof props, crowns, groves, shrubs, ground cover and pitches, without rooftop signs.
-- The data overlays draw through the style rather than over it: each is a vertex-coloured mesh the style
-  shades with its plain code, as the building, road or marking it colours.
+- The road speeds and bus lines draw through the style rather than over it: each is a vertex-coloured
+  mesh the style shades with its plain code, as the road or marking it colours. The building use
+  colours the style's own buildings, with their roofs, props, balconies and doors, by a map of the
+  uses from above, so each keeps the shape and detail the style gives it.

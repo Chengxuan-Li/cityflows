@@ -1,9 +1,8 @@
-import { Color } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { CityGeometry } from '../render/types';
-import { buildingUse, colourOfUse, speedColour, speedStops } from '../render/overlays';
+import { buildingUse, buildingUses, speedColour, speedStops } from '../render/overlays';
 import { airportRefs } from './map-icons';
-import { Builder, buildingUseMesh, Overlays3D, ribbon, speedMesh } from './overlays';
+import { Builder, buildingUseMap, Overlays3D, ribbon, speedMesh, useMapRules } from './overlays';
 import type { CompiledCity } from '../network';
 
 const square = (x: number, side: number) => [
@@ -48,7 +47,7 @@ describe('overlay meshes', () => {
     expect(geometry.getAttribute('color').getW(0)).toBe(0);
   });
 
-  it('colour each building by its use, walls and roof', () => {
+  it('map each building by its use from above, grown a little past the tagged ones', () => {
     const source = {
       context: {
         features: [
@@ -58,14 +57,23 @@ describe('overlay meshes', () => {
         ],
       },
     } as unknown as CityGeometry;
-    const terrain = { grid: null, groundAt: () => 0 };
-    const geometry = buildingUseMesh(source, { terrain } as never);
-    // A roof of two triangles and four walls of two each; the water and the untagged building are
-    // left to the white model.
-    expect(geometry.getAttribute('position').count).toBe(6 + 4 * 6);
-    const tint = geometry.getAttribute('color');
-    expect(tint.getX(0)).toBeCloseTo(new Color(colourOfUse('religious')).r);
-    expect(geometry.getAttribute('position').getY(0)).toBe(12);
+    const map = buildingUseMap(source)!;
+    const at = (x: number, z: number) =>
+      map.cells[
+        Math.floor((z - map.minZ) / map.cellM) * map.width + Math.floor((x - map.minX) / map.cellM)
+      ];
+    const religious = buildingUses.findIndex((u) => u.use === 'religious') + 1;
+    expect(map.cellM).toBe(useMapRules.minCellM);
+    expect(map.buildings).toBe(1);
+    expect(at(5, 5)).toBe(religious);
+    // The untagged building is marked as a building, so the tagged one does not grow into it.
+    expect(at(45, 5)).toBe(useMapRules.untagged);
+    // The water is not a building.
+    expect(at(25, 5)).toBe(0);
+    // Half a metre past the church's wall (a balcony, the eaves) still takes its use, two
+    // metres past does not.
+    expect(at(10.6, 5)).toBe(religious);
+    expect(at(12, 5)).toBe(0);
   });
 });
 
@@ -112,10 +120,15 @@ describe('Overlays3D', () => {
     overlays.setShown(layers);
     expect(overlays.group.children).toHaveLength(0);
     expect(overlays.setShown({ ...layers, useOverlay: true })).toBe(true);
-    expect(overlays.group.children.map((m) => m.name)).toEqual(['useOverlay']);
-    expect(overlays.counts.uses).toBeGreaterThan(0);
+    // The building use is a map the drawn styles colour their buildings by, not a mesh.
+    expect(overlays.group.children).toHaveLength(0);
+    expect(overlays.useMap()?.cells.length).toBeGreaterThan(0);
+    expect(overlays.counts.uses).toBe(1);
+    expect(overlays.setShown({ ...layers, useOverlay: true, speedOverlay: true })).toBe(true);
+    expect(overlays.group.children.map((m) => m.name)).toEqual(['speedOverlay']);
     overlays.setShown(layers);
     expect(overlays.counts).toEqual({ lines: 0, speeds: 0, uses: 0 });
+    expect(overlays.useMap()).toBeUndefined();
   });
 });
 

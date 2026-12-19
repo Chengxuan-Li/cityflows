@@ -13,26 +13,24 @@ import { cumulativeLengths, pointAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { busLineShapes } from '../render/bus-lines';
-import { buildingUse, speedColour, colourOfUse } from '../render/overlays';
+import { buildingUse, buildingUses, speedColour } from '../render/overlays';
 import type { CityGeometry } from '../render/types';
 import { heightAt, type cityHeights } from './heights';
-import { buildingPrisms } from './labels';
 import type { Element } from './style-looks';
 
 /**
- * Plan v2, step 7: the overlays drawn into the 3D scene: road speeds on the road surfaces, the bus
- * lines along their streets, and the buildings coloured by use. Each is one Lambert mesh with a
- * colour per vertex, marked `userData.overlay`: Standard lights it like the rest of the scene, and
- * a drawn style (style-pass.ts) takes the vertex colour as the element's base colour and shades it
- * as its own buildings, roads or markings, on that style's white model while All white is on.
- * Each is built the first time it shows.
+ * Plan v2, step 7: the overlays drawn into the 3D scene: road speeds on the road surfaces and the
+ * bus lines along their streets, each one Lambert mesh with a colour per vertex, marked
+ * `userData.overlay`: a drawn style (style-pass.ts) takes the vertex colour as the element's base
+ * colour and shades it as its own roads or markings, on that style's white model. The buildings'
+ * uses are a map from above (`buildingUseMap`) the style colours its own buildings by. Each is
+ * built the first time it shows.
  */
 
 type Heights = ReturnType<typeof cityHeights>;
 
 /** The element each overlay draws as in a drawn style (outlines, occlusion and shading). */
-const elementOf: Record<OverlayKey, Element> = {
-  useOverlay: 'building',
+const elementOf: Record<MeshKey, Element> = {
   speedOverlay: 'road',
   lineOverlay: 'marking',
 };
@@ -227,45 +225,121 @@ export function lineMesh(city: CompiledCity, source: CityGeometry, surfaceAt: (p
   return b.build();
 }
 
-/** The buildings as drawn, each in its use's colour: walls and roof, the walls darker towards the
- * ground. Buildings of no known use are left out, so the white model shows them. */
-export function buildingUseMesh(
-  source: CityGeometry,
-  heights: Heights,
-  walk?: CompiledCity['walk'],
-) {
-  const b = new Builder();
-  for (const f of source.context?.features ?? []) {
-    if (f.kind !== 'area' || f.class !== 'building') continue;
-    const use = buildingUse(f.sub);
-    if (use === 'other') continue;
-    const [r, g, bl] = rgb(colourOfUse(use));
-    const c = [r, g, bl, 1];
-    const foot = [r * 0.82, g * 0.82, bl * 0.82, 1];
-    for (const prism of buildingPrisms([f], heights.terrain, walk)) {
-      const [outer, ...holes] = prism.rings;
-      if (!outer || outer.length < 3) continue;
-      b.flat(outer, holes, () => prism.top, c);
-      for (const ring of prism.rings)
-        ring.forEach((p, i) => {
-          const q = ring[(i + 1) % ring.length]!;
-          const len = Math.hypot(q.x - p.x, q.y - p.y);
-          if (len < 0.01) return;
-          const n: [number, number, number] = [(q.y - p.y) / len, 0, -(q.x - p.x) / len];
-          const quad: [number, number, number][] = [
-            [p.x, prism.bottom, p.y],
-            [q.x, prism.bottom, q.y],
-            [p.x, prism.top, p.y],
-            [q.x, prism.top, q.y],
-          ];
-          for (const k of [0, 1, 2, 2, 1, 3]) b.vertex(...quad[k]!, n, k < 2 ? foot : c);
-        });
-    }
-  }
-  return b.build();
+/** The buildings' uses as a map seen from above, one byte a cell (owner, 2026-12-19): 0 for no
+ * building, `k + 1` for a building of `buildingUses[k]`, `untagged` for one the map leaves
+ * untagged. The drawn styles colour their own buildings by it (style-pass.ts `setUseMap`), so the
+ * colour keeps every roof, tower, prop and facade the style builds. The tagged footprints then
+ * grow by `growCells` into empty cells, for the balconies and eaves that stand out past them. */
+export interface UseMap {
+  cells: Uint8Array;
+  width: number;
+  height: number;
+  /** World x and z of the first cell's corner, and the metres a cell spans. */
+  minX: number;
+  minZ: number;
+  cellM: number;
+  /** Tagged buildings drawn. */
+  buildings: number;
 }
 
-type OverlayKey = keyof OverlayShown;
+export const useMapRules = { untagged: 255, maxCells: 4096, minCellM: 0.5, growCells: 2 };
+
+export function buildingUseMap(source: CityGeometry): UseMap | undefined {
+  const { untagged, maxCells, minCellM, growCells } = useMapRules;
+  const buildings = (source.context?.features ?? []).flatMap((f) =>
+    f.kind === 'area' && f.class === 'building' && f.rings[0]?.length ? [f] : [],
+  );
+  if (!buildings.length) return undefined;
+  let minX = Infinity,
+    minZ = Infinity,
+    maxX = -Infinity,
+    maxZ = -Infinity;
+  for (const f of buildings)
+    for (const p of f.rings[0]!) {
+      minX = Math.min(minX, p.x);
+      maxX = Math.max(maxX, p.x);
+      minZ = Math.min(minZ, p.y);
+      maxZ = Math.max(maxZ, p.y);
+    }
+  // A margin for the grown cells.
+  const margin = 4;
+  minX -= margin;
+  minZ -= margin;
+  const cellM = Math.max(minCellM, (Math.max(maxX - minX, maxZ - minZ) + margin) / maxCells);
+  const width = Math.ceil((maxX + margin - minX) / cellM);
+  const height = Math.ceil((maxZ + margin - minZ) / cellM);
+  const cells = new Uint8Array(width * height);
+  let tagged = 0;
+  for (const f of buildings) {
+    const use = buildingUse(f.sub);
+    const value = use === 'other' ? untagged : buildingUses.findIndex((u) => u.use === use) + 1;
+    if (value !== untagged) tagged++;
+    fill(f.rings, value, { cells, width, height, minX, minZ, cellM });
+  }
+  for (let n = 0; n < growCells; n++) grow(cells, width, height);
+  return { cells, width, height, minX, minZ, cellM, buildings: tagged };
+}
+
+/** Sets the cells whose centres lie inside `rings` (even-odd, the holes left out) to `value`. */
+function fill(
+  rings: readonly (readonly Vec2[])[],
+  value: number,
+  map: Pick<UseMap, 'cells' | 'width' | 'height' | 'minX' | 'minZ' | 'cellM'>,
+) {
+  const { cells, width, height, minX, minZ, cellM } = map;
+  let low = Infinity,
+    high = -Infinity;
+  for (const p of rings[0]!) {
+    low = Math.min(low, p.y);
+    high = Math.max(high, p.y);
+  }
+  const first = Math.max(0, Math.floor((low - minZ) / cellM));
+  const last = Math.min(height - 1, Math.ceil((high - minZ) / cellM));
+  const xs: number[] = [];
+  for (let row = first; row <= last; row++) {
+    const z = minZ + (row + 0.5) * cellM;
+    xs.length = 0;
+    for (const ring of rings)
+      ring.forEach((a, i) => {
+        const b = ring[(i + 1) % ring.length]!;
+        if (a.y <= z !== b.y <= z) xs.push(a.x + ((z - a.y) / (b.y - a.y)) * (b.x - a.x));
+      });
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) {
+      const from = Math.max(0, Math.ceil((xs[k]! - minX) / cellM - 0.5));
+      const to = Math.min(width - 1, Math.floor((xs[k + 1]! - minX) / cellM - 0.5));
+      for (let col = from; col <= to; col++) cells[row * width + col] = value;
+    }
+  }
+}
+
+/** Grows the tagged cells by one into empty ones. */
+function grow(cells: Uint8Array, width: number, height: number) {
+  const { untagged } = useMapRules;
+  const before = cells.slice();
+  for (let row = 0; row < height; row++)
+    for (let col = 0; col < width; col++) {
+      const at = row * width + col;
+      if (before[at]) continue;
+      for (const [dc, dr] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        const c = col + dc,
+          r = row + dr;
+        if (c < 0 || r < 0 || c >= width || r >= height) continue;
+        const v = before[r * width + c]!;
+        if (v && v !== untagged) {
+          cells[at] = v;
+          break;
+        }
+      }
+    }
+}
+
+type MeshKey = 'lineOverlay' | 'speedOverlay';
 
 export interface OverlayShown {
   lineOverlay: boolean;
@@ -274,6 +348,7 @@ export interface OverlayShown {
 }
 
 const overlayKeys = ['lineOverlay', 'speedOverlay', 'useOverlay'] as const;
+const meshKeys = ['lineOverlay', 'speedOverlay'] as const;
 
 export class Overlays3D {
   readonly group = new Group();
@@ -282,7 +357,9 @@ export class Overlays3D {
   private heights: Heights | undefined;
   private surfaceAt: ((p: Vec2) => number) | undefined;
   private shown: OverlayShown = { lineOverlay: false, speedOverlay: false, useOverlay: false };
-  private meshes: Partial<Record<OverlayKey, Mesh<BufferGeometry, MeshLambertMaterial>>> = {};
+  private meshes: Partial<Record<MeshKey, Mesh<BufferGeometry, MeshLambertMaterial>>> = {};
+  /** The use map once built: null where the city has no buildings. */
+  private uses: UseMap | null | undefined;
   private speedRanges: [number, number][] = [];
   private ratios: ArrayLike<number> | null = null;
 
@@ -315,7 +392,12 @@ export class Overlays3D {
 
   /** The overlay meshes and the element each draws as, for the drawn styles. */
   styleRoots(): [Mesh, Element][] {
-    return overlayKeys.flatMap((k) => (this.meshes[k] ? [[this.meshes[k], elementOf[k]]] : []));
+    return meshKeys.flatMap((k) => (this.meshes[k] ? [[this.meshes[k], elementOf[k]]] : []));
+  }
+
+  /** The buildings' use map while the building use overlay shows. */
+  useMap(): UseMap | undefined {
+    return (this.shown.useOverlay && this.uses) || undefined;
   }
 
   /** Each road's mean speed over its limit (the simulation's `roadSpeedRatio`), NaN where none. */
@@ -326,24 +408,26 @@ export class Overlays3D {
 
   /** Counts of what is drawn, for tests. */
   get counts() {
-    const vertices = (k: keyof OverlayShown) =>
+    const vertices = (k: MeshKey) =>
       this.meshes[k]?.visible ? this.meshes[k].geometry.getAttribute('position').count : 0;
     return {
       lines: vertices('lineOverlay'),
       speeds: vertices('speedOverlay'),
-      uses: vertices('useOverlay'),
+      uses: this.useMap()?.buildings ?? 0,
     };
   }
 
   private apply() {
-    for (const key of overlayKeys) {
+    if (this.shown.useOverlay && this.uses === undefined && this.source)
+      this.uses = buildingUseMap(this.source) ?? null;
+    for (const key of meshKeys) {
       if (this.shown[key] && !this.meshes[key]) this.build(key);
       const mesh = this.meshes[key];
       if (mesh) mesh.visible = this.shown[key];
     }
   }
 
-  private build(key: keyof OverlayShown) {
+  private build(key: MeshKey) {
     const { city, source, heights } = this;
     if (!city || !source || !heights) return;
     this.surfaceAt ??= roadSurfaceHeights(city, heights);
@@ -352,8 +436,7 @@ export class Overlays3D {
       const built = speedMesh(city, this.surfaceAt);
       geometry = built.geometry;
       this.speedRanges = built.ranges;
-    } else if (key === 'lineOverlay') geometry = lineMesh(city, source, this.surfaceAt);
-    else geometry = buildingUseMesh(source, heights, city.walk);
+    } else geometry = lineMesh(city, source, this.surfaceAt);
     const mesh = new Mesh(geometry, material());
     mesh.name = key;
     mesh.receiveShadow = true;
@@ -385,6 +468,7 @@ export class Overlays3D {
       mesh.removeFromParent();
     }
     this.meshes = {};
+    this.uses = undefined;
     this.speedRanges = [];
   }
 

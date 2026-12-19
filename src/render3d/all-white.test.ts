@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { drawnStyle, mapStyles } from '../render/lighting';
+import { defaultVisual, drawnStyle, litBy, mapStyles, sceneLight } from '../render/lighting';
 import { fragmentTail } from './style-looks';
 
 describe('all white', () => {
@@ -33,5 +33,38 @@ describe('all white', () => {
     const building = { e: 'building', lambert: true, coloured: false, windowed: false } as const;
     expect(fragmentTail('cartoon', building)).toContain('col = mix(col, whiteCol, styleWhite);');
     expect(fragmentTail('white', building)).toContain('col = whiteCol;');
+  });
+});
+
+describe('the white light', () => {
+  it('is the Day light with its fixed sun in every style, whatever the time of day', () => {
+    const day = sceneLight({ ...defaultVisual, mode: 'day' }, 0);
+    for (const style of mapStyles)
+      for (const mode of ['night', 'evening', 'clock', 'fixed'] as const)
+        for (const timeS of [0, 6 * 3600, 21 * 3600]) {
+          const v = { ...defaultVisual, style, mode, allWhite: true };
+          expect(litBy(v).mode).toBe('day');
+          expect(sceneLight(litBy(v), timeS)).toEqual(day);
+        }
+    // Without it the chosen time stands.
+    const night = { ...defaultVisual, mode: 'night' as const };
+    expect(litBy(night)).toBe(night);
+  });
+});
+
+describe('building use', () => {
+  const tail = (e: 'building' | 'other' | 'vehicle', extra: { tinted?: boolean } = {}) =>
+    fragmentTail('model', { e, lambert: true, coloured: false, windowed: false, ...extra });
+  const tint = 'base = styleUses[use];';
+
+  it("colours the style's own buildings, and the parts it marks as theirs", () => {
+    // Before the style shades them, so the roofs, towers and facades keep their own shape and light.
+    const building = tail('building');
+    expect(building).toContain(tint);
+    expect(building.indexOf(tint)).toBeLessThan(building.indexOf('col = mix(col, whiteCol'));
+    // Rooftop props, balconies and doors are other parts the overlay colours with their building.
+    expect(tail('other', { tinted: true })).toContain(tint);
+    expect(tail('other')).not.toContain(tint);
+    expect(tail('vehicle')).not.toContain(tint);
   });
 });

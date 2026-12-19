@@ -26,6 +26,12 @@ export type DrawnMapStyle = MapStyle | 'white';
 export function drawnStyle(v: Pick<VisualSettings, 'style' | 'allWhite'>): DrawnMapStyle {
   return v.allWhite && v.style === 'standard' ? 'white' : v.style;
 }
+/** The settings the 3D view lights by: while All white is on, the Day light with its fixed sun in
+ * every style, whatever the time of day, the clock or the date (owner, 2026-12-19), so the white
+ * model and the colours on it always read the same. */
+export function litBy(v: VisualSettings): VisualSettings {
+  return v.allWhite && v.mode !== 'day' ? { ...v, mode: 'day' } : v;
+}
 export const mapStyles: readonly MapStyle[] = [
   'standard',
   'diorama',

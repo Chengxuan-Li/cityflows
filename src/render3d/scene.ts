@@ -77,6 +77,7 @@ import {
   lightKey,
   mixWeights,
   platformLights,
+  litBy,
   sceneLight,
   type VisualSettings,
 } from '../render/lighting';
@@ -1128,11 +1129,19 @@ export class Scene3D {
     this.aircraft?.setQuality(c.aircraft, this.visual.dropLines);
   }
 
+  /** The scene's light: the settings' at `minute`, in their weather. All white is lit by the
+   * clear Day light whatever the time and weather (lighting.ts litBy); the rain or snow still
+   * falls. */
+  private litLight(settings: VisualSettings, minute: number, canvas: number, origin?: LonLat) {
+    const light = sceneLight(litBy(settings), minute * 60, canvas, origin);
+    return settings.allWhite ? light : weatherLight(light, this.weather);
+  }
+
   /** TASK-163, TASK-341: the view's lighting and quality settings at the project's `origin`.
    * View-only: they never reach the simulation, the project or their hashes. */
   setVisual(settings: VisualSettings, timeS: number, origin?: LonLat) {
-    // Following the clock, the light moves once a simulated minute.
-    const minute = settings.mode === 'clock' ? Math.floor(timeS / 60) : 0;
+    // Following the clock, the light moves once a simulated minute; All white keeps the day's.
+    const minute = litBy(settings).mode === 'clock' ? Math.floor(timeS / 60) : 0;
     if (settings === this.visual && minute === this.lightMinute && origin === this.lightOrigin)
       return;
     const previous = this.visual;
@@ -1140,10 +1149,7 @@ export class Scene3D {
     this.lightMinute = minute;
     this.lightOrigin = origin;
     this.weather = weatherOf[settings.weather];
-    this.light = weatherLight(
-      sceneLight(settings, minute * 60, this.palette.background, origin),
-      this.weather,
-    );
+    this.light = this.litLight(settings, minute, this.palette.background, origin);
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
     // The lawns' colours: the place's climate in the season the trees show.
@@ -1244,7 +1250,17 @@ export class Scene3D {
     // The reflective water's surface; its wet line is its child.
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? []) put(child, 'other');
-    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
+    // The buildings' own parts the building use overlay colours with them (owner, 2026-12-19).
+    const extras = this.styleExtras;
+    const tinted = new Set<Object3D>();
+    for (const o of [
+      extras?.roofs.group,
+      extras?.balconies?.group,
+      extras?.garageDoors?.group,
+      extras?.themes?.group,
+    ])
+      if (o) tinted.add(o);
+    return { roots, tinted, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
   /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
@@ -1574,7 +1590,9 @@ export class Scene3D {
     // The drawn styles fit the shadow map tighter and draw crisp by default; soft follows the setting.
     this.styles.shadowRadius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
     // Each material applies the tone curve in its own shader: request every new program at once.
-    const toneMapping = toneMappings[v.toneMapping];
+    // All white tone-maps as the other styles do (owner, 2026-12-19): the model city's filmic curve
+    // flattened its white model and paled the overlays' colours on it.
+    const toneMapping = toneMappings[v.allWhite ? 'highlights' : v.toneMapping];
     if (this.renderer.toneMapping !== toneMapping) {
       this.renderer.toneMapping = toneMapping;
       this.compilePending = true;
@@ -1609,10 +1627,7 @@ export class Scene3D {
     this.labels.setColours(palette.label);
     this.boundary?.material.color.setHex(palette.label.street);
     this.invalidate();
-    this.light = weatherLight(
-      sceneLight(this.visual, this.lightMinute * 60, palette.background, this.lightOrigin),
-      this.weather,
-    );
+    this.light = this.litLight(this.visual, this.lightMinute, palette.background, this.lightOrigin);
     if (this.city && this.source && this.builtPalette !== palette) this.recolour();
     this.applyLight();
   }
@@ -1749,7 +1764,7 @@ export class Scene3D {
       (signalHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.8 * railLights;
     }
     this.canvas.dataset.lighting = JSON.stringify({
-      mode: this.visual.mode,
+      mode: litBy(this.visual).mode,
       artificial: Number(on.toFixed(3)),
       windows: Number(light.windows.toFixed(3)),
       shadows: this.sun.castShadow,
@@ -1996,6 +2011,8 @@ export class Scene3D {
     airportOverlay: boolean;
   }) {
     const drawn = this.overlays.setShown(layers);
+    // The building use colours the style's own buildings (style-pass.ts setUseMap).
+    this.styles.setUseMap(this.overlays.useMap());
     const refs = this.labels.setAirportRefs(layers.airportOverlay);
     if (drawn || refs) {
       this.invalidate();

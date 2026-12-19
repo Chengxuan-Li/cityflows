@@ -67,6 +67,9 @@ export interface Part {
   /** Plan v2 step 7: a data overlay (overlays.ts): its vertex colour is its base colour, which the
    * style then shades as its element. */
   overlay?: boolean;
+  /** Owner, 2026-12-19: a building's part that is not a building element (its rooftop props,
+   * balconies, doors), coloured by the building use overlay with the buildings. */
+  tinted?: boolean;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -191,6 +194,13 @@ uniform float styleHdr;
 uniform float styleBuildingSat, styleBuildingHue;
 // Plan v2 step 6: 1 while the city draws all white (whiteTone), in whichever style.
 uniform float styleWhite;
+// Plan v2 step 7: the buildings' uses from above (overlays.ts buildingUseMap), one byte a cell,
+// over styleUseBox (the first cell's world x and z, then one over the map's width and depth in
+// metres), its cell styleUseCell metres; styleUses the colours by use, styleUseOn whether shown.
+uniform sampler2D styleUseMap;
+uniform vec4 styleUseBox;
+uniform float styleUseCell, styleUseOn;
+uniform vec3 styleUses[8];
 vec3 cfHueSat(vec3 c, float sat, float hue) {
   float y = dot(c, vec3(0.299, 0.587, 0.114));
   vec2 iq = vec2(dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
@@ -2536,12 +2546,26 @@ export const whiteTone: Partial<Record<Element, number>> = {
   water: 0xfafbfc,
 };
 
-/** The white model's light (owner, 2026-12-19): soft and even, sunlit faces near full and the
- * faces away a cool light grey rather than the style's own shadow, so the colours on it (the data
- * overlays) read alike on every face. Every drawn style takes it while All white is on; it sets
+/** The white model's light (owner, 2026-12-19): an architectural model's, the same in every style
+ * while All white is on, so the colours on it (the data overlays) read alike. A sky light, cooler
+ * and dimmer on the faces turned from it, and a warm sun by the face's angle to it: roofs in the sun
+ * near full, walls in the sun a little under, walls in shade a cool grey near two thirds. It sets
  * `whiteCol` from `base`. */
-const whiteLight = `float whiteSun = shade * smoothstep(0.0, 0.35, ndl);
-    vec3 whiteCol = base * mix(vec3(0.78, 0.80, 0.84) * (0.93 + 0.08 * sw.y), vec3(1.0) * (0.96 + 0.04 * sw.y), whiteSun);`;
+const whiteLight = `float whiteSun = shade * max(ndl, 0.0);
+    vec3 whiteSky = mix(vec3(0.50, 0.54, 0.61), vec3(0.66, 0.69, 0.74), 0.5 + 0.5 * sw.y);
+    vec3 whiteCol = base * (whiteSky + vec3(0.50, 0.47, 0.42) * whiteSun);`;
+
+/** The building use overlay (owner, 2026-12-19): a building, with its roofs, props and facades as
+ * the style builds them, takes the colour of its use from the map under it, read a cell and a half
+ * inside a wall (a wall shared by two buildings, or one on the map's cell edge, then takes its own
+ * building's). An untagged building, and anything off the map, keeps its own. */
+const useTint = `if (styleUseOn > 0.5) {
+      vec2 at = (wp.xz - normalize(sw.xz + 1e-5) * (1.0 - abs(sw.y)) * styleUseCell * 1.5 - styleUseBox.xy) * styleUseBox.zw;
+      if (all(greaterThanEqual(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)))) {
+        int use = int(texture2D(styleUseMap, at).r * 255.0 + 0.5);
+        if (use > 0 && use < 8) base = styleUses[use];
+      }
+    }`;
 
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
 export function fragmentTail(style: DrawnStyle, given: Part) {
@@ -2589,18 +2613,13 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     ${
       water
         ? `${water(p, part)}
-    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade)${style === 'model' ? ' * mix(1.0, 2.4, styleHdr)' : ''}, styleWhite);`
+    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
         : `${base}
     ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
+    ${lambert && !part.overlay && (e === 'building' || part.tinted) ? useTint : ''}
     ${weather?.before ?? ''}
     ${look.shade(p, part)}
-    ${
-      style === 'white'
-        ? ''
-        : // The model city lights in high dynamic range under a filmic curve (styleHdr): its sun
-          // several times the base, so the even light is raised to read as white there too.
-          `{ ${whiteLight} col = mix(col, whiteCol${style === 'model' ? ' * mix(1.0, 2.4, styleHdr)' : ''}, styleWhite); }`
-    }
+    ${style === 'white' ? '' : `{ ${whiteLight} col = mix(col, whiteCol, styleWhite); }`}
     ${look.night(p, part)}
     ${
       e === 'building' && look.flood
