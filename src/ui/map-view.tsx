@@ -1320,6 +1320,7 @@ export function MapView() {
           !build2D
         ) {
           const target = session.compiled;
+          const started = performance.now();
           view.setStatefulTrains(session.project.scenarios[0]!.simParams.trains === 'stateful');
           build2D = {
             compiled: target,
@@ -1328,6 +1329,7 @@ export function MapView() {
             done: () => {
               rebuiltFor = target;
               showBuildProgress(undefined);
+              performance.measure('cityflows:edit-map', { start: started, end: performance.now() });
             },
           };
           showBuildProgress({ phase: 'map', now: '', done: 0, total: 0 });

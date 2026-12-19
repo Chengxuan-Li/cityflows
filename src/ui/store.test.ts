@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 import { busTown } from '../fixtures/bus-town';
 import { buildCity } from '../fixtures/build-city';
 import { defaultScenario } from '../fixtures/scenarios';
@@ -280,6 +280,12 @@ it('keeps the walk detail until its move has compiled, then sends and takes it a
 
 it('makes the patch and the compile of an edit in a large place in its edit worker (Track 4)', async () => {
   vi.stubGlobal('Worker', FakeWorker);
+  // Chrome's heap, with room for the worker's copy (`editWorkerFits`).
+  Object.defineProperty(performance, 'memory', {
+    configurable: true,
+    value: { usedJSHeapSize: 1e8, jsHeapSizeLimit: 4e9 },
+  });
+  onTestFinished(() => void Reflect.deleteProperty(performance, 'memory'));
   vi.stubGlobal('window', { matchMedia: () => ({ matches: false }) });
   const { useAppStore } = await import('./store');
   const { compile } = await import('../network');
@@ -319,4 +325,21 @@ it('makes the patch and the compile of an edit in a large place in its edit work
     before.project.city.roads[roadId]!.access,
   );
   expect(engine.sent.filter((type) => type === 'patchFrom')).toHaveLength(2);
+});
+
+it('edits a large place on the page when the heap has no room for a copy (Track 4)', async () => {
+  const { editWorkerFits } = await import('./edit-client');
+  expect(editWorkerFits()).toBe(false); // No heap to read: on the page.
+  for (const [used, fits] of [
+    [3.3e9, false],
+    [1.9e9, false],
+    [1.5e9, true],
+  ] as const) {
+    Object.defineProperty(performance, 'memory', {
+      configurable: true,
+      value: { usedJSHeapSize: used, jsHeapSizeLimit: 3.76e9 },
+    });
+    expect(editWorkerFits()).toBe(fits);
+  }
+  Reflect.deleteProperty(performance, 'memory');
 });

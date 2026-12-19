@@ -8,7 +8,7 @@ import { nextFocus, sameBounds, type Bounds } from '../sim/focus';
 import type { Vec2 } from '../geo/vec2';
 import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } from '../demand';
 import { createEditor, type CommitResult, type Editor, type EditorWork } from '../editor';
-import { startEditWorker, type EditWorker } from './edit-client';
+import { editWorkerFits, startEditWorker, type EditWorker } from './edit-client';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
 import {
@@ -939,7 +939,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
           ...(editor!.compiled.detail &&
-            typeof Worker !== 'undefined' && { editWorker: startEditWorker(editor!, engine) }),
+            typeof Worker !== 'undefined' &&
+            editWorkerFits() && { editWorker: startEditWorker(editor!, engine) }),
         },
         run: {
           status: 'paused',
