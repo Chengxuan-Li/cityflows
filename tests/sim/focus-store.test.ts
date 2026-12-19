@@ -3,6 +3,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { buildCity } from '../../src/fixtures/build-city';
 import type { HostReply, HostWireRequest } from '../../src/host/protocol';
 import { addImplicitGarages } from '../../src/network/parking';
+import { walkOfInput, walkReply, type WalkInput } from '../../src/network/walk-wire';
 import { createEngine } from '../../src/sim/engine';
 import { bundledProject } from '../../src/ui/bundled-projects';
 import { limit } from '../timeouts';
@@ -11,10 +12,24 @@ import { limit } from '../timeouts';
 
 const sent: HostWireRequest['type'][] = [];
 
-/** A traffic worker with the engine in it that notes the requests it gets. */
+/** A traffic worker with the engine in it that notes the requests it gets. The walk worker (Track 4)
+ * runs its own code here. */
 class Worker extends EventTarget {
   engine = createEngine();
+  readonly walk: boolean;
+  onmessage: ((event: MessageEvent) => void) | null = null;
+  constructor(url: URL | string) {
+    super();
+    this.walk = String(url).includes('walk-worker');
+  }
   postMessage(request: HostWireRequest) {
+    if (this.walk) {
+      const { reply } = walkReply(walkOfInput(structuredClone(request as unknown as WalkInput)));
+      const now = performance.timeOrigin + performance.now();
+      const data = structuredClone({ type: 'walk', reply, times: [now, now, now] });
+      queueMicrotask(() => this.onmessage?.(new MessageEvent('message', { data })));
+      return;
+    }
     sent.push(request.type);
     let reply: HostReply;
     try {
