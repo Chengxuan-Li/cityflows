@@ -294,7 +294,10 @@ test(
   'the camera never changes traffic: two camera paths, the same run',
   () => {
     // Track 3 of the owner's plan: by default (`followCamera` off) the focus the page sends
-    // changes no tier, so 15 simulated minutes give the same state whatever the camera did.
+    // changes no tier, so 15 simulated minutes give the same state whatever the camera did. This
+    // covers the focus at every zoom (the page sends one from any view, capped at 4 km). At street
+    // zoom the page would also move the walk detail (a patch, which changes the cars); with cells
+    // it holds the detail instead (tests/sim/focus-store.test.ts).
     const pathA = (minute: number) => box(100 * minute, 100 * minute);
     const pathB = (minute: number) => (minute % 2 ? box(1300, 1300) : null);
     const run = (followCamera: boolean, path?: (minute: number) => Bounds | null) => {

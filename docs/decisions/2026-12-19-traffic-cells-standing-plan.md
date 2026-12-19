@@ -84,8 +84,12 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
 - 2026-12-19, Track 3: with `followCamera` off the tiers stand on the run's fixed focus (a headless run's
   `farFieldFocus`, else the place's opening walk detail, else none) and `pinned`: a run that never moved
   the camera is unchanged (the saved references and benches among them), and the page's opening detail is
-  the place's, not the camera's path. The walk detail still moves with the camera at street zoom (a patch
-  whose walkers meet cars at crossings); left as it is and reported, since the step names only the tiers.
+  the place's, not the camera's path.
+- 2026-12-19, Track 3: the walk detail moving with the camera at street zoom (a patch) changes the cars
+  (measured on the town, cells on, `followCamera` off, two moves: car places from the first move on and
+  the completed trips by 1 differ, with no walker out). With cells on and `followCamera` off the page now
+  holds the walk detail where the run opened it, as the tiers; walkers away from it keep their coarse walks
+  (drawn, display only as before). Without cells, or with `followCamera`, the detail moves as before.
 - 2026-12-19, Track 3: the page sends its view with each snapshot request (`view`), not through the
   focus: the focus is capped at 4 km and held while the view moves, and is a traffic input; the view is
   read only. Off without cells (no records), so a run without cells sends the same snapshot.

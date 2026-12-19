@@ -976,6 +976,11 @@ export const useAppStore = create<AppState>((set, get, store) => {
       if (Math.hypot(centre.x - middle.x, centre.y - middle.y) < DETAIL_MOVE_M) return;
       // A run on an edited city with retimed signals keeps its detail.
       if (!run.stale && session.loadedCompiled !== session.compiled) return;
+      // Traffic cells, Track 3: unless the tiers follow the camera, the walk detail stays where
+      // the run opened it, as the tiers do: its walkers meet cars at crossings, and the camera
+      // never changes traffic.
+      const { simParams } = session.project.scenarios[0]!;
+      if (simParams.farField === 'cells' && !simParams.cells?.followCamera) return;
       movingDetail = true;
       const started = performance.now();
       // TASK-523: the new walk compiles a few milliseconds a frame; until it is done the page and
