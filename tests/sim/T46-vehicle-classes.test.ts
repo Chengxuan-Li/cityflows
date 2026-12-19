@@ -35,10 +35,12 @@ const before = {
     // Phase 3's downstream lane choice saves 0.5 vehicle-seconds across the same 207 trips.
     // TASK-165: exit storage beyond the exit crosswalk costs 0.06 s per trip on the town.
     // TASK-204: changes off the planned lane that prepare for a later turn add 0.008 s per trip.
+    // TASK-540: a car granted in a step drives on in it, walk calls hold, red past the line clears,
+    // and improved IDM's free-road term: 0.56 s less per trip.
     completed: 207,
-    meanTravelTimeS: 138.36038647343,
-    meanDelayS: 45.340135944364185,
-    hash: 2840132711,
+    meanTravelTimeS: 137.80338164251222,
+    meanDelayS: 44.7831311134464,
+    hash: 1465855510,
     trips: 414,
   },
 };

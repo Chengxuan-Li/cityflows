@@ -5,9 +5,13 @@ import {
   button,
   city,
   clickVehicle,
+  closeSidebarOverlay,
+  data,
   fitted,
   pageErrors,
+  runAction,
   sampleQueues,
+  toolbarAction,
   writeMetrics,
 } from './helpers';
 
@@ -31,7 +35,7 @@ test('demo B, terminal access: the 08:05 arrival wave queues cars; a dedicated a
   const errors = pageErrors(page);
   await page.goto('/?city=grid5x5');
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Station', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Station', level: 1 })).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
@@ -50,11 +54,12 @@ test('demo B, terminal access: the 08:05 arrival wave queues cars; a dedicated a
   await page.screenshot({ path: info.outputPath('event.png') });
   await page.keyboard.press('Escape');
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
-  await button(page, 'Layers').click();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
+  // TASK-531: queues are a data view, on the Data page.
+  await data(page);
   await page.getByLabel('Queues', { exact: true }).check();
-  await button(page, 'Layers').click();
+  await closeSidebarOverlay(page);
   const without = await sampleQueues(page, 8);
   expect(beforeEvent(without)).toBeLessThanOrEqual(2);
   await page.screenshot({ path: info.outputPath('queue-one-connector.png') });
@@ -89,8 +94,8 @@ test('demo B, terminal access: the 08:05 arrival wave queues cars; a dedicated a
   await page.screenshot({ path: info.outputPath('arrival-connector.png') });
   await page.keyboard.press('Escape');
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const withConnector = await sampleQueues(page, 20);
   expect(beforeEvent(withConnector)).toBeLessThanOrEqual(2);
   expect(peak(withConnector)).toBeLessThan(peak(without));
@@ -132,7 +137,7 @@ test('both synthetic airports open from Test layouts and fit the runway on the m
     { id: 'syntheticAirport', name: 'Synthetic airport', pads: 0 },
     { id: 'syntheticAirportBacktrack', name: 'Synthetic airport (backtrack)', pads: 2 },
   ]) {
-    await button(page, 'New').click();
+    await (await toolbarAction(page, 'New')).click();
     const layouts = page.getByRole('region', { name: 'Test layouts', exact: true });
     await layouts.getByRole('button', { name, exact: true }).click();
     await expect(page.getByRole('heading', { name, exact: true, level: 1 })).toBeVisible();
@@ -167,6 +172,8 @@ test('both synthetic airports open from Test layouts and fit the runway on the m
     await expect(inspector.getByRole('heading', { name: 'Stand M1' })).toBeVisible();
     await expect(inspector).toContainText('Maintenance');
     await expect(inspector).toContainText('Occupancy');
+    // TASK-531: Data › Flights opens the flight board (the status bar's button before).
+    await data(page);
     await button(page, 'Open flight board').click();
     const departures = page.getByRole('table', { name: 'Departures' });
     await expect(departures).toBeVisible();
@@ -207,7 +214,8 @@ test('the wind control changes the runway configuration of the synthetic airport
       },
       { timeout: 60_000, intervals: [100] },
     )
-    .toMatch(/In use\s*09[\s\S]*Last change\s*27 to 09/);
+    // TASK-531: the details' labels show in capitals.
+    .toMatch(/In use\s*09[\s\S]*Last change\s*27 to 09/i);
   await page.screenshot({ path: info.outputPath('runway-09.png') });
   expect(errors).toEqual([]);
 });

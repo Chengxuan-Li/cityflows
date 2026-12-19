@@ -250,8 +250,15 @@ function sleeperBox() {
 
 export class TrackDetail3D {
   readonly group = new Group();
+  /** A chunk's two meshes, empty and hidden, standing for the chunks built as the camera comes
+   * near; added beside `group`, a drawn style compiles their programs with the rest of the scene,
+   * so the first chunk does not compile them on its first draw
+   * (docs/findings/2026-12-11-camera-stall). */
+  readonly samples: Group;
   /** Within this distance of the camera the rail paint the detail replaces is discarded. */
   readonly radius = { value: 0 };
+  /** Whether a chunk stands in range, as of the last `update`. */
+  shown = false;
   private readonly chunks: Chunk[] = [];
   private readonly material = grain(
     new MeshLambertMaterial({ vertexColors: true }),
@@ -270,6 +277,7 @@ export class TrackDetail3D {
     private readonly rise: TrackRise,
   ) {
     this.group.name = 'track-detail';
+    this.samples = this.makeSamples();
     const graph = city.rail;
     if (!graph) return;
     const byKey = new Map<number, Chunk>();
@@ -309,6 +317,25 @@ export class TrackDetail3D {
     this.chunks = [...byKey.values()];
   }
 
+  private makeSamples() {
+    const empty = () => new Float32BufferAttribute([], 3);
+    const geometry = new BufferGeometry()
+      .setAttribute('position', empty())
+      .setAttribute('normal', empty())
+      .setAttribute('color', empty())
+      .setAttribute('gravel', new Float32BufferAttribute([], 1));
+    const mesh = new Mesh(geometry, this.material);
+    mesh.receiveShadow = true;
+    const sleepers = new InstancedMesh(this.sleeperBox, this.sleeperMaterial, 1);
+    sleepers.setColorAt(0, new Color());
+    sleepers.count = 0;
+    sleepers.receiveShadow = true;
+    const group = new Group().add(mesh, sleepers);
+    group.name = 'track-detail-samples';
+    group.visible = false;
+    return group;
+  }
+
   private formation(t: Track, p: Vec2, s: number) {
     return this.heights.terrain.groundAt(p.x, p.y) + railHeightAt(this.rails, t, s);
   }
@@ -321,6 +348,7 @@ export class TrackDetail3D {
     const start = performance.now();
     let radius = trackLod.rangeM,
       pending = false;
+    this.shown = false;
     const near = this.chunks
       .map((chunk) => ({ chunk, d: box.copy(eye).clamp(chunk.min, chunk.max).distanceTo(eye) }))
       .sort((a, b) => a.d - b.d);
@@ -339,6 +367,7 @@ export class TrackDetail3D {
       }
       if (chunk.group) {
         chunk.group.visible = inRange;
+        this.shown ||= inRange;
         chunk.sleepers!.visible = d < trackLod.sleeperRangeM;
       }
     }

@@ -4,8 +4,10 @@ import {
   climateZone,
   currentPreset,
   defaultVisual,
+  firstVisual,
   foliageSeason,
   localToUtc,
+  mapVisual,
   parseVisual,
   qualityPresets,
   styleLooks,
@@ -18,8 +20,10 @@ import {
   lightingKey,
   loadVisual,
   saveVisual,
+  toModelCity,
   useVisual,
   visualKey,
+  visualVersion,
 } from '../../src/ui/lighting-store';
 
 const utc = (date: string, time: string, zone: string) => {
@@ -172,8 +176,9 @@ describe('V341 climate zones and foliage', () => {
   });
 
   test('Auto foliage takes the season of the date in the hemisphere', () => {
+    // TASK-341's calendar seasons: TASK-513's seasonal trees (V513) follow the phenology instead.
     const on = (date: string, lat: number, lon: number) =>
-      foliageSeason({ ...defaultVisual, date }, { lat, lon });
+      foliageSeason({ ...defaultVisual, date, seasonalTrees: false }, { lat, lon });
     expect(on('2026-03-21', 48.14, 11.58)).toBe('spring');
     expect(on('2026-07-01', 48.14, 11.58)).toBe('summer');
     expect(on('2026-12-21', 48.14, 11.58)).toBe('winter');
@@ -196,7 +201,7 @@ describe('V341 settings', () => {
 
   test('settings round-trip through storage', () => {
     const storage = memory();
-    expect(loadVisual(storage)).toEqual(defaultVisual);
+    expect(loadVisual(storage)).toEqual(firstVisual);
     const changed: VisualSettings = {
       ...defaultVisual,
       mode: 'fixed',
@@ -212,34 +217,44 @@ describe('V341 settings', () => {
       renderScale: 1.5,
     };
     saveVisual(storage, changed);
-    expect(JSON.parse(storage.values.get(visualKey)!)).toEqual(changed);
+    expect(JSON.parse(storage.values.get(visualKey)!)).toEqual({
+      ...changed,
+      version: visualVersion,
+    });
     expect(loadVisual(storage)).toEqual(changed);
   });
 
   test('lighting stored before TASK-341 migrates, its season becoming a date', () => {
     const storage = memory();
     storage.values.set(lightingKey, '{"mode":"clock","exposure":0.8,"season":"winter"}');
-    expect(loadVisual(storage)).toEqual({
+    expect(parseVisual(JSON.parse(storage.values.get(lightingKey)!))).toEqual({
       ...defaultVisual,
       mode: 'clock',
       exposure: 0.8,
       date: '2026-12-21',
     });
+    // TASK-538: and moves to the model city, once.
+    expect(loadVisual(storage)).toEqual(
+      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.8, date: '2026-12-21' }),
+    );
+    storage.values.delete(visualKey);
     expect(parseVisual({ season: 'summer' }).date).toBe('2026-06-21');
     expect(parseVisual({ season: 'equinox' }).date).toBe('2026-03-21');
     // Before TASK-184 there was no season.
     storage.values.set(lightingKey, '{"mode":"clock","exposure":0.9}');
-    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'clock', exposure: 0.9 });
+    expect(loadVisual(storage)).toEqual(
+      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.9 }),
+    );
     // The new key wins once written.
     saveVisual(storage, { ...defaultVisual, mode: 'night' });
     expect(loadVisual(storage).mode).toBe('night');
   });
 
   test('missing, broken or throwing storage falls back to the defaults', () => {
-    expect(loadVisual(undefined)).toEqual(defaultVisual);
+    expect(loadVisual(undefined)).toEqual(firstVisual);
     const broken = memory();
     broken.values.set(visualKey, '{not json');
-    expect(loadVisual(broken)).toEqual(defaultVisual);
+    expect(loadVisual(broken)).toEqual(firstVisual);
     const throwing = {
       getItem: () => {
         throw new Error('SecurityError');
@@ -248,8 +263,40 @@ describe('V341 settings', () => {
         throw new Error('QuotaExceededError');
       },
     };
-    expect(loadVisual(throwing)).toEqual(defaultVisual);
+    expect(loadVisual(throwing)).toEqual(firstVisual);
     expect(() => saveVisual(throwing, defaultVisual)).not.toThrow();
+  });
+
+  test('TASK-525: nothing stored opens the model city; TASK-538: so do settings stored before it', () => {
+    const storage = memory();
+    expect(loadVisual(storage)).toMatchObject({ style: 'model', ...styleLooks.model });
+    // As choosing the style in the panel sets it.
+    expect(parseVisual({ ...defaultVisual, ...styleLooks.model, style: 'model' })).toEqual(
+      firstVisual,
+    );
+    // TASK-525 kept settings stored without a style in Standard; TASK-538 moves them once.
+    storage.values.set(visualKey, '{}');
+    expect(loadVisual(storage)).toEqual(firstVisual);
+    storage.values.set(visualKey, '{"mode":"night"}');
+    expect(loadVisual(storage)).toEqual({ ...firstVisual, mode: 'night' });
+    // Stored at this version, Standard stays.
+    storage.values.set(visualKey, JSON.stringify({ mode: 'night', version: visualVersion }));
+    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'night' });
+  });
+
+  test("TASK-525: a style's look does not light the 2D map; what the viewer changes does", () => {
+    for (const mode of ['day', 'evening', 'night'] as const)
+      expect(sceneLight(mapVisual({ ...firstVisual, mode }), 0)).toEqual(
+        sceneLight({ ...defaultVisual, mode }, 0),
+      );
+    expect(mapVisual({ ...firstVisual, exposure: 1.5, sunKelvin: 3000 })).toMatchObject({
+      exposure: 1.5,
+      sunKelvin: 3000,
+      sunIntensity: 1,
+      skyIntensity: 1,
+    });
+    const standard = { ...defaultVisual, exposure: 0.8, skyIntensity: 1.4 };
+    expect(mapVisual(standard)).toEqual(standard);
   });
 
   test('each malformed field falls back on its own', () => {

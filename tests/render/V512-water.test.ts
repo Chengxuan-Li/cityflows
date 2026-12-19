@@ -53,14 +53,20 @@ const waterway = (line: Vec2[], sub: string): ContextFeature => ({
 const look = (v: VisualSettings) => ({ water: v.water, waterScene: v.waterScene });
 
 describe('V512 water settings', () => {
-  test('Low keeps the flat water; Balanced and up are reflective', () => {
+  test('Low keeps the flat water; Balanced and up are reflective, with the reflected scene', () => {
     expect(look({ ...defaultVisual, ...qualityPresets.low })).toEqual({
       water: 'flat',
       waterScene: false,
     });
+    // The reflected scene costs 12.1% at London City while the camera moves; it is on from Balanced
+    // all the same (owner 2026-12-14, TASK-538; it was off in every preset since 2026-12-11).
     for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
-      expect(look({ ...defaultVisual, ...qualityPresets[name] }).water).toBe('reflective');
+      expect(look({ ...defaultVisual, ...qualityPresets[name] })).toEqual({
+        water: 'reflective',
+        waterScene: true,
+      });
     expect(currentPreset(defaultVisual)).toBe('balanced');
+    expect(look(defaultVisual)).toEqual(look({ ...defaultVisual, ...qualityPresets.balanced }));
     expect(currentPreset({ ...defaultVisual, water: 'flat' })).toBe('custom');
     expect(currentPreset({ ...defaultVisual, waterScene: !defaultVisual.waterScene })).toBe(
       'custom',
@@ -76,9 +82,11 @@ describe('V512 water settings', () => {
     const low = parseVisual(stored({ ...defaultVisual, ...qualityPresets.low }));
     expect(currentPreset(low)).toBe('low');
     expect(look(low)).toEqual({ water: 'flat', waterScene: false });
-    const balanced = parseVisual(stored({ ...defaultVisual, ...qualityPresets.balanced }));
-    expect(currentPreset(balanced)).toBe('balanced');
-    expect(look(balanced)).toEqual(look({ ...defaultVisual, ...qualityPresets.balanced }));
+    for (const name of ['balanced', 'high'] as const) {
+      const parsed = parseVisual(stored({ ...defaultVisual, ...qualityPresets[name] }));
+      expect(currentPreset(parsed)).toBe(name);
+      expect(look(parsed)).toEqual(look({ ...defaultVisual, ...qualityPresets[name] }));
+    }
     // Each malformed field falls back on its own.
     const parsed = parseVisual({ ...stored(low), water: 'glass', waterScene: true });
     expect(look(parsed)).toEqual({ water: 'flat', waterScene: true });
@@ -273,7 +281,7 @@ describe('V512 the drawn styles’ water', () => {
     const part = { e: 'water', lambert: true, coloured: false, windowed: false } as const;
     for (const style of ['diorama', 'lowpoly', 'cartoon', 'model'] as const) {
       expect(looks[style].water).toBeDefined();
-      expect(fragmentTail(style, part)).toContain('waterScene(');
+      expect(fragmentTail(style, part)).toMatch(/waterScene\(|waterStreaks\(/);
     }
     expect(looks.line.water).toBeUndefined();
   });

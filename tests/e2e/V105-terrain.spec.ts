@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, city, pageErrors } from './helpers';
+import { button, city, pageErrors, toggleLayers } from './helpers';
 import { fixtureTerrain } from './terrain-fixture';
 import { placeCamera } from '../../bench/geometry-shots';
 import { encode } from 'fast-png';
@@ -42,27 +42,34 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
     await button(page, 'Continue').click();
     await button(page, 'Accept city').click();
     await expect(dialog).toBeHidden({ timeout: 120_000 });
+    await opened();
+  }
+  /** TASK-551: since TASK-529 the wizard closes once the city's traffic is loaded, while the map
+   * is still drawn and, in 3D, the 3D view built behind the "Opening" strip; the build starts by
+   * aiming the 3D camera at the new city, over any view the test set before. */
+  async function opened() {
+    await expect(page.locator('[aria-label^="Opening "]')).toHaveCount(0, { timeout: 120_000 });
   }
   await importCity(true);
   const imported = await city(page);
   expect(imported.terrain).toBeDefined();
   const { terrain, ...network } = imported;
   expect(terrain!.cols).toBe(169);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   // Labels (TASK-183) place once the camera settles, so frames right after a camera move differ.
   for (const name of ['Basemap', 'Places', 'Entrances and exits', 'Labels'])
     await layers.getByLabel(name, { exact: true }).uncheck();
   const toggle = layers.getByLabel('Terrain', { exact: true });
   await expect(toggle).toBeChecked();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await placeCamera(page, [0, 0], 0.27);
   const map = page.getByLabel('City map', { exact: true });
   await expect(map).toHaveAttribute('data-terrain', 'true');
   const shaded = await map.screenshot({ path: info.outputPath('sindelfingen-hillshade.png') });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await toggle.uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(map).toHaveAttribute('data-terrain', 'false');
   const plain2D = await map.screenshot();
   expect(shaded.equals(plain2D)).toBe(false);
@@ -71,11 +78,13 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   // A cold software WebGL context can outlast the ordinary 20 s assertion budget.
   await expect(three).toHaveAttribute('data-view', '3d', { timeout: 120_000 });
   await expect(three).toHaveAttribute('data-terrain', 'false');
+  // The build that set data-terrain began this view's opening stage; it ends with the build.
+  await opened();
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 3, 35, 55));
   const flat = await windowFrames();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await toggle.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(three).toHaveAttribute('data-terrain', 'true');
   const relief = await windowFrames();
   expect(relief[0]).not.toBe(flat[0]);
@@ -92,28 +101,37 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 6, 30, -65));
   await three.screenshot({ path: info.outputPath('sindelfingen-bridge.png') });
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 3, 35, 55));
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await toggle.uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(three).toHaveAttribute('data-terrain', 'false');
-  expect((await windowFrames())[0]).toBe(flat[0]);
-  await button(page, 'Layers').click();
+  await settlesTo(flat[0]);
+  await toggleLayers(page);
   await toggle.check();
   await layers.getByLabel('Basemap', { exact: true }).check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 0, y: 0 }, 0.04, 45));
   await expect.poll(() => three.getAttribute('data-tiles').then(Number)).toBeGreaterThan(0);
   await three.screenshot({ path: info.outputPath('wide-basemap-terrain.png') });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await toggle.uncheck();
   await layers.getByLabel('Basemap', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await importCity(false);
   expect(await city(page)).toEqual(network);
   await expect(three).toHaveAttribute('data-terrain', 'false');
   await page.evaluate(() => window.cityflows!.setView3D!({ x: 66, y: 203 }, 3, 35, 55));
-  expect((await windowFrames())[0]).toBe(flat[0]);
+  await settlesTo(flat[0]);
   expect(errors).toEqual([]);
+
+  /** TASK-537: since TASK-529 the 3D view is rebuilt part by part after an import or a layer
+   * change, so on a slow software GPU the frame two animation frames later can still be part
+   * way; wait until it is the exact frame again. */
+  async function settlesTo(frame: string | undefined) {
+    await expect
+      .poll(async () => (await windowFrames())[0], { timeout: 60_000, intervals: [250, 500, 1000] })
+      .toBe(frame);
+  }
 
   async function windowFrames() {
     await page.evaluate(

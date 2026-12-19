@@ -8,13 +8,35 @@ import {
   pointInPolygon,
   prepareRing,
 } from '../geo/polyline';
-import type { City, ParkingLayout, Road } from '../schema';
+import type { City, ParkingLayout, Road, WalkLink } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import Flatbush from 'flatbush';
 import { crossingSpan } from './crossings';
 import { gradeProfiles, laneHeightAt, levelClearanceM } from './heights';
 import type { CLane, CompiledCity, CParking, CParkingSpace, CStrip } from './types';
+
+const stripsByRoad = new WeakMap<
+  CompiledCity,
+  { strips: readonly CStrip[]; count: number; byRoad: Map<string, CStrip[]> }
+>();
+/** TASK-523: a road's parking strips on one side, in the city's order: indexed once per city
+ * (again if strips were added since) rather than filtered from every strip per road. Callers
+ * never change the list. */
+export function stripsOn(city: CompiledCity, road: number, side: 'left' | 'right'): CStrip[] {
+  const strips = city.strips ?? [];
+  let found = stripsByRoad.get(city);
+  if (!found || found.strips !== strips || found.count !== strips.length) {
+    const byRoad = new Map<string, CStrip[]>();
+    for (const strip of strips) {
+      const key = `${strip.road}:${strip.side}`;
+      if (!byRoad.has(key)) byRoad.set(key, []);
+      byRoad.get(key)!.push(strip);
+    }
+    stripsByRoad.set(city, (found = { strips, count: strips.length, byRoad }));
+  }
+  return found.byRoad.get(`${road}:${side}`) ?? [];
+}
 
 export const stripPitch = (layout: ParkingLayout) =>
   layout === 'parallel' ? 5.5 : layout === 'angled' ? 2.8 : 2.5;
@@ -65,6 +87,11 @@ interface DrivenSegments {
   ends: Uint8Array;
 }
 const drivenSegments = new WeakMap<CompiledCity, DrivenSegments>();
+
+/** TASK-523: drops the segments `drivenReachM` kept for `compiled` (80 MB on the Lübeck region). */
+export function forgetDrivenSegments(compiled: CompiledCity): void {
+  drivenSegments.delete(compiled);
+}
 
 function segmentsOf(compiled: CompiledCity): DrivenSegments {
   const cached = drivenSegments.get(compiled);
@@ -184,12 +211,35 @@ export function drivenReachM(
   return reach;
 }
 
-/** One directed carriageway owns each outside curb of a paired street. */
+/** TASK-523: the roads with a reverse partner in their street group, found once for a loop that
+ * asks `curbLane` of many roads (each call scanned every road). */
+export function pairedRoads(city: City): ReadonlySet<string> {
+  const directed = new Map<string, string[]>();
+  for (const road of Object.values(city.roads))
+    if (road.streetGroupId) {
+      const key = `${road.streetGroupId}|${road.from}|${road.to}`;
+      const list = directed.get(key);
+      if (list) list.push(road.id);
+      else directed.set(key, [road.id]);
+    }
+  const paired = new Set<string>();
+  for (const road of Object.values(city.roads))
+    if (
+      road.streetGroupId &&
+      directed.get(`${road.streetGroupId}|${road.to}|${road.from}`)?.some((id) => id !== road.id)
+    )
+      paired.add(road.id);
+  return paired;
+}
+
+/** One directed carriageway owns each outside curb of a paired street. `paired`, from
+ * `pairedRoads` of the same city, saves the scan for a reverse partner. */
 export function curbLane(
   city: City,
   compiled: CompiledCity,
   roadId: string,
   side: 'left' | 'right',
+  paired?: ReadonlySet<string>,
 ) {
   const road = city.roads[roadId];
   const r = compiled.roads[compiled.index.road.get(roadId)!];
@@ -197,13 +247,15 @@ export function curbLane(
   if (
     road.streetGroupId &&
     side !== (city.drivingSide === 'right' ? 'right' : 'left') &&
-    Object.values(city.roads).some(
-      (other) =>
-        other.id !== roadId &&
-        other.streetGroupId === road.streetGroupId &&
-        other.from === road.to &&
-        other.to === road.from,
-    )
+    (paired
+      ? paired.has(roadId)
+      : Object.values(city.roads).some(
+          (other) =>
+            other.id !== roadId &&
+            other.streetGroupId === road.streetGroupId &&
+            other.from === road.to &&
+            other.to === road.from,
+        ))
   )
     return undefined;
   const lane = compiled.lanes[r.lanes[side === 'left' ? 0 : r.lanes.length - 1]!]!;
@@ -214,6 +266,48 @@ export function curbLane(
 }
 
 /** Canonical centreline stations; no parking is inferred by compile or opening a project. */
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+function boxOfLine(line: readonly Vec2[]): Box {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of line) {
+    if (p.x < minX) minX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+const padBox = (b: Box, m: number): Box => ({
+  minX: b.minX - m,
+  minY: b.minY - m,
+  maxX: b.maxX + m,
+  maxY: b.maxY + m,
+});
+
+/** TASK-523: the city's walk crossing links by box, for `safeStripRuns` over many roads; a link
+ * that can block a curb (crossing its centerline or within the curb's reach of it) meets the box
+ * of the centerline padded by that reach. Hits come in the links' order. */
+export function walkCrossingIndex(city: City) {
+  const links = Object.values(city.walk?.links ?? {}).filter((l) => l.kind === 'crossing');
+  const index = new Flatbush(Math.max(1, links.length));
+  for (const link of links) {
+    const b = boxOfLine(link.line);
+    index.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  if (!links.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return (b: Box): WalkLink[] =>
+    links.length
+      ? index
+          .search(b.minX, b.minY, b.maxX, b.maxY)
+          .sort((x, y) => x - y)
+          .map((i) => links[i]!)
+      : [];
+}
+
 export function safeStripRuns(
   city: City,
   compiled: CompiledCity,
@@ -223,8 +317,12 @@ export function safeStripRuns(
   exclusions: readonly Vec2[][] = city.context?.features.flatMap((f) =>
     f.kind === 'area' && f.class === 'building' ? [f.rings[0]!] : [],
   ) ?? [],
+  paired?: ReadonlySet<string>,
+  /** TASK-523: the walk crossings near a box, in their order (`walkCrossingIndex`); without it
+   * every crossing link is tested. */
+  crossingsNear?: (box: { minX: number; minY: number; maxX: number; maxY: number }) => WalkLink[],
 ): { fromM: number; toM: number; capacity: number }[] {
-  const lane = curbLane(city, compiled, roadId, side);
+  const lane = curbLane(city, compiled, roadId, side, paired);
   if (!lane) return [];
   const source = city.roads[roadId]!;
   const road = compiled.roads[lane.road]!;
@@ -251,7 +349,11 @@ export function safeStripRuns(
       blocked.push([s - 3, s + 3]);
     }
   // Mapped midblock crossings are display-only walk links, but still keep the curb clear.
-  for (const link of Object.values(city.walk?.links ?? {})) {
+  const curbReachM = source.lanes.reduce((sum, l) => sum + l.widthM, 0) + 4;
+  const nearLinks = crossingsNear
+    ? crossingsNear(padBox(boxOfLine(source.centerline), curbReachM))
+    : Object.values(city.walk?.links ?? {});
+  for (const link of nearLinks) {
     if (link.kind !== 'crossing') continue;
     for (const hit of polylineCrossings(source.centerline, link.line))
       blocked.push([
@@ -260,7 +362,7 @@ export function safeStripRuns(
       ]);
     for (const p of link.line) {
       const hit = nearestOnPolyline(source.centerline, p);
-      if (hit.away <= source.lanes.reduce((sum, l) => sum + l.widthM, 0) + 4)
+      if (hit.away <= curbReachM)
         blocked.push([
           hit.along - 5 - (link.widthM ?? 2.5) / 2,
           hit.along + (link.widthM ?? 2.5) / 2,
@@ -320,9 +422,14 @@ export function safeStripRuns(
   return clear;
 }
 
-export function compileStrip(city: City, compiled: CompiledCity, facility: CParking): void {
+export function compileStrip(
+  city: City,
+  compiled: CompiledCity,
+  facility: CParking,
+  paired?: ReadonlySet<string>,
+): void {
   const source = facility.source.strip!;
-  const lane = curbLane(city, compiled, source.roadId, source.side);
+  const lane = curbLane(city, compiled, source.roadId, source.side, paired);
   if (!lane) {
     facility.capacity = 0;
     return;

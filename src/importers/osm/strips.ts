@@ -7,8 +7,14 @@ import {
 } from '../../geo/polyline';
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../../geo/vec2';
-import { compile, type CompiledCity, type Diagnostic } from '../../network';
-import { curbLane, safeStripRuns, stripPitch } from '../../network/strips';
+import { compileWithoutWalk, type CompiledCity, type Diagnostic } from '../../network';
+import {
+  curbLane,
+  pairedRoads,
+  safeStripRuns,
+  stripPitch,
+  walkCrossingIndex,
+} from '../../network/strips';
 import { allocateId, type City, type ParkingLayout } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
 import { clip, polygonSources } from './buildings';
@@ -21,10 +27,11 @@ const streetSide = (tag: OsmTags) =>
   ['street_side', 'lane', 'layby', 'on_kerb', 'half_on_kerb'].includes(tag.parking ?? '');
 
 function areaRoads(city: City, compiled: CompiledCity) {
+  const paired = pairedRoads(city);
   const curbs = compiled.roads.flatMap((r) => {
     const road = city.roads[r.id]!;
     return (['left', 'right'] as const).flatMap((side) => {
-      const lane = curbLane(city, compiled, road.id, side);
+      const lane = curbLane(city, compiled, road.id, side, paired);
       if (!lane) return [];
       const line = offsetPolyline(lane.polyline, ((side === 'left' ? -1 : 1) * lane.widthM) / 2);
       return [{ road, lane, side, line }];
@@ -253,7 +260,7 @@ export function addStrips(
   // relation 2214067, touching the one-bay `parking=lane` area 681099117) serves no place.
   for (const facility of Object.values(city.parking ?? {}))
     if (facility.placeId !== null && removed.has(facility.placeId)) facility.placeId = null;
-  const result = compile(city);
+  const result = compileWithoutWalk(city);
   if (!result.ok) return;
   addMappedAreas(city, data, positions, bounds, result.compiled, diagnostics);
   const ways = new Map(data.way.map((way) => [way.id, way]));
@@ -270,11 +277,24 @@ export function addStrips(
   for (const { box } of buildings) buildingIndex.add(box.minX, box.minY, box.maxX, box.maxY);
   if (!buildings.length) buildingIndex.add(0, 0, 0, 0);
   buildingIndex.finish();
+  const pairedSet = pairedRoads(city);
   const directed = new Map<string, string[]>();
   for (const road of Object.values(city.roads))
     if (road.streetGroupId !== null) {
       const key = `${road.streetGroupId}|${road.from}|${road.to}`;
       directed.set(key, [...(directed.get(key) ?? []), road.id]);
+    }
+  // TASK-523: the mapped strip areas by road and side, read once (the strips this loop adds
+  // have no ring, so they never count).
+  const crossingsNear = walkCrossingIndex(city);
+  const mappedStrips = new Map<string, (readonly [number, number])[]>();
+  for (const p of Object.values(city.parking ?? {}))
+    if (p.strip?.ring) {
+      const key = `${p.strip.roadId}|${p.strip.side}`;
+      const list = mappedStrips.get(key);
+      const span = [p.strip.fromM, p.strip.toM] as const;
+      if (list) list.push(span);
+      else mappedStrips.set(key, [span]);
     }
   for (const road of Object.values(city.roads).sort((a, b) => a.id.localeCompare(b.id))) {
     const way = road.provenance.osmIds?.map((id) => ways.get(id)).find(Boolean);
@@ -313,14 +333,19 @@ export function addStrips(
           Math.max(...ys) + padding,
         )
         .flatMap((i) => (buildings[i] ? [buildings[i]!.ring] : []));
-      const runs = safeStripRuns(city, result.compiled, road.id, side, tag.layout, exclusions);
-      const covered = Object.values(city.parking ?? {})
-        .flatMap((p) =>
-          p.strip?.ring && p.strip.roadId === road.id && p.strip.side === side
-            ? [[p.strip.fromM, p.strip.toM] as const]
-            : [],
-        )
-        .sort((a, b) => a[0] - b[0]);
+      const runs = safeStripRuns(
+        city,
+        result.compiled,
+        road.id,
+        side,
+        tag.layout,
+        exclusions,
+        pairedSet,
+        crossingsNear,
+      );
+      const covered = [...(mappedStrips.get(`${road.id}|${side}`) ?? [])].sort(
+        (a, b) => a[0] - b[0],
+      );
       for (const [from, to] of covered) {
         for (let i = runs.length - 1; i >= 0; i--) {
           const run = runs[i]!;

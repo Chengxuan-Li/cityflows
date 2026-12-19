@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { city } from './helpers';
+import { button, city } from './helpers';
 
 async function point(page: Page, x: number, y: number) {
   const bounds = (await page.getByLabel('City map').boundingBox())!;
@@ -14,7 +14,7 @@ test('box selection edits street speeds in one undoable batch @smoke', async ({
   page,
 }, testInfo) => {
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const start = await point(page, 30, -15);
   const end = await point(page, 210, 135);
   await page.keyboard.down('Shift');
@@ -47,10 +47,11 @@ test('opposite-direction batches keep the edited survivors selected and can rest
   page,
 }) => {
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const before = await page.evaluate(() => window.cityflows!.city!());
-  const first = await point(page, 60, 1.5);
-  const second = await point(page, -1.5, 60);
+  // TASK-531: the western street first: the details panel then opens over the map's left edge.
+  const first = await point(page, -1.5, 60);
+  const second = await point(page, 60, 1.5);
   await page.mouse.click(first.x, first.y);
   await page.keyboard.down('Shift');
   await page.mouse.click(second.x, second.y);
@@ -85,7 +86,7 @@ test('a crossing centerline is box-selected without endpoints inside; Shift-clic
   page,
 }, testInfo) => {
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const start = await point(page, 30, -5);
   const end = await point(page, 90, 5);
   await page.keyboard.down('Shift');
@@ -115,7 +116,7 @@ test('mixed fields preserve untouched values, and lanes, class and direction com
   page,
 }) => {
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
+  await expect(button(page, 'Play')).toBeEnabled();
   const first = await point(page, 60, 1.5);
   await page.mouse.click(first.x, first.y);
   await page.getByText('Lanes and street settings', { exact: true }).click();

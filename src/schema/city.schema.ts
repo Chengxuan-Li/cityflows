@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { airportSchema } from './airport.schema';
 import { railSchema, stationSchema } from './rail.schema';
 import { operationsPlanSchema } from './transit.schema';
-import { vehicleClasses, type City, type Node, type VehicleClass } from './city';
+import { buildingThemes, vehicleClasses, type City, type Node, type VehicleClass } from './city';
 
 const nodeId = z.string().regex(/^n:\d+$/);
 const roadId = z.string().regex(/^r:\d+$/);
@@ -308,6 +308,7 @@ const contextFeature = z.discriminatedUnion('kind', [
     class: z.enum(['building', 'water', 'green', 'landuse', 'parking']),
     ...buildingPart.shape,
     parts: z.array(buildingPart).min(1).optional(),
+    architecture: z.enum(buildingThemes).optional(),
   }),
   z.object({
     kind: z.literal('line'),
@@ -421,7 +422,13 @@ const cityFields = {
   nodes: z.record(nodeId, nodeSchema),
   roads: z.record(roadId, roadSchema),
   places: z.record(placeId, placeSchema),
-  context: z.object({ features: z.array(contextFeature) }).optional(),
+  context: z
+    .object({
+      features: z.array(contextFeature),
+      streetTrees: z.literal('mapped').optional(),
+      themes: z.literal('tagged').optional(),
+    })
+    .optional(),
   parking: z.record(parkingId, parkingFacility).optional(),
   walk: walkNetwork.optional(),
   junctionGroups: z.record(junctionGroupId, junctionGroupSchema).optional(),

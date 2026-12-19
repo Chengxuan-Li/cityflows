@@ -11,6 +11,7 @@ import {
   Mesh,
   NeutralToneMapping,
   NoBlending,
+  NormalBlending,
   OneFactor,
   OneMinusSrcAlphaFactor,
   OrthographicCamera,
@@ -35,7 +36,7 @@ import {
   UnsignedInt248Type,
   type WebGLRenderer,
 } from 'three';
-import type { MapStyle, SceneLight } from '../render/lighting';
+import { nightDepth, type MapStyle, type SceneLight } from '../render/lighting';
 import {
   filmicGrain,
   filmicLook,
@@ -58,6 +59,7 @@ import {
   type Part,
 } from './style-looks';
 import { Bloom, frameQuad, Occlusion, type Quad } from './style-frame';
+import { themeTexture } from './themes';
 import type { SurfaceKind } from './wet-snow';
 
 /** three's shadow lookup with contact hardening, for the styles that ask for it (the model city):
@@ -106,15 +108,15 @@ export const contactShadowChunk = pcf.test(ShaderChunk.shadowmap_pars_fragment)
 // so Standard keeps its own programs. The scene draws into a target with depth, then a frame pass
 // draws outlines from depth, normals and the element each variant writes to alpha, haze, the glow
 // round lit things after dark, and the print grade.
-// TASK-510: the same target carries the view's effects (effects.ts): Standard draws into it when an
-// effect needs the frame, and a drawn style's frame takes the focal blur on its way to the screen.
+// TASK-510: a drawn style's frame takes the focal blur (effects.ts) on its way to the screen.
+// Standard draws into a target of its own when the blur is on, without multisampling (TASK-517).
 // Labels then draw over the finished frame, sharp.
 
 /** What the scene's parts are drawn as; `station` and `lot` follow the style. */
 export interface StyleParts {
   roots: ReadonlyMap<Object3D, Element | 'station' | 'lot'>;
-  /** The airside ground, vertex-coloured like the markings. */
-  airside?: BufferGeometry;
+  /** The airside ground, vertex-coloured like the markings: a geometry for each kind. */
+  airside?: readonly BufferGeometry[];
 }
 
 const KERB = 0xc9c9bb;
@@ -138,8 +140,29 @@ export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): El
     const e = parts.roots.get(q);
     if (e) return e === 'station' ? looks[style].stations : e === 'lot' ? looks[style].lots : e;
   }
-  if (m.vertexColors) return (o as Mesh).geometry === parts.airside ? 'airside' : 'marking';
+  if (m.vertexColors) return parts.airside?.includes((o as Mesh).geometry) ? 'airside' : 'marking';
   return byColour.get(m.color?.getHex()) ?? 'other';
+}
+
+/** Whether `a` and `b` have the same keys in the same order (TASK-523, street: as their joined
+ * keys compared, without making the lists each frame for every drawn mesh). */
+function sameKeys(a: object, b: object) {
+  let keys = keyLists.get(b);
+  if (!keys) keyLists.set(b, (keys = Object.keys(b)));
+  // A list made before `b` changed: made again.
+  else if (keys.length !== countKeys(b)) keyLists.set(b, (keys = Object.keys(b)));
+  let i = 0;
+  for (const key in a) {
+    if (!Object.hasOwn(a, key)) continue;
+    if (key !== keys[i++]) return false;
+  }
+  return i === keys.length;
+}
+const keyLists = new WeakMap<object, string[]>();
+function countKeys(o: object) {
+  let n = 0;
+  for (const key in o) if (Object.hasOwn(o, key)) n++;
+  return n;
 }
 
 type Synced = Material & {
@@ -166,14 +189,18 @@ const skyVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }';
 const skyFragment = `
 uniform mat4 projectionInverse, cameraWorld;
-uniform float cieSky;
+uniform float cieSky, skyDusk;
 ${skyGlsl}
 uniform vec3 horizon, zenith, skyGlow, nightSky;
 varying vec2 vUv;
 void main() {
   vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
-  vec3 rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  // The model city's dusk: TASK-510's sky, warm at the horizon and round the sun, gives way above
+  // to the dusk's blue.
+  vec3 rgb = cieSky > 0.5
+    ? mix(skyColour(dir), zenith, skyDusk * smoothstep(0.0, 0.3, max(dir.y, 0.0)))
+    : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
   rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
   gl_FragColor = vec4(rgb, 1.0);
 }`;
@@ -190,6 +217,8 @@ uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
 uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
 uniform vec3 hazeColour;
+// How much of the air takes the haze colour over the sky's (thick air at night, lit by the city).
+uniform float fogLit;
 // The model city's fog: the visibility (m), the scale height (m) and the height it is measured from.
 uniform float fogOn, fogVisibility, fogHeight, fogBase;
 // The model city's night air (light-grid.ts): the light grid, the lamps' and windows' levels, the
@@ -308,7 +337,7 @@ void main() {
   if (haze > 0.0 && !sky) {
     vec3 p = viewAt(vUv);
     // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
-    vec3 air = (cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour) + nightSky + skyGlow;
+    vec3 air = (cieSky > 0.5 ? mix(skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))), hazeColour, fogLit) : hazeColour) + nightSky + skyGlow;
     if (fogOn > 0.5) {
       // Height fog: Standard's haze (effects.ts, Koschmieder's law squared over the air past the
       // subject) with an air density exp(-h / H) over the subject's ground, integrated along the
@@ -473,6 +502,9 @@ export class StylePass {
   private readonly uniforms = {
     styleSun: { value: 1 },
     styleNight: { value: 0 },
+    styleDark: { value: 0 },
+    styleOvercast: { value: 0 },
+    styleFog: { value: 0 },
     styleFlip: { value: 0 },
     stylePx: { value: 1 },
     styleLow: { value: 0 },
@@ -491,6 +523,8 @@ export class StylePass {
     /** The lamps' level and the lit windows' (1 at a usual evening's share). */
     styleCityLight: { value: new Vector2(0, 0) },
     styleGround: { value: 0 },
+    /** TASK-570: the design themes' table (themes/index.ts). */
+    styleThemes: { value: themeTexture() },
     /** A metre in the sun's shadow map depth (its camera's near to far is 0 to 1). */
     styleShadowDepth: { value: 0.001 },
     styleSunView: { value: new Vector3(0, 1, 0) },
@@ -501,6 +535,8 @@ export class StylePass {
     styleHorizon: { value: new Vector3() },
     styleZenith: { value: new Vector3() },
     styleCieSky: { value: 0 },
+    /** The model city's dusk in its sky, 0 to 1: how far the blue above takes over. */
+    styleSkyDusk: { value: 0 },
     skyHorizon: { value: new Vector3() },
   };
   /** The sun's direction in the world, for `styleSunView` in another camera's view. */
@@ -516,6 +552,9 @@ export class StylePass {
     scene: Scene;
     screen: OrthographicCamera;
   };
+  /** TASK-517: Standard's frame for the focal blur, without multisampling: its depth texture needs
+   * no resolve, and the blur's composite antialiases the pixels in focus. */
+  private lens?: { target: WebGLRenderTarget; depth: DepthTexture };
   /** A drawn style's finished frame, before the focal blur. */
   private styled?: WebGLRenderTarget;
   private readonly size = new Vector2();
@@ -559,13 +598,7 @@ export class StylePass {
       this.shown = style;
       return (this.ready = Promise.resolve());
     }
-    const swapped = this.swap(scene, style, parts);
-    let compiling: Promise<unknown>;
-    try {
-      compiling = this.renderer.compileAsync(scene, this.camera);
-    } finally {
-      this.restore(swapped);
-    }
+    const compiling = this.compileStyled(scene, scene, style, parts, true)!;
     return (this.ready = compiling.then(() => {
       if (this.wanted === style) this.shown = style;
     }));
@@ -576,18 +609,69 @@ export class StylePass {
     return this.ready;
   }
 
-  /** Compiles `scene`'s programs for Standard's draw into the frame target (TASK-510). */
+  /** Compiles `scene`'s programs for Standard's draw into the focal blur's target (TASK-510). */
   compileFrame(scene: Scene) {
+    this.into(this.fitLens().target, () => this.renderer.compile(scene, this.camera));
+  }
+
+  /** Standard's frame for the focal blur at the drawing buffer's size. */
+  private fitLens() {
+    if (!this.lens) {
+      const depth = new DepthTexture(1, 1);
+      const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, depthTexture: depth });
+      this.lens = { target, depth };
+    }
+    this.renderer.getDrawingBufferSize(this.size);
+    const { target } = this.lens;
+    if (target.width !== this.size.x || target.height !== this.size.y)
+      target.setSize(this.size.x, this.size.y);
+    return this.lens;
+  }
+
+  /** TASK-529: requests the programs of `scene` and of the selected style's variants, as `draw`
+   * draws them into the frame target, compiled in parallel; resolves once the GPU has them, so the
+   * first frame of a rebuilt scene does not wait to link them one at a time. */
+  compileAsync(scene: Scene, parts: StyleParts): Promise<unknown> {
+    const plain = this.renderer.compileAsync(scene, this.camera);
+    const style = this.wanted;
+    if (style === 'standard') return plain;
     const frame = this.fitFrame();
-    this.into(frame.target, () => this.renderer.compile(scene, this.camera));
+    const swapped = this.swap(scene, style, parts);
+    let styled: Promise<unknown> = Promise.resolve();
+    scene.add(frame.sky);
+    try {
+      this.into(frame.target, () => (styled = this.renderer.compileAsync(scene, this.camera)));
+    } finally {
+      scene.remove(frame.sky);
+      this.restore(swapped);
+    }
+    return Promise.all([plain, styled]);
   }
 
   /** Compiles the shown style's variants, after the scene was rebuilt. */
   compile(scene: Scene, parts: StyleParts) {
     if (this.shown === 'standard') return;
-    const swapped = this.swap(scene, this.shown, parts);
+    this.compileStyled(scene, scene, this.shown, parts, false);
+  }
+
+  /** Compiles `object`'s variants in `style` as the style draws them: into the frame target (whose
+   * color space and tone mapping the programs depend on), and its hidden parts too, which a
+   * level of detail or a zoom shows later. */
+  private compileStyled(
+    object: Object3D,
+    scene: Scene,
+    style: DrawnStyle,
+    parts: StyleParts,
+    background: boolean,
+  ) {
+    const swapped = this.swap(object, style, parts, true);
     try {
-      this.renderer.compile(scene, this.camera);
+      let compiling: Promise<unknown> | undefined;
+      this.into(this.fitFrame().target, () => {
+        if (background) compiling = this.renderer.compileAsync(object, this.camera, scene);
+        else this.renderer.compile(object, this.camera, scene);
+      });
+      return compiling;
     } finally {
       this.restore(swapped);
     }
@@ -605,6 +689,15 @@ export class StylePass {
       windowed: false,
     };
     const copy = source.clone();
+    // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
+    // the alpha carries the element: a style that fades it too (the model city) writes the
+    // coverage to alpha and keeps the element of the ground under the line, by the source's
+    // blending; the others draw it widened only.
+    const fade = Boolean(source.userData.thinPaint) && Boolean(look.frame.thinPaintFade);
+    if (source.userData.thinPaint && !fade) {
+      copy.alphaToCoverage = false;
+      copy.blending = NormalBlending;
+    }
     const uniforms = this.uniforms;
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
@@ -616,18 +709,20 @@ export class StylePass {
         );
       const windowed = shader.fragmentShader.includes('varying vec3 vWindowInfo');
       if (windowed && look.seeded) {
-        // The building's seed, for its finish and its lit-window pattern by day as by night; and
-        // its facade kind (context.ts `windowInfo`), for the model city's offices and churches.
+        // The building's seed, for its finish and its lit-window pattern by day as by night; its
+        // facade kind (context.ts `windowInfo`), for the model city's offices and churches; and
+        // (TASK-543) its walls' style in their uv (facade-style.ts).
         shader.vertexShader =
           '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
           // (TASK-521: the churches' night shader declares `facade` itself.)
-          '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\nflat varying vec4 vFacade;\n' +
+          '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;',
+            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;\nvStyle = uv;',
           );
         shader.fragmentShader =
-          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\n' + shader.fragmentShader;
+          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
+          shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
         shader.vertexShader =
@@ -637,16 +732,21 @@ export class StylePass {
             'vec3 objectNormal = smoothNormal;\n#ifdef USE_TANGENT\nvec3 objectTangent = vec3(tangent.xyz);\n#endif',
           );
       const at = shader.fragmentShader.lastIndexOf('}');
-      // TASK-516: a weathered source's Standard code stays out; the tail colours it (wet-snow.ts).
+      // TASK-524: a weathered source's Standard code stays out; the tail colours it (wet-snow.ts).
       shader.fragmentShader =
         '#define CF_DRAWN\n' +
         head +
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
+      if (fade) {
+        const end = shader.fragmentShader.lastIndexOf('}');
+        shader.fragmentShader =
+          shader.fragmentShader.slice(0, end) + 'gl_FragColor.a = vPaintCover;\n}';
+      }
     };
     const original = source.customProgramCacheKey();
-    // TASK-516: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
+    // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
       `style-${style}-${e}-${part.coloured}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
@@ -707,8 +807,11 @@ export class StylePass {
     to.opacity = from.opacity;
     to.visible = from.visible;
     to.side = from.side;
+    to.polygonOffset = from.polygonOffset;
+    to.polygonOffsetFactor = from.polygonOffsetFactor;
+    to.polygonOffsetUnits = from.polygonOffsetUnits;
     const defines = from.defines ?? {};
-    if (Object.keys(defines).join() !== Object.keys(to.defines ?? {}).join()) {
+    if (!sameKeys(defines, to.defines ?? {})) {
       to.defines = { ...defines };
       to.needsUpdate = true;
     }
@@ -724,11 +827,12 @@ export class StylePass {
     target.removeEventListener('dispose', this.forget);
   };
 
-  /** Puts every drawn mesh's variant in place; returns what to put back. */
-  private swap(scene: Scene, style: DrawnStyle, parts: StyleParts) {
+  /** Puts every drawn mesh's variant in place (with `hidden`, the hidden ones' too); returns what
+   * to put back. */
+  private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts, hidden = false) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
-    scene.traverseVisible((o) => {
+    scene[hidden ? 'traverse' : 'traverseVisible']((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
       const source = mesh.material;
@@ -838,6 +942,7 @@ export class StylePass {
         haze: { value: 0 },
         hazeNear: { value: 0 },
         hazeColour: { value: new Color() },
+        fogLit: { value: 0 },
         fogOn: { value: 0 },
         fogVisibility: { value: 8000 },
         fogHeight: { value: 600 },
@@ -864,6 +969,7 @@ export class StylePass {
         filmic: { value: 0 },
         filmicNight: { value: 0 },
         cieSky: { value: 0 },
+        skyDusk: this.uniforms.styleSkyDusk,
         // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
         // sky stays the style's at every time of day whatever the theme's background.
         ...skyUniforms,
@@ -919,10 +1025,10 @@ export class StylePass {
    * (the labels) over them. */
   drawStandard(scene: Scene, effects: EffectsFrame, overlay: Object3D) {
     const { renderer, camera } = this;
-    const frame = this.fitFrame();
+    const frame = this.fitLens();
     this.withOverlay(overlay, () => {
       this.into(frame.target, () => renderer.render(scene, camera));
-      this.effects.draw(renderer, frame.target.texture, frame.depth, effects);
+      this.effects.draw(renderer, frame.target.texture, frame.depth, effects, true);
     });
   }
 
@@ -979,6 +1085,9 @@ export class StylePass {
     const night = look.frame.night(light.artificial);
     const flip = look.frame.flip(night);
     uniforms.styleNight.value = night;
+    uniforms.styleDark.value = nightDepth(light);
+    uniforms.styleOvercast.value = this.overcast() * (1 - uniforms.styleDark.value);
+    uniforms.styleFog.value = this.foggy();
     uniforms.styleFlip.value = flip;
     // No cast shadows once the sun is at the horizon: they would run off the shadow map.
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
@@ -1019,10 +1128,13 @@ export class StylePass {
       if (styled.width !== this.size.x || styled.height !== this.size.y)
         styled.setSize(this.size.x, this.size.y);
       this.into(styled, () => renderer.render(frame.scene, frame.screen));
-      this.effects.draw(renderer, styled.texture, frame.depth, {
-        ...blur.effects,
-        filmic: filmic ? { night } : undefined,
-      });
+      this.effects.draw(
+        renderer,
+        styled.texture,
+        frame.depth,
+        { ...blur.effects, filmic: filmic ? { night: this.filmicNight(night) } : undefined },
+        false,
+      );
     };
     if (blur) this.withOverlay(blur.overlay, drawFrame);
     else drawFrame();
@@ -1039,12 +1151,21 @@ export class StylePass {
     reflect?: () => void,
   ) {
     const swapped = this.swap(scene, style, parts);
+    const autoUpdate = scene.matrixWorldAutoUpdate;
     try {
       // The water's reflection, in the style's variants (`reflected`), before the frame samples it.
+      const renders = this.renderer.info.render.frame;
       reflect?.();
       scene.add(frame.sky);
+      // TASK-523 (street): when the reflection was drawn, its draw brought the scene's matrices
+      // up to date, and nothing moves before this one: only the sky's.
+      if (this.renderer.info.render.frame !== renders && autoUpdate) {
+        frame.sky.updateMatrixWorld();
+        scene.matrixWorldAutoUpdate = false;
+      }
       this.into(frame.target, () => this.renderer.render(scene, this.camera));
     } finally {
+      scene.matrixWorldAutoUpdate = autoUpdate;
       scene.remove(frame.sky);
       this.restore(swapped);
       sun.shadow.radius = radius;
@@ -1075,14 +1196,29 @@ export class StylePass {
   /** The style's sky for this frame: the frame pass's horizon and zenith, and the water's. */
   private setSky(look: (typeof looks)[DrawnStyle], night: number) {
     const p = look.palette;
+    // The model city's sky turns to night with the scene's sky (styleDark), not as the lamps come
+    // on, and is dusk between the two.
+    const model = !!look.frame.effects;
+    const dark = model ? this.uniforms.styleDark.value : night;
     const horizon = this.colour
       .setHex(p.horizon)
-      .lerp(this.nightSky.setHex(look.frame.nightSky), night);
-    const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, night);
-    if (look.frame.duskSky) {
-      const dusk = 4 * night * (1 - night);
-      for (const c of [horizon, zenith])
-        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+      .lerp(this.nightSky.setHex(look.frame.nightSky), dark);
+    const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, dark);
+    if (model) {
+      // Dusk: the horizon turns a warm mauve and the zenith a soft blue, as a painted dusk's air,
+      // and both dim. With TASK-510's sky the zenith is the horizon through the clear air's blue,
+      // so the horizon carries the dusk: most of the way, or the evening sky stays the day's.
+      const dusk = this.dusk(night);
+      horizon.lerp(this.duskColour.setHex(0xb98f9c), 0.85 * dusk).multiplyScalar(1 - 0.2 * dusk);
+      zenith.lerp(this.duskColour.setHex(0x4a5c9e), 0.9 * dusk);
+      this.uniforms.styleSkyDusk.value = dusk;
+    } else {
+      this.uniforms.styleSkyDusk.value = 0;
+      if (look.frame.duskSky) {
+        const dusk = 4 * night * (1 - night);
+        for (const c of [horizon, zenith])
+          c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+      }
     }
     // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
     const grey = 0.75 * this.fog.cover;
@@ -1102,6 +1238,37 @@ export class StylePass {
     u.styleCieSky.value = look.frame.effects && this.sky ? 1 : 0;
   }
   private readonly nightSky = new Color();
+  private readonly duskColour = new Color();
+
+  /** How far into dusk the light is, as the model city's shader has it: from the sun 15° up (or
+   * the lamps coming on) until the sky darkens into night. */
+  private dusk(night: number) {
+    const low = 1 - Math.min(1, Math.max(0, this.uniforms.styleSunUp.value / 0.26));
+    return Math.max(low * low * (3 - 2 * low), night) * (1 - this.uniforms.styleDark.value);
+  }
+
+  /** How grey the weather makes the day, 0 to 1: full under an overcast sky (cover over half,
+   * full at whole cover) or in fog and mist (visibility under 3 km, full under 800 m). */
+  private overcast() {
+    const smooth = (a: number, b: number, x: number) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    return Math.max(smooth(0.5, 1, this.fog.cover), this.foggy());
+  }
+
+  /** How thick the air is, 0 to 1: from a visibility of 3 km (mist) to 800 m (fog). */
+  private foggy() {
+    const t = Math.min(1, Math.max(0, (3000 - this.fog.visibilityM) / 2200));
+    return t * t * (3 - 2 * t);
+  }
+
+  /** The filmic look's night (effects.ts filmicLook): a softer toe and no warm cast at night, and
+   * most of that at dusk, whose light is low too, and on a grey day. */
+  private filmicNight(night: number) {
+    const u = this.uniforms;
+    return Math.max(u.styleDark.value, 0.7 * this.dusk(night), 0.75 * u.styleOvercast.value);
+  }
   private readonly zenith = new Color();
 
   /** The frame pass's settings for this frame. */
@@ -1112,6 +1279,9 @@ export class StylePass {
   ) {
     const { renderer, camera } = this;
     const night = this.uniforms.styleNight.value;
+    // The model city's glow and bloom follow the dark (styleDark): at dusk the lamps are on but the
+    // daylight still lights the city, and a low glow floor would bloom it all.
+    const glow = look.frame.effects ? this.uniforms.styleDark.value : night;
     const flip = this.uniforms.styleFlip.value;
     const u = frame.material.uniforms;
     const p = look.palette;
@@ -1119,10 +1289,10 @@ export class StylePass {
     // What the camera looks at, before the shadow map's shift (sharpen).
     const subject = camera.position.distanceTo(this.subject);
     // The chain adds five levels back up, so its sum is several times the light that passed.
-    u.bloomStrength!.value = 0.05 + 0.1 * night;
+    u.bloomStrength!.value = 0.05 + 0.1 * glow;
     u.warm!.value = look.frame.grade === 'warm' ? 1 : 0;
     u.filmic!.value = filmic ? 1 : 0;
-    u.filmicNight!.value = night;
+    u.filmicNight!.value = this.filmicNight(night);
     const takes = !!look.frame.effects;
     u.cieSky!.value = takes && this.sky ? 1 : 0;
     if (frame.material.toneMapped !== takes) {
@@ -1131,21 +1301,30 @@ export class StylePass {
     }
     u.resolution!.value.copy(this.size);
     u.px!.value = renderer.getPixelRatio();
-    u.night!.value = night;
+    u.night!.value = glow;
     u.outline!.value = look.frame.outline * this.ink;
     const hazy = look.frame.haze && (!look.frame.effects || this.haze);
     u.haze!.value = hazy ? 1 : 0;
     u.drawn!.value = look.frame.drawn ? 1 : 0;
-    u.glowFloor!.value = look.frame.glowFloor(night);
+    u.glowFloor!.value = look.frame.glowFloor(glow);
     u.pixelAngle!.value = pixelAngle;
     const { styleHorizon, styleZenith } = this.uniforms;
     (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
     (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
-    (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
+    // The model city's haze is its sky's horizon, dusk and dark as that is. At night fog glows
+    // with the city's light it scatters, so thick air is lighter than the night sky behind it.
+    if (takes)
+      (u.hazeColour!.value as Color)
+        .setRGB(...styleHorizon.value.toArray())
+        .lerp(this.colour.setHex(0x7c7884), this.uniforms.styleDark.value * this.foggy());
+    else (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
     u.fogOn!.value = takes ? 1 : 0;
+    u.fogLit!.value = takes ? this.foggy() * this.uniforms.styleDark.value : 0;
     if (hazy) {
-      u.hazeNear!.value = subject * 0.9;
+      // Thick air at night starts nearer: a lit fog veils the street under the camera too.
+      u.hazeNear!.value =
+        subject * (0.9 - 0.6 * (takes ? this.foggy() * this.uniforms.styleDark.value : 0));
       u.haze!.value = Math.max(150, subject * 1.2);
       u.fogVisibility!.value = this.fog.visibilityM;
       u.fogHeight!.value = this.fog.heightM;
@@ -1205,7 +1384,9 @@ export class StylePass {
     const grid = this.lights;
     const night = this.uniforms.styleNight.value;
     // A dark blue night sky rather than black, lighter at the horizon.
-    (u.nightSky!.value as Vector3).set(0.008, 0.011, 0.028).multiplyScalar(model ? night : 0);
+    (u.nightSky!.value as Vector3)
+      .set(0.008, 0.011, 0.028)
+      .multiplyScalar(model ? this.uniforms.styleDark.value : 0);
     const city = this.uniforms.styleCityLight.value;
     const scatter = on && grid ? nightScatter(this.fog) : 0;
     u.scatter!.value = scatter * night;
@@ -1232,6 +1413,7 @@ export class StylePass {
   }
 
   dispose() {
+    this.uniforms.styleThemes.value.dispose();
     if (this.frameFx) {
       this.frameFx.quad.dispose();
       this.frameFx.occlusion.dispose();
@@ -1241,6 +1423,8 @@ export class StylePass {
       this.forget({ target: material });
     this.effects.dispose();
     this.styled?.dispose();
+    this.lens?.target.dispose();
+    this.lens?.depth.dispose();
     if (!this.frame) return;
     this.frame.target.dispose();
     this.frame.depth.dispose();

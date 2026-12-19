@@ -4,13 +4,15 @@ import { lonLatToLocal } from '../geo/projection';
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
+import { MotionClock } from '../render/motion-clock';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
-import type { Pick, Scene, VehicleSnapshot } from '../render/types';
+import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
 import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { useAppStore, type Session } from './store';
+import { view3D } from './view3d';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
 import { createTransitTool } from './tools/transit';
@@ -21,7 +23,6 @@ import type { MapTool } from './tools/pointer-tool';
 import { createPlacePaintTool } from './tools/place-paint';
 import { pausedSnapshot, remapParkedCars } from './drawn-snapshot';
 import { useVisual } from './lighting-store';
-import { resolveAppearance, useAppearance } from './appearance-store';
 import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
 import { activeDebug } from '../render/debug-settings';
@@ -156,13 +157,16 @@ function cityOutline({ project, compiled }: Preview): Vec2[] {
 const margin = 24;
 
 /** TASK-203: the part of the map the panels leave visible, in canvas pixels, less `inset` on each
- *  side. Under 900 px the sidebar and inspector float over the map's sides; under 600 px the
- *  inspector is a sheet over its lower part, whose settled height the sheet reports (TASK-196).
+ *  side. The floating panel and the details panel lie over the map's sides (TASK-531); under 600 px
+ *  they are sheets over its lower part, whose settled height the sheets report (TASK-196,
+ *  TASK-534). A framing (an inset) also keeps clear of a phone's top row of notices and Fit city.
  *  When panels leave almost nothing (a full-height sheet), it is the whole map. */
 function visibleArea(canvas: HTMLCanvasElement, sheetHeight: number | null, inset = 0): Bounds {
   const map = canvas.getBoundingClientRect();
   const area = { minX: 0, minY: 0, maxX: map.width, maxY: map.height - (sheetHeight ?? 0) };
-  const panels = sheetHeight === null ? '#sidebar, #inspector-column' : '#sidebar';
+  const top = inset ? document.querySelector('.map-corner.fit-corner') : null;
+  if (top) area.minY = top.getBoundingClientRect().bottom - map.top;
+  const panels = '#side-panel:not([data-sheet]), #inspector-column:not([data-sheet])';
   for (const panel of document.querySelectorAll(panels)) {
     const box = panel.getBoundingClientRect();
     const width = Math.min(box.right, map.right) - Math.max(box.left, map.left);
@@ -458,7 +462,8 @@ function bindPointer(
 export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
-  const mode = useAppStore((state) => state.viewMode);
+  // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
+  const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
   const tool = useAppStore((state) => state.tool);
 
   useEffect(() => {
@@ -501,22 +506,43 @@ export function MapView() {
 
       let drawn: Session | null = null;
       let drawnPreview: Preview | null = null;
+      /** TASK-529: the 2D drawing of a city being opened, part by part (`Scene.buildCity`). */
+      let build2D: { compiled: Session['compiled']; parts: Generator; done: () => void } | null =
+        null;
+      let detailed: Session['compiled'] | null = null;
       let showcased: Session['editor'] | null = null;
       let fittedZoom = 1;
       let drawn3D: Session | null = null;
       let active3D = false;
       let loading3D = false;
+      /** TASK-529: a session's first 3D view, built a few parts per frame (`Scene3D.buildCity`). */
+      let building: {
+        session: Session;
+        parts: Generator<string | undefined>;
+        part: string;
+      } | null = null;
+      let parts: readonly string[] = [];
+      let failed3D: Session['editor'] | null = null;
       const canvas3D = canvas3DRef.current!;
       async function load3D() {
         loading3D = true;
         try {
-          const { Scene3D } = await import('../render3d/scene');
+          const scene3D = await import('../render3d/scene');
+          parts = scene3D.cityParts;
           // The frame loop passes the terrain layer with the first setCity (TASK-115).
-          if (!signal.aborted) three = new Scene3D(canvas3D);
+          if (!signal.aborted) {
+            three = new scene3D.Scene3D(canvas3D);
+            view3D.scene = three;
+            view3D.area = area;
+          }
         } catch (error) {
           if (!signal.aborted) {
-            setState({ viewMode: '2d' });
-            getState().reportError(error);
+            failed3D = getState().session?.editor ?? null;
+            if (getState().opening) getState().failStage('view3d', error);
+            else {
+              setState({ viewMode: '2d' });
+              getState().reportError(error);
+            }
           }
         } finally {
           loading3D = false;
@@ -533,9 +559,15 @@ export function MapView() {
       let snapshotTime = NaN;
       let drawnSnapshot: VehicleSnapshot | null = null;
       let parkingCounts: number[] | null = null;
+      /** The counts the store's occupancy was last built from (`pull`). */
+      let drawnParkingCounts: number[] | null = null;
       if (window.cityflows) {
         window.cityflows.drawnSnapshot = () => drawnSnapshot;
-        window.cityflows.parkedCars = () => getState().parkedCars;
+        // The latest stock, even one waiting for the frame after it arrived (`showParked`).
+        window.cityflows.parkedCars = () => {
+          if (parkedPending) showParked(parkedPending);
+          return getState().parkedCars;
+        };
         window.cityflows.worldToScreen = (point) =>
           active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
         window.cityflows.vehicleToScreen = (id) => three?.vehicleToScreen(id) ?? null;
@@ -544,9 +576,34 @@ export function MapView() {
         window.cityflows.view3D = () => three?.getView() ?? null;
         window.cityflows.setView3D = (centre, zoom, pitch, bearing) =>
           three?.setView(centre, zoom, pitch, bearing);
+        // TASK-562: the reference capture's fixed cameras: the 2D map at `zoom` pixels a metre
+        // about `centre`, and the 3D view from an eye in the street.
+        window.cityflows.setView2D = (centre, zoom) => {
+          const w = canvas.clientWidth / 2 / zoom,
+            h = canvas.clientHeight / 2 / zoom;
+          view.camera.fitToBounds(
+            { minX: centre.x - w, minY: centre.y - h, maxX: centre.x + w, maxY: centre.y + h },
+            { minX: 0, minY: 0, maxX: canvas.clientWidth, maxY: canvas.clientHeight },
+          );
+        };
+        window.cityflows.lookFrom3D = (eye, eyeHeightM, target, targetHeightM) =>
+          three?.lookFrom(eye, eyeHeightM, target, targetHeightM);
       }
       let snapshotAgeS = 0;
+      /** TASK-523: the simulated seconds a wall second brings, as the snapshots arrive: below
+       * the chosen speed when the worker can't keep up. Moving vehicles on at the chosen speed
+       * ran them ahead of the next snapshot, which then took them back: motion in jerks. */
+      let snapshotRate = 0;
+      const pullIntervalMs = 80;
+      /** TASK-523: the moment road vehicles and trains are shown at, a little behind the newest
+       * snapshot, so they move between two known places. */
+      const motion = new MotionClock();
+      let pullStarted = -Infinity;
+      let snapshotArrival = NaN;
       let lastFrame = performance.now();
+      /** The last frame's time: the shown moment moves on by whole frames (a snapshot's arrival
+       * restarts `snapshotAgeS`, not the motion; restarting both stunted that frame's motion). */
+      let lastMotionFrame = performance.now();
       // TASK-196: on a phone the inspector sheet covers the lower part of the map. When a selection
       // is made or the sheet settles at a new height with the selection's anchor under it, the
       // camera pans (in 2D and 3D, never zooms) to put the anchor in the middle of what is left.
@@ -556,6 +613,32 @@ export function MapView() {
       let revealFrame = 0;
       let fitRequested = false;
       const area = () => visibleArea(canvas, getState().sheetHeight, margin);
+      // TASK-534: on a phone a sheet that opens, settles at a new height or closes changes the
+      // map's visible part. While the camera is where the last fit left it, or the whole city
+      // shows and would not after the pan, the city is framed again in the new part; otherwise
+      // the view's centre moves to the new part's middle (a pan, in 2D and 3D). A selection's own
+      // rule (below) takes precedence.
+      let coverCheck = false;
+      let shownArea = visibleArea(canvas, getState().sheetHeight);
+      const cameraKey = (): number[] => {
+        if (active3D) {
+          const { centre, zoom, pitch, bearing } = three!.getView();
+          return [centre.x, centre.y, zoom, pitch, bearing];
+        }
+        const origin = view.camera.worldToScreen({ x: 0, y: 0 });
+        return [origin.x, origin.y, view.camera.zoom];
+      };
+      const fitted: { '2d': number[] | null; '3d': number[] | null } = { '2d': null, '3d': null };
+      const markFitted = () => (fitted[active3D ? '3d' : '2d'] = cameraKey());
+      const isFitted = () => {
+        const key = fitted[active3D ? '3d' : '2d'];
+        return (
+          key !== null &&
+          cameraKey().every(
+            (value, i) => Math.abs(value - key[i]!) <= 1e-6 * Math.max(1, Math.abs(value)),
+          )
+        );
+      };
       const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
       const project = (point: Vec2) =>
         active3D ? three!.worldToScreen(point) : view.camera.worldToScreen(point);
@@ -579,47 +662,128 @@ export function MapView() {
       view.setLayerVisibility(drawnLayers);
       view.setTiles(drawnLayers.basemap);
 
+      /** TASK-523: per compiled city, its parking spaces' indices and each one's hue when empty
+       * (its owner place's, else the driving colour): every parked-car snapshot re-hues every
+       * space, and on the region hashing each owner's id for it held the page. */
+      const spaceHues = new WeakMap<
+        Session['loadedCompiled'],
+        { index: Uint32Array; empty: Uint32Array }
+      >();
+      const spaceHuesOf = (compiled: Session['loadedCompiled']) => {
+        let hues = spaceHues.get(compiled);
+        if (!hues) {
+          const spaces = compiled.parkingSpaces ?? [];
+          const index = new Uint32Array(spaces.length),
+            empty = new Uint32Array(spaces.length);
+          spaces.forEach((space, k) => {
+            const owner = compiled.parking[space.parking]!.place;
+            index[k] = space.idx;
+            empty[k] = owner >= 0 ? placeHue(compiled.places[owner]!.id) : style.driving;
+          });
+          spaceHues.set(compiled, (hues = { index, empty }));
+        }
+        return hues;
+      };
+
+      /** TASK-523 (street): per compiled city, each facility's index in the loaded city's counts
+       * (-1: none), and the store's occupancy last set from a snapshot: a snapshot whose counts
+       * match the drawn ones leaves the views and the store as they are. */
+      const parkingIndices = new WeakMap<Session['compiled'], Int32Array>();
+      const parkingIndicesOf = (session: Session) => {
+        let indices = parkingIndices.get(session.compiled);
+        if (!indices) {
+          indices = Int32Array.from(
+            session.compiled.parking,
+            ({ id }) => session.loadedCompiled.index.parking.get(id) ?? -1,
+          );
+          parkingIndices.set(session.compiled, indices);
+        }
+        return indices;
+      };
+      let occupancySet: Record<string, number> | null = null;
+      /** The compiled city `occupancySet` names its facilities from. */
+      let occupancyCompiled: Session['compiled'] | null = null;
+      let occupancyPending: Session | null = null;
+      /** The store's occupancy, by facility id, from the latest counts; when the store holds the
+       * one last set here, for the same city, the counts changed since and so does the record
+       * (no comparison). */
+      function setOccupancy(session: Session | null) {
+        occupancyPending = null;
+        if (!session || signal.aborted || getState().session !== session || !parkingCounts) return;
+        if (parkingCounts === drawnParkingCounts && getState().parkingOccupancy === occupancySet)
+          return;
+        const counts = parkingCounts;
+        const ours =
+          getState().parkingOccupancy === occupancySet &&
+          occupancyCompiled === session.compiled &&
+          drawnParkingCounts !== null;
+        drawnParkingCounts = counts;
+        const occupancy: Record<string, number> = {};
+        for (const facility of session.compiled.parking)
+          occupancy[facility.id] = counts[facility.idx]!;
+        const previous = getState().parkingOccupancy;
+        if (
+          ours ||
+          Object.keys(previous).length !== Object.keys(occupancy).length ||
+          Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
+        )
+          setState({ parkingOccupancy: occupancy });
+        occupancySet = getState().parkingOccupancy;
+        occupancyCompiled = session.compiled;
+      }
+
+      let parkedPending: { session: Session; stock: ParkedCarsSnapshot } | null = null;
+      function showParked(pending: typeof parkedPending) {
+        parkedPending = null;
+        if (!pending || signal.aborted || getState().session !== pending.session) return;
+        const { session, stock } = pending;
+        const { index, empty } = spaceHuesOf(session.loadedCompiled);
+        for (let k = 0; k < index.length; k++) {
+          const space = index[k]!,
+            id = stock.id[space]!;
+          stock.hues[space] = id ? (session.vehicleHues[id - 1] ?? style.driving) : empty[k]!;
+        }
+        setState({ parkedCars: stock });
+        const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
+        // TASK-523: the 2D map's only while it shows; it takes the latest on the way back.
+        if (!active3D) view.setParkedCars(displayed);
+        three?.setParkedCars(displayed);
+      }
+
       async function pull(session: Session) {
         const snapshot = await session.engine.snapshot(debug.request(active3D));
         const current = getState();
         if (signal.aborted || current.session !== session || current.busy) return;
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
-          const stock = snapshot.parkedCars;
-          for (const space of session.loadedCompiled.parkingSpaces ?? []) {
-            const id = stock.id[space.idx]!;
-            const owner = session.loadedCompiled.parking[space.parking]!.place;
-            stock.hues[space.idx] = id
-              ? (session.vehicleHues[id - 1] ?? style.driving)
-              : owner >= 0
-                ? placeHue(session.loadedCompiled.places[owner]!.id)
-                : style.driving;
-          }
-          setState({ parkedCars: stock });
-          const displayed = remapParkedCars(stock, session.loadedCompiled, session.compiled);
-          view.setParkedCars(displayed);
-          three?.setParkedCars(displayed);
+          // TASK-523 (street): the parked cars after the next frame (the latest stock, should
+          // two come first), so that a snapshot's moving and parked cars are not handled
+          // between the same two frames.
+          if (!parkedPending)
+            requestAnimationFrame(() => setTimeout(() => showParked(parkedPending)));
+          parkedPending = { session, stock: snapshot.parkedCars };
         }
         if (snapshot.parkingOccupancy) {
           const counts = snapshot.parkingOccupancy;
-          parkingCounts = session.compiled.parking.map(({ id }) => {
-            const index = session.loadedCompiled.index.parking.get(id);
-            return index === undefined ? 0 : counts[index]!;
-          });
-          view.setParkingOccupancy(parkingCounts);
-          three?.setParkingOccupancy(parkingCounts);
-          const occupancy = Object.fromEntries(
-            session.compiled.parking.map((facility) => [
-              facility.id,
-              parkingCounts![facility.idx]!,
-            ]),
-          );
-          const previous = getState().parkingOccupancy;
-          if (
-            Object.keys(previous).length !== Object.keys(occupancy).length ||
-            Object.entries(occupancy).some(([id, count]) => previous[id] !== count)
-          )
-            setState({ parkingOccupancy: occupancy });
+          const indices = parkingIndicesOf(session);
+          const drawnCounts = parkingCounts;
+          let changed = drawnCounts?.length !== indices.length;
+          for (let k = 0; k < indices.length && !changed; k++)
+            changed = drawnCounts![k] !== (indices[k]! < 0 ? 0 : counts[indices[k]!]!);
+          if (changed) {
+            parkingCounts = Array.from(indices, (index) => (index < 0 ? 0 : counts[index]!));
+            view.setParkingOccupancy(parkingCounts);
+            three?.setParkingOccupancy(parkingCounts);
+          }
+        }
+        // TASK-523 (street): the store's occupancy after the next frame, as the parked cars.
+        if (
+          snapshot.parkingOccupancy &&
+          (parkingCounts !== drawnParkingCounts || getState().parkingOccupancy !== occupancySet)
+        ) {
+          if (!occupancyPending)
+            requestAnimationFrame(() => setTimeout(() => setOccupancy(occupancyPending)));
+          occupancyPending = session;
         }
         if (snapshot.timeS !== snapshotTime && snapshot.roadSpeedRatio) {
           const ratios = snapshot.roadSpeedRatio;
@@ -641,7 +805,7 @@ export function MapView() {
         if (snapshot.timeS !== snapshotTime) {
           const presentation = snapshotForMap(snapshot, session);
           const playbackSpeed = current.run?.status === 'playing' ? current.run.speed : 0;
-          if (active3D) three!.setSnapshot(presentation, playbackSpeed);
+          if (active3D && !building) three!.setSnapshot(presentation, playbackSpeed);
           else view.setSnapshot(presentation, playbackSpeed);
           if (window.cityflows) {
             drawnSnapshot = pausedSnapshot(
@@ -651,6 +815,17 @@ export function MapView() {
                 DEFAULT_SIM_PARAMS.laneChangeDurationS,
             );
           }
+          const arrival = performance.now();
+          if (playbackSpeed > 0 && snapshot.timeS > snapshotTime && arrival > snapshotArrival) {
+            const rate = Math.min(
+              playbackSpeed,
+              (snapshot.timeS - snapshotTime) / ((arrival - snapshotArrival) / 1000),
+            );
+            snapshotRate = snapshotRate > 0 ? snapshotRate + 0.3 * (rate - snapshotRate) : rate;
+          } else if (playbackSpeed === 0) snapshotRate = 0;
+          snapshotArrival = arrival;
+          if (!Number.isFinite(snapshotTime)) motion.reset();
+          motion.arrive(snapshot.timeS, playbackSpeed > 0);
           snapshotTime = snapshot.timeS;
           snapshotAgeS = 0;
           lastFrame = performance.now();
@@ -683,50 +858,121 @@ export function MapView() {
         }
       }
 
+      /** The 3D camera on opening 3D: the first 3D view of a session with a showcase camera opens
+       * on it, any other on the 2D view's middle. */
+      let aimed: Session['editor'] | null = null;
+      function aim3D(session: Session) {
+        const showcase = showcased !== session.editor ? showcase3D(session.project) : undefined;
+        showcased = session.editor;
+        if (!showcase) {
+          const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+          three!.setView(view.camera.screenToWorld(middle), view.camera.zoom);
+          return;
+        }
+        three!.setView(
+          showcase.centre,
+          fittedZoom * showcase.scale,
+          showcase.pitch,
+          showcase.bearing,
+        );
+        // TASK-203: the same view, centred in the part of the map the panels leave visible.
+        const { minX, minY, maxX, maxY } = area();
+        three!.panScreen(
+          showcase.centre,
+          (minX + maxX - canvas.clientWidth) / 2,
+          (minY + maxY - canvas.clientHeight) / 2,
+        );
+      }
+
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
         const { session, selection, vehicle, walker, busy, preview } = getState();
         const elapsedS = Math.max(0, now - lastFrame) / 1000;
         lastFrame = now;
+        const frameS = Math.max(0, now - lastMotionFrame) / 1000;
+        lastMotionFrame = now;
         // TASK-198: a city being opened is drawn while its trips and engine load; its session
         // then keeps this drawing (same compiled city) and fits it again to the settled map.
-        if (busy && preview?.complete && drawnPreview?.compiled === preview.compiled)
-          view.drawDetails();
-        if (busy && preview && !active3D && preview.compiled !== drawnPreview?.compiled) {
+        // TASK-529: it is drawn a few parts per frame (up to the third frame), its details once its
+        // walk graph is compiled, and the frame goes no further until both are drawn.
+        if (
+          preview &&
+          preview.compiled !== drawnPreview?.compiled &&
+          build2D?.compiled !== preview.compiled
+        ) {
+          if (active3D) {
+            active3D = false;
+            view.setActive(true);
+          }
           if (getState().layers !== drawnLayers) {
             view.setLayerVisibility(getState().layers);
             view.setTiles(getState().layers.basemap);
             drawnLayers = getState().layers;
           }
-          const appearance = useAppearance.getState();
-          view.setMapPalette(
-            resolveAppearance(
-              appearance.settings,
-              appearance.systemDark,
-              useVisual.getState().visual,
-              preview.project.scenarios[0]!.startS,
-              preview.project.city.geo?.origin,
-            ).darkMap
-              ? mapPalettes.dark
-              : mapPalettes.light,
-          );
+          view.setMapPalette(mapPalettes.light);
           view.setStatefulTrains(preview.project.scenarios[0]!.simParams.trains === 'stateful');
-          view.setCity(preview.compiled, preview.project.city, true);
-          pointer.reset();
-          fitCity(view, area(), preview);
-          fittedZoom = view.camera.zoom;
-          requestAnimationFrame(() => {
-            performance.mark('cityflows:first-frame');
-            getState().previewShown();
-          });
-          drawnPreview = preview;
-          drawn = null;
+          const drawing = preview;
+          build2D = {
+            compiled: drawing.compiled,
+            parts: view.buildCity(drawing.compiled, drawing.project.city, true),
+            done: () => {
+              pointer.reset();
+              fitCity(view, area(), drawing);
+              fitted['2d'] = cameraKey();
+              fittedZoom = view.camera.zoom;
+              requestAnimationFrame(() => performance.mark('cityflows:first-frame'));
+              drawnPreview = drawing;
+              drawn = null;
+            },
+          };
+        }
+        const walked = preview
+          ? preview.complete && drawnPreview?.compiled === preview.compiled
+          : !busy && !!session && drawnPreview?.compiled === session.compiled;
+        if (!build2D && walked && detailed !== drawnPreview!.compiled) {
+          detailed = drawnPreview!.compiled;
+          build2D = {
+            compiled: detailed,
+            parts: view.buildDetails(),
+            done: () => getState().previewShown(),
+          };
+        }
+        if (build2D) {
+          // Ends just before the third frame from this one's start, so no frame waits idle for it,
+          // and runs 30 ms at least when this frame started late.
+          const deadline = Math.max(now + 46, performance.now() + 30);
+          let done = false;
+          while (!done && performance.now() < deadline) done = !!build2D.parts.next().done;
+          if (!done) return;
+          const finished = build2D;
+          build2D = null;
+          finished.done();
+          // The next frame starts the details (or draws the session): none of them in this one.
+          return;
         }
         if (!session || busy) return;
         if (active3D && (shift3D.x || shift3D.y))
           three!.panScreen(three!.getView().centre, shift3D.x, shift3D.y);
         shift3D = { x: 0, y: 0 };
+        if (coverCheck) {
+          coverCheck = false;
+          const before = shownArea;
+          shownArea = visibleArea(canvas, getState().sheetHeight);
+          const dx = (shownArea.minX + shownArea.maxX - before.minX - before.maxX) / 2,
+            dy = (shownArea.minY + shownArea.maxY - before.minY - before.maxY) / 2;
+          if ((dx || dy) && !fitRequested && !anchorOf(getState())) {
+            const city = boundsOf(cityOutline(session).map(project));
+            const inside = (area: Bounds, x = 0, y = 0) =>
+              city.minX + x >= area.minX &&
+              city.maxX + x <= area.maxX &&
+              city.minY + y >= area.minY &&
+              city.maxY + y <= area.maxY;
+            if (isFitted() || (inside(before) && !inside(shownArea, dx, dy))) fitRequested = true;
+            else if (active3D) three!.panScreen(three!.getView().centre, dx, dy);
+            else view.camera.pan(dx, dy);
+          }
+        }
         if (revealCheck) {
           revealCheck = false;
           const { sheetHeight } = getState();
@@ -755,19 +1001,10 @@ export function MapView() {
           view.setTiles(layers.basemap);
           drawnLayers = layers;
         }
-        // TASK-166: the map's dark variant in the chosen dark appearance.
+        // TASK-531: the interface's light or dark never changes the city; the light does.
         const lighting = useVisual.getState().visual;
         const origin = session.project.city.geo?.origin;
-        const appearance = useAppearance.getState();
-        const palette = resolveAppearance(
-          appearance.settings,
-          appearance.systemDark,
-          lighting,
-          getState().run?.timeS,
-          origin,
-        ).darkMap
-          ? mapPalettes.dark
-          : mapPalettes.light;
+        const palette = mapPalettes.light;
         view.setMapPalette(palette);
         if (
           drawn?.compiled !== session.compiled ||
@@ -787,8 +1024,12 @@ export function MapView() {
           if (drawn?.editor !== session.editor) {
             pointer.reset();
             fitCity(view, area(), session);
+            fitted['2d'] = cameraKey();
             fittedZoom = view.camera.zoom;
-            if (active3D) three!.frame(cityOutline(session), area(), 55, 0);
+            if (active3D && !session.keepView) {
+              three!.frame(cityOutline(session), area(), 55, 0);
+              markFitted();
+            }
           }
           drawn = session;
           drawnSelection = drawnRoute = drawnWalkerRoute = null;
@@ -809,7 +1050,7 @@ export function MapView() {
         // in, or while it is dragged, the fit waits for it rather than framing under it.
         if (
           fitRequested &&
-          !(getState().sheetHeight === null && document.querySelector('[data-sheet]'))
+          document.querySelectorAll('[data-sheet]').length <= Object.keys(getState().sheets).length
         ) {
           fitRequested = false;
           revealing = null;
@@ -819,6 +1060,7 @@ export function MapView() {
             const { pitch, bearing } = three!.getView();
             three!.frame(cityOutline(session), area(), pitch, bearing);
           } else fitCity(view, area(), session);
+          markFitted();
         }
         if (motionGeometry !== session.loadedCompiled) {
           motionGeometry = session.loadedCompiled;
@@ -827,29 +1069,81 @@ export function MapView() {
           snapshotAgeS = 0;
         }
         const want3D = getState().viewMode === '3d';
-        if (want3D && !three && !loading3D) void load3D();
-        if (want3D !== active3D && (!want3D || three)) {
+        // A failed 3D view is tried again when 3D is asked for again.
+        if (!want3D && !getState().background3D) failed3D = null;
+        const build3D =
+          (want3D || getState().background3D) &&
+          failed3D !== session.editor &&
+          drawn3D?.editor !== session.editor;
+        if (build3D && !three && !loading3D) void load3D();
+        // TASK-529: a session's first 3D view is built a part at a time, as many parts per frame as
+        // fit before the third frame, and shown once it is complete; the stage reports its parts.
+        if (build3D && three) {
+          if (building?.session.compiled !== session.compiled) {
+            three.setMapPalette(palette);
+            // The style and the view first: the build ends by building the style's extras around
+            // the view and compiling the style's programs.
+            three.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+            // A city that replaces another in place (TASK-548) keeps the camera.
+            if (want3D && !session.keepView) {
+              aim3D(session);
+              aimed = session.editor;
+            }
+            three.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
+            building = {
+              session,
+              parts: three.buildCity(session.compiled, session.project.city, layers.terrain, true),
+              part: parts[0]!,
+            };
+          }
+          // Shown in 3D while it builds: its stage (on its own after an open in 2D). A city that
+          // replaces another in the 3D view (TASK-548) builds behind the city before instead.
+          if (want3D && !active3D) getState().beginView3D();
+          // As the 2D build's, leaving the map's own frame its time.
+          const deadline = Math.max(now + 40, performance.now() + 25);
+          let next: IteratorResult<string | undefined> | undefined;
+          try {
+            for (;;) {
+              next = building.parts.next();
+              if (!next.done && next.value) building.part = next.value;
+              if (next.done || performance.now() >= deadline) break;
+            }
+          } catch (error) {
+            building = null;
+            failed3D = session.editor;
+            getState().failStage('view3d', error);
+          }
+          if (building && next?.done) {
+            building = null;
+            if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
+            three.setParkingOccupancy(parkingCounts);
+            three.setParkedCars(
+              remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
+            );
+            drawn3D = session;
+            view3D.drawn = session.editor;
+            snapshotTime = NaN;
+            getState().finishStage('view3d');
+          } else if (building) {
+            const done = parts.indexOf(building.part);
+            getState().stageProgress('view3d', {
+              done,
+              total: parts.length,
+              detail: `${done} of ${parts.length} parts built; now ${building.part}`,
+            });
+          }
+        }
+        if (want3D !== active3D && (!want3D || (three && drawn3D?.editor === session.editor))) {
           pointer.reset();
           const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
-          // The first 3D view of a session with a showcase camera opens on it.
-          const showcase = showcased !== session.editor ? showcase3D(session.project) : undefined;
-          if (want3D) showcased = session.editor;
-          if (want3D && showcase) {
-            three!.setView(
-              showcase.centre,
-              fittedZoom * showcase.scale,
-              showcase.pitch,
-              showcase.bearing,
+          // Aimed already where its build began (as it is shown).
+          if (want3D && aimed !== session.editor) aim3D(session);
+          aimed = null;
+          if (!want3D) {
+            // The parked cars snapshots brought while 3D showed (`pull`).
+            view.setParkedCars(
+              remapParkedCars(getState().parkedCars, session.loadedCompiled, session.compiled),
             );
-            // TASK-203: the same view, centred in the part of the map the panels leave visible.
-            const { minX, minY, maxX, maxY } = area();
-            three!.panScreen(
-              showcase.centre,
-              (minX + maxX - canvas.clientWidth) / 2,
-              (minY + maxY - canvas.clientHeight) / 2,
-            );
-          } else if (want3D) three!.setView(view.camera.screenToWorld(middle), view.camera.zoom);
-          else {
             const { centre, zoom } = three!.getView();
             view.camera.zoomAt(middle, zoom / view.camera.zoom);
             const current = view.camera.screenToWorld(middle);
@@ -863,14 +1157,21 @@ export function MapView() {
           view.setActive(!active3D);
           snapshotTime = NaN;
         }
-        if (active3D) three!.setMapPalette(palette);
+        // TASK-548: while a session's 3D view builds, nothing else is asked of it and it draws
+        // nothing: the canvas keeps the last frame (the city before) until the build is done. A
+        // session that came in while the 3D view was up (an open no frame saw the 2D preview of,
+        // or `replaceProject`) is drawn by its build alone: drawing it at once as well left the
+        // build, and the open waiting for it, unfinished.
+        const shown3D = active3D && !building;
+        if (shown3D) three!.setMapPalette(palette);
         if (
-          active3D &&
+          shown3D &&
           (drawn3D?.compiled !== session.compiled ||
             drawn3D?.project.city.markingTheme !== session.project.city.markingTheme)
         ) {
           three!.statefulTrains = session.project.scenarios[0]!.simParams.trains === 'stateful';
           three!.setCity(session.compiled, session.project.city, layers.terrain);
+          view3D.drawn = session.editor;
           if (!drawn3D) requestAnimationFrame(() => performance.mark('cityflows:first-frame-3d'));
           three!.setParkingOccupancy(parkingCounts);
           three!.setParkedCars(
@@ -885,7 +1186,7 @@ export function MapView() {
           session.project.scenarios[0]!.simParams.laneChangeDurationS ??
             DEFAULT_SIM_PARAMS.laneChangeDurationS,
         );
-        if (active3D) {
+        if (shown3D) {
           three!.setTerrain(layers.terrain);
           three!.setParkingStalls(layers.parkingStalls);
           three!.setParkedCarsVisible(layers.parkedCars);
@@ -916,8 +1217,8 @@ export function MapView() {
           );
         }
         // TASK-163, TASK-341: view-only lighting and quality, from their own per-viewer store.
-        if (active3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
-        else view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
+        if (shown3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+        else if (!active3D) view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
         if (selection !== drawnSelection) {
           view.setSelection(selection);
           drawnSelection = selection;
@@ -946,7 +1247,27 @@ export function MapView() {
           drawnWalkerRoute = walkerRoute;
         }
         const run = getState().run;
-        snapshotAgeS = run?.status === 'playing' ? snapshotAgeS + elapsedS * run.speed : 0;
+        if (run?.status === 'playing') {
+          // At the speed reached, not the one chosen, and no further than about a second of
+          // the run past the last snapshot (a worker stalled for a moment holds them there).
+          const rate = snapshotRate > 0 ? Math.min(snapshotRate, run.speed) : run.speed;
+          snapshotAgeS = Math.min(snapshotAgeS + elapsedS * rate, Math.max(1, 1.5 * rate));
+          motion.advance(frameS, rate);
+        } else {
+          // Measured afresh after a pause: its wall time brought no simulated time.
+          snapshotAgeS = snapshotRate = 0;
+          snapshotArrival = NaN;
+          motion.stop();
+        }
+        // Road vehicles and trains (on the timetable) are drawn where they are at the shown
+        // moment, each frame; aircraft and airside vehicles are carried on from the newest
+        // snapshot (`snapshotAgeS`).
+        const motionTimeS =
+          Number.isFinite(snapshotTime) && Number.isFinite(motion.shownS)
+            ? motion.shownS
+            : Number.isFinite(snapshotTime)
+              ? snapshotTime
+              : (run?.timeS ?? 0);
         // TASK-301: the camera follows the selected aircraft (in 2D, within the map).
         const { followAircraft } = getState();
         const followed =
@@ -955,12 +1276,12 @@ export function MapView() {
           selection.id === followAircraft
             ? followAircraft
             : null;
-        if (active3D) three!.follow(followed);
+        if (shown3D) three!.follow(followed);
         const playing = run?.status === 'playing';
-        debug.prepare(view, three, active3D);
-        if (active3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing);
-        else {
-          view.animateVehicles(snapshotAgeS, playing);
+        if (shown3D || !active3D) debug.prepare(view, three, active3D);
+        if (shown3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing, motionTimeS);
+        else if (!active3D) {
+          view.animateVehicles(snapshotAgeS, playing, motionTimeS);
           if (followed !== null) {
             const pose = view.aircraftPosition(followed);
             if (pose) {
@@ -971,8 +1292,12 @@ export function MapView() {
             }
           }
         }
-        if (!pulling && failed !== session) {
+        // TASK-523: about twelve snapshots a second at most. The worker answers between steps
+        // now, and each answer takes its time from the stepping; the motion in between is
+        // carried on at the speed the snapshots show.
+        if (!pulling && failed !== session && now - pullStarted >= pullIntervalMs) {
           pulling = true;
+          pullStarted = now;
           void pull(session)
             .catch((error: unknown) => {
               if (signal.aborted || getState().session !== session) return;
@@ -983,7 +1308,8 @@ export function MapView() {
               pulling = false;
             });
         }
-        debug.draw(view, three, active3D, session, latestSnapshot, selection, now);
+        if (shown3D || !active3D)
+          debug.draw(view, three, active3D, session, latestSnapshot, selection, now);
       }
 
       const tools = {
@@ -1022,6 +1348,7 @@ export function MapView() {
             JSON.stringify(state.selection) !== JSON.stringify(previous.selection))
         )
           revealCheck = true;
+        if (state.sheetHeight !== previous.sheetHeight) coverCheck = true;
         if (state.fitRequest !== previous.fitRequest) fitRequested = true;
         if (
           state.viewMode !== previous.viewMode ||
@@ -1086,6 +1413,10 @@ export function MapView() {
       cancelAnimationFrame(animation);
       scene?.destroy();
       three?.destroy();
+      if (view3D.scene === three) {
+        view3D.scene = null;
+        view3D.drawn = null;
+      }
     };
   }, []);
 

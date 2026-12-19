@@ -6,7 +6,17 @@ import { compile } from '../../src/network';
 import type { Vec2 } from '../../src/geo/vec2';
 import type { PlaceEvent } from '../../src/schema';
 import { occupiedSpaces } from '../../src/render/parked-cars';
-import { button, city, clickWorld, importOsm, metrics, pageErrors } from './helpers';
+import {
+  button,
+  city,
+  clickWorld,
+  importOsm,
+  metrics,
+  pageErrors,
+  runAction,
+  toggleLayers,
+  toolbarAction,
+} from './helpers';
 import { headingAtDistance, pointAtDistance, pointInPolygon } from '../../src/geo/polyline';
 import { fixtureTerrain } from './terrain-fixture';
 
@@ -68,13 +78,13 @@ test('T55 mapped Munich street-side bands hold real parked cars in both views @s
   expect(pointInPolygon(space.position, [...ring, ring[0]!])).toBe(true);
   const centre = space.position,
     zoom = 12;
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await page
       .getByRole('region', { name: 'Map layers' })
       .getByLabel(label, { exact: true })
       .uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const capture = async (prefix: string, targetPage = page) => {
     for (const view of ['2d', '3d']) {
       if (view === '2d') await placeCamera(targetPage, [centre.x, centre.y], zoom);
@@ -153,13 +163,13 @@ test('T55 mapped Munich street-side bands hold real parked cars in both views @s
         Object.values((await city(baselinePage)).parking!).some((p) => p.strip?.ring),
       )
       .toBe(false);
-    await button(baselinePage, 'Layers').click();
+    await toggleLayers(baselinePage);
     for (const label of ['Basemap', 'Places', 'Entrances and exits'])
       await baselinePage
         .getByRole('region', { name: 'Map layers' })
         .getByLabel(label, { exact: true })
         .uncheck();
-    await button(baselinePage, 'Layers').click();
+    await toggleLayers(baselinePage);
     await advance(8 * 3600, baselinePage);
     await capture('V119-munich-street-side-main', baselinePage);
     await baselinePage.close();
@@ -268,8 +278,8 @@ for (const cameraTarget of [
     // Version is the editor's revision; every other saved field stays the imported value.
     expected.version = edited.version;
     expect(edited).toEqual(expected);
-    await button(page, 'Restart').click();
-    await expect(button(page, 'Step')).toBeEnabled();
+    await (await toolbarAction(page, 'Restart')).click();
+    await expect(runAction(page, 'Step')).toBeEnabled();
     const result = compile(edited);
     if (!result.ok) throw new Error('Controlled customer-lot city must compile');
     const net = result.compiled;
@@ -331,11 +341,11 @@ for (const cameraTarget of [
         })),
       });
     }
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     for (const label of ['Basemap', 'Places', 'Entrances and exits'])
       await layers.getByLabel(label, { exact: true }).uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const records = [];
     const lotPositions = occupied
       .filter((index) => lotIds.includes(net.parking[net.parkingSpaces![index]!.parking]!.id))
@@ -375,10 +385,10 @@ for (const cameraTarget of [
       const path = info.outputPath(`${cameraTarget.camera}${view === '3d' ? '-3d' : ''}.png`);
       await target.screenshot({ path, animations: 'disabled' });
       await show();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await layers.getByLabel('Parked cars', { exact: true }).uncheck();
       await expect(target).toHaveAttribute('data-parked-cars', '0');
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await hide();
       const off = await frameTiming(page);
       if (!process.env.CI)
@@ -386,9 +396,9 @@ for (const cameraTarget of [
           .soft(on.frameMs, `controlled customer-lot ${view}: parked cars frame cost`)
           .toBeLessThanOrEqual(off.frameMs * 1.2);
       await show();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await layers.getByLabel('Parked cars', { exact: true }).check();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       records.push({
         view,
         centre,
@@ -501,11 +511,11 @@ for (const name of ['munich-donnersberger', 'sindelfingen-a81']) {
       )!;
       cameras.push({ id: 'V103-sindelfingen-lot', centre, zoom: 5 });
     }
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     for (const label of ['Basemap', 'Places', 'Entrances and exits'])
       await layers.getByLabel(label, { exact: true }).uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const records: unknown[] = [];
     const showControls = () =>
       page.addStyleTag({
@@ -547,10 +557,10 @@ for (const name of ['munich-donnersberger', 'sindelfingen-a81']) {
         const path = info.outputPath(`${camera.id}${view === '3d' ? '-3d' : ''}.png`);
         await target.screenshot({ path, animations: 'disabled' });
         await showControls();
-        await button(page, 'Layers').click();
+        await toggleLayers(page);
         await layers.getByLabel('Parked cars', { exact: true }).uncheck();
         await expect(target).toHaveAttribute('data-parked-cars', '0');
-        await button(page, 'Layers').click();
+        await toggleLayers(page);
         await hideControls();
         const off = await frameTiming(page);
         if (name.startsWith('munich') && !process.env.CI)
@@ -558,9 +568,9 @@ for (const name of ['munich-donnersberger', 'sindelfingen-a81']) {
             .soft(on.frameMs, `${camera.id} ${view}: parked cars frame cost`)
             .toBeLessThanOrEqual(off.frameMs * 1.2);
         await showControls();
-        await button(page, 'Layers').click();
+        await toggleLayers(page);
         await layers.getByLabel('Parked cars', { exact: true }).check();
-        await button(page, 'Layers').click();
+        await toggleLayers(page);
         const localCars = occupied.filter((index) => {
           const p = net.parkingSpaces![index]!.position;
           return (

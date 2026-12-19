@@ -1,9 +1,11 @@
+import Flatbush from 'flatbush';
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CTransit, WalkGraph } from '../network';
 import { serviceDwellS, trainRunId, type TrainTimetable } from '../network/trains';
 import { statefulRailTimetable } from '../network/trains';
 import { railTimetable } from '../network/trams';
+import { walkLine, walkLineBox } from '../network/walk-lines';
 import type { Run } from '../transit/blocks';
 import { MinHeap } from './heap';
 import type { WalkPosition } from './walk';
@@ -187,6 +189,20 @@ function stopShape(rail: NonNullable<CompiledCity['rail']>, id: string) {
   };
 }
 
+/** Each walk link's box, once per walk graph. */
+const linkBoxCache = new WeakMap<WalkGraph['links'], Flatbush>();
+function linkBoxes(walk: WalkGraph) {
+  let index = linkBoxCache.get(walk.links);
+  if (!index) {
+    index = new Flatbush(Math.max(1, walk.links.length));
+    for (let i = 0; i < walk.links.length; i++) index.add(...walkLineBox(walk, i));
+    if (!walk.links.length) index.add(0, 0, 0, 0);
+    index.finish();
+    linkBoxCache.set(walk.links, index);
+  }
+  return index;
+}
+
 /** `kerbward`: only links on that side of the kerb. */
 function streetAccess(
   walk: WalkGraph,
@@ -196,10 +212,21 @@ function streetAccess(
 ): TransitAccess[] {
   let best = STREET_ACCESS_M,
     found: TransitAccess | null = null;
-  for (const link of walk.links) {
+  // TASK-523: the links whose box comes within reach, in link order (a farther link is no nearer
+  // than its box): each stop scanned every link before.
+  const reached = linkBoxes(walk)
+    .search(
+      centre.x - STREET_ACCESS_M,
+      centre.y - STREET_ACCESS_M,
+      centre.x + STREET_ACCESS_M,
+      centre.y + STREET_ACCESS_M,
+    )
+    .sort((a, b) => a - b);
+  for (const index of reached) {
+    const link = walk.links[index]!;
     // A crossing link is no place to end a walk; its kerbs are.
     if (link.crossing || link.layer !== layer) continue;
-    const near = nearestOnPolyline(link.line, centre);
+    const near = nearestOnPolyline(walkLine(walk, index), centre);
     const off =
       kerbward &&
       (near.point.x - centre.x) * kerbward.x + (near.point.y - centre.y) * kerbward.y < -KERB_M;

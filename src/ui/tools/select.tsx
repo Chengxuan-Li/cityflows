@@ -1,6 +1,8 @@
 import { distance, segmentsIntersect } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
+import type { EditOverlay } from '../../render/layers/edit-overlay';
 import type { Scene } from '../../render/types';
+import { featureEnabled } from '../features';
 import { useAppStore } from '../store';
 import type { MapTool, ToolPointer } from './pointer-tool';
 import { snapAirside } from './airside';
@@ -16,6 +18,10 @@ import {
 
 export function createSelectTool(scene: Scene): MapTool {
   const { getState } = useAppStore;
+  // TASK-527: a build without editing draws no handles and takes no drags or box selections.
+  const editing = featureEnabled('editing');
+  const show = (overlay: EditOverlay | null) =>
+    scene.setEditOverlay(editing || !overlay ? overlay : { lines: overlay.lines ?? [] });
   let drag: { id: string; start: Vec2; pos: Vec2; kind: 'node' | 'stand' | 'hold' } | null = null;
   let box: { start: Vec2; pos: Vec2 } | null = null;
   // TASK-389: a selected roundabout's center and ring handles.
@@ -25,7 +31,7 @@ export function createSelectTool(scene: Scene): MapTool {
   }
   function refresh() {
     if (box) {
-      scene.setEditOverlay({ lines: [boxRing(box.start, box.pos)] });
+      show({ lines: [boxRing(box.start, box.pos)] });
       return;
     }
     const { session, selection } = getState();
@@ -34,7 +40,7 @@ export function createSelectTool(scene: Scene): MapTool {
     if (airside && selection?.kind === 'stand') {
       const stand = airside.stands[selection.stand]!;
       const pos = drag?.pos ?? stand.pos;
-      scene.setEditOverlay({
+      show({
         handles: [pos],
         lines: drag ? [] : stand.leadIn.map((e) => airside.edges[e]!.line),
       });
@@ -48,22 +54,22 @@ export function createSelectTool(scene: Scene): MapTool {
             nodes: false,
           }).pos
         : node.pos;
-      scene.setEditOverlay({ handles: [pos] });
+      show({ handles: [pos] });
       return;
     }
     if (airside && selection?.kind === 'taxiway') {
-      scene.setEditOverlay({ lines: [airside.edges[selection.edge]!.line] });
+      show({ lines: [airside.edges[selection.edge]!.line] });
       return;
     }
     // TASK-456: the ways of a selected line.
     if (session?.compiled.transit && selection?.kind === 'busLine') {
-      scene.setEditOverlay({ lines: linePaths(session.compiled, selection.line) });
+      show({ lines: linePaths(session.compiled, selection.line) });
       return;
     }
     const handles = selectedRing();
     if (handles) {
       const ring = ringDrag ? dragPreview(ringDrag) : null;
-      scene.setEditOverlay(
+      show(
         ring
           ? { lines: [ringLine(ring.center, ring.radius)], handles: [ringDrag!.pos] }
           : { handles: [handles.center, handles.ring] },
@@ -73,7 +79,7 @@ export function createSelectTool(scene: Scene): MapTool {
     const node =
       session && selection?.kind === 'node' ? session.compiled.nodes[selection.node] : undefined;
     if (!node) {
-      scene.setEditOverlay(null);
+      show(null);
       return;
     }
     const pos = drag?.pos ?? node.pos;
@@ -88,7 +94,7 @@ export function createSelectTool(scene: Scene): MapTool {
             ),
           )
       : [];
-    scene.setEditOverlay({ handles: [pos], lines });
+    show({ handles: [pos], lines });
   }
   /** TASK-389: the handles of a selected roundabout center or ring road. */
   function selectedRing() {
@@ -109,6 +115,7 @@ export function createSelectTool(scene: Scene): MapTool {
   }
   return {
     pointerDown({ world, shiftKey }: ToolPointer & { shiftKey?: boolean }) {
+      if (!editing) return false;
       if (shiftKey && getState().session) {
         box = { start: world, pos: world };
         return true;

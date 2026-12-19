@@ -11,7 +11,7 @@ import type { ParkedCarsSnapshot } from '../../src/render/types';
 import { cityHeights } from '../../src/render3d/heights';
 import { ParkedCars3D } from '../../src/render3d/parked-cars';
 import { stripGeometry } from '../../src/render3d/strips';
-import { buildVehicleModel, vehicleModelNames } from '../../src/render3d/vehicle-models';
+import { VehicleModelSet } from '../../src/render3d/vehicle-models';
 
 function fixture(layout: ParkingLayout = 'parallel', side: 'left' | 'right' = 'right') {
   const b = buildCity('Visible parking', 103);
@@ -63,7 +63,7 @@ test('V103 occupancy indexes, synthetic cars, class colours and body picking sha
   expect(pickParkedCar(city, spaces, snapshot, city.parkingSpaces![1]!.position, 8)).toBeNull();
   expect(parkedColour(snapshot, 9, true)).not.toBe(parkedColour(snapshot, 0, true));
   expect(parkedColour(snapshot, 0, false)).toBeLessThan(snapshot.hues[0]!);
-  const models = vehicleModelNames.map((_, i) => buildVehicleModel(i));
+  const models = new VehicleModelSet();
   const view = new ParkedCars3D(city, cityHeights(city, { nodes: {}, places: {} }), models);
   view.setStyle(8, false);
   view.setSnapshot(snapshot);
@@ -77,7 +77,7 @@ test('V103 occupancy indexes, synthetic cars, class colours and body picking sha
   view.setSnapshot(null);
   expect(view.mesh.count).toBe(0);
   view.destroy();
-  for (const model of models) model.dispose();
+  models.dispose();
 });
 
 test('V103 overview parked-car tolerance leaves adjacent asphalt editable and preserves body picking', () => {
@@ -146,11 +146,17 @@ test('V103 a straight parking band follows a mid-road terrain fold', () => {
     baseM: 0,
     heights: Buffer.from(samples.buffer).toString('base64'),
   };
-  const geometry = stripGeometry(city, source, cityHeights(city, source));
+  const heights = cityHeights(city, source);
+  const geometry = stripGeometry(city, source, heights);
   const positions = geometry.surface.getAttribute('position');
   expect(positions.count).toBeGreaterThan(100);
+  // The band climbs onto the fold's crest (eased from the bare 10 m by the road's grading).
+  const crest = heights.terrain.groundAt(60, 0);
+  expect(crest).toBeGreaterThan(5);
   expect(
-    Array.from({ length: positions.count }, (_, i) => positions.getY(i)).some((y) => y > 9.9),
+    Array.from({ length: positions.count }, (_, i) => positions.getY(i)).some(
+      (y) => y > crest - 0.3,
+    ),
   ).toBe(true);
   geometry.surface.dispose();
   geometry.paint.dispose();

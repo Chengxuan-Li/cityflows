@@ -28,6 +28,7 @@ import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry
 import { walkGeometry } from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
+import { Floats } from './buffers';
 import { surfaceTexture } from './vegetation';
 import type { Vec2 } from '../geo/vec2';
 import {
@@ -829,6 +830,32 @@ function clearanceFloors(
   return floors;
 }
 
+/** Whether a point lies in the open footprint, where nothing stands on the ground (trees). Made
+ * apart from `buildStructures` (TASK-523): a closure made there would keep every array its
+ * closures share alive with the scene. */
+function cuttingTest(open: boolean, mask: Float64Array) {
+  const openTriangles = mask.length / 9;
+  const openIndex = new Flatbush(Math.max(1, openTriangles));
+  const corner = (t: number, k: number) => ({
+    x: mask[t * 9 + k * 3]!,
+    y: mask[t * 9 + k * 3 + 2]!,
+  });
+  for (let t = 0; t < openTriangles; t++)
+    openIndex.add(...bounds([0, 1, 2].map((k) => corner(t, k))));
+  if (!openTriangles) openIndex.add(0, 0, 0, 0);
+  openIndex.finish();
+  return (p: Vec2) =>
+    open &&
+    openIndex.search(p.x, p.y, p.x, p.y).some(
+      (t) =>
+        t < openTriangles &&
+        inside(
+          p,
+          [0, 1, 2].map((k) => corner(t, k)),
+        ),
+    );
+}
+
 /**
  * TASK-132: tunnel tubes, portals and cutting walls, bridge decks with parapets and piers, and
  * embankments under raised ground track. The translucent tube shows, with the tunnel's track and
@@ -1131,27 +1158,7 @@ function buildStructures(
         )
       : undefined;
   if (footprint) footprint.name = 'rail cutting footprint';
-  // Whether a point lies in the open footprint, where nothing stands on the ground (trees).
-  const openTriangles = mask.length / 9;
-  const openIndex = new Flatbush(Math.max(1, openTriangles));
-  const corner = (t: number, k: number) => ({
-    x: mask[t * 9 + k * 3]!,
-    y: mask[t * 9 + k * 3 + 2]!,
-  });
-  for (let t = 0; t < openTriangles; t++)
-    openIndex.add(...bounds([0, 1, 2].map((k) => corner(t, k))));
-  if (!openTriangles) openIndex.add(0, 0, 0, 0);
-  openIndex.finish();
-  const inCutting = (p: Vec2) =>
-    !!footprint &&
-    openIndex.search(p.x, p.y, p.x, p.y).some(
-      (t) =>
-        t < openTriangles &&
-        inside(
-          p,
-          [0, 1, 2].map((k) => corner(t, k)),
-        ),
-    );
+  const inCutting = cuttingTest(!!footprint, Float64Array.from(mask));
   return {
     solidMesh,
     tubeMesh,
@@ -1170,6 +1177,13 @@ function buildStructures(
       embankmentWalls: walls,
     },
   };
+}
+
+/** Normals pointing up, for `count` vertices. */
+function upNormals(count: number) {
+  const normals = new Float32Array(count * 3);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  return normals;
 }
 
 export function buildRail(
@@ -1203,15 +1217,16 @@ export function buildRail(
   }
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
   const batches = [0, 1, 2].map(() => ({
-    positions: [] as number[],
-    colors: [] as number[],
+    positions: new Floats(),
+    colors: new Floats(),
     /** Per vertex: 1 where the 3D track replaces the paint near the camera (`track-detail.ts`). */
-    replaced: [] as number[],
+    replaced: new Floats(),
     spans: [] as { pick: Pick | undefined; from: number; to: number }[],
   }));
   // TASK-220: embedded track's street paving, lit and grained as the road asphalt it continues.
-  const paving = { positions: [] as number[], colors: [] as number[], uvs: [] as number[] };
+  const paving = { positions: new Floats(), colors: new Floats(), uvs: new Floats() };
   const color = new Color();
   const side = new Color();
   for (const shape of railGeometry(city, source)) {
@@ -1300,9 +1315,9 @@ export function buildRail(
   }
   const meshes = batches.map(({ positions, colors, replaced }, i) => {
     const geometry = new BufferGeometry()
-      .setAttribute('position', new Float32BufferAttribute(positions, 3))
-      .setAttribute('color', new Float32BufferAttribute(colors, 3))
-      .setAttribute('replaced', new Float32BufferAttribute(replaced, 1));
+      .setAttribute('position', new Float32BufferAttribute(positions.array(), 3))
+      .setAttribute('color', new Float32BufferAttribute(colors.array(), 3))
+      .setAttribute('replaced', new Float32BufferAttribute(replaced.array(), 1));
     if (i === 2) geometry.computeVertexNormals();
     const mesh = new Mesh(
       geometry,
@@ -1331,15 +1346,12 @@ export function buildRail(
   if (paving.positions.length) {
     const mesh = new Mesh(
       new BufferGeometry()
-        .setAttribute('position', new Float32BufferAttribute(paving.positions, 3))
-        .setAttribute('color', new Float32BufferAttribute(paving.colors, 3))
-        .setAttribute('uv', new Float32BufferAttribute(paving.uvs, 2))
+        .setAttribute('position', new Float32BufferAttribute(paving.positions.array(), 3))
+        .setAttribute('color', new Float32BufferAttribute(paving.colors.array(), 3))
+        .setAttribute('uv', new Float32BufferAttribute(paving.uvs.array(), 2))
         .setAttribute(
           'normal',
-          new Float32BufferAttribute(
-            Array.from({ length: paving.positions.length / 3 }, () => [0, 1, 0]).flat(),
-            3,
-          ),
+          new Float32BufferAttribute(upNormals(paving.positions.length / 3), 3),
         ),
       new MeshLambertMaterial({
         vertexColors: true,
@@ -1358,23 +1370,13 @@ export function buildRail(
     material.depthWrite = false;
     structures.tubeMesh.renderOrder = 4;
   }
-  const setBelowGround = (enabled: boolean) => {
-    below.visible = enabled;
-    if (structures) structures.tubeMesh.visible = enabled;
-  };
+  const setBelowGround = belowGroundToggle(below, structures?.tubeMesh);
   setBelowGround(false);
-  const select = (pick: Pick | null) => {
-    const accent = new Color(style.selection);
-    batches.forEach(({ colors, spans }, i) => {
-      const attribute = meshes[i]!.geometry.getAttribute('color');
-      (attribute.array as Float32Array).set(colors);
-      for (const span of spans)
-        if (pick && JSON.stringify(span.pick) === JSON.stringify(pick))
-          for (let k = span.from; k < span.to; k += 3)
-            attribute.setXYZ(k / 3, accent.r, accent.g, accent.b);
-      attribute.needsUpdate = true;
-    });
-  };
+  const select = railSelect(
+    meshes,
+    batches.map(({ colors, spans }) => ({ colors: colors.array(), spans })),
+  );
+  const inCutting = structures?.inCutting;
   return {
     group,
     select,
@@ -1388,7 +1390,37 @@ export function buildRail(
     structures: structures?.counts,
     /** TASK-509: the ground leaves the cuttings open, where nothing stands on it. */
     opensGround: !!structures?.footprint,
-    inCutting: (p: Vec2) => !!structures?.inCutting(p),
+    inCutting: (p: Vec2) => !!inCutting?.(p),
+  };
+}
+
+// TASK-523: what `buildRail` returns holds no closure made in it, which would keep its working
+// arrays (the batches' plain arrays, the passages) alive with the scene: these are made here.
+function belowGroundToggle(below: Mesh, tubes: Mesh | undefined) {
+  return (enabled: boolean) => {
+    below.visible = enabled;
+    if (tubes) tubes.visible = enabled;
+  };
+}
+
+function railSelect(
+  meshes: readonly Mesh[],
+  batches: readonly {
+    colors: Float32Array;
+    spans: readonly { pick: Pick | undefined; from: number; to: number }[];
+  }[],
+) {
+  return (pick: Pick | null) => {
+    const accent = new Color(style.selection);
+    batches.forEach(({ colors, spans }, i) => {
+      const attribute = meshes[i]!.geometry.getAttribute('color');
+      (attribute.array as Float32Array).set(colors);
+      for (const span of spans)
+        if (pick && JSON.stringify(span.pick) === JSON.stringify(pick))
+          for (let k = span.from; k < span.to; k += 3)
+            attribute.setXYZ(k / 3, accent.r, accent.g, accent.b);
+      attribute.needsUpdate = true;
+    });
   };
 }
 

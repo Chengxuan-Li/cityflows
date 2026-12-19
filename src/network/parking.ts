@@ -4,12 +4,13 @@ import {
   allocateId,
   vehicleClasses,
   type City,
+  type ParkingFacility,
   type Place,
   type VehicleClass,
   type TripRequest,
 } from '../schema';
-import type { CompiledCity, CParking, Diagnostic } from './types';
-import { compileStrip } from './strips';
+import type { CLot, CompiledCity, CParking, Diagnostic } from './types';
+import { compileStrip, pairedRoads } from './strips';
 import { parkingEgress } from './parking-egress';
 import { STALL_LINK_M } from './lot-paths';
 import { isLaneDrop } from './lane-drop';
@@ -83,9 +84,13 @@ export function compileVisibleParking(
   compiled: CompiledCity,
   centroid: (shape: Place['shape']) => Vec2 | null,
 ): void {
+  // TASK-523: looked up once, not per facility.
+  const paired = pairedRoads(city);
+  const lots = new Map<string, NonNullable<CompiledCity['lots']>[number]>();
+  for (const lot of compiled.lots ?? []) if (!lots.has(lot.id)) lots.set(lot.id, lot);
   for (const source of Object.values(city.parking ?? {}).sort((a, b) => a.id.localeCompare(b.id))) {
     if (source.kind === 'garage') continue;
-    const lot = compiled.lots?.find((l) => l.id === source.id);
+    const lot = lots.get(source.id);
     const strip = source.strip;
     const road = strip && compiled.roads[compiled.index.road.get(strip.roadId)!];
     const firstLane = road && compiled.lanes[road.lanes[0]!]!;
@@ -135,7 +140,7 @@ export function compileVisibleParking(
       return idx;
     };
     if (source.kind === 'roadside' && strip) {
-      compileStrip(city, compiled, facility);
+      compileStrip(city, compiled, facility, paired);
       for (const [localIdx, idx] of facility.spaces!.entries()) {
         const space = compiled.parkingSpaces![idx]!;
         space.connector = connector(space.lane, space.positionM, `c:${source.id}:${localIdx}`);
@@ -236,6 +241,18 @@ export function compileParking(
 ): void {
   const inferred = { ...city, parking: { ...city.parking } };
   addImplicitGarages(inferred);
+  // TASK-523: the facilities by owner, read once (each implicit garage scanned them all).
+  let owned: Map<string | null, ParkingFacility[]> | undefined;
+  const byPlace = () => {
+    if (owned) return owned;
+    owned = new Map();
+    for (const f of Object.values(inferred.parking ?? {})) {
+      const list = owned.get(f.placeId);
+      if (list) list.push(f);
+      else owned.set(f.placeId, [f]);
+    }
+    return owned;
+  };
   for (const source of Object.values(inferred.parking ?? {}).sort((a, b) =>
     a.id.localeCompare(b.id),
   )) {
@@ -342,8 +359,8 @@ export function compileParking(
                 city.places[source.placeId!]!.population,
                 city.places[source.placeId!]!.jobs,
               ) -
-                Object.values(inferred.parking)
-                  .filter((f) => f.placeId === source.placeId && f.id !== source.id)
+                (byPlace().get(source.placeId!) ?? [])
+                  .filter((f) => f.id !== source.id)
                   .reduce((sum, f) => sum + f.capacity, 0),
             )
           : source.capacity,
@@ -404,13 +421,28 @@ export function compileParking(
  * A one-way lane is never reversed. Departure connectors are appended, so every existing
  * connector keeps its index, and belong to no entry list: lot admission is unchanged.
  */
+const lotIndex = new WeakMap<CLot[], Map<string, CLot>>();
+/** TASK-523: a compiled lot by its facility's id (the first, as `find`), from a map kept per
+ * lot list; Lübeck's region searched thousands of lots per bay. */
+export function lotOf(compiled: CompiledCity, id: string): CLot | undefined {
+  const lots = compiled.lots;
+  if (!lots) return undefined;
+  let byId = lotIndex.get(lots);
+  if (!byId || byId.size > lots.length || !byId.has(id)) {
+    byId = new Map();
+    for (const lot of lots) if (!byId.has(lot.id)) byId.set(lot.id, lot);
+    lotIndex.set(lots, byId);
+  }
+  return byId.get(id);
+}
+
 export function compileBayDepartures(compiled: CompiledCity): void {
   // A car departure's legal reach, by the access-zone rules routing uses, at the default
   // lane-change distance (as the compile diagnostics use it).
   const { latestDeparture } = parkingEgress(compiled, 30);
   const added: { space: number; lane: number; positionM: number; id: string }[] = [];
   for (const f of compiled.parking) {
-    const lot = f.kind === 'lot' ? compiled.lots?.find((l) => l.id === f.id) : undefined;
+    const lot = f.kind === 'lot' ? lotOf(compiled, f.id) : undefined;
     const graph = lot?.circulation;
     if (!lot || !graph) continue;
     const candidates = [
@@ -496,7 +528,7 @@ function aisleCarLanes(compiled: CompiledCity, lot: NonNullable<CompiledCity['lo
 function bayExits(compiled: CompiledCity, space: number) {
   const s = compiled.parkingSpaces![space]!,
     f = compiled.parking[s.parking]!,
-    graph = compiled.lots!.find((l) => l.id === f.id)!.circulation!,
+    graph = lotOf(compiled, f.id)!.circulation!,
     node = graph.stallNodes[s.lotStall!]!;
   return graph.entries
     .filter(
@@ -513,7 +545,7 @@ function bayExits(compiled: CompiledCity, space: number) {
 export function departureMisses(compiled: CompiledCity, space: number): number[] {
   const s = compiled.parkingSpaces![space]!,
     departure = compiled.connectors[s.departure!]!,
-    lot = compiled.lots!.find((l) => l.id === compiled.parking[s.parking]!.id)!;
+    lot = lotOf(compiled, compiled.parking[s.parking]!.id)!;
   const within = aisleCarLanes(compiled, lot);
   return bayExits(compiled, space)
     .filter((exit) => !passes(compiled, departure.lane, departure.positionM, exit, within))

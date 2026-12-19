@@ -13,8 +13,8 @@ import {
 import { mix32 } from '../render/lighting';
 import { skyGlsl, skyUniforms, type Weather } from './effects';
 
-// TASK-516: wet and snowy surfaces in the 3D view while rain or snow falls, in Standard and the
-// drawn styles (docs/findings/2026-12-10-516-wet-snow). Visual only, and the viewer's weather.
+// TASK-524: wet and snowy surfaces in the 3D view while rain or snow falls, in Standard and the
+// drawn styles (docs/findings/2026-12-10-524-wet-snow). Visual only, and the viewer's weather.
 // Rules and their reasons:
 // - Rain wets the paving (roads, walks, squares, car parks, bridge decks, roofs, bare ground) and
 //   leaves puddles on what is flat and paved: never on grass, water or walls. A wet porous surface
@@ -463,17 +463,20 @@ export function surfaceCall(
 }
 
 /** The surroundings' paved share and water, from their surface (context.ts's `surfaceIndex`: 4
- * pavement, 6 hard land use) and their colour (the drawn styles' `sBlue`). */
+ * pavement, 6 hard land use, 7 open water, TASK-513's) and their colour (the drawn styles'
+ * `sBlue`). */
 const surroundingsGlsl = `
 #ifdef CF_SURFACES
 float cfwPaved = abs(vSurfaceIndex - 4.0) < 0.5 || abs(vSurfaceIndex - 6.0) < 0.5 ? 1.0 : 0.0;
+float cfwOpenWater = step(6.5, vSurfaceIndex);
 #else
 float cfwPaved = 0.0;
+float cfwOpenWater = 0.0;
 #endif
 #ifdef USE_COLOR
-float cfwWater = smoothstep(0.02, 0.07, vColor.b - vColor.r) * (1.0 - smoothstep(0.02, 0.06, vColor.g - max(vColor.r, vColor.b)));
+float cfwWater = max(cfwOpenWater, smoothstep(0.02, 0.07, vColor.b - vColor.r) * (1.0 - smoothstep(0.02, 0.06, vColor.g - max(vColor.r, vColor.b))));
 #else
-float cfwWater = 0.0;
+float cfwWater = cfwOpenWater;
 #endif`;
 
 /** `source` with `find` replaced; throws if three's chunk changed so that `find` is gone. */

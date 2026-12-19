@@ -148,3 +148,60 @@ it('shares an atlas across class shapes, sizes reused particles and restores des
     vi.unstubAllGlobals();
   }
 });
+
+it('a snapshot that fails part way leaves the frames that follow drawing, not throwing', () => {
+  class Canvas {
+    width = 0;
+    height = 0;
+    getContext() {
+      return { beginPath() {}, roundRect() {}, fill() {}, arc() {}, fillStyle: '' };
+    }
+  }
+  vi.stubGlobal('HTMLCanvasElement', Canvas);
+  vi.stubGlobal('document', { createElement: () => new Canvas() });
+  try {
+    const b = buildCity('2D partial snapshot', 100);
+    b.road(b.node(0, 0), b.node(240, 0));
+    const result = compile(b.city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const vehicles = new Vehicles();
+    const layer = createVehicleLayer();
+    vehicles.setGeometry(result.compiled);
+    // TASK-523: the lanes' layers missing (the map's city set only part way), as on the region
+    // when the bus lines threw: the snapshot is taken, its particles are not all made.
+    vehicles.setLayers([layer], [], []);
+    const snapshot: PresentationSnapshot = {
+      timeS: 0,
+      count: 2,
+      id: new Uint32Array([1, 2]),
+      vclass: new Uint8Array(2),
+      x: new Float32Array([20, 1e6]),
+      y: new Float32Array(2),
+      heading: new Float32Array(2),
+      speed: new Float32Array(2),
+      lateralM: new Float32Array(2),
+      lane: new Int32Array(2),
+      state: new Uint8Array(2).fill(1),
+      fade: new Float32Array(2).fill(1),
+      vehicleHues: new Uint32Array(2).fill(0x78b397),
+    };
+    expect(() => vehicles.update(snapshot)).toThrow();
+    // The next frames, in view and culled alike, and a pick, draw what there is.
+    vehicles.setView({ minX: 0, minY: -50, maxX: 240, maxY: 50 });
+    expect(() => vehicles.animate(0.5)).not.toThrow();
+    vehicles.setView(null);
+    expect(() => vehicles.animate(1)).not.toThrow();
+    expect(vehicles.pickBody({ x: 20, y: 0 })).toBeNull();
+    // Its layers set again, the next snapshot draws every vehicle.
+    vehicles.setLayers(
+      [layer],
+      result.compiled.lanes.map(() => layer),
+      [],
+    );
+    vehicles.update(snapshot);
+    vehicles.animate(0);
+    expect(layer.count).toBe(2);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

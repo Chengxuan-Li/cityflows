@@ -84,12 +84,46 @@ const TOUCH_M = 0.02;
  * chord. Only the stretches whose body leaves the path's own band are kept (a straight one lies
  * in the lane, which the road surface already keeps bays off). `grade` filters by level.
  */
+/** TASK-523: the movements' and lanes' boxes, so `bendBodies` looks only at those near a lot
+ * (Lübeck's region scanned every movement for every lot). Items 0 to m - 1 are the movements. */
+function pathIndex(compiled: CompiledCity) {
+  const lines = [
+    ...compiled.movements.map((m) => m.polyline),
+    ...compiled.lanes.map((lane) => lane.polyline),
+  ];
+  const index = new Flatbush(Math.max(1, lines.length));
+  for (const line of lines) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of line) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    // An empty line never passes `inBox`; it keeps its slot.
+    if (minX > maxX) index.add(Infinity, Infinity, Infinity, Infinity);
+    else index.add(minX, minY, maxX, maxY);
+  }
+  if (!lines.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return index;
+}
+
 function bendBodies(
   compiled: CompiledCity,
   box: { minX: number; minY: number; maxX: number; maxY: number },
   level: (lane: number, node: number) => boolean,
+  index: Flatbush,
 ): { quad: Vec2[]; at: Vec2 }[] {
   const reach = VAN_BODY.lengthM + 2;
+  // In index order: the movements, then the lanes, as a scan of both would find them.
+  const near = index
+    .search(box.minX - reach, box.minY - reach, box.maxX + reach, box.maxY + reach)
+    .sort((a, b) => a - b);
+  const moves = compiled.movements.length;
   const inBox = (line: readonly Vec2[]) =>
     line.some(
       (p) =>
@@ -99,7 +133,9 @@ function bendBodies(
         p.y <= box.maxY + reach,
     );
   const paths: Vec2[][] = [];
-  for (const m of compiled.movements) {
+  for (const i of near) {
+    if (i >= moves) break;
+    const m = compiled.movements[i]!;
     if (m.lengthM <= 0.01 || !inBox(m.polyline) || !level(-1, m.node)) continue;
     const from = compiled.lanes[m.fromLane]!,
       to = compiled.lanes[m.toLane]!;
@@ -116,9 +152,12 @@ function bendBodies(
       pointAtDistance(to.polyline, to.cumulative, Math.min(to.lengthM, VAN_BODY.lengthM)),
     ]);
   }
-  for (const lane of compiled.lanes)
+  for (const i of near) {
+    if (i < moves) continue;
+    const lane = compiled.lanes[i - moves]!;
     if (lane.polyline.length > 2 && inBox(lane.polyline) && level(lane.idx, -1))
       paths.push(lane.polyline);
+  }
   const bodies: { quad: Vec2[]; at: Vec2 }[] = [];
   for (const path of paths) {
     const cumulative = cumulativeLengths(path),
@@ -211,6 +250,7 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
   if (!obstacles.length) obstacleIndex.add(0, 0, 0, 0);
   obstacleIndex.finish();
   const profiles = gradeProfiles(compiled);
+  let pathsIndex: Flatbush | undefined;
   /**
    * TASK-190: a road of another grade overhead of a bay (a ramp, whose height varies along the
    * bay) less than `levelClearanceM` above the bay's own surface, which is its aisle's at the
@@ -262,14 +302,18 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
         : [];
       const above = nearby.filter((o) => !sameGrade(o.layer));
       // TASK-503: a bay stands clear of the bodies that drive the bends near it at its level.
-      const bends = bendBodies(compiled, boundary.box, (lane, node) =>
-        sameGrade(
-          lane >= 0
-            ? (city.roads[compiled.roads[compiled.lanes[lane]!.road]!.id]!.layer ??
-                city.nodes[compiled.nodes[compiled.roads[compiled.lanes[lane]!.road]!.from]!.id]!
-                  .layer)
-            : city.nodes[compiled.nodes[node]!.id]!.layer,
-        ),
+      const bends = bendBodies(
+        compiled,
+        boundary.box,
+        (lane, node) =>
+          sameGrade(
+            lane >= 0
+              ? (city.roads[compiled.roads[compiled.lanes[lane]!.road]!.id]!.layer ??
+                  city.nodes[compiled.nodes[compiled.roads[compiled.lanes[lane]!.road]!.from]!.id]!
+                    .layer)
+              : city.nodes[compiled.nodes[node]!.id]!.layer,
+          ),
+        (pathsIndex ??= pathIndex(compiled)),
       );
       const local = [
         ...nearby.filter((o) => sameGrade(o.layer)).map((o) => o.ring),
@@ -280,15 +324,30 @@ export function generateStalls(city: City, compiled: CompiledCity): CLot[] {
               box.minX <= maxX && box.maxX >= minX && box.minY <= maxY && box.maxY >= minY,
           ),
       ];
-      const junctions = compiled.nodes.filter(
-        (node) =>
-          (lot.entries ?? []).includes(node.id) ||
-          new Set(
-            (lot.aisles ?? [])
-              .filter((r) => city.roads[r]?.from === node.id || city.roads[r]?.to === node.id)
-              .map((r) => city.roads[r]!.streetGroupId ?? r),
-          ).size > 1,
-      );
+      // TASK-523: only the lot's entries and its aisles' ends can qualify; those nodes, in index
+      // order, not every node of the city per lot.
+      const ends = new Set<number>();
+      for (const id of [
+        ...(lot.entries ?? []),
+        ...(lot.aisles ?? []).flatMap((r) =>
+          city.roads[r] ? [city.roads[r].from, city.roads[r].to] : [],
+        ),
+      ]) {
+        const at = compiled.index.node.get(id);
+        if (at !== undefined) ends.add(at);
+      }
+      const junctions = [...ends]
+        .sort((a, b) => a - b)
+        .map((i) => compiled.nodes[i]!)
+        .filter(
+          (node) =>
+            (lot.entries ?? []).includes(node.id) ||
+            new Set(
+              (lot.aisles ?? [])
+                .filter((r) => city.roads[r]?.from === node.id || city.roads[r]?.to === node.id)
+                .map((r) => city.roads[r]!.streetGroupId ?? r),
+            ).size > 1,
+        );
       // TASK-432: a junction inside the lot is one of its own aisles (or its drive): its outline,
       // with the aisle's small curb (`LOT_CURB_RADIUS_M`), is the clearance, and bays stand up to
       // its corners. An aisle cut at a private drive's kerb inside the lot has no outline there;

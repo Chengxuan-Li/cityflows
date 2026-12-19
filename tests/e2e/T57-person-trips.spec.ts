@@ -4,7 +4,15 @@ import { readFile } from 'node:fs/promises';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import type { Person } from '../../src/schema';
-import { button, clickVehicle, metrics, pageErrors } from './helpers';
+import {
+  button,
+  clickVehicle,
+  metrics,
+  pageErrors,
+  sidebarSection,
+  toggleLayers,
+  toolbarAction,
+} from './helpers';
 
 test('@smoke T57 a walker and a vehicle occupant open the person journey', async ({
   page,
@@ -60,11 +68,11 @@ test('@smoke T57 a walker and a vehicle occupant open the person journey', async
   await page.evaluate(() => window.cityflows!.step(100));
 
   // Person demand makes the layer available without a Scenario.walkers test source.
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect(
     page.getByRole('region', { name: 'Map layers' }).getByLabel('Pedestrians', { exact: true }),
   ).toBeChecked();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await expect
     .poll(() => page.evaluate(() => window.cityflows!.drawnSnapshot!()?.walkers?.count ?? 0))
     .toBeGreaterThan(0);
@@ -113,7 +121,7 @@ test('@smoke T57 a walker and a vehicle occupant open the person journey', async
   );
   await expect(page.getByRole('heading', { name: 'Person walker', exact: true })).toBeVisible();
   await page.screenshot({ path: info.outputPath('person-3d.png') });
-  await button(page, '3D').click();
+  await button(page, '2D').click();
   await page.keyboard.press('Escape');
   // The first car leaves beneath the floating toolbox; pan it into the clear map area.
   await page.mouse.move(640, 400);
@@ -135,24 +143,24 @@ test('@smoke T57 a walker and a vehicle occupant open the person journey', async
     'Egress',
   );
   await expect.poll(async () => (await metrics(page)).persons?.completed ?? 0).toBe(2);
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const demand = page.getByRole('region', { name: 'Demand', exact: true });
   await expect(demand.getByLabel('Person journeys', { exact: true })).toContainText('2, 2, 0');
   await expect(demand.getByLabel('Person journeys', { exact: true })).toContainText('1, 0');
   // Sidebar sections stay open until their header is clicked again (TASK-160).
-  await button(page, 'Demand').click();
-  await button(page, 'New').click();
+  await (await sidebarSection(page, 'Demand')).click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city', exact: true })
     .getByRole('button', { name: 'Station', exact: true })
     .click();
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   await expect(page.getByRole('region', { name: 'Demand', exact: true })).toContainText(
     '0 persons',
   );
-  await button(page, 'Demand').click();
-  await button(page, 'Layers').click();
+  await (await sidebarSection(page, 'Demand')).click();
+  await toggleLayers(page);
   await expect(
     page.getByRole('region', { name: 'Map layers' }).getByLabel('Pedestrians', { exact: true }),
   ).toBeChecked();

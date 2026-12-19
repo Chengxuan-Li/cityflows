@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, city, clickWorld, metrics, pageErrors } from './helpers';
+import { button, city, clickWorld, data, metrics, pageErrors, panelTab } from './helpers';
 
 test('T48 garage occupancy, editable capacity and access, and both views @smoke', async ({
   page,
@@ -12,10 +12,11 @@ test('T48 garage occupancy, editable capacity and access, and both views @smoke'
   const garage = Object.values(source.parking!).find((facility) => facility.name === 'Homes')!;
   expect(garage).toBeDefined();
   const point = garage.shape!.kind === 'point' ? garage.shape!.pos : { x: 15, y: -15 };
-  await button(page, 'Layers').click();
-  const layers = page.getByRole('region', { name: 'Map layers' });
-  await layers.getByLabel('Parking occupancy', { exact: true }).check();
-  await button(page, 'Layers').click();
+  // TASK-531: parking occupancy is a data view, on the Data page.
+  await data(page);
+  const occupancyView = page.getByLabel('Parking occupancy', { exact: true });
+  await occupancyView.check();
+  await panelTab(page, 'Data').click();
   const map = page.getByLabel('City map', { exact: true });
   await expect(map).toHaveAttribute('data-parking-facilities', '2');
   await clickWorld(page, point);
@@ -63,15 +64,16 @@ test('T48 garage occupancy, editable capacity and access, and both views @smoke'
   await expect(occupancy).toHaveText(/\d+ \/ \d+/);
   await map3D.screenshot({ path: info.outputPath('parking-3d.png') });
   const full3D = await glyph(map3D);
-  await button(page, 'Layers').click();
-  await layers.getByLabel('Parking occupancy', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await data(page);
+  await occupancyView.uncheck();
+  await panelTab(page, 'Data').click();
   await expect(map3D).toHaveAttribute('data-parking-facilities', '0');
   await expect.poll(async () => (await glyph(map3D)).equals(full3D)).toBe(false);
-  await button(page, '3D').click();
+  await button(page, '2D').click();
   await page.evaluate(() => window.cityflows!.step(600));
-  await button(page, 'Chart').click();
+  await data(page);
   const chart = page.getByRole('region', { name: 'Traffic over time' });
+  await chart.getByRole('button', { name: 'Parking', exact: true }).click();
   await expect(chart.getByLabel('Parking metrics')).toBeVisible();
   await expect(
     chart.getByRole('img', { name: 'Parking occupancy over simulated time' }),

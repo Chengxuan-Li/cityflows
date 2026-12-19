@@ -385,6 +385,13 @@ export const style = {
     /** TASK-341: bare winter broadleaves in the Map colours. */
     twigs: [0xc9c0b3, 0xbdb4a6, 0xd2cabd],
     palmTrunk: 0xa8987a,
+    /** TASK-513's seasonal trees in the Map colours, as light as the canopy. Autumn: yellows,
+     * oranges and reds, and a yellow-green for the trees that turn late. Bare branches: bark a
+     * step darker than the twigs, so a winter crown reads as a silhouette on the canvas. */
+    autumn: [0xe8d27e, 0xebb56c, 0xe2906f, 0xd2d796],
+    bark: [0xa39785, 0x988b78, 0xada291],
+    /** Blossom on early-flowering fruit and ornamental trees: white and pale pink. */
+    blossom: [0xf4f1ea, 0xf3d6df, 0xeec3d0],
   },
   /** TASK-341: Natural leaf colours per tree kit and season, three tones each; Vivid and Muted
    * derive from them. Winter broadleaves are bare: their twigs. */
@@ -497,13 +504,15 @@ export const style = {
   placeAlpha: 0.72,
   connectorRadiusM: 0.7,
   vehicleClasses: {
-    car: { lengthM: 4.5, widthM: 1.8, heightM: 1.5, color: 0x30b0c7 },
-    van: { lengthM: 5.5, widthM: 2, heightM: 2.2, color: 0xff9500 },
-    truck: { lengthM: 12, widthM: 2.5, heightM: 3.5, color: 0xa2845e },
-    bus: { lengthM: 12, widthM: 2.55, heightM: 3.2, color: 0xaf52de },
+    car: { lengthM: 4.5, widthM: 1.8, heightM: 1.5, rearAxleM: 3.6, color: 0x30b0c7 },
+    van: { lengthM: 5.5, widthM: 2, heightM: 2.2, rearAxleM: 4.5, color: 0xff9500 },
+    truck: { lengthM: 12, widthM: 2.5, heightM: 3.5, rearAxleM: 7.8, color: 0xa2845e },
+    bus: { lengthM: 12, widthM: 2.55, heightM: 3.2, rearAxleM: 8.65, color: 0xaf52de },
   } satisfies Record<
     VehicleClass,
-    { lengthM: number; widthM: number; heightM: number; color: number }
+    /** `rearAxleM` (TASK-540): from the front bumper to the (tandem's middle) rear axle, as the
+     * TASK-533 bodies place their wheels; the drawn body turns about it (`VehiclePoses`). */
+    { lengthM: number; widthM: number; heightM: number; rearAxleM: number; color: number }
   >,
   /** TASK-167: map label inks, each at least 4.5:1 on the canvas and the place tints (street
    * names 5.2:1 on asphalt), with a canvas-coloured halo `haloPx` wide. */

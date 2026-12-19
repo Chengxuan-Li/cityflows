@@ -1,6 +1,6 @@
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices, type Sink, valuesOf } from './buffers';
 import { areaD } from 'clipper2-ts';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -21,6 +21,7 @@ import {
 import { buildMarkings, goreTriangles, triangleHeight } from './markings';
 import { paintedGores } from '../render/marking-geometry';
 import { buildContext } from './context';
+import { roofRegion } from './roof-finish';
 import { liftCanopies } from './footbridges';
 import { drape, indexTerrain, terrainAreas } from './terrain';
 import { paintedCity } from '../render/road-paint';
@@ -34,7 +35,7 @@ const mix = (a: Vec2, b: Vec2, t: number): Vec2 => ({
   y: a.y + (b.y - a.y) * t,
 });
 
-function polygon(target: number[], ring: Vec2[], z: (p: Vec2) => number) {
+function polygon(target: Sink, ring: Vec2[], z: (p: Vec2) => number) {
   const points = ring.map((p) => new Vector2(p.x, p.y));
   for (const triangle of ShapeUtils.triangulateShape(points, [])) {
     // x-east/z-south, y-up: reverse earcut's winding to face the sky.
@@ -58,13 +59,13 @@ function triangulateRings(rings: Vec2[][]): Vec2[][] {
   });
 }
 
-function quad(target: number[], a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
+function quad(target: Sink, a: Vertex, b: Vertex, c: Vertex, d: Vertex) {
   target.push(...a, ...b, ...c, ...a, ...c, ...d);
 }
 
-export function buffer(positions: number[], smooth = false) {
+export function buffer(positions: number[] | Floats, smooth = false) {
   let geometry = new BufferGeometry();
-  geometry.setAttribute('position', new Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('position', new Float32BufferAttribute(valuesOf(positions), 3));
   if (smooth) geometry = mergeVertices(geometry);
   computeVertexNormals(geometry);
   return geometry;
@@ -72,7 +73,7 @@ export function buffer(positions: number[], smooth = false) {
 
 /** Surface strips keep both edges at exactly the same station. Subdivision on ramps
  * avoids triangulating a long bridge into a single flat chord across its eased profile. */
-function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: RoadHeight) {
+function roadSurface(surfaces: Sink, slabs: Sink, road: CRoad, height: RoadHeight) {
   const count = road.surface.length / 2;
   const ramp = height.fromM !== height.deckM || height.toM !== height.deckM || !!height.lift;
   for (let i = 1; i < count; i++) {
@@ -100,7 +101,9 @@ function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: R
         [d, z0 + (height.crossfall?.(s0 + (s1 - s0) * t0, d) ?? 0)],
       ]);
       polygon(surfaces, [a, b, c, d], (p) => zs.get(p)!);
+      // A bridge on terrain is over the ground under it, not the line it spans.
       if (
+        height.spans ||
         z0 - (height.ground?.(s0 + (s1 - s0) * t0) ?? 0) > 0 ||
         z1 - (height.ground?.(s0 + (s1 - s0) * t1) ?? 0) > 0
       ) {
@@ -126,7 +129,17 @@ function roadSurface(surfaces: number[], slabs: number[], road: CRoad, height: R
     }
 }
 
-export function buildGeometry(
+export function buildGeometry(...args: Parameters<typeof buildGeometryParts>) {
+  const parts = buildGeometryParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `buildGeometry`, yielding every 30 roads and junctions and between its layers
+ * (`Scene3D.buildCity`). */
+export function* buildGeometryParts(
   city: CompiledCity,
   source: CityGeometry,
   omitContextGround = false,
@@ -134,14 +147,17 @@ export function buildGeometry(
 ) {
   city = paintedCity(city);
   const heights = cityHeights(city, source);
-  const surfaces: number[] = [],
-    slabs: number[] = [],
-    crossings: number[] = [];
-  const landSurfaces: number[] = [],
-    landCrossings: number[] = [];
+  yield;
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const surfaces = new Floats(),
+    slabs = new Floats(),
+    crossings = new Floats();
+  const landSurfaces = new Floats(),
+    landCrossings = new Floats();
   const flatAreas: Vec2[][] = [];
   const piers: { x: number; y: number; height: number; base: number }[] = [];
   for (const road of city.roads) {
+    if (road.idx % 30 === 29) yield;
     const height = heights.roads[road.idx]!;
     const surfaceTarget = height.crossfall ? landSurfaces : surfaces;
     const crossingTarget = height.crossfall ? landCrossings : crossings;
@@ -181,6 +197,7 @@ export function buildGeometry(
   const followsGround = (node: number) =>
     !!source.terrain && source.nodes[city.nodes[node]!.id]!.layer === 0;
   for (const node of city.nodes) {
+    if (node.idx % 30 === 29) yield;
     const z = heights.nodes[node.idx]!;
     const ground = heights.terrain.groundAt(node.pos.x, node.pos.y);
     // TASK-347: a node drawn as road draws its strip, a junction group its one surface at its
@@ -217,6 +234,7 @@ export function buildGeometry(
           quad(slabs, vertex(a, za), vertex(b, zb), vertex(b, zb - 0.8), vertex(a, za - 0.8));
         }
   }
+  yield;
   const placeGeometry = buildPlaces(city, source, heights, palette);
   const { heads, supports } = signalLayout(city, heights);
   if (source.terrain)
@@ -225,8 +243,8 @@ export function buildGeometry(
       part.height += heights.roads[road.idx]!.crossfall?.(roadStation(road, part), part) ?? 0;
     }
   const terrainBuffer = (
-    flat: number[],
-    land: number[],
+    flat: Floats,
+    land: Floats,
     smooth = false,
     areas?: Vec2[][],
     areaOffset = 0,
@@ -242,18 +260,23 @@ export function buildGeometry(
     parts[2]?.dispose();
     return indexTerrain(result);
   };
+  yield;
   const context = buildMapContext(city, source, heights, omitContextGround, palette);
+  yield;
   const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
     uv.setXY(i, positions.getX(i) / 2.56, positions.getZ(i) / 2.56);
   surfaceGeometry.setAttribute('uv', uv);
+  yield;
+  const markings = buildMarkings(city, source, heights);
+  yield;
   return {
     context,
     surfaces: surfaceGeometry,
     slabs: buffer(slabs),
-    markings: buildMarkings(city, source, heights),
+    markings,
     crossings: terrainBuffer(crossings, landCrossings),
     places: placeGeometry,
     airside: source.airport ? buildAirside(source, heights) : undefined,
@@ -274,8 +297,8 @@ export function buildPlaces(
   heights: Heights,
   palette: MapPalette,
 ) {
-  const places: number[] = [],
-    colors: number[] = [];
+  const places = new Floats(),
+    colors = new Floats();
   for (const place of city.places) {
     if (source.places[place.id]!.station?.platforms.length) continue;
     const shape = source.places[place.id]!.shape;
@@ -293,13 +316,15 @@ export function buildPlaces(
     for (let i = start; i < places.length; i += 3) colors.push(r, g, b);
   }
   const geometry = buffer(places);
-  geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colors.array(), 3));
   return source.terrain
     ? indexTerrain(drape(geometry, heights.terrain, -0.02, false, true))
     : geometry;
 }
 
-/** TASK-295: the airside's paving (`airsideAreas`) over the place tints, under the roads. */
+/** TASK-295: the airside's paving (`airsideAreas`) over the place tints, under the roads: a
+ * geometry for each kind that has any, drawn as a mesh of its own (each on its own ground tier,
+ * ground-depth.ts). */
 export function buildAirside(source: CityGeometry, heights: Heights) {
   // Overlapping kinds a few millimetres apart, so a runway never fights its taxiways for depth.
   const lift = { apron: -0.016, taxiway: -0.013, runway: -0.01 };
@@ -323,12 +348,16 @@ export function buildAirside(source: CityGeometry, heights: Heights) {
       colors[i + 2] = b;
     }
     geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
-    return source.terrain ? drape(geometry, heights.terrain, lift[kind], false, true) : geometry;
+    return {
+      kind,
+      geometry: source.terrain
+        ? indexTerrain(drape(geometry, heights.terrain, lift[kind], false, true))
+        : geometry,
+    };
   });
-  const drawn = parts.filter((part) => part.getAttribute('position').count);
-  const geometry = drawn.length ? mergeGeometries(drawn)! : parts[0]!.clone();
-  for (const part of parts) part.dispose();
-  return source.terrain ? indexTerrain(geometry) : geometry;
+  for (const part of parts)
+    if (!part.geometry.getAttribute('position').count) part.geometry.dispose();
+  return parts.filter((part) => part.geometry.getAttribute('position').count);
 }
 
 /** Buildings and the context ground (land use, water, green), in the map palette. */
@@ -348,6 +377,8 @@ export function buildMapContext(
     palette,
     city.walk,
     !!source.airport,
+    roofRegion(source.country, source.geo?.origin),
+    source.context?.themes === 'tagged',
   );
   if (source.terrain) context.ground = indexTerrain(context.ground);
   return context;

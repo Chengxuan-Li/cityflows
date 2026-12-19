@@ -17,7 +17,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 
-// TASK-516: the drainage map, for where water stands and snow is cleared (wet-snow.ts). The
+// TASK-524: the drainage map, for where water stands and snow is cleared (wet-snow.ts). The
 // carriageway's, the buildings' and the walks' cover from straight above, in red, green and blue,
 // round the view, then blurred: a kerb is where the carriageway's falls to a half, an inside corner
 // where it falls further, the foot of a wall where the buildings' rises to a half. Drawn on the GPU

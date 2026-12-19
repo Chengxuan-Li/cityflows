@@ -1,5 +1,17 @@
 import { expect, test } from '@playwright/test';
-import { button, buildBypass, city, pageErrors, runMorning, writeMetrics } from './helpers';
+import {
+  buildBypass,
+  button,
+  city,
+  data,
+  pageErrors,
+  panelTab,
+  runAction,
+  runMorning,
+  setSpeed,
+  toolbarAction,
+  writeMetrics,
+} from './helpers';
 
 test.use({
   video: { mode: 'on', size: { width: 1440, height: 900 } },
@@ -27,8 +39,8 @@ test('demo C, bypass: an expressway with ramps carries a share of the commute an
   expect(motorways.filter(({ lanes }) => lanes.length === 2)).toHaveLength(3);
   await page.screenshot({ path: info.outputPath('interchange.png') });
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const after = await runMorning(page);
   const routes = await page.evaluate(
     async (ids) => {
@@ -57,11 +69,11 @@ test('demo C, bypass: an expressway with ramps carries a share of the commute an
 
   // A selected car on the expressway shows its route; then a few seconds of motion for the
   // recording.
-  await button(page, 'Layers').click();
+  await data(page);
   await page.getByLabel('Road speeds', { exact: true }).check();
-  await button(page, 'Layers').click();
+  await panelTab(page, 'Data').click();
   await page.screenshot({ path: info.outputPath('bypass-0900.png') });
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('5');
+  await setSpeed(page, 5);
   await button(page, 'Play').click();
   await page.waitForTimeout(4000);
   await button(page, 'Pause').click();

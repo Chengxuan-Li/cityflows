@@ -140,7 +140,10 @@ export interface VisualSettings {
   weather: WeatherPreset;
   clouds: boolean;
   precipitation: boolean;
-  /** TASK-516: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
+  /** TASK-513: trees follow the place's phenology: bare broadleaves in winter, autumn colours,
+   * spring blossom. Off keeps TASK-341's trees and calendar seasons. */
+  seasonalTrees: boolean;
+  /** TASK-524: wet paving and puddles after rain, snow lying after snow (src/render3d/wet-snow.ts);
    * a quality switch, like the rain and snow. */
   surfaceWeather: boolean;
   /** TASK-521: churches floodlit from the foot of their walls while the street lamps are on, their
@@ -258,16 +261,17 @@ export const defaultVisual: VisualSettings = {
   focalBlur: false,
   blurStrength: 1,
   water: 'reflective',
-  waterScene: false,
+  waterScene: true,
   weather: 'clear',
-  clouds: false,
+  clouds: true,
   precipitation: true,
+  seasonalTrees: true,
   surfaceWeather: true,
   churchLights: true,
   developerTools: false,
 };
 
-type PresetFields = Pick<
+export type PresetFields = Pick<
   VisualSettings,
   | 'shadows'
   | 'shadowRange'
@@ -287,14 +291,15 @@ type PresetFields = Pick<
   | 'waterScene'
   | 'clouds'
   | 'precipitation'
+  | 'seasonalTrees'
   | 'surfaceWeather'
   | 'churchLights'
 >;
 /** TASK-510: Low keeps the look before the effects; an effect is on from Balanced up only where
  * its frame cost at London City and Munich in 3D at 1920 x 1080 is at most 10% (owner rule,
  * 2026-12-09; measured in docs/findings/2026-12-09-510-visual-fx). Tone mapping, the sky and the
- * haze cost the GPU at most 6%. The focal blur draws the scene into a multisampled frame target
- * and costs 86% at both places, after two attempts, so it is off in every preset. */
+ * haze cost the GPU at most 6%. The focal blur cost 86% at both places (TASK-510's multisampled
+ * frame target); TASK-517's costs about 0% but is off in every preset (below, at `effects`). */
 const noEffects = {
   toneMapping: 'off',
   sky: false,
@@ -304,35 +309,52 @@ const noEffects = {
   waterScene: false,
   clouds: false,
   precipitation: false,
+  seasonalTrees: false,
   surfaceWeather: false,
   churchLights: false,
 } as const;
 // TASK-512: reflective water costs the GPU at most 1.4% at either place; the reflected scene costs
-// about 1% while the camera stands (it is cached) but 12% at London City while it moves, after four
-// attempts, so it is off in every preset (docs/findings/2026-12-09-512-water).
+// about 1% while the camera stands (it is cached) but 12.1% at London City while it moves, after four
+// attempts (docs/findings/2026-12-09-512-water).
+// TASK-538 (owner 2026-12-14): the reflected scene is on from Balanced up all the same, past the 10%
+// rule; the model city measured +26% frame while turning over the Trave at Balanced
+// (docs/decisions/2026-12-09-model-city-style.md).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
-// London City (its camera inside the nimbostratus), after two attempts, so it is off in every
-// preset, like the focal blur. Neither draws in the default clear weather.
-// TASK-516 (docs/findings/2026-12-10-516-wet-snow): wet and snowy surfaces (with round 2's drainage
+// London City (its camera inside the nimbostratus), after two attempts, so it was off in every
+// preset, like the focal blur. It does not draw in the default clear weather. (Owner 2026-12-11:
+// the model-city-style branch's presets win over main's TASK-516, which had the cloud layer on from
+// Balanced.) Owner 2026-12-18: the cloud layer is on by default, from Balanced up, past the 10%
+// rule, as the reflected scene is (TASK-538).
+// TASK-524 (docs/findings/2026-12-10-524-wet-snow): wet and snowy surfaces (with round 2's drainage
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
-// nothing until rain or snow has fallen.
+// nothing until rain or snow has fallen. They replace TASK-513's snow cover.
 // TASK-521 (docs/findings/2026-12-11-521-church-lights): floodlit churches cost nothing by day and
 // little at night (see its README), so they are on from Balanced.
 const effects = {
   toneMapping: 'highlights',
   sky: true,
   haze: true,
+  // TASK-517 (docs/findings/2026-12-10-517-focal-blur): the focal blur, drawn without
+  // multisampling and gathered at half resolution, costs the GPU about 0% at London City and
+  // Munich, standing or orbiting (at most +3.1%; TASK-510's: +62% to +76% in the same runs). It
+  // stays off in every preset (owner, 2026-12-10): in focus FXAA replaces the canvas's 4x MSAA, and
+  // thin lines (wires, rails) step and break; the owner agreed ("Keep it off", 2026-12-10).
   focalBlur: false,
   water: 'reflective',
-  waterScene: false,
-  clouds: false,
+  waterScene: true,
+  clouds: true,
   precipitation: true,
+  // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
+  // at London City and Munich in 3D at 1920 x 1080, so they are on from Balanced.
+  seasonalTrees: true,
   surfaceWeather: true,
   churchLights: true,
 } as const;
 const effectsOf = ({
+  ambientOcclusion,
+  bloom,
   toneMapping,
   sky,
   haze,
@@ -341,9 +363,12 @@ const effectsOf = ({
   waterScene,
   clouds,
   precipitation,
+  seasonalTrees,
   surfaceWeather,
   churchLights,
 }: PresetFields) => ({
+  ambientOcclusion,
+  bloom,
   toneMapping,
   sky,
   haze,
@@ -352,11 +377,14 @@ const effectsOf = ({
   waterScene,
   clouds,
   precipitation,
+  seasonalTrees,
   surfaceWeather,
   churchLights,
 });
 /** Quality presets move the settings whose cost or look is a matter of quality. Balanced is the
- * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. */
+ * look before TASK-341; the light itself (mode, date, sources) is the viewer's and stays. These are
+ * the presets of Standard and of every style whose look sets none of these fields; `presetFor`
+ * gives a style's. */
 export const qualityPresets: Record<QualityPreset, PresetFields> = {
   low: {
     shadows: false,
@@ -429,9 +457,9 @@ export const qualityPresets: Record<QualityPreset, PresetFields> = {
 /** The look each style sets when it is chosen (owner request, 2026-12-09): the viewer can change
  * any of it afterwards, and choosing a style again sets it again. The model city brings the light
  * and effects its look was tuned with (docs/decisions/2026-12-09-model-city-style.md); the other
- * styles put the light back to neutral. Quality (resolution, range, casters, render scale) stays
- * the viewer's, except that the model city turns on the shadows, soft edges and occlusion its
- * look rests on. The time of day and the place stay the viewer's in every style. */
+ * styles put the light back to neutral. Quality (shadows, occlusion, resolution, range, casters,
+ * render scale) is the quality preset's (TASK-538: before, the model city turned its shadows and
+ * occlusion on). The time of day and the place stay the viewer's in every style. */
 const neutralLook = {
   exposure: 1,
   sunIntensity: 1,
@@ -459,10 +487,8 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
     sunIntensity: 1.1,
     sunKelvin: 4500,
     skyIntensity: 0.9,
-    shadows: true,
     shadowSoft: true,
     shadowSoftness: 1.6,
-    ambientOcclusion: true,
     occlusionStrength: 0.4,
     bloom: false,
     // AgX: the model city lights in high dynamic range under a filmic curve (style-looks.ts).
@@ -481,16 +507,87 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
   },
 };
 
-/** The preset the settings match, or 'custom' once any of its settings changed. */
+/** A viewer with no stored settings starts in the model city, with its look (TASK-525, owner
+ * 2026-12-12). `defaultVisual` stays what a missing field of stored settings reads as, so a viewer
+ * who saved settings before the styles existed keeps Standard. */
+export const firstVisual: VisualSettings = {
+  ...defaultVisual,
+  ...styleLooks.model,
+  style: 'model',
+};
+
+/** The settings that light the 2D map. Styles draw in 3D only, so the light a style's look set
+ * reads as neutral there (TASK-525); light the viewer changed counts in both views. */
+export function mapVisual(settings: VisualSettings): VisualSettings {
+  const look = styleLooks[settings.style];
+  const own = <K extends 'exposure' | 'sunIntensity' | 'sunKelvin' | 'skyIntensity'>(key: K) =>
+    settings[key] === look[key] ? defaultVisual[key] : settings[key];
+  return {
+    ...settings,
+    exposure: own('exposure'),
+    sunIntensity: own('sunIntensity'),
+    sunKelvin: own('sunKelvin'),
+    skyIntensity: own('skyIntensity'),
+  };
+}
+
+export const presetNames = Object.keys(qualityPresets) as QualityPreset[];
+export const presetKeys = Object.keys(qualityPresets.low) as (keyof PresetFields)[];
+
+/** TASK-538 (owner 2026-12-14): a quality preset adjusts quality within a style and never changes
+ * its look. A style's preset is the quality preset with the style's look winning on every field the
+ * look sets. Only the model city's look sets preset fields: its tone curve (AgX), sky, haze, soft
+ * edges, no bloom, no focal blur and natural foliage, at every preset, Low included. They are cheap
+ * (tone curve, sky and haze at most 6% of the GPU frame, TASK-510; AgX against Highlights within
+ * noise; soft edges inside the model city's Balanced, which measured no more than the diorama's;
+ * bloom off is cheaper), and Low without them was the hybrid the owner saw. Shadows, occlusion, the
+ * shadow range and resolution, casters, render scale, water, clouds, rain and snow, wet surfaces
+ * and seasonal trees are the preset's in every style. */
+export function presetFor(style: MapStyle, preset: QualityPreset): PresetFields {
+  const look = styleLooks[style];
+  return {
+    ...qualityPresets[preset],
+    ...Object.fromEntries(presetKeys.filter((key) => key in look).map((key) => [key, look[key]])),
+  };
+}
+
+/** Whether a preset field holds a value (the casters compared one by one). */
+export const samePresetValue = (a: unknown, b: unknown) =>
+  typeof a === 'object' && a && b
+    ? casters.every((c) => (a as Record<Caster, boolean>)[c] === (b as Record<Caster, boolean>)[c])
+    : a === b;
+
+/** The preset whose style-adjusted fields the settings match, or 'custom' once any of them changed. */
 export function currentPreset(settings: VisualSettings): QualityPreset | 'custom' {
-  const match = Object.entries(qualityPresets).find(([, preset]) =>
-    Object.entries(preset).every(([key, value]) =>
-      key === 'casters'
-        ? casters.every((c) => settings.casters[c] === (value as Record<Caster, boolean>)[c])
-        : settings[key as keyof PresetFields] === value,
-    ),
+  return (
+    presetNames.find((name) => {
+      const preset = presetFor(settings.style, name);
+      return presetKeys.every((key) => samePresetValue(settings[key], preset[key]));
+    }) ?? 'custom'
   );
-  return match ? (match[0] as QualityPreset) : 'custom';
+}
+
+/** The settings in another style (TASK-538): the style's look, and the viewer's quality preset
+ * (the one the settings match, else the one chosen last) for the new style. A preset field the
+ * viewer changed from the preset keeps its value, unless the new style's look sets it. */
+export function restyle(
+  settings: VisualSettings,
+  style: MapStyle,
+  chosen: QualityPreset | null,
+): VisualSettings {
+  const exact = currentPreset(settings);
+  const preset = exact === 'custom' ? chosen : exact;
+  const before = preset && presetFor(settings.style, preset);
+  const after = preset && presetFor(style, preset);
+  const unchanged =
+    before && after
+      ? Object.fromEntries(
+          presetKeys
+            .filter((key) => samePresetValue(settings[key], before[key]))
+            .map((key) => [key, after[key]]),
+        )
+      : {};
+  return { ...settings, ...styleLooks[style], ...unchanged, style };
 }
 
 /** Shipping category of a value (TASK-341): 3 experimental, lowers the frame rate; 4 offline
@@ -664,25 +761,31 @@ export function parseVisual(value: unknown): VisualSettings {
     weather: oneOf(v.weather, weatherPresets, d.weather),
     developerTools: v.developerTools === true,
   };
-  // Settings stored before TASK-510 (or TASK-511's switches) take the effects of the preset they
-  // match, so Low stays as it was; custom settings take Balanced's.
-  const e =
-    Object.entries(qualityPresets).find(
-      ([name, preset]) => currentPreset({ ...parsed, ...effectsOf(preset) }) === name,
-    )?.[1] ?? d;
+  // Settings stored before TASK-510 (or TASK-511's, TASK-513's and TASK-524's switches, or the model
+  // city's ambient occlusion and bloom) take the effects of the preset they match, so Low stays as
+  // it was; custom settings take Balanced's.
+  const matched = presetNames.find(
+    (name) => currentPreset({ ...parsed, ...effectsOf(presetFor(parsed.style, name)) }) === name,
+  );
+  const e = matched ? presetFor(parsed.style, matched) : d;
   const flag = (
     key:
+      | 'ambientOcclusion'
+      | 'bloom'
       | 'sky'
       | 'haze'
       | 'focalBlur'
       | 'waterScene'
       | 'clouds'
       | 'precipitation'
+      | 'seasonalTrees'
       | 'surfaceWeather'
       | 'churchLights',
   ) => (typeof v[key] === 'boolean' ? (v[key] as boolean) : e[key]);
   return {
     ...parsed,
+    ambientOcclusion: flag('ambientOcclusion'),
+    bloom: flag('bloom'),
     toneMapping: oneOf(v.toneMapping, toneMappings, e.toneMapping),
     sky: flag('sky'),
     haze: flag('haze'),
@@ -691,6 +794,7 @@ export function parseVisual(value: unknown): VisualSettings {
     waterScene: flag('waterScene'),
     clouds: flag('clouds'),
     precipitation: flag('precipitation'),
+    seasonalTrees: flag('seasonalTrees'),
     surfaceWeather: flag('surfaceWeather'),
     churchLights: flag('churchLights'),
   };
@@ -898,13 +1002,50 @@ export function climateZone({ lat, lon }: LonLat): ClimateZone {
   return 'temperate';
 }
 
-/** The season foliage shows: the chosen one, or the date's in the place's hemisphere. The tropics
- * and dry belts keep their leaves. */
+/** TASK-513: the phenological seasons' first days of the year at 51°N, the mean latitude of the
+ * German Weather Service's (DWD) phenological network, from its phenological clock for Germany,
+ * 1991–2020. Each season starts with the DWD's lead phase:
+ * - spring with Erstfrühling, forsythia flowering, 25 March: blossom and the first leaves;
+ * - summer with Frühsommer, black elder flowering, 27 May: the crowns in full leaf;
+ * - autumn with Spätherbst, the pedunculate oak's leaves colouring, 17 October;
+ * - winter with the oak's leaf fall, 5 November: deciduous trees bare. */
+export const phenologyDays = { spring: 84, summer: 147, autumn: 290, winter: 309 } as const;
+
+/** The latitude a place's phenology follows. Hopkins' bioclimatic law (Hopkins 1918) puts spring 4
+ * days later, and autumn as much earlier, per degree poleward; it holds within a climate region.
+ * Eastern North America's continental climate is colder than western Europe's maritime one at the
+ * same latitude: half the plants at the Arnold Arboretum (Boston, 42.3°N) had turned or dropped
+ * their leaves by 19 and 20 October (2012 and 2013; Gallinat, Primack et al. 2015), the stage
+ * Germany's oaks reach about 27 October (midway between colouring and fall), 7 days later, so
+ * Boston follows the clock 10 degrees further north. The law is a mid-latitude rule: the latitude
+ * is kept within 12 degrees of the clock's. */
+export function phenologyLatitude({ lat, lon }: LonLat) {
+  const eastNorthAmerica = lat >= 25 && lat <= 60 && lon >= -100 && lon <= -50;
+  return Math.min(63, Math.max(39, Math.abs(lat) + (eastNorthAmerica ? 10 : 0)));
+}
+
+/** The phenological season on `date` (`YYYY-MM-DD`) at a place: the clock's days shifted by
+ * Hopkins' 4 days per degree from 51°N, half a year on in the southern hemisphere. */
+export function phenologySeason(date: string, place: LonLat): Season {
+  const [y, m, d] = date.split('-').map(Number) as [number, number, number];
+  const day = (Date.UTC(y, m - 1, d) - Date.UTC(y, 0, 1)) / 86400000 + 1;
+  const local = place.lat < 0 ? ((day + 181) % 365) + 1 : day;
+  const shift = 4 * (phenologyLatitude(place) - 51);
+  const at = phenologyDays;
+  if (local < at.spring + shift || local >= at.winter - shift) return 'winter';
+  if (local < at.summer + shift) return 'spring';
+  return local < at.autumn - shift ? 'summer' : 'autumn';
+}
+
+/** The season foliage shows: the chosen one, or the date's at the place: by its phenology with
+ * seasonal trees (TASK-513), else by calendar month in the place's hemisphere (TASK-341). The
+ * tropics and dry belts keep their leaves. */
 export function foliageSeason(settings: VisualSettings, origin?: LonLat): Season {
   if (settings.foliageSeason !== 'auto') return settings.foliageSeason;
   const place = lightPlace(settings, origin);
   const zone = climateZone(place);
   if (zone === 'tropical' || zone === 'arid') return 'summer';
+  if (settings.seasonalTrees) return phenologySeason(settings.date, place);
   const month = Number(settings.date.slice(5, 7));
   const shifted = place.lat < 0 ? ((month + 5) % 12) + 1 : month;
   return shifted >= 3 && shifted <= 5
@@ -1141,6 +1282,24 @@ export function sceneLight(
     artificial * windowShare(hour),
     settings,
   );
+}
+
+const luminance = (hex: number) => {
+  const [r, g, b] = hexToLinear(hex);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+};
+const eveningSky = luminance(evening.sky),
+  nightSky = luminance(night.sky);
+
+/** How deep into night `light` is, 0 to 1: 0 by day and under the Evening light, 1 under the
+ * Night light, and between them as the clock's sky darkens from the one to the other (the sky's
+ * colour, not its intensity, so the sky fill setting does not move it). The artificial light's
+ * level rises from 4° above the horizon to it; this rises only after, from the horizon to 12°
+ * below, so dusk is its own light and not the start of night. */
+export function nightDepth(light: SceneLight) {
+  if (light.artificial <= 0) return 0;
+  const sky = luminance(light.sky);
+  return light.artificial * clamp01((eveningSky - sky) / (eveningSky - nightSky));
 }
 
 /** A stable key: equal keys draw the same light. */

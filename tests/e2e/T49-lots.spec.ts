@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { placeCamera } from '../../bench/geometry-shots';
 import { fixtureTerrain } from './terrain-fixture';
 
@@ -21,13 +21,13 @@ test('@smoke T49 imports both surface-lot cities and toggles stall paint in 2D a
     await importOsm(page, path, { terrain: true });
     const imported = await city(page);
     expect(Object.keys(imported.parking!).length).toBeGreaterThan(20);
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     const layers = page.getByRole('region', { name: 'Map layers' });
     for (const label of ['Basemap', 'Places', 'Entrances and exits'])
       await layers.getByLabel(label, { exact: true }).uncheck();
     const toggle = layers.getByLabel('Parking stalls', { exact: true });
     await expect(toggle).toBeChecked();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await placeCamera(page, [x, y], zoom);
     for (const mode of ['2d', '3d']) {
       if (mode === '3d') {
@@ -41,17 +41,17 @@ test('@smoke T49 imports both surface-lot cities and toggles stall paint in 2D a
       const canvas = page.getByLabel(mode === '2d' ? 'City map' : '3D city view', { exact: true });
       await expect(canvas).not.toHaveAttribute('data-parking-stalls', '0');
       const on = await canvas.screenshot({ path: info.outputPath(`${file}-${mode}-on.png`) });
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.uncheck();
       await expect(canvas).toHaveAttribute('data-parking-stalls', '0');
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       const off = await canvas.screenshot({ path: info.outputPath(`${file}-${mode}-off.png`) });
       expect(on.equals(off)).toBe(false);
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.check();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
     }
-    await button(page, '3D').click();
+    await button(page, '2D').click();
     expect(await city(page)).toEqual(imported);
   }
   expect(errors).toEqual([]);

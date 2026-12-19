@@ -99,6 +99,20 @@ function addMouthZones(city: CompiledCity, byLane: KeepClearZone[][]) {
   const departures = new Set(
     city.parkingSpaces?.flatMap((s) => (s.departure === undefined ? [] : [s.departure])) ?? [],
   );
+  // TASK-523: each street's roads, found once (the Lübeck region scanned its roads for each exit).
+  let byStreet: Map<string, CompiledCity['roads']> | undefined;
+  const streets = () => {
+    if (!byStreet) {
+      byStreet = new Map();
+      for (const road of city.roads) {
+        if (road.streetGroupId === null) continue;
+        const list = byStreet.get(road.streetGroupId);
+        if (list) list.push(road);
+        else byStreet.set(road.streetGroupId, [road]);
+      }
+    }
+    return byStreet;
+  };
   let current = -1;
   const mouth = (lane: number, fromM: number, toM: number) => {
     const length = city.lanes[lane]!.lengthM;
@@ -125,12 +139,9 @@ function addMouthZones(city: CompiledCity, byLane: KeepClearZone[][]) {
       const side = (p: { x: number; y: number }) =>
         Math.sign(Math.cos(heading) * (p.y - at.y) - Math.sin(heading) * (p.x - at.x));
       const facilitySide = side(facility.centroid);
-      for (const other of city.roads) {
-        if (
-          other !== road &&
-          (road.streetGroupId === null || other.streetGroupId !== road.streetGroupId)
-        )
-          continue;
+      // The exit's road, or every road of its street, in their order.
+      const street = road.streetGroupId === null ? [road] : streets().get(road.streetGroupId)!;
+      for (const other of street) {
         for (const i of other.lanes) {
           if (i === lane.idx) continue;
           const crossed = city.lanes[i]!;

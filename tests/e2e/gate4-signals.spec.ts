@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { runAction, toolbarAction } from './helpers';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { compile, signalStateAt } from '../../src/network';
@@ -11,7 +12,7 @@ const button = (page: Page, name: string) => page.getByRole('button', { name, ex
 const apply = (page: Page) => button(page, 'Apply signal program');
 const metrics = (page: Page) => page.evaluate(() => window.cityflows!.metrics());
 const step = async (page: Page, n: number) => {
-  await expect(button(page, 'Step')).toBeEnabled();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate((n) => window.cityflows!.step(n), n);
 };
 const preview = (page: Page) =>
@@ -182,7 +183,7 @@ test('preview follows the loaded engine phase through green, amber and all-red',
   await matches(); // The edited program starts at the patch's simulation time.
   await step(page, 60);
   await matches();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   signal.offsetS = originalOffset;
   await matches();
 });
@@ -246,7 +247,7 @@ test('shortening the main-street phase and restarting reduces the side-street qu
   await page.getByLabel('Phase 1 green (s)').fill('5');
   await page.getByLabel('Phase 1 green (s)').press('Enter');
   await apply(page).click();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await step(page, 650);
   const edited = await queue();
   expect(edited.timeS).toBe(baseline.timeS);

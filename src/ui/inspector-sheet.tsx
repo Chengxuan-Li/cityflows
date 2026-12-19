@@ -1,12 +1,6 @@
-import {
-  useEffect,
-  useRef,
-  useState,
-  type KeyboardEvent,
-  type PointerEvent,
-  type ReactNode,
-} from 'react';
+import { useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { CloseButton } from './controls';
+import { useSheetReport } from './phone';
 import { useAppStore } from './store';
 
 type Snap = 'half' | 'full';
@@ -40,22 +34,12 @@ export function InspectorSheet({ children }: { children: ReactNode }) {
   const swallowClick = useRef(false);
 
   // The map keeps the selection above the sheet (TASK-196): report each height it settles at.
-  useEffect(() => {
-    const sheet = column.current!;
-    const { setSheetHeight } = useAppStore.getState();
-    const observer = new ResizeObserver(() => {
-      if (sheet.dataset.dragging === undefined) setSheetHeight(sheet.offsetHeight);
-    });
-    observer.observe(sheet);
-    return () => {
-      observer.disconnect();
-      setSheetHeight(null);
-    };
-  }, []);
+  useSheetReport(column, 'details');
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     const sheet = column.current!;
-    const area = sheet.parentElement!.querySelector('.map-view')!.clientHeight;
+    // TASK-531: the sheet sits inside the map area.
+    const area = sheet.closest('.map-view')!.clientHeight;
     const gap = parseFloat(getComputedStyle(sheet).getPropertyValue('--sheet-gap'));
     gesture.current = {
       y: event.clientY,

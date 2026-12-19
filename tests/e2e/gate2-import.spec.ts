@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { button, toolbarAction } from './helpers';
 import { readFile } from 'node:fs/promises';
 import { strFromU8, unzipSync } from 'fflate';
 import { defaultScenario } from '../../src/fixtures/scenarios';
@@ -90,8 +91,8 @@ test('imports the downtown fixture and generates traffic from added places @smok
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('https://**/*', (route) => route.abort());
   await page.goto('/?city=grid5x5');
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
-  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(button(page, 'Play')).toBeEnabled();
+  await button(page, 'Play').click();
   await page.getByRole('button', { name: 'Import', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Import city' });
   await expect(dialog).toBeVisible();
@@ -179,7 +180,7 @@ test('imports the downtown fixture and generates traffic from added places @smok
           .length,
     ),
   ).toBe(1);
-  await page.getByRole('button', { name: 'Restart', exact: true }).click();
+  await (await toolbarAction(page, 'Restart')).click();
   const counts = await page.evaluate(async () => {
     for (let i = 0; i < 360; i++) {
       await window.cityflows!.step(100);

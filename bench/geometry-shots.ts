@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
+import { standardLook } from '../tests/e2e/standard-look';
 import { fixtureTerrain } from '../tests/e2e/terrain-fixture';
 import { cumulativeLengths, pointAtDistance, polylineLength } from '../src/geo/polyline';
 import type { City } from '../src/schema';
@@ -949,7 +950,8 @@ async function captureCloseUps(
     if (!qualityPresets[quality]) throw new Error(`CITYFLOWS_SHOTS_QUALITY=${quality}: no preset`);
     await page.addInitScript(
       (preset) => localStorage.setItem('cityflows.visual', JSON.stringify(preset)),
-      qualityPresets[quality],
+      // Standard, at TASK-538's stored version, so it does not move to the model city.
+      { ...qualityPresets[quality], version: 1 },
     );
   }
   const address = new URL(url);
@@ -1157,6 +1159,7 @@ if (process.argv[1]?.replaceAll('\\', '/').endsWith('/geometry-shots.ts')) {
       viewport: VIEWPORT,
       deviceScaleFactor: 1,
       reducedMotion: 'reduce',
+      storageState: standardLook(url),
     });
     for (const city of new Set(closeUps?.map((c) => c.city))) {
       const page = await context.newPage();

@@ -48,7 +48,7 @@ export function runHeadless(
     loop.step(1);
     // One snapshot per step covers every vehicle on the road; the lane a trip ended on is
     // read once below, so a road entered and left within one step still counts.
-    const snapshot = engine.snapshot();
+    const snapshot = engine.snapshot(undefined, { vehiclesOnly: true });
     for (let i = 0; i < snapshot.count; i++) observe(snapshot.id[i]!, snapshot.lane[i]!);
     if ((step + 1) % 600 === 0) progress(engine.timeS);
   }

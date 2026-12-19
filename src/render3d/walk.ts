@@ -6,9 +6,15 @@ import { heightAt, once, roadSurfaceAt, type cityHeights } from './heights';
 import { walkGeometry } from '../render/walk-geometry';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { cumulativeLengths, distance, nearestOnPolyline, pointInPolygon } from '../geo/polyline';
+import {
+  alongOnPolyline,
+  cumulativeLengths,
+  distance,
+  nearestOnPolyline,
+  pointInPolygon,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import { computeVertexNormals } from './buffers';
+import { computeVertexNormals, Floats, type Sink } from './buffers';
 import { outsideTrench } from './tunnels';
 
 type Heights = ReturnType<typeof cityHeights>;
@@ -65,7 +71,12 @@ export function stairEnds(
       const road = under.find((r) => r.grade === link.layer) ?? under[0];
       if (road) return roadSurfaceAt(road, heights.roads[road.idx]!, p) + paving;
     }
-    return heights.terrain.groundAt(p.x, p.y) + levels[index]! * 5 + paving;
+    // A landing on a footbridge's span (`bridgeSpans`) stands on the span.
+    return (
+      (heights.walkNodeGround[index] ?? heights.terrain.groundAt(p.x, p.y)) +
+      (heights.walkNodeLift[index] ?? levels[index]! * 5) +
+      paving
+    );
   });
 }
 
@@ -97,8 +108,8 @@ export function roadIndex(city: CompiledCity) {
  * treads, side stringers and a soffit 25 cm below the pitch line close the flight.
  */
 export function stairFlight(
-  treads: number[],
-  sides: number[],
+  treads: Sink,
+  sides: Sink,
   line: Vec2[],
   width: number,
   z0: number,
@@ -151,7 +162,7 @@ export function stairFlight(
   };
   const pitch = (s: number) => z0 + ((z1 - z0) * s) / length - 0.25;
   /** A quad facing `up` (+1), `down` (-1), or along the plan direction `facing`. */
-  const quad = (target: number[], ring: [Vec2, number][], facing: Vec2 | number) => {
+  const quad = (target: Sink, ring: [Vec2, number][], facing: Vec2 | number) => {
     const [a, b, c] = ring;
     const ux = b![0].x - a![0].x,
       uy = b![1] - a![1],
@@ -273,10 +284,11 @@ export function walkHeight(
   if (ends && Math.abs(ends[1]! - ends[0]!) >= 0.3) {
     const length = cumulativeLengths(l.line).at(-1)! || 1;
     return (p) => {
-      const t = Math.min(1, Math.max(0, nearestOnPolyline(l.line, p).along / length));
+      const t = Math.min(1, Math.max(0, alongOnPolyline(l.line, p) / length));
       return ends[0]! + (ends[1]! - ends[0]!) * t;
     };
   }
+  const span = heights.walkGround[l.idx];
   return (p) => {
     if (l.road !== undefined)
       return roadSurfaceAt(city.roads[l.road]!, heights.roads[l.road]!, p) + paving;
@@ -287,8 +299,10 @@ export function walkHeight(
         heights.terrain.groundAt(l.line[0]!.x, l.line[0]!.y)
       );
     return (
-      heights.terrain.groundAt(p.x, p.y) +
-      (l.node !== undefined
+      // A footbridge on terrain stands on the line it spans (`bridgeSpans`).
+      (span ? span(alongOnPolyline(l.line, p)) : heights.terrain.groundAt(p.x, p.y)) +
+      // TASK-520: a corner carried up to a raised sidewalk follows its profile.
+      (l.node !== undefined && !heights.walks[l.idx]
         ? heights.nodes[l.node]! -
           heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
         : heightAt(
@@ -299,7 +313,7 @@ export function walkHeight(
               deckM: deck * 5,
               lift: heights.walks[l.idx],
             },
-            nearestOnPolyline(l.line, p).along,
+            alongOnPolyline(l.line, p),
           )) +
       paving
     );
@@ -307,22 +321,34 @@ export function walkHeight(
 }
 
 /** Walks at grade leave the open tunnel trenches (outlined by `trench`, tunnels.ts) uncovered. */
-export function buildWalk(
+export function buildWalk(...args: Parameters<typeof buildWalkParts>) {
+  const parts = buildWalkParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `buildWalk`, yielding every 50 links and between its surfaces (`Scene3D.buildCity`). */
+export function* buildWalkParts(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
   trench: Vec2[][] = [],
 ) {
   const outside = outsideTrench(trench);
-  const sidewalks: number[] = [],
-    footways: number[] = [],
-    steps: number[] = [];
-  const landSidewalks: number[] = [],
-    landFootways: number[] = [],
-    landSteps: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const sidewalks = new Floats(),
+    footways = new Floats(),
+    steps = new Floats();
+  const landSidewalks = new Floats(),
+    landFootways = new Floats(),
+    landSteps = new Floats();
   const levels = walkLevels(city);
   let roads: Flatbush | undefined;
+  let built = 0;
   for (const shape of walkGeometry(city, source)) {
+    if (++built % 50 === 0) yield;
     const l = shape.link;
     const roadHeight = l.road === undefined ? undefined : heights.roads[l.road];
     const fromGrade = levels[l.from]!,
@@ -354,6 +380,7 @@ export function buildWalk(
         ? landFootways
         : footways;
     const hatchTarget = ground ? landSteps : steps;
+    const span = heights.walkGround[l.idx];
     const z = once((p: Vec2) => {
       if (l.road !== undefined)
         return roadSurfaceAt(city.roads[l.road]!, heights.roads[l.road]!, p) + paving;
@@ -364,8 +391,9 @@ export function buildWalk(
           heights.terrain.groundAt(l.line[0]!.x, l.line[0]!.y)
         );
       return (
-        heights.terrain.groundAt(p.x, p.y) +
-        (l.node !== undefined
+        (span ? span(alongOnPolyline(l.line, p)) : heights.terrain.groundAt(p.x, p.y)) +
+        // TASK-520: a corner carried up to a raised sidewalk follows its profile.
+        (l.node !== undefined && !heights.walks[l.idx]
           ? heights.nodes[l.node]! -
             heights.terrain.groundAt(city.nodes[l.node]!.pos.x, city.nodes[l.node]!.pos.y)
           : heightAt(
@@ -376,7 +404,7 @@ export function buildWalk(
                 deckM: deck * 5,
                 lift: heights.walks[l.idx],
               },
-              nearestOnPolyline(l.line, p).along,
+              alongOnPolyline(l.line, p),
             )) +
         paving
       );
@@ -429,12 +457,15 @@ export function buildWalk(
         hatchTarget.push(p.x, z(p) + 0.01, p.y);
     }
   }
-  const buffer = (data: number[]) => {
-    const g = new BufferGeometry().setAttribute('position', new Float32BufferAttribute(data, 3));
+  const buffer = (data: Floats) => {
+    const g = new BufferGeometry().setAttribute(
+      'position',
+      new Float32BufferAttribute(data.array(), 3),
+    );
     computeVertexNormals(g);
     return g;
   };
-  const surface = (raised: number[], land: number[], offset: number) => {
+  const surface = (raised: Floats, land: Floats, offset: number) => {
     const a = buffer(raised),
       flat = buffer(land);
     const b = source.terrain ? drape(flat, heights.terrain, offset, false, true) : flat;
@@ -444,9 +475,9 @@ export function buildWalk(
     if (b !== flat) flat.dispose();
     return result;
   };
-  return {
-    sidewalks: surface(sidewalks, landSidewalks, paving),
-    footways: surface(footways, landFootways, paving),
-    steps: surface(steps, landSteps, 0.15),
-  };
+  yield;
+  const paved = surface(sidewalks, landSidewalks, paving);
+  yield;
+  const paths = surface(footways, landFootways, paving);
+  return { sidewalks: paved, footways: paths, steps: surface(steps, landSteps, 0.15) };
 }

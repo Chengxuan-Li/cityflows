@@ -1,11 +1,17 @@
 import { expect, test } from '@playwright/test';
 import {
   button,
+  data,
   driveEveryone,
   gridPoint,
   metrics,
   pageErrors,
+  panelTab,
+  runAction,
   setRange,
+  setSpeed,
+  sidebarSection,
+  toolbarAction,
   tripsByHour,
   writeMetrics,
 } from './helpers';
@@ -41,7 +47,7 @@ test('demo A, morning commute: 2 000 residents drive to the offices at 08:00 and
   await setRange(page, 'Population', '2000');
   await expect(page.getByLabel('Place demand')).toContainText('2000 residents');
 
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   const panel = page.getByRole('region', { name: 'Demand' });
   await panel.getByLabel('Demand seed').fill('1');
   await button(page, 'Regenerate demand').click();
@@ -55,11 +61,11 @@ test('demo A, morning commute: 2 000 residents drive to the offices at 08:00 and
   expect(morning).toBeGreaterThan(evening);
   expect(evening).toBeGreaterThan(trips[12]! * 4);
   await page.screenshot({ path: info.outputPath('trips-by-hour.png') });
-  await button(page, 'Demand').click();
+  await (await sidebarSection(page, 'Demand')).click();
   await page.keyboard.press('Escape');
 
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   await page.evaluate(() => window.cityflows!.step(36000));
   const at8 = await metrics(page);
   expect(at8.timeS).toBeCloseTo(8 * 3600, 3);
@@ -69,12 +75,13 @@ test('demo A, morning commute: 2 000 residents drive to the offices at 08:00 and
   expect(at8.trips.queuedOrigin).toBeGreaterThan(100);
   const slowAt8 = await slowRoads(page);
   expect(slowAt8.belowHalfSpeed).toBeGreaterThan(0);
-  await button(page, 'Layers').click();
+  // TASK-531: the data views are on the Data page.
+  await data(page);
   const heat = page.getByLabel('Road speeds', { exact: true });
   await heat.check();
   await page.getByLabel('Queues', { exact: true }).check();
   await expect(page.getByText('Darker roads are slower')).toBeVisible();
-  await button(page, 'Layers').click();
+  await panelTab(page, 'Data').click();
   await page.screenshot({ path: info.outputPath('heat-0800.png') });
 
   // On to the evening return: everyone who left in the morning has arrived and the homeward
@@ -87,7 +94,7 @@ test('demo A, morning commute: 2 000 residents drive to the offices at 08:00 and
   await page.screenshot({ path: info.outputPath('heat-1730.png') });
 
   // A few wall-clock seconds of motion for the recording; numbers above are already taken.
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('5');
+  await setSpeed(page, 5);
   await button(page, 'Play').click();
   await page.waitForTimeout(4000);
   await button(page, 'Pause').click();

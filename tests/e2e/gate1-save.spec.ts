@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { toolbarAction } from './helpers';
 
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true });
 
@@ -6,8 +7,11 @@ async function pickCenterNode(page: Page) {
   const map = page.getByLabel('City map');
   const bounds = (await map.boundingBox())!;
   await map.click({ position: { x: bounds.width / 2, y: bounds.height / 2 } });
-  await page.getByText('Signal phases', { exact: true }).click();
-  await expect(page.getByLabel('Phase 1 green (s)')).toBeVisible();
+  // The details keep their open parts across a reopen (TASK-531): open Signal phases only if closed.
+  const green = page.getByLabel('Phase 1 green (s)');
+  await expect(page.getByText('Signal phases', { exact: true })).toBeVisible();
+  if (!(await green.isVisible())) await page.getByText('Signal phases', { exact: true }).click();
+  await expect(green).toBeVisible();
 }
 
 test('an edited network survives save and reopen (Gate 1 item 7) @smoke', async ({ page }) => {
@@ -26,7 +30,7 @@ test('an edited network survives save and reopen (Gate 1 item 7) @smoke', async 
   await button(page, 'Save').click();
   const download = await downloading;
 
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: '5 × 5 grid', exact: true })

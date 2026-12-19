@@ -1,10 +1,16 @@
 import {
+  alongOnPolyline,
+  boxOf,
   cumulativeLengths,
   headingAtDistance,
   pointAtDistance,
   nearestOnPolyline,
   pointInPolygon,
   polylineCrossings,
+  preparePolygon,
+  polylineAlong,
+  polylineAway,
+  polylineCrosser,
   polylineNearest,
   segmentDistance,
   type NearestOnPolyline,
@@ -13,7 +19,12 @@ import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CRoad, CWalkLink } from '../network';
 import { gradeProfiles, profileAt, profileHeightAt, type RoadProfile } from '../network/heights';
-import { navigationClearanceM } from '../network/navigation';
+import {
+  freeboardM,
+  navigationClearanceM,
+  smallCraftClearanceM,
+  soffitM,
+} from '../network/navigation';
 import {
   railGrade,
   railHeightAt,
@@ -26,19 +37,20 @@ import type { ContextFeature } from '../schema';
 import { waterwayWidthM } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { MinHeap } from '../routing/heap';
-import { isFootbridge } from './footbridges';
-import { createTerrain } from './terrain';
+import { footbridgeSize, isFootbridge } from './footbridges';
+import { createTerrain, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
+import { terrainWater, waterLevels } from './water';
 
-const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => NearestOnPolyline>();
+const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
 
 /** `roadStation` of `network/heights`, the station on `road`'s reference line abreast of `point`,
  * to the bit, from an index of the line built on first use (TASK-278: the walk network's height
  * lookups on Sindelfingen's A 81 ramps were 3.4 s of its 3D build in TASK-266's profile). */
 export function roadStation(road: CRoad, point: Vec2): number {
-  let find = nearest.get(road.reference);
-  if (!find) nearest.set(road.reference, (find = polylineNearest(road.reference)));
-  return find(point).along - road.stations[0]!;
+  let along = nearest.get(road.reference);
+  if (!along) nearest.set(road.reference, (along = polylineAlong(road.reference)));
+  return along(point) - road.stations[0]!;
 }
 
 /** TASK-278: `height` once per distinct point. A shape's triangles split to 2 m on a ramp share
@@ -63,20 +75,21 @@ export interface RoadHeight extends RoadProfile {
   /** TASK-514: a level road at grade on terrain lies on the ground's own surface, which its
    * station, ground and crossfall reproduce (to the last bit or so) at far greater cost. */
   surface?: (p: Vec2) => number;
-  /** TASK-515: the surface raised over a waterway (`raiseOverWaterways`), sampled at even
-   * stations from 0 to the length, about `liftStepM` apart; the grade profile still holds where it
-   * is higher. */
+  /** TASK-515, TASK-518: the surface of a bridge over water (`profileBridges`), sampled at even
+   * stations from 0 to the length, about `liftStepM` apart; it replaces the grade profile. */
   lift?: Float64Array;
+  /** A bridge on terrain: `ground` is the line it spans between its abutments (`bridgeSpans`), not
+   * the ground under it. */
+  spans?: boolean;
 }
 
-/** The surface's height above the ground at station `s`: the grade profile, or its lift. */
+/** The surface's height above the ground at station `s`: the grade profile, or its bridge profile. */
 export function gradeAt(road: RoadHeight, s: number): number {
-  const grade = profileHeightAt(road, s),
-    lift = road.lift;
-  if (!lift) return grade;
+  const lift = road.lift;
+  if (!lift) return profileHeightAt(road, s);
   const x = (Math.max(0, Math.min(road.lengthM, s)) / road.lengthM) * (lift.length - 1);
   const i = Math.min(lift.length - 2, Math.floor(x));
-  return Math.max(grade, lift[i]! + (lift[i + 1]! - lift[i]!) * (x - i));
+  return lift[i]! + (lift[i + 1]! - lift[i]!) * (x - i);
 }
 
 /** A surface above the ground somewhere along the road: a deck, a ramp or a lift. */
@@ -134,11 +147,36 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
   const nodes = profiles.nodes.slice();
   const roads = profiles.roads.map((road): RoadHeight => ({ ...road }));
   const walks: (Float64Array | undefined)[] = [];
-  const clearance = raiseOverWaterways(city, source.context?.features ?? [], roads, nodes, walks);
-  const terrain = createTerrain(source.terrain, source.context?.features);
-  if (source.terrain) {
+  const features = source.context?.features ?? [];
+  const raw = terrainHeights(source.terrain);
+  const terrain = createTerrain(
+    source.terrain,
+    source.context?.features,
+    source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
+  );
+  const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
+  const spans = source.terrain ? bridgeSpans(city, terrain, roads, nodes) : undefined;
+  const clearance = profileBridges(city, features, water, roads, nodes, walks, spans);
+  const bankPaths = profileBankPaths(city, source, water, roads, walks, spans);
+  const dipped = new Set(bankPaths.dipped);
+  const joins = profileRampJoins(city, source, roads, nodes, walks, spans);
+  const ramped = new Set(joins.carried);
+  /** A junction's height above the ground (before the terrain is added below). */
+  const nodeLift = nodes.slice();
+  /** A walk link on a road 518 lifted: a sidewalk, a mapped way on it, or a crossing over it. */
+  const onLifted = (l: CWalkLink) => {
+    const road = l.road ?? (l.kind === 'crossing' ? l.crossing?.road : undefined);
+    return road !== undefined && !!roads[road]!.lift;
+  };
+  if (spans) {
     for (const road of city.roads) {
       const height = roads[road.idx]!;
+      const span = spans.roads[road.idx];
+      if (span) {
+        height.ground = span;
+        height.spans = true;
+        continue;
+      }
       const cumulative = cumulativeLengths(road.reference);
       const at = (s: number) => {
         const p = pointAtDistance(road.reference, cumulative, s + road.stations[0]!);
@@ -167,9 +205,135 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
         if (level) height.surface = (p) => terrain.surfaceAt(p.x, p.y);
       }
     }
-    for (const node of city.nodes) nodes[node.idx]! += terrain.groundAt(node.pos.x, node.pos.y);
+    for (const node of city.nodes) {
+      const ground = terrain.groundAt(node.pos.x, node.pos.y),
+        span = spans.nodes[node.idx];
+      nodes[node.idx]! += span ?? ground;
+      if (span !== undefined) nodeLift[node.idx]! += span - ground;
+    }
+    // A footbridge on its span keeps its grade profile above the span, sampled, as the walk
+    // meshes and walkers read it.
+    for (const l of city.walk.links) {
+      const profile = spans.walkProfiles[l.idx];
+      if (!profile || walks[l.idx]) continue;
+      const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+      walks[l.idx] = Float64Array.from({ length: count + 1 }, (_, i) =>
+        profileHeightAt(profile, (i * l.lengthM) / count),
+      );
+    }
   }
-  return { nodes, roads, terrain, nodeGrades, clearance, walks };
+  return {
+    nodes,
+    roads,
+    terrain,
+    nodeGrades,
+    clearance,
+    walks,
+    /** By walk link index, the line a footbridge on terrain spans (`bridgeSpans`), `s` along it:
+     * the ground its profile in `walks` stands on. */
+    walkGround: spans?.walks ?? [],
+    /** By walk node index, the line's height at a raised walk node on a bridge, and the node's
+     * height above it where `bridgeSpans` or `profileBridges` set one. */
+    walkNodeGround: spans?.walkNodes ?? [],
+    walkNodeLift: spans?.walkNodeBase ?? [],
+    /** TASK-519: the paths at grade under low decks and what their dips leave. */
+    bankPaths: bankPaths.crossings,
+    bridgeWalkAt: walkLookup(
+      city,
+      roads,
+      walks,
+      (l) => (!!walks[l.idx] && !dipped.has(l.idx) && !ramped.has(l.idx)) || onLifted(l),
+      undefined,
+      spans,
+    ),
+    /** TASK-519: the bank paths dipped under a deck (walk link indices), and a walker's height
+     * above the ground on one. */
+    bankDips: dipped as ReadonlySet<number>,
+    bankWalkAt: walkLookup(city, roads, walks, (l) => dipped.has(l.idx)),
+    /** TASK-520: the raised surfaces walk links at grade meet, and the links carried up to them
+     * (walk link indices). */
+    rampJoins: joins.joins,
+    rampLinks: ramped as ReadonlySet<number>,
+    /** TASK-520: a walker's height above the ground on a link at grade carried up to a raised
+     * surface, or on a sidewalk, way, crossing or corner at grade on a road or junction TASK-518
+     * lifted. */
+    rampWalkAt: walkLookup(
+      city,
+      roads,
+      walks,
+      (l) =>
+        ramped.has(l.idx) ||
+        (l.layer === 0 && (onLifted(l) || (l.node !== undefined && nodeLift[l.node]! > 0.005))),
+      nodeLift,
+      spans,
+    ),
+    /** TASK-518: the drawn water surface at a point over lowered water (none on terrain, where the
+     * view keeps the water at the ground). */
+    waterAt: (x: number, y: number): number | undefined =>
+      source.terrain ? undefined : water.at({ x, y })?.levelM,
+  };
+}
+
+/**
+ * TASK-518: a walker's height above the ground on a walk link `included` takes (a footbridge whose
+ * profile `profileBridges` set, or a road bridge's footway that rides on the road; TASK-519: a bank
+ * path's dip), at `p`; undefined anywhere else, where a walker keeps its layer's (TASK-111).
+ */
+function walkLookup(
+  city: CompiledCity,
+  roads: readonly RoadHeight[],
+  walks: readonly (Float64Array | undefined)[],
+  included: (l: CWalkLink) => boolean,
+  nodeLift?: readonly number[],
+  spans?: BridgeSpans,
+) {
+  let index: Flatbush | undefined, found: CWalkLink[];
+  return (p: Vec2): number | undefined => {
+    if (!index) {
+      found = city.walk.links.filter(included);
+      index = new Flatbush(Math.max(1, found.length));
+      for (const l of found) {
+        const b = boxOf(l.line);
+        index.add(b.minX - l.widthM, b.minY - l.widthM, b.maxX + l.widthM, b.maxY + l.widthM);
+      }
+      if (!found.length) index.add(0, 0, 0, 0);
+      index.finish();
+    }
+    // TASK-520: the nearest such link (at a junction, a sidewalk rather than the crossing beside it).
+    let best: CWalkLink | undefined, nearest: NearestOnPolyline | undefined;
+    for (const i of index.search(p.x, p.y, p.x, p.y)) {
+      const l = found[i];
+      if (!l) continue;
+      const near = nearestOnPolyline(l.line, p);
+      if (near.away > l.widthM / 2 + 0.5 || near.away >= (nearest?.away ?? Infinity)) continue;
+      [best, nearest] = [l, near];
+    }
+    if (!best) return undefined;
+    // TASK-520: a corner of a raised junction is at the junction's height.
+    if (nodeLift && best.node !== undefined && !walks[best.idx]) return nodeLift[best.node]!;
+    // TASK-520: a crossing over a lifted road is on the surface of the carriageway under the
+    // walker, of those it spans.
+    let r = walks[best.idx] ? undefined : (best.road ?? best.crossing?.road);
+    if (best.road === undefined && best.crossing)
+      for (const { lane } of best.crossing.spans) {
+        const road = city.roads[city.lanes[lane]!.road]!;
+        if (pointInPolygon(p, [...road.surface, road.surface[0]!])) r = road.idx;
+      }
+    // On a bridge's span, plus the span's height over the ground here.
+    const over = (h: number, span: number | undefined) =>
+      span === undefined ? h : h + span - spans!.terrain.groundAt(p.x, p.y);
+    if (r !== undefined) {
+      const s = roadStation(city.roads[r]!, p);
+      return over(gradeAt(roads[r]!, s), spans?.roads[r]?.(s));
+    }
+    return over(
+      gradeAt(
+        { lengthM: best.lengthM, fromM: 0, toM: 0, deckM: 0, lift: walks[best.idx] },
+        nearest!.along,
+      ),
+      spans?.walks[best.idx]?.(nearest!.along),
+    );
+  };
 }
 
 /** Apply the road's transverse terrain slope, or the ground junction's local surface. */
@@ -178,16 +342,770 @@ export function terrainVehicleOffset(
   heights: ReturnType<typeof cityHeights>,
   segment: number,
   point: Vec2,
+  /** The point's `roadStation` on the segment's road, where the caller has it. */
+  station?: number,
 ) {
   if (!heights.terrain.grid) return 0;
   if (segment >= 0) {
     const road = city.roads[city.lanes[segment]!.road]!;
-    return heights.roads[road.idx]!.crossfall?.(roadStation(road, point), point) ?? 0;
+    const crossfall = heights.roads[road.idx]!.crossfall;
+    return crossfall ? crossfall(station ?? roadStation(road, point), point) : 0;
   }
   const node = city.nodes[city.movements[-segment - 1]!.node]!;
   return heights.nodeGrades[node.idx] === 0
     ? heights.terrain.surfaceAt(point.x, point.y) - heights.terrain.groundAt(node.pos.x, node.pos.y)
     : 0;
+}
+
+/** The ground graded for the roads (`gradedGround`): their profile's sample spacing and smoothing
+ * passes (a binomial filter of about 25 m deviation at that spacing), the crossfall they keep at
+ * most, and the shoulder over which the ground beside them eases back to the hillside. */
+export const grading = {
+  sampleM: 5,
+  passes: 50,
+  crossfall: 0.02,
+  shoulderM: 15,
+  /** The shoulder raises or lowers the ground this much at most, or what a bank of `bankSlope`
+   * from the plane leaves, if more: a gorge beside a road stays open, an embankment has sides. */
+  shoulderDropM: 2,
+  bankSlope: 1,
+  /** Beyond an end the road holds (at a bridge, ramp or tunnel), the ground eases back over this
+   * (beyond a raised abutment, a grid cell on). */
+  endM: 5,
+  /** A bridge over a gorge: its approach climbs from each abutment to the rim at this grade at
+   * most, the rim found within `rimSearchM` of the abutment along the road leading away from the
+   * bridge, where the ground stops rising more steeply than `rimGrade`. */
+  approachGrade: 0.06,
+  rimGrade: 0.12,
+  rimSearchM: 120,
+};
+
+/**
+ * On terrain, the grid's heights (metres above its base, as `terrainHeights` gives them) graded for
+ * the roads at grade. Draped on the bare ground a road kinked at every cell of the 10 m grid and
+ * tilted with the hillside, and its sidewalks and paint with it. Here each road at grade gets a
+ * profile along its reference line from the ground under it, sampled every `grading.sampleM` and
+ * smoothed over the network: grade changes ease over tens of metres, a node is shared by the roads
+ * it joins so they meet at one height, and at a junction the profile runs on along the roads that
+ * cross it straight, so a side street meets the street it joins at that street's height. A dead
+ * end, and an end at a node a bridge, ramp or tunnel meets, keeps the ground's height (a bridge's
+ * abutment over a gorge is first raised toward the rims: `raiseAbutments`). Across, each road
+ * takes the hillside's slope, smoothed alike and held to `grading.crossfall`. A grid node within a
+ * sidewalk and a grid cell of a carriageway (every ground triangle the sidewalk lies on) takes that
+ * plane's height there, eased back to its own over `grading.shoulderM`, the cut or fill no more
+ * than `grading.shoulderDropM` there or a bank of `grading.bankSlope` leaves; among several roads
+ * the nearer carriageway weighs more. Past an end the road holds, the ground eases back within
+ * `grading.endM`, so a gorge under a bridge stays open. Everything on the terrain (the roads,
+ * sidewalks and paint draped on it, the junctions, places, buildings and bridges' abutments) then
+ * stands on the graded ground.
+ */
+export function gradedGround(city: CompiledCity, bare: Terrain, raw: Float64Array): Float64Array {
+  const grid = bare.grid!;
+  const ground = (p: Vec2) => bare.groundAt(p.x, p.y);
+  const atGrade = (r: CRoad) =>
+    r.grade === 0 && city.nodes[r.from]!.grade === 0 && city.nodes[r.to]!.grade === 0;
+  const held = city.nodes.map((n) => n.grade !== 0);
+  for (const r of city.roads) if (!atGrade(r)) held[r.from] = held[r.to] = true;
+
+  // The profile graph: the nodes, then each road's samples between its ends.
+  const value = city.nodes.map((n) => ground(n.pos));
+  const around: number[][] = city.nodes.map(() => []);
+  const chains = city.roads.filter(atGrade).map((r) => {
+    const line = r.reference;
+    const cumulative = cumulativeLengths(line);
+    const lengthM = cumulative.at(-1)!;
+    const count = Math.max(1, Math.ceil(lengthM / grading.sampleM));
+    const vertices = [r.from];
+    const cross = [0];
+    // The surface's edges, from the reference line at their stations.
+    let half = 0;
+    const edges = r.surface.length / 2;
+    for (let i = 0, j = 1; i < edges; i++) {
+      const s = r.stations[i]!;
+      while (j < line.length - 1 && cumulative[j]! < s) j++;
+      const a = line[j - 1]!,
+        b = line[j]!,
+        t = (s - cumulative[j - 1]!) / (cumulative[j]! - cumulative[j - 1]! || 1);
+      const x = a.x + (b.x - a.x) * t,
+        y = a.y + (b.y - a.y) * t;
+      for (const p of [r.surface[i]!, r.surface[2 * edges - 1 - i]!])
+        half = Math.max(half, Math.hypot(p.x - x, p.y - y));
+    }
+    const reachM = half + sidewalkM;
+    for (let k = 1, j = 1; k < count; k++) {
+      const s = (k * lengthM) / count;
+      while (j < line.length - 1 && cumulative[j]! < s) j++;
+      const a = line[j - 1]!,
+        b = line[j]!,
+        t = (s - cumulative[j - 1]!) / (cumulative[j]! - cumulative[j - 1]!);
+      const p = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+      // Across, on the side where `side` below is positive.
+      const scale = reachM / Math.hypot(b.x - a.x, b.y - a.y);
+      const nx = (a.y - b.y) * scale,
+        ny = (b.x - a.x) * scale;
+      vertices.push(value.length);
+      value.push(ground(p));
+      around.push([]);
+      cross.push(
+        (ground({ x: p.x + nx, y: p.y + ny }) - ground({ x: p.x - nx, y: p.y - ny })) /
+          (2 * reachM),
+      );
+    }
+    vertices.push(r.to);
+    cross[0] = cross[1] ?? 0;
+    cross.push(cross.at(-1)!);
+    for (let k = 1; k < vertices.length; k++) {
+      around[vertices[k - 1]!]!.push(vertices[k]!);
+      around[vertices[k]!]!.push(vertices[k - 1]!);
+    }
+    return { road: r, lengthM, half, vertices, cross };
+  });
+  const leaving: Leaving[][] = city.nodes.map(() => []);
+  chains.forEach(({ road }, chain) => {
+    for (const forward of [true, false])
+      leaving[forward ? road.from : road.to]!.push({
+        chain,
+        forward,
+        out: leave(road.reference, forward),
+      });
+  });
+  const raised = raiseAbutments(city, chains, leaving, value, held, ground);
+  // At a junction the profile runs on through it along the roads that cross it straight (a side
+  // street meets the street it joins at that street's height); elsewhere it joins them all.
+  leaving.forEach((roads, node) => {
+    const straight = roads.filter(({ out }) =>
+      roads.some((other) => out && other.out && out.x * other.out.x + out.y * other.out.y < -0.9),
+    );
+    if (straight.length && straight.length < roads.length)
+      around[node] = straight.map(({ chain, forward }) => {
+        const { vertices } = chains[chain]!;
+        return forward ? vertices[1]! : vertices.at(-2)!;
+      });
+  });
+  // A dead end (all its roads leave it one way: a street's two directions) keeps the ground's
+  // height, so the road keeps its grade to it.
+  const ends = leaving.map(
+    (roads) =>
+      roads.length > 0 &&
+      roads.every(({ out }) => !!out && out.x * roads[0]!.out!.x + out.y * roads[0]!.out!.y > 0.9),
+  );
+  let profile = Float64Array.from(value),
+    next = profile.slice();
+  for (let pass = 0; pass < grading.passes; pass++) {
+    for (let v = 0; v < profile.length; v++) {
+      const near = around[v]!;
+      if ((v < held.length && (held[v] || ends[v])) || !near.length) continue;
+      let sum = 0;
+      for (const w of near) sum += profile[w]!;
+      next[v] = (profile[v]! + sum / near.length) / 2;
+    }
+    [profile, next] = [next, profile];
+  }
+  for (const chain of chains) {
+    let cross = chain.cross;
+    for (let pass = 0; pass < grading.passes; pass++)
+      cross = cross.map(
+        (c, k) =>
+          (cross[Math.max(0, k - 1)]! + 2 * c + cross[Math.min(cross.length - 1, k + 1)]!) / 4,
+      );
+    chain.cross = cross.map((c) => Math.max(-grading.crossfall, Math.min(grading.crossfall, c)));
+  }
+
+  // Each grid node near a road at grade: the road's plane there, by weight.
+  const cells = grid.cols * grid.rows;
+  const weights = new Float64Array(cells),
+    targets = new Float64Array(cells),
+    most = new Float32Array(cells),
+    outside = new Float32Array(cells).fill(Infinity),
+    seen = new Int32Array(cells).fill(-1);
+  // The ground triangles a sidewalk beside the carriageway lies on reach a grid cell beyond it.
+  const full = sidewalkM + grid.cellM,
+    reach = full + grading.shoulderM;
+  const ease = (u: number) => (u <= 0 ? 1 : u >= 1 ? 0 : 1 - u * u * (3 - 2 * u));
+  // Per road, each grid node within reach, nearest first: its distance from the reference line,
+  // station, offset across and distance past a held end.
+  const away = new Float64Array(cells),
+    along = new Float64Array(cells),
+    side = new Float64Array(cells),
+    past = new Float64Array(cells);
+  const touched: number[] = [];
+  chains.forEach(({ road, lengthM, half, vertices, cross }, i) => {
+    const line = road.reference;
+    const margin = half + reach;
+    touched.length = 0;
+    for (let j = 1, start = 0; j < line.length; j++) {
+      const a = line[j - 1]!,
+        b = line[j]!,
+        length = Math.hypot(b.x - a.x, b.y - a.y);
+      if (!(length > 0)) continue;
+      const ux = (b.x - a.x) / length,
+        uy = (b.y - a.y) / length;
+      const first = start === 0,
+        last = j === line.length - 1;
+      const c0 = Math.max(
+        0,
+        Math.ceil((Math.min(a.x, b.x) - margin - grid.originM.x) / grid.cellM),
+      );
+      const c1 = Math.min(
+        grid.cols - 1,
+        Math.floor((Math.max(a.x, b.x) + margin - grid.originM.x) / grid.cellM),
+      );
+      const r0 = Math.max(
+        0,
+        Math.ceil((Math.min(a.y, b.y) - margin - grid.originM.y) / grid.cellM),
+      );
+      const r1 = Math.min(
+        grid.rows - 1,
+        Math.floor((Math.max(a.y, b.y) + margin - grid.originM.y) / grid.cellM),
+      );
+      for (let row = r0; row <= r1; row++)
+        for (let col = c0; col <= c1; col++) {
+          const cell = row * grid.cols + col;
+          const dx = grid.originM.x + col * grid.cellM - a.x,
+            dy = grid.originM.y + row * grid.cellM - a.y;
+          const u = dx * ux + dy * uy,
+            v = ux * dy - uy * dx;
+          const t = Math.max(0, Math.min(length, u));
+          const d = Math.hypot(u - t, v);
+          if (seen[cell] !== i) {
+            seen[cell] = i;
+            touched.push(cell);
+          } else if (d >= away[cell]!) continue;
+          away[cell] = d;
+          along[cell] = start + t;
+          side[cell] = v;
+          // Past a raised abutment the ground lies on the approach's plane a cell on.
+          past[cell] =
+            first && u < 0 && held[road.from]
+              ? -u - (raised.has(road.from) ? grid.cellM : 0)
+              : last && u > length && held[road.to]
+                ? u - length - (raised.has(road.to) ? grid.cellM : 0)
+                : 0;
+        }
+      start += length;
+    }
+    const at = (s: number, values: (k: number) => number) => {
+      const x = Math.max(0, Math.min(1, s / lengthM)) * (vertices.length - 1);
+      const k = Math.min(vertices.length - 2, Math.floor(x));
+      return values(k) + (values(k + 1) - values(k)) * (x - k);
+    };
+    for (const cell of touched) {
+      const beyond = away[cell]! - half;
+      // Past an end the road holds, the ground eases back soon.
+      const w = ease((beyond - full) / grading.shoulderM) * ease(past[cell]! / grading.endM);
+      if (!(w > 0)) continue;
+      outside[cell] = Math.min(outside[cell]!, Math.max(0, beyond - full, past[cell]!));
+      const s = along[cell]!;
+      const target = at(s, (k) => profile[vertices[k]!]!) + at(s, (k) => cross[k]!) * side[cell]!;
+      const k = w / (1 + Math.max(0, beyond)) ** 2;
+      weights[cell]! += k;
+      targets[cell]! += k * target;
+      most[cell] = Math.max(most[cell]!, w);
+    }
+  });
+  const graded = raw.slice();
+  for (let cell = 0; cell < cells; cell++) {
+    const w = most[cell]!;
+    if (!(w > 0)) continue;
+    const change = targets[cell]! / weights[cell]! - grid.baseM - raw[cell]!;
+    const bound = outside[cell]!
+      ? Math.max(w * grading.shoulderDropM, Math.abs(change) - grading.bankSlope * outside[cell]!)
+      : Infinity;
+    graded[cell] = raw[cell]! + Math.max(-bound, Math.min(bound, w * change));
+  }
+  return graded;
+}
+
+/**
+ * A bridge over a gorge stands at the gorge's rims. A mapped bridge often starts down the gorge's
+ * side, where the ground under its abutments lies: its approach followed the ground down and
+ * climbed steeply onto a deck that sat below the rims. Walking from each abutment (a node at grade
+ * a bridge road ends at) along the road leading straight away from the bridge, the rim is where the
+ * ground stops rising more steeply than `grading.rimGrade`; the abutment is raised to the lowest
+ * height from which the approach climbs to the ground at `grading.approachGrade` at most, by the
+ * rim, and the approach's profile is raised to that climb where the ground lies below it (the
+ * grid then fills the ground beside it: an embankment). Only abutments the bridge's ground falls
+ * `gorgeDepthM` below are raised; `bridgeSpans` then spans the gorge from them.
+ */
+/** The unit direction a line leaves its start (or its end) in. */
+function leave(line: readonly Vec2[], forward: boolean) {
+  const a = forward ? line[0]! : line.at(-1)!;
+  for (let i = 1; i < line.length; i++) {
+    const b = forward ? line[i]! : line.at(-1 - i)!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length > 0.5) return { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+  }
+  return undefined;
+}
+
+interface Leaving {
+  chain: number;
+  forward: boolean;
+  /** The direction it leaves the node in. */
+  out: Vec2 | undefined;
+}
+
+function raiseAbutments(
+  city: CompiledCity,
+  chains: readonly { road: CRoad; lengthM: number; vertices: number[] }[],
+  leaving: readonly Leaving[][],
+  value: number[],
+  held: readonly boolean[],
+  ground: (p: Vec2) => number,
+) {
+  const raised = new Set<number>();
+  for (const bridge of city.roads) {
+    if (bridge.grade < 1) continue;
+    const under = (() => {
+      let lowest = Infinity;
+      const cumulative = cumulativeLengths(bridge.reference);
+      for (let s = 0; s <= cumulative.at(-1)!; s += grading.sampleM)
+        lowest = Math.min(lowest, ground(pointAtDistance(bridge.reference, cumulative, s)));
+      return lowest;
+    })();
+    for (const forward of [true, false]) {
+      const abutment = forward ? bridge.from : bridge.to;
+      if (city.nodes[abutment]!.grade !== 0) continue;
+      const into = leave(bridge.reference, forward);
+      if (!into) continue;
+      // The road leading straight away from the bridge, its vertices and their distances (and,
+      // to be raised alike, those of the roads beside it: a street's other direction).
+      const path = [{ vertex: abutment, d: 0 }],
+        beside: { vertex: number; d: number }[] = [];
+      const visited = new Set([abutment]);
+      let at = abutment,
+        heading = { x: -into.x, y: -into.y },
+        d = 0;
+      while (d < grading.rimSearchM) {
+        let best: Leaving | undefined,
+          straightest = Math.SQRT1_2;
+        const ahead = leaving[at]!.filter(
+          ({ out }) => !!out && out.x * heading.x + out.y * heading.y > Math.SQRT1_2,
+        );
+        for (const option of ahead) {
+          const cos = option.out!.x * heading.x + option.out!.y * heading.y;
+          if (cos >= straightest) [best, straightest] = [option, cos];
+        }
+        if (!best) break;
+        const orderOf = ({ chain, forward }: Leaving) =>
+          forward ? chains[chain]!.vertices : [...chains[chain]!.vertices].reverse();
+        for (const option of ahead) {
+          if (option === best) continue;
+          const order = orderOf(option),
+            step = chains[option.chain]!.lengthM / (order.length - 1);
+          for (let k = 1; k < order.length - 1; k++)
+            beside.push({ vertex: order[k]!, d: d + k * step });
+        }
+        const { road, lengthM } = chains[best.chain]!;
+        const order = orderOf(best);
+        const step = lengthM / (order.length - 1);
+        for (let k = 1; k < order.length; k++) path.push({ vertex: order[k]!, d: d + k * step });
+        d += lengthM;
+        at = order.at(-1)!;
+        const back = leave(road.reference, !best.forward);
+        if (!back || visited.has(at)) break;
+        visited.add(at);
+        heading = { x: -back.x, y: -back.y };
+      }
+      const rise = (k: number) => {
+        const j = path.findIndex((p) => p.d >= path[k]!.d + 2 * grading.sampleM);
+        return j < 0
+          ? undefined
+          : (value[path[j]!.vertex]! - value[path[k]!.vertex]!) / (path[j]!.d - path[k]!.d);
+      };
+      let rim = -1;
+      for (let k = 0; k < path.length; k++) {
+        const r = rise(k);
+        if (r === undefined) break;
+        if (r < grading.rimGrade) {
+          rim = k;
+          break;
+        }
+      }
+      if (rim <= 0) continue;
+      let top = -Infinity;
+      for (let k = 0; k <= rim; k++)
+        top = Math.max(top, value[path[k]!.vertex]! - grading.approachGrade * path[k]!.d);
+      if (top - value[abutment]! < 0.5 || under > top - gorgeDepthM) continue;
+      value[abutment] = top;
+      raised.add(abutment);
+      // The approach climbs from the abutment until it meets the ground.
+      const meets = path.find(
+        (p, k) =>
+          k > 0 && (value[p.vertex]! >= top + grading.approachGrade * p.d || !!held[p.vertex]),
+      );
+      for (const p of [...path, ...beside])
+        if (p.d > 0 && p.d < (meets?.d ?? Infinity))
+          value[p.vertex] = Math.max(value[p.vertex]!, top + grading.approachGrade * p.d);
+    }
+  }
+  return raised;
+}
+
+/**
+ * On terrain, the line each bridge spans. Heights above the ground are measured, everywhere else,
+ * from the ground under the point; under a bridge over a gorge (Ithaca's creeks run 10 to 30 m
+ * down) that is the gorge's floor, so a deck profiled above it ran down one side and up the other.
+ * A bridge instead stands on the line between its abutments: the ground where it lands at each end,
+ * joined straight along it, and its profile (the grade's, or `profileBridges`') is measured from
+ * that line. Its structure is every way of the bridge grade joined through raised nodes; a node at
+ * grade, or one a way at grade meets, is an abutment, and the line through a raised node is the
+ * mean of its neighbours' by length (a straight line along a chain, a weighted one at a raised
+ * junction), never below the ground there. A footbridge's (TASK-515's footways beside a road bridge
+ * included) is joined through raised walk nodes alike, and where it runs abreast of a road bridge
+ * (within `sidewalkM` of the carriageway and within 15 degrees of it) it takes the road's line, so
+ * road and footway stay one deck. Render only; heights above these lines take their place in
+ * `RoadHeight.ground` and `walkGround`.
+ */
+export interface BridgeSpans {
+  terrain: Terrain;
+  /** By road index, the bridge roads': the line's height at station `s`. */
+  roads: (((s: number) => number) | undefined)[];
+  /** By node index, the raised nodes on a bridge: the line's height there. */
+  nodes: (number | undefined)[];
+  /** By walk link index, the footbridges': the line's height `s` along the link. */
+  walks: (((s: number) => number) | undefined)[];
+  /** By walk node index, the raised walk nodes on a footbridge (or on a road bridge). */
+  walkNodes: (number | undefined)[];
+  /** By walk link index, a footbridge's grade profile above its line (its layer's, scaled as a road
+   * bridge's is), and by walk node index, a raised walk node's. */
+  walkProfiles: (RoadProfile | undefined)[];
+  walkNodeBase: (number | undefined)[];
+  /** The road bridge a point of a walk `widthM` wide (heading `heading`) runs abreast of, and the
+   * station there. */
+  beside: (p: Vec2, widthM: number, heading?: number) => { road: number; s: number } | undefined;
+}
+
+/** The values at a graph's free vertices that are the mean of their neighbours' (weighted by
+ * inverse length), no lower than `floor`, with `pinned` held; a vertex no pin reaches has none. */
+function spanLevels(
+  count: number,
+  edges: readonly (readonly [number, number, number])[],
+  pinned: ReadonlyMap<number, number>,
+  floor: (v: number) => number,
+) {
+  const around: [number, number][][] = Array.from({ length: count }, () => []);
+  for (const [a, b, lengthM] of edges) {
+    const w = 1 / Math.max(0.1, lengthM);
+    around[a]!.push([b, w]);
+    around[b]!.push([a, w]);
+  }
+  const value: (number | undefined)[] = new Array<number | undefined>(count);
+  const order = [...pinned.keys()];
+  for (const [v, h] of pinned) value[v] = h;
+  for (let k = 0; k < order.length; k++)
+    for (const [w] of around[order[k]!]!)
+      if (value[w] === undefined) {
+        value[w] = value[order[k]!];
+        order.push(w);
+      }
+  const free = order.filter((v) => !pinned.has(v));
+  for (let pass = 0; pass < 10000 && free.length; pass++) {
+    let change = 0;
+    for (const v of free) {
+      let sum = 0,
+        weight = 0;
+      for (const [w, k] of around[v]!) {
+        sum += k * value[w]!;
+        weight += k;
+      }
+      const h = Math.max(sum / weight, floor(v));
+      change = Math.max(change, Math.abs(h - value[v]!));
+      value[v] = h;
+    }
+    if (change < 1e-9) break;
+  }
+  return value;
+}
+
+/** A bridge spans the line between its abutments (`bridgeSpans`) where the ground under it falls
+ * this far below that line somewhere: a gorge or a valley, not a stream's bank or a dip in the
+ * terrain grid under a bridge at grade with its approaches, which keeps its heights. */
+export const gorgeDepthM = 2;
+
+export function bridgeSpans(
+  city: CompiledCity,
+  terrain: Terrain,
+  roadHeights: RoadHeight[],
+  nodeHeights: number[],
+): BridgeSpans {
+  const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
+  const lengthOf = (r: CRoad) => r.stations.at(-1)! - r.stations[0]!;
+  const samples = (lengthM: number) => {
+    const count = Math.max(1, Math.ceil(lengthM / liftStepM));
+    return Array.from({ length: count + 1 }, (_, i) => (i * lengthM) / count);
+  };
+  /** How far the ground under a span falls below it at most. */
+  const depthUnder = (lengthM: number, span: (s: number) => number, at: (s: number) => Vec2) =>
+    Math.max(...samples(lengthM).map((s) => span(s) - ground(at(s))));
+  // The grade profile above the span (a layer's 5 m) is what a bridge clears where nothing under
+  // it asks more; over a gorge the span already clears it. Each structure keeps the share of its
+  // profile the ground under its deck (where the profile is within a tenth of its top, not on its
+  // ramps) still lacks, at the point that lacks most: all of it over flat ground, none over a gorge
+  // deeper than the profile.
+  const lacking = (
+    lengthM: number,
+    profile: (s: number) => number,
+    span: (s: number) => number,
+    at: (s: number) => Vec2,
+  ) => {
+    const stations = samples(lengthM);
+    const heights = stations.map(profile);
+    const top = Math.max(...heights);
+    let share = 0;
+    for (const [i, s] of stations.entries())
+      if (heights[i]! >= 0.9 * top && heights[i]! > 0)
+        share = Math.max(share, 1 - (span(s) - ground(at(s))) / heights[i]!);
+    return Math.min(1, share);
+  };
+
+  // The road bridges: their abutments, the line through their raised nodes, and their structures.
+  const bridge = city.roads.filter((r) => r.grade >= 1);
+  const onBridge = city.nodes.map(() => false),
+    atGrade = city.nodes.map(() => false);
+  for (const r of city.roads)
+    for (const n of [r.from, r.to]) (r.grade >= 1 ? onBridge : atGrade)[n] = true;
+  const abutment = (n: number) => city.nodes[n]!.grade < 1 || atGrade[n]!;
+  const pinned = new Map<number, number>();
+  for (const n of city.nodes)
+    if (onBridge[n.idx] && abutment(n.idx)) pinned.set(n.idx, ground(n.pos));
+  const levels = spanLevels(
+    city.nodes.length,
+    bridge.map((r) => [r.from, r.to, lengthOf(r)] as const),
+    pinned,
+    (n) => ground(city.nodes[n]!.pos),
+  );
+  const roads: BridgeSpans['roads'] = city.roads.map(() => undefined);
+  const pointAt = new Map<CRoad, (s: number) => Vec2>();
+  for (const r of bridge) {
+    const lengthM = lengthOf(r);
+    const cumulative = cumulativeLengths(r.reference);
+    const at = (s: number) => pointAtDistance(r.reference, cumulative, s + r.stations[0]!);
+    pointAt.set(r, at);
+    // An abutment's end lies on the ground where the road meets it, past its junction.
+    const [a, b] = [r.from, r.to].map((n, end) =>
+      abutment(n) ? ground(at(end ? lengthM : 0)) : levels[n],
+    );
+    if (a === undefined || b === undefined || !(lengthM > 0)) continue;
+    roads[r.idx] = (s) => a + (b - a) * Math.max(0, Math.min(1, s / lengthM));
+  }
+  const roadGroup = new UnionFind(city.roads.length);
+  const throughNode = new Map<number, number>();
+  for (const r of bridge)
+    for (const n of [r.from, r.to]) {
+      if (abutment(n) || !roads[r.idx]) continue;
+      const other = throughNode.get(n);
+      if (other === undefined) throughNode.set(n, r.idx);
+      else roadGroup.join(other, r.idx);
+    }
+  const roadDepth = new Map<number, number>();
+  for (const r of bridge) {
+    if (!roads[r.idx]) continue;
+    const g = roadGroup.find(r.idx);
+    const depth = depthUnder(lengthOf(r), roads[r.idx]!, pointAt.get(r)!);
+    roadDepth.set(g, Math.max(roadDepth.get(g) ?? -Infinity, depth));
+  }
+  for (const r of bridge)
+    if (roads[r.idx] && roadDepth.get(roadGroup.find(r.idx))! < gorgeDepthM)
+      roads[r.idx] = undefined;
+  const spanning = bridge.filter((r) => roads[r.idx]);
+  const nodes: BridgeSpans['nodes'] = city.nodes.map(() => undefined);
+  for (const [n, r] of throughNode) if (roads[r]) nodes[n] = levels[n];
+
+  const roadShare = new Map<number, number>();
+  for (const r of spanning) {
+    const share = lacking(
+      lengthOf(r),
+      (s) => profileHeightAt(roadHeights[r.idx]!, s),
+      roads[r.idx]!,
+      pointAt.get(r)!,
+    );
+    const g = roadGroup.find(r.idx);
+    roadShare.set(g, Math.max(roadShare.get(g) ?? 0, share));
+  }
+  const shareOf = (road: number) => roadShare.get(roadGroup.find(road))!;
+  for (const [n, r] of throughNode) if (roads[r]) nodeHeights[n]! *= shareOf(r);
+  for (const r of spanning) {
+    const height = roadHeights[r.idx]!,
+      share = shareOf(r.idx);
+    height.deckM *= share;
+    if (!abutment(r.from)) {
+      height.fromM = nodeHeights[r.from]!;
+      height.fromSlope = (height.fromSlope ?? 0) * share;
+    }
+    if (!abutment(r.to)) {
+      height.toM = nodeHeights[r.to]!;
+      height.toSlope = (height.toSlope ?? 0) * share;
+    }
+  }
+
+  // A point of a footbridge abreast of a road bridge (within `sidewalkM` of its paved edge, and
+  // running within 15 degrees of it): the road's line there.
+  const rings = spanning.map((r) => [...r.surface, r.surface[0]!]);
+  const lines = spanning.map((r) => cumulativeLengths(r.reference));
+  const index = new Flatbush(Math.max(1, spanning.length));
+  for (const ring of rings) {
+    const b = boxOf(ring),
+      reach = sidewalkM + 10;
+    index.add(b.minX - reach, b.minY - reach, b.maxX + reach, b.maxY + reach);
+  }
+  if (!spanning.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const beside = (p: Vec2, widthM: number, heading?: number) => {
+    let best: { road: number; s: number } | undefined,
+      nearestM = Infinity;
+    for (const i of index.search(p.x, p.y, p.x, p.y)) {
+      const r = spanning[i];
+      if (!r) continue;
+      const edge = pointInPolygon(p, rings[i]!) ? 0 : nearestOnPolyline(rings[i]!, p).away;
+      const near = nearestOnPolyline(r.reference, p);
+      const s = near.along - r.stations[0]!;
+      if (s <= 0 || s >= lengthOf(r) || edge > sidewalkM + widthM || edge >= nearestM) continue;
+      if (
+        heading !== undefined &&
+        Math.abs(Math.sin(heading - headingAtDistance(r.reference, lines[i]!, near.along))) >
+          besideSin
+      )
+        continue;
+      [best, nearestM] = [{ road: r.idx, s }, edge];
+    }
+    return best;
+  };
+
+  // The footbridges, alike: abutments on the ground, or abreast of a road bridge.
+  const links = city.walk.links.filter((l) => l.kind !== 'steps' && isFootbridge(city, l));
+  const walkLevel = walkLevels(city);
+  const widest = city.walk.nodes.map(() => 0);
+  for (const l of links) for (const n of [l.from, l.to]) widest[n] = Math.max(widest[n]!, l.widthM);
+  const walkPins = new Map<number, number>();
+  const onRoad = new Set<number>();
+  for (const l of links)
+    for (const n of [l.from, l.to]) {
+      if (walkPins.has(n)) continue;
+      const p = city.walk.nodes[n]!.pos;
+      const b = beside(p, widest[n]!);
+      if (b) {
+        walkPins.set(n, roads[b.road]!(b.s));
+        onRoad.add(n);
+      } else if (walkLevel[n]! < 1) walkPins.set(n, ground(p));
+    }
+  const walkValues = spanLevels(
+    city.walk.nodes.length,
+    links.map((l) => [l.from, l.to, l.lengthM] as const),
+    walkPins,
+    (n) => ground(city.walk.nodes[n]!.pos),
+  );
+  const walks: BridgeSpans['walks'] = city.walk.links.map(() => undefined);
+  // A footbridge's share of its profile: that of the road bridges it runs abreast of, or its own.
+  const linkShare = new Map<number, number>();
+  const gradeOf = (l: CWalkLink): RoadProfile => ({
+    lengthM: l.lengthM,
+    fromM: walkLevel[l.from]! * 5,
+    toM: walkLevel[l.to]! * 5,
+    deckM: l.layer * 5,
+  });
+  // A structure joins through its raised walk nodes; it spans where it runs abreast of a road
+  // bridge that does, or over a gorge of its own.
+  const walkGroup = new UnionFind(city.walk.links.length);
+  const walkThrough = new Map<number, number>();
+  const walkSpans = new Map<number, boolean>();
+  for (const l of links) {
+    const from = walkValues[l.from],
+      to = walkValues[l.to];
+    if (from === undefined || to === undefined || !(l.lengthM > 0)) continue;
+    const stations = samples(l.lengthM),
+      count = stations.length - 1,
+      step = l.lengthM / count;
+    const line = new Float64Array(count + 1).fill(NaN);
+    [line[0], line[count]] = [from, to];
+    let share: number | undefined;
+    for (let i = 1; i < count; i++) {
+      const b = beside(
+        pointAtDistance(l.line, l.cumulative, stations[i]!),
+        l.widthM,
+        headingAtDistance(l.line, l.cumulative, stations[i]!),
+      );
+      if (!b) continue;
+      line[i] = roads[b.road]!(b.s);
+      share = Math.max(share ?? 0, shareOf(b.road));
+    }
+    // Straight between the points it is known at.
+    for (let i = 0, j; i < count; i = j) {
+      for (j = i + 1; Number.isNaN(line[j]!); j++);
+      for (let k = i + 1; k < j; k++)
+        line[k] = line[i]! + ((line[j]! - line[i]!) * (k - i)) / (j - i);
+    }
+    const span = (s: number) => {
+      const x = Math.max(0, Math.min(count, s / step)),
+        i = Math.min(count - 1, Math.floor(x));
+      return line[i]! + (line[i + 1]! - line[i]!) * (x - i);
+    };
+    const at = (s: number) => pointAtDistance(l.line, l.cumulative, s);
+    walks[l.idx] = span;
+    linkShare.set(
+      l.idx,
+      share ?? lacking(l.lengthM, (s) => profileHeightAt(gradeOf(l), s), span, at),
+    );
+    for (const n of [l.from, l.to]) {
+      if (walkLevel[n]! < 1 && !onRoad.has(n)) continue;
+      const other = walkThrough.get(n);
+      if (other === undefined) walkThrough.set(n, l.idx);
+      else walkGroup.join(other, l.idx);
+    }
+    walkSpans.set(
+      l.idx,
+      share !== undefined ||
+        onRoad.has(l.from) ||
+        onRoad.has(l.to) ||
+        depthUnder(l.lengthM, span, at) >= gorgeDepthM,
+    );
+  }
+  const spannedGroups = new Set(
+    [...walkSpans].filter(([, spans]) => spans).map(([i]) => walkGroup.find(i)),
+  );
+  const walkNodes: BridgeSpans['walkNodes'] = city.walk.nodes.map(() => undefined);
+  const nodeShare = new Map<number, number>();
+  for (const [i, share] of linkShare) {
+    if (!spannedGroups.has(walkGroup.find(i))) {
+      walks[i] = undefined;
+      linkShare.delete(i);
+      continue;
+    }
+    // A raised walk node keeps the least share of the links it joins, so no link dips to it.
+    for (const n of [city.walk.links[i]!.from, city.walk.links[i]!.to]) {
+      walkNodes[n] = walkValues[n];
+      nodeShare.set(n, Math.min(nodeShare.get(n) ?? 1, share));
+    }
+  }
+  const walkProfiles: BridgeSpans['walkProfiles'] = city.walk.links.map(() => undefined);
+  for (const [i, share] of linkShare) {
+    const l = city.walk.links[i]!,
+      grade = gradeOf(l);
+    walkProfiles[i] = {
+      lengthM: l.lengthM,
+      fromM: grade.fromM * nodeShare.get(l.from)!,
+      toM: grade.toM * nodeShare.get(l.to)!,
+      deckM: grade.deckM * share,
+    };
+  }
+  const walkNodeBase: BridgeSpans['walkNodeBase'] = city.walk.nodes.map(() => undefined);
+  for (const [n, share] of nodeShare) walkNodeBase[n] = walkLevel[n]! * 5 * share;
+  return { terrain, roads, nodes, walks, walkNodes, walkProfiles, walkNodeBase, beside };
+}
+
+/** Disjoint sets of indices. */
+class UnionFind {
+  private readonly parent: Int32Array;
+  constructor(count: number) {
+    this.parent = Int32Array.from({ length: count }, (_, i) => i);
+  }
+  find(i: number): number {
+    while (this.parent[i] !== i) i = this.parent[i] = this.parent[this.parent[i]!]!;
+    return i;
+  }
+  join(a: number, b: number) {
+    this.parent[this.find(a)] = this.find(b);
+  }
 }
 
 export interface RailClearanceFloor {
@@ -416,59 +1334,306 @@ export const carriagewayGapM = 10;
 /** The road deck's depth under its surface, as drawn (`geometry.ts`) and as `levelClearanceM` assumes. */
 export const roadDeckM = 0.8;
 export const liftStepM = 1;
+/** TASK-518: a bridge profile's kinks are rounded over this much either side (a vertical curve about
+ * 10 m long), as a mean of its samples. */
+export const roundM = 5;
 
 /** What holds a road or a footway at its grade profile: a junction or the end of the mapped way, a
- * bus stop, a place's entrance, rail on or over it, a road or a footbridge over it, or a tunnel. */
+ * bus stop, a place's entrance, rail on or over it, a road or a footbridge over it, or a tunnel
+ * (TASK-518: a raised road junction on a bridge does not; it is part of the bridge). */
 export type LiftPin =
-  'junction' | 'end' | 'stop' | 'entrance' | 'rail' | 'overpass' | 'footbridge' | 'tunnel';
+  | 'junction'
+  | 'end'
+  | 'stop'
+  | 'entrance'
+  | 'rail'
+  | 'overpass'
+  | 'footbridge'
+  | 'tunnel'
+  | 'viaduct';
+/** TASK-518: how far along a structure from the water its profile is re-made; past it (a long
+ * viaduct) the grade profile holds, as a pin (`viaduct`). Room for a 60 m ramp either side of a
+ * wide river. */
+export const structureM = 200;
+/** TASK-518: a ramp the pins would leave steeper than 1 in 2 reads as a wall; such a structure keeps
+ * its grade profile and is reported held (`heldBy`), as TASK-515 held a deck. */
+export const wallGrade = 0.5;
 
 export interface WaterwayCrossing {
   road: number;
   /** Station of the crossing (the waterway's centre line), clamped to the road. */
   s: number;
-  /** The surface the clearance asks for: the navigation clearance and the deck. */
+  /** The surface the clearance asks for: the soffit over the water (`soffitM`) and the deck. */
   needM: number;
-  /** The lowest surface over the waterway's drawn width: the grade profile's, and the raised one. */
+  /** The lowest surface over the waterway's drawn width: the grade profile's, and the new one. */
   baseM: number;
   heightM: number;
   /** The walk links (`city.walk.links`) that are this bridge's footways over the waterway. */
   footways: number[];
-  /** Where the clearance is out of reach, on the road or one of its footways: the pin whose ramp
-   * bounds it. */
+  /** Where a pin holds the deck over the water (a stop, an entrance, rail on the road): that pin. */
   heldBy?: LiftPin;
+  /** TASK-518: where the pins leave the ramps too little room for the permitted grade, the pin that
+   * made them steeper; the deck still clears what it crosses. */
+  steepBy?: LiftPin;
+  /** The grade of the steepest such ramp. */
+  steepGrade?: number;
+  /** TASK-518: where clearing a road beneath the structure would take a ramp steeper than
+   * `wallGrade` from this pin, the structure keeps one profile and gives up that much of the road's
+   * clearance (the deck rises from the pin at `wallGrade` at most). */
+  cappedBy?: LiftPin;
+  cappedM?: number;
 }
 
 /**
- * TASK-515: a road bridge's underside clears every open waterway it crosses by the waterway's
- * navigation clearance (`navigationClearanceM`, TASK-509), over the waterway's drawn width. The
- * surface there is raised to `clearance + roadDeckM`, and it falls away along the road at
- * `roadRampGrade` until it meets the grade profile, across continuation nodes onto the approach
- * roads; the raised deck's own crest is re-graded the same way. A pin (`LiftPin`) holds its own
- * height and bounds the rise around it to the same grade: a deck it holds short of the clearance is
- * left as it is and reported, not forced up. The surface is never lowered.
- *
- * The footways mapped beside the road (within `sidewalkM` of it, crossing the same waterway) are
- * the same bridge: they take the same rise, at `footwayRampGrade` along their own links (the road
- * too), with their own pins. The bridge rises as a whole or not at all, so its decks never split.
- *
- * Render only, as the rail's clearance floors (`raiseRailProfiles`): `network/heights.ts`, which the
- * simulation reads to tell levels apart, keeps the grade profile. A raised stretch only gains height
- * over what it already clears (an overpass or a footbridge pins it), so the levels it tells apart
- * are the same. Mutates `roads` (their `lift`), `nodes` and `walks` (the footways' lifts, by walk
- * link, sampled as a road's).
+ * TASK-518: the upper envelope of `level` over a structure: for each vertex, the highest level it
+ * lies between, the lower of two raised points on either side of it (or its own). The structure is
+ * cut to a spanning tree that keeps the edges between unraised vertices first (Kruskal, by the
+ * lower raised level of an edge's ends, ascending), so a loop is cut where both ends are raised.
  */
-export function raiseOverWaterways(
+export function upperEnvelope(
+  vertices: readonly number[],
+  links: readonly (readonly [number, number])[],
+  level: ReadonlyMap<number, number>,
+): Map<number, number> {
+  const index = new Map(vertices.map((v, i) => [v, i]));
+  const n = vertices.length;
+  const lv = vertices.map((v) => level.get(v) ?? -Infinity);
+  const edges: [number, number, number][] = [];
+  for (const [a, b] of links) {
+    const i = index.get(a),
+      j = index.get(b);
+    if (i !== undefined && j !== undefined && i !== j) edges.push([i, j, Math.min(lv[i]!, lv[j]!)]);
+  }
+  edges.sort((a, b) => a[2] - b[2]);
+  const parent = Array.from({ length: n }, (_, i) => i);
+  const root = (i: number): number => (parent[i] === i ? i : (parent[i] = root(parent[i]!)));
+  const tree: number[][] = vertices.map(() => []);
+  for (const [i, j] of edges) {
+    const [a, b] = [root(i), root(j)];
+    if (a === b) continue;
+    parent[a] = b;
+    tree[i]!.push(j);
+    tree[j]!.push(i);
+  }
+  // Rerooting: `down` the highest level in a vertex's subtree, `up` the highest outside it.
+  const down = lv.slice(),
+    up = vertices.map(() => -Infinity),
+    seen = new Uint8Array(n),
+    order: number[] = [],
+    from = new Int32Array(n).fill(-1);
+  for (let s = 0; s < n; s++) {
+    if (seen[s]) continue;
+    seen[s] = 1;
+    const stack = [s];
+    while (stack.length) {
+      const v = stack.pop()!;
+      order.push(v);
+      for (const w of tree[v]!)
+        if (!seen[w]) {
+          seen[w] = 1;
+          from[w] = v;
+          stack.push(w);
+        }
+    }
+  }
+  for (let k = order.length - 1; k >= 0; k--) {
+    const v = order[k]!;
+    if (from[v]! >= 0) down[from[v]!] = Math.max(down[from[v]!]!, down[v]!);
+  }
+  const result = new Map<number, number>();
+  for (const v of order) {
+    // The highest levels of the branches around v: its children's subtrees and the rest.
+    let first = up[v]!,
+      second = -Infinity;
+    for (const w of tree[v]!) {
+      if (w === from[v]) continue;
+      const d = down[w]!;
+      if (d > first) [first, second] = [d, first];
+      else if (d > second) second = d;
+    }
+    const f = Math.max(lv[v]!, second);
+    if (f > -Infinity) result.set(vertices[v]!, f);
+    // A child's outside: v itself, v's outside and its siblings' subtrees.
+    for (const w of tree[v]!) {
+      if (w === from[v]) continue;
+      const sibling = down[w] === first ? second : first;
+      up[w] = Math.max(lv[v]!, sibling);
+    }
+  }
+  return result;
+}
+
+/** TASK-518: open water at a point, as the 3D view draws it: its level below the bank and the
+ * clearance a bridge leaves over it. */
+export interface WaterUnder {
+  levelM: number;
+  clearanceM: number;
+}
+
+/**
+ * TASK-518: the water under a point. The water bodies are TASK-488's (areas and waterway ribbons
+ * united, islands left out), at their level, or at the bank where the view keeps the water at ground
+ * level. On `terrain` the level is the drawn water's (`terrainWater`) above the ground there, so a
+ * bridge clears the water wherever it lies; a bank path keeps to the ground. The clearance is that
+ * of the nearest waterway line in the body (`navigationClearanceM`); a body no waterway runs
+ * through (a dock, a lake) takes a small craft's.
+ */
+export function waterUnder(
+  features: readonly ContextFeature[],
+  lowered: boolean,
+  terrain?: Terrain,
+) {
+  const onTerrain = terrain && terrainWater(features, terrain);
+  const lines = features.filter(
+    (f): f is Extract<ContextFeature, { kind: 'line' }> =>
+      f.kind === 'line' && f.class === 'waterway',
+  );
+  // Each line's box, so a body tests only the lines that reach it.
+  const boxes = lines.map((w) => {
+    let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of w.line)
+      [x0, y0, x1, y1] = [
+        Math.min(x0, p.x),
+        Math.min(y0, p.y),
+        Math.max(x1, p.x),
+        Math.max(y1, p.y),
+      ];
+    return { x0, y0, x1, y1 };
+  });
+  // TASK-523: on the full square this ran to 10 GB of garbage in the 3D build (a copy of the ring
+  // for every line tested, the crossing list, a nearest-point result per lookup); the rings are
+  // closed once and searched through prepared, allocation-free tests, with the same answers.
+  const away = new Map<readonly Vec2[], (p: Vec2) => number>();
+  const awayFrom = (line: readonly Vec2[]) =>
+    away.get(line) ?? away.set(line, polylineAway(line)).get(line)!;
+  const bodies = waterLevels(features).map((l) => {
+    const ring = [...l.ring, l.ring[0]!];
+    const inside = preparePolygon(ring);
+    const crosses = polylineCrosser(ring);
+    const holes = (l.holes ?? []).map((h) => [...h, h[0]!]);
+    return {
+      ...l,
+      inside,
+      islands: holes.map((h) => preparePolygon(h)),
+      ringAway: polylineAway(ring),
+      holeAway: holes.map((h) => polylineAway(h)),
+      lines: lines.filter(
+        (w, i) =>
+          boxes[i]!.x1 >= l.minX &&
+          boxes[i]!.x0 <= l.maxX &&
+          boxes[i]!.y1 >= l.minY &&
+          boxes[i]!.y0 <= l.maxY &&
+          (w.line.some((p) => inside(p)) || crosses(w.line)),
+      ),
+    };
+  });
+  const index = new Flatbush(Math.max(1, bodies.length));
+  for (const b of bodies) index.add(b.minX, b.minY, b.maxX, b.maxY);
+  if (!bodies.length) index.add(0, 0, 0, 0);
+  index.finish();
+  const at = (p: Vec2): WaterUnder | undefined => {
+    if (!bodies.length) return undefined;
+    for (const i of index.search(p.x, p.y, p.x, p.y)) {
+      const b = bodies[i]!;
+      if (!b.inside(p) || b.islands.some((island) => island(p))) continue;
+      let clearanceM = smallCraftClearanceM,
+        nearest = Infinity;
+      for (const w of b.lines) {
+        const awayM = awayFrom(w.line)(p);
+        if (awayM < nearest) {
+          nearest = awayM;
+          clearanceM = navigationClearanceM(w);
+        }
+      }
+      return {
+        levelM: onTerrain
+          ? (onTerrain.levelAt(p) ?? terrain.groundAt(p.x, p.y)) - terrain.groundAt(p.x, p.y)
+          : lowered
+            ? b.y
+            : 0,
+        clearanceM,
+      };
+    }
+    return undefined;
+  };
+  /** Whether a box meets a water body's extent. */
+  const near = (x0: number, y0: number, x1: number, y1: number) =>
+    bodies.length > 0 && index.search(x0, y0, x1, y1).length > 0;
+  /** TASK-519: the water body nearest a point within `reach` of its drawn edge (0 inside it, an
+   * island being land): its level, the distance and its mean width. */
+  const beside = (p: Vec2, reach: number) => {
+    let best: { levelM: number; awayM: number; widthM: number } | undefined;
+    for (const i of index.search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
+      const b = bodies[i];
+      if (!b) continue;
+      const island = b.islands.findIndex((inside) => inside(p));
+      const awayM =
+        island < 0 && b.inside(p) ? 0 : (island >= 0 ? b.holeAway[island]! : b.ringAway)(p);
+      if (awayM <= reach && awayM < (best?.awayM ?? Infinity))
+        best = { levelM: lowered ? b.y : 0, awayM, widthM: b.widthM ?? 0 };
+    }
+    return best;
+  };
+  return { at, near, beside };
+}
+export type WaterLookup = ReturnType<typeof waterUnder>;
+
+/**
+ * TASK-515, TASK-518: the vertical profile of every bridge over open water, road and footbridge
+ * alike, in 3D. Render only: `network/heights.ts`, which the simulation reads to tell levels apart,
+ * keeps the grade profile, and so do the archives and traffic.
+ *
+ * A bridge is the raised stretch of a way (its grade profile above the ground) that passes over open
+ * water, with every raised way it joins through continuation nodes and raised junctions: one
+ * connected structure, ending where it lands on the ground or meets a pin (`LiftPin`: the end of a
+ * mapped way, a ground junction, a stop, an entrance, rail on or over it, a road or footbridge over
+ * it, a tunnel; on a footbridge also a stair landing or any walk junction; `structureM` from the
+ * water, a long viaduct), which keeps its height.
+ *
+ * 1. What it clears. Every point of the structure needs its deck's underside (`roadDeckM` under a
+ *    road, `footbridgeSize.deckM` less the paving under a footbridge) over each obstacle under it:
+ *    open water by its clearance over the water's surface (`waterUnder`, `soffitM`), and where the
+ *    way crosses them (not where it runs beside them) a road at a lower grade by
+ *    `railGrade.roadClearanceM` over its surface and track at grade by `railGrade.trackClearanceM`
+ *    (its overhead line).
+ * 2. One deck. Between any two points of the structure with a need, or a pin on the deck, the deck
+ *    is no lower than the lower of the two (no sag between two raised points): the upper envelope
+ *    (`upperEnvelope`), along ways that run on through their nodes.
+ * 3. Ramps. From the deck the surface falls at the permitted grade (`roadRampGrade`, `footwayRampGrade`
+ *    for footbridges and for roads with footways beside them, as TASK-515) to the ground, onto the
+ *    approaches when it has to (it is never lowered outside the structure); a pin caps it at the
+ *    steepest grade that still clears everything, and only then is it steeper than permitted
+ *    (`steepBy`); past `wallGrade` that would be a wall, and the structure keeps its grade profile
+ *    (`heldBy`), with the footways beside it. Kinks are rounded over `roundM` either side, never
+ *    below what it clears or steeper than the ramps.
+ *
+ * Inside the structure the surface starts from the ground, so a deck higher than its obstacles ask
+ * (a layer's 5 m over a river already below its bank) comes down, and one too low over a road under
+ * it goes up. The footways mapped beside a road bridge (TASK-515's grouping: within `sidewalkM` of the
+ * carriageway's edge, over the same water) stand at least as high as the road abreast, so road and
+ * footways stay one deck. Mutates `roads` (their `lift`, the whole new profile), `nodes` and `walks`
+ * (footbridge links' profiles, sampled as a road's).
+ */
+export function profileBridges(
   city: CompiledCity,
   features: readonly ContextFeature[],
+  { at: water, near: nearWater }: WaterLookup,
   roads: RoadHeight[],
   nodes: number[],
   walks: (Float64Array | undefined)[] = [],
+  spans?: BridgeSpans,
 ): WaterwayCrossing[] {
   const waterways = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
       f.kind === 'line' && f.class === 'waterway',
   );
-  if (!waterways.length || !city.roads.some((r) => r.grade >= 1)) return [];
+  const links = city.walk.links;
+  const liftable = (l: CWalkLink) => l.kind !== 'steps' && isFootbridge(city, l);
+  const candidates = [
+    ...city.roads.filter((r) => r.grade >= 1).map((r) => r.idx),
+    ...links.filter((l) => l.layer >= 1 && liftable(l)).map((l) => city.roads.length + l.idx),
+  ];
+  if (!candidates.length || !nearWater(-Infinity, -Infinity, Infinity, Infinity)) return [];
   const box = (line: readonly Vec2[]) =>
     [
       Math.min(...line.map((p) => p.x)),
@@ -476,18 +1641,20 @@ export function raiseOverWaterways(
       Math.max(...line.map((p) => p.x)),
       Math.max(...line.map((p) => p.y)),
     ] as const;
-  const roadIndex = new Flatbush(city.roads.length);
-  for (const r of city.roads) roadIndex.add(...box(r.reference));
+  const roadIndex = new Flatbush(Math.max(1, city.roads.length));
+  // By the paved surface, which holds the reference line.
+  for (const r of city.roads)
+    roadIndex.add(...box(r.surface.length ? [...r.surface, ...r.reference] : r.reference));
+  if (!city.roads.length) roadIndex.add(0, 0, 0, 0);
   roadIndex.finish();
-  const links = city.walk.links;
   const walkIndex = new Flatbush(Math.max(1, links.length));
   for (const l of links) walkIndex.add(...box(l.line));
   if (!links.length) walkIndex.add(0, 0, 0, 0);
   walkIndex.finish();
   const widthOf = (r: CRoad) => r.lanes.reduce((sum, l) => sum + city.lanes[l]!.widthM, 0);
   const levels = walkLevels(city);
-  // The walk ways a raised deck can carry: footbridges, not their stairs.
-  const liftable = (l: CWalkLink) => l.kind !== 'steps' && isFootbridge(city, l);
+  const walkDeckM = footbridgeSize.deckM - 0.14;
+  const eps = 0.05;
 
   // Ways are elements: road i is element i, walk link j element `R + j`.
   const R = city.roads.length;
@@ -506,7 +1673,9 @@ export function raiseOverWaterways(
     walkNodeOf = new Map<number, number>();
   const base: number[] = nodes.slice(),
     pins: (LiftPin | undefined)[] = [],
-    owner: number[] = nodes.map(() => -1);
+    owner: number[] = nodes.map(() => -1),
+    pos: Vec2[] = city.nodes.map((n) => n.pos),
+    layerOf: number[] = city.nodes.map((n) => n.grade);
   const at: number[][] = city.nodes.map(() => []);
   for (const r of city.roads) {
     at[r.from]!.push(r.idx);
@@ -527,21 +1696,24 @@ export function raiseOverWaterways(
             : undefined,
     );
   }
-  // A walk node carries a lift on when it joins exactly two ways that can take one.
+  // A walk node carries the deck on when it joins exactly two ways that can take one; any other
+  // (a stair landing, a junction of walks, an end) holds it.
   const vertexOfWalkNode = (n: number) => {
     let v = walkVertex.get(n);
     if (v !== undefined) return v;
     const node = city.walk.nodes[n]!;
-    const liftableLinks = node.links.filter((i) => liftable(links[i]!)).length;
+    const liftableLinks = node.links.filter((i) => liftable(links[i]!));
     v = base.length;
-    base.push(levels[n]! * 5);
+    base.push(spans?.walkNodeBase[n] ?? levels[n]! * 5);
     owner.push(-1);
+    pos.push(node.pos);
+    layerOf.push(Math.max(0, ...liftableLinks.map((i) => links[i]!.layer)));
     pins.push(
       node.layer < 0
         ? 'tunnel'
         : node.links.length < 2
           ? 'end'
-          : node.links.length > 2 || liftableLinks < 2
+          : node.links.length > 2 || liftableLinks.length < 2
             ? 'junction'
             : undefined,
     );
@@ -568,7 +1740,7 @@ export function raiseOverWaterways(
       });
     }
     const l = links[e - R]!;
-    const profile = {
+    const profile = spans?.walkProfiles[l.idx] ?? {
       lengthM: l.lengthM,
       fromM: levels[l.from]! * 5,
       toM: levels[l.to]! * 5,
@@ -586,8 +1758,241 @@ export function raiseOverWaterways(
     });
   };
 
-  // Each road crossing's station span on the deck (the waterway's drawn width, along the road),
-  // and its footways' spans on theirs.
+  let tracks: Flatbush | undefined, segments: [Vec2, Vec2][], ground: boolean[];
+  const railNear = (p: Vec2, reach: number, atGrade = false) => {
+    if (!tracks) {
+      const open = (city.rail?.tracks ?? []).filter((t) => trackGrade(t) !== 'tunnel');
+      segments = open.flatMap((t) => t.line.slice(1).map((q, i): [Vec2, Vec2] => [t.line[i]!, q]));
+      ground = open.flatMap((t) => t.line.slice(1).map(() => trackGrade(t) === 'ground'));
+      tracks = new Flatbush(Math.max(1, segments.length));
+      for (const [a, b] of segments) tracks.add(...box([a, b]));
+      if (!segments.length) tracks.add(0, 0, 0, 0);
+      tracks.finish();
+    }
+    return tracks
+      .search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)
+      .some(
+        (i) =>
+          i < segments.length &&
+          (!atGrade || ground[i]) &&
+          segmentDistance(p, ...segments[i]!) < reach,
+      );
+  };
+  const sampled: { first: number; count: number; step: number }[] = [];
+  const sample = (e: number) => {
+    if (sampled[e]) return sampled[e]!;
+    const w = way(e),
+      r = w.road;
+    const count = Math.max(1, Math.ceil(w.lengthM / liftStepM)),
+      step = w.lengthM / count;
+    const entry = { first: base.length - 1, count, step };
+    sampled[e] = entry;
+    // Station spans that hold the way: stops and places' entrances on a road, and other roads or
+    // footbridges over it.
+    const spans: [number, number, LiftPin][] = [];
+    if (r) {
+      for (const stop of city.transit?.stops ?? [])
+        if (stop.lane >= 0 && city.lanes[stop.lane]!.road === r.idx && stop.pos) {
+          const s = roadStation(r, stop.pos);
+          spans.push([s - STOP_BACK_M, s, 'stop']);
+        }
+      for (const lane of r.lanes)
+        for (const c of city.lanes[lane]!.connectors) {
+          const l = city.lanes[lane]!;
+          const s = roadStation(
+            r,
+            pointAtDistance(l.polyline, l.cumulative, city.connectors[c]!.positionM),
+          );
+          spans.push([s - 3, s + 3, 'entrance']);
+        }
+    }
+    const ends = r ? [r.from, r.to].map((n) => city.nodes[n]!.pos) : [];
+    const over = (line: readonly Vec2[], half: number, pin: LiftPin) => {
+      for (const hit of polylineCrossings(w.line, line)) {
+        // A road that only meets this one at a shared node passes no higher over it.
+        if (ends.some((p) => Math.hypot(hit.point.x - p.x, hit.point.y - p.y) < 1)) continue;
+        const s = hit.alongA - w.start;
+        spans.push([s - half, s + half, pin]);
+      }
+    };
+    for (const i of roadIndex.search(...box(w.line))) {
+      const o = city.roads[i]!;
+      if (o.grade > w.layer) over(o.reference, widthOf(o) / 2 + 2, 'overpass');
+    }
+    for (const j of walkIndex.search(...box(w.line))) {
+      const l = links[j];
+      if (l && R + j !== e && l.layer > w.layer && isFootbridge(city, l))
+        over(l.line, l.widthM / 2 + 2, 'footbridge');
+    }
+    const reach = w.width + 1,
+      cumulative = cumulativeLengths(w.line);
+    for (let i = 1; i < count; i++) {
+      const s = i * step;
+      const p = pointAtDistance(w.line, cumulative, s + w.start);
+      base.push(w.base(s));
+      owner.push(e);
+      pos.push(p);
+      layerOf.push(w.layer);
+      pins.push(
+        w.layer < 0
+          ? 'tunnel'
+          : (spans.find(([a, b]) => a <= s && s <= b)?.[2] ??
+              (r && railNear(p, reach) ? 'rail' : undefined)),
+      );
+    }
+    return entry;
+  };
+  const vertex = (e: number, i: number) => {
+    const { first, count } = sample(e);
+    return i <= 0 ? way(e).from : i >= count ? way(e).to : first + i;
+  };
+  const isWalk = (v: number) => walkNodeOf.has(v) || owner[v]! >= R;
+  /** The vertices next to `v` along its ways, with the distance to each. */
+  const neighbors = (v: number, visit: (w: number, lengthM: number) => void) => {
+    const walkNode = walkNodeOf.get(v);
+    const ats =
+      v < nodes.length
+        ? at[v]!
+        : walkNode !== undefined
+          ? city.walk.nodes[walkNode]!.links.filter((j) => liftable(links[j]!)).map((j) => R + j)
+          : [owner[v]!];
+    for (const e of ats) {
+      const { first, count, step } = sample(e);
+      const i = v === way(e).from ? 0 : v === way(e).to ? count : v - first;
+      if (i > 0) visit(vertex(e, i - 1), step);
+      if (i < count) visit(vertex(e, i + 1), step);
+    }
+  };
+  // A raised junction on a road bridge is part of the bridge; any other pin holds its height.
+  const far = new Set<number>();
+  const holds = (v: number) =>
+    far.has(v) || (!!pins[v] && !(pins[v] === 'junction' && v < nodes.length && base[v]! > eps));
+  const pinOf = (v: number): LiftPin => (far.has(v) ? 'viaduct' : pins[v]!);
+
+  // 1. What each point clears: water, and where the way crosses them (not where it runs beside
+  // them) roads at a lower grade and track at grade.
+  const crossed: { from: number; to: number; road?: CRoad }[][] = [];
+  const crossedBy = (e: number) => {
+    if (crossed[e]) return crossed[e]!;
+    const w = way(e),
+      spans: { from: number; to: number; road?: CRoad }[] = [];
+    const ends = w.road ? [w.road.from, w.road.to].map((n) => city.nodes[n]!.pos) : [];
+    const cumulative = cumulativeLengths(w.line);
+    const add = (line: readonly Vec2[], halfM: number, road?: CRoad) => {
+      for (const hit of polylineCrossings(w.line, line)) {
+        if (ends.some((q) => Math.hypot(hit.point.x - q.x, hit.point.y - q.y) < 1)) continue;
+        const u = headingAtDistance(w.line, cumulative, hit.alongA);
+        const v = headingAtDistance(line, cumulativeLengths(line), hit.alongB);
+        const half = halfM / Math.max(0.3, Math.abs(Math.sin(u - v)));
+        // Over a road, to the edges of its paved surface where the way crosses them.
+        const edges = road?.surface.length
+          ? polylineCrossings(w.line, [...road.surface, road.surface[0]!]).map(
+              (e) => e.alongA - hit.alongA,
+            )
+          : [];
+        const before = Math.max(...edges.filter((d) => d < 0)),
+          after = Math.min(...edges.filter((d) => d > 0));
+        const from = (Number.isFinite(before) ? Math.min(-half, before) : -half) - 0.5,
+          to = (Number.isFinite(after) ? Math.max(half, after) : half) + 0.5;
+        const at = hit.alongA - w.start;
+        spans.push({ from: at + from, to: at + to, ...(road && { road }) });
+      }
+    };
+    for (const i of roadIndex.search(...box(w.line))) {
+      const o = city.roads[i];
+      if (o && o.grade < w.layer) add(o.reference, widthOf(o) / 2, o);
+    }
+    railNear(w.line[0]!, 0);
+    for (const i of tracks!.search(...box(w.line)))
+      if (i < segments.length && ground[i]) add(segments[i]!, 1.6);
+    return (crossed[e] = spans);
+  };
+  /** Water under a vertex, or under half the way to the next one (a stream narrower than the
+   * samples' spacing is still cleared over its whole width). */
+  const wetAt = (v: number) => {
+    const p = pos[v]!;
+    let wet = water(p);
+    if (!wet)
+      neighbors(v, (w) => {
+        wet ??= water({ x: (p.x + pos[w]!.x) / 2, y: (p.y + pos[w]!.y) / 2 });
+      });
+    return wet;
+  };
+  /** On the first sample past the water's drawn edge, the water next to it: the deck holds the
+   * clearance across the edge between two samples. */
+  const pastEdge = (v: number) => {
+    let wet: WaterUnder | undefined;
+    if (owner[v]! >= 0)
+      neighbors(v, (w) => {
+        wet ??= water(pos[w]!);
+      });
+    return wet;
+  };
+  // What a vertex must clear, split: the water under it (and track), the water's edge beside it,
+  // and the roads beneath it. The last two give way past a wall.
+  const needs = new Map<number, number>(),
+    waterNeeds = new Map<number, number>(),
+    edgeNeeds = new Map<number, number>(),
+    roadNeeds = new Map<number, number>();
+  /** On terrain, a vertex's span (`bridgeSpans`), from which its height is measured, where it has
+   * one; what it clears is measured from the ground under it. */
+  const spanAt = (v: number): number | undefined => {
+    if (!spans) return undefined;
+    if (v < nodes.length) return spans.nodes[v];
+    const n = walkNodeOf.get(v);
+    if (n !== undefined) return spans.walkNodes[n];
+    const e = owner[v]!,
+      { first, step } = sample(e);
+    return e < R ? spans.roads[e]?.((v - first) * step) : spans.walks[e - R]?.((v - first) * step);
+  };
+  /** How far the span lies above the ground under the vertex. */
+  const depth = (v: number) => {
+    const span = spanAt(v);
+    return span === undefined ? 0 : span - spans!.terrain.groundAt(pos[v]!.x, pos[v]!.y);
+  };
+  const need = (v: number) => {
+    let n = needs.get(v);
+    if (n !== undefined) return n;
+    n = -Infinity;
+    let overRoad = -Infinity;
+    const L = layerOf[v]!,
+      p = pos[v]!;
+    if (L >= 1) {
+      const deck = isWalk(v) ? walkDeckM : roadDeckM;
+      const wet = wetAt(v);
+      if (wet) n = soffitM(wet.levelM, wet.clearanceM) + deck;
+      else {
+        const edge = pastEdge(v);
+        if (edge) edgeNeeds.set(v, soffitM(edge.levelM, edge.clearanceM) + deck - depth(v));
+      }
+      const e = owner[v]!;
+      if (e >= 0) {
+        const { first, step } = sample(e);
+        const s = (v - first) * step;
+        for (const span of crossedBy(e))
+          if (span.from <= s && s <= span.to) {
+            if (span.road)
+              overRoad = Math.max(
+                overRoad,
+                roadSurfaceAt(span.road, roads[span.road.idx]!, p) +
+                  railGrade.roadClearanceM +
+                  deck,
+              );
+            else n = Math.max(n, railGrade.trackClearanceM + deck);
+          }
+      }
+      if (spans) {
+        n -= depth(v);
+        overRoad -= depth(v);
+      }
+    }
+    waterNeeds.set(v, n);
+    roadNeeds.set(v, overRoad);
+    needs.set(v, (n = Math.max(n, overRoad)));
+    return n;
+  };
+
+  // The road crossings, reported as TASK-515 did, and the footways beside them.
   interface Span {
     way: number;
     s: number;
@@ -647,12 +2052,17 @@ export function raiseOverWaterways(
             });
           }
         }
+        const wet = water(hit.point);
+        const span = spans?.roads[r.idx]?.(s);
         crossings.push({
           way: r.idx,
           s,
           from: Math.max(0, s - half),
           to: Math.min(lengthM, s + half),
-          needM: navigationClearanceM(w) + roadDeckM,
+          needM:
+            soffitM(wet?.levelM ?? 0, navigationClearanceM(w)) +
+            roadDeckM -
+            (span === undefined ? 0 : span - spans!.terrain.groundAt(hit.point.x, hit.point.y)),
           footways,
           waterway: k,
           point: hit.point,
@@ -661,7 +2071,6 @@ export function raiseOverWaterways(
       }
     }
   }
-  if (!crossings.length) return [];
   // Bridges: a road, the other carriageways beside it over the same water (`carriagewayGapM`) and
   // the footways beside any of them.
   const group = new Map<number, number>();
@@ -684,255 +2093,1282 @@ export function raiseOverWaterways(
       const gap = pointInPolygon(a.point, ring) ? 0 : nearestOnPolyline(ring, a.point).away;
       if (Math.abs(Math.sin(a.u - b.u)) <= besideSin && gap <= carriagewayGapM) join(a.way, b.way);
     }
-  const members = new Map<number, number>();
-  for (const c of crossings)
-    for (const e of [c.way, ...c.footways.map((f) => f.way)]) members.set(e, find(e));
-  const size = new Map<number, number>();
-  for (const g of members.values()) size.set(g, (size.get(g) ?? 0) + 1);
   const carried = new Set(crossings.flatMap((c) => (c.footways.length ? [find(c.way)] : [])));
-  // A road bridge with footways ramps at theirs, on its approaches too: the cone from its spans
-  // keeps that grade.
-  const gradeOf = (e: number, footway: boolean) => {
-    const r = e < R ? city.roads[e]! : undefined;
-    if (!r) return footwayRampGrade;
-    return footway ? Math.min(footwayRampGrade, roadRampGrade(r)) : roadRampGrade(r);
-  };
+  const besideRoads = new Map<number, number[]>();
+  for (const c of crossings)
+    for (const f of c.footways)
+      for (const r of crossings)
+        if (find(r.way) === find(c.way) && !besideRoads.get(f.way)?.includes(r.way))
+          besideRoads.set(f.way, [...(besideRoads.get(f.way) ?? []), r.way]);
 
-  let tracks: Flatbush | undefined, segments: [Vec2, Vec2][];
-  const railOn = (p: Vec2, reach: number) => {
-    if (!tracks) {
-      segments = (city.rail?.tracks ?? [])
-        .filter((t) => trackGrade(t) !== 'tunnel')
-        .flatMap((t) => t.line.slice(1).map((q, i): [Vec2, Vec2] => [t.line[i]!, q]));
-      tracks = new Flatbush(Math.max(1, segments.length));
-      for (const [a, b] of segments) tracks.add(...box([a, b]));
-      if (!segments.length) tracks.add(0, 0, 0, 0);
-      tracks.finish();
-    }
-    return tracks
-      .search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)
-      .some((i) => i < segments.length && segmentDistance(p, ...segments[i]!) < reach);
-  };
-  const sampled: { first: number; count: number; step: number }[] = [];
-  const sample = (e: number) => {
-    if (sampled[e]) return sampled[e]!;
-    const w = way(e),
-      r = w.road;
-    const count = Math.max(1, Math.ceil(w.lengthM / liftStepM)),
-      step = w.lengthM / count;
-    const entry = { first: base.length - 1, count, step };
-    sampled[e] = entry;
-    // Station spans that hold the way: stops and places' entrances on a road, and other roads or
-    // footbridges over it.
-    const spans: [number, number, LiftPin][] = [];
-    if (r) {
-      for (const stop of city.transit?.stops ?? [])
-        if (stop.lane >= 0 && city.lanes[stop.lane]!.road === r.idx && stop.pos) {
-          const s = roadStation(r, stop.pos);
-          spans.push([s - STOP_BACK_M, s, 'stop']);
-        }
-      for (const lane of r.lanes)
-        for (const c of city.lanes[lane]!.connectors) {
-          const l = city.lanes[lane]!;
-          const s = roadStation(
-            r,
-            pointAtDistance(l.polyline, l.cumulative, city.connectors[c]!.positionM),
-          );
-          spans.push([s - 3, s + 3, 'entrance']);
-        }
-    }
-    const ends = r ? [r.from, r.to].map((n) => city.nodes[n]!.pos) : [];
-    const over = (line: readonly Vec2[], half: number, pin: LiftPin) => {
-      for (const hit of polylineCrossings(w.line, line)) {
-        // A road that only meets this one at a shared node passes no higher over it.
-        if (ends.some((p) => Math.hypot(hit.point.x - p.x, hit.point.y - p.y) < 1)) continue;
-        const s = hit.alongA - w.start;
-        spans.push([s - half, s + half, pin]);
-      }
-    };
-    for (const i of roadIndex.search(...box(w.line))) {
-      const o = city.roads[i]!;
-      if (o.grade > w.layer) over(o.reference, widthOf(o) / 2 + 2, 'overpass');
-    }
-    for (const j of walkIndex.search(...box(w.line))) {
-      const l = links[j];
-      if (l && R + j !== e && l.layer > w.layer && isFootbridge(city, l))
-        over(l.line, l.widthM / 2 + 2, 'footbridge');
-    }
-    const reach = w.width + 1,
-      cumulative = cumulativeLengths(w.line);
+  // 2. The structures: from each point over water, the vertices of bridge ways and the raised ones
+  // reachable without crossing a pin or landing on the ground.
+  const seeds: number[] = [];
+  for (const e of candidates) {
+    if (!nearWater(...box(way(e).line))) continue;
+    const { count } = sample(e);
     for (let i = 1; i < count; i++) {
-      const s = i * step;
-      const p = pointAtDistance(w.line, cumulative, s + w.start);
-      base.push(w.base(s));
-      owner.push(e);
-      pins.push(
-        w.layer < 0
-          ? 'tunnel'
-          : (spans.find(([a, b]) => a <= s && s <= b)?.[2] ??
-              (railOn(p, reach) ? 'rail' : undefined)),
-      );
+      const v = vertex(e, i);
+      if (!holds(v) && wetAt(v)) seeds.push(v);
     }
-    return entry;
-  };
-  const vertex = (e: number, i: number) => {
-    const { first, count } = sample(e);
-    return i <= 0 ? way(e).from : i >= count ? way(e).to : first + i;
-  };
-  const neighbors = (v: number, footway: boolean, visit: (w: number, cost: number) => void) => {
-    const walkNode = walkNodeOf.get(v);
-    const ats =
-      v < nodes.length
-        ? at[v]!
-        : walkNode !== undefined
-          ? city.walk.nodes[walkNode]!.links.filter((j) => liftable(links[j]!)).map((j) => R + j)
-          : [owner[v]!];
-    for (const e of ats) {
-      const { first, count, step } = sample(e);
-      const i = v === way(e).from ? 0 : v === way(e).to ? count : v - first;
-      const cost = step * gradeOf(e, footway);
-      if (i > 0) visit(vertex(e, i - 1), cost);
-      if (i < count) visit(vertex(e, i + 1), cost);
-    }
-  };
-  // A cone down the ramp grade from each source's height, stopped by the pins and by the grade
-  // profile; it keeps the highest value it reaches and returns the pins it meets.
+  }
+  // A vertex on a bridge way, or raised above the ground (a ramp, a raised junction), within
+  // `structureM` of the water along the structure; past that a long viaduct keeps its height.
+  // A node where a bridge way lands joins it too, so the carriageways of one bridge, joined there,
+  // are one structure.
+  const joins = (w: number) => !holds(w) && (base[w]! > eps || layerOf[w]! >= 1 || owner[w]! < 0);
+  const reached = new Map<number, number>();
   const heap = new MinHeap();
-  const cone = (sources: [number, number][], footway: boolean) => {
-    const top = new Map<number, number>(),
-      met = new Set<number>();
-    const reach = (v: number, h: number) => {
-      if (h <= (top.get(v) ?? -Infinity) || h < base[v]!) return;
-      if (pins[v]) return void met.add(v);
-      top.set(v, h);
-      heap.push(v, -h);
-    };
-    for (const [v, h] of sources) reach(v, h);
-    for (let v = heap.pop(); v !== undefined; v = heap.pop())
-      if (-heap.cost === top.get(v))
-        neighbors(v, footway, (w, cost) => reach(w, top.get(v)! - cost));
-    return { top, met };
+  for (const seed of seeds) {
+    reached.set(seed, 0);
+    heap.push(seed, 0);
+  }
+  for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    const dv = heap.cost;
+    if (dv !== reached.get(v) || dv > structureM) continue;
+    neighbors(v, (w, length) => {
+      if (!joins(w) || dv + length >= (reached.get(w) ?? Infinity)) return;
+      reached.set(w, dv + length);
+      heap.push(w, dv + length);
+    });
+  }
+  for (const [v, d] of reached) if (d > structureM) far.add(v);
+  const region = new Map<number, number>();
+  const regions: number[][] = [];
+  for (const seed of seeds) {
+    if (region.has(seed)) continue;
+    const id = regions.length,
+      members = [seed];
+    region.set(seed, id);
+    for (let k = 0; k < members.length; k++)
+      neighbors(members[k]!, (w) => {
+        if (region.has(w) || holds(w) || !reached.has(w)) return;
+        region.set(w, id);
+        members.push(w);
+      });
+    regions.push(members);
+  }
+
+  // 3. Each structure's profile. Roads first: their footways then stand at least as high abreast.
+  const height = new Map<number, number>();
+  /** Distances from `from` over the vertices `within` allows; pins are reached, not passed. */
+  const distances = (from: number, within: (v: number) => boolean) => {
+    const d = new Map<number, number>([[from, 0]]);
+    heap.push(from, 0);
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const dv = heap.cost;
+      if (dv !== d.get(v) || (v !== from && holds(v))) continue;
+      neighbors(v, (w, length) => {
+        if (!within(w) && !holds(w)) return;
+        const dw = dv + length;
+        if (dw < (d.get(w) ?? Infinity)) {
+          d.set(w, dw);
+          heap.push(w, dw);
+        }
+      });
+    }
+    return d;
   };
-  const vertices = (span: Span) => {
+  const roadAt = (r: CRoad, s: number) => {
+    const { count, step } = sample(r.idx);
+    const x = Math.max(0, Math.min(count, s / step)),
+      i = Math.min(count - 1, Math.floor(x));
+    const a = height.get(vertex(r.idx, i)) ?? base[vertex(r.idx, i)]!,
+      b = height.get(vertex(r.idx, i + 1)) ?? base[vertex(r.idx, i + 1)]!;
+    return a + (b - a) * (x - i);
+  };
+  /** Structures whose deck does not carry the water's edge out to the next sample. */
+  const noEdge = new Set<number>();
+  /** A structure's outcome: the pin that steepened its ramps most and that grade (when `steep`),
+   * whether it is held, and how much clearance over a road beneath it gave up past a wall. */
+  type Solved = {
+    pin: LiftPin;
+    grade: number;
+    steep: boolean;
+    held?: boolean;
+    cappedM: number;
+    cappedBy?: LiftPin;
+  };
+  const solve = (members: number[], id: number, limits?: Map<number, number>): Solved => {
+    const inside = new Set(members);
+    // Another structure's vertices are its own.
+    const other = (v: number) => region.has(v) && region.get(v) !== id;
+    const walk = isWalk(members[0]!);
+    const grade = walk
+      ? footwayRampGrade
+      : Math.min(
+          ...members.map((v) => {
+            const e = v < nodes.length ? at[v]![0]! : owner[v]!;
+            return carried.has(find(e)) ? footwayRampGrade : roadRampGrade(city.roads[e]!);
+          }),
+        );
+    const N = new Map<number, number>();
+    /** On terrain, what a footway needs to stand as high as the road bridge abreast of it: given
+     * up past a wall, as a road beneath is. */
+    const abreastNeeds = new Map<number, number>();
+    let cappedM = 0;
+    const edgeOf = (v: number) => (noEdge.has(id) ? -Infinity : (edgeNeeds.get(v) ?? -Infinity));
+    for (const v of members) {
+      let n = Math.max(need(v), edgeOf(v));
+      // Past a wall: a road beneath gives up its clearance down to what the pins allow, and the
+      // water's edge beside the deck is not carried out.
+      const limit = limits?.get(v);
+      if (limits && n > waterNeeds.get(v)!) {
+        const edge = edgeOf(v);
+        const road = Math.min(roadNeeds.get(v)!, limit ?? Infinity);
+        cappedM = Math.max(cappedM, roadNeeds.get(v)! - road);
+        n = Math.max(waterNeeds.get(v)!, road, edge <= (limit ?? Infinity) ? edge : -Infinity);
+      }
+      // A footway beside a road bridge stands at least as high as the road abreast of it; on
+      // terrain, from its span (`bridgeSpans`), and wherever it runs abreast of one.
+      if (walk && v >= nodes.length && !walkNodeOf.has(v)) {
+        for (const r of besideRoads.get(owner[v]!) ?? []) {
+          const road = city.roads[r]!;
+          const near = nearestOnPolyline(road.reference, pos[v]!);
+          const s = near.along - road.stations[0]!;
+          if (
+            s > 0 &&
+            s < roads[r]!.lengthM &&
+            near.away <= widthOf(road) / 2 + sidewalkM + way(owner[v]!).width
+          )
+            n = Math.max(
+              n,
+              spans
+                ? roadAt(road, s) +
+                    (spans.roads[r]?.(s) ?? spans.terrain.groundAt(pos[v]!.x, pos[v]!.y)) -
+                    (spanAt(v) ?? spans.terrain.groundAt(pos[v]!.x, pos[v]!.y))
+                : roadAt(road, s),
+            );
+        }
+        const l = city.walk.links[owner[v]! - R]!;
+        const along = (v - sample(owner[v]!).first) * sample(owner[v]!).step;
+        const abreast = spans?.beside(
+          pos[v]!,
+          l.widthM,
+          headingAtDistance(l.line, l.cumulative, along),
+        );
+        if (abreast) {
+          const h =
+            roadAt(city.roads[abreast.road]!, abreast.s) +
+            spans!.roads[abreast.road]!(abreast.s) -
+            (spanAt(v) ?? spans!.terrain.groundAt(pos[v]!.x, pos[v]!.y));
+          abreastNeeds.set(v, h);
+          n = Math.max(n, limits ? Math.min(h, limits.get(v) ?? Infinity) : h);
+        }
+      }
+      if (n > -Infinity) N.set(v, n);
+    }
+    // The raised points: the needs and the pins on the deck.
+    const raised = new Map(N);
+    for (const v of members)
+      neighbors(v, (w) => {
+        if (holds(w) && base[w]! > eps) raised.set(w, base[w]!);
+      });
+    // The upper envelope: a member between two raised points is no lower than the lower of the
+    // two. On a tree that is the second highest of the highest raised points in each branch
+    // around it. A node links the ways on either side of it that run on through it (meeting at
+    // more than 120 degrees), not those that turn back (two carriageways that meet at a bridge's
+    // end are not between each other); a structure with loops left is cut to a tree where its
+    // raised points are highest, so no loop is cut between two of them.
+    const isNode = (v: number) => owner[v]! < 0;
+    const links: [number, number][] = [];
+    const nodesIn: number[] = [];
+    for (const v of members) {
+      if (isNode(v)) {
+        nodesIn.push(v);
+        const around: number[] = [];
+        neighbors(v, (w) => {
+          if ((inside.has(w) || raised.has(w)) && !around.includes(w)) around.push(w);
+        });
+        const at = pos[v]!;
+        const unit = (w: number) => {
+          const dx = pos[w]!.x - at.x,
+            dy = pos[w]!.y - at.y,
+            d = Math.hypot(dx, dy) || 1;
+          return [dx / d, dy / d] as const;
+        };
+        for (let i = 0; i < around.length; i++)
+          for (let j = i + 1; j < around.length; j++) {
+            const [ax, ay] = unit(around[i]!),
+              [bx, by] = unit(around[j]!);
+            if (ax * bx + ay * by < -0.5) links.push([around[i]!, around[j]!]);
+          }
+        continue;
+      }
+      neighbors(v, (w) => {
+        if ((inside.has(w) && !isNode(w)) || (raised.has(w) && !inside.has(w))) links.push([v, w]);
+      });
+    }
+    const F = upperEnvelope(
+      [...members.filter((v) => !isNode(v)), ...[...raised.keys()].filter((v) => !inside.has(v))],
+      links,
+      raised,
+    );
+    // A node: the lower of the two sides it runs on through, the highest such pair.
+    for (const v of nodesIn) {
+      let f = raised.get(v) ?? -Infinity;
+      const around: number[] = [];
+      neighbors(v, (w) => {
+        if (!around.includes(w)) around.push(w);
+      });
+      for (let i = 0; i < around.length; i++)
+        for (let j = i + 1; j < around.length; j++) {
+          const a = around[i]!,
+            b = around[j]!;
+          const [ax, ay] = [pos[a]!.x - pos[v]!.x, pos[a]!.y - pos[v]!.y];
+          const [bx, by] = [pos[b]!.x - pos[v]!.x, pos[b]!.y - pos[v]!.y];
+          if (ax * bx + ay * by >= -0.5 * Math.hypot(ax, ay) * Math.hypot(bx, by)) continue;
+          f = Math.max(
+            f,
+            Math.min(
+              F.get(a) ?? raised.get(a) ?? -Infinity,
+              F.get(b) ?? raised.get(b) ?? -Infinity,
+            ),
+          );
+        }
+      if (f > -Infinity) F.set(v, f);
+    }
+    for (const v of [...F.keys()]) if (!inside.has(v)) F.delete(v);
+    // The floor: the ground inside the structure, the grade profile outside it.
+    const floor = (v: number) => (inside.has(v) ? 0 : base[v]!);
+    // Down the permitted grade from the deck, onto the approaches where the ramp still stands above
+    // them; pins are not passed.
+    const H = new Map<number, number>();
+    for (const v of members) H.set(v, Math.max(0, F.get(v) ?? -Infinity));
+    // The pins on the deck ramp down too, into the structure.
+    const pinned = new Map([...raised].filter(([v]) => !inside.has(v)));
+    for (const [v, h] of F) heap.push(v, -h);
+    for (const [v, h] of pinned) heap.push(v, -h);
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const h = -heap.cost;
+      if (h !== (H.get(v) ?? pinned.get(v))) continue;
+      neighbors(v, (w, length) => {
+        const down = h - length * grade;
+        if ((pinned.has(v) && !inside.has(w)) || other(w)) return;
+        if (holds(w) || down <= floor(w) || down <= (H.get(w) ?? -Infinity)) return;
+        H.set(w, down);
+        heap.push(w, -down);
+      });
+    }
+    // What must hold: the envelope inside, the grade profile on the approaches.
+    const must = (v: number) => (inside.has(v) ? Math.max(0, F.get(v) ?? 0) : base[v]!);
+    // The pins next to it cap the ramps: at the permitted grade, or as steep as clearing it asks.
+    const touched = (v: number) => H.has(v);
+    const pinsMet = new Set<number>();
+    for (const v of H.keys())
+      neighbors(v, (w) => {
+        if (holds(w)) pinsMet.add(w);
+      });
+    const cap = new Map<number, number>(),
+      wall = new Map<number, number>();
+    let steep: { pin: LiftPin; grade: number } | undefined;
+    for (const p of pinsMet) {
+      const d = distances(p, touched);
+      let g = grade;
+      for (const [v, dv] of d) if (v !== p && dv > 0) g = Math.max(g, (must(v) - base[p]!) / dv);
+      if (g > grade + 1e-9 && (!steep || g > steep.grade)) steep = { pin: pinOf(p), grade: g };
+      for (const [v, dv] of d)
+        if (v !== p) {
+          cap.set(v, Math.min(cap.get(v) ?? Infinity, base[p]! + g * dv));
+          wall.set(v, Math.min(wall.get(v) ?? Infinity, base[p]! + wallGrade * dv));
+        }
+    }
+    if (steep && steep.grade > wallGrade) {
+      if (limits) return { ...steep, held: true, steep: true, cappedM: 0 };
+      // Steeper than `wallGrade` a ramp is a wall. Where a road beneath asks for it, that road's
+      // clearance is given up down to what the pins allow at `wallGrade`, and the structure is
+      // solved again with one profile; where the water asks for it, the structure keeps its grade
+      // profile.
+      const overWall = members.some(
+        (v) =>
+          Math.max(roadNeeds.get(v) ?? -Infinity, edgeOf(v), abreastNeeds.get(v) ?? -Infinity) >
+          Math.max(waterNeeds.get(v) ?? -Infinity, wall.get(v) ?? Infinity) + 1e-9,
+      );
+      if (!limits && overWall) {
+        const again = solve(members, id, wall);
+        return again?.held ? again : { ...again!, cappedBy: steep.pin };
+      }
+      return { ...steep, held: true, steep: true, cappedM: 0 };
+    }
+    const solved = new Map<number, number>();
+    for (const [v, h] of H) solved.set(v, Math.min(h, cap.get(v) ?? Infinity));
+    // Round the kinks: each sample takes the mean over `roundM` either side along its way, no
+    // higher than the caps and no lower than what it must hold with the permitted grade down from
+    // it (so a rounded kink is never steeper than the ramps).
+    const owners = new Set([...solved.keys()].filter((v) => owner[v]! >= 0).map((v) => owner[v]!));
+    for (const e of owners) {
+      const { count, step } = sample(e);
+      const values = Array.from({ length: count + 1 }, (_, k) => {
+        const v = vertex(e, k);
+        return solved.get(v) ?? height.get(v) ?? base[v]!;
+      });
+      const floorAt = values.map((h, k) => {
+        const v = vertex(e, k);
+        return k > 0 && k < count && solved.has(v) ? must(v) : h;
+      });
+      for (let k = 1; k <= count; k++)
+        floorAt[k] = Math.max(floorAt[k]!, floorAt[k - 1]! - grade * step);
+      for (let k = count - 1; k >= 0; k--)
+        floorAt[k] = Math.max(floorAt[k]!, floorAt[k + 1]! - grade * step);
+      const reach = Math.max(1, Math.round(roundM / step));
+      // The samples re-made, and those within reach of them (the foot of a ramp on an approach).
+      const near = values.map(() => false);
+      for (let k = 1; k < count; k++)
+        if (solved.has(vertex(e, k)))
+          for (let j = Math.max(1, k - reach); j <= Math.min(count - 1, k + reach); j++)
+            near[j] = true;
+      for (let k = 1; k < count; k++) {
+        const v = vertex(e, k);
+        if (!near[k] || holds(v) || other(v)) continue;
+        const r = Math.min(reach, k, count - k);
+        let sum = 0;
+        for (let j = k - r; j <= k + r; j++) sum += values[j]!;
+        const h = Math.min(Math.max(sum / (2 * r + 1), floorAt[k]!), cap.get(v) ?? Infinity);
+        // An approach two structures ramp onto takes the higher.
+        height.set(v, inside.has(v) ? h : Math.max(h, height.get(v) ?? -Infinity));
+        writes[id]!.push(v);
+      }
+    }
+    for (const [v, h] of solved)
+      if (owner[v]! < 0) {
+        height.set(v, inside.has(v) ? h : Math.max(h, height.get(v) ?? -Infinity));
+        writes[id]!.push(v);
+      }
+    return { pin: steep?.pin ?? 'junction', grade: steep?.grade ?? grade, steep: !!steep, cappedM };
+  };
+  const writes = regions.map((): number[] => []);
+  const steepByRegion = regions.map(() => undefined as Solved | undefined);
+  // A road bridge and the footways beside it are one deck: where either is held, both are.
+  const beside = regions.map((members) => {
+    const roadsBeside = new Set(
+      members.flatMap((v) => (owner[v]! >= R ? (besideRoads.get(owner[v]!) ?? []) : [])),
+    );
+    const ids = new Set<number>();
+    for (const r of roadsBeside) {
+      const { count } = sample(r);
+      for (let k = 1; k < count; k++) {
+        const g = region.get(vertex(r, k));
+        if (g !== undefined) ids.add(g);
+      }
+    }
+    return [...ids];
+  });
+  const hold = (id: number, by: Solved) => {
+    for (const v of writes[id]!) height.delete(v);
+    writes[id] = [];
+    steepByRegion[id] = { ...by, held: true, cappedM: 0 };
+  };
+  const solveAll = () => {
+    height.clear();
+    writes.forEach((_, id) => (writes[id] = []));
+    for (const walkPass of [false, true]) {
+      // On terrain, a walk node a footbridge's deck holds at (a stair's landing, a junction of
+      // walks) abreast of a road bridge holds the road's height there, as the deck beside it does.
+      if (walkPass && spans)
+        for (const [n, v] of walkVertex) {
+          const abreast = pins[v] && spans.beside(city.walk.nodes[n]!.pos, 0);
+          if (!abreast || spans.walkNodes[n] === undefined) continue;
+          base[v] = spans.walkNodeBase[n] = Math.max(
+            spans.walkNodeBase[n] ?? base[v]!,
+            roadAt(city.roads[abreast.road]!, abreast.s) +
+              spans.roads[abreast.road]!(abreast.s) -
+              spans.walkNodes[n],
+          );
+        }
+      regions.forEach((members, id) => {
+        if (isWalk(members[0]!) === walkPass) steepByRegion[id] = solve(members, id);
+      });
+    }
+    for (let changed = true; changed;) {
+      changed = false;
+      beside.forEach((roadRegions, walk) => {
+        for (const road of roadRegions) {
+          const [a, b] = [steepByRegion[walk], steepByRegion[road]];
+          if (a?.held && !b?.held) hold(road, a);
+          else if (b?.held && !a?.held) hold(walk, b);
+          else continue;
+          changed = true;
+        }
+      });
+    }
+  };
+  solveAll();
+  // The water's edge carried out to the next sample gives way too where a structure, or the deck
+  // beside it, ended up held: those are solved again without it.
+  regions.forEach((_, id) => {
+    if (!steepByRegion[id]?.held) return;
+    noEdge.add(id);
+    for (const road of beside[id]!) noEdge.add(road);
+    beside.forEach((roadRegions, walk) => {
+      if (roadRegions.includes(id)) noEdge.add(walk);
+    });
+  });
+  if (noEdge.size) solveAll();
+
+  // The new profiles, sampled; a way's ends meet its nodes.
+  for (const [v, h] of height) if (v < nodes.length) nodes[v] = h;
+  sampled.forEach(({ count }, e) => {
+    const profile = Array.from({ length: count + 1 }, (_, i) => {
+      const v = vertex(e, i);
+      return height.get(v) ?? base[v]!;
+    });
+    if (profile.every((h, i) => Math.abs(h - base[vertex(e, i)]!) < 1e-6)) return;
+    if (e < R) roads[e]!.lift = Float64Array.from(profile);
+    else walks[e - R] = Float64Array.from(profile);
+  });
+  const spanVertices = (span: Span) => {
     const { step } = sample(span.way);
     const a = Math.round(span.from / step),
       b = Math.round(span.to / step);
     return Array.from({ length: b - a + 1 }, (_, i) => vertex(span.way, a + i));
   };
-  const spans = crossings.map((c) => ({
-    road: vertices(c),
-    footways: c.footways.map(vertices),
-    all: [c, ...c.footways].flatMap(vertices),
-  }));
-  // 1. The pins the sources meet. 2. The most each pin allows over that stretch: up the ramp grade
-  // from it, or along the grade profile where that is higher (a raised stretch leaves the profile
-  // at the ramp grade). 3. The sources as far as the pins allow them, down the ramp grade again,
-  // within what the pins allow (step 2) all along. Bridges with footways and without are solved
-  // apart, at their grades.
-  type Sources = (value: (v: number, h: number) => number) => [number, number][];
-  const solve = (sources: Sources, footway: boolean) => {
-    const wanted = cone(
-      sources((_, h) => h),
-      footway,
-    );
-    const allowed = new Map<number, { h: number; pin: LiftPin }>();
-    for (const v of wanted.met) {
-      allowed.set(v, { h: base[v]!, pin: pins[v]! });
-      heap.push(v, base[v]!);
-    }
-    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
-      const from = allowed.get(v)!;
-      if (heap.cost !== from.h) continue;
-      neighbors(v, footway, (w, cost) => {
-        const h = Math.max(base[w]!, from.h + cost);
-        if (!wanted.top.has(w) || h >= (allowed.get(w)?.h ?? Infinity)) return;
-        allowed.set(w, { h, pin: from.pin });
-        heap.push(w, h);
-      });
-    }
-    const { top } = cone(
-      sources((v, h) => (pins[v] ? base[v]! : Math.min(h, allowed.get(v)?.h ?? Infinity))),
-      footway,
-    );
-    const height = (v: number) =>
-      Math.max(base[v]!, Math.min(top.get(v) ?? -Infinity, allowed.get(v)?.h ?? Infinity));
-    return { height, allowed };
-  };
-  const withFootways = crossings.map((c) => carried.has(find(c.way)));
-  const over = (value: (v: number, h: number) => number, i: number) =>
-    spans[i]!.all.map((v): [number, number] => [v, value(v, crossings[i]!.needM)]);
-  const pass = (footway: boolean, pick: (i: number) => boolean, decks: number[] = []) =>
-    solve(
-      (value) => [
-        ...crossings.flatMap((_, i) =>
-          withFootways[i] === footway && pick(i) ? over(value, i) : [],
-        ),
-        ...decks.flatMap((e) =>
-          Array.from({ length: sample(e).count + 1 }, (_, k): [number, number] => {
-            const v = vertex(e, k);
-            return [v, value(v, base[v]!)];
-          }),
-        ),
-      ],
-      footway,
-    );
-  // First the clearances, to find what the pins allow. A deck they hold short is left as it is.
-  // One that clears is raised, and re-graded whole: its own crest (the grade profile's) falls away
-  // at the ramp grade as well. A bridge of more than one way (carriageways, footways) rises only if
-  // all of it clears, everywhere it crosses water.
-  const first = [pass(false, () => true), pass(true, () => true)];
-  const firstOf = (i: number) => first[withFootways[i] ? 1 : 0]!;
-  const clears = crossings.map((c, i) =>
-    spans[i]!.all.every((v) => firstOf(i).height(v) >= c.needM - 1e-6),
-  );
-  const held = new Set(
-    crossings.flatMap((c, i) => (size.get(find(c.way))! > 1 && !clears[i] ? [find(c.way)] : [])),
-  );
-  const rises = (i: number) =>
-    clears[i]! &&
-    !held.has(find(crossings[i]!.way)) &&
-    spans[i]!.all.some((v) => firstOf(i).height(v) > base[v]! + 1e-6);
-  const decks = (footway: boolean) => [
-    ...new Set(
-      crossings.flatMap((c, i) =>
-        withFootways[i] === footway && rises(i) ? [c.way, ...c.footways.map((f) => f.way)] : [],
-      ),
-    ),
-  ];
-  const last = [pass(false, rises, decks(false)), pass(true, rises, decks(true))];
-  const height = (v: number) => Math.max(last[0]!.height(v), last[1]!.height(v));
-  // The raised profiles, sampled; a way's ends meet its raised nodes.
-  for (let n = 0; n < nodes.length; n++) nodes[n] = height(n);
-  sampled.forEach(({ count }, e) => {
-    const lifted = Array.from({ length: count + 1 }, (_, i) => height(vertex(e, i)));
-    if (!lifted.some((h, i) => h > base[vertex(e, i)]!)) return;
-    if (e < R) roads[e]!.lift = Float64Array.from(lifted);
-    else walks[e - R] = Float64Array.from(lifted);
-  });
-  return crossings.map(({ way: road, s, needM, footways }, i): WaterwayCrossing => {
-    const short = spans[i]!.all.find((v) => firstOf(i).height(v) < needM - 1e-6);
-    const pin =
-      short !== undefined
-        ? (pins[short] ?? firstOf(i).allowed.get(short)?.pin)
-        : held.has(find(road))
-          ? crossings
-              .map((c, k) => (find(c.way) === find(road) && !clears[k] ? k : -1))
-              .filter((k) => k >= 0)
-              .map((k) => {
-                const v = spans[k]!.all.find(
-                  (x) => firstOf(k).height(x) < crossings[k]!.needM - 1e-6,
-                )!;
-                return pins[v] ?? firstOf(k).allowed.get(v)?.pin;
-              })[0]
-          : undefined;
+  return crossings.map(({ way: road, s, needM, footways, ...span }): WaterwayCrossing => {
+    const vs = spanVertices({ way: road, s, ...span });
+    const final = (v: number) => height.get(v) ?? base[v]!;
+    const short = vs.find((v) => final(v) < needM - 1e-6);
+    const ids = vs.map((v) => region.get(v)).filter((id) => id !== undefined);
+    const at = (id: number | undefined) => (id === undefined ? undefined : steepByRegion[id]);
+    const steep = ids.find((id) => at(id)?.held || at(id)?.steep);
+    const capped = at(ids.find((id) => (at(id)?.cappedM ?? 0) > 0));
     return {
       road,
       s,
       needM,
-      baseM: Math.min(...spans[i]!.road.map((v) => base[v]!)),
-      heightM: Math.min(...spans[i]!.road.map(height)),
+      baseM: Math.min(...vs.map((v) => base[v]!)),
+      heightM: Math.min(...vs.map(final)),
       footways: [...new Set(footways.map((f) => f.way - R))],
-      ...(pin !== undefined && { heldBy: pin }),
+      ...(short !== undefined && holds(short) && { heldBy: pinOf(short) }),
+      ...(capped && { cappedBy: capped.cappedBy ?? capped.pin, cappedM: capped.cappedM }),
+      ...(steep !== undefined &&
+        (steepByRegion[steep]!.held
+          ? { heldBy: steepByRegion[steep]!.pin, steepGrade: steepByRegion[steep]!.grade }
+          : { steepBy: steepByRegion[steep]!.pin, steepGrade: steepByRegion[steep]!.grade })),
     };
   });
+}
+
+/**
+ * TASK-519: the headroom a path needs under a structure, from its walking surface to the deck's
+ * underside. A shared foot and cycle path (`highway=path`, usually `bicycle=designated` beside a
+ * German river) needs ERA 2010's clear space for cycle traffic: 2.25 m of traffic space and 0.25 m
+ * of safety space, 2.5 m (checked through the Bavarian cycle-route guide that quotes it). A
+ * footway needs 2.3 m: the pedestrian headroom usually quoted from DMRB CD 143, just above the
+ * German guides' 2.25 m traffic space (CD 143's clause not checked against its text; see the
+ * TASK-519 findings).
+ */
+export const pathHeadroomM = (link: Pick<CWalkLink, 'kind'>) => (link.kind === 'path' ? 2.5 : 2.3);
+/** TASK-519: a path may dip only in the river's corridor: inside the drawn water body (on its
+ * bank) or within one water width W of its drawn edge (`bankBandM`), as a town river's berms beside
+ * its low-water channel, but at least the 5 m riparian strip of WHG section 38 (3) and at most the
+ * 14 m within which TASK-488 counts a road or a building as standing on the bank. */
+export const bankBandM = (widthM: number) => Math.min(14, Math.max(5, widthM));
+const paving = 0.14;
+/** TASK-519: the least headroom a dip must win under a deck to be drawn. A shallower cut does not
+ * change who fits under the deck (a cyclist's 2.25 m, a walker's 2.0 m) and reads as a defect in
+ * the bank, so the path stays at grade and the crossing is reported. */
+export const bankMinGainM = 0.3;
+
+/** What holds a bank path's height: the end of the mapped way, a walk junction with anything but
+ * another bank path (a sidewalk, a crossing, a footbridge), stairs, an entrance, a road or junction
+ * at grade it crosses, or a point outside the corridor (`bankBandM`). */
+export type BankPin = 'end' | 'junction' | 'stairs' | 'entrance' | 'road' | 'corridor';
+
+/** TASK-519: a path at grade passing under a deck with less headroom than it needs, before and
+ * after the dip. */
+export interface BankCrossing {
+  link: number;
+  /** The deck: a footbridge's walk link id or a road id. */
+  deck: string;
+  needM: number;
+  /** The least headroom under the deck at the path's grade, and with the dip. */
+  beforeM: number;
+  afterM: number;
+  /** Whether the path lies in the corridor under the deck. */
+  corridor: boolean;
+  /** Where the path cannot dip far enough: the pin that holds it, or the water bound. */
+  cappedBy?: BankPin | 'water';
+  /** The headroom a dip would have won, under `bankMinGainM`: the path stays at grade. */
+  shallowM?: number;
+  /** The path's lowest floor under the deck, and that above the water's drawn surface. */
+  floorM: number;
+  aboveWaterM?: number;
+}
+
+/**
+ * TASK-519: riverside paths dip under low decks, in 3D. A footway or path at grade (not stairs,
+ * not a sidewalk, crossing or footbridge) that passes under a footbridge's or a road's deck with
+ * less headroom than it needs (`pathHeadroomM`, from its paving to the deck's underside) gets its
+ * own profile, as a riverside path runs down by the water under a bridge:
+ *
+ * 1. Where. Only in the river's corridor (`bankBandM`); a path elsewhere under a low deck is only
+ *    reported.
+ * 2. How deep. Under the deck the path's floor is the deck's underside less the headroom, never
+ *    below the drawn water surface beside it plus `freeboardM` (TASK-518's freeboard of an untagged
+ *    river: the floating debris a soffit clears also stays off the path).
+ * 3. The profile. The dip holds its depth `roundM` past the deck and ramps up at 6%
+ *    (`footwayRampGrade`, DIN 18040), rounded by the mean over `roundM` either side as TASK-518's
+ *    crests are, never deeper than the deck asks carried up at the grade. The pins (`BankPin`) keep
+ *    the ground's height; one too near caps the dip at what the grade allows from it, as does the
+ *    water, and the shortfall is reported (`cappedBy`). A bank path joining the dip in the corridor
+ *    carries it at the grade, so paths meet at one height; any other link at a junction pins it.
+ * 4. Worth it. A dip that wins less than `bankMinGainM` under its deck is dropped (`shallowM`).
+ *
+ * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground),
+ * which the walk meshes and 3D walkers read. Returns every such crossing, dipped or not.
+ */
+export function profileBankPaths(
+  city: CompiledCity,
+  source: CityGeometry,
+  { beside }: WaterLookup,
+  roads: readonly RoadHeight[],
+  walks: (Float64Array | undefined)[],
+  spans?: BridgeSpans,
+): { crossings: BankCrossing[]; dipped: number[] } {
+  const links = city.walk.links,
+    walkNodes = city.walk.nodes;
+  const levels = walkLevels(city);
+  const eligible = (l: CWalkLink) =>
+    (l.kind === 'footway' || l.kind === 'path') &&
+    l.layer === 0 &&
+    !l.generated &&
+    l.road === undefined &&
+    l.node === undefined &&
+    levels[l.from] === 0 &&
+    levels[l.to] === 0 &&
+    !isFootbridge(city, l);
+  // The decks: footbridges (not stairs) and raised roads, with their surface above the ground.
+  interface Deck {
+    id: string;
+    line: readonly Vec2[];
+    widthM: number;
+    surface: (p: Vec2) => number;
+    underM: number;
+    ends: Vec2[];
+  }
+  const decks: Deck[] = [];
+  for (const l of links)
+    if (l.layer >= 1 && l.kind !== 'steps' && isFootbridge(city, l)) {
+      const profile: RoadHeight = {
+        ...(spans?.walkProfiles[l.idx] ?? {
+          lengthM: l.lengthM,
+          fromM: levels[l.from]! * 5,
+          toM: levels[l.to]! * 5,
+          deckM: l.layer * 5,
+        }),
+        ...(walks[l.idx] && { lift: walks[l.idx] }),
+      };
+      decks.push({
+        id: l.id,
+        line: l.line,
+        widthM: l.widthM,
+        surface: (p) => {
+          const along = alongOnPolyline(l.line, p),
+            span = spans?.walks[l.idx]?.(along);
+          const h = gradeAt(profile, along) + paving;
+          return span === undefined ? h : h + span - spans!.terrain.groundAt(p.x, p.y);
+        },
+        underM: footbridgeSize.deckM,
+        ends: [walkNodes[l.from]!.pos, walkNodes[l.to]!.pos],
+      });
+    }
+  for (const r of city.roads)
+    if (raisedRoad(roads[r.idx]!))
+      decks.push({
+        id: r.id,
+        line: r.reference,
+        widthM: r.lanes.reduce((sum, l) => sum + city.lanes[l]!.widthM, 0),
+        surface: (p) => {
+          const s = roadStation(r, p),
+            span = spans?.roads[r.idx]?.(s);
+          const h = gradeAt(roads[r.idx]!, s);
+          return span === undefined ? h : h + span - spans!.terrain.groundAt(p.x, p.y);
+        },
+        underM: roadDeckM,
+        ends: [],
+      });
+  if (!decks.length) return { crossings: [], dipped: [] };
+  const deckIndex = new Flatbush(decks.length);
+  for (const d of decks) {
+    const b = boxOf(d.line);
+    deckIndex.add(b.minX, b.minY, b.maxX, b.maxY);
+  }
+  deckIndex.finish();
+
+  // The crossings: a deck's line over a path's, not where the two meet at a walk node.
+  const crossings: {
+    link: CWalkLink;
+    deck: Deck;
+    from: number;
+    to: number;
+    vertices: number[];
+    beforeM: number;
+  }[] = [];
+  for (const l of links) {
+    if (!eligible(l)) continue;
+    const b = boxOf(l.line);
+    for (const k of deckIndex.search(b.minX, b.minY, b.maxX, b.maxY)) {
+      const d = decks[k]!;
+      for (const hit of polylineCrossings(l.line, d.line)) {
+        if (d.ends.some((q) => Math.hypot(q.x - hit.point.x, q.y - hit.point.y) < 1)) continue;
+        const u = headingAtDistance(l.line, l.cumulative, hit.alongA);
+        const v = headingAtDistance(d.line, cumulativeLengths(d.line), hit.alongB);
+        const half = d.widthM / 2 / Math.max(0.3, Math.abs(Math.sin(u - v))) + l.widthM / 2;
+        crossings.push({
+          link: l,
+          deck: d,
+          from: Math.max(0, hit.alongA - half),
+          to: Math.min(l.lengthM, hit.alongA + half),
+          vertices: [],
+          beforeM: Infinity,
+        });
+      }
+    }
+  }
+  if (!crossings.length) return { crossings: [], dipped: [] };
+
+  // The graph: walk nodes are vertices 0..N-1, then each bank path's samples (`liftStepM`).
+  const N = walkNodes.length;
+  const pos: Vec2[] = walkNodes.map((n) => n.pos),
+    ownerOf: number[] = walkNodes.map(() => -1);
+  const sampled = new Map<number, { first: number; count: number; step: number }>();
+  const sample = (l: CWalkLink) => {
+    let entry = sampled.get(l.idx);
+    if (entry) return entry;
+    const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+    entry = { first: pos.length - 1, count, step: l.lengthM / count };
+    sampled.set(l.idx, entry);
+    for (let i = 1; i < count; i++) {
+      pos.push(pointAtDistance(l.line, l.cumulative, i * entry.step));
+      ownerOf.push(l.idx);
+    }
+    return entry;
+  };
+  const vertex = (l: CWalkLink, i: number) => {
+    const { first, count } = sample(l);
+    return i <= 0 ? l.from : i >= count ? l.to : first + i;
+  };
+  const neighbors = (v: number, visit: (w: number, lengthM: number) => void) => {
+    const at =
+      v < N ? walkNodes[v]!.links.map((j) => links[j]!).filter(eligible) : [links[ownerOf[v]!]!];
+    for (const l of at) {
+      const { first, count, step } = sample(l);
+      const i = v === l.from ? 0 : v === l.to ? count : v - first;
+      if (i > 0) visit(vertex(l, i - 1), step);
+      if (i < count) visit(vertex(l, i + 1), step);
+    }
+  };
+
+  // The corridor: the water beside a vertex within its band.
+  const corridorOf = new Map<number, { levelM: number } | null>();
+  const corridor = (v: number) => {
+    let c = corridorOf.get(v);
+    if (c !== undefined) return c;
+    const w = beside(pos[v]!, 14);
+    c = w && w.awayM <= bankBandM(w.widthM) ? { levelM: w.levelM } : null;
+    corridorOf.set(v, c);
+    return c;
+  };
+  // Roads and junctions at grade, which a path crossing them meets at their height.
+  let atGrade: Flatbush | undefined, gradeRings: Vec2[][];
+  const onRoad = (p: Vec2) => {
+    if (!atGrade) {
+      gradeRings = [
+        ...city.roads
+          .filter((r) => !raisedRoad(roads[r.idx]!) && r.grade === 0)
+          .map((r) => r.surface),
+        ...city.nodes.filter((n) => n.grade === 0).map((n) => n.outline),
+      ].filter((ring) => ring.length >= 3);
+      atGrade = new Flatbush(Math.max(1, gradeRings.length));
+      for (const ring of gradeRings) {
+        const b = boxOf(ring);
+        atGrade.add(b.minX, b.minY, b.maxX, b.maxY);
+      }
+      if (!gradeRings.length) atGrade.add(0, 0, 0, 0);
+      atGrade.finish();
+    }
+    return atGrade
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => gradeRings[i] && pointInPolygon(p, [...gradeRings[i]!, gradeRings[i]![0]!]));
+  };
+  const pinOf = new Map<number, BankPin | null>();
+  const pin = (v: number): BankPin | undefined => {
+    let p = pinOf.get(v);
+    if (p !== undefined) return p ?? undefined;
+    p = null;
+    if (v < N) {
+      const node = walkNodes[v]!;
+      // A place's generated access link is not drawn and holds nothing; a mapped entrance does.
+      const at = node.links.map((j) => links[j]!).filter((l) => l.kind !== 'access');
+      if (at.length < 2) p = 'end';
+      else if (at.some((l) => l.kind === 'steps')) p = 'stairs';
+      else if (node.sourceIds.some((id) => source.walk?.nodes[id]?.entrance)) p = 'entrance';
+      else if (
+        at.some((l) => l.kind === 'crossing' || l.kind === 'sidewalk' || l.kind === 'corner')
+      )
+        p = 'road';
+      else if (!at.every(eligible)) p = 'junction';
+    }
+    if (!p && !corridor(v)) p = 'corridor';
+    // A junction with a path that leaves the corridor.
+    if (!p && v < N)
+      neighbors(v, (w) => {
+        if (!corridor(w)) p = 'corridor';
+      });
+    if (!p && onRoad(pos[v]!)) p = 'road';
+    pinOf.set(v, p);
+    return p ?? undefined;
+  };
+
+  // 2. What each sample under a deck asks: its floor (from the ground) for the headroom.
+  const target = new Map<number, number>();
+  for (const c of crossings) {
+    const { count, step } = sample(c.link);
+    const need = pathHeadroomM(c.link);
+    for (let i = Math.floor(c.from / step); i <= Math.min(count, Math.ceil(c.to / step)); i++) {
+      const v = vertex(c.link, i);
+      const p = pos[v]!;
+      const top = c.deck.surface(p);
+      if (top <= paving + 0.05) continue;
+      const under = top - c.deck.underM;
+      c.vertices.push(v);
+      c.beforeM = Math.min(c.beforeM, under - paving);
+      // No deeper than the water allows: the dip's flat bottom then ends at the deck, not where a
+      // ramp from an unreachable depth would cross the water's bound.
+      if (pin(v)) continue;
+      const floor = Math.max(under - need - paving, corridor(v)!.levelM + freeboardM);
+      if (floor < -1e-6) target.set(v, Math.min(target.get(v) ?? 0, floor));
+    }
+  }
+  const grade = footwayRampGrade;
+  /** Distances from `from` along the bank paths within `reach`; pins are reached, not passed. */
+  const heap = new MinHeap();
+  const distances = (from: number, reach: number) => {
+    const d = new Map<number, number>([[from, 0]]);
+    heap.push(from, 0);
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const dv = heap.cost;
+      if (dv !== d.get(v) || (v !== from && pin(v))) continue;
+      neighbors(v, (w, length) => {
+        const dw = dv + length;
+        if (dw <= reach && dw < (d.get(w) ?? Infinity)) {
+          d.set(w, dw);
+          heap.push(w, dw);
+        }
+      });
+    }
+    return d;
+  };
+  // 3. The dip: from each target its depth held `roundM` on, then up at the grade (`dip`); the
+  // strict need, up at the grade from the target itself (`deep`).
+  const profileFrom = (target: ReadonlyMap<number, number>) => {
+    const dip = new Map<number, number>(),
+      deep = new Map<number, number>();
+    for (const [t, h] of target)
+      for (const [v, d] of distances(t, -h / grade + 2 * roundM + liftStepM)) {
+        dip.set(v, Math.min(dip.get(v) ?? 0, h + grade * Math.max(0, d - roundM)));
+        deep.set(v, Math.min(deep.get(v) ?? 0, h + grade * d));
+      }
+    // The floor: the pins at the ground, each vertex no lower than the water beside it allows, both
+    // carried down at the grade; and what set it.
+    const floor = new Map<number, number>(),
+      floorBy = new Map<number, BankPin | 'water'>();
+    for (const v of dip.keys()) {
+      const c = corridor(v);
+      const own = pin(v) ? 0 : Math.min(0, c!.levelM + freeboardM);
+      floor.set(v, own);
+      floorBy.set(v, pin(v) ?? 'water');
+      heap.push(v, -own);
+    }
+    for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+      const h = -heap.cost;
+      if (h !== floor.get(v)) continue;
+      neighbors(v, (w, length) => {
+        const down = h - grade * length;
+        if (!floor.has(w) || down <= floor.get(w)!) return;
+        floor.set(w, down);
+        floorBy.set(w, floorBy.get(v)!);
+        heap.push(w, -down);
+      });
+    }
+    const H = new Map<number, number>();
+    for (const [v, h] of dip) H.set(v, pin(v) ? 0 : Math.min(0, Math.max(h, floor.get(v)!)));
+
+    // Each path's profile, rounded: the mean over `roundM` either side, no deeper than the strict
+    // need and no lower than the floor.
+    const touched = new Set([...H.keys()].filter((v) => v >= N).map((v) => ownerOf[v]!));
+    for (const v of H.keys())
+      if (v < N) for (const j of walkNodes[v]!.links) if (eligible(links[j]!)) touched.add(j);
+    const final = new Map<number, number>(),
+      profiles = new Map<number, Float64Array>();
+    for (const j of [...touched].sort((a, b) => a - b)) {
+      const l = links[j]!;
+      const { count, step } = sample(l);
+      const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
+      const reach = Math.max(1, Math.round(roundM / step));
+      const profile = values.map((h, k) => {
+        const v = vertex(l, k);
+        if (k === 0 || k === count || !H.has(v) || pin(v)) return h;
+        const r = Math.min(reach, k, count - k);
+        let sum = 0;
+        for (let i = k - r; i <= k + r; i++) sum += values[i]!;
+        const h2 = Math.max(floor.get(v)!, Math.min(sum / (2 * r + 1), deep.get(v)!, 0));
+        final.set(v, h2);
+        return h2;
+      });
+      if (profile.some((h) => h < -1e-6)) profiles.set(j, Float64Array.from(profile));
+    }
+    for (const [v, h] of H) if (!final.has(v)) final.set(v, h);
+    return { final, floorBy, profiles };
+  };
+  const roomAt = (c: (typeof crossings)[number], v: number, final: ReadonlyMap<number, number>) =>
+    c.deck.surface(pos[v]!) - c.deck.underM - (final.get(v) ?? 0) - paving;
+  // 4. A dip that wins less than `bankMinGainM` under its deck is dropped and the rest re-profiled
+  // (a dip of one deck may deepen another's: repeated until none is dropped).
+  const first = profileFrom(target);
+  let result = first;
+  const targeted = crossings.filter((c) => c.vertices.some((v) => target.has(v)));
+  const done = new Set<(typeof crossings)[number]>(),
+    shallow = new Map<(typeof crossings)[number], number>(),
+    shallowBy = new Map<(typeof crossings)[number], BankPin | 'water'>();
+  for (let pass = 0; pass < 4; pass++) {
+    let dropped = false;
+    for (const c of targeted) {
+      if (done.has(c)) continue;
+      const rooms = c.vertices.map((v) => roomAt(c, v, result.final));
+      const gain = Math.min(...rooms) - c.beforeM;
+      if (gain >= bankMinGainM) continue;
+      done.add(c);
+      // A pin at the deck leaves no dip to drop; the crossing keeps the pin's report.
+      if (gain > 0.005) {
+        const worst = c.vertices[rooms.indexOf(Math.min(...rooms))]!;
+        shallow.set(c, gain);
+        shallowBy.set(c, pin(worst) ?? result.floorBy.get(worst) ?? 'water');
+      }
+      for (const v of c.vertices) target.delete(v);
+      dropped = true;
+    }
+    if (!dropped) break;
+    result = profileFrom(target);
+  }
+  const { final, floorBy, profiles } = result;
+  const dipped = [...profiles.keys()];
+  for (const [j, profile] of profiles) walks[j] = profile;
+
+  // One report per path and deck: a path that crosses a deck's line twice keeps the worse.
+  const report = new Map<string, BankCrossing>();
+  for (const c of crossings) {
+    if (!c.vertices.length || c.beforeM >= pathHeadroomM(c.link) - 0.01) continue;
+    const need = pathHeadroomM(c.link);
+    let worst = c.vertices[0]!,
+      afterM = Infinity;
+    for (const v of c.vertices) {
+      const room = roomAt(c, v, final);
+      if (room < afterM) [worst, afterM] = [v, room];
+    }
+    const floorM = Math.min(...c.vertices.map((v) => final.get(v) ?? 0));
+    const water = corridor(worst);
+    const key = `${c.link.idx} ${c.deck.id}`;
+    if ((report.get(key)?.afterM ?? Infinity) <= afterM) continue;
+    report.set(key, {
+      link: c.link.idx,
+      deck: c.deck.id,
+      needM: need,
+      beforeM: c.beforeM,
+      afterM,
+      corridor: !!water,
+      ...(afterM < need - 0.01 && {
+        cappedBy:
+          shallowBy.get(c) ??
+          pin(worst) ??
+          // A crossing left at grade keeps what held it before any dip was dropped.
+          (afterM - c.beforeM > 0.005 ? floorBy : first.floorBy).get(worst) ??
+          'water',
+      }),
+      ...(shallow.has(c) && { shallowM: Math.max(0, shallow.get(c)!) }),
+      floorM,
+      ...(water && { aboveWaterM: floorM - water.levelM }),
+    });
+  }
+  return { crossings: [...report.values()], dipped };
+}
+
+/**
+ * TASK-520: the steepest a walk link carried up to a raised surface ramps where 6% does not fit:
+ * 1:12, the steepest running slope of a ramp run in the 2010 ADA Standards (405.2) and the limit
+ * of the UK's Inclusive Mobility and BS 8300-1 for a short ramp.
+ */
+export const steepestWalkGrade = 1 / 12;
+
+/** What holds a carried walk link at its own height: the end of the mapped way, stairs, a mapped
+ * entrance, a road or walk surface at grade (a sidewalk, corner or crossing of a road at grade, or
+ * a road or junction surface the link crosses), any other walk link at grade, a deck over it, or
+ * another raised surface it meets lower down (`surface`). */
+export type JoinPin = 'end' | 'stairs' | 'entrance' | 'road' | 'junction' | 'deck' | 'surface';
+
+/** TASK-520: a raised walk or road surface that a walk link at grade meets, and the height the
+ * link reaches there. */
+export interface RampJoin {
+  /** The carried link (`city.walk.links`). */
+  link: number;
+  /** The raised surface: a walk link's id at a walk node, or a road's (or junction's) id the link
+   * crosses at its level. */
+  surface: string;
+  /** The walk node where they meet, when they meet at one. */
+  node?: number;
+  heightM: number;
+  /** The link's height there; under `heightM` where a pin within reach holds it. */
+  reachedM: number;
+  cappedBy?: JoinPin;
+}
+
+/**
+ * TASK-520: walk links at grade carry a raised surface's height in, in 3D. TASK-518 lifts a bridge's
+ * approaches, and the sidewalks on them, above the ground on roads the network keeps at grade; a
+ * footway or path the walk network joins to such a sidewalk, or that crosses such a road at its own
+ * level (OSM's `layer`), met it with a step, and junction corners beside the ramp did too.
+ *
+ * The carriers: drawn walk links at grade with no profile of their own (not stairs, sidewalks,
+ * crossings or ways on a road; a corner only at a junction at grade; not TASK-518's lifted or
+ * TASK-519's dipped links). They meet every surface they join at its height: at a walk node, the
+ * height of any other link there (a sidewalk on a lifted road, a lifted footway); along the link,
+ * the surface of a road or junction at its level that it crosses. From there they ramp down at 6%
+ * (`footwayRampGrade`, DIN 18040), rounded over `roundM` as TASK-518's ramps are. Pins keep their
+ * height (`JoinPin`, the ground's): where one is too near for 6%, the ramp steepens up to
+ * `steepestWalkGrade` from it, and a surface even that cannot reach is met short, reported with the
+ * pin (`cappedBy`).
+ *
+ * Render only, like `profileBridges`: the profiles go to `walks` (by walk link, from the ground).
+ */
+export function profileRampJoins(
+  city: CompiledCity,
+  source: CityGeometry,
+  roads: readonly RoadHeight[],
+  nodes: readonly number[],
+  walks: (Float64Array | undefined)[],
+  spans?: BridgeSpans,
+): { joins: RampJoin[]; carried: number[] } {
+  const links = city.walk.links,
+    walkNodes = city.walk.nodes;
+  const levels = walkLevels(city);
+  const N = walkNodes.length;
+  const carriers = links.map(
+    (l) =>
+      !walks[l.idx] &&
+      l.road === undefined &&
+      (l.kind === 'corner' ? nodes[l.node!] === 0 : l.node === undefined) &&
+      l.kind !== 'steps' &&
+      l.kind !== 'access' &&
+      l.kind !== 'sidewalk' &&
+      l.kind !== 'crossing' &&
+      l.kind !== 'living_street' &&
+      l.layer === 0 &&
+      levels[l.from] === 0 &&
+      levels[l.to] === 0 &&
+      !isFootbridge(city, l),
+  );
+  const carrier = (l: CWalkLink) => carriers[l.idx]!;
+  const raisedM = 0.005;
+
+  // The road and junction surfaces at grade that 518 raised, and every surface for the pins.
+  interface Surface {
+    id: string;
+    ring: Vec2[];
+    grade: number;
+    at: (p: Vec2) => number;
+    raised: boolean;
+  }
+  const surfaces: Surface[] = [
+    ...city.roads.map((r) => ({
+      id: r.id,
+      ring: [...r.surface, r.surface[0]!],
+      grade: r.grade,
+      at: (p: Vec2) => {
+        const s = roadStation(r, p),
+          span = spans?.roads[r.idx]?.(s);
+        const h = gradeAt(roads[r.idx]!, s);
+        return span === undefined ? h : h + span - spans!.terrain.groundAt(p.x, p.y);
+      },
+      raised: r.grade === 0 && !!roads[r.idx]!.lift?.some((h) => h > raisedM),
+    })),
+    ...city.nodes.map((n) => ({
+      id: n.id,
+      ring: n.outline.length ? [...n.outline, n.outline[0]!] : [],
+      grade: n.grade,
+      at: (p: Vec2) => {
+        const span = spans?.nodes[n.idx];
+        return span === undefined
+          ? nodes[n.idx]!
+          : nodes[n.idx]! + span - spans!.terrain.groundAt(p.x, p.y);
+      },
+      raised: n.grade === 0 && nodes[n.idx]! > raisedM,
+    })),
+  ].filter((s) => s.ring.length >= 4);
+  const lifted = surfaces.filter((s) => s.raised);
+  const box = (ring: readonly Vec2[]) => {
+    const b = boxOf(ring);
+    return [b.minX, b.minY, b.maxX, b.maxY] as const;
+  };
+  const liftedIndex = new Flatbush(Math.max(1, lifted.length));
+  for (const s of lifted) liftedIndex.add(...box(s.ring));
+  if (!lifted.length) liftedIndex.add(0, 0, 0, 0);
+  liftedIndex.finish();
+
+  // The graph: walk nodes are vertices 0..N-1, then each carrier's samples (`liftStepM`).
+  const pos: Vec2[] = walkNodes.map((n) => n.pos),
+    ownerOf: number[] = walkNodes.map(() => -1);
+  const sampled = new Map<number, { first: number; count: number; step: number }>();
+  const sample = (l: CWalkLink) => {
+    let entry = sampled.get(l.idx);
+    if (entry) return entry;
+    const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+    entry = { first: pos.length - 1, count, step: l.lengthM / count };
+    sampled.set(l.idx, entry);
+    for (let i = 1; i < count; i++) {
+      pos.push(pointAtDistance(l.line, l.cumulative, i * entry.step));
+      ownerOf.push(l.idx);
+    }
+    return entry;
+  };
+  const vertex = (l: CWalkLink, i: number) => {
+    const { first, count } = sample(l);
+    return i <= 0 ? l.from : i >= count ? l.to : first + i;
+  };
+  const neighbors = (v: number, visit: (w: number, lengthM: number) => void) => {
+    const at =
+      v < N ? walkNodes[v]!.links.map((j) => links[j]!).filter(carrier) : [links[ownerOf[v]!]!];
+    for (const l of at) {
+      const { first, count, step } = sample(l);
+      const i = v === l.from ? 0 : v === l.to ? count : v - first;
+      if (i > 0) visit(vertex(l, i - 1), step);
+      if (i < count) visit(vertex(l, i + 1), step);
+    }
+  };
+
+  // What fixes a vertex's height: a surface it meets (`h` above the ground, `by` its id) or a pin.
+  type Anchor = { h: number; by?: string; pin?: JoinPin };
+  let all: Flatbush | undefined, decks: CWalkLink[];
+  /** The surfaces at `p` at grade (the highest), or a deck over the paving within `half` of it. */
+  const covering = (p: Vec2, half = 0) => {
+    if (!all) {
+      decks = links.filter((l) => l.layer > 0 && l.kind !== 'steps' && isFootbridge(city, l));
+      all = new Flatbush(Math.max(1, surfaces.length + decks.length));
+      for (const s of surfaces) all.add(...box(s.ring));
+      for (const l of decks) {
+        const [x0, y0, x1, y1] = box(l.line);
+        all.add(x0 - l.widthM, y0 - l.widthM, x1 + l.widthM, y1 + l.widthM);
+      }
+      if (!surfaces.length && !decks.length) all.add(0, 0, 0, 0);
+      all.finish();
+    }
+    let at: Anchor | undefined,
+      under = false,
+      beside = false;
+    for (const i of all.search(p.x - half, p.y - half, p.x + half, p.y + half)) {
+      if (i >= surfaces.length) {
+        const l = decks[i - surfaces.length];
+        const away = l ? nearestOnPolyline(l.line, p).away - l.widthM / 2 : Infinity;
+        if (away <= 0) under = true;
+        else if (away <= half) beside = true;
+        continue;
+      }
+      const s = surfaces[i]!;
+      const inside = pointInPolygon(p, s.ring);
+      if (s.grade > 0) {
+        if (inside) under = true;
+        else if (half && nearestOnPolyline(s.ring, p).away <= half) beside = true;
+      } else if (inside && s.grade === 0) {
+        const h = s.at(p);
+        if (!at || h > at.h) at = { h, by: s.id, ...(h <= raisedM && { pin: 'road' as const }) };
+      }
+    }
+    // Under a deck, or with its paving reaching under one off a raised surface, the link keeps its
+    // height, so no headroom under a deck shrinks (TASK-519).
+    const deck = { h: 0, pin: 'deck' as const };
+    return under ? deck : (at ?? (beside ? deck : undefined));
+  };
+  const heightAtNode = (l: CWalkLink, v: number) => {
+    const p = walkNodes[v]!.pos;
+    const road = l.road ?? (l.kind === 'crossing' ? l.crossing?.road : undefined);
+    if (road !== undefined && (l.road !== undefined || roads[road]!.lift))
+      return gradeAt(roads[road]!, roadStation(city.roads[road]!, p));
+    if (l.node !== undefined) return nodes[l.node]!;
+    const lift = walks[l.idx];
+    if (lift) return v === l.from ? lift[0]! : lift[lift.length - 1]!;
+    return levels[v]! * 5;
+  };
+  const anchors = new Map<number, Anchor | null>();
+  const anchor = (v: number): Anchor | undefined => {
+    let a = anchors.get(v);
+    if (a !== undefined) return a ?? undefined;
+    a = null;
+    if (v < N) {
+      const node = walkNodes[v]!;
+      const at = node.links.map((j) => links[j]!).filter((l) => l.kind !== 'access');
+      let raised: CWalkLink | undefined,
+        h = 0;
+      for (const l of at) {
+        if (carrier(l)) continue;
+        const z = heightAtNode(l, v);
+        if (Math.abs(z) > Math.abs(h)) [raised, h] = [l, z];
+      }
+      // A node on a raised road or junction at grade (a footway mapped onto the carriageway, as
+      // OSM joins a crossing's approach to the road) meets its surface too.
+      const { x, y } = node.pos;
+      const on =
+        (raised && Math.abs(h) > raisedM) || !liftedIndex.search(x, y, x, y).length
+          ? undefined
+          : covering(node.pos);
+      if (raised && Math.abs(h) > raisedM) a = { h, by: raised.id };
+      else if (on && on.h > raisedM) a = on;
+      else if (at.length < 2) a = { h: 0, pin: 'end' };
+      else if (at.some((l) => l.kind === 'steps')) a = { h: 0, pin: 'stairs' };
+      else if (node.sourceIds.some((id) => source.walk?.nodes[id]?.entrance))
+        a = { h: 0, pin: 'entrance' };
+      else if (!at.every(carrier))
+        a = {
+          h: 0,
+          pin: at.some(
+            (l) =>
+              !carrier(l) &&
+              (l.kind === 'sidewalk' || l.kind === 'corner' || l.kind === 'crossing'),
+          )
+            ? 'road'
+            : 'junction',
+        };
+    } else if (links[ownerOf[v]!]!.kind !== 'corner')
+      a = covering(pos[v]!, links[ownerOf[v]!]!.widthM / 2) ?? null;
+    anchors.set(v, a);
+    return a ?? undefined;
+  };
+
+  // The seeds: walk nodes where a carrier meets a raised link, and carriers' samples on a raised
+  // road or junction at grade.
+  const seeds = new Set<number>();
+  for (const l of links) {
+    if (!carrier(l)) continue;
+    for (const v of [l.from, l.to]) if ((anchor(v)?.h ?? 0) > raisedM) seeds.add(v);
+    if (l.kind === 'corner') continue;
+    const [x0, y0, x1, y1] = box(l.line);
+    if (!lifted.length || !liftedIndex.search(x0, y0, x1, y1).length) continue;
+    const { count } = sample(l);
+    for (let i = 1; i < count; i++) {
+      const v = vertex(l, i);
+      if ((anchor(v)?.h ?? 0) > raisedM) seeds.add(v);
+    }
+  }
+  if (!seeds.size) return { joins: [], carried: [] };
+
+  // Down from each seed at 6% (`up`), to the ground or a pin; then up from each pin met at the
+  // steepest permitted grade (`cap`), which binds where a pin is too near for 6%. A raised surface
+  // keeps its height: a pin's reach stops at it.
+  const heap = new MinHeap();
+  const up = new Map<number, number>(),
+    pins = new Set<number>();
+  for (const v of seeds) {
+    up.set(v, anchor(v)!.h);
+    heap.push(v, -anchor(v)!.h);
+  }
+  for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    const u = -heap.cost;
+    if (u !== up.get(v)) continue;
+    neighbors(v, (w, length) => {
+      const a = anchor(w);
+      if (a) {
+        if (a.h <= raisedM) pins.add(w);
+        return;
+      }
+      const h = u - footwayRampGrade * length;
+      if (h > 0 && h > (up.get(w) ?? 0)) {
+        up.set(w, h);
+        heap.push(w, -h);
+      }
+    });
+  }
+  const cap = new Map<number, number>(),
+    capBy = new Map<number, JoinPin>();
+  for (const v of pins) {
+    const a = anchor(v)!;
+    cap.set(v, a.h);
+    capBy.set(v, a.pin ?? 'road');
+    heap.push(v, a.h);
+  }
+  for (let v = heap.pop(); v !== undefined; v = heap.pop()) {
+    const c = heap.cost;
+    if (c !== cap.get(v)) continue;
+    neighbors(v, (w, length) => {
+      if (!up.has(w)) return;
+      const h = c + steepestWalkGrade * length;
+      if (h >= (cap.get(w) ?? Infinity)) return;
+      cap.set(w, h);
+      capBy.set(w, capBy.get(v)!);
+      // A raised surface is met short there (a step at its edge), but the pin reaches no further.
+      if (!anchor(w)) heap.push(w, h);
+    });
+  }
+  // A walk node on a raised surface keeps its height; each carrier ends there as high as its own
+  // cap lets it (below).
+  const H = new Map<number, number>();
+  for (const [v, u] of up)
+    H.set(v, v < N && anchor(v) ? u : Math.max(0, Math.min(u, cap.get(v) ?? Infinity)));
+
+  // Each carrier's profile, rounded inside the ramps: the mean over `roundM` either side, never
+  // below the ramp nor above the cap; anchors and the link's ends keep their heights.
+  const touched = new Set<number>();
+  for (const v of up.keys())
+    if (v >= N) touched.add(ownerOf[v]!);
+    else for (const j of walkNodes[v]!.links) if (carrier(links[j]!)) touched.add(j);
+  const carried: number[] = [];
+  const ends = new Map<string, number>(),
+    short = new Map<string, JoinPin | undefined>();
+  for (const j of [...touched].sort((a, b) => a - b)) {
+    const l = links[j]!;
+    const { count, step } = sample(l);
+    const values = Array.from({ length: count + 1 }, (_, k) => H.get(vertex(l, k)) ?? 0);
+    for (const [k, inner] of [
+      [0, 1],
+      [count, count - 1],
+    ] as const) {
+      const v = vertex(l, k);
+      if (!seeds.has(v) || v >= N) continue;
+      values[k] = Math.min(values[k]!, values[inner]! + steepestWalkGrade * step);
+      if (values[k]! < anchor(v)!.h - 0.02) short.set(`${j} ${v}`, capBy.get(vertex(l, inner)));
+      ends.set(`${j} ${v}`, values[k]!);
+    }
+    const reach = Math.max(1, Math.round(roundM / step));
+    const profile = values.map((h, k) => {
+      const v = vertex(l, k);
+      if (k === 0 || k === count || anchor(v)) return h;
+      const r = Math.min(reach, k, count - k);
+      let sum = 0;
+      for (let i = k - r; i <= k + r; i++) sum += values[i]!;
+      return Math.min(cap.get(v) ?? Infinity, Math.max(sum / (2 * r + 1), h));
+    });
+    if (!profile.some((h) => h > raisedM)) continue;
+    walks[j] = Float64Array.from(profile);
+    carried.push(j);
+  }
+
+  // One report per carrier and raised surface, where it falls shortest, with the pin that held it.
+  const report = new Map<string, RampJoin>();
+  for (const v of seeds) {
+    const a = anchor(v)!;
+    const owners = v < N ? walkNodes[v]!.links.filter((j) => carrier(links[j]!)) : [ownerOf[v]!];
+    for (const link of owners) {
+      const reachedM = v < N ? (ends.get(`${link} ${v}`) ?? H.get(v)!) : H.get(v)!;
+      const key = `${link} ${a.by}`;
+      const seen = report.get(key);
+      if (seen && seen.heightM - seen.reachedM >= a.h - reachedM) continue;
+      report.set(key, {
+        link,
+        surface: a.by!,
+        ...(v < N && { node: v }),
+        heightM: a.h,
+        reachedM,
+        ...(reachedM < a.h - 0.02 && {
+          cappedBy: (v < N ? short.get(`${link} ${v}`) : capBy.get(v)) ?? 'surface',
+        }),
+      });
+    }
+  }
+  return { joins: [...report.values()], carried };
 }

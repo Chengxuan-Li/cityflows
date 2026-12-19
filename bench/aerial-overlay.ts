@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { pathToFileURL } from 'node:url';
 import { chromium } from '@playwright/test';
+import { standardLook } from '../tests/e2e/standard-look';
 import { booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import {
   cumulativeLengths,
@@ -917,6 +918,7 @@ async function shots3d(out: string, views: typeof VIEWS, port: number, buildings
     const page = await browser.newPage({
       viewport: { width: 1280, height: 800 },
       reducedMotion: 'reduce',
+      storageState: standardLook(url),
     });
     page.setDefaultTimeout(180_000);
     await page.route(/^https:\/\//, (route) => route.abort());

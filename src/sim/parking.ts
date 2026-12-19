@@ -1,6 +1,7 @@
 import {
   distance as pointDistance,
   headingAtDistance,
+  awayOnPolyline,
   nearestOnPolyline,
   pointAtDistance,
 } from '../geo/polyline';
@@ -210,15 +211,21 @@ export function createParking(
    * each aisle lane a lane car can stand in: from where one enters it (by a movement, else at
    * its first spawning connector) to its end if it leads on, else to its last connector; and
    * each movement joining the aisle lanes that a lane car can drive, given its lane's width. */
-  const aisleSegmentsOf = (city: CompiledCity) =>
-    city.parking.map((f) => {
-      const lot = f.kind === 'lot' ? city.lots?.find((l) => l.id === f.id) : undefined;
+  const aisleSegmentsOf = (city: CompiledCity) => {
+    // TASK-523: each lot by id once, and no scan of the movements for a facility without aisles
+    // (the Lübeck region's 30,000 facilities took 7 s of its load).
+    const lotsById = new Map<string, NonNullable<CompiledCity['lots']>[number]>();
+    for (const l of city.lots ?? []) if (!lotsById.has(l.id)) lotsById.set(l.id, l);
+    return city.parking.map((f) => {
+      const lot = f.kind === 'lot' ? lotsById.get(f.id) : undefined;
       const lanes = (lot?.aisles ?? [])
         .flatMap((id) => city.roads[city.index.road.get(id) ?? -1]?.lanes ?? [])
         .filter((lane) => city.lanes[lane]!.allowed.includes('car'));
-      const movements = city.movements
-        .filter((m) => lanes.includes(m.fromLane) || lanes.includes(m.toLane))
-        .map((m) => -m.idx - 1);
+      const movements = lanes.length
+        ? city.movements
+            .filter((m) => lanes.includes(m.fromLane) || lanes.includes(m.toLane))
+            .map((m) => -m.idx - 1)
+        : [];
       const stands = lanes.flatMap((idx) => {
         const lane = city.lanes[idx]!,
           stations = lane.connectors.map((c) => city.connectors[c]!);
@@ -247,7 +254,24 @@ export function createParking(
         stands,
       };
     });
+  };
   let aisleSegments = aisleSegmentsOf(compiled);
+  /** TASK-523: the facilities of each place (or of none), in their order; the Lübeck region
+   * scanned its 30,000 facilities for each trip's origin (30 s of its load). */
+  type CParking = CompiledCity['parking'][number];
+  let byPlace: { city: CompiledCity; facilities: Map<number | undefined, CParking[]> } | undefined;
+  const facilitiesAt = (place: number | undefined): readonly CParking[] => {
+    if (byPlace?.city !== compiled) {
+      const facilities = new Map<number | undefined, CParking[]>();
+      for (const f of compiled.parking) {
+        const list = facilities.get(f.place);
+        if (list) list.push(f);
+        else facilities.set(f.place, [f]);
+      }
+      byPlace = { city: compiled, facilities };
+    }
+    return byPlace.facilities.get(place) ?? [];
+  };
   const eligibleSpaces = () =>
     compiled.parking.map((f) =>
       (f.spaces ?? []).filter(
@@ -289,6 +313,10 @@ export function createParking(
    * driver of a long vehicle looks for two bays. Two cars are not checked: the bays and their
    * manoeuvres are laid out for them. */
   const bayPathCache = new Map<number, MotionPath[]>();
+  /** TASK-523: the manoeuvre paths kept, the latest asked; the rest are worked out again (the
+   * same paths: the hits they gave are kept). Stocking Lübeck and surroundings' 223,000 bays
+   * kept 700 MB of paths. */
+  const BAY_PATHS_KEPT = 4096;
   const bayHits = new Map<number, boolean>();
   const pullIns = new Map<string, { drive: MotionPath; park: MotionPath }>();
   const bodyOf = (van: boolean) => params.vehicleClasses[van ? 'van' : 'car'];
@@ -339,6 +367,7 @@ export function createParking(
     ];
     if (kept.length === 1) kept.push(kept[0]!);
     pullIns.set(key, (plan = { drive: cutM > 0 ? motionPath(kept) : route, park: path }));
+    if (pullIns.size > BAY_PATHS_KEPT) pullIns.delete(pullIns.keys().next().value!);
     return plan;
   }
   /** Every manoeuvre a car (`van`: a van) makes into and out of a bay, from and to each pose it
@@ -384,6 +413,7 @@ export function createParking(
       .map(({ pose, leaving }) => bayManoeuvre(compiled, s, pose, leaving, lengthM, widthM))
       .concat(ins);
     bayPathCache.set(key, paths);
+    if (bayPathCache.size > BAY_PATHS_KEPT) bayPathCache.delete(bayPathCache.keys().next().value!);
     return paths;
   }
   /** Whether a car (`van`) manoeuvring at bay `s` meets the body parked in bay `t`. */
@@ -499,6 +529,8 @@ export function createParking(
   let claimedBy = new Int32Array(spaces.length).fill(-1);
   const claimSince = new Float64Array(trips.length).fill(NaN);
   let clockS = scenario.startS;
+  /** Held times of released strip claims, ascending (TASK-523: kept sorted, not sorted per
+   * metrics call; the metrics read them in order). */
   const heldTimes: number[] = [];
   const longestClaims: { vehicleId: number; facility: string; space: number; heldS: number }[] = [];
   const entryRejections = new Map<
@@ -510,7 +542,7 @@ export function createParking(
     if (slot !== -1) {
       const heldS = Math.max(0, timeS - claimSince[id]!);
       if (compiled.parking[heading[id]!]!.kind === 'roadside') {
-        heldTimes.push(heldS);
+        insertSorted(heldTimes, heldS);
         longestClaims.push({
           vehicleId: id + 1,
           facility: compiled.parking[heading[id]!]!.id,
@@ -573,7 +605,7 @@ export function createParking(
   const available = occupied.slice();
   const availableSpaces = stock.slice();
   const carsLeft = new Map<number, number>();
-  const carsAt = (place: number, own: CompiledCity['parking']) =>
+  const carsAt = (place: number, own: readonly CompiledCity['parking'][number][]) =>
     households
       ? homeCarCount(compiled, place)
       : Math.ceil(
@@ -629,7 +661,7 @@ export function createParking(
     const trip = trips[id]!;
     const place = compiled.index.place.get(trip.originPlaceId);
     if (place !== undefined && compiled.places[place]!.kind === 'gateway') continue;
-    const own = compiled.parking.filter((f) => f.place === place);
+    const own = facilitiesAt(place);
     const ours = (s: number) =>
       departure(id).spaces[s] &&
       availableSpaces[s] !== -1 &&
@@ -1609,7 +1641,7 @@ export function createParking(
                 q.y >= box[1]! &&
                 q.x <= box[2]! &&
                 q.y <= box[3]! &&
-                bodies.some((b) => nearestOnPolyline(b, q).away < clearance),
+                bodies.some((b) => awayOnPolyline(b, q) < clearance),
             ),
         );
       };
@@ -1721,7 +1753,7 @@ export function createParking(
     if (!Number.isNaN(searchStart[id])) searchTime[id] = timeS - searchStart[id]!;
     if (goingHome[id]) {
       const distanceM = distance(id, f);
-      homeDistances.push(distanceM);
+      insertSorted(homeDistances, distanceM);
       if (distanceM > params.homeParkingRadiusM && !soft(compiled.parking[f]!))
         beyondRadius.push({
           tripId: trips[id]!.id,
@@ -2229,9 +2261,7 @@ export function createParking(
       const f = compiled.parking[originFacility(id)];
       if (!f && previous[id] !== -1 && vehicles.state[previous[id]!] !== COMPLETED) {
         const place = compiled.index.place.get(trips[id]!.originPlaceId);
-        const own = compiled.parking
-          .filter((f) => f.place === place)
-          .flatMap((f) => f.connectorsOut);
+        const own = facilitiesAt(place).flatMap((f) => f.connectorsOut);
         if (own.length) return own;
         if (!fallback.length)
           return compiled.parking
@@ -2440,12 +2470,12 @@ export function createParking(
         : base;
     },
     metrics(failed: number, timeS = scenario.startS): Metrics['parking'] {
-      const held = heldTimes.slice();
+      const current: number[] = [];
       const longest = longestClaims.slice();
       for (let id = 0; id < trips.length; id++)
         if (claimedSpaces[id] !== -1 && compiled.parking[heading[id]!]!.kind === 'roadside') {
           const heldS = Math.max(0, timeS - claimSince[id]!);
-          held.push(heldS);
+          current.push(heldS);
           longest.push({
             vehicleId: id + 1,
             facility: compiled.parking[heading[id]!]!.id,
@@ -2453,10 +2483,11 @@ export function createParking(
             heldS,
           });
         }
-      held.sort((a, b) => a - b);
+      current.sort((a, b) => a - b);
+      const held = mergeSorted(heldTimes, current);
       longest.sort((a, b) => b.heldS - a.heldS || a.vehicleId - b.vehicleId);
       const percentile = (p: number) => (held.length ? held[Math.ceil(p * held.length) - 1]! : 0);
-      const home = homeDistances.slice().sort((a, b) => a - b);
+      const home = homeDistances;
       const homePercentile = (p: number) =>
         home.length ? home[Math.ceil(p * home.length) - 1]! : 0;
       return {
@@ -2681,4 +2712,28 @@ export function createParking(
       markCrossings();
     },
   };
+}
+
+/** Inserts `value` into the ascending `values` (TASK-523: the same order a numeric sort gives). */
+function insertSorted(values: number[], value: number) {
+  let low = 0,
+    high = values.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (values[mid]! <= value) low = mid + 1;
+    else high = mid;
+  }
+  values.splice(low, 0, value);
+}
+
+/** The ascending merge of two ascending lists. */
+function mergeSorted(a: readonly number[], b: readonly number[]) {
+  const out = new Array<number>(a.length + b.length);
+  let i = 0,
+    j = 0,
+    k = 0;
+  while (i < a.length && j < b.length) out[k++] = a[i]! <= b[j]! ? a[i++]! : b[j++]!;
+  while (i < a.length) out[k++] = a[i++]!;
+  while (j < b.length) out[k++] = b[j++]!;
+  return out;
 }

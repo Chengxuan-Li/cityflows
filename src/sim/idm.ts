@@ -10,7 +10,13 @@ export function idmAcceleration(
   const { aMps2, bMps2, minGapM, headwayS } = params;
   const closing = (speed * (speed - leaderSpeed)) / (2 * Math.sqrt(aMps2 * bMps2));
   const desiredGap = minGapM + Math.max(0, speed * headwayS + closing);
-  return aMps2 * (1 - (speed / desiredSpeed) ** 4 - (desiredGap / Math.max(0.01, bumperGap)) ** 2);
+  // TASK-540: above its desired speed (onto a slower road) a driver slows at no more than bMps2,
+  // the free-road term of Treiber and Kesting's improved IDM; IDM's own braked at up to 10 m/s².
+  const free =
+    speed > desiredSpeed
+      ? -bMps2 * (1 - (desiredSpeed / speed) ** ((4 * aMps2) / bMps2))
+      : aMps2 * (1 - (speed / desiredSpeed) ** 4);
+  return free - aMps2 * (desiredGap / Math.max(0.01, bumperGap)) ** 2;
 }
 
 /** TASK-443: the acceleration that stands at a line `distance` ahead, reaching it along constant

@@ -1,8 +1,11 @@
 import {
+  BufferAttribute,
   BufferGeometry,
   Color,
-  DataTexture,
+  DataArrayTexture,
   MeshLambertMaterial,
+  NearestFilter,
+  NearestMipmapLinearFilter,
   RepeatWrapping,
   RGBAFormat,
   SRGBColorSpace,
@@ -15,11 +18,12 @@ import {
   Vector2,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { computeVertexNormals, mergeVertices } from './buffers';
+import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
 import { parallelOffset, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { ContextFeature } from '../schema';
+import type { BuildingTheme, ContextFeature } from '../schema';
+import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
@@ -33,7 +37,21 @@ import {
   triangulate,
   type Terrain,
 } from './terrain';
-import { buildingPieces, buildRoof } from './roofs';
+import { finishFacade, roofFinish, terraceFinish, type RoofRegion } from './roof-finish';
+import {
+  buildingVerdict,
+  builtShare,
+  packStyleX,
+  styleBits,
+  wallMaterials,
+  mappedRoofShape,
+  penthouseOf,
+  wallStyle,
+  type ApartmentStyle,
+  type BuildingVerdict,
+  type Outline,
+} from './facade-style';
+import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
   CHURCH_GLASS,
   floodFragmentHead,
@@ -52,7 +70,10 @@ import {
   isElevator,
 } from './elevators';
 import { footbridgeSize } from './footbridges';
+import { buildingBase, plinthWalls } from './footing';
 import type { WalkGraph } from '../network';
+import { groundTier, setGroundTier } from './ground-depth';
+import { slopeCover } from './slopes';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -69,14 +90,9 @@ export const facadeKinds = {
 export type FacadeKind = keyof typeof facadeKinds;
 
 const churchKinds = new Set(['church', 'cathedral', 'basilica', 'chapel']);
-const officeKinds = new Set([
-  'office',
-  'commercial',
-  'retail',
-  'supermarket',
-  'government',
-  'bank',
-]);
+/** TASK-546: retail and supermarkets left the office kinds: a retail box has its own walls and a
+ * small shop its shopfronts (facade-style.ts). */
+const officeKinds = new Set(['office', 'commercial', 'government', 'bank']);
 const untagged = new Set(['yes', 'building']);
 
 /** A building's facade kind from its OSM `building` value, its height and footprint, and whether
@@ -104,11 +120,23 @@ export function facadeKind(
   return variant < 0.42 ? 'ribbon' : variant < 0.62 ? 'curtain' : 'stone';
 }
 
-/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height, and
- * where its wall segment starts along the facade (`windowInfo.x`) and how long it is, so the
- * model city fits a whole number of bays to each wall. Roofs and gables carry the kind alone. */
-function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facade?: number[]) {
+/** `facade`: the kind with the building's variant (kind + 0.9 × variant), the wall's height (0
+ * on a wall without windows, where `facade.y` is a roof finish's place), and
+ * where its wall run starts along the facade (`windowInfo.x`) and how long it is, so the model
+ * city fits a whole number of bays to each run. Roofs and gables carry the kind alone. TASK-543:
+ * `style`, the Model city's wall style (facade-style.ts) in `uv`, on walls and gables; every other
+ * surface's `uv` is zero (no style's material maps a texture on the buildings). */
+function windowInfo(
+  geometry: BufferGeometry,
+  values?: number[],
+  seed = 0,
+  facade?: number[],
+  style?: readonly [number, number],
+) {
   const count = geometry.getAttribute('position').count;
+  const uv = new Float32Array(count * 2);
+  if (style) for (let i = 0; i < count; i++) uv.set(style, i * 2);
+  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
   geometry.setAttribute(
     'windowInfo',
     new Float32BufferAttribute(values ?? new Float32Array(count * 3), 3),
@@ -119,9 +147,10 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
     new Float32BufferAttribute(new Float32Array(count).fill(seed), 1),
   );
   let walls = facade;
-  if (facade && facade.length === 1) {
+  // One to four values: the same on every vertex, the rest zero.
+  if (facade && facade.length <= 4) {
     walls = new Array<number>(count * 4).fill(0);
-    for (let i = 0; i < count; i++) walls[i * 4] = facade[0]!;
+    for (let i = 0; i < count; i++) facade.forEach((value, k) => (walls![i * 4 + k] = value));
   }
   geometry.setAttribute(
     'facade',
@@ -132,20 +161,106 @@ function windowInfo(geometry: BufferGeometry, values?: number[], seed = 0, facad
 
 const variantOf = (seed: number) => (Math.imul(seed, 0x9e3779b1) >>> 0) / 4294967296;
 
-function facade(feature: Building, low: number, high: number, kind = 0) {
+/** TASK-543: the runs of a closed ring's walls: segments meeting at a corner shallower than 30
+ * degrees share one, so the model city fits its bays to a whole curved or faceted wall rather than
+ * to each facet. Per segment, the run's start in the ring's distance coordinate (`windowInfo.x`;
+ * negative for a run through the ring's first vertex) and its length. */
+export function wallRuns(ring: readonly Vec2[]) {
+  const n = ring.length - 1;
+  const lengths: number[] = [],
+    starts: number[] = [];
+  let total = 0;
+  for (let i = 0; i < n; i++) {
+    starts.push(total);
+    lengths.push(Math.hypot(ring[i + 1]!.x - ring[i]!.x, ring[i + 1]!.y - ring[i]!.y));
+    total += lengths[i]!;
+  }
+  const crease = Math.cos((30 * Math.PI) / 180);
+  // A corner before segment i: against the last segment with any length.
+  const corner = (i: number) => {
+    if (!(lengths[i]! > 1e-6)) return false;
+    for (let k = 1; k < n; k++) {
+      const j = (i - k + n) % n;
+      if (!(lengths[j]! > 1e-6)) continue;
+      const dot =
+        (ring[i + 1]!.x - ring[i]!.x) * (ring[j + 1]!.x - ring[j]!.x) +
+        (ring[i + 1]!.y - ring[i]!.y) * (ring[j + 1]!.y - ring[j]!.y);
+      return dot < crease * lengths[i]! * lengths[j]!;
+    }
+    return false;
+  };
+  const breaks = Array.from({ length: n }, (_, i) => i).filter(corner);
+  const runs: [number, number][] = [];
+  if (!breaks.length) {
+    for (let i = 0; i < n; i++) runs.push([0, total]);
+    return runs;
+  }
+  const first = breaks[0]!,
+    last = breaks[breaks.length - 1]!;
+  for (let i = 0; i < n; i++) {
+    // The run this segment belongs to: from the last corner at or before it.
+    let b = -1;
+    for (const k of breaks) if (k <= i) b = k;
+    if (b < 0 || b === last) {
+      // The run through the ring's first vertex, from the last corner round to the first.
+      const length = total - starts[last]! + starts[first]!;
+      runs.push([b < 0 ? starts[last]! - total : starts[last]!, length]);
+    } else {
+      const next = breaks[breaks.indexOf(b) + 1]!;
+      runs.push([starts[b]!, starts[next]! - starts[b]!]);
+    }
+  }
+  return runs;
+}
+
+/** Kinds whose walls have no windows: canopies, garages, sheds and the like, carports, containers,
+ * greenhouses (all glass), shelters, gazebos, pavilions, toilets and caravans (TASK-523). */
+const windowless = new Set([
+  'roof',
+  'garage',
+  'garages',
+  'shed',
+  'carport',
+  'container',
+  'greenhouse',
+  'shelter',
+  'gazebo',
+  'pavilion',
+  'toilets',
+  'static_caravan',
+]);
+
+/** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
+ * with no storeys mapped. */
+export const hasWindows = (feature: Building, wallM: number) =>
+  !windowless.has(feature.sub ?? '') &&
+  !(feature.sub === 'industrial' && feature.levels === undefined && wallM > 3);
+
+function facade(
+  feature: Building,
+  low: number,
+  high: number,
+  kind = 0,
+  style?: readonly [number, number],
+) {
   const positions: number[] = [],
     bands: number[] = [],
     walls: number[] = [];
-  const windows =
-    !['roof', 'garage', 'garages', 'shed'].includes(feature.sub ?? '') &&
-    !(feature.sub === 'industrial' && feature.levels === undefined && high - low > 3);
-  const levels = feature.levels ?? Math.max(1, Math.floor((high - low) / 3));
+  const windows = hasWindows(feature, high - low);
+  // TASK-554: building:levels=0 under a storey of wall (roofs.ts roofPlan) is one storey.
+  const levels = Math.max(1, feature.levels ?? Math.floor((high - low) / 3));
   const pitch = windows ? (high - low) / levels : 0;
+  // TASK-523: on a surface without windows `facade.y` is the model city's roof finish
+  // (roof-finish.ts), so a wall without windows carries no height there; read as a finish, it
+  // drew the wall in a colour decoded from `facade.z`, near black.
+  const wallM = windows ? high - low : 0;
   for (let r = 0; r < feature.rings.length; r++) {
     const source = feature.rings[r]!;
     const ring = areaD(source) > 0 === (r === 0) ? source : [...source].reverse();
+    const runs = wallRuns(ring);
     let distance = 0;
     for (let i = 1; i < ring.length; i++) {
+      const [runStart, runLength] = runs[i - 1]!;
       const a = ring[i - 1]!,
         b = ring[i]!;
       const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -159,7 +274,7 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
       ] as const) {
         positions.push(p.x, h, p.y);
         bands.push(u, h - low, pitch);
-        walls.push(kind, high - low, distance, length);
+        walls.push(kind, wallM, runStart, runLength);
       }
       distance += length;
     }
@@ -169,17 +284,11 @@ function facade(feature: Building, low: number, high: number, kind = 0) {
     new Float32BufferAttribute(positions, 3),
   );
   computeVertexNormals(geometry);
-  geometry.setAttribute(
-    'uv',
-    new Float32BufferAttribute(new Float32Array((positions.length / 3) * 2), 2),
-  );
-  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls);
+  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls, style);
 }
 
-/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`), and its
- * floodlight level (church-lights.ts). */
-function packedFacadeKind(feature: Building, pieces: Building[], commercial: Building[]) {
-  const ring = feature.rings[0]!;
+/** A building outline's centre (the mean of its corners) and area. */
+export function footprint(ring: readonly Vec2[]) {
   let area = 0,
     x = 0,
     y = 0;
@@ -190,16 +299,40 @@ function packedFacadeKind(feature: Building, pieces: Building[], commercial: Bui
     x += a.x;
     y += a.y;
   }
-  const centre = { x: x / ring.length, y: y / ring.length };
-  const heightM = Math.max(
-    ...pieces.map((p) => p.heightM ?? (p.levels === undefined ? 10 : p.levels * 3)),
-  );
+  return { centre: { x: x / ring.length, y: y / ring.length }, areaM2: Math.abs(area) / 2 };
+}
+
+/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`), and what
+ * TASK-543's facade style reads about it (facade-style.ts). */
+export function outlineFacts(
+  feature: Building,
+  pieces: Building[],
+  commercial: Building[],
+  built: (p: Vec2) => number,
+): { kind: number; outline: Outline } {
+  const ring = feature.rings[0]!;
+  const { centre, areaM2 } = footprint(ring);
+  const heightM = Math.max(...pieces.map(tagTopM));
   const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
-  const variant = variantOf(buildingSeed(ring));
-  const kind = facadeKind(feature.sub, heightM, Math.abs(area) / 2, land, variant);
+  const seed = buildingSeed(ring);
+  const variant = variantOf(seed);
+  const kind = facadeKind(feature.sub, heightM, areaM2, land, variant);
   return {
-    packed: facadeKinds[kind] + 0.9 * variant,
-    flood: floodLevel(feature.sub, heightM, Math.abs(area) / 2),
+    kind: facadeKinds[kind] + 0.9 * variant,
+    outline: {
+      sub: feature.sub,
+      heightM,
+      areaM2,
+      // TASK-546: as the map gives them (facade-style.ts mappedRoofShape).
+      pitched: pieces.some((p) => (mappedRoofShape(p.roof) ?? 'flat') !== 'flat')
+        ? true
+        : pieces.some((p) => mappedRoofShape(p.roof) === 'flat')
+          ? false
+          : undefined,
+      commercialLand: land,
+      built: built(centre),
+      seed,
+    },
   };
 }
 
@@ -212,6 +345,17 @@ function buildingColour(feature: Building, palette: MapPalette, ring = feature.r
   const hash = buildingRingHash(ring);
   return new Color(palette.context.building).multiplyScalar(0.96 + (hash % 9) / 100).getHex();
 }
+
+/** An exposed plinth (footing.ts): plain masonry, darker than the walls in either palette, with
+ * no windows. The model city draws it as grey ashlar in its own finish (facade-style.ts); a run
+ * length (`facade.w`) marks it a bare wall to the styles that would otherwise glaze it, and it
+ * carries its building's seed, so the looks that pick a finish by it pick the building's. */
+const plinthColour = (palette: MapPalette) =>
+  new Color(palette.context.buildingEdge).multiplyScalar(0.55).getHex();
+const plinthStyle: readonly [number, number] = [
+  packStyleX(0x8d8981, 0, 0),
+  styleBits.valid + styleBits.material * wallMaterials.stone + styleBits.mappedFinish,
+];
 
 function mutedColour(colour: string, base: number) {
   return new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
@@ -473,7 +617,7 @@ export function wallPieces(feature: Wall, palette: MapPalette): BufferGeometry[]
   return pieces;
 }
 
-/** TASK-516: a building piece's roof, for the snow on it (roof-snow.ts): the outline it belongs
+/** TASK-524: a building piece's roof, for the snow on it (roof-snow.ts): the outline it belongs
  * to, the piece, the piece as its roof is built (a canopy's lifted), the ground under it and its
  * plain block's top over that. */
 export interface RoofSource {
@@ -482,6 +626,20 @@ export interface RoofSource {
   roof: Building;
   base: number;
   topM: number;
+  /** TASK-543: its walls' style in the model city (facade-style.ts), for a guessed roof's gables. */
+  style?: readonly [number, number];
+  /** TASK-544: a new apartment block's look (facade-style.ts `apartmentStyleOf`), for its
+   * penthouse in the model city. */
+  flats?: ApartmentStyle;
+  /** TASK-544: where its walls stop (over the ground under it) and whether its facade is an
+   * office's (context.ts facadeKind), for its balconies. */
+  wallM?: number;
+  office?: boolean;
+  /** TASK-546: the verdict its walls were drawn by (facade-style.ts `buildingVerdict`), which its
+   * guessed roof reads too. */
+  verdict?: BuildingVerdict;
+  /** TASK-570: its design theme (themes/index.ts), where the city draws themes. */
+  theme?: BuildingTheme;
 }
 
 function merged(geometries: BufferGeometry[]) {
@@ -501,12 +659,15 @@ export function buildContext(
   palette: MapPalette = mapPalettes.light,
   walk?: WalkGraph,
   aerodrome = false,
+  region: RoofRegion = 'neutral',
+  themed = false,
 ) {
   const start = performance.now();
   const buildings: BufferGeometry[] = [],
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];
   const roofs: RoofSource[] = [];
+  const plinths = { positions: [] as number[], seeds: [] as number[] };
   const roofStats = {
     shapes: {} as Record<string, number>,
     fallbacks: {} as Record<string, number>,
@@ -537,6 +698,12 @@ export function buildContext(
     (f): f is Building =>
       f.kind === 'area' && f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
   );
+  // TASK-543: how built up each building's neighbourhood is, for its street storey.
+  const built = builtShare(
+    features.flatMap((f) =>
+      f.kind === 'area' && f.class === 'building' && f.rings[0] ? [footprint(f.rings[0])] : [],
+    ),
+  );
   for (const shaft of shafts) {
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
@@ -566,34 +733,23 @@ export function buildContext(
     }
     if (feature.kind === 'area' && feature.class === 'building') {
       buildingCount++;
-      const base = terrain?.grid ? lowestGround(feature.rings, terrain, true) : 0;
+      // On terrain, the ground floor by the slope under the outline (footing.ts).
+      const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;
       const pieces = buildingPieces(feature);
-      const { packed: kind, flood } = packedFacadeKind(feature, pieces, commercial);
+      const { kind, outline } = outlineFacts(feature, pieces, commercial, built);
+      // TASK-521: its floodlight level (church-lights.ts).
+      const flood = floodLevel(feature.sub, outline.heightM, outline.areaM2);
+      // TASK-570: its design theme, where the city opts in (`context.themes`).
+      const theme = themeOf(feature.architecture, themed);
+      const facadeTheme = theme?.theme.facade && {
+        row: themeRow(theme.id),
+        facade: theme.theme.facade,
+      };
       for (const piece of pieces) {
         const canopy = piece.sub === 'roof';
         const minimum = piece.minHeightM ?? (canopy ? 3 : 0);
         const landings =
           isElevator(piece) || towers.has(piece) ? elevatorLandings(piece.rings, walk) : undefined;
-        const total = landings
-          ? elevatorTopM(piece, landings)
-          : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
-        // An outline extrudes from the ground; a part from its own minimum height.
-        const low = piece === feature ? 0 : Math.min(minimum, total);
-        const geometry = new ExtrudeGeometry(shape(piece.rings), {
-          depth: total - low || 0.2,
-          bevelEnabled: false,
-          steps: 1,
-          curveSegments: 1,
-        }).rotateX(-Math.PI / 2);
-        if (terrain?.grid || low) geometry.translate(0, base + low, 0);
-        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
-        if (landings) {
-          detailed.push(
-            elevatorShaft(piece.rings, low, total, landings, palette).translate(0, base, 0),
-          );
-          roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
-          continue;
-        }
         const roofFeature = canopy
           ? {
               ...piece,
@@ -612,7 +768,39 @@ export function buildContext(
               ),
             }
           : piece;
-        const roof = buildRoof(roofFeature);
+        const roof = landings ? undefined : buildRoof(roofFeature);
+        // TASK-554: a building's top is its roof's, the roof on its walls (roofs.ts roofPlan);
+        // a canopy's block and an elevator's shaft keep their tagged tops.
+        const total = !roof
+          ? elevatorTopM(piece, landings!)
+          : canopy
+            ? tagTopM(piece)
+            : roof.wallHeightM + roof.roofHeightM;
+        // An outline extrudes from the ground; a part from its own minimum height.
+        const low = piece === feature ? 0 : Math.min(minimum, total);
+        const geometry = new ExtrudeGeometry(shape(piece.rings), {
+          depth: total - low || 0.2,
+          bevelEnabled: false,
+          steps: 1,
+          curveSegments: 1,
+        }).rotateX(-Math.PI / 2);
+        if (terrain?.grid || low) geometry.translate(0, base + low, 0);
+        buildings.push(paint(geometry, palette.context.building, palette.context.buildingEdge));
+        // Where the base stands over the ground, the walls of a piece standing on it go on down to
+        // the ground as a plain plinth, all of them one geometry (`plinths`).
+        if (terrain?.grid && !canopy && minimum <= 0) {
+          const from = plinths.positions.length;
+          plinthWalls(piece.rings, base, terrain, plinths.positions);
+          plinths.seeds.length = plinths.positions.length / 3;
+          plinths.seeds.fill(buildingSeed(feature.rings[0]!), from / 3);
+        }
+        if (!roof) {
+          detailed.push(
+            elevatorShaft(piece.rings, low, total, landings!, palette).translate(0, base, 0),
+          );
+          roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
+          continue;
+        }
         const wallColour = buildingColour(piece, palette, feature.rings[0]);
         const defaultRoof =
           roof.shape === 'flat' ? palette.buildings.flatRoof : palette.buildings.pitchedRoof;
@@ -621,10 +809,52 @@ export function buildContext(
           : Object.hasOwn(palette.buildings.roofs, piece.roof?.material ?? '')
             ? palette.buildings.roofs[piece.roof!.material!]!
             : defaultRoof;
-        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, [kind])];
+        // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
+        // churches and canopies keep the style's own roofs. Gables take the walls' seed.
+        const seed = buildingSeed(feature.rings[0]!);
+        // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
+        // verdict the walls and the guessed roof share; a penthouse's roof terrace.
+        const verdict = facadeTheme
+          ? themedVerdict(buildingVerdict(outline, piece, region))
+          : buildingVerdict(outline, piece, region);
+        const terrace =
+          piece === feature &&
+          roof.shape === 'flat' &&
+          penthouseOf(piece.rings, total, verdict.flats);
+        const finish =
+          canopy || Math.floor(kind) >= facadeKinds.church
+            ? [kind]
+            : finishFacade(
+                kind,
+                terrace
+                  ? terraceFinish(piece.rings[0]!, seed)
+                  : roofFinish(piece, roof.shape, region, seed, verdict.age, theme?.theme.roof),
+              );
+        const parts = [windowInfo(paint(roof.roof, roofColour), undefined, 0, finish)];
         const walls: BufferGeometry[] = [];
+        // TASK-543: the walls' style; a part standing on another (raised off the ground) has no
+        // street storey.
+        const fk = Math.floor(kind);
+        const style = wallStyle(
+          outline,
+          piece,
+          piece !== feature && minimum > 1,
+          region,
+          fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+          verdict,
+          facadeTheme,
+        );
         if (canopy) roof.infill.dispose();
-        else parts.push(windowInfo(paint(roof.infill, wallColour), undefined, 0, [kind]));
+        else
+          parts.push(
+            windowInfo(
+              paint(roof.infill, wallColour),
+              undefined,
+              buildingSeed(piece.rings[0]!),
+              [kind],
+              style,
+            ),
+          );
         if (canopy) {
           // A thin slab, with a visible underside and no facade down to the ground.
           const slab = new ExtrudeGeometry(shape(piece.rings), {
@@ -637,10 +867,23 @@ export function buildContext(
             .translate(0, roof.wallHeightM - 0.2, 0);
           parts.push(windowInfo(paint(slab, roofColour), undefined, 0, [kind]));
         } else if (roof.wallHeightM > minimum)
-          walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind), wallColour));
+          walls.push(paint(facade(piece, minimum, roof.wallHeightM, kind, style), wallColour));
         for (const part of parts) detailed.push(floodlit(part, base, flood).translate(0, base, 0));
         for (const wall of walls) detailed.push(floodlit(wall, base, flood).translate(0, base, 0));
-        roofs.push({ outline: feature, piece, roof: roofFeature, base, topM: total });
+        const flats = verdict.flats;
+        roofs.push({
+          outline: feature,
+          piece,
+          roof: roofFeature,
+          base,
+          topM: total,
+          style,
+          ...(flats && { flats }),
+          wallM: roof.wallHeightM,
+          office: fk >= facadeKinds.ribbon && fk <= facadeKinds.stone,
+          verdict,
+          ...(theme && { theme: theme.id }),
+        });
         roofStats.shapes[roof.shape] = (roofStats.shapes[roof.shape] ?? 0) + 1;
         if (roof.fallbackReason)
           roofStats.fallbacks[roof.fallbackReason] =
@@ -682,30 +925,31 @@ export function buildContext(
     if (terrain?.grid) {
       if (feature.class === 'water') {
         geometry.translate(0, lowestGround(rings, terrain), 0);
-        geometry.deleteAttribute('uv');
       } else geometry = drape(geometry, terrain, lift);
     }
-    const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
-    // 5 and 6: residential and hard land use (the model city's ground; Standard draws them plain).
-    const hard = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
-    const surfaceIndex = surface
-      ? ['grass', 'meadow', 'forest', 'pavement'].indexOf(surface) + 1
-      : feature.kind === 'area' && feature.class === 'landuse'
-        ? hard.includes(feature.sub ?? '')
-          ? 6
-          : feature.sub === 'residential'
-            ? 5
-            : 0
-        : 0;
+    const surfaceIndex = surfaceOf(feature);
     const p = geometry.getAttribute('position');
-    const uv = new Float32BufferAttribute(new Float32Array(p.count * 2), 2);
-    for (let i = 0; i < p.count; i++) uv.setXY(i, p.getX(i) / 2.56, p.getZ(i) / 2.56);
-    geometry.setAttribute('uv', uv);
+    // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
+    if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
     geometry.setAttribute(
       'surfaceIndex',
       new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
     );
     ground.push(paint(geometry, color));
+  }
+  if (plinths.positions.length) {
+    const plinth = new BufferGeometry().setAttribute(
+      'position',
+      new Float32BufferAttribute(plinths.positions, 3),
+    );
+    computeVertexNormals(plinth);
+    paint(plinth, plinthColour(palette));
+    const count = plinths.seeds.length;
+    plinth.setAttribute('uv', new Float32BufferAttribute(new Float32Array(count * 2), 2));
+    buildings.push(plinth.clone());
+    windowInfo(plinth, undefined, 0, [0, 0, 0, 1], plinthStyle);
+    plinth.setAttribute('windowSeed', new Float32BufferAttribute(plinths.seeds, 1));
+    detailed.push(plinth);
   }
   const legacy = windowInfo(merged(buildings)),
     details = merged(detailed);
@@ -725,27 +969,69 @@ export function buildContext(
   };
 }
 
-/** One ordered context mesh, with five repeatable grains in one atlas and one draw call. */
+/** TASK-513: the context ground's surface index for open water: no grain (it draws as index 0),
+ * and no snow lies on it (TASK-524's wet-snow.ts reads it with the colour): rivers, canals and
+ * docks keep flowing or freeze dark, and snow on lake ice is beyond this view. 7, after the model
+ * city's land use (5 and 6). */
+const waterSurface = 7;
+const isWater = (feature: ContextFeature) =>
+  feature.class === 'water' || feature.class === 'waterway';
+/** Residential land: the model city's lawn where open, paving where built up (style-looks.ts). */
+const residentialSurface = 5;
+const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
+
+/** A context feature's `surfaceIndex`: its grain (`GRAIN_SURFACES`), 5 and 6 for residential and
+ * hard land use (the model city's ground; Standard draws them plain), 7 for open water. */
+function surfaceOf(feature: ContextFeature) {
+  if (isWater(feature)) return waterSurface;
+  const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
+  if (surface) return GRAIN_SURFACES.indexOf(surface) + 1;
+  if (feature.kind !== 'area' || feature.class !== 'landuse') return 0;
+  return hardLanduse.includes(feature.sub ?? '')
+    ? 6
+    : feature.sub === 'residential'
+      ? residentialSurface
+      : 0;
+}
+
+/** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
+ * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its
+ * `surfaceIndex` must then be its place here, below the model city's land use (5 and 6) and open
+ * water (7), which take no grain. */
+const GRAIN_SURFACES: readonly Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
+const GRAIN_LAYERS = GRAIN_SURFACES.length + 1;
+
+/** The context ground's grains, 64 x 64 texels a layer (none, then `GRAIN_SURFACES`), 2.56 m a
+ * repeat. TASK-523: a texture array mipmapped layer by layer (no tile bleeds into the next, and
+ * each repeats on its own), so far off a grain is its mean shade rather than a speckle that crawls
+ * as the camera moves; close up it is sampled texel by texel as before. One for every ground. */
+let grains: DataArrayTexture | undefined;
+function groundGrains() {
+  if (grains) return grains;
+  const pixels = new Uint8Array(64 * 64 * 4 * GRAIN_LAYERS).fill(255);
+  GRAIN_SURFACES.forEach((surface, i) => pixels.set(surfaceGrain(surface), (i + 1) * 64 * 64 * 4));
+  grains = new DataArrayTexture(pixels, 64, 64, GRAIN_LAYERS);
+  grains.format = RGBAFormat;
+  grains.wrapS = grains.wrapT = RepeatWrapping;
+  // Texel by texel within each level, as before, blended between levels.
+  grains.magFilter = NearestFilter;
+  grains.minFilter = NearestMipmapLinearFilter;
+  grains.generateMipmaps = true;
+  grains.colorSpace = SRGBColorSpace;
+  grains.needsUpdate = true;
+  return grains;
+}
+
+/** One ordered context mesh, with five repeatable grains (`groundGrains`) and one draw call. */
 export function groundMaterial() {
-  const pixels = new Uint8Array(320 * 64 * 4).fill(255);
-  const surfaces: Surface[] = ['grass', 'meadow', 'forest', 'pavement'];
-  surfaces.forEach((surface, i) => {
-    const grain = surfaceGrain(surface);
-    for (let y = 0; y < 64; y++)
-      pixels.set(grain.subarray(y * 256, (y + 1) * 256), (y * 320 + (i + 1) * 64) * 4);
-  });
-  const map = new DataTexture(pixels, 320, 64, RGBAFormat);
-  map.wrapS = map.wrapT = RepeatWrapping;
-  map.colorSpace = SRGBColorSpace;
-  map.needsUpdate = true;
   const material = new MeshLambertMaterial({
     vertexColors: true,
-    map,
     transparent: true,
     depthWrite: false,
   });
+  setGroundTier(material, groundTier.context);
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, grassUniforms);
+    Object.assign(shader.uniforms, grassUniforms, { groundGrains: { value: groundGrains() } });
     shader.vertexShader =
       'attribute float surfaceIndex; varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
@@ -756,17 +1042,23 @@ export function groundMaterial() {
     // brightness so the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
       '#define CF_SURFACES\nvarying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
       '\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
-        `if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
+        // The grain's gradients outside the branch, where neighbouring pixels may take the other;
+        // halved, so up to two texels a pixel it is drawn texel by texel as before (the near
+        // look) and the mipmaps take over beyond.
+        `vec2 grainUv = vGroundXZ / 2.56, grainDx = 0.5 * dFdx(grainUv), grainDy = 0.5 * dFdy(grainUv);
+        if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
           vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
           float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = g * own / max(lush, 1e-3);
         } else
-          diffuseColor *= texture2D(map, vec2((fract(vMapUv.x) * 63.0 + 0.5 + (vSurfaceIndex > 4.5 ? 0.0 : vSurfaceIndex) * 64.0) / 320.0, fract(vMapUv.y)));`,
+          // Across, 63 of the 64 texels as the atlas before (the same texels close up).
+          diffuseColor *= textureGrad(groundGrains, vec3((fract(grainUv.x) * 63.0 + 0.5) / 64.0, fract(grainUv.y), vSurfaceIndex > ${GRAIN_LAYERS - 0.5} ? 0.0 : vSurfaceIndex), grainDx * vec2(63.0 / 64.0, 1.0), grainDy * vec2(63.0 / 64.0, 1.0));`,
       );
   };
   return material;
@@ -832,21 +1124,27 @@ export function buildTerrainGround(
             : feature.kind === 'area'
               ? palette.context[feature.class]
               : style.context[feature.class];
-      return [{ rings, color: new Color(colour) }];
+      // As the flat ground's surfaces, so the lawns and grains are the same on terrain.
+      const surface = surfaceOf(feature);
+      return [{ rings, color: new Color(colour), surface, bank: surface === residentialSurface }];
     });
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));
-  const opaque = { positions: [] as number[], colors: [] as number[], normals: [] as number[] };
-  const transparent = {
-    positions: [] as number[],
-    colors: [] as number[],
-    normals: [] as number[],
-  };
+  // TASK-523: typed lists, outside the JS heap (a city's ground is millions of vertices).
+  const lists = () => ({
+    positions: new Floats(),
+    colors: new Floats(),
+    normals: new Floats(),
+    surfaces: new Floats(),
+  });
+  const opaque = lists(),
+    transparent = lists();
   const p = ground.getAttribute('position'),
     n = ground.getAttribute('normal');
   const count = ground.index?.count ?? p.count;
   const background = new Color(palette.background);
+  const green = new Color(palette.context.green);
   for (let i = 0; i < count; i += 3) {
     const ids = [0, 1, 2].map((j) => ground.index?.getX(i + j) ?? i + j);
     const vertices = ids.map((j) => ({ x: p.getX(j), y: p.getZ(j), h: p.getY(j) }));
@@ -866,6 +1164,7 @@ export function buildTerrainGround(
           target.positions.push(p.getX(j), p.getY(j), p.getZ(j));
           target.colors.push(color.r, color.g, color.b);
           target.normals.push(n.getX(j), n.getY(j), n.getZ(j));
+          target.surfaces.push(0);
         }
       continue;
     }
@@ -873,7 +1172,10 @@ export function buildTerrainGround(
     if (areaD(triangle) < 0) triangle.reverse();
     const whole = triangle;
     let pieces = [triangle];
-    const emit = (paths: Vec2[][], color: Color, covered: boolean) => {
+    // Open ground and residential land on a steep slope turn to wooded bank (slopes.ts), by
+    // each vertex's normal so the edge follows the ground rather than its triangles.
+    const tint = new Color();
+    const emit = (paths: Vec2[][], color: Color, covered: boolean, surface = 0, bank = false) => {
       // The whole triangle, wound as triangulating it would wind it.
       for (const triangle of paths.length === 1 && paths[0] === whole
         ? [[...whole]]
@@ -882,15 +1184,19 @@ export function buildTerrainGround(
           const u = ((v.x - a.x) * (c.y - a.y) - (v.y - a.y) * (c.x - a.x)) / det;
           const w = ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x)) / det;
           const h = a.h + u * (b.h - a.h) + w * (c.h - a.h);
+          const normal = [0, 1, 2].map(
+            (axis) =>
+              n.getComponent(ids[0]!, axis) * (1 - u - w) +
+              n.getComponent(ids[1]!, axis) * u +
+              n.getComponent(ids[2]!, axis) * w,
+          ) as [number, number, number];
+          tint.copy(color);
+          if (bank) tint.lerp(green, slopeCover(normal[1] / Math.hypot(...normal)));
           for (const target of covered ? [opaque, transparent] : [opaque]) {
             target.positions.push(v.x, h, v.y);
-            target.colors.push(color.r, color.g, color.b);
-            for (let axis = 0; axis < 3; axis++)
-              target.normals.push(
-                n.getComponent(ids[0]!, axis) * (1 - u - w) +
-                  n.getComponent(ids[1]!, axis) * u +
-                  n.getComponent(ids[2]!, axis) * w,
-              );
+            target.colors.push(tint.r, tint.g, tint.b);
+            target.surfaces.push(surface);
+            target.normals.push(...normal);
           }
         }
     };
@@ -905,22 +1211,32 @@ export function buildTerrainGround(
       const area = areas[j]!;
       if (!crossing!.has(j)) {
         if (!prepared.contains(j, centre)) continue;
-        emit(pieces, area.color, true);
+        emit(pieces, area.color, true, area.surface, area.bank);
         pieces = [];
         break;
       }
       const rings = cropRings(area.rings, minX, minY, maxX, maxY);
-      emit(booleanOpD(ClipType.Intersection, pieces, rings, FillRule.NonZero, 5), area.color, true);
+      emit(
+        booleanOpD(ClipType.Intersection, pieces, rings, FillRule.NonZero, 5),
+        area.color,
+        true,
+        area.surface,
+        area.bank,
+      );
       pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
     }
-    emit(pieces, background, false);
+    // Open ground draws as residential land does: in the model city a lawn where it is not built
+    // up, as the flat ground's base is (style-looks.ts `openGround`).
+    emit(pieces, background, false, residentialSurface, true);
   }
   const buffer = (data: typeof opaque) => {
     const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new Float32BufferAttribute(data.positions, 3));
-    geometry.setAttribute('color', new Float32BufferAttribute(data.colors, 3));
-    geometry.setAttribute('normal', new Float32BufferAttribute(data.normals, 3));
+    geometry.setAttribute('position', new BufferAttribute(data.positions.array(), 3));
+    geometry.setAttribute('color', new BufferAttribute(data.colors.array(), 3));
+    geometry.setAttribute('normal', new BufferAttribute(data.normals.array(), 3));
+    // TASK-513: open water's surface index keeps snow off it (wet-snow.ts).
+    geometry.setAttribute('surfaceIndex', new BufferAttribute(data.surfaces.array(), 1));
     const result = mergeVertices(geometry);
     geometry.dispose();
     return result;

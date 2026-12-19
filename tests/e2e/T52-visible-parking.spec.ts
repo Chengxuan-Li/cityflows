@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { compile } from '../../src/network';
-import { button, city, clickWorld, pageErrors } from './helpers';
+import { button, city, clickWorld, pageErrors, toggleLayers, toolbarAction } from './helpers';
 
 test('T52 edit a roadside strip, undo, and select parked cars in both views @smoke', async ({
   page,
@@ -56,7 +56,7 @@ test('T52 edit a roadside strip, undo, and select parked cars in both views @smo
   await button(page, 'Undo').click();
   await expect.poll(runs).toEqual(added);
   await button(page, 'Close inspector').click();
-  await button(page, 'Restart').click();
+  await (await toolbarAction(page, 'Restart')).click();
   await expect(button(page, 'Play')).toBeEnabled();
   const edited = await city(page);
   const compiled = compile(edited);
@@ -76,7 +76,7 @@ test('T52 edit a roadside strip, undo, and select parked cars in both views @smo
   );
   await map.screenshot({ path: info.outputPath('parking-2d.png') });
   await button(page, 'Close inspector').click();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const toggle = page
     .getByRole('region', { name: 'Map layers' })
     .getByLabel('Parked cars', { exact: true });
@@ -84,7 +84,7 @@ test('T52 edit a roadside strip, undo, and select parked cars in both views @smo
   await toggle.uncheck();
   await expect(map).toHaveAttribute('data-parked-cars', '0');
   await toggle.check();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await button(page, '3D').click();
   const map3d = page.getByLabel('3D city view', { exact: true });
   await expect
@@ -103,7 +103,7 @@ test('T52 edit a roadside strip, undo, and select parked cars in both views @smo
     if (zoom === 2) await button(page, 'Close inspector').click();
   }
   await map3d.screenshot({ path: info.outputPath('parking-3d.png') });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   await toggle.uncheck();
   await expect(map3d).toHaveAttribute('data-parked-cars', '0');
   expect(await city(page)).toEqual(edited);

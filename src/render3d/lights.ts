@@ -38,7 +38,7 @@ function radialTexture(size = 64) {
   return texture;
 }
 
-// TASK-516: while the ground is wet (CF_WEATHER, wet-snow.ts), each street lamp is also drawn
+// TASK-524: while the ground is wet (CF_WEATHER, wet-snow.ts), each street lamp is also drawn
 // reflected in it: its pool's quad reaches `poolReach` times further, and the wet paving and its
 // puddles take the lamp's head (over the pool, at the height street.ts sized the pool by) as a point
 // light's GGX highlight, falling off as the inverse square of the distance from it: a narrow streak

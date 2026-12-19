@@ -1,0 +1,627 @@
+{
+  "attribution": "© OpenStreetMap contributors, ODbL 1.0",
+  "areas": [
+    {
+      "id": "regensburg-altstadt",
+      "morphology": "medieval",
+      "place": "Altstadt, Regensburg, Bavaria, Germany",
+      "sizeM": 600,
+      "bbox": [12.09139, 49.01631, 12.09961, 49.02169],
+      "notes": "Medieval Altstadt south of the Danube round the cathedral; buildings complete, levels on 34 %, roof shapes on 56 %; most lanes are pedestrian streets (the shared class); 76 trees mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:14:18.022Z",
+        "finished": "2026-12-17T15:15:05.725Z",
+        "osmBase": "2026-12-17T15:13:58Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1017529,
+        "gzipBytes": 128888,
+        "sha256": "fb66b09bd1002c1c3959b928d06dce28da9ea6eb6805fa479cb266c9232d3377"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.0459,
+        "streetLanesKnownShare": 0.0253,
+        "sidewalkTaggedShare": 0.1522,
+        "streetParkingTaggedShare": 0.006,
+        "sidewalkWaysPerStreetKm": 0,
+        "buildings": 664,
+        "levelsKnownShare": 0.3449,
+        "heightKnownShare": 0.006,
+        "roofShapeKnownShare": 0.5557,
+        "trees": 76,
+        "parkingAreas": 12
+      }
+    },
+    {
+      "id": "siena-centro",
+      "morphology": "medieval",
+      "place": "Centro storico around the Campo, Siena, Tuscany, Italy",
+      "sizeM": 600,
+      "bbox": [11.3268, 43.31681, 11.3342, 43.32219],
+      "notes": "Centro storico round the Campo on its three ridges; buildings complete; levels and heights on under 5 %, so it gives no storeys value; many lanes are pedestrian streets or steps.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:15:51.936Z",
+        "finished": "2026-12-17T15:16:27.996Z",
+        "osmBase": "2026-12-17T15:15:01Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1800096,
+        "gzipBytes": 228460,
+        "sha256": "208292cc15750c6b4541381a71a92aecfb9a29d0471574adb992a1e2338937ae"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.0177,
+        "streetLanesKnownShare": 0.8034,
+        "sidewalkTaggedShare": 0.307,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.042,
+        "buildings": 369,
+        "levelsKnownShare": 0.0081,
+        "heightKnownShare": 0.0488,
+        "roofShapeKnownShare": 0.0108,
+        "trees": 25,
+        "parkingAreas": 4
+      }
+    },
+    {
+      "id": "portland-pearl",
+      "morphology": "grid",
+      "place": "Pearl District and Northwest, Portland, Oregon, USA (200 ft blocks)",
+      "sizeM": 600,
+      "bbox": [-122.68885, 45.52481, -122.68115, 45.53019],
+      "notes": "Northwest Portland and the Pearl District on 200 ft (61 m) blocks; levels on 77 %; sidewalks tagged on most streets; surface lots mapped; few trees mapped (19).",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:21:41.191Z",
+        "finished": "2026-12-17T15:22:43.026Z",
+        "osmBase": "2026-12-17T15:21:01Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 703746,
+        "gzipBytes": 83369,
+        "sha256": "847ba3fd6e7a867ee6333c76d2fe0773bfc62ac9bebb7858dd7c92fd67b2c478"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.0053,
+        "streetLanesKnownShare": 0.7871,
+        "sidewalkTaggedShare": 0.7616,
+        "streetParkingTaggedShare": 0.0558,
+        "sidewalkWaysPerStreetKm": 0.642,
+        "buildings": 193,
+        "levelsKnownShare": 0.772,
+        "heightKnownShare": 0.1658,
+        "roofShapeKnownShare": 0.0155,
+        "trees": 19,
+        "parkingAreas": 39
+      }
+    },
+    {
+      "id": "manhattan-uws",
+      "morphology": "grid",
+      "place": "Upper West Side, Manhattan, New York, USA",
+      "sizeM": 600,
+      "bbox": [-73.98106, 40.78081, -73.97394, 40.78619],
+      "notes": "Upper West Side, 80 by 274 m blocks between Central Park West and Riverside Drive; heights on 99 % (storeys from height over 3 m); 265 street trees; sidewalks mapped as separate ways.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:22:48.081Z",
+        "finished": "2026-12-17T15:23:40.720Z",
+        "osmBase": "2026-12-17T15:22:02Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 988544,
+        "gzipBytes": 113308,
+        "sha256": "c0a5f8dc45f8496c77adfc0d6a0e7971f4c36cd53a8882c560506929da2683d8"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.8777,
+        "sidewalkTaggedShare": 0.7964,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 1.616,
+        "buildings": 524,
+        "levelsKnownShare": 0.0324,
+        "heightKnownShare": 0.9905,
+        "roofShapeKnownShare": 0,
+        "trees": 265,
+        "parkingAreas": 2
+      }
+    },
+    {
+      "id": "philadelphia-point-breeze",
+      "morphology": "grid",
+      "place": "Point Breeze rowhouse grid, South Philadelphia, Pennsylvania, USA",
+      "sizeM": 600,
+      "bbox": [-75.18301, 39.93081, -75.17599, 39.93619],
+      "notes": "South Philadelphia rowhouse grid (a residential grid, not downtown): 2,310 buildings, heights on 87 %, row houses about 4.6 m wide; few trees mapped (17).",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:58:09.075Z",
+        "finished": "2026-12-17T15:58:55.798Z",
+        "osmBase": "2026-12-17T15:57:50Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 2259573,
+        "gzipBytes": 221661,
+        "sha256": "8e055201f19c63791b553f153c2d7464ce1f890052cd1821716279767c3d9031"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.3836,
+        "sidewalkTaggedShare": 0.4955,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.261,
+        "buildings": 2310,
+        "levelsKnownShare": 0.0009,
+        "heightKnownShare": 0.8662,
+        "roofShapeKnownShare": 0,
+        "trees": 17,
+        "parkingAreas": 3
+      }
+    },
+    {
+      "id": "barcelona-sant-antoni",
+      "morphology": "superblock",
+      "place": "Sant Antoni superilla, Eixample, Barcelona, Spain",
+      "sizeM": 800,
+      "bbox": [2.15521, 41.37541, 2.16479, 41.38259],
+      "notes": "Eixample blocks with chamfered corners round the Sant Antoni superilla; levels on 29 %; 937 trees mapped.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:24:31.150Z",
+        "finished": "2026-12-17T15:24:47.536Z",
+        "osmBase": "2026-12-17T15:23:04Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 2652673,
+        "gzipBytes": 295059,
+        "sha256": "d68a27ec614a5a0628d76057ff358bfdfc79542bc9d03d1a804153791be9e07c"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.1256,
+        "streetLanesKnownShare": 0.6957,
+        "sidewalkTaggedShare": 0.2269,
+        "streetParkingTaggedShare": 0.0395,
+        "sidewalkWaysPerStreetKm": 1.298,
+        "buildings": 1021,
+        "levelsKnownShare": 0.288,
+        "heightKnownShare": 0.0235,
+        "roofShapeKnownShare": 0,
+        "trees": 937,
+        "parkingAreas": 13
+      }
+    },
+    {
+      "id": "moscow-cheryomushki",
+      "morphology": "superblock",
+      "targets": "superblock/microdistrict",
+      "place": "Novye Cheryomushki mikrorayon (kvartal 9 and neighbours), Moscow, Russia",
+      "sizeM": 800,
+      "bbox": [37.57163, 55.68391, 37.58437, 55.69109],
+      "notes": "Novye Cheryomushki mikrorayon (kvartal 9 and neighbours): slabs in open ground; levels on 87 %, roof shapes on 64 %; stands in for the Beijing candidates, whose mapping was too thin (see the task file).",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:52:18.442Z",
+        "finished": "2026-12-17T15:53:14.280Z",
+        "osmBase": "2026-12-17T15:51:43Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 673180,
+        "gzipBytes": 91739,
+        "sha256": "aa709b4484bfcfe1a068867d3e1bee05f2c32e9484661b9820662df62e981bd4"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.0082,
+        "streetLanesKnownShare": 0.9439,
+        "sidewalkTaggedShare": 0.6775,
+        "streetParkingTaggedShare": 0.0442,
+        "sidewalkWaysPerStreetKm": 0.656,
+        "buildings": 108,
+        "levelsKnownShare": 0.8704,
+        "heightKnownShare": 0.0463,
+        "roofShapeKnownShare": 0.6389,
+        "trees": 10,
+        "parkingAreas": 33
+      }
+    },
+    {
+      "id": "barcelona-poblenou",
+      "morphology": "superblock",
+      "place": "Poblenou superilla, Sant Martí, Barcelona, Spain",
+      "sizeM": 800,
+      "bbox": [2.19421, 41.39741, 2.20379, 41.40459],
+      "notes": "Poblenou superilla in the Eixample grid; levels on 97 %; 1,653 trees mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:59:00.938Z",
+        "finished": "2026-12-17T15:59:49.044Z",
+        "osmBase": "2026-12-17T15:57:50Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 3542938,
+        "gzipBytes": 381240,
+        "sha256": "6b459763d092c5b497e39ab141322097d17b7a9c0c9d8139a626bfe7bed52c37"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.1163,
+        "streetLanesKnownShare": 0.5731,
+        "sidewalkTaggedShare": 0.2744,
+        "streetParkingTaggedShare": 0.1345,
+        "sidewalkWaysPerStreetKm": 1.102,
+        "buildings": 956,
+        "levelsKnownShare": 0.9707,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.046,
+        "trees": 1653,
+        "parkingAreas": 4
+      }
+    },
+    {
+      "id": "paris-8e",
+      "morphology": "haussmann",
+      "place": "Quartier de l'Europe and Saint-Augustin, 8e, Paris, France",
+      "sizeM": 600,
+      "bbox": [2.3084, 48.87331, 2.3166, 48.87869],
+      "notes": "Quartier de l'Europe and Saint-Augustin: irregular Haussmann blocks round courtyards; levels on 59 %; sidewalks tagged on nearly every street; 366 trees mapped.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:28:03.859Z",
+        "finished": "2026-12-17T15:28:21.863Z",
+        "osmBase": "2026-12-17T15:26:08Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1467512,
+        "gzipBytes": 170390,
+        "sha256": "15267090b8a1819cf87230afc03ff1c8fc47dba284f477ad43dfeef3e957d201"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.2962,
+        "sidewalkTaggedShare": 0.9734,
+        "streetParkingTaggedShare": 0.1858,
+        "sidewalkWaysPerStreetKm": 1.65,
+        "buildings": 425,
+        "levelsKnownShare": 0.5929,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.0047,
+        "trees": 366,
+        "parkingAreas": 5
+      }
+    },
+    {
+      "id": "paris-17e",
+      "morphology": "haussmann",
+      "place": "Plaine Monceau, 17e, Paris, France",
+      "sizeM": 600,
+      "bbox": [2.3004, 48.88081, 2.3086, 48.88619],
+      "notes": "Plaine Monceau: Haussmann blocks round courtyards; levels on 68 %; sidewalks tagged on nearly every street; 390 trees mapped; no parking areas mapped.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:29:12.311Z",
+        "finished": "2026-12-17T15:29:30.101Z",
+        "osmBase": "2026-12-17T15:28:13Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1525853,
+        "gzipBytes": 185447,
+        "sha256": "1e6c349b9ab9824935dea7632f952d65e72b48a57d3177df3d312d3a7c0a514e"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0.0251,
+        "streetLanesKnownShare": 0.3575,
+        "sidewalkTaggedShare": 0.9929,
+        "streetParkingTaggedShare": 0.0881,
+        "sidewalkWaysPerStreetKm": 1.73,
+        "buildings": 585,
+        "levelsKnownShare": 0.6769,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 390,
+        "parkingAreas": 0
+      }
+    },
+    {
+      "id": "leeds-harehills",
+      "morphology": "uk-terrace",
+      "place": "Harehills back-to-backs, Leeds, England",
+      "sizeM": 500,
+      "bbox": [-1.5213, 53.80625, -1.5137, 53.81075],
+      "notes": "Back-to-back terraces: 641 buildings, each house mapped (about 43 m²); levels absent; no trees mapped; a park inside the square.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:29:35.230Z",
+        "finished": "2026-12-17T15:30:34.848Z",
+        "osmBase": "2026-12-17T15:29:14Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 521150,
+        "gzipBytes": 59477,
+        "sha256": "3f825b3c6d5064fc8cfdf15732b3198da8b4a21e12e6f4a1f08f60e2ef2ea44d"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.2701,
+        "sidewalkTaggedShare": 0,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.356,
+        "buildings": 641,
+        "levelsKnownShare": 0.0016,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 0,
+        "parkingAreas": 6
+      }
+    },
+    {
+      "id": "london-walthamstow",
+      "morphology": "uk-terrace",
+      "place": "Walthamstow terraces, Waltham Forest, London, England",
+      "sizeM": 500,
+      "bbox": [-0.00861, 51.57675, -0.00139, 51.58125],
+      "notes": "By-law terraces: 913 buildings, houses mapped one by one (about 5.5 m frontage); levels on 6 %; street parking tagged on part of the streets.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:32:56.364Z",
+        "finished": "2026-12-17T15:33:11.755Z",
+        "osmBase": "2026-12-17T15:31:16Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 825602,
+        "gzipBytes": 96580,
+        "sha256": "68d507811f8153273bd4f56a18541053094f55e9ea942a054cbc74ea43a486ae"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.0965,
+        "sidewalkTaggedShare": 0.6893,
+        "streetParkingTaggedShare": 0.2434,
+        "sidewalkWaysPerStreetKm": 0.036,
+        "buildings": 913,
+        "levelsKnownShare": 0.0624,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.0022,
+        "trees": 19,
+        "parkingAreas": 41
+      }
+    },
+    {
+      "id": "london-thamesmead",
+      "morphology": "uk-postwar",
+      "place": "Thamesmead around Southmere, Bexley and Greenwich, London, England",
+      "sizeM": 700,
+      "bbox": [0.11495, 51.49536, 0.12505, 51.50164],
+      "notes": "Thamesmead round Southmere: terraces, linked blocks and towers in open ground; levels on 15 %; many cul-de-sacs.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:33:16.836Z",
+        "finished": "2026-12-17T15:34:11.656Z",
+        "osmBase": "2026-12-17T15:32:16Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 752069,
+        "gzipBytes": 93398,
+        "sha256": "27a8582ef3ccccdb5654f8ae7cac553b1373b29209a9a1aa907d4253713abc25"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.1541,
+        "sidewalkTaggedShare": 0.3034,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.086,
+        "buildings": 519,
+        "levelsKnownShare": 0.1503,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 57,
+        "parkingAreas": 26
+      }
+    },
+    {
+      "id": "london-aylesbury",
+      "morphology": "uk-postwar",
+      "place": "Aylesbury Estate, Walworth, Southwark, London, England",
+      "sizeM": 700,
+      "bbox": [-0.08905, 51.48286, -0.07895, 51.48914],
+      "notes": "Aylesbury Estate, under regeneration: the map mixes estate slabs and newer blocks; levels on 7 %; 1,233 trees mapped.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:36:33.209Z",
+        "finished": "2026-12-17T15:36:50.088Z",
+        "osmBase": "2026-12-17T15:35:20Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 878392,
+        "gzipBytes": 94490,
+        "sha256": "b4700971e8648026e53ea30a0570ee24261f8339ee5fbd8c510669a91603b9a9"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.1269,
+        "sidewalkTaggedShare": 0.3951,
+        "streetParkingTaggedShare": 0.0057,
+        "sidewalkWaysPerStreetKm": 0.368,
+        "buildings": 195,
+        "levelsKnownShare": 0.0667,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.0051,
+        "trees": 1233,
+        "parkingAreas": 6
+      }
+    },
+    {
+      "id": "plano-subdivision",
+      "morphology": "sprawl",
+      "place": "Subdivisions and an arterial strip, Plano, Texas, USA",
+      "sizeM": 1000,
+      "bbox": [-96.75036, 33.02851, -96.73964, 33.03749],
+      "notes": "Detached houses on curving streets and cul-de-sacs with an arterial strip; 563 buildings; no levels; 107 trees mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:41:28.499Z",
+        "finished": "2026-12-17T15:42:30.177Z",
+        "osmBase": "2026-12-17T15:40:27Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 742056,
+        "gzipBytes": 94049,
+        "sha256": "1a0f70e3907646d61b3a098dcdacde108299b9dbd174de5091cdfae9b37f87cd"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.0546,
+        "sidewalkTaggedShare": 0,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.559,
+        "buildings": 563,
+        "levelsKnownShare": 0,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 107,
+        "parkingAreas": 4
+      }
+    },
+    {
+      "id": "plano-west",
+      "morphology": "sprawl",
+      "place": "Subdivisions off Preston Road, west Plano, Texas, USA",
+      "sizeM": 1000,
+      "bbox": [-96.79536, 33.06551, -96.78464, 33.07449],
+      "notes": "Detached-house subdivisions off Preston Road; 564 buildings; no levels; no trees or green areas mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:44:06.365Z",
+        "finished": "2026-12-17T15:44:59.605Z",
+        "osmBase": "2026-12-17T15:43:34Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 643640,
+        "gzipBytes": 77611,
+        "sha256": "bc47748b02ac45552c409b6cb0efa94f83540d185ebb27baee04fd2f921a6633"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.3447,
+        "sidewalkTaggedShare": 0.0551,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.068,
+        "buildings": 564,
+        "levelsKnownShare": 0,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 0,
+        "parkingAreas": 1
+      }
+    },
+    {
+      "id": "singapore-punggol",
+      "morphology": "gated",
+      "place": "Punggol HDB precincts and condominiums, Singapore",
+      "sizeM": 800,
+      "bbox": [103.90241, 1.40041, 103.90959, 1.40759],
+      "notes": "HDB precincts and condominiums; 123 blocks, levels on 94 % (median 16); lanes and sidewalks tagged on almost every street; 8 trees mapped.",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:45:50.050Z",
+        "finished": "2026-12-17T15:46:12.579Z",
+        "osmBase": "2026-12-17T15:44:32Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1124009,
+        "gzipBytes": 152128,
+        "sha256": "d04bd18263d8e2a7317956cb59fe71bc73d8bf1c6aba1d91c53836ce4a44da2b"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.9944,
+        "sidewalkTaggedShare": 0.9929,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.012,
+        "buildings": 123,
+        "levelsKnownShare": 0.935,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.0569,
+        "trees": 8,
+        "parkingAreas": 11
+      }
+    },
+    {
+      "id": "singapore-sengkang",
+      "morphology": "gated",
+      "place": "Sengkang HDB precincts and condominiums, Singapore",
+      "sizeM": 800,
+      "bbox": [103.89141, 1.38841, 103.89859, 1.39559],
+      "notes": "HDB precincts and condominiums; 121 blocks, levels on 90 % (median 15); 2 trees mapped; stands in for the Shanghai candidate (see the task file).",
+      "fetch": {
+        "endpoint": "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+        "requested": "2026-12-17T15:55:35.795Z",
+        "finished": "2026-12-17T15:55:54.302Z",
+        "osmBase": "2026-12-17T15:53:48Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 1081366,
+        "gzipBytes": 141755,
+        "sha256": "e4ad63e3782e5dc7c64d66a3b88645c92d4ed895e9d295fba2ae4d498803d647"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.9914,
+        "sidewalkTaggedShare": 1,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.174,
+        "buildings": 121,
+        "levelsKnownShare": 0.9008,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0,
+        "trees": 2,
+        "parkingAreas": 15
+      }
+    },
+    {
+      "id": "tokyo-suginami",
+      "morphology": "japanese",
+      "place": "Residential Asagaya, Suginami, Tokyo, Japan",
+      "sizeM": 500,
+      "bbox": [139.63723, 35.69675, 139.64277, 35.70125],
+      "notes": "Residential Asagaya: 1,314 buildings, levels and heights on under 2 %; narrow lanes; no trees mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:48:42.395Z",
+        "finished": "2026-12-17T15:49:52.805Z",
+        "osmBase": "2026-12-17T15:48:37Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 975165,
+        "gzipBytes": 117910,
+        "sha256": "a6bd6ce050d65f08ea28506228db11a81a4a4818071dd1b72f902b7b07994f08"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.2014,
+        "sidewalkTaggedShare": 0,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.17,
+        "buildings": 1314,
+        "levelsKnownShare": 0.0099,
+        "heightKnownShare": 0.0167,
+        "roofShapeKnownShare": 0,
+        "trees": 0,
+        "parkingAreas": 10
+      }
+    },
+    {
+      "id": "kyoto-nishijin",
+      "morphology": "japanese",
+      "targets": "japanese/kyoto-machiya",
+      "place": "Nishijin machiya fabric, Kamigyo, Kyoto, Japan",
+      "sizeM": 500,
+      "bbox": [135.74726, 35.02675, 135.75274, 35.03125],
+      "notes": "Nishijin machiya fabric: 1,130 buildings, levels on 10 %; 41 trees and 40 small parking areas mapped.",
+      "fetch": {
+        "endpoint": "https://overpass-api.de/api/interpreter",
+        "requested": "2026-12-17T15:49:57.897Z",
+        "finished": "2026-12-17T15:50:40.659Z",
+        "osmBase": "2026-12-17T15:49:36Z",
+        "query": "buildQuery queryVersion 14, [timeout:180]",
+        "bytes": 952330,
+        "gzipBytes": 117289,
+        "sha256": "dcd68d44a1ca7d4354389a2afe9f24f08dd62ada75e45e051ff7df0dfcadbe72"
+      },
+      "quality": {
+        "streetWidthKnownShare": 0,
+        "streetLanesKnownShare": 0.3431,
+        "sidewalkTaggedShare": 0.4264,
+        "streetParkingTaggedShare": 0,
+        "sidewalkWaysPerStreetKm": 0.424,
+        "buildings": 1130,
+        "levelsKnownShare": 0.0965,
+        "heightKnownShare": 0,
+        "roofShapeKnownShare": 0.0044,
+        "trees": 41,
+        "parkingAreas": 40
+      }
+    }
+  ]
+}

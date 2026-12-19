@@ -11,6 +11,7 @@ import {
 import { createLaneSearch } from './lane-search';
 import { resolveLanes } from './lanes';
 import { createPathSearch } from './search';
+import { createLandmarks } from './landmarks';
 import { parkingConnectorPermitted } from '../network/parking';
 import { zoneReach } from '../network/zones';
 
@@ -53,6 +54,10 @@ export interface RouteProvider {
    * search's cost, a lower bound for every route the request can return, is at or above it, the
    * provider may return `above_bound` instead of resolving lanes and searching them. */
   route(compiled: CompiledCity, costs: LinkCosts, req: RouteRequest, boundS?: number): RouteResult;
+  /** TASK-523 (sim speed): `route(compiled, costs, req).ok`, for a request from the start of
+   * its lane (`fromPosM` 0). The answer is the lane graph's reach under the request's access
+   * (every link cost is finite and positive), so a provider may keep it per graph. */
+  reachable?(compiled: CompiledCity, costs: LinkCosts, req: RouteRequest): boolean;
 }
 
 export interface RoutingParams {
@@ -99,6 +104,9 @@ function graphAccessFilter(graph: RoadGraph, request: RouteRequest, from: number
   };
 }
 
+/** The pairs a provider's reach caches keep per graph before they start again. */
+const MAX_UNREACHABLE = 1 << 20;
+
 export function createRouteProvider({
   laneChangeDistanceM = 30,
   checkSkips = false,
@@ -108,7 +116,56 @@ export function createRouteProvider({
   const searchLanes = createLaneSearch(laneChangeDistanceM);
   const shortestPath = createPathSearch();
   const noise = createNoiseMemo();
-  return {
+  const boundsFor = createLandmarks();
+  /** By destination road (times two, plus one for a delivery), the origin roads with no path. A
+   * graph belongs to one compiled city and version: an edit, a walk detail or disruptions patch
+   * makes a new one, so what an edit closed is never kept for the city that reopens it. */
+  const unreachableBy = new WeakMap<RoadGraph, { size: number; to: Map<number, Set<number>> }>();
+  /** TASK-523: why there is no route is worked out only when asked. Most failures are parking
+   * choices trying entries they cannot reach, which read only `ok`; the search over every road
+   * took half the Lübeck region's simulation time at its own demand. */
+  function noRoadPath(compiled: CompiledCity, from: number, to: number): RouteResult {
+    const unrestricted = graphFor(compiled, null);
+    const roadCount = compiled.roads.length;
+    let reason: RouteFailure | undefined;
+    return {
+      ok: false,
+      get reason() {
+        return (reason ??= shortestPath(roadCount, from, to, 0, (road, relax) => {
+          const end = unrestricted.edgeStart[road + 1]!;
+          for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
+            relax(unrestricted.edgeTo[edge]!, 1);
+        })
+          ? 'class_forbidden'
+          : 'no_path');
+      },
+    };
+  }
+  /** By graph, then by destination connector (times two, plus one for a delivery): whether a
+   * route exists from the start of each lane asked. */
+  const reachBy = new WeakMap<RoadGraph, { size: number; to: Map<number, Map<number, boolean>> }>();
+  const provider: RouteProvider = {
+    reachable(compiled, costs, request) {
+      if (request.fromPosM !== 0) return provider.route(compiled, costs, request).ok;
+      const graph = graphFor(compiled, request.vehicleClass);
+      let reach = reachBy.get(graph);
+      if (!reach) reachBy.set(graph, (reach = { size: 0, to: new Map() }));
+      const key = request.toConnector * 2 + (request.purpose === 'delivery' ? 1 : 0);
+      let froms = reach.to.get(key);
+      const known = froms?.get(request.fromLane);
+      if (known !== undefined) return known;
+      const ok = provider.route(compiled, costs, request).ok;
+      // A cache: emptied when large, it changes no answer.
+      if (reach.size >= MAX_UNREACHABLE) {
+        reach.to.clear();
+        reach.size = 0;
+        froms = undefined;
+      }
+      if (!froms) reach.to.set(key, (froms = new Map()));
+      froms.set(request.fromLane, ok);
+      reach.size++;
+      return ok;
+    },
     route(compiled, costs, request, boundS) {
       const destination = compiled.connectors[request.toConnector];
       if (!destination || destination.direction === 'out') {
@@ -140,8 +197,27 @@ export function createRouteProvider({
           }
         : fast;
       if (!permits(from) || !permits(to)) return { ok: false, reason: 'class_forbidden' };
-      const weights = routeCosts(compiled, costsFor(costs), request, noise, checkSkips);
+      // TASK-523 (sim speed): whether any road path exists depends only on the graph and the
+      // access filter (every link cost is finite and positive), and the filter only on the two
+      // roads' zones and whether the trip delivers. A pair found unreachable is not searched
+      // again: a car searching for parking asked the same entries every second, each search
+      // running through the whole network (steps of 0.3 to 1.3 s on the Lübeck region).
+      let unreachable = unreachableBy.get(graph);
+      if (!unreachable) unreachableBy.set(graph, (unreachable = { size: 0, to: new Map() }));
+      const toKey = to * 2 + (request.purpose === 'delivery' ? 1 : 0);
+      if (unreachable.to.get(toKey)?.has(from)) return noRoadPath(compiled, from, to);
+      const linkCosts = costsFor(costs);
+      const weights = routeCosts(compiled, linkCosts, request, noise, checkSkips);
       const { edgeStart, edgeTo, edgePenalty } = graph;
+      // TASK-523: A* towards `to` (landmarks.ts); a noise factor is never below 1 - |noise|.
+      const estimate = boundsFor(
+        compiled,
+        graph,
+        costs,
+        linkCosts.roadTravelTimeS,
+        to,
+        1 - Math.abs(request.noise),
+      );
       const path = shortestPath(
         compiled.roads.length,
         from,
@@ -153,15 +229,23 @@ export function createRouteProvider({
             if (permits(next)) relax(next, weights.transition(next, edgePenalty[edge]!));
           }
         },
+        estimate,
+        // A path at or above the caller's bound is not wanted (TASK-251): the search leaves
+        // those ways out, and says so when it finds none below.
+        boundS,
       );
+      if (!path && shortestPath.pruned()) return { ok: false, reason: 'above_bound' };
       if (!path) {
-        const unrestricted = graphFor(compiled, null);
-        const connected = shortestPath(compiled.roads.length, from, to, 0, (road, relax) => {
-          const end = unrestricted.edgeStart[road + 1]!;
-          for (let edge = unrestricted.edgeStart[road]!; edge < end; edge++)
-            relax(unrestricted.edgeTo[edge]!, 1);
-        });
-        return { ok: false, reason: connected ? 'class_forbidden' : 'no_path' };
+        // A cache: emptied when large, it changes no answer.
+        if (unreachable.size >= MAX_UNREACHABLE) {
+          unreachable.to.clear();
+          unreachable.size = 0;
+        }
+        let froms = unreachable.to.get(toKey);
+        if (!froms) unreachable.to.set(toKey, (froms = new Set()));
+        froms.add(from);
+        unreachable.size++;
+        return noRoadPath(compiled, from, to);
       }
 
       // Every lane-search edge pays its road's cheapest movement or a dearer one, plus lane
@@ -187,7 +271,7 @@ export function createRouteProvider({
           return { ok: true, route: { roads, ...lanes, costS: path.costS } };
       }
 
-      const route = searchLanes(compiled, graph, weights, request, destination, permits);
+      const route = searchLanes(compiled, graph, weights, request, destination, permits, estimate);
       if (checkSkips && route && route.costS < path.costS)
         throw new Error(
           `Lane search costs ${route.costS} s, below its road search's ${path.costS} s`,
@@ -204,5 +288,6 @@ export function createRouteProvider({
       return { ok: false, reason: withoutAccess ? 'class_forbidden' : 'lane_infeasible' };
     },
   };
+  return provider;
 }
 export * from './walk';

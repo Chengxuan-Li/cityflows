@@ -11,6 +11,7 @@ import {
   Object3D,
 } from 'three';
 import {
+  distance,
   nearestOnPolyline,
   pointInPolygon,
   preparePolygon,
@@ -22,7 +23,10 @@ import type { CityGeometry } from '../render/types';
 import { walkGeometry, type WalkShape } from '../render/walk-geometry';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
+import { buildingHeights } from './roofs';
 import { walkHeight } from './walk';
+import { Floats } from './buffers';
+import { groundFootprint } from './water';
 
 type Heights = ReturnType<typeof cityHeights>;
 
@@ -51,7 +55,12 @@ export const footbridgeSize = {
   /** TASK-275: a bridge track's deck reaches this far from its centre line (half a bed, the
    * deck's 1 m beyond it, and a margin). */
   trackOverM: 3.5,
+  /** TASK-519: a bank path's retaining edge stands this far above the ground, a kerb's height. */
+  copingM: 0.1,
 };
+
+/** The walk's paving over its surface, as `walk.ts` draws it. */
+const paving = 0.14;
 
 /** A walkable surface or a building, to tell an open deck edge (a drop) from one that meets
  * another deck, a road, a platform, stairs or a building at the deck's height. */
@@ -63,6 +72,8 @@ interface Floor {
   z: (p: Vec2) => number;
   building?: boolean;
   carriageway?: boolean;
+  /** TASK-518: a footbridge's deck. */
+  bridge?: boolean;
 }
 
 const closed = (ring: Vec2[]) =>
@@ -122,6 +133,10 @@ interface Way {
 
 interface Model {
   bridges: Way[];
+  /** TASK-519: bank paths dipped under a deck. */
+  cuts: Way[];
+  /** TASK-520: links at grade carried up to a raised surface. */
+  ramps: Way[];
   /** TASK-275: stair flights off the decks whose handrails OSM maps, and covered ways at grade. */
   flights: Way[];
   coveredGround: Way[];
@@ -145,27 +160,33 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   const shapes = walkGeometry(city, source);
   const floors: Floor[] = [];
   const bridges: Way[] = [],
+    cuts: Way[] = [],
+    ramps: Way[] = [],
     flights: Way[] = [],
     coveredGround: Way[] = [];
   for (const shape of shapes) {
     const l = shape.link;
     const z = walkHeight(city, heights, l);
+    const bridge = isFootbridge(city, l);
     floors.push({
       box: bounds(shape.polygons.flat()),
       shape,
       inside: (p) => shape.polygons.some((t) => inTriangle(p, t)),
       z,
+      bridge,
     });
     // A compiled piece of a mapped way keeps its id before the slash and its direction.
     const mapped = l.generated ? undefined : source.walk?.links[l.id.split('/')[0]!];
     const way: Way = { shape, z, handrail: mapped?.handrail, covered: mapped?.covered === true };
-    if (isFootbridge(city, l)) bridges.push(way);
+    if (bridge) bridges.push(way);
     else if (
       way.handrail &&
       l.kind === 'steps' &&
       Math.abs(z(l.line[0]!) - z(l.line.at(-1)!)) >= 0.3
     )
       flights.push(way);
+    if (heights.bankDips.has(l.idx)) cuts.push(way);
+    if (heights.rampLinks.has(l.idx)) ramps.push(way);
     if (
       way.covered &&
       l.layer === 0 &&
@@ -213,7 +234,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       continue;
     }
     const ring = closed(f.rings[0]!);
-    const top = f.heightM ?? (f.levels === undefined ? 10 : f.levels * 3);
+    const top = buildingHeights(f).topM;
     floors.push({
       box: bounds(ring),
       inside: within(ring),
@@ -238,6 +259,8 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   }
   const result: Model = {
     bridges,
+    cuts,
+    ramps,
     flights,
     coveredGround,
     floors,
@@ -320,6 +343,17 @@ export interface FootbridgeCounts {
   lightCanopies: number;
   lightCanopyM2: number;
   lightCanopyPosts: number;
+  /** TASK-519: bank paths dipped under a deck, and the length of their retaining edges. */
+  bankCuts: number;
+  bankWallM: number;
+  /** TASK-520: links at grade carried up to a raised surface, the length of the retaining edges
+   * under them and of their railings. */
+  rampLinks: number;
+  rampWallM: number;
+  rampRailM: number;
+  /** TASK-520: railing runs on carried links, and their posts (at least two each). */
+  rampRails: number;
+  rampRailPosts: number;
 }
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
@@ -328,9 +362,12 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   const m = model(city, source, heights);
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
-  const deck: number[] = [],
-    rails: number[] = [],
-    canopy: number[] = [];
+  /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
+  const below = (p: Vec2) => Math.min(ground(p), heights.waterAt(p.x, p.y) ?? Infinity);
+  // TASK-523: typed lists, outside the JS heap (plain ones grew by copying in the 3D build).
+  const deck = new Floats(),
+    rails = new Floats(),
+    canopy = new Floats();
   const posts: { p: Vec2; base: number; top: number }[] = [];
   const postGrids = new Map<string, Set<string>>();
   /** `grid`: posts in one grid keep `spacing` apart (TASK-275: one per canopy side). */
@@ -374,8 +411,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   /** TASK-275: whether something stands over the paving at `p`, height `z`: a roof (a footbridge
    * canopy or any `building=roof`) above it, a building taller than it, a road, junction, walk or
    * platform surface more than 1 m above it, or a bridge track's deck (within `trackOverM` of its
-   * centre line) more than 1 m above it. */
-  const over = (p: Vec2, z: number) => {
+   * centre line) more than 1 m above it; TASK-518: or a footbridge deck whose underside is above it. */
+  const over = (p: Vec2, z: number, cut: boolean) => {
     for (const { ring, box, under } of roofRings)
       if (
         p.x >= box[0] &&
@@ -388,7 +425,15 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
         return true;
     for (const i of m.floorIndex.search(p.x, p.y, p.x, p.y)) {
       const floor = m.floors[i]!;
-      if (floor.inside(p) && floor.z(p) > z + 1) return true;
+      // TASK-518: a footbridge's deck covers a way it crosses at any height its underside clears.
+      // TASK-519: a surface at grade does not cover a bank path dipped below the ground beside it:
+      // it ends at the cut's edge.
+      if (
+        floor.inside(p) &&
+        !(cut && floor.z(p) - ground(p) < 0.3) &&
+        (floor.z(p) > z + 1 || (floor.bridge && floor.z(p) - size.deckM > z))
+      )
+        return true;
     }
     if (m.trackIndex)
       for (const i of m.trackIndex.search(
@@ -418,12 +463,27 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     lightCanopies: 0,
     lightCanopyM2: 0,
     lightCanopyPosts: 0,
+    bankCuts: m.cuts.length,
+    bankWallM: 0,
+    rampLinks: m.ramps.length,
+    rampWallM: 0,
+    rampRailM: 0,
+    rampRails: 0,
+    rampRailPosts: 0,
   };
-  const quad = (target: number[], a: number[], b: number[], c: number[], d: number[]) =>
+  const quad = (target: Floats, a: number[], b: number[], c: number[], d: number[]) =>
     target.push(...a, ...b, ...c, ...a, ...c, ...d);
   /** A handrail (a band and its top) and a knee rail from `p0` to `p1` at paving heights `z0`,
    * `z1`, 4 cm inside an edge whose outward normal is `n`, with its posts. */
-  const railing = (p0: Vec2, p1: Vec2, z0: number, z1: number, nx: number, ny: number) => {
+  const railing = (
+    p0: Vec2,
+    p1: Vec2,
+    z0: number,
+    z1: number,
+    nx: number,
+    ny: number,
+    post = true,
+  ) => {
     const i0 = { x: p0.x - nx * 0.04, y: p0.y - ny * 0.04 },
       i1 = { x: p1.x - nx * 0.04, y: p1.y - ny * 0.04 };
     const top0 = z0 + size.railM,
@@ -449,7 +509,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       [i1.x, z1 + 0.46, i1.y],
       [i0.x, z0 + 0.46, i0.y],
     );
-    addPost(i0, z0, top0, size.postSpacingM);
+    if (post) addPost(i0, z0, top0, size.postSpacingM);
   };
   /**
    * The paving's boundary edges (those of one triangle only) in pieces of at most 1 m, each with
@@ -464,6 +524,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       ny: number,
       side: 'left' | 'right' | undefined,
     ) => void,
+    pieceM = 1,
   ) => {
     const ids = new Map<Vec2, number>();
     const id = (p: Vec2) => {
@@ -501,7 +562,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       }).direction;
       const left = nx * d.y - ny * d.x;
       const side = left > Math.SQRT1_2 ? 'left' : left < -Math.SQRT1_2 ? 'right' : undefined;
-      const pieces = Math.ceil(length / 1);
+      const pieces = Math.ceil(length / pieceM);
       for (let j = 0; j < pieces; j++) {
         const p0 = { x: a.x + ((b.x - a.x) * j) / pieces, y: a.y + ((b.y - a.y) * j) / pieces };
         const p1 = {
@@ -564,7 +625,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     boundary(shape, ({ p0, p1, mid, lengthM, first }, nx, ny, side) => {
       if (first) run = false;
       const zm = z(mid),
-        h = zm - ground(mid);
+        h = zm - below(mid);
       const open = h > 0.3 && !meets({ x: mid.x + nx * 0.3, y: mid.y + ny * 0.3 }, zm, shape);
       const z0 = z(p0),
         z1 = z(p1);
@@ -630,6 +691,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     const d = { x: (b.x - a.x) / length, y: (b.y - a.y) / length },
       n = { x: d.y, y: -d.x };
     const half = Math.min(l.widthM, 3) / 2;
+    const cut = heights.bankDips.has(l.idx);
     const station = (p: Vec2) => (p.x - a.x) * d.x + (p.y - a.y) * d.y;
     const at = (s: number, across: number) => ({
       x: a.x + d.x * s + n.x * across,
@@ -641,7 +703,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       const s = ((i + 0.5) * length) / steps;
       const clear = [0, half - 0.1, 0.1 - half].every((across) => {
         const p = at(s, across);
-        return !over(p, z(p));
+        return !over(p, z(p), cut);
       });
       if (!clear) continue;
       const s0 = (i * length) / steps,
@@ -725,6 +787,189 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       if (side && addPost(inset, zm, zm + size.canopyM, size.canopyPostSpacingM, side))
         counts.lightCanopyPosts++;
     });
+  }
+  // TASK-519: a bank path dipped under a deck runs in a cut, as TASK-509's rail cuttings: the
+  // ground opens over its paving (the stencil the water's footprint marks) and a retaining edge
+  // stands on each side below the ground, from under the paving to a coping `copingM` above the
+  // ground; none where the side meets another walk surface at the path's height (a dipped path
+  // going on). The paving is the cut's floor; a slope would need room the bank's land use and
+  // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
+  const open: number[] = [];
+  for (const { shape, z } of m.cuts) {
+    // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
+    // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
+    // under the paving's edge at the cut's ends.
+    const below = (p: Vec2) => z(p) - ground(p) < 0.02;
+    const opening = (tri: Vec2[]) => {
+      const lengths = tri.map((p, i) => distance(p, tri[(i + 1) % 3]!));
+      const edge = lengths.indexOf(Math.max(...lengths));
+      if (lengths[edge]! > 0.5) {
+        const [a, b, c] = [tri[edge]!, tri[(edge + 1) % 3]!, tri[(edge + 2) % 3]!];
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        opening([a, mid, c]);
+        opening([mid, b, c]);
+      } else if (tri.every(below)) for (const p of tri) open.push(p.x, 0, p.y);
+    };
+    for (const tri of shape.polygons) opening(tri);
+    // A retaining wall on each open edge below the ground, in 0.25 m pieces. None where the edge
+    // lies on, or faces within 0.3 m, another walk surface at about the cut's height: a path that
+    // ramps down to meet the cut, or the overlapping end of the next piece of the same way. So no
+    // wall or coping crosses a junction's mouth.
+    boundary(
+      shape,
+      ({ p0, p1, mid, lengthM }, nx, ny) => {
+        const zm = z(mid);
+        if (zm - ground(mid) > -0.02) return;
+        for (const out of [0.05, 0.3]) {
+          const q = { x: mid.x + nx * out, y: mid.y + ny * out };
+          for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
+            const floor = m.floors[i]!;
+            if (
+              floor.shape &&
+              floor.shape !== shape &&
+              floor.inside(q) &&
+              Math.abs(floor.z(q) - zm) < 0.2
+            )
+              return;
+          }
+        }
+        const z0 = z(p0),
+          z1 = z(p1);
+        quad(
+          deck,
+          [p0.x, z0 - 0.2, p0.y],
+          [p1.x, z1 - 0.2, p1.y],
+          [p1.x, ground(p1) + size.copingM, p1.y],
+          [p0.x, ground(p0) + size.copingM, p0.y],
+        );
+        counts.bankWallM += lengthM;
+      },
+      0.25,
+    );
+  }
+  // TASK-520: a link at grade carried up to a raised surface stands on a wall where its paving is
+  // above the ground: TASK-519's wall, here from the ground up to the paving, in 0.25 m pieces, none
+  // where the edge meets another walk, road or junction surface at about its height (the sidewalk or
+  // carriageway it climbs onto, the next piece of the way). Where the drop reaches 1 m, TASK-262's
+  // railing runs along the wall, both ways down to a 0.5 m drop (below the 600 mm at which
+  // Scotland's Building Standards handbook, 4.4, asks for a barrier), as one rail with a post at each
+  // end and posts between at most `postSpacingM` apart, however short.
+  interface WallPiece {
+    p0: Vec2;
+    p1: Vec2;
+    z0: number;
+    z1: number;
+    nx: number;
+    ny: number;
+    h: number;
+    lengthM: number;
+  }
+  const railFromM = 1,
+    railToM = 0.5;
+  const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
+  for (const { shape, z } of m.ramps) {
+    const pieces: WallPiece[] = [];
+    boundary(
+      shape,
+      ({ p0, p1, mid, lengthM }, nx, ny) => {
+        const zm = z(mid),
+          h = zm - paving - ground(mid);
+        if (h <= 0.02) return;
+        for (const out of [0.05, 0.3]) {
+          const q = { x: mid.x + nx * out, y: mid.y + ny * out };
+          for (const i of m.floorIndex.search(q.x, q.y, q.x, q.y)) {
+            const floor = m.floors[i]!;
+            if (
+              !floor.building &&
+              floor.shape !== shape &&
+              floor.inside(q) &&
+              Math.abs(floor.z(q) - zm) < 0.2
+            )
+              return;
+          }
+        }
+        const z0 = z(p0),
+          z1 = z(p1);
+        quad(
+          deck,
+          [p0.x, z0, p0.y],
+          [p1.x, z1, p1.y],
+          [p1.x, ground(p1), p1.y],
+          [p0.x, ground(p0), p0.y],
+        );
+        counts.rampWallM += lengthM;
+        pieces.push({ p0, p1, z0, z1, nx, ny, h, lengthM });
+      },
+      0.25,
+    );
+    if (!pieces.some((w) => w.h >= railFromM)) continue;
+    // The wall's runs: its pieces chained end to end, each oriented along the run.
+    const at = new Map<string, number[]>();
+    pieces.forEach((w, i) => {
+      for (const p of [w.p0, w.p1]) {
+        const key = pointKey(p);
+        at.set(key, [...(at.get(key) ?? []), i]);
+      }
+    });
+    const used = new Set<number>();
+    const runs: WallPiece[][] = [];
+    const chain = (first: number) => {
+      const run: WallPiece[] = [];
+      // Start from the end of `first` that meets no other piece, if there is one.
+      const w = pieces[first]!;
+      let from = (at.get(pointKey(w.p0))?.length ?? 0) > 1 ? w.p1 : w.p0;
+      for (let i: number | undefined = first; i !== undefined;) {
+        used.add(i);
+        const piece = pieces[i]!;
+        const forward = pointKey(piece.p0) === pointKey(from);
+        run.push(
+          forward ? piece : { ...piece, p0: piece.p1, p1: piece.p0, z0: piece.z1, z1: piece.z0 },
+        );
+        from = forward ? piece.p1 : piece.p0;
+        i = at.get(pointKey(from))!.find((j) => !used.has(j));
+      }
+      runs.push(run);
+    };
+    pieces.forEach((w, i) => {
+      if (!used.has(i) && at.get(pointKey(w.p0))!.length + at.get(pointKey(w.p1))!.length <= 3)
+        chain(i);
+    });
+    pieces.forEach((_, i) => {
+      if (!used.has(i)) chain(i);
+    });
+    for (const run of runs)
+      for (let a = 0; a < run.length;) {
+        if (run[a]!.h < railToM) {
+          a++;
+          continue;
+        }
+        let b = a;
+        while (b + 1 < run.length && run[b + 1]!.h >= railToM) b++;
+        const part = run.slice(a, b + 1);
+        a = b + 1;
+        if (!part.some((w) => w.h >= railFromM)) continue;
+        for (const w of part) {
+          railing(w.p0, w.p1, w.z0, w.z1, w.nx, w.ny, false);
+          counts.rampRailM += w.lengthM;
+        }
+        // Posts at both ends and evenly between.
+        counts.rampRails++;
+        const lengthM = part.reduce((sum, w) => sum + w.lengthM, 0);
+        const count = Math.max(1, Math.ceil(lengthM / size.postSpacingM));
+        let k = 0,
+          s = 0;
+        for (const w of part) {
+          for (; k <= count && (k * lengthM) / count <= s + w.lengthM + 1e-9; k++) {
+            const t = Math.min(1, Math.max(0, ((k * lengthM) / count - s) / w.lengthM));
+            const x = w.p0.x + (w.p1.x - w.p0.x) * t - w.nx * 0.04,
+              y = w.p0.y + (w.p1.y - w.p0.y) * t - w.ny * 0.04;
+            const base = w.z0 + (w.z1 - w.z0) * t;
+            posts.push({ p: { x, y }, base, top: base + size.railM });
+            counts.rampRailPosts++;
+          }
+          s += w.lengthM;
+        }
+      }
   }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
   const parent = new Map<string, string>();
@@ -844,10 +1089,10 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   counts.piers = piers.length;
   const group = new Group();
   group.name = 'footbridges';
-  const mesh = (positions: number[], color: number, shadow: boolean) => {
+  const mesh = (positions: Floats, color: number, shadow: boolean) => {
     const geometry = new BufferGeometry().setAttribute(
       'position',
-      new Float32BufferAttribute(positions, 3),
+      new Float32BufferAttribute(positions.array(), 3),
     );
     geometry.computeVertexNormals();
     const result = new Mesh(geometry, new MeshLambertMaterial({ color, side: DoubleSide }));
@@ -892,10 +1137,47 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     postMesh.setMatrixAt(i, transform.matrix);
   });
   group.add(pierMesh, postMesh);
+  // TASK-519: the cut's opening in the ground (flat ground only: on terrain no path dips).
+  const footprint = open.length
+    ? groundFootprint(
+        new BufferGeometry().setAttribute('position', new Float32BufferAttribute(open, 3)),
+      )
+    : undefined;
+  if (footprint) {
+    footprint.name = 'bank cut footprint';
+    group.add(footprint);
+  }
+  // Whether a point lies in the opening, where the ground is not drawn: TASK-524's snow banks keep
+  // off it (their skirt below the ground would show over the paving).
+  const openTriangles = open.length / 9;
+  const openIndex = new Flatbush(Math.max(1, openTriangles));
+  const corner = (t: number, k: number) => ({
+    x: open[t * 9 + k * 3]!,
+    y: open[t * 9 + k * 3 + 2]!,
+  });
+  for (let t = 0; t < openTriangles; t++) {
+    const [a, b, c] = [corner(t, 0), corner(t, 1), corner(t, 2)];
+    openIndex.add(
+      Math.min(a.x, b.x, c.x),
+      Math.min(a.y, b.y, c.y),
+      Math.max(a.x, b.x, c.x),
+      Math.max(a.y, b.y, c.y),
+    );
+  }
+  if (!openTriangles) openIndex.add(0, 0, 0, 0);
+  openIndex.finish();
+  const inCut = (p: Vec2) =>
+    openTriangles > 0 &&
+    openIndex
+      .search(p.x, p.y, p.x, p.y)
+      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
+  counts.bankWallM = Math.round(counts.bankWallM);
+  counts.rampWallM = Math.round(counts.rampWallM);
+  counts.rampRailM = Math.round(counts.rampRailM);
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
-  return { group, counts, piers };
+  return { group, counts, piers, opensGround: !!footprint, inCut };
 }
 
 function pointOn(link: CWalkLink, s: number): Vec2 {

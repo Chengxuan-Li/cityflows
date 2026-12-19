@@ -1,11 +1,11 @@
 import { polylineLength } from '../../geo/polyline';
 import { lonLatToLocal } from '../../geo/projection';
-import { compile, type Diagnostic } from '../../network';
+import { compileWithoutWalk, type Diagnostic } from '../../network';
 import { groupAngle, groupExits } from '../../network/groups';
 import { MINI_ROUNDABOUT, STOP_POSITION, STOP_POSITION_CROSSING } from '../../network/junctions';
 import { addImplicitGarages } from '../../network/parking';
 import { geographicMarkingTheme } from '../../schema/marking-theme';
-import { geographicCountry } from '../country';
+import { countryMarkingTheme, geographicCountry } from '../country';
 import { osmMarkingTheme } from './controls';
 import { allocateId, citySchema, type City, type Node } from '../../schema';
 import type { ImportOptions, ImportResult } from '../types';
@@ -84,7 +84,24 @@ import {
   type JunctionRoads,
 } from './turns';
 
+/** TASK-523: with CITYFLOWS_IMPORT_TRACE=1 (Node), the import logs each stage's seconds and heap. */
+const traceImport =
+  typeof process !== 'undefined' && process.env?.CITYFLOWS_IMPORT_TRACE === '1'
+    ? () => {
+        let last = performance.now();
+        return (stage: string) => {
+          const now = performance.now();
+          const heapGB = process.memoryUsage().heapUsed / 1e9;
+          console.error(
+            `import ${stage}: ${((now - last) / 1000).toFixed(1)} s, heap ${heapGB.toFixed(2)} GB`,
+          );
+          last = now;
+        };
+      }
+    : () => (stage: string) => void stage;
+
 export function importOsm(xml: string, options: ImportOptions): ImportResult {
+  const mark = traceImport();
   const diagnostics: Diagnostic[] = [];
   const fail = (code: string, message: string, refs: string[] = []): ImportResult => ({
     ok: false,
@@ -92,6 +109,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   });
   const data = parseOsm(xml);
   if (typeof data === 'string') return fail('osm_parse_error', data);
+  mark('parse');
   const sourceNodes = new Map(data.node.map((node) => [node.id, node]));
   // Extracts clipped by osmium, osmconvert and similar tools keep references to nodes outside
   // the file, and mappers leave one-node ways. Keep each way's longest run of present nodes
@@ -171,8 +189,9 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     const ring = geo.boundary.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
     bounds.ring = [...ring, ring[0]!];
   }
-  const markingTheme = osmMarkingTheme(data) ?? geographicMarkingTheme(geo);
   const country = geographicCountry(geo);
+  const markingTheme =
+    osmMarkingTheme(data) ?? countryMarkingTheme(country) ?? geographicMarkingTheme(geo);
   const city: City = {
     schemaVersion: 3,
     version: 0,
@@ -334,6 +353,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         .flatMap((m) => (nodes.has(String(m.ref)) ? [nodes.get(String(m.ref))!.id] : [])),
     ),
   ]);
+  mark('roads');
   mergeShortRoads(city, roads, protectedNodes);
   joinDividedFeeders(city, roads, protectedNodes);
   for (const [key, node] of nodes) if (!city.nodes[node.id]) nodes.delete(key);
@@ -362,6 +382,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     signals.map((n) => n.id),
   );
   // Corridors before the groups: a median crossing joins the two carriageways of one corridor.
+  mark('restrictions');
   keepRunningLaneWidths(roads);
   placeRoads(city, roads, data);
   const coincident = assignCorridors(city, roads);
@@ -432,6 +453,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         : undefined,
     );
   }
+  mark('geometry');
   markRoundaboutEntries(city, data);
   markMiniRoundabouts(city);
   // One signal anywhere in a group makes the group signalised, as the merged node was.
@@ -440,10 +462,10 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   );
   const groupedSignals = new Set(signalGroups.flatMap((g) => g.nodes));
   const nodeSignals = signalIds.filter((id) => !groupedSignals.has(id));
-  let base = compile(city);
+  let base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   if (assignSignalLanes(city, [...nodeSignals, ...groupedSignals], base.compiled))
-    base = compile(city);
+    base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   // Signal control changes junction geometry. Fix it before choosing compatible greens.
   const placeholder = () => ({
@@ -464,7 +486,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     }
     group.signal = placeholder();
   }
-  base = compile(city);
+  base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
   for (const group of signalGroups)
     addGroupSignal(city, group.id, base.compiled, diagnostics, data);
@@ -479,22 +501,29 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     );
   }
   // Connector access must use the real programs, never the geometry-only signal pass.
-  base = compile(city);
+  base = compileWithoutWalk(city);
   if (!base.ok) return { ok: false, diagnostics: [...diagnostics, ...base.diagnostics] };
+  mark('signals and compiles');
   addGateways(city, roads, base.compiled);
   addOsmPlaces(city, data, positions, bounds, base.compiled);
+  mark('places');
   addBuildings(city, data, positions, bounds, base.compiled);
+  mark('buildings');
   const garageFootprints = addOsmGarages(city, data, positions, bounds, base.compiled);
+  mark('garages');
   addImplicitGarages(city);
   const lots = addLots(city, data, positions, bounds, diagnostics, { garageFootprints });
   const parkingGraph = lots.compiled ?? base.compiled;
+  mark('lots');
   importWalk(city, data, positions, bounds);
+  mark('walk');
   addStrips(city, data, positions, bounds, diagnostics);
   connectCarExits(
     city,
     parkingGraph,
     new Map([...garageFootprints].map(([id, { rings }]) => [id, rings])),
   );
+  mark('strips and exits');
   importRail(city, data, positions, bounds, diagnostics);
   assignTramForms(city, data, parkingGraph, positions);
   if (options.context !== false)
@@ -528,6 +557,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   if (lots.entrances)
     addParkingEntranceConnectors(city, portalGeometry ?? parkingGraph, lots.entrances, diagnostics);
   // TASK-295: the airside last, so that no other id moves.
+  mark('rail, tram, portals, crossings');
   importAirport(city, data, positions, bounds, diagnostics);
   rejoinCarParks(
     city,
@@ -540,6 +570,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   // after the car parks' rejoined entrances, whose ids stay as they were; a split street re-homes them.
   restoreLotCrossings(city, data, positions, bounds, diagnostics, portalGeometry ?? parkingGraph);
   // TASK-497: the room beside each road, on the roads as they stay (no road is split after this).
+  mark('airport, car parks, lot crossings');
   addSideRoom(city, data, positions);
 
   const clipped = roads.filter(({ cutStart, cutEnd }) => cutStart || cutEnd);
@@ -563,11 +594,13 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
         message: `Inferred ${label} on ${inferred.length} roads`,
       });
   }
+  mark('side room and context');
   const validation = citySchema.safeParse(city);
   if (!validation.success) {
     const issue = validation.error.issues[0]!;
     return fail('osm_invalid_city', `${issue.path.join('.')}: ${issue.message}`);
   }
+  mark('validation');
   const final = compileDroppingParking(city, diagnostics);
   geo.source.inferredCount = [
     ...Object.values(city.nodes),
@@ -591,7 +624,9 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
     );
   }
   // TASK-451: on the final lanes, and after every other id.
+  mark('final compile');
   if (final.ok && options.busStops) importBusStops(city, data, final.compiled);
+  mark('bus stops');
   diagnostics.push(...final.diagnostics);
   if (final.ok) diagnostics.push(...gatewayDiagnostics(final.compiled));
   return final.ok ? { ok: true, city, diagnostics } : { ok: false, diagnostics };

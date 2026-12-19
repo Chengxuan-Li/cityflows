@@ -38,9 +38,9 @@ import { style, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import type { ContextFeature } from '../schema';
 import { gradeAt, heightAt, type cityHeights } from './heights';
-import { buildingPieces } from './roofs';
+import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
-import { lowestGround } from './terrain';
+import { buildingBase } from './footing';
 
 /**
  * TASK-183: TASK-167's labels in the 3D view. When the camera settles, every candidate is
@@ -257,8 +257,8 @@ export class Occluders {
   }
 }
 
-/** The buildings as drawn (TASK-109's walls from the minimum height to the top, on the lowest
- * ground under them). */
+/** The buildings as drawn (TASK-109's walls from the minimum height to the top, on their base
+ * over the ground under them, footing.ts). */
 export function buildingPrisms(
   features: readonly ContextFeature[],
   terrain: ReturnType<typeof cityHeights>['terrain'],
@@ -268,7 +268,7 @@ export function buildingPrisms(
   const { towers } = elevatorPoints(features, walk);
   for (const f of features) {
     if (f.kind !== 'area' || f.class !== 'building') continue;
-    const base = terrain.grid ? lowestGround(f.rings, terrain, true) : 0;
+    const base = terrain.grid ? buildingBase(f.rings, terrain) : 0;
     for (const piece of buildingPieces(f)) {
       const minimum = piece.minHeightM ?? (piece.sub === 'roof' ? 3 : 0);
       const height =
@@ -276,7 +276,7 @@ export function buildingPrisms(
           ? Math.max(piece.heightM ?? 0, minimum + 0.2)
           : isElevator(piece) || towers.has(piece)
             ? elevatorTopM(piece, elevatorLandings(piece.rings, walk))
-            : (piece.heightM ?? (piece.levels === undefined ? 10 : piece.levels * 3));
+            : buildingHeights(piece).topM;
       prisms.push({ rings: piece.rings, bottom: base + minimum, top: base + height });
     }
   }
@@ -1239,8 +1239,10 @@ export class Labels3D {
   }
 
   /** Places the labels again once the camera has settled somewhere new; true when it did. While
-   * the camera moves, street labels follow their roads. */
-  update(view: LabelView, now: number) {
+   * the camera moves, street labels follow their roads. `settled` places them at once, without the
+   * wait: a test capture's frames then all show the labels as placed for their view, wherever the
+   * wait would have ended. */
+  update(view: LabelView, now: number, settled = false) {
     this.uniforms.viewport.value.set(view.width, view.height);
     if (!this.visible || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
@@ -1255,10 +1257,12 @@ export class Labels3D {
       this.stillFrames = 0;
       this.placedCurrent = false;
       this.pose(view);
-      return false;
-    }
-    this.stillFrames++;
-    if (this.placedCurrent || now - this.movedAt < settleMs || this.stillFrames < settleFrames)
+      if (!settled) return false;
+    } else this.stillFrames++;
+    if (
+      this.placedCurrent ||
+      (!settled && (now - this.movedAt < settleMs || this.stillFrames < settleFrames))
+    )
       return false;
     this.placedCurrent = true;
     this.placed = placeLabels3D(

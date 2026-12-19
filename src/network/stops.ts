@@ -1,3 +1,4 @@
+import Flatbush from 'flatbush';
 import {
   pointAtDistance,
   polylineCrossings,
@@ -5,7 +6,7 @@ import {
   segmentsIntersect,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { City } from '../schema';
+import type { City, WalkLink } from '../schema';
 import {
   crossingEnabled,
   crossingPlacement,
@@ -135,6 +136,13 @@ export function bandTouches(line: readonly Vec2[], box: readonly Vec2[]): boolea
   return false;
 }
 
+/** TASK-523: the roads at any of `nodes`, in road order (each once). */
+function roadsAt(city: CompiledCity, nodes: readonly number[]): CompiledCity['roads'] {
+  const found = new Set<number>();
+  for (const n of nodes) for (const r of nodeRoads(city, city.nodes[n]!)) found.add(r.idx);
+  return [...found].sort((a, b) => a - b).map((i) => city.roads[i]!);
+}
+
 /** The member nodes of a node's junction group, or the node alone. */
 function members(city: CompiledCity, node: number): number[] {
   const group = city.nodes[node]!.group;
@@ -150,9 +158,8 @@ export function otherFields(city: CompiledCity, lane: CLane): (readonly Vec2[])[
   const road = city.roads[lane.road]!;
   const at = members(city, road.to);
   const fields: (readonly Vec2[])[] = [];
-  for (const r of city.roads)
-    if (r.idx !== road.idx && (at.includes(r.from) || at.includes(r.to)))
-      for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
+  for (const r of roadsAt(city, at))
+    if (r.idx !== road.idx) for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
   for (const n of at)
     for (const m of city.nodes[n]!.movements) {
       const movement = city.movements[m]!;
@@ -177,8 +184,8 @@ export function startFields(city: CompiledCity, lane: CLane): (readonly Vec2[])[
       feeders.add(city.lanes[movement.fromLane]!.road);
     }
   const fields: (readonly Vec2[])[] = [];
-  for (const r of city.roads)
-    if (r.idx !== road.idx && !feeders.has(r.idx) && (at.includes(r.from) || at.includes(r.to)))
+  for (const r of roadsAt(city, at))
+    if (r.idx !== road.idx && !feeders.has(r.idx))
       for (const l of r.lanes) fields.push(city.lanes[l]!.polyline);
   for (const n of at)
     for (const m of city.nodes[n]!.movements) {
@@ -208,6 +215,50 @@ function quadsMeet(a: readonly Vec2[], b: readonly Vec2[]): boolean {
 /** A stretch of a lane, in lane metres. */
 type Span = readonly [number, number];
 
+/** TASK-523: the painted crossing ways of a walk network, in its order, under an index of their
+ * boxes: once per compiled city and network, not a scan of every walk link per lane. */
+const paintedCrossings = new WeakMap<
+  CompiledCity,
+  { source: Record<string, WalkLink>; links: WalkLink[]; index: Flatbush }
+>();
+function crossingLinksNear(
+  city: CompiledCity,
+  links: Record<string, WalkLink>,
+  end: Vec2,
+  reach: number,
+) {
+  let found = paintedCrossings.get(city);
+  if (found?.source !== links) {
+    const painted = Object.values(links).filter(
+      (link) => link.kind === 'crossing' && link.marking !== 'none',
+    );
+    const index = new Flatbush(Math.max(1, painted.length));
+    for (const { line } of painted) {
+      let x0 = Infinity,
+        y0 = Infinity,
+        x1 = -Infinity,
+        y1 = -Infinity;
+      for (const p of line) {
+        x0 = Math.min(x0, p.x);
+        y0 = Math.min(y0, p.y);
+        x1 = Math.max(x1, p.x);
+        y1 = Math.max(y1, p.y);
+      }
+      index.add(x0, y0, x1, y1);
+    }
+    if (!painted.length) index.add(Infinity, Infinity, Infinity, Infinity);
+    index.finish();
+    paintedCrossings.set(city, (found = { source: links, links: painted, index }));
+  }
+  // A line with a segment within `reach` of the end has its box within `reach` too.
+  const margin = reach + 1e-6;
+  return found.index
+    .search(end.x - margin, end.y - margin, end.x + margin, end.y + margin)
+    .filter((i) => i < found.links.length)
+    .sort((a, b) => a - b)
+    .map((i) => found.links[i]!);
+}
+
 /** Half the length along a lane of a mapped crossing's paint (`mappedStripes`' 2.5 m stripes). */
 const MAPPED_HALF_M = 1.25;
 
@@ -230,8 +281,9 @@ function crossingsOn(
       : [];
   });
   const near = within(lane.polyline.at(-1)!, 25);
-  for (const link of Object.values(source?.walk?.links ?? {})) {
-    if (link.kind !== 'crossing' || link.marking === 'none' || !near(link.line)) continue;
+  const links = source?.walk?.links;
+  for (const link of links ? crossingLinksNear(city, links, lane.polyline.at(-1)!, 25) : []) {
+    if (!near(link.line)) continue;
     if ((link.layer ?? source!.walk!.nodes[link.from]!.layer) !== road.grade) continue;
     for (const hit of polylineCrossings(link.line, lane.polyline))
       spans.push([hit.alongB - MAPPED_HALF_M, hit.alongB + MAPPED_HALF_M]);

@@ -11,6 +11,7 @@ import {
   Group,
   HemisphereLight,
   InstancedMesh,
+  Line,
   LineBasicMaterial,
   Fog,
   Matrix4,
@@ -33,6 +34,8 @@ import {
 import { MapControls } from 'three/addons/controls/MapControls.js';
 import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
+import { pointInPolygon } from '../geo/polyline';
+import type { ContextFeature } from '../schema';
 import type { CompiledCity } from '../network';
 import { movementLight, signalLight } from '../render/layers/signals';
 import type { SignalStates } from '../render/types';
@@ -47,10 +50,10 @@ import {
 } from '../render/types';
 import type { PresentationSnapshot } from '../render/vehicle-pose';
 import { Basemap3D } from './basemap';
-import { buildGeometry, buildMapContext, buildPlaces } from './geometry';
+import { buildGeometry, buildGeometryParts, buildMapContext, buildPlaces } from './geometry';
 import { pickLane3D, pickVehicle3D, vehicleScreenPoint } from './picking';
 import { signalMountM, signalRotationY } from './signals';
-import { buildBeacons } from './markings';
+import { buildBeacons, paintUniforms, thinPaint } from './markings';
 import { buildingMaterial, groundMaterial, setBuildingLights } from './context';
 import {
   buildWater,
@@ -81,10 +84,11 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import { vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
-import { placeDetails, type placeStreet } from '../render/street';
+import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
+import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
+import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
 import { clipGround, groundMesh } from './terrain';
 import { lotGeometry } from './stalls';
@@ -93,7 +97,8 @@ import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
 import { buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
-import { buildWalk } from './walk';
+import { groundTier, setGroundTier } from './ground-depth';
+import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
 import { buildRail, pickRail3D } from './rail';
 import { buildTunnels, markTrench, skipTrench } from './tunnels';
@@ -139,9 +144,12 @@ import { RoofSnow } from './roof-snow';
 import { looks, type Element } from './style-looks';
 import { crownTwins, type CrownTwins } from './crowns';
 import { guessedRoofs } from './guessed-roofs';
+import { roofRegion } from './roof-finish';
 import { grassPalette, setGrass } from './grass';
-import { groundCover, groveDensity, modelShrub } from './ground-cover';
+import { groundCoverParts, groveDensity, modelShrub, type groundCover } from './ground-cover';
 import { groveTrees } from './groves';
+import { buildWaterPlants, waterPlantSpots } from './water-plants';
+import { slopeTrees } from './slopes';
 import { builtDensity, type BuiltDensity } from './built-density';
 import { lightGrid, type LightGrid } from './light-grid';
 import { pitchMarkings } from './pitches';
@@ -158,7 +166,11 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
-import { greenery } from './greenery';
+import { buildingBase } from './footing';
+import { balconies, balconyRadiusM } from './balconies';
+import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
+import { themeExtras, themeRadiusM } from './themes/extras';
+import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -167,16 +179,37 @@ function styleExtras(style: MapStyle) {
   return !!extras && (extras.roofs || extras.plants);
 }
 const PIER_COLOUR = 0x95a29c;
+/** The controls' lowest view: 10° above the horizon (TASK-553: the lab's street view lowers it). */
+const maxPolarAngle = (80 * Math.PI) / 180;
+
+/** TASK-529: the parts of a 3D city build (`Scene3D.buildCity`), in order. */
+export const cityParts = [
+  'roads',
+  'rail',
+  'stations',
+  'bus stops and airfield',
+  'overhead lines and parking',
+  'footpaths',
+  'trees',
+  'street furniture',
+  'buildings',
+  'signals',
+  'the ground',
+  'labels',
+];
 
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
   private readonly invalidate = this.demand.invalidate;
   private vehicleAgeS = 0;
+  private roadVehicleAgeS = 0;
   private colourByClass = false;
   private readonly renderer: WebGLRenderer;
   private readonly camera = new PerspectiveCamera(45, 1, 0.2, 50000);
   private readonly controls: MapControls;
+  /** TASK-553: the camera target's height above the ground; 0 but in the lab's street view. */
+  private targetLiftM = 0;
   private readonly observer: ResizeObserver;
   private readonly sun = new DirectionalLight(0xffffff, 0.95);
   // TASK-162: more sky, less sun: lighter, softer shadows for the flat Sonoma look.
@@ -282,7 +315,15 @@ export class Scene3D {
   private signalCity: CompiledCity | null = null;
   /** TASK-170: the snapshot's signal states, in the displayed city's order. */
   private signalStates: SignalStates | undefined;
-  private lastSignalKey = '';
+  /** TASK-523 (street): the signal states last coloured, node by node in the heads' order
+   * (`signalCount` of them; none after a reset), and each head's node index in the loaded city
+   * (-1: none), kept per loaded city and heads. */
+  private signalCount = 0;
+  private readonly signalNodes: number[] = [];
+  private readonly signalPhases: number[] = [];
+  private readonly signalStages: string[] = [];
+  private readonly signalNexts: number[] = [];
+  private signalIndex: { loaded: CompiledCity; heads: unknown; index: Int32Array } | null = null;
   private capture: { images: string[]; resolve: (images: string[]) => void } | null = null;
   /** TASK-510, tests only: the GPU time of each frame's draw, where the timer query exists. */
   private gpuTimer:
@@ -300,6 +341,10 @@ export class Scene3D {
   private stripSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
+  /** TASK-519: whether bank paths dipped under decks open the ground. */
+  private bankCuts = false;
+  /** TASK-519: whether a point lies in a bank path's cut, where the ground is opened. */
+  private inBankCut: ((p: Vec2) => boolean) | undefined;
   private basemap: Basemap3D | undefined;
   private tilesEnabled = defaultLayers.basemap;
   private lastRenderMs = performance.now();
@@ -339,17 +384,17 @@ export class Scene3D {
   private density: { features: unknown; built: BuiltDensity | undefined } | undefined;
   /** The model city's light grid (light-grid.ts), from the street lamps and the built density. */
   private lightGrid: { lamps: unknown; built: unknown; grid: LightGrid | undefined } | undefined;
-  /** TASK-516: the water and snow lying (wet-snow.ts), when they last moved, whether they draw and
+  /** TASK-524: the water and snow lying (wet-snow.ts), when they last moved, whether they draw and
    * are still moving, and when the scene's materials were last looked over for them. */
   private surfaces: SurfaceState | undefined;
   private surfaceMs = 0;
   private surfacesOn = false;
-  /** TASK-516: where water drains and snow is cleared round the view, drawn while either lies. */
+  /** TASK-524: where water drains and snow is cleared round the view, drawn while either lies. */
   private drain: DrainMap | undefined;
   private drainFrom: { sources: DrainSources; version: string; ms: number } | undefined;
-  /** TASK-516: the snow-banks beside the cleared walks and roads, built when snow first lies. */
+  /** TASK-524: the snow-banks beside the cleared walks and roads, built when snow first lies. */
   private snowBanks: SnowPiles | undefined;
-  /** TASK-516: the snow lying on the roofs, built round the view when snow first lies. */
+  /** TASK-524: the snow lying on the roofs, built round the view when snow first lies. */
   private roofSnow: RoofSnow | undefined;
   private surfacesMoving = false;
   private surfacesMarkedMs = -Infinity;
@@ -373,11 +418,19 @@ export class Scene3D {
         plants: ReturnType<typeof greenery>;
         guessed: ReturnType<typeof guessedRoofs> | undefined;
         pitches: ReturnType<typeof pitchMarkings> | undefined;
+        /** TASK-544: the model city's balconies. */
+        balconies: ReturnType<typeof balconies> | undefined;
+        /** TASK-552: the model city's garage doors. */
+        garageDoors: ReturnType<typeof garageDoors> | undefined;
+        /** TASK-570: the design themes' objects, in a city that draws themes. */
+        themes: ReturnType<typeof themeExtras> | undefined;
         cover: (ReturnType<typeof groundCover> & { centre: Vec2 }) | undefined;
         /** The model city's groves: their trees and puffy crowns (groves.ts). */
         groves:
           | { vegetation: ReturnType<typeof buildVegetation>; crowns: CrownTwins; count: number }
           | undefined;
+        /** The model city's lily pads, reeds and willows (water-plants.ts). */
+        waterPlants: ReturnType<typeof buildWaterPlants> | undefined;
         centre: Vec2;
         season: string;
         style: MapStyle;
@@ -432,7 +485,7 @@ export class Scene3D {
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
-    this.controls.maxPolarAngle = (80 * Math.PI) / 180;
+    this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;
     this.controls.maxDistance = 40000;
     this.controls.zoomToCursor = true;
@@ -456,7 +509,23 @@ export class Scene3D {
   }
 
   setCity(city: CompiledCity, source: CityGeometry, terrainEnabled = this.terrainEnabled) {
+    for (const part of this.buildCity(city, source, terrainEnabled)) void part;
+  }
+
+  /** TASK-529: `setCity` a part at a time. It yields the name of each part in `cityParts` as that
+   * part begins, and nothing (`undefined`) within a long part; the city is drawn once it is done,
+   * so the caller can spread the build over frames and the page stays responsive. Nothing else
+   * may be asked of the view between its yields. `precompile`: it ends once the GPU has compiled
+   * the new programs, in parallel (`compileAsync`), and the first frame does not wait for them. */
+  *buildCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    terrainEnabled = this.terrainEnabled,
+    precompile = false,
+  ): Generator<string | undefined> {
     city = paintedCity(city);
+    // TASK-555: garages the map leaves unlabelled are drawn as garages (garage-doors.ts).
+    source = withUnlabelledGarages(source);
     this.terrainEnabled = terrainEnabled;
     if (
       this.city === city &&
@@ -479,16 +548,20 @@ export class Scene3D {
       this.terrainEnabled ? source : { ...source, terrain: undefined },
     );
     this.builtPalette = this.palette;
-    const geometry = (this.geometry = buildGeometry(
+    yield cityParts[0]!;
+    const geometry = (this.geometry = yield* buildGeometryParts(
       city,
       renderedSource,
       Boolean(renderedSource.terrain),
       this.palette,
     ));
+    yield cityParts[1]!;
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    yield;
     this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
+    yield;
     const cutting = this.rail.group.getObjectByName('rail cutting footprint');
     if (cutting) markTrench(cutting as Mesh);
     const opensGround = this.tunnels.opensGround || this.rail.opensGround;
@@ -497,9 +570,10 @@ export class Scene3D {
     const rise = this.rail.heights ? trackRise(city, this.rail.heights) : undefined;
     this.trackDetail = rise && new TrackDetail3D(city, geometry.heights, this.rail.heights!, rise);
     if (this.trackDetail) {
-      this.rail.group.add(this.trackDetail.group);
+      this.rail.group.add(this.trackDetail.group, this.trackDetail.samples);
       fadePaint(this.rail.paint.material, this.trackDetail.radius);
     }
+    yield cityParts[2]!;
     this.crossingStates = undefined;
     if (city.rail) {
       const table = trainTimetable(city.rail);
@@ -546,6 +620,7 @@ export class Scene3D {
       );
       this.content.add(this.levelCrossings.group);
     } else this.trains = this.stations = this.tramStops = this.levelCrossings = undefined;
+    yield cityParts[3]!;
     this.busStops = city.transit
       ? new BusStops3D(placeBusStops(city, source), city, geometry.heights)
       : undefined;
@@ -576,6 +651,7 @@ export class Scene3D {
         )
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
+    yield cityParts[4]!;
     this.content.add(this.rail.group);
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
@@ -585,7 +661,9 @@ export class Scene3D {
     this.parking.group.visible = this.parkingVisible;
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
-    this.parkedCars = new ParkedCars3D(city, geometry.heights, this.vehicles.modelGeometries);
+    const region = vehicleRegion(source);
+    this.vehicles.setRegion(region);
+    this.parkedCars = new ParkedCars3D(city, geometry.heights, this.vehicles.models, region);
     this.parkedCars.group.visible = this.parkedVisible;
     this.parkedCars.setStyle(this.getView().zoom, this.colourByClass);
     this.parkedCars.setSnapshot(this.parkedSnapshot);
@@ -605,6 +683,7 @@ export class Scene3D {
     }
     this.source = source;
     this.renderedTerrain = this.terrainEnabled;
+    yield cityParts[5]!;
     const add = (shape: BufferGeometry, color: number, shadow = true) => {
       const mesh = new Mesh(shape, new MeshLambertMaterial({ color, side: DoubleSide }));
       mesh.receiveShadow = true;
@@ -640,7 +719,7 @@ export class Scene3D {
       this.content.add(caster);
     }
     const asphalt = add(geometry.surfaces, style.asphalt, !terrain.grid);
-    const walk = buildWalk(city, renderedSource, geometry.heights, this.tunnels.rings);
+    const walk = yield* buildWalkParts(city, renderedSource, geometry.heights, this.tunnels.rings);
     this.walk = {
       sidewalks: add(walk.sidewalks, this.palette.walk.sidewalk, false),
       footways: add(walk.footways, this.palette.walk.footway, false),
@@ -648,27 +727,42 @@ export class Scene3D {
     };
     const footbridges = buildFootbridges(city, renderedSource, geometry.heights);
     this.footbridges = footbridges.group;
+    this.bankCuts = footbridges.opensGround;
+    this.inBankCut = footbridges.inCut;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     asphalt.material.map = surfaceTexture('asphalt');
+    yield cityParts[6]!;
     const placementStart = performance.now();
-    const details = placeDetails(city, source);
+    const details = yield* placeDetailsParts(city, source);
     const placed = details.trees;
-    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
-    this.treeCounts = placed.counts;
-    this.canvas.dataset.treeCounts = JSON.stringify(placed.counts);
     this.canvas.dataset.treeCap = String(placed.capped);
     // TASK-509: none in a rail cutting, where the ground is open; none reaching a track bed.
     const clear = this.vegetationClear();
+    const kept = placed.trees.filter((t) =>
+      clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
+    );
+    // Wooded banks on the terrain's steep open ground (slopes.ts), within what the placement
+    // leaves of the tree cap; none on flat ground.
+    const generated = placed.trees.length - placed.counts.osm;
+    const banks = slopeTrees(
+      terrain,
+      renderedSource.context?.features ?? [],
+      clear,
+      kept,
+      Math.max(0, treeCap - generated),
+    );
+    this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
+    this.treeCounts = { ...placed.counts, wood: placed.counts.wood + banks.length };
+    this.canvas.dataset.treeCounts = JSON.stringify(this.treeCounts);
     this.trees = {
-      trees: placed.trees.filter((t) =>
-        clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
-      ),
+      trees: kept.concat(banks),
       groundAt: (p) => terrain.groundAt(p.x, p.y),
     };
     this.treeLook = '';
     this.buildTrees();
+    yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
     this.streetCounts = furniture.counts;
@@ -697,9 +791,11 @@ export class Scene3D {
     this.canvas.dataset.nightLights = JSON.stringify(
       Object.fromEntries(Object.entries(this.night).map(([key, mesh]) => [key, mesh.count])),
     );
+    yield cityParts[8]!;
     reflect(add(geometry.slabs, 0x899b99));
     const paint = add(geometry.markings, 0xffffff, false);
     paint.material.vertexColors = true;
+    thinPaint(paint.material);
     this.paint = [
       paint,
       add(geometry.crossings, markingThemes[cityMarkingTheme(source)].colors.stop, false),
@@ -722,7 +818,11 @@ export class Scene3D {
     places.name = 'places';
     if (opensGround) skipTrench(places.material);
     places.visible = this.placesVisible;
-    if (geometry.airside) add(geometry.airside, 0xffffff, false).material.vertexColors = true;
+    for (const { kind, geometry: shape } of geometry.airside ?? []) {
+      const airside = add(shape, 0xffffff, false);
+      airside.material.vertexColors = true;
+      setGroundTier(airside.material, groundTier[kind]);
+    }
     this.buildings = add(
       this.buildingDetails ? geometry.context.detailedBuildings : geometry.context.buildings,
       0xffffff,
@@ -745,7 +845,9 @@ export class Scene3D {
     this.surroundings.material.transparent = true;
     this.surroundings.renderOrder = 3;
     this.setSurroundings(this.surroundingsVisible, this.buildingsVisible);
+    yield cityParts[9]!;
     const transform = new Object3D();
+    setGroundTier(places.material, groundTier.places);
     const piers = new InstancedMesh(
       new BoxGeometry(1.2, 1, 1.2),
       new MeshLambertMaterial({ color: PIER_COLOUR }),
@@ -815,6 +917,7 @@ export class Scene3D {
     this.content.add(poles, arms, boxes, this.lamps);
     this.walkSignals = buildWalkSignals(city, geometry.heights);
     this.content.add(this.walkSignals.group);
+    yield cityParts[10]!;
     geometry.surfaces.computeBoundingBox();
     const box = geometry.surfaces.boundingBox!;
     if (box.isEmpty()) {
@@ -852,8 +955,9 @@ export class Scene3D {
       new MeshLambertMaterial({ color: this.palette.background }),
     );
     this.ground.renderOrder = 2;
-    // TASK-488: water below the land behind its banks, on flat ground (on terrain it stays flat).
-    this.water = renderedSource.terrain ? undefined : this.addWater(renderedSource, this.palette);
+    setGroundTier(this.ground.material, groundTier.base);
+    // TASK-488: water below the land behind its banks; on terrain it follows the ground.
+    this.water = this.addWater(renderedSource, this.palette);
     this.applyWater();
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
@@ -875,16 +979,19 @@ export class Scene3D {
       this.surroundings.material.forceSinglePass = true;
       this.updateTerrainBackdrop();
     }
+    yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights);
     this.updateLabelDataset();
     this.signalCity = city;
-    this.lastSignalKey = '';
+    this.signalCount = 0;
     this.setSignals(0);
     this.canvas.dataset.markingTheme = cityMarkingTheme(source);
     this.canvas.dataset.buildMs = (performance.now() - start).toFixed(1);
     this.canvas.dataset.terrain = String(Boolean(renderedSource.terrain));
-    const groundHeight = terrain.groundAt(this.controls.target.x, this.controls.target.z);
+    // The target on the ground (or, after the lab's street view, as high above it as it was set).
+    const groundHeight =
+      terrain.groundAt(this.controls.target.x, this.controls.target.z) + this.targetLiftM;
     this.camera.position.y += groundHeight - this.controls.target.y;
     this.controls.target.y = groundHeight;
     this.canvas.dataset.meshes = String(this.content.children.length + 1);
@@ -898,6 +1005,15 @@ export class Scene3D {
     this.lightKey = '';
     this.applyLight();
     this.compilePending = true;
+    if (!precompile) return;
+    let compiled = false;
+    const done = () => (compiled = true);
+    // The style's extras (built at the first frame otherwise) are part of what it draws.
+    if (styleExtras(this.styles.selected))
+      yield* this.styleExtrasParts(styleExtras(this.styles.style));
+    yield;
+    this.styles.compileAsync(this.scene, this.styleParts()).then(done, done);
+    while (!compiled) yield;
   }
 
   private currentTreeLook(): TreeLook {
@@ -908,6 +1024,7 @@ export class Scene3D {
       colour: v.foliageColour,
       variation: v.colourVariation,
       castShadow: v.casters.trees,
+      seasonal: v.seasonalTrees,
     };
   }
 
@@ -958,6 +1075,7 @@ export class Scene3D {
     // TASK-512: the trees show in the water too.
     reflect(this.vegetation.group);
     this.canvas.dataset.treeKits = JSON.stringify(this.vegetation.counts);
+    this.canvas.dataset.treeLook = JSON.stringify({ season: look.season, seasonal: look.seasonal });
   }
 
   /** TASK-341: each caster class on or off in the sun's shadow. */
@@ -1043,8 +1161,10 @@ export class Scene3D {
     const put = (o: Object3D | undefined, e: Element | 'station' | 'lot') => o && roots.set(o, e);
     put(this.ground, 'ground');
     put(this.surroundings, 'surroundings');
-    // The lowered water's banks and surface take the style's ground, grass and water by colour.
+    // The lowered water's banks and surface take the style's ground, grass and water by colour;
+    // the falls on terrain and their foam keep their own colours, as markings do.
     put(this.water?.body, 'surroundings');
+    put(this.water?.body.getObjectByName('water falls'), 'marking');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.styleExtras?.pitches?.group, 'marking');
@@ -1054,7 +1174,11 @@ export class Scene3D {
     put(cover?.tufts, 'surroundings');
     put(cover?.blooms, 'marking');
     put(cover?.bushes, 'tree');
+    // The greenery's shrubs too; its flower beds keep their colour.
+    for (const o of this.styleExtras?.plants.group.children ?? [])
+      if (o.name.startsWith('shrub-')) put(o, 'tree');
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
+    put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
@@ -1078,12 +1202,27 @@ export class Scene3D {
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? [])
       put(child, child.name === 'pier feet' ? 'deck' : 'other');
-    return { roots, airside: this.geometry?.airside };
+    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
+  }
+
+  /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
+  private roofRegion() {
+    return roofRegion(this.source?.country, this.source?.geo?.origin);
+  }
+
+  /** Where the sun stands at noon, for the solar panels: south of the city, or north of it. */
+  private roofSun() {
+    return (this.source?.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
   }
 
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
+    for (const part of this.styleExtrasParts(visible)) void part;
+  }
+
+  /** TASK-529: `updateStyleExtras`, yielding within its greenery and ground cover. */
+  private *styleExtrasParts(visible: boolean): Generator<undefined> {
     const features = this.source?.context?.features;
     if (!features || !this.geometry) return;
     if (this.density?.features !== features) {
@@ -1126,27 +1265,85 @@ export class Scene3D {
       const extras = style === 'standard' ? undefined : looks[style].extras;
       const guessed =
         extras?.guessedRoofs && this.buildings
-          ? guessedRoofs(features, groundAt, centre, 1500, this.buildings.material)
+          ? guessedRoofs(
+              this.geometry.context.roofs,
+              features,
+              centre,
+              1500,
+              this.buildings.material,
+              this.roofRegion(),
+              this.roofSun(),
+            )
           : undefined;
       const roofs = rooftopProps(
         guessed?.kept ?? features,
-        groundAt,
+        (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
         !!extras?.signs,
+        extras?.guessedRoofs
+          ? {
+              region: this.roofRegion(),
+              sun: this.roofSun(),
+              ...(guessed && { roofs: guessed.roofInfo }),
+            }
+          : undefined,
       );
       const clear = this.vegetationClear();
       // The model city's shrubs take its seasonal colours and gather where the groves' noise
       // puts thickets (ground-cover.ts).
-      const plants = greenery(features, groundAt, centre, 1500, season, {
+      const plants = yield* greeneryParts(features, groundAt, centre, 1500, season, {
         clear,
         ...(extras?.groves && {
           shrub: (u: number) => modelShrub(season, u),
           hub: (p: Vec2) => Math.abs(groveDensity(p.x, p.y) - 0.55) < 0.1,
+          leafy: true,
         }),
       });
       const group = new Group().add(roofs.group, plants.group);
       if (guessed) group.add(guessed.group);
+      // TASK-544: balconies on the model city's residential facades, near the camera.
+      const balconyParts = extras?.guessedRoofs
+        ? balconies(
+            this.geometry.context.roofs,
+            centre,
+            balconyRadiusM,
+            this.roofRegion(),
+            this.roofSun(),
+          )
+        : undefined;
+      if (balconyParts) group.add(balconyParts.group);
+      // TASK-552: doors on the model city's garages, facing the nearest road or car park (TASK-555),
+      // as far as the guessed roofs.
+      const doorParts = extras?.guessedRoofs
+        ? garageDoors(
+            this.geometry.context.roofs,
+            [
+              ...Object.values(this.source?.roads ?? {}).map((road) => road.centerline),
+              ...features.flatMap((f) =>
+                f.kind === 'area' && f.class === 'parking'
+                  ? [[...f.rings[0]!, f.rings[0]![0]!]]
+                  : [],
+              ),
+            ],
+            centre,
+            garageDoorRadiusM,
+            this.roofRegion(),
+          )
+        : undefined;
+      if (doorParts) group.add(doorParts.group);
+      // TASK-570: the design themes' own objects (balcony lines, chimney stacks and the like),
+      // in a city that draws themes.
+      const themeParts =
+        extras?.guessedRoofs && this.source?.context?.themes === 'tagged'
+          ? themeExtras(
+              this.geometry.context.roofs,
+              Object.values(this.source.roads ?? {}).map((road) => road.centerline),
+              centre,
+              themeRadiusM,
+            )
+          : undefined;
+      if (themeParts) group.add(themeParts.group);
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
@@ -1164,6 +1361,27 @@ export class Scene3D {
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
       }
+      // The model city's water plants: lily pads, reeds and willows along the banks.
+      const waterPlants =
+        extras?.groves && this.water
+          ? buildWaterPlants(
+              waterPlantSpots(
+                this.water.levels,
+                centre,
+                1500,
+                clear,
+                groundAt,
+                features.flatMap((f) =>
+                  f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+                    ? [{ class: f.class, sub: f.sub, rings: f.rings }]
+                    : [],
+                ),
+                this.density?.built?.at,
+              ),
+              season,
+            )
+          : undefined;
+      if (waterPlants) group.add(waterPlants.group);
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);
       // The guessed roofs, groves, props and plants show in the drawn styles' water.
@@ -1175,8 +1393,12 @@ export class Scene3D {
         plants,
         guessed,
         pitches,
+        balconies: balconyParts,
+        garageDoors: doorParts,
+        themes: themeParts,
         cover: undefined,
         groves,
+        waterPlants,
         centre,
         season,
         style,
@@ -1187,18 +1409,22 @@ export class Scene3D {
       this.canvas.dataset.styleExtrasMs = (performance.now() - start).toFixed(1);
       this.canvas.dataset.styleExtras = JSON.stringify({
         roofs: guessed?.count ?? 0,
+        roofParts: guessed?.accessories ?? 0,
         pitches: pitches?.count ?? 0,
         groves: groves?.count ?? 0,
+        waterPlants: waterPlants?.counts,
+        garageDoors: doorParts?.count ?? 0,
+        themes: themeParts?.count ?? 0,
       });
     }
-    this.updateGroundCover(centre, season);
+    yield* this.groundCoverParts(centre, season);
     this.styleExtras!.group.visible = visible && this.surroundingsVisible && this.buildingsVisible;
     this.styleExtras!.roofs.setNight(this.light.artificial);
   }
 
   /** The ground cover, nearer and denser than the other extras: within 450 m of the target, built
    * again once it has moved 200 m. */
-  private updateGroundCover(centre: Vec2, season: Season) {
+  private *groundCoverParts(centre: Vec2, season: Season): Generator<undefined> {
     const extras = this.styleExtras,
       features = this.source?.context?.features;
     const style = this.styles.selected;
@@ -1209,7 +1435,7 @@ export class Scene3D {
     cover?.dispose();
     const terrain = this.geometry.heights.terrain;
     const zone = climateZone(lightPlace(this.visual, this.lightOrigin));
-    const built = groundCover(
+    const built = yield* groundCoverParts(
       features,
       (x, z) => terrain.groundAt(x, z),
       centre,
@@ -1217,12 +1443,52 @@ export class Scene3D {
       zone,
       season,
       this.vegetationClear(),
+      undefined,
+      this.openLawn(features, centre, 300),
     );
     extras.group.add(built.group);
     extras.cover = { ...built, centre };
     this.canvas.dataset.groundCover = String(built.count);
-    // TASK-516: its materials take the weather's code at the next frame, not up to 2 s later.
+    // TASK-524: its materials take the weather's code at the next frame, not up to 2 s later.
     this.surfacesMarkedMs = -Infinity;
+  }
+
+  /** Where the model city draws open ground as lawn within `radiusM` of `centre`: residential
+   * land (style-looks.ts openGround) under about half built up. Bare ground elsewhere may be sand,
+   * a yard or a site, so it takes none. Buildings, water and roads are the cover's `clear`. */
+  private openLawn(features: readonly ContextFeature[], centre: Vec2, radiusM: number) {
+    const built = this.density?.built;
+    if (!built) return undefined;
+    const homes = features.flatMap((f) => {
+      if (f.kind !== 'area' || !f.rings[0] || f.class !== 'landuse' || f.sub !== 'residential')
+        return [];
+      const ring = f.rings[0];
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of ring) {
+        minX = Math.min(minX, p.x);
+        maxX = Math.max(maxX, p.x);
+        minY = Math.min(minY, p.y);
+        maxY = Math.max(maxY, p.y);
+      }
+      if (minX > centre.x + radiusM || maxX < centre.x - radiusM) return [];
+      if (minY > centre.y + radiusM || maxY < centre.y - radiusM) return [];
+      return [{ ring, holes: f.rings.slice(1), minX, minY, maxX, maxY }];
+    });
+    if (!homes.length) return undefined;
+    return (x: number, y: number) =>
+      built.at(x, y) < 0.42 &&
+      homes.some(
+        (a) =>
+          x >= a.minX &&
+          x <= a.maxX &&
+          y >= a.minY &&
+          y <= a.maxY &&
+          pointInPolygon({ x, y }, a.ring) &&
+          !a.holes.some((h) => pointInPolygon({ x, y }, h)),
+      );
   }
 
   private disposeStyleExtras() {
@@ -1239,11 +1505,15 @@ export class Scene3D {
         }
       });
     }
+    this.styleExtras.waterPlants?.dispose();
     this.styleExtras.group.removeFromParent();
     this.styleExtras.roofs.dispose();
     this.styleExtras.plants.dispose();
     this.styleExtras.guessed?.dispose();
     this.styleExtras.pitches?.dispose();
+    this.styleExtras.balconies?.dispose();
+    this.styleExtras.garageDoors?.dispose();
+    this.styleExtras.themes?.dispose();
     this.styleExtras = undefined;
   }
 
@@ -1357,6 +1627,7 @@ export class Scene3D {
         this.water.body,
         this.water.footprint,
         this.water.surface,
+        ...(this.water.body.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
         ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
       ]) {
         mesh.removeFromParent();
@@ -1471,7 +1742,7 @@ export class Scene3D {
     this.canvas.dataset.levelCrossingStates = JSON.stringify(
       this.railVisible ? Array.from(this.crossingStates ?? []) : [],
     );
-    this.vehicles.setSnapshot(snapshot);
+    this.vehicles.setSnapshot(snapshot, playbackSpeed > 0);
     this.aircraft?.update(snapshot.aircraft ?? [], snapshot.timeS, playbackSpeed);
     this.canvas.dataset.aircraft = String(this.aircraft?.count ?? 0);
     this.groundVehicles?.update(
@@ -1552,17 +1823,52 @@ export class Scene3D {
   setSignals(timeS: number, loaded: CompiledCity | null = this.signalCity) {
     this.signalCity = loaded;
     if (!this.geometry || !this.lamps || !this.city) return;
-    const states = new Map<number, ReturnType<typeof signalLight>>();
-    for (const head of this.geometry.heads) {
-      const index = loaded?.index.node.get(this.city.nodes[head.node]!.id);
-      const signal = index === undefined ? null : loaded!.nodes[index]!.signal;
-      if (signal && !states.has(head.node))
-        states.set(head.node, signalLight(signal, head.node, timeS, this.signalStates));
+    const { heads } = this.geometry;
+    // Each head's node in the loaded city, looked up by id once per loaded city and heads.
+    let index: Int32Array | null = null;
+    if (loaded) {
+      if (this.signalIndex?.loaded !== loaded || this.signalIndex.heads !== heads)
+        this.signalIndex = {
+          loaded,
+          heads,
+          index: Int32Array.from(
+            heads,
+            (head) => loaded.index.node.get(this.city!.nodes[head.node]!.id) ?? -1,
+          ),
+        };
+      index = this.signalIndex.index;
     }
+    // The states node by node (each node once, in the heads' order), against those last coloured.
+    const same = (a: number, b: number) => a === b || (a !== a && b !== b);
+    const states = new Map<number, ReturnType<typeof signalLight>>();
+    let count = 0,
+      changed = false;
+    for (let h = 0; h < heads.length; h++) {
+      const head = heads[h]!;
+      const at = index ? index[h]! : -1;
+      const signal = at < 0 ? null : loaded!.nodes[at]!.signal;
+      if (!signal || states.has(head.node)) continue;
+      const light = signalLight(signal, head.node, timeS, this.signalStates);
+      states.set(head.node, light);
+      if (
+        !changed &&
+        (count >= this.signalCount ||
+          this.signalNodes[count] !== head.node ||
+          !same(this.signalPhases[count]!, light.phase) ||
+          this.signalStages[count] !== `${light.state}` ||
+          !same(this.signalNexts[count]!, light.next))
+      )
+        changed = true;
+      this.signalNodes[count] = head.node;
+      this.signalPhases[count] = light.phase;
+      this.signalStages[count] = `${light.state}`;
+      this.signalNexts[count] = light.next;
+      count++;
+    }
+    if (count !== this.signalCount) changed = true;
+    this.signalCount = count;
     if (this.walkSignals?.update(timeS, loaded, this.signalStates)) this.invalidate();
-    const key = [...states].map(([n, s]) => `${n}:${s.phase}:${s.state}:${s.next}`).join('|');
-    if (key === this.lastSignalKey) return;
-    this.lastSignalKey = key;
+    if (!changed) return;
     this.invalidate();
     const color = new Color();
     this.geometry.heads.forEach((head, i) => {
@@ -1710,6 +2016,7 @@ export class Scene3D {
       source.context?.features ?? [],
       palette,
       Object.values(source.walk?.links ?? {}),
+      source.terrain ? this.geometry?.heights.terrain : undefined,
     );
     this.canvas.dataset.water = JSON.stringify(water.stats);
     if (water.empty) return undefined;
@@ -1749,9 +2056,10 @@ export class Scene3D {
     water.surface.add(mesh);
   }
   /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
-   * its footprint while it shows. Below ground it is translucent, as the ground is. */
+   * its footprint while it shows. Below ground it is translucent, as the ground is. On terrain it
+   * fills the ground's hole, so it shows with the ground, and it has no footprint. */
   private applyWater(water = this.water) {
-    const shown = !!water && this.surroundingsVisible;
+    const shown = !!water && (this.surroundingsVisible || water.onTerrain);
     if (water) {
       water.body.visible = water.footprint.visible = shown;
       setReflective(water, this.waterLook.reflective);
@@ -1763,8 +2071,13 @@ export class Scene3D {
           material.needsUpdate = true;
         }
     }
-    // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too.
-    const skip = shown || !!this.rail?.opensGround || !!this.tunnels?.opensGround;
+    // TASK-509: and the rail cuttings' and the tunnel trenches' footprints, which mark it too;
+    // TASK-519: and the bank paths' cuts.
+    const skip =
+      (shown && !water!.onTerrain) ||
+      !!this.rail?.opensGround ||
+      !!this.tunnels?.opensGround ||
+      this.bankCuts;
     for (const material of [this.ground?.material, this.surroundings?.material])
       if (material) skipWater(material, skip);
     if (this.basemap) this.basemap.skipWater = skip;
@@ -1801,6 +2114,8 @@ export class Scene3D {
   }
 
   setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
+    this.controls.maxPolarAngle = maxPolarAngle;
+    this.targetLiftM = 0;
     // Consume and clear the previous gesture before installing the next view.
     const damping = this.controls.enableDamping;
     this.controls.enableDamping = false;
@@ -1817,6 +2132,24 @@ export class Scene3D {
       ground + distance * Math.sin(angle),
       centre.y + distance * Math.cos(angle) * Math.cos(azimuth),
     );
+    this.controls.update();
+  }
+  /** TASK-553: the Building lab's street view: the eye `eyeHeightM` above the ground at `eye`,
+   *  looking at the point `targetHeightM` above the ground at `target`, up or down. The controls
+   *  may tilt as far as this view, and a new city keeps the target that high above its ground,
+   *  until the next `setView`. */
+  lookFrom(eye: Vec2, eyeHeightM: number, target: Vec2, targetHeightM: number) {
+    const damping = this.controls.enableDamping;
+    this.controls.enableDamping = false;
+    this.controls.update();
+    this.controls.enableDamping = damping;
+    const groundAt = (p: Vec2) => this.geometry?.heights.terrain.groundAt(p.x, p.y) ?? 0;
+    this.targetLiftM = targetHeightM;
+    this.controls.target.set(target.x, groundAt(target) + targetHeightM, target.y);
+    this.camera.position.set(eye.x, groundAt(eye) + eyeHeightM, eye.y);
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const polar = Math.acos(Math.max(-1, Math.min(1, offset.y / offset.length())));
+    this.controls.maxPolarAngle = Math.max(maxPolarAngle, polar + 1e-4);
     this.controls.update();
   }
   captureFrames(): Promise<string[]> {
@@ -1899,8 +2232,8 @@ export class Scene3D {
     };
   }
   vehicleToScreen(id: number) {
-    const index =
-      this.vehicles.poses.snapshot?.id.subarray(0, this.vehicles.mesh.count).indexOf(id) ?? -1;
+    // TASK-523: null for a car the last frame did not draw (far outside the view).
+    const index = this.vehicles.instanceOf(id);
     return index < 0
       ? null
       : vehicleScreenPoint(
@@ -1939,7 +2272,7 @@ export class Scene3D {
       this.canvas.clientWidth,
       this.canvas.clientHeight,
     );
-    if (index !== null) return { kind: 'vehicle', id: this.vehicles.poses.snapshot!.id[index]! };
+    if (index !== null) return { kind: 'vehicle', id: this.vehicles.idAt(index) };
     const walker =
       this.pedestrians && this.walkers.mesh.count
         ? pickVehicle3D(
@@ -2050,24 +2383,32 @@ export class Scene3D {
     this.followFrom = at.clone();
   }
 
-  render(elapsedS: number, timeS: number, playing: boolean) {
+  /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
+  render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     this.controls.update();
     this.setSignals(timeS);
-    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== timeS) {
+    // Timetabled trains at the shown moment, so they glide between the clock's ticks.
+    const trainTimeS = playing ? motionTimeS : timeS;
+    if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
-      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, timeS).poses();
+      const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
-      this.stations?.update(timeS, displaySource(snapshot?.rail, this.statefulTrains));
+      this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
-      this.trainTimeS = timeS;
+      this.trainTimeS = trainTimeS;
       this.invalidate();
     }
     if (import.meta.env.MODE === 'test') this.stations?.report(this.canvas, this.railVisible);
     const advancing = this.vehicleAgeS !== elapsedS;
-    if (advancing && this.vehicles.mesh.count) this.invalidate();
+    // Road vehicles at the shown moment (TASK-523: behind the newest snapshot while playing).
+    const shown = this.vehicles.poses.snapshot;
+    const vehicleAgeS = playing && shown ? motionTimeS - shown.timeS : elapsedS;
+    if ((advancing || vehicleAgeS !== this.roadVehicleAgeS) && this.vehicles.mesh.count)
+      this.invalidate();
     this.vehicleAgeS = elapsedS;
+    this.roadVehicleAgeS = vehicleAgeS;
     if (this.aircraft) this.animateAircraft(elapsedS, advancing, playing);
     if (this.apron?.animate(elapsedS) || (advancing && this.apron?.moving)) this.invalidate();
     // Keep centimetre-separated ground/paint resolvable at city-scale camera distances.
@@ -2078,10 +2419,13 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const now = performance.now();
+    // Labels settle by the clock (120 ms and three animation frames still), so a test capture's two
+    // frames could straddle the settling: a capture places them at once instead.
     if (
       this.labels.update(
         { camera: this.camera, width: this.canvas.clientWidth, height: this.canvas.clientHeight },
         now,
+        import.meta.env.MODE === 'test' && this.capture !== null,
       )
     ) {
       this.invalidate();
@@ -2118,10 +2462,19 @@ export class Scene3D {
       this.invalidate();
     if (weatherShown && this.visual.clouds && this.weather.clouds && timeS !== this.cloudTimeS)
       this.invalidate();
-    // TASK-516: water and snow build up and fade at up to 10 frames a second.
+    // TASK-524: water and snow build up and fade at up to 10 frames a second.
     if (this.surfacesMoving && now - this.surfaceMs >= 100) this.invalidate();
     if (!this.demand.consume(renderContinuously())) return;
-    if (this.railVisible && this.trackDetail?.update(this.camera)) this.invalidate();
+    // As the labels: a test capture's two frames could straddle the chunks built under the frame
+    // budget, so a capture builds every chunk in range at once (TASK-532).
+    if (
+      this.railVisible &&
+      this.trackDetail?.update(
+        this.camera,
+        import.meta.env.MODE === 'test' && this.capture !== null ? Infinity : undefined,
+      )
+    )
+      this.invalidate();
     if (import.meta.env.MODE === 'test' && this.trackDetail) {
       const counts = JSON.stringify(this.trackDetail.counts());
       if (this.canvas.dataset.trackDetail !== counts) this.canvas.dataset.trackDetail = counts;
@@ -2147,13 +2500,15 @@ export class Scene3D {
     this.parkedCars?.setStyle(zoom, this.colourByClass);
     this.parkedCars?.setDetail(this.vehicleDetail, vehicleViewChanged);
     if (this.city && this.geometry)
-      this.vehicles.animate(elapsedS, this.city, this.geometry.heights, this.vehicleDetail);
-    const index =
-      this.selectedId === null
-        ? -1
-        : (this.vehicles.poses.snapshot?.id
-            .subarray(0, this.vehicles.mesh.count)
-            .indexOf(this.selectedId) ?? -1);
+      // TASK-523: only the cars that can be in view are posed and drawn.
+      this.vehicles.animate(
+        vehicleAgeS,
+        this.city,
+        this.geometry.heights,
+        this.vehicleDetail,
+        this.camera,
+      );
+    const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
     if (index >= 0) {
       this.vehicles.mesh.getMatrixAt(index, this.selection.matrix);
@@ -2297,13 +2652,16 @@ export class Scene3D {
     });
     if (this.canvas.dataset.weather !== weatherState) this.canvas.dataset.weather = weatherState;
     this.updateWater(plain, now);
+    this.renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.updateSurfaces(now);
     // The cached rail paint is drawn to the screen as it is, past the tone curve, the haze and the
-    // frame.
+    // frame. Nor where the 3D track stands: the cache tests one depth a pixel, which loses the
+    // paint's edges under the ballast's toes (TASK-532), where the mesh tests each sample.
     const cachedRail = this.rail?.paintCache.update(
       this.renderer,
       this.camera,
       this.railVisible &&
+        !this.trackDetail?.shown &&
         !this.belowGround &&
         !this.geometry?.heights.terrain.grid &&
         !framed &&
@@ -2537,7 +2895,7 @@ export class Scene3D {
       this.canvas.dataset.waterReflections = String(this.reflection.draws);
   }
 
-  /** TASK-516: the water and snow lying on the city's surfaces this frame (wet-snow.ts). They move
+  /** TASK-524: the water and snow lying on the city's surfaces this frame (wet-snow.ts). They move
    * toward the weather's in real time, and settle at once in a view that has just opened, for a
    * viewer who prefers reduced motion, and in tests unless the view draws continuously, so pictures
    * repeat. The code compiles into the weathered materials only while something lies, in a style
@@ -2589,13 +2947,19 @@ export class Scene3D {
         // Piles keep off what the vegetation keeps off, but a junction's surroundings.
         const clearance = vegetationClearance(this.city, this.source, true, 0);
         const clearanceMs = performance.now() - start;
-        const clear = (x: number, z: number) => {
+        // Nor where the ground is opened: a rail cutting, a tunnel's mouth, a bank path's cut.
+        const opened = (x: number, z: number) => {
           const p = { x, y: z };
-          return clearance(p, 0, false) && !this.rail?.inCutting(p) && !this.tunnels?.open(p);
+          return !!this.rail?.inCutting(p) || !!this.tunnels?.open(p) || !!this.inBankCut?.(p);
         };
+        const clear = (x: number, z: number) => clearance({ x, y: z }, 0, false) && !opened(x, z);
         this.snowBanks = new SnowPiles(
-          pileGround([sidewalks, footways, steps], this.drainSources().road, clear, (x, z) =>
-            terrain.groundAt(x, z),
+          pileGround(
+            [sidewalks, footways, steps],
+            this.drainSources().road,
+            clear,
+            (x, z) => terrain.groundAt(x, z),
+            opened,
           ),
         );
         this.content.add(this.snowBanks.group);
@@ -2648,7 +3012,7 @@ export class Scene3D {
     if (this.canvas.dataset.surfaces !== state) this.canvas.dataset.surfaces = state;
   }
 
-  /** TASK-516: the snow on the roofs round the view (roof-snow.ts), on the roofs as the style shown
+  /** TASK-524: the snow on the roofs round the view (roof-snow.ts), on the roofs as the style shown
    * draws them: plain blocks without building details, the model city's guessed roofs and the
    * drawn styles' roof props. */
   private updateRoofSnow() {
@@ -2658,14 +3022,19 @@ export class Scene3D {
       this.roofSnow = new RoofSnow(geometry.context.roofs);
       this.content.add(this.roofSnow.group);
     }
-    const terrain = geometry.heights.terrain;
     const extras = styleExtras(this.styles.style) ? this.styleExtras : undefined;
     this.roofSnow.setLook({
       blocks: !this.buildingDetails,
       // The guessed roofs' reach round the extras' centre (updateStyleExtras).
-      ...(extras?.guessed && { guessed: { centre: extras.centre, radiusM: 1500 } }),
+      ...(extras?.guessed && {
+        guessed: {
+          centre: extras.centre,
+          radiusM: 1500,
+          region: this.roofRegion(),
+          sun: this.roofSun(),
+        },
+      }),
       ...(extras && { plans: extras.roofs.plans }),
-      groundAt: (x, z) => terrain.groundAt(x, z),
     });
     this.roofSnow.group.visible = true;
     const { built, pending } = this.roofSnow.update(this.camera.position);
@@ -2719,7 +3088,8 @@ export class Scene3D {
     let changed = false;
     this.scene.traverse((o) => {
       const mesh = o as Mesh;
-      if (!mesh.isMesh || !mesh.material) return;
+      // The falls on terrain (drawn as markings) are water: they take no weather.
+      if (!mesh.isMesh || !mesh.material || mesh.name === 'water falls') return;
       const element = elementOf(mesh, 'model', parts);
       // Besides the surfaces: the drawn styles' shrubs take snow as trees do, a tram's grass bed as
       // the ground, and the props (street furniture, stops, roof props, bus stops) on their tops.
@@ -2919,8 +3289,9 @@ export class Scene3D {
     this.terrainGround = undefined;
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
+    // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
-      if (object instanceof Mesh) {
+      if (object instanceof Mesh || object instanceof Line) {
         object.geometry.dispose();
         const materials = Array.isArray(object.material) ? object.material : [object.material];
         for (const material of materials) {

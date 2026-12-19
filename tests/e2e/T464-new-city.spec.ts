@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { expect, test, type Page } from '@playwright/test';
+import { developGroup, toolbarAction } from './helpers';
 
 // TASK-464: the New-city sheet's "Generate a city" at the smallest size: generate, run, save and
 // reopen; the same options and seed twice; a radial plan with its river in the United Kingdom;
@@ -11,7 +12,7 @@ const title = (page: Page) => page.locator('.toolbar-title h1');
 const form = (page: Page) => page.getByRole('dialog', { name: 'Generate a city' });
 
 async function openForm(page: Page) {
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: 'Generate a city…' })
@@ -47,6 +48,7 @@ test.beforeEach(async ({ page }) => {
   await expect(button(page, 'Play')).toBeEnabled();
 });
 
+const generated = 'Generated cities and test layouts';
 const summary7 =
   'Organic grid · 4 × 4 blocks · 150 a hectare · river · Germany · bus plan · seed 7';
 
@@ -79,7 +81,8 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
   await button(page, 'Save').click();
   const download = await downloading;
 
-  // Generate again: the inspector shows the options and fills the form with them.
+  // Generate again: Develop shows the options and fills the form with them (TASK-531).
+  await developGroup(page, generated);
   await expect(page.getByText(summary7)).toBeVisible();
   await button(page, 'Generate again…').click();
   await expect(form(page).getByRole('spinbutton', { name: 'Seed' })).toHaveValue('7');
@@ -89,6 +92,7 @@ test('T464 generate, run one minute, save, reopen: the same hash', async ({ page
 
   await page.getByLabel('Open project').setInputFiles((await download.path())!);
   await expect(button(page, 'Undo')).toBeDisabled();
+  await developGroup(page, generated);
   await expect(page.getByText(summary7)).toBeVisible();
   await expect(button(page, 'Play')).toBeEnabled();
   expect(await minuteHash(page)).toBe(first);
@@ -136,7 +140,8 @@ test('T464 a radial plan with its river in the United Kingdom', async ({ page })
   expect(city).toEqual({ drivingSide: 'left', markingTheme: 'uk', country: 'gb' });
   const first = await minuteHash(page);
 
-  // The inspector shows every option; Generate again fills them and makes the same city.
+  // Develop shows every option; Generate again fills them and makes the same city.
+  await developGroup(page, generated);
   const summary = page.getByText(
     'Radial · 6 blocks across · 80 a hectare · river · United Kingdom · bus plan · seed 2',
   );
@@ -169,7 +174,7 @@ test('T464 cancel keeps the old city', async ({ page }) => {
   await expect(button(page, 'Undo')).toBeEnabled();
   const question = page.getByRole('alertdialog', { name: 'Replace 5 × 5 grid?' });
 
-  await button(page, 'New').click();
+  await (await toolbarAction(page, 'New')).click();
   await page
     .getByRole('dialog', { name: 'New city' })
     .getByRole('button', { name: 'Town' })
@@ -203,7 +208,7 @@ test('T464 the credit line says generated', async ({ page }) => {
   await fill(page, 4, 1);
   await form(page).getByLabel('City name').fill('Testburg');
   await generate(page, 'Testburg');
-  await expect(page.locator('.status-bar .attribution')).toHaveText('Generated city');
+  await expect(page.locator('.attribution')).toHaveText('Generated city');
 });
 
 test('T464 no tile request', async ({ page, baseURL }) => {

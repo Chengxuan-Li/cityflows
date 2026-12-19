@@ -5,6 +5,7 @@ import {
   polylineLength,
 } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
+import Flatbush from 'flatbush';
 import { SIGNAL_NEAR_M } from '../../network/crossings';
 import {
   allocateId,
@@ -309,6 +310,23 @@ export function addNodeCrossings(
 ) {
   const walk = city.walk!;
   const paths = Object.values(walk.links).filter((link) => link.kind !== 'crossing');
+  // TASK-523: the paths by box; a ray meets only a path whose box meets its own. Hits keep the
+  // paths' order (Lübeck's region tested every path for each end of each crossing).
+  const pathIndex = new Flatbush(Math.max(1, paths.length));
+  for (const link of paths) {
+    const xs = link.line.map((p) => p.x),
+      ys = link.line.map((p) => p.y);
+    pathIndex.add(Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys));
+  }
+  if (!paths.length) pathIndex.add(Infinity, Infinity, Infinity, Infinity);
+  pathIndex.finish();
+  const pathsNear = (a: Vec2, b: Vec2) =>
+    paths.length
+      ? pathIndex
+          .search(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y))
+          .sort((x, y) => x - y)
+          .map((i) => paths[i]!)
+      : [];
   // Cycle tracks too: a crossing node on one is the cycle crossing (Freiburg 5268773652, Munich
   // 9344476700), whose pedestrian crossing OSM maps as its own way beside it.
   const onPath = new Set(
@@ -388,7 +406,7 @@ export function addNodeCrossings(
     });
     const end = (edge: number, side: number): WalkNode => {
       const ray = [at(edge), at(edge + side * NODE_REACH_M)];
-      const hits = paths
+      const hits = pathsNear(ray[0]!, ray[1]!)
         .filter((link) => (link.layer ?? walk.nodes[link.from]!.layer) === layer)
         .flatMap((link) => polylineCrossings(ray, link.line))
         .sort((a, b) => a.alongA - b.alongA);

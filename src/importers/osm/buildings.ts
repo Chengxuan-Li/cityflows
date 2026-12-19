@@ -1,4 +1,5 @@
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
+import Flatbush from 'flatbush';
 import { pointInPolygon, segmentsIntersect } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { CompiledCity } from '../../network';
@@ -29,6 +30,34 @@ function signedArea(ring: Vec2[]): number {
       return sum + a.x * b.y - b.x * a.y;
     }, 0) / 2
   );
+}
+
+/** TASK-523: a box index over rings; `first` is the lowest index whose ring `accepts` the point,
+ * as a scan in order would find it (a point outside a ring's box is outside the ring). */
+function ringIndex(rings: readonly Vec2[][]) {
+  const index = new Flatbush(Math.max(1, rings.length));
+  for (const ring of rings) {
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of ring) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    index.add(minX, minY, maxX, maxY);
+  }
+  if (!rings.length) index.add(Infinity, Infinity, Infinity, Infinity);
+  index.finish();
+  return {
+    first(p: Vec2, accepts: (i: number) => boolean): number {
+      if (!rings.length) return -1;
+      const found = index.search(p.x, p.y, p.x, p.y).sort((a, b) => a - b);
+      return found.find(accepts) ?? -1;
+    },
+  };
 }
 
 function inside(point: Vec2, ring: Vec2[]): boolean {
@@ -208,6 +237,10 @@ export function addBuildings(
   const shapes = polygons(data, positions, bounds);
   const land = shapes.filter((s) => uses.has(s.tag.landuse ?? '')).sort((a, b) => a.area - b.area);
   const blocks = streetBlocks(city);
+  const blockIndex = ringIndex(blocks);
+  const blockOf = (p: Vec2) => blockIndex.first(p, (i) => inside(p, blocks[i]!));
+  const landIndex = ringIndex(land.map((l) => l.ring));
+  const landAt = new Map(land.map((l, i) => [l, i]));
   const covered = new Set<(typeof land)[number]>();
   type Demand = {
     id: number;
@@ -232,9 +265,11 @@ export function addBuildings(
       tag.aeroway === 'hangar'
     )
       continue;
-    const plot = land.find(
-      (l) => inside(center, l.ring) && !l.holes.some((h) => inside(center, h)),
+    const plotAt = landIndex.first(
+      center,
+      (i) => inside(center, land[i]!.ring) && !land[i]!.holes.some((h) => inside(center, h)),
     );
+    const plot = plotAt < 0 ? undefined : land[plotAt];
     let use: Use | undefined;
     if (
       ['apartments', 'residential', 'house', 'detached', 'dormitory', 'terrace'].includes(building)
@@ -259,8 +294,8 @@ export function addBuildings(
       count: (area * levels) / areaPerPerson[use],
       center,
       ring: shape.ring,
-      block: blocks.findIndex((ring) => inside(center, ring)),
-      land: plot ? land.indexOf(plot) : undefined,
+      block: blockOf(center),
+      land: plot ? plotAt : undefined,
       inferred: [
         'occupancy',
         ...(levels === taggedLevels ? [] : ['building:levels']),
@@ -279,8 +314,8 @@ export function addBuildings(
       count: (plot.area * 0.35 * levelsByUse[use]) / areaPerPerson[use],
       center: plot.center,
       ring: plot.ring,
-      block: blocks.findIndex((ring) => inside(plot.center, ring)),
-      land: land.indexOf(plot),
+      block: blockOf(plot.center),
+      land: landAt.get(plot)!,
       inferred: ['footprintCoverage', 'building:levels', 'occupancy'],
     });
   }
@@ -288,9 +323,50 @@ export function addBuildings(
   const streets = Object.values(city.roads)
     .filter((r) => r.roadClass !== 'service')
     .flatMap((r) => r.centerline.slice(1).map((b, i) => [r.centerline[i]!, b] as const));
+  // TASK-523: the groups an item may join, found by key and by a 100 m grid of the members of
+  // groups outside any block, then tested in creation order as a scan of every group would.
+  const streetIndex = new Flatbush(Math.max(1, streets.length));
+  for (const [a, b] of streets)
+    streetIndex.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+  if (!streets.length) streetIndex.add(Infinity, Infinity, Infinity, Infinity);
+  streetIndex.finish();
+  const crossesStreet = (p: Vec2, q: Vec2) =>
+    streets.length > 0 &&
+    streetIndex
+      .search(Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y))
+      .some((i) => segmentsIntersect(p, q, streets[i]![0], streets[i]![1]));
+  const byBlock = new Map<string, number>();
+  const byLand = new Map<string, number[]>();
+  const cellM = 100;
+  const grid = new Map<string, number[]>();
+  const cellKey = (x: number, y: number) => `${x},${y}`;
+  const addMember = (g: number, item: Demand) => {
+    if (groups[g]![0]!.block >= 0) return;
+    const key = cellKey(Math.floor(item.center.x / cellM), Math.floor(item.center.y / cellM));
+    const list = grid.get(key);
+    if (list) {
+      if (list.at(-1) !== g) list.push(g);
+    } else grid.set(key, [g]);
+  };
+  const candidates = (item: Demand): number[] => {
+    if (item.block >= 0) {
+      const g = byBlock.get(`${item.use}|${item.block}`);
+      return g === undefined ? [] : [g];
+    }
+    const found = new Set<number>(
+      item.land === undefined ? [] : (byLand.get(`${item.use}|${item.land}`) ?? []),
+    );
+    const cx = Math.floor(item.center.x / cellM),
+      cy = Math.floor(item.center.y / cellM);
+    for (let dx = -1; dx <= 1; dx++)
+      for (let dy = -1; dy <= 1; dy++)
+        for (const g of grid.get(cellKey(cx + dx, cy + dy)) ?? []) found.add(g);
+    return [...found].sort((a, b) => a - b);
+  };
   for (const item of demand) {
-    const group = groups.find(
-      (g) =>
+    const groupAt = candidates(item).find((index) => {
+      const g = groups[index]!;
+      return (
         g[0]!.use === item.use &&
         (item.block >= 0
           ? g[0]!.block === item.block
@@ -299,12 +375,23 @@ export function addBuildings(
               g.some(
                 (other) =>
                   Math.hypot(item.center.x - other.center.x, item.center.y - other.center.y) <
-                    100 &&
-                  !streets.some(([a, b]) => segmentsIntersect(item.center, other.center, a, b)),
-              ))),
-    );
-    if (group) group.push(item);
-    else groups.push([item]);
+                    100 && !crossesStreet(item.center, other.center),
+              )))
+      );
+    });
+    if (groupAt !== undefined) {
+      groups[groupAt]!.push(item);
+      addMember(groupAt, item);
+      continue;
+    }
+    const g = groups.length;
+    groups.push([item]);
+    if (item.block >= 0) byBlock.set(`${item.use}|${item.block}`, g);
+    else if (item.land !== undefined) {
+      const key = `${item.use}|${item.land}`;
+      byLand.set(key, [...(byLand.get(key) ?? []), g]);
+    }
+    addMember(g, item);
   }
   const motorwayLinks = bounds.ring
     ? new Set(data.way.filter(({ tag }) => tag.highway === 'motorway_link').map(({ id }) => id))

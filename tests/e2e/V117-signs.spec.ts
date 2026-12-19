@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import type { City } from '../../src/schema';
 import { compile } from '../../src/network';
 import { placeStreet } from '../../src/render/street';
-import { button, pageErrors } from './helpers';
+import { button, openPage, pageErrors, panelTab, toggleLayers } from './helpers';
 
 test('V117 all access rules change their actual sign faces in both views @smoke', async ({
   page,
@@ -38,19 +38,20 @@ test('V117 all access rules change their actual sign faces in both views @smoke'
     buffer: Buffer.from(project),
   });
   await expect(button(page, 'Play')).toBeEnabled();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   await layers.getByLabel('Lane markings', { exact: true }).uncheck();
   await layers.getByLabel('Street lights', { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const three of [false, true]) {
     if (three) await button(page, '3D').click();
     const canvas = page.getByLabel(three ? '3D city view' : 'City map', { exact: true });
     const images: Buffer[][] = [];
     for (const theme of ['de', 'us', 'uk'] as const) {
-      await button(page, 'Layers').click();
-      await layers.getByLabel('Marking style').selectOption(theme);
-      await button(page, 'Layers').click();
+      // TASK-531: the marking style is on the preview build's Develop page.
+      await openPage(page, 'Develop');
+      await page.getByLabel('Marking style', { exact: true }).selectOption(theme);
+      await panelTab(page, 'Develop').click();
       await expect(canvas).toHaveAttribute('data-marking-theme', theme);
       const faces: Buffer[] = [];
       for (const sign of signs) {

@@ -9,10 +9,11 @@ import {
   roadStation,
 } from '../../src/network/heights';
 import { cityGrades } from '../../src/render/grades';
-import { cityHeights, heightAt } from '../../src/render3d/heights';
+import { cityHeights, heightAt, waterUnder } from '../../src/render3d/heights';
 import { pickLane3D } from '../../src/render3d/picking';
 import { walkHeight } from '../../src/render3d/walk';
-import { allocateId, type City, type TripRequest } from '../../src/schema';
+import { soffitM } from '../../src/network/navigation';
+import { allocateId, type City, type ContextFeature, type TripRequest } from '../../src/schema';
 import { createEngine } from '../../src/sim/engine';
 import {
   bodyClearLane,
@@ -278,9 +279,23 @@ test('TASK-190 a lot under a ramp keeps its bays where the road overhead clears 
   expect(overRamp.map((s) => s.position.x)).toEqual(clear.map((s) => s.position.x));
 });
 
+/** A CEMT class IV canal along x = 0 (5.25 m under its bridges). */
+const canal: ContextFeature[] = [
+  {
+    kind: 'line',
+    class: 'waterway',
+    sub: 'canal',
+    cemt: 'IV',
+    line: [
+      { x: 0, y: -100 },
+      { x: 0, y: 100 },
+    ],
+  },
+];
+
 test('TASK-515 a road bridge over a waterway clears its navigation class, its ramps at most 8%', () => {
-  // A two-way street from A to D, its middle (B to C, 40 m) a layer-1 bridge over a CEMT class
-  // IV canal at x = 0 (5.25 m under the deck), the approaches running `approach` metres to dead ends.
+  // A two-way street from A to D, its middle (B to C, 40 m) a layer-1 bridge over the canal, the
+  // approaches running `approach` metres to dead ends.
   const crossing = (approach: number) => {
     const { city, node, street } = buildCity('Canal bridge', 515);
     const [a, b, c, d] = [
@@ -292,20 +307,7 @@ test('TASK-515 a road bridge over a waterway clears its navigation class, its ra
     street(a!, b!);
     for (const deck of street(b!, c!)) deck.layer = 1;
     street(c!, d!);
-    city.context = {
-      features: [
-        {
-          kind: 'line',
-          class: 'waterway',
-          sub: 'canal',
-          cemt: 'IV',
-          line: [
-            { x: 0, y: -100 },
-            { x: 0, y: 100 },
-          ],
-        },
-      ],
-    };
+    city.context = { features: canal };
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     const net = result.compiled;
@@ -329,42 +331,43 @@ test('TASK-515 a road bridge over a waterway clears its navigation class, its ra
     return { net, heights, surface };
   };
 
-  // Room for the ramps: the deck rises to 5.25 m + 0.8 m deck over the canal's 8 m width, from
-  // the 5 m of its layer, and falls away at no more than 8%, onto the approaches; the dead ends
-  // stay on the ground, and the surface is nowhere lowered.
+  // TASK-518: the canal's ribbon (its drawn 8 m width) lies below its banks, and its 5.25 m are
+  // measured from the water: the deck's surface stands 5.25 m + 0.8 m deck over the water.
+  const water = waterUnder(canal, true).at({ x: 0, y: 0 })!;
+  expect(water.levelM).toBeLessThan(-0.5);
+  const need = soffitM(water.levelM, 5.25) + 0.8;
+  // Room for the ramps: the deck clears it over the canal and falls away at no more than 8%,
+  // onto the approaches; the dead ends stay on the ground.
   const open = crossing(300);
-  for (const x of [-4, 0, 4]) expect(open.surface(x).raised).toBeCloseTo(6.05, 6);
+  for (const x of [-3, 0, 3]) expect(open.surface(x).raised).toBeCloseTo(need, 6);
   expect(open.heights.clearance).toEqual([
-    expect.objectContaining({ needM: 6.05, heightM: expect.closeTo(6.05, 6) }),
-    expect.objectContaining({ needM: 6.05, heightM: expect.closeTo(6.05, 6) }),
+    expect.objectContaining({ needM: expect.closeTo(need, 6), heightM: expect.closeTo(need, 6) }),
+    expect.objectContaining({ needM: expect.closeTo(need, 6), heightM: expect.closeTo(need, 6) }),
   ]);
-  expect(open.heights.clearance.every((c) => c.heldBy === undefined)).toBe(true);
+  expect(open.heights.clearance.every((c) => !c.heldBy && !c.steepBy)).toBe(true);
   let steepest = 0;
-  for (let x = -319; x <= 320; x++) {
-    const [before, here] = [open.surface(x - 1), open.surface(x)];
-    expect(here.raised).toBeGreaterThanOrEqual(here.grade - 1e-9);
-    if (Math.max(before.raised - before.grade, here.raised - here.grade) > 1e-9)
-      steepest = Math.max(steepest, Math.abs(here.raised - before.raised));
-  }
+  for (let x = -319; x <= 320; x++)
+    steepest = Math.max(steepest, Math.abs(open.surface(x).raised - open.surface(x - 1).raised));
   expect(steepest).toBeLessThanOrEqual(0.08 + 1e-6);
   expect(steepest).toBeGreaterThan(0.079);
   // The ramp reaches past the bridge's ends onto the approaches, and ends on the ground.
-  expect(open.surface(-40).raised).toBeGreaterThan(open.surface(-40).grade + 1);
+  expect(open.surface(-40).raised).toBeGreaterThan(1);
   expect(open.surface(-110).raised).toBe(0);
   // Render only: the network profile, which the simulation reads, keeps its 5 m deck.
   expect(open.surface(0).grade).toBeCloseTo(5, 6);
 
-  // No room: dead ends 50 m from the bridge allow at most 0.08 x 70 m = 5.6 m mid-span, short of
-  // 6.05 m. The deck is left as it is (not raised part of the way) and reported held.
-  const tight = crossing(50);
+  // No room at 8%: dead ends 30 m from the bridge. The deck still clears the canal, its ramps as
+  // steep as that asks, and the end that made them steeper is reported.
+  const tight = crossing(30);
   for (const c of tight.heights.clearance) {
-    expect(c.heldBy).toBe('end');
-    expect(c.heightM).toBe(c.baseM);
+    expect(c.heldBy).toBeUndefined();
+    expect(c.steepBy).toBe('end');
+    expect(c.heightM).toBeGreaterThanOrEqual(c.needM - 1e-6);
   }
-  expect(tight.heights.roads.some((r) => r.lift)).toBe(false);
+  expect(tight.surface(-50).raised).toBe(0);
 });
 
-test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the footway grade, or not at all', () => {
+test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the footway grade', () => {
   // The canal bridge of the test above (approaches 300 m), with a layer-1 footway 1.5 m off each
   // kerb. `reach` is how far the footway stays a bridge from the canal: past it, it lands on
   // ground walks at a junction. `over`, when set, is a footbridge across the west approach there.
@@ -424,20 +427,7 @@ test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the foo
       link('wl:o', 'wn:o1', 'wn:o2', 1);
     }
     city.walk = { nodes, links };
-    city.context = {
-      features: [
-        {
-          kind: 'line',
-          class: 'waterway',
-          sub: 'canal',
-          cemt: 'IV',
-          line: [
-            { x: 0, y: -100 },
-            { x: 0, y: 100 },
-          ],
-        },
-      ],
-    };
+    city.context = { features: canal };
     const result = compile(city);
     if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
     const net = result.compiled;
@@ -450,6 +440,15 @@ test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the foo
         );
       })!;
       return heightAt(heights.roads[r.idx]!, roadStation(r, { x, y: 0 }));
+    };
+    const grade = (x: number) => {
+      const r = net.roads.find((r) => {
+        const xs = r.reference.map((p) => p.x);
+        return (
+          Math.min(...xs) <= x && x <= Math.max(...xs) && r.reference[0]!.x < r.reference.at(-1)!.x
+        );
+      })!;
+      return profileHeightAt(gradeProfiles(net).roads[r.idx]!, roadStation(r, { x, y: 0 }));
     };
     const footway = (x: number, y = 5.25) => {
       const l = net.walk.links.find((l) => {
@@ -464,7 +463,7 @@ test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the foo
       })!;
       return walkHeight(net, heights, l)({ x, y }) - 0.14;
     };
-    return { net, heights, road, footway };
+    return { net, heights, road, grade, footway };
   };
   const steepest = (at: (x: number) => number, from: number, to: number) => {
     let most = 0;
@@ -472,28 +471,32 @@ test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the foo
     return most;
   };
 
-  // Room: the footways stay bridges 120 m out. Road and footways clear 6.05 m over the canal
-  // together, and both ramp at the footway's 6% (DIN 18040), the road on its approaches too.
+  const water = waterUnder(canal, true).at({ x: 0, y: 0 })!;
+  const need = soffitM(water.levelM, 5.25) + 0.8;
+
+  // Room: the footways stay bridges 120 m out. Road and footways clear the canal together, and
+  // both ramp at the footway's 6% (DIN 18040), the road on its approaches too.
   const open = bridge(120);
   // Each direction's carriageway has the footway at its own kerb; the bridge is all four.
-  expect(open.heights.clearance.map((c) => [c.footways.length, c.heldBy])).toEqual([
-    [1, undefined],
-    [1, undefined],
+  expect(open.heights.clearance.map((c) => [c.footways.length, c.heldBy, c.steepBy])).toEqual([
+    [1, undefined, undefined],
+    [1, undefined, undefined],
   ]);
-  for (const x of [-4, 0, 4]) {
-    expect(open.road(x)).toBeCloseTo(6.05, 6);
-    expect(open.footway(x)).toBeCloseTo(6.05, 6);
-    expect(open.footway(x, -5.25)).toBeCloseTo(6.05, 6);
+  for (const x of [-3, 0, 3]) {
+    expect(open.road(x)).toBeCloseTo(need, 6);
+    expect(open.footway(x)).toBeCloseTo(need, 6);
+    expect(open.footway(x, -5.25)).toBeCloseTo(need, 6);
   }
   expect(open.heights.walks.filter(Boolean).length).toBeGreaterThan(0);
   expect(steepest(open.road, -200, 200)).toBeLessThanOrEqual(0.06 + 1e-6);
   expect(steepest(open.road, -200, 200)).toBeGreaterThan(0.059);
-  expect(steepest(open.footway, -30, 30)).toBeLessThanOrEqual(0.06 + 1e-6);
-  // Abreast of the road deck the footway is as high as the road.
+  expect(steepest(open.footway, -119, 119)).toBeLessThanOrEqual(0.06 + 1e-6);
+  // Abreast of the road the footway is as high as the road.
   for (const x of [-12, -8, 8, 12]) expect(open.footway(x)).toBeCloseTo(open.road(x), 6);
 
-  // No room: the footways land at junctions 25 m out. 6.05 m is out of their reach, so the road
-  // is held with them, and nothing rises: one bridge rises as a whole or not at all.
+  // No room for the footways: they land at junctions 25 m out. Level with the road abreast, they
+  // would drop to their landings at over 1 in 2 (`wallGrade`), a wall, so they keep their grade
+  // profile, and the road with them: one deck is re-made as a whole or not at all.
   const tight = bridge(25);
   for (const c of tight.heights.clearance) {
     expect(c.heldBy).toBe('junction');
@@ -502,13 +505,18 @@ test('TASK-515 attempt 2: a road bridge and its footways rise as one, at the foo
   expect(tight.heights.roads.some((r) => r.lift)).toBe(false);
   expect(tight.heights.walks.some(Boolean)).toBe(false);
 
-  // A footbridge over the west approach, 60 m out, holds the road there: the deck could rise to
-  // 6.05 m on its own (no footways), but not within 8% of the footbridge.
+  // A footbridge over the west approach, 60 m out, holds the road at its grade profile there. The
+  // deck still clears the canal; its west ramp is as steep as that asks from the footbridge (5.28 m
+  // over 53 m, about 10%), and the footbridge is reported.
   const alone = bridge(0, false);
-  expect(alone.heights.clearance.every((c) => !c.heldBy)).toBe(true);
+  expect(alone.heights.clearance.every((c) => !c.heldBy && !c.steepBy)).toBe(true);
   const under = bridge(0, false, -60);
   for (const c of under.heights.clearance) {
-    expect(c.heldBy).toBe('footbridge');
-    expect(c.heightM).toBe(c.baseM);
+    expect(c.heldBy).toBeUndefined();
+    expect(c.steepBy).toBe('footbridge');
+    expect(c.heightM).toBeCloseTo(need, 6);
   }
+  expect(under.road(-60)).toBeCloseTo(under.grade(-60), 6);
+  expect(steepest(under.road, -200, 200)).toBeLessThanOrEqual(need / 53 + 1e-3);
+  expect(steepest(under.road, 0, 200)).toBeLessThanOrEqual(0.08 + 1e-6);
 });

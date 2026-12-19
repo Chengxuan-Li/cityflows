@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, toggleLayers } from './helpers';
 import { placeCamera } from '../../bench/geometry-shots';
 
 async function timing(page: Page) {
@@ -51,7 +51,7 @@ test('@smoke V106 tree layers share placement in both views and stay within the 
   const imported = await city(page);
   const map = page.getByLabel('City map', { exact: true }),
     three = page.getByLabel('3D city view', { exact: true });
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   for (const label of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
@@ -76,9 +76,11 @@ test('@smoke V106 tree layers share placement in both views and stay within the 
     }
     const canvas = is3d ? three : map;
     await expect(canvas).toHaveAttribute('data-tree-counts', counts!);
-    const buildMs = await canvas.getAttribute(
-      is3d ? 'data-build-ms' : 'data-vegetation-rebuild-ms',
-    );
+    // TASK-550: the 3D view sets its tree counts part-way through its build and its build time
+    // at the end; on a slow runner the read fell between the two (null).
+    const buildAttribute = is3d ? 'data-build-ms' : 'data-vegetation-rebuild-ms';
+    await expect(canvas).toHaveAttribute(buildAttribute, /\d/);
+    const buildMs = await canvas.getAttribute(buildAttribute);
     const samples: Awaited<ReturnType<typeof timing>>[] = [];
     // CI's software GPU makes frame ratios noise and the four samples cost minutes per view
     // (as T44): there it takes one sample per state and skips the local frame allowance.
@@ -111,10 +113,7 @@ test('@smoke V106 tree layers share placement in both views and stay within the 
       ratio: onMs / offMs,
     });
     await writeFile(info.outputPath('V106-timings.json'), JSON.stringify(report, null, 2));
-    await expect(canvas).toHaveAttribute(
-      is3d ? 'data-build-ms' : 'data-vegetation-rebuild-ms',
-      buildMs!,
-    );
+    await expect(canvas).toHaveAttribute(buildAttribute, buildMs!);
     // Owner-approved Munich allowance for local frame-timing noise; CI records timings only.
     if (!process.env.CI) expect(onMs).toBeLessThanOrEqual(offMs * 1.25);
     await trees.check();

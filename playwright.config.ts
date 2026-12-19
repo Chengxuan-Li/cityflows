@@ -1,4 +1,5 @@
 import { defineConfig } from '@playwright/test';
+import { standardLook } from './tests/e2e/standard-look';
 
 const port = Number(process.env.CITYFLOWS_TEST_PORT ?? 4173);
 const productionPort = Number(process.env.CITYFLOWS_PRODUCTION_TEST_PORT ?? port + 1);
@@ -88,6 +89,13 @@ const light = [
   'window-scroll',
   'qa-phone-sheet',
   'qa-phone-recentre',
+  'T530-landing',
+  // TASK-548: the Building lab's single building, changed in place; one small 3D town.
+  'T548-lab-live',
+  // TASK-556: the Generation lab: one generated town, another morphology, a style reroll.
+  'T556-genlab',
+  // TASK-564: the Generation lab's Reference mode: a reference area and the fingerprint.
+  'T564-genlab-reference',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??
@@ -110,7 +118,11 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   // CI's default dot reporter hides per-test durations; list shows which case slows a group.
   reporter: 'list',
-  use: { baseURL: `http://localhost:${port}`, trace: 'retain-on-failure' },
+  use: {
+    baseURL: `http://localhost:${port}`,
+    storageState: standardLook(`http://localhost:${port}`, `http://localhost:${productionPort}`),
+    trace: 'retain-on-failure',
+  },
   webServer: [
     {
       command: `npm run build -- --mode test && npm run preview -- --port ${port} --strictPort`,
@@ -122,7 +134,8 @@ export default defineConfig({
       ? [
           {
             command: `npm run build -- --mode production --outDir dist-production && npm run preview -- --outDir dist-production --port ${productionPort} --strictPort`,
-            env: { CITYFLOWS_BASE_PATH: '/cityflows/' },
+            // TASK-527: the Pages site is the public channel.
+            env: { CITYFLOWS_BASE_PATH: '/cityflows/', VITE_CITYFLOWS_CHANNEL: 'public' },
             url: `http://localhost:${productionPort}/cityflows/`,
             reuseExistingServer: false,
             timeout: 420_000,

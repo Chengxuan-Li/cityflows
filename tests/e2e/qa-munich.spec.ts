@@ -9,7 +9,9 @@ import {
   importOsm,
   metrics,
   pageErrors,
+  runAction,
   stateHash,
+  toolbarAction,
   writeMetrics,
 } from './helpers';
 
@@ -79,8 +81,8 @@ test('QA Munich live edit survives save and fresh-context replay with version, h
   const saved = JSON.parse(strFromU8(archive['city.json']!)) as City;
   expect(saved).toEqual(edited);
   expect(provenance(saved)).toEqual(provenance(edited));
-  await button(page, 'Restart').click();
-  await expect(button(page, 'Step')).toBeEnabled();
+  await (await toolbarAction(page, 'Restart')).click();
+  await expect(runAction(page, 'Step')).toBeEnabled();
   const steps = 1200;
   await page.evaluate((steps) => window.cityflows!.step(steps), steps);
   const here = { hash: await stateHash(page), metrics: await metrics(page) };
@@ -94,7 +96,7 @@ test('QA Munich live edit survives save and fresh-context replay with version, h
     await expect(button(other, 'Play')).toBeEnabled();
     await other.getByLabel('Open project').setInputFiles(path);
     await expect(other.getByRole('heading', { name: edited.name, exact: true })).toBeVisible();
-    await expect(button(other, 'Step')).toBeEnabled();
+    await expect(runAction(other, 'Step')).toBeEnabled();
     expect(await city(other)).toEqual(edited);
     expect(provenance(await city(other))).toEqual(provenance(edited));
     await other.evaluate((steps) => window.cityflows!.step(steps), steps);

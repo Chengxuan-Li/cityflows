@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { writeFile } from 'node:fs/promises';
-import { button, city, importOsm, pageErrors } from './helpers';
+import { button, city, importOsm, pageErrors, setSpeed, toggleLayers } from './helpers';
 import { railFrameTiming, railTimingEnvironment } from './rail-frame-timing';
 import { compileRail } from '../../src/network/rail';
 import { trainTimetable, trainsAt, trainCensus, trainPoint } from '../../src/network/trains';
@@ -97,12 +97,12 @@ test('T64 Munich trains stop at both platforms, pass below bridge, select, pause
     info.outputPath('train-census.json'),
     JSON.stringify(trainCensus(rail, table), null, 2),
   );
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   for (const view of ['2d', '3d'] as const) {
     if (view === '3d') await button(page, '3D').click();
     const canvas = page.getByLabel(view === '2d' ? 'City map' : '3D city view', { exact: true });
@@ -164,14 +164,14 @@ test('T64 Munich trains stop at both platforms, pass below bridge, select, pause
     await page.waitForTimeout(400);
     expect(await canvas.getAttribute('data-frames')).toBe(frozen);
     const hash = await page.evaluate(() => window.cityflows!.hash());
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.uncheck();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await expect(canvas).toHaveAttribute('data-trains', '0');
     await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     await toggle.check();
-    await button(page, 'Layers').click();
+    await toggleLayers(page);
     expect(await page.evaluate(() => window.cityflows!.hash())).toBe(hash);
   }
   expect(errors).toEqual([]);
@@ -254,6 +254,12 @@ test('T64 Sindelfingen terminal train occupies level crossing in 2D and 3D', asy
   expect(errors).toEqual([]);
 });
 
+/** TASK-550: pauses with the Play/Pause key, one key event however long a frame takes. */
+async function pause(page: Page) {
+  await page.keyboard.press('Space');
+  await expect(button(page, 'Play')).toBeVisible();
+}
+
 test('T64 Munich moving-train frame budget in both views, two runs', async ({ page }, info) => {
   test.setTimeout(600_000);
   page.setDefaultTimeout(15_000);
@@ -268,13 +274,13 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
     table = trainTimetable(rail),
     route = table.routes.find((r) => r.kind === 'sbahn')!,
     focus = trainPoint(rail, route, route.stops[0]!.positionM);
-  await button(page, 'Layers').click();
+  await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' }),
     toggle = layers.getByLabel('Rail', { exact: true });
   for (const label of ['Basemap', 'Entrances and exits'])
     await layers.getByLabel(label, { exact: true }).uncheck();
-  await button(page, 'Layers').click();
-  await page.getByRole('combobox', { name: 'Speed', exact: true }).selectOption('5');
+  await toggleLayers(page);
+  await setSpeed(page, 5);
   await writeFile(
     info.outputPath('train-environment.json'),
     JSON.stringify(await railTimingEnvironment(page), null, 2),
@@ -293,23 +299,30 @@ test('T64 Munich moving-train frame budget in both views, two runs', async ({ pa
         .poll(async () => Number(await canvas.getAttribute('data-trains')))
         .toBeGreaterThan(0);
       const on = await frameTiming(page, view === '2d' ? 'cityflows:render' : 'cityflows:render3d');
-      await button(page, 'Layers').click();
+      // TASK-550: the layer clicks happen paused. While the simulation plays the view draws every
+      // frame, and a click waits on about 11 of them (its checks and events each wait for one). CI's
+      // software GPU draws this Standard 3D view in 1.0 to 1.45 s by runner, so the Show tab's click
+      // took 11 to 16 s against the 15 s limit, before the Model city work too (1bc63c09). Space is one
+      // key event, and a paused view draws only when something changes.
+      await pause(page);
+      await toggleLayers(page);
       await toggle.uncheck();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await expect(canvas).toHaveAttribute('data-trains', '0');
       await expect(canvas).toHaveAttribute('data-rail-tracks', '0');
+      await button(page, 'Play').click();
       const off = await frameTiming(
         page,
         view === '2d' ? 'cityflows:render' : 'cityflows:render3d',
       );
-      await button(page, 'Pause').click();
+      await pause(page);
       expect(
         await page.evaluate(async () => (await window.cityflows!.metrics()).timeS),
       ).toBeGreaterThan(before);
       runs.push({ run, on, off, ratio: on.frameMs / off.frameMs });
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
       await toggle.check();
-      await button(page, 'Layers').click();
+      await toggleLayers(page);
     }
     reports.push({ view, runs });
     await writeFile(info.outputPath('train-frames.json'), JSON.stringify(reports, null, 2));

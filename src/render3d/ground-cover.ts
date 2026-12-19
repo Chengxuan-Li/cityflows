@@ -12,6 +12,7 @@ import {
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { ClimateZone, Season } from '../render/lighting';
+import { leafy } from './crowns';
 import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
 import type { City } from '../schema';
 
@@ -127,7 +128,16 @@ export interface GroundCover {
  * - Shrubs gather in thickets at the edges of the groves' noise map (groves.ts) and stand alone
  *   here and there; flowers grow in patches of one colour.
  * - Nothing grows where `clear(p, r)` says no: roads, paths, buildings, water, track beds. */
-export function groundCover(
+export function groundCover(...args: Parameters<typeof groundCoverParts>): GroundCover {
+  const parts = groundCoverParts(...args);
+  for (;;) {
+    const next = parts.next();
+    if (next.done) return next.value;
+  }
+}
+
+/** TASK-529: `groundCover`, yielding every grid column and every area (`Scene3D.buildCity`). */
+export function* groundCoverParts(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -135,8 +145,12 @@ export function groundCover(
   zone: ClimateZone,
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
-  budget = 24000,
-): GroundCover {
+  budget = 60000,
+  /** Open ground outside the green areas that is drawn as lawn (the model city's `openGround`):
+   * it takes tufts too, within `openM` of the focus. */
+  openAt?: (x: number, y: number) => boolean,
+  openM = 260,
+): Generator<undefined, GroundCover> {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
     blooms: { at: Vector3; s: number; c: Color }[] = [],
@@ -154,6 +168,7 @@ export function groundCover(
         f.sub !== 'pitch' &&
         f.sub !== 'wood' &&
         f.sub !== 'forest' &&
+        f.sub !== 'nature_reserve' &&
         !!f.rings[0],
     )
     .map((f) => {
@@ -178,10 +193,11 @@ export function groundCover(
     .sort((a, b) => a.d - b.d);
 
   // Even tufts: a jittered grid, denser where more grows.
-  const step = 1.5 / Math.sqrt(amount);
+  const step = 1.1 / Math.sqrt(amount);
   // Shrubs and flowers: a coarser grid, by the noise maps.
-  const coarse = 2.4;
+  const coarse = 2.0;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
+    yield;
     const holes = f.rings.slice(1);
     const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
     const on = (p: P, r: number) =>
@@ -189,20 +205,23 @@ export function groundCover(
       inside(ring, p) &&
       !holes.some((h) => inside(h, p)) &&
       clear(p, r);
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step)
+    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
+      yield;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
         const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
         if (on(p, 0.2))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
-    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse)
+    }
+    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
+      yield;
       for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
         const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
         const r = hash2(p.x * 3.7, p.y * 1.9);
         const g = groveDensity(p.x, p.y);
         // Thickets at the groves' edges, an understorey under them, a lone shrub now and then.
         const thicket = Math.max(0, 1 - Math.abs(g - 0.55) / 0.1);
-        const chance = amount * (0.008 + 0.4 * thicket + (g > 0.65 ? 0.1 : 0));
+        const chance = amount * (0.02 + 0.55 * thicket + (g > 0.65 ? 0.16 : 0));
         if (r < chance) {
           const s = 0.55 + 0.6 * hash2(p.y, p.x);
           if (!on(p, s)) continue;
@@ -231,6 +250,32 @@ export function groundCover(
           }
         }
       }
+    }
+  }
+  // Grass on the open ground round the focus that the green areas leave out: the verges, yards
+  // and unbuilt plots the ground's shader draws as lawn.
+  if (openAt) {
+    const inGreen = (p: P) =>
+      areas.some(
+        (a) =>
+          p.x >= a.minX &&
+          p.x <= a.maxX &&
+          p.y >= a.minY &&
+          p.y <= a.maxY &&
+          inside(a.ring, p) &&
+          !a.f.rings.slice(1).some((h) => inside(h, p)),
+      );
+    const near = areas.filter((a) => a.d < openM);
+    for (let gx = Math.floor((focus.x - openM) / step) * step; gx < focus.x + openM; gx += step) {
+      yield;
+      for (let gy = Math.floor((focus.y - openM) / step) * step; gy < focus.y + openM; gy += step) {
+        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+        const d = Math.hypot(p.x - focus.x, p.y - focus.y);
+        if (d > openM || !openAt(p.x, p.y)) continue;
+        if (near.length && inGreen(p)) continue;
+        if (clear(p, 0.2)) tuftSpots.push({ ...p, d, meadow: 0 });
+      }
+    }
   }
   // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it.
   tuftSpots.sort((a, b) => a.d - b.d);
@@ -275,7 +320,8 @@ export function groundCover(
     meshes.push(mesh);
     parts[key] = mesh;
   }
-  const shrubMaterial = new MeshLambertMaterial();
+  // Shrubs painted as the model city's crowns are: one leafy volume of fine flakes.
+  const shrubMaterial = leafy(new MeshLambertMaterial(), false, false);
   const shrubs = shrubMeshes(bushes, shrubMaterial);
   if (shrubs.meshes.length) {
     parts.bushes = new Group().add(...shrubs.meshes);

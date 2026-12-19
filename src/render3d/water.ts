@@ -17,6 +17,7 @@ import {
   Vector2,
   type Material,
 } from 'three';
+import { Floats } from './buffers';
 import {
   areaD,
   booleanOpD,
@@ -28,11 +29,19 @@ import {
   unionD,
 } from 'clipper2-ts';
 import Flatbush from 'flatbush';
-import { pointInPolygon, segmentDistance, segmentsIntersect } from '../geo/polyline';
+import {
+  pointInPolygon,
+  preparePolygon,
+  segmentDistance,
+  segmentsIntersect,
+} from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature, Road, WalkLink } from '../schema';
+import { boundsOf } from '../render/camera';
 import { overWater, waterwayWidthM, type MapPalette } from '../render/style';
+import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
+import type { Terrain } from './terrain';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -43,8 +52,8 @@ import { currentMS, waterMaterial } from './water-shader';
  * footprint marks the stencil before the ground plane draws; the ground, the flat context ground
  * and the basemap tiles skip marked pixels, so the lowered surface and its banks show through.
  * By the water's mean width W (2 × area / perimeter): the surface 0.1 W below the land (0.3 to
- * 2 m), the bank's foot 0.6 m lower, a slope 0.3 W wide (0.8 to 8 m), shortened where it would
- * cross the far bank.
+ * 2 m), the bank's foot 0.6 m lower; a grassy bank's run scales with its drop (`bankProfile`), a
+ * beach's is 0.3 W (0.8 to 8 m), and neither reaches across to the far bank.
  *
  * Smooth banks: the united outline's corners are rounded in plan (`smoothRing`: fillets of radius
  * up to 1.5 W, 6 to 40 m, moving the edge at most 0.1 W, 0.3 to 2.5 m; 0.3 m where a building, a
@@ -54,8 +63,12 @@ import { currentMS, waterMaterial } from './water-shader';
  * ground draws in the OSM outline never shows. Each edge, cut into pieces of at most `PIECE_M`,
  * is a wall or a slope (`bankOf`); every piece end has one profile of `ROWS` points shared by the
  * pieces on either side, so walls and slopes meet without a gap. A wall is a vertical cut under a
- * coping stone; a slope eases down from the land on a cosine (level at the top and the foot),
- * carrying the land's colour into the bank's grass, then damp earth from `DAMP_M` above the water.
+ * coping stone; a beach eases down from the land on a cosine (level at the top and the foot),
+ * carrying the land's colour into sand, then wet sand from `DAMP_M` above the water. A grassy bank
+ * (the owner, 2026-12-18: the even green ribbons were too steep and not organic) is rounded at its
+ * top and at its toe, as gentle as its drop and the far shore allow, wider or narrower and leaning
+ * one way or the other along the shore by a noise of position (`bankNoise`), and the land's own
+ * colour easing into an earthier grass and damp earth at the water.
  */
 const PIECE_M = 6;
 /** The stencil bit the ground skips: the lowered water, rail cuttings and tunnel trenches. */
@@ -70,7 +83,7 @@ const CONTACT_OFF_M = 0.02;
 const COPING_M = 0.45;
 const COPING_FACE_M = 0.15;
 const COPING_LIP_M = 0.06;
-/** A slope is grass down to this far above the water, then damp earth to the waterline. */
+/** A beach is sand down to this far above the water, then wet sand to the waterline. */
 const DAMP_M = 0.3;
 /** Points in each bank profile, top to foot. */
 const ROWS = 8;
@@ -109,11 +122,34 @@ export interface WaterStats {
   apronM2: number;
   triangles: number;
   buildMs: number;
+  /** On terrain: the falls drawn. */
+  falls?: number;
 }
 
 const wound = (ring: Vec2[], outer: boolean) =>
   areaD(ring) > 0 === outer ? ring : [...ring].reverse();
 const closed = (ring: readonly Vec2[]) => [...ring, ring[0]!];
+/** TASK-523: the holes whose first point lies in `outer`, tested in its box (1 m wider than the
+ * edge tolerance) first and against one closed copy of it: a copy per hole was gigabytes of
+ * garbage in the full square's 3D build. The same holes in the same order. */
+function holesIn<T>(outer: readonly Vec2[], holes: readonly T[], first: (hole: T) => Vec2) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of outer) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  let ring: Vec2[] | undefined;
+  return holes.filter((h) => {
+    const p = first(h);
+    if (p.x < minX - 1 || p.x > maxX + 1 || p.y < minY - 1 || p.y > maxY + 1) return false;
+    return pointInPolygon(p, (ring ??= closed(outer)));
+  });
+}
 const perimeter = (r: Vec2[]) =>
   r.reduce((s, p, i) => {
     const q = r[(i + 1) % r.length]!;
@@ -126,7 +162,7 @@ function polygons(united: Vec2[][]) {
   const holes = united.filter((r) => areaD(r) < 0);
   return outers.map((outer) => ({
     outer,
-    holes: holes.filter((h) => pointInPolygon(h[0]!, closed(outer))),
+    holes: holesIn(outer, holes, (h) => h[0]!),
   }));
 }
 
@@ -166,6 +202,61 @@ function waterRings(outline: Vec2[][]): Omit<Ring, 'deviationM'>[] {
     const widthM = (2 * area) / length;
     return [outer, ...holes].map((points) => ({ points, widthM }));
   });
+}
+
+/** TASK-518: the outline and its rings, united once per feature list, for the water
+ * (`buildWater`) and for the bridge heights (`waterLevels`). */
+const outlineCache = new WeakMap<
+  readonly ContextFeature[],
+  { outline: Vec2[][]; rings: Omit<Ring, 'deviationM'>[] }
+>();
+function outlineOf(features: readonly ContextFeature[]) {
+  let cached = outlineCache.get(features);
+  if (!cached) {
+    const outline = waterOutline(features);
+    outlineCache.set(features, (cached = { outline, rings: waterRings(outline) }));
+  }
+  return cached;
+}
+
+/** The level of water `widthM` wide (its polygon's mean width in the OSM outline), below the land:
+ * 0.1 W, 0.3 to 2 m. The one formula for the drawn water and the bridges over it (TASK-518). */
+const waterLevelM = (widthM: number) => -Math.min(2, Math.max(0.3, 0.1 * widthM));
+
+/**
+ * TASK-518: each water body's level and extent (`WaterLevel`), at the level `buildWater` draws it on
+ * flat ground; `waterLevelAt` looks a point up. The extent is the OSM outline's polygon before the
+ * plan's rounding (`smoothRing`), which moves the drawn edge by at most `deviationM` (0.3 m at a
+ * built edge, at most 2.5 m elsewhere); the level and the mean width are the drawn water's.
+ */
+export function waterLevels(features: readonly ContextFeature[]): WaterLevel[] {
+  const { rings } = outlineOf(features);
+  const holes = rings.filter((r) => areaD(r.points) < 0);
+  return rings
+    .filter((r) => areaD(r.points) > 0)
+    .map((outer) => {
+      let minX = Infinity,
+        minY = Infinity,
+        maxX = -Infinity,
+        maxY = -Infinity;
+      for (const p of outer.points) {
+        minX = Math.min(minX, p.x);
+        minY = Math.min(minY, p.y);
+        maxX = Math.max(maxX, p.x);
+        maxY = Math.max(maxY, p.y);
+      }
+      const inside = holesIn(outer.points, holes, (h) => h.points[0]!);
+      return {
+        minX,
+        minY,
+        maxX,
+        maxY,
+        y: waterLevelM(outer.widthM),
+        widthM: outer.widthM,
+        ring: outer.points,
+        holes: inside.map((h) => h.points),
+      };
+    });
 }
 
 /**
@@ -263,6 +354,32 @@ function segmentIndex(segments: [Vec2, Vec2][], reaches: number[] = []) {
             !!s && segmentDistance(a, s[0], s[1]) > 1e-6 && segmentsIntersect(a, b, s[0], s[1])
           );
         }),
+    /** How far from `a` along the unit `dir` the first segment that does not touch `a` lies (at
+     * most `maxD`). */
+    hit: (a: Vec2, dir: Vec2, maxD: number) => {
+      const bx = a.x + dir.x * maxD,
+        by = a.y + dir.y * maxD;
+      let best = maxD;
+      for (const i of index.search(
+        Math.min(a.x, bx),
+        Math.min(a.y, by),
+        Math.max(a.x, bx),
+        Math.max(a.y, by),
+      )) {
+        const s = segments[i];
+        if (!s || segmentDistance(a, s[0], s[1]) <= 1e-6) continue;
+        const ex = s[1].x - s[0].x,
+          ey = s[1].y - s[0].y,
+          wx = s[0].x - a.x,
+          wy = s[0].y - a.y;
+        const den = dir.x * ey - dir.y * ex;
+        if (Math.abs(den) < 1e-12) continue;
+        const t = (wx * ey - wy * ex) / den,
+          u = (wx * dir.y - wy * dir.x) / den;
+        if (t >= 0 && t < best && u >= 0 && u <= 1) best = t;
+      }
+      return best;
+    },
   };
 }
 const ringSegments = (ring: Vec2[], closed: boolean) =>
@@ -358,14 +475,81 @@ const ease = (s: number) => (1 - Math.cos(Math.PI * s)) / 2;
 /** The fraction of a slope's width at which the cosine has dropped `d` of its depth. */
 const easeAt = (d: number) => Math.acos(1 - 2 * Math.min(1, Math.max(0, d))) / Math.PI;
 
+/** A bank's low-frequency variation at a point, about 0 to 1: two octaves (about 40 m and 13 m) of
+ * the ground cover's value noise, a different field for each `seed`, the same on every build. */
+export const bankNoise = (p: Vec2, seed: number) =>
+  0.65 * valueNoise(p.x / 40 + seed * 17.3, p.y / 40 - seed * 9.1) +
+  0.35 * valueNoise(p.x / 13 - seed * 5.7, p.y / 13 + seed * 11.9);
+
+/** A grassy bank's run per metre of drop to the water (a mean gradient of 1 in 2.5), its least and
+ * greatest run, the share of the way to the far shore (or an island) one bank may take, and how
+ * much of its gradient its normals show. */
+const BANK_RUN = 2.5;
+const BANK_MIN_M = 1.2;
+const BANK_MAX_M = 14;
+const BANK_ROOM = 0.3;
+const BANK_SHADE = 0.6;
+/** How much wider a grassy bank may grow per metre along the shore. */
+const BANK_SPREAD = 0.5;
+/** The natural bank's rows above its foot, as fractions of the way from its top to the water. */
+const BANK_T = [0, 0.14, 0.3, 0.47, 0.64, 0.82, 1];
+
+/**
+ * A grassy bank's profile (the 'slope' bank): from its top on the land down to the waterline, a
+ * cubic that leaves the top at the ground's own fall toward the water (a convex shoulder, no crease)
+ * and meets the water at a shallow angle (a concave toe), then on under the water to its foot 0.6 m
+ * below it. Its run scales with the drop (`BANK_RUN`, `BANK_MIN_M` to `BANK_MAX_M`), and `noise`
+ * (three values in [0, 1), from `bankNoise`) varies the run (0.7 to 1.35 times), how the curve
+ * leans toward its shoulder or its toe, and the toe's angle, so the bank changes along the shore.
+ * `roomM` caps the whole run, the foot's included (`BANK_ROOM` of the way to the far shore).
+ * Rows: `u` across from the top, `y`, and `dy` (the profile's gradient there, for its normals).
+ */
+export function bankProfile(
+  top: number,
+  waterM: number,
+  groundFall: number,
+  noise: readonly number[],
+  roomM = Infinity,
+) {
+  const drop = Math.max(0.05, top - waterM);
+  let run = Math.min(BANK_MAX_M, Math.max(BANK_MIN_M, BANK_RUN * drop * (0.7 + 0.65 * noise[0]!)));
+  let under = Math.min(0.5 * run, (0.6 * run) / drop);
+  const fit = Math.min(1, Math.max(0, roomM) / (run + under));
+  run *= fit;
+  under *= fit;
+  // In t (0 at the top, 1 at the waterline) with g(t) the share of the drop: g' at the top from
+  // the ground's fall, at the toe 0.15 to 0.45 of the mean gradient. A lean t + k t (1 - t), k in
+  // ±0.45, moves the steepest part up toward the shoulder or down toward the toe; both keep the
+  // cubic monotonic (end gradients under three times the mean).
+  const mean = drop / Math.max(run, 1e-6);
+  const k = 0.9 * (noise[1]! - 0.5);
+  const m0 = Math.min(0.9, Math.max(0, groundFall) / mean / (1 + k)),
+    m1 = 0.15 + 0.3 * noise[2]!;
+  const rows = BANK_T.map((t) => {
+    const s = t + k * t * (1 - t),
+      ds = 1 + k * (1 - 2 * t);
+    const g = (s ** 3 - 2 * s ** 2 + s) * m0 + (3 * s ** 2 - 2 * s ** 3) + (s ** 3 - s ** 2) * m1;
+    const dg = (3 * s ** 2 - 4 * s + 1) * m0 + (6 * s - 6 * s ** 2) + (3 * s ** 2 - 2 * s) * m1;
+    return { u: t * run, y: top - drop * g, dy: -mean * dg * ds };
+  });
+  const toe = rows.at(-1)!.dy;
+  rows.push({ u: run + under, y: waterM - 0.6, dy: under > 1e-6 ? -0.6 / under : toe });
+  return { rows, run, fitted: fit < 1 };
+}
+
 export function buildWater(
   roads: Record<string, Road>,
   features: readonly ContextFeature[],
   palette: MapPalette,
   walks: readonly WalkLink[] = [],
+  terrain?: Terrain,
 ) {
   const start = performance.now();
-  const outline = waterOutline(features);
+  const { outline, rings: outlineRings } = outlineOf(features);
+  // On terrain the water follows the ground (`terrainWater`): the terrain cuts the outline out of
+  // its ground, so the rings are not rounded and nothing is given back.
+  const model = terrain?.grid ? terrainWater(features, terrain) : undefined;
+  const ringBody = polygons(outline).flatMap(({ holes }, b) => [b, ...holes.map(() => b)]);
   const buildings = features.flatMap((f) =>
     f.kind === 'area' && f.class === 'building' ? ringSegments(f.rings[0]!, false) : [],
   );
@@ -412,7 +596,8 @@ export function buildWater(
 
   // The plan: every ring rounded, keeping the mean width of the polygon it bounds in the OSM
   // outline. A rounding stays within its corner's triangle, so rings that did not cross do not.
-  const rings = waterRings(outline).map(({ points, widthM }) => {
+  const rings = outlineRings.map(({ points, widthM }) => {
+    if (model) return { points, widthM, deviationM: 0 };
     const deviation = Math.min(2.5, Math.max(0.3, 0.1 * widthM));
     const rounded = smoothRing(points, Math.min(40, Math.max(6, 1.5 * widthM)), (p) =>
       piers.near(p, 1) || beaches.near(p, 1) ? 0 : hard.near(p, 0) ? 0.3 : deviation,
@@ -441,7 +626,7 @@ export function buildWater(
   const positions = triples(),
     normals = triples(),
     colours = triples(),
-    contact: number[] = [];
+    contact = new Floats();
   const c = (hex: number) => new Color(hex);
   const wall = c(palette.context.waterWall),
     copingTop = c(palette.context.waterCoping),
@@ -452,7 +637,8 @@ export function buildWater(
   const wetEarth = earth.clone().multiplyScalar(0.72),
     mud = earth.clone().multiplyScalar(0.55),
     wetSand = sand.clone().multiplyScalar(0.8),
-    sunkSand = sand.clone().multiplyScalar(0.62);
+    sunkSand = sand.clone().multiplyScalar(0.62),
+    bankGrass = grass.clone().lerp(earth, 0.3).multiplyScalar(0.92);
   const stats: WaterStats = {
     rings: rings.length,
     wallM: 0,
@@ -502,20 +688,18 @@ export function buildWater(
   const levelOf = new Map<Ring, number>();
   /** The land colour beside each piece, for the land given back at the rounded corners. */
   const sides: { at: Vec2; colour: Color }[] = [];
-  for (const ring of rings) {
-    const waterM = -Math.min(2, Math.max(0.3, 0.1 * ring.widthM));
+  /** A bank profile's rows from its top down to its foot, 0.6 m below the water. */
+  const profileRows = (top: number, waterM: number) => {
     const footM = waterM - 0.6;
-    const slopeM = Math.min(8, Math.max(0.8, 0.3 * ring.widthM));
-    levelOf.set(ring, waterM);
-    const depth = (y: number) => (GROUND_M - y) / (GROUND_M - footM);
+    const depth = (y: number) => (top - y) / (top - footM);
     const dampS = easeAt(depth(waterM + DAMP_M)),
       waterS = easeAt(depth(waterM));
     const slopeS = [...SLOPE_S.slice(0, -1), dampS, waterS, 1].sort((a, b) => a - b);
     const faceM = COPING_M - COPING_LIP_M,
-      lipM = GROUND_M - COPING_FACE_M;
+      lipM = top - COPING_FACE_M;
     const wallRows: [number, number][] = [
-      [0, GROUND_M],
-      [COPING_M, GROUND_M],
+      [0, top],
+      [COPING_M, top],
       [COPING_M, lipM],
       [faceM, lipM],
       ...Array.from({ length: ROWS - 4 }, (_, k): [number, number] => [
@@ -523,9 +707,39 @@ export function buildWater(
         lipM + ((footM - lipM) * (k + 1)) / (ROWS - 4),
       ]),
     ];
+    return { top, footM, slopeS, wallRows };
+  };
+  /** Where an edge is cut into pieces: every `PIECE_M`, and on terrain also where it crosses the
+   * ground's grid lines and folds (so the bank's top lies on the ground) and a fall's station. */
+  const edgeCuts = (a: Vec2, b: Vec2, count: number, body: number) => {
+    const ts = Array.from({ length: count }, (_, k) => k / count);
+    if (!model) return ts;
+    const grid = terrain!.grid!;
+    const cross = (va: number, vb: number, origin: number) => {
+      const lo = Math.ceil((Math.min(va, vb) - origin) / grid.cellM),
+        hi = Math.floor((Math.max(va, vb) - origin) / grid.cellM);
+      for (let k = lo; k <= hi && va !== vb; k++)
+        ts.push((origin + k * grid.cellM - va) / (vb - va));
+    };
+    cross(a.x, b.x, grid.originM.x);
+    cross(a.y, b.y, grid.originM.y);
+    cross(a.x + a.y, b.x + b.y, grid.originM.x + grid.originM.y);
+    const wa = model.at(body, a),
+      wb = model.at(body, b);
+    if (wa.course !== undefined && wa.course === wb.course && wa.s !== wb.s)
+      for (const f of model.courses[wa.course]!.falls) ts.push((f.s - wa.s!) / (wb.s! - wa.s!));
+    return [...new Set(ts.filter((t) => t >= 0 && t < 1 - 1e-6))].sort((x, y) => x - y);
+  };
+  rings.forEach((ring, r) => {
+    const body = ringBody[r]!;
+    const flatM = waterLevelM(ring.widthM);
+    const waterAt = (p: Vec2) => (model ? model.at(body, p).level : flatM);
+    const topAt = (p: Vec2) => (model ? terrain!.surfaceAt(p.x, p.y) + TERRAIN_TOP_M : GROUND_M);
+    const slopeM = Math.min(8, Math.max(0.8, 0.3 * ring.widthM));
+    levelOf.set(ring, flatM);
     // Water lies left of travel (outer rings counter-clockwise by `areaD`, holes clockwise), so
     // the inward normal is (-dy, dx).
-    const pieces: { a: Vec2; n: Vec2; bank: Bank; land: Color }[] = [];
+    const pieces: { a: Vec2; n: Vec2; bank: Bank; land: Color; level: number }[] = [];
     const pts = ring.points;
     for (let i = 0; i < pts.length; i++) {
       const a = pts[i]!,
@@ -534,36 +748,94 @@ export function buildWater(
       if (!length) continue;
       const n = { x: -(b.y - a.y) / length, y: (b.x - a.x) / length };
       const count = Math.ceil(length / PIECE_M);
-      for (let k = 0; k < count; k++) {
-        const p = { x: a.x + ((b.x - a.x) * k) / count, y: a.y + ((b.y - a.y) * k) / count };
-        const middle = {
-          x: a.x + ((b.x - a.x) * (k + 0.5)) / count,
-          y: a.y + ((b.y - a.y) * (k + 0.5)) / count,
-        };
+      const cuts = edgeCuts(a, b, count, body);
+      for (let k = 0; k < cuts.length; k++) {
+        const t0 = cuts[k]!,
+          t1 = cuts[k + 1] ?? 1;
+        const p = model
+          ? { x: a.x + (b.x - a.x) * t0, y: a.y + (b.y - a.y) * t0 }
+          : { x: a.x + ((b.x - a.x) * k) / count, y: a.y + ((b.y - a.y) * k) / count };
+        const middle = model
+          ? { x: a.x + ((b.x - a.x) * (t0 + t1)) / 2, y: a.y + ((b.y - a.y) * (t0 + t1)) / 2 }
+          : {
+              x: a.x + ((b.x - a.x) * (k + 0.5)) / count,
+              y: a.y + ((b.y - a.y) * (k + 0.5)) / count,
+            };
         // The land 1.5 m beyond the edge: its colour tops the bank.
         const beside = land({ x: middle.x - n.x * 1.5, y: middle.y - n.y * 1.5 });
         const bank = bankOf(middle, n, ring.deviationM, beside);
         const colour = c(beside.colour);
-        pieces.push({ a: p, n, bank, land: colour });
+        pieces.push({ a: p, n, bank, land: colour, level: waterAt(middle) });
         sides.push({ at: middle, colour });
-        if (bank === 'wall') stats.wallM += length / count;
-        else stats.slopeM += length / count;
+        const pieceM = model ? length * (t1 - t0) : length / count;
+        if (bank === 'wall') stats.wallM += pieceM;
+        else stats.slopeM += pieceM;
       }
     }
     // Each piece start's profile, along the mean of its two pieces' normals (mitred): a wall's
-    // where either piece is walled, else the slope's, its width halved until its foot crosses no
-    // shore.
-    const profiles = pieces.map((piece, i) => {
+    // where either piece is walled; a beach's where both are beaches, its width halved until its
+    // foot crosses no shore; else a grassy bank's (`bankProfile`), its run at most `BANK_ROOM` of
+    // the way to the far shore or an island and widening along the shore by at most `BANK_SPREAD`
+    // a metre (from a wall's foot too), so a cap or a wall does not step it. On terrain its top is
+    // the ground's and its foot lies below the lower of the two pieces' water, so a bank reaches
+    // below the pool under a fall.
+    const plans = pieces.map((piece, i) => {
       const before = pieces[(i - 1 + pieces.length) % pieces.length]!;
+      const top = topAt(piece.a);
+      const waterM = Math.min(piece.level, before.level, top - 0.1);
       const nx = piece.n.x + before.n.x,
         ny = piece.n.y + before.n.y;
       const length = Math.hypot(nx, ny);
       const along = length < 1e-6 ? piece.n : { x: nx / length, y: ny / length };
       const mitre = 1 / Math.max(0.5, length / 2);
       const walled = piece.bank === 'wall' || before.bank === 'wall';
+      const grassy = !walled && (piece.bank === 'slope' || before.bank === 'slope');
+      const noise = [1, 2, 3, 4].map((seed) => bankNoise(piece.a, seed));
+      // How far the ground falls toward the water a metre back from the top.
+      const groundFall = model
+        ? terrain!.surfaceAt(piece.a.x - along.x, piece.a.y - along.y) -
+          terrain!.surfaceAt(piece.a.x, piece.a.y)
+        : 0;
+      let reach = walled ? COPING_M : 0;
+      const free = grassy ? bankProfile(top, waterM, groundFall, noise) : undefined;
+      if (free) {
+        const wanted = free.rows.at(-1)!.u;
+        reach = Math.min(
+          wanted,
+          (BANK_ROOM * shore.hit(piece.a, along, (wanted * mitre) / BANK_ROOM + 1)) / mitre,
+        );
+      }
+      return { piece, top, waterM, along, mitre, walled, grassy, noise, groundFall, reach, free };
+    });
+    for (const step of [1, -1])
+      for (let k = 0; k < 2 * plans.length; k++) {
+        const i = step > 0 ? k % plans.length : plans.length - 1 - (k % plans.length);
+        const plan = plans[i]!,
+          last = plans[(i - step + plans.length) % plans.length]!;
+        if (!plan.grassy || (!last.grassy && !last.walled)) continue;
+        const gap = Math.hypot(plan.piece.a.x - last.piece.a.x, plan.piece.a.y - last.piece.a.y);
+        plan.reach = Math.min(plan.reach, last.reach + BANK_SPREAD * gap);
+      }
+    const profiles = plans.map((plan) => {
+      const { piece, top, waterM, along, mitre, walled, grassy, noise } = plan;
+      const { footM, slopeS, wallRows } = profileRows(top, waterM);
       let rows: [number, number][];
+      /** Each row's gradient across the bank, where it is known. */
+      let gradients: number[] | undefined;
+      let ts = slopeS;
       if (walled) rows = wallRows.map(([u, y]) => [u * mitre, y]);
-      else {
+      else if (grassy) {
+        const profile =
+          plan.reach < plan.free!.rows.at(-1)!.u
+            ? bankProfile(top, waterM, plan.groundFall, noise, plan.reach)
+            : plan.free!;
+        if (profile.fitted) stats.shortened++;
+        rows = profile.rows.map((r) => [r.u * mitre, r.y]);
+        // Shaded as if a little gentler than built (`BANK_SHADE`): a bank turned to the sun
+        // otherwise stands out of the land as a bright band.
+        gradients = profile.rows.map((r) => (BANK_SHADE * r.dy) / mitre);
+        ts = [...BANK_T, 1];
+      } else {
         let d = slopeM * mitre,
           tries = 0;
         while (
@@ -575,32 +847,57 @@ export function buildWater(
         }
         if (tries) stats.shortened++;
         if (tries === 4) d = 0;
-        rows = slopeS.map((s) => [s * d, GROUND_M + (footM - GROUND_M) * ease(s)]);
+        rows = slopeS.map((s) => [s * d, top + (footM - top) * ease(s)]);
       }
       const points = rows.map(
         ([u, y]) => [piece.a.x + along.x * u, y, piece.a.y + along.y * u] as const,
       );
-      // Smooth normals down the profile: across it from its neighbouring rows.
+      // Smooth normals down the profile: from its gradient, or across it from its neighbouring
+      // rows.
       const shading = rows.map((_, r) => {
-        const [u0, y0] = rows[Math.max(0, r - 1)]!,
-          [u1, y1] = rows[Math.min(rows.length - 1, r + 1)]!;
-        const du = u1 - u0,
-          dy = y1 - y0;
+        let du: number, dy: number;
+        if (gradients) [du, dy] = [1, gradients[r]!];
+        else {
+          const [u0, y0] = rows[Math.max(0, r - 1)]!,
+            [u1, y1] = rows[Math.min(rows.length - 1, r + 1)]!;
+          [du, dy] = [u1 - u0, y1 - y0];
+        }
         const l = Math.sqrt(du * du + dy * dy);
         return l < 1e-9
           ? ([0, 1, 0] as const)
           : ([(along.x * -dy) / l, du / l, (along.y * -dy) / l] as const);
       });
-      return { along, points, shading, walled };
+      return { along, points, shading, walled, slopeS: ts, waterM, drop: top - waterM, noise };
     });
-    const slopeTone = (bank: Bank, landColour: Color, s: number, y: number) => {
-      const top = landColour.clone().lerp(bank === 'beach' ? sand : grass, Math.min(1, s / 0.35));
-      if (y >= waterM + DAMP_M - 1e-6) return top;
-      if (y >= waterM - 1e-6)
-        return (bank === 'beach' ? sand : grass)
-          .clone()
-          .lerp(bank === 'beach' ? wetSand : wetEarth, (waterM + DAMP_M - y) / DAMP_M);
-      return bank === 'beach' ? sunkSand : mud;
+    /** A beach: the land's colour into sand, then wet sand from `DAMP_M` above the water. A grassy
+     * bank: the land's colour at its top easing into a grass a little earthier and darker than the
+     * land's (by `noise`, so it varies along the shore), then damp earth over a band that deepens
+     * with the drop. */
+    const slopeTone = (
+      bank: Bank,
+      landColour: Color,
+      s: number,
+      y: number,
+      profile: { waterM: number; drop: number; noise: readonly number[] },
+    ) => {
+      const { waterM } = profile;
+      if (bank === 'beach') {
+        const top = landColour.clone().lerp(sand, Math.min(1, s / 0.35));
+        if (y >= waterM + DAMP_M - 1e-6) return top;
+        if (y >= waterM - 1e-6) return sand.clone().lerp(wetSand, (waterM + DAMP_M - y) / DAMP_M);
+        return sunkSand;
+      }
+      if (y < waterM - 1e-6) return mud;
+      const n = profile.noise[3]!;
+      const body = landColour
+        .clone()
+        .lerp(bankGrass, 0.15 + 0.25 * n)
+        .multiplyScalar(0.9 - 0.06 * n);
+      const blend = Math.min(1, Math.max(0, (s - 0.08) / 0.6));
+      const tone = landColour.clone().lerp(body, blend * blend * (3 - 2 * blend));
+      const dampM = Math.min(0.9, 0.25 + 0.15 * profile.drop);
+      const damp = Math.min(1, Math.max(0, (waterM + dampM - y) / dampM));
+      return tone.lerp(wetEarth, 0.9 * damp * damp);
     };
     pieces.forEach((piece, i) => {
       const from = profiles[i]!,
@@ -632,18 +929,18 @@ export function buildWater(
           return [at[0] + p.along.x * CONTACT_OFF_M, at[2] + p.along.y * CONTACT_OFF_M] as const;
         }) as [readonly [number, number], readonly [number, number]];
         for (const [[x, z], y] of [
-          [ca, waterM],
-          [cb, waterM],
-          [cb, waterM + CONTACT_M],
-          [ca, waterM],
-          [cb, waterM + CONTACT_M],
-          [ca, waterM + CONTACT_M],
+          [ca, piece.level],
+          [cb, piece.level],
+          [cb, piece.level + CONTACT_M],
+          [ca, piece.level],
+          [cb, piece.level + CONTACT_M],
+          [ca, piece.level + CONTACT_M],
         ] as const)
           contact.push(x, y, z);
         return;
       }
       const tones = (p: typeof from) =>
-        p.points.map((point, r) => slopeTone(piece.bank, piece.land, slopeS[r]!, point[1]));
+        p.points.map((point, r) => slopeTone(piece.bank, piece.land, p.slopeS[r]!, point[1], p));
       const fromTones = tones(from),
         toTones = tones(to);
       for (let k = 0; k < ROWS - 1; k++) {
@@ -674,24 +971,26 @@ export function buildWater(
         );
       }
     });
-  }
+  });
   // The land the rounding gave back (water in the OSM outline, land beside the rounded edge), at
   // the ground's level in the colour of the land beside the nearest piece.
-  const apron = rings.length
-    ? triangulate(
-        booleanOpD(
-          ClipType.Difference,
-          outline,
-          rings.map((r) => r.points),
-          FillRule.NonZero,
-        ) as Vec2[][],
-      )
-    : [];
+  const apron =
+    rings.length && !model
+      ? triangulate(
+          booleanOpD(
+            ClipType.Difference,
+            outline,
+            rings.map((r) => r.points),
+            FillRule.NonZero,
+          ) as Vec2[][],
+        )
+      : [];
   const nearest = new Flatbush(Math.max(1, sides.length));
   for (const { at } of sides) nearest.add(at.x, at.y, at.x, at.y);
   if (!sides.length) nearest.add(0, 0, 0, 0);
   nearest.finish();
-  const mask: number[] = [];
+  // TASK-523: typed arrays, outside the JS heap (`Floats`).
+  const mask = new Floats();
   for (const t of apron) {
     const centre = { x: (t[0]!.x + t[1]!.x + t[2]!.x) / 3, y: (t[0]!.y + t[1]!.y + t[2]!.y) / 3 };
     const colour = sides[nearest.neighbors(centre.x, centre.y, 1)[0]!]?.colour ?? c(0);
@@ -707,20 +1006,22 @@ export function buildWater(
       ) / 2;
     for (const p of t) mask.push(p.x, GROUND_M, p.y);
   }
+  // TASK-512: the reflective surface's current, boil size and fetch at each vertex, and each water
+  // body's level and extent, for the mirror plane.
+  const surface = new Floats();
+  const flow = new Floats(),
+    fetch = new Floats();
+  const levels: WaterLevel[] = [];
+  const water = c(palette.context.water);
+  const foam = { positions: new Floats(), normals: new Floats(), colours: new Floats() };
+  if (model) terrainSurfaces(model, water, { surface, flow, fetch, levels, foam, stats });
   const wallVertices = positions.length / 3;
   // The surface and the footprint: one triangulation, at the water's level and at the banks' top
   // (the ground plane's level, so the footprint's edge and the banks' meet on screen).
-  const surface: number[] = [];
-  // TASK-512: the reflective surface's current, boil size and fetch at each vertex, and each water
-  // body's level and extent, for the mirror plane.
   const currentAt = waterCurrents(features);
-  const flow: number[] = [],
-    fetch: number[] = [];
-  const levels: WaterLevel[] = [];
-  for (const outer of rings.filter((r) => areaD(r.points) > 0)) {
-    const holes = rings.filter(
-      (r) => areaD(r.points) < 0 && pointInPolygon(r.points[0]!, closed(outer.points)),
-    );
+  const negative = rings.filter((r) => areaD(r.points) < 0);
+  for (const outer of model ? [] : rings.filter((r) => areaD(r.points) > 0)) {
+    const holes = holesIn(outer.points, negative, (r) => r.points[0]!);
     const y = levelOf.get(outer)!;
     const box = {
       minX: Infinity,
@@ -752,7 +1053,6 @@ export function buildWater(
       }
     }
   }
-  const water = c(palette.context.water);
   for (let i = 0; i < surface.length; i += 3) {
     colours.push(water.r, water.g, water.b);
     normals.push(0, 1, 0);
@@ -760,27 +1060,42 @@ export function buildWater(
   const bodyGeometry = new BufferGeometry();
   const all = new Float32Array(positions.length + surface.length);
   all.set(positions.data);
-  all.set(surface, positions.length);
+  all.set(surface.array(), positions.length);
   bodyGeometry.setAttribute('position', new Float32BufferAttribute(all, 3));
   bodyGeometry.setAttribute('normal', new Float32BufferAttribute(normals.data, 3));
   bodyGeometry.setAttribute('color', new Float32BufferAttribute(colours.data, 3));
   const maskGeometry = new BufferGeometry();
-  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask, 3));
+  maskGeometry.setAttribute('position', new Float32BufferAttribute(mask.array(), 3));
   const body = new Mesh(
     bodyGeometry,
     new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
   );
   body.name = 'water';
   body.receiveShadow = true;
+  if (foam.positions.length) {
+    // The falls and their foam, over either surface (a child of the body, shown with it), in
+    // their own colours (the banks' are the styles' ground, grass and water). The foam thins out
+    // by alpha hashing: opaque, so the drawn styles light it, and darken it by night, as the rest.
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new Float32BufferAttribute(foam.positions.array(), 3));
+    geometry.setAttribute('normal', new Float32BufferAttribute(foam.normals.array(), 3));
+    geometry.setAttribute('color', new Float32BufferAttribute(foam.colours.array(), 4));
+    const falls = new Mesh(
+      geometry,
+      new MeshLambertMaterial({ vertexColors: true, alphaHash: true }),
+    );
+    falls.name = 'water falls';
+    body.add(falls);
+  }
   const footprint = groundFootprint(maskGeometry);
   footprint.name = 'water footprint';
   // TASK-512: the same surface again, for the reflective look; shown instead of the body's own
   // (`setReflective`).
   const surfaceGeometry = new BufferGeometry();
-  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface, 3));
-  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow, 3));
+  surfaceGeometry.setAttribute('position', new Float32BufferAttribute(surface.array(), 3));
+  surfaceGeometry.setAttribute('flow', new Float32BufferAttribute(flow.array(), 3));
   surfaceGeometry.setAttribute('wave', new Float32BufferAttribute(fetch.length * 2, 2));
-  surfaceGeometry.userData.fetch = new Float32Array(fetch);
+  surfaceGeometry.userData.fetch = fetch.array();
   surfaceGeometry.computeVertexNormals();
   surfaceGeometry.computeBoundingBox();
   const reflective = new Mesh(surfaceGeometry, waterMaterial(palette.context.water));
@@ -790,7 +1105,7 @@ export function buildWater(
   reflective.visible = false;
   // The wet line shows with the reflective surface (a child, so it hides with it).
   const contactGeometry = new BufferGeometry();
-  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact, 3));
+  contactGeometry.setAttribute('position', new Float32BufferAttribute(contact.array(), 3));
   contactGeometry.computeVertexNormals();
   const wet = new Mesh(
     contactGeometry,
@@ -810,6 +1125,7 @@ export function buildWater(
     rings: rings.map((r) => r.points),
     stats,
     empty: !rings.length,
+    onTerrain: !!model,
   };
 }
 
@@ -913,8 +1229,15 @@ export interface WaterLevel {
   maxX: number;
   maxY: number;
   y: number;
+  /** TASK-519: the water's mean width (2 × area / perimeter), which sets its level (`waterLevels`
+   * only). */
+  widthM?: number;
   /** The outer ring (x east, y south). */
   ring: readonly Vec2[];
+  /** TASK-518: its islands (`waterLevels` only). */
+  holes?: readonly (readonly Vec2[])[];
+  /** On terrain: the level at a point of a flowing body (`terrainWater`). */
+  levelAt?: (x: number, y: number) => number;
 }
 
 /** TASK-512: the level of the water at `x`, `y`, or undefined on land. */
@@ -925,11 +1248,16 @@ export function waterLevelAt(levels: readonly WaterLevel[], x: number, y: number
       x <= l.maxX &&
       y >= l.minY &&
       y <= l.maxY &&
-      pointInPolygon({ x, y }, [...l.ring, l.ring[0]!])
+      pointInPolygon({ x, y }, closedRing(l.ring))
     )
-      return l.y;
+      return l.levelAt ? l.levelAt(x, y) : l.y;
   return undefined;
 }
+
+/** TASK-523: each ring closed once, not for every point looked up. */
+const closedRings = new WeakMap<readonly Vec2[], Vec2[]>();
+const closedRing = (ring: readonly Vec2[]) =>
+  closedRings.get(ring) ?? closedRings.set(ring, closed(ring)).get(ring)!;
 
 /** TASK-512: the flat look draws the body whole, as TASK-488 did; the reflective look draws its
  * banks and the reflective surface in place of its own. */
@@ -944,7 +1272,7 @@ export function nearestLevel(levels: readonly WaterLevel[], x: number, y: number
     nearest = Infinity;
   for (const l of levels) {
     const d = Math.hypot(Math.max(l.minX - x, 0, x - l.maxX), Math.max(l.minY - y, 0, y - l.maxY));
-    if (d < nearest) [nearest, best] = [d, l.y];
+    if (d < nearest) [nearest, best] = [d, l.levelAt ? l.levelAt(x, y) : l.y];
   }
   return best;
 }
@@ -985,7 +1313,21 @@ function waterCurrents(features: readonly ContextFeature[]) {
     f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? '') ? [f.rings[0]!] : [],
   );
   const stillEdges = segmentIndex(stillRings.flatMap((ring) => ringSegments(ring, false)));
-  const still = (p: Vec2) => stillEdges.near(p, 1) || stillRings.some((r) => pointInPolygon(p, r));
+  // TASK-523: only the rings whose box holds the point (a point within 1 m of an edge is still by
+  // `stillEdges`, so the test's tolerance never reaches past a box): Lübeck's region tested its
+  // 1,000-odd ponds and lakes for every point of its water, 12.7 s of the 3D build.
+  const stillBoxes = new Flatbush(Math.max(1, stillRings.length));
+  for (const ring of stillRings) {
+    const { minX, minY, maxX, maxY } = boundsOf(ring);
+    stillBoxes.add(minX, minY, maxX, maxY);
+  }
+  if (!stillRings.length) stillBoxes.add(0, 0, 0, 0);
+  stillBoxes.finish();
+  const still = (p: Vec2) =>
+    stillEdges.near(p, 1) ||
+    stillBoxes
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => !!stillRings[i] && pointInPolygon(p, stillRings[i]!));
   return (p: Vec2, widthM: number): readonly [number, number, number] => {
     const reach = Math.max(10, widthM);
     let best: (typeof ways)[number] | undefined,
@@ -1039,4 +1381,675 @@ export function skipWater(material: Material, skip = true) {
   material.stencilFuncMask = GROUND_STENCIL;
   material.stencilFunc = NotEqualStencilFunc;
   material.needsUpdate = true;
+}
+
+/**
+ * Water on terrain. The water bodies are the flat view's (`outlineOf`: areas and waterway ribbons
+ * united, piers and beaches cut out); the terrain cuts them out of its ground (terrain.ts) and
+ * `buildWater` draws their banks and surfaces in the hole.
+ *
+ * A body no waterway runs through is still: one level, `depthM` below the lowest ground on its
+ * shore. A body with waterways flows: each waterway is a course, turned to run downhill if OSM drew
+ * it uphill, sampled every `SAMPLE_M`. Each sample's cap is the lowest ground at it and at the shore
+ * points nearest it, less `depthM`; the course's level is the running minimum of the caps from its
+ * source, starting no higher than the end of every course that flows into it, so the water never
+ * climbs and stays below both banks. Still water inside a flowing body (an OSM lake, pond,
+ * reservoir or basin) is one level: the lowest its courses reach in it. Then each steep stretch
+ * (`FALL_M` or more down within `POOL_M`) becomes a pool at its downstream level behind a fall at
+ * its upstream end, so a gorge descends in falls and pools rather than as a ramp. A point of a
+ * flowing body takes the level of its nearest course at the station it projects to.
+ */
+const SAMPLE_M = 2;
+const POOL_M = 20;
+const FALL_M = 1.5;
+/** Foam below a fall reaches this far downstream. */
+const FOAM_M = 8;
+/** Bank tops lie on the draped ground (the ground mesh 4 cm down, the context ground 1.5 cm
+ * above it). */
+const TERRAIN_TOP_M = -0.025;
+/** White water at a fall's foot (a little blue, so the weather takes it for water). */
+const FOAM = 0xeaf4f6;
+/** The foam lies this far over the water (clear of the reflective surface's ripples). */
+const FOAM_ABOVE_M = 0.1;
+/** A fall's sheet is drawn in streaks about this wide. */
+const STREAK_M = 0.7;
+
+interface Course {
+  /** Downstream. */
+  line: Vec2[];
+  cum: number[];
+  sub: string;
+  bodies: Set<number>;
+  /** The sampled stations, the smooth (monotonic) level at each, and the drawn profile: knots of
+   * station and level, a fall being two knots at one station. */
+  s: number[];
+  points: Vec2[];
+  smooth: number[];
+  knots: { s: number; y: number }[];
+  falls: { s: number; top: number; foot: number }[];
+}
+
+interface TerrainBody {
+  outer: Vec2[];
+  holes: Vec2[][];
+  widthM: number;
+  depthM: number;
+  inside: (p: Vec2) => boolean;
+  box: { minX: number; minY: number; maxX: number; maxY: number };
+  still: boolean;
+  /** A still body's level, or a flowing body's lowest. */
+  level: number;
+  /** Still water inside a flowing body. */
+  pools: { inside: (p: Vec2) => boolean; level: number }[];
+}
+
+export interface WaterPoint {
+  level: number;
+  course?: number;
+  s?: number;
+}
+
+/** The water bodies, outer rings counter-clockwise by `areaD`, holes clockwise, each with its
+ * mean width: terrain.ts cuts these from the ground. */
+export function waterBodies(features: readonly ContextFeature[]) {
+  const { outline } = outlineOf(features);
+  return polygons(outline).map(({ outer, holes }) => {
+    const area = areaD(outer) + holes.reduce((s, h) => s + areaD(h), 0);
+    const length = perimeter(outer) + holes.reduce((s, h) => s + perimeter(h), 0);
+    return { outer, holes, widthM: (2 * area) / length };
+  });
+}
+
+const boxOf = (ring: readonly Vec2[]) => {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of ring) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+};
+const insideOf = (outer: readonly Vec2[], holes: readonly (readonly Vec2[])[]) => {
+  const tests = [outer, ...holes].map((r) => preparePolygon(closed(r)));
+  return (p: Vec2) => tests[0]!(p) && !tests.slice(1).some((t) => t(p));
+};
+/** Points along a closed ring at most `stepM` apart. */
+function densify(ring: readonly Vec2[], stepM: number) {
+  const out: Vec2[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / stepM));
+    for (let k = 0; k < n; k++)
+      out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+  }
+  return out;
+}
+
+/** The level of a course's drawn profile at station `s` (at a fall, the pool below it). */
+function knotLevel(knots: readonly { s: number; y: number }[], s: number) {
+  let lo = 0,
+    hi = knots.length - 1;
+  if (s <= knots[0]!.s) return knots[0]!.y;
+  if (s >= knots[hi]!.s) return knots[hi]!.y;
+  // The last knot at or before s.
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (knots[mid]!.s <= s) lo = mid;
+    else hi = mid;
+  }
+  const a = knots[lo]!,
+    b = knots[lo + 1]!;
+  return b.s > a.s ? a.y + ((b.y - a.y) * (s - a.s)) / (b.s - a.s) : b.y;
+}
+
+const terrainWaters = new WeakMap<
+  Terrain,
+  { features: readonly ContextFeature[]; water: ReturnType<typeof modelWater> }
+>();
+/** The water on `terrain` (built once per terrain and feature list). */
+export function terrainWater(features: readonly ContextFeature[], terrain: Terrain) {
+  let cached = terrainWaters.get(terrain);
+  if (cached?.features !== features)
+    terrainWaters.set(terrain, (cached = { features, water: modelWater(features, terrain) }));
+  return cached.water;
+}
+
+function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
+  const ground = (p: Vec2) => terrain.surfaceAt(p.x, p.y);
+  const bodies: TerrainBody[] = waterBodies(features).map(({ outer, holes, widthM }) => ({
+    outer,
+    holes,
+    widthM,
+    depthM: -waterLevelM(widthM),
+    inside: insideOf(outer, holes),
+    box: boxOf(outer),
+    still: true,
+    level: Infinity,
+    pools: [],
+  }));
+  const bodyIndex = new Flatbush(Math.max(1, bodies.length));
+  for (const { box } of bodies) bodyIndex.add(box.minX, box.minY, box.maxX, box.maxY);
+  if (!bodies.length) bodyIndex.add(0, 0, 0, 0);
+  bodyIndex.finish();
+  const bodyAt = (p: Vec2) => {
+    for (const i of bodyIndex.search(p.x, p.y, p.x, p.y)) if (bodies[i]?.inside(p)) return i;
+    return -1;
+  };
+
+  // The courses, sampled and turned downhill.
+  const courses: Course[] = [];
+  const caps: number[][] = [];
+  for (const f of features) {
+    if (f.kind !== 'line' || f.class !== 'waterway' || f.line.length < 2) continue;
+    const sample = (line: Vec2[]) => {
+      const cum = [0];
+      for (let i = 1; i < line.length; i++)
+        cum.push(
+          cum[i - 1]! + Math.hypot(line[i]!.x - line[i - 1]!.x, line[i]!.y - line[i - 1]!.y),
+        );
+      const length = cum.at(-1)!;
+      const n = Math.max(1, Math.ceil(length / SAMPLE_M));
+      const s: number[] = [],
+        points: Vec2[] = [];
+      for (let k = 0, i = 0; k <= n; k++) {
+        const at = (length * k) / n;
+        while (i < line.length - 2 && cum[i + 1]! < at) i++;
+        const t = cum[i + 1]! > cum[i]! ? (at - cum[i]!) / (cum[i + 1]! - cum[i]!) : 0;
+        s.push(at);
+        points.push({
+          x: line[i]!.x + (line[i + 1]!.x - line[i]!.x) * t,
+          y: line[i]!.y + (line[i + 1]!.y - line[i]!.y) * t,
+        });
+      }
+      return { line, cum, s, points };
+    };
+    let sampled = sample([...f.line]);
+    const heights = sampled.points.map(ground);
+    const third = Math.max(1, Math.floor(heights.length / 3));
+    const mean = (h: number[]) => h.reduce((a, b) => a + b, 0) / h.length;
+    if (mean(heights.slice(-third)) > mean(heights.slice(0, third)) + 0.5)
+      sampled = sample([...f.line].reverse());
+    const at = sampled.points.map(bodyAt);
+    const inBodies = new Set(at.filter((b) => b >= 0));
+    if (!inBodies.size) continue;
+    for (const b of inBodies) bodies[b]!.still = false;
+    caps.push(
+      sampled.points.map(
+        (p, i) => ground(p) - bodies[at[i]! >= 0 ? at[i]! : [...inBodies][0]!]!.depthM,
+      ),
+    );
+    courses.push({
+      line: sampled.line,
+      cum: sampled.cum,
+      sub: f.sub ?? '',
+      bodies: inBodies,
+      s: sampled.s,
+      points: sampled.points,
+      smooth: [],
+      knots: [],
+      falls: [],
+    });
+  }
+
+  // The courses' segments, for the nearest course of a body to a point.
+  const segments: { course: number; i: number }[] = [];
+  courses.forEach((c, course) => {
+    for (let i = 0; i + 1 < c.line.length; i++) segments.push({ course, i });
+  });
+  const segmentIndex = new Flatbush(Math.max(1, segments.length));
+  for (const { course, i } of segments) {
+    const a = courses[course]!.line[i]!,
+      b = courses[course]!.line[i + 1]!;
+    segmentIndex.add(
+      Math.min(a.x, b.x),
+      Math.min(a.y, b.y),
+      Math.max(a.x, b.x),
+      Math.max(a.y, b.y),
+    );
+  }
+  if (!segments.length) segmentIndex.add(0, 0, 0, 0);
+  segmentIndex.finish();
+  /** The nearest course of body `b` to `p` and the station `p` projects to there. */
+  const nearest = (b: number, p: Vec2) => {
+    let best: { course: number; s: number } | undefined,
+      distance = Infinity;
+    for (const k of segmentIndex.neighbors(
+      p.x,
+      p.y,
+      12,
+      Infinity,
+      (k) => !!segments[k] && courses[segments[k].course]!.bodies.has(b),
+    )) {
+      const { course, i } = segments[k]!;
+      const c = courses[course]!;
+      const a = c.line[i]!,
+        q = c.line[i + 1]!;
+      const dx = q.x - a.x,
+        dy = q.y - a.y;
+      const l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+      const d = Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy);
+      if (d < distance) {
+        distance = d;
+        best = { course, s: c.cum[i]! + t * (c.cum[i + 1]! - c.cum[i]!) };
+      }
+    }
+    return best;
+  };
+  const sampleOf = (c: number, s: number) =>
+    Math.max(
+      0,
+      Math.min(
+        courses[c]!.s.length - 1,
+        Math.round((s / courses[c]!.s.at(-1)!) * (courses[c]!.s.length - 1) || 0),
+      ),
+    );
+
+  // Each body's shore: a still body's level, a flowing body's caps.
+  bodies.forEach((body, b) => {
+    for (const ring of [body.outer, ...body.holes])
+      for (const q of densify(ring, SAMPLE_M)) {
+        const cap = ground(q) - body.depthM;
+        if (body.still) body.level = Math.min(body.level, cap);
+        else {
+          const near = nearest(b, q);
+          if (!near) continue;
+          const i = sampleOf(near.course, near.s);
+          caps[near.course]![i] = Math.min(caps[near.course]![i]!, cap);
+        }
+      }
+  });
+
+  // The running minimum from each source, each course starting no higher than the ends of the
+  // courses that flow into it.
+  const upstream = courses.map((c) =>
+    courses.flatMap((d, j) =>
+      d !== c && Math.hypot(d.line.at(-1)!.x - c.line[0]!.x, d.line.at(-1)!.y - c.line[0]!.y) < 1
+        ? [j]
+        : [],
+    ),
+  );
+  const flow = (limits: number[][]) => {
+    const levels: (number[] | undefined)[] = [];
+    const visiting = new Set<number>();
+    const run = (c: number): number[] => {
+      if (levels[c]) return levels[c];
+      visiting.add(c);
+      let level = Infinity;
+      for (const u of upstream[c]!) if (!visiting.has(u)) level = Math.min(level, run(u).at(-1)!);
+      const out = limits[c]!.map((cap) => (level = Math.min(level, cap)));
+      visiting.delete(c);
+      return (levels[c] = out);
+    };
+    return courses.map((_, c) => run(c));
+  };
+  let smooth = flow(caps);
+
+  // Still water in a flowing body: the lowest level its courses reach in it, flattened.
+  const stillAreas = features.filter(
+    (f): f is Extract<ContextFeature, { kind: 'area' }> =>
+      f.kind === 'area' && f.class === 'water' && STILL.has(f.sub ?? ''),
+  );
+  const pools: { pool: TerrainBody['pools'][number]; hits: [number, number][] }[] = [];
+  for (const area of stillAreas) {
+    const b = bodyAt(area.rings[0]![0]!);
+    if (b < 0 || bodies[b]!.still) continue;
+    const inside = insideOf(area.rings[0]!, area.rings.slice(1));
+    let level = Infinity;
+    for (const q of densify(area.rings[0]!, SAMPLE_M))
+      level = Math.min(level, ground(q) - bodies[b]!.depthM);
+    const hits: [number, number][] = [];
+    courses.forEach((c, k) => {
+      if (!c.bodies.has(b)) return;
+      c.points.forEach((p, i) => {
+        if (inside(p)) {
+          hits.push([k, i]);
+          level = Math.min(level, smooth[k]![i]!);
+        }
+      });
+    });
+    for (const [k, i] of hits) caps[k]![i] = Math.min(caps[k]![i]!, level);
+    pools.push({ pool: { inside, level }, hits });
+    bodies[b]!.pools.push(pools.at(-1)!.pool);
+  }
+  if (pools.length) {
+    smooth = flow(caps);
+    // A course reaching the still water lower than its shore lowers it.
+    for (const { pool, hits } of pools)
+      for (const [k, i] of hits) pool.level = Math.min(pool.level, smooth[k]![i]!);
+  }
+
+  // Falls and pools.
+  courses.forEach((c, k) => {
+    const level = (c.smooth = smooth[k]!);
+    const knots = [{ s: c.s[0]!, y: level[0]! }];
+    for (let i = 0; i < c.s.length - 1;) {
+      let j = i + 1;
+      while (j < c.s.length - 1 && c.s[j]! - c.s[i]! < POOL_M) j++;
+      if (level[i]! - level[j]! >= FALL_M) {
+        knots.push({ s: c.s[i]!, y: level[j]! }, { s: c.s[j]!, y: level[j]! });
+        c.falls.push({ s: c.s[i]!, top: level[i]!, foot: level[j]! });
+        i = j;
+      } else knots.push({ s: c.s[++i]!, y: level[i]! });
+    }
+    c.knots = knots;
+    for (const b of c.bodies) bodies[b]!.level = Math.min(bodies[b]!.level, level.at(-1)!);
+  });
+
+  /** The water at a point of body `b`. */
+  const at = (b: number, p: Vec2): WaterPoint => {
+    const body = bodies[b]!;
+    if (body.still) return { level: body.level };
+    const pool = body.pools.find((pool) => pool.inside(p));
+    if (pool) return { level: pool.level };
+    const near = nearest(b, p);
+    if (!near) return { level: body.level };
+    return { level: knotLevel(courses[near.course]!.knots, near.s), ...near };
+  };
+  return {
+    bodies,
+    courses,
+    bodyAt,
+    at,
+    /** The water's level at a point, or undefined on land. */
+    levelAt: (p: Vec2) => {
+      const b = bodyAt(p);
+      return b < 0 ? undefined : at(b, p).level;
+    },
+  };
+}
+export type TerrainWater = ReturnType<typeof terrainWater>;
+
+type Corner = readonly [number, number, number];
+interface SurfacePoint {
+  p: Vec2;
+  level: number;
+  course?: number;
+  s?: number;
+}
+
+/** Sutherland-Hodgman: a ring cut to a box. Within the box it covers what the ring covers (its
+ * slivers lie on the box's edges), so a boolean operation with a shape inside the box is exact. */
+function cropToBox(ring: readonly Vec2[], x0: number, y0: number, x1: number, y1: number) {
+  let out: Vec2[] = [...ring];
+  for (const [axis, bound, keep] of [
+    ['x', x0, 1],
+    ['x', x1, -1],
+    ['y', y0, 1],
+    ['y', y1, -1],
+  ] as const) {
+    const input = out;
+    out = [];
+    for (let i = 0; i < input.length; i++) {
+      const a = input[i]!,
+        b = input[(i + 1) % input.length]!;
+      const da = (a[axis] - bound) * keep,
+        db = (b[axis] - bound) * keep;
+      if (da >= 0) out.push(a);
+      if (da >= 0 !== db >= 0) {
+        const t = da / (da - db);
+        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+      }
+    }
+  }
+  return out;
+}
+
+/** A flowing body's plan cut into a grid of `cellM` cells (whole cells inside, clipped ones at the
+ * edge), as triangles, so its surface can follow the courses' levels. */
+function gridTriangles(body: TerrainBody, cellM: number) {
+  const rings = [body.outer, ...body.holes];
+  const edges = new Flatbush(rings.reduce((n, r) => n + r.length, 0));
+  for (const ring of rings)
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i]!,
+        b = ring[(i + 1) % ring.length]!;
+      edges.add(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.max(a.x, b.x), Math.max(a.y, b.y));
+    }
+  edges.finish();
+  const triangles: Vec2[][] = [];
+  const { minX, minY, maxX, maxY } = body.box;
+  // The rings are cut to tiles of 16 by 16 cells first, then to each edge cell from its tile's.
+  const tile = 16 * cellM;
+  for (let tj = Math.floor(minY / tile); tj * tile < maxY; tj++)
+    for (let ti = Math.floor(minX / tile); ti * tile < maxX; ti++) {
+      const tx = ti * tile,
+        ty = tj * tile;
+      const near = edges.search(tx, ty, tx + tile, ty + tile).length
+        ? rings
+            .map((r) => cropToBox(r, tx - 1, ty - 1, tx + tile + 1, ty + tile + 1))
+            .filter((r) => r.length >= 3)
+        : [];
+      for (let j = 0; j < 16; j++)
+        for (let i = 0; i < 16; i++) {
+          const x = tx + i * cellM,
+            y = ty + j * cellM,
+            x1 = x + cellM,
+            y1 = y + cellM;
+          if (x >= maxX || y >= maxY || x1 <= minX || y1 <= minY) continue;
+          const cell = [
+            { x, y },
+            { x: x1, y },
+            { x: x1, y: y1 },
+            { x, y: y1 },
+          ];
+          if (!edges.search(x, y, x1, y1).length) {
+            if (body.inside({ x: x + cellM / 2, y: y + cellM / 2 }))
+              triangles.push([cell[0]!, cell[1]!, cell[2]!], [cell[0]!, cell[2]!, cell[3]!]);
+            continue;
+          }
+          const cropped = near
+            .map((r) => cropToBox(r, x - 1, y - 1, x1 + 1, y1 + 1))
+            .filter((r) => r.length >= 3);
+          if (cropped.length)
+            triangles.push(
+              ...triangulate(
+                booleanOpD(ClipType.Intersection, cropped, [cell], FillRule.NonZero, 5) as Vec2[][],
+              ),
+            );
+        }
+    }
+  return triangles;
+}
+
+/**
+ * The water surfaces on terrain: a still body flat at its level; a flowing body on a grid (cells of
+ * 2 to 6 m), each point at its course's level, the triangles a fall crosses split along its
+ * station with a vertical sheet between the pools, white at its foot, and foam spreading
+ * `FOAM_M` downstream on the pool below. Where the level still steps between two points (where one
+ * course meets another lower down), the triangle is drawn as falling water too. The current runs
+ * down the course at its class's speed, faster where the course is steep (up to 4 times on a
+ * gradient of 20% or more).
+ */
+function terrainSurfaces(
+  model: TerrainWater,
+  water: Color,
+  out: {
+    surface: Floats;
+    flow: Floats;
+    fetch: Floats;
+    levels: WaterLevel[];
+    foam: { positions: Floats; normals: Floats; colours: Floats };
+    stats: WaterStats;
+  },
+) {
+  const white = new Color(FOAM),
+    lip = water.clone().lerp(white, 0.4),
+    streak = water.clone().lerp(white, 0.88);
+  /** A triangle of the falls' mesh, its corners' colours and opacities, lit from above (falling
+   * water scatters the light whichever way it faces): foam as wound, to face up; a fall both ways,
+   * so its normal is never turned down on its back. */
+  const triangle = (
+    corners: readonly Corner[],
+    tones: readonly Color[],
+    alphas = [1, 1, 1],
+    bothWays = false,
+  ) => {
+    for (const order of bothWays
+      ? [
+          [0, 1, 2],
+          [0, 2, 1],
+        ]
+      : [[0, 1, 2]])
+      for (const i of order) {
+        const [x, y, z] = corners[i]!;
+        out.foam.positions.push(x, y, z);
+        out.foam.normals.push(0, 1, 0);
+        out.foam.colours.push(tones[i]!.r, tones[i]!.g, tones[i]!.b, alphas[i]!);
+      }
+  };
+  let falls = 0;
+  model.bodies.forEach((body, b) => {
+    out.levels.push({
+      ...body.box,
+      y: body.level,
+      widthM: body.widthM,
+      ring: body.outer,
+      holes: body.holes,
+      levelAt: (x, y) => model.at(b, { x, y }).level,
+    });
+    const boil = Math.min(10, Math.max(1, body.widthM / 10));
+    const flowOf = (point: SurfacePoint): Corner => {
+      if (point.course === undefined) return [0, 0, 0];
+      const course = model.courses[point.course]!;
+      const speed = currentMS[course.sub] ?? 0;
+      if (!speed) return [0, 0, 0];
+      let i = 0;
+      while (i < course.line.length - 2 && course.cum[i + 1]! < point.s!) i++;
+      const a = course.line[i]!,
+        q = course.line[i + 1]!;
+      const length = Math.hypot(q.x - a.x, q.y - a.y) || 1;
+      const step = course.s.at(-1)! / Math.max(1, course.s.length - 1) || 1;
+      const k = (at: number) => Math.max(0, Math.min(course.s.length - 1, Math.round(at / step)));
+      const across = Math.max(SAMPLE_M, course.s[k(point.s! + 5)]! - course.s[k(point.s! - 5)]!);
+      const gradient = (course.smooth[k(point.s! - 5)]! - course.smooth[k(point.s! + 5)]!) / across;
+      const v = speed * (1 + Math.min(3, gradient * 15));
+      return [((q.x - a.x) / length) * v, ((q.y - a.y) / length) * v, boil];
+    };
+    const foamOf = (point: SurfacePoint) => {
+      if (point.course === undefined) return 0;
+      let w = 0;
+      for (const f of model.courses[point.course]!.falls) {
+        const d = point.s! - f.s;
+        if (d >= 0 && d < FOAM_M)
+          w = Math.max(w, (1 - d / FOAM_M) * Math.min(1, (f.top - f.foot) / 2));
+      }
+      return w;
+    };
+    const lay = (points: readonly SurfacePoint[]) => {
+      const [a, q, r] = points as [SurfacePoint, SurfacePoint, SurfacePoint];
+      const up = (q.p.x - a.p.x) * (r.p.y - a.p.y) - (q.p.y - a.p.y) * (r.p.x - a.p.x) < 0;
+      const wound = up ? [a, q, r] : [a, r, q];
+      const weights = wound.map(foamOf);
+      for (const point of wound) {
+        out.surface.push(point.p.x, point.level, point.p.y);
+        out.flow.push(...flowOf(point));
+        out.fetch.push(2 * body.widthM);
+      }
+      if (weights.some((w) => w > 0))
+        triangle(
+          wound.map((point) => [point.p.x, point.level + FOAM_ABOVE_M, point.p.y] as const),
+          [white, white, white],
+          weights.map((w) => 0.95 * w),
+        );
+    };
+    if (body.still) {
+      for (const t of triangulate([body.outer, ...body.holes]))
+        lay(t.map((p) => ({ p, level: body.level })));
+      return;
+    }
+    const area = areaD(body.outer) + body.holes.reduce((s, h) => s + areaD(h), 0);
+    const cellM = Math.min(6, Math.max(2, Math.sqrt(area / 20000)));
+    const known = new Map<string, SurfacePoint>();
+    const pointAt = (p: Vec2) => {
+      const key = `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
+      let point = known.get(key);
+      if (!point) known.set(key, (point = { p, ...model.at(b, p) }));
+      return point;
+    };
+    /** The fall a triangle's points straddle on one course, if any. */
+    const fallIn = (points: readonly SurfacePoint[]) => {
+      const course = points[0]!.course;
+      if (course === undefined || points.some((q) => q.course !== course)) return undefined;
+      const ss = points.map((q) => q.s!);
+      const lo = Math.min(...ss),
+        hi = Math.max(...ss);
+      return model.courses[course]!.falls.find((f) => f.s > lo && f.s <= hi);
+    };
+    for (const t of gridTriangles(body, cellM)) {
+      const points = t.map(pointAt);
+      const fall = fallIn(points);
+      if (fall) {
+        // Cut along the fall's station: the pool above, the pool below, the sheet between.
+        const course = points[0]!.course!;
+        const knots = model.courses[course]!.knots;
+        const above: SurfacePoint[] = [],
+          below: SurfacePoint[] = [],
+          edge: Vec2[] = [];
+        points.forEach((a, i) => {
+          const q = points[(i + 1) % 3]!;
+          (a.s! < fall.s ? above : below).push(a);
+          if (a.s! < fall.s !== q.s! < fall.s) {
+            const k = (fall.s - a.s!) / (q.s! - a.s!);
+            const p = { x: a.p.x + (q.p.x - a.p.x) * k, y: a.p.y + (q.p.y - a.p.y) * k };
+            edge.push(p);
+            above.push({ p, level: knotLevel(knots, fall.s - 1e-6), course, s: fall.s - 1e-6 });
+            below.push({ p, level: knotLevel(knots, fall.s), course, s: fall.s });
+          }
+        });
+        for (const part of [above, below])
+          for (let k = 1; k + 1 < part.length; k++) lay([part[0]!, part[k]!, part[k + 1]!]);
+        const [e0, e1] = edge as [Vec2, Vec2];
+        const top = knotLevel(knots, fall.s - 1e-6),
+          foot = knotLevel(knots, fall.s);
+        // In streaks across the stream, darker and lighter, all white at the foot.
+        const columns = Math.max(1, Math.round(Math.hypot(e1.x - e0.x, e1.y - e0.y) / STREAK_M));
+        for (let k = 0; k < columns; k++) {
+          const at = (u: number) => ({
+            x: e0.x + ((e1.x - e0.x) * u) / columns,
+            y: e0.y + ((e1.y - e0.y) * u) / columns,
+          });
+          const a = at(k),
+            q = at(k + 1);
+          const tone = (k + Math.round(fall.s)) % 2 ? lip : streak;
+          const sheet: Corner[] = [
+            [a.x, top, a.y],
+            [q.x, top, q.y],
+            [q.x, foot, q.y],
+            [a.x, foot, a.y],
+          ];
+          triangle([sheet[0]!, sheet[1]!, sheet[2]!], [tone, tone, white], undefined, true);
+          triangle([sheet[0]!, sheet[2]!, sheet[3]!], [tone, white, white], undefined, true);
+        }
+        falls++;
+        continue;
+      }
+      const heights = points.map((q) => q.level);
+      const drop = Math.max(...heights) - Math.min(...heights);
+      const span = Math.max(
+        ...points.map((q, i) => {
+          const r = points[(i + 1) % 3]!;
+          return Math.hypot(r.p.x - q.p.x, r.p.y - q.p.y);
+        }),
+      );
+      if (drop > 0.5 && drop > span) {
+        // A step between courses: falling water, white toward its foot.
+        const low = Math.min(...heights);
+        triangle(
+          points.map((q) => [q.p.x, q.level, q.p.y] as const),
+          heights.map((h) => white.clone().lerp(lip, (h - low) / drop)),
+          undefined,
+          true,
+        );
+        continue;
+      }
+      lay(points);
+    }
+  });
+  out.stats.falls = falls;
 }

@@ -15,7 +15,7 @@ requirements R1 to R8 and tests T01 to T18 are binding and referenced below by I
 | 1 | Engine foundation | Original TypeScript headless core in a Web Worker, behind the interfaces in this doc. Selective reuse: TRIZHAX (MIT) is mined for IDM/MOBIL and signal logic after TASK-000's audit; CityFlow's roadnet and osm2streets are schema and geometry references. | Forking TRIZHAX: single-commit project, no undo, no project format, graph model would need retrofitting. Native backend now: doubles the stack; the brief says to do this only when a browser benchmark forces it. |
 | 2 | Renderer | PixiJS 8 drawing the world in local meters, optional raster tile backdrop aligned by one affine. MapLibre only inside the import wizard for choosing a bounding box. | MapLibre + deck.gl: custom WebGL layers in Mercator space, Terra Draw for editing, heaviest dependency in the app. Canvas 2D: hits a wall around a few thousand vehicles; rewrite later. |
 | 3 | Repository shape | One Vite package; modules under `src/` with the ESLint layer rule. | pnpm workspace with ten packages: config overhead with no current benefit. |
-| 4 | License | GPL-3.0-or-later. Permissive and GPL-compatible sources may be adapted with a `NOTICE` entry. PolyForm Noncommercial sources are study-only. | MIT: would forbid adapting traffic-simulation.de (GPL). |
+| 4 | License | GPL-2.0-or-later (relicensed from GPL-3.0-or-later, 2026-11-22). Permissive and GPL-compatible sources may be adapted with a `NOTICE` entry. PolyForm Noncommercial sources are study-only. | MIT: would forbid adapting traffic-simulation.de (GPL). |
 | 5 | OSM data access | Bundled attributed fixtures, upload of `.osm` XML or GeoJSON, and small-bbox Overpass queries with an IndexedDB cache and a swappable endpoint. No PBF parsing in the browser. | Upload only: the "pick a city" step becomes a chore. Local import service: not needed for first-release map sizes. |
 | 6 | Workflow | GitHub remote, branch per task, PR, GitHub Actions CI, lead review of semantic compatibility. | Local-only merging. |
 | 7 | Upstream audit | Bounded, read-only, parallel to scaffolding (TASK-000). | Full Gate 0 with running every reference first: days of agent time before product code. |
@@ -52,10 +52,14 @@ requirements R1 to R8 and tests T01 to T18 are binding and referenced below by I
 cities. Both go through the same compile and validation as hand edits. The layer rule in
 `AGENTS.md` is enforced by ESLint.
 
-Deployment (TASK-067): the app is a static site. CI builds it on every push to `main` (docs-only
-pushes excepted) and
-publishes it to GitHub Pages with the repository's base path; pull requests build but do not
-publish. Test hooks stay out of the production build (`MODE` is neither `development` nor
+Deployment (TASK-067, TASK-528): the app is a static site on one GitHub Pages site with two
+builds. The site root is the public site, built from the newest `release-*` tag; `/preview/` is the
+head of `main`, marked `noindex`. CI redeploys both after every push to `main` (docs-only pushes
+excepted), so the preview follows `main` while the root changes only when the owner runs the
+Release workflow, which tags a commit CI passed (`.github/workflows/pages.yml`, `release.yml`).
+Each build sets `CITYFLOWS_BASE_PATH` to its path and `VITE_CITYFLOWS_CHANNEL` to `public` or
+`preview`; both share one origin, and so one `localStorage` and IndexedDB. Pull requests build but
+do not publish. Test hooks stay out of the production build (`MODE` is neither `development` nor
 `test`). The raster tile URL and the Overpass endpoint come from build-time variables
 (`VITE_TILE_URL`, `VITE_OVERPASS_URL`) defaulting to today's values, so a public deploy can
 point at a provider whose usage policy fits; OpenStreetMap attribution is shown wherever
@@ -260,7 +264,7 @@ interface City {
   roads: Record<RoadId, Road>;
   places: Record<PlaceId, Place>;
   markingTheme?: 'de' | 'us' | 'uk'; // display only; absent = geography default
-  context?: { features: ContextFeature[] }; // display-only OSM surroundings, see below
+  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged' }; // display-only OSM surroundings, see below
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2 format, see below
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131, absent = none
@@ -418,6 +422,17 @@ body, so 3D also draws the outline's area that no part covers (pieces under 1 m 
 out) with the outline's tags, and a part with neither height nor levels takes the outline's height
 or levels; an outline as tall as its tallest part only envelopes its parts, as before. Display only;
 the data are unchanged.
+TASK-570 adds an optional `architecture` on a building area: a design theme id from
+`buildingThemes` (src/schema/city.ts: `medieval`, `haussmann`, `eixample`, `microdistrict`, `hdb`,
+`condo`, `xiaoqu`, `uk-terrace`, `back-to-back`, `uk-postwar`, `us-grid`, `sprawl`, `tokyo`,
+`machiya`), read from `building:architecture` only when its trimmed value is one of them. The ids
+are the Generation lab's own and none is a value real OSM uses, so imported real cities never
+carry one. Building parts do not carry it. `context.themes: 'tagged'` is the city's opt-in: the
+Generation lab sets it on the towns it generates (as it sets `streetTrees: 'mapped'`), no import
+does. Only then does the Model city style draw a building's theme (src/render3d/themes: its walls,
+street storey, windows, ornament and roofs from the theme's table, and the theme's own objects:
+balcony lines, chimney stacks, near the camera); Standard and the other styles never do, and
+without the opt-in the field is ignored. No schema-version bump; old files omit both fields.
 TASK-106 adds tree points (`sub` is `leaf_type`, dimensions are metres) and tree-row lines
 with optional `spacingM` (minimum 2 m) from OSM `spacing` (default 8 m). This is an optional context
 extension without a schema-version bump. Only imported context is saved; generated trees
@@ -471,10 +486,14 @@ simulation module reads them.
 TASK-509 (navigation clearance): a waterway line also keeps its UNECE class (`cemt`, the `CEMT`
 tag when it names a class: 0, I to IV, Va, Vb, VIa to VIc, VII), its vessel height limit
 (`maxheightM`, from `maxheight:physical`, else `maxheight`) and `boat` (true or false, when tagged).
-`network/navigation.ts` turns them into the headroom a bridge leaves above the bank: the height
+`network/navigation.ts` turns them into the headroom a bridge leaves: the height
 limit if tagged, else the class's minimum height under bridges (I to III 4 m, IV to Vb 5.25 m, VIa
-and VIb 7 m, VIc and VII 9.1 m; ECMT Resolution 92/2), else 3 m on a river or canal (small craft),
-2 m on one tagged `boat=no` and 1 m on a stream. `compileRail` records where bridge track crosses an
+and VIb 7 m, VIc and VII 9.1 m; ECMT Resolution 92/2), else 3 m on a canal or a river tagged
+`boat=yes` (small craft), 2 m on one tagged `boat=no`, 1 m on a stream and (TASK-518) 0.6 m on an
+untagged river (a flood freeboard: Devon County Council's bridge guidance, 600 mm over the design
+flood level). TASK-518: the 3D view measures it from the water's surface (`soffitM`: the level the
+water is drawn at, plus the headroom, never below the bank); the rail, which has no water level,
+from the bank. `compileRail` records where bridge track crosses an
 open waterway, with that clearance (`RailGraph.waterways`), for the rail heights (section 5); nothing
 else in the network, demand or simulation reads it. No schema-version bump; old files still open.
 
@@ -829,20 +848,48 @@ abreast of a point. Two surfaces 4.5 m or more apart (`levelClearanceM`: a 3.5 m
 ground is at ground level there. 2D grade groups, picking and shadows (`render/grades.ts`) and
 3D heights read these compiled grades, so the views and the simulation agree. The simulation
 uses levels only in lot exits (section 8); routing, demand and conflicts are unchanged.
-TASK-515 (render only): the 3D view raises a road bridge over an open waterway until its 0.8 m
-deck clears the waterway's navigation clearance (`network/navigation.ts`, TASK-509) over the
-waterway's drawn width, and ramps it down at no more than 8%, 4% on a motorway (DMRB CD 109
-Table 5.1), across continuation nodes onto the approaches, its own crest re-graded the same way
-(`raiseOverWaterways` in `render3d/heights.ts`). Junctions, dead ends, bus stops, place entrances,
-rail on or over the road, overpasses, footbridges and tunnels hold their heights and bound the
-rise to the same grade; a deck they hold short is left as it is and reported
-(`cityHeights(...).clearance`), not forced up, and no surface is lowered. A bridge is the road, the
-carriageways beside it over the same water (within 10 m) and the mapped footways beside any of them
-(within a 2.5 m pavement and their own width of the kerb): the footways take the same rise
-(`cityHeights(...).walks`, by walk link), all of it ramps at the footway's 6% (DIN 18040), and it
-rises as a whole or not at all.
-`laneHeightAt` keeps the grade profile: a raised stretch only gains height over what it already
-clears, so the levels the simulation tells apart are the same.
+TASK-515, TASK-518 (render only): the 3D view gives every bridge over open water, road and
+footbridge alike, its own vertical profile (`profileBridges` in `render3d/heights.ts`). A bridge is
+the raised stretch of a way over the water (TASK-488's water bodies, `waterUnder`) with every
+raised way it joins through continuation nodes and raised road junctions, up to where it lands or
+meets a pin: a ground junction, a dead end, a bus stop, a place entrance, rail on or over it, an
+overpass, a footbridge over it, a tunnel, and on a footbridge a stair landing or any walk junction
+(stairs stay stairs). Inside it the surface starts from the ground and is raised to (1) clear what
+lies under each point by its deck (0.8 m under a road, 0.36 m under a footbridge's paving): open
+water by its navigation clearance over the water's drawn surface, a lower road or junction by 4.7 m
+over its surface, track at grade by 6 m; (2) one deck: no lower, between two raised points (needs or
+held decks beside it), than the lower of them (the upper envelope over a spanning tree of the
+structure, cut where loops are raised); (3) ramps at 8%, 4% on a motorway (DMRB CD 109 Table 5.1),
+6% (DIN 18040) on a footbridge and on a road bridge with footways beside it, onto the approaches
+where it must. A pin caps a ramp at the steepest grade that still clears everything (reported as
+`steepBy` in `cityHeights(...).clearance`). Past 1 in 2 (`wallGrade`) a ramp is a wall: where a road
+beneath asks for it, that road's clearance is given up down to what the pins allow at 1 in 2
+(`cappedBy`, `cappedM`), and the bridge keeps one profile; where the water asks for it, the bridge
+keeps its grade profile (`heldBy`). Water is cleared out to the first sample past its drawn edge.
+Kinks are rounded over 5 m either side without falling below what the deck clears or ramping
+steeper. So a layer's 5 m deck over a river already below its
+bank comes down, and a deck through a road under it goes up. The footways beside a road bridge
+(within a 2.5 m pavement and their own width of the kerb, over the same water) stand at least as
+high as the road abreast (`cityHeights(...).walks`, by walk link). `gradeAt` reads the new profile
+where there is one, and 3D walkers on those links stand on it.
+TASK-519 (render only): a footway or path at grade in a river's corridor (on the drawn water's
+bank or within its mean width, 5 to 14 m, of the edge) that passes under such a deck with less
+headroom than it needs (2.5 m on a path, 2.3 m on a footway) dips toward the water
+(`profileBankPaths`): to the deck's underside less the headroom, never below the water + 0.6 m,
+ramping at 6% and capped by pins (dead ends, other walk junctions, stairs, entrances, roads at
+grade); a bank path joining the dip carries it, so paths meet at one height; a dip winning under
+0.3 m of headroom is dropped (`bankMinGainM`); every such crossing is reported
+(`cityHeights(...).bankPaths`). Its paving below the ground opens the ground through a stencil
+between retaining walls, and walkers on it read `bankWalkAt`.
+TASK-520 (render only): a walk link at grade that meets a surface TASK-518 raised (a sidewalk, road
+or junction on a bridge's approach) carries its height in (`profileRampJoins`): down at 6% (DIN
+18040) to the ground, steepened up to 1:12 where a pin (stairs, an entrance, a dead end, a road or
+junction at grade, a deck over it) is nearer, rounded over +-5 m; what even 1:12 cannot reach is
+met short and reported (`cityHeights(...).rampJoins`). Raised over the ground it stands on retaining
+walls; where the drop reaches 1 m a railing runs along them down to a 0.5 m drop; walkers on it, and on 518's lifted sidewalks and crossings, read
+`rampWalkAt`.
+`laneHeightAt` keeps the grade profile: the simulation, archives and traffic are unchanged; only the
+drawn surface, labels, picking and walkers read the bridge profile.
 
 `CParking` carries canonical identity/kind/access/capacity, owner place index (`-1` when
 unowned), centroid, entry/exit connector indices, initial occupancy fraction, resident count
@@ -5578,6 +5625,9 @@ height ranges and fetch times; its tile cache lives in this worktree's `node_mod
    shapes to flat, with grouped mapping counts in `osm_unsupported_tag` diagnostics.
    Roof metadata without a shape retains flat. Direction accepts degrees or compass
    points and normalizes to [0, 360). Building parts remain excluded.
+   TASK-570 reads `building:architecture` on building ways and multipolygons into
+   `architecture` when its trimmed value is a theme id (`buildingThemes`); any other value
+   (`gothic`, `baroque`, ...) is dropped without a diagnostic.
 10. Diagnostics (T18): everything in section 5.5 plus `osm_unsupported_tag`, `osm_clipped`,
     `osm_coastline_open` (TASK-488: the sea left out),
     counts of inferred lanes and speeds. The wizard shows them before the city is accepted.

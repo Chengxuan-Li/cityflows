@@ -5,11 +5,14 @@ import {
   clickVehicle,
   clickWorld,
   closeSidebarOverlay,
+  data,
   departVehicle,
   driveEveryone,
   metrics,
   pageErrors,
+  panelTab,
   sidebarSection,
+  toggleLayers,
   toolbarAction,
 } from './helpers';
 
@@ -68,23 +71,32 @@ test('QA phone selects a junction', async ({ page }) => {
   const inspector = page.getByRole('complementary', { name: 'Inspector' });
   await clickWorld(page, { x: 240, y: 240 });
   await reachable(inspector.getByRole('heading', { name: /^Signal / }));
+  // The sheet scrolls to it (TASK-534: its 44 px controls take more room).
+  await inspector.getByText('Turns', { exact: true }).scrollIntoViewIfNeeded();
   await reachable(inspector.getByText('Turns', { exact: true }));
   expect(errors).toEqual([]);
 });
 
+// TASK-531: Show and Data are pages of the panel, a bottom sheet on a phone; Compare and Demand
+// are sections of the preview build's Develop page.
 for (const [label, content] of [
   ['Compare', 'compare'],
-  ['Layers', 'layers'],
-  ['Chart', 'metrics-chart'],
+  ['Show', 'layers'],
+  ['Data', 'metrics-chart'],
   ['Demand', 'demand'],
 ] as const) {
-  test(`QA phone ${label} sidebar section is reachable`, async ({ page }) => {
+  test(`QA phone ${label} is reachable`, async ({ page }) => {
     const errors = pageErrors(page);
-    // The sidebar floats over the map on a phone and starts closed (TASK-160).
-    await reachable(await sidebarSection(page, label));
-    await button(page, label).click();
+    const isPage = label === 'Show' || label === 'Data';
+    if (isPage) await reachable(panelTab(page, label));
+    if (label === 'Show') await toggleLayers(page);
+    else if (label === 'Data') await panelTab(page, label).click();
+    else {
+      await reachable(await sidebarSection(page, label));
+      await button(page, label).click();
+    }
     const sheet = page.locator(`#${content}`);
-    // The section is taller than a phone; the sidebar scrolls to each control below.
+    // The part is taller than a phone; the sheet scrolls to each control below.
     await expect(sheet).toBeVisible();
     for (const control of await sheet
       .locator('button:enabled, input:enabled, select:enabled, summary')
@@ -94,25 +106,35 @@ for (const [label, content] of [
       await control.scrollIntoViewIfNeeded();
       await reachable(control);
     }
-    await button(page, label).scrollIntoViewIfNeeded();
-    await button(page, label).click();
+    if (isPage) await panelTab(page, label).click();
+    else {
+      await button(page, label).scrollIntoViewIfNeeded();
+      await button(page, label).click();
+    }
     await expect(sheet).toBeHidden();
     expect(errors).toEqual([]);
   });
 }
 
-test('QA phone trip counts sheet is reachable', async ({ page }) => {
-  await reachable(page.getByText('Trip counts', { exact: true }));
-  await page.getByText('Trip counts', { exact: true }).click();
-  await reachable(page.locator('.metrics-sheet'));
-  await page.getByText('Trip counts', { exact: true }).click();
+test('QA phone trip counts are reachable', async ({ page }) => {
+  await data(page);
+  const counts = page.getByRole('button', { name: 'Trip counts', exact: true });
+  // The Data sheet scrolls to it (TASK-531).
+  await counts.scrollIntoViewIfNeeded();
+  await reachable(counts);
+  await counts.click();
+  await page.getByRole('definition').first().scrollIntoViewIfNeeded();
+  await reachable(page.getByRole('definition').first());
+  await counts.click();
 });
 
 test('QA phone validation is reachable', async ({ page }) => {
-  await sidebarSection(page, 'Layers');
+  await sidebarSection(page, 'Validation');
   const validation = page.getByRole('button', { name: /^Validation/ });
+  await validation.scrollIntoViewIfNeeded();
   await reachable(validation);
   await validation.click();
+  await page.getByText('No network issues found.', { exact: true }).scrollIntoViewIfNeeded();
   await reachable(page.getByText('No network issues found.', { exact: true }));
 });
 
@@ -150,6 +172,6 @@ test('QA phone play, pause and step controls are reachable', async ({ page }) =>
   const paused = (await metrics(page)).timeS;
   // A phone's toolbar keeps Step in its » overflow menu.
   await reachable(await toolbarAction(page, 'Step'));
-  await button(page, 'Step').click();
+  await (await toolbarAction(page, 'Step')).click();
   await expect.poll(async () => (await metrics(page)).timeS).toBeCloseTo(paused + 0.1, 6);
 });
