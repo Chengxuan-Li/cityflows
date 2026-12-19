@@ -925,6 +925,110 @@ B's calibration (`s2/b125.calibration.json`), `queueDischarge` 0.8 as on the def
 **Contract changes:** none. `STEP_PHASES` and `StepTimers` are new exports of `src/sim/engine.ts`, and
 the engine reads `globalThis.__stepTimers` (a bench's clock and its phases' slots) once a step call.
 
+### 12.6 The approved run, the car counts, and spillback (2026-12-19)
+
+**The run.** All coarse, 130 %, seed 3, 07:00 to 09:00, with `--timers`, the bench lock held
+throughout, on 9495814c (coarse-d-d130-s3, 9.8 minutes of wall). Its calibration,
+`fixtures/projects/luebeck-region/cells-calibration-b125.json`, is the branch's calibration
+(12.3's discharge: every road rated by the owner's rule, generic 971 / 1,717 veh/h a lane) with g and
+the generic curve replaced by 12.5's B (77 cells' own tables, the pooled curve g0 1.0725, a 61.83,
+b 1.25 for the others); `queueDischarge` 1. Against reference seed 3 and 12.3's all-coarse run
+(coarse-b, the same rates, 12.3's g), trips arrived by 09:00 (the count of 12.3 and 12.4): reference
+40,139, coarse-b 47,696 (+7,557), this run 45,108 (+4,969). The run log's `completed 41059` is the
+engine's own count, not this one. Trips departed: 55,853, 56,250 and 56,070. On the road at 09:00:
+15,714, 8,555 and 10,962; mean travel time 1,345.6, 1,321.5 and 1,389.0 s; vehicle-hours to 09:00
+25,043, 21,373 and 23,208. The extra trips fall by 2,588 against coarse-b, more than the 1,000 that
+would mark the slowdown curve as not the main lever. The curve is a lever, though most of the surplus
+stays. The ten jammed cells hold 2,990 in the last quarter (reference 3,078, coarse-b 2,451), but
+not cell by cell: 90 holds 1,057 (reference 540), 17 666 (383), 47 106 (397), 18 108 (304). This run
+is a baseline for spillback, and nothing was tuned after it.
+
+**Its timers** (ms of the step a simulated second; `cpu` the process's). At 08:00 (x 14.4, cpu
+65.4): spawn 16.8 and persons 13.0 (the departures), lanes 7.0, queue tier 7.1, cells 4.7, signals
+4.3, parking 3.0, walkers 2.7, link costs 0.9, airside and rail 0.6, reroute 0.2. Census at 08:00:
+10,078 records (101 waiting at exits), 2,556 in the queue tier, in the lanes 192 on their first road
+in a coarse cell, 107 on their last, 92 between, 25 on corridor roads, 28 in lots. The slowest 5
+minutes, 08:25 to 08:30 (x 7.75, cpu 118.4): spawn 17.5, persons 13.8, queue tier 29.5, lanes
+15.2, walkers 10.0, signals 9.6, cells 9.1, parking 4.9; 13,652 records (577 waiting) and 3,885 in
+the queue tier. Every phase but spawn is about twice its 08:00 cost there (signals too, whose work
+does not change), so part of that slowness was likely the machine; the queue tier, four times, grew
+with its cars. The departures' worst: 07:45 to 07:55 (x 10.3 and 10.7), spawn 46.0 and 38.8, with
+single steps of 1.9 and 4.9 s all in spawn (07:51, 07:53; 16 steps over 300 ms in the run, 14 of
+them spawn). The timers cost nothing to the hashes (12.5).
+
+**The car counts by place.** No car is counted twice: the trace puts each car on one road, and each
+road is in one cell or the corridor (no road is in two). The rows of 12.5 add up to more than the
+cars on the road because they are the last 5-minute bin's mean (08:57:30) while the roads empty
+fast (the reference's sum falls 17,510 to 16,344 from one bin to the next, the trips' arrivals 2,132
+against 604 departures in the last bin). The count at 09:00, the last mean plus half the change from
+the bin before, matches the trips departed and not arrived to within 50:
+
+| At 09:00 | reference | pinned-a (12.4) | coarse-b (12.3) | coarse-d (this run) |
+| --- | --- | --- | --- | --- |
+| trips on the road | 15,714 | 10,927 | 8,554 | 10,962 |
+| sum of the rows | 15,760 | 10,950 | 8,570 | 10,992 |
+| coarse cells | 10,683 (all: 13,528) | 6,613 | 7,172 | 8,650 |
+| the ten micro cells | 2,844 | 2,920 | coarse | coarse |
+| corridor queue roads | 2,233 | 1,418 | 1,398 | 2,341 |
+
+(The reference's rows by 12.4's tiers; against an all-coarse run its coarse cells are all 129.
+coarse-b's 8,554 against 8,555 above: a trip that arrives at 09:00 exactly.)
+Parked cars are not on the roads, and a car searching for a space is on one road like any other.
+
+**Spillback: the proposal.** The jams 12.5 could not keep are held, in the reference, by the cells
+after them: a cell whose roads fill takes fewer cars in, and the cars it cannot take wait in the
+cell before, which then fills in turn. The cells model has only room at 30 % of storage
+(`jamShare`), which the jammed cells never reach (they sit at 6 to 17 %). Proposed:
+
+- Each cell has a supply, the cars it takes in a 5 minutes: sigma(n) = A max(floor, 1 - n / (xj
+  storage)), n its cars. A is the most it took in 5 minutes in the references; xj, the share of its
+  storage at which it would take none, is fitted per cell on the bins in which cars waited to enter
+  it (the stopped cars near the ends of its entry roads at least twice their 07:00 to 07:30 mean and
+  at least 10), where the entries are the supply and not the demand. Entries need no open crossing:
+  the change in cars held plus the crossings ended, less the trips that began there. Cells with
+  fewer than 6 such bins take the median xj.
+- A record due out of its cell takes its way's FIFO as now; its head leaves at the way's rate (12.3's
+  rates) only while the next cell's supply has a car in hand (banked like the exits', 60 s). One that
+  cannot go waits there and counts in its cell. Records for other ways pass it, as now.
+- A departure enters its cell as now (its first road is in the lanes); a car from the queue tier or a
+  micro cell into a coarse cell waits for the supply on its road as at a full lane.
+- The floor (0.05 of A) keeps a full cell taking a car now and then: without it a loop of full cells
+  whose cars all wait for the next would stand for ever.
+- g stays B's; version C's congested rates are not used (they hold the downstream jam already).
+
+**The chain test** (`bench/cells-chain.ts`; no city to compile, the cells index and the traces only).
+The chain is cell 82 and the cells the data show leading into it: 81 and 78 into 82, 79 and 77 into
+those, 80, 72 and 67 behind them (flows of 300 to 1,800 crossings each in seed 3). 60, 75 and 91,
+also among the largest gaps, are not on this chain. Every car comes into the chain when seed 3 has
+it come in, and goes on along its finished crossings, then for a trip still on the road at 09:00
+along the rest of its path in coarse-b, coarse-d or pinned-a (8,086 trips), or else a walk on the
+reference's own crossings out of its last cell (7,348; 259 cannot be placed). Fitted on seeds 1 to
+2: xj for 19 cells (quartiles 0.31, 0.39, 0.42; the others 0.39), so the supply at 6 % of storage is
+0.85 A and at 17 % 0.56 A. In the chain, xj 0.26 to 0.59 (77 takes the median).
+
+Cars held in the chain in the last quarter, against seed 3's 3,134: B (any cell takes every car)
+2,312 (-26 %), the mean absolute error by quarter 29 %; with the supply 2,499 (-20 %), 19 %. By cell
+with the supply, the last quarter against the reference: 82 359 / 354, 81 317 / 339, 79 659 / 603,
+78 464 / 507, 80 260 / 152, 72 122 / 403, 67 169 / 515, 77 148 / 262. The four cells nearest 82 hold
+within 10 %; the cells at the chain's upstream end (72, 67, 77) still empty, their ways out to cells
+outside the chain (70, 71, 76) being free. **The pass mark (within 15 % for the chain) is missed
+(-20 %).** The ordinary cells run alone with their own supply are no worse than with B: the mean
+error by quarter is the same or lower in nine of ten (67: 32 % against 30 %), and cell 70, which B
+overfills (826 held against 321 at 09:00), holds 317 with the supply (738 cars waiting to enter).
+As a sensitivity only, not a fit: xj halved puts the chain at +4 % but keeps 1,372 cars waiting
+outside it and empties cell 70 to -35 %.
+
+**Gridlock.** Three cells in a loop, each holding the cars at which its supply is nothing (450, 15 %
+of 3,000), all due and waiting for the next cell, each with one or two cells of the loop left before
+its way out: without the floor no car moves in two hours (450/450/450 every quarter). With the floor
+0.05 each takes a car about every 40 s, those due out leave by their own way, the cells fall below
+full and take more: 440, 429, 416, 395, 361, 308, 218 and 0 by quarter, all 1,350 out in two hours.
+
+**Proposed next step (not run):** the supply in `src/sim/cells.ts` behind a `CellParams` option
+(default off, the hashes unchanged), with xj and A in the calibration, then the same all-coarse run
+as this one for comparison. That is a contract change in `src/schema` (one optional field), to be
+approved first.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,

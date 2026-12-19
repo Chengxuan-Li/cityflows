@@ -179,35 +179,44 @@ for (const c of cells)
     );
   }
 
-// 3. The gap at the end by tier and cell.
-const lastKey = (trace: Trace) =>
-  Object.keys(trace.accumulationBy5Min)
-    .sort((a, b) => +a - +b)
-    .at(-1)!;
-const refEnd = reference.accumulationBy5Min[lastKey(reference)]!;
-const runEnd = run.accumulationBy5Min[lastKey(run)]!;
+// 3. The gap at the end by tier and cell. The trace's accumulation is each 5-minute bin's mean, and
+// every car on the road is in one slot (a cell, or the corridor at the last index; no road is in
+// two). The last bin's mean is the count at 08:57:30 while the roads empty fast, so the count at
+// the end is taken as the last mean plus half the change from the bin before (a straight line
+// through the two bins' middles); its total is checked against the trips departed and not arrived.
+const endCounts = (trace: Trace) => {
+  const keys = Object.keys(trace.accumulationBy5Min).sort((a, b) => +a - +b);
+  const last = trace.accumulationBy5Min[keys.at(-1)!]!;
+  const before = trace.accumulationBy5Min[keys.at(-2)!]!;
+  return { mean: last, end: last.map((m, c) => Math.max(0, m + (m - before[c]!) / 2)) };
+};
+const refCounts = endCounts(reference);
+const runCounts = endCounts(run);
 const onRoad = (trace: Trace) =>
   trace.trips.filter(([d, a]) => d !== null && d <= t0 + endS && (a === null || a > t0 + endS))
     .length;
-const tiers = new Map<string, [number, number]>();
+const tiers = new Map<string, number[]>();
 const gaps: [number, number][] = [];
 for (let c = 0; c <= reference.cellCount; c++) {
   const tier = tierName(c === reference.cellCount ? -1 : c);
-  const sum = tiers.get(tier) ?? [0, 0];
-  sum[0] += refEnd[c]!;
-  sum[1] += runEnd[c]!;
+  const sum = tiers.get(tier) ?? [0, 0, 0, 0];
+  sum[0]! += refCounts.mean[c]!;
+  sum[1]! += runCounts.mean[c]!;
+  sum[2]! += refCounts.end[c]!;
+  sum[3]! += runCounts.end[c]!;
   tiers.set(tier, sum);
-  gaps.push([c, refEnd[c]! - runEnd[c]!]);
+  gaps.push([c, refCounts.end[c]! - runCounts.end[c]!]);
 }
+const total = (values: number[]) => Math.round(values.reduce((a, b) => a + b, 0));
 console.log(
-  `Cars on the road at the end (departed, not arrived): reference ${onRoad(reference)}, run ${onRoad(run)}; on the roads of the cells and the corridor in the last 5-minute bin: reference ${Math.round(refEnd.reduce((a, b) => a + b, 0))}, run ${Math.round(runEnd.reduce((a, b) => a + b, 0))}`,
+  `Cars on the road at the end (trips departed, not arrived): reference ${onRoad(reference)}, run ${onRoad(run)}; on the cells' and the corridor's roads, the last bin's mean: reference ${total(refCounts.mean)}, run ${total(runCounts.mean)}; at the end (extrapolated half a bin): reference ${total(refCounts.end)}, run ${total(runCounts.end)}`,
 );
-for (const [tier, [a, b]] of tiers)
+for (const [tier, [a, b, c, d]] of tiers)
   console.log(
-    `  ${tier}: reference ${Math.round(a)}, run ${Math.round(b)}, gap ${Math.round(a - b)}`,
+    `  ${tier}: the last bin's mean, reference ${Math.round(a!)}, run ${Math.round(b!)}; at the end, reference ${Math.round(c!)}, run ${Math.round(d!)}, gap ${Math.round(c! - d!)}`,
   );
 console.log(
-  `  largest gaps: ${gaps
+  `  largest gaps at the end: ${gaps
     .sort((a, b) => b[1] - a[1])
     .slice(0, 12)
     .map(([c, g]) => `${c === reference.cellCount ? 'corridor' : c} ${Math.round(g)}`)
