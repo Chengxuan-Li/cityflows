@@ -78,6 +78,17 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   core-minute.
 - 2026-12-19, Track 1: the seed 4 reference at 130 % uses the same engine, parking guard setting and trace options
   as the seed 1 to 3 references at 130 %, so it is comparable with them.
+- 2026-12-19, Track 1: run 1's first start stopped at load after 8 s: the snapshot f2fb7260 reads its fixtures
+  through a link to this worktree, and 3d848b90 (17 Dec, 22:03, after the seed 1 to 3 references) resharded the
+  region's archive into a form the snapshot cannot read (city.json and its hash unchanged, demand key the same).
+  Restarted at once on `out/phase2/refcode4`: the same snapshot with the fixtures of its own commit, as the seed 1
+  to 3 references read them. Counted as the one full-detail run; no simulation ran in the first start.
+- 2026-12-19, Track 1: spillback is two new `CellParams`, `spillback` (default off) and `spillbackFloor` (0.05),
+  and an optional `supply` in the cells' calibration; the fitted values go in a new fixture,
+  `cells-calibration-spill.json` (B's g, step 2's rates, supply from seeds 1 and 2 at 130 %), and the saved
+  calibrations stay as they are. A cell's own cars (from its own roads, departures) take no supply, as fitted.
+- 2026-12-19, Track 1: a cell's intake bank starts empty and holds at most `exitBurstS` of supply but always one car,
+  so a cell with a small supply still takes a car now and then; the safer choice of the two (no burst at the start).
 
 ## Run ledger
 
@@ -85,4 +96,4 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
 
 | # | kind | demand, seed | purpose | branch and commit | result |
 |---|---|---|---|---|---|
-| 1 | full detail | 130 %, seed 4 | Track 1 step 1: the new reference, not looked at until step 5 | the engine of ref-d130-s1..3 (snapshot f2fb7260, `out/phase2/refcode`), same options | started 2026-12-19 |
+| 1 | full detail | 130 %, seed 4 | Track 1 step 1: the new reference, not looked at until step 5 | the engine of ref-d130-s1..3 (snapshot f2fb7260, `out/phase2/refcode4`), same options | started 2026-12-19 (restarted after a load error, see the log) |
