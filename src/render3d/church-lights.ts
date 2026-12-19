@@ -25,20 +25,28 @@ export function floodLevel(sub: string | undefined, heightM: number, areaM2: num
   return heightM >= 40 || areaM2 >= 1200 ? 1 : 0.65;
 }
 
-/** Marks a church piece for the floodlight: its unused `uv` carries the ground's height under the
- * building (`base`, m) and its level. Other buildings keep theirs; the shader reads it only where
- * the facade kind is a church's. */
+/** Marks a church piece for the floodlight: its own `floodInfo` attribute carries the ground's
+ * height under the building (`base`, m) and its level. It is not `uv`, which carries the Model
+ * city's wall style (TASK-543, context.ts `windowInfo`). Other buildings have none (`merged` gives
+ * them zeros); the shader reads it only where the facade kind is a church's. */
 export function floodlit(geometry: BufferGeometry, base: number, level: number) {
   if (level <= 0) return geometry;
   const count = geometry.getAttribute('position').count;
-  const uv = new Float32Array(count * 2);
+  const info = new Float32Array(count * 2);
   for (let i = 0; i < count; i++) {
-    uv[i * 2] = base;
-    uv[i * 2 + 1] = level;
+    info[i * 2] = base;
+    info[i * 2 + 1] = level;
   }
-  geometry.setAttribute('uv', new Float32BufferAttribute(uv, 2));
+  geometry.setAttribute(FLOOD_ATTRIBUTE, new Float32BufferAttribute(info, 2));
   return geometry;
 }
+
+/** The attribute `floodlit` sets. */
+export const FLOOD_ATTRIBUTE = 'floodInfo';
+
+/** Whether a packed facade (`facade.x`, kind + 0.9 x variant) is a church's or a chapel's, as the
+ * shaders test it: a stone office reaches 3.9, a church starts at 4. */
+export const CHURCH_FROM = 3.95;
 
 /** The floodlight on a church's face, relative to its foot's, as the shader computes it (`cfFlood`):
  * `h` metres above the church's ground, `up` the face normal's upward component, `d` metres along
@@ -92,14 +100,15 @@ export const floodUniforms = {
  * here; the drawn styles' seeded variants declare it only without the define (style-pass.ts). */
 export const floodVertexHead = `#ifdef CHURCH_LIGHTS
 attribute vec4 facade;
+attribute vec2 floodInfo;
 varying float vFloodY;
 flat varying float vFloodLevel;
 flat varying vec4 vChurch;
 #endif
 `;
 export const floodVertex = `#ifdef CHURCH_LIGHTS
-vFloodY = (modelMatrix * vec4(transformed, 1.0)).y - uv.x;
-vFloodLevel = facade.x > 3.5 ? uv.y : 0.0;
+vFloodY = (modelMatrix * vec4(transformed, 1.0)).y - floodInfo.x;
+vFloodLevel = facade.x > ${CHURCH_FROM} ? floodInfo.y : 0.0;
 vChurch = facade;
 #endif`;
 
@@ -131,7 +140,7 @@ vec3 cfFloodLight(float up, float along, bool wall) {
   return floodColour * (floodLevel * vFloodLevel * cfFlood(vFloodY, up, along, wall));
 }
 float cfChurchWindow(float u, float y, float aa) {
-  bool chapel = vChurch.x > 4.5;
+  bool chapel = vChurch.x > ${CHURCH_FROM + 1};
   float segL = max(vChurch.w, 0.01), wallH = vChurch.y;
   float nb = floor(segL / (chapel ? 3.6 : 5.6) + 0.5);
   float bu = (u - vChurch.z) / segL * max(nb, 1.0), bw = segL / max(nb, 1.0);

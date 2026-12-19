@@ -57,7 +57,7 @@ describe('V521 floodlight', () => {
     expect(c.b).toBeGreaterThan(0.1);
   });
 
-  test('church pieces carry their ground and level; other buildings keep their uv', () => {
+  test('church pieces carry their ground and level in floodInfo, not uv; other buildings none', () => {
     const context = buildContext([
       {
         kind: 'area',
@@ -81,21 +81,23 @@ describe('V521 floodlight', () => {
         heightM: 9,
       },
     ]);
-    const uv = context.detailedBuildings.getAttribute('uv');
+    const info = context.detailedBuildings.getAttribute('floodInfo');
     const facade = context.detailedBuildings.getAttribute('facade');
     const position = context.detailedBuildings.getAttribute('position');
     const levels = new Map<string, Set<number>>();
-    for (let i = 0; i < uv.count; i++) {
+    expect(info.count).toBe(position.count);
+    for (let i = 0; i < info.count; i++) {
       const x = position.getX(i);
       const name = x <= 50 ? 'church' : x <= 115 ? 'chapel' : 'house';
       if (name !== 'house') {
         expect(Math.floor(facade.getX(i) + 0.01)).toBeGreaterThanOrEqual(4);
-        expect(uv.getX(i)).toBe(0);
+        expect(info.getX(i)).toBe(0);
       }
-      (levels.get(name) ?? levels.set(name, new Set()).get(name)!).add(uv.getY(i));
+      (levels.get(name) ?? levels.set(name, new Set()).get(name)!).add(info.getY(i));
     }
     expect(levels.get('church')).toEqual(new Set([1]));
     expect([...levels.get('chapel')!]).toEqual([Math.fround(floodLevel('chapel', 8, 150))]);
+    expect(levels.get('house')).toEqual(new Set([0]));
     context.buildings.dispose();
     context.detailedBuildings.dispose();
     context.ground.dispose();

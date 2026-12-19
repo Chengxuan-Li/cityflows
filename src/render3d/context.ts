@@ -53,7 +53,9 @@ import {
 } from './facade-style';
 import { buildingPieces, buildRoof, tagTopM } from './roofs';
 import {
+  CHURCH_FROM,
   CHURCH_GLASS,
+  FLOOD_ATTRIBUTE,
   floodFragmentHead,
   floodLevel,
   floodlit,
@@ -400,7 +402,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
         #ifdef LIT_WINDOWS
         if (vWindowInfo.z > 0.0
         #ifdef CHURCH_LIGHTS
-          && vChurch.x < 3.5
+          && vChurch.x < ${CHURCH_FROM}
         #endif
         ) {
           float litLevel = fract(vWindowInfo.y / vWindowInfo.z);
@@ -424,7 +426,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
         #ifdef CHURCH_LIGHTS
         // TASK-521: a church's lancets glow softly and warmly, every one, each a little apart;
         // their mean where they are under a few pixels.
-        if (vWindowInfo.z > 0.0 && vChurch.x > 3.5) {
+        if (vWindowInfo.z > 0.0 && vChurch.x > ${CHURCH_FROM}) {
           float aa = max(max(fwidth(vWindowInfo.x), fwidth(vWindowInfo.y)), 0.004);
           float win = mix(cfChurchWindow(vWindowInfo.x, vWindowInfo.y, aa), 0.2, smoothstep(0.15, 0.5, aa));
           float tone = float(cfWindowHash(uint(vWindowSeed + 0.5), 7u, uint(floor(vWindowInfo.x / 5.6))) & 0xffu) / 255.0;
@@ -443,7 +445,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           `#include <color_fragment>
         if (vWindowInfo.z > 0.0
         #ifdef CHURCH_LIGHTS
-          && vChurch.x < 3.5
+          && vChurch.x < ${CHURCH_FROM}
         #endif
         ) {
           float level = fract(vWindowInfo.y / vWindowInfo.z);
@@ -455,7 +457,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
         }
         #ifdef CHURCH_LIGHTS
         // A church's lancets in dark glass, in place of the office grid.
-        if (vWindowInfo.z > 0.0 && vChurch.x > 3.5) {
+        if (vWindowInfo.z > 0.0 && vChurch.x > ${CHURCH_FROM}) {
           float aa = max(max(fwidth(vWindowInfo.x), fwidth(vWindowInfo.y)), 0.004);
           float win = mix(cfChurchWindow(vWindowInfo.x, vWindowInfo.y, aa), 0.2, smoothstep(0.15, 0.5, aa));
           diffuseColor.rgb = mix(diffuseColor.rgb, windowColour, win * 0.85);
@@ -643,6 +645,14 @@ export interface RoofSource {
 }
 
 function merged(geometries: BufferGeometry[]) {
+  // TASK-521: the churches' floodlight attribute, zero on every other piece, so they merge.
+  if (geometries.some((g) => g.getAttribute(FLOOD_ATTRIBUTE)))
+    for (const g of geometries)
+      if (!g.getAttribute(FLOOD_ATTRIBUTE))
+        g.setAttribute(
+          FLOOD_ATTRIBUTE,
+          new Float32BufferAttribute(new Float32Array(g.getAttribute('position').count * 2), 2),
+        );
   const geometry = geometries.length
     ? mergeGeometries(geometries, false)!
     : new BufferGeometry().setAttribute('position', new Float32BufferAttribute([], 3));

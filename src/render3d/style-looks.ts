@@ -1,6 +1,7 @@
 import { Color } from 'three';
 import type { MapStyle } from '../render/lighting';
 import { mapPalettes } from '../render/style';
+import { CHURCH_FROM } from './church-lights';
 import { grassGlsl } from './grass';
 import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 
@@ -2370,7 +2371,7 @@ export const looks: Record<DrawnStyle, Look> = {
     // softly, every one.
     flood:
       () => `col += base * cfFloodLight(sw.y, vWindowInfo.x, vWindowInfo.z > 0.0) * 0.35 * (1.0 - pane);
-      if (vChurch.x > 3.5) {
+      if (vChurch.x > ${CHURCH_FROM}) {
         litw = 0.3 * smoothstep(0.0, 0.5, styleNight);
         litCol = ${vec(0xe8a45c)};
       }`,
