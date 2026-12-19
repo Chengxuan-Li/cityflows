@@ -189,14 +189,18 @@ const skyVertex =
   'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }';
 const skyFragment = `
 uniform mat4 projectionInverse, cameraWorld;
-uniform float cieSky;
+uniform float cieSky, skyDusk;
 ${skyGlsl}
 uniform vec3 horizon, zenith, skyGlow, nightSky;
 varying vec2 vUv;
 void main() {
   vec4 farView = projectionInverse * vec4(vUv * 2.0 - 1.0, 1.0, 1.0);
   vec3 dir = normalize((cameraWorld * vec4(farView.xyz / farView.w, 0.0)).xyz);
-  vec3 rgb = cieSky > 0.5 ? skyColour(dir) : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
+  // The model city's dusk: TASK-510's sky, warm at the horizon and round the sun, gives way above
+  // to the dusk's blue.
+  vec3 rgb = cieSky > 0.5
+    ? mix(skyColour(dir), zenith, skyDusk * smoothstep(0.0, 0.3, max(dir.y, 0.0)))
+    : mix(horizon, zenith, smoothstep(0.35, 1.0, vUv.y));
   rgb += nightSky * (1.0 - 0.5 * max(dir.y, 0.0)) + skyGlow * exp(-abs(dir.y) * 7.0);
   gl_FragColor = vec4(rgb, 1.0);
 }`;
@@ -531,6 +535,8 @@ export class StylePass {
     styleHorizon: { value: new Vector3() },
     styleZenith: { value: new Vector3() },
     styleCieSky: { value: 0 },
+    /** The model city's dusk in its sky, 0 to 1: how far the blue above takes over. */
+    styleSkyDusk: { value: 0 },
     skyHorizon: { value: new Vector3() },
   };
   /** The sun's direction in the world, for `styleSunView` in another camera's view. */
@@ -962,6 +968,7 @@ export class StylePass {
         filmic: { value: 0 },
         filmicNight: { value: 0 },
         cieSky: { value: 0 },
+        skyDusk: this.uniforms.styleSkyDusk,
         // The CIE pattern and the sun are the scene's; the horizon is the style's own colour, so the
         // sky stays the style's at every time of day whatever the theme's background.
         ...skyUniforms,
@@ -1197,14 +1204,20 @@ export class StylePass {
       .lerp(this.nightSky.setHex(look.frame.nightSky), dark);
     const zenith = this.zenith.setHex(p.zenith).lerp(this.nightSky, dark);
     if (model) {
-      // Dusk: the horizon turns mauve and the zenith a soft blue, as a painted dusk's air.
+      // Dusk: the horizon turns a warm mauve and the zenith a soft blue, as a painted dusk's air,
+      // and both dim. With TASK-510's sky the zenith is the horizon through the clear air's blue,
+      // so the horizon carries the dusk: most of the way, or the evening sky stays the day's.
       const dusk = this.dusk(night);
-      horizon.lerp(this.duskColour.setHex(0xc4a0ae), 0.55 * dusk);
-      zenith.lerp(this.duskColour.setHex(0x6c7cae), 0.45 * dusk);
-    } else if (look.frame.duskSky) {
-      const dusk = 4 * night * (1 - night);
-      for (const c of [horizon, zenith])
-        c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+      horizon.lerp(this.duskColour.setHex(0xb98f9c), 0.85 * dusk).multiplyScalar(1 - 0.2 * dusk);
+      zenith.lerp(this.duskColour.setHex(0x4a5c9e), 0.9 * dusk);
+      this.uniforms.styleSkyDusk.value = dusk;
+    } else {
+      this.uniforms.styleSkyDusk.value = 0;
+      if (look.frame.duskSky) {
+        const dusk = 4 * night * (1 - night);
+        for (const c of [horizon, zenith])
+          c.setRGB(c.r * (1 - 0.28 * dusk), c.g * (1 - 0.06 * dusk), c.b * (1 + 0.3 * dusk));
+      }
     }
     // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
     const grey = 0.75 * this.fog.cover;
