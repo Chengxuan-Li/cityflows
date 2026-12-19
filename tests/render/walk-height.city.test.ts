@@ -49,7 +49,9 @@ const pins = {
   // sidewalks and roads TASK-518 raised on Schnewlinstraße's approaches (nodes 4593, 5831; 4596 falls
   // short at a junction 0.8 m off), with retaining walls under them (58 m). TASK-520 review: their
   // railings run from 1 m up down to a 0.5 m drop, one rail with end posts each (2 m to 19 m, 3 runs).
-  freiburg: '937a7e729c9415cce38f116ad5aa03d9e21a6a8f8a832e985bf64bb42a981d76',
+  // Owner 2026-12-19: footbridges over water for no more than 20 m keep their approaches' level,
+  // with their deck and fascia over the water (13 piers go, see V262); piers stand in the water.
+  freiburg: '9e62e3e95ae938c109d6c0645d4a91b49e45c38b123df742bf2acc496b43414d',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',

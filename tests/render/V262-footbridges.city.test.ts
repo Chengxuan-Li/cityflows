@@ -23,7 +23,11 @@ test(
     // TASK-518: Freiburg's footbridges over the Dreisam re-profiled from the water's surface; four
     // (wl:3313, wl:6157, wl:8796, wl:8807/8809) now lie 1 to 1.4 m above the bank over the water
     // alone and span it without piers (11 go), and wl:6341's level deck takes one more (71 to 61).
-    expect(counts).toMatchObject({ bridges: 65, links: 230, piers: 61, canopies: 2 });
+    // Owner 2026-12-19: footbridges over water for no more than `shortSpanM` keep their approaches'
+    // level, low over the water, and span it without piers (61 to 48): the 13 at (81, 180),
+    // (92, 182), (-742, 140), (-256, 326), (511, 225), (537, 246), (676, 342), (676, 348),
+    // (-410, 288), (169, 241), (104, 222), (99, 224) and (-2, 641) go.
+    expect(counts).toMatchObject({ bridges: 65, links: 230, piers: 48, canopies: 2 });
     // TASK-262b: none on a stair flight (three did after TASK-261's flights: (638, 239), (302,
     // 581), (637, 87)).
     const flights = walkGeometry(compiled, city)

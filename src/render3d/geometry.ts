@@ -73,7 +73,13 @@ export function buffer(positions: number[] | Floats, smooth = false) {
 
 /** Surface strips keep both edges at exactly the same station. Subdivision on ramps
  * avoids triangulating a long bridge into a single flat chord across its eased profile. */
-function roadSurface(surfaces: Sink, slabs: Sink, road: CRoad, height: RoadHeight) {
+function roadSurface(
+  surfaces: Sink,
+  slabs: Sink,
+  road: CRoad,
+  height: RoadHeight,
+  wet?: (p: Vec2) => boolean,
+) {
   const count = road.surface.length / 2;
   const ramp = height.fromM !== height.deckM || height.toM !== height.deckM || !!height.lift;
   for (let i = 1; i < count; i++) {
@@ -102,10 +108,12 @@ function roadSurface(surfaces: Sink, slabs: Sink, road: CRoad, height: RoadHeigh
       ]);
       polygon(surfaces, [a, b, c, d], (p) => zs.get(p)!);
       // A bridge on terrain is over the ground under it, not the line it spans.
+      // Owner 2026-12-19: so is a deck at the bank's level over the lowered water.
       if (
         height.spans ||
         z0 - (height.ground?.(s0 + (s1 - s0) * t0) ?? 0) > 0 ||
-        z1 - (height.ground?.(s0 + (s1 - s0) * t1) ?? 0) > 0
+        z1 - (height.ground?.(s0 + (s1 - s0) * t1) ?? 0) > 0 ||
+        (road.grade >= 1 && !!wet?.(mix(mix(a, c, 0.5), mix(b, d, 0.5), 0.5)))
       ) {
         quad(slabs, vertex(a, z0), vertex(b, z1), vertex(b, z1 - 0.8), vertex(a, z0 - 0.8));
         quad(slabs, vertex(c, z1), vertex(d, z0), vertex(d, z0 - 0.8), vertex(c, z1 - 0.8));
@@ -169,7 +177,14 @@ export function* buildGeometryParts(
       !height.lift
     )
       flatAreas.push(road.surface);
-    else roadSurface(surfaceTarget, slabs, road, height);
+    else
+      roadSurface(
+        surfaceTarget,
+        slabs,
+        road,
+        height,
+        (p) => heights.waterAt(p.x, p.y) !== undefined,
+      );
     const z = (p: Vec2) => roadSurfaceAt(road, height, p) + 0.02;
     for (const atEnd of [false, true])
       for (const stripe of crossingStripes(city, road, atEnd, source))
@@ -189,8 +204,10 @@ export function* buildGeometryParts(
           b = mix(right[i - 1]!, right[i]!, t);
         const x = (a.x + b.x) / 2,
           y = (a.y + b.y) / 2;
-        const base = heights.terrain.groundAt(x, y);
-        if (top > base) piers.push({ x, y, height: top - base, base });
+        // Into the water where it stands in it (owner 2026-12-19), whatever the look.
+        if (top <= heights.terrain.groundAt(x, y)) continue;
+        const base = heights.foundationAt(x, y);
+        piers.push({ x, y, height: top - base, base });
       }
     }
   }

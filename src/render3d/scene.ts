@@ -61,7 +61,6 @@ import {
   setReflective,
   shoreDistance,
   skipWater,
-  waterLevelAt,
   type Water,
 } from './water';
 import { reflect, reflectInStyles, WaterReflection } from './reflection';
@@ -409,7 +408,6 @@ export class Scene3D {
   private waterFrameMs = 0;
   private readonly frustum = new Frustum();
   /** TASK-512: where the bridge piers stand, for their feet in the lowered water. */
-  private pierSpots: readonly { x: number; y: number; height: number; base: number }[] = [];
   /** A drawn style's roof props, signs and greenery, around `centre` in `season`. */
   private styleExtras:
     | {
@@ -853,7 +851,6 @@ export class Scene3D {
       new MeshLambertMaterial({ color: PIER_COLOUR }),
       geometry.piers.length,
     );
-    this.pierSpots = geometry.piers;
     geometry.piers.forEach((pier, i) => {
       transform.position.set(pier.x, pier.base + pier.height / 2, pier.y);
       transform.scale.set(1, pier.height, 1);
@@ -1165,6 +1162,7 @@ export class Scene3D {
     // the falls on terrain and their foam keep their own colours, as markings do.
     put(this.water?.body, 'surroundings');
     put(this.water?.body.getObjectByName('water falls'), 'marking');
+    put(this.water?.body.getObjectByName('docks'), 'deck');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.styleExtras?.pitches?.group, 'marking');
@@ -1198,10 +1196,9 @@ export class Scene3D {
     put(this.content.getObjectByName('places'), 'place');
     put(this.lotSurface, 'lot');
     put(this.stripSurface, 'lot');
-    // The reflective water's surface; its wet line and the piers' feet are its children.
+    // The reflective water's surface; its wet line is its child.
     put(this.water?.surface, 'water');
-    for (const child of this.water?.surface.children ?? [])
-      put(child, child.name === 'pier feet' ? 'deck' : 'other');
+    for (const child of this.water?.surface.children ?? []) put(child, 'other');
     return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
@@ -2016,38 +2013,11 @@ export class Scene3D {
     if (water.empty) return undefined;
     this.content.add(water.body, water.footprint, water.surface);
     reflect(water.body);
-    this.addPierFeet(water);
     reflect(...water.surface.children);
     setWaterWind(water.surface.geometry, waterWindOf(this.weather));
     this.waterWeather = this.weather;
     this.applyWater(water);
     return water;
-  }
-  /** TASK-512: with the reflective look, the bridge piers that stand in the water reach down into it
-   * (TASK-488 lowered the water; the piers stop at the ground), so they meet their reflections. A
-   * child of the reflective surface, so it shows with it and Low draws as before. */
-  private addPierFeet(water: Water) {
-    const feet = this.pierSpots.flatMap((pier) => {
-      const level = waterLevelAt(water.levels, pier.x, pier.y);
-      return level === undefined || pier.base <= level ? [] : [{ ...pier, level }];
-    });
-    if (!feet.length) return;
-    const mesh = new InstancedMesh(
-      new BoxGeometry(1.2, 1, 1.2),
-      new MeshLambertMaterial({ color: PIER_COLOUR }),
-      feet.length,
-    );
-    const transform = new Object3D();
-    feet.forEach((foot, i) => {
-      const bottom = foot.level - 0.6;
-      transform.position.set(foot.x, (bottom + foot.base) / 2, foot.y);
-      transform.scale.set(1, foot.base - bottom, 1);
-      transform.updateMatrix();
-      mesh.setMatrixAt(i, transform.matrix);
-    });
-    mesh.name = 'pier feet';
-    mesh.castShadow = mesh.receiveShadow = true;
-    water.surface.add(mesh);
   }
   /** The water shows with the surroundings; the ground, the flat context ground and the tiles skip
    * its footprint while it shows. Below ground it is translucent, as the ground is. On terrain it

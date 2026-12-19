@@ -30,17 +30,19 @@ test(
     // 9181), and the raised Schnewlinstraße covers more of wl:9151/9154 (90 to 89, 534 to 483 m²).
     // TASK-519: the covered bank paths wl:5315, 5899, 9190 and 9192 dip under the decks over them,
     // which now cover more of them (89 to 88, 483 to 444 m²).
+    // Owner 2026-12-19: short footbridges keep their approaches' level (see V262: 61 to 48 piers);
+    // lower decks cover less of the covered ways beside them (444 to 472 m²).
     expect(counts).toMatchObject({
       bridges: 65,
       links: 230,
-      piers: 61,
+      piers: 48,
       canopies: 2,
       canopyPosts: 18,
       handrailLinks: 58,
       centerRailM: 15,
       coveredLinks: 172,
       lightCanopies: 88,
-      lightCanopyM2: 444,
+      lightCanopyM2: 472,
     });
     const p = (
       group.children[2] as never as {
