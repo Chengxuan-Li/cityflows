@@ -1,15 +1,19 @@
 import {
   AlwaysStencilFunc,
+  BoxGeometry,
   BufferGeometry,
   Color,
   DataTexture,
   DoubleSide,
   Float32BufferAttribute,
+  Group,
+  InstancedMesh,
   LinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
   NotEqualStencilFunc,
+  Object3D,
   RedFormat,
   ReplaceStencilOp,
   ShapeUtils,
@@ -124,7 +128,12 @@ export interface WaterStats {
   buildMs: number;
   /** On terrain: the falls drawn. */
   falls?: number;
+  /** The piers drawn as decks on piles, and their piles (`dockDecks`). */
+  docks?: number;
+  piles?: number;
 }
+
+const isPier = (f: ContextFeature) => f.class === 'landuse' && f.sub === 'pier';
 
 const wound = (ring: Vec2[], outer: boolean) =>
   areaD(ring) > 0 === outer ? ring : [...ring].reverse();
@@ -182,9 +191,12 @@ function waterOutline(features: readonly ContextFeature[]): Vec2[][] {
       );
   }
   if (!paths.length) return [];
-  // Piers and beaches lie over the water at ground level: cut out of it.
+  // A beach lies over the water at ground level: cut out of it. A pier stands over the water on
+  // piles (`dockDecks`, owner 2026-12-19), which runs on under it.
   const decks = features.flatMap((f) =>
-    f.kind === 'area' && overWater(f) ? f.rings.map((r, i) => wound(r.slice(0, -1), i === 0)) : [],
+    f.kind === 'area' && overWater(f) && !isPier(f)
+      ? f.rings.map((r, i) => wound(r.slice(0, -1), i === 0))
+      : [],
   );
   return booleanOpD(
     ClipType.Difference,
@@ -1113,6 +1125,14 @@ export function buildWater(
   );
   wet.name = 'water contact line';
   reflective.add(wet);
+  // Owner 2026-12-19: the piers, as decks on piles over the water (a child of the body, so it
+  // shows and is reflected with it).
+  const docks = dockDecks(features, outline, levels, palette, terrain);
+  if (docks) {
+    body.add(docks.group);
+    stats.docks = docks.decks;
+    stats.piles = docks.piles;
+  }
   stats.triangles = (positions.length + surface.length) / 9;
   stats.buildMs = performance.now() - start;
   return {
@@ -2052,4 +2072,157 @@ function terrainSurfaces(
     }
   });
   out.stats.falls = falls;
+}
+
+/** Owner 2026-12-19: a pier's deck and its piles (`dockDecks`). */
+export const dockSize = {
+  /** The deck's depth under its walking surface. */
+  deckM: 0.3,
+  /** The piles' side, how far apart along the deck's edge, and how far in from it. */
+  pileM: 0.28,
+  pileSpacingM: 3,
+  pileInsetM: 0.25,
+  /** How far a pile goes on below the water's surface. */
+  pileEmbedM: 0.6,
+  /** A pier wholly over the water stands this far above it. */
+  freeboardM: 0.8,
+};
+
+/**
+ * Owner 2026-12-19: every mapped pier (`man_made=pier`) as a deck on piles, one rule for all: a
+ * slab at the bank's level, its walking surface just under the ground plane's so the ground and
+ * the walks drawn on it show where it reaches the shore, with a fascia round it and an underside the
+ * water reflects; and a square pile every `pileSpacingM` along its edges, `pileInsetM` in, from
+ * the slab into the water wherever the water runs under it. On terrain the bank is the highest
+ * ground at its corners on land; a pier wholly over the water stands `freeboardM` above it.
+ */
+export function dockDecks(
+  features: readonly ContextFeature[],
+  outline: Vec2[][],
+  levels: readonly WaterLevel[],
+  palette: MapPalette,
+  terrain?: Terrain,
+) {
+  const size = dockSize;
+  const piers = features.filter(
+    (f): f is Extract<ContextFeature, { kind: 'area' }> => f.kind === 'area' && isPier(f),
+  );
+  if (!piers.length || !levels.length) return undefined;
+  const positions = new Floats(),
+    colours = new Floats();
+  const top = new Color(palette.context.landuseSub.pier ?? palette.context.landuse);
+  const side = top.clone().multiplyScalar(0.72),
+    under = top.clone().multiplyScalar(0.45);
+  const put = (colour: Color, ...points: [number, number, number][]) => {
+    for (const p of points) {
+      positions.push(...p);
+      colours.push(colour.r, colour.g, colour.b);
+    }
+  };
+  const piles: { x: number; y: number; top: number; bottom: number }[] = [];
+  let decks = 0;
+  // The water's outline and 1 m beyond, so that a deck meets the bank: a pier's part on land is
+  // the ground's.
+  const reach = inflatePathsD(outline, 1, JoinType.Miter, EndType.Polygon, 2, 2);
+  for (const pier of piers) {
+    const rings = pier.rings
+      .map((r) =>
+        r.length > 1 && r[0]!.x === r.at(-1)!.x && r[0]!.y === r.at(-1)!.y ? r.slice(0, -1) : r,
+      )
+      .filter((r) => r.length >= 3);
+    if (!rings.length) continue;
+    const united = booleanOpD(
+      ClipType.Intersection,
+      rings.map((r, i) => wound(r, i === 0)),
+      reach,
+      FillRule.NonZero,
+    ) as Vec2[][];
+    const parts = polygons(united);
+    if (!parts.length) continue;
+    const inside = (p: Vec2) =>
+      parts.some(
+        ({ outer, holes }) =>
+          pointInPolygon(p, closed(outer)) && !holes.some((h) => pointInPolygon(p, closed(h))),
+      );
+    const all = united.flat();
+    const wet = all.map((p) => waterLevelAt(levels, p.x, p.y));
+    const level = wet.find((l) => l !== undefined);
+    if (level === undefined) continue;
+    const dry = all.filter((_, i) => wet[i] === undefined);
+    const bank = !terrain?.grid
+      ? 0
+      : dry.length
+        ? Math.max(...dry.map((p) => terrain.groundAt(p.x, p.y)))
+        : level + size.freeboardM;
+    const z = bank - 0.01,
+      bottom = z - size.deckM;
+    decks++;
+    for (const t of triangulate(united)) {
+      // Face up on top and down underneath (y up, x east, z south: a clockwise plan faces up).
+      const cw =
+        (t[1]!.x - t[0]!.x) * (t[2]!.y - t[0]!.y) - (t[1]!.y - t[0]!.y) * (t[2]!.x - t[0]!.x) < 0;
+      const [a, b, c] = cw ? t : [t[0]!, t[2]!, t[1]!];
+      put(top, [a!.x, z, a!.y], [b!.x, z, b!.y], [c!.x, z, c!.y]);
+      put(under, [a!.x, bottom, a!.y], [c!.x, bottom, c!.y], [b!.x, bottom, b!.y]);
+    }
+    for (const ring of united)
+      for (let i = 0; i < ring.length; i++) {
+        const p = ring[i]!,
+          q = ring[(i + 1) % ring.length]!;
+        put(side, [p.x, z, p.y], [p.x, bottom, p.y], [q.x, bottom, q.y]);
+        put(side, [p.x, z, p.y], [q.x, bottom, q.y], [q.x, z, q.y]);
+        // The piles along this edge, a little in from it.
+        const length = Math.hypot(q.x - p.x, q.y - p.y);
+        if (length < 1e-6) continue;
+        const ux = (q.x - p.x) / length,
+          uy = (q.y - p.y) / length;
+        const n = Math.max(1, Math.round(length / size.pileSpacingM));
+        for (let k = 0; k < n; k++) {
+          const s = (k * length) / n;
+          const base = { x: p.x + ux * s, y: p.y + uy * s };
+          // In from the edge: whichever side of it lies in the deck.
+          const across = [
+            { x: base.x - uy * size.pileInsetM, y: base.y + ux * size.pileInsetM },
+            { x: base.x + uy * size.pileInsetM, y: base.y - ux * size.pileInsetM },
+          ];
+          const at = across.find(inside);
+          if (!at) continue;
+          const water = waterLevelAt(levels, at.x, at.y);
+          if (water === undefined || water >= bottom) continue;
+          piles.push({ x: at.x, y: at.y, top: bottom, bottom: water - size.pileEmbedM });
+        }
+      }
+  }
+  if (!decks) return undefined;
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions.array(), 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colours.array(), 3));
+  geometry.computeVertexNormals();
+  const deck = new Mesh(
+    geometry,
+    new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
+  );
+  deck.name = 'dock decks';
+  deck.castShadow = deck.receiveShadow = true;
+  const group = new Group();
+  group.name = 'docks';
+  group.add(deck);
+  if (piles.length) {
+    const mesh = new InstancedMesh(
+      new BoxGeometry(size.pileM, 1, size.pileM),
+      new MeshLambertMaterial({ color: under }),
+      piles.length,
+    );
+    const transform = new Object3D();
+    piles.forEach((pile, i) => {
+      transform.position.set(pile.x, (pile.top + pile.bottom) / 2, pile.y);
+      transform.scale.set(1, pile.top - pile.bottom, 1);
+      transform.updateMatrix();
+      mesh.setMatrixAt(i, transform.matrix);
+    });
+    mesh.name = 'dock piles';
+    mesh.castShadow = mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return { group, decks, piles: piles.length };
 }

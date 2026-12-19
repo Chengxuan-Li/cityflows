@@ -280,3 +280,20 @@ PR CI's city job failed three Freiburg pins: walk-height, V262 and V275. What ch
 `) to a line-ending clean-up of the untracked files in this
    folder. It was restored by re-inserting the byte at offset 14114. The RIFF size matches (86,644 bytes) and
    the image decodes clean. `owner-figure-1.webp` was not changed.
+
+## Owner, 19 Dec: short crossings, piers in the water, docks
+
+- **Short crossings keep their approaches' level.** A layer-1 way over water for no more than
+  `shortSpanM` (20 m) in one stretch asks nothing of the water (`need` in `profileBridges`), and nor does
+  the water's edge beside it, so the deck lies at the bank as most canal and stream bridges do. A
+  navigable waterway (a tagged class or clearance over the small craft's 3 m) keeps its clearance, and a
+  road or track under the deck still sets one. In the bundled cities 19 crossings change: Freiburg 4,
+  Lübeck 8 (the Holstenbrücke from 3.7 m to 0), York 7. A level road deck over the lowered water keeps its
+  0.8 m slab, and a level footbridge its 0.5 m deck and fascia (they were drawn only above the ground).
+- **Piers stand in the water.** Road, footbridge and rail piers stand on `foundationAt`: the ground, or
+  over the drawn water its surface less `pierEmbedM` (0.6 m), in every water look. TASK-512's pier feet,
+  which only road piers had and only the reflective look showed, are gone.
+- **Docks.** Every `man_made=pier` area is a deck on piles (`dockDecks` in `src/render3d/water.ts`): the
+  water runs on under it (it was cut out and walled), a 0.3 m slab at the bank's level clipped to the
+  water and 1 m beyond, and a 0.28 m pile every 3 m along its edges, 0.25 m in, down to 0.6 m below the
+  water. Lübeck draws 66 decks on 1384 piles. Beaches are still cut out of the water.

@@ -596,7 +596,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   };
   for (const way of m.bridges) {
     const { shape, z, handrail } = way;
-    const raised = (p: Vec2) => z(p) - ground(p);
+    // Over the drawn water a deck at the bank's level still stands above it (owner 2026-12-19).
+    const raised = (p: Vec2) => z(p) - below(p);
     const l = shape.link;
     const stairs = l.kind === 'steps';
     const curved =
@@ -617,7 +618,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
         return;
       }
       if (!tri.some((p) => raised(p) > 0.3)) return;
-      for (const p of tri) deck.push(p.x, Math.max(ground(p), z(p) - size.deckM), p.y);
+      for (const p of tri) deck.push(p.x, Math.max(below(p), z(p) - size.deckM), p.y);
     };
     for (const tri of shape.polygons) under(tri);
     if (handrail) counts.handrailLinks++;
@@ -634,8 +635,8 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
           deck,
           [p0.x, z0, p0.y],
           [p1.x, z1, p1.y],
-          [p1.x, Math.max(ground(p1), z1 - size.deckM), p1.y],
-          [p0.x, Math.max(ground(p0), z0 - size.deckM), p0.y],
+          [p1.x, Math.max(below(p1), z1 - size.deckM), p1.y],
+          [p0.x, Math.max(below(p0), z0 - size.deckM), p0.y],
         );
       // TASK-262: a railing on an open edge 1 m up. TASK-275: on a side, only where the mapped
       // `handrail` names it; stairs carry a named handrail along the whole flight, also beside a
@@ -1069,9 +1070,10 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       if (s === undefined) continue;
       const p = pointOn(c.link, s);
       if (near(p)) break;
-      const top = c.z(p) - size.deckM,
-        base = ground(p);
-      if (top - base < 0.8) break;
+      const top = c.z(p) - size.deckM;
+      if (top - ground(p) < 0.8) break;
+      // Into the water where it stands in it (owner 2026-12-19).
+      const base = heights.foundationAt(p.x, p.y);
       const ahead = pointOn(c.link, Math.min(c.link.lengthM, s + 0.5)),
         behind = pointOn(c.link, Math.max(0, s - 0.5));
       piers.push({

@@ -1,4 +1,4 @@
-import { Color, type BufferGeometry } from 'three';
+import { Color, Matrix4, Vector3, type BufferGeometry, type InstancedMesh, type Mesh } from 'three';
 import { expect, test } from 'vitest';
 import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -188,14 +188,15 @@ test('T488 a waterway with no width is drawn by its class in 2D', () => {
   }
 });
 
-test('T488 a pier is cut out of the water and walled; a beach slopes in sand', () => {
+test('T488 a pier stands over the water on piles (owner 2026-12-19); a beach slopes in sand', () => {
   const palette = mapPalettes.light;
   const sea = water(rectangle(0, 0, 200, 100), 'sea');
+  const pierRing = rectangle(90, -5, 20, 60);
   const pier: ContextFeature = {
     kind: 'area',
     class: 'landuse',
     sub: 'pier',
-    rings: [rectangle(90, -5, 20, 60)],
+    rings: [pierRing],
   };
   const beach: ContextFeature = {
     kind: 'area',
@@ -203,25 +204,53 @@ test('T488 a pier is cut out of the water and walled; a beach slopes in sand', (
     sub: 'beach',
     rings: [rectangle(-5, 60, 60, 45)],
   };
-  const { body, footprint } = buildWater({}, [sea, pier, beach], palette);
+  const { body, footprint, levels, stats } = buildWater({}, [sea, pier, beach], palette);
+  // The water runs on under the pier; the beach is cut out of it.
   const mask = footprint.geometry.getAttribute('position');
+  let underPier = false;
   for (let i = 0; i < mask.count; i += 3) {
+    const tri = [0, 1, 2].map((k) => ({ x: mask.getX(i + k), y: mask.getZ(i + k) }));
+    if (pointInPolygon({ x: 100, y: 30 }, [...tri, tri[0]!])) underPier = true;
     const centre = {
       x: (mask.getX(i) + mask.getX(i + 1) + mask.getX(i + 2)) / 3,
       y: (mask.getZ(i) + mask.getZ(i + 1) + mask.getZ(i + 2)) / 3,
     };
-    expect(pointInPolygon(centre, rectangle(90, -5, 20, 60))).toBe(false);
     expect(pointInPolygon(centre, rectangle(-5, 60, 60, 45))).toBe(false);
   }
+  expect(underPier).toBe(true);
+  // A deck at the bank's level, a fascia under it, and piles from it into the water.
+  expect(stats).toMatchObject({ docks: 1 });
+  const deck = body.getObjectByName('dock decks') as Mesh;
+  const tops = vertices(deck.geometry).filter((v) =>
+    same(v.colour, palette.context.landuseSub.pier!),
+  );
+  expect(tops.length).toBeGreaterThan(0);
+  for (const v of tops) expect(v.height).toBeCloseTo(-0.01, 6);
+  expect(Math.min(...vertices(deck.geometry).map((v) => v.height))).toBeCloseTo(-0.31, 6);
+  const piles = body.getObjectByName('dock piles') as InstancedMesh;
+  // Along the 60 m sides every 3 m and the 20 m end, where the water runs under them.
+  expect(piles.count).toBe(stats.piles);
+  expect(piles.count).toBeGreaterThan(40);
+  const level = levels[0]!.y;
+  const matrix = new Matrix4(),
+    at = new Vector3(),
+    scale = new Vector3();
+  for (let i = 0; i < piles.count; i++) {
+    piles.getMatrixAt(i, matrix);
+    at.setFromMatrixPosition(matrix);
+    scale.setFromMatrixScale(matrix);
+    expect(pointInPolygon({ x: at.x, y: at.z }, rectangle(0, 0, 200, 100))).toBe(true);
+    expect(at.y + scale.y / 2).toBeCloseTo(-0.31, 6);
+    expect(at.y - scale.y / 2).toBeCloseTo(level - 0.6, 6);
+  }
+  // No wall stands on the pier's sides (x = 90 and 110) out in the water.
   const all = vertices(body.geometry);
-  // The pier's sides (x = 90 and 110, down to y = 55) are walls, their corners kept square under
-  // the deck; the beach's edge slopes in sand.
   expect(
     all.some(
       (v) =>
         same(v.colour, palette.context.waterCoping) && v.at.x === 90 && v.at.y > 10 && v.at.y < 50,
     ),
-  ).toBe(true);
+  ).toBe(false);
   expect(
     all.some(
       (v) =>

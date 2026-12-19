@@ -1076,7 +1076,9 @@ function buildStructures(
           return z <= base + h && z + surface.clearance >= base;
         }),
       );
-      if (h > 0.5 && !obstructs) solid.box(p, u, half, half, base, base + h, pier);
+      // Into the water where it stands in it (owner 2026-12-19).
+      if (h > 0.5 && !obstructs)
+        solid.box(p, u, half, half, heights.foundationAt(p.x, p.y), base + h, pier);
     }
   const bankTriangles = cellTriangles(
     banks.rings,

@@ -271,8 +271,18 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
      * view keeps the water at the ground). */
     waterAt: (x: number, y: number): number | undefined =>
       source.terrain ? undefined : water.at({ x, y })?.levelM,
+    /** Owner 2026-12-19: where a pier or a post stands, its foot: the ground, or over the drawn
+     * water its surface less `pierEmbedM`, so that it stands in the water in every look. */
+    foundationAt: (x: number, y: number): number => {
+      const ground = terrain.groundAt(x, y);
+      const wet = water.at({ x, y });
+      return wet ? ground + Math.min(0, wet.levelM) - pierEmbedM : ground;
+    },
   };
 }
+
+/** How far a pier or a post goes on below the water's surface, so it reads as founded. */
+export const pierEmbedM = 0.6;
 
 /**
  * TASK-518: a walker's height above the ground on a walk link `included` takes (a footbridge whose
@@ -1355,6 +1365,12 @@ export type LiftPin =
  * viaduct) the grade profile holds, as a pin (`viaduct`). Room for a 60 m ramp either side of a
  * wide river. */
 export const structureM = 200;
+/** Owner 2026-12-19: a way over water for no more than this keeps its approaches' level: a short
+ * bridge over a canal or a stream spans it at the bank, as most do, rather than rising in a hump to
+ * clear boats. Not over a navigable waterway (a tagged class or clearance over the small craft's
+ * `smallCraftClearanceM`), which keeps its clearance; and its deck still clears a road or track under
+ * it. */
+export const shortSpanM = 20;
 /** TASK-518: a ramp the pins would leave steeper than 1 in 2 reads as a wall; such a structure keeps
  * its grade profile and is reported held (`heldBy`), as TASK-515 held a deck. */
 export const wallGrade = 0.5;
@@ -1950,6 +1966,35 @@ export function profileBridges(
     const span = spanAt(v);
     return span === undefined ? 0 : span - spans!.terrain.groundAt(pos[v]!.x, pos[v]!.y);
   };
+  /** How far the way under `v` runs over water, in one stretch through `v` (0 at a node or dry). */
+  const wetRuns = new Map<number, number>();
+  const wetRun = (v: number) => {
+    let run = wetRuns.get(v);
+    if (run !== undefined) return run;
+    const e = owner[v]!;
+    if (e < 0 || !wetAt(v)) return 0;
+    const { first, count, step } = sample(e);
+    const i = v - first;
+    let lo = i,
+      hi = i;
+    while (lo > 1 && wetAt(vertex(e, lo - 1))) lo--;
+    while (hi < count - 1 && wetAt(vertex(e, hi + 1))) hi++;
+    run = (hi - lo + 1) * step;
+    for (let k = lo; k <= hi; k++) wetRuns.set(vertex(e, k), run);
+    return run;
+  };
+  const navigable = (wet: { clearanceM: number }) => wet.clearanceM > smallCraftClearanceM;
+  /** A short crossing (`shortSpanM`) asks nothing of the water, and so neither does its edge. */
+  const short = (v: number) => {
+    const run = wetRun(v);
+    if (run > 0) return run <= shortSpanM;
+    let near = false;
+    neighbors(v, (w) => {
+      const r = wetRun(w);
+      if (r > 0 && r <= shortSpanM) near = true;
+    });
+    return near;
+  };
   const need = (v: number) => {
     let n = needs.get(v);
     if (n !== undefined) return n;
@@ -1960,10 +2005,12 @@ export function profileBridges(
     if (L >= 1) {
       const deck = isWalk(v) ? walkDeckM : roadDeckM;
       const wet = wetAt(v);
-      if (wet) n = soffitM(wet.levelM, wet.clearanceM) + deck;
-      else {
+      if (wet) {
+        if (navigable(wet) || !short(v)) n = soffitM(wet.levelM, wet.clearanceM) + deck;
+      } else {
         const edge = pastEdge(v);
-        if (edge) edgeNeeds.set(v, soffitM(edge.levelM, edge.clearanceM) + deck - depth(v));
+        if (edge && (navigable(edge) || !short(v)))
+          edgeNeeds.set(v, soffitM(edge.levelM, edge.clearanceM) + deck - depth(v));
       }
       const e = owner[v]!;
       if (e >= 0) {
