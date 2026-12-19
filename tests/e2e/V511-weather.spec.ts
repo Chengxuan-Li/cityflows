@@ -66,12 +66,11 @@ test('V511 weather presets change the 3D view, and clear at Low stays as it was'
   // With the effects, the clouds and the rain or snow on, every preset draws its own picture.
   await chooseLook(page, 'Quality', 'Balanced');
   await expect(view).toHaveAttribute('data-quality', /"shadowResolution":2048/);
-  // Balanced turns the rain and snow on; the cloud layer is off in every preset (its cost; owner
-  // 2026-12-11: the branch's presets win over TASK-516's clouds from Balanced).
+  // Balanced turns the rain and snow and the cloud layer on (owner 2026-12-18: the clouds on by
+  // default, from Balanced).
   await openPage(page, 'Advanced');
   await expect(fall).toBeChecked();
-  await expect(clouds).not.toBeChecked();
-  for (const control of [clouds, fall]) await control.check();
+  await expect(clouds).toBeChecked();
   await look(page);
   const seen: string[] = [];
   const expected = {

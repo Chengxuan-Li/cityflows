@@ -140,12 +140,12 @@ describe('V511 weather settings', () => {
     });
     expect(currentPreset(defaultVisual)).toBe('balanced');
     // The rain and snow pass the 10% frame-cost bar from Balanced; the cloud layer does not (up to
-    // 12.8%, 14% with rain at London City), so it is off in every preset (owner 2026-12-11: the
-    // branch's presets win over TASK-516's clouds from Balanced).
-    expect(switches(defaultVisual)).toEqual({ clouds: false, precipitation: true });
+    // 12.8%, 14% with rain at London City), but it is on from Balanced all the same (owner
+    // 2026-12-18), as the reflected scene is.
+    expect(switches(defaultVisual)).toEqual({ clouds: true, precipitation: true });
     for (const name of ['balanced', 'high', 'ultra', 'cinematic'] as const)
       expect(switches({ ...defaultVisual, ...qualityPresets[name] })).toEqual({
-        clouds: false,
+        clouds: true,
         precipitation: true,
       });
     // The weather is the viewer's, like the light: it leaves the preset as it is.
@@ -162,6 +162,27 @@ describe('V511 weather settings', () => {
       expect(
         currentPreset(parseVisual(stored({ ...defaultVisual, ...qualityPresets[name] }))),
       ).toBe(name);
+  });
+
+  test('settings saved before the clouds came on take them once, from Balanced up', () => {
+    const storageWith = (settings: object) => {
+      const values = new Map<string, string>([[visualKey, JSON.stringify(settings)]]);
+      return {
+        values,
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, value),
+      };
+    };
+    const balanced = { ...defaultVisual, ...qualityPresets.balanced, clouds: false, version: 1 };
+    const storage = storageWith(balanced);
+    expect(loadVisual(storage).clouds).toBe(true);
+    expect(currentPreset(loadVisual(storage))).toBe('balanced');
+    // Low keeps none.
+    const low = { ...defaultVisual, ...qualityPresets.low, version: 1 };
+    expect(loadVisual(storageWith(low)).clouds).toBe(false);
+    // Once moved, a viewer's choice to turn them off stays.
+    saveVisual(storage, { ...loadVisual(storage), clouds: false });
+    expect(loadVisual(storage).clouds).toBe(false);
   });
 
   test('the weather round-trips through storage, and a malformed one falls back to clear', () => {

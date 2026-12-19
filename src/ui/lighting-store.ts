@@ -24,7 +24,7 @@ export const lightingKey = 'cityflows.lighting';
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem'>;
 /** TASK-538: stored settings carry the version they were saved at; settings without one were saved
  * before it. tests/e2e/standard-look.ts writes it by hand. */
-export const visualVersion = 1;
+export const visualVersion = 2;
 
 /** TASK-538 (owner 2026-12-14): settings saved before presets stayed within a style move to the
  * model city once, with its look (a viewer already in it keeps theirs) and the reflected scene of
@@ -39,6 +39,13 @@ export function toModelCity(settings: VisualSettings): VisualSettings {
   };
 }
 
+/** Owner 2026-12-18: the cloud layer is on from Balanced up. Settings saved before (version 1 or
+ * none) take it once where their preset has the effects (reflective water: Balanced and up); Low
+ * stays without, and a later choice to turn it off stays. */
+export function withClouds(settings: VisualSettings): VisualSettings {
+  return { ...settings, clouds: settings.clouds || settings.water === 'reflective' };
+}
+
 // Storage can be missing or throw (private windows, blocked site data): the settings then start
 // at their defaults and last for this visit only.
 export function loadVisual(storage: Storage | undefined): VisualSettings {
@@ -47,9 +54,11 @@ export function loadVisual(storage: Storage | undefined): VisualSettings {
     if (!raw) return firstVisual;
     const stored: unknown = JSON.parse(raw);
     const settings = parseVisual(stored);
-    if (Number((stored as { version?: unknown } | null)?.version) >= visualVersion) return settings;
-    // Saved at once, so the move happens once and a later choice of Standard stays.
-    const moved = toModelCity(settings);
+    const version = Number((stored as { version?: unknown } | null)?.version) || 0;
+    if (version >= visualVersion) return settings;
+    // Saved at once, so each move happens once and a later choice of Standard, or of no clouds,
+    // stays.
+    const moved = withClouds(version < 1 ? toModelCity(settings) : settings);
     saveVisual(storage, moved);
     return moved;
   } catch {
