@@ -466,7 +466,7 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   no preset turns on (Standard measured +12% while moving, TASK-512). Low stays flat.
 - **From living-boston's water:** Fresnel's law raised toward a mirror on calm water; a body colour by the distance
   to the bank (green-grey by the quays, deeper blue-green in the middle), lit by the sky dome and a little by the
-  sun; three drifting octaves of noise for the ripples, faded where finer than a few pixels; after dark only what is
+  sun; drifting ripples (a baked ripple spectrum since 19 Dec), faded where finer than a few pixels; after dark only what is
   brighter than daylight surfaces is drawn out into streaks toward the viewer, broken by noise. Done here in the
   style's own light and grade, with the app's own waves and sky; nothing copied.
 - **Distance to the bank:** a grid of 2 m cells (at most 2,048 a side) over the water's rings, a chamfer distance
@@ -498,6 +498,19 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
   touch of the horizon) and 6% darker between, drift downwind; fewer on a slick (×0.4), by the quays and in
   rain, and gone where a crest would span under a few pixels. The ripples' amplitude is 0.012 to 0.05 (was
   0.008 to 0.035).
+- **A ripple texture** (owner, 19 Dec: the reflection is right, its texture and the waves' are not). The ripples
+  were value noise, soft blobs that only wobbled the reflection, and the smoke field drew 14 m marbled patches by
+  changing how much the water mirrored (×0.55 to ×1.15) and tilting the cat's-paws toward a higher sky.
+  - `water-ripples.ts` bakes a tiling 256² texture once: 72 wind ripples, wave vectors whole numbers of cycles
+    across the tile, wavelengths a third to a twenty-sixth of it, directions round the wind by cos² (12% across
+    it), heights by k^-1.25 with Rayleigh spread and random phase; slopes in units of their rms, and the height.
+  - The model city's water reads it in two layers drifting downwind: a 9 m tile (0.45 m/s) and a 23 m one turned
+    22° (0.28 m/s), over the 21 m swell, now at about a third of its weight. Mipmaps average the ripples out where
+    finer than a pixel, so far water stays a mirror; the reflection, its streaks and the lamps' columns break along
+    the ripples as before.
+  - The slicks and cat's-paws now show through the ripples (×1.6 against ×0.7 their height) and hardly through
+    the mirror (×0.88 to ×1.04, the sky 0.04 higher instead of 0.14), so the marbling is gone.
+  - The painted wavelets are half as strong (×0.2 crest, 3% between), under the ripples' own texture.
 
 ### Labels
 
