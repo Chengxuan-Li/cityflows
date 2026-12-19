@@ -23,6 +23,7 @@ import {
   labelFonts,
   labelInk,
   measureText,
+  Occupancy,
   placeLabels,
   shownCandidates,
   type LabelCandidate,
@@ -42,6 +43,7 @@ import { gradeAt, heightAt, type cityHeights } from './heights';
 import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { buildingBase } from './footing';
+import { MapIcons } from './map-icons';
 
 /**
  * TASK-183: TASK-167's labels in the 3D view. When the camera settles, every candidate is
@@ -117,7 +119,7 @@ const cellM = 32;
 const spotCount = 64;
 const spotM = 4;
 
-interface Spot {
+export interface Spot {
   x: number;
   y: number;
   h: number;
@@ -419,7 +421,7 @@ export interface Placed3D {
 }
 
 /** Projects world points for one camera to screen pixels and view depth. */
-class Projector {
+export class Projector {
   private readonly m: number[];
   readonly focal: number;
   readonly near: number;
@@ -651,7 +653,7 @@ function partInView(run: Run, width: number, height: number): [number, number] |
 
 /** TASK-195: the open ground of a label's own area nearest its point that the camera sees, tried
  * on a grid of at most about `spotCount` points. */
-function visibleSpot(
+export function visibleSpot(
   ring: readonly Vec2[],
   from: Vec2,
   p: Projector,
@@ -736,6 +738,8 @@ export function placeLabels3D(
   measure: Measure,
   hidden: Occluders[] = [],
   areas: ReadonlyMap<LabelCandidate, readonly Vec2[]> = new Map(),
+  /** Screen boxes already taken, by icons placed before the labels. */
+  occupied?: Occupancy,
 ): Placed3D[] {
   const p = new Projector(view);
   const runs = new Map<readonly Vec2[], Run[]>();
@@ -888,39 +892,45 @@ export function placeLabels3D(
     order.push(c);
   }
 
-  const placed = placeLabels(order, 1, measure, (c) => {
-    if (framed.has(c)) return framed.get(c)!;
-    if (c.kind !== 'street') {
-      let pos = c.pos;
-      let h = pointHeight(pos);
-      if (!p.project(pos.x, pos.y, h)) return null;
-      const metres = pointMetres(c, right);
-      // Too small on screen, it would not be placed anyway.
-      if (!sized(c.style, metres, p.focal / p.depth)) return null;
-      if (hidden.some((o) => o.blocked(p.eye, pos.x, pos.y, h, true))) {
-        const area = areas.get(c);
-        const spot = area ? visibleSpot(area, pos, p, hidden, pointHeight) : null;
-        if (!spot) return null;
-        pos = { x: spot.x, y: spot.y };
-        h = spot.h;
-        p.project(pos.x, pos.y, h);
+  const placed = placeLabels(
+    order,
+    1,
+    measure,
+    (c) => {
+      if (framed.has(c)) return framed.get(c)!;
+      if (c.kind !== 'street') {
+        let pos = c.pos;
+        let h = pointHeight(pos);
+        if (!p.project(pos.x, pos.y, h)) return null;
+        const metres = pointMetres(c, right);
+        // Too small on screen, it would not be placed anyway.
+        if (!sized(c.style, metres, p.focal / p.depth)) return null;
+        if (hidden.some((o) => o.blocked(p.eye, pos.x, pos.y, h, true))) {
+          const area = areas.get(c);
+          const spot = area ? visibleSpot(area, pos, p, hidden, pointHeight) : null;
+          if (!spot) return null;
+          pos = { x: spot.x, y: spot.y };
+          h = spot.h;
+          p.project(pos.x, pos.y, h);
+        }
+        const size = sized(c.style, metres, p.focal / p.depth);
+        if (!size) return null;
+        const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
+        points.set(framedPoint, pos);
+        // Lying on the ground, the text is foreshortened by the camera's elevation over it.
+        const squash = Math.max(
+          0.2,
+          (p.eye.h - h) / Math.hypot(p.eye.x - pos.x, p.eye.y - pos.y, p.eye.h - h),
+        );
+        return { candidate: framedPoint, zoom: p.focal / p.depth, ...size, squash };
       }
-      const size = sized(c.style, metres, p.focal / p.depth);
-      if (!size) return null;
-      const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
-      points.set(framedPoint, pos);
-      // Lying on the ground, the text is foreshortened by the camera's elevation over it.
-      const squash = Math.max(
-        0.2,
-        (p.eye.h - h) / Math.hypot(p.eye.x - pos.x, p.eye.y - pos.y, p.eye.h - h),
-      );
-      return { candidate: framedPoint, zoom: p.focal / p.depth, ...size, squash };
-    }
-    const run = runsOf(c.line).find((r) => c.anchorM >= r.s[0]! && c.anchorM <= r.s.at(-1)!);
-    if (!run) return null;
-    const anchor = at(run, c.anchorM);
-    return onRun(c, run, anchor.along, anchor.zoom);
-  });
+      const run = runsOf(c.line).find((r) => c.anchorM >= r.s[0]! && c.anchorM <= r.s.at(-1)!);
+      if (!run) return null;
+      const anchor = at(run, c.anchorM);
+      return onRun(c, run, anchor.along, anchor.zoom);
+    },
+    occupied,
+  );
   const result = placed.map((label): Placed3D => {
     const c = label.candidate;
     let anchor: Spot;
@@ -1331,8 +1341,12 @@ void main() {
 
 export type LabelCounts = Record<'street' | 'station' | 'stop' | 'place' | 'glyphs', number>;
 
+/** The names drawn as text in 3D: stations and stops are icons there (`MapIcons`). */
+const textKinds = (candidates: readonly LabelCandidate[]) =>
+  candidates.filter((c) => c.kind === 'street' || c.kind === 'place');
+
 /** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
- * fills). */
+ * fills), and the station and stop icons, placed first. */
 export class Labels3D {
   readonly group = new Group();
   private atlas: LabelAtlas | undefined;
@@ -1369,6 +1383,7 @@ export class Labels3D {
   private readonly meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[];
   private capacity = 0;
   private placedCounts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
+  readonly icons = new MapIcons();
 
   constructor(atlas: Promise<LabelAtlas>) {
     this.meshes = [true, false].map((halo, i) => {
@@ -1387,7 +1402,7 @@ export class Labels3D {
       mesh.renderOrder = 1e6 + i;
       return mesh;
     });
-    this.group.add(...this.meshes);
+    this.group.add(...this.meshes, this.icons.mesh);
     this.group.visible = false;
     this.setColours(style.label);
     void atlas.then((a) => {
@@ -1399,9 +1414,10 @@ export class Labels3D {
   /** The candidates of a new city or source, and the heights of a new 3D build. */
   setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
     if (city !== this.city || source !== this.source) {
-      this.candidates = labelCandidates(city, source);
+      this.candidates = textKinds(labelCandidates(city, source));
       this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
       this.areas = pointAreas(city, source, this.candidates);
+      this.icons.setCity(city, source);
     }
     this.city = city;
     this.source = source;
@@ -1427,6 +1443,7 @@ export class Labels3D {
     );
     this.decks = new Occluders(deckPrisms(city, heights));
     this.placed = [];
+    this.icons.clear();
     this.placedCurrent = false;
     this.fill();
   }
@@ -1439,6 +1456,7 @@ export class Labels3D {
   }
 
   setColours(label: MapPalette['label']) {
+    this.icons.setColours(label);
     for (const [key, i] of Object.entries(inkIndex))
       this.uniforms.inks.value[i]!.copy(rgb(label[key as keyof typeof inkIndex]));
     this.uniforms.halo.value.copy(rgb(label.halo));
@@ -1451,8 +1469,9 @@ export class Labels3D {
     if (this.layers && keys.every((key) => layers[key] === this.layers![key])) return false;
     this.layers = { ...layers };
     this.shown = shownCandidates(this.candidates, this.layers);
+    this.icons.setLayers(this.layers);
     this.visible = keys.some((key) => layers[key]);
-    this.group.visible = this.visible && this.placedCounts.glyphs > 0;
+    this.group.visible = this.visible && this.drawn();
     this.placedCurrent = false;
     return true;
   }
@@ -1463,6 +1482,7 @@ export class Labels3D {
    * wait would have ended. */
   update(view: LabelView, now: number, settled = false) {
     this.uniforms.viewport.value.set(view.width, view.height);
+    this.icons.setViewport(view.width, view.height);
     if (!this.visible || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
     // How far the view moved since the last frame, in pixels at the middle of the screen: a turn
@@ -1497,14 +1517,19 @@ export class Labels3D {
     const before = new Map<string, number>();
     for (const { label, angle } of this.placed)
       if (angle !== undefined) before.set(`${label.candidate.kind}/${label.candidate.text}`, angle);
+    const hidden = this.buildingsShown ? [this.buildings, this.decks] : [this.decks];
+    // Icons first: the names keep clear of them.
+    const occupied = new Occupancy();
+    this.icons.place(view, this.pointHeight, hidden, occupied);
     this.placed = placeLabels3D(
       this.shown,
       this.lines,
       this.pointHeight,
       view,
       this.atlas.measure,
-      this.buildingsShown ? [this.buildings, this.decks] : [this.decks],
+      hidden,
       this.areas,
+      occupied,
     );
     for (const placed of this.placed) {
       const old = before.get(`${placed.label.candidate.kind}/${placed.label.candidate.text}`);
@@ -1591,11 +1616,21 @@ export class Labels3D {
       atlas.upload();
       this.uniforms.map.value = atlas.texture;
     }
-    const counts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: glyphs.length };
+    const counts: LabelCounts = {
+      street: 0,
+      place: 0,
+      ...this.icons.counts,
+      glyphs: glyphs.length,
+    };
     for (const placed of this.placed)
       if (placed.inView && placed.label.alpha > 0) counts[placed.label.candidate.kind]++;
     this.placedCounts = counts;
-    this.group.visible = this.visible && glyphs.length > 0;
+    this.group.visible = this.visible && this.drawn();
+  }
+
+  /** Whether any glyph or icon is drawn. */
+  private drawn() {
+    return this.glyphs.length > 0 || this.icons.placed.length > 0;
   }
 
   /** Each glyph's place, direction and size on the ground for the camera in `view`
@@ -1620,6 +1655,7 @@ export class Labels3D {
   }
 
   destroy() {
+    this.icons.destroy();
     for (const mesh of this.meshes) {
       mesh.geometry.dispose();
       mesh.material.dispose();

@@ -17,8 +17,8 @@ const labels: Partial<Record<Layer, string>> = {
   context: 'Surroundings',
   roadNames: 'Road names',
   placeNames: 'Place names',
-  stopNames: 'Stop names',
-  stationNames: 'Station names',
+  stopNames: 'Stops',
+  stationNames: 'Stations',
   rail: 'Rail',
   busStops: 'Bus stops',
   busLines: 'Bus lines',
@@ -113,7 +113,10 @@ function useAvailable(): (layer: Layer) => boolean {
     (key !== 'basemap' || Boolean(city?.geo)) &&
     (key !== 'context' || Boolean(city?.context)) &&
     (key !== 'rail' || Boolean(city?.rail)) &&
-    (key !== 'stopNames' || Object.keys(city?.rail?.tramStops ?? {}).length > 0) &&
+    // In 3D a bus stop has an icon too.
+    (key !== 'stopNames' ||
+      Object.keys(city?.rail?.tramStops ?? {}).length > 0 ||
+      (view3d && Boolean(session?.compiled.transit?.stops.length))) &&
     (key !== 'stationNames' ||
       Object.values(city?.places ?? {}).some(({ kind }) => kind === 'station')) &&
     (key !== 'busStops' || Boolean(session?.compiled.transit)) &&

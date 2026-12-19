@@ -348,6 +348,25 @@ function streetCandidates(city: CompiledCity, source: CityGeometry): StreetCandi
   return result;
 }
 
+/** Where a tram stop is shown: the middle of its mapped or generated platform, else of its
+ * halts; null without either. */
+export function tramStopPos(
+  city: CompiledCity,
+  stop: NonNullable<NonNullable<CompiledCity['rail']>['tramStops']>[number],
+): Vec2 | null {
+  const mapped = stop.platform?.kind === 'mapped' ? stop.platform.platform : null;
+  const platform = mapped ? city.rail!.platforms.find((p) => p.id === mapped) : undefined;
+  return platform
+    ? platform.shape.kind === 'point'
+      ? platform.shape.pos
+      : mean(platform.shape.kind === 'polygon' ? platform.shape.ring : platform.shape.line)
+    : stop.platform?.kind === 'generated'
+      ? mean(stop.platform.ring)
+      : stop.halts.length
+        ? mean(stop.halts.map((h) => h.pos))
+        : null;
+}
+
 const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Every label the city can show, in placement order. */
@@ -385,17 +404,7 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
   const rail = city.rail;
   for (const stop of rail?.tramStops ?? []) {
     if (stop.layer < 0) continue;
-    const mapped = stop.platform?.kind === 'mapped' ? stop.platform.platform : null;
-    const platform = mapped ? rail!.platforms.find((p) => p.id === mapped) : undefined;
-    const pos = platform
-      ? platform.shape.kind === 'point'
-        ? platform.shape.pos
-        : mean(platform.shape.kind === 'polygon' ? platform.shape.ring : platform.shape.line)
-      : stop.platform?.kind === 'generated'
-        ? mean(stop.platform.ring)
-        : stop.halts.length
-          ? mean(stop.halts.map((h) => h.pos))
-          : null;
+    const pos = tramStopPos(city, stop);
     if (!pos) continue;
     result.push({
       kind: 'stop',
@@ -413,7 +422,8 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
 }
 
 /** Axis-aligned boxes in screen-scaled coordinates (world metres times zoom), hashed on a grid. */
-class Occupancy {
+/** Boxes taken on screen, [minX, minY, maxX, maxY] in pixels, in a grid of buckets. */
+export class Occupancy {
   private cells = new Map<number, number[][]>();
   private static size = 48;
   private keys(box: number[]) {
@@ -532,8 +542,9 @@ export function placeLabels(
   zoom: number,
   measure: Measure,
   frame?: LabelFrame,
+  /** Boxes already taken, by labels or icons placed before these. */
+  occupied = new Occupancy(),
 ): PlacedLabel[] {
-  const occupied = new Occupancy();
   const seen = new Map<string, Vec2[]>();
   const pad = labelRules.paddingPx;
   const placed: PlacedLabel[] = [];

@@ -11,7 +11,14 @@ import { buildCity } from '../../src/fixtures/build-city';
 import type { Vec2 } from '../../src/geo/vec2';
 import { nearestOnPolyline } from '../../src/geo/polyline';
 import { compile, type CompiledCity } from '../../src/network';
-import { labelCandidates, labelFonts, labelRules, type Measure } from '../../src/render/labels';
+import {
+  labelCandidates,
+  labelFonts,
+  labelRules,
+  Occupancy,
+  type Measure,
+} from '../../src/render/labels';
+import { iconCandidates, iconSize, placeIcons } from '../../src/render3d/map-icons';
 import type { CityGeometry } from '../../src/render/types';
 import { cityHeights } from '../../src/render3d/heights';
 import type { ContextFeature } from '../../src/schema';
@@ -658,3 +665,64 @@ unitTest('V183 a damped camera drifting below a pixel a frame lets the labels se
   expect(placedAt).toBeLessThan(80);
   expect(labels.counts.street).toBeGreaterThan(0);
 });
+
+unitTest(
+  'V183 stations and stops are icon chips: one per stop name, placed before the names, hidden zoomed out',
+  async () => {
+    const stop = (id: string, name: string, x: number, y: number) =>
+      ({ id, name, kind: 'road', pos: { x, y } }) as const;
+    const city = {
+      places: [],
+      rail: { platforms: [], tramStops: [] },
+      transit: {
+        stops: [
+          // Both sides of the road, one name: one chip between them.
+          stop('a1', 'Markt', 300, 10),
+          stop('a2', 'Markt', 300, -10),
+          // The same name across town is another stop.
+          stop('b', 'Markt', 900, 0),
+          stop('c', 'Rathaus', 600, 0),
+        ],
+      },
+    } as unknown as CompiledCity;
+    const icons = iconCandidates(city, { places: {} } as unknown as CityGeometry);
+    expect(icons.map((c) => [c.name, c.pos.x, c.pos.y, c.glyphs.join()])).toEqual([
+      ['Markt', 300, 0, 'bus'],
+      ['Markt', 900, 0, 'bus'],
+      ['Rathaus', 600, 0, 'bus'],
+    ]);
+    expect(iconSize({ glyphs: ['tram', 'bus'] }).width).toBeGreaterThan(iconSize(icons[0]!).width);
+    // Icons go first on the shared grid; a stop too far away for its chip is not placed.
+    const near = view({ x: 600, y: 0 }, 700, 55);
+    const occupied = new Occupancy();
+    const placed = placeIcons(icons, near, () => 0, [], occupied);
+    expect(placed.map((p) => p.candidate.key)).toEqual(icons.map((c) => c.key));
+    const at = near.width / 2;
+    expect(occupied.free([at - 2, near.height / 2 - 2, at + 2, near.height / 2 + 2])).toBe(false);
+    expect(
+      placeIcons(icons, view({ x: 600, y: 0 }, 4000, 55), () => 0, [], new Occupancy()),
+    ).toEqual([]);
+    // Labels3D counts its icons as its stations and stops; names are text only.
+    const { compiled, city: source } = town();
+    const labels = new Labels3D(
+      Promise.resolve({
+        measure,
+        glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+        width: 1024,
+        height: 256,
+        texture: new Texture(),
+        upload: () => {},
+      }),
+    );
+    await Promise.resolve();
+    labels.setCity(compiled, source, cityHeights(compiled, source));
+    const v = view({ x: 600, y: -60 }, 300, 55);
+    labels.update(v, 0, true);
+    expect(
+      labels.labels.every(
+        (p) => p.label.candidate.kind === 'street' || p.label.candidate.kind === 'place',
+      ),
+    ).toBe(true);
+    expect(labels.counts.station + labels.counts.stop).toBe(labels.icons.placed.length);
+  },
+);
