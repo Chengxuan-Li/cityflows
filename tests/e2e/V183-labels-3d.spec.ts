@@ -77,9 +77,9 @@ test('V183 Munich 3D labels place when the camera settles, stay still and follow
   await page.waitForTimeout(1000);
   expect(await labelCounts(page)).toEqual(street);
 
-  // The Labels layer hides and shows them.
+  // The label layers' switch hides and shows them.
   const toggle = (region: ReturnType<Page['getByRole']>) =>
-    region.getByLabel('Labels', { exact: true });
+    region.getByRole('switch', { name: 'All labels layers' });
   await layers(page, (region) => toggle(region).uncheck());
   await expect.poll(async () => (await labelCounts(page)).glyphs).toBe(0);
   await shot('munich-3d-street-labels-off');

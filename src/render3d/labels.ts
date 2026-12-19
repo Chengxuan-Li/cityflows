@@ -21,12 +21,13 @@ import {
   labelCandidates,
   labelFont,
   labelFonts,
-  type LabelFamily,
   labelInk,
   labelScale,
   measureText,
   placeLabels,
+  shownCandidates,
   type LabelCandidate,
+  type LabelLayers,
   type LabelFrame,
   type LabelStyle,
   type Measure,
@@ -979,7 +980,7 @@ class GlyphAtlas implements LabelAtlas {
   private row = 0;
   private dirty = false;
 
-  constructor(private readonly family: LabelFamily = 'sans') {
+  constructor() {
     this.grow(256);
   }
 
@@ -987,7 +988,7 @@ class GlyphAtlas implements LabelAtlas {
     const key = `${s}/${text}`;
     let m = this.metrics.get(key);
     if (!m) {
-      m = measureText(this.context, text, s, this.family);
+      m = measureText(this.context, text, s);
       this.metrics.set(key, m);
     }
     return m;
@@ -1021,7 +1022,7 @@ class GlyphAtlas implements LabelAtlas {
     let cell = this.cells.get(key);
     if (!cell) {
       const halo = style.label.haloPx;
-      this.context.font = labelFont(s, this.family);
+      this.context.font = labelFont(s);
       const width = Math.ceil(this.context.measureText(char).width + 2 * halo + 2);
       const height = Math.ceil(labelFonts[s].sizePx * 1.4 + 2 * halo);
       if (this.x + width > this.width) {
@@ -1033,7 +1034,7 @@ class GlyphAtlas implements LabelAtlas {
       cell = { x: this.x, y: this.y, width, height };
       // A grown atlas has a new context.
       const c = this.context;
-      c.font = labelFont(s, this.family);
+      c.font = labelFont(s);
       c.lineWidth = 2 * halo;
       c.strokeStyle = '#ff0000';
       c.strokeText(char, cell.x + width / 2, cell.y + height / 2);
@@ -1058,7 +1059,7 @@ export async function loadLabelAtlas(): Promise<LabelAtlas> {
   return new GlyphAtlas();
 }
 
-const inkIndex = { street: 0, place: 1, area: 2, station: 3 } as const;
+const inkIndex = { street: 0, place: 1, station: 2 } as const;
 /** sRGB components as given: the label shader writes them without colour management, so the
  * inks are exactly the 2D ones. */
 const rgb = (hex: number) =>
@@ -1070,7 +1071,7 @@ attribute vec4 box;
 attribute vec4 cell;
 attribute vec2 ink;
 uniform vec2 viewport;
-uniform vec3 inks[4];
+uniform vec3 inks[3];
 varying vec2 vUv;
 varying vec3 vInk;
 varying float vAlpha;
@@ -1120,6 +1121,9 @@ export class Labels3D {
   private lines: LabelLines = new Map();
   private pointHeight: (p: Vec2) => number = () => 0;
   private areas = new Map<LabelCandidate, readonly Vec2[]>();
+  /** The label layers shown, and their candidates in placement order. */
+  private layers: LabelLayers | undefined;
+  private shown: readonly LabelCandidate[] = [];
   private visible = true;
   /** The camera's world matrix, field of view and viewport, as last seen. */
   private readonly viewKey = new Float64Array(19);
@@ -1136,17 +1140,12 @@ export class Labels3D {
   private readonly uniforms = {
     map: { value: new Texture() },
     viewport: { value: new Vector2(1, 1) },
-    inks: { value: [0, 0, 0, 0].map(() => new Vector3()) },
+    inks: { value: [0, 0, 0].map(() => new Vector3()) },
     halo: { value: new Vector3() },
   };
   private readonly meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[];
   private capacity = 0;
   private placedCounts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
-
-  /** The app's sans atlas, and the serif one once a style asked for it. */
-  private sans: LabelAtlas | undefined;
-  private serif: LabelAtlas | undefined;
-  private family: LabelFamily = 'sans';
 
   constructor(atlas: Promise<LabelAtlas>) {
     this.meshes = [true, false].map((halo, i) => {
@@ -1169,8 +1168,7 @@ export class Labels3D {
     this.group.visible = false;
     this.setColours(style.label);
     void atlas.then((a) => {
-      this.sans = a;
-      if (this.family === 'sans') this.atlas = a;
+      this.atlas = a;
       this.placedCurrent = false;
     });
   }
@@ -1179,6 +1177,7 @@ export class Labels3D {
   setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
     if (city !== this.city || source !== this.source) {
       this.candidates = labelCandidates(city, source);
+      this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
       this.areas = pointAreas(city, source, this.candidates);
     }
     this.city = city;
@@ -1209,14 +1208,6 @@ export class Labels3D {
     this.fill();
   }
 
-  /** The face the labels are set in; a change places them again with that face's metrics. */
-  setFamily(family: LabelFamily) {
-    if (family === this.family) return;
-    this.family = family;
-    this.atlas = family === 'serif' ? (this.serif ??= new GlyphAtlas('serif')) : this.sans;
-    this.placedCurrent = false;
-  }
-
   /** Whether the buildings are drawn, and so hide labels; the next settled frame places again. */
   setBuildings(shown: boolean) {
     if (shown === this.buildingsShown) return;
@@ -1230,11 +1221,16 @@ export class Labels3D {
     this.uniforms.halo.value.copy(rgb(label.halo));
   }
 
-  /** The Labels layer; true when that changes what is drawn. */
-  setVisible(visible: boolean) {
-    if (visible === this.visible) return false;
-    this.visible = visible;
-    this.group.visible = visible && this.placedCounts.glyphs > 0;
+  /** The label layers shown; true when that changes what is drawn. The next settled frame places
+   * the labels of the shown layers again. */
+  setLayers(layers: LabelLayers) {
+    const keys = Object.keys(layers) as (keyof LabelLayers)[];
+    if (this.layers && keys.every((key) => layers[key] === this.layers![key])) return false;
+    this.layers = { ...layers };
+    this.shown = shownCandidates(this.candidates, this.layers);
+    this.visible = keys.some((key) => layers[key]);
+    this.group.visible = this.visible && this.placedCounts.glyphs > 0;
+    this.placedCurrent = false;
     return true;
   }
 
@@ -1266,7 +1262,7 @@ export class Labels3D {
       return false;
     this.placedCurrent = true;
     this.placed = placeLabels3D(
-      this.candidates,
+      this.shown,
       this.lines,
       this.pointHeight,
       view,
@@ -1393,7 +1389,6 @@ export class Labels3D {
       mesh.geometry.dispose();
       mesh.material.dispose();
     }
-    this.sans?.texture.dispose();
-    this.serif?.texture.dispose();
+    this.atlas?.texture.dispose();
   }
 }

@@ -58,8 +58,9 @@ test('@smoke V105 wizard terrain drapes 3D, shades 2D and toggles back to the pl
   await toggleLayers(page);
   const layers = page.getByRole('region', { name: 'Map layers' });
   // Labels (TASK-183) place once the camera settles, so frames right after a camera move differ.
-  for (const name of ['Basemap', 'Places', 'Entrances and exits', 'Labels'])
+  for (const name of ['Basemap', 'Places', 'Entrances and exits'])
     await layers.getByLabel(name, { exact: true }).uncheck();
+  await layers.getByRole('switch', { name: 'All labels layers' }).uncheck();
   const toggle = layers.getByLabel('Terrain', { exact: true });
   await expect(toggle).toBeChecked();
   await toggleLayers(page);

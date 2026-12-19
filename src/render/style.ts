@@ -514,14 +514,13 @@ export const style = {
      * TASK-533 bodies place their wheels; the drawn body turns about it (`VehiclePoses`). */
     { lengthM: number; widthM: number; heightM: number; rearAxleM: number; color: number }
   >,
-  /** TASK-167: map label inks, each at least 4.5:1 on the canvas and the place tints (street
-   * names 5.2:1 on asphalt), with a canvas-coloured halo `haloPx` wide. */
+  /** TASK-167: map label inks, the interface's (src/ui/app.css): `--ui-text-primary` for names,
+   * `--ui-accent` for stations and stops, on a `--ui-bg-base` halo `haloPx` wide. */
   label: {
-    street: 0x3a3a3c,
-    place: 0x48484a,
-    area: 0x5c5c60,
-    station: 0x0b5f6b,
-    halo: 0xf2f1ee,
+    street: 0x18202c,
+    place: 0x18202c,
+    station: 0x125dae,
+    halo: 0xffffff,
     haloPx: 2,
   },
   vehicleDotRadiusPx: 1.65,
@@ -559,7 +558,7 @@ export interface MapPalette {
   walk: Record<'sidewalk' | 'footway' | 'steps', number>;
   /** Map label inks and their halo (TASK-167), each ink at least 4.5:1 on the canvas, the place
    * tints and the halo. */
-  label: Record<'street' | 'place' | 'area' | 'station' | 'halo', number>;
+  label: Record<'street' | 'place' | 'station' | 'halo', number>;
   context: Record<
     | 'building'
     | 'buildingEdge'
@@ -602,8 +601,10 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
     placeBase: 0x2b2c30,
     // Concrete in shade: a step below the asphalt so roads lead, light enough for pedestrians.
     walk: { sidewalk: 0x8c8981, footway: 0x7f7c75, steps: 0x9a978f },
-    // Light inks on a halo darker than the canvas, so street names also read on the light asphalt.
-    label: { street: 0xe8e8ea, place: 0xd6d6da, area: 0xc6c6cc, station: 0x6fd3df, halo: 0x18191b },
+    // Light inks on a halo darker than the canvas, so street names also read on the light asphalt:
+    // the interface's dark text, and its dark accent (#4da3ff) lightened to read 5:1 on every
+    // dark place tint, where the accent itself reads 3.7:1.
+    label: { street: 0xe5e5e5, place: 0xe5e5e5, station: 0x99cbff, halo: 0x000000 },
     context: {
       building: darkBuilding,
       buildingEdge: 0x4d4e53,

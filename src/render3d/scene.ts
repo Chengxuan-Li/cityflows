@@ -122,6 +122,7 @@ import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
+import type { LabelLayers } from '../render/labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
@@ -1941,9 +1942,9 @@ export class Scene3D {
       enabled ? (this.city?.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0) : 0,
     );
   }
-  /** TASK-183: the Labels layer. */
-  setLabels(visible: boolean) {
-    if (!this.labels.setVisible(visible)) return;
+  /** TASK-183: the label layers. */
+  setLabels(layers: LabelLayers) {
+    if (!this.labels.setLayers(layers)) return;
     this.invalidate();
     this.updateLabelDataset();
   }
@@ -2563,7 +2564,6 @@ export class Scene3D {
       }
       this.canvas.dataset.branchedTrees = String(this.crowns.branched);
     }
-    this.labels.setFamily(look?.labels ?? 'sans');
     if (this.night) {
       const lamps = look?.lamps;
       const pools = this.night.lampPools.material as MeshBasicMaterial;

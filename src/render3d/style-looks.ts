@@ -132,8 +132,6 @@ export interface Look {
   };
   /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
   lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
-  /** The face the 3D labels are set in; the app's sans when unset. */
-  labels?: 'sans' | 'serif';
   /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
   extras?: {
     /** Roof props (rooftops.ts). */
@@ -2306,7 +2304,6 @@ export const looks: Record<DrawnStyle, Look> = {
     lots: 'road',
     smoothFacades: true,
     seeded: true,
-    labels: 'serif',
     lamps: { poolScale: 1.3, poolGlow: 1.2, haloGlow: 1.4 },
     extras: {
       roofs: true,

@@ -135,7 +135,11 @@ export interface LayerVisibility {
   rail: boolean;
   busStops: boolean;
   busLines: boolean;
-  labels: boolean;
+  /** The label layers (src/render/labels.ts `labelLayers`), one kind of feature each. */
+  roadNames: boolean;
+  placeNames: boolean;
+  stopNames: boolean;
+  stationNames: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
   parkingStalls: boolean;
@@ -170,7 +174,10 @@ export const defaultLayers: LayerVisibility = {
   rail: true,
   busStops: true,
   busLines: false,
-  labels: true,
+  roadNames: true,
+  placeNames: true,
+  stopNames: true,
+  stationNames: true,
   overheadLines: true,
   buildingDetails: true,
   parkingStalls: true,

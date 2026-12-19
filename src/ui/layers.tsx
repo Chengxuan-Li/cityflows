@@ -15,7 +15,10 @@ const labels: Partial<Record<Layer, string>> = {
   basemap: 'Basemap',
   terrain: 'Terrain',
   context: 'Surroundings',
-  labels: 'Labels',
+  roadNames: 'Road names',
+  placeNames: 'Place names',
+  stopNames: 'Stop names',
+  stationNames: 'Station names',
   rail: 'Rail',
   busStops: 'Bus stops',
   busLines: 'Bus lines',
@@ -41,7 +44,7 @@ const labels: Partial<Record<Layer, string>> = {
   routes: 'Selected vehicle route',
 };
 
-/** TASK-531 (TASK-526 inventory): the Show page's six groups, most used first. Road speeds, queues
+/** TASK-531 (TASK-526 inventory): the Show page's groups, most used first; the label layers have their own. Road speeds, queues
  *  and parking occupancy are data views (Data); comparison road usage and disconnected roads sit
  *  with Compare and Validation (Develop). */
 const groups: { key: string; title: string; layers: Layer[] }[] = [
@@ -57,7 +60,12 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     title: 'Buildings and nature',
     layers: ['context', 'buildingDetails', 'terrain', 'trees', 'streetTrees', 'basemap'],
   },
-  { key: 'labels', title: 'Labels and places', layers: ['labels', 'connectors', 'places'] },
+  {
+    key: 'labels',
+    title: 'Labels',
+    layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames'],
+  },
+  { key: 'places', title: 'Places and entrances', layers: ['places', 'connectors'] },
   {
     key: 'roads',
     title: 'Road details',
@@ -105,6 +113,9 @@ function useAvailable(): (layer: Layer) => boolean {
     (key !== 'basemap' || Boolean(city?.geo)) &&
     (key !== 'context' || Boolean(city?.context)) &&
     (key !== 'rail' || Boolean(city?.rail)) &&
+    (key !== 'stopNames' || Object.keys(city?.rail?.tramStops ?? {}).length > 0) &&
+    (key !== 'stationNames' ||
+      Object.values(city?.places ?? {}).some(({ kind }) => kind === 'station')) &&
     (key !== 'busStops' || Boolean(session?.compiled.transit)) &&
     // TASK-534: the bus lines belong to the Bus lines feature, which the public site hides.
     (key !== 'busLines' || (featureEnabled('busLines') && !view3d && Boolean(hasBusLines))) &&
@@ -136,7 +147,7 @@ export function LayerCheck({ layer, label }: { layer: Layer; label?: string }) {
   );
 }
 
-/** The Show page: what the map draws, in six groups, each with a switch for all of its layers. */
+/** The Show page: what the map draws, in groups, each with a switch for all of its layers. */
 export function ShowPage() {
   const layers = useAppStore((state) => state.layers);
   const expanded = useAppStore((state) => state.expanded);

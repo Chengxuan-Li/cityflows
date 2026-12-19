@@ -5,6 +5,7 @@ import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
 import { MotionClock } from '../render/motion-clock';
+import { labelLayersOf } from '../render/labels';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
 import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
@@ -1198,7 +1199,7 @@ export function MapView() {
           three!.setSelection(selection);
           three!.setBelowGround(getState().belowGround);
           three!.setPlaces(layers.places);
-          three!.setLabels(layers.labels);
+          three!.setLabels(labelLayersOf(layers));
           three!.setParkingVisible(layers.parkingOccupancy);
           three!.setColourVehiclesByClass(layers.vehicleClasses);
           three!.setSurroundings(layers.context, getState().buildings);

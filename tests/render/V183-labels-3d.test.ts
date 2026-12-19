@@ -253,7 +253,7 @@ unitTest(
 );
 
 unitTest(
-  'V183 3D labels place once the camera settles, never while it is still, and hide with their layer',
+  'V183 3D labels place once the camera settles, never while it is still, and hide with their layers',
   async () => {
     const { compiled, city } = town();
     const atlas: LabelAtlas = {
@@ -309,16 +309,24 @@ unitTest(
       });
     }
     expect(k).toBe(labels.counts.glyphs);
-    // The Labels layer hides them and shows them again as they were.
+    // The label layers hide them and show them again as they were.
+    const all = { roadNames: true, placeNames: true, stopNames: true, stationNames: true };
+    const none = { roadNames: false, placeNames: false, stopNames: false, stationNames: false };
     const shown = labels.labels;
-    expect(labels.setVisible(false)).toBe(true);
+    expect(labels.setLayers(none)).toBe(true);
     expect(labels.group.visible).toBe(false);
     expect(labels.counts).toEqual({ street: 0, station: 0, stop: 0, place: 0, glyphs: 0 });
     expect(labels.labels).toEqual([]);
     expect(labels.update(moved, 5000)).toBe(false);
-    expect(labels.setVisible(true)).toBe(true);
+    expect(labels.setLayers(all)).toBe(true);
+    expect(labels.setLayers(all)).toBe(false);
     expect(labels.group.visible).toBe(true);
     expect(labels.labels).toBe(shown);
+    // Each layer holds one kind: without road names the next placement has no street.
+    expect(labels.setLayers({ ...all, roadNames: false })).toBe(true);
+    expect(labels.update(orbit, 6000, true)).toBe(true);
+    expect(labels.labels.some((p) => p.label.candidate.kind === 'street')).toBe(false);
+    expect(labels.counts.street).toBe(0);
     labels.destroy();
   },
 );
