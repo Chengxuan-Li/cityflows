@@ -1,12 +1,13 @@
 import type { City, Node, NodeId, Road, RoadId } from '../schema';
 import {
+  compile,
   compileNetwork,
   compileOrder,
   finishCompile,
   type CompiledNetwork,
   type CompileOptions,
 } from './compile';
-import { junctionCorners, nodeExtras } from './junctions';
+import { junctionCorners, nodeExtras, restoreNodeExtras } from './junctions';
 import type {
   CLane,
   CMovement,
@@ -557,4 +558,101 @@ export function fitHalos(
     }
   }
   return halo;
+}
+
+/**
+ * Traffic cells, phase 5 (docs/decisions/2026-12-17-traffic-cells.md, 4.8): a city compiled edit
+ * after edit, each edit recompiling only the cells it touches. An edit that keeps every node and
+ * road (by id, in compiled order), each road's lanes and each node's movements as many, keeps the
+ * plan's numbering: the cells whose halo holds a node it changed, or an end of a road it changed,
+ * are compiled again and every other cell's network is taken as it was. An edit of a lot, the walk
+ * links, the junction groups' set or the city's metadata, or one that adds or removes a node or a
+ * road, or changes how many lanes or movements one has, compiles the whole city (`compile`), and
+ * so does every edit after it: the plan's numbers no longer hold. `finishCompile` writes into the
+ * networks it joins, so each compile joins copies of the cells' networks (`receiveCell`).
+ */
+export function createCellRecompiler(city: City, plan: CellPlan, options: CompileOptions = {}) {
+  let context: CellContext | null = cellContext(city, plan, options);
+  const halos = Array.from({ length: plan.count }, (_, c) => haloNodes(context!, c, plan.halo[c]!));
+  let parts = Array.from({ length: plan.count }, (_, c) => {
+    const network = compileCell(context!, c);
+    return { network, extras: network.nodes.map(nodeExtras) };
+  });
+  let current = city;
+
+  /** The cells `next` changes, or null where its numbering differs from the plan's. */
+  function touched(next: City): number[] | null {
+    const same = <T>(a: Record<string, T> | undefined, b: Record<string, T> | undefined) => {
+      const keys = Object.keys(a ?? {});
+      return keys.length === Object.keys(b ?? {}).length && keys.every((k) => a![k] === b?.[k]);
+    };
+    const lots = (c: City) =>
+      Object.fromEntries(Object.entries(c.parking ?? {}).filter(([, f]) => f.kind === 'lot'));
+    if (
+      next.drivingSide !== current.drivingSide ||
+      next.walk?.links !== current.walk?.links ||
+      !same(lots(next), lots(current)) ||
+      Object.keys(next.junctionGroups ?? {}).join() !==
+        Object.keys(current.junctionGroups ?? {}).join()
+    )
+      return null;
+    const order = compileOrder(next);
+    const { nodes, roads, nodeIndex } = context!;
+    if (
+      order.nodes.length !== nodes.length ||
+      order.roads.length !== roads.length ||
+      order.nodes.some((node, n) => node.id !== nodes[n]!.id) ||
+      order.roads.some((road, r) => road.id !== roads[r]!.id)
+    )
+      return null;
+    const changed = new Set<number>();
+    order.nodes.forEach((node, n) => {
+      if (node !== nodes[n]) changed.add(n);
+    });
+    order.roads.forEach((road, r) => {
+      if (road === roads[r]) return;
+      changed.add(nodeIndex.get(road.from)!);
+      changed.add(nodeIndex.get(road.to)!);
+    });
+    for (const [id, group] of Object.entries(next.junctionGroups ?? {}))
+      if (group !== current.junctionGroups![id])
+        for (const node of [...group.nodes, ...current.junctionGroups![id]!.nodes])
+          changed.add(nodeIndex.get(node)!);
+    return halos.flatMap((halo, c) => ([...changed].some((n) => halo.has(n)) ? [c] : []));
+  }
+
+  return {
+    /** `next` compiled; `recompiled`: the cells compiled again, or null for the whole city. */
+    compile(next: City): { result: CompileResult; recompiled: number[] | null } {
+      const cells = context && touched(next);
+      if (cells) {
+        const nextContext = cellContext(next, plan, options);
+        try {
+          const fresh = cells.map((c) => {
+            const network = compileCell(nextContext, c);
+            return { network, extras: network.nodes.map(nodeExtras) };
+          });
+          parts = parts.map((part, c) => (cells.includes(c) ? fresh[cells.indexOf(c)]! : part));
+          context = nextContext;
+          current = next;
+          const copies = parts.map((part) => {
+            const { network, extras } = structuredClone(part);
+            network.nodes.forEach((node, i) => restoreNodeExtras(node, extras[i]!));
+            return network;
+          });
+          return {
+            result: finishCompile(next, joinCells(nextContext, copies), undefined, options),
+            recompiled: cells,
+          };
+        } catch (error) {
+          // A cell whose lanes or movements no longer number as the plan has them, or that does not
+          // compile: the whole compile numbers them, or says why.
+          if (!/^Cell \d+: /.test((error as Error).message)) throw error;
+        }
+      }
+      context = null;
+      current = next;
+      return { result: compile(next, undefined, options), recompiled: null };
+    },
+  };
 }

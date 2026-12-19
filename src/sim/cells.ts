@@ -1,6 +1,6 @@
 import { MinHeap } from '../geo/heap';
 import type { CompiledCity } from '../network';
-import { partitionCells } from '../network/cells';
+import { corridorRoads, partitionCells } from '../network/cells';
 import { detailTest, type DetailArea } from '../network/detail';
 import { roadBasis } from '../network/road-basis';
 import type { CellParams } from '../schema';
@@ -51,6 +51,8 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   queueDischarge: 0.8,
   exitBurstS: 60,
   dwellS: 60,
+  lookahead: 0,
+  parkingGuard: false,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
@@ -101,6 +103,8 @@ export interface CellTiers {
 export interface CellLayout {
   cellCount: number;
   cellOfRoad: Int32Array;
+  /** Each node's cell; a road's is its downstream node's (-1 on the corridor layer). */
+  cellOfNode: Int32Array;
   neighbours: readonly (readonly number[])[];
   laneM: Float64Array;
   byAirside: Uint8Array;
@@ -109,13 +113,56 @@ export interface CellLayout {
 export function cellLayout(compiled: CompiledCity, params: CellParams): CellLayout {
   const partition = partitionCells(roadBasis(compiled), { targetLaneKm: params.laneKm });
   const level = partition.levels[0]!;
-  const corridor = partition.corridor.slice();
+  return layoutOn(compiled, level.count, level.node, partition.corridor, params);
+}
+
+/** Traffic cells, phase 5: the layout of `next`, an edit of the city `layout` was made for, on the
+ * same cells. An edit never partitions the city again: the cell model's calibration, the overlay's
+ * tables and the tiers stand on the cells. A node keeps its cell; a node the edit adds takes the
+ * cell of the nearest node it kept. */
+export function extendLayout(
+  layout: CellLayout,
+  before: CompiledCity,
+  next: CompiledCity,
+  params: CellParams,
+): CellLayout {
+  const cellOfNode = new Int32Array(next.nodes.length).fill(-1);
+  const added: number[] = [];
+  for (const node of next.nodes) {
+    const old = before.index.node.get(node.id);
+    if (old === undefined) added.push(node.idx);
+    else cellOfNode[node.idx] = layout.cellOfNode[old]!;
+  }
+  const kept = next.nodes.filter((node) => cellOfNode[node.idx]! >= 0);
+  for (const n of added) {
+    const { x, y } = next.nodes[n]!.pos;
+    let best = Infinity;
+    for (const node of kept) {
+      const d = (node.pos.x - x) ** 2 + (node.pos.y - y) ** 2;
+      if (d < best) {
+        best = d;
+        cellOfNode[n] = cellOfNode[node.idx]!;
+      }
+    }
+  }
+  return layoutOn(next, layout.cellCount, cellOfNode, corridorRoads(next), params);
+}
+
+function layoutOn(
+  compiled: CompiledCity,
+  cellCount: number,
+  cellOfNode: Int32Array,
+  corridorOf: Uint8Array,
+  params: CellParams,
+): CellLayout {
+  const corridor = corridorOf.slice();
   // With `arterials`, primary roads join the corridor (they drive as queues outside the focus);
   // the cells stay as the partition drew them.
   if (params.arterials)
     for (const road of compiled.roads) if (road.roadClass === 'primary') corridor[road.idx] = 1;
-  const cellCount = level.count;
-  const cellOfRoad = Int32Array.from(level.road, (c, r) => (corridor[r] ? -1 : c));
+  const cellOfRoad = Int32Array.from(compiled.roads, (road) =>
+    corridor[road.idx] ? -1 : cellOfNode[road.to]!,
+  );
   const neighbours: Set<number>[] = Array.from({ length: cellCount }, () => new Set());
   for (const m of compiled.movements) {
     const a = cellOfRoad[compiled.lanes[m.fromLane]!.road]!;
@@ -147,6 +194,7 @@ export function cellLayout(compiled: CompiledCity, params: CellParams): CellLayo
   return {
     cellCount,
     cellOfRoad,
+    cellOfNode,
     neighbours: neighbours.map((set) => [...set].sort((x, y) => x - y)),
     laneM,
     byAirside,
@@ -202,10 +250,11 @@ function word(hash: number, value: number) {
 export function createCellModel(
   compiled: CompiledCity,
   vehicleCount: number,
-  tiers: CellTiers,
+  given: CellTiers,
   params: CellParams,
   calibration?: CellsCalibration,
 ) {
+  let tiers = given;
   const { cellCount } = tiers;
   if (
     calibration &&
@@ -216,8 +265,11 @@ export function createCellModel(
     throw new Error(
       `The cells' calibration is for ${calibration.cells} cells of ${calibration.laneKm} lane-km on ${calibration.roads} roads; this city has ${cellCount} on ${compiled.roads.length}`,
     );
-  const fullStorage = Float64Array.from(tiers.laneM, (m) => Math.max(1, m / MESO_SPACING_M));
-  const storage = Float64Array.from(fullStorage, (s) => Math.max(1, s * params.jamShare));
+  const storageOf = (laneM: Float64Array) => {
+    const full = Float64Array.from(laneM, (m) => Math.max(1, m / MESO_SPACING_M));
+    return [full, Float64Array.from(full, (s) => Math.max(1, s * params.jamShare))] as const;
+  };
+  let [fullStorage, storage] = storageOf(tiers.laneM);
   const generic = calibration?.generic ?? GENERIC_G;
   const tables = Array.from({ length: cellCount }, (_, c) => calibration?.g[c]);
   /** Records in each cell (those waiting at its exits too). */
@@ -253,8 +305,8 @@ export function createCellModel(
   const credit = new Map<number, number>();
   /** Each exit road's time in hand when its FIFO last emptied, and the exits' clock then (it
    * refills while nobody waits, up to `exitBurstS`). */
-  const bank = new Float64Array(compiled.roads.length).fill(Infinity);
-  const bankAtS = new Float64Array(compiled.roads.length);
+  let bank = new Float64Array(compiled.roads.length).fill(Infinity);
+  let bankAtS = new Float64Array(compiled.roads.length);
   let exitClockS = 0;
   const dischargeOf = new Float64Array(vehicleCount);
   const waitRoad = new Int32Array(vehicleCount).fill(-1);
@@ -262,14 +314,17 @@ export function createCellModel(
   /** Each road's time between two cars out of its cell while they queue at its end, and its
    * fitted discharge for the queue tier (veh/h; a cell's road times `queueDischarge`, a corridor
    * road's as fitted; 0 without one: the far field's queues keep their own). */
-  const exitS = new Float64Array(compiled.roads.length);
-  const dischargeVph = new Float64Array(compiled.roads.length);
+  let exitS = new Float64Array(compiled.roads.length);
+  let dischargeVph = new Float64Array(compiled.roads.length);
+  const [signalVph, otherVph] = calibration?.discharge?.generic ?? GENERIC_EXIT_VPH;
+  /** A road's time between two cars out by the generic rate a lane for the control at its end. */
+  const genericExitS = (city: CompiledCity, r: number) => {
+    const road = city.roads[r]!;
+    const control = city.nodes[road.to]?.control === 'signal' ? signalVph : otherVph;
+    return 3600 / (control * Math.max(1, road.lanes.length));
+  };
   {
-    const [signal, other] = calibration?.discharge?.generic ?? GENERIC_EXIT_VPH;
-    compiled.roads.forEach((road, r) => {
-      const control = compiled.nodes[road.to]?.control === 'signal' ? signal : other;
-      exitS[r] = 3600 / (control * Math.max(1, road.lanes.length));
-    });
+    for (let r = 0; r < exitS.length; r++) exitS[r] = genericExitS(compiled, r);
     const fitted = calibration?.discharge;
     fitted?.roads.forEach((r, i) => {
       exitS[r] = 3600 / fitted.vph[i]!;
@@ -321,9 +376,13 @@ export function createCellModel(
   }
 
   return {
-    tiers,
+    get tiers(): CellTiers {
+      return tiers;
+    },
     count: count as Readonly<Int32Array>,
-    storage: storage as Readonly<Float64Array>,
+    get storage(): Readonly<Float64Array> {
+      return storage;
+    },
     cell: cell as Readonly<Int32Array>,
     endStep: endStep as Readonly<Int32Array>,
     enteredS: enteredS as Readonly<Float64Array>,
@@ -333,7 +392,9 @@ export function createCellModel(
     waiting: waiting as Readonly<Uint8Array>,
     records: records as readonly number[],
     activeExits: active as readonly number[],
-    dischargeVph: dischargeVph as Readonly<Float64Array>,
+    get dischargeVph(): Readonly<Float64Array> {
+      return dischargeVph;
+    },
     g,
     room: (c: number) => count[c]! < storage[c]!,
     /** The cell clock's tick at `timeS`: each cell's rate from its records now, till `timeS +
@@ -467,6 +528,46 @@ export function createCellModel(
           bankAtS[road] = exitClockS;
         }
       }
+    },
+    /** Traffic cells, phase 5: the city was edited, `roads` each old road's index in `next` (-1:
+     * removed), and `next` stands on the same cells with the tiers `nextTiers`. The records stay as
+     * they are: the engine has taken back to the lanes every record whose way the edit changed, so
+     * none waits at or for a road it removed. The exits' FIFOs and the roads' rates move to the new
+     * indices (a new road at the generic rate), and each cell's storage follows its lane metres. */
+    patch(next: CompiledCity, roads: readonly number[], nextTiers: CellTiers) {
+      const n = next.roads.length;
+      const moved = <T extends Float64Array>(from: Float64Array, to: T): T => {
+        roads.forEach((r, old) => {
+          if (r >= 0) to[r] = from[old]!;
+        });
+        return to;
+      };
+      const at = (road: number) => {
+        const r = roads[road]!;
+        if (r < 0) throw new Error(`A record waits at road ${road}, which the edit removed`);
+        return r;
+      };
+      exitS = moved(
+        exitS,
+        Float64Array.from({ length: n }, (_, r) => genericExitS(next, r) / params.exitShare),
+      );
+      dischargeVph = moved(dischargeVph, new Float64Array(n));
+      bank = moved(bank, new Float64Array(n).fill(Infinity));
+      bankAtS = moved(bankAtS, new Float64Array(n));
+      const queues = [...exits];
+      exits.clear();
+      for (const [road, queue] of queues) exits.set(at(road), queue);
+      const credits = [...credit];
+      credit.clear();
+      for (const [road, value] of credits) credit.set(at(road), value);
+      active.splice(0, active.length, ...[...exits.keys()].sort((a, b) => a - b));
+      for (const id of records)
+        if (waiting[id]) {
+          waitRoad[id] = at(waitRoad[id]!);
+          waitNext[id] = at(waitNext[id]!);
+        }
+      tiers = nextTiers;
+      [fullStorage, storage] = storageOf(tiers.laneM);
     },
     hash(hash: number) {
       let h = hash;

@@ -3746,10 +3746,12 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   new focus and the focuses set in the last `CellParams.dwellS` (default 60 simulated seconds), so a
   cell the focus leaves keeps its finer tier that long; null puts every cell in the focus. A record
   of a cell leaving the cell tier goes back to its road at once, at its route step and as far along
-  as the free-flow time it has gone there (at the road's end, standing, when due at its exit): into
-  the road's queue where the car drives it queued, else onto a lane of it with room (none: it stays
-  a record and is tried again each step). A car on
-  the lanes or in a queue keeps its road and takes the next road's tier at its end. No car, trip,
+  as the free-flow time it has gone there (at the road's end, standing, when in its exit's FIFO or
+  past its due time, those in FIFO order): into the road's queue where the car drives it queued,
+  else onto a lane of it with room (none: it stays a record and is tried again each step). A car on
+  the lanes or in a queue keeps its road and takes the next road's tier at its end. With
+  `CellParams.lookahead` k > 0 (default 0) a move no longer than the focus is wide (a pan) also
+  puts the focus moved on by k times that move in the union for `dwellS`. No car, trip,
   person or parking space changes across a change of tier.
 - `warmUp(untilS, progress?)` runs to `untilS` with no cell micro (the corridor as queues, every
   cell at the cell tier, a trip's first and last roads in the lanes), then turns the focus's cells
@@ -3759,7 +3761,25 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   `{ type: 'warmProgress'; timeS }` events every simulated minute.
 - `probe()` (benches and tests, read only) also gives each car's queue road and record cell and how
   many lane or movement lists hold it; `cellCounts()` the tier changes and hand-backs.
-- `patch` throws with cells (edits are phase 5).
+- Phase 5: `patch` works with cells. The run's cells carry over: a node keeps its cell by id, a new
+  node takes the cell of the nearest kept node (`extendLayout`; `CellLayout.cellOfNode`), roads
+  take their downstream node's cell as at load, the corridor is worked out again; the overlay router
+  takes that partition for the new city (`RouteProvider.adoptCells`; its tables are built once for
+  it); the tiers are worked out again for the focus; the cell model keeps its records, exits,
+  FIFOs and fitted discharges by road id (`CellModel.patch`), a new road's exit starting generic.
+  A record whose way ahead the edit touches (a road removed, changed or its access changed, a
+  movement or its target lane removed, its destination connector removed or moved) goes back to
+  its road at once, onto a lane with room or, with none, at its place on the lane regardless
+  (`cellCounts().editHandBacks`, `editForced`), and then reroutes or is stranded as a car on
+  the lanes is; a record of a cell that leaves the cell tier goes back as on a focus change. Cars,
+  trips, persons and parking are conserved across a patch as across a change of tier. Edits
+  that add or remove places still need a restart. `createCellRecompiler(city, plan, options)`
+  (`src/network/cell-compile.ts`, benches and tests) compiles an edit by recompiling only the cells
+  whose halo holds a changed node and joining them with the kept ones (deep-equal to the whole
+  compile), or whole where the edit adds or removes nodes or roads or changes what every cell reads;
+  the editor still compiles whole.
+  `CellParams.parkingGuard` (default false) puts the cells' guard on a car re-choosing parking en
+  route (it gives up after 8 facilities without a route and keeps its target) on without cells too.
 
 ## 9. Demand
 

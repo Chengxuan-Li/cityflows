@@ -39,6 +39,14 @@ export interface CellParams {
    * seconds (the tiers are those of the union of the focuses set in that time), so a camera that
    * moves back and forth does not hand the same cars over and back. */
   dwellS: number;
+  /** Traffic cells, phase 3b: the cells of the focus moved on again by this multiple of the
+   * camera's last move (one no longer than the focus is wide: a pan, not a jump) turn micro too,
+   * for `dwellS`, so the jam is built where a panning camera arrives. 0: none. */
+  lookahead: number;
+  /** Traffic cells, phase 5: the guard on a car re-choosing parking en route (it gives up after 8
+   * facilities without a route and keeps its target) also without cells, where the default engine
+   * can stall when a cell's parking fills (phase 1's 07:57). Always on with cells; off by default. */
+  parkingGuard: boolean;
 }
 
 export interface SimParams {
