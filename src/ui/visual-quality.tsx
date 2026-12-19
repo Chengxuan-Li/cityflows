@@ -131,7 +131,6 @@ const styleLabels: Record<MapStyle, string> = {
   model: 'Model city',
   lowpoly: 'Low poly',
   cartoon: 'Cartoon',
-  white: 'White model',
 };
 const toneLabels: Record<ToneMapping, string> = {
   off: 'Off',
@@ -416,6 +415,13 @@ export function LookPage() {
           value={visual.style}
           disabled={!view3d}
           onChange={(style) => update({ style })}
+        />
+        {/* Plan v2 step 6: any style drawn all white, for the data overlays to colour. */}
+        <Switch
+          label="All white"
+          checked={visual.allWhite}
+          disabled={!view3d}
+          onChange={(event) => update({ allWhite: event.currentTarget.checked })}
         />
       </Block>
       <Block label="Quality">

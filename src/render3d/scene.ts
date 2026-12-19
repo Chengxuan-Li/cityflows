@@ -71,7 +71,8 @@ import {
   foliageSeason,
   lampColors,
   lightPlace,
-  type MapStyle,
+  drawnStyle,
+  type DrawnMapStyle,
   type Season,
   lightKey,
   mixWeights,
@@ -180,7 +181,7 @@ import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
-function styleExtras(style: MapStyle) {
+function styleExtras(style: DrawnMapStyle) {
   const extras = style === 'standard' ? undefined : looks[style].extras;
   return !!extras && (extras.roofs || extras.plants);
 }
@@ -450,7 +451,7 @@ export class Scene3D {
         waterPlants: ReturnType<typeof buildWaterPlants> | undefined;
         centre: Vec2;
         season: string;
-        style: MapStyle;
+        style: DrawnMapStyle;
         /** The tree look the groves were built in. */
         treeLook: string;
       }
@@ -1163,13 +1164,14 @@ export class Scene3D {
       cover: this.weather.clouds?.cover ?? 0,
       wet: !!this.weather.precipitation,
     };
-    if (settings.style !== this.styles.selected) this.selectStyle();
+    this.styles.setAllWhite(settings.allWhite);
+    if (drawnStyle(settings) !== this.styles.selected) this.selectStyle();
   }
 
   /** Switches to the visual settings' style once its programs are compiled; until then the scene
    * draws in the style before (docs/decisions/2026-12-08-map-styles.md). */
   private selectStyle() {
-    const style = this.visual.style;
+    const style = drawnStyle(this.visual);
     if (styleExtras(style)) this.updateStyleExtras(true);
     void this.styles.select(style, this.scene, this.styleParts()).then(() => {
       this.canvas.dataset.style = this.styles.style;
@@ -1181,7 +1183,7 @@ export class Scene3D {
   /** Resolves once `style` (by default the chosen one) draws; the capture tool waits for it
    * before the app's next frame has passed the visual settings on. */
   whenStyled(style = this.visual.style) {
-    if (style !== this.styles.selected) {
+    if (drawnStyle({ ...this.visual, style }) !== this.styles.selected) {
       this.visual = { ...this.visual, style };
       this.selectStyle();
     }

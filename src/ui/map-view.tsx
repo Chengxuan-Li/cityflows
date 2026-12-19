@@ -481,14 +481,14 @@ export function MapView() {
     let scene: Scene | undefined;
     let three: Scene3D | undefined;
     let animation = 0;
-    // The viewer's settings in the white model, made once per settings object (setVisual compares
+    // The viewer's settings drawn all white, made once per settings object (setVisual compares
     // them by identity).
     let whiteFor: VisualSettings | null = null,
       white: VisualSettings | null = null;
     const whiteModel = (settings: VisualSettings) => {
       if (whiteFor !== settings) {
         whiteFor = settings;
-        white = { ...settings, style: 'white' };
+        white = { ...settings, allWhite: true };
       }
       return white!;
     };

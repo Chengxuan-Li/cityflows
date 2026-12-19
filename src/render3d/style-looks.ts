@@ -14,7 +14,8 @@ import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 //
 // A new style: an id in `MapStyle`, an entry in `looks`, a label in the Visual quality panel.
 
-export type DrawnStyle = Exclude<MapStyle, 'standard'>;
+/** The drawn styles, and the white model Standard draws in while All white is on. */
+export type DrawnStyle = Exclude<MapStyle, 'standard'> | 'white';
 
 export const element = {
   other: 1,
@@ -185,6 +186,8 @@ uniform float styleHdr;
 // The model city's building colours (the viewer's): saturation times styleBuildingSat, hue turned
 // by styleBuildingHue radians about the grey axis, at the same luminance.
 uniform float styleBuildingSat, styleBuildingHue;
+// Plan v2 step 6: 1 while the city draws all white (whiteTone), in whichever style.
+uniform float styleWhite;
 vec3 cfHueSat(vec3 c, float sat, float hue) {
   float y = dot(c, vec3(0.299, 0.587, 0.114));
   vec2 iq = vec2(dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
@@ -2497,6 +2500,27 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   return { before, after };
 }
 
+/** Plan v2 step 6 (owner, 2026-12-19): All white, a switch over every style rather than a style
+ * of its own. Each element's base colour goes to its tone here, before the style shades it, so
+ * each style keeps its own light, outlines and frame; vehicles, people and aircraft keep theirs.
+ * The tones are the white model's (`looks.white`), which Standard draws in while it is on. */
+export const whiteTone: Partial<Record<Element, number>> = {
+  other: 0xf4f4f2,
+  ground: 0xf1f1ee,
+  surroundings: 0xf1f1ee,
+  place: 0xf1f1ee,
+  road: 0xdedfdc,
+  airside: 0xdedfdc,
+  walk: 0xe8e8e5,
+  marking: 0xffffff,
+  deck: 0xe4e4e1,
+  rail: 0xe4e4e1,
+  building: 0xfbfbf9,
+  tree: 0xe9ebe5,
+  furniture: 0xeeeeec,
+  water: 0xfafbfc,
+};
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
 export function fragmentTail(style: DrawnStyle, part: Part) {
   const look = looks[style];
@@ -2539,8 +2563,10 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     vec3 col;
     ${
       water
-        ? water(p, part)
+        ? `${water(p, part)}
+    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
         : `${base}
+    ${whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
     ${weather?.before ?? ''}
     ${look.shade(p, part)}
     ${look.night(p, part)}

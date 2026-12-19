@@ -36,7 +36,7 @@ import {
   UnsignedInt248Type,
   type WebGLRenderer,
 } from 'three';
-import { nightDepth, type MapStyle, type SceneLight } from '../render/lighting';
+import { nightDepth, type DrawnMapStyle, type SceneLight } from '../render/lighting';
 import {
   filmicGrain,
   filmicLook,
@@ -467,6 +467,10 @@ export class StylePass {
     this.clouds.cloudSlab.value.set(clouds?.base ?? 0, clouds?.top ?? 0, clouds ? 1 : 0);
   }
   /** The model city's building colours: saturation as a factor, hue turned in degrees. */
+  /** Plan v2 step 6: whether the city draws all white (style-looks.ts `whiteTone`). */
+  setAllWhite(on: boolean) {
+    this.uniforms.styleWhite.value = on ? 1 : 0;
+  }
   setBuildingColour(saturation: number, hueDegrees: number) {
     this.uniforms.styleBuildingSat.value = saturation;
     this.uniforms.styleBuildingHue.value = (hueDegrees * Math.PI) / 180;
@@ -496,8 +500,8 @@ export class StylePass {
   }
   /** The model city's ambient occlusion and bloom, made when first wanted. */
   private frameFx?: { quad: Quad; occlusion: Occlusion; bloom: Bloom };
-  private wanted: MapStyle = 'standard';
-  private shown: MapStyle = 'standard';
+  private wanted: DrawnMapStyle = 'standard';
+  private shown: DrawnMapStyle = 'standard';
   private ready: Promise<void> = Promise.resolve();
   private readonly uniforms = {
     styleSun: { value: 1 },
@@ -515,6 +519,7 @@ export class StylePass {
     styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
     styleBuildingSat: { value: 1 },
     styleBuildingHue: { value: 0 },
+    styleWhite: { value: 0 },
     styleSunColour: { value: new Vector3(1, 1, 1) },
     styleSkyFill: { value: new Vector3(1, 1, 1) },
     styleHdr: { value: 0 },
@@ -591,7 +596,7 @@ export class StylePass {
 
   /** Draws in `style` once its programs are compiled, in the background (`compileAsync`); the
    * scene draws in the style before until then. Resolves when `style` draws. */
-  select(style: MapStyle, scene: Scene, parts: StyleParts) {
+  select(style: DrawnMapStyle, scene: Scene, parts: StyleParts) {
     if (style === this.wanted) return this.ready;
     this.wanted = style;
     if (style === 'standard') {
