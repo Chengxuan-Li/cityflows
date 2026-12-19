@@ -53,6 +53,8 @@ const effects = {
   precipitation: true,
   seasonalTrees: true,
   surfaceWeather: true,
+  // TASK-521: floodlit churches, on from Balanced.
+  churchLights: true,
 };
 const high = {
   shadows: true,
@@ -86,6 +88,7 @@ const before = {
     precipitation: false,
     seasonalTrees: false,
     surfaceWeather: false,
+    churchLights: false,
   },
   balanced: {
     shadows: true,
