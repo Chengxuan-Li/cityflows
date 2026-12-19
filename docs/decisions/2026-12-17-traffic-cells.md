@@ -1075,3 +1075,193 @@ the edit) and before any micro run, the end moved to 10:00: by 09:00 only 64 of 
 had arrived (the place lets about 830 cars an hour onto the street, and the first arrive 40 minutes
 after they leave), so the arrival curve would have held almost nothing of the edit. Nothing else
 changed.
+
+The micro reference runs with `CellParams.parkingGuard` on (15.2, 15.4), decided after the first micro
+edit run stalled at 08:09 and before any micro run with the edit had finished; the rule is unchanged.
+
+### 15.2 What changed
+
+Commits on `claude/traffic-cells-p5`: 5dbf7c0e (patch with cells), f8846722 (compile by cell on an
+edit), 0b5794f8 (typecheck; the pan test's `tsc -b` error was there at cce79ffd already), 1e073377,
+030c46a1, 093cc808, 5d1d96d7 (the benches), 37cd4f3c (the end at 10:00), 809e3b72 (the parking guard
+in micro), 4ccaf9ba (architecture), and this note.
+
+- **`patch` with cells** (`src/sim/engine.ts`, `src/sim/cells.ts`). It no longer throws. The run's
+  cells carry over: a node keeps its cell by id, a new node takes the cell of the nearest kept node
+  (`extendLayout`, `CellLayout.cellOfNode`), a road its downstream node's cell; the corridor is
+  worked out again. The overlay router takes that partition for the new city
+  (`RouteProvider.adoptCells`); its tables are built once for the new city, not carried over cell by
+  cell (phase 1: 22 ms for the cars, 96 ms for all five layouts on the region). The tiers are worked
+  out again for the focus. The cell model moves its exits' FIFOs, credits, banks and fitted
+  discharges to the new road numbers by id (`CellModel.patch`); a new road's exit starts generic.
+  A record whose way ahead the edit touches (a road on it removed, changed or its access changed, a
+  movement or target lane removed, its destination connector removed or moved) goes back to its road
+  at once: onto a lane with room or, with none, at its place on the lane regardless
+  (`cellCounts().editHandBacks`, `editForced`; no run needed the second). Then it reroutes, or is
+  stranded, as a car on the lanes is. A record of a cell that leaves the cell tier goes back as on a
+  focus change. The far field's queues are built again on the new city with the new tiers.
+- **Compile by cell on an edit** (`createCellRecompiler`, `src/network/cell-compile.ts`). It keeps
+  each cell's compiled network and, on an edit, recompiles the cells whose halo holds a changed node
+  (a node object changed, both ends of a changed road, the nodes of a changed junction group), joins
+  them with the kept ones and runs the global steps. It equals the whole compile (deep-equal on the
+  town in the test; `firstDifference` none on the region, 15.5). An edit that adds or removes nodes
+  or roads (every index after it moves), or changes the walk links, the lots, the junction groups'
+  keys or the driving side, compiles whole, as does a cell that fails or whose counts change.
+  Benches and tests only: the editor still compiles whole (15.8).
+- **`CellParams.parkingGuard`** (default false): the cells' guard on re-choosing parking en route
+  (8 facilities without a route, then the car keeps its target) without cells too. The default
+  engine (`farField: 'micro'`) is unchanged.
+- Tests: `tests/sim/traffic-cells-edit.test.ts` (the town with cells on: a road deleted under a
+  record that other records have ahead, and a road closed ahead of a record; the records go back,
+  routes move off the road, cars and trips are conserved, then 12,000 and 6,000 steps on) and
+  `tests/network/traffic-cells-recompile.test.ts` (a closure recompiles 4 of the town's 25 cells and
+  equals the whole compile; a deleted road compiles whole).
+
+### 15.3 Conservation
+
+A census across every patch (each car's state before and after, the trip counts, each car held by
+one tier at most and none held off the road), then each car held once every simulated minute to the
+end:
+
+| run | records before / after | records sent back | forced | cars otherwise changed | stranded | trips before = after | held twice; minute checks failed |
+|---|---|---|---|---|---|---|---|
+| cells, street, seed 1 | 1,417 / 1,407 | 10 | 0 | 0 | 0 | 92,106 = 92,106 | 0; 0 |
+| cells, street, seed 2 | 1,387 / 1,380 | 7 | 0 | 0 | 0 | 92,006 = 92,006 | 0; 0 |
+| cells, street, seed 3 | 1,462 / 1,450 | 12 | 0 | 0 | 0 | 91,948 = 91,948 | 0; 0 |
+| micro, street, seeds 1 to 3 | | | | 0 | 0 | 92,122, 92,020, 91,972 (each =) | 0; 0 |
+| cells, close r:34791 | 2,456 / 2,304 | 152 | 0 | 0 | 14 | 88,614 = 88,614 | 0; 0 |
+| cells, close r:231 | 2,456 / 2,341 | 115 | 0 | 0 | 173 | 88,614 = 88,614 | 0; 0 |
+| micro, close r:34791 | | | | 0 | 9 | 88,656 = 88,656 | 0; 0 |
+| micro, close r:231 | | | | 0 | 108 | 88,656 = 88,656 | 0; 0 |
+
+The stranded cars fail `destination_unreachable` at the patch, in both tiers: cars with no legal way
+to their destination once the road is closed (the default engine's rule, `road-access-patch.test.ts`).
+No car is lost and none is held twice.
+
+### 15.4 The propagation scenario
+
+**Pick** (`--pick`): demand cell 82, a micro cell of O where 1,807 car trips end 07:00 to 09:00 (the
+next has 1,263), 7 places with 9,024 jobs. Source cell 44, a cell-tier cell 10 cells away (5
+candidates), the place p:57176 (3,519 residents). The street runs from n:22699 to n:47261, 527 m.
+Between them the cells 44 87 85 86 91 70 72 80 79 78 82: four in the cell tier, one queue, then
+micro.
+
+**The micro reference stalls without the guard.** The first micro run with the edit (seed 1, the
+default engine) slowed at 08:09 to a simulated minute in 12 minutes of wall. A profile: all of it in
+`prepareTravel`'s re-choice of parking en route, a route to every facility, nearly all failing:
+phase 1's 07:57 stall, here where the demand cell's parking fills. With cells the guard is always
+on, so the reference runs with `parkingGuard`. Without the edit the guard changes nothing (seed 1
+completes 41,252 trips with it and without).
+
+**The new trips.** The place lets about 800 cars an hour onto its street in both tiers (1,977 to 2,030
+of the 2,500 have left by 10:00); the rest wait at the origin.
+
+| | seed | first arrival | 50th | 200th | arrived by 10:00 | change in arrivals at the demand cell 07:30 to 10:00 | lag (min after 07:30) |
+|---|---|---|---|---|---|---|---|
+| micro | 1 | 08:05 | 08:40 | 09:20 | 498 | 355 | 106.5 |
+| micro | 2 | 08:00 | 08:35 | 09:20 | 437 | 191 | 139.1 |
+| micro | 3 | 08:10 | 08:40 | 09:25 | 458 | 310 | 128.8 |
+| cells | 1 | 08:10 | 08:50 | 09:35 | 420 | 224 | 141.3 |
+| cells | 2 | 08:15 | 08:55 | 09:25 | 496 | 250 | 118.3 |
+| cells | 3 | 08:15 | 08:55 | 09:35 | 444 | 236 | 141.2 |
+
+**The pass rule** (`bench/cells-propagation-pass.ts`; 63 roads on the way, 1,920 measures):
+
+| | seed 1 | seed 2 | seed 3 |
+|---|---|---|---|
+| micro, share of measures inside the other two's band | 45.7 % | 48.8 % | 48.3 % |
+| cells, share inside the micro band (floor 45.7 %) | 63.0 % | 63.0 % | 62.9 % |
+| cells, arrivals change (band 174.6 to 371.4, tolerance 114.5) | 224 | 250 | 236 |
+| cells, new trips arrived (band 430.9 to 504.1, tolerance 37.9) | 420 | 496 | 444 |
+| cells, lag (band 103.2 to 142.3, tolerance 21.3) | 141.3 | 118.3 | 141.2 |
+| result | pass | pass | pass |
+
+**The scenario passes.** The rule is weak here: the reference seeds agree on fewer than half of the
+measures (the floor is 45.7 %), and the change in arrivals at the demand cell, about 450 new arrivals
+against some 1,700 arrivals of the demand there, moves by 190 to 355 from seed to seed. Two things the
+rule does not catch, in all three seeds:
+
+- **The new cars come late with cells.** Their first arrival is 5 to 15 minutes later, the 50th 15
+  minutes later (08:50 to 08:55 against 08:35 to 08:40), the 200th 5 to 15 minutes later.
+- **The wave on the way is late, then too strong.** The edit's change in passes summed over the 63
+  roads, by hour from 07:30:
+
+  | | 07:30 to 08:30 | 08:30 to 09:30 | 09:30 to 10:00 | in all |
+  |---|---|---|---|---|
+  | micro, seeds 1 to 3 | 3,635, 3,921, 3,621 | 8,717, 10,618, 9,915 | 6,753, 6,116, 6,547 | 19,105, 20,655, 20,083 |
+  | cells, seeds 1 to 3 | 2,430, 2,670, 2,567 | 13,355, 11,789, 12,708 | 6,005, 5,361, 5,532 | 21,790, 19,820, 20,807 |
+
+  About as many pass in all, a third fewer in the first hour and a quarter more in the second. The
+  likely cause, not traced here: the cell tier holds the new cars in the source cell and the three
+  cell-tier cells after it longer at first (its delay `g` and its exits' discharge under a load
+  they were not fitted for), then lets them go together.
+
+### 15.5 Closures (cells on, 07:45, to 08:15)
+
+At 07:45 (`--close cell`) the cell-tier road the most records have ahead, r:34791 (secondary, cell 39),
+and (`--close corridor`) the corridor road the most cars have ahead, r:231 (motorway), are closed to all
+traffic; the micro reference closes the same roads (`--road`).
+
+| run | compile whole / by cell (cells recompiled) | equal to whole | cars with it ahead: before, at the patch, a minute on | rerouted | records sent back | stranded | patch |
+|---|---|---|---|---|---|---|---|
+| cells, r:34791 | 44.3 / 39.4 s (39, 40) | yes | 187 (150 records), 1, 0 | 188 | 152 | 14 | 17.6 s |
+| micro, r:34791 | 50.7 / 44.1 s (39, 40) | yes | 219, 9, 0 | 221 | | 9 | 17.1 s |
+| cells, r:231 | 44.8 / 39.2 s (18) | yes | 519 (115 records), 2, 0 | 524 | 115 | 173 | 18.1 s |
+| micro, r:231 | 50.3 / 44.1 s (18) | yes | 398, 13, 0 | 404 | | 108 | 19.0 s |
+
+No route has the closed road ahead from a minute after the patch to the end, in either tier. The
+recompiler's first build (every cell compiled and kept) takes 15 to 19 s; a recompile of one or two
+cells 39 to 44 s against 44 to 51 s for the whole compile: the global steps (zones, parking, walk,
+rail) are most of it, as phase 4 found. It pays only once the parking steps are split by facility or
+cell.
+
+### 15.6 Wall times
+
+- The patch: with cells 7.5 to 8.2 s (the street), 17.6 to 18.1 s (the closures); without, 7.3 to
+  9.5 s and 17.1 to 19.0 s.
+- The street's edit cost 334 to 457 s in the benches, before the run: building its patch about 270 s
+  (a profile: transit's `compileWays`, under the topology command's `relocateConnectors`, compiles
+  the whole city twice), the compile of the result the rest (a probe: the whole region compiles in
+  43 to 51 s, opened, with the street or with a closure). A closure costs the compile alone.
+- Runs to 10:00: cells 603 to 685 s without the edit, 766 to 844 s with it; micro with the guard 3,551
+  to 4,045 s and 4,714 to 5,723 s. Two runs at once each time.
+
+### 15.7 Checks
+
+- The six hash places, before the first engine change and at 4ccaf9ba: identical (luebeck 3268268084
+  3127079114 2520027330, zurich-airport 3825956182 574121798 101610826, luebeck-region-w3-3 3039093619
+  3730198594 1577676703, luebeck-region-w1-2 1875853240 1728746860 3580040305, sindelfingen 2544125182
+  3719994331 4201239095, munich 1147492675 1268507508 4002456265).
+- `npm run check` at 4ccaf9ba: typecheck, lint and format pass; tests 3,397 passed, 2 failed (T523
+  grid5x5 and town, the known two), 5 skipped; `npm run build` passes.
+- The page (test-mode build on port 5330, headless Chromium; the region opened with `?cells` at
+  07:00 in 43 s, playing; then a residential road 4 km out closed through `window.cityflows.commit`):
+  the commit did not come back within 10 to 15 minutes in four of five tries, two with `?cells` and
+  two without. The page's main thread answered no call for minutes at a time (without cells the
+  city's version had moved to 1 about 100 s after the commit, then the thread blocked again) and the
+  engine answered nothing. In the fifth try (with cells) the commit came back in 115 s, then the
+  engine answered no call for 2.5 minutes before the try was stopped. No page error, no crash. The page's edit path on
+  the region (the editor's whole compile on the main thread and what follows it) blocks the same
+  way with the cells off, so the pass could not show the clock running after an edit; the engine
+  side of the same kind of edit runs in the benches (15.3 to 15.5).
+
+### 15.8 For the lead and the owner
+
+1. **The propagation result.** The cells pass the rule written in 15.1, but the rule separates
+   little here (the reference seeds agree on fewer than half of the measures), and in all three seeds
+   the new cars arrive 10 to 15 minutes late and the wave on the way comes late, then too strong
+   (15.4). Accept, or ask for a fix first (the cell tier's delay and exits under a load they were
+   not fitted for) and a rule on the new trips' own arrival curve.
+2. **The parking guard in the default engine.** Without it the default engine stalls where a cell's
+   parking fills (phase 1's 07:57, here 08:09 with the edit). `parkingGuard` puts it on in micro;
+   making it the default changes the hash places' baseline.
+3. **Edits on the page.** On the region an edit holds the page's main thread for minutes, cells on or
+   off (15.7), and a topology edit's command compiles the whole city twice on its own (15.6). Edits
+   with cells on cannot be shown on the page before that is moved off the main thread or cut down.
+4. **The compile by cell is not wired into the editor or the page.** It needs each cell's compiled
+   network kept (memory) or a compile of every cell on the first edit, and it gains little (39 to 44
+   s against 44 to 51 s) until the parking steps are split by facility or by cell (phase 4).
+5. **New demand mid-run.** The engine cannot add places or trips in any tier (a patch that adds a
+   place throws; vehicles are allocated at load), so a new development is an edit plus a restart.
+   The scenario put its trips in the load's list, leaving from the patch on. Whether a later phase
+   should add demand mid-run is open.
