@@ -171,7 +171,7 @@ uniform float styleCoverage;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
 // sky (skyColour, with the style's horizon) rather than a gradient between them.
 uniform vec3 styleHorizon, styleZenith;
-uniform float styleCieSky;
+uniform float styleCieSky, styleSkyDusk;
 // The scene's light, linear: the sun's colour times its intensity and the sky's, each relative to
 // the Day light, so the Visual quality panel's sun, sky fill, colour and exposure reach the styles
 // that light by them (the model city).
@@ -1879,10 +1879,10 @@ const waterFrame = `vec3 wv = normalize(cameraPosition - vWaterWorld);
     // TASK-522: the smoke field (water-shader.ts), 1 on a calm slick, 0 in a cat's-paw.
     float wSmoke = waterSmokeM;
     vec3 wEye = normalize(vViewPosition);`;
-/** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, else the
- * frame pass's gradient. */
+/** The style's sky toward the unit direction `r`: TASK-510's with the style's horizon, giving way
+ * above to the dusk's blue as the frame pass's does, else the frame pass's gradient. */
 const styleSky = (r: string) =>
-  `(styleCieSky > 0.5 ? skyColour(${r}) : mix(styleHorizon, styleZenith, smoothstep(0.0, 0.7, ${r}.y)))`;
+  `(styleCieSky > 0.5 ? mix(skyColour(${r}), styleZenith, styleSkyDusk * smoothstep(0.0, 0.3, max(${r}.y, 0.0))) : mix(styleHorizon, styleZenith, smoothstep(0.0, 0.7, ${r}.y)))`;
 
 /** The model city's water (docs/decisions/2026-12-09-model-city-style.md), after living-boston's
  * (MIT): a dark green body that deepens away from the banks, the sky and the scene mixed in by
