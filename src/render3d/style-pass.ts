@@ -692,6 +692,7 @@ export class StylePass {
       lambert,
       coloured: (source as Synced & { vertexColors: boolean }).vertexColors || e === 'surroundings',
       windowed: false,
+      overlay: Boolean(source.userData.overlay),
     };
     const copy = source.clone();
     // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
@@ -754,7 +755,7 @@ export class StylePass {
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
-      `style-${style}-${e}-${part.coloured}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
+      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     if (source.transparent) copy.blending = NoBlending;
     return copy;
   }

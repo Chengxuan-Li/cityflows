@@ -11,10 +11,27 @@ describe('all white', () => {
   });
 
   it("takes each element's colour to white in a drawn style, and leaves the vehicles theirs", () => {
-    const part = (e: 'building' | 'vehicle' | 'water') =>
-      ({ e, lambert: true, coloured: false, windowed: false }) as const;
-    expect(fragmentTail('cartoon', part('building'))).toContain('styleWhite');
+    const part = (e: 'building' | 'vehicle' | 'water', overlay = false) =>
+      ({ e, lambert: true, coloured: false, windowed: false, overlay }) as const;
+    const toWhite = /base = mix\(base, vec3\([^)]*\), styleWhite\);/;
+    expect(fragmentTail('cartoon', part('building'))).toMatch(toWhite);
     expect(fragmentTail('cartoon', part('water'))).toContain('styleWhite');
-    expect(fragmentTail('cartoon', part('vehicle'))).not.toContain('styleWhite');
+    expect(fragmentTail('cartoon', part('vehicle'))).not.toMatch(toWhite);
+    // An overlay keeps its own colour, which the style then shades as a building.
+    const overlay = fragmentTail('cartoon', part('building', true));
+    expect(overlay).not.toMatch(toWhite);
+    expect(overlay).toContain('base = diffuseColor.rgb;');
+    // ... with the style's plain code: the model city's buildings read their facades, which an
+    // overlay does not carry.
+    for (const style of ['model', 'diorama', 'lowpoly', 'line'] as const)
+      expect(fragmentTail(style, part('building', true))).not.toMatch(
+        /vFacade|vWindowInfo|vDioramaSeed/,
+      );
+  });
+
+  it('lights every drawn style evenly while it is on, the white model always', () => {
+    const building = { e: 'building', lambert: true, coloured: false, windowed: false } as const;
+    expect(fragmentTail('cartoon', building)).toContain('col = mix(col, whiteCol, styleWhite);');
+    expect(fragmentTail('white', building)).toContain('col = whiteCol;');
   });
 });

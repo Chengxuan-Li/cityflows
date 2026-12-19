@@ -64,6 +64,9 @@ export interface Part {
   /** TASK-524: the surface kind its material weathers as (wet-snow.ts), for an element that is not
    * a surface itself (shrubs of the greenery, props). */
   weather?: SurfaceKind;
+  /** Plan v2 step 7: a data overlay (overlays.ts): its vertex colour is its base colour, which the
+   * style then shades as its element. */
+  overlay?: boolean;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -2233,8 +2236,7 @@ export const looks: Record<DrawnStyle, Look> = {
       surroundings: (p, part) =>
         `${snap(part)} base = mix(${vec(p.ground)}, ${vec(p.water)}, sBlue);`,
     },
-    shade: () => `float s = shade * smoothstep(0.0, 0.35, ndl);
-      col = base * mix(vec3(0.70, 0.72, 0.77) * (0.92 + 0.10 * sw.y), vec3(1.0) * (0.95 + 0.05 * sw.y), s);`,
+    shade: () => `${whiteLight} col = whiteCol;`,
     night: blueNight,
     emissive: 1.0,
     stations: 'furniture',
@@ -2521,10 +2523,20 @@ export const whiteTone: Partial<Record<Element, number>> = {
   water: 0xfafbfc,
 };
 
+/** The white model's light (owner, 2026-12-19): soft and even, sunlit faces near full and the
+ * faces away a cool light grey rather than the style's own shadow, so the colours on it (the data
+ * overlays) read alike on every face. Every drawn style takes it while All white is on; it sets
+ * `whiteCol` from `base`. */
+const whiteLight = `float whiteSun = shade * smoothstep(0.0, 0.35, ndl);
+    vec3 whiteCol = base * mix(vec3(0.78, 0.80, 0.84) * (0.93 + 0.08 * sw.y), vec3(1.0) * (0.96 + 0.04 * sw.y), whiteSun);`;
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
-export function fragmentTail(style: DrawnStyle, part: Part) {
+export function fragmentTail(style: DrawnStyle, given: Part) {
   const look = looks[style];
   const p = look.palette;
+  // Plan v2 step 7: an overlay takes the style's plain shading (its element's own code may read
+  // what only the model's own meshes carry, such as the facades), and writes its element.
+  const part: Part = given.overlay ? { ...given, e: 'other' } : given;
   const { e, lambert } = part;
   const base = (look.base[e] ?? sharedBase[e])?.(p, part) ?? '';
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
@@ -2564,11 +2576,18 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     ${
       water
         ? `${water(p, part)}
-    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
+    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade)${style === 'model' ? ' * mix(1.0, 2.4, styleHdr)' : ''}, styleWhite);`
         : `${base}
-    ${whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
+    ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
     ${weather?.before ?? ''}
     ${look.shade(p, part)}
+    ${
+      style === 'white'
+        ? ''
+        : // The model city lights in high dynamic range under a filmic curve (styleHdr): its sun
+          // several times the base, so the even light is raised to read as white there too.
+          `{ ${whiteLight} col = mix(col, whiteCol${style === 'model' ? ' * mix(1.0, 2.4, styleHdr)' : ''}, styleWhite); }`
+    }
     ${look.night(p, part)}
     ${
       e === 'building' && look.flood
@@ -2586,7 +2605,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     // take (a mix past 1) pushes a vivid colour's weakest channel below zero, and the focal blur
     // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
     // over the gather, which drew vehicles near the camera black.
-    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
+    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[given.e] / 16).toFixed(4)}));
   }
 }`;
 }

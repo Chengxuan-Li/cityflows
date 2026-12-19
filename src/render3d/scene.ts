@@ -1222,6 +1222,8 @@ export class Scene3D {
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
     put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
+    // Plan v2 step 7: the overlays draw as the buildings, roads and markings they colour.
+    for (const [mesh, e] of this.overlays.styleRoots()) put(mesh, e);
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
     put(this.vegetation?.group, 'tree');
@@ -1700,8 +1702,6 @@ export class Scene3D {
     this.sky.intensity = light.skyIntensity;
     this.sun.color.setHex(light.sunColor);
     this.sun.intensity = light.sunIntensity;
-    // Plan v2 step 7: the overlays' walls take their form from the same sun.
-    this.overlays.setLight(new Vector3(...light.sun));
     this.sun.castShadow = light.shadows && this.visual.shadows && light.sunIntensity > 0;
     this.renderer.setClearColor(light.background);
     setSky(light, this.weather);

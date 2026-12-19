@@ -1,3 +1,4 @@
+import { Color } from 'three';
 import { describe, expect, it } from 'vitest';
 import type { CityGeometry } from '../render/types';
 import { buildingUse, colourOfUse, speedColour, speedStops } from '../render/overlays';
@@ -44,7 +45,7 @@ describe('overlay meshes', () => {
     ]);
     const position = geometry.getAttribute('position');
     expect(position.getY(0)).toBeCloseTo(3.12);
-    expect(geometry.getAttribute('tint').getW(0)).toBe(0);
+    expect(geometry.getAttribute('color').getW(0)).toBe(0);
   });
 
   it('colour each building by its use, walls and roof', () => {
@@ -62,9 +63,8 @@ describe('overlay meshes', () => {
     // A roof of two triangles and four walls of two each; the water and the untagged building are
     // left to the white model.
     expect(geometry.getAttribute('position').count).toBe(6 + 4 * 6);
-    const tint = geometry.getAttribute('tint');
-    const colour = colourOfUse('religious');
-    expect(Math.round(tint.getX(0) * 255)).toBe((colour >> 16) & 255);
+    const tint = geometry.getAttribute('color');
+    expect(tint.getX(0)).toBeCloseTo(new Color(colourOfUse('religious')).r);
     expect(geometry.getAttribute('position').getY(0)).toBe(12);
   });
 });

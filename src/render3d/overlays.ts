@@ -1,13 +1,13 @@
 import {
   BufferGeometry,
+  Color,
   DoubleSide,
   Float32BufferAttribute,
   Group,
   Mesh,
-  ShaderMaterial,
+  MeshLambertMaterial,
   ShapeUtils,
   Vector2,
-  Vector3,
 } from 'three';
 import { cumulativeLengths, pointAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -17,64 +17,47 @@ import { buildingUse, speedColour, colourOfUse } from '../render/overlays';
 import type { CityGeometry } from '../render/types';
 import { heightAt, type cityHeights } from './heights';
 import { buildingPrisms } from './labels';
+import type { Element } from './style-looks';
 
 /**
  * Plan v2, step 7: the overlays drawn into the 3D scene: road speeds on the road surfaces, the bus
- * lines along their streets, and the buildings coloured by use. Each is one mesh with a colour per
- * vertex in its own small shader, which the drawn styles leave as it is (style-pass.ts swaps only
- * the Lambert and basic materials), so the colours read the same on the white model and in every
- * other style. Each is built the first time it shows.
+ * lines along their streets, and the buildings coloured by use. Each is one Lambert mesh with a
+ * colour per vertex, marked `userData.overlay`: Standard lights it like the rest of the scene, and
+ * a drawn style (style-pass.ts) takes the vertex colour as the element's base colour and shades it
+ * as its own buildings, roads or markings, on that style's white model while All white is on.
+ * Each is built the first time it shows.
  */
 
 type Heights = ReturnType<typeof cityHeights>;
 
-const vertexShader = /* glsl */ `
-attribute vec4 tint;
-varying vec4 vTint;
-varying vec3 vNormalW;
-void main() {
-  vTint = tint;
-  vNormalW = normalize(mat3(modelMatrix) * normal);
-  gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
-}`;
-const fragmentShader = /* glsl */ `
-uniform vec3 light;
-uniform float form;
-varying vec4 vTint;
-varying vec3 vNormalW;
-void main() {
-  if (vTint.a < 0.01) discard;
-  // Form from the sun's side, so walls and roofs part: roofs full, sunlit walls a little less,
-  // walls in shade darkest (the reference's solid blocks); form 0 keeps the colour flat.
-  vec3 n = normalize(vNormalW);
-  float lit = n.y > 0.9 ? 1.0 : 0.7 + 0.26 * max(dot(n, light), 0.0);
-  gl_FragColor = vec4(vTint.rgb * mix(0.9, lit, form), vTint.a);
-}`;
+/** The element each overlay draws as in a drawn style (outlines, occlusion and shading). */
+const elementOf: Record<OverlayKey, Element> = {
+  useOverlay: 'building',
+  speedOverlay: 'road',
+  lineOverlay: 'marking',
+};
 
-/** A see-through overlay laid over the surface it colours, or (`solid`) opaque bodies drawn in
- * place of the model's own (the buildings by use). */
-const material = (solid: boolean) =>
-  new ShaderMaterial({
-    uniforms: {
-      light: { value: new Vector3(0.45, 0.8, 0.4).normalize() },
-      form: { value: solid ? 1 : 0.3 },
-    },
-    vertexShader,
-    fragmentShader,
-    transparent: !solid,
-    depthWrite: solid,
+/** An overlay's material: vertex colours with alpha (a road with no speed to show has alpha 0 and
+ * is not drawn), just in front of the surface it colours. */
+const material = () => {
+  const m = new MeshLambertMaterial({
+    vertexColors: true,
+    alphaTest: 0.5,
     side: DoubleSide,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
+  m.userData.overlay = true;
+  return m;
+};
 
-/** sRGB components of a colour, as the overlay shader writes them. */
-const rgb = (colour: number): [number, number, number] => [
-  ((colour >> 16) & 255) / 255,
-  ((colour >> 8) & 255) / 255,
-  (colour & 255) / 255,
-];
+const scratch = new Color();
+/** A colour's linear components, as vertex colours take them. */
+const rgb = (hex: number): [number, number, number] => {
+  scratch.setHex(hex);
+  return [scratch.r, scratch.g, scratch.b];
+};
 
 /** The height of the road surface near a point (its deck on a bridge), else of the ground. */
 export function roadSurfaceHeights(city: CompiledCity, heights: Heights) {
@@ -119,14 +102,14 @@ export function roadSurfaceHeights(city: CompiledCity, heights: Heights) {
 class Builder {
   readonly position: number[] = [];
   readonly normal: number[] = [];
-  readonly tint: number[] = [];
+  readonly colour: number[] = [];
   get count() {
     return this.position.length / 3;
   }
   vertex(x: number, h: number, y: number, n: [number, number, number], c: readonly number[]) {
     this.position.push(x, h, y);
     this.normal.push(...n);
-    this.tint.push(c[0]!, c[1]!, c[2]!, c[3]!);
+    this.colour.push(c[0]!, c[1]!, c[2]!, c[3]!);
   }
   /** A polygon with holes, flat at heights `at` gives, facing up. */
   flat(
@@ -148,7 +131,7 @@ class Builder {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new Float32BufferAttribute(this.position, 3));
     geometry.setAttribute('normal', new Float32BufferAttribute(this.normal, 3));
-    geometry.setAttribute('tint', new Float32BufferAttribute(this.tint, 4));
+    geometry.setAttribute('color', new Float32BufferAttribute(this.colour, 4));
     return geometry;
   }
 }
@@ -238,6 +221,8 @@ export function buildingUseMesh(
   return b.build();
 }
 
+type OverlayKey = keyof OverlayShown;
+
 export interface OverlayShown {
   lineOverlay: boolean;
   speedOverlay: boolean;
@@ -253,10 +238,9 @@ export class Overlays3D {
   private heights: Heights | undefined;
   private surfaceAt: ((p: Vec2) => number) | undefined;
   private shown: OverlayShown = { lineOverlay: false, speedOverlay: false, useOverlay: false };
-  private meshes: Partial<Record<keyof OverlayShown, Mesh<BufferGeometry, ShaderMaterial>>> = {};
+  private meshes: Partial<Record<OverlayKey, Mesh<BufferGeometry, MeshLambertMaterial>>> = {};
   private speedRanges: [number, number][] = [];
   private ratios: ArrayLike<number> | null = null;
-  private readonly light = new Vector3(0.45, 0.8, 0.4).normalize();
 
   constructor() {
     this.group.name = 'overlays';
@@ -285,11 +269,9 @@ export class Overlays3D {
     return true;
   }
 
-  /** The direction towards the sun (world, y up), for the overlays' form. */
-  setLight(direction: Vector3) {
-    this.light.copy(direction).normalize();
-    for (const mesh of Object.values(this.meshes))
-      mesh.material.uniforms.light!.value.copy(this.light);
+  /** The overlay meshes and the element each draws as, for the drawn styles. */
+  styleRoots(): [Mesh, Element][] {
+    return overlayKeys.flatMap((k) => (this.meshes[k] ? [[this.meshes[k], elementOf[k]]] : []));
   }
 
   /** Each road's mean speed over its limit (the simulation's `roadSpeedRatio`), NaN where none. */
@@ -328,9 +310,9 @@ export class Overlays3D {
       this.speedRanges = built.ranges;
     } else if (key === 'lineOverlay') geometry = lineMesh(city, source, this.surfaceAt);
     else geometry = buildingUseMesh(source, heights, city.walk);
-    const mesh = new Mesh(geometry, material(key === 'useOverlay'));
-    mesh.material.uniforms.light!.value.copy(this.light);
+    const mesh = new Mesh(geometry, material());
     mesh.name = key;
+    mesh.receiveShadow = true;
     mesh.frustumCulled = false;
     // Over the roads and buildings they colour; the bus lines over the road speeds.
     mesh.renderOrder = key === 'lineOverlay' ? 6 : 5;
@@ -342,11 +324,11 @@ export class Overlays3D {
   private paintSpeeds() {
     const mesh = this.meshes.speedOverlay;
     if (!mesh) return;
-    const tint = mesh.geometry.getAttribute('tint') as Float32BufferAttribute;
+    const tint = mesh.geometry.getAttribute('color') as Float32BufferAttribute;
     this.speedRanges.forEach(([start, count], road) => {
       const colour = this.ratios ? speedColour(this.ratios[road] ?? NaN) : null;
       const [r, g, b] = colour === null ? [0, 0, 0] : rgb(colour);
-      const a = colour === null ? 0 : 0.88;
+      const a = colour === null ? 0 : 1;
       for (let k = start; k < start + count; k++) tint.setXYZW(k, r, g, b, a);
     });
     tint.needsUpdate = true;
