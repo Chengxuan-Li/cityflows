@@ -34,7 +34,7 @@ const extracts: Record<string, string> = {
   york: 'york-walls-v11',
 };
 export const extractFile = (id: string) => `fixtures/osm/${extracts[id] ?? id}.osm`;
-const extractOf = (id: string) => readFileSync(extractFile(id), 'utf8');
+export const extractOf = (id: string) => readFileSync(extractFile(id), 'utf8');
 
 /** The bbox import as the city's tests make it, flat: with the terrain fixture the 3D scene took
  * 9.8 s (Munich) and 19.5 s (Sindelfingen) after the click against the landing budget of 5 s
@@ -162,10 +162,22 @@ export const realPlaceBuilds: Record<string, (switches?: BuildSwitches) => Promi
       on,
     ),
   'boston-logan': rebuildBoston,
+  // Land cover (docs/findings/2026-12-12-land-cover): Wulfsdorf and Beidendorf south of Lübeck,
+  // 2.7 km square: fields and Knicks, meadows, scrub, woods, allotments, a reedbed and a nursery.
+  'luebeck-wulfsdorf': (on) =>
+    polygonImport(
+      'luebeck-wulfsdorf',
+      'luebeck-wulfsdorf.osm',
+      '53.814 10.662 53.814 10.703 53.838 10.703 53.838 10.662',
+      'Lübeck Wulfsdorf',
+      on,
+    ),
 };
 
 /** TASK-284: bundles available by `?city=<id>` while their showcase gates are pending. */
-export const heldOutOfPanel: Record<string, string> = {};
+export const heldOutOfPanel: Record<string, string> = {
+  'luebeck-wulfsdorf': 'a test place for land cover (2026-12-12), not a traffic showcase',
+};
 
 /** TASK-391: rebuild the landside without replacing TASK-303's pinned apron layout. */
 async function rebuildBoston(switches = bundledStops): Promise<string> {

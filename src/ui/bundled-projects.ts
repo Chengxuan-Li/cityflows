@@ -1,6 +1,7 @@
 import { bypass } from '../fixtures/bypass';
 import { disconnected } from '../fixtures/disconnected';
 import { dividedHighway } from '../fixtures/divided-highway';
+import { landCoverSampler } from '../fixtures/land-cover-sampler';
 import { ramp } from '../fixtures/ramp';
 import { scenarios } from '../fixtures/scenarios';
 import { shortTurnLane } from '../fixtures/short-turn-lane';
@@ -29,6 +30,7 @@ const generators: Record<string, (seed: number) => City> = {
   station,
   syntheticAirport,
   syntheticAirportBacktrack,
+  landCoverSampler,
 };
 
 export { realPlaces } from './real-places';

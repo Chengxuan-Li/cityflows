@@ -170,3 +170,12 @@ a sand area) appended; 8,012,672 bytes, SHA-256
 d04224e1001d79f95eaa3bdd296fc5146b786b8227c70bc4360e55975d30b72c
 london-city-airport.osm: OSM snapshot 2026-12-03T06:34:04Z; 101 nodes, 16 ways (piers) appended;
 3,107,956 bytes, SHA-256 a0c832f51716171d127517b56a376ba35043c242f023d52a6e213f5162773df8
+
+luebeck-wulfsdorf.osm — Wulfsdorf and Beidendorf, south of Lübeck, Schleswig-Holstein (2026-12-12;
+docs/findings/2026-12-12-land-cover): a land cover test place of fields and hedges (Knicks),
+meadows, scrub, woods, allotments, a reedbed and a nursery.
+Bbox (west, south, east, north): 10.662, 53.814, 10.703, 53.838, about 2.7 km square.
+Query: the app's Overpass query (buildQuery in src/importers/overpass.ts, queryVersion 15), from
+https://overpass-api.de/api/interpreter, 2026-12-12T22:18Z; OSM snapshot 2026-12-12T22:17:17Z.
+21,207 nodes, 4,118 ways, 50 relations; 3,193,789 bytes, SHA-256
+01c1405c0bdb944e601016429e24d892fda95703f35de056c32020df94c52e83

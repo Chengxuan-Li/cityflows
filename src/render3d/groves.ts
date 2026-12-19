@@ -1,5 +1,6 @@
 import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
+import { modelExtra } from '../render/land-cover';
 import { mix32 } from '../render/lighting';
 import type { Tree } from '../render/vegetation';
 import type { City } from '../schema';
@@ -17,18 +18,6 @@ const smooth = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-
-/** Green areas that already have their own trees or must stay open. */
-const closed = new Set([
-  'pitch',
-  'playground',
-  'wood',
-  'forest',
-  'nature_reserve',
-  'scrub',
-  'beach',
-  'sand',
-]);
 
 function inside(ring: readonly Vec2[], p: Vec2) {
   let hit = false;
@@ -70,8 +59,7 @@ export function groveTrees(
       (f): f is Extract<Features[number], { kind: 'area' }> =>
         f.kind === 'area' &&
         !!f.rings[0] &&
-        ((f.class === 'green' && !closed.has(f.sub ?? '')) ||
-          (f.class === 'landuse' && f.sub === 'residential')),
+        (modelExtra(f, 'groves') || (f.class === 'landuse' && f.sub === 'residential')),
     )
     .map((f) => {
       const ring = f.rings[0]!;

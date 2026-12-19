@@ -23,43 +23,27 @@ import { drivableClass, isJetBridge } from './filter';
 import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
+import { landCover } from './land-cover';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (tag.building && tag.building !== 'no') return 'building';
   if (
     tag.natural === 'water' ||
     tag.waterway === 'riverbank' ||
-    ['reservoir', 'basin'].includes(tag.landuse ?? '')
+    ['reservoir', 'basin'].includes(tag.landuse ?? '') ||
+    ['water_hazard', 'lateral_water_hazard'].includes(tag.golf ?? '')
   )
     return 'water';
-  if (
-    ['park', 'garden', 'pitch', 'playground', 'nature_reserve'].includes(tag.leisure ?? '') ||
-    [
-      'grass',
-      'meadow',
-      'forest',
-      'recreation_ground',
-      'village_green',
-      'allotments',
-      'cemetery',
-    ].includes(tag.landuse ?? '') ||
-    ['wood', 'scrub', 'grassland'].includes(tag.natural ?? '')
-  )
-    return 'green';
+  const cover = landCover(tag);
+  if (cover) return cover.class;
   if (
     ['residential', 'commercial', 'retail', 'industrial', 'railway', 'construction'].includes(
       tag.landuse ?? '',
     ) ||
-    pierOrBeach(tag)
+    tag.man_made === 'pier'
   )
     return 'landuse';
   if (tag.amenity === 'parking') return 'parking';
-}
-
-/** TASK-488: a pier's deck or a beach (`natural=beach|sand|shingle`), drawn over the water. */
-function pierOrBeach(tag: OsmTags): 'pier' | 'beach' | undefined {
-  if (tag.man_made === 'pier') return 'pier';
-  if (['beach', 'sand', 'shingle'].includes(tag.natural ?? '')) return 'beach';
 }
 
 /** TASK-201: a `building:part` area that is not itself tagged as a building. */
@@ -90,7 +74,8 @@ function navigation(tag: OsmTags) {
 }
 
 function lineClass(tag: OsmTags): ContextLine | undefined {
-  if (tag.natural === 'tree_row') return 'tree_row';
+  // A hedge is a row of shrubs (`sub: 'hedge'`), drawn as a tree row is.
+  if (tag.natural === 'tree_row' || tag.barrier === 'hedge') return 'tree_row';
   if (cityWall(tag)) return 'city_wall';
   // TASK-488: a waterway in any tunnel (culvert, covered) is not open water.
   if (waterways.has(tag.waterway ?? ''))
@@ -405,7 +390,9 @@ export function importContext(
             ? tag.parking
             : kind === 'water'
               ? (tag.water ?? tag.landuse ?? tag.natural ?? tag.waterway)
-              : (pierOrBeach(tag) ?? tag.landuse ?? tag.natural ?? tag.leisure ?? tag.waterway);
+              : tag.man_made === 'pier'
+                ? 'pier'
+                : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
       const heightM = kind === 'building' ? measurement(tag.height) : undefined;
       const levels = kind === 'building' ? measurement(tag['building:levels']) : undefined;
       features.push({
@@ -492,7 +479,7 @@ export function importContext(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
       f.class === 'green' &&
-      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub ?? ''),
+      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub?.split(':')[0] ?? ''),
   );
   const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {
@@ -583,6 +570,7 @@ export function importContext(
           class: kind!,
           line,
           ...(kind === 'waterway' && { sub: way.tag.waterway, ...navigation(way.tag) }),
+          ...(kind === 'tree_row' && way.tag.natural !== 'tree_row' && { sub: 'hedge' }),
           ...(widthM !== undefined && { widthM }),
           ...(spacingM !== undefined && { spacingM }),
           ...(Number.isInteger(layer) && { layer }),

@@ -252,7 +252,8 @@ unitTest('V105 coloured terrain preserves ground heights, holes and context draw
   const hit = (mesh: Mesh, x: number, y: number) =>
     new Raycaster(new Vector3(x, 200, y), new Vector3(0, -1, 0)).intersectObject(mesh)[0];
   for (const [x, y, colour] of [
-    [1, 2, style.context.green],
+    // A green with no kind is grass, in the 3D ground's colour for it (land cover, 2026-12-12).
+    [1, 2, style.context.ground.grass],
     [5, 5, style.background],
     [9, 5, style.context.parking],
   ]) {

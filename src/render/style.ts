@@ -1,5 +1,6 @@
 import type { Vec2 } from '../geo/vec2';
-import type { MarkingThemeId, PlaceKind, RoadClass, VehicleClass } from '../schema';
+import type { ContextFeature, MarkingThemeId, PlaceKind, RoadClass, VehicleClass } from '../schema';
+import { landCoverColours, landCoverOf, landCoverTypes } from './land-cover';
 
 export type MarkingRole =
   'edge' | 'lane' | 'centre' | 'channel' | 'hatch' | 'arrow' | 'stop' | 'bus';
@@ -339,6 +340,9 @@ export const style = {
       pier: 0xd8d3c8,
       beach: 0xefe3c0,
     } as Record<string, number>,
+    /** Land cover by its key (land-cover.ts). */
+    cover: landCoverColours('light'),
+    ground: landCoverColours('ground'),
     rail: 0xa7aaa5,
     tram: 0xb2b5af,
     // TASK-273: city walls, limestone, and their copings and gate piers.
@@ -539,11 +543,80 @@ export function waterwayWidthM(feature: { widthM?: number; sub?: string }): numb
   );
 }
 
-/** TASK-488: piers and beaches are drawn over the water they reach into. */
+/** TASK-488: piers, beaches and the like (land-cover.ts) are drawn over the water they reach
+ * into. */
 export const overWater = (feature: { kind: string; class: string; sub?: string }) =>
   feature.kind === 'area' &&
   feature.class === 'landuse' &&
-  (feature.sub === 'pier' || feature.sub === 'beach');
+  (feature.sub === 'pier' || !!landCoverTypes[feature.sub ?? '']?.overWater);
+
+/** The order the flat ground draws its layers in, later over earlier: built land use, land cover
+ * (its broad kinds, then the details drawn over them: land-cover.ts `layer`), water, what lies over
+ * the water, parking, paths, buildings and lines. */
+const contextOrder = {
+  tree: -1,
+  street_lamp: -1,
+  elevator: -1,
+  tree_row: -1,
+  landuse: 0,
+  green: 1,
+  water: 2,
+  parking: 3,
+  building: 4,
+  waterway: 5,
+  rail: 6,
+  tram: 7,
+  city_wall: 4.6,
+  city_gate: 4.7,
+};
+export function contextRank(f: ContextFeature): number {
+  if (f.kind === 'area' && f.sub === 'path') return 3.5;
+  if (overWater(f)) return 2.5;
+  if (f.kind === 'area' && (f.class === 'green' || f.class === 'landuse')) {
+    const cover = landCoverTypes[f.sub ?? (f.class === 'green' ? 'grass' : '')];
+    if (cover) return cover.layer === 2 ? 1.5 : 1;
+  }
+  return contextOrder[f.class];
+}
+/** Context features in drawing order (`contextRank`), and within a rank of land cover the larger
+ * areas first, so a wetland in a wood or a pitch in a park lies on top. */
+export function contextDrawOrder<T extends ContextFeature>(features: readonly T[]): T[] {
+  const ranked = features.map((f, i) => ({
+    f,
+    i,
+    rank: contextRank(f),
+    size:
+      f.kind === 'area' && (f.class === 'green' || f.class === 'landuse')
+        ? Math.abs(ringArea(f.rings[0]!))
+        : 0,
+  }));
+  ranked.sort((a, b) => a.rank - b.rank || b.size - a.size || a.i - b.i);
+  return ranked.map((r) => r.f);
+}
+const ringArea = (ring: readonly { x: number; y: number }[]) => {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const p = ring[i]!,
+      q = ring[(i + 1) % ring.length]!;
+    sum += p.x * q.y - q.x * p.y;
+  }
+  return sum / 2;
+};
+
+/** The colour an area is drawn in: its land cover's, its land use's, or its class's. */
+export function areaColour(
+  feature: Extract<ContextFeature, { kind: 'area' }>,
+  palette: MapPalette,
+  ground = false,
+): number {
+  if (feature.class === 'green' || feature.class === 'landuse') {
+    const cover = landCoverOf(feature);
+    if (cover) return palette.context[ground ? 'ground' : 'cover'][cover.key]!;
+    if (feature.class === 'landuse')
+      return palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse;
+  }
+  return palette.context[feature.class];
+}
 
 /** TASK-166: the map's canvas, land use and buildings for each appearance. Light is TASK-162's
  * palette. Dark (the chosen appearance, at every lighting preset, which then lights or darkens
@@ -576,6 +649,9 @@ export interface MapPalette {
     number
   > & {
     landuseSub: Record<string, number>;
+    cover: Record<string, number>;
+    /** Land cover on the 3D ground (`LandCoverType.ground`): the dark map's in the dark. */
+    ground: Record<string, number>;
   };
   buildings: Record<'pitchedRoof' | 'flatRoof' | 'window', number> & {
     walls: Record<string, number>;
@@ -623,6 +699,8 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         pier: 0x3b3935,
         beach: 0x3a3527,
       },
+      cover: landCoverColours('dark'),
+      ground: landCoverColours('dark'),
       wall: 0x5a554b,
       wallEdge: 0x6d675b,
       waterWall: 0x4b4842,

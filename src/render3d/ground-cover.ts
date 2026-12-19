@@ -11,6 +11,7 @@ import {
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { modelExtra } from '../render/land-cover';
 import type { ClimateZone, Season } from '../render/lighting';
 import { leafy } from './crowns';
 import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
@@ -163,13 +164,7 @@ export function* groundCoverParts(
   const areas = features
     .filter(
       (f): f is Extract<Features[number], { kind: 'area' }> =>
-        f.kind === 'area' &&
-        f.class === 'green' &&
-        f.sub !== 'pitch' &&
-        f.sub !== 'wood' &&
-        f.sub !== 'forest' &&
-        f.sub !== 'nature_reserve' &&
-        !!f.rings[0],
+        f.kind === 'area' && modelExtra(f, 'tufts') && !!f.rings[0],
     )
     .map((f) => {
       const ring = f.rings[0]!;

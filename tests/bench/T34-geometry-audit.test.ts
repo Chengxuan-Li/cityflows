@@ -330,7 +330,7 @@ test('T34.9: measure 9 leaves out inner-road overlap under the drawn group surfa
 });
 
 test('T34.13: the audit reads a bundled archive as it reads the city it was made from', async () => {
-  expect(bundledIds('all')).toHaveLength(10);
+  expect(bundledIds('all')).toHaveLength(11);
   expect(bundledIds('york,heathrow')).toEqual(['york', 'heathrow']);
   expect(() => bundledIds('york,leeds')).toThrow('Unknown bundled city leeds');
   const [archive, source] = await Promise.all([compileBundled('grid5x5'), compileCity('grid')]);
