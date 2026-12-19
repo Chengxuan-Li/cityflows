@@ -1,6 +1,6 @@
 import { poseAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
-import type { DetailArea } from '../network/detail';
+import { DETAIL_CELL_M, type DetailArea } from '../network/detail';
 import {
   createRouteProvider,
   freeFlowLinkCosts,
@@ -448,7 +448,12 @@ function createRun({
   // TASK-523 (sim speed): the far field's queues, with `farField: 'meso'` on a place with a walk
   // detail; null otherwise, and then no hook below does anything. The focus is the place's
   // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
-  let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
+  // Traffic cells, Track 3: unless the tiers follow the camera (`followCamera`), a place opened
+  // with neither has no focus, and its cells stand on `pinned` alone from the load.
+  let focus: DetailArea | undefined =
+    farFieldFocus ??
+    compiled.detail ??
+    (cellsOn && !cellParams.followCamera ? { cellM: DETAIL_CELL_M, cells: [] } : undefined);
   // Whether the camera has set the focus (`setFocus`, null included): till then a patch that
   // brings the walk detail (the page loads without one) gives the far field its focus.
   let focusSet = false;
@@ -3629,10 +3634,13 @@ function createRun({
      * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
      * car in the lanes on a road now far drives it out and queues from its next one. Only a place
      * with a walk detail has a focus; one set before the detail comes waits for it (`patch`).
-     * Traffic cells (phase 3): the tiers follow the focus (`refocusCells`); null puts every cell
-     * in it. */
+     * Traffic cells (phase 3): with `CellParams.followCamera` the tiers follow the focus
+     * (`refocusCells`; null puts every cell in it); without (the default) the focus changes
+     * nothing. */
     setFocus(bounds: Bounds | null) {
       if (cellsOn) {
+        // Track 3: the camera never changes traffic unless the tiers follow it.
+        if (!cellParams.followCamera) return;
         const previous = focusBounds;
         focusSet = true;
         focusBounds = bounds;

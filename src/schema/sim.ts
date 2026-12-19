@@ -50,6 +50,11 @@ export interface CellParams {
   /** Traffic cells, step 3 of the owner's plan: cells micro whatever the focus (cell indices of
    * the layout), with the focus's micro cells; their ring as the focus's (`ring`). Default none. */
   pinned: number[];
+  /** Traffic cells, Track 3: the camera's focus (`setFocus`) changes the tiers, as in phases 3
+   * and 3b (`dwellS`, `lookahead`). Off (default): the camera never changes traffic; the tiers
+   * stand on the run's fixed focus (a headless run's `farFieldFocus`, else the place's opening
+   * walk detail, else none) and `pinned`. */
+  followCamera: boolean;
 }
 
 export interface SimParams {

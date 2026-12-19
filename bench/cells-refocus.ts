@@ -66,17 +66,21 @@ const scenario = {
   simParams: {
     ...opening.simParams,
     farField,
-    // --cells lookahead=1,dwellS=30: cell params over the defaults.
+    // --cells lookahead=1,dwellS=30: cell params over the defaults. The tiers follow the camera
+    // here (Track 3: off by default), the behaviour this bench measures; followCamera=0 turns it off.
     ...(farField === 'cells' && {
-      cells: Object.fromEntries(
-        (option('cells') ?? '')
-          .split(',')
-          .filter(Boolean)
-          .map((pair) => {
-            const [key, value] = pair.split('=');
-            return [key!, Number(value)];
-          }),
-      ),
+      cells: {
+        followCamera: true,
+        ...Object.fromEntries(
+          (option('cells') ?? '')
+            .split(',')
+            .filter(Boolean)
+            .map((pair) => {
+              const [key, value] = pair.split('=');
+              return [key!, Number(value)];
+            }),
+        ),
+      },
     }),
   },
 };

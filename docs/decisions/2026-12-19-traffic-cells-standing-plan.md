@@ -78,6 +78,14 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   core-minute.
 - 2026-12-19, Track 1: the seed 4 reference at 130 % uses the same engine, parking guard setting and trace options
   as the seed 1 to 3 references at 130 %, so it is comparable with them.
+- 2026-12-19, Track 3: the camera-driven tiers of phases 3 and 3b stay behind `CellParams.followCamera`
+  (default off), on in their own tests and in `bench/cells-refocus.ts`; kept, not deleted, so the phase 3
+  results can be run again.
+- 2026-12-19, Track 3: with `followCamera` off the tiers stand on the run's fixed focus (a headless run's
+  `farFieldFocus`, else the place's opening walk detail, else none) and `pinned`: a run that never moved
+  the camera is unchanged (the saved references and benches among them), and the page's opening detail is
+  the place's, not the camera's path. The walk detail still moves with the camera at street zoom (a patch
+  whose walkers meet cars at crossings); left as it is and reported, since the step names only the tiers.
 
 ## Run ledger
 

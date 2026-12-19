@@ -54,6 +54,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   lookahead: 0,
   parkingGuard: false,
   pinned: [],
+  followCamera: false,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at
