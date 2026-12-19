@@ -39,7 +39,7 @@
 }
 
 /* Arimo (OFL-1.1), bundled from @fontsource/arimo: Latin and Latin Extended, regular and bold. The
-   map's signs and name boards are drawn in it (src/render, src/render3d); its labels are in Geist. */
+   map's signs and name boards are drawn in it (src/render, src/render3d); its labels in a serif. */
 @font-face {
   font-family: Arimo;
   font-style: normal;

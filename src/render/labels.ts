@@ -20,10 +20,12 @@ export const labelFonts: Record<LabelStyle, { sizePx: number; maxPx: number; bol
   place: { sizePx: 12, maxPx: 12, bold: true },
   minor: { sizePx: 11, maxPx: 16, bold: false },
 };
-/** The canvas font of a style, as the glyph atlases draw it: the interface's face (Geist, bundled
- * with the app, src/ui/app.css) and its one weight contrast, 400 against 600. */
+/** The canvas font of a style, as the glyph atlases draw it: a serif (owner, 2026-12-19), from the
+ * system since none is bundled, regular or bold. */
 export const labelFont = (s: LabelStyle) =>
-  `${labelFonts[s].bold ? '600 ' : ''}${labelFonts[s].sizePx}px Geist, Arimo, Arial, sans-serif`;
+  `${labelFonts[s].bold ? 'bold ' : ''}${labelFonts[s].sizePx}px Georgia, "Times New Roman", "Liberation Serif", "DejaVu Serif", serif`;
+/** Space added between neighbouring glyphs, as a fraction of the font size. */
+export const labelTracking = 0.12;
 /** The palette ink of each style. */
 export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'halo'>> = {
   station: 'station',
@@ -81,7 +83,15 @@ export function measureText(
   }
   const width = context.measureText(text).width;
   const widths = offsets.map((o, i) => (offsets[i + 1] ?? width) - o);
-  return { glyphs, offsets, widths, width, height: labelFonts[s].sizePx * 1.2 };
+  // Tracking moves each glyph right of the one before; a glyph keeps its own advance as its width.
+  const track = labelTracking * labelFonts[s].sizePx;
+  return {
+    glyphs,
+    offsets: offsets.map((o, i) => o + i * track),
+    widths,
+    width: width + Math.max(0, glyphs.length - 1) * track,
+    height: labelFonts[s].sizePx * 1.2,
+  };
 }
 
 interface Common {
