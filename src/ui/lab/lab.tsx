@@ -284,6 +284,7 @@ function BuildingLab() {
         placeNames: false,
         stopNames: false,
         stationNames: false,
+        callouts: false,
         trees: settings.trees,
         streetTrees: settings.trees,
       }),

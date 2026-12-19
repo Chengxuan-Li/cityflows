@@ -3396,6 +3396,73 @@ a.menu-item:hover {
   text-transform: uppercase;
 }
 
+/* Plan v2 step 5: the 3D view's callouts, map chips held over their places on thin leaders. The
+   layer passes the pointer through to the map; only the chips take it. Sizes are set by
+   src/render/callout-layout.ts, so its boxes and these chips agree. */
+.map-callouts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+
+.map-callout-dot {
+  position: absolute;
+  left: -2.5px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
+  background: var(--ui-text-primary);
+  box-shadow: 0 0 0 1px var(--ui-scrim);
+}
+
+.map-callout-leader {
+  position: absolute;
+  left: -0.5px;
+  width: 1px;
+  background: var(--ui-text-secondary);
+}
+
+.map-callout-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 0;
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 10px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.map-callout[data-kind='station'] .map-callout-chip,
+.map-callout[data-kind='airport'] .map-callout-chip {
+  color: var(--ui-accent);
+}
+
+.map-callout-chip:hover,
+.map-callout-chip:focus-visible {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  outline: none;
+}
+
 /* The floating panel at the map's right, and the details panel's head. */
 .side-panel {
   position: absolute;

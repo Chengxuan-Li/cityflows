@@ -19,6 +19,8 @@ const labels: Partial<Record<Layer, string>> = {
   placeNames: 'Place names',
   stopNames: 'Stops',
   stationNames: 'Stations',
+  callouts: 'Callouts',
+  boundary: 'Boundary',
   rail: 'Rail',
   busStops: 'Bus stops',
   busLines: 'Bus lines',
@@ -63,7 +65,7 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
   {
     key: 'labels',
     title: 'Labels',
-    layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames'],
+    layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
   },
   { key: 'places', title: 'Places and entrances', layers: ['places', 'connectors'] },
   {
@@ -117,6 +119,8 @@ function useAvailable(): (layer: Layer) => boolean {
     (key !== 'stopNames' ||
       Object.keys(city?.rail?.tramStops ?? {}).length > 0 ||
       (view3d && Boolean(session?.compiled.transit?.stops.length))) &&
+    (key !== 'callouts' || Boolean(view3d)) &&
+    (key !== 'boundary' || Boolean(view3d && city?.geo?.boundary?.length)) &&
     (key !== 'stationNames' ||
       Object.values(city?.places ?? {}).some(({ kind }) => kind === 'station')) &&
     (key !== 'busStops' || Boolean(session?.compiled.transit)) &&

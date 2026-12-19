@@ -122,6 +122,11 @@ import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
+import { boundaryLine } from './boundary';
+
+/** A callout's flight: its length, and the zoom it ends at least at (pixels per metre). */
+const flightMs = 900;
+const flightZoom = 1.2;
 import type { LabelLayers } from '../render/labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
@@ -253,6 +258,13 @@ export class Scene3D {
   /** Road trenches and portals, and every tunnel's mouth. */
   private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
+  /** Plan v2 step 4: the dashed edge of a polygon import. */
+  private boundary: ReturnType<typeof boundaryLine> | undefined;
+  private boundaryVisible = true;
+  /** Plan v2 step 5: the camera's eased flight to a callout's place, while it lasts. */
+  private flight:
+    | { from: ReturnType<Scene3D['getView']>; to: ReturnType<Scene3D['getView']>; startMs: number }
+    | undefined;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
@@ -483,6 +495,8 @@ export class Scene3D {
     reflect(this.sky, this.sun);
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
+    // A gesture takes the camera back from a callout's flight.
+    this.controls.addEventListener('start', () => (this.flight = undefined));
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
     this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;
@@ -965,6 +979,13 @@ export class Scene3D {
     }
     this.ground.receiveShadow = true;
     this.content.add(this.ground);
+    this.boundary = ring
+      ? boundaryLine(ring, (x, y) => terrain.groundAt(x, y), this.palette.label.street)
+      : undefined;
+    if (this.boundary) {
+      this.boundary.visible = this.boundaryVisible;
+      this.content.add(this.boundary);
+    }
     if (grid) {
       const surface = this.ground.geometry.clone().translate(0, 0.015, 0);
       this.terrainGround = buildTerrainGround(
@@ -1563,6 +1584,7 @@ export class Scene3D {
     this.palette = palette;
     this.canvas.dataset.mapPalette = palette === mapPalettes.dark ? 'dark' : 'light';
     this.labels.setColours(palette.label);
+    this.boundary?.material.color.setHex(palette.label.street);
     this.invalidate();
     this.light = weatherLight(
       sceneLight(this.visual, this.lightMinute * 60, palette.background, this.lightOrigin),
@@ -1941,6 +1963,60 @@ export class Scene3D {
     this.canvas.dataset.parkingStalls = String(
       enabled ? (this.city?.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0) : 0,
     );
+  }
+  /** Plan v2 step 5: whether the callouts show. */
+  setCallouts(visible: boolean) {
+    if (this.labels.setCallouts(visible)) this.invalidate();
+  }
+  /** The callouts placed for the settled camera, and a number that changes when they do. */
+  get callouts() {
+    return this.labels.callouts;
+  }
+  get calloutVersion() {
+    return this.labels.calloutVersion;
+  }
+  /** A world point (x, height, y) on the canvas, in pixels; null behind the camera. */
+  spotToScreen(spot: { x: number; y: number; h: number }) {
+    const p = new Vector3(spot.x, spot.h, spot.y).applyMatrix4(this.camera.matrixWorldInverse);
+    if (p.z >= -this.camera.near) return null;
+    p.applyMatrix4(this.camera.projectionMatrix);
+    return {
+      x: ((p.x + 1) * this.canvas.clientWidth) / 2,
+      y: ((1 - p.y) * this.canvas.clientHeight) / 2,
+    };
+  }
+  /** Eases the camera over to `centre`, near enough to see the place, keeping pitch and bearing. */
+  flyTo(centre: Vec2) {
+    const from = this.getView();
+    this.flight = {
+      from,
+      to: { ...from, centre, zoom: Math.max(from.zoom, flightZoom) },
+      startMs: performance.now(),
+    };
+    this.invalidate();
+  }
+  private fly(now: number) {
+    const { from, to, startMs } = this.flight!;
+    const t = Math.min(1, (now - startMs) / flightMs);
+    // Ease in and out; the zoom moves by equal ratios.
+    const u = t * t * (3 - 2 * t);
+    this.setView(
+      {
+        x: from.centre.x + (to.centre.x - from.centre.x) * u,
+        y: from.centre.y + (to.centre.y - from.centre.y) * u,
+      },
+      from.zoom * Math.pow(to.zoom / from.zoom, u),
+      from.pitch,
+      from.bearing,
+    );
+    if (t >= 1) this.flight = undefined;
+    this.invalidate();
+  }
+  setBoundary(visible: boolean) {
+    if (visible === this.boundaryVisible) return;
+    this.boundaryVisible = visible;
+    if (this.boundary) this.boundary.visible = visible;
+    this.invalidate();
   }
   /** TASK-183: the label layers. */
   setLabels(layers: LabelLayers) {
@@ -2357,6 +2433,7 @@ export class Scene3D {
   /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
+    if (this.flight) this.fly(renderStart);
     this.controls.update();
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.

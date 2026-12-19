@@ -44,6 +44,7 @@ import { buildingHeights, buildingPieces } from './roofs';
 import { elevatorLandings, elevatorPoints, elevatorTopM, isElevator } from './elevators';
 import { buildingBase } from './footing';
 import { MapIcons } from './map-icons';
+import { calloutSubjects, placeCallouts, type Callout3D, type CalloutSubject } from './callouts';
 
 /**
  * TASK-183: TASK-167's labels in the 3D view. When the camera settles, every candidate is
@@ -1384,6 +1385,12 @@ export class Labels3D {
   private capacity = 0;
   private placedCounts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
   readonly icons = new MapIcons();
+  /** Plan v2 step 5: the key places' callouts, placed first; drawn by the interface. */
+  private subjects: readonly CalloutSubject[] = [];
+  private calloutsShown = true;
+  private placedCallouts: Callout3D[] = [];
+  /** Bumps each time the callouts are placed again. */
+  calloutVersion = 0;
 
   constructor(atlas: Promise<LabelAtlas>) {
     this.meshes = [true, false].map((halo, i) => {
@@ -1418,6 +1425,7 @@ export class Labels3D {
       this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
       this.areas = pointAreas(city, source, this.candidates);
       this.icons.setCity(city, source);
+      this.subjects = calloutSubjects(city, source);
     }
     this.city = city;
     this.source = source;
@@ -1444,6 +1452,8 @@ export class Labels3D {
     this.decks = new Occluders(deckPrisms(city, heights));
     this.placed = [];
     this.icons.clear();
+    this.placedCallouts = [];
+    this.calloutVersion++;
     this.placedCurrent = false;
     this.fill();
   }
@@ -1483,7 +1493,7 @@ export class Labels3D {
   update(view: LabelView, now: number, settled = false) {
     this.uniforms.viewport.value.set(view.width, view.height);
     this.icons.setViewport(view.width, view.height);
-    if (!this.visible || !this.atlas) return false;
+    if ((!this.visible && !this.calloutsShown) || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
     // How far the view moved since the last frame, in pixels at the middle of the screen: a turn
     // of the camera's axes by `focal` pixels per radian, a step of its position by `focal` pixels
@@ -1520,6 +1530,19 @@ export class Labels3D {
     const hidden = this.buildingsShown ? [this.buildings, this.decks] : [this.decks];
     // Icons first: the names keep clear of them.
     const occupied = new Occupancy();
+    const previous = new Map(this.placedCallouts.map((c) => [c.key, c.slot]));
+    this.placedCallouts = this.calloutsShown
+      ? placeCallouts(
+          this.subjects,
+          view,
+          this.pointHeight,
+          hidden,
+          occupied,
+          previous,
+          this.layers?.stationNames ?? true,
+        )
+      : [];
+    this.calloutVersion++;
     this.icons.place(view, this.pointHeight, hidden, occupied);
     this.placed = placeLabels3D(
       this.shown,
@@ -1538,6 +1561,23 @@ export class Labels3D {
     }
     this.fill(view);
     return true;
+  }
+
+  /** Whether the callouts show; true when that changes. The next settled frame places again. */
+  setCallouts(shown: boolean) {
+    if (shown === this.calloutsShown) return false;
+    this.calloutsShown = shown;
+    this.placedCurrent = false;
+    if (!shown) {
+      this.placedCallouts = [];
+      this.calloutVersion++;
+    }
+    return true;
+  }
+
+  /** The callouts placed for the camera they were placed for. */
+  get callouts(): readonly Callout3D[] {
+    return this.placedCallouts;
   }
 
   /** The labels placed for the current camera (for tests). */

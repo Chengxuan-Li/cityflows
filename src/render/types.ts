@@ -140,6 +140,9 @@ export interface LayerVisibility {
   placeNames: boolean;
   stopNames: boolean;
   stationNames: boolean;
+  /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
+  callouts: boolean;
+  boundary: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
   parkingStalls: boolean;
@@ -178,6 +181,8 @@ export const defaultLayers: LayerVisibility = {
   placeNames: true,
   stopNames: true,
   stationNames: true,
+  callouts: true,
+  boundary: true,
   overheadLines: true,
   buildingDetails: true,
   parkingStalls: true,

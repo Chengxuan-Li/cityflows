@@ -195,17 +195,8 @@ export function placeIcons(
   const pad = iconRules.paddingPx;
   const result: PlacedIcon[] = [];
   for (const c of candidates) {
-    let { x, y } = c.pos;
-    let h = pointHeight(c.pos) + (c.liftM ?? 0);
-    if (!p.project(x, y, h)) continue;
-    if (p.depth / p.focal > c.maxMpp) continue;
-    if (hidden.some((o) => o.blocked(p.eye, x, y, h, true))) {
-      const spot = c.area ? visibleSpot(c.area, c.pos, p, [...hidden], pointHeight) : null;
-      if (!spot) continue;
-      ({ x, y, h } = spot);
-      p.project(x, y, h);
-    }
-    if (p.sx < 0 || p.sx > view.width || p.sy < 0 || p.sy > view.height) continue;
+    const anchor = seenPoint(c, p, view, pointHeight, hidden);
+    if (!anchor) continue;
     const { width, height } = iconSize(c);
     const box = [
       p.sx - width / 2 - pad,
@@ -215,9 +206,33 @@ export function placeIcons(
     ];
     if (!occupied.free(box)) continue;
     occupied.add(box);
-    result.push({ candidate: c, anchor: { x, y, h }, width, height });
+    result.push({ candidate: c, anchor, width, height });
   }
   return result;
+}
+
+/** Where a point shows for the projector's camera: the point itself, or where something hides
+ * it a seen spot inside its area; null out of view, hidden, or where the ground there is more than
+ * `maxMpp` metres to a pixel. The projector is left on the returned point. */
+export function seenPoint(
+  c: { pos: Vec2; liftM?: number; area?: readonly Vec2[]; maxMpp: number },
+  p: Projector,
+  view: LabelView,
+  pointHeight: (p: Vec2) => number,
+  hidden: readonly Occluders[],
+): Spot | null {
+  let { x, y } = c.pos;
+  let h = pointHeight(c.pos) + (c.liftM ?? 0);
+  if (!p.project(x, y, h)) return null;
+  if (p.depth / p.focal > c.maxMpp) return null;
+  if (hidden.some((o) => o.blocked(p.eye, x, y, h, true))) {
+    const spot = c.area ? visibleSpot(c.area, c.pos, p, [...hidden], pointHeight) : null;
+    if (!spot) return null;
+    ({ x, y, h } = spot);
+    p.project(x, y, h);
+  }
+  if (p.sx < 0 || p.sx > view.width || p.sy < 0 || p.sy > view.height) return null;
+  return { x, y, h };
 }
 
 /** Sprites are drawn at this many texels per pixel. */
