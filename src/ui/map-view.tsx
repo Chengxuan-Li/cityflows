@@ -11,6 +11,7 @@ import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render
 import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
+import { vehicleCullMarginM } from '../render/vehicle-pose';
 import { useAppStore, type Session } from './store';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
@@ -814,8 +815,30 @@ export function MapView() {
         three?.setParkedCars(displayed);
       }
 
+      /** Traffic cells, Track 3: the view on the ground, widened by the cars' cull margin, whose
+       * coarse cars (the cell tier's records) a snapshot brings, drawn along their routes. */
+      function snapshotView(): Bounds | undefined {
+        let ground: Bounds;
+        if (active3D) {
+          if (!three || build3D) return undefined;
+          ground = three.groundFootprint();
+        } else
+          ground = boundsOf([
+            view.camera.screenToWorld({ x: 0, y: 0 }),
+            view.camera.screenToWorld({ x: canvas.clientWidth, y: 0 }),
+            view.camera.screenToWorld({ x: 0, y: canvas.clientHeight }),
+            view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight }),
+          ]);
+        return {
+          minX: ground.minX - vehicleCullMarginM,
+          minY: ground.minY - vehicleCullMarginM,
+          maxX: ground.maxX + vehicleCullMarginM,
+          maxY: ground.maxY + vehicleCullMarginM,
+        };
+      }
+
       async function pull(session: Session) {
-        const snapshot = await session.engine.snapshot(debug.request(active3D));
+        const snapshot = await session.engine.snapshot(debug.request(active3D), snapshotView());
         const current = getState();
         if (signal.aborted || current.session !== session || current.busy) return;
         latestSnapshot = snapshot;

@@ -227,7 +227,11 @@ self.addEventListener('message', ({ data: request }: MessageEvent<HostWireReques
         groundVehicles,
         debug,
         ...arrays
-      } = engine.snapshot(request.debug, { parkedRevision: lastParkedRevision });
+      } = engine.snapshot(request.debug, {
+        parkedRevision: lastParkedRevision,
+        // Traffic cells, Track 3: the coarse cars in the page's view, drawn along their routes.
+        ...(request.view && { coarseView: request.view }),
+      });
       const transfer = Object.values(arrays).map((array) => array.buffer);
       if (parkingClaims)
         for (const array of Object.values(parkingClaims)) transfer.push(array.buffer);

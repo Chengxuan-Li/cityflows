@@ -3780,6 +3780,20 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   the editor still compiles whole.
   `CellParams.parkingGuard` (default false) puts the cells' guard on a car re-choosing parking en
   route (it gives up after 8 facilities without a route and keeps its target) on without cells too.
+- Track 3 (the camera rule): `CellParams.followCamera` (default false). Off, `setFocus` changes
+  nothing with cells: the tiers stand on the run's fixed focus (the load input's `farFieldFocus`,
+  else the place's opening walk detail, else none) and `CellParams.pinned`, so two camera paths give
+  the same run. On, the tiers follow the focus as above. `snapshot(debug, { coarseView })`
+  (`SnapshotOptions.coarseView?: Bounds`) also draws, after the cars on lanes, the records of the
+  cell-tier cells whose box meets the view, each at its progress along its stored route (the
+  free-flow time its cell's clock has taken it, over its roads' free-flow times; a road with its
+  movement on, the exit road without), on the lane it turns from, and on a lane in order of arrival
+  at least `MESO_SPACING_M` apart, so an exit's FIFO stands back along its road. It is read only and
+  apart from the hand-overs; a car is drawn at the same place whatever the view, only those whose
+  point lies in it are sent, and a change of `g` changes a car's speed, not its place. The host's
+  `{ type: 'snapshot'; view?: Bounds }` passes the view; the page sends its view on the ground
+  widened by `vehicleCullMarginM`. `cellCounts().coarseScanned` counts the records looked at (none
+  while no coarse cell with records is in view).
 
 ## 9. Demand
 

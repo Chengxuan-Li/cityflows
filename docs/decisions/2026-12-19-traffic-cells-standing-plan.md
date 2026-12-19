@@ -86,6 +86,11 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
   the camera is unchanged (the saved references and benches among them), and the page's opening detail is
   the place's, not the camera's path. The walk detail still moves with the camera at street zoom (a patch
   whose walkers meet cars at crossings); left as it is and reported, since the step names only the tiers.
+- 2026-12-19, Track 3: the page sends its view with each snapshot request (`view`), not through the
+  focus: the focus is capped at 4 km and held while the view moves, and is a traffic input; the view is
+  read only. Off without cells (no records), so a run without cells sends the same snapshot.
+- 2026-12-19, Track 3: a record's lane on a road is the lane its next movement leaves from; where its
+  route changes lane at a road's start it steps aside there (no lateral glide), the simpler of the two.
 
 ## Run ledger
 

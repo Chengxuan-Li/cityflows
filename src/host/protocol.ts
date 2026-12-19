@@ -91,7 +91,8 @@ export type HostRequest =
   | { id: number; type: 'warmUp'; untilS: number }
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }
-  | { id: number; type: 'snapshot'; debug?: DebugRequest }
+  /** `view` (traffic cells, Track 3): the cell tier's records there are drawn too. */
+  | { id: number; type: 'snapshot'; debug?: DebugRequest; view?: Bounds }
   | { id: number; type: 'metrics' }
   | { id: number; type: 'flightBoard' }
   | { id: number; type: 'setWind'; wind: AirportWind }
