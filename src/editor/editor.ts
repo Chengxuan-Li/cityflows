@@ -2,17 +2,25 @@ import {
   compile,
   withWalkDetail,
   withWalkDetailSteps,
+  type CompileOptions,
   type CompileResult,
   type Diagnostic,
 } from '../network';
 import { compileAirside } from '../network/airside';
 import { addImplicitGarages } from '../network/parking';
 import { compileDisruptions, DISRUPTION } from '../network/transit';
-import { operationsPlanSchema, type City, type HistoryEntry, type Patch } from '../schema';
+import {
+  operationsPlanSchema,
+  type City,
+  type Command,
+  type HistoryEntry,
+  type Patch,
+} from '../schema';
 import { airportSchema } from '../schema/airport.schema';
 import { dispatch } from './commands';
 import { applyPatch, diffCity, invertPatch } from './patch';
-import type { CommitResult, Editor } from './types';
+import type { CommandPatch } from './commands/types';
+import type { CommitResult, Editor, EditorWork } from './types';
 
 /** TASK-305: a patch that edits the airport alone recompiles only the airside: nothing else in
  * the compiled city reads the section (architecture section 5.7). */
@@ -84,10 +92,18 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
   let history: readonly HistoryEntry[] = [];
   const redoStack: HistoryEntry[] = [];
 
-  function commit(patch: Patch, warnings: Diagnostic[] = []): CommitResult {
+  /** Track 4: the city became `applyPatch(city, patch)` (`EditorWork`'s mirror follows it). */
+  const listeners = new Set<(patch: Patch, version: number) => void>();
+  function become(candidate: City, patch: Patch) {
+    city = candidate;
+    for (const listener of listeners) listener(patch, candidate.version);
+  }
+
+  /** A commit, its whole compile yielded (`run` compiles here, `runWith` in `EditorWork`). */
+  function* commitSteps(patch: Patch, warnings: Diagnostic[] = []): Steps<CommitResult> {
     const candidate = applyPatch(city, patch);
     if (displayOnly(patch)) {
-      city = candidate;
+      become(candidate, patch);
       return { ok: true, city, compiled, diagnostics };
     }
     candidate.version = city.version + 1;
@@ -120,7 +136,7 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
         };
     }
     if (airportOnly(patch)) {
-      city = candidate;
+      become(candidate, patch);
       compiled = {
         ...compiled,
         version: candidate.version,
@@ -136,7 +152,7 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
         compiled.transit.index,
         fresh,
       );
-      city = candidate;
+      become(candidate, patch);
       compiled = {
         ...compiled,
         version: candidate.version,
@@ -151,9 +167,14 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
       return { ok: true, city, compiled, diagnostics: [...diagnostics, ...warnings] };
     }
     // TASK-523: an edit keeps the walk detail the city has.
-    const result = compile(candidate, undefined, { detail: compiled.detail });
+    const result = (yield {
+      kind: 'compile',
+      candidate,
+      patch,
+      options: { detail: compiled.detail },
+    }) as CompileResult;
     if (!result.ok) return result;
-    city = candidate;
+    become(candidate, patch);
     compiled = result.compiled;
     diagnostics = result.diagnostics;
     return { ok: true, city, compiled, diagnostics: [...result.diagnostics, ...warnings] };
@@ -192,40 +213,82 @@ export function createEditor(initialCity: City, precompiled?: CompileResult): Ed
       compiled = next;
       return compiled;
     },
-    apply(command) {
-      const { warnings, ...requested } = dispatch(city, command);
-      const draft = applyPatch(city, requested);
-      const materialized = { ...draft, parking: { ...draft.parking } };
-      addImplicitGarages(materialized);
-      const patch = materialized.nextId === draft.nextId ? requested : diffCity(city, materialized);
-      const inverse = invertPatch(city, patch);
-      const result = commit(patch, warnings);
-      if (result.ok) {
-        const label = command.kind === 'batch' ? command.label : command.kind;
-        history = [...history, { label, patch, inverse, version: city.version }];
-        redoStack.length = 0;
-      }
-      return result;
-    },
-    undo() {
-      const entry = history.at(-1);
-      if (!entry) return null;
-      const result = commit(entry.inverse);
-      if (result.ok) {
-        history = history.slice(0, -1);
-        redoStack.push(entry);
-      }
-      return result;
-    },
-    redo() {
-      const entry = redoStack.at(-1);
-      if (!entry) return null;
-      const result = commit(entry.patch);
-      if (result.ok) {
-        redoStack.pop();
-        history = [...history, entry];
-      }
-      return result;
+    apply: (command) => run(applySteps(command)),
+    undo: () => run(undoSteps()),
+    redo: () => run(redoSteps()),
+    applyWith: (command, work) => runWith(applySteps(command), work),
+    undoWith: (work) => runWith(undoSteps(), work),
+    redoWith: (work) => runWith(redoSteps(), work),
+    onChange(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
     },
   };
+
+  function* applySteps(command: Command): Steps<CommitResult> {
+    const { warnings, ...requested } = (yield { kind: 'patch', command }) as CommandPatch;
+    const draft = applyPatch(city, requested);
+    const materialized = { ...draft, parking: { ...draft.parking } };
+    addImplicitGarages(materialized);
+    const patch = materialized.nextId === draft.nextId ? requested : diffCity(city, materialized);
+    const inverse = invertPatch(city, patch);
+    const result = yield* commitSteps(patch, warnings);
+    if (result.ok) {
+      const label = command.kind === 'batch' ? command.label : command.kind;
+      history = [...history, { label, patch, inverse, version: city.version }];
+      redoStack.length = 0;
+    }
+    return result;
+  }
+  function* undoSteps(): Steps<CommitResult | null> {
+    const entry = history.at(-1);
+    if (!entry) return null;
+    const result = yield* commitSteps(entry.inverse);
+    if (result.ok) {
+      history = history.slice(0, -1);
+      redoStack.push(entry);
+    }
+    return result;
+  }
+  function* redoSteps(): Steps<CommitResult | null> {
+    const entry = redoStack.at(-1);
+    if (!entry) return null;
+    const result = yield* commitSteps(entry.patch);
+    if (result.ok) {
+      redoStack.pop();
+      history = [...history, entry];
+    }
+    return result;
+  }
+  /** Here: the command's patch and the compile on this thread, as before Track 4. */
+  function run<T>(steps: Steps<T>): T {
+    for (let next = steps.next(); ;) {
+      if (next.done) return next.value;
+      const step = next.value;
+      next = steps.next(
+        step.kind === 'patch'
+          ? dispatch(city, step.command)
+          : compile(step.candidate, undefined, step.options),
+      );
+    }
+  }
+  /** Elsewhere: `work` makes the command's patch and compiles on its copy of the city. The
+   * store runs one edit at a time, so the city does not change while `work` runs. */
+  async function runWith<T>(steps: Steps<T>, work: EditorWork): Promise<T> {
+    for (let next = steps.next(); ;) {
+      if (next.done) return next.value;
+      const step = next.value;
+      next = steps.next(
+        step.kind === 'patch'
+          ? await work.patch(step.command)
+          : await work.compile(step.patch, step.candidate, step.options),
+      );
+    }
+  }
 }
+
+/** Track 4: an edit's costly steps, yielded by the steps of `apply`, `undo` and `redo`. */
+type Step =
+  | { kind: 'patch'; command: Command }
+  | { kind: 'compile'; candidate: City; patch: Patch; options: CompileOptions };
+type Steps<T> = Generator<Step, T, CommandPatch | CompileResult>;

@@ -43,7 +43,7 @@ import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
 import type { DetailArea } from './detail';
 import { simplifyLine, simplifyStations, SIMPLIFY_M } from './simplify';
-import { compileWalk, compileWalkSteps, emptyWalkGraph } from './walk';
+import { compileWalk, compileWalkSteps, emptyWalkGraph, type WalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
 import { forgetParkingEgress } from './parking-egress';
@@ -144,6 +144,18 @@ export function adoptSignalPrograms(
  * empty, filled in place (`compile`'s `deferWalk` step). */
 export function compileWalkOf(city: City, compiled: CompiledCity) {
   Object.assign(compiled.walk, compileWalk(city, compiled, compiled.detail));
+  compileSignalWalk(compiled, signalPrograms.get(compiled)!);
+}
+
+/** Traffic cells, Track 4: the source city a compiled city's deferred walk step compiles its walk
+ * graph from (`endFinish`), for one compiled elsewhere (`./walk-wire`). */
+const deferredSources = new WeakMap<CompiledCity, City>();
+export const deferredWalkSource = (compiled: CompiledCity) => deferredSources.get(compiled);
+
+/** ...and a compiled city whose walk graph is still empty takes one so compiled, filled in place,
+ * and its signals' walk phases, as `compile`'s deferred step does it. */
+export function adoptWalk(compiled: CompiledCity, walk: WalkGraph) {
+  Object.assign(compiled.walk, walk);
   compileSignalWalk(compiled, signalPrograms.get(compiled)!);
 }
 
@@ -1063,13 +1075,14 @@ export function endFinish(
   // TASK-523: what the parking steps derived is not read again for this city.
   forgetParkingEgress(compiled);
   forgetDrivenSegments(compiled);
-  if (deferWalk)
+  if (deferWalk) {
+    deferredSources.set(compiled, city);
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {
       Object.assign(compiled.walk, compileWalk(city, compiled, options.detail));
       compileSignalWalk(compiled, programs);
     });
-  else {
+  } else {
     compiled.walk = compileWalk(city, compiled, options.detail);
     compileSignalWalk(compiled, programs);
   }

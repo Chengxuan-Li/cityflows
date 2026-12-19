@@ -116,6 +116,62 @@ One line per choice the plan does not cover: date, track, the choice, the safer 
 - 2026-12-19, Track 2, step 3: the second run is not used. Run 5 misses "no step above 100 ms" for several separate
   causes (the first steps' warm-up, a van's bay geometry at departure and en route, and the departure guard that
   fails 371 trips), so no single clear fix remains; the code stays as measured and the fixes are listed in note 17.
+- 2026-12-19, Track 3: the camera-driven tiers of phases 3 and 3b stay behind `CellParams.followCamera`
+  (default off), on in their own tests and in `bench/cells-refocus.ts`; kept, not deleted, so the phase 3
+  results can be run again.
+- 2026-12-19, Track 3: with `followCamera` off the tiers stand on the run's fixed focus (a headless run's
+  `farFieldFocus`, else the place's opening walk detail, else none) and `pinned`: a run that never moved
+  the camera is unchanged (the saved references and benches among them), and the page's opening detail is
+  the place's, not the camera's path.
+- 2026-12-19, Track 3: the walk detail moving with the camera at street zoom (a patch) changes the cars
+  (measured on the town, cells on, `followCamera` off, two moves: car places from the first move on and
+  the completed trips by 1 differ, with no walker out). With cells on and `followCamera` off the page now
+  holds the walk detail where the run opened it, as the tiers; walkers away from it keep their coarse walks
+  (drawn, display only as before). Without cells, or with `followCamera`, the detail moves as before.
+- 2026-12-19, Track 3: the page sends its view with each snapshot request (`view`), not through the
+  focus: the focus is capped at 4 km and held while the view moves, and is a traffic input; the view is
+  read only. Off without cells (no records), so a run without cells sends the same snapshot.
+- 2026-12-19, Track 3: a record's lane on a road is the lane its next movement leaves from; where its
+  route changes lane at a road's start it steps aside there (no lateral glide), the simpler of the two.
+- 2026-12-19, Track 4: the walk graph moves to a worker of its own, not two-pass heights: the profile
+  put the walk at 4.4 s and the 3D build's walk-free placement (trees, street furniture) at 4.3 s, which
+  the page now does while the worker compiles; heights would split the build's 1.2 s. Only a place opened
+  with a walk detail uses the worker; a small place compiles its walk on the page as before.
+- 2026-12-19, Track 4: the worker gets only the fields the walk compile reads (traced on three places,
+  checked deep-equal on seven) and the crossing placements the compile cached before it simplified the
+  junction outlines: without them the region's graph differed in 131 links. A missing field would read
+  as undefined, so the deep-equal test on the region is the guard (note section 18).
+- 2026-12-19, Track 4: "does not block the page" is read as no task on the page's thread over 200 ms
+  while an edit runs (a long-task observer, in the test-mode build), and the clock shown on the page
+  moving.
+- 2026-12-19, Track 4: an edit's patch and compile run on a copy of the city in a worker, not on the
+  page. Any place may get one (the heap permitting, below): an edit's compile blocked the page for
+  1.4 to 1.6 s in Lübeck and Munich, and no bundled place but the region opens with a walk detail.
+  The copy is sent in pieces (1000 entries each, about 30 ms of sending before the page yields).
+- 2026-12-19, Track 4: the edit is not made cheaper. The street's patch is four whole-city compiles
+  (`relocateConnectors`, before and after, for each of the batch's two roads: 115 of 132 s). Compiling
+  the copy's "before" ahead would save one of the four, but it costs a whole compile after every edit
+  and a second compiled city in the worker's memory. `createCellRecompiler` is not wired: phase 5
+  measured 39–44 s against 44–51 s, and a new street adds nodes and roads, so it compiles whole. Both
+  are left out.
+- 2026-12-19, Track 4 (accepted by the coordinator): in Chrome a page and its dedicated or shared
+  workers share one JS heap, `jsHeapSizeLimit` 3,760 MB whatever `--max-old-space-size` says, and a
+  renderer that runs out dies whole. Tested on a blank page: a worker alone passed its test's cap;
+  beside a page holding 1.7 GB, it died at about 60 % of that, and the page with it. On the region
+  (page 3.3 to 3.7 GB) the edit worker killed the renderer mid-edit, for the street and for phase 5's
+  closure. The edit worker therefore starts only while the page uses under half the heap, and only
+  where the heap can be read; the region edits on the page as before. What would meet the region
+  target goes on the owner's list: a page heap under about 1.8 GB (large structures in ArrayBuffers,
+  outside the cap), or the compile sliced into frames on the page.
+- 2026-12-19, Track 4: after an edit made in the edit worker the 2D map is drawn again a slice a
+  frame, its progress shown (as on the switch to 2D) once it takes more than one. As with `setCity` before, the old map is cleared first.
+- 2026-12-19, lead: the tracks merge on `claude/traffic-cells-all` (Track 2 at db2c3d2c, then Track 4 at 6fa406bb,
+  which holds Track 3); the four conflicts only added options and notes side by side, both kept. On the merge
+  `npm run check` fails only the two known T523 tests, the build passes, and the six hash places equal Track 2's and
+  Track 4's.
+- 2026-12-19, lead: not pushed, no draft PR yet. The branch is 398 commits past main, the whole Lübeck region work
+  that was never pushed (region fixtures, findings), and the repository is public; publishing it cannot be undone,
+  so the safer choice is to ask the owner first, though the plan allows pushing feature branches.
 
 ## Run ledger
 

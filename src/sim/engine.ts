@@ -1,6 +1,6 @@
 import { poseAtDistance } from '../geo/polyline';
 import type { CConnector, CLane, CMovement, CompiledCity } from '../network';
-import type { DetailArea } from '../network/detail';
+import { DETAIL_CELL_M, type DetailArea } from '../network/detail';
 import {
   createRouteProvider,
   freeFlowLinkCosts,
@@ -33,6 +33,7 @@ import {
   type CellModel,
 } from './cells';
 import { focusArea, type Bounds } from './focus';
+import { MESO_SPACING_M } from './meso';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
 import { createBusYield } from './bus-yield';
@@ -448,7 +449,12 @@ function createRun({
   // TASK-523 (sim speed): the far field's queues, with `farField: 'meso'` on a place with a walk
   // detail; null otherwise, and then no hook below does anything. The focus is the place's
   // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
-  let focus: DetailArea | undefined = farFieldFocus ?? compiled.detail;
+  // Traffic cells, Track 3: unless the tiers follow the camera (`followCamera`), a place opened
+  // with neither has no focus, and its cells stand on `pinned` alone from the load.
+  let focus: DetailArea | undefined =
+    farFieldFocus ??
+    compiled.detail ??
+    (cellsOn && !cellParams.followCamera ? { cellM: DETAIL_CELL_M, cells: [] } : undefined);
   // Whether the camera has set the focus (`setFocus`, null included): till then a patch that
   // brings the walk detail (the page loads without one) gives the far field its focus.
   let focusSet = false;
@@ -2023,6 +2029,168 @@ function createRun({
     };
   }
 
+  /** Traffic cells, Track 3: each cell's box (its lanes' and their movements' points: min x, min
+   * y, max x, max y), for `coarseCars`' view test; made again for a new city or layout. */
+  let cellBoxes = new Float64Array(0);
+  let cellBoxesOf: { city: CompiledCity; layout: CellLayout } | null = null;
+  function boxesOfCells() {
+    if (cellBoxesOf?.city === compiled && cellBoxesOf.layout === layout) return cellBoxes;
+    const { cellCount, cellOfRoad } = layout!;
+    cellBoxes = new Float64Array(4 * cellCount);
+    for (let c = 0; c < cellCount; c++)
+      cellBoxes.set([Infinity, Infinity, -Infinity, -Infinity], 4 * c);
+    const grow = (c: number, points: readonly { x: number; y: number }[]) => {
+      if (c < 0) return;
+      for (const { x, y } of points) {
+        cellBoxes[4 * c] = Math.min(cellBoxes[4 * c]!, x);
+        cellBoxes[4 * c + 1] = Math.min(cellBoxes[4 * c + 1]!, y);
+        cellBoxes[4 * c + 2] = Math.max(cellBoxes[4 * c + 2]!, x);
+        cellBoxes[4 * c + 3] = Math.max(cellBoxes[4 * c + 3]!, y);
+      }
+    };
+    for (const lane of compiled.lanes) grow(cellOfRoad[lane.road]!, lane.polyline);
+    for (const m of compiled.movements)
+      grow(cellOfRoad[compiled.lanes[m.fromLane]!.road]!, m.polyline);
+    cellBoxesOf = { city: compiled, layout: layout! };
+    return cellBoxes;
+  }
+  /** Records looked at by `coarseCars` so far (none while no coarse cell with records is in view). */
+  let coarseScanned = 0;
+  const coarseOrder: number[] = [];
+  let coarseLane = new Int32Array(0);
+  let coarseAlong = new Float64Array(0);
+  let coarsePathM = new Float64Array(0);
+  let coarseMovement = new Int32Array(0);
+  let coarseRoadS = new Float64Array(0);
+
+  /**
+   * Traffic cells, Track 3: where the records of the cell-tier cells in `view` are drawn, read
+   * only (a code path apart from the hand-overs; nothing here changes the run). A record stands at
+   * its progress along its stored route: the free-flow time its cell's clock has taken it (`gone`)
+   * over its roads' free-flow times, each road with its movement on (the exit road without), on
+   * the lane it turns from. On a lane the records keep, in order of arrival (the one further on
+   * came first: a cell's records all go at its rate; at the end, by due time), `MESO_SPACING_M`
+   * apart, so a queue at an exit stands back along its road. The progress is continuous in time
+   * (a change of `g` changes its rate, not where it is). Only cells whose box meets `view` are
+   * looked at, all their records (so a car is drawn at the same place whatever the view), and
+   * only those whose point lies in `view` are returned.
+   */
+  function coarseCars(view: Bounds) {
+    const out: {
+      id: number;
+      segment: number;
+      x: number;
+      y: number;
+      heading: number;
+      speed: number;
+    }[] = [];
+    const model = cells;
+    if (!model || !model.records.length) return out;
+    const { cellCount, cellTier } = model.tiers;
+    const boxes = boxesOfCells();
+    const shown = new Uint8Array(cellCount);
+    let any = false;
+    for (let c = 0; c < cellCount; c++)
+      if (
+        cellTier[c] === CELL &&
+        model.count[c]! > 0 &&
+        boxes[4 * c]! <= view.maxX &&
+        boxes[4 * c + 2]! >= view.minX &&
+        boxes[4 * c + 1]! <= view.maxY &&
+        boxes[4 * c + 3]! >= view.minY
+      ) {
+        shown[c] = 1;
+        any = true;
+      }
+    if (!any) return out;
+    const timeS = time();
+    if (coarseLane.length < vehicles.count) {
+      coarseLane = new Int32Array(vehicles.count);
+      coarseAlong = new Float64Array(vehicles.count);
+      coarsePathM = new Float64Array(vehicles.count);
+      coarseMovement = new Int32Array(vehicles.count);
+      coarseRoadS = new Float64Array(vehicles.count);
+    }
+    coarseOrder.length = 0;
+    for (const id of model.records) {
+      if (!shown[model.cell[id]!]) continue;
+      coarseScanned++;
+      const route = vehicles.route[id]!;
+      const end = model.endStep[id]!;
+      let step = vehicles.routeStep[id]!;
+      let rest = model.waiting[id]
+        ? Infinity
+        : Math.min(model.freeFlowS[id]!, model.gone(id, timeS)) - model.passedS[id]!;
+      while (step < end && rest >= roadFreeFlowS[route.roads[step]!]!) {
+        rest -= roadFreeFlowS[route.roads[step]!]!;
+        step++;
+      }
+      const road = route.roads[step]!;
+      const next = route.movements[step] ?? -1;
+      const into = step > 0 ? (route.movements[step - 1] ?? -1) : -1;
+      const lane =
+        next !== -1
+          ? compiled.movements[next]!.fromLane
+          : into !== -1
+            ? compiled.movements[into]!.toLane
+            : compiled.roads[road]!.lanes[0]!;
+      const movement = step < end ? next : -1;
+      const laneM = compiled.lanes[lane]!.lengthM;
+      const pathM = laneM + (movement !== -1 ? compiled.movements[movement]!.lengthM : 0);
+      const freeS = roadFreeFlowS[road]!;
+      coarseLane[id] = lane;
+      coarseMovement[id] = movement;
+      coarsePathM[id] = pathM;
+      coarseRoadS[id] = freeS;
+      coarseAlong[id] = freeS > 0 ? Math.min(1, Math.max(0, rest / freeS)) * pathM : pathM;
+      coarseOrder.push(id);
+    }
+    // By lane; on a lane the one further on first, then by due time and id.
+    coarseOrder.sort(
+      (a, b) =>
+        coarseLane[a]! - coarseLane[b]! ||
+        coarseAlong[b]! - coarseAlong[a]! ||
+        model.dueS[a]! - model.dueS[b]! ||
+        a - b,
+    );
+    let lastLane = -1;
+    let lastM = Infinity;
+    for (const id of coarseOrder) {
+      const lane = coarseLane[id]!;
+      if (lane !== lastLane) lastM = Infinity;
+      lastLane = lane;
+      const free = coarseAlong[id]!;
+      const at = Math.max(0, Math.min(free, lastM - MESO_SPACING_M));
+      lastM = at;
+      const laneSegment = compiled.lanes[lane]!;
+      const movement = coarseMovement[id]!;
+      const onMovement = movement !== -1 && at > laneSegment.lengthM;
+      const segment = onMovement ? compiled.movements[movement]! : laneSegment;
+      poseAtDistance(
+        segment.polyline,
+        segment.cumulative,
+        onMovement ? at - laneSegment.lengthM : at,
+        pose,
+      );
+      if (pose.x < view.minX || pose.x > view.maxX || pose.y < view.minY || pose.y > view.maxY)
+        continue;
+      const c = model.cell[id]!;
+      const freeS = coarseRoadS[id]!;
+      out.push({
+        id,
+        segment: onMovement ? -movement - 1 : lane,
+        x: pose.x,
+        y: pose.y,
+        heading: pose.heading,
+        speed:
+          model.waiting[id] || at < free - 1e-6 || freeS <= 0
+            ? 0
+            : coarsePathM[id]! / freeS / model.g(c, model.count[c]!),
+      });
+    }
+    return out;
+  }
+
   // TASK-523 (Phase E): queued cars on one exit lane keep, in queue order, at least a car length
   // plus `QUEUE_GAP_M` apart. This is the queue's own position: drawn there and handed back to
   // the lanes there. A car joins a queue only when its exit lane has room at its start
@@ -3157,11 +3325,15 @@ function createRun({
   const pose = { x: 0, y: 0, heading: 0 };
   function snapshot(debug?: DebugRequest, options: SnapshotOptions = {}): VehicleSnapshot {
     const { respawnS, fadeS } = params.gridlock;
+    // Traffic cells, Track 3: the cell tier's records in the caller's view, drawn along their
+    // routes (`coarseCars`), after the cars on lanes.
+    const coarse = options.coarseView && cells ? coarseCars(options.coarseView) : [];
     const count =
       accounting.trips.driving +
       accounting.trips.queuedDestination +
       (buses?.onRoad ?? 0) -
-      (cells?.records.length ?? 0);
+      (cells?.records.length ?? 0) +
+      coarse.length;
     if (signalsOf !== compiled) {
       signalsOf = compiled;
       hasSignals = compiled.nodes.some((node) => node.signal);
@@ -3228,6 +3400,18 @@ function createRun({
       snapshot.vclass[i] = vehicles.vclass[id]!;
       snapshot.fade[i] =
         fadeS > 0 && id < firstBus ? Math.min(1, (respawnS - vehicles.jamS[id]!) / fadeS) : 1;
+      i++;
+    }
+    for (const car of coarse) {
+      snapshot.id[i] = car.id + 1;
+      snapshot.x[i] = car.x;
+      snapshot.y[i] = car.y;
+      snapshot.heading[i] = car.heading;
+      snapshot.speed[i] = car.speed;
+      snapshot.lane[i] = car.segment;
+      snapshot.state[i] = DRIVING;
+      snapshot.vclass[i] = vehicles.vclass[car.id]!;
+      snapshot.fade[i] = 1;
       i++;
     }
     if (debug && (debug.vehicles || debug.aircraft || debug.gridlock))
@@ -3638,10 +3822,13 @@ function createRun({
      * queued car on a road now near finishes its road as a queue and joins the lanes at its end, a
      * car in the lanes on a road now far drives it out and queues from its next one. Only a place
      * with a walk detail has a focus; one set before the detail comes waits for it (`patch`).
-     * Traffic cells (phase 3): the tiers follow the focus (`refocusCells`); null puts every cell
-     * in it. */
+     * Traffic cells (phase 3): with `CellParams.followCamera` the tiers follow the focus
+     * (`refocusCells`; null puts every cell in it); without (the default) the focus changes
+     * nothing. */
     setFocus(bounds: Bounds | null) {
       if (cellsOn) {
+        // Track 3: the camera never changes traffic unless the tiers follow it.
+        if (!cellParams.followCamera) return;
         const previous = focusBounds;
         focusSet = true;
         focusBounds = bounds;
@@ -3698,6 +3885,8 @@ function createRun({
             editHandBacks,
             editForced,
             focusCells: appliedCells.length,
+            /** Track 3: the records the snapshots' views have looked at (`coarseCars`). */
+            coarseScanned,
             waiting: cells.records.reduce((n, id) => n + cells!.waiting[id]!, 0),
             entries: cellEntries,
             handovers: cellHandovers,

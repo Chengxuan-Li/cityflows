@@ -27,6 +27,10 @@ type WithoutId<T> = T extends HostWireRequest ? Omit<T, 'id'> : never;
 export interface EngineClient {
   load(input: LoadInput): Promise<void>;
   patch(compiled: CompiledCity): Promise<HostPatchResult>;
+  /** Traffic cells, Track 4: the channel an edit worker sends compiled cities over... */
+  attachEditPort(port: MessagePort): Promise<void>;
+  /** ...and `patch` with `compiled` as that worker sent it under `key`. */
+  patchFrom(key: number, compiled: CompiledCity): Promise<HostPatchResult>;
   /** TASK-453: bus lines for the city, without a run. */
   generateLines(input: {
     city: City;
@@ -46,8 +50,10 @@ export interface EngineClient {
   warmUp(untilS: number): Promise<void>;
   step(steps: number): Promise<void>;
   restart(): Promise<void>;
-  /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run. */
-  snapshot(debug?: DebugRequest): Promise<HostSnapshot>;
+  /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run.
+   * `view` (traffic cells, Track 3): the cell tier's records in it are drawn too, along their
+   * routes; read only. */
+  snapshot(debug?: DebugRequest, view?: Bounds): Promise<HostSnapshot>;
   metrics(): Promise<Metrics>;
   flightBoard(): Promise<FlightBoard | null>;
   /** TASK-300: sets the airport's wind; a change past the runway limits reconfigures. */
@@ -121,7 +127,7 @@ export function createEngineClient(worker: Worker): EngineClient {
   worker.addEventListener('message', onMessage);
   worker.addEventListener('error', onError);
 
-  function send<T>(request: WithoutId<HostWireRequest>): Promise<T> {
+  function send<T>(request: WithoutId<HostWireRequest>, transfer: Transferable[] = []): Promise<T> {
     if (closed || retired) return Promise.reject(new Error(closed ?? 'Traffic worker retired'));
     const id = nextId++;
     return new Promise((resolve, reject) => {
@@ -130,7 +136,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         else reject(new Error(reply.error));
       });
       try {
-        worker.postMessage({ id, ...request } satisfies HostWireRequest);
+        worker.postMessage({ id, ...request } satisfies HostWireRequest, transfer);
       } catch (error) {
         pending.delete(id);
         reject(error);
@@ -138,7 +144,7 @@ export function createEngineClient(worker: Worker): EngineClient {
     });
   }
 
-  return {
+  const client: EngineClient = {
     patch(compiled) {
       const before = sent;
       sent = compiled;
@@ -171,6 +177,15 @@ export function createEngineClient(worker: Worker): EngineClient {
         compiled: { ...simView(compiled), laneSpatial: { data, byteOffset } },
       });
     },
+    attachEditPort: (port) => send({ type: 'editPort', port }, [port]),
+    patchFrom(key, compiled) {
+      // A patch the engine takes in short (none an edit compiles) goes as before.
+      if (sent && (disruptionsOnly(sent, compiled) || walkDetailOnly(sent, compiled)))
+        return client.patch(compiled);
+      sent = compiled;
+      snapshotsInFlight.clear();
+      return send({ type: 'patchFrom', key });
+    },
     generateLines({ compiled, ...input }) {
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
@@ -200,14 +215,17 @@ export function createEngineClient(worker: Worker): EngineClient {
     warmUp: (untilS) => send({ type: 'warmUp', untilS }),
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),
-    snapshot(debug) {
+    snapshot(debug, view) {
       const wanted = debug && (debug.vehicles || debug.aircraft || debug.gridlock) ? debug : null;
-      const key = wanted ? JSON.stringify(wanted) : '';
+      // A request shares the reply of one in flight for the same debug views and view.
+      const key = (wanted ? JSON.stringify(wanted) : '') + (view ? JSON.stringify(view) : '');
       let reply = snapshotsInFlight.get(key);
       if (!reply) {
-        reply = send<HostSnapshot>({ type: 'snapshot', ...(wanted && { debug: wanted }) }).finally(
-          () => snapshotsInFlight.delete(key),
-        );
+        reply = send<HostSnapshot>({
+          type: 'snapshot',
+          ...(wanted && { debug: wanted }),
+          ...(view && { view }),
+        }).finally(() => snapshotsInFlight.delete(key));
         snapshotsInFlight.set(key, reply);
       }
       return reply;
@@ -238,4 +256,5 @@ export function createEngineClient(worker: Worker): EngineClient {
       if (!pending.size) close('Traffic worker terminated');
     },
   };
+  return client;
 }

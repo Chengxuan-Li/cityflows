@@ -2035,9 +2035,19 @@ interface Editor {
   apply(command: Command): CommitResult;
   undo(): CommitResult | null;
   redo(): CommitResult | null;
+  // Traffic cells, Track 4: the same, the patch and the compile made by `work`.
+  applyWith(command: Command, work: EditorWork): Promise<CommitResult>;
+  undoWith(work: EditorWork): Promise<CommitResult | null>;
+  redoWith(work: EditorWork): Promise<CommitResult | null>;
+  onChange(listener: (patch: Patch, version: number) => void): () => void;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly history: readonly HistoryEntry[];
+}
+
+interface EditorWork {
+  patch(command: Command): Promise<CommandPatch>; // dispatch(city, command)
+  compile(patch: Patch, candidate: City, options: CompileOptions): Promise<CompileResult>;
 }
 ```
 
@@ -3780,6 +3790,20 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   the editor still compiles whole.
   `CellParams.parkingGuard` (default false) puts the cells' guard on a car re-choosing parking en
   route (it gives up after 8 facilities without a route and keeps its target) on without cells too.
+- Track 3 (the camera rule): `CellParams.followCamera` (default false). Off, `setFocus` changes
+  nothing with cells: the tiers stand on the run's fixed focus (the load input's `farFieldFocus`,
+  else the place's opening walk detail, else none) and `CellParams.pinned`, so two camera paths give
+  the same run. On, the tiers follow the focus as above. `snapshot(debug, { coarseView })`
+  (`SnapshotOptions.coarseView?: Bounds`) also draws, after the cars on lanes, the records of the
+  cell-tier cells whose box meets the view, each at its progress along its stored route (the
+  free-flow time its cell's clock has taken it, over its roads' free-flow times; a road with its
+  movement on, the exit road without), on the lane it turns from, and on a lane in order of arrival
+  at least `MESO_SPACING_M` apart, so an exit's FIFO stands back along its road. It is read only and
+  apart from the hand-overs; a car is drawn at the same place whatever the view, only those whose
+  point lies in it are sent, and a change of `g` changes a car's speed, not its place. The host's
+  `{ type: 'snapshot'; view?: Bounds }` passes the view; the page sends its view on the ground
+  widened by `vehicleCullMarginM`. `cellCounts().coarseScanned` counts the records looked at (none
+  while no coarse cell with records is in view).
 
 ## 9. Demand
 
@@ -4168,6 +4192,8 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'editPort'; port: MessagePort }         // Track 4: an edit worker's channel
+  | { id: number; type: 'patchFrom'; key: number }              // Track 4: 'patch' with the city sent on it
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] } // TASK-489
   | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
@@ -5224,6 +5250,45 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   stage ends; a large place opening in 3D goes on to its walk graph, trips and engine without them
   (none of these reads what they bring), its `preview` marked `tilesPending` until they are in,
   neither view built of it before, and its session set once they are in.
+- Traffic cells, Track 4: a place opened with a walk detail compiles its walk graph in a worker
+  (`src/ui/walk-worker.ts`, started as the open starts so its script is in when the roads are
+  compiled). `src/network/walk-wire.ts` `walkInput` posts what `compileWalk` reads, from the source
+  city the compile's deferred step reads (`deferredWalkSource`): of the compiled city its nodes,
+  roads, lanes, places, connectors, groups and detail with fields the walk does not read left out,
+  the movements as whether each is ever green, the lots' aisles and entries, the strips without
+  polygons, the index maps of nodes, roads, places, connectors and parking, the lane index's buffer
+  and the nodes' `nodeExtras`; of the source city its nodes, walk, airport and country whole and
+  named fields of its roads, places and parking (no context, rail or transit). The lines with most
+  points travel packed in one transferred buffer, each line once. The crossing placements and
+  styles the compile worked out before it simplified the junction outlines go with it
+  (`crossings.ts` `crossingCacheOf`, `adoptCrossingCache`): the walk graph reads them. The worker
+  posts the graph with its links' lines packed; the page fills the compiled city's empty graph with
+  it and the signals' walk phases (`compile.ts` `adoptWalk`). The graph equals the page's
+  (`tests/network/walk-wire.test.ts`; the region checked in node, note section 18). Meanwhile the
+  page schedules the trips and, its `preview` marked `walkPending`, the map places the trees and
+  street furniture (`placeDetails`, which reads no walk graph; the 3D build takes them from its
+  cache). A place without a walk detail compiles its walk graph on the page as before.
+- Traffic cells, Track 4: an edit runs in a worker where the page's heap has room for it. The editor's
+  `apply`, `undo` and `redo` are step generators; `applyWith`, `undoWith` and `redoWith` hand
+  the command's patch (`dispatch`) and the compile to an `EditorWork`, and `onChange` reports each
+  new city as the patch it took. The session's edit worker (`src/ui/edit-worker.ts`,
+  `edit-wire.ts`, page side `edit-client.ts`) holds a copy of the editor's city, sent in pieces
+  (`chunks.ts`: arrays and records cut into runs of 1000, the page yielding every 30 ms) and then
+  followed patch by patch. It answers `patch` with `dispatch` on the copy; for `compile` it applies
+  the patch to the copy and compiles. The compiled city goes back in pieces, with the nodes'
+  `nodeExtras`, the lane index's buffer, the signal programs (`signalProgramsOf`) and the crossing
+  cache (`crossingCacheOf`), which the page restores for its own candidate city. Each facility's
+  `source` is the page's own object. The engine's view of the city (`simView`) goes straight from
+  the edit worker to the engine worker over a `MessageChannel` (`editPort`). The page then asks
+  for the patch by key (`patchFrom`); the engine worker answers requests after it in order, once
+  that city is in, and keeps only the latest city it was sent. While the edit runs the store is busy
+  (`editInWorker`): the map keeps drawing and pulling snapshots, and a walk detail move under way
+  is dropped. The 2D map is then drawn again a slice a frame. The result equals the page's
+  (`src/ui/edit-wire.test.ts`, `src/ui/store.test.ts`). In Chrome a page and its workers share one
+  JS heap (`jsHeapSizeLimit`, 3,760 MB), and a renderer that runs out dies whole; the session starts
+  its edit worker only while the page uses under half of it (`edit-client.ts` `editWorkerFits`), and
+  only where the heap can be read. Otherwise, the region included (3.3 to 3.7 GB), edits run on the
+  page as before.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

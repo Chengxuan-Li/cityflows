@@ -7,7 +7,8 @@ import { patchSignals } from '../sim/signals';
 import { nextFocus, sameBounds, type Bounds } from '../sim/focus';
 import type { Vec2 } from '../geo/vec2';
 import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } from '../demand';
-import { createEditor, type CommitResult, type Editor } from '../editor';
+import { createEditor, type CommitResult, type Editor, type EditorWork } from '../editor';
+import { editWorkerFits, startEditWorker, type EditWorker } from './edit-client';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
 import {
@@ -18,6 +19,7 @@ import {
   type Diagnostic,
 } from '../network';
 import { railPlatformWarnings } from '../network/trains';
+import { adoptWalk, deferredWalkSource } from '../network/compile';
 import { compileOpened } from '../project/fit-connectors';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -62,6 +64,7 @@ import { dayFact, largeCities, type Opening, type StageId, type StageState } fro
 import {
   openInWorker,
   compileByCellPlan,
+  startWalkWorker,
   receiveCompiled,
   receiveWalk,
   withAirportDay,
@@ -124,6 +127,9 @@ export interface Session {
   demandSummary: DemandSummary;
   /** TASK-170: the loaded run's demand-split phase greens, by junction group or node id. */
   signalTiming: Record<string, number[]>;
+  /** Traffic cells, Track 4: where the heap has room for a copy of the city, edits make their
+   * patch and compile in a worker (`edit-client.ts`); without it they run on the page. */
+  editWorker?: EditWorker;
 }
 
 interface Run {
@@ -237,6 +243,9 @@ interface AppState {
         /** Traffic cells, phase 4: its tiles are still being read; neither view is built of it
          * until they are in (an open in 3D goes on to its walk graph, trips and engine meanwhile). */
         tilesPending?: boolean;
+        /** Traffic cells, Track 4: its walk graph compiles in a worker; the map places its trees
+         * and street furniture meanwhile. */
+        walkPending?: boolean;
       })
     | null;
   /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
@@ -277,6 +286,9 @@ interface AppState {
   diagnosticsOpen: boolean;
   rejectedEdit: Diagnostic[];
   busy: boolean;
+  /** Traffic cells, Track 4: busy with an edit whose patch and compile run in a worker; the map
+   * keeps drawing the session as it is until the edit ends. */
+  editInWorker: boolean;
   error: string | null;
   select: (selection: MapPick | null) => void;
   toggleDiagnostics: () => void;
@@ -408,17 +420,38 @@ export const useAppStore = create<AppState>((set, get, store) => {
   const cityEdit: EditEntry = { kind: 'city' };
 
   function edit(
-    apply: (editor: Editor) => CommitResult | null,
+    apply: (
+      editor: Editor,
+      work: EditorWork | undefined,
+    ) => CommitResult | null | Promise<CommitResult | null>,
     displayOnly = false,
     mode: 'commit' | 'undo' | 'redo' = 'commit',
   ) {
     return perform(async () => {
-      const { session, run, selection } = get();
-      if (!session || !run || (get().viewMode === '3d' && !displayOnly)) return;
-      const { editor, engine, project } = session;
+      const started = get();
+      if (!started.session || !started.run || (get().viewMode === '3d' && !displayOnly)) return;
+      const { editor } = started.session;
       const before = editor.history.at(-1);
-      const result = apply(editor);
-      if (!result) return;
+      const editStarted = performance.now();
+      // Traffic cells, Track 4: in a large place the patch and the compile run in a worker; the
+      // page answers meanwhile (the run plays on, one edit at a time: `perform`).
+      const work = started.session.editWorker?.work;
+      if (work) set({ editInWorker: true });
+      let result: CommitResult | null;
+      try {
+        result = await Promise.resolve(apply(editor, work)).finally(
+          () => work && set({ editInWorker: false }),
+        );
+      } catch (error) {
+        // A city opened meanwhile closed the worker: the edit went with its session.
+        if (get().session?.editor !== editor) return;
+        throw error;
+      }
+      performance.measure('cityflows:edit-apply', { start: editStarted, end: performance.now() });
+      // The session the edit ends in: another city opened meanwhile drops it.
+      const { session, run, selection } = get();
+      if (!result || !session || !run || session.editor !== editor) return;
+      const { engine, project } = session;
       const entry = mode === 'undo' ? before : editor.history.at(-1);
       if (!result.ok) {
         set({ rejectedEdit: result.diagnostics });
@@ -470,7 +503,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       });
       if (!stale) {
         try {
-          const patch = await engine.patch(compiled);
+          const patch = await (session.editWorker?.patchEngine(compiled) ?? engine.patch(compiled));
           const loadedCompiled = patchSignals(
             session.compiled,
             compiled,
@@ -584,6 +617,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
     );
     let current: StageId = get().opening?.download ? 'download' : 'roads';
     startStage(current);
+    let walkWorker: ReturnType<typeof startWalkWorker> | undefined;
     try {
       // TASK-529: the open worker parses and compiles the city, its walk graph and its trips; the
       // page draws the city (2D) while the walk graph and the trips are worked out. TASK-523: a
@@ -653,6 +687,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
         // pedestrian graph compiles once the city is on screen (TASK-198).
         let compileWalk = () => {};
         const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
+        // Traffic cells, Track 4: a large place's walk graph compiles in a worker (below).
+        if (detail && typeof Worker !== 'undefined') walkWorker = startWalkWorker();
         const compileStarted = performance.now();
         const deferWalk = (finish: () => void) => (compileWalk = finish);
         // Traffic cells, phase 4: a place with a cell plan compiles a cell at a time, a task each.
@@ -747,15 +783,39 @@ export const useAppStore = create<AppState>((set, get, store) => {
           performance.measure(`cityflows:load-${name}`, { start, end: performance.now() });
         moveTo('walk');
         let started = performance.now();
-        compileWalk();
-        stage('walk', started);
-        // The walk graph is compiled: the map draws the city's details while the engine loads.
-        const { preview } = get();
-        if (preview) set({ preview: { ...preview, complete: true } });
-        moveTo('trips');
-        started = performance.now();
-        trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
-        stage('trips', started);
+        if (walkWorker) {
+          // Traffic cells, Track 4: a large place's walk graph compiles in a worker while the page
+          // schedules the trips (which read no walk graph) and the map places the trees and street
+          // furniture (`MapView`); the page then adopts it, as compile's deferred step fills it.
+          const walk = walkWorker.compile(
+            deferredWalkSource(editor.compiled) ?? editor.city,
+            editor.compiled,
+          );
+          stage('walk-post', started);
+          const posted = get().preview;
+          if (posted) set({ preview: { ...posted, walkPending: true } });
+          const scheduled = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', scheduled);
+          const waited = performance.now();
+          const graph = await walk;
+          stage('walk-wait', waited);
+          adoptWalk(editor.compiled, graph);
+          stage('walk', started);
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true, walkPending: false } });
+          moveTo('trips');
+        } else {
+          compileWalk();
+          stage('walk', started);
+          // The walk graph is compiled: the map draws the city's details while the engine loads.
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true } });
+          moveTo('trips');
+          started = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', started);
+        }
       } else {
         for await (const message of openInWorker(request as OpenRequest, transfer)) {
           if (message.type === 'download') {
@@ -845,6 +905,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       engine.onEvent((event) => onEvent(engine, event));
       const flights = editor!.compiled.airside ? ((await engine.flightBoard())?.scheduled ?? 0) : 0;
       const replaced = get().session?.engine;
+      get().session?.editWorker?.terminate();
       signalEpochs.clear();
       cancelComparison();
       endStage('trips');
@@ -877,6 +938,8 @@ export const useAppStore = create<AppState>((set, get, store) => {
             placeHue(destinationPlaceId),
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
+          ...(typeof Worker !== 'undefined' &&
+            editWorkerFits() && { editWorker: startEditWorker(editor!, engine) }),
         },
         run: {
           status: 'paused',
@@ -904,6 +967,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
       loaded = true;
     } catch (error) {
       engine.terminate();
+      walkWorker?.terminate();
       const opening = get().opening;
       if (!opening) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -976,13 +1040,23 @@ export const useAppStore = create<AppState>((set, get, store) => {
       if (Math.hypot(centre.x - middle.x, centre.y - middle.y) < DETAIL_MOVE_M) return;
       // A run on an edited city with retimed signals keeps its detail.
       if (!run.stale && session.loadedCompiled !== session.compiled) return;
+      // Traffic cells, Track 3: unless the tiers follow the camera, the walk detail stays where
+      // the run opened it, as the tiers do: its walkers meet cars at crossings, and the camera
+      // never changes traffic.
+      const { simParams } = session.project.scenarios[0]!;
+      if (simParams.farField === 'cells' && !simParams.cells?.followCamera) return;
       movingDetail = true;
       const started = performance.now();
       // TASK-523: the new walk compiles a few milliseconds a frame; until it is done the page and
       // the worker both keep the old one. Then, in one step, the worker is sent the new walk and
       // the session takes it: snapshots asked for after that are answered behind the patch.
       const steps = session.editor.moveDetailSteps(detailAround(centre));
-      void inFrames(steps, DETAIL_STEP_MS, () => get().session?.editor !== session.editor)
+      // Track 4: an edit in a worker drops it, as an edit on the page does (`moveDetailSteps`).
+      void inFrames(
+        steps,
+        DETAIL_STEP_MS,
+        () => get().session?.editor !== session.editor || get().editInWorker,
+      )
         .then((compiled) => {
           const now = get().session;
           const nowRun = get().run;
@@ -1289,6 +1363,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
     diagnosticsOpen: false,
     rejectedEdit: [],
     busy: false,
+    editInWorker: false,
     preview: null,
     previewShown: () => {
       previewDrawn?.();
@@ -1354,16 +1429,27 @@ export const useAppStore = create<AppState>((set, get, store) => {
       }),
     toggleDiagnostics: () => set(({ diagnosticsOpen }) => ({ diagnosticsOpen: !diagnosticsOpen })),
     commit: (command) =>
-      edit((editor) => editor.apply(command), command.kind === 'setMarkingTheme'),
+      edit(
+        (editor, work) => (work ? editor.applyWith(command, work) : editor.apply(command)),
+        command.kind === 'setMarkingTheme',
+      ),
     undo: () => {
       const last = get().session?.undoStack.at(-1);
       if (last?.kind === 'walkers') return changeWalkers(last, 'undo');
-      return edit((editor) => editor.undo(), get().session?.editor.canUndoDisplayOnly, 'undo');
+      return edit(
+        (editor, work) => (work ? editor.undoWith(work) : editor.undo()),
+        get().session?.editor.canUndoDisplayOnly,
+        'undo',
+      );
     },
     redo: () => {
       const next = get().session?.redoStack.at(-1);
       if (next?.kind === 'walkers') return changeWalkers(next, 'redo');
-      return edit((editor) => editor.redo(), get().session?.editor.canRedoDisplayOnly, 'redo');
+      return edit(
+        (editor, work) => (work ? editor.redoWith(work) : editor.redo()),
+        get().session?.editor.canRedoDisplayOnly,
+        'redo',
+      );
     },
     setTestWalkers: (walkers) => {
       const before = get().session?.project.scenarios[0]!.walkers ?? [];

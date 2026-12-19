@@ -11,6 +11,7 @@ import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render
 import type { Route } from '../routing';
 import type { LaneId } from '../schema';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
+import { vehicleCullMarginM } from '../render/vehicle-pose';
 import { useAppStore, type Session } from './store';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
@@ -26,6 +27,8 @@ import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
 import { activeDebug } from '../render/debug-settings';
 import { unusedBusStops } from '../render/bus-stops';
+import { placeDetails } from '../render/street';
+import { detailFocus } from '../render/focus';
 import { developerTools, useDebug } from './lighting-store';
 
 function snapshotForMap(
@@ -113,6 +116,7 @@ type Preview = {
   complete?: boolean;
   unmapped?: boolean;
   tilesPending?: boolean;
+  walkPending?: boolean;
 };
 
 /** TASK-198: a bundled project's showcase 3D camera (view.json `camera['3d']`): centre in
@@ -521,6 +525,8 @@ export function MapView() {
         drawn?: number;
       };
       let build2D: Build2D | null = null as Build2D | null;
+      /** Traffic cells, Track 4: the edited city whose map was built a slice a frame. */
+      let rebuiltFor: Session['compiled'] | null = null;
       let detailed: Session['compiled'] | null = null;
       /** Traffic cells, phase 4: the parts drawn of a map built on the switch to 2D, for the box
        * of the details drawn after it. */
@@ -590,6 +596,8 @@ export function MapView() {
       let skipped2D: Session['editor'] | null = null;
       /** ...and the editor whose 3D view was built while it opened, before its session. */
       let prebuilt3D: Session['editor'] | null = null;
+      /** ...and the compiled city whose trees and street furniture were placed ahead of it. */
+      let placedAhead: Session['compiled'] | null = null;
       /** A 2D map built after the 3D view keeps the 2D camera the switch set. */
       let keepFit = false;
       /** TASK-529: a session's first 3D view, built a few parts per frame (`Scene3D.buildCity`). */
@@ -814,10 +822,37 @@ export function MapView() {
         three?.setParkedCars(displayed);
       }
 
+      /** Traffic cells, Track 3: the view on the ground, widened by the cars' cull margin, whose
+       * coarse cars (the cell tier's records) a snapshot brings, drawn along their routes. */
+      function snapshotView(): Bounds | undefined {
+        let ground: Bounds;
+        if (active3D) {
+          if (!three || build3D) return undefined;
+          ground = three.groundFootprint();
+        } else
+          ground = boundsOf([
+            view.camera.screenToWorld({ x: 0, y: 0 }),
+            view.camera.screenToWorld({ x: canvas.clientWidth, y: 0 }),
+            view.camera.screenToWorld({ x: 0, y: canvas.clientHeight }),
+            view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight }),
+          ]);
+        return {
+          minX: ground.minX - vehicleCullMarginM,
+          minY: ground.minY - vehicleCullMarginM,
+          maxX: ground.maxX + vehicleCullMarginM,
+          maxY: ground.maxY + vehicleCullMarginM,
+        };
+      }
+
       async function pull(session: Session) {
-        const snapshot = await session.engine.snapshot(debug.request(active3D));
+        const snapshot = await session.engine.snapshot(debug.request(active3D), snapshotView());
         const current = getState();
-        if (signal.aborted || current.session !== session || current.busy) return;
+        if (
+          signal.aborted ||
+          current.session !== session ||
+          (current.busy && !current.editInWorker)
+        )
+          return;
         latestSnapshot = snapshot;
         if (snapshot.parkedCars) {
           // TASK-523 (street): the parked cars after the next frame (the latest stock, should
@@ -1184,6 +1219,25 @@ export function MapView() {
         // the view as built. Its scene is made while the roads compile.
         if (getState().opening?.unmapped && getState().viewMode === '3d' && !three && !loading3D)
           void load3D();
+        // Traffic cells, Track 4: while its walk graph compiles in a worker, the trees and street
+        // furniture are placed (the 3D build's largest part, which reads no walk graph); the build
+        // takes them from the placement's cache (`placeDetailsSteps`), as it places them.
+        if (
+          preview?.unmapped &&
+          preview.walkPending &&
+          !preview.complete &&
+          !preview.tilesPending &&
+          getState().viewMode === '3d' &&
+          placedAhead !== preview.compiled
+        ) {
+          placedAhead = preview.compiled;
+          const started = performance.now();
+          placeDetails(preview.compiled, preview.project.city, detailFocus(preview.compiled));
+          performance.measure('cityflows:load-place-ahead', {
+            start: started,
+            end: performance.now(),
+          });
+        }
         if (
           preview?.complete &&
           preview.unmapped &&
@@ -1199,7 +1253,7 @@ export function MapView() {
             getState().finishStage('view3d');
           }
         }
-        if (!session || busy) return;
+        if (!session || (busy && !getState().editInWorker)) return;
         if (active3D && (shift3D.x || shift3D.y))
           three!.panScreen(three!.getView().centre, shift3D.x, shift3D.y);
         shift3D = { x: 0, y: 0 };
@@ -1254,6 +1308,32 @@ export function MapView() {
         const origin = session.project.city.geo?.origin;
         const palette = mapPalettes.light;
         view.setMapPalette(palette);
+        // Traffic cells, Track 4: an edit made in the session's edit worker draws its map again a
+        // slice a frame, its progress shown (as on the switch to 2D) once it takes more than one;
+        // then the city is the one drawn, as below.
+        if (
+          session.editWorker &&
+          drawn?.editor === session.editor &&
+          drawn.compiled !== session.compiled &&
+          skipped2D !== session.editor &&
+          rebuiltFor !== session.compiled &&
+          !build2D
+        ) {
+          const target = session.compiled;
+          const started = performance.now();
+          view.setStatefulTrains(session.project.scenarios[0]!.simParams.trains === 'stateful');
+          build2D = {
+            compiled: target,
+            parts: view.buildCity(target, session.project.city),
+            drawn: 0,
+            done: () => {
+              rebuiltFor = target;
+              showBuildProgress(undefined);
+              performance.measure('cityflows:edit-map', { start: started, end: performance.now() });
+            },
+          };
+          return;
+        }
         if (
           drawn?.compiled !== session.compiled ||
           drawn?.project.city.markingTheme !== session.project.city.markingTheme

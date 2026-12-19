@@ -2,6 +2,7 @@ import type { CellsCalibration } from './cells';
 import type { TrainStatus } from '../network/trains';
 import type { CompiledCity } from '../network';
 import type { DetailArea } from '../network/detail';
+import type { Bounds } from './focus';
 import type { DebugRequest, DebugSnapshot } from './debug-snapshot';
 import type { Route } from '../routing';
 import type {
@@ -93,6 +94,9 @@ export interface SnapshotOptions {
   vehiclesOnly?: boolean;
   /** The parked cars' revision the caller already holds: they are left out while unchanged. */
   parkedRevision?: number;
+  /** Traffic cells, Track 3: the view whose cell-tier records are drawn too, each at its progress
+   * along its route (read only; none without it). */
+  coarseView?: Bounds;
 }
 
 export interface PatchResult {

@@ -68,6 +68,11 @@ export interface CellParams {
    * asking routes after `CELLS_PARKING_FAILURES` facilities without one (as a re-choice en route).
    * 0: no limit. */
   departureFacilities: number;
+  /** Traffic cells, Track 3: the camera's focus (`setFocus`) changes the tiers, as in phases 3
+   * and 3b (`dwellS`, `lookahead`). Off (default): the camera never changes traffic; the tiers
+   * stand on the run's fixed focus (a headless run's `farFieldFocus`, else the place's opening
+   * walk detail, else none) and `pinned`. */
+  followCamera: boolean;
 }
 
 export interface SimParams {

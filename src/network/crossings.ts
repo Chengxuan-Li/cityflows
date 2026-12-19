@@ -544,6 +544,55 @@ interface Placement extends Span {
 const placements = new WeakMap<object, WeakMap<CRoad, Placement[]>>();
 const noMapped = {};
 
+/** Traffic cells, Track 4: the crossing placements and styles of a compiled city already worked
+ * out for `source`, by road index and end (0 start, 1 end). A large place's compile works some out
+ * before it simplifies the junction outlines they read (`endFinish`), and its walk graph reads
+ * those; a walk graph compiled elsewhere (`./walk-wire`) takes them (`adoptCrossingCache`), so it
+ * is the same graph. */
+export interface CrossingCache {
+  placements: [road: number, end: number, placement: Placement][];
+  styles: [road: number, end: number, style: CrossingStyle][];
+}
+
+export function crossingCacheOf(city: CompiledCity, source: CrossingSource): CrossingCache {
+  const cache: CrossingCache = { placements: [], styles: [] };
+  const byRoad = placements.get(source.walk?.links ?? noMapped);
+  const styled = styles.get(city)?.get(source);
+  for (const road of city.roads) {
+    byRoad
+      ?.get(road)
+      ?.forEach((placement, end) => cache.placements.push([road.idx, end, placement]));
+    styled?.get(road)?.forEach((style, end) => cache.styles.push([road.idx, end, style]));
+  }
+  return cache;
+}
+
+export function adoptCrossingCache(
+  city: CompiledCity,
+  source: CrossingSource,
+  cache: CrossingCache,
+) {
+  const key = source.walk?.links ?? noMapped;
+  let byRoad = placements.get(key);
+  if (!byRoad) placements.set(key, (byRoad = new WeakMap()));
+  for (const [road, end, placement] of cache.placements) {
+    const compiled = city.roads[road]!;
+    let ends = byRoad.get(compiled);
+    if (!ends) byRoad.set(compiled, (ends = []));
+    ends[end] = placement;
+  }
+  let bySource = styles.get(city);
+  if (!bySource) styles.set(city, (bySource = new WeakMap()));
+  let styled = bySource.get(source);
+  if (!styled) bySource.set(source, (styled = new WeakMap()));
+  for (const [road, end, style] of cache.styles) {
+    const compiled = city.roads[road]!;
+    let ends = styled.get(compiled);
+    if (!ends) styled.set(compiled, (ends = []));
+    ends[end] = style;
+  }
+}
+
 /** TASK-215 (M5): how far the crossings of one arm may step along it, across an end's lanes or
  * between its ends, before they are redrawn as one band (Freiburg's steps: 1.3 to 5.5 m; square
  * ends of the grid and town: none). */

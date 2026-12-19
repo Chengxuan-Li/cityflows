@@ -43,7 +43,8 @@ function start(
       ...settings,
       simParams: {
         farField: 'cells',
-        cells: { laneKm: 6, dwellS, ...tuning.cells },
+        // The tests of phases 3 and 3b move the tiers with the camera (Track 3: off by default).
+        cells: { laneKm: 6, dwellS, followCamera: true, ...tuning.cells },
         ...(tuning.rerouteHysteresis !== undefined && {
           rerouteHysteresis: tuning.rerouteHysteresis,
         }),
@@ -287,4 +288,42 @@ test(
     expectHeldOnce(engine);
   },
   limit(120_000),
+);
+
+test(
+  'the camera never changes traffic: two camera paths, the same run',
+  () => {
+    // Track 3 of the owner's plan: by default (`followCamera` off) the focus the page sends
+    // changes no tier, so 15 simulated minutes give the same state whatever the camera did. This
+    // covers the focus at every zoom (the page sends one from any view, capped at 4 km). At street
+    // zoom the page would also move the walk detail (a patch, which changes the cars); with cells
+    // it holds the detail instead (tests/sim/focus-store.test.ts).
+    const pathA = (minute: number) => box(100 * minute, 100 * minute);
+    const pathB = (minute: number) => (minute % 2 ? box(1300, 1300) : null);
+    const run = (followCamera: boolean, path?: (minute: number) => Bounds | null) => {
+      const { engine } = start(60, { cells: { followCamera } });
+      const hashes: number[] = [];
+      for (let minute = 0; minute < 15; minute++) {
+        if (path) engine.setFocus(path(minute));
+        stepTo(engine, 7 * 3600 + 60 * (minute + 1));
+        hashes.push(engine.stateHash());
+      }
+      expectHeldOnce(engine);
+      return { hashes, counts: engine.cellCounts()! };
+    };
+    const still = run(false);
+    const a = run(false, pathA);
+    const b = run(false, pathB);
+    expect(still.counts.records + still.counts.handedBack).toBeGreaterThan(0);
+    expect(a.hashes).toEqual(still.hashes);
+    expect(b.hashes).toEqual(still.hashes);
+    expect(a.counts.tierChanges).toBe(0);
+    expect(b.counts.tierChanges).toBe(0);
+    // The test can tell: with the tiers following the camera the two paths part.
+    const followA = run(true, pathA);
+    const followB = run(true, pathB);
+    expect(followA.counts.tierChanges).toBeGreaterThan(0);
+    expect(followA.hashes.at(-1)).not.toBe(followB.hashes.at(-1));
+  },
+  limit(240_000),
 );

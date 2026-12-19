@@ -201,7 +201,8 @@ function AppContent() {
     if (window.cityflows) {
       window.cityflows.city = () => useAppStore.getState().session!.project.city;
       window.cityflows.commit = (command) => useAppStore.getState().commit(command);
-      window.cityflows.snapshot = () => useAppStore.getState().session!.engine.snapshot();
+      window.cityflows.snapshot = (debug, view) =>
+        useAppStore.getState().session!.engine.snapshot(debug, view);
       window.cityflows.inspectWalker = (id) =>
         useAppStore.getState().session!.engine.inspectWalker(id);
       window.cityflows.inspectPerson = (id) =>

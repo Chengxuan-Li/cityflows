@@ -22,6 +22,9 @@ import { compileOpened } from '../project/fit-connectors';
 import { openProject } from '../project/open';
 import type { Project } from '../project/types';
 import type { City, Person, TripRequest } from '../schema';
+import type { WalkGraph } from '../network/walk';
+import { receiveWalkReply, walkInput } from '../network/walk-wire';
+import type { WalkWorkerReply } from './walk-worker';
 
 /** TASK-529: what the open worker opens: a bundled archive by its URL, a project file's bytes, or
  * a project already made in the page (a generated or imported city). */
@@ -142,6 +145,38 @@ export function receiveWalk(
   Object.assign(compiled.walk, walk);
   for (const [node, phases] of signalWalk)
     compiled.nodes[node]!.signal!.phases.forEach((phase, p) => (phase.walk = phases[p]!));
+}
+
+/** Traffic cells, Track 4: a worker for the pedestrian graph of a city being opened, compiled
+ * there while the page works on (`network/walk-wire.ts`); the page adopts it (`adoptWalk`). Made
+ * as the open starts, so its script is in by the time the roads are compiled; it compiles once. */
+export function startWalkWorker() {
+  const worker = new Worker(new URL('./walk-worker.ts', import.meta.url), { type: 'module' });
+  return {
+    compile: (source: City, compiled: CompiledCity) => compileWalkIn(worker, source, compiled),
+    terminate: () => worker.terminate(),
+  };
+}
+
+function compileWalkIn(worker: Worker, source: City, compiled: CompiledCity) {
+  return new Promise<WalkGraph>((resolve, reject) => {
+    worker.onmessage = ({ data }: MessageEvent<WalkWorkerReply>) => {
+      worker.terminate();
+      if (data.type === 'error') return reject(new Error(data.message));
+      const [received, compiled, packed] = data.times.map((t) => t - performance.timeOrigin);
+      performance.measure('cityflows:load-walk-received', { start: posted, end: received });
+      performance.measure('cityflows:load-walk-compiled', { start: received, end: compiled });
+      performance.measure('cityflows:load-walk-replied', { start: packed, end: performance.now() });
+      resolve(receiveWalkReply(data.reply));
+    };
+    worker.onerror = (event) => {
+      worker.terminate();
+      reject(new Error(event.message || 'The walk graph could not be compiled'));
+    };
+    const posted = performance.now();
+    const { input, transfer } = walkInput(source, compiled);
+    worker.postMessage(input, transfer);
+  });
 }
 
 /** The open worker's messages up to the trips; it is terminated when they stop being read. */

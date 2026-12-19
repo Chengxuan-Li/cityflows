@@ -1831,6 +1831,76 @@ cell.
    The scenario put its trips in the load's list, leaving from the patch on. Whether a later phase
    should add demand mid-run is open.
 
+## 16. Track 3: the display under the camera rule (2026-12-19)
+
+Branch `claude/traffic-cells-t3`, cut from af9a2d54 (`claude/traffic-cells-s2` with the standing plan);
+local only. No region run was used: the tests run on the fixture town, the browser pass on the region's
+page. With cells off the six hash places' 18 hashes are those of phase 3 (`bench/hash-places.ts` on
+a22be7c0: luebeck 3268268084 3127079114 2520027330 ... munich 1147492675 1268507508 4002456265).
+
+**Step 1, the camera never changes traffic** (a1c97de8). With cells on, `setFocus` changes nothing
+unless `CellParams.followCamera` (new, default false) is set. The tiers stand on the run's fixed focus
+(a headless run's `farFieldFocus`, else the place's opening walk detail, else none) and `pinned`, so a
+run that never moved the camera, the saved references and benches among them, is unchanged. Phases 3
+and 3b's camera-driven tiers (`dwellS`, `lookahead`, the hand-back on a change of focus) stay behind
+`followCamera`, on in their own tests and in `bench/cells-refocus.ts`. Test (the town, cells of 6
+lane-km, 07:00 to 07:15, seed 1): a run with no camera, one panning the focus 100 m a minute along the
+diagonal and one jumping each minute between the far corner and none give the same state hash every
+minute, with no change of tier; with `followCamera` the two paths part.
+
+The walk detail is the other way the camera reached the run: at street zoom the page moves it to the
+view (`moveDetail`, a patch). Measured on the town compiled with a walk detail of one 1 km cell (cells
+on, `followCamera` off, 15 minutes): two paths that move it at minute 3 and back or on at minute 8 and a
+run that never moves it agree to minute 3; from minute 4 the cars stand elsewhere and the trips
+completed differ by one (56, 55, 55 at minute 4; 71, 71, 72 at minute 7), with no walker out, so the
+patch itself moves cars. Without cells the same moves change the cars too (as before; not changed
+here). With cells on and `followCamera` off the page now holds the walk detail where the run opened it
+(cba81041); walkers away from it keep their coarse walks, drawn as before. A store test checks that
+the detail stays with cells and moves with `followCamera`. So the camera test covers the focus at every
+zoom (the page sends one from any view, capped at 4 km), and street zoom by the store test.
+
+**Step 2, coarse cars drawn along their routes** (a22be7c0). `snapshot(debug, { coarseView })` also
+draws, after the cars on lanes, the records of the cell-tier cells whose box meets the view. A record
+stands at its progress along its stored route: the free-flow time its cell's clock has taken it
+(`gone`) laid over its roads' free-flow times, a road with its movement on (the exit road without), on
+the lane it turns from. On a lane the records keep, in order of arrival (the one further on came
+first, since a cell's records all go at its rate; at the end by due time), at least `MESO_SPACING_M`
+(7.5 m) apart, so an exit's FIFO stands back along its road. The code reads the cell model only and is
+apart from the hand-overs; a car is drawn at the same place whatever the view (a cell's records are
+placed together), and only those whose point lies in the view are sent. The page sends its view on
+the ground, widened by `vehicleCullMarginM` (300 m), with each snapshot request. Tests on the town
+(cells of 6 lane-km, all coarse but the south-west corner): the whole town draws each record once, at
+distinct places; a quarter of it the same cars at the same x and y and no others, and again after
+zooming out and in; drawing every simulated second for 10 minutes leaves the state hash that of a run
+that never draws; over 1,200 steps of 0.1 s in which the cells' counts (and so g) changed, no car drawn
+moving in two snapshots moved further than its speed takes it (to 0.01 m; a route's lane change at a
+road's start is a step aside, counted apart); a view with no coarse cell looks at no record
+(`cellCounts().coarseScanned`).
+
+**Step 3, the browser pass** (7d48ff8e; scripts and pictures in the scratch outputs, not in git). The
+test-mode build on port 5320, headless Chromium, the region with `?cells&at=7:50` (opened in 121 s,
+the warm-up included), in 3D. The pass looked for the 1 km square with the most coarse cars (86 of
+1,407 drawn over the region at 07:50, 1,415 records) and looked at it from 1.2 km. Paused: 98 coarse
+cars within 600 m of it; within 3 km 229, the 98 among them at the same x and y; the same 98 again,
+and again after zooming out to 6 km and back; the 3D view drew all 98 at each of the three zooms.
+Playing: the clock ran from 07:50:08.7 to 07:50:19.8 in 10 s of wall time; over 40 snapshots 0.25 s
+apart, 4,285 pairs of a coarse car drawn moving in both moved at most 0.004 m further than their speed
+took them. Close up (350 m), 71 coarse cars within 400 m, all drawn, queued along their roads (Kieler
+Straße, Reepschlägerstraße). One console error, the pre-existing `THREE.Object3D.add` of phase 3. The
+first pass found the test hook's views answered by the page's own snapshot (the client shared a
+snapshot in flight by its debug views only); the key now holds the view too (7d48ff8e).
+
+**Contract additions** (docs/architecture.md): `CellParams.followCamera` (default false);
+`SnapshotOptions.coarseView`; the host's `{ type: 'snapshot'; view?: Bounds }` and
+`EngineClient.snapshot(debug, view)`; `cellCounts().coarseScanned`. With cells off nothing changes.
+
+**Left open.**
+1. A route's lane change at a road's start is drawn as a step aside (a lane or two), not a glide; and
+   a record going from one coarse cell into the next is drawn from its exit's stop line to the next
+   road's start, the junction left to the renderer's glide between snapshots.
+2. Records are placed only within a lane; a queue longer than its road piles up at the road's start.
+3. Without cells a walk-detail move still changes the cars (as before Track 3).
+
 ## 17. Track 2: speed (2026-12-19)
 
 The standing plan's Track 2, on `claude/traffic-cells-t2` (cut from e496fd6b). Target, all coarse at
@@ -1886,3 +1956,150 @@ the facility bound also for a re-choice en route; the bay geometry of TASK-503 (
 the sweep) worked out once a lot rather than at a car's first choice; and the warm-up of the first
 steps. **For the product's label:** at 100 % the all-coarse region runs at x15 or better throughout,
 but single steps of up to seconds remain where a van looks for a bay in a large lot.
+
+## 18. Track 4: loading and edits (2026-12-19)
+
+Branch `claude/traffic-cells-t4`, cut from cc41bda3 (Track 3). Timings: production build on the local
+server (`vite preview`), headless GPU Chromium (d3d11), the region opened in 3D, each under the bench
+lock; scripts and timing files in the scratch outputs, not in git.
+
+### 18.1 Step 1: the walk graph in a worker
+
+**Target and result.** First 3D frame in 15 s: missed. Before, 38.5 and 39.3 s; after, 36.5 and
+36.1 s (the loading screen gone at 35.7 and 35.4 s against 37.8 and 38.4 s, the clock running at 39.8
+and 39.4 s against 41.9 and 42.4 s).
+
+**What the profile showed.** Of the 38.5 s, the compile ended at 14.6 s (download 2.7 s, roads 11.7 s);
+the walk graph took 4.4 s, the trips 1.7 s and the engine's post 1.5 s, all on the page; then the 3D
+build 15.5 s, beside the engine's load in its worker (9.4 s). In the build, the trees and street
+furniture (`placeDetails`) took 4.3 s and read no walk graph; the heights read it but took 1.2 s.
+So the walk moved to a worker and the placement moved ahead of it, not two-pass heights (decision log).
+
+**What changed.**
+- `src/network/walk-wire.ts`, `src/ui/walk-worker.ts`: the walk graph compiled in a worker. The post
+  carries what the walk compile reads (traced on Sindelfingen, Zurich's airport and the region with a
+  proxy over every object), with the lines of most points packed in one transferred buffer: 207 MB in
+  node's serializer and 0.8 s to write, against 374 MB and 2.9 s for the compiled and source city
+  without context, rail and transit. The reply carries the graph with its lines packed (0.3 s).
+- The crossings. On the region the first worker's graph differed from the page's in 131 links: the
+  compile works out crossing placements before it simplifies the junction outlines of a place with a
+  walk detail (`endFinish`), the page's walk reads those cached placements, and a copy of the city
+  works them out again on the simplified outlines. The post now carries the cached placements and
+  styles (`crossingCacheOf`, `adoptCrossingCache`), and the source city the deferred step reads
+  (`deferredWalkSource`). The page's own graph is unchanged; whether it should read placements of
+  simplified outlines is a question for later, not changed here.
+- The worker starts as the open starts. Started at the post, its first message waited 8.2 s (the
+  script's start behind the page's work); started early, 1.7 s.
+- `src/ui/store.ts`: a large place posts the walk, schedules the trips, marks its `preview`
+  `walkPending`; the map then places the trees and street furniture (`map-view.tsx`, measured as
+  `load-place-ahead`), and the 3D build takes them from the placement's cache. Then the page adopts
+  the graph (`adoptWalk`). A place without a walk detail is unchanged.
+
+**The open after** (the first run; the second within 0.2 s):
+
+| step | start, s | duration, s |
+|---|---|---|
+| walk post (page) | 14.8 | 0.9 |
+| post received in the worker | 14.8 | 1.7 |
+| graph compiled in the worker | 16.5 | 4.8 |
+| trips (page) | 15.7 | 1.9 |
+| trees and street furniture placed (page) | 17.7 | 5.1 |
+| reply (waits for the placement) | 21.3 | 1.6 |
+| engine post (page) | 22.9 | 1.8 |
+| 3D build (page; 15.5 s before) | 24.9 | 10.8 |
+
+**What stands between this and 15 s.** The page itself: the roads' compile ends at 14.8 s (the cells
+in workers, then 5.5 s of joining and finishing on the page), and after it the page has its own work
+before the 3D build (walk post 0.9 s, trips 1.9 s, placement 5.1 s: 7.9 s; the worker's 6.5 s fits inside
+it), the engine's post 1.8 s and the 3D build 10.8 s (rail 2.5 s, tiled geometry 3.2 s, the heights
+1.2 s of it). Each of these is on the page's thread; 15 s needs the 3D build or the compile's finish
+off it, a larger change than this step.
+
+**Checks.** The worker's graph deep-equal to the page's (`isDeepStrictEqual` of the whole graph,
+post and reply by structured clone) on the region, Lübeck, Zurich's airport, Munich, Sindelfingen and
+the region's windows w3-3 and w1-2, and in `tests/network/walk-wire.test.ts` (grid and town, with and
+without a walk detail). The six hash places identical (15.7's values). A missing field would read as
+undefined; a walk compile that comes to read one is caught by the region's deep-equal, which is not in
+`npm run check` (it takes 2 minutes).
+
+### 18.2 Step 2: an edit off the page
+
+**Target and result.** No task on the page's thread over 200 ms while an edit runs (a long-task
+observer in the test-mode build), the clock live, and the edit's result as today's. In the full region:
+not met, and not reachable with a worker, because of the heap (below); the region edits on the page as
+before. In a place whose heap has room, such as Lübeck or Munich, the edit's patch and compile now run
+in a worker: the page stays live, but one or two tasks of 230 to 460 ms remain (below).
+
+**The heap.** In Chrome a page and its workers, dedicated or shared, share one JS heap:
+`jsHeapSizeLimit` is 3,760 MB whatever `--max-old-space-size` says, and a renderer that runs out dies
+whole, page included. On a blank page a worker alone passed its test's cap; beside a page holding
+1.7 GB, it died at about 60 % of that and took the page with it. The region's page uses 3.3 to 3.7 GB
+after it opens, so a worker's copy of its city and a compile do not fit: the first version (a worker
+for every place with a walk detail) lost the renderer 40 s into the street's edit and again in phase
+5's closure. The edit worker now starts only while the page uses under half its heap, and only where
+the heap can be read (`editWorkerFits`).
+
+**The region edits on the page, and its renderer dies there too.** Phase 5's closure (r:2828 closed
+to all) on the region, on the page: the renderer was lost about 100 s after the commit, with the
+cells on, on cc41bda3 (before Track 4) and on this branch, just after the page came back (its clock
+had moved on 90 s); with the cells off on this branch, 110 s after it. Phase 5 committed the same
+closure in 115 s with the cells on, on an earlier branch. One of eight opens of the region on this
+branch also lost its renderer during the open, before any edit; step 1's walk worker shares the
+same heap while the page builds up to 3.3 GB, which may be why. These are the heap's limits, not new
+failures of the edit path, but they mean the region cannot be edited in Chrome as it is.
+
+**What would meet the region's target** (on the owner's list, not started): a page heap under about
+1.8 GB, for instance the largest structures moved into ArrayBuffers, which do not count against the
+3,760 MB; or the compile cut into steps that run a few milliseconds a frame on the page, as the walk
+detail's move already does.
+
+**The street's patch.** In node (16 GB heap), phase 5's street on the region (n:22699 to n:47261):
+`dispatch` 140 s, the whole `apply` 184 s. A profile of `dispatch`: 115.5 of 131.8 s in four
+whole-city `compileWays` (`relocateConnectors`, before and after, for each of the batch's two roads;
+one alone 33 to 38 s), 15.9 s in the garbage collector, the rest under 1 s. Not made cheaper (decision
+log): compiling the copy's "before" ahead saves one of four compiles at the cost of a whole compile after
+every edit, and `createCellRecompiler` does not apply to an edit that adds roads.
+
+**What changed.**
+- `src/editor/editor.ts`: `apply`, `undo` and `redo` are step generators, driven on the page as
+  before or with an `EditorWork` (`applyWith`, `undoWith`, `redoWith`) that makes the patch and the
+  compile elsewhere; `onChange` reports each new city as its patch.
+- `src/ui/edit-worker.ts`, `edit-wire.ts`, `edit-client.ts`, `chunks.ts`: the session's edit worker.
+  The page sends its city in pieces (the region's: 4,483 pieces, 173 MB, 1.7 s of writing in all, the
+  page yielding every 30 ms), then each change as its patch. The worker answers `dispatch` and compiles;
+  the compiled city comes back in pieces (the region's: 961, 421 MB) with what compile keeps beside it
+  (nodes' extras, signal programs, crossing cache), and its engine view goes straight to the engine's
+  worker over a channel (`editPort`, `patchFrom` in the host protocol).
+- `src/ui/store.ts`: an edit awaits the worker with the page free (`editInWorker`): the map draws and
+  pulls snapshots, a walk detail move under way is dropped. `src/ui/map-view.tsx`: the 2D map after such
+  an edit is drawn a slice a frame (`cityflows:edit-map`).
+- `src/ui/store.test.ts`, `tests/sim/focus-store.test.ts`: the fake workers run the walk worker's
+  (and the edit worker's) own code; step 1's walk worker had never answered them, so a test in each
+  timed out.
+
+**Edits in the browser** (test-mode build, local server, headless GPU Chromium; a residential road in
+the place's far half closed to all; one run each):
+
+| place | path | commit, s | apply, ms | map, ms | tasks over 200 ms, ms | clock |
+|---|---|---|---|---|---|---|
+| Lübeck | page (before) | 2.56 | 1,524 | in one task | 1,581, 1,359 | live |
+| Lübeck | worker | 2.69 | 1,763 | 1,615 in slices | 462 | live |
+| Munich | page (before) | 1.39 | 1,168 | in one task | 1,217, 1,097 | live |
+| Munich | worker, cells off | 1.51 | 1,370 | 1,225 in slices | 244, 228 | live |
+| Munich | worker, cells on | 1.50 | 1,357 | 1,219 in slices | 256, 243 | live |
+
+The tasks left are the 2D map's, not the edit's: a profile of Lübeck's (unminified build) puts the
+busy 2 s after the commit in `buildCity` (1.5 s, sliced), with single steps over 200 ms: the walk
+network's shapes (`redrawWalk` calls the one-shot `walkGeometry`, 411 ms, where the 3D build uses
+`walkGeometrySteps`) and the terrain (`drawTerrain`, 433 ms, mostly polygon clipping in one call).
+The switch to 2D builds the same steps. Cutting them finer is the next step for this target.
+
+**Checks.** `src/ui/edit-wire.test.ts`: on the town, plain and with a walk detail, a street drawn, a
+road closed, undo, redo and undo again, with every message a structured clone. The city, the compiled
+city with its lane index, nodes' extras, signal programs and crossing cache, and the history are
+deep-equal to the page's after each step. Each facility's `source` is the city's own object, and the
+engine's city is deep-equal to `simView` of the page's. `src/ui/store.test.ts`: an edit and its undo
+in the store go through the worker and patch the engine with `patchFrom`, and the gate's
+thresholds. The six hash places identical (15.7's values; the engine is untouched but for the two
+requests). `npm run check`: typecheck, lint and format pass; tests 3,414 passed, 2 failed (the known
+T523 grid5x5 and town), 5 skipped; `npm run build` passes.
