@@ -260,7 +260,7 @@ export const defaultVisual: VisualSettings = {
   water: 'reflective',
   waterScene: true,
   weather: 'clear',
-  clouds: false,
+  clouds: true,
   precipitation: true,
   seasonalTrees: true,
   surfaceWeather: true,
@@ -315,10 +315,11 @@ const noEffects = {
 // (docs/decisions/2026-12-09-model-city-style.md).
 // TASK-511 (docs/findings/2026-12-09-511-weather): the rain and snow cost the GPU at most 6%, so
 // they are on from Balanced. The cloud layer costs up to 9.5% in three presets but 14% with rain at
-// London City (its camera inside the nimbostratus), after two attempts, so it is off in every
+// London City (its camera inside the nimbostratus), after two attempts, so it was off in every
 // preset, like the focal blur. It does not draw in the default clear weather. (Owner 2026-12-11:
 // the model-city-style branch's presets win over main's TASK-516, which had the cloud layer on from
-// Balanced.)
+// Balanced.) Owner 2026-12-18: the cloud layer is on by default, from Balanced up, past the 10%
+// rule, as the reflected scene is (TASK-538).
 // TASK-524 (docs/findings/2026-12-10-524-wet-snow): wet and snowy surfaces (with round 2's drainage
 // map, grains, roof lift and snow banks) cost the GPU at most 0.07 ms (6.4% of the Balanced frame)
 // and the frame at most 6% at London City and Munich, so they are on from Balanced; they draw
@@ -335,7 +336,7 @@ const effects = {
   focalBlur: false,
   water: 'reflective',
   waterScene: true,
-  clouds: false,
+  clouds: true,
   precipitation: true,
   // TASK-513 (docs/findings/2026-12-09-513-season): the seasonal trees cost the GPU at most 2.1%
   // at London City and Munich in 3D at 1920 x 1080, so they are on from Balanced.

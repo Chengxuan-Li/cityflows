@@ -148,15 +148,18 @@ describe('V538 presets within a style', () => {
     });
   });
 
-  test("Standard's presets are as before but for the reflected scene, on from Balanced, and so are the other styles'", () => {
+  test("Standard's presets are as before but for the reflected scene and the clouds, on from Balanced, and so are the other styles'", () => {
     for (const preset of presetNames) {
+      // Owner 2026-12-18: the cloud layer is on from Balanced too.
       expect(presetFor('standard', preset)).toEqual({
         ...before[preset],
         waterScene: preset !== 'low',
+        clouds: preset !== 'low',
       });
       for (const style of mapStyles.filter((s) => s !== 'model'))
         expect(presetFor(style, preset)).toEqual(presetFor('standard', preset));
       expect(presetFor('model', preset).waterScene).toBe(preset !== 'low');
+      expect(presetFor('model', preset).clouds).toBe(preset !== 'low');
     }
     expect(firstVisual.waterScene).toBe(true);
     expect(defaultVisual.waterScene).toBe(true);
