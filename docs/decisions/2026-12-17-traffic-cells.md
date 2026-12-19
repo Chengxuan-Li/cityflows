@@ -1097,6 +1097,31 @@ jammed cells (those of 130 %) in the last quarter, run / reference: 90 359 / 297
 met)**; all ten held 1,317 against 1,479. No lock-up: records waiting peak at 738 and fall after 08:30, none
 respawned. Speed x15.8 at the slowest 5 minutes (07:50 to 07:55), x18.9 at 08:00.
 
+### 12.10 Track 1, step 5: the final check, all coarse, 130 %, seed 4 (2026-12-19)
+
+Run 1 of the ledger made the reference, `ref-d130-s4` (the engine, options and trace of seeds 1 to 3,
+not looked at before this run): 39,920 trips completed by 09:00 (seed 3: 40,139). Run 4,
+`coarse-spill-d130-s4` at 347fa34d, the version of 12.8 unchanged, once. Reported as it is:
+
+- completed by 09:00 42,939 against 39,920: **+3,019, +7.6 % (target within 5 % missed)**; travel
+  time 1,405.9 s against 1,344.9; vehicle-hours to 09:00 24,082 against 25,079 (-4.0 %); trips on the
+  road at 09:00 12,969 against 15,835.
+- the ten jammed cells in the last quarter, run / reference: 90 709 / 555 (+28 %), 47 194 / 344
+  (-44 %), 17 516 / 368 (+40 %), 18 183 / 270 (-32 %), 37 528 / 271 (+95 %), 39 303 / 290 (+4 %), 126
+  74 / 150 (-51 %), 48 61 / 72 (-15 %), 9 70 / 205 (-66 %), 50 69 / 107 (-36 %): **3 of 10 within 30 %
+  (target 7 missed)**, all ten 2,706 against 2,632. The same cells miss as on seed 3: 37 and 17 too
+  full, 47, 9 and 126 too empty.
+- no lasting lock-up: records waiting peak at 1,678, 1,451 at 09:00; 9 cars respawned as gridlocked.
+  Speed x11.6 at the slowest 5 minutes (08:15 to 08:20), x15.4 at 08:00.
+
+The seed 3 and seed 4 results agree (+7.3 % and +7.6 %), so the error is the model's, not the seed's.
+
+**For the product's label (all coarse, spillback on, 07:00 to 09:00, Lübeck region):** trips completed
+by 09:00 are 6 to 8 % too many (+5.9 % at 100 % demand, +7.3 % and +7.6 % at 130 %), with the jam
+built too little in the cells upstream of the busiest destinations; vehicle-hours about 4 % too few;
+of the ten most jammed cells about a third hold within 30 % of full detail at 130 % (7 of 10 at
+100 %), so a single cell's queue is indicative only.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
