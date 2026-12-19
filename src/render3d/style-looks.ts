@@ -162,6 +162,10 @@ uniform float styleSun, styleNight, styleFlip, stylePx, styleLow, styleSunUp, st
 // How deep into night the scene's light is (lighting.ts nightDepth): 0 by day and at dusk, while
 // the sky is still the evening's, 1 under the Night light. styleNight is the lamps' and windows'.
 uniform float styleDark;
+// How grey the day is (style-pass.ts): 0 in sun, 1 under full overcast or in fog, by day.
+uniform float styleOvercast;
+// How thick the air is (style-pass.ts): 0 clear, 1 in fog. At night fog hides the sky and moon.
+uniform float styleFog;
 // 1 while the water's reflection draws: alpha is coverage there, not the element.
 uniform float styleCoverage;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
@@ -1675,7 +1679,11 @@ const NIGHT_SKY = '3.6',
   // lifts the shade.
   NIGHT_GREY = '0.7',
   DUSK_GREY = '0.55',
-  DUSK_LIFT = '1.6';
+  DUSK_LIFT = '1.6',
+  // Under overcast or in fog the sky's light lifts the shade (the sun gave most of the day's
+  // light) and colours mute, as on a grey day.
+  OVERCAST_LIFT = '1.1',
+  OVERCAST_GREY = '0.35';
 
 /** The model city's light, from the scene's (docs/decisions/2026-12-09-model-city-style.md): the
  * sun in its own colour, and a fill of two parts. The sky dome lights what faces up, cool; a wall
@@ -1711,10 +1719,10 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
           : ''
       }
       // A low sun lights little but the sky is still bright: the shade at dusk is lit, not black.
-      amb *= 1.0 + ${DUSK_LIFT} * eve;
+      amb *= 1.0 + ${DUSK_LIFT} * eve + ${OVERCAST_LIFT} * styleOvercast;
       // The eye loses colour as the light fails, as painted dusks and nights do: a surface's own
       // colour greys toward its brightness, a third at dusk and more at night.
-      vec3 seen = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 1.0 - ${DUSK_GREY} * eve - ${NIGHT_GREY} * styleDark);
+      vec3 seen = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 1.0 - ${DUSK_GREY} * eve - ${NIGHT_GREY} * styleDark - ${OVERCAST_GREY} * styleOvercast);
       // In high dynamic range the sun is about five times the shade's light, as outdoors; not once
       // it is at the horizon, where nothing casts a shadow and its light reaches everything.
       col = seen * (amb * mix(0.95, 0.42, styleHdr) + sunC * s * mix(1.12, 2.8, styleHdr * (1.0 - styleLow)));
@@ -1740,6 +1748,8 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
         nightLight = nightSky * mix(0.35, 1.0, skyward) * ${NIGHT_SKY}
           + vec3(0.55, 0.75, 1.0) * dot(styleSunColour, vec3(0.2126, 0.7152, 0.0722)) * moon * ${NIGHT_MOON};
         cityLight = vec3(1.0, 0.6, 0.32) * (lamps * ${NIGHT_LAMPS} + windows * ${NIGHT_WINDOWS});
+        // Fog hides the sky and the moon: what lights the city is the lamps and the fog's glow.
+        nightLight *= mix(vec3(1.0), vec3(0.62, 0.6, 0.55), styleFog);
         ${
           e === 'tree'
             ? `// Leaves scatter the night sky and the moon: crowns read teal, not black.

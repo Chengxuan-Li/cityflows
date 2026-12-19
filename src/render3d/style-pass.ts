@@ -213,6 +213,8 @@ uniform vec2 resolution;
 uniform vec3 horizon, zenith, ink;
 uniform float outline, px, night, pixelAngle, drawn, glowFloor, haze, hazeNear;
 uniform vec3 hazeColour;
+// How much of the air takes the haze colour over the sky's (thick air at night, lit by the city).
+uniform float fogLit;
 // The model city's fog: the visibility (m), the scale height (m) and the height it is measured from.
 uniform float fogOn, fogVisibility, fogHeight, fogBase;
 // The model city's night air (light-grid.ts): the light grid, the lamps' and windows' levels, the
@@ -331,7 +333,7 @@ void main() {
   if (haze > 0.0 && !sky) {
     vec3 p = viewAt(vUv);
     // With TASK-510's sky the air takes the sky's colour at the horizon behind it, sun glow and all.
-    vec3 air = (cieSky > 0.5 ? skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))) : hazeColour) + nightSky + skyGlow;
+    vec3 air = (cieSky > 0.5 ? mix(skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))), hazeColour, fogLit) : hazeColour) + nightSky + skyGlow;
     if (fogOn > 0.5) {
       // Height fog: Standard's haze (effects.ts, Koschmieder's law squared over the air past the
       // subject) with an air density exp(-h / H) over the subject's ground, integrated along the
@@ -497,6 +499,8 @@ export class StylePass {
     styleSun: { value: 1 },
     styleNight: { value: 0 },
     styleDark: { value: 0 },
+    styleOvercast: { value: 0 },
+    styleFog: { value: 0 },
     styleFlip: { value: 0 },
     stylePx: { value: 1 },
     styleLow: { value: 0 },
@@ -931,6 +935,7 @@ export class StylePass {
         haze: { value: 0 },
         hazeNear: { value: 0 },
         hazeColour: { value: new Color() },
+        fogLit: { value: 0 },
         fogOn: { value: 0 },
         fogVisibility: { value: 8000 },
         fogHeight: { value: 600 },
@@ -1073,6 +1078,8 @@ export class StylePass {
     const flip = look.frame.flip(night);
     uniforms.styleNight.value = night;
     uniforms.styleDark.value = nightDepth(light);
+    uniforms.styleOvercast.value = this.overcast() * (1 - uniforms.styleDark.value);
+    uniforms.styleFog.value = this.foggy();
     uniforms.styleFlip.value = flip;
     // No cast shadows once the sun is at the horizon: they would run off the shadow map.
     const height = dy / Math.max(1e-6, Math.hypot(dx, dy, dz));
@@ -1226,10 +1233,27 @@ export class StylePass {
     return Math.max(low * low * (3 - 2 * low), night) * (1 - this.uniforms.styleDark.value);
   }
 
+  /** How grey the weather makes the day, 0 to 1: full under an overcast sky (cover over half,
+   * full at whole cover) or in fog and mist (visibility under 3 km, full under 800 m). */
+  private overcast() {
+    const smooth = (a: number, b: number, x: number) => {
+      const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+      return t * t * (3 - 2 * t);
+    };
+    return Math.max(smooth(0.5, 1, this.fog.cover), this.foggy());
+  }
+
+  /** How thick the air is, 0 to 1: from a visibility of 3 km (mist) to 800 m (fog). */
+  private foggy() {
+    const t = Math.min(1, Math.max(0, (3000 - this.fog.visibilityM) / 2200));
+    return t * t * (3 - 2 * t);
+  }
+
   /** The filmic look's night (effects.ts filmicLook): a softer toe and no warm cast at night, and
-   * most of that at dusk, whose light is low too. */
+   * most of that at dusk, whose light is low too, and on a grey day. */
   private filmicNight(night: number) {
-    return Math.max(this.uniforms.styleDark.value, 0.7 * this.dusk(night));
+    const u = this.uniforms;
+    return Math.max(u.styleDark.value, 0.7 * this.dusk(night), 0.75 * u.styleOvercast.value);
   }
   private readonly zenith = new Color();
 
@@ -1274,12 +1298,19 @@ export class StylePass {
     (u.horizon!.value as Color).setRGB(...styleHorizon.value.toArray());
     (u.zenith!.value as Color).setRGB(...styleZenith.value.toArray());
     (u.ink!.value as Color).setHex(p.ink).lerp(this.colour.setHex(p.inkNight), flip);
-    // The model city's haze is its sky's horizon, dusk and dark as that is.
-    if (takes) (u.hazeColour!.value as Color).setRGB(...styleHorizon.value.toArray());
+    // The model city's haze is its sky's horizon, dusk and dark as that is. At night fog glows
+    // with the city's light it scatters, so thick air is lighter than the night sky behind it.
+    if (takes)
+      (u.hazeColour!.value as Color)
+        .setRGB(...styleHorizon.value.toArray())
+        .lerp(this.colour.setHex(0x7c7884), this.uniforms.styleDark.value * this.foggy());
     else (u.hazeColour!.value as Color).setHex(p.horizon).lerp(this.colour.setHex(0x2a3140), night);
     u.fogOn!.value = takes ? 1 : 0;
+    u.fogLit!.value = takes ? this.foggy() * this.uniforms.styleDark.value : 0;
     if (hazy) {
-      u.hazeNear!.value = subject * 0.9;
+      // Thick air at night starts nearer: a lit fog veils the street under the camera too.
+      u.hazeNear!.value =
+        subject * (0.9 - 0.6 * (takes ? this.foggy() * this.uniforms.styleDark.value : 0));
       u.haze!.value = Math.max(150, subject * 1.2);
       u.fogVisibility!.value = this.fog.visibilityM;
       u.fogHeight!.value = this.fog.heightM;
