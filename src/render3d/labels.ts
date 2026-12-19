@@ -1342,6 +1342,13 @@ void main() {
 
 export type LabelCounts = Record<'street' | 'station' | 'stop' | 'place' | 'glyphs', number>;
 
+const allLabelLayers: LabelLayers = {
+  roadNames: true,
+  placeNames: true,
+  stopNames: true,
+  stationNames: true,
+};
+
 /** The names drawn as text in 3D: stations and stops are icons there (`MapIcons`). */
 const textKinds = (candidates: readonly LabelCandidate[]) =>
   candidates.filter((c) => c.kind === 'street' || c.kind === 'place');
@@ -1388,6 +1395,7 @@ export class Labels3D {
   /** Plan v2 step 5: the key places' callouts, placed first; drawn by the interface. */
   private subjects: readonly CalloutSubject[] = [];
   private calloutsShown = true;
+  private airportShown = false;
   private placedCallouts: Callout3D[] = [];
   /** Bumps each time the callouts are placed again. */
   calloutVersion = 0;
@@ -1479,7 +1487,7 @@ export class Labels3D {
     if (this.layers && keys.every((key) => layers[key] === this.layers![key])) return false;
     this.layers = { ...layers };
     this.shown = shownCandidates(this.candidates, this.layers);
-    this.icons.setLayers(this.layers);
+    this.icons.setLayers({ ...this.layers, airportOverlay: this.airportShown });
     this.visible = keys.some((key) => layers[key]);
     this.group.visible = this.visible && this.drawn();
     this.placedCurrent = false;
@@ -1493,7 +1501,7 @@ export class Labels3D {
   update(view: LabelView, now: number, settled = false) {
     this.uniforms.viewport.value.set(view.width, view.height);
     this.icons.setViewport(view.width, view.height);
-    if ((!this.visible && !this.calloutsShown) || !this.atlas) return false;
+    if ((!this.visible && !this.calloutsShown && !this.airportShown) || !this.atlas) return false;
     const values = [...view.camera.matrixWorld.elements, view.camera.fov, view.width, view.height];
     // How far the view moved since the last frame, in pixels at the middle of the screen: a turn
     // of the camera's axes by `focal` pixels per radian, a step of its position by `focal` pixels
@@ -1560,6 +1568,15 @@ export class Labels3D {
         placed.angle = old;
     }
     this.fill(view);
+    return true;
+  }
+
+  /** Plan v2 step 7: whether the airport's refs show; true when that changes. */
+  setAirportRefs(shown: boolean) {
+    if (shown === this.airportShown) return false;
+    this.airportShown = shown;
+    this.icons.setLayers({ ...(this.layers ?? allLabelLayers), airportOverlay: shown });
+    this.placedCurrent = false;
     return true;
   }
 

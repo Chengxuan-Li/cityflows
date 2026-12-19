@@ -38,10 +38,13 @@ export const iconPaths: Record<IconGlyph, string> = {
   bus: 'M4.75 2h6.5a1.5 1.5 0 0 1 1.5 1.5V12H3.25V3.5A1.5 1.5 0 0 1 4.75 2ZM3.25 7.25h9.5M5.25 12v1.75M10.75 12v1.75M5.5 9.75h.01M10.5 9.75h.01',
 };
 
+/** The label layers, and the airport refs' overlay (plan v2 step 7, off by default). */
+export type IconLayers = LabelLayers & { airportOverlay?: boolean };
+
 export interface IconCandidate {
-  kind: 'station' | 'stop' | 'platform';
+  kind: 'station' | 'stop' | 'platform' | 'airport';
   /** The label layer whose switch shows it. */
-  layer: keyof LabelLayers;
+  layer: keyof IconLayers;
   key: string;
   /** The station's or stop's name. */
   name: string;
@@ -80,7 +83,7 @@ export const iconRules = {
   paddingPx: 3,
   /** Stops of one name within this distance are one stop. */
   mergeM: 250,
-  maxMpp: { station: 20, stop: 2.5, platform: 0.3 },
+  maxMpp: { station: 20, stop: 2.5, platform: 0.3, runway: 8, gate: 1.2, stand: 0.5 },
 };
 
 /** A chip's size in pixels, from its glyphs or its text alone. */
@@ -179,7 +182,40 @@ export function iconCandidates(city: CompiledCity, source: CityGeometry): IconCa
       maxMpp: iconRules.maxMpp.stop,
     }))
     .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-  return [...stations, ...platforms, ...stops];
+  return [...stations, ...platforms, ...stops, ...airportRefs(source)];
+}
+
+/** Plan v2 step 7: the airport's runway designators at their thresholds, then its gate and stand
+ * refs, as text chips. */
+export function airportRefs(source: CityGeometry): IconCandidate[] {
+  const airport = source.airport;
+  if (!airport) return [];
+  const chip = (key: string, text: string, pos: Vec2, maxMpp: number): IconCandidate => ({
+    kind: 'airport',
+    layer: 'airportOverlay',
+    key: `airport/${key}`,
+    name: text,
+    glyphs: [],
+    text,
+    pos,
+    maxMpp,
+  });
+  const byKey = <T>(record: Record<string, T>) =>
+    Object.entries(record).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const { maxMpp } = iconRules;
+  return [
+    ...byKey(airport.runways).flatMap(([id, runway]) =>
+      runway.ends.map((end) =>
+        chip(`runway/${id}/${end.designator}`, end.designator, end.threshold.pos, maxMpp.runway),
+      ),
+    ),
+    ...byKey(airport.gates).flatMap(([id, gate]) =>
+      gate.ref ? [chip(`gate/${id}`, gate.ref, gate.pos, maxMpp.gate)] : [],
+    ),
+    ...byKey(airport.stands).flatMap(([id, stand]) =>
+      stand.ref ? [chip(`stand/${id}`, stand.ref, stand.pos, maxMpp.stand)] : [],
+    ),
+  ];
 }
 
 /** Places the icons for a camera, in order: each in view, near enough for its kind, not hidden
@@ -401,7 +437,7 @@ export class MapIcons {
   readonly mesh: Mesh<InstancedBufferGeometry, ShaderMaterial>;
   private candidates: readonly IconCandidate[] = [];
   private shown: readonly IconCandidate[] = [];
-  private layers: LabelLayers | undefined;
+  private layers: IconLayers | undefined;
   private placedIcons: PlacedIcon[] = [];
   private atlas: IconAtlas | undefined;
   private capacity = 0;
@@ -444,14 +480,16 @@ export class MapIcons {
     this.fill();
   }
 
-  setLayers(layers: LabelLayers) {
+  setLayers(layers: IconLayers) {
     this.layers = { ...layers };
     this.shown = this.filter();
   }
 
   private filter() {
     const layers = this.layers;
-    return layers ? this.candidates.filter((c) => layers[c.layer]) : this.candidates;
+    return this.candidates.filter((c) =>
+      layers ? Boolean(layers[c.layer]) : c.layer !== 'airportOverlay',
+    );
   }
 
   setColours(label: MapPalette['label']) {
@@ -539,7 +577,11 @@ export class MapIcons {
           // The texture is flipped: a canvas row y is at v = 1 - y / height.
           cell.setXYZW(k, c.x / w, 1 - (c.y + c.height) / h, (c.x + c.width) / w, 1 - c.y / h);
         } else cell.setXYZW(k, 0, 0, 0, 0);
-        tone.setXY(k, icon.candidate.kind === 'stop' ? 1 : 0, 1);
+        tone.setXY(
+          k,
+          icon.candidate.kind === 'stop' || icon.candidate.kind === 'airport' ? 1 : 0,
+          1,
+        );
       });
       for (const a of [anchor, box, cell, tone]) {
         a.clearUpdateRanges();

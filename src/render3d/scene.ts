@@ -123,6 +123,7 @@ import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
 import { boundaryLine } from './boundary';
+import { Overlays3D } from './overlays';
 
 /** A callout's flight: its length, and the zoom it ends at least at (pixels per metre). */
 const flightMs = 900;
@@ -258,6 +259,11 @@ export class Scene3D {
   /** Road trenches and portals, and every tunnel's mouth. */
   private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
+  /** Plan v2 step 7: the data overlays drawn in the scene. */
+  private readonly overlays = new Overlays3D();
+  private parkingOverlay = false;
+  /** The garages and lots of the shown city, for the parking overlay's counts. */
+  parkingSpots: readonly { idx: number; x: number; y: number; h: number; capacity: number }[] = [];
   /** Plan v2 step 4: the dashed edge of a polygon import. */
   private boundary: ReturnType<typeof boundaryLine> | undefined;
   private boundaryVisible = true;
@@ -480,6 +486,7 @@ export class Scene3D {
       this.walkers.mesh,
       this.selection,
       this.labels.group,
+      this.overlays.group,
       this.skyDome.mesh,
       this.clouds.group,
       this.precipitation.mesh,
@@ -671,6 +678,17 @@ export class Scene3D {
     this.content.add(this.catenary.group);
     this.setRail(this.railVisible);
     this.parking = new Parking3D(city, (p) => terrain.groundAt(p.x, p.y));
+    // Plan v2 step 7: the garages and lots the parking overlay counts, largest first.
+    this.parkingSpots = city.parking
+      .filter((f) => f.kind !== 'roadside' && f.capacity > 0)
+      .sort((a, b) => b.capacity - a.capacity || a.idx - b.idx)
+      .map((f) => ({
+        idx: f.idx,
+        x: f.centroid.x,
+        y: f.centroid.y,
+        h: terrain.groundAt(f.centroid.x, f.centroid.y) + 2,
+        capacity: f.capacity,
+      }));
     this.parking.group.visible = this.parkingVisible;
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
@@ -1001,6 +1019,8 @@ export class Scene3D {
     yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights);
+    this.overlays.setCity(city, source, geometry.heights);
+    this.updateOverlayDataset();
     this.updateLabelDataset();
     this.signalCity = city;
     this.signalCount = 0;
@@ -1678,6 +1698,8 @@ export class Scene3D {
     this.sky.intensity = light.skyIntensity;
     this.sun.color.setHex(light.sunColor);
     this.sun.intensity = light.sunIntensity;
+    // Plan v2 step 7: the overlays' walls take their form from the same sun.
+    this.overlays.setLight(new Vector3(...light.sun));
     this.sun.castShadow = light.shadows && this.visual.shadows && light.sunIntensity > 0;
     this.renderer.setClearColor(light.background);
     setSky(light, this.weather);
@@ -1834,6 +1856,8 @@ export class Scene3D {
     this.invalidate();
   }
   setParkingVisible(visible: boolean) {
+    // Plan v2 step 7: the parking overlay shows the car parks' occupancy too.
+    visible ||= this.parkingOverlay;
     if (visible !== this.parkingVisible) this.invalidate();
     this.parkingVisible = visible;
     if (this.parking) this.parking.group.visible = visible;
@@ -1963,6 +1987,31 @@ export class Scene3D {
     this.canvas.dataset.parkingStalls = String(
       enabled ? (this.city?.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0) : 0,
     );
+  }
+  /** Plan v2 step 7: the overlays shown. */
+  setOverlays(layers: {
+    lineOverlay: boolean;
+    speedOverlay: boolean;
+    parkingOverlay: boolean;
+    useOverlay: boolean;
+    airportOverlay: boolean;
+  }) {
+    const drawn = this.overlays.setShown(layers);
+    const refs = this.labels.setAirportRefs(layers.airportOverlay);
+    this.parkingOverlay = layers.parkingOverlay;
+    if (drawn || refs) {
+      this.invalidate();
+      this.updateOverlayDataset();
+    }
+  }
+  /** Each road's mean speed over its limit, for the road speeds overlay. */
+  setSpeeds(ratios: ArrayLike<number> | null) {
+    this.overlays.setSpeeds(ratios);
+    this.invalidate();
+  }
+  private updateOverlayDataset() {
+    if (import.meta.env.MODE === 'test')
+      this.canvas.dataset.overlays = JSON.stringify(this.overlays.counts);
   }
   /** Plan v2 step 5: whether the callouts show. */
   setCallouts(visible: boolean) {
@@ -3360,6 +3409,7 @@ export class Scene3D {
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();
+    this.overlays.destroy();
     this.styles.dispose();
     this.skyDome.dispose();
     this.reflection.dispose();

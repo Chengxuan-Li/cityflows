@@ -143,6 +143,13 @@ export interface LayerVisibility {
   /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
   callouts: boolean;
   boundary: boolean;
+  /** 3D only, off by default (src/render/overlays.ts): bus lines, road speeds, parking, building
+   * use and the airport's refs. */
+  lineOverlay: boolean;
+  speedOverlay: boolean;
+  parkingOverlay: boolean;
+  useOverlay: boolean;
+  airportOverlay: boolean;
   overheadLines: boolean;
   buildingDetails: boolean;
   parkingStalls: boolean;
@@ -183,6 +190,11 @@ export const defaultLayers: LayerVisibility = {
   stationNames: true,
   callouts: true,
   boundary: true,
+  lineOverlay: false,
+  speedOverlay: false,
+  parkingOverlay: false,
+  useOverlay: false,
+  airportOverlay: false,
   overheadLines: true,
   buildingDetails: true,
   parkingStalls: true,

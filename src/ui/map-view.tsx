@@ -1,6 +1,9 @@
 import { useEffect, useRef } from 'react';
 import type { Scene3D } from '../render3d/scene';
 import { CalloutLayer } from './callouts';
+import { ParkingChips } from './parking-chips';
+import { modelOverlays } from '../render/overlays';
+import type { VisualSettings } from '../render/lighting';
 import { lonLatToLocal } from '../geo/projection';
 import { distance, nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
@@ -465,6 +468,7 @@ export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
   const calloutsRef = useRef<HTMLDivElement>(null);
+  const parkingRef = useRef<HTMLDivElement>(null);
   // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
   const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
   const tool = useAppStore((state) => state.tool);
@@ -477,8 +481,20 @@ export function MapView() {
     let scene: Scene | undefined;
     let three: Scene3D | undefined;
     let animation = 0;
+    // The viewer's settings in the white model, made once per settings object (setVisual compares
+    // them by identity).
+    let whiteFor: VisualSettings | null = null,
+      white: VisualSettings | null = null;
+    const whiteModel = (settings: VisualSettings) => {
+      if (whiteFor !== settings) {
+        whiteFor = settings;
+        white = { ...settings, style: 'white' };
+      }
+      return white!;
+    };
     // Plan v2 step 5: the 3D view's callouts; a click flies the camera to the place.
     const callouts = new CalloutLayer(calloutsRef.current!, (centre) => three?.flyTo(centre));
+    const parkingChips = new ParkingChips(parkingRef.current!);
 
     async function mount() {
       // Strict Mode can dispose the first effect before the renderer is initialized.
@@ -792,14 +808,15 @@ export function MapView() {
         }
         if (snapshot.timeS !== snapshotTime && snapshot.roadSpeedRatio) {
           const ratios = snapshot.roadSpeedRatio;
-          view.setHeat(
+          const shownRatios =
             session.compiled === session.loadedCompiled
               ? ratios
               : session.compiled.roads.map(({ id }) => {
                   const index = session.loadedCompiled.index.road.get(id);
                   return index === undefined ? NaN : ratios[index]!;
-                }),
-          );
+                });
+          view.setHeat(shownRatios);
+          three?.setSpeeds(shownRatios);
           view.setQueues(snapshotForMap(snapshot, session));
         }
         view.setSignalPreview(
@@ -1206,6 +1223,7 @@ export function MapView() {
           three!.setLabels(labelLayersOf(layers));
           three!.setBoundary(layers.boundary);
           three!.setCallouts(layers.callouts);
+          three!.setOverlays(layers);
           three!.setParkingVisible(layers.parkingOccupancy);
           three!.setColourVehiclesByClass(layers.vehicleClasses);
           three!.setSurroundings(layers.context, getState().buildings);
@@ -1224,7 +1242,13 @@ export function MapView() {
           );
         }
         // TASK-163, TASK-341: view-only lighting and quality, from their own per-viewer store.
-        if (shown3D) three!.setVisual(lighting, getState().run?.timeS ?? 0, origin);
+        // Plan v2 step 7: the data overlays colour the white model.
+        if (shown3D)
+          three!.setVisual(
+            modelOverlays.some((key) => layers[key]) ? whiteModel(lighting) : lighting,
+            getState().run?.timeS ?? 0,
+            origin,
+          );
         else if (!active3D) view.setLighting(lighting, getState().run?.timeS ?? 0, origin);
         if (selection !== drawnSelection) {
           view.setSelection(selection);
@@ -1305,6 +1329,12 @@ export function MapView() {
             three!.spotToScreen(spot),
           );
         else callouts.clear();
+        // Plan v2 step 7: the parking overlay's counts over their garages and lots.
+        if (shown3D && getState().layers.parkingOverlay)
+          parkingChips.update(three!.parkingSpots, parkingCounts, (spot) =>
+            three!.spotToScreen(spot),
+          );
+        else parkingChips.clear();
         // TASK-523: about twelve snapshots a second at most. The worker answers between steps
         // now, and each answer takes its time from the stepping; the motion in between is
         // carried on at the speed the snapshots show.
@@ -1452,6 +1482,7 @@ export function MapView() {
         tabIndex={mode === '3d' ? 0 : -1}
         style={{ position: 'absolute', inset: 0, visibility: mode === '3d' ? 'visible' : 'hidden' }}
       />
+      <div ref={parkingRef} className="map-parking-chips" hidden={mode !== '3d'} />
       <div ref={calloutsRef} className="map-callouts" hidden={mode !== '3d'} />
     </>
   );

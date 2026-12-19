@@ -21,6 +21,11 @@ const labels: Partial<Record<Layer, string>> = {
   stationNames: 'Stations',
   callouts: 'Callouts',
   boundary: 'Boundary',
+  lineOverlay: 'Bus lines',
+  speedOverlay: 'Road speeds',
+  parkingOverlay: 'Parking',
+  useOverlay: 'Building use',
+  airportOverlay: 'Airport refs',
   rail: 'Rail',
   busStops: 'Bus stops',
   busLines: 'Bus lines',
@@ -66,6 +71,13 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     key: 'labels',
     title: 'Labels',
     layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
+  },
+  // Plan v2 step 7: the 3D view's overlays, off by default; road speeds, parking and building use
+  // draw on the white model.
+  {
+    key: 'overlays',
+    title: 'Overlays',
+    layers: ['lineOverlay', 'speedOverlay', 'parkingOverlay', 'useOverlay', 'airportOverlay'],
   },
   { key: 'places', title: 'Places and entrances', layers: ['places', 'connectors'] },
   {
@@ -120,6 +132,12 @@ function useAvailable(): (layer: Layer) => boolean {
       Object.keys(city?.rail?.tramStops ?? {}).length > 0 ||
       (view3d && Boolean(session?.compiled.transit?.stops.length))) &&
     (key !== 'callouts' || Boolean(view3d)) &&
+    (key !== 'lineOverlay' || Boolean(view3d && hasBusLines)) &&
+    (key !== 'speedOverlay' || Boolean(view3d)) &&
+    (key !== 'parkingOverlay' || Boolean(view3d && session?.compiled.parking.length)) &&
+    (key !== 'useOverlay' ||
+      Boolean(view3d && city?.context?.features.some((f) => f.class === 'building'))) &&
+    (key !== 'airportOverlay' || Boolean(view3d && city?.airport)) &&
     (key !== 'boundary' || Boolean(view3d && city?.geo?.boundary?.length)) &&
     (key !== 'stationNames' ||
       Object.values(city?.places ?? {}).some(({ kind }) => kind === 'station')) &&

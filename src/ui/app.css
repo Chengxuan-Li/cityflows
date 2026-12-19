@@ -3406,6 +3406,74 @@ a.menu-item:hover {
   pointer-events: none;
 }
 
+/* Plan v2 step 7: the parking overlay's TAKEN/TOTAL chips, centred on their garages and lots. */
+.map-parking-chips {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-parking-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  margin: -8px 0 0 0;
+  padding: 0 5px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 9.5px/14px var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+/* Plan v2 step 7: the key to the overlays that are on, beside the map's notices. */
+.overlay-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-secondary);
+  background: var(--ui-scrim);
+  font: 500 10.5px/1.35 var(--font-sans);
+}
+
+.overlay-legend h3 {
+  margin: 0 0 4px;
+  color: var(--ui-text-primary);
+  font: 600 9.5px/1.2 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.overlay-legend ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overlay-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
 .map-callout {
   position: absolute;
   top: 0;
