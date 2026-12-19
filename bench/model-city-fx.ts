@@ -67,6 +67,15 @@ const variants: Record<string, Partial<VisualSettings>> = {
   modelHighAgxScene: { ...high, style: 'model', toneMapping: 'agx', waterScene: true },
   cartoonFlat: { ...balanced, style: 'cartoon', water: 'flat' },
   cartoon: { ...balanced, style: 'cartoon' },
+  // TASK-522: each style's reflective water against its flat water (Standard's own run: base is
+  // Standard's reflective water at Balanced).
+  standardFlat: { ...balanced, style: 'standard', water: 'flat' },
+  standardScene: { ...balanced, style: 'standard', waterScene: true },
+  dioramaFlat: { ...balanced, style: 'diorama', water: 'flat' },
+  dioramaScene: { ...balanced, style: 'diorama', waterScene: true },
+  lowpoly: { ...balanced, style: 'lowpoly' },
+  lowpolyFlat: { ...balanced, style: 'lowpoly', water: 'flat' },
+  cartoonScene: { ...balanced, style: 'cartoon', waterScene: true },
   // Night (22:30 at midsummer, the lamps on): the night light and the lamp light the air scatters,
   // clear and in fog, at Balanced and High.
   modelNight: { ...balanced, style: 'model', ...night },
