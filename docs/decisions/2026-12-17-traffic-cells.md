@@ -570,9 +570,9 @@ reference, the queue ring 15 %, the cell tier 22 % (15 % from 08:30 to 08:45), t
 same seed the run completes 1,828 trips it does not and misses 1,236 it completes; the surplus ends in
 cell-tier cells (+592) and the queue ring (+193). At 09:00 the reference has 1,104 of those 1,828 in
 another cell-tier cell, a median of 16 minutes into it (quartiles 7 and 32 minutes): a few cells stay
-jammed in the reference to the end and drain in the run. Cells 47, 48, 50, 18 and 9 hold 200 to 410 cars
-each at 09:00 in the reference (near their most from 08:30) and 40 to 85 in the run (attempt 1 below),
-which empties them from 08:15. Cell 47 lets out 1,300 to 1,700 vehicles an hour in its jam in the reference (325 to 427 a
+jammed in the reference to the end and drain in the run. From 08:45 to 09:00 cells 47, 18, 48, 9 and 50
+hold 448, 276, 196, 192 and 155 cars on average over the three references at 130 % (seed 1 alone, the
+first figures here, differed), and 75, 121, 70, 103 and 62 in the gate's runs, which empty them from 08:15. Cell 47 lets out 1,300 to 1,700 vehicles an hour in its jam in the reference (325 to 427 a
 quarter hour) and 1,900 to 2,000 in the run (466 to 511), so it costs less, takes more (from cell 48
 after 08:00 the reference sends 451 cars on to 47, 367 to 85 and 194 to 46; the run 1,094, 122 and 26),
 and still drains. The corridor takes up some of the difference: 3,800 cars on it at 09:00 against 2,800.
@@ -674,6 +674,103 @@ re-choice's route callback (src/sim/engine.ts) and 5.7 GB `choose`.
 **Contract changes (2c).** The rerouter's `takeDue(id)` and `replanned(id)` (its off-lane marks exist only
 with the sample cells pass); `cellCounts().reroutes` now counts queued cars' switches with the records'.
 `bench/cells-fit.ts` takes `--exit-peak` (default 1, as before) and logs the queue share.
+
+### 12.3 Step 2 of the owner's plan: the roads' rates (2026-12-19)
+
+On 6656935d (phases 3b and 5 merged), branch claude/traffic-cells-s2. The owner's rule replaced the rate
+of every road in the calibration (cell exits and the queue tier alike); g is refitted. Everything here
+is fitted on reference seeds 1 and 2 (100 and 130 %) and checked on seed 3. Three seeds can show large
+errors, not small ones.
+
+**The rule** (`bench/cells-fit.ts`). (1) A road's fitted rate is the cars it let out over the time of
+its saturated 5-minute bins, if it has three or more. Saturated: without a signal, a car waited at the
+road's end throughout the bin; with one, cars were still waiting at the end of every green; and in both
+the roads it leads to had room (under one stopped car a lane near their own end). The trace logs only
+each road's mean number of cars under 0.5 m/s within 50 m of its end, not signal phases or any car's
+wait, so the test is: that mean at one or more a lane in the bin and in the bins either side
+(necessary, not sufficient), and at a signal above the queue of an approach that just clears at each
+green, q R / 2 a lane (q its flow, R its red from the compiled program), capped at 5 (the 50 m hold
+about 6.7 stopped cars). (2) With fewer saturated bins: the rate of an isolated junction of its kind,
+flooded in the micro engine (`bench/cells-junctions.ts`), at the flow the references put on the roads
+it conflicts with there (07:30 to 08:30). (3) Never below the most it carried in any 15 minutes in the
+references or in phase 5's micro propagation runs (those log only the roads entered from another
+cell; such a road's floor also floors its one road in, where it has one). `queueDischarge` is 1.
+
+**The isolated junctions** (one lane each way, 50 km/h, the flooded approach 70 % straight on and 15 %
+to each side arm, three seeds; cars/h by the flow on the other arms):
+
+| kind | 0 | 200 | 400 | 600 | 800 |
+|---|---|---|---|---|---|
+| none (one road in) and major street | 1,717 | | | | |
+| uncontrolled, four arms | 1,717 | 1,469 | 1,263 | 1,053 | 917 |
+| yield | 1,716 | 1,319 | 1,005 | 805 | 660 |
+| stop | 572 | 504 | 423 | 371 | 312 |
+| signal, four arms (300 / 900) | | | 1,107 at 300 | | 834 at 900 |
+| signal, three arms (300 / 900) | | | 1,154 at 300 | | 837 at 900 |
+
+The signals run the program the import gives a signal without one. With every car straight on no rate
+differs by more than 1 %: these turns add no conflict the queue waits for. Stop at 400 misses the
+doubled-feed test by 3 %. One rate a type
+is not enough: the rate halves or worse over the cross traffic the references show (median conflicting
+flow 0 at uncontrolled exits, 230 at major streets, 300 at yield, 280 at stop, 560 round a four-arm
+signal). The major street is not flooded (the minor legs' cars cannot cross it, so the harness finds the
+case starved); it takes the plain node's rate.
+
+**What the rule gives.** Of 36,736 roads 36,432 take the junction rate, 300 the floor and 4 their
+saturated rate. Every road with three saturated bins but four let out less in them than in its busiest
+15 minutes: its saturated rate is 0.06 to 0.31 of its junction's flooded rate (medians by kind;
+stop 0.72), and over the six references it falls as the queue it needs grows (one stopped car a lane:
+about 265 cars/h a lane at the median, five: 112 to 138). Those bins are roads held by what is past them, not roads discharging, so
+the floor decides them. The seed-3 check of the saturated rates, for the record (roads saturated in
+both): at 130 %, 148 roads, fitted over checked -1 at 5, 25, 50, 75 and 95 %: -42, -14, -1, +11, +83 %
+(the median error 12 %); at 100 %, 65 roads, -20, -8, 0, +8, +53 % (8 %). Seed 3's own 15-minute flows
+exceed the floors fitted on seeds 1 and 2 on 83 roads (by up to 60 %).
+
+**What went up and down** (against the committed calibration, weighted by the roads' flow 07:30 to
+08:30): of 1,203 exit roads 1,170 went up (96 % of their flow) and 33 down; the flow-weighted geometric
+mean of new over old is 1.99 (junction rates 2.06, floors 0.83). By kind: uncontrolled 2.04, plain
+nodes 2.24, major streets 2.02, three-arm signals 1.87, four-arm signals 1.62, yield 1.23, stop 0.72
+(all six down). The queue tier's fitted roads (their rate before x 0.8 on a cell's road): 2,384 cell
+roads, 95 % of their flow up, x 2.34; 105 corridor roads x 1.71. The known roads: r:20899 (cell 45's
+exit, 1 lane) 687 to 1,717 cars/h; the references carried at most 324 in 15 minutes and never stopped a
+car there, the propagation runs 948 (79 every 5 minutes, read on r:20901, whose only road in it is; they
+logged no queues, so that flow, equal to the demand, is only a lower limit). r:48168 and r:2585 (cell 91,
+1 lane): 452 and 446 (362 and 357 in the queue tier) to 1,717; the references carried at most 396 and
+364 in 15 minutes (the propagation runs did not log either road). No new rate is below what full detail
+passed there.
+
+**g.** A through crossing now leaves out its share of the time cars stood at its cell's exit roads (the
+cell model holds that time in its exit FIFOs): 2.44 % of the through crossings' time (1,012 of 41,476
+vehicle-hours), their time over free flow 2.252 to 2.197; by cell 0, 0.6 and 2.7 % at the quartiles, at
+most 12.5 % (cell 17) and 10.5 % (37). The generic g0 falls from 1.154 to 1.102.
+
+**The run** (130 %, seed 3, every cell coarse: a focus box outside the region, no micro cell and no ring;
+404 roads by the airside stay in the lanes, the corridor as queues; x 11.7 at 08:00). Against reference
+seed 3: 47,696 completions against 40,139 (+7,557, +18.8 %; the latest focus run, cand-c, +1,319),
+travel time 1,321.5 s against 1,345.6, 21,373 vehicle-hours against 25,043, and 8,555 cars on the road
+at 09:00 against 15,714. Cars held in the ten jammed cells by quarter hour from 07:00, reference / run:
+237/231, 407/390, 862/790, 1,526/1,518, 2,025/2,367, 2,807/3,146, 3,056/3,024, 3,078/2,451. Cells 47,
+18, 39, 126, 48, 9 and 50 drain from 08:15 as before (47 at 09:00: 84 against 397); 90, 17 and 37 hold
+more than the reference (90: 678 against 540, 17: 680 against 383, 37: 584 against 230), behind exit
+queues of 188 (r:3124), 528 (r:42658) and 364 (r:26153) records at 09:00 whose way on has no room
+(r:42658 lets out 604 cars/h of its 917). Delay at the three roads: none at r:20899 and at r:23327
+(cell 91's exit) in either run; r:48168 and r:2585 lie inside cell 91, where the cell tier has no
+road's delay (it is in the cell's g); the reference stops cars 8 to 22 s on r:48168 and 18 s on r:2585
+from 08:00 to 08:30. Higher rates let the coarse region empty faster; under the owner's rule that is not
+corrected here (holding the jams is step 3's).
+
+A first all-coarse run under the first version of this step (seed 1, rates fitted on all six
+references, straight-on junctions, no floors, `queueDischarge` 0.8) gave +6,126 completions (+15.1 %)
+and 10.7 % fewer vehicle-hours than reference seed 1; it is superseded.
+
+**Contract changes (step 2).** `DEFAULT_CELL_PARAMS.queueDischarge` 0.8 to 1. The calibration has a rate
+for every road (397 KB; generic a lane 971 at a signal, 1,717 otherwise, for roads it does not know).
+`engine.probe()` has `recordWaiting` and `recordWaitRoad` (the cell model's `waitRoad`); the trace logs
+`exitQueuesBy5Min` (records waiting at each exit road). `bench/cells-fit.ts` drops `--exit-queue`,
+`--exit-bins`, `--exit-quantile`, `--exit-peak` and `--generic-quantile` and takes `--sustain-queue`,
+`--sustain-room`, `--sustain-bins`, `--signal-cap`, `--junctions`, `--junction-turns`, `--floor-runs`,
+`--exit-wait`, `--check`, `--compare` and `--show`. New: `bench/cells-junctions.ts` and its cases in
+`bench/capacity/cells-junctions.ts`.
 
 ## 13. Phase 4 result (2026-12-17)
 

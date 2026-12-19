@@ -270,6 +270,7 @@ const passesBy5Min: Record<string, number[]> = {};
 const accumulationBy5Min: Record<string, number[]> = {};
 const throughBy5Min: Record<string, number[]> = {};
 const queuesBy5Min: Record<string, Record<number, number>> = {};
+const exitQueuesBy5Min: Record<string, Record<number, number>> = {};
 const inFocus = detail && detailTest(detail);
 const loadS = (performance.now() - t0) / 1000;
 const dtS = scenario.simParams.dtS ?? 0.1;
@@ -557,10 +558,11 @@ while (engine.timeS + 1e-8 < untilS) {
     if (trace) {
       const key = bin.untilH.toFixed(3);
       passesBy5Min[key] = trace.passes();
-      const { meanAccumulation, meanThrough, queues } = trace.bin();
+      const { meanAccumulation, meanThrough, queues, exitQueues } = trace.bin();
       accumulationBy5Min[key] = meanAccumulation;
       throughBy5Min[key] = meanThrough;
       queuesBy5Min[key] = queues;
+      exitQueuesBy5Min[key] = exitQueues;
     }
     if (Object.keys(routeCounts).length) {
       log(`routes ${JSON.stringify(routeCounts)}`);
@@ -622,6 +624,7 @@ if (accuracyOut)
         accumulationBy5Min,
         throughBy5Min,
         queuesBy5Min,
+        exitQueuesBy5Min,
       }),
       trips: tripRecords(engine, trips).map((trip) => [
         trip.departure,

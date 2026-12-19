@@ -48,7 +48,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   corridorQueues: true,
   queuePenalties: 0,
   exitShare: 1,
-  queueDischarge: 0.8,
+  queueDischarge: 1,
   exitBurstS: 60,
   dwellS: 60,
   lookahead: 0,
@@ -390,6 +390,8 @@ export function createCellModel(
     freeFlowS: freeFlowS as Readonly<Float64Array>,
     passedS,
     waiting: waiting as Readonly<Uint8Array>,
+    /** Each waiting record's exit road (stale once it has left: read with `waiting`). */
+    waitRoad: waitRoad as Readonly<Int32Array>,
     records: records as readonly number[],
     activeExits: active as readonly number[],
     get dischargeVph(): Readonly<Float64Array> {

@@ -19,7 +19,9 @@ import { COMPLETED, DRIVING, IN_LOT, QUEUED_DESTINATION } from '../src/sim/vehic
 // - accumulation: each cell's cars, all and between their first and last road, summed over the
 //   calls of each bin;
 // - queues: per road, cars slower than 0.5 m/s within 50 m of their lane's end (the recorder's
-//   rule), summed over the calls of each bin.
+//   rule), summed over the calls of each bin;
+// - exit queues (step 2): per road, the cell tier's records waiting at it, their cell's exit, for
+//   the way on (none without cells), summed over the calls of each bin.
 
 export const TRACE_CELL_LANE_KM = 25;
 /** A crossing's flags. */
@@ -64,6 +66,7 @@ export function createCellsTrace(engine: Engine, compiled: CompiledCity) {
   const accumulationSum = new Float64Array(cellCount + 1);
   const throughSum = new Float64Array(cellCount + 1);
   const queueSum = new Float64Array(compiled.roads.length);
+  const exitQueueSum = new Float64Array(compiled.roads.length);
   let observations = 0;
   let crossings = new Float32Array(1 << 20);
   let crossingCount = 0;
@@ -181,6 +184,10 @@ export function createCellsTrace(engine: Engine, compiled: CompiledCity) {
           if (position[id]! >= l.lengthM - QUEUE_NEAR_END_M) queueSum[l.road]!++;
         }
       }
+      const { recordCell, recordWaiting, recordWaitRoad } = probe;
+      if (recordCell && recordWaiting && recordWaitRoad)
+        for (let id = 0; id < n; id++)
+          if (recordWaiting[id] && recordCell[id] !== -1) exitQueueSum[recordWaitRoad[id]!]!++;
       for (let c = 0; c <= cellCount; c++) {
         accumulationSum[c]! += accumulation[c]!;
         throughSum[c]! += throughAccumulation[c]!;
@@ -198,11 +205,15 @@ export function createCellsTrace(engine: Engine, compiled: CompiledCity) {
       const queues: Record<number, number> = {};
       for (let r = 0; r < queueSum.length; r++)
         if (queueSum[r]) queues[r] = +(queueSum[r]! / k).toFixed(3);
+      const exitQueues: Record<number, number> = {};
+      for (let r = 0; r < exitQueueSum.length; r++)
+        if (exitQueueSum[r]) exitQueues[r] = +(exitQueueSum[r]! / k).toFixed(3);
+      exitQueueSum.fill(0);
       accumulationSum.fill(0);
       throughSum.fill(0);
       queueSum.fill(0);
       observations = 0;
-      return { meanAccumulation, meanThrough, queues };
+      return { meanAccumulation, meanThrough, queues, exitQueues };
     },
     /** Every crossing ended so far: rows of [car, cell, entered, left (s from the start), free-flow
      * time, accumulation on entry, flags, accumulation between first and last roads on entry]. */

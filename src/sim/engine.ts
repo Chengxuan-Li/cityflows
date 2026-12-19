@@ -3733,6 +3733,9 @@ function createRun({
        * (-1: none), and how many lane or movement lists hold it. */
       queueRoad: (farField?.queues.road ?? null) as Readonly<Int32Array> | null,
       recordCell: (cells?.cell ?? null) as Readonly<Int32Array> | null,
+      /** Traffic cells, step 2: whether each record waits at its cell's exit, and on which road. */
+      recordWaiting: (cells?.waiting ?? null) as Readonly<Uint8Array> | null,
+      recordWaitRoad: (cells?.waitRoad ?? null) as Readonly<Int32Array> | null,
       listed() {
         const count = new Uint8Array(vehicles.count);
         for (const segment of vehicles.occupied)
