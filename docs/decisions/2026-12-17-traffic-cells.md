@@ -557,6 +557,124 @@ defaults to 0; `exitShare` now scales the fitted exit rate. `CellsCalibration` g
 lane by control; roads; veh/h). `createFarField` takes an optional per-road discharge (veh/h). The cell model's
 `wait(id, road, next, dischargeS?)` keys a FIFO by exit road; it adds `exitS(road)` and `dischargeVph`.
 
+### 12.2 Phase 2c: the routes after the peak (2026-12-18)
+
+On 6263d598 (phase 3 merged). Commit 3caf82c7 holds the change below; the calibration is unchanged.
+
+**What the 20 % is.** Not a shift of routes away from the cell tier. Departures are the reference's in
+every quarter hour; arrivals from 08:15 are not: at 130 % (B, seed 1) 7,023, 7,291 and 6,843 a quarter
+hour against the reference's 6,425 to 6,690, 6,284 to 6,547 and 6,446 to 6,696, so by 09:00 1,000 to
+2,000 fewer trips are on the road (14,093 to 14,367 in the gate against 15,328 to 16,151) and less work
+is left for every tier: in the last quarter hour the micro cells carry 10 % fewer vehicle-km than the
+reference, the queue ring 15 %, the cell tier 22 % (15 % from 08:30 to 08:45), the corridor 6 %. Against the reference of the
+same seed the run completes 1,828 trips it does not and misses 1,236 it completes; the surplus ends in
+cell-tier cells (+592) and the queue ring (+193). At 09:00 the reference has 1,104 of those 1,828 in
+another cell-tier cell, a median of 16 minutes into it (quartiles 7 and 32 minutes): a few cells stay
+jammed in the reference to the end and drain in the run. Cells 47, 48, 50, 18 and 9 hold 200 to 410 cars
+each at 09:00 in the reference (near their most from 08:30) and 40 to 85 in the run (attempt 1 below),
+which empties them from 08:15. Cell 47 lets out 1,300 to 1,700 vehicles an hour in its jam in the reference (325 to 427 a
+quarter hour) and 1,900 to 2,000 in the run (466 to 511), so it costs less, takes more (from cell 48
+after 08:00 the reference sends 451 cars on to 47, 367 to 85 and 194 to 46; the run 1,094, 122 and 26),
+and still drains. The corridor takes up some of the difference: 3,800 cars on it at 09:00 against 2,800.
+
+**What the router sees.** The link costs' smoothing is the reference's own: alpha 0.3 every 60 s
+(`linkCostAlpha`, `linkCostIntervalS`), and a cost no car reports decays towards free flow in both, so
+the cell tier's costs are not staler than the lanes'. Per trip, the trips both runs complete take the
+same time but a 2 to 4 % shorter route from departures at 07:30 (free-flow time 599 against 614 s, 591
+against 602, 515 against 532), where two reference seeds differ by -2 to +2 %. Inside a jammed cell the
+reference's cars go round: the free-flow time of a through crossing grows with the jam (cell 47 from 104
+to 140 s, 18 from 71 to 105, 9 from 48 to 87, 50 from 49 to 72) while the run's stays flat, since every
+road of a cell takes the same share of the cell's delay. Spreading that delay over a cell's roads by their
+load ((flow / exit capacity)^4 or ^2 over the previous update, the cell's mean kept) changed neither the
+crossings' free-flow time nor the totals (attempts 3 and 4) and was dropped.
+
+**Reroutes.** The reference checks every car every 120 s (at most 3 switches, 15 % hysteresis). With cells
+the cars on lanes took the check at one update in 15 % (once in 400 s on average), a record only at an exit
+in 15 % (its own hash, outside the rerouter's schedule), and a queued car never; the record's bound weighed
+its route as the search router does, not as the overlay weighs its own. Now the rerouter keeps a due check of
+a car off the lanes (`takeDue`) and the engine takes it where the route can change: a record due out of its
+cell, a queued car at its road's end, with the lanes' replan cap (`replanned`) and the overlay's weighing.
+Switches off the lanes by 09:00 (130 %, seed 1): 981 before, 6,744 after. The totals did not move (attempt
+1), nor with the reference's rate for every car (share 0.5, attempt 2; the oscillation rose from 0.63 to
+0.73 of the reference's).
+
+**Discharge.** The exits let out the most a queued road let out in any 5-minute bin of the six references;
+cell 47's jam lets out less for an hour. Held at the 75th percentile of their queued bins (the 212 queued exit
+roads; attempt 6), completions and vehicle-hours fall into the band but the loading slows (07:45 to 08:15
+completions 5,463 and 6,358 against at least 5,663 and 6,460) and the travel time mean rises 33 s; with the
+generic rate also at that percentile (attempt 5) it is worse (1,418 s, 25,820 vehicle-hours). The reference
+has both a faster bulk and a slower tail than the cells give, so one rate per exit moves one at the other's
+cost. `queueDischarge`: the queued roads' mean flow over their busiest is 0.47 (cell roads, other control)
+to 0.57 (signals) and 0.54 on the corridor (medians over 2,344 roads; the median flow gives the same), but
+those bins include the times a road was held from downstream, which the queues model apart, so that share is
+not the discharge. Raised to 1.0 (130 %, seed 1, attempt 7: 41,974 completions, 1,365.6 s, 24,469 vehicle-hours; 13,736
+trips on the road at 09:00 against 14,237), completions rise by 607 and vehicle-hours fall by 228 with the
+travel time unchanged: the totals care, about 300 completions for each 0.1, and a lower share would help
+completions. 0.8 stays; no value below it was run, and attempts 5 and 6 show what slower exits cost in
+travel time.
+
+**Attempts** (130 %, seed 1, 07:00 to 09:00; limits: completions at most 41,160, travel time 1,340.2 to
+1,360.5 s, vehicle-hours 24,714 to 25,597):
+
+| | change | share | completions | travel s | veh-h | arrivals 08:15 / 08:30 / 08:45 |
+|---|---|---|---|---|---|---|
+| B | phase 2b's gate | 61.3 % | 41,301 | 1,362.6 | 24,763 | 7,023 / 7,291 / 6,843 |
+| 1 | reroutes off the lanes | 61.5 % | 41,367 | 1,366.6 | 24,697 | 7,128 / 7,310 / 6,821 |
+| 2 | 1 at share 0.5 | 61.2 % | 41,335 | 1,371.6 | 24,785 | 7,159 / 7,183 / 6,885 |
+| 3 | 1, a cell's delay by road load^4 | 61.2 % | 41,418 | 1,387.2 | 24,828 | 7,159 / 7,209 / 6,902 |
+| 4 | 3 with ^2 | 61.5 % | 41,481 | 1,378.5 | 24,656 | 7,135 / 7,249 / 6,901 |
+| 5 | 1, exits and generic at the 75th percentile | 60.7 % | 39,719 | 1,418.0 | 25,820 | 6,858 / 6,977 / 6,499 |
+| 6 | 1, queued exits at the 75th percentile | 61.4 % | 40,758 | 1,399.4 | 25,230 | 7,000 / 7,079 / 6,905 |
+| 7 | 1, `queueDischarge` 1.0 | 61.7 % | 41,974 | 1,365.6 | 24,469 | 7,300 / 7,408 / 7,042 |
+
+(The reference's arrivals: 6,425 to 6,690, 6,284 to 6,547, 6,446 to 6,696.)
+
+**Gate** (3caf82c7, the defaults and the committed calibration; seed 1 at 130 % is attempt 1; speed with
+the trace on and the lock held; other agents' jobs outside the lock may have run):
+
+| demand | seed | share (floor) | completions | travel s | veh-h | result | x at 07:30 / 08:00 / 08:15 |
+|---|---|---|---|---|---|---|---|
+| 100 % | 1 | 62.1 % (43.9) | 36,025 | 1,240.9 FAIL | 16,096 | FAIL | 20.5 / 9.6 / 7.9 |
+| 100 % | 2 | 61.1 % | 35,499 | 1,231.4 | 16,299 | PASS | 12.1 / 9.6 / 7.5 |
+| 100 % | 3 | 61.7 % | 35,214 FAIL | 1,207.4 | 16,234 | FAIL | 23.0 / 6.6 / 7.0 |
+| 130 % | 1 | 61.5 % (44.4) | 41,367 FAIL | 1,366.6 FAIL | 24,697 FAIL | FAIL | 20.1 / 7.9 / 5.9 |
+| 130 % | 2 | 61.0 % | 41,324 FAIL | 1,375.3 FAIL | 24,656 FAIL | FAIL | 12.7 / 6.8 / 5.6 |
+| 130 % | 3 | 62.0 % | 41,458 FAIL | 1,390.1 FAIL | 24,746 | FAIL | 14.7 / 5.9 / 5.5 |
+
+The gate fails: one seed of six passes, as in 2b (a different one). At 100 % the misses are travel time by 8.3 s
+in one seed and completions by 190 in another; at 130 % completions miss by 164 to 298 trips (2b: 141 and 336),
+travel time by 6 to 30 s (2b: 2 and 21) and vehicle-hours by 17 and 58 in two seeds. The arrivals after 08:15
+are as in 2b (130 %: 7,081 to 7,166, 7,097 to 7,310, 6,821 to 6,958), the trips on the road at 09:00 the same
+(7,025 to 7,772 at 100 %, 14,194 to 14,244 at 130 %), and the free-flow time entering the cell tier after 08:30
+is still 18 to 20 % short (660 to 680 vehicle-hours against 812 to 835). Oscillation of the cut roads' flows:
+0.72 to 0.81 of the reference's at 100 %, 0.63 to 0.67 at 130 % (2b: 0.74 to 0.77, 0.57 to 0.64). Heap 1.7 to
+2.2 GB and rss 3.9 to 7.6 GB at 08:00, at most 8.0 GB (seed 2, 130 %).
+
+Speed is lower than 2b's: x6.6 to x9.6 at 08:00 at 100 % (2b: x10.7 to x11.9), x5.9 to x7.9 at 130 % (x6.9 to
+x8.3); the median step at 08:00 is 7.9 to 12.6 ms against 6.3 to 11.1. Seed 1 lost 5 % at 130 % and 20 % at 100 %; the extra
+due checks' route searches are the likely cost, not profiled, and the rest of the spread may be other jobs.
+
+**What still fails.** The change gives the cars off the lanes the reference's reroutes, and the totals did not
+move: the routes are not why the cell tier drains. Its jammed cells let out too much: a cell's exits run at the
+most their roads let out in the references and its roads share the cell's delay evenly, while the reference's
+worst cells hold their jam for an hour at less and send their cars round inside. Slower exits bring the late
+arrivals down and cost the early travel time (attempts 5 and 6). The next round needs a rate that falls
+as the cell fills (the jammed cell's own outflow curve, from the references' cells 47, 48, 50, 18 and 9) rather
+than one rate per exit.
+
+**Memory.** The rss of 7.5 to 8.1 GB is seed 2's, at both demands, and the reference's too (7.5 and 7.8 GB at
+100 and 130 % without cells): the heap jumps from 1.7 to 3.9 to 4.6 GB at about 07:40 and is back at 1.5
+to 2.0 GB five minutes later; the process keeps the pages. Not the cells, not a leak (after it the heap
+grows as in the other seeds), not the trace (a run without it, seed 2 at 100 % to 07:45, jumps the same:
+heap 1.5 to 4.3 GB, rss 4.7 to 7.5 GB). Sampled from 07:39 for 90 s, the jump is a burst of parking
+choices: over 60 GB allocated, 17.2 GB in `noRoadPath` and 14.1 GB in `route`
+(src/routing/index.ts), 8.1 GB `shuffled` and 7.7 GB `hasFreeSpace` (src/sim/parking.ts), 5.8 GB in the
+re-choice's route callback (src/sim/engine.ts) and 5.7 GB `choose`.
+
+**Contract changes (2c).** The rerouter's `takeDue(id)` and `replanned(id)` (its off-lane marks exist only
+with the sample cells pass); `cellCounts().reroutes` now counts queued cars' switches with the records'.
+`bench/cells-fit.ts` takes `--exit-peak` (default 1, as before) and logs the queue share.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
