@@ -131,6 +131,7 @@ const styleLabels: Record<MapStyle, string> = {
   model: 'Model city',
   lowpoly: 'Low poly',
   cartoon: 'Cartoon',
+  white: 'White model',
 };
 const toneLabels: Record<ToneMapping, string> = {
   off: 'Off',

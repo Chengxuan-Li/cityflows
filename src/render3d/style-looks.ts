@@ -2202,6 +2202,52 @@ export const looks: Record<DrawnStyle, Look> = {
       duskSky: true,
     },
   },
+  // Plan v2 step 6 (owner, 2026-12-19): the white model, an untextured architect's massing model
+  // for the data overlays to colour. Everything but the moving things is white or very light
+  // grey, the water too; form reads from soft sun and sky shading, ambient occlusion and a light
+  // outline (docs/decisions/2026-12-08-map-styles.md).
+  white: {
+    palette: {
+      ground: 0xf1f1ee,
+      grass: 0xeceee8,
+      water: 0xfafbfc,
+      road: 0xdedfdc,
+      walk: 0xe8e8e5,
+      marking: 0xffffff,
+      deck: 0xe4e4e1,
+      buildings: [0xfbfbf9, 0xfbfbf9, 0xf8f8f6, 0xfbfbf9, 0xf6f6f4, 0xfbfbf9],
+      window: 0xeeeeec,
+      tree: 0xe9ebe5,
+      horizon: 0xf6f7f8,
+      zenith: 0xe4e9ee,
+      ink: 0x5a626d,
+      inkNight: 0x0b1220,
+    },
+    base: {
+      // No place tints and no foliage colour: the model is one material.
+      place: (p) => `base = ${vec(p.ground)};`,
+      tree: (p) => `base = ${vec(p.tree)};`,
+      surroundings: (p, part) =>
+        `${snap(part)} base = mix(${vec(p.ground)}, ${vec(p.water)}, sBlue);`,
+    },
+    shade: () => `float s = shade * smoothstep(0.0, 0.35, ndl);
+      col = base * mix(vec3(0.70, 0.72, 0.77) * (0.92 + 0.10 * sw.y), vec3(1.0) * (0.95 + 0.05 * sw.y), s);`,
+    night: blueNight,
+    emissive: 1.0,
+    stations: 'furniture',
+    lots: 'walk',
+    frame: {
+      outline: 0.35,
+      haze: false,
+      drawn: false,
+      nightSky: 0x141f3d,
+      glowFloor: () => 0.32,
+      night: plainNight,
+      flip: (night) => night,
+      occlusion: true,
+      softShade: true,
+    },
+  },
   // Brick, tile, soft lumpy trees, a warm low sun and a carpet of lights at night
   // (docs/decisions/2026-12-09-model-city-style.md).
   model: {

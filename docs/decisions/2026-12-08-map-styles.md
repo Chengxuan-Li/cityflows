@@ -85,3 +85,11 @@ cartoon, and be ready for more styles later. The style switches live, while a si
 
 - Element sorting follows the capture's rules; anything unsorted draws as "other".
 - Cross-fading between styles is not part of this step: the switch is a cut once the new style is ready.
+
+## Later styles
+
+- **White model** (owner, 2026-12-19; 3D labels plan v2, step 6). An untextured architect's model for the
+  data overlays to colour: ground, buildings, roads, trees and water in white or very light grey, the place
+  tints and foliage colours dropped, vehicles keeping theirs. Form reads from soft sun and sky shading,
+  ambient occlusion (the Occlusion setting) and a light outline. It takes the neutral look, so its presets
+  are Standard's.

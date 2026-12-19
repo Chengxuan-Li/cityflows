@@ -19,7 +19,7 @@ export type FoliageColour = 'natural' | 'vivid' | 'muted' | 'map';
 export type RenderScale = 1 | 1.5 | 2;
 export type QualityPreset = 'low' | 'balanced' | 'high' | 'ultra' | 'cinematic';
 /** The 3D view's drawn style (docs/decisions/2026-12-08-map-styles.md); Standard is the map look. */
-export type MapStyle = 'standard' | 'diorama' | 'model' | 'line' | 'lowpoly' | 'cartoon';
+export type MapStyle = 'standard' | 'diorama' | 'model' | 'line' | 'lowpoly' | 'cartoon' | 'white';
 export const mapStyles: readonly MapStyle[] = [
   'standard',
   'diorama',
@@ -27,6 +27,7 @@ export const mapStyles: readonly MapStyle[] = [
   'line',
   'lowpoly',
   'cartoon',
+  'white',
 ];
 /** TASK-510: the tone curve from the scene's linear light to the screen (src/render3d/effects.ts). */
 export type ToneMapping = 'off' | 'highlights' | 'neutral' | 'agx' | 'aces';
@@ -480,6 +481,7 @@ export const styleLooks: Record<MapStyle, Partial<VisualSettings>> = {
   line: neutralLook,
   lowpoly: neutralLook,
   cartoon: neutralLook,
+  white: neutralLook,
   model: {
     // A warm afternoon sun over a slightly dimmer sky, a little over the neutral exposure: the
     // references' high key.
