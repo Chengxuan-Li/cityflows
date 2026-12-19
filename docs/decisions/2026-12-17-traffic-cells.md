@@ -772,6 +772,37 @@ for every road (397 KB; generic a lane 971 at a signal, 1,717 otherwise, for roa
 `--exit-wait`, `--check`, `--compare` and `--show`. New: `bench/cells-junctions.ts` and its cases in
 `bench/capacity/cells-junctions.ts`.
 
+### 12.4 Step 3: the ten jammed cells micro (2026-12-19)
+
+One run on 26ef3c1d with 12.3's rates and g: 130 %, seed 3, 07:00 to 09:00; cells 90, 47, 17, 18, 37,
+39, 126, 48, 9 and 50 micro from 07:00 (`CellParams.pinned`), no ring round them (`ring` 0; the code
+does not need one), every other cell coarse (a focus box outside the region), the corridor as queues:
+10 micro cells of 129, 3,857 roads in the lanes, 779 queue roads. The bench lock was held for the run;
+jobs of other agents outside the lock cannot be ruled out.
+
+**Against reference seed 3:** 45,316 completions against 40,139 (+5,177, +12.9 %), travel time 1,358.0
+s against 1,345.6, 22,678 vehicle-hours against 25,043, 10,928 cars on the road at 09:00 against
+15,714. The latest earlier run of seed 3 (cand-c, phase 2c's focus run) completed 1,319 more than the
+reference, so the step's mark (under 660) is missed by far; 12.3's all-coarse run completed 7,557 more.
+The surplus ends outside the ten: arrivals there 32,660 against 27,666 (most in cells 69, +900, and 82,
++669); in the ten 8,179 against 7,914.
+
+**The ten cells hold their jam as a group.** Cars held by quarter hour from 07:00, reference / run:
+237/235, 407/405, 862/849, 1,526/1,524, 2,025/2,184, 2,807/2,674, 3,056/3,001, 3,078/3,132. Cell by
+cell at 08:45 to 09:00: 90 541 (reference 540), 47 270 (397), 17 361 (383), 18 417 (304), 37 395 (230),
+39 450 (272), 126 391 (424), 48 88 (167), 9 159 (209), 50 60 (151). Their share of all cars on the
+road: 12 % at 08:00 (reference 11 %), 29 % at 08:45 (20 %), as the rest of the region empties faster.
+Cars entering the ten from other cells by quarter hour, reference / run: 1,630/1,619, 2,699/2,686,
+4,443/4,367, 5,609/5,692, 5,966/6,149, 5,711/5,913, 5,414/5,329, 3,062/2,626 (crossings still open at
+09:00 are not written, so the last quarter undercounts in both). Cell 90 takes 182, 258 and 162 more
+from 08:00 to 08:45, cell 126 196 and 273 fewer from 08:15, cell 47 127 more at 08:00 and 141 fewer
+at 08:30.
+
+**Speed:** x 16.8 at 07:30, x 8.1 at 08:00, x 3.8 at 08:30 (the median step 21.5 ms), x 11.0 at 09:00.
+The target of x 10 is missed in every 5 minutes from 07:50 to 08:55 (x 3.5 at the slowest, 08:25).
+
+**Contract change (step 3).** `CellParams.pinned` (default none): cells micro whatever the focus.
+
 ## 13. Phase 4 result (2026-12-17)
 
 **Compile split.** `compile` is now `compileNetwork` (validation to the lane network: nodes, roads,
