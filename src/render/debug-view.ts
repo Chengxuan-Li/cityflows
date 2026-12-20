@@ -1,8 +1,11 @@
 import type { CompiledCity } from '../network';
-import type { DebugSnapshot } from '../sim/debug-snapshot';
+import type { DebugRequest, DebugSnapshot } from '../sim/debug-snapshot';
 import { DebugCanvas, type DebugProjector } from './debug-canvas';
 import {
+  cellsExtentKey,
+  cellsExtentLayer,
   glidePaths,
+  heldCellsLayout,
   heightsLayer,
   networkLayer,
   networkOverlays,
@@ -112,6 +115,19 @@ export class DebugOverlays {
       names.push('detailRanges');
       layers.push(this.layer('detailRanges', extra.key, false, () => extra.items));
     }
+    if (settings.overlays.cells && snapshot?.debug?.cells) {
+      // Traffic cells: the outlines and entry roads change only with a cell's tier or load band.
+      const cells = snapshot.debug.cells;
+      names.push('cellsExtent');
+      layers.push(
+        this.layer(
+          'cellsExtent',
+          `${idOf(frame.simCity)}:${idOf(frame.simHeights)}:${cellsExtentKey(cells)}`,
+          true,
+          () => cellsExtentLayer(frame.simCity, cells, frame.simHeights),
+        ),
+      );
+    }
     for (const overlay of simOverlays) {
       if (!settings.overlays[overlay] || !snapshot) continue;
       names.push(overlay);
@@ -164,6 +180,13 @@ export function debugDataset(settings: DebugSettings | null) {
 /** The sim state a snapshot request asks for, from the checked overlays. */
 export function debugRequest(settings: DebugSettings | null) {
   if (!settings) return undefined;
-  const { vehicles, aircraft, gridlock } = settings.overlays;
-  return vehicles || aircraft || gridlock ? { vehicles, aircraft, gridlock } : undefined;
+  const { vehicles, aircraft, gridlock, cells } = settings.overlays;
+  if (!vehicles && !aircraft && !gridlock && !cells) return undefined;
+  const request: DebugRequest = { vehicles, aircraft, gridlock };
+  if (cells) {
+    request.cells = true;
+    const held = heldCellsLayout();
+    if (held) request.cellsLayout = held.id;
+  }
+  return request;
 }

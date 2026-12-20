@@ -2103,3 +2103,96 @@ in the store go through the worker and patch the engine with `patchFrom`, and th
 thresholds. The six hash places identical (15.7's values; the engine is untouched but for the two
 requests). `npm run check`: typecheck, lint and format pass; tests 3,414 passed, 2 failed (the known
 T523 grid5x5 and town), 5 skipped; `npm run build` passes.
+
+## 19. The cells debug overlay (2026-12-19)
+
+The owner asked for a debug view over the cells: each cell's extent with its entry points, its entry
+and expected exit rates live, and per car its delay against its schedule. Branch
+`claude/traffic-cells-debug`, cut from `claude/traffic-cells-all` (29f9cb89); local only.
+
+**How to turn it on.** Developer tools (`?debug`, or the Visual quality switch), then Sim state,
+Cells in the side panel's developer section; Stats readout adds the busiest cells. It draws only
+while cells are on (`?cells`), in 2D and 3D alike (TASK-400's overlay canvas).
+
+**What it draws.**
+
+- Each cell's outline: the convex hull of its nodes. Chosen over a hull of its roads' points because
+  it is one cheap polygon a cell and reads at any zoom; a cell whose nodes lie along a corridor gets
+  a long thin hull that overlaps its neighbours', which the tooltips and labels sort out. Solid for
+  the cell tier, green, amber or red at records / storage under 0.3, under 0.7 and above; dashed
+  blue for the queue tier, dashed grey for micro.
+- Entry points: every road of a cell a movement reaches from a road of another cell or of the
+  corridor, or whose upstream node is not the cell's, with an arrow from the road's start inward
+  (pink into a cell-tier cell, blue queue, teal micro), from 0.3 px/m.
+- Exit FIFOs with records waiting: a red dot at the exit road's stop line, sized by the count, and
+  the count.
+- A label at each cell's centre (from 0.08 px/m): `C36 cell 115/1119 g4.22`, and from 0.5 px/m its
+  rates: `in 1,631+35 out 579+296/h · exp 1,400 cap 15,453` (entries from another cell or the
+  corridor + departures inside it; exits by an exit road + arrivals in it; the model's expected
+  exit rate; its exit roads' capacity; with spillback its supply).
+- The cars by delay against schedule: records filled, other cars hollow (from 0.5 px/m); green under
+  1 min, amber under 5, red under 15, purple beyond; at most 2,500 marks, records first. Each is
+  pickable.
+- The stats readout: the records in all cells, the exits with records waiting, the entry roads, and
+  the five cells with most records with their rates.
+- Details of a picked car (with cells on): its tier and cell; as a record, when it came in, its
+  free-flow time in the cell and how much of it is gone, when it is due out (the cell clock's due
+  time once set, else the estimate at the cell's g now) and its delay in the cell so far (time in
+  the cell less the free-flow time gone); and its trip: scheduled and actual departure, time since,
+  the trip's free-flow time and its delay against schedule. Coarse records were pickable already
+  (Track 3 draws them in the snapshot); the overlay's marks pick too.
+
+**"Scheduled".** The engine has a trip's planned departure (`TripRequest.departS`) and the roads'
+free-flow times (`freeFlowLinkCosts`), no timetable. A car's schedule is: leave at `departS` and
+drive every road at free flow. Its delay is the time since `departS` less the free-flow time of the
+roads behind it and its share of the one it is on (for a record, the free-flow time its cell's clock
+has taken it). So it counts the wait at the origin, the junctions, the cells' g and the exit FIFOs
+alike; a respawned trip keeps its first departure, so the time lost before the respawn counts too.
+
+**Rates.** Counted as records come in and leave, by simulated minute, over the last 5 minutes and
+the current one (from the run's start while shorter). A record whose previous road (its route's
+first) is in the same cell is a departure; one leaving onto its route's last road in the same cell is
+an arrival. The expected exit rate is the model's own: records / (g(c, n) x the mean free-flow time
+of the records' roads in the cell), an hour. The capacity is the sum of the cell's exit roads'
+`3600 / exitS`.
+
+**Read only.** The counters and each car's free-flow time behind it are written as cars move and read
+only by the debug snapshot and `inspect`: not in `stateHash`, read by no decision.
+`DebugRequest.cells` / `DebugSnapshot.cells` and `VehicleDetail.cells` are in the architecture's
+traffic-cells paragraph. The layout (each road's and node's cell) is sent once a layout: its id is a
+hash of the cells, and a request naming the id it holds gets none.
+
+**Checks.**
+
+- `tests/sim/traffic-cells-debug.test.ts` (the town, cells of 6 lane-km): the convex hull of a square
+  with inner points; the town's hulls hold their nodes, every movement into a cell from outside it
+  lands on one of its entries and every entry is reached from outside; the rates equal a count by
+  hand of records changing cell over 8.5 minutes (each cell, in and out); a record's Details; and a
+  run asking for the overlay every 20 s (with `inspect` on every 7th car) ends with the same state
+  hash and metrics as one that never asks.
+- The six hash places with cells off, all 18 as before (luebeck 3268268084 3127079114 2520027330 ...
+  munich 1147492675 1268507508 4002456265).
+
+**In the browser** (test-mode build on a local server, headless GPU Chromium, 1600 x 900,
+`?city=luebeck-region&cells&debug&at=7:50`, the Cells overlay and the stats readout on; screenshots
+outside the repository). The region opened in 150 to 245 s: 129 cells (50 micro, 23 queue, 56 cell),
+1,412 records, 819 entry roads. The busiest cell at 07:50, C36, held 115 records of a storage of
+1,119 at g 4.22 (its calibration table's), took in 1,631 cars an hour from other cells and 35
+departures, let out 579 by its exits and 296 arrivals; the model expected 1,400 an hour out, under
+its exits' 15,453. The coarse cars' delay against schedule: median 93 s, 90th percentile 260 s, at
+most 29 min. In 3D at 12, 3 and 0.9 km, then in 2D, the outlines, labels, entries, marks and the
+readout read clearly. A record picked in 3D (vehicle 15378, a record of C36) showed: entered 07:48:00,
+0.6 of 1.2 free-flow minutes gone, expected out 07:52:53, 1.9 min late in the cell; departed 07:47:44
+as scheduled, 2.7 min since (trip 9.5 min at free flow), 1.8 min late.
+
+- Frame times (median, ms) with the overlay, against a run without it: 3D far 50 to 67 (50), mid 33
+  (33), near 17 to 33 (17); 2D 17 (17). A first version rebuilt the outlines and entries with every
+  snapshot and cost up to twice the frame time in 3D; they are now a layer of their own, built again
+  only when a cell changes tier or load band, and the car marks are capped at 2,500.
+- Zooming the 2D map out to the whole region froze the page for minutes in 4 of 6 runs with the
+  overlay and in 1 of 2 without it: it is the 2D map's, not the overlay's (a debugger pause in a run
+  that did not freeze found the 2D map building its far geometry). Left for the 2D map's own work.
+- In a built page the debug inks read their CSS tokens, which the build shortens (`#ffffff` to
+  `#fff`); `parseInt('fff', 16)` made the halo and every shortened ink blue, so all TASK-400 overlays
+  were blue-cased in builds. The palette now reads a 3-digit colour as 6 (`src/ui/debug-frame.ts`).
+- The only console error is the known `THREE.Object3D.add` one.

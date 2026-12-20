@@ -26,6 +26,7 @@ export const overlayGroups = [
       ['signals', 'Signals'],
       ['aircraft', 'Aircraft'],
       ['gridlock', 'Gridlock'],
+      ['cells', 'Cells'],
       ['stats', 'Stats readout'],
     ],
   },

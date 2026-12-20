@@ -216,7 +216,8 @@ export function createEngineClient(worker: Worker): EngineClient {
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),
     snapshot(debug, view) {
-      const wanted = debug && (debug.vehicles || debug.aircraft || debug.gridlock) ? debug : null;
+      const wanted =
+        debug && (debug.vehicles || debug.aircraft || debug.gridlock || debug.cells) ? debug : null;
       // A request shares the reply of one in flight for the same debug views and view.
       const key = (wanted ? JSON.stringify(wanted) : '') + (view ? JSON.stringify(view) : '');
       let reply = snapshotsInFlight.get(key);

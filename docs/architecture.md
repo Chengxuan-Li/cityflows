@@ -3804,6 +3804,29 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   `{ type: 'snapshot'; view?: Bounds }` passes the view; the page sends its view on the ground
   widened by `vehicleCullMarginM`. `cellCounts().coarseScanned` counts the records looked at (none
   while no coarse cell with records is in view).
+- The debug overlay (developer tools, `?debug`: Sim state, Cells; drawn only while cells are on).
+  `DebugRequest.cells` asks a snapshot for `DebugSnapshot.cells: CellsDebug`
+  (`src/sim/debug-snapshot.ts`): each cell's tier, records, records waiting at its exits, storage,
+  `g`, and rates an hour over the last 5 simulated minutes and the current one (records in from
+  another cell or the corridor, those whose trip began on the cell's road before, records out by an
+  exit road, those onto their trip's last road in the cell), the model's exit rate (records / (g x
+  their mean free-flow time in the cell)), its exit roads' rates summed and with spillback its
+  supply; the exit roads with records waiting; and, by the snapshot's cars, the tier each drives in
+  and its delay against its schedule. `layout` is a hash of the layout's cells; `cellOfRoad` and
+  `cellOfNode` come only when the request's `cellsLayout` names another. With cells on and a car
+  not a bus, `VehicleDetail.cells: VehicleCellDetail` gives its tier and cell, as a record when it
+  came in, its free-flow time there and how much it has gone, when it is due out and its delay in
+  the cell, and its trip's scheduled and actual departure, time since, free-flow time and delay.
+  A car's schedule is its trip's `departS` with every road at free flow
+  (`freeFlowLinkCosts`): its delay is the time since `departS` less the free-flow time of the
+  roads behind it and its share of the one it is on. The counters and the roads' free-flow time
+  behind each car are written as cars move and read only by the debug snapshot and `inspect`: not
+  in `stateHash`, read by no decision. The page draws each cell's convex hull of its nodes, its
+  entry roads (roads of the cell a movement reaches from a road of another cell or the
+  corridor, or whose upstream node is not the cell's; an arrow from the road's start, inward), the exits'
+  FIFOs, a label at each cell's centre from 0.08 px/m (rates from 0.5), the cars by delay (at most
+  2,500 marks, records first; the outlines and entries are built again only when a cell changes
+  tier or load band) and the five cells with most records in the stats readout.
 
 ## 9. Demand
 

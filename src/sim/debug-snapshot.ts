@@ -5,6 +5,12 @@ export interface DebugRequest {
   vehicles?: boolean;
   aircraft?: boolean;
   gridlock?: boolean;
+  /** Traffic cells: each cell's tier, load and rates, the exits' FIFOs and each car's delay
+   * (`CellsDebug`); nothing without cells. */
+  cells?: boolean;
+  /** The cells' layout the caller holds (`CellsDebug.layout`): the layout's arrays come only
+   * when it differs. */
+  cellsLayout?: number;
 }
 
 /** `from` waits for `to` (public ids); `ring`: the link is on a closed wait-for ring. */
@@ -36,7 +42,51 @@ export interface AircraftDebug {
   reserved: { edge: number; fromM: number; toM: number }[];
 }
 
+/** Traffic cells: one cell's state. Rates are vehicles an hour over the last 5 simulated
+ * minutes (less at the run's start), counted only for the cell tier's records. */
+export interface CellDebug {
+  /** 0 micro, 1 queue, 2 cell. */
+  tier: number;
+  records: number;
+  /** Records waiting in its exits' FIFOs. */
+  waiting: number;
+  /** The records at which it takes no more (`jamShare` of its lane metres / 7.5). */
+  storage: number;
+  /** Its travel-time factor at its records now. */
+  g: number;
+  /** Records that came in from another cell or the corridor, and those whose trip began in the
+   * cell (their first road, in the lanes, is the cell's). */
+  entriesPerH: number;
+  departuresPerH: number;
+  /** Records that left by an exit road, and those whose trip ends in the cell (onto its last
+   * road, in the lanes). */
+  exitsPerH: number;
+  arrivalsPerH: number;
+  /** The model's exit rate now: records / (g x their mean free-flow time in the cell). */
+  expectedExitPerH: number;
+  /** Its exit roads' rates summed (`exitS`), and with spillback its supply (null without). */
+  exitCapacityPerH: number;
+  supplyPerH: number | null;
+}
+
+export interface CellsDebug {
+  /** The layout's id (a hash of its cells): a new one after a load or an edit that changes it. */
+  layout: number;
+  /** Each road's cell and each node's (-1 the corridor), when the request's `cellsLayout` was not
+   * `layout`. */
+  cellOfRoad?: Int32Array;
+  cellOfNode?: Int32Array;
+  cells: CellDebug[];
+  /** The exit roads with records waiting at their end. */
+  fifos: { road: number; waiting: number }[];
+  /** By the snapshot's vehicles, in its order: the tier it drives in (0 the lanes, 1 a queue, 2 a
+   * record) and its delay against its schedule, s (NaN for a bus or a car not on its trip). */
+  carTier: Uint8Array;
+  delayS: Float32Array;
+}
+
 export interface DebugSnapshot {
+  cells?: CellsDebug;
   vehicles?: VehicleDebug[];
   aircraft?: AircraftDebug[];
   vehicleWaits?: WaitLink[];

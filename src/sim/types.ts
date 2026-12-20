@@ -320,4 +320,40 @@ export interface VehicleDetail {
   arrivedS: number | null;
   failReason: FailReason | null;
   respawns: number;
+  /** Traffic cells (the debug overlay): its tier and cell and its trip against its schedule;
+   * only with cells on, not for a bus. */
+  cells?: VehicleCellDetail;
+}
+
+/** Traffic cells, debug overlay: what the Details panel shows of a car with cells on. Times are
+ * simulated seconds. */
+export interface VehicleCellDetail {
+  /** 0 the lanes, 1 a queue, 2 a record of its cell. */
+  tier: number;
+  /** The cell it is in (its road's; -1 the corridor or none). */
+  cell: number;
+  /** As a record: when it came into the cell, its roads' free-flow time there and how much of it
+   * it has gone, when it is due out (`due`: set by the cell's clock; else estimated at the cell's
+   * g now), whether it waits at its exit, and its delay in the cell so far (time in it less the
+   * free-flow time gone). */
+  record: {
+    enteredS: number;
+    freeFlowS: number;
+    goneS: number;
+    dueS: number;
+    due: boolean;
+    waiting: boolean;
+    delayS: number;
+  } | null;
+  /** Its trip: the scheduled departure and the actual one, the time since (to its arrival), the
+   * free-flow time of its trip (the roads behind it and its route ahead) and its delay against
+   * its schedule (the time since the scheduled departure less the free-flow time of the roads
+   * behind it). Null before it departs. */
+  schedule: {
+    scheduledS: number;
+    departedS: number;
+    elapsedS: number;
+    freeFlowS: number;
+    delayS: number;
+  } | null;
 }

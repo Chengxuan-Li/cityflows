@@ -32,7 +32,7 @@ describe('debug settings', () => {
     expect(parsed.shading).toBe('overdraw');
     expect(parsed.overlays.roadGraph).toBe(true);
     expect(parsed.overlays.wireframe).toBe(false);
-    expect(Object.keys(parsed.overlays)).toHaveLength(13);
+    expect(Object.keys(parsed.overlays)).toHaveLength(14); // with Cells (traffic cells debug overlay)
     expect(parseDebug({ shading: 'contactShadows' }).shading).toBe('normal');
     expect(parseDebug({ rendered: 'no' }).rendered).toBe(true);
   });

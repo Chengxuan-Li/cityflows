@@ -4,7 +4,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { gradeHeightM, gradeProfiles, profileHeightAt } from '../network/heights';
 import { railHeightAt, railHeights } from '../network/rail';
-import type { DebugSnapshot, VehicleDebug } from '../sim/debug-snapshot';
+import type { CellsDebug, DebugSnapshot, VehicleDebug } from '../sim/debug-snapshot';
 import type { DebugOverlay } from './debug-settings';
 import { unusedBusStops } from './bus-stops';
 import { movementLight, signalHeads, signalLight } from './layers/signals';
@@ -1093,8 +1093,248 @@ function gridlockLayer(
 }
 
 /** The overlays that follow the run. */
+/** Traffic cells, debug overlay: the cell layout the page holds (`CellsDebug`'s arrays come only
+ * when the engine's layout id differs from the one a request names). */
+let heldLayout: { id: number; cellOfRoad: Int32Array; cellOfNode: Int32Array } | null = null;
+export function holdCellsLayout(cells: CellsDebug | undefined) {
+  if (cells?.cellOfRoad && cells.cellOfNode && heldLayout?.id !== cells.layout)
+    heldLayout = { id: cells.layout, cellOfRoad: cells.cellOfRoad, cellOfNode: cells.cellOfNode };
+}
+export const heldCellsLayout = () => heldLayout;
+
+/** The convex hull of points (Andrew's monotone chain), counter-clockwise, as their indices. */
+export function convexHull(points: readonly Vec2[]): number[] {
+  const order = points
+    .map((_, i) => i)
+    .sort((a, b) => points[a]!.x - points[b]!.x || points[a]!.y - points[b]!.y);
+  if (order.length < 3) return order;
+  const cross = (o: number, a: number, b: number) =>
+    (points[a]!.x - points[o]!.x) * (points[b]!.y - points[o]!.y) -
+    (points[a]!.y - points[o]!.y) * (points[b]!.x - points[o]!.x);
+  const half = (list: number[]) => {
+    const out: number[] = [];
+    for (const i of list) {
+      while (out.length >= 2 && cross(out.at(-2)!, out.at(-1)!, i) <= 0) out.pop();
+      out.push(i);
+    }
+    out.pop();
+    return out;
+  };
+  return [...half(order), ...half(order.slice().reverse())];
+}
+
+/** A cell's extent: the convex hull of its nodes (node indices), and its entry roads: roads of
+ * the cell a movement reaches from a road of another cell or of the corridor, or whose upstream
+ * node is not the cell's. */
+export interface CellExtent {
+  hull: number[][];
+  entries: number[][];
+}
+const extents = new WeakMap<CompiledCity, { id: number; extent: CellExtent }>();
+export function cellExtent(
+  city: CompiledCity,
+  layout: { id: number; cellOfRoad: Int32Array; cellOfNode: Int32Array },
+): CellExtent {
+  const held = extents.get(city);
+  if (held?.id === layout.id) return held.extent;
+  const { cellOfRoad, cellOfNode } = layout;
+  let cellCount = 0;
+  for (const c of cellOfNode) cellCount = Math.max(cellCount, c + 1);
+  for (const c of cellOfRoad) cellCount = Math.max(cellCount, c + 1);
+  const nodes = Array.from({ length: cellCount }, () => [] as number[]);
+  city.nodes.forEach((_, n) => {
+    const c = cellOfNode[n] ?? -1;
+    if (c >= 0) nodes[c]!.push(n);
+  });
+  const hull = nodes.map((list) => {
+    const points = list.map((n) => city.nodes[n]!.pos);
+    return convexHull(points).map((k) => list[k]!);
+  });
+  // A road of the cell is an entry where a car can come onto it from a road of another cell or
+  // of the corridor, or where its upstream node is not the cell's.
+  const entry = new Set<number>();
+  city.roads.forEach((road, r) => {
+    const c = cellOfRoad[r] ?? -1;
+    if (c >= 0 && cellOfNode[road.from] !== c) entry.add(r);
+  });
+  for (const m of city.movements) {
+    const from = city.lanes[m.fromLane]!.road;
+    const to = city.lanes[m.toLane]!.road;
+    const c = cellOfRoad[to] ?? -1;
+    if (c >= 0 && cellOfRoad[from] !== c) entry.add(to);
+  }
+  const entries = Array.from({ length: cellCount }, () => [] as number[]);
+  for (const r of [...entry].sort((a, b) => a - b)) entries[cellOfRoad[r]!]!.push(r);
+  const extent = { hull, entries };
+  extents.set(city, { id: layout.id, extent });
+  return extent;
+}
+
+const tierNames = ['micro', 'queue', 'cell'];
+/** Delay against schedule: on time, late, very late, stuck. */
+const delayInk = (delayS: number): Ink =>
+  delayS < 60 ? 'green' : delayS < 300 ? 'amber' : delayS < 900 ? 'red' : 'purple';
+const perH = (v: number) => Math.round(v).toLocaleString('en');
+/** At most this many car marks and exit marks, so a whole region stays quick to draw. */
+export const CELL_CAR_MARKS = 2500;
+export const CELL_FIFO_MARKS = 1500;
+
+/** One line about a cell, for its label and the stats readout. */
+export function cellSummary(c: number, cell: CellsDebug['cells'][number]) {
+  return `C${c} ${tierNames[cell.tier]} ${cell.records}/${Math.round(cell.storage)} g${cell.g.toFixed(2)}`;
+}
+export function cellRates(cell: CellsDebug['cells'][number]) {
+  return (
+    `in ${perH(cell.entriesPerH)}+${perH(cell.departuresPerH)} out ${perH(cell.exitsPerH)}+${perH(cell.arrivalsPerH)}/h` +
+    ` · exp ${perH(cell.expectedExitPerH)} cap ${perH(cell.exitCapacityPerH)}` +
+    (cell.supplyPerH === null ? '' : ` sup ${perH(cell.supplyPerH)}`)
+  );
+}
+
+/** A cell's outline ink: by its tier, and for the cell tier by its records / storage. */
+function cellInk(cell: CellsDebug['cells'][number]): Ink {
+  if (cell.tier !== 2) return cell.tier === 1 ? 'blue' : 'grey';
+  const load = cell.storage > 0 ? cell.records / cell.storage : 0;
+  return load < 0.3 ? 'green' : load < 0.7 ? 'amber' : 'red';
+}
+
+/** What the cells' extent layer is drawn from: the layout and each cell's ink, so it is built
+ * again only when a cell changes tier or load band. */
+export function cellsExtentKey(cells: CellsDebug | undefined) {
+  return cells ? `${cells.layout}:${cells.cells.map((cell) => cellInk(cell)[0]).join('')}` : '';
+}
+
+/** Traffic cells: each cell's outline, the convex hull of its nodes (solid for the cell tier,
+ * green, amber or red by records / storage under 0.3, 0.7 and above; dashed blue for the queue
+ * tier, dashed grey for micro), and its entry roads, an arrow along each into the cell. Built
+ * once a layout and set of inks (`cellsExtentKey`), not with every snapshot. */
+export function cellsExtentLayer(
+  city: CompiledCity,
+  cells: CellsDebug | undefined,
+  heights: DebugHeights,
+): DebugItem[] {
+  holdCellsLayout(cells);
+  if (!cells || !heldLayout || heldLayout.id !== cells.layout) return [];
+  if (heldLayout.cellOfRoad.length !== city.roads.length) return [];
+  const { hull, entries } = cellExtent(city, heldLayout);
+  const items: DebugItem[] = [];
+  cells.cells.forEach((cell, c) => {
+    const ring = hull[c] ?? [];
+    if (!ring.length) return;
+    const points = ring.map((n) => at(city.nodes[n]!.pos, heights.node(n)));
+    points.push(points[0]!);
+    items.push({
+      kind: 'line',
+      points,
+      ink: cellInk(cell),
+      width: cell.tier === 2 ? 2 : 1.5,
+      dash: cell.tier !== 2,
+      target: { label: `Cell ${c} · ${tierNames[cell.tier]}` },
+    });
+    for (const r of entries[c] ?? []) {
+      const lane = city.lanes[city.roads[r]!.lanes[0]!];
+      if (!lane) continue;
+      const lengthM = lane.cumulative.at(-1) ?? 0;
+      // From where it crosses into the cell (the road's start), inward.
+      const line = stretch(lane.polyline, lane.cumulative, 0, Math.min(lengthM * 0.6, 40));
+      items.push({
+        kind: 'line',
+        points: line.map((p) => at(p, heights.ground(p) + 0.3)),
+        ink: cell.tier === 2 ? 'pink' : cell.tier === 1 ? 'blue' : 'teal',
+        width: 2,
+        arrow: true,
+        minScale: 0.3,
+        target: { label: `Entry into cell ${c} · road ${city.roads[r]!.id}` },
+      });
+    }
+  });
+  return items;
+}
+
+/** Traffic cells, with each snapshot: a label at each cell's centre, the exits' FIFOs with
+ * records waiting, and the snapshot's cars by their delay against schedule (records filled, the
+ * others hollow). */
+function cellsLayer(
+  city: CompiledCity,
+  snapshot: VehicleSnapshot,
+  debug: DebugSnapshot | undefined,
+  heights: DebugHeights,
+): DebugItem[] {
+  const cells = debug?.cells;
+  holdCellsLayout(cells);
+  if (!cells || !heldLayout || heldLayout.id !== cells.layout) return [];
+  if (heldLayout.cellOfRoad.length !== city.roads.length) return [];
+  const { hull } = cellExtent(city, heldLayout);
+  const items: DebugItem[] = [];
+  cells.cells.forEach((cell, c) => {
+    const ring = hull[c] ?? [];
+    if (!ring.length) return;
+    let x = 0,
+      y = 0;
+    for (const n of ring) {
+      x += city.nodes[n]!.pos.x;
+      y += city.nodes[n]!.pos.y;
+    }
+    const centre = { x: x / ring.length, y: y / ring.length };
+    const z = heights.ground(centre);
+    const ink = cellInk(cell);
+    items.push(
+      { kind: 'text', at: at(centre, z), text: cellSummary(c, cell), ink, minScale: 0.08 },
+      {
+        kind: 'text',
+        at: at({ x: centre.x, y: centre.y + 40 }, z),
+        text: cellRates(cell),
+        ink,
+        minScale: 0.5,
+      },
+    );
+  });
+  for (const { road, waiting } of cells.fifos.slice(0, CELL_FIFO_MARKS)) {
+    const lane = city.lanes[city.roads[road]?.lanes[0] ?? -1];
+    if (!lane) continue;
+    const p = pointAtDistance(lane.polyline, lane.cumulative, lane.stopM);
+    const place = at(p, heights.ground(p) + 0.3);
+    items.push(
+      {
+        kind: 'dot',
+        at: place,
+        ink: 'red',
+        radius: Math.min(10, 3 + Math.sqrt(waiting) * 1.5),
+        target: { label: `Exit FIFO · road ${city.roads[road]!.id} · ${waiting} waiting` },
+      },
+      { kind: 'text', at: place, text: `${waiting} waiting`, ink: 'red', minScale: 0.4 },
+    );
+  }
+  // The cars by delay against schedule: records first, then the others, up to the cap.
+  let marks = 0;
+  for (const records of [true, false])
+    for (let i = 0; i < snapshot.count && marks < CELL_CAR_MARKS; i++) {
+      const delayS = cells.delayS[i]!;
+      const tier = cells.carTier[i]!;
+      if (Number.isNaN(delayS) || (tier === 2) !== records) continue;
+      marks++;
+      const id = snapshot.id[i]!;
+      items.push({
+        kind: 'dot',
+        at:
+          heights === flatHeights
+            ? { x: snapshot.x[i]!, y: snapshot.y[i]!, z: 0 }
+            : vehiclePlace(snapshot, i, city, heights),
+        ink: delayInk(delayS),
+        radius: records ? 3.5 : 2.5,
+        hollow: !records,
+        minScale: records ? undefined : 0.5,
+        target: {
+          label: `Vehicle ${id} · ${tierNames[tier]} · ${(delayS / 60).toFixed(1)} min late`,
+          pick: { kind: 'vehicle', id },
+        },
+      });
+    }
+  return items;
+}
+
 export function simLayer(
-  overlay: 'vehicles' | 'signals' | 'aircraft' | 'gridlock',
+  overlay: 'vehicles' | 'signals' | 'aircraft' | 'gridlock' | 'cells',
   city: CompiledCity,
   snapshot: VehicleSnapshot & { debug?: DebugSnapshot },
   selection: Pick | null,
@@ -1121,6 +1361,8 @@ export function simLayer(
       return aircraftLayer(city, snapshot, snapshot.debug, heights);
     case 'gridlock':
       return gridlockLayer(snapshot, snapshot.debug, city, heights);
+    case 'cells':
+      return cellsLayer(city, snapshot, snapshot.debug, heights);
   }
 }
 
@@ -1129,6 +1371,7 @@ export const simOverlays = [
   'signals',
   'aircraft',
   'gridlock',
+  'cells',
 ] as const satisfies readonly DebugOverlay[];
 export const networkOverlays = [
   'roadGraph',

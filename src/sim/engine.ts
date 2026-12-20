@@ -65,7 +65,13 @@ import { createWalkers } from './walkers';
 import { longStanding } from '../network/trains';
 import { createRailCrossings } from './rail-crossings';
 import { createAircraftFleet, type AircraftFleet } from './aircraft';
-import { markRings, type DebugRequest, type DebugSnapshot, type WaitLink } from './debug-snapshot';
+import {
+  markRings,
+  type CellsDebug,
+  type DebugRequest,
+  type DebugSnapshot,
+  type WaitLink,
+} from './debug-snapshot';
 import type { AirportWind } from './runway-configuration';
 import { createAirsideGiveWay } from './airside-give-way';
 import {
@@ -84,6 +90,7 @@ import { createWalkRouter } from '../routing/walk';
 import type {
   PatchResult,
   TrafficEngine,
+  VehicleCellDetail,
   VehicleDetail,
   VehicleSnapshot,
   VehicleState,
@@ -144,6 +151,14 @@ const detailStates: (VehicleState | null)[] = [
   'in_lot',
 ];
 
+/** Traffic cells, debug overlay: the kinds of record counted by cell (`cellEvent`), and the
+ * rolling window of the rates: the last `RATE_MINUTES` simulated minutes and the current one. */
+const ENTERED = 0;
+const DEPARTED = 1;
+const EXITED = 2;
+const ARRIVED = 3;
+const RATE_MINUTES = 5;
+const RATE_SLOTS = RATE_MINUTES + 1;
 function createRun({
   compiled,
   trips: requested,
@@ -437,6 +452,17 @@ function createRun({
     : createRerouter(compiled, vehicles, params, provider, costs, debugSkips);
   const roadEnteredS = new Float64Array(vehicles.count);
   const roadEnteredM = new Float64Array(vehicles.count);
+  /** Traffic cells, debug overlay: the free-flow time of the roads each car has left behind on
+   * its trip, and the road it is on (-1: none known). Written as cars move on; read only by
+   * `inspect` and the cells debug snapshot (not hashed, no decision reads it). */
+  const ffBehindS = new Float64Array(vehicles.count);
+  const ffRoad = new Int32Array(vehicles.count).fill(-1);
+  /** Car `id` is on road `road` now: the road it was on counts as behind it. */
+  function onRoad(id: number, road: number) {
+    const last = ffRoad[id]!;
+    if (last !== -1 && last !== road) ffBehindS[id]! += roadFreeFlowS[last] ?? 0;
+    ffRoad[id] = road;
+  }
   const routeReasons: VehicleDetail['routeReason'][] = Array(vehicles.count).fill('initial');
   const fallback = new Uint8Array(vehicles.count);
   const waitingForLane = new Uint8Array(vehicles.count);
@@ -1094,6 +1120,8 @@ function createRun({
     }
     vehicles.route[id] = result.route;
     vehicles.routeStep[id] = 0;
+    ffBehindS[id] = 0;
+    ffRoad[id] = result.route.roads[0] ?? -1;
     if (vehicles.respawns[id]) {
       // A respawned trip keeps its first departure, free-flow time and reroute schedule.
       routeReasons[id] = 'respawn';
@@ -1959,6 +1987,7 @@ function createRun({
   /** The car's queue on its road, from `positionM` of `lane` to its handover point, in the
    * metres of its exit lane (where it is drawn and leaves for the lanes). */
   function enterQueue(id: number, lane: number, positionM: number, timeS: number) {
+    onRoad(id, compiled.lanes[lane]!.road);
     const ff = farField!;
     const route = vehicles.route[id]!;
     const step = vehicles.routeStep[id]!;
@@ -2341,6 +2370,7 @@ function createRun({
         observedCosts.record(road, timeS - roadEnteredS[id]!, ff.queues.toM[id]!);
         (visited[id] ??= new Set()).add(next);
         vehicles.routeStep[id] = step + 1;
+        onRoad(id, next);
         roadEnteredS[id] = timeS;
         roadEnteredM[id] = 0;
         enterQueue(id, movement.toLane, 0, timeS);
@@ -2390,7 +2420,10 @@ function createRun({
       end++;
       travelS += roadFreeFlowS[route.roads[end]!]!;
     }
-    model.take(cell, step > 0 ? cellOfRoad[route.roads[step - 1]!]! : cell);
+    const from = step > 0 ? cellOfRoad[route.roads[step - 1]!]! : cell;
+    model.take(cell, from);
+    onRoad(id, route.roads[step]!);
+    cellEvent(step === 1 && from === cell ? DEPARTED : ENTERED, cell, timeS);
     model.enter(id, cell, end, travelS, timeS);
     cellEntries++;
     vehicles.lane[id] = OFF_LANE;
@@ -2421,6 +2454,7 @@ function createRun({
       step++;
       (visited[id] ??= new Set()).add(route.roads[step]!);
       roadEnteredS[id] = model.enteredS[id]! + passed * factor;
+      onRoad(id, route.roads[step]!);
     }
     vehicles.routeStep[id] = step;
   }
@@ -2430,6 +2464,25 @@ function createRun({
   const dueRecords: number[] = [];
   let nextCellClockS = scenario.startS;
   let cellEntries = 0;
+  /** Traffic cells, debug overlay: records in and out of each cell by simulated minute, the last
+   * `RATE_MINUTES` and the current one (slot = minute mod RATE_SLOTS); written as records move,
+   * read only by the cells debug snapshot (not hashed, no decision reads them). */
+  let rateCounts = new Int32Array(0);
+  const rateMinute = new Float64Array(RATE_SLOTS).fill(-1);
+  function cellEvent(kind: number, c: number, timeS: number) {
+    const cellCount = cells!.tiers.cellCount;
+    if (rateCounts.length !== RATE_SLOTS * 4 * cellCount) {
+      rateCounts = new Int32Array(RATE_SLOTS * 4 * cellCount);
+      rateMinute.fill(-1);
+    }
+    const minute = Math.floor(timeS / 60);
+    const slot = minute % RATE_SLOTS;
+    if (rateMinute[slot] !== minute) {
+      rateMinute[slot] = minute;
+      rateCounts.fill(0, slot * 4 * cellCount, (slot + 1) * 4 * cellCount);
+    }
+    rateCounts[(slot * 4 + kind) * cellCount + c]!++;
+  }
   let cellHandovers = 0;
   let cellReroutes = 0;
   /** Steps a record at its exit's front was held for room: by a cell, a queue, the lanes. */
@@ -2511,9 +2564,16 @@ function createRun({
       exitWaitS[model.cell[id]!]! += timeS - model.dueS[id]!;
       dueTimeS[model.cell[id]!]! += model.dueS[id]! - model.enteredS[id]!;
       observedCosts.record(road, timeS - roadEnteredS[id]!, compiled.roads[road]!.lengthM);
+      const cell = model.cell[id]!;
+      cellEvent(
+        step === route.roads.length - 1 && model.tiers.cellOfRoad[next] === cell ? ARRIVED : EXITED,
+        cell,
+        timeS,
+      );
       model.leave(id);
       vehicles.routeStep[id] = step;
       (visited[id] ??= new Set()).add(next);
+      onRoad(id, next);
       roadEnteredS[id] = timeS;
       roadEnteredM[id] = 0;
     };
@@ -2860,6 +2920,7 @@ function createRun({
     const road = compiled.lanes[lane]!.road;
     const from = vehicles.lane[id]!;
     (visited[id] ??= new Set()).add(road);
+    onRoad(id, road);
     for (const movement of unresolvedHeads[id] ?? []) {
       if (compiled.lanes[compiled.movements[movement]!.toLane]!.road === road)
         unresolvedHeads[id]!.delete(movement);
@@ -3231,9 +3292,144 @@ function createRun({
     ];
   }
 
+  /** Traffic cells, debug overlay: the free-flow time of its trip a car has covered by `timeS`:
+   * the roads behind it and its share of the road it is on. */
+  function ffCoveredS(id: number, timeS: number) {
+    if (cells && cells.cell[id] !== -1)
+      return ffBehindS[id]! - cells.passedS[id]! + cells.gone(id, timeS);
+    const road = ffRoad[id]!;
+    if (road < 0) return ffBehindS[id]!;
+    const field = vehicles.lane[id]!;
+    const lengthM = compiled.roads[road]?.lengthM ?? 0;
+    const share =
+      field < 0 && field !== OFF_LANE
+        ? 1
+        : lengthM > 0
+          ? Math.min(1, Math.max(0, vehicles.position[id]! / lengthM))
+          : 1;
+    return ffBehindS[id]! + (roadFreeFlowS[road] ?? 0) * share;
+  }
+  /** Its delay against its schedule: how much later it is than had it left at its trip's
+   * scheduled departure and driven every road behind it at free flow (NaN for a bus or a car not
+   * on the road). */
+  function scheduleDelayS(id: number, timeS: number) {
+    const trip = trips[id];
+    const state = vehicles.state[id];
+    if (!trip || id >= firstBus || (state !== DRIVING && state !== QUEUED_DESTINATION)) return NaN;
+    return timeS - trip.departS - ffCoveredS(id, timeS);
+  }
+
+  /** Traffic cells, debug overlay: each layout's id (a hash of its roads' and nodes' cells, so
+   * the same layout from another run has the same id), and each cell's exit roads (roads of the
+   * cell with a movement onto a road of another cell or the corridor). */
+  const layoutIds = new WeakMap<CellLayout, number>();
+  function layoutId(of: CellLayout) {
+    let id = layoutIds.get(of);
+    if (id !== undefined) return id;
+    let h = 0x811c9dc5;
+    for (const array of [of.cellOfRoad, of.cellOfNode]) {
+      h = Math.imul(h ^ array.length, 0x01000193);
+      for (const v of array) h = Math.imul(h ^ (v + 1), 0x01000193);
+    }
+    layoutIds.set(of, (id = h >>> 0));
+    return id;
+  }
+  let exitRoadsOf: { city: CompiledCity; layout: CellLayout; roads: number[][] } | null = null;
+  function cellExitRoads() {
+    if (exitRoadsOf?.city === compiled && exitRoadsOf.layout === layout) return exitRoadsOf.roads;
+    const { cellOfRoad, cellCount } = layout!;
+    const sets = Array.from({ length: cellCount }, () => new Set<number>());
+    for (const m of compiled.movements) {
+      const from = compiled.lanes[m.fromLane]!.road;
+      const to = compiled.lanes[m.toLane]!.road;
+      const c = cellOfRoad[from]!;
+      if (c >= 0 && cellOfRoad[to] !== c) sets[c]!.add(from);
+    }
+    const roads = sets.map((set) => [...set].sort((a, b) => a - b));
+    exitRoadsOf = { city: compiled, layout: layout!, roads };
+    return roads;
+  }
+
+  /** Traffic cells, debug overlay: the cells' state for the snapshot's vehicles `ids`. Reads
+   * only. */
+  function cellsDebug(request: DebugRequest, ids: Uint32Array): CellsDebug | undefined {
+    const model = cells;
+    if (!model || !layout) return undefined;
+    const timeS = time();
+    const id = layoutId(layout);
+    const { cellCount, cellTier } = model.tiers;
+    const minute = Math.floor(timeS / 60);
+    const windowS = Math.max(1, timeS - Math.max(scenario.startS, (minute - RATE_MINUTES) * 60));
+    const counted = (kind: number, c: number) => {
+      if (rateCounts.length !== RATE_SLOTS * 4 * cellCount) return 0;
+      let n = 0;
+      for (let slot = 0; slot < RATE_SLOTS; slot++) {
+        const at = rateMinute[slot]!;
+        if (at >= minute - RATE_MINUTES && at <= minute)
+          n += rateCounts[(slot * 4 + kind) * cellCount + c]!;
+      }
+      return (n * 3600) / windowS;
+    };
+    const freeFlow = new Float64Array(cellCount);
+    const waiting = new Int32Array(cellCount);
+    const byRoad = new Map<number, number>();
+    for (const r of model.records) {
+      const c = model.cell[r]!;
+      freeFlow[c]! += model.freeFlowS[r]!;
+      if (model.waiting[r]) {
+        waiting[c]!++;
+        const road = model.waitRoad[r]!;
+        byRoad.set(road, (byRoad.get(road) ?? 0) + 1);
+      }
+    }
+    const exits = cellExitRoads();
+    const cellList = Array.from({ length: cellCount }, (_, c) => {
+      const n = model.count[c]!;
+      const g = model.g(c, n);
+      const supply = model.supplyRate(c);
+      return {
+        tier: cellTier[c]!,
+        records: n,
+        waiting: waiting[c]!,
+        storage: model.storage[c]!,
+        g,
+        entriesPerH: counted(ENTERED, c),
+        departuresPerH: counted(DEPARTED, c),
+        exitsPerH: counted(EXITED, c),
+        arrivalsPerH: counted(ARRIVED, c),
+        expectedExitPerH: n && freeFlow[c]! > 0 ? (n * 3600) / (g * (freeFlow[c]! / n)) : 0,
+        exitCapacityPerH: exits[c]!.reduce((sum, road) => sum + 3600 / model.exitS(road), 0),
+        supplyPerH: supply === null ? null : supply * 3600,
+      };
+    });
+    const carTier = new Uint8Array(ids.length);
+    const delayS = new Float32Array(ids.length);
+    ids.forEach((publicId, i) => {
+      const car = publicId - 1;
+      carTier[i] =
+        model.cell[car] !== -1 ? 2 : farField && farField.queues.road[car] !== -1 ? 1 : 0;
+      delayS[i] = scheduleDelayS(car, timeS);
+    });
+    return {
+      layout: id,
+      ...(request.cellsLayout !== id && {
+        cellOfRoad: Int32Array.from(layout.cellOfRoad),
+        cellOfNode: Int32Array.from(layout.cellOfNode),
+      }),
+      cells: cellList,
+      fifos: [...byRoad].sort((a, b) => a[0] - b[0]).map(([road, waiting]) => ({ road, waiting })),
+      carTier,
+      delayS,
+    };
+  }
+
   /** TASK-400: the debug views' sim state, only when a snapshot asks for it. */
   function debugSnapshot(request: DebugRequest, ids: Uint32Array): DebugSnapshot {
     const debug: DebugSnapshot = {};
+    if (request.cells) {
+      const cellState = cellsDebug(request, ids);
+      if (cellState) debug.cells = cellState;
+    }
     if (request.aircraft || request.gridlock) {
       const aircraft = fleet?.debugSnapshot();
       if (request.aircraft) debug.aircraft = aircraft?.aircraft ?? [];
@@ -3414,7 +3610,7 @@ function createRun({
       snapshot.fade[i] = 1;
       i++;
     }
-    if (debug && (debug.vehicles || debug.aircraft || debug.gridlock))
+    if (debug && (debug.vehicles || debug.aircraft || debug.gridlock || debug.cells))
       snapshot.debug = debugSnapshot(debug, snapshot.id);
     return snapshot;
   }
@@ -3473,7 +3669,62 @@ function createRun({
       arrivedS: Number.isNaN(vehicles.arrived[id]) ? null : vehicles.arrived[id]!,
       failReason: vehicles.failReason[id]!,
       respawns: vehicles.respawns[id]!,
+      ...(cells && !bus && { cells: cellDetail(id) }),
     };
+  }
+
+  /** Traffic cells, debug overlay: a car's tier and cell, its time in the cell if it is a record,
+   * and its trip against its schedule (`VehicleCellDetail`). Reads only. */
+  function cellDetail(id: number): VehicleCellDetail {
+    const model = cells!;
+    const timeS = time();
+    const route = vehicles.route[id];
+    const trip = trips[id];
+    const record = model.cell[id]! !== -1;
+    const queued = !!farField && farField.queues.road[id] !== -1;
+    const road = route?.roads[vehicles.routeStep[id]!] ?? ffRoad[id]!;
+    const cell = record ? model.cell[id]! : road >= 0 ? (model.tiers.cellOfRoad[road] ?? -1) : -1;
+    let inCell: VehicleCellDetail['record'] = null;
+    if (record) {
+      const c = model.cell[id]!;
+      const gone = model.gone(id, timeS);
+      const g = model.g(c, model.count[c]!);
+      const dueS = Number.isFinite(model.dueS[id]!)
+        ? model.dueS[id]!
+        : timeS + (model.freeFlowS[id]! - gone) * g;
+      inCell = {
+        enteredS: model.enteredS[id]!,
+        freeFlowS: model.freeFlowS[id]!,
+        goneS: gone,
+        dueS,
+        due: Number.isFinite(model.dueS[id]!),
+        waiting: !!model.waiting[id],
+        delayS: timeS - model.enteredS[id]! - gone,
+      };
+    }
+    let schedule: VehicleCellDetail['schedule'] = null;
+    if (trip && route && !Number.isNaN(vehicles.departed[id])) {
+      const covered = ffCoveredS(id, timeS);
+      // Ahead: the rest of the road it is on and the route's roads after it.
+      const step = record ? model.endStep[id]! : vehicles.routeStep[id]!;
+      let aheadS = record
+        ? model.freeFlowS[id]! - model.gone(id, timeS)
+        : (roadFreeFlowS[route.roads[step]!] ?? 0) - (covered - ffBehindS[id]!);
+      for (let k = step + 1; k < route.roads.length; k++)
+        aheadS += roadFreeFlowS[route.roads[k]!] ?? 0;
+      const endS = Number.isNaN(vehicles.arrived[id]) ? timeS : vehicles.arrived[id]!;
+      const freeFlowS = covered + Math.max(0, aheadS);
+      schedule = {
+        scheduledS: trip.departS,
+        departedS: vehicles.departed[id]!,
+        elapsedS: endS - vehicles.departed[id]!,
+        freeFlowS,
+        delayS: Number.isNaN(vehicles.arrived[id])
+          ? scheduleDelayS(id, timeS)
+          : endS - trip.departS - freeFlowS,
+      };
+    }
+    return { tier: record ? 2 : queued ? 1 : 0, cell, record: inCell, schedule };
   }
 
   function editChecked(id: number, failed: boolean) {
@@ -3691,6 +3942,7 @@ function createRun({
       }
       if (relocated) {
         intersections.exitedFrom[id] = -1;
+        ffRoad[id] = -1;
         roadEnteredS[id] = time();
         roadEnteredM[id] = newField >= 0 ? position : 0;
         vehicles.stopped[id] = 0;
@@ -4114,6 +4366,7 @@ function createRun({
             zipAtMouth(id, c.lane, positionM);
             vehicles.jamS[id] = 0;
             accounting.transition(id, DRIVING);
+            onRoad(id, compiled.lanes[c.lane]!.road);
             roadEnteredS[id] = time();
             roadEnteredM[id] = positionM;
             planLane(id, c.lane, positionM);

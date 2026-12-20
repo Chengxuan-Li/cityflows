@@ -431,6 +431,8 @@ export function createCellModel(
      * its first road, without). */
     accepts: (c: number, from: number) =>
       count[c]! < storage[c]! && (!supply || from === c || intake[c]! >= 1),
+    /** Spillback: cell `c`'s supply now, cars a second (null without spillback). Read only. */
+    supplyRate: (c: number) => (supply ? intakeRate[c]! : null),
     /** A car came into cell `c` from a road of cell `from`: with spillback, one of its supply. */
     take(c: number, from: number) {
       if (supply && from !== c) intake[c]!--;

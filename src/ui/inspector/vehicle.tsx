@@ -1,6 +1,6 @@
 import type { CompiledCity } from '../../network';
 import type { City } from '../../schema';
-import type { VehicleDetail } from '../../sim/types';
+import type { VehicleCellDetail, VehicleDetail } from '../../sim/types';
 import { useAppStore } from '../store';
 
 /** Why a vehicle is not moving, read from its state and position; the engine reports no reason. */
@@ -45,6 +45,61 @@ export function HouseholdCar({
             </div>
           ))}
       </dd>
+    </>
+  );
+}
+
+function clock(timeS: number) {
+  const seconds = Math.floor(timeS);
+  return [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+    .map((value) => String(value).padStart(2, '0'))
+    .join(':');
+}
+const minutes = (s: number) => `${(s / 60).toFixed(1)} min`;
+const tierNames = ['Lanes (micro)', 'Queue', 'Cell record'];
+
+/** Traffic cells (the debug overlay): the car's tier and cell, its time in the cell as a record
+ * and its trip against its schedule (departure as planned, every road at free flow). */
+function CellDetails({ cells }: { cells: VehicleCellDetail }) {
+  const { record, schedule } = cells;
+  return (
+    <>
+      <dt>Cell tier</dt>
+      <dd>
+        {tierNames[cells.tier]}
+        {cells.cell >= 0 ? ` · cell ${cells.cell}` : ' · corridor'}
+      </dd>
+      {record && (
+        <>
+          <dt>Entered cell</dt>
+          <dd>{clock(record.enteredS)}</dd>
+          <dt>Free flow in cell</dt>
+          <dd>
+            {minutes(record.goneS)} of {minutes(record.freeFlowS)}
+          </dd>
+          <dt>{record.due ? 'Due out' : 'Expected out'}</dt>
+          <dd>
+            {clock(record.dueS)}
+            {record.waiting ? ' · waiting at its exit' : ''}
+          </dd>
+          <dt>Delay in cell</dt>
+          <dd>{minutes(record.delayS)}</dd>
+        </>
+      )}
+      {schedule && (
+        <>
+          <dt>Departure</dt>
+          <dd>
+            {clock(schedule.departedS)} (scheduled {clock(schedule.scheduledS)})
+          </dd>
+          <dt>Trip time</dt>
+          <dd>
+            {minutes(schedule.elapsedS)} (free flow {minutes(schedule.freeFlowS)})
+          </dd>
+          <dt>Delay against schedule</dt>
+          <dd>{Number.isNaN(schedule.delayS) ? '—' : minutes(schedule.delayS)}</dd>
+        </>
+      )}
     </>
   );
 }
@@ -182,6 +237,7 @@ export function VehicleInspector({
           </dd>
           <dt>Restarts after gridlock</dt>
           <dd>{detail.respawns}</dd>
+          {detail.cells && <CellDetails cells={detail.cells} />}
           {detail.failReason && (
             <>
               <dt>Failure</dt>

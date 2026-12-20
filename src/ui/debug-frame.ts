@@ -1,6 +1,15 @@
 import type { Scene3D } from '../render3d/scene';
 import { activeDebug } from '../render/debug-settings';
-import { flatHeights, inks, type DebugPalette } from '../render/debug-geometry';
+import type { CompiledCity } from '../network';
+import {
+  cellExtent,
+  cellRates,
+  cellSummary,
+  heldCellsLayout,
+  flatHeights,
+  inks,
+  type DebugPalette,
+} from '../render/debug-geometry';
 import {
   DebugOverlays,
   debugDataset,
@@ -20,7 +29,11 @@ function debugPalette(): DebugPalette {
   const appearance = document.documentElement.dataset.appearance ?? 'light';
   if (palette?.appearance === appearance) return palette.palette;
   const css = getComputedStyle(document.documentElement);
-  const token = (name: string) => parseInt(css.getPropertyValue(name).trim().slice(1), 16);
+  // A built page's CSS may shorten a colour (`#ffffff` to `#fff`): each digit stands for two.
+  const token = (name: string) => {
+    const digits = css.getPropertyValue(name).trim().slice(1);
+    return parseInt(digits.length === 3 ? digits.replace(/./g, '$&$&') : digits, 16);
+  };
   const value: DebugPalette = {
     ink: Object.fromEntries(
       inks.map((ink) => [ink, token(`--debug-${ink}`)]),
@@ -30,6 +43,29 @@ function debugPalette(): DebugPalette {
   };
   palette = { appearance, palette: value };
   return value;
+}
+
+/** Traffic cells: the stats readout's rows for the busiest cells (most records), with the Cells
+ * overlay on. */
+function busiestCells(snapshot: DebugViewSnapshot | null, city: CompiledCity) {
+  const cells = snapshot?.debug?.cells;
+  if (!cells) return [];
+  const held = heldCellsLayout();
+  const entries =
+    held?.id === cells.layout && held.cellOfRoad.length === city.roads.length
+      ? cellExtent(city, held).entries.reduce((sum, roads) => sum + roads.length, 0)
+      : null;
+  const busiest = cells.cells
+    .map((cell, c) => [cell, c] as const)
+    .filter(([cell]) => cell.records > 0)
+    .sort((a, b) => b[0].records - a[0].records || a[1] - b[1])
+    .slice(0, 5);
+  const records = cells.cells.reduce((sum, cell) => sum + cell.records, 0);
+  return [
+    `Cells: ${records.toLocaleString('en')} records · ${cells.fifos.length} exits waiting` +
+      (entries === null ? '' : ` · ${entries.toLocaleString('en')} entry roads`),
+    ...busiest.map(([cell, c]) => `${cellSummary(c, cell)} · ${cellRates(cell)}`),
+  ];
 }
 
 /**
@@ -128,6 +164,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
           'geometries' in stats
             ? `Geometries ${stats.geometries} · textures ${stats.textures}`
             : `Buffers ${stats.buffers} · textures ${stats.textures}`,
+          ...busiestCells(snapshot, session.loadedCompiled),
         ];
         surface.dataset.debugStats = JSON.stringify({ frameMs, fps, ...stats });
       } else if (!settings.overlays.stats) readout = null;
