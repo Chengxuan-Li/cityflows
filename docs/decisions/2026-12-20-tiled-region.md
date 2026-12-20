@@ -107,6 +107,34 @@ builds) and served by a static server on their own port: a CDN in miniature.
 - D11. Times in the core are kept to the engine's step (0.1 s, Uint32), shares along a road to
   1/255, lengths in Float32; free-flow times, cell lane metres and the calibration in Float64, so
   the cell model runs on exactly the engine's numbers.
+- D21. C1: The 3D tiles are the app's own tile build (`buildGeometrySteps` with `tileFocus`, a
+  tile's build, the light palette, no context ground), on a grid of 500 m laid from the 2 km multiple
+  below the lowest x and z of the region's road surfaces, nodes and context features ((-12000,
+  -12000), 47 by 46 tiles). A thing is the tile's whose box's middle lies in it (`ownsBox`); the grid
+  covers every thing, so no rim pieces are needed. The heights are made once (`cityHeights` on the
+  painted city). The region has no terrain: the ground is flat at 0.
+- D22. C1: The facades' smoothed normals (`smoothFacadeNormals`) are made per tile, without the
+  seams across tiles that the scene's `FacadeSeams` adds: on the old town fixture 0.8 % of the
+  building triangles (691 of 84,838) differ in `smoothNormal` from one whole build. Only the
+  diorama style reads them.
+- D23. C1: Positions in Float32 from the tile's corner (`meta.origin`; the mesh is placed there),
+  normals and smoothed normals Int8 normalised, colours Uint8 normalised (linear, as the far
+  layer's buildings already are), the rest as built. The buildings' `uv` is left out: zeros on the
+  walls, read by no building material (no map). Equal vertices are welded through an index (Uint16
+  under 65,536 vertices), stored in byte planes so that gzip finds its slowly rising numbers.
+- D24. C1: The plain building set (`buildings`, drawn only when the view's building details are
+  off) is left out unless `--plain-buildings`: it was 31 % of an old town tile's gz bytes. With
+  D23 the four old town tiles went from 2.82 to 1.43 MB gz.
+- D25. C1: The far layer (`buildFarLayerSteps` on the whole region, as the scene builds it) is cut
+  into 2 km tiles on the same origin (four by four near tiles a far tile), each prism or ribbon to
+  the tile of its middle (`farCentre`, which each of its vertices carries), its triangles in order.
+  `farCentre` stays in world metres (the far shaders compare it with the focus's world box and the
+  tile mask); the positions are from the tile's corner.
+- D26. C1: Files `3d/<i>_<j>.bin.gz` (kind `cityflows-tiled-3d`) and `far/<c>-<r>.bin.gz`
+  (`cityflows-tiled-far`) in the tiled format, a mesh's arrays named `<mesh>:<attribute>` and
+  `<mesh>:index`, the piers as Float32 (x, z, height, base). Empty tiles are not written.
+  `3d-manifest.json` gives the grid and, for each tile written, its gz and raw bytes, build time,
+  vertices and triangles by mesh, and its box (world, y up), with the height range of all.
 
 ## Results
 
@@ -177,3 +205,52 @@ production build (`vite build --outDir dist-production/tiled-a`) passes.
 went at x42 to 10:00, and a run to midnight was not tried). The
 runner's corridor has no capacity, the part of its 7 % lead that the engine's queues would take.
 The core's routes are fixed: no reroute.
+
+### Phase C1: the region's 3D geometry by tile (2026-12-20)
+
+What is there: `src/tiled/geometry3d.ts` (a 3D tile's file: write, read without three, a three
+geometry from it, the far layer's cut), `bench/tiles-build-3d.ts`, `tests/tiled/tiled-3d.test.ts`
+(Lübeck's old town fixture). Nothing outside these changed.
+
+**The build** (`bench/tiles-build-3d.ts`, the whole region, under the bench lock): 92.6 s in all:
+opening and compiling 43.0 s, the heights 1.6 s, the 2,162 near tiles 41.3 s (808 empty; 30 ms a
+written tile on the mean with its encoding and gzip, the slowest 494 ms), the far layer 1.5 s and
+its cut and files 6.7 s. `--around oldtown --radius 250` builds the old town's four tiles in 54 s,
+most of it the compile.
+
+| Kind | Files | gz MB | raw MB | Largest gz kB | Vertices | Triangles |
+|---|---|---|---|---|---|---|
+| near (500 m) | 1,354 | 81.35 | 336.33 | 484 (24_27) | 8,121,889 | 6,053,850 |
+| far (2 km) | 139 | 13.89 | 65.26 | 673 (5-6) | 1,466,263 | 1,738,065 |
+
+Near, by mesh (vertices / triangles): buildings in detail 3.12 M / 1.63 M, paint 2.88 M / 2.29 M,
+road surfaces 1.67 M / 1.80 M, slabs 0.35 M / 0.29 M, crossings 0.09 M / 0.05 M; welding took the
+19.9 M vertices built to 8.1 M. A near tile is 60 kB gz on the mean; the old town's four (a
+kilometre square) are 1.43 MB. Far: 101,667 buildings in 1.28 M vertices (1.38 M built) and the main
+roads in 0.19 M. Heights from -5.0 to 120 m near, -0.05 to 111.4 m far. In node the largest near
+tile gunzips in 25 ms and decodes in 1.5 ms, the largest far tile in 15 ms and 1.4 ms.
+
+**The tests** (the old town fixture, every tile of its grid, about 19 s): each tile read back
+draws its triangles with each attribute within its quantisation, and its file written again from
+what was read is the same bytes; each mesh carries what its kind's material reads, as built; the tiles
+draw the triangles of one whole build, every attribute exactly but the road surfaces' normals
+(within 0.001 on 3 of 160,129 triangles, at tile edges) and the smoothed facade normals (D22), and
+the same piers; the far tiles draw each prism and ribbon once, in order, in the tile of its middle.
+
+**Checks.** Typecheck, lint and the format check pass; the unit tests pass but for the two known
+failures in `tests/sim/T523-anticipation.test.ts`; the production build (`vite build --outDir
+dist-production/tiled-c1`) passes.
+
+**Left out.** The tile build makes none of the context ground (land cover, water areas), the
+place tints, the airside or the signals (the scene makes them once for the place); also not
+built: trees and vegetation, street furniture, the walk and sidewalks, water bodies, rail and
+stations, labels, signs, the far lamps, the roofs list (`context.roofs`, which the style's extras
+read: guessed roofs and roof props) and the facade seams across tiles (D22).
+
+**For the page (C2).** Place each mesh at (origin.x, 0, origin.z) and draw it with the app's
+material for its kind: the road surfaces with the asphalt texture (their `uv` is the world's),
+the paint with vertex colours and `thinPaint`, crossings and slabs plain, the buildings with
+`buildingMaterial`, the far tiles with `farBuildingMaterial` and `farRoadMaterial` (their shaders
+take the world position through the model matrix, so a placed mesh works); a far tile under
+near tiles needs the focus's box and tile mask (`setFarFocus`, `setFocusTiles`) as the scene sets
+them. The piers need the scene's pier mesh (`addPiers`).
