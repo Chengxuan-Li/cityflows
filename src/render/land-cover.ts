@@ -378,8 +378,8 @@ export const landCoverTypes: Record<string, LandCoverType> = {
   }),
   // Allotments (src/render/allotments.ts): the site is its grass paths, a little worn; its plots'
   // lawns and beds are areas of their own over it, and its trees stand in the plots.
-  allotments: lawn(0xd9e3c3, 0x91a468),
-  'allotments:plot': lawn(0xcde2b8, 0x7c9c50, { layer: 2 }),
+  allotments: lawn(0xd0e4b6, 0x86a958),
+  'allotments:plot': lawn(0xc4e0aa, 0x72a244, { layer: 2 }),
   'allotments:bed': entry({
     light: 0xd8c6a8,
     model: 0x8c7356,

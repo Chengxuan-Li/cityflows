@@ -65,6 +65,11 @@ export interface AllotmentLayout {
 export const allotmentSize = {
   frontM: [11, 15] as const,
   depthM: [21, 26] as const,
+  /** A row across a strip between paths is fitted to it: between these depths, else none. */
+  minDepthM: 12,
+  maxDepthM: 32,
+  /** A plot the site's edge cuts is kept if this much of it is left, m². */
+  minPlotM2: 110,
   pathM: 3,
   crossPathM: 2.5,
   plotsBetweenCrossPaths: 7,
@@ -219,7 +224,9 @@ function pathAxis(outer: Vec2[], paths: [Vec2, Vec2][]): number | undefined {
   return angle < 0 ? angle + Math.PI : angle;
 }
 
-/** One piece's plots: blocks along its long axis, from the offset that fits the most plots. */
+/** One piece's plots: rows along its paths (or its long axis), fitted to its width across them so
+ * the plots reach the paths on both sides: rows in pairs back to back, a path between pairs, each
+ * row's front on a path. A plot the piece's edge cuts is cut with it and kept if enough is left. */
 function layoutPiece(
   rings: Vec2[][],
   blocked: ReturnType<typeof obstacleTest>,
@@ -245,77 +252,84 @@ function layoutPiece(
     v0 = Math.min(v0, v);
     v1 = Math.max(v1, v);
   }
-  const inSite = (p: Vec2) =>
-    pointInPolygon(p, outer) && !rings.slice(1).some((hole) => pointInPolygon(p, hole));
   const size = allotmentSize;
-  const depth = rng.uniform(size.depthM[0], size.depthM[1]);
+  // The piece less half the gap between plots, wound as Clipper wants (outer anticlockwise).
+  const wound = rings.map((r, k) => {
+    const ring = open(r);
+    return ringArea(ring) > 0 === (k === 0) ? ring : ring.reverse();
+  });
+  const inner = inflatePathsD(wound, -size.gapM / 2, JoinType.Miter, EndType.Polygon, 2, 2);
+  if (!inner.length) return [];
+  // How many rows across, and how deep: nearest the middle of the plots' depths.
+  const across = v1 - v0;
+  const target = (size.depthM[0] + size.depthM[1]) / 2;
+  let rows = 0,
+    depth = 0;
+  for (let r = 1; r <= 40; r++) {
+    const d = (across - (Math.ceil(r / 2) - 1) * size.pathM) / r;
+    if (d < size.minDepthM) break;
+    if (d > size.maxDepthM) continue;
+    // Pairs back to back are the rule: an odd row, with a path of its own, only where it fits
+    // the depths much better.
+    const miss = (r: number, d: number) => Math.abs(d - target) + (r > 1 && r % 2 ? 4 : 0);
+    if (!rows || miss(r, d) < miss(rows, depth)) {
+      rows = r;
+      depth = d;
+    }
+  }
+  if (!rows) {
+    if (across < size.minDepthM) return [];
+    rows = 1;
+    depth = Math.min(across, size.maxDepthM);
+  }
   const front = rng.uniform(size.frontM[0], size.frontM[1]);
-  const pitch = 2 * depth + size.pathM;
-  type Cell = { ua: number; ub: number; va: number; vb: number; inward: number; shed: boolean };
-  /** The cells with the blocks `shift` m in from the piece's edge and the plots `slide` along. */
-  const cells = (shift: number, slide: number, widths: Random, depth: number) => {
-    const found: Cell[] = [];
-    const pitch = 2 * depth + size.pathM;
-    for (let vb = v0 + shift - pitch; vb <= v1; vb += pitch)
-      for (const row of [0, 1]) {
-        // A row's front, on its path, and which way its plots run from it.
-        const frontV = row === 0 ? vb + size.pathM / 2 : vb + size.pathM / 2 + 2 * depth;
-        const inward = row === 0 ? 1 : -1;
-        let count = 0;
-        let ua = u0 + size.crossPathM / 2 + slide;
-        while (ua < u1) {
-          const width = front * widths.uniform(0.86, 1.14);
-          const cell = { ua, ub: ua + width, va: frontV, vb: frontV + inward * depth };
-          ua += width;
-          if (++count % size.plotsBetweenCrossPaths === 0) ua += size.crossPathM;
-          const mid = (cell.ua + cell.ub) / 2,
-            across = (cell.va + cell.vb) / 2;
-          const corners = [
-            toWorld(cell.ua, cell.va),
-            toWorld(cell.ub, cell.va),
-            toWorld(cell.ub, cell.vb),
-            toWorld(cell.ua, cell.vb),
-          ];
-          const probes = [
-            ...corners,
-            toWorld(mid, across),
-            toWorld(mid, cell.va),
-            toWorld(mid, cell.vb),
-            toWorld(cell.ua, across),
-            toWorld(cell.ub, across),
-          ];
-          if (!probes.every(inSite)) continue;
-          const hit = blocked(corners);
-          if (hit !== 'blocked') found.push({ ...cell, inward, shed: hit === 'shed' });
-        }
-      }
-    return found;
-  };
-  // Four shifts of the blocks across the piece and two slides along it; the one with most plots.
-  const seed = Math.floor(rng.next() * 4294967296);
-  const tries: Cell[][] = [];
-  for (let k = 0; k < 16; k++)
-    tries.push(
-      cells(((k % 8) / 8) * pitch, (Math.floor(k / 8) / 2) * front, createRandom(seed), depth),
-    );
-  // Shallower plots, for the bands the full depth leaves.
-  for (let k = 0; k < 8; k++)
-    tries.push(cells((k / 8) * pitch, 0, createRandom(seed), depth * 0.8));
-  // The full depth's grids first, the fullest first; the shallower after them.
-  const order = tries
-    .map((_, k) => k)
-    .sort((a, b) => +(a >= 16) - +(b >= 16) || tries[b]!.length - tries[a]!.length || a - b);
-  // The fullest grid, then the other grids' rows where they fit in what it leaves (a band between
-  // two paths narrower than a block takes a row).
-  const kept: Cell[] = [];
-  const overlaps = (a: Cell, b: Cell) =>
-    a.ua < b.ub - 0.01 &&
-    b.ua < a.ub - 0.01 &&
-    Math.min(a.va, a.vb) < Math.max(b.va, b.vb) - 0.01 &&
-    Math.min(b.va, b.vb) < Math.max(a.va, a.vb) - 0.01;
-  for (const k of order)
-    for (const cell of tries[k]!) if (!kept.some((other) => overlaps(cell, other))) kept.push(cell);
-  return kept.map((cell, i) => plot(cell, cell.inward, toWorld, axis, rng.derive(i), cell.shed));
+  const plots: AllotmentPlot[] = [];
+  let v = v0;
+  for (let row = 0; row < rows; row++) {
+    // A pair's first row faces the path before it, its second the path after it.
+    const second = row % 2 === 1;
+    const frontV = second ? v + 2 * depth : v;
+    const inward = second ? -1 : 1;
+    let count = 0;
+    let ua = u0 + rng.uniform(0, front * 0.4);
+    while (ua < u1) {
+      const width = front * rng.uniform(0.86, 1.14);
+      const cell = { ua, ub: ua + width, va: frontV, vb: frontV + inward * depth };
+      ua += width;
+      if (++count % size.plotsBetweenCrossPaths === 0) ua += size.crossPathM;
+      const rect = [
+        toWorld(cell.ua, cell.va),
+        toWorld(cell.ub, cell.va),
+        toWorld(cell.ub, cell.vb),
+        toWorld(cell.ua, cell.vb),
+      ];
+      if (ringArea(rect) < 0) rect.reverse();
+      const cut = booleanOpD(ClipType.Intersection, [rect], inner, FillRule.NonZero, 2) as Vec2[][];
+      const ring = cut.reduce<Vec2[] | undefined>(
+        (a, b) => (!a || Math.abs(ringArea(b)) > Math.abs(ringArea(a)) ? b : a),
+        undefined,
+      );
+      if (!ring) continue;
+      const area = Math.abs(ringArea(ring));
+      if (area < size.minPlotM2 || area < 0.35 * width * depth) continue;
+      if (ringArea(ring) < 0) ring.reverse();
+      const hit = blocked(ring);
+      if (hit === 'blocked') continue;
+      plots.push(
+        plot(
+          cell,
+          inward,
+          [...ring, ring[0]!],
+          toWorld,
+          axis,
+          rng.derive(plots.length),
+          hit === 'shed',
+        ),
+      );
+    }
+    if (second || row === rows - 1) v += (second ? 2 : 1) * depth + size.pathM;
+  }
+  return plots;
 }
 
 /** Whether a plot's cell is clear: `blocked` if a mapped path or road crosses it or a building
@@ -371,7 +385,9 @@ function obstacleTest(obstacles: AllotmentObstacles) {
           other.ring.some(
             (p, k) =>
               k > 0 &&
-              corners.some((a, e) => crosses(other.ring[k - 1]!, p, a, corners[(e + 1) % 4]!)),
+              corners.some((a, e) =>
+                crosses(other.ring[k - 1]!, p, a, corners[(e + 1) % corners.length]!),
+              ),
           );
         if (!touches) continue;
         if (other.block) return 'blocked';
@@ -382,9 +398,9 @@ function obstacleTest(obstacles: AllotmentObstacles) {
       // Crossing the cell, or within its half width of an edge.
       if (line.some((p) => pointInPolygon(p, ring))) return 'blocked';
       for (let k = 1; k < line.length; k++)
-        for (let e = 0; e < 4; e++) {
+        for (let e = 0; e < corners.length; e++) {
           const a = corners[e]!,
-            b = corners[(e + 1) % 4]!;
+            b = corners[(e + 1) % corners.length]!;
           if (crosses(line[k - 1]!, line[k]!, a, b)) return 'blocked';
           if (
             segmentDistance(a, line[k - 1]!, line[k]!) < halfM ||
@@ -410,10 +426,13 @@ const ringArea = (ring: readonly Vec2[]) => {
   return sum / 2;
 };
 
-/** One plot in its cell: `a` along its path from `ua` to `ub`, `b` in from its front at `va`. */
+/** One plot in its cell, its lawn `ring` (the cell less the gap, cut by the piece's edge): `a`
+ * along its path from `ua` to `ub`, `b` in from its front at `va`. What does not fit in its lawn
+ * (a shed, a hedge's run, a bed's corner, a tree) is moved or left out. */
 function plot(
   cell: { ua: number; ub: number; va: number; vb: number },
   inward: number,
+  ring: Vec2[],
   toWorld: (u: number, v: number) => Vec2,
   axis: number,
   rng: Random,
@@ -423,78 +442,116 @@ function plot(
   const width = cell.ub - cell.ua - 2 * gap,
     depth = Math.abs(cell.vb - cell.va) - 2 * gap;
   const at = (a: number, b: number) => toWorld(cell.ua + gap + a, cell.va + inward * (gap + b));
+  const inLawn = (a: number, b: number) => pointInPolygon(at(a, b), ring);
   const rect = (a0: number, b0: number, a1: number, b1: number) => {
-    const ring = [at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
+    const r = [at(a0, b0), at(a1, b0), at(a1, b1), at(a0, b1)];
     // Anticlockwise, as the importer's outer rings.
-    if (ringArea(ring) < 0) ring.reverse();
-    return [...ring, ring[0]!];
+    if (ringArea(r) < 0) r.reverse();
+    return r;
   };
-  const ring = rect(0, 0, width, depth);
   // Toward the plot's path.
   const inner = at(0, 1),
     edge = at(0, 0);
   const facing = { x: edge.x - inner.x, y: edge.y - inner.y };
-  // A hedge along the path, most plots, with a gate a metre and a bit wide.
+  // A hedge along the path, most plots, with a gate a metre and a bit wide: in runs where the
+  // lawn reaches the path.
   const hedges: AllotmentPlot['hedges'] = [];
+  const hedgeRuns = (from: number, to: number, heightM: number) => {
+    let start: number | undefined;
+    for (let a = from; a <= to + 1e-9; a += 0.5) {
+      const ok = inLawn(Math.min(a, to), 0.3);
+      if (ok && start === undefined) start = a;
+      if ((!ok || a + 0.5 > to + 1e-9) && start !== undefined) {
+        const end = ok ? Math.min(a, to) : a - 0.5;
+        if (end - start >= 1) hedges.push({ from: at(start, 0.2), to: at(end, 0.2), heightM });
+        start = undefined;
+      }
+    }
+  };
   if (rng.next() < 0.75) {
     const heightM = rng.uniform(0.9, 1.7);
-    const gate = rng.uniform(1.2, width - 2.4);
-    hedges.push({ from: at(0.2, 0.2), to: at(gate, 0.2), heightM });
-    hedges.push({ from: at(gate + 1.2, 0.2), to: at(width - 0.2, 0.2), heightM });
+    const gate = rng.uniform(1.2, Math.max(1.2, width - 2.4));
+    hedgeRuns(0.2, gate, heightM);
+    hedgeRuns(gate + 1.2, width - 0.2, heightM);
   }
-  // The shed: a little behind the middle, to one side, unless a mapped building is the plot's.
+  // The shed: a little behind the middle, to one side, unless a mapped building is the plot's;
+  // on the other side if it does not fit, else none.
   const sheds: AllotmentShed[] = [];
   const shedW = rng.uniform(2.6, 4.6);
   const shedD = Math.min(rng.uniform(2.4, 4.4), allotmentSize.shedM2 / shedW);
-  const left = rng.next() < 0.5;
-  const shedA = left ? 1 + shedW / 2 : width - 1 - shedW / 2;
+  const porchM = rng.next() < 0.45 ? rng.uniform(1, 2) : 0;
   const shedB = depth * rng.uniform(0.42, 0.7);
-  const hasShed = !mappedShed && rng.next() < 0.93;
-  if (hasShed) {
-    const roof = weighted(rng, roofWeights);
+  const fits = (a: number, w: number, b: number, d: number) =>
+    [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ].every(([x, y]) => inLawn(a + (x! * w) / 2, b + (y! * d) / 2));
+  let left = rng.next() < 0.5;
+  const sideA = (onLeft: boolean, w: number) => (onLeft ? 1 + w / 2 : width - 1 - w / 2);
+  if (!fits(sideA(left, shedW), shedW, shedB - porchM / 2, shedD + porchM)) left = !left;
+  const shedA = sideA(left, shedW);
+  const hasShed =
+    !mappedShed && rng.next() < 0.93 && fits(shedA, shedW, shedB - porchM / 2, shedD + porchM);
+  const roof = weighted(rng, roofWeights);
+  const wallM = rng.uniform(2, 2.4),
+    roofM = rng.uniform(0.35, 0.9);
+  const walls = shedWalls[Math.floor(rng.next() * shedWalls.length)]!;
+  if (hasShed)
     sheds.push({
       pos: at(shedA, shedB),
       angle: axis,
       widthM: shedW,
       depthM: shedD,
-      wallM: rng.uniform(2, 2.4),
-      roofM: rng.uniform(0.35, 0.9),
-      walls: shedWalls[Math.floor(rng.next() * shedWalls.length)]!,
+      wallM,
+      roofM,
+      walls,
       roof: shedRoofs[roof]!,
       greenhouse: false,
-      porchM: rng.next() < 0.45 ? rng.uniform(1, 2) : 0,
+      porchM,
       facing,
     });
-  }
-  // Beds: in front of the shed and behind it, across the plot but for a lawn edge; some plots
-  // are mostly lawn.
+  // Beds: in front of the shed and behind it, across the plot but for a lawn edge, or on one side
+  // of it; some plots are mostly lawn. Cut by the lawn's edge.
   const beds: Vec2[][] = [];
+  const lawnM2 = Math.abs(ringArea(ring.slice(0, -1)));
   const share = rng.next() < 0.25 ? 0 : rng.uniform(0.1, 0.38);
-  const shedFrom = shedB - shedD / 2 - 1.2,
+  const shedFrom = shedB - shedD / 2 - porchM - 1.2,
     shedTo = shedB + shedD / 2 + 1.2;
   const bedAcross = (a0: number, a1: number, b0: number, b1: number) => {
     if (a1 - a0 < 1.5 || b1 - b0 < 1.2) return;
-    beds.push(rect(a0, b0, a1, b1));
+    const cut = booleanOpD(
+      ClipType.Intersection,
+      [rect(a0, b0, a1, b1)],
+      [ring.slice(0, -1)],
+      FillRule.NonZero,
+      2,
+    ) as Vec2[][];
+    for (const piece of cut) {
+      if (Math.abs(ringArea(piece)) < 3) continue;
+      if (ringArea(piece) < 0) piece.reverse();
+      beds.push([...piece, piece[0]!]);
+    }
   };
   if (share > 0) {
-    let want = share * width * depth;
+    let want = share * lawnM2;
     const runs: [number, number][] = [
       [1.8, shedFrom],
       [shedTo, depth - 1],
     ];
     for (const [from, to] of rng.next() < 0.5 ? runs : runs.reverse()) {
       if (want <= 0 || to - from < 1.5) continue;
-      // Across the plot, or on one side of it beside a strip of lawn.
       const half = rng.next() < 0.45;
-      const left = rng.next() < 0.5;
-      const a0 = half && !left ? width * rng.uniform(0.4, 0.55) : rng.uniform(0.6, 1.4),
-        a1 = half && left ? width * rng.uniform(0.45, 0.6) : width - rng.uniform(0.6, 1.4);
+      const onLeft = rng.next() < 0.5;
+      const a0 = half && !onLeft ? width * rng.uniform(0.4, 0.55) : rng.uniform(0.6, 1.4),
+        a1 = half && onLeft ? width * rng.uniform(0.45, 0.6) : width - rng.uniform(0.6, 1.4);
       const length = Math.min(to - from, want / (a1 - a0));
       // One bed, or two with a path between where it is long.
       if (length > 6) {
-        const half = (length - 0.6) / 2;
-        bedAcross(a0, a1, from, from + half);
-        bedAcross(a0, a1, from + half + 0.6, from + length);
+        const part = (length - 0.6) / 2;
+        bedAcross(a0, a1, from, from + part);
+        bedAcross(a0, a1, from + part + 0.6, from + length);
       } else bedAcross(a0, a1, from, from + length);
       want -= length * (a1 - a0);
     }
@@ -503,20 +560,21 @@ function plot(
   if (hasShed && rng.next() < 0.14) {
     const w = rng.uniform(2, 3),
       d = rng.uniform(2.5, 3.5);
-    const a = left ? width - 1 - w / 2 : 1 + w / 2;
-    sheds.push({
-      pos: at(a, shedB),
-      angle: axis,
-      widthM: w,
-      depthM: d,
-      wallM: 1.8,
-      roofM: 0.6,
-      walls: 0xdfe8e4,
-      roof: 0xdfe8e4,
-      greenhouse: true,
-      porchM: 0,
-      facing,
-    });
+    const a = sideA(!left, w);
+    if (fits(a, w, shedB, d))
+      sheds.push({
+        pos: at(a, shedB),
+        angle: axis,
+        widthM: w,
+        depthM: d,
+        wallM: 1.8,
+        roofM: 0.6,
+        walls: 0xdfe8e4,
+        roof: 0xdfe8e4,
+        greenhouse: true,
+        porchM: 0,
+        facing,
+      });
   }
   // Fruit trees on the lawn, clear of the shed and the beds; berry bushes along the sides.
   const onBed = (a: number, b: number, margin: number) =>
@@ -529,7 +587,7 @@ function plot(
       const p = at(a, b);
       return (
         Math.hypot(p.x - shed.pos.x, p.y - shed.pos.y) <
-        Math.max(shed.widthM, shed.depthM) / 2 + margin
+        Math.max(shed.widthM, shed.depthM + shed.porchM) / 2 + margin
       );
     });
   const trees: Vec2[] = [];
@@ -537,7 +595,7 @@ function plot(
   for (let tries = 0; trees.length < want && tries < 20; tries++) {
     const a = rng.uniform(1.8, width - 1.8),
       b = rng.uniform(2.5, depth - 1.8);
-    if (onBed(a, b, 0.5) || nearShed(a, b, 2)) continue;
+    if (!inLawn(a, b) || onBed(a, b, 0.5) || nearShed(a, b, 2)) continue;
     const p = at(a, b);
     if (trees.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 3.5)) continue;
     trees.push(p);
@@ -547,7 +605,7 @@ function plot(
   for (let i = 0; i < bushCount; i++) {
     const side = rng.next() < 0.5 ? 0.7 : width - 0.7;
     const b = rng.uniform(2, depth - 1);
-    if (nearShed(side, b, 0.8) || onBed(side, b, 0.2)) continue;
+    if (!inLawn(side, b) || nearShed(side, b, 0.8) || onBed(side, b, 0.2)) continue;
     bushes.push(at(side, b));
   }
   return { ring, beds, sheds, hedges, trees, bushes };

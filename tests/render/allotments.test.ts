@@ -116,7 +116,6 @@ test('mapped paths and buildings keep their place: no plot on a path, a mapped s
   });
   for (const plot of layout.plots)
     for (const p of plot.ring) expect(segmentDistance(p, path[0]!, path[1]!)).toBeGreaterThan(1);
-  expect(layout.plots.length).toBeLessThan(plain.plots.length);
   const mapped = layout.plots.find((plot) => pointInPolygon(middle, plot.ring));
   if (mapped) expect(mapped.sheds.filter((s) => !s.greenhouse)).toEqual([]);
   // A building larger than a shed (a club house) takes its plots' place.
@@ -144,4 +143,30 @@ test('the plots and beds are land cover areas drawn over the site, the same list
   // A place without allotments draws its own list.
   const none: ContextFeature[] = [];
   expect(withAllotmentAreas(none, { context: { features: none } })).toBe(none);
+});
+
+test('a strip between two paths is filled: its rows are fitted to it, its plots reach both paths', () => {
+  // A 60 m strip between paths along its long sides: two rows back to back, some 30 m deep.
+  const site = rotated(0.3, 240, 60);
+  const c = Math.cos(0.3),
+    s = Math.sin(0.3);
+  const along = (y: number) => [
+    { x: c * -130 - s * y, y: s * -130 + c * y },
+    { x: c * 130 - s * y, y: s * 130 + c * y },
+  ];
+  const layout = allotmentLayout([site], {
+    buildings: [],
+    lines: [
+      { line: along(-31), halfM: 1.2 },
+      { line: along(31), halfM: 1.2 },
+    ],
+  });
+  const plotted = layout.plots.reduce((sum, plot) => sum + area(plot.ring), 0);
+  expect(plotted / (240 * 60)).toBeGreaterThan(0.8);
+  // Every plot's hedge is on a path, the strip's edge.
+  for (const plot of layout.plots)
+    for (const hedge of plot.hedges) {
+      const v = -s * hedge.from.x + c * hedge.from.y;
+      expect(Math.abs(Math.abs(v) - 30)).toBeLessThan(1.5);
+    }
 });

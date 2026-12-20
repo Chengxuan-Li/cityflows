@@ -535,5 +535,12 @@ renderer lays the plots out by one rule (`src/render/allotments.ts`):
   - Sheds and hedges are instanced meshes in 3D, and the sheds are footprints on the 2D map.
   - The trees go through the vegetation generator.
 
-At Mühlentor's clipped part in the test place (2.9 ha), 49 plots. Across the test place's five
-sites, 89 plots, 92 sheds and greenhouses, and 126 hedge pieces.
+- **Rows fitted to each strip.** A fixed grid left bands of lawn along the paths wherever its
+  spacing did not match the strip between two paths. Each piece now takes as many rows as fit its
+  width across the paths, in pairs back to back, each between 12 and 32 m deep and as near 23.5 m
+  as it can. A plot the site's edge cuts is cut with it and kept if 110 m² and a third of it are
+  left; its shed, hedge, beds and trees keep inside what is left.
+
+Across the test place's five sites, 190 plots, 171 sheds and greenhouses, and 135 hedge pieces
+(the first, fixed grid had 89 plots). Heathrow's three sites have 298 plots and Zürich airport's
+four 108; laying them out takes about 0.1 s a place.
