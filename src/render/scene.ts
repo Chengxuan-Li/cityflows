@@ -1,3 +1,4 @@
+import { withAllotmentAreas } from './allotments';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import { markingThemes } from './style';
 import {
@@ -352,7 +353,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let lots: ReturnType<typeof drawLots> | undefined;
   // TASK-166: the canvas, land use, buildings, lots, place tints and paving follow the appearance.
   let palette = mapPalettes.light;
-  let contextFeatures: ContextFeature[] = [];
+  let contextFeatures: readonly ContextFeature[] = [];
   let airsidePaint: Graphics | undefined;
   let hillshade: ReturnType<typeof drawHillshade> | undefined;
   let contextCount = 0;
@@ -1010,12 +1011,13 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       for (const child of night.signals.removeChildren()) child.destroy();
       vegetation = drawVegetation([]);
       furniture = [];
-      contextFeatures = features;
+      // An allotment site's plots, beds and sheds (allotments.ts) are drawn over it, not counted.
+      contextFeatures = source ? withAllotmentAreas(features, source, true) : features;
       const airport = source?.airport;
       const airside = airport ? airsideAreas(airport) : [];
       airsidePaint = undefined;
       canvas.dataset.airsideAreas = String(airside.length);
-      surroundings = drawContext(features, palette, !!airport);
+      surroundings = drawContext(contextFeatures, palette, !!airport);
       contextCount = features.length;
       map.addChild(surroundings.container);
       if (import.meta.env.MODE === 'test')

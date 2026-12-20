@@ -502,3 +502,38 @@ Elsewhere: vineyard, flowerbed, greenfield, animal keeping, dune, beach, shingle
 | --- | ---: | ---: |
 | barrier=hedge | 83 | 16.2 |
 | natural=tree_row | 37 | 1.3 |
+
+## Owner, 20 Dec: allotment plots
+
+Owner, with a picture of the Kleingärtnerverein Mühlentor in Lübeck: allotments should read as
+allotments, not as a park. OSM maps a site's outline and seldom more: in the bundled places and the
+test place no plot is tagged, and a site holds at most a few footways and 0 to 4 buildings. So the
+renderer lays the plots out by one rule (`src/render/allotments.ts`):
+
+- **Pieces and orientation.** The site is cut along the mapped paths, roads and water that cross it
+  (owner: the plots follow the network inside the site). Each piece takes the direction of the paths
+  beside it, or its own long axis where less than 20 m of path runs beside it.
+- **Blocks and plots.** Blocks of two rows back to back, with a 3 m path between blocks and a
+  2.5 m cross path every seven plots. Plots are 11 to 15 m wide and 21 to 26 m deep, about 300 m².
+  Sixteen offsets of the grid are tried and the fullest is kept, then rows of the others, and of
+  shallower plots, where they fit in what it leaves.
+- **A plot.**
+  - A hedge along its path with a gate, on three plots in four.
+  - A shed of at most 20 m² (the Bundeskleingartengesetz's 24 m² with its porch), under a gable
+    roof, with a covered porch on about half. Felt greys are the commonest roofs, then red tile,
+    green, pale and a blue tarp.
+  - Now and then a greenhouse.
+  - Vegetable beds on 10 to 38 % of the plot, across it or on one side.
+  - One to five fruit trees and some berry bushes.
+- **Mapped buildings.** A plot a mapped path, road or water crosses is left out. A mapped building
+  under 40 m² in a plot is its shed. A larger one (a club house) takes its plots' place.
+- **How it is drawn.**
+  - The plots and beds are land cover areas of their own over the site (`allotments:plot`,
+    `allotments:bed`). The 2D map and the 3D ground draw them with their textures, weather and the
+    drawn styles.
+  - Beds grow vegetable heads near the camera, as the fields grow crops.
+  - Sheds and hedges are instanced meshes in 3D, and the sheds are footprints on the 2D map.
+  - The trees go through the vegetation generator.
+
+At Mühlentor's clipped part in the test place (2.9 ha), 49 plots. Across the test place's five
+sites, 89 plots, 92 sheds and greenhouses, and 126 hedge pieces.

@@ -1,3 +1,4 @@
+import { withAllotmentAreas } from '../render/allotments';
 import { BufferGeometry, Color, Float32BufferAttribute, ShapeUtils, Vector2 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, Floats, mergeVertices, type Sink, valuesOf } from './buffers';
@@ -387,8 +388,11 @@ export function buildMapContext(
   palette: MapPalette,
 ) {
   const context = buildContext(
-    liftCanopies(city, source, heights, source.context?.features ?? []).filter(
-      (f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'),
+    withAllotmentAreas(
+      liftCanopies(city, source, heights, source.context?.features ?? []).filter(
+        (f) => !city.rail || (f.class !== 'rail' && f.class !== 'tram'),
+      ),
+      source,
     ),
     heights.terrain,
     !omitContextGround,

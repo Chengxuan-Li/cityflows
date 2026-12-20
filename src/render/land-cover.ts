@@ -376,12 +376,18 @@ export const landCoverTypes: Record<string, LandCoverType> = {
       plant: { ...shrub([0.8, 2.5], [0.8, 1.4], 0.4), source: 'orchard' },
     },
   }),
-  allotments: lawn(0xdbe8c8, 0x8b9a5a, {
+  // Allotments (src/render/allotments.ts): the site is its grass paths, a little worn; its plots'
+  // lawns and beds are areas of their own over it, and its trees stand in the plots.
+  allotments: lawn(0xd9e3c3, 0x91a468),
+  'allotments:plot': lawn(0xcde2b8, 0x7c9c50, { layer: 2 }),
+  'allotments:bed': entry({
+    light: 0xd8c6a8,
+    model: 0x8c7356,
     pattern: 'rows',
-    accent: 0xd9cdb2,
-    periodM: 1.2,
-    contrast: 0.45,
-    cover: { kind: 'scatter', m2: 150, plant: fruit([3, 5], [2.5, 3.5]) },
+    accent: 0xa9c486,
+    periodM: 0.7,
+    contrast: 0.6,
+    layer: 2,
   }),
   cemetery: lawn(0xd2e3cb, 0x7c9a55, {
     cover: {
@@ -644,6 +650,8 @@ const coverCategories = new Map<string, CoverCategory>([
     'playground',
     'flowerbed',
     'allotments',
+    'allotments:plot',
+    'allotments:bed',
     'cemetery',
     'golf_course',
     'golf:fairway',
@@ -658,6 +666,7 @@ const coverCategories = new Map<string, CoverCategory>([
 /** The weather of the kinds that differ from their category's. */
 const kindWeathers: Record<string, CoverWeather> = {
   'farmland:ploughed': weathers.ploughed,
+  'allotments:bed': weathers.sown,
   heath: weathers.clumps,
   scrub: weathers.clumps,
   'wetland:reedbed': { ...weathers.clumps, sheen: 0.4 },
@@ -756,7 +765,6 @@ const groveShares: Readonly<Record<string, number>> = {
   park: 1,
   garden: 1,
   cemetery: 1,
-  allotments: 1,
   meadow: 0.2,
   grassland: 0.2,
   grass: 0.04,
@@ -767,7 +775,6 @@ const lawns = ['grass', 'village_green', 'recreation_ground'];
 const shrubbed = [
   'park',
   'garden',
-  'allotments',
   'cemetery',
   'playground',
   'scrub',

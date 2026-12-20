@@ -24,7 +24,7 @@ import { BoxGrid } from '../geo/box-grid';
 // tramlines' wheel tracks left bare. They shrink into the field's texture toward the edge of their
 // circle; under snow there are none (the scene hides them).
 
-type Features = NonNullable<City['context']>['features'];
+type Features = readonly NonNullable<City['context']>['features'][number][];
 type Area = Extract<Features[number], { kind: 'area' }>;
 interface P {
   x: number;
@@ -88,6 +88,16 @@ export const crops: Record<string, Crop> = {
       spring: { shape: 'head', colour: 0x8fb55a, heightM: 0.18 },
       summer: { shape: 'head', colour: 0x6f9a4a, heightM: 0.3 },
       autumn: { shape: 'head', colour: 0x5f8a52, heightM: 0.3 },
+    },
+  },
+  // An allotment's vegetable beds (src/render/allotments.ts): heads on the texture's green rows.
+  'allotments:bed': {
+    rows: 1,
+    alongM: 0.4,
+    season: {
+      spring: { shape: 'head', colour: 0x8fb55a, heightM: 0.16 },
+      summer: { shape: 'head', colour: 0x6f9a4a, heightM: 0.32 },
+      autumn: { shape: 'head', colour: 0x6a8a4c, heightM: 0.26 },
     },
   },
   'farmland:young': {

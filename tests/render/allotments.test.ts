@@ -1,0 +1,147 @@
+import { expect, test } from 'vitest';
+import { pointInPolygon, segmentDistance } from '../../src/geo/polyline';
+import type { Vec2 } from '../../src/geo/vec2';
+import {
+  allotmentLayout,
+  allotmentLayouts,
+  allotmentSize,
+  withAllotmentAreas,
+} from '../../src/render/allotments';
+import { landCoverOf } from '../../src/render/land-cover';
+import type { ContextFeature } from '../../src/schema';
+
+/** A `w` by `h` m rectangle about the origin, turned `angle`, closed and anticlockwise. */
+const rotated = (angle: number, w: number, h: number): Vec2[] => {
+  const c = Math.cos(angle),
+    s = Math.sin(angle);
+  const ring = [
+    [-w / 2, -h / 2],
+    [w / 2, -h / 2],
+    [w / 2, h / 2],
+    [-w / 2, h / 2],
+    [-w / 2, -h / 2],
+  ].map(([x, y]) => ({ x: c * x! - s * y!, y: s * x! + c * y! }));
+  return ring;
+};
+const area = (ring: readonly Vec2[]) => {
+  let sum = 0;
+  for (let i = 0; i + 1 < ring.length; i++)
+    sum += ring[i]!.x * ring[i + 1]!.y - ring[i + 1]!.x * ring[i]!.y;
+  return sum / 2;
+};
+const centre = (ring: readonly Vec2[]) => {
+  const n = ring.length - 1;
+  let x = 0,
+    y = 0;
+  for (let i = 0; i < n; i++) {
+    x += ring[i]!.x;
+    y += ring[i]!.y;
+  }
+  return { x: x / n, y: y / n };
+};
+
+test('a site is laid out in plots of some 300 m², each inside it and apart from the others', () => {
+  const site = rotated(0.6, 220, 130);
+  const layout = allotmentLayout([site]);
+  // Blocks of two rows across 130 m, some 15 plots a row along 220 m.
+  expect(layout.plots.length).toBeGreaterThan(40);
+  expect(layout.plots.length).toBeLessThan(110);
+  for (const plot of layout.plots) {
+    const m2 = area(plot.ring);
+    expect(m2).toBeGreaterThan(140);
+    expect(m2).toBeLessThan(420);
+    for (const p of plot.ring) expect(pointInPolygon(p, site, 1e-3)).toBe(true);
+  }
+  // No plot's middle in another's lawn.
+  for (const [i, a] of layout.plots.entries())
+    for (const [j, b] of layout.plots.entries())
+      if (i !== j) expect(pointInPolygon(centre(a.ring), b.ring)).toBe(false);
+  // The rows run along the site's long side.
+  expect(layout.axis).toBeCloseTo(0.6, 2);
+});
+
+test("a plot's shed, beds and trees stand in its lawn; the shed keeps to the law's size", () => {
+  const layout = allotmentLayout([rotated(-0.3, 180, 110)]);
+  let sheds = 0,
+    beds = 0,
+    trees = 0;
+  for (const plot of layout.plots) {
+    for (const shed of plot.sheds) {
+      if (shed.greenhouse) continue;
+      sheds++;
+      expect(shed.widthM * shed.depthM).toBeLessThanOrEqual(allotmentSize.shedM2 + 1e-9);
+      expect(pointInPolygon(shed.pos, plot.ring)).toBe(true);
+    }
+    for (const bed of plot.beds) {
+      beds++;
+      for (const p of bed) expect(pointInPolygon(p, plot.ring, 1e-3)).toBe(true);
+      // Clear of the shed.
+      for (const shed of plot.sheds) expect(pointInPolygon(shed.pos, bed)).toBe(false);
+    }
+    for (const tree of plot.trees) {
+      trees++;
+      expect(pointInPolygon(tree, plot.ring)).toBe(true);
+    }
+  }
+  // Nearly every plot has a shed, most beds, and there are trees.
+  expect(sheds).toBeGreaterThan(layout.plots.length * 0.8);
+  expect(beds).toBeGreaterThan(layout.plots.length * 0.6);
+  expect(trees).toBeGreaterThan(layout.plots.length * 0.8);
+});
+
+test('the layout is the same every time for a site, and differs between sites', () => {
+  const site = rotated(0.2, 160, 90);
+  expect(allotmentLayout([site])).toEqual(allotmentLayout([site]));
+  const other = site.map((p) => ({ x: p.x + 7, y: p.y }));
+  const shift = (ring: Vec2[]) => ring.map((p) => ({ x: p.x - 7, y: p.y }));
+  expect(allotmentLayout([other]).plots.map((p) => shift(p.ring))).not.toEqual(
+    allotmentLayout([site]).plots.map((p) => p.ring),
+  );
+});
+
+test('mapped paths and buildings keep their place: no plot on a path, a mapped shed stands for its plot', () => {
+  const site = rotated(0, 200, 110);
+  const path = [
+    { x: -100, y: 5 },
+    { x: 100, y: -5 },
+  ];
+  const plain = allotmentLayout([site]);
+  // A small building in the middle of one plot of the plain layout.
+  const target = plain.plots[Math.floor(plain.plots.length / 2)]!;
+  const middle = centre(target.ring);
+  const shed = rotated(0, 3, 3).map((p) => ({ x: p.x + middle.x, y: p.y + middle.y }));
+  const layout = allotmentLayout([site], {
+    buildings: [shed],
+    lines: [{ line: path, halfM: 1.2 }],
+  });
+  for (const plot of layout.plots)
+    for (const p of plot.ring) expect(segmentDistance(p, path[0]!, path[1]!)).toBeGreaterThan(1);
+  expect(layout.plots.length).toBeLessThan(plain.plots.length);
+  const mapped = layout.plots.find((plot) => pointInPolygon(middle, plot.ring));
+  if (mapped) expect(mapped.sheds.filter((s) => !s.greenhouse)).toEqual([]);
+  // A building larger than a shed (a club house) takes its plots' place.
+  const club = rotated(0, 14, 10).map((p) => ({ x: p.x + middle.x, y: p.y + middle.y }));
+  const withClub = allotmentLayout([site], { buildings: [club], lines: [] });
+  expect(withClub.plots.some((plot) => pointInPolygon(middle, plot.ring))).toBe(false);
+});
+
+test('the plots and beds are land cover areas drawn over the site, the same list each time', () => {
+  const site: ContextFeature = {
+    kind: 'area',
+    class: 'green',
+    sub: 'allotments',
+    rings: [rotated(0.4, 150, 80)],
+  };
+  const features: ContextFeature[] = [site];
+  const source = { context: { features } };
+  const drawn = withAllotmentAreas(features, source);
+  expect(drawn).toBe(withAllotmentAreas(features, source));
+  const keys = drawn.slice(1).map((f) => (f.kind === 'area' ? landCoverOf(f)?.key : undefined));
+  const plots = keys.filter((k) => k === 'allotments:plot').length;
+  expect(plots).toBe(allotmentLayouts(source).get(site as never)!.plots.length);
+  expect(keys.filter((k) => k === 'allotments:bed').length).toBeGreaterThan(plots / 2);
+  expect(keys.every((k) => k === 'allotments:plot' || k === 'allotments:bed')).toBe(true);
+  // A place without allotments draws its own list.
+  const none: ContextFeature[] = [];
+  expect(withAllotmentAreas(none, { context: { features: none } })).toBe(none);
+});

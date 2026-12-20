@@ -40,6 +40,9 @@ export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
 export function edgeSide(feature: ContextFeature): EdgeSide {
   if (feature.class === 'water' || feature.class === 'waterway') return 'water';
   if (feature.kind !== 'area') return 'built';
+  // An allotment plot's lawn and beds (src/render/allotments.ts) meet the paths and each other
+  // crisply: the gaps between plots are a hedge's width.
+  if (feature.sub?.startsWith('allotments:')) return 'built';
   return landCoverOf(feature)?.type.category ?? 'built';
 }
 

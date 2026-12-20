@@ -14,7 +14,7 @@ export const landCoverSamplerKeys = [
   ...['wetland:marsh', 'wetland:reedbed', 'wetland:swamp', 'wetland:bog', 'wetland:wet_meadow'],
   ...['golf_course', 'golf:rough', 'golf:fairway', 'golf:tee', 'golf:green', 'golf:bunker'],
   ...['farmyard', 'greenhouse_horticulture', 'brownfield', 'quarry', 'landfill', 'beach', 'sand'],
-  ...['shingle', 'dune', 'mud', 'rock'],
+  ...['shingle', 'dune', 'mud', 'rock', 'allotments:plot', 'allotments:bed'],
 ];
 /** Bare and hard kinds are land use; the rest green (src/importers/osm/land-cover.ts). */
 const bare = new Set([
