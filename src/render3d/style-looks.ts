@@ -14,7 +14,8 @@ import { surfaceCall, surfaceKinds, type SurfaceKind } from './wet-snow';
 //
 // A new style: an id in `MapStyle`, an entry in `looks`, a label in the Visual quality panel.
 
-export type DrawnStyle = Exclude<MapStyle, 'standard'>;
+/** The drawn styles, and the white model Standard draws in while All white is on. */
+export type DrawnStyle = Exclude<MapStyle, 'standard'> | 'white';
 
 export const element = {
   other: 1,
@@ -63,6 +64,12 @@ export interface Part {
   /** TASK-524: the surface kind its material weathers as (wet-snow.ts), for an element that is not
    * a surface itself (shrubs of the greenery, props). */
   weather?: SurfaceKind;
+  /** Plan v2 step 7: a data overlay (overlays.ts): its vertex colour is its base colour, which the
+   * style then shades as its element. */
+  overlay?: boolean;
+  /** Owner, 2026-12-19: a building's part that is not a building element (its rooftop props,
+   * balconies, doors), coloured by the building use overlay with the buildings. */
+  tinted?: boolean;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -132,8 +139,6 @@ export interface Look {
   };
   /** Street lamps: the pools' size and brightness and the halos' brightness, over the map's. */
   lamps?: { poolScale: number; poolGlow: number; haloGlow: number };
-  /** The face the 3D labels are set in; the app's sans when unset. */
-  labels?: 'sans' | 'serif';
   /** Scene extras while the style is shown (docs/decisions/2026-12-09-model-city-style.md). */
   extras?: {
     /** Roof props (rooftops.ts). */
@@ -187,6 +192,15 @@ uniform float styleHdr;
 // The model city's building colours (the viewer's): saturation times styleBuildingSat, hue turned
 // by styleBuildingHue radians about the grey axis, at the same luminance.
 uniform float styleBuildingSat, styleBuildingHue;
+// Plan v2 step 6: 1 while the city draws all white (whiteTone), in whichever style.
+uniform float styleWhite;
+// Plan v2 step 7: the buildings' uses from above (overlays.ts buildingUseMap), one byte a cell,
+// over styleUseBox (the first cell's world x and z, then one over the map's width and depth in
+// metres), its cell styleUseCell metres; styleUses the colours by use, styleUseOn whether shown.
+uniform sampler2D styleUseMap;
+uniform vec4 styleUseBox;
+uniform float styleUseCell, styleUseOn;
+uniform vec3 styleUses[8];
 vec3 cfHueSat(vec3 c, float sat, float hue) {
   float y = dot(c, vec3(0.299, 0.587, 0.114));
   vec2 iq = vec2(dot(c, vec3(0.596, -0.274, -0.322)), dot(c, vec3(0.211, -0.523, 0.312)));
@@ -2204,6 +2218,64 @@ export const looks: Record<DrawnStyle, Look> = {
       duskSky: true,
     },
   },
+  // Plan v2 step 6 (owner, 2026-12-19): the white model, an untextured architect's massing model
+  // for the data overlays to colour. Everything but the moving things is white or very light
+  // grey, the water too; form reads from soft sun and sky shading, ambient occlusion and a light
+  // outline (docs/decisions/2026-12-08-map-styles.md).
+  white: {
+    palette: {
+      ground: 0xf1f1ee,
+      grass: 0xeceee8,
+      water: 0xfafbfc,
+      road: 0xdedfdc,
+      walk: 0xe8e8e5,
+      marking: 0xffffff,
+      deck: 0xe4e4e1,
+      buildings: [0xfbfbf9, 0xfbfbf9, 0xf8f8f6, 0xfbfbf9, 0xf6f6f4, 0xfbfbf9],
+      window: 0xeeeeec,
+      tree: 0xe9ebe5,
+      horizon: 0xf6f7f8,
+      zenith: 0xe4e9ee,
+      ink: 0x5a626d,
+      inkNight: 0x0b1220,
+    },
+    base: {
+      // No place tints and no foliage colour: the model is one material.
+      place: (p) => `base = ${vec(p.ground)};`,
+      tree: (p) => `base = ${vec(p.tree)};`,
+      surroundings: (p, part) =>
+        `${snap(part)} base = mix(${vec(p.ground)}, ${vec(p.water)}, sBlue);`,
+    },
+    shade: () => `${whiteLight} col = whiteCol;`,
+    night: blueNight,
+    emissive: 1.0,
+    stations: 'furniture',
+    lots: 'walk',
+    // The model city's geometry (owner, 2026-12-19): its smooth facades, guessed roofs, roof props,
+    // puffy crowns, groves, shrubs, ground cover and pitches, all drawn white. No rooftop signs.
+    smoothFacades: true,
+    extras: {
+      roofs: true,
+      signs: false,
+      plants: true,
+      crowns: true,
+      guessedRoofs: true,
+      pitches: true,
+      groundCover: true,
+      groves: true,
+    },
+    frame: {
+      outline: 0.35,
+      haze: false,
+      drawn: false,
+      nightSky: 0x141f3d,
+      glowFloor: () => 0.32,
+      night: plainNight,
+      flip: (night) => night,
+      occlusion: true,
+      softShade: true,
+    },
+  },
   // Brick, tile, soft lumpy trees, a warm low sun and a carpet of lights at night
   // (docs/decisions/2026-12-09-model-city-style.md).
   model: {
@@ -2306,7 +2378,6 @@ export const looks: Record<DrawnStyle, Look> = {
     lots: 'road',
     smoothFacades: true,
     seeded: true,
-    labels: 'serif',
     lamps: { poolScale: 1.3, poolGlow: 1.2, haloGlow: 1.4 },
     extras: {
       roofs: true,
@@ -2454,10 +2525,55 @@ function surfaceWeather(style: DrawnStyle, e: Element, other?: SurfaceKind) {
   return { before, after };
 }
 
+/** Plan v2 step 6 (owner, 2026-12-19): All white, a switch over every style rather than a style
+ * of its own. Each element's base colour goes to its tone here, before the style shades it, so
+ * each style keeps its own light, outlines and frame; vehicles, people and aircraft keep theirs.
+ * The tones are the white model's (`looks.white`), which Standard draws in while it is on. */
+export const whiteTone: Partial<Record<Element, number>> = {
+  other: 0xf4f4f2,
+  ground: 0xf1f1ee,
+  surroundings: 0xf1f1ee,
+  place: 0xf1f1ee,
+  road: 0xdedfdc,
+  airside: 0xdedfdc,
+  walk: 0xe8e8e5,
+  marking: 0xffffff,
+  deck: 0xe4e4e1,
+  rail: 0xe4e4e1,
+  building: 0xfbfbf9,
+  tree: 0xe9ebe5,
+  furniture: 0xeeeeec,
+  water: 0xfafbfc,
+};
+
+/** The white model's light (owner, 2026-12-19): an architectural model's, the same in every style
+ * while All white is on, so the colours on it (the data overlays) read alike. A sky light, cooler
+ * and dimmer on the faces turned from it, and a warm sun by the face's angle to it: roofs in the sun
+ * near full, walls in the sun a little under, walls in shade a cool grey near two thirds. It sets
+ * `whiteCol` from `base`. */
+const whiteLight = `float whiteSun = shade * max(ndl, 0.0);
+    vec3 whiteSky = mix(vec3(0.50, 0.54, 0.61), vec3(0.66, 0.69, 0.74), 0.5 + 0.5 * sw.y);
+    vec3 whiteCol = base * (whiteSky + vec3(0.50, 0.47, 0.42) * whiteSun);`;
+
+/** The building use overlay (owner, 2026-12-19): a building, with its roofs, props and facades as
+ * the style builds them, takes the colour of its use from the map under it, read a cell and a half
+ * inside a wall (a wall shared by two buildings, or one on the map's cell edge, then takes its own
+ * building's). An untagged building, and anything off the map, keeps its own. */
+const useTint = `if (styleUseOn > 0.5) {
+      vec2 at = (wp.xz - normalize(sw.xz + 1e-5) * (1.0 - abs(sw.y)) * styleUseCell * 1.5 - styleUseBox.xy) * styleUseBox.zw;
+      if (all(greaterThanEqual(at, vec2(0.0))) && all(lessThan(at, vec2(1.0)))) {
+        int use = int(texture2D(styleUseMap, at).r * 255.0 + 0.5);
+        if (use > 0 && use < 8) base = styleUses[use];
+      }
+    }`;
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
-export function fragmentTail(style: DrawnStyle, part: Part) {
+export function fragmentTail(style: DrawnStyle, given: Part) {
   const look = looks[style];
   const p = look.palette;
+  // Plan v2 step 7: an overlay takes the style's plain shading (its element's own code may read
+  // what only the model's own meshes carry, such as the facades), and writes its element.
+  const part: Part = given.overlay ? { ...given, e: 'other' } : given;
   const { e, lambert } = part;
   const base = (look.base[e] ?? sharedBase[e])?.(p, part) ?? '';
   // The diorama's buildings draw their own lit windows; the rest add the material's glow back.
@@ -2496,10 +2612,14 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     vec3 col;
     ${
       water
-        ? water(p, part)
+        ? `${water(p, part)}
+    col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
         : `${base}
+    ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
+    ${lambert && !part.overlay && (e === 'building' || part.tinted) ? useTint : ''}
     ${weather?.before ?? ''}
     ${look.shade(p, part)}
+    ${style === 'white' ? '' : `{ ${whiteLight} col = mix(col, whiteCol, styleWhite); }`}
     ${look.night(p, part)}
     ${
       e === 'building' && look.flood
@@ -2517,7 +2637,7 @@ export function fragmentTail(style: DrawnStyle, part: Part) {
     // take (a mix past 1) pushes a vivid colour's weakest channel below zero, and the focal blur
     // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
     // over the gather, which drew vehicles near the camera black.
-    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[e] / 16).toFixed(4)}));
+    gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[given.e] / 16).toFixed(4)}));
   }
 }`;
 }

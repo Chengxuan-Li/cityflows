@@ -39,7 +39,7 @@
 }
 
 /* Arimo (OFL-1.1), bundled from @fontsource/arimo: Latin and Latin Extended, regular and bold. The
-   map draws its labels in it (src/render), so it stays loaded although the interface uses Geist. */
+   map's signs and name boards are drawn in it (src/render, src/render3d); its labels in a serif. */
 @font-face {
   font-family: Arimo;
   font-style: normal;
@@ -3394,6 +3394,159 @@ a.menu-item:hover {
   font: 600 10.5px var(--font-mono);
   letter-spacing: 0.12em;
   text-transform: uppercase;
+}
+
+/* Plan v2 step 5: the 3D view's callouts, map chips held over their places on thin leaders. The
+   layer passes the pointer through to the map; only the chips take it. Sizes are set by
+   src/render/callout-layout.ts, so its boxes and these chips agree. */
+.map-callouts {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* Plan v2 step 7: the parking overlay's TAKEN/TOTAL chips, centred on their garages and lots. */
+.map-parking-chips {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-parking-chip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: stretch;
+  margin: -9px 0 0 0;
+  height: 18px;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 9.5px/16px var(--font-mono);
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  translate: -50% 0;
+}
+
+.map-parking-chip[hidden] {
+  display: none;
+}
+
+/* The P on a ground as full as the facility: green when empty, through amber, red when full. */
+.map-parking-icon {
+  width: 16px;
+  color: #fff;
+  font: 700 10px/16px var(--font-sans);
+  text-align: center;
+  text-shadow: 0 0 2px rgb(0 0 0 / 35%);
+}
+
+.map-parking-count {
+  padding: 0 5px;
+}
+
+/* Plan v2 step 7: the key to the overlays that are on, beside the map's notices. */
+.overlay-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-secondary);
+  background: var(--ui-scrim);
+  font: 500 10.5px/1.35 var(--font-sans);
+}
+
+.overlay-legend h3 {
+  margin: 0 0 4px;
+  color: var(--ui-text-primary);
+  font: 600 9.5px/1.2 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.overlay-legend ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.overlay-legend li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.overlay-swatch {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.map-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+}
+
+.map-callout-dot {
+  position: absolute;
+  left: -2.5px;
+  top: -2.5px;
+  width: 5px;
+  height: 5px;
+  background: var(--ui-text-primary);
+  box-shadow: 0 0 0 1px var(--ui-scrim);
+}
+
+.map-callout-leader {
+  position: absolute;
+  left: -0.5px;
+  width: 1px;
+  background: var(--ui-text-secondary);
+}
+
+.map-callout-chip {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0 4px;
+  border: 1px solid var(--ui-border-subtle);
+  border-radius: 0;
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 10px/1 var(--font-mono);
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.map-callout[data-kind='station'] .map-callout-chip,
+.map-callout[data-kind='airport'] .map-callout-chip {
+  color: var(--ui-accent);
+}
+
+.map-callout-chip:hover,
+.map-callout-chip:focus-visible {
+  border-color: var(--ui-accent);
+  color: var(--ui-accent);
+  outline: none;
 }
 
 /* The floating panel at the map's right, and the details panel's head. */

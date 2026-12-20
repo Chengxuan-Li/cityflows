@@ -514,6 +514,10 @@ The look is a model city: solid, warm, readable from a few kilometres up, and st
 
 ### Labels
 
+- Superseded (owner, 2026-12-19): every style sets its labels alike, in Cormorant Garamond italic 500 (the
+  wiki-ui-alignment serif, bundled with the site) with letter spacing (0.12 em) and the interface's text
+  and accent colours (`src/render/labels.ts`, `src/render/style.ts`). In 3D they lie flat on the ground,
+  sized in metres by their objects (`src/render3d/labels.ts`). The notes below record the first version.
 - With the model style shown, labels use a serif stack: `Georgia, "Times New Roman", "Liberation Serif",
   "DejaVu Serif", serif`, set lighter than the sans (bold for stations, semibold for places, regular for streets).
 - Italic water names are left for later: the label layer has no water label kind today.

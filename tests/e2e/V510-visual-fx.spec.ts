@@ -72,7 +72,7 @@ test('V510 tone mapping, sky, haze and focal blur change the 3D view, and Low st
     await toggleLayers(page);
     await page
       .getByRole('region', { name: 'Map layers' })
-      .getByLabel('Labels', { exact: true })
+      .getByRole('switch', { name: 'All labels layers' })
       .setChecked(on);
     await toggleLayers(page);
     await look(page);

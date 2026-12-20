@@ -279,9 +279,15 @@ function BuildingLab() {
   useEffect(() => setLight(settings.light), [settings.light]);
   useEffect(
     () =>
-      useAppStore
-        .getState()
-        .setLayers({ labels: false, trees: settings.trees, streetTrees: settings.trees }),
+      useAppStore.getState().setLayers({
+        roadNames: false,
+        placeNames: false,
+        stopNames: false,
+        stationNames: false,
+        callouts: false,
+        trees: settings.trees,
+        streetTrees: settings.trees,
+      }),
     [settings.trees],
   );
   useEffect(() => {

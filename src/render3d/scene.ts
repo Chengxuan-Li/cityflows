@@ -71,11 +71,13 @@ import {
   foliageSeason,
   lampColors,
   lightPlace,
-  type MapStyle,
+  drawnStyle,
+  type DrawnMapStyle,
   type Season,
   lightKey,
   mixWeights,
   platformLights,
+  litBy,
   sceneLight,
   type VisualSettings,
 } from '../render/lighting';
@@ -122,6 +124,13 @@ import { trainTimetable } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
+import { boundaryLine } from './boundary';
+import { Overlays3D } from './overlays';
+
+/** A callout's flight: its length, and the zoom it ends at least at (pixels per metre). */
+const flightMs = 900;
+const flightZoom = 1.2;
+import type { LabelLayers } from '../render/labels';
 import type { DebugSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
@@ -174,7 +183,7 @@ import { greeneryParts, type greenery } from './greenery';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
-function styleExtras(style: MapStyle) {
+function styleExtras(style: DrawnMapStyle) {
   const extras = style === 'standard' ? undefined : looks[style].extras;
   return !!extras && (extras.roofs || extras.plants);
 }
@@ -253,6 +262,17 @@ export class Scene3D {
   /** Road trenches and portals, and every tunnel's mouth. */
   private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
+  /** Plan v2 step 7: the data overlays drawn in the scene. */
+  private readonly overlays = new Overlays3D();
+  /** The garages and lots of the shown city, for the parking overlay's counts. */
+  parkingSpots: readonly { idx: number; x: number; y: number; h: number; capacity: number }[] = [];
+  /** Plan v2 step 4: the dashed edge of a polygon import. */
+  private boundary: ReturnType<typeof boundaryLine> | undefined;
+  private boundaryVisible = true;
+  /** Plan v2 step 5: the camera's eased flight to a callout's place, while it lasts. */
+  private flight:
+    | { from: ReturnType<Scene3D['getView']>; to: ReturnType<Scene3D['getView']>; startMs: number }
+    | undefined;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
@@ -432,7 +452,7 @@ export class Scene3D {
         waterPlants: ReturnType<typeof buildWaterPlants> | undefined;
         centre: Vec2;
         season: string;
-        style: MapStyle;
+        style: DrawnMapStyle;
         /** The tree look the groves were built in. */
         treeLook: string;
       }
@@ -468,6 +488,7 @@ export class Scene3D {
       this.walkers.mesh,
       this.selection,
       this.labels.group,
+      this.overlays.group,
       this.skyDome.mesh,
       this.clouds.group,
       this.precipitation.mesh,
@@ -483,6 +504,8 @@ export class Scene3D {
     reflect(this.sky, this.sun);
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
+    // A gesture takes the camera back from a callout's flight.
+    this.controls.addEventListener('start', () => (this.flight = undefined));
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
     this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;
@@ -657,6 +680,17 @@ export class Scene3D {
     this.content.add(this.catenary.group);
     this.setRail(this.railVisible);
     this.parking = new Parking3D(city, (p) => terrain.groundAt(p.x, p.y));
+    // Plan v2 step 7: the garages and lots the parking overlay counts, largest first.
+    this.parkingSpots = city.parking
+      .filter((f) => f.kind !== 'roadside' && f.capacity > 0)
+      .sort((a, b) => b.capacity - a.capacity || a.idx - b.idx)
+      .map((f) => ({
+        idx: f.idx,
+        x: f.centroid.x,
+        y: f.centroid.y,
+        h: terrain.groundAt(f.centroid.x, f.centroid.y) + 2,
+        capacity: f.capacity,
+      }));
     this.parking.group.visible = this.parkingVisible;
     this.parking.setCounts(this.parkingCounts);
     this.content.add(this.parking.group);
@@ -966,6 +1000,13 @@ export class Scene3D {
     }
     this.ground.receiveShadow = true;
     this.content.add(this.ground);
+    this.boundary = ring
+      ? boundaryLine(ring, (x, y) => terrain.groundAt(x, y), this.palette.label.street)
+      : undefined;
+    if (this.boundary) {
+      this.boundary.visible = this.boundaryVisible;
+      this.content.add(this.boundary);
+    }
     if (grid) {
       const surface = this.ground.geometry.clone().translate(0, 0.015, 0);
       this.terrainGround = buildTerrainGround(
@@ -981,6 +1022,8 @@ export class Scene3D {
     yield cityParts[11]!;
     this.setBelowGround(this.belowGround);
     this.labels.setCity(city, source, geometry.heights);
+    this.overlays.setCity(city, source, geometry.heights);
+    this.updateOverlayDataset();
     this.updateLabelDataset();
     this.signalCity = city;
     this.signalCount = 0;
@@ -1088,11 +1131,19 @@ export class Scene3D {
     this.aircraft?.setQuality(c.aircraft, this.visual.dropLines);
   }
 
+  /** The scene's light: the settings' at `minute`, in their weather. All white is lit by the
+   * clear Day light whatever the time and weather (lighting.ts litBy); the rain or snow still
+   * falls. */
+  private litLight(settings: VisualSettings, minute: number, canvas: number, origin?: LonLat) {
+    const light = sceneLight(litBy(settings), minute * 60, canvas, origin);
+    return settings.allWhite ? light : weatherLight(light, this.weather);
+  }
+
   /** TASK-163, TASK-341: the view's lighting and quality settings at the project's `origin`.
    * View-only: they never reach the simulation, the project or their hashes. */
   setVisual(settings: VisualSettings, timeS: number, origin?: LonLat) {
-    // Following the clock, the light moves once a simulated minute.
-    const minute = settings.mode === 'clock' ? Math.floor(timeS / 60) : 0;
+    // Following the clock, the light moves once a simulated minute; All white keeps the day's.
+    const minute = litBy(settings).mode === 'clock' ? Math.floor(timeS / 60) : 0;
     if (settings === this.visual && minute === this.lightMinute && origin === this.lightOrigin)
       return;
     const previous = this.visual;
@@ -1100,10 +1151,7 @@ export class Scene3D {
     this.lightMinute = minute;
     this.lightOrigin = origin;
     this.weather = weatherOf[settings.weather];
-    this.light = weatherLight(
-      sceneLight(settings, minute * 60, this.palette.background, origin),
-      this.weather,
-    );
+    this.light = this.litLight(settings, minute, this.palette.background, origin);
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
     // The lawns' colours: the place's climate in the season the trees show.
@@ -1123,13 +1171,14 @@ export class Scene3D {
       cover: this.weather.clouds?.cover ?? 0,
       wet: !!this.weather.precipitation,
     };
-    if (settings.style !== this.styles.selected) this.selectStyle();
+    this.styles.setAllWhite(settings.allWhite);
+    if (drawnStyle(settings) !== this.styles.selected) this.selectStyle();
   }
 
   /** Switches to the visual settings' style once its programs are compiled; until then the scene
    * draws in the style before (docs/decisions/2026-12-08-map-styles.md). */
   private selectStyle() {
-    const style = this.visual.style;
+    const style = drawnStyle(this.visual);
     if (styleExtras(style)) this.updateStyleExtras(true);
     void this.styles.select(style, this.scene, this.styleParts()).then(() => {
       this.canvas.dataset.style = this.styles.style;
@@ -1141,7 +1190,7 @@ export class Scene3D {
   /** Resolves once `style` (by default the chosen one) draws; the capture tool waits for it
    * before the app's next frame has passed the visual settings on. */
   whenStyled(style = this.visual.style) {
-    if (style !== this.styles.selected) {
+    if (drawnStyle({ ...this.visual, style }) !== this.styles.selected) {
       this.visual = { ...this.visual, style };
       this.selectStyle();
     }
@@ -1180,6 +1229,8 @@ export class Scene3D {
     put(this.styleExtras?.groves?.vegetation.group, 'tree');
     put(this.styleExtras?.waterPlants?.group, 'tree');
     put(this.footbridges, 'deck');
+    // Plan v2 step 7: the overlays draw as the buildings, roads and markings they colour.
+    for (const [mesh, e] of this.overlays.styleRoots()) put(mesh, e);
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
     put(this.street?.group, 'furniture');
     put(this.vegetation?.group, 'tree');
@@ -1201,7 +1252,17 @@ export class Scene3D {
     // The reflective water's surface; its wet line is its child.
     put(this.water?.surface, 'water');
     for (const child of this.water?.surface.children ?? []) put(child, 'other');
-    return { roots, airside: this.geometry?.airside?.map((part) => part.geometry) };
+    // The buildings' own parts the building use overlay colours with them (owner, 2026-12-19).
+    const extras = this.styleExtras;
+    const tinted = new Set<Object3D>();
+    for (const o of [
+      extras?.roofs.group,
+      extras?.balconies?.group,
+      extras?.garageDoors?.group,
+      extras?.themes?.group,
+    ])
+      if (o) tinted.add(o);
+    return { roots, tinted, airside: this.geometry?.airside?.map((part) => part.geometry) };
   }
 
   /** TASK-541: the roofing region the model city's roofs follow (roof-finish.ts). */
@@ -1531,7 +1592,9 @@ export class Scene3D {
     // The drawn styles fit the shadow map tighter and draw crisp by default; soft follows the setting.
     this.styles.shadowRadius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
     // Each material applies the tone curve in its own shader: request every new program at once.
-    const toneMapping = toneMappings[v.toneMapping];
+    // All white tone-maps as the other styles do (owner, 2026-12-19): the model city's filmic curve
+    // flattened its white model and paled the overlays' colours on it.
+    const toneMapping = toneMappings[v.allWhite ? 'highlights' : v.toneMapping];
     if (this.renderer.toneMapping !== toneMapping) {
       this.renderer.toneMapping = toneMapping;
       this.compilePending = true;
@@ -1564,11 +1627,9 @@ export class Scene3D {
     this.palette = palette;
     this.canvas.dataset.mapPalette = palette === mapPalettes.dark ? 'dark' : 'light';
     this.labels.setColours(palette.label);
+    this.boundary?.material.color.setHex(palette.label.street);
     this.invalidate();
-    this.light = weatherLight(
-      sceneLight(this.visual, this.lightMinute * 60, palette.background, this.lightOrigin),
-      this.weather,
-    );
+    this.light = this.litLight(this.visual, this.lightMinute, palette.background, this.lightOrigin);
     if (this.city && this.source && this.builtPalette !== palette) this.recolour();
     this.applyLight();
   }
@@ -1705,7 +1766,7 @@ export class Scene3D {
       (signalHalos.material as ShaderMaterial).uniforms.intensity!.value = 0.8 * railLights;
     }
     this.canvas.dataset.lighting = JSON.stringify({
-      mode: this.visual.mode,
+      mode: litBy(this.visual).mode,
       artificial: Number(on.toFixed(3)),
       windows: Number(light.windows.toFixed(3)),
       shadows: this.sun.castShadow,
@@ -1943,9 +2004,89 @@ export class Scene3D {
       enabled ? (this.city?.lots?.reduce((sum, lot) => sum + lot.stallCount, 0) ?? 0) : 0,
     );
   }
-  /** TASK-183: the Labels layer. */
-  setLabels(visible: boolean) {
-    if (!this.labels.setVisible(visible)) return;
+  /** Plan v2 step 7: the overlays shown. */
+  setOverlays(layers: {
+    lineOverlay: boolean;
+    speedOverlay: boolean;
+    parkingOverlay: boolean;
+    useOverlay: boolean;
+    airportOverlay: boolean;
+  }) {
+    const drawn = this.overlays.setShown(layers);
+    // The building use colours the style's own buildings (style-pass.ts setUseMap).
+    this.styles.setUseMap(this.overlays.useMap());
+    const refs = this.labels.setAirportRefs(layers.airportOverlay);
+    if (drawn || refs) {
+      this.invalidate();
+      this.updateOverlayDataset();
+    }
+  }
+  /** Each road's mean speed over its limit, for the road speeds overlay. */
+  setSpeeds(ratios: ArrayLike<number> | null) {
+    this.overlays.setSpeeds(ratios);
+    this.invalidate();
+  }
+  private updateOverlayDataset() {
+    if (import.meta.env.MODE === 'test')
+      this.canvas.dataset.overlays = JSON.stringify(this.overlays.counts);
+  }
+  /** Plan v2 step 5: whether the callouts show. */
+  setCallouts(visible: boolean) {
+    if (this.labels.setCallouts(visible)) this.invalidate();
+  }
+  /** The callouts placed for the settled camera, and a number that changes when they do. */
+  get callouts() {
+    return this.labels.callouts;
+  }
+  get calloutVersion() {
+    return this.labels.calloutVersion;
+  }
+  /** A world point (x, height, y) on the canvas, in pixels; null behind the camera. */
+  spotToScreen(spot: { x: number; y: number; h: number }) {
+    const p = new Vector3(spot.x, spot.h, spot.y).applyMatrix4(this.camera.matrixWorldInverse);
+    if (p.z >= -this.camera.near) return null;
+    p.applyMatrix4(this.camera.projectionMatrix);
+    return {
+      x: ((p.x + 1) * this.canvas.clientWidth) / 2,
+      y: ((1 - p.y) * this.canvas.clientHeight) / 2,
+    };
+  }
+  /** Eases the camera over to `centre`, near enough to see the place, keeping pitch and bearing. */
+  flyTo(centre: Vec2) {
+    const from = this.getView();
+    this.flight = {
+      from,
+      to: { ...from, centre, zoom: Math.max(from.zoom, flightZoom) },
+      startMs: performance.now(),
+    };
+    this.invalidate();
+  }
+  private fly(now: number) {
+    const { from, to, startMs } = this.flight!;
+    const t = Math.min(1, (now - startMs) / flightMs);
+    // Ease in and out; the zoom moves by equal ratios.
+    const u = t * t * (3 - 2 * t);
+    this.setView(
+      {
+        x: from.centre.x + (to.centre.x - from.centre.x) * u,
+        y: from.centre.y + (to.centre.y - from.centre.y) * u,
+      },
+      from.zoom * Math.pow(to.zoom / from.zoom, u),
+      from.pitch,
+      from.bearing,
+    );
+    if (t >= 1) this.flight = undefined;
+    this.invalidate();
+  }
+  setBoundary(visible: boolean) {
+    if (visible === this.boundaryVisible) return;
+    this.boundaryVisible = visible;
+    if (this.boundary) this.boundary.visible = visible;
+    this.invalidate();
+  }
+  /** TASK-183: the label layers. */
+  setLabels(layers: LabelLayers) {
+    if (!this.labels.setLayers(layers)) return;
     this.invalidate();
     this.updateLabelDataset();
   }
@@ -2358,6 +2499,7 @@ export class Scene3D {
   /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
+    if (this.flight) this.fly(renderStart);
     this.controls.update();
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
@@ -2391,7 +2533,7 @@ export class Scene3D {
     this.camera.updateProjectionMatrix();
     this.camera.updateMatrixWorld();
     const now = performance.now();
-    // Labels settle by the clock (120 ms and three animation frames still), so a test capture's two
+    // Labels settle by the clock (60 ms and two animation frames still), so a test capture's two
     // frames could straddle the settling: a capture places them at once instead.
     if (
       this.labels.update(
@@ -2565,7 +2707,6 @@ export class Scene3D {
       }
       this.canvas.dataset.branchedTrees = String(this.crowns.branched);
     }
-    this.labels.setFamily(look?.labels ?? 'sans');
     if (this.night) {
       const lamps = look?.lamps;
       const pools = this.night.lampPools.material as MeshBasicMaterial;
@@ -3285,6 +3426,7 @@ export class Scene3D {
     this.vehicles.destroy();
     this.walkers.destroy();
     this.labels.destroy();
+    this.overlays.destroy();
     this.styles.dispose();
     this.skyDome.dispose();
     this.reflection.dispose();
