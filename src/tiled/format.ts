@@ -7,7 +7,12 @@
  * (`DecompressionStream('gzip')`).
  */
 
-export const TILED_FORMAT_VERSION = 1;
+/** 2: the core carries the cells' hulls (phase B). */
+export const TILED_FORMAT_VERSION = 2;
+
+/** The kinds of the map tiles and the cells' detail packages (`build.ts`). */
+export const MAP_KIND = 'cityflows-tiled-map';
+export const CELL_KIND = 'cityflows-tiled-cell';
 
 /** 'CFT1', little-endian. */
 const MAGIC = 0x31544643;

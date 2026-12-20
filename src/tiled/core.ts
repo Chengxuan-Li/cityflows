@@ -52,6 +52,9 @@ export interface CoreInput {
     cellOfNode: Int32Array;
     laneM: Float64Array;
     neighbours: readonly (readonly number[])[];
+    /** Each cell's hull: the convex hull of its nodes' positions (`convexHull`), counter-clockwise;
+     * the demo camera's activation needs it before any tile. */
+    hulls: readonly (readonly { x: number; y: number }[])[];
   };
   /** In core order: by departure in the run, then source id. */
   trips: {
@@ -119,6 +122,8 @@ export function encodeCore(input: CoreInput) {
   cells.neighbours.forEach(
     (list, c) => (neighbourOffsets[c + 1] = neighbourOffsets[c]! + list.length),
   );
+  const hullOffsets = new Uint32Array(cells.count + 1);
+  cells.hulls.forEach((ring, c) => (hullOffsets[c + 1] = hullOffsets[c]! + ring.length));
   const tenths = (s: number) => Math.round(s * TENTHS);
   return encodeTiled(CORE_KIND, meta, {
     roadFrom: roads.from,
@@ -134,6 +139,8 @@ export function encodeCore(input: CoreInput) {
     cellLaneM: cells.laneM,
     neighbourOffsets,
     neighbours: Int32Array.from(cells.neighbours.flat()),
+    hullOffsets,
+    hullXy: Float32Array.from(cells.hulls.flatMap((ring) => ring.flatMap((p) => [p.x, p.y]))),
     gOffsets,
     gN: Float64Array.from(gN),
     gG: Float64Array.from(gG),
@@ -167,6 +174,9 @@ export interface Core {
   cellLaneM: Float64Array;
   neighbourOffsets: Uint32Array;
   neighbours: Int32Array;
+  /** Cell `c`'s hull is the points `hullOffsets[c]` to `hullOffsets[c + 1] - 1` of `hullXy`. */
+  hullOffsets: Uint32Array;
+  hullXy: Float32Array;
   calibration: CellsCalibration | undefined;
   trips: {
     count: number;
@@ -198,6 +208,8 @@ export function decodeCore(file: TiledFile): Core {
     cellLaneM: Float64Array,
     neighbourOffsets: Uint32Array,
     neighbours: Int32Array,
+    hullOffsets: Uint32Array,
+    hullXy: Float32Array,
     gOffsets: Uint32Array,
     gN: Float64Array,
     gG: Float64Array,
@@ -280,6 +292,8 @@ export function decodeCore(file: TiledFile): Core {
     cellLaneM: a.cellLaneM,
     neighbourOffsets: a.neighbourOffsets,
     neighbours: a.neighbours,
+    hullOffsets: a.hullOffsets,
+    hullXy: a.hullXy,
     calibration,
     trips: {
       count,

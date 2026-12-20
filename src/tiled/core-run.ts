@@ -59,6 +59,8 @@ export interface CoreRecords {
   road: Int32Array;
   /** How far along its road, as a share of the road, at free flow. */
   along: Float32Array;
+  /** The next road of its route, -1 on its last (the puppets' lane: one with a movement onto it). */
+  next: Int32Array;
   /** Its cell as a record, -1 on a free-flow road. */
   cell: Int32Array;
   /** Waiting at an exit's FIFO, or to enter a cell. */
@@ -259,7 +261,8 @@ export function createCoreRunner(core: Core) {
     tick++;
   }
 
-  /** Where trip `id` is now: its road, the share along it, and the free-flow time covered. */
+  /** Where trip `id` is now: its route's step, its road, the share along it, and the free-flow
+   * time covered. */
   function place(id: number, nowS: number) {
     const s = step[id]!;
     switch (phase[id]) {
@@ -269,14 +272,15 @@ export function createCoreRunner(core: Core) {
         const p = spanS > 0 ? Math.min(1, Math.max(0, (nowS - legStartS[id]!) / spanS)) : 1;
         const from = s === 0 ? trips.startFrac[id]! : 0;
         const along = from + share(id, s) * p;
-        return { road, along, coveredS: behindS[id]! + ff[road]! * along };
+        return { at: s, road, along, coveredS: behindS[id]! + ff[road]! * along };
       }
       case ENTERING:
-        return { road: roadAt(id, s - 1), along: 1, coveredS: behindS[id]! };
+        return { at: s - 1, road: roadAt(id, s - 1), along: 1, coveredS: behindS[id]! };
       default: {
         if (model.waiting[id]) {
           const end = model.endStep[id]!;
           return {
+            at: end,
             road: roadAt(id, end),
             along: 1,
             coveredS: behindS[id]! - model.passedS[id]! + model.freeFlowS[id]!,
@@ -293,6 +297,7 @@ export function createCoreRunner(core: Core) {
         const road = roadAt(id, at);
         const roadS = ff[road]!;
         return {
+          at,
           road,
           along: roadS > 0 ? Math.min(1, Math.max(0, rest / roadS)) : 1,
           coveredS: behindS[id]! - model.passedS[id]! + gone,
@@ -362,14 +367,16 @@ export function createCoreRunner(core: Core) {
         id: Int32Array.from(ids),
         road: new Int32Array(count),
         along: new Float32Array(count),
+        next: new Int32Array(count),
         cell: new Int32Array(count),
         waiting: new Uint8Array(count),
         delayS: new Float32Array(count),
       };
       ids.forEach((id, i) => {
-        const { road, along, coveredS } = place(id, nowS);
+        const { at, road, along, coveredS } = place(id, nowS);
         out.road[i] = road;
         out.along[i] = along;
+        out.next[i] = at + 1 < length(id) ? roadAt(id, at + 1) : -1;
         out.cell[i] = phase[id] === IN_CELL ? model.cell[id]! : -1;
         out.waiting[i] = phase[id] === ENTERING || model.waiting[id] ? 1 : 0;
         out.delayS[i] = nowS - trips.departS[id]! - coveredS;

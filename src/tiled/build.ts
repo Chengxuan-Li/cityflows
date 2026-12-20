@@ -1,6 +1,7 @@
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CSignal } from '../network';
 import { simplifyLine } from '../network/simplify';
+import { convexHull } from '../render/debug-geometry';
 import { freeFlowLinkCosts } from '../routing';
 import type { CellParams, TripRequest } from '../schema';
 import type { CellLayout, CellsCalibration } from '../sim/cells';
@@ -8,7 +9,9 @@ import type { createEngine } from '../sim/engine';
 import { signalControllers } from '../sim/signals';
 import { COMPLETED, DRIVING, FAILED, IN_LOT, QUEUED_DESTINATION } from '../sim/vehicle';
 import type { CoreInput, CoreMeta } from './core';
-import { encodeTiled } from './format';
+import { CELL_KIND, encodeTiled, MAP_KIND } from './format';
+
+export { CELL_KIND, MAP_KIND };
 
 /**
  * Tiled region: what the tile builder (bench/tiles-build.ts) and the tests make of a compiled city
@@ -118,6 +121,11 @@ export function coreInput(
   trips: CapturedTrip[],
 ): CoreInput {
   const { roads, nodes } = compiled;
+  const members = Array.from({ length: layout.cellCount }, () => [] as Vec2[]);
+  nodes.forEach((node, n) => {
+    const c = layout.cellOfNode[n]!;
+    if (c >= 0) members[c]!.push(node.pos);
+  });
   return {
     meta: { ...meta, cellParams, roadClasses: ROAD_CLASSES },
     ...(calibration && { calibration }),
@@ -141,6 +149,7 @@ export function coreInput(
       cellOfNode: layout.cellOfNode,
       laneM: layout.laneM,
       neighbours: layout.neighbours,
+      hulls: members.map((points) => convexHull(points).map((k) => points[k]!)),
     },
     trips,
   };
@@ -159,7 +168,6 @@ function flat(lines: readonly (readonly Vec2[])[]) {
   return { offsets, xy };
 }
 
-export const MAP_KIND = 'cityflows-tiled-map';
 export interface MapTileMeta {
   col: number;
   row: number;
@@ -266,7 +274,6 @@ export function runSignals(compiled: CompiledCity, timing: Record<string, number
   return timed;
 }
 
-export const CELL_KIND = 'cityflows-tiled-cell';
 export interface CellDetailMeta {
   cell: number;
   /** Signals by flag (`signalFlags`): 1 actuated (the program is its fixed fallback: in a coarse
