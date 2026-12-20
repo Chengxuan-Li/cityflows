@@ -279,6 +279,24 @@ builds) and served by a static server on their own port: a CDN in miniature.
   hands the view's centre and scale (px a metre) to the other unless it follows the demo camera.
   The 2D view's `cityflows:first-frame` is marked only by a 2D frame; `cityflows:first-frame-3d`
   by the first 3D frame drawn with a near tile shown.
+- D35. D: The owner asked (2026-12-20) to test "the model like view and render" in tiled mode,
+  with everything the app draws, autonomously on this branch. Read as the app's Model style
+  (style-looks.ts `looks.model`: brick, tile, soft trees, a warm low sun, all its extras) over every
+  kind the 3D view draws for the region; the standard style stays possible but is not the aim.
+- D36. D: Each other kind is a layer (`src/tiled/layers`): a builder run offline
+  (`bench/tiles-build-layers.ts`, the place opened, compiled and its heights made once) writes
+  `layers/<name>/<key>.bin.gz` and `layers/<name>/manifest.json`; the page's view of it makes its
+  objects from a decoded tile. Grids on the 3D grid's corner: `near` (500 m, wanted and shown as
+  the near tiles), `far` (2 km, as the far layer's tiles), `ground` (2 km, every one in reach,
+  under the near tiles too). Meshes are kept as the 3D tiles' (D23), instances and a JSON value as
+  the layer gives them. A layer without a manifest is off, so a layer can be built and tried alone.
+- D37. D: The kinds are split by group, each in a folder of its own (`ground`, `water`,
+  `vegetation`, `street`, `transit`, `roofs`, `labels`), built in parallel; the light, shadows, sky,
+  haze and the Model style's pass are `src/tiled/look.ts` with the 3D view's frame. Moving things
+  but the cars (walkers, trains, aircraft, parked cars) stay out: the tiled core runs cars alone
+  (D5). Weather other than a clear day, night and the seasons stay out (the Day preset).
+- D38. D: Whole-region builds take the bench lock (one region open is 8 to 16 GB); a group's
+  work is tried on Lübeck's old town (`--around oldtown`), its unit tests on the old town fixture.
 
 ## Results
 
