@@ -4,7 +4,10 @@ import { defaultScenario } from '../../src/fixtures/scenarios';
 import { town } from '../../src/fixtures/town';
 import {
   cellExtent,
+  cellsMapDetailBand,
   cellsMapSummary,
+  cellsNetworkLayer,
+  flatHeights,
   colourCells,
   convexHull,
 } from '../../src/render/debug-geometry';
@@ -269,11 +272,38 @@ test(
       expect(counts.coarseInView).toBe(summary.records);
       expect(counts.detailedInView).toBe(summary.detailed);
       expect(counts.detailedOutsideView).toBe(0);
+      // Every cell counted once, by its tier.
+      expect(counts.cellTiers.reduce((x, y) => x + y, 0)).toBe(whole.debug!.cells!.cells.length);
+      whole.debug!.cells!.cells.forEach((cell) => expect([0, 1, 2]).toContain(cell.tier));
       // A view of nothing: every car on lanes outside it.
       const none = cellsMapSummary(whole, box(-9000, -9000, 10))!;
       expect(none.detailedOutsideView).toBe(summary.detailed);
       expect(none.coarseInView).toBe(0);
     }
+  },
+  limit(120_000),
+);
+
+test(
+  'the cells map bands the roads of the cells simulated in detail, and only those',
+  () => {
+    const { engine, compiled } = start();
+    stepTo(engine, 7 * 3600 + 60);
+    const cells = engine.snapshot({ cells: true }).debug!.cells!;
+    const items = cellsNetworkLayer(compiled, cells, flatHeights);
+    const bands = items.filter(
+      (item) => item.kind === 'line' && item.colour === cellsMapDetailBand,
+    );
+    const detailRoads = compiled.roads.filter((_, r) => {
+      const c = cells.cellOfRoad![r]!;
+      return c >= 0 && cells.cells[c]!.tier === 0;
+    }).length;
+    expect(bands).toHaveLength(detailRoads);
+    expect(detailRoads).toBeGreaterThan(0);
+    // The bands come first, beneath the roads.
+    expect(items.slice(0, bands.length).every((item) => item.colour === cellsMapDetailBand)).toBe(
+      true,
+    );
   },
   limit(120_000),
 );

@@ -4,6 +4,7 @@ import type { CompiledCity } from '../network';
 import type { DebugPanel } from '../render/debug-canvas';
 import {
   cellExtent,
+  cellsMapDetailBand,
   cellsMapSummary,
   punctualityColours,
   punctualityNames,
@@ -167,6 +168,14 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
           text: `${name}: ${share(counts.bands[band]!)} (${n(counts.bands[band]!)})`,
           swatch: band < 4 ? punctualityColours[band] : debugPalette().ink.grey,
         })),
+        {
+          text: `Cells: ${n(counts.cellTiers[0]!)} in detail · ${n(counts.cellTiers[1]!)} queue · ${n(counts.cellTiers[2]!)} coarse (of ${n(counts.cellTiers.reduce((x, y) => x + y, 0))})`,
+        },
+        {
+          text: 'Simulated in detail: roads on a sand band, cell outlined dashed',
+          swatch: cellsMapDetailBand,
+        },
+        { text: 'Lines: thin detail · dashed queue · thick coarse · light grey outside cells' },
         { text: 'Dots: filled circle lanes · square queue · dark rim cell record' },
       ],
     };

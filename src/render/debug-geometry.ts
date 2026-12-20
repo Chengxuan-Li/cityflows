@@ -1399,10 +1399,17 @@ export function cellsNetworkKey(cells: CellsDebug | undefined) {
   return cells ? `${cells.layout}:${cells.cells.map((cell) => cell.tier).join('')}` : '';
 }
 
+/** Traffic cells, the cells map: where cars are simulated in detail (the micro tier), a sand band
+ * under each road and a dark outline round each such cell (`cellsMapDetailBand`,
+ * `cellsMapDetailOutline`). */
+export const cellsMapDetailBand = 0xd9cfb4;
+export const cellsMapDetailOutline = 0x2b2b2b;
+
 /** Traffic cells, the cells map's network: every road as a line in its cell's colour (the
- * corridor's light grey); the cell tier solid and thicker, the queue tier dashed, micro thin; and
- * small arrows into each cell at its entry roads, from 0.6 px/m. Built once a layout and set of
- * tiers. */
+ * corridor's light grey); the cell tier solid and thicker, the queue tier dashed, micro thin, with
+ * a sand band beneath and its cell outlined in dark grey (the convex hull of its nodes, dashed),
+ * so the cells simulated in detail stand out at any zoom; and small arrows into each cell at its
+ * entry roads, from 0.6 px/m. Built once a layout and set of tiers. */
 export function cellsNetworkLayer(
   city: CompiledCity,
   cells: CellsDebug | undefined,
@@ -1415,8 +1422,35 @@ export function cellsNetworkLayer(
   let colours = heldColours.get(neighbours);
   if (!colours) heldColours.set(neighbours, (colours = colourCells(neighbours)));
   const { cellOfRoad } = heldLayout;
-  const { entries } = cellExtent(city, heldLayout);
+  const { entries, hull } = cellExtent(city, heldLayout);
   const items: DebugItem[] = [];
+  const detailed = (c: number) => c >= 0 && (cells.cells[c]?.tier ?? 0) === 0;
+  // First, beneath everything: the bands under the detailed cells' roads.
+  city.roads.forEach((road, r) => {
+    if (!detailed(cellOfRoad[r]!)) return;
+    const lane = city.lanes[road.lanes[0]!];
+    if (!lane) return;
+    items.push({
+      kind: 'line',
+      points: lane.polyline.map((p, i) => at(p, heights.lane(lane.idx, i))),
+      ink: 'grey',
+      colour: cellsMapDetailBand,
+      width: 11,
+    });
+  });
+  hull.forEach((ring, c) => {
+    if (!ring.length || !detailed(c)) return;
+    const points = ring.map((n) => at(city.nodes[n]!.pos, heights.node(n)));
+    points.push(points[0]!);
+    items.push({
+      kind: 'line',
+      points,
+      ink: 'grey',
+      colour: cellsMapDetailOutline,
+      width: 1.5,
+      dash: true,
+    });
+  });
   city.roads.forEach((road, r) => {
     const lane = city.lanes[road.lanes[0]!];
     if (!lane) return;
@@ -1451,6 +1485,9 @@ export function cellsNetworkLayer(
   return items;
 }
 
+/** The cells map's words for the tiers, in labels and the legend. */
+export const cellsMapTierNames = ['detail', 'queue', 'coarse'] as const;
+
 /** At most this many cars on the cells map (the snapshot's order: cars on lanes and in queues,
  * then the records in view). */
 export const CELL_MAP_CARS = 8000;
@@ -1482,7 +1519,7 @@ function cellsMapLayer(
     items.push({
       kind: 'text',
       at: at(centre, heights.ground(centre)),
-      text: `C${c}`,
+      text: `C${c} ${cellsMapTierNames[cells.cells[c]?.tier ?? 0]}`,
       ink: 'grey',
       minScale: 0.05,
     });
@@ -1533,8 +1570,11 @@ export function cellsMapSummary(
     else if (cells.carTier[i] === 2) coarseInView++;
   }
   const { summary } = cells;
+  const cellTiers = [0, 0, 0];
+  for (const cell of cells.cells) cellTiers[cell.tier]!++;
   return {
     ...summary,
+    cellTiers,
     detailedInView,
     detailedOutsideView: summary.detailed - detailedInView,
     coarseInView,

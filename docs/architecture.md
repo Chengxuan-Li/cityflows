@@ -3834,7 +3834,9 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   the snapshot as a dot by punctuality (`punctualityBand`: under 1, 3, 10 min, over, none) and a
   summary from `CellsDebug.summary: CellsSummary`: every car on the road (driving or queued at its
   destination) by tier, which sum to `onRoad`, by punctuality band, and the median and 90th
-  percentile delay; read only, as the rest of `CellsDebug`.
+  percentile delay; read only, as the rest of `CellsDebug`. The cells simulated in detail (the
+  micro tier) stand out: their roads on a sand band, each such cell outlined dashed; labels name
+  each cell's tier (detail, queue, coarse) and the summary counts the cells by tier.
 
 ## 9. Demand
 
