@@ -1,0 +1,19 @@
+import { views as ground } from './ground/view';
+import { views as labels } from './labels/view';
+import { views as roofs } from './roofs/view';
+import { views as street } from './street/view';
+import { views as transit } from './transit/view';
+import { views as vegetation } from './vegetation/view';
+import { views as water } from './water/view';
+import type { LayerViewModule } from './types';
+
+/** Tiled region, phase D: every layer's view, for the tiled 3D view. */
+export const layerViews: LayerViewModule[] = [
+  ...ground,
+  ...water,
+  ...vegetation,
+  ...street,
+  ...transit,
+  ...roofs,
+  ...labels,
+];

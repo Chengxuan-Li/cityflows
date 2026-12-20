@@ -145,7 +145,7 @@ export const unreadAttribute = (mesh: string, name: string) =>
   name === 'uv' && (mesh === 'buildings' || mesh === 'detailedBuildings');
 
 /** An array's bytes a plane at a time: byte k of every value, for k = 0, 1, ... */
-function planes(array: Uint16Array | Uint32Array): Uint8Array {
+export function planes(array: Uint16Array | Uint32Array): Uint8Array {
   const size = array.BYTES_PER_ELEMENT,
     n = array.length;
   const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength);
@@ -154,7 +154,7 @@ function planes(array: Uint16Array | Uint32Array): Uint8Array {
   return out;
 }
 
-function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32Array {
+export function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32Array {
   const n = bytes.length / size;
   const out = size === 2 ? new Uint16Array(n) : new Uint32Array(n);
   const view = new Uint8Array(out.buffer);
@@ -164,7 +164,7 @@ function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32Array {
 
 /** The mesh's attributes (as `quantised` keeps them) and its vertices welded: equal ones made one
  * through the index, the triangles as they were. */
-function welded(kind: string, mesh: MeshSource, origin: { x: number; z: number }): PlainMesh {
+export function welded(kind: string, mesh: MeshSource, origin: { x: number; z: number }): PlainMesh {
   const names = Object.keys(mesh.attributes)
     .filter((name) => !unreadAttribute(kind, name))
     .sort();

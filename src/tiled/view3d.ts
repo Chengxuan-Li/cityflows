@@ -5,11 +5,8 @@ import {
   BufferGeometry,
   Color,
   ConeGeometry,
-  DirectionalLight,
   DoubleSide,
-  Fog,
   Frustum,
-  HemisphereLight,
   InstancedBufferAttribute,
   InstancedMesh,
   LineBasicMaterial,
@@ -18,8 +15,8 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshLambertMaterial,
+  Object3D,
   PerspectiveCamera,
-  PlaneGeometry,
   Scene,
   Sphere,
   Vector3,
@@ -35,7 +32,7 @@ import { mapPalettes, markingThemes, style } from '../render/style';
 import { buildingMaterial } from '../render3d/context';
 import { farBuildingMaterial, farRoadMaterial, setFarFocus, type FarLayer } from '../render3d/far';
 import { focusTilesUniforms, setFocusTiles } from '../render3d/focus-tiles';
-import { flatOrder, groundTier, setGroundTier } from '../render3d/ground-depth';
+import { flatOrder } from '../render3d/ground-depth';
 import { paintUniforms, thinPaint } from '../render3d/markings';
 import { surfaceTexture } from '../render3d/vegetation';
 import { punctualityBand } from '../sim/debug-snapshot';
@@ -43,6 +40,10 @@ import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
 import { gunzip } from './format';
 import { decodeTile3d, toBufferGeometry, type MeshKind } from './geometry3d';
+import { decodeLayerTile, type LayerManifest } from './layers/format';
+import type { LayerFrame, LayerView, LayerViewModule } from './layers/types';
+import { layerViews } from './layers/views';
+import { createLook } from './look';
 import type { SnapshotMessage } from './protocol';
 import {
   carMatrix,
@@ -84,7 +85,9 @@ interface Manifest3d {
 interface Tile3d {
   key: string;
   far: boolean;
-  meshes: Mesh[];
+  /** A layer's tile (phase D): its layer; its key is `L:<layer>:<key>`. */
+  layer?: string;
+  meshes: Object3D[];
   /** Geometry bytes (attributes and index, as decoded), gzipped bytes fetched, triangles. */
   bytes: number;
   gz: number;
@@ -100,7 +103,6 @@ const FAR_REACH_M = 12_000;
 const BUDGET_BYTES = 150e6;
 const UPLOAD_BYTES = 6e6;
 const IN_FLIGHT = 4;
-const SKY = 0xdde6ee;
 const CAMERA = 0x1f4e9c;
 const ACTIVATED = 0xc2185b;
 /** The coarse cars' box (length, height, width) and the puppets' (a little larger), metres; their
@@ -137,6 +139,8 @@ export interface View3dStats {
   /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
    * it (one synchronous piece), ms. */
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
+  /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
+  layers: Record<string, { shown: number; kept: number; gzMB: number }>;
   cars: number;
   puppets: number;
   camera: { centre: Vec2; zoom: number; pitch: number; bearing: number };
@@ -219,9 +223,7 @@ export function createView3d(
 ) {
   const renderer = new WebGLRenderer({ canvas, antialias: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-  renderer.setClearColor(SKY);
   const scene = new Scene();
-  scene.fog = new Fog(SKY, 6000, 14000);
   const camera = new PerspectiveCamera(45, 1, 0.2, 50_000);
   const controls = new MapControls(camera, canvas);
   controls.minPolarAngle = (5 * Math.PI) / 180;
@@ -235,16 +237,8 @@ export function createView3d(
   canvas.addEventListener('pointerdown', options.onOwnerInput);
   canvas.addEventListener('wheel', options.onOwnerInput, { passive: true });
 
-  // The app's daytime light (scene.ts: more sky, less sun), without shadows.
-  const sun = new DirectionalLight(0xffffff, 0.95);
-  sun.position.set(-0.45, 1, 0.35);
-  scene.add(new HemisphereLight(0xffffff, 0xd9dad6, 2), sun);
-  // The region has no terrain: a flat ground, under every layer (ground-depth.ts).
-  const groundMaterial = new MeshLambertMaterial({ color: palette.background });
-  setGroundTier(groundMaterial, groundTier.base);
-  const ground = new Mesh(new PlaneGeometry(80_000, 80_000).rotateX(-Math.PI / 2), groundMaterial);
-  ground.position.y = -0.04;
-  scene.add(ground);
+  // The light, ground, sky and haze, and how a frame is drawn (look.ts).
+  const look = createLook(renderer, scene);
 
   // Each kind's material, as the 3D view's (scene.ts addSurfaces, addPaint; context.ts; far.ts).
   const surfaces = new MeshLambertMaterial({ color: style.asphalt, side: DoubleSide });
@@ -338,6 +332,72 @@ export function createView3d(
     .catch((e: unknown) => (error = String(e)));
   let gridBox: Bounds | null = null;
 
+  // Phase D: the layers (layers/views.ts), each from its own manifest; one that has none is off.
+  const layerTime = { value: 0 };
+  interface LayerState {
+    module: LayerViewModule;
+    view: LayerView;
+    manifest: LayerManifest | null;
+    squares: TileSquare[];
+  }
+  const layers = new Map<string, LayerState>();
+  for (const module of layerViews) {
+    const state: LayerState = {
+      module,
+      view: module.create({ scene, renderer, camera, look: look.state, time: layerTime }),
+      manifest: null,
+      squares: [],
+    };
+    layers.set(module.name, state);
+    void fetch(new URL(`layers/${module.name}/manifest.json`, base))
+      .then((r) => (r.ok ? (r.json() as Promise<LayerManifest>) : null))
+      .then((m) => {
+        if (!m) return;
+        const prefix = `L:${module.name}:`;
+        const sep = m.grid === 'near' ? '_' : '-';
+        state.squares = Object.keys(m.tiles).map((key) => {
+          const [c, r] = key.split(sep).map(Number) as [number, number];
+          const minX = m.origin.x + c * m.tileM,
+            minZ = m.origin.z + r * m.tileM;
+          return { key: prefix + key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
+        });
+        for (const [key, entry] of Object.entries(m.tiles))
+          if (entry.box)
+            boxOf.set(
+              prefix + key,
+              new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
+            );
+        state.manifest = m;
+      })
+      .catch((e: unknown) => (error = `layer ${module.name}: ${String(e)}`));
+  }
+
+  /** A layer tile's objects and their geometry bytes. */
+  function layerTile(key: string, raw: Uint8Array, gz: number): Tile3d {
+    const name = key.slice(2, key.indexOf(':', 2));
+    const state = layers.get(name)!;
+    const decoded = decodeLayerTile(raw);
+    const objects = state.view.objects(decoded);
+    let bytes = 0;
+    const seen = new Set<unknown>();
+    for (const o of objects)
+      o.traverse((child) => {
+        const g = (child as Mesh).geometry as BufferGeometry | undefined;
+        if (!g || seen.has(g)) return;
+        seen.add(g);
+        for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
+        if (g.index) bytes += g.index.array.byteLength;
+        const im = (child as InstancedMesh).instanceMatrix as BufferAttribute | undefined;
+        if (im && !seen.has(im)) {
+          seen.add(im);
+          bytes += im.array.byteLength;
+        }
+      });
+    let triangles = 0;
+    for (const m of Object.values(decoded.meshes)) triangles += m.index.length / 3;
+    return { key, far: false, layer: name, meshes: objects, bytes, gz, triangles };
+  }
+
   /** Tiles decoded and waiting to join the scene (`UPLOAD_BYTES` a frame), and those in it. */
   const pending: Tile3d[] = [];
   const inScene = new Map<string, Tile3d>();
@@ -350,6 +410,23 @@ export function createView3d(
     capBytes: BUDGET_BYTES,
     maxInFlight: IN_FLIGHT,
     load: async (key) => {
+      if (key.startsWith('L:')) {
+        const at = key.indexOf(':', 2);
+        const path = `layers/${key.slice(2, at)}/${key.slice(at + 1)}.bin.gz`;
+        const response = await fetch(new URL(path, base));
+        if (!response.ok) throw new Error(`${path}: ${response.status}`);
+        const gz = new Uint8Array(await response.arrayBuffer());
+        const t0 = performance.now();
+        const raw = await gunzip(gz);
+        const t1 = performance.now();
+        const tile = layerTile(key, raw, gz.byteLength);
+        const t2 = performance.now();
+        decode.tiles++;
+        decode.gunzipMs += t1 - t0;
+        decode.buildMs += t2 - t1;
+        decode.buildMaxMs = Math.max(decode.buildMaxMs, t2 - t1);
+        return { value: tile, bytes: tile.bytes };
+      }
       const isFar = key.startsWith('f:');
       const name = key.slice(2);
       const path = `${isFar ? 'far' : '3d'}/${name}.bin.gz`;
@@ -415,9 +492,12 @@ export function createView3d(
       evicted++;
       const at = pending.indexOf(tile);
       if (at >= 0) pending.splice(at, 1);
-      for (const mesh of tile.meshes) {
-        scene.remove(mesh);
-        mesh.geometry.dispose();
+      for (const object of tile.meshes) {
+        scene.remove(object);
+        object.traverse((child) => {
+          (child as Mesh).geometry?.dispose();
+          if (child instanceof InstancedMesh) child.dispose();
+        });
       }
       inScene.delete(key);
       if (shown.delete(key.slice(2))) maskDirty = true;
@@ -534,6 +614,7 @@ export function createView3d(
   let lastWanted = '';
   let wantedNear = new Set<string>();
   let wantedFar = new Set<string>();
+  let wantedLayers = new Set<string>();
   function want() {
     if (!manifest) return;
     projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
@@ -562,14 +643,49 @@ export function createView3d(
         (k) => shown.has(k),
       );
     });
-    const farKeys = tilesByPriority(farOpen, target, Math.max(FAR_REACH_M, distance * 1.5), inView);
+    const reach = Math.max(FAR_REACH_M, distance * 1.5);
+    const farKeys = tilesByPriority(farOpen, target, reach, inView);
     wantedFar = new Set(farKeys);
+    // The layers' tiles: a near layer's where the near tiles are wanted, a far one's where the far
+    // layer's are, the ground's every one in reach. In view: as the tile it goes with.
+    const layerNear: [string, boolean][] = [],
+      layerGround: [string, boolean][] = [],
+      layerFar: [string, boolean][] = [];
+    wantedLayers = new Set();
+    for (const [name, state] of layers) {
+      const m = state.manifest;
+      if (!m) continue;
+      const prefix = `L:${name}:`;
+      if (m.grid === 'near')
+        for (const k of near) {
+          const key = k.slice(2);
+          if (key in m.tiles) layerNear.push([prefix + key, inView(k)]);
+        }
+      else if (m.grid === 'far')
+        for (const k of farKeys) {
+          const key = k.slice(2);
+          if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
+        }
+      else
+        for (const key of tilesByPriority(state.squares, target, reach, inView))
+          layerGround.push([key, inView(key)]);
+    }
+    for (const list of [layerNear, layerGround, layerFar])
+      for (const [key] of list) wantedLayers.add(key);
     const seen = (keys: string[], yes: boolean) => keys.filter((k) => inView(k) === yes);
+    const pick = (list: [string, boolean][], yes: boolean) =>
+      list.filter(([, v]) => v === yes).map(([k]) => k);
     const order = [
       ...seen(near, true),
+      ...pick(layerGround, true),
+      ...pick(layerNear, true),
       ...seen(farKeys, true),
+      ...pick(layerFar, true),
       ...seen(near, false),
+      ...pick(layerGround, false),
+      ...pick(layerNear, false),
       ...seen(farKeys, false),
+      ...pick(layerFar, false),
     ];
     const key = order.join();
     if (key !== lastWanted) {
@@ -588,6 +704,12 @@ export function createView3d(
       added += tile.bytes;
     }
     for (const [key, tile] of inScene) {
+      // A layer's tile shows while wanted (as the tile it goes with is).
+      if (tile.layer) {
+        const on = wantedLayers.has(key);
+        for (const object of tile.meshes) object.visible = on;
+        continue;
+      }
       // A far tile shows while wanted: in reach and not covered by the near tiles shown.
       if (tile.far) {
         const on = wantedFar.has(key);
@@ -755,15 +877,16 @@ export function createView3d(
       camera.far = Math.max(20_000, distance * 10);
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
-      const fog = scene.fog as Fog;
-      fog.near = distance + 6000;
-      fog.far = distance + 14_000;
+      look.frame(camera, controls.target, distance);
       want();
       stage();
+      layerTime.value = now / 1000;
+      const layerFrame: LayerFrame = { nowMs: now, target: controls.target, distance };
+      for (const { view } of layers.values()) view.frame?.(layerFrame);
       drawTraffic(input);
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
-      renderer.render(scene, camera);
+      look.render(camera);
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;
       if (!marked && shown.size) {
@@ -778,13 +901,25 @@ export function createView3d(
     getView,
     stats(): View3dStats {
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
+      const byLayer: View3dStats['layers'] = {};
+      for (const [name, state] of layers)
+        if (state.manifest) byLayer[name] = { shown: 0, kept: 0, gzMB: 0 };
       for (const [, { value }] of loader.entries()) {
+        if (value.layer) {
+          const l = byLayer[value.layer]!;
+          l.kept++;
+          l.gzMB += value.gz / 1e6;
+          continue;
+        }
         const k = value.far ? kinds.far : kinds.near;
         k.kept++;
         k.gz += value.gz;
       }
       for (const tile of inScene.values())
-        if (tile.far && tile.meshes[0]?.visible) kinds.far.shown++;
+        if (tile.layer && tile.meshes[0]?.visible) byLayer[tile.layer]!.shown++;
+      for (const l of Object.values(byLayer)) l.gzMB = Math.round(l.gzMB * 100) / 100;
+      for (const tile of inScene.values())
+        if (tile.far && !tile.layer && tile.meshes[0]?.visible) kinds.far.shown++;
       kinds.near.shown = shown.size;
       const s = loader.stats();
       const t = quantiles(frameTimes);
@@ -816,6 +951,7 @@ export function createView3d(
           buildMs: round(decode.buildMs / Math.max(1, decode.tiles)),
           buildMaxMs: round(decode.buildMaxMs),
         },
+        layers: byLayer,
         cars: carCount,
         puppets: puppetCount,
         camera: getView(),
@@ -831,7 +967,11 @@ export function createView3d(
       canvas.removeEventListener('pointerdown', options.onOwnerInput);
       canvas.removeEventListener('wheel', options.onOwnerInput);
       controls.dispose();
-      for (const tile of inScene.values()) for (const mesh of tile.meshes) mesh.geometry.dispose();
+      for (const tile of inScene.values())
+        for (const object of tile.meshes)
+          object.traverse((child) => (child as Mesh).geometry?.dispose());
+      for (const { view } of layers.values()) view.dispose?.();
+      look.dispose();
       renderer.dispose();
     },
   };

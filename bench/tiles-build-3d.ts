@@ -44,11 +44,11 @@ import {
 
 const FAR_M = 2000;
 /** Lübeck's old town (the Marienkirche), for `--around oldtown`. */
-const OLD_TOWN = { lon: 10.6855, lat: 53.8677 };
+export const OLD_TOWN = { lon: 10.6855, lat: 53.8677 };
 
 /** The place opened and compiled as the page does for its 3D view (the walk detail round its
  * middle), its source as the scene draws it. */
-async function open(place: string) {
+export async function open(place: string) {
   const dir = `fixtures/projects/${place}`;
   const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
   const opened = await openProject(read('core.cityflows.json'), { tile: async (f) => read(f) });

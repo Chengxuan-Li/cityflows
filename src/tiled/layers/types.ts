@@ -1,0 +1,122 @@
+import type {
+  BufferGeometry,
+  Object3D,
+  PerspectiveCamera,
+  Scene,
+  Vector3,
+  WebGLRenderer,
+} from 'three';
+import type { MapPalette } from '../../render/style';
+import type { Element } from '../../render3d/style-looks';
+import type { TiledArray } from '../format';
+import type { MeshSource, PlainMesh } from '../geometry3d';
+
+/**
+ * Tiled region, phase D (docs/decisions/2026-12-20-tiled-region.md): the 3D view's other kinds
+ * (ground, water, trees, furniture, rail, the airside, roofs, labels) as layers. A layer is built
+ * offline into tiles of its own (`build`) and drawn by the tiled 3D view from them (`view`); the
+ * two halves meet only in the tile files, so the page never imports a builder.
+ *
+ * Grids (all on the 3D grid's corner, `3d-manifest.json` `origin`):
+ * - `near`: 500 m tiles, keys `<i>_<j>`, wanted and shown as the near 3D tiles are (within 2 km of
+ *   the target while the camera is within 5 km);
+ * - `far`: 2 km tiles, keys `<c>-<r>`, wanted and shown as the far layer's tiles are (out to the
+ *   horizon, hidden where every near tile under them is shown);
+ * - `ground`: 2 km tiles, keys `<c>-<r>`, every one within reach wanted and shown, near tiles or
+ *   not (the ground under everything).
+ */
+export type LayerGrid = 'near' | 'far' | 'ground';
+
+/** What a layer's tile holds: meshes (welded and quantised as the 3D tiles' are, positions from
+ * the tile's corner), instance arrays (as given: Float32 or smaller, the layer's own layout) and a
+ * JSON value of its own (labels' text, a lamp's kind, ...). */
+export interface LayerTileContent {
+  meshes?: Record<string, BufferGeometry | MeshSource>;
+  instances?: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
+  extra?: unknown;
+}
+
+/** What a builder is given: the place opened, compiled and painted as the page's 3D view has it. */
+export interface LayerBuildContext {
+  place: string;
+  /** The compiled city (network/compile), its drawn source (CityGeometry, with roundabout
+   * islands), the painted city and the heights made once for the whole place. */
+  compiled: import('../../network').CompiledCity;
+  source: import('../../render/types').CityGeometry;
+  painted: ReturnType<typeof import('../../render/road-paint').paintedCity>;
+  heights: ReturnType<typeof import('../../render3d/heights').cityHeights>;
+  /** The 3D grid's corner (world x, y = the scene's z) and size in near tiles. */
+  origin: { x: number; y: number };
+  cols: number;
+  rows: number;
+  tileM: number;
+  farM: number;
+  /** The palette the tiles are built in (the Model style's, phase D). */
+  palette: MapPalette;
+}
+
+export interface LayerBuilder {
+  name: string;
+  grid: LayerGrid;
+  /** Once a place, before its tiles (whole-place work to cut later). */
+  prepare?(ctx: LayerBuildContext): void | Promise<void>;
+  /** Tile (i, j) of the layer's grid (500 m or 2 km), or null when it has nothing. */
+  tile(ctx: LayerBuildContext, i: number, j: number): LayerTileContent | null;
+}
+
+/** A layer tile as the page decodes it. */
+export interface LayerTile {
+  layer: string;
+  /** `<i>_<j>` (near) or `<c>-<r>` (far, ground). */
+  key: string;
+  /** Its corner, world x and z: add it to its meshes' positions (place the meshes there). */
+  origin: { x: number; z: number };
+  meshes: Record<string, PlainMesh>;
+  instances: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
+  extra: unknown;
+  /** The box of its meshes, world metres, y up (absent without meshes). */
+  box?: { min: [number, number, number]; max: [number, number, number] };
+}
+
+/** The look a layer draws in (`src/tiled/look.ts` keeps it): the style's palette and light. */
+export interface TiledLook {
+  style: 'model' | 'standard';
+  palette: MapPalette;
+  /** Towards the sun, world, normalised. */
+  sunDirection: Vector3;
+}
+
+/** What a layer's view is given once. `time.value` is the page's seconds (for water, wind). */
+export interface LayerViewContext {
+  scene: Scene;
+  renderer: WebGLRenderer;
+  camera: PerspectiveCamera;
+  look: TiledLook;
+  time: { value: number };
+}
+
+/** Per frame: the camera's target on the ground and its distance to it. */
+export interface LayerFrame {
+  nowMs: number;
+  target: Vector3;
+  distance: number;
+}
+
+export interface LayerView {
+  /** The objects of a decoded tile, placed in the world (the host adds, shows, hides and drops
+   * them, and disposes their geometries). Tag each root with `userData.styleRole` (the drawn
+   * styles' part: style-pass.ts `StyleParts`) and set its shadow flags as the scene does. */
+  objects(tile: LayerTile): Object3D[];
+  /** Once a frame, before drawing. */
+  frame?(frame: LayerFrame): void;
+  dispose?(): void;
+}
+
+export interface LayerViewModule {
+  name: string;
+  grid: LayerGrid;
+  create(ctx: LayerViewContext): LayerView;
+}
+
+/** The drawn styles' role of an object (style-pass.ts `StyleParts.roots`). */
+export type StyleRole = Element | 'station' | 'lot';

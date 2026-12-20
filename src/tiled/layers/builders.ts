@@ -1,0 +1,20 @@
+import { builders as ground } from './ground/build';
+import { builders as labels } from './labels/build';
+import { builders as roofs } from './roofs/build';
+import { builders as street } from './street/build';
+import { builders as transit } from './transit/build';
+import { builders as vegetation } from './vegetation/build';
+import { builders as water } from './water/build';
+import type { LayerBuilder } from './types';
+
+/** Tiled region, phase D: every layer's builder, for bench/tiles-build-layers.ts (node only: the
+ * page imports `views.ts`, never this). */
+export const layerBuilders: LayerBuilder[] = [
+  ...ground,
+  ...water,
+  ...vegetation,
+  ...street,
+  ...transit,
+  ...roofs,
+  ...labels,
+];
