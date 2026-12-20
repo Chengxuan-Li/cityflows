@@ -67,8 +67,12 @@ export type DebugItem =
       square?: boolean;
       /** A thin dark rim round a filled mark. */
       rim?: boolean;
+      /** A diamond in place of a circle (the demo camera's puppets). */
+      diamond?: boolean;
     })
-  | (Common & { kind: 'text'; at: P3; text: string });
+  | (Common & { kind: 'text'; at: P3; text: string })
+  /** A filled polygon, see-through by `alpha`, under the layer's lines (the demo camera). */
+  | (Common & { kind: 'area'; points: P3[]; alpha: number });
 
 export interface DebugLayer {
   items: DebugItem[];
@@ -1524,12 +1528,43 @@ function cellsMapLayer(
       minScale: 0.05,
     });
   });
+  // The demo camera's puppets (note section 20), in place of their records' dots.
+  const puppets = cells.puppets;
+  const shownAsPuppet = new Set(puppets?.id ?? []);
+  if (puppets)
+    for (let i = 0; i < puppets.id.length; i++) {
+      const id = puppets.id[i]!;
+      const delayS = puppets.delayS[i]!;
+      const where = puppets.queued[i]
+        ? ' · queued at the stop line'
+        : puppets.held[i]
+          ? ' · held at a red light'
+          : '';
+      items.push({
+        kind: 'dot',
+        at: at(
+          { x: puppets.x[i]!, y: puppets.y[i]! },
+          heights.ground({ x: puppets.x[i]!, y: puppets.y[i]! }),
+        ),
+        ...punctuality(delayS),
+        radius: 3,
+        diamond: true,
+        rim: true,
+        target: {
+          label: `Vehicle ${id} · display, from cell record · C${puppets.cell[i]}${where} · ${
+            Number.isNaN(delayS) ? 'no schedule' : `${(delayS / 60).toFixed(1)} min late`
+          }`,
+          pick: { kind: 'vehicle', id },
+        },
+      });
+    }
   const count = Math.min(snapshot.count, CELL_MAP_CARS);
   for (let i = 0; i < count; i++) {
     const tier = cells.carTier[i]!;
     if (tier === 3) continue;
-    const delayS = cells.delayS[i]!;
     const id = snapshot.id[i]!;
+    if (tier === 2 && shownAsPuppet.has(id)) continue;
+    const delayS = cells.delayS[i]!;
     items.push({
       kind: 'dot',
       at:
@@ -1548,6 +1583,68 @@ function cellsMapLayer(
       },
     });
   }
+  return items;
+}
+
+/** Traffic cells, the demo camera on the cells map (note section 20): each activated cell's hull,
+ * tinted and outlined bold; the camera's view on the ground (its footprint, outlined) and its near
+ * zone, shaded; and a line along its heading. Built each frame (a handful of items). */
+export const demoActivatedColour = 0xc2185b;
+export const demoCameraColour = 0x1f4e9c;
+export function demoLayer(
+  city: CompiledCity,
+  activated: readonly number[],
+  footprint: { trapezoid: readonly Vec2[]; zone: readonly Vec2[] },
+  ground: Vec2,
+  headingEnd: Vec2,
+  heights: DebugHeights,
+): DebugItem[] {
+  const items: DebugItem[] = [];
+  const flat = (p: Vec2) => at(p, heights.ground(p) + 0.5);
+  if (heldLayout && heldLayout.cellOfRoad.length === city.roads.length) {
+    const { hull } = cellExtent(city, heldLayout);
+    for (const c of activated) {
+      const ring = hull[c];
+      if (!ring?.length) continue;
+      const points = ring.map((n) => flat(city.nodes[n]!.pos));
+      items.push({ kind: 'area', points, ink: 'grey', colour: demoActivatedColour, alpha: 0.12 });
+      items.push({
+        kind: 'line',
+        points: [...points, points[0]!],
+        ink: 'grey',
+        colour: demoActivatedColour,
+        width: 3.5,
+      });
+    }
+  }
+  if (footprint.zone.length) {
+    const zone = footprint.zone.map(flat);
+    items.push({ kind: 'area', points: zone, ink: 'grey', colour: demoCameraColour, alpha: 0.18 });
+    items.push({
+      kind: 'line',
+      points: [...zone, zone[0]!],
+      ink: 'grey',
+      colour: demoCameraColour,
+      width: 1.5,
+    });
+  }
+  const trapezoid = footprint.trapezoid.map(flat);
+  items.push({
+    kind: 'line',
+    points: [...trapezoid, trapezoid[0]!],
+    ink: 'grey',
+    colour: demoCameraColour,
+    width: 1.5,
+    dash: true,
+  });
+  items.push({
+    kind: 'line',
+    points: [flat(ground), flat(headingEnd)],
+    ink: 'grey',
+    colour: demoCameraColour,
+    width: 2,
+    arrow: true,
+  });
   return items;
 }
 
@@ -1638,7 +1735,7 @@ export function layerIndex(layer: DebugLayer) {
   if (layer.index) return layer.index;
   const index = new Flatbush(Math.max(1, layer.items.length));
   for (const item of layer.items) {
-    const points = item.kind === 'line' ? item.points : [item.at];
+    const points = item.kind === 'line' || item.kind === 'area' ? item.points : [item.at];
     let minX = Infinity,
       minY = Infinity,
       maxX = -Infinity,

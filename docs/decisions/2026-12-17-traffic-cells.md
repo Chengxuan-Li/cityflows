@@ -2253,3 +2253,95 @@ Details. No console errors.
   `CellParams.followCamera`, which is off by default (Track 3: the camera never changes traffic), so
   the tiers stay those of the opening focus. Making them follow the camera is a model decision (and
   the hash places would change with the view), not the map's; left for the owner.
+
+## 20. The demo camera and stage-1 puppets (2026-12-20)
+
+The owner's decision: the camera never changes the traffic, but detail should follow a camera as a
+display, made up from the coarse state without changing it. A demo camera flies over the cells map;
+the owner's own view only watches it. The real run is all coarse; the detail unit is a whole cell;
+this stage covers the activation and rule-based puppets. Branch `claude/traffic-cells-demo`, from
+f81c5481; local only.
+
+**How to open it.** `?city=luebeck-region&cells&debug=cellsmap&demo=camera&at=7:50`, or developer
+tools, Sim state, Demo camera (which turns the cells map on and leaves 3D). Only the URL makes the
+run all coarse: the switch alone shows the camera over whatever tiers the run has, and the summary
+says so.
+
+**All coarse.** Track 1's all-coarse runs (note 12.3) gave the engine a focus box outside the
+region; the page has no such option, so `CellParams.allCoarse` is new, off by default: with it the
+run's focus is no cell from the load on, whatever its fixed focus or the place's walk detail, and
+`setFocus` changes nothing. `?demo=camera` with `?cells` sets it. Off, nothing changes (the six hash
+places as before). On the region every one of the 129 cells is at the cell tier; the corridor still
+runs as queues, and about 290 cars stay on lanes (where, below).
+
+**The camera.** A perspective camera on the page: a ground point, a compass heading, a height and a
+pitch below the horizon, with a lens 70 degrees across and 45 up and down. On the map: a round icon
+at its ground point, a heading handle, its view on the ground as a dashed trapezoid (to 30 km at
+most), and its near zone shaded: the trapezoid up to 500 m ahead of the ground point. A tour of 120 s
+loops: 12 s high over the region (9 km up), down into the old town, along Schwartauer Allee at 60 m,
+across to Bad Schwartau and along its Lübecker Straße at 80 m, and up again. Elsewhere the same
+shape flies round the place's middle. The owner can drag the icon, turn the heading handle and set
+the height with a slider (30 m to 12 km); Resume tour returns it to the tour.
+
+**Activation.** A cell is activated when its hull (the convex hull of its nodes, as on the overlay)
+meets the near zone and the camera is under 1,200 m; above, none. A cell stays activated 3 s (wall
+time) after it leaves the zone; one that enters activates at once. Activated cells are tinted and
+outlined bold in magenta. The summary lists them, the puppets shown, the camera's height against the
+cut-off and whether the run is all coarse. The cells' hulls overlap a great deal, so the near zone
+activates more cells than its 500 m suggests: three or four at street height, seven at 770 m.
+
+**Puppets.** For every record of an activated cell (at most 3,000 a snapshot), computed in the
+engine's debug snapshot (`CellsDebug.puppets`, asked for by `DebugRequest.puppetCells`), never
+written back: the record's place on its route as Track 3's coarse dots put it (the cell clock's
+free-flow time gone, so that it reaches its exit road's end when it falls due); on the lane its next
+movement leaves from; on each lane in order, the one further on first, each at least the length of
+the one ahead plus 2 m behind it; a record waiting in its exit's FIFO at its exit road's end, so the
+queue packs back from the stop line (past the lane's start it goes on along the lane's line). Drawn
+as diamonds with a dark rim, coloured by punctuality; the tooltip says "display, from cell record";
+picking one opens the record's Details. Outside the activated cells the records stay dots. While the
+demo runs the snapshots' view is the camera's footprint, not the owner's view, and the owner's view
+moves neither the walk detail nor the focus.
+
+**Signals.** They run everywhere, not only in micro cells: every step the engine advances every
+signal (`intersections.signals`), timed ones by their programme and actuated ones on their detectors
+(which in a coarse cell see no car). So a puppet whose next movement is not green stops at its lane's
+stop line, and those behind it pack up behind. The cell model itself does not see the signals (its
+exits let records out at a rate); the hold is display only: a held puppet stands while its record's
+place moves on, and jumps to that place when the light turns green.
+
+**Checks.** `tests/sim/traffic-cells-demo.test.ts`: the footprint and near zone (ahead, within reach,
+behind when turned, none at the cut-off, round the ground point looking down); the hysteresis; the
+tour's range; the packing (no two puppets on a lane closer than the length ahead plus 2 m, a red light
+holds the lead); on the town all coarse at a trip a resident, every cell off the micro tier, puppets
+for every record with none overlapping and as many queued on each exit road as its FIFO holds (77 to
+121 waiting from 08:00); and the run's state hash and metrics alike with no camera and with two
+camera paths across the town (one dipping above the cut-off), each asking every 10 s for the
+footprint and the puppets of its activated cells.
+
+**In the browser** (headless, the test-mode build, Lübeck region at 07:50, 129 cells at the cell
+tier and none in detail). High over the region (9 km): nothing activated. Coming down past 1,200 m
+the near zone activated seven cells (C60, C61, C62, C65, C66, C75, C76) and 676 puppets; at street
+height on Schwartauer Allee four or five cells and 320 to 420 puppets; in Bad Schwartau at 80 m four
+cells (C9, C18, C20, C21) and 200 puppets. The camera dragged and set by hand, then the owner's view
+moved 6 km away: the same cells, pose and puppets. Resume tour put it back on the tour. A puppet's
+tooltip reads "Vehicle 13068 · display, from cell record · C62 · 2.3 min late", and clicking it opens
+the record's Details (cell tier "Cell record · cell 62"). Frames p50 16.7 ms and p95 16.7 to 33 ms
+throughout, with no console errors. Two hooks for the checks: `setDemoCamera(pose | null)` and
+`setView2D(centre, zoom | null)`.
+
+**What the puppets show of the coarse state.** The activated cells run 1.4 to 2.3 times their
+free-flow time while 3 to 12 % full (C65: 2.26 at 11.7 %; C60: 1.51 at 9 %). Nearly nothing waits
+at an exit: at 07:51 three records in the whole region sat in exit FIFOs. So the delay shows as
+every puppet in a cell creeping at its free-flow speed over g, evenly, on empty roads, not as queues
+at the junctions where it would arise; the cell's slowdown has no visible cause. Placing records by
+their clock also stacks them: about 8 % of the puppets (22 to 27 of 270 to 320) had to be pushed back
+by the gap rule behind another on the same lane. In a run with every cell coarse about 285 cars
+still drive on lanes in detail, on roads that are in no cell (the most 3 km west of Bad Schwartau
+and at the airport), besides about 1,300 in the corridor's queues.
+
+**A freeze that is not the demo's.** In headless Chromium, wheeling the owner's view from the whole
+region to about 0.22 px a metre in a second left the page without a frame for minutes, with the
+debugger unable to pause it (native work, not a script loop). The same zoom with the demo camera off
+(`?cells&debug=cellsmap`) froze the same way; zoomed a step at a time, with the camera descending
+through the same cells, frames stayed at 16.7 ms. It belongs to the cells map or the 2D map, not to
+this stage.

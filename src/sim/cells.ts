@@ -59,6 +59,7 @@ export const DEFAULT_CELL_PARAMS: CellParams = {
   departuresPerStep: 0,
   departureFacilities: 0,
   followCamera: false,
+  allCoarse: false,
 };
 
 /** `g` fitted per cell on reference runs (bench/cells-fit.ts): each cell's travel-time factor at

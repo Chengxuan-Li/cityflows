@@ -33,7 +33,7 @@ describe('debug settings', () => {
     expect(parsed.shading).toBe('overdraw');
     expect(parsed.overlays.roadGraph).toBe(true);
     expect(parsed.overlays.wireframe).toBe(false);
-    expect(Object.keys(parsed.overlays)).toHaveLength(15); // with Cells and Cells map (traffic cells)
+    expect(Object.keys(parsed.overlays)).toHaveLength(16); // with Cells, Cells map and Demo camera (traffic cells)
     expect(parseDebug({ shading: 'contactShadows' }).shading).toBe('normal');
     expect(parseDebug({ rendered: 'no' }).rendered).toBe(true);
   });
@@ -73,6 +73,16 @@ describe('debug settings', () => {
     expect(solid.rendered).toBe(true);
     expect(solid.overlays).toMatchObject({ cellsMap: false, cells: true });
     expect(debugOverlaysFromUrl('?cells&debug=cellsmap')).toEqual(['cellsMap']);
+    // The demo camera (traffic cells, note section 20): over the cells map, in 2D only.
+    expect(debugOverlaysFromUrl('?cells&debug=cellsmap&demo=camera')).toEqual([
+      'cellsMap',
+      'demoCamera',
+    ]);
+    const demo = parseDebug({ overlays: { cellsMap: true, demoCamera: true } });
+    expect(activeDebug(demo, true, false)!.overlays.demoCamera).toBe(true);
+    expect(activeDebug(demo, true, true)!.overlays.demoCamera).toBe(false);
+    const alone = parseDebug({ overlays: { demoCamera: true } });
+    expect(activeDebug(alone, true, false)!.overlays.demoCamera).toBe(false);
     expect(debugOverlaysFromUrl('?debug=Stats,CELLSMAP')).toEqual(['cellsMap', 'stats']);
     expect(debugOverlaysFromUrl('?debug')).toEqual([]);
     expect(debugFromUrl('?cells&debug=cellsmap')).toBe(true);

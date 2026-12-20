@@ -11,6 +11,9 @@ export interface DebugRequest {
   /** The cells' layout the caller holds (`CellsDebug.layout`): the layout's arrays come only
    * when it differs. */
   cellsLayout?: number;
+  /** Traffic cells, the demo camera: the activated cells, whose records come as puppets
+   * (`CellsDebug.puppets`; with `cells`). */
+  puppetCells?: number[];
 }
 
 /** `from` waits for `to` (public ids); `ring`: the link is on a closed wait-for ring. */
@@ -93,6 +96,29 @@ export interface CellsSummary {
   p90DelayS: number | null;
 }
 
+/** Traffic cells, the demo camera's stage-1 puppets (note section 20; `packPuppets`): the cell
+ * records of the cells asked for, placed on their roads for display, by the records' order. `id`
+ * is the vehicle's (public); `lane` the lane its next movement leaves from, `alongM` its place on
+ * that lane and movement (below 0: back past the lane's start); `queued` waiting in its exit's
+ * queue, `held` at a red stop line. `capped`: records of those cells past the cap, not placed. */
+export interface CellPuppets {
+  id: Uint32Array;
+  cell: Int32Array;
+  road: Int32Array;
+  lane: Int32Array;
+  alongM: Float32Array;
+  /** Where the cell clock alone puts it (`alongM` less only for the gap or a red light). */
+  freeM: Float32Array;
+  lengthM: Float32Array;
+  x: Float32Array;
+  y: Float32Array;
+  heading: Float32Array;
+  queued: Uint8Array;
+  held: Uint8Array;
+  delayS: Float32Array;
+  capped: number;
+}
+
 export interface CellsDebug {
   /** The layout's id (a hash of its cells): a new one after a load or an edit that changes it. */
   layout: number;
@@ -104,6 +130,8 @@ export interface CellsDebug {
   neighbours?: number[][];
   cells: CellDebug[];
   summary: CellsSummary;
+  /** With `DebugRequest.puppetCells`: their records as puppets. */
+  puppets?: CellPuppets;
   /** The exit roads with records waiting at their end. */
   fifos: { road: number; waiting: number }[];
   /** By the snapshot's vehicles, in its order: the tier it drives in (0 the lanes, 1 a queue, 2 a

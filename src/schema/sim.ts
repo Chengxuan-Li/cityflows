@@ -73,6 +73,10 @@ export interface CellParams {
    * stand on the run's fixed focus (a headless run's `farFieldFocus`, else the place's opening
    * walk detail, else none) and `pinned`. */
   followCamera: boolean;
+  /** Traffic cells, the demo camera (note section 20): no cell is micro from the load on, whatever
+   * the place's opening walk detail, and the camera's focus changes nothing (as a focus box
+   * outside the place, note 12.3). Off (default): the tiers stand as `followCamera` says. */
+  allCoarse: boolean;
 }
 
 export interface SimParams {

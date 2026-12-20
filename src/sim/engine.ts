@@ -34,6 +34,7 @@ import {
 } from './cells';
 import { focusArea, type Bounds } from './focus';
 import { MESO_SPACING_M } from './meso';
+import { PUPPET_CAP, packPuppets, type PuppetEntry } from './puppets';
 import { stateHash } from './hash';
 import { idmAcceleration, stopAcceleration } from './idm';
 import { createBusYield } from './bus-yield';
@@ -68,6 +69,7 @@ import { createAircraftFleet, type AircraftFleet } from './aircraft';
 import {
   markRings,
   punctualityBand,
+  type CellPuppets,
   type CellsDebug,
   type CellsSummary,
   type DebugRequest,
@@ -482,7 +484,11 @@ function createRun({
   // opening detail (or the headless run's fixed one) until the camera sets one (`setFocus`).
   // Traffic cells, Track 3: unless the tiers follow the camera (`followCamera`), a place opened
   // with neither has no focus, and its cells stand on `pinned` alone from the load.
+  // The demo camera (`allCoarse`): a focus of no cells, so none is micro, whatever else.
   let focus: DetailArea | undefined =
+    (cellsOn && cellParams.allCoarse
+      ? { cellM: farFieldFocus?.cellM ?? compiled.detail?.cellM ?? DETAIL_CELL_M, cells: [] }
+      : undefined) ??
     farFieldFocus ??
     compiled.detail ??
     (cellsOn && !cellParams.followCamera ? { cellM: DETAIL_CELL_M, cells: [] } : undefined);
@@ -2096,6 +2102,8 @@ function createRun({
   let coarsePathM = new Float64Array(0);
   let coarseMovement = new Int32Array(0);
   let coarseRoadS = new Float64Array(0);
+  let coarseNext = new Int32Array(0);
+  let coarseRoad = new Int32Array(0);
 
   /**
    * Traffic cells, Track 3: where the records of the cell-tier cells in `view` are drawn, read
@@ -2109,6 +2117,138 @@ function createRun({
    * looked at, all their records (so a car is drawn at the same place whatever the view), and
    * only those whose point lies in `view` are returned.
    */
+  /** Traffic cells, Track 3: where record `id` is at `timeS` on its route, by the cell clock's
+   * free-flow time gone (a record waiting in its exit's queue at its exit road's end): its road,
+   * the lane its next movement leaves from, that movement (-1 on its exit road), its lane and
+   * movement's length, the road's free-flow time and how far along it is at free flow, in the
+   * `coarse*` arrays. Read only (`coarseCars`, the demo camera's puppets). */
+  function placeRecord(id: number, timeS: number) {
+    const model = cells!;
+    if (coarseLane.length < vehicles.count) {
+      coarseLane = new Int32Array(vehicles.count);
+      coarseAlong = new Float64Array(vehicles.count);
+      coarsePathM = new Float64Array(vehicles.count);
+      coarseMovement = new Int32Array(vehicles.count);
+      coarseRoadS = new Float64Array(vehicles.count);
+      coarseNext = new Int32Array(vehicles.count);
+      coarseRoad = new Int32Array(vehicles.count);
+    }
+    const route = vehicles.route[id]!;
+    const end = model.endStep[id]!;
+    let step = vehicles.routeStep[id]!;
+    let rest = model.waiting[id]
+      ? Infinity
+      : Math.min(model.freeFlowS[id]!, model.gone(id, timeS)) - model.passedS[id]!;
+    while (step < end && rest >= roadFreeFlowS[route.roads[step]!]!) {
+      rest -= roadFreeFlowS[route.roads[step]!]!;
+      step++;
+    }
+    const road = route.roads[step]!;
+    const next = route.movements[step] ?? -1;
+    const into = step > 0 ? (route.movements[step - 1] ?? -1) : -1;
+    const lane =
+      next !== -1
+        ? compiled.movements[next]!.fromLane
+        : into !== -1
+          ? compiled.movements[into]!.toLane
+          : compiled.roads[road]!.lanes[0]!;
+    const movement = step < end ? next : -1;
+    const laneM = compiled.lanes[lane]!.lengthM;
+    const pathM = laneM + (movement !== -1 ? compiled.movements[movement]!.lengthM : 0);
+    const freeS = roadFreeFlowS[road]!;
+    coarseLane[id] = lane;
+    coarseMovement[id] = movement;
+    coarseNext[id] = next;
+    coarseRoad[id] = road;
+    coarsePathM[id] = pathM;
+    coarseRoadS[id] = freeS;
+    coarseAlong[id] = freeS > 0 ? Math.min(1, Math.max(0, rest / freeS)) * pathM : pathM;
+  }
+
+  /** Traffic cells, the demo camera (note section 20): the stage-1 puppets of the records of
+   * `wanted` cells at the cell tier (`packPuppets`), at most `PUPPET_CAP`, in record order. Read
+   * only: computed from the coarse state for the snapshot, never written back. */
+  function cellPuppets(wanted: readonly number[], timeS: number): CellPuppets {
+    const model = cells!;
+    const { cellTier, cellCount } = model.tiers;
+    const asked = new Uint8Array(cellCount);
+    for (const c of wanted) if (c >= 0 && c < cellCount && cellTier[c] === CELL) asked[c] = 1;
+    const ids: number[] = [];
+    let capped = 0;
+    for (const id of model.records) {
+      if (!asked[model.cell[id]!]) continue;
+      if (ids.length >= PUPPET_CAP) {
+        capped++;
+        continue;
+      }
+      placeRecord(id, timeS);
+      ids.push(id);
+    }
+    const entries: PuppetEntry[] = ids.map((id) => {
+      const lane = coarseLane[id]!;
+      const next = coarseNext[id]!;
+      return {
+        id,
+        lane,
+        freeM: coarseAlong[id]!,
+        // A movement whose signal is not green holds the record at its lane's stop line.
+        limitM: intersections.red(next) ? compiled.lanes[lane]!.stopM : Infinity,
+        lengthM: profile(id).lengthM,
+        dueS: model.dueS[id]!,
+      };
+    });
+    const { atM, held } = packPuppets(entries);
+    const n = ids.length;
+    const out: CellPuppets = {
+      id: new Uint32Array(n),
+      cell: new Int32Array(n),
+      road: new Int32Array(n),
+      lane: new Int32Array(n),
+      alongM: new Float32Array(n),
+      freeM: new Float32Array(n),
+      lengthM: new Float32Array(n),
+      x: new Float32Array(n),
+      y: new Float32Array(n),
+      heading: new Float32Array(n),
+      queued: new Uint8Array(n),
+      held,
+      delayS: new Float32Array(n),
+      capped,
+    };
+    ids.forEach((id, i) => {
+      const lane = coarseLane[id]!;
+      const at = atM[i]!;
+      const laneSegment = compiled.lanes[lane]!;
+      const movement = coarseMovement[id]!;
+      const onMovement = movement !== -1 && at > laneSegment.lengthM;
+      const segment = onMovement ? compiled.movements[movement]! : laneSegment;
+      poseAtDistance(
+        segment.polyline,
+        segment.cumulative,
+        onMovement ? at - laneSegment.lengthM : at,
+        pose,
+      );
+      // Back past the lane's start: on along its first stretch's line.
+      if (at < 0) {
+        pose.x += Math.cos(pose.heading) * at;
+        pose.y += Math.sin(pose.heading) * at;
+      }
+      out.id[i] = id + 1;
+      out.cell[i] = model.cell[id]!;
+      out.road[i] = coarseRoad[id]!;
+      out.lane[i] = lane;
+      out.alongM[i] = at;
+      out.freeM[i] = entries[i]!.freeM;
+      out.lengthM[i] = entries[i]!.lengthM;
+      out.x[i] = pose.x;
+      out.y[i] = pose.y;
+      out.heading[i] = pose.heading;
+      out.queued[i] = model.waiting[id]!;
+      out.delayS[i] = scheduleDelayS(id, timeS);
+    });
+    return out;
+  }
+
   function coarseCars(view: Bounds) {
     const out: {
       id: number;
@@ -2138,45 +2278,11 @@ function createRun({
       }
     if (!any) return out;
     const timeS = time();
-    if (coarseLane.length < vehicles.count) {
-      coarseLane = new Int32Array(vehicles.count);
-      coarseAlong = new Float64Array(vehicles.count);
-      coarsePathM = new Float64Array(vehicles.count);
-      coarseMovement = new Int32Array(vehicles.count);
-      coarseRoadS = new Float64Array(vehicles.count);
-    }
     coarseOrder.length = 0;
     for (const id of model.records) {
       if (!shown[model.cell[id]!]) continue;
       coarseScanned++;
-      const route = vehicles.route[id]!;
-      const end = model.endStep[id]!;
-      let step = vehicles.routeStep[id]!;
-      let rest = model.waiting[id]
-        ? Infinity
-        : Math.min(model.freeFlowS[id]!, model.gone(id, timeS)) - model.passedS[id]!;
-      while (step < end && rest >= roadFreeFlowS[route.roads[step]!]!) {
-        rest -= roadFreeFlowS[route.roads[step]!]!;
-        step++;
-      }
-      const road = route.roads[step]!;
-      const next = route.movements[step] ?? -1;
-      const into = step > 0 ? (route.movements[step - 1] ?? -1) : -1;
-      const lane =
-        next !== -1
-          ? compiled.movements[next]!.fromLane
-          : into !== -1
-            ? compiled.movements[into]!.toLane
-            : compiled.roads[road]!.lanes[0]!;
-      const movement = step < end ? next : -1;
-      const laneM = compiled.lanes[lane]!.lengthM;
-      const pathM = laneM + (movement !== -1 ? compiled.movements[movement]!.lengthM : 0);
-      const freeS = roadFreeFlowS[road]!;
-      coarseLane[id] = lane;
-      coarseMovement[id] = movement;
-      coarsePathM[id] = pathM;
-      coarseRoadS[id] = freeS;
-      coarseAlong[id] = freeS > 0 ? Math.min(1, Math.max(0, rest / freeS)) * pathM : pathM;
+      placeRecord(id, timeS);
       coarseOrder.push(id);
     }
     // By lane; on a lane the one further on first, then by due time and id.
@@ -3466,6 +3572,7 @@ function createRun({
       }),
       cells: cellList,
       summary,
+      ...(request.puppetCells && { puppets: cellPuppets(request.puppetCells, timeS) }),
       fifos: [...byRoad].sort((a, b) => a[0] - b[0]).map(([road, waiting]) => ({ road, waiting })),
       carTier,
       delayS,
@@ -4128,8 +4235,9 @@ function createRun({
      * nothing. */
     setFocus(bounds: Bounds | null) {
       if (cellsOn) {
-        // Track 3: the camera never changes traffic unless the tiers follow it.
-        if (!cellParams.followCamera) return;
+        // Track 3: the camera never changes traffic unless the tiers follow it; with the demo
+        // camera (`allCoarse`) never.
+        if (!cellParams.followCamera || cellParams.allCoarse) return;
         const previous = focusBounds;
         focusSet = true;
         focusBounds = bounds;

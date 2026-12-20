@@ -160,13 +160,15 @@ const calibrations = import.meta.glob<CellsCalibration>(
 
 /** Traffic cells, phase 3, switches for tests (as `?window`): `?cells` runs a place with a walk
  * detail with `farField: 'cells'` (and its fit of g, where it has one); `?at=8:00` opens it at
- * that time, run to it with no cell micro (`engine.warmUp`). */
+ * that time, run to it with no cell micro (`engine.warmUp`); with `?demo=camera` no cell is ever
+ * micro (`CellParams.allCoarse`, the demo camera, note section 20). */
 export function openingSwitches(place: string) {
   const query = new URLSearchParams(globalThis.location?.search ?? '');
   const at = /^(\d{1,2}):(\d{2})$/.exec(query.get('at') ?? '');
   const cells = query.has('cells');
   return {
     cells,
+    demo: cells && query.get('demo') === 'camera',
     calibration: cells
       ? calibrations[`../../fixtures/projects/${windowOf(place)}/cells-calibration.json`]
       : undefined,

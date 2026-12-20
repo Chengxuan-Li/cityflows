@@ -3837,6 +3837,19 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   percentile delay; read only, as the rest of `CellsDebug`. The cells simulated in detail (the
   micro tier) stand out: their roads on a sand band, each such cell outlined dashed; labels name
   each cell's tier (detail, queue, coarse) and the summary counts the cells by tier.
+- The demo camera (`?cells&debug=cellsmap&demo=camera`, or Sim state, Demo camera; over the cells
+  map, 2D only). `CellParams.allCoarse` (default off; `?demo=camera` with `?cells` sets it): no cell
+  is micro from the load on, whatever the run's fixed focus or the place's walk detail, and
+  `setFocus` changes nothing. A virtual camera on the page (`src/render/demo-camera.ts`: ground
+  point, heading, height, pitch; a scripted tour, or a pose set by hand with its handles) activates
+  the cells whose hull meets its near zone (its footprint up to `DEMO_NEAR_M` ahead) while under
+  `DEMO_CUTOFF_M`, each held `DEMO_HOLD_MS` after it leaves. The snapshots' view (`coarseView`) is
+  the camera's footprint, and `DebugRequest.puppetCells` its activated cells, whose records come
+  as `CellsDebug.puppets: CellPuppets` (`src/sim/puppets.ts`, at most `PUPPET_CAP`): each on the
+  lane its next movement leaves from, at its free-flow place by the cell clock, packed a car length
+  and 2 m apart, an exit FIFO's records queued back from the stop line, the lead held at a stop
+  line whose signal is not green. Read only, as the rest of `CellsDebug`. While it runs the owner's
+  view reaches nothing of the run: not the snapshots' view, not the walk detail, not the focus.
 
 ## 9. Demand
 

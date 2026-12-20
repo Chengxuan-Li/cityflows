@@ -253,6 +253,9 @@ function bindPointer(
   signal: AbortSignal,
   canPick: () => boolean,
   activeTool: () => MapTool,
+  /** Traffic cells, the demo camera: a vehicle drawn on the overlay only (a puppet) under the
+   *  pointer, picked before the scene's. */
+  overlayPick: (screen: Vec2) => Pick | null = () => null,
 ) {
   const { getState } = useAppStore;
   const { camera } = scene;
@@ -349,7 +352,7 @@ function bindPointer(
       if (!drag.moved && drag.pick && canPick()) {
         const { world, screen } = point(event);
         useAppStore.setState({ selectionPoint: world });
-        const hit = scene.pick(screen.x, screen.y);
+        const hit = overlayPick(screen) ?? scene.pick(screen.x, screen.y);
         // An airside item under a place's tint or the bare map is picked before them.
         const airside = (pick: Pick | null) =>
           !pick || pick.kind === 'place' || pick.kind === 'flight-board'
@@ -660,6 +663,15 @@ export function MapView() {
         window.cityflows.memory3D = () => three?.memoryStats() ?? null;
         window.cityflows.setView3D = (centre, zoom, pitch, bearing) =>
           three?.setView(centre, zoom, pitch, bearing);
+        window.cityflows.setView2D = (centre, zoom) => {
+          const middle = { x: canvas.clientWidth / 2, y: canvas.clientHeight / 2 };
+          if (zoom) view.camera.zoomAt(middle, zoom / view.camera.zoom);
+          const current = view.camera.screenToWorld(middle);
+          view.camera.pan(
+            (current.x - centre.x) * view.camera.zoom,
+            (current.y - centre.y) * view.camera.zoom,
+          );
+        };
       }
       let snapshotAgeS = 0;
       /** TASK-523: the simulated seconds a wall second brings, as the snapshots arrive: below
@@ -845,7 +857,11 @@ export function MapView() {
       }
 
       async function pull(session: Session) {
-        const snapshot = await session.engine.snapshot(debug.request(active3D), snapshotView());
+        // Traffic cells, the demo camera: the snapshots look where it looks, not the owner's view.
+        const snapshot = await session.engine.snapshot(
+          debug.request(active3D),
+          debug.coarseView(active3D) ?? snapshotView(),
+        );
         const current = getState();
         if (
           signal.aborted ||
@@ -1060,7 +1076,9 @@ export function MapView() {
         if (!active3D) pointer.advance(now);
         const { session, selection, vehicle, walker, busy, preview } = getState();
         // TASK-523: a place compiled by detail takes it to where the map looks, at street zoom.
-        if (session?.compiled.detail && !active3D && !busy && now - detailCheck > 1000) {
+        // Not while the demo camera runs: the owner's view reaches nothing of the run then.
+        const demo = debug.demoRunning(active3D);
+        if (session?.compiled.detail && !active3D && !busy && !demo && now - detailCheck > 1000) {
           detailCheck = now;
           const a = view.camera.screenToWorld({ x: 0, y: 0 }),
             b = view.camera.screenToWorld({ x: canvas.clientWidth, y: canvas.clientHeight });
@@ -1069,7 +1087,7 @@ export function MapView() {
         }
         // TASK-523 (plan Task 8): and the simulation's focus to the view on the ground, once a
         // second at most (the store tells the engine only when the focus moves).
-        if (session?.compiled.detail && !busy && now - focusCheck > 1000) {
+        if (session?.compiled.detail && !busy && !demo && now - focusCheck > 1000) {
           focusCheck = now;
           if (!active3D) {
             const corners = [
@@ -1723,6 +1741,7 @@ export function MapView() {
           );
         },
         () => tools[getState().tool],
+        (screen) => debug.overlayPick(screen, active3D),
       );
       const unsubscribe = useAppStore.subscribe((state, previous) => {
         if (

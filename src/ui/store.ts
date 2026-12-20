@@ -75,6 +75,7 @@ import { featureEnabled } from './features';
 import { debugOverlaysFromUrl } from '../render/debug-settings';
 import { restoreBaseline, saveBaseline, type Variant } from '../project/scenarios';
 import type { HeadlessResult } from '../host/protocol';
+import type { DemoCameraPose } from '../render/demo-camera';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadDifference } from '../render/types';
 
@@ -862,7 +863,17 @@ export const useAppStore = create<AppState>((set, get, store) => {
         project = {
           ...project!,
           scenarios: [
-            { ...first!, simParams: { ...first!.simParams, farField: 'cells' } },
+            {
+              ...first!,
+              simParams: {
+                ...first!.simParams,
+                farField: 'cells',
+                // The demo camera: the run all coarse (note section 20).
+                ...(switches.demo && {
+                  cells: { ...first!.simParams.cells, allCoarse: true },
+                }),
+              },
+            },
             ...rest,
           ],
         };
@@ -1747,6 +1758,9 @@ declare global {
       capture3D?: () => Promise<string[]>;
       view3D?: () => { centre: Vec2; zoom: number; pitch: number; bearing: number } | null;
       setView3D?: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
+      /** The 2D map's view: `centre` in the middle of the map, at `zoom` pixels a metre (null: the
+       *  zoom in force). */
+      setView2D?: (centre: Vec2, zoom: number | null) => void;
       /** TASK-523: the 3D scene's geometry bytes and the GPU's resident counts. */
       memory3D?: () => {
         geometryMB: number;
@@ -1773,6 +1787,9 @@ declare global {
       inspectPerson?: EngineClient['inspectPerson'];
       /** TASK-523 (Phase E): the last calls of the simulation focus (`focusTrace`). */
       focusTrace?: () => FocusTraceEntry[];
+      /** Traffic cells, the demo camera (note section 20), for the browser checks: put it at a
+       *  pose by hand (as its handles do), or back on its tour (null). */
+      setDemoCamera?: (pose: DemoCameraPose | null) => void;
       movementId(index: number): string;
       resetTour?: () => void;
       /** TASK-461: SHA-256 of a generated plan's XML, of its imported `City`, and of the `City`

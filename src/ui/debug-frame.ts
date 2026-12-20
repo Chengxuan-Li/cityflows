@@ -5,6 +5,8 @@ import type { DebugPanel } from '../render/debug-canvas';
 import {
   cellExtent,
   cellsMapDetailBand,
+  demoActivatedColour,
+  demoCameraColour,
   cellsMapSummary,
   punctualityColours,
   punctualityNames,
@@ -23,6 +25,9 @@ import {
 } from '../render/debug-view';
 import type { createScene } from '../render/scene';
 import type { Pick } from '../render/types';
+import { createDemoCamera, type DemoCamera } from './demo-camera-control';
+import { DEMO_CUTOFF_M } from '../render/demo-camera';
+import { PUPPET_CAP } from '../sim/puppets';
 import { developerTools, useDebug } from './lighting-store';
 import type { Session } from './store';
 
@@ -89,6 +94,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
   let lastFrame = 0;
   let readoutAt = 0;
   let readout: string[] | null = null;
+  let demo: DemoCamera | null = null;
 
   let surface = canvas2D;
   const clearDataset = (canvas: HTMLCanvasElement) => {
@@ -177,8 +183,61 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
         },
         { text: 'Lines: thin detail · dashed queue · thick coarse · light grey outside cells' },
         { text: 'Dots: filled circle lanes · square queue · dark rim cell record' },
+        ...demoRows(snapshot, n),
       ],
     };
+  }
+
+  /** Traffic cells, the demo camera's rows of the cells map's summary (note section 20). */
+  function demoRows(snapshot: DebugViewSnapshot, n: (value: number) => string) {
+    if (!demo) return [];
+    const pose = demo.pose();
+    const activated = demo.activated();
+    const above = pose.heightM >= DEMO_CUTOFF_M;
+    const puppets = snapshot.debug?.cells?.puppets;
+    const micro = snapshot.debug?.cells?.cells.filter((cell) => cell.tier === 0).length ?? 0;
+    const count = (flags?: Uint8Array) => flags?.reduce((sum, flag) => sum + flag, 0) ?? 0;
+    surface.dataset.demoCamera = JSON.stringify({
+      pose,
+      touring: demo.touring(),
+      activated,
+      puppets: puppets?.id.length ?? 0,
+      queued: count(puppets?.queued),
+      held: count(puppets?.held),
+      capped: puppets?.capped ?? 0,
+      microCells: micro,
+    });
+    const shown =
+      activated.length > 8
+        ? `${activated
+            .slice(0, 8)
+            .map((c) => `C${c}`)
+            .join(', ')}, …`
+        : activated.map((c) => `C${c}`).join(', ');
+    return [
+      {
+        text: `Demo camera (${demo.touring() ? 'tour' : 'by hand'}): ${n(Math.round(pose.heightM))} m, ${
+          above
+            ? `above the ${n(DEMO_CUTOFF_M)} m cut-off: nothing activated`
+            : `under the ${n(DEMO_CUTOFF_M)} m cut-off`
+        }`,
+        swatch: demoCameraColour,
+      },
+      {
+        text: `Activated cells: ${activated.length}${activated.length ? ` (${shown})` : ''}`,
+        swatch: demoActivatedColour,
+      },
+      {
+        text: `Puppets shown: ${n(puppets?.id.length ?? 0)} (diamonds; display, from cell records; at most ${n(PUPPET_CAP)}${
+          puppets?.capped ? `, ${n(puppets.capped)} past it` : ''
+        })`,
+      },
+      {
+        text: micro
+          ? `The run has ${micro} detailed cells: open with &demo=camera for an all-coarse run`
+          : 'The run: all coarse (no cell in detail)',
+      },
+    ];
   }
 
   function hideTooltip() {
@@ -192,7 +251,26 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
       return activeDebug(useDebug.getState().debug, developerTools(), view3D);
     },
     request(view3D: boolean) {
-      return debugRequest(this.settings(view3D));
+      const request = debugRequest(this.settings(view3D));
+      // The demo camera: its activated cells' records come as puppets.
+      if (request && demo && this.demoRunning(view3D)) request.puppetCells = demo.activated();
+      return request;
+    },
+    /** Traffic cells, the demo camera (note section 20): whether it runs, so that the owner's
+     *  view does not reach the run (no detail move, no focus). */
+    demoRunning(view3D: boolean) {
+      return !!this.settings(view3D)?.overlays.demoCamera;
+    },
+    /** While the demo camera runs, the vehicle of the overlay's mark under `screen` (a puppet is
+     *  drawn there only). */
+    overlayPick(screen: { x: number; y: number }, view3D: boolean): Pick | null {
+      if (!overlays || !this.demoRunning(view3D)) return null;
+      const pick = overlays.hit(screen.x, screen.y)?.pick;
+      return pick?.kind === 'vehicle' ? pick : null;
+    },
+    /** The snapshots' view while the demo camera runs: its footprint, not the owner's view. */
+    coarseView(view3D: boolean) {
+      return demo && this.demoRunning(view3D) ? demo.view() : undefined;
     },
     /** Before the scene draws: what it should draw. */
     prepare(view: Scene2D, three: Scene3D | undefined, view3D: boolean) {
@@ -216,6 +294,11 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
     ) {
       const settings = this.settings(view3D);
       const now = performance.now();
+      // Traffic cells, the demo camera: its handles only while it runs.
+      if (!settings?.overlays.demoCamera) {
+        demo?.destroy();
+        demo = null;
+      }
       if (!settings) {
         overlays?.clear();
         hideTooltip();
@@ -247,6 +330,10 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
       const { compiled, loadedCompiled } = session;
       const heights = view3D && three ? three.debugHeights(compiled) : flatHeights;
       const projector = view3D && three ? three.debugProjector() : view.debugProjector();
+      if (settings.overlays.demoCamera) {
+        demo ??= createDemoCamera(canvas2D);
+        demo.update(now, loadedCompiled, projector);
+      }
       overlays.draw(
         {
           city: compiled,
@@ -263,7 +350,10 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
           extra:
             view3D && three && settings.overlays.detailRanges ? three.debugRanges() : undefined,
           readout,
-          panel: settings.overlays.cellsMap ? cellsMapPanel(snapshot, projector, now) : null,
+          demo: demo ? demo.layer(loadedCompiled, flatHeights) : null,
+          panel: settings.overlays.cellsMap
+            ? cellsMapPanel(snapshot, demo ? { bounds: demo.view() } : projector, now)
+            : null,
         },
         projector,
       );
@@ -286,6 +376,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
         surface.removeEventListener('pointerleave', leave);
       }
       overlays?.destroy();
+      demo?.destroy();
       tooltip?.remove();
     },
   };

@@ -107,6 +107,7 @@ export class DebugCanvas {
     for (const layer of layers.slice(first)) {
       const items = this.visible(layer, view);
       this.counts.push(items.length);
+      this.drawAreas(ctx, items, view, palette);
       this.drawLines(ctx, items, view, palette);
       this.drawDots(ctx, items, view, palette);
       for (const item of items) {
@@ -159,6 +160,32 @@ export class DebugCanvas {
       this.drawDots(ctx, items, view, palette);
     }
     this.cache = { key, canvas, counts };
+  }
+
+  /** The layer's filled polygons, see-through, beneath its lines. */
+  private drawAreas(
+    ctx: CanvasRenderingContext2D,
+    items: readonly DebugItem[],
+    view: DebugProjector,
+    palette: DebugPalette,
+  ) {
+    for (const item of items) {
+      if (item.kind !== 'area') continue;
+      ctx.beginPath();
+      let any = false;
+      for (const p of item.points) {
+        if (!view.project(p.x, p.y, p.z, point)) continue;
+        if (any) ctx.lineTo(point[0]!, point[1]!);
+        else ctx.moveTo(point[0]!, point[1]!);
+        any = true;
+      }
+      if (!any) continue;
+      ctx.closePath();
+      ctx.globalAlpha = item.alpha;
+      ctx.fillStyle = hex(this.colour(item, palette));
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
   }
 
   private drawPanel(ctx: CanvasRenderingContext2D, panel: DebugPanel, palette: DebugPalette) {
@@ -393,7 +420,14 @@ export class DebugCanvas {
         );
       const r = item.radius;
       if (item.square) bucket.path.rect(x - r, y - r, 2 * r, 2 * r);
-      else {
+      else if (item.diamond) {
+        const d = r * 1.35;
+        bucket.path.moveTo(x, y - d);
+        bucket.path.lineTo(x + d, y);
+        bucket.path.lineTo(x, y + d);
+        bucket.path.lineTo(x - d, y);
+        bucket.path.closePath();
+      } else {
         bucket.path.moveTo(x + r, y);
         bucket.path.arc(x, y, r, 0, 2 * Math.PI);
       }

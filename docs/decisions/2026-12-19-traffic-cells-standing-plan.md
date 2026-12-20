@@ -191,3 +191,8 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
 - 2026-12-19, the owner's request (cells map): `?cells&debug=cellsmap` or Sim state, Cells map, on the same
   branch. 2D only, the scene hidden; roads by cell (greedy colouring of neighbours), cars as dots by punctuality,
   and a summary of the engine's counts of every car on the road. Note section 19, "The cells map".
+- 2026-12-20, the owner's request (demo camera): `?cells&debug=cellsmap&demo=camera` or Sim state, Demo camera,
+  on `claude/traffic-cells-demo` (from f81c5481). New option `CellParams.allCoarse`, off by default and
+  bit-identical when off: no cell micro from the load on, the camera's focus ignored (the page sets it with
+  `?demo=camera`). A virtual camera on the page activates the cells under its near zone; their records are drawn
+  as stage-1 puppets, read only. Note section 20.

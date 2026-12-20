@@ -42,6 +42,8 @@ export interface DebugFrame {
   selection: Pick | null;
   /** Items the view adds itself (3D detail ranges), with a key that changes with them. */
   extra?: { items: DebugItem[]; key: string };
+  /** Traffic cells, the demo camera's layer on the cells map (note section 20). */
+  demo?: { items: DebugItem[]; key: string } | null;
   /** The stats readout's rows, when it is on. */
   readout: string[] | null;
   /** The cells map's summary and legend, when it is on. */
@@ -127,6 +129,11 @@ export class DebugOverlays {
           glidePaths(city, heights, arrivalEnds, glideSlopeDeg),
         ),
       );
+    }
+    const { demo } = frame;
+    if (demo) {
+      names.push('demoCamera');
+      layers.push(this.layer('demoCamera', demo.key, true, () => demo.items));
     }
     const { extra } = frame;
     if (extra) {

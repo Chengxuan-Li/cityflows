@@ -59,8 +59,14 @@ export function DebugSection() {
                   onChange={(event) => {
                     const on = event.currentTarget.checked;
                     setOverlay(key, on);
-                    // Traffic cells: the cells map is a flat map; turning it on leaves 3D.
-                    if (key === 'cellsMap' && on && useAppStore.getState().viewMode === '3d')
+                    // Traffic cells: the demo camera flies over the cells map.
+                    if (key === 'demoCamera' && on) setOverlay('cellsMap', true);
+                    // The cells map is a flat map; turning it on leaves 3D.
+                    if (
+                      (key === 'cellsMap' || key === 'demoCamera') &&
+                      on &&
+                      useAppStore.getState().viewMode === '3d'
+                    )
                       useAppStore.getState().toggleView();
                   }}
                 />
