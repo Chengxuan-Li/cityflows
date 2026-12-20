@@ -541,6 +541,24 @@ renderer lays the plots out by one rule (`src/render/allotments.ts`):
   as it can. A plot the site's edge cuts is cut with it and kept if 110 m² and a third of it are
   left; its shed, hedge, beds and trees keep inside what is left.
 
-Across the test place's five sites, 190 plots, 171 sheds and greenhouses, and 135 hedge pieces
-(the first, fixed grid had 89 plots). Heathrow's three sites have 298 plots and Zürich airport's
-four 108; laying them out takes about 0.1 s a place.
+- **Fences and houses** (the owner's second pass, with aerials of a Lübeck colony and photos of
+  English allotments).
+  - The site's boundary has a green mesh fence and a shrubby hedge inside it, in pieces of
+    different heights with shrubs and now and then a tree. Both are open where a mapped path, road
+    or stream comes in, and no plot is laid in the 1.9 m band they stand in.
+  - Between plots back to back there is a wooden board fence on seven pairs in ten. Neighbours
+    along a path have a low wire fence between them on three in ten. A fence is kept only where
+    there is a plot on both sides of it, so none runs along a path that a piece wraps round.
+  - Along a plot's path there is a hedge on six plots in ten, a low picket fence on a quarter, and
+    nothing on the rest.
+  - About four plots in ten have a garden house (a Laube): 4 to 6 m wide, at most 24 m² with its
+    terrace, under a gable, lean-to or felt roof. The rest have a tool shed of at most 15 m².
+  - Every shed has a door on its front. Windows: one beside the door on half the tool sheds, one or
+    two wide ones on a garden house, and more in its sides and back. A porch's roof stands on two
+    posts. Walls are stained brown, sage, Swedish red, pine, blue-grey, weathered grey or white.
+  - A third of the plots have raised beds: strips 1.2 m wide in wooden frames with paths between.
+
+Across the test place's five sites there are 179 plots and 156 sheds, garden houses and
+greenhouses. The first, fixed grid had 89 plots, and fitting the rows to each strip made 190;
+the perimeter band takes the difference. Heathrow's three sites had 298 plots and Zürich airport's
+four 108 before the band. Laying a place out takes about 0.1 s.

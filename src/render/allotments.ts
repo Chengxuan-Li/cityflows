@@ -27,30 +27,69 @@ import type { CityGeometry } from './types';
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
 
+/** A door or a window in a shed's wall: on its front (toward its path), back or a side; `alongM`
+ * from the wall's middle (to the right, seen from outside), its sill above the floor. */
+export interface ShedOpening {
+  kind: 'door' | 'window';
+  side: 'front' | 'back' | 'left' | 'right';
+  alongM: number;
+  widthM: number;
+  heightM: number;
+  sillM: number;
+}
 export interface AllotmentShed {
+  /** A tool shed, a garden house (a Laube, a den: larger, windows, often a terrace under its
+   * roof) or a greenhouse. */
+  kind: 'shed' | 'den' | 'greenhouse';
   /** The footprint's centre, its turn (radians, the site's axis) and size, m. */
   pos: Vec2;
   angle: number;
   widthM: number;
   depthM: number;
-  /** Eaves above the ground, and the ridge above the eaves, m. */
+  /** Eaves above the ground (a lean-to's low, back eaves), m. */
   wallM: number;
+  /** A gable roof, its ridge `roofM` above the eaves; a lean-to (`mono`) rising toward the front
+   * at `pitch` radians; a felt roof all but flat. */
+  roofKind: 'gable' | 'mono' | 'flat';
   roofM: number;
+  pitch: number;
   walls: number;
   roof: number;
-  greenhouse: boolean;
-  /** A covered porch in front of it, m deep (0 none), toward `facing`, the plot's path. */
+  /** Window frames and corner boards, and the door. */
+  trim: number;
+  door: number;
+  openings: ShedOpening[];
+  /** A covered porch or terrace in front of it, m deep (0 none), toward `facing`, the plot's
+   * path. */
   porchM: number;
   facing: Vec2;
+}
+/** A fence: the site's (`perimeter`, a tall mesh fence), a low wire one between neighbours along a
+ * path, a wooden one between plots back to back, a low picket one along a plot's path. */
+export interface AllotmentFence {
+  from: Vec2;
+  to: Vec2;
+  kind: 'perimeter' | 'wire' | 'wood' | 'picket';
+  heightM: number;
+}
+export interface AllotmentHedge {
+  from: Vec2;
+  to: Vec2;
+  heightM: number;
+  widthM: number;
 }
 export interface AllotmentPlot {
   /** The plot's lawn, closed, inside its cell by a hedge's width. */
   ring: Vec2[];
   /** Vegetable beds, closed rings inside the lawn. */
   beds: Vec2[][];
+  /** The beds in wooden frames, raised beds (some of `beds`). */
+  raised: Vec2[][];
   sheds: AllotmentShed[];
-  /** The hedge along the path, in pieces either side of the gate: from, to, height m. */
-  hedges: { from: Vec2; to: Vec2; heightM: number }[];
+  /** The hedge along the path, in pieces either side of the gate. */
+  hedges: AllotmentHedge[];
+  /** A low picket fence along the path where there is no hedge, either side of the gate. */
+  fences: AllotmentFence[];
   /** Where fruit trees and berry bushes stand. */
   trees: Vec2[];
   bushes: Vec2[];
@@ -58,6 +97,13 @@ export interface AllotmentPlot {
 export interface AllotmentLayout {
   axis: number;
   plots: AllotmentPlot[];
+  /** The site's fence along its boundary, open where a path or road comes in, and the fences
+   * between plots. */
+  fences: AllotmentFence[];
+  /** The shrubby hedge inside the site's fence, and the shrubs and trees in it. */
+  hedges: AllotmentHedge[];
+  shrubs: Vec2[];
+  trees: Vec2[];
 }
 
 /** The rule's sizes, m: a plot's frontage and depth (German allotments are some 300 m², 400 at
@@ -75,11 +121,21 @@ export const allotmentSize = {
   plotsBetweenCrossPaths: 7,
   /** The gap between neighbouring plots' lawns, where their hedges and fences stand. */
   gapM: 0.8,
-  /** A shed's floor at most (the Bundeskleingartengesetz's 24 m² with its porch). */
-  shedM2: 20,
+  /** A shed's floor at most, and a garden house's with its terrace (the Bundeskleingartengesetz's
+   * 24 m²). */
+  shedM2: 15,
+  denM2: 24,
+  /** The band inside a site's boundary its fence and hedge stand in. */
+  perimeterM: 1.9,
 };
 
-const shedWalls = [0x8b6a4a, 0x7a5e44, 0x5f7656, 0xe6e1d6, 0x9c8a6e, 0x6b4f3a, 0xb9b2a3];
+/** Stained boards (brown, sage, a Swedish red, pine, blue-grey, weathered grey) and white. */
+const shedWalls = [
+  0x8b6a4a, 0x7a5e44, 0x6b4f3a, 0x7d9277, 0x5f7656, 0x8e3b2e, 0xc9a15a, 0x6f7f8c, 0x9a9389,
+  0xe6e1d6, 0xb9b2a3,
+];
+const wallWeights = [4, 3, 3, 2, 1.5, 1.5, 1.2, 1, 2, 1.5, 1];
+const doorColours = [0x2f5d3a, 0x8c2f2a, 0x2d4f7a, 0xd9d4c5, 0x3a3a36];
 const shedRoofs = [0x55595e, 0x3f4246, 0x6b6f73, 0x8a4a3a, 0x5b6f4e, 0xa9aba8, 0x2f6fb0];
 /** How often each roof colour comes: felt greys most, a red tile, green, pale, a blue tarp. */
 const roofWeights = [5, 4, 3, 2, 1.2, 1, 0.5];
@@ -112,10 +168,154 @@ export function allotmentLayout(
   const blocked = obstacleTest(obstacles);
   const seed = Math.floor(ringSeed(outer) * 4294967296);
   const plots: AllotmentPlot[] = [];
+  const fences: AllotmentFence[] = [];
   const paths = guides(rings, obstacles);
-  for (const [k, piece] of sitePieces(rings, obstacles).entries())
-    plots.push(...layoutPiece(piece, blocked, createRandom(seed).derive(k), paths));
-  return { axis: coverAxis(outer), plots };
+  const wound = windRings(rings);
+  // The site less the band its fence and hedge stand in.
+  const band = inflatePathsD(
+    wound,
+    -allotmentSize.perimeterM,
+    JoinType.Miter,
+    EndType.Polygon,
+    2,
+    2,
+  );
+  for (const [k, piece] of sitePieces(rings, obstacles).entries()) {
+    const laid = layoutPiece(piece, band, blocked, createRandom(seed).derive(k), paths);
+    plots.push(...laid.plots);
+    fences.push(...laid.fences);
+  }
+  const edge = perimeter(wound, obstacles, createRandom(seed).derive('perimeter'));
+  return { axis: coverAxis(outer), plots, fences: [...edge.fences, ...fences], ...edge.green };
+}
+
+/** Rings wound as Clipper wants, open: the outer anticlockwise, holes clockwise. */
+const windRings = (rings: Vec2[][]) =>
+  rings.map((r, k) => {
+    const ring = open(r);
+    return ringArea(ring) > 0 === (k === 0) ? ring : ring.reverse();
+  });
+
+/** Whether `p` is inside Clipper's `rings` (open, outers anticlockwise, holes clockwise). */
+const insideRings = (p: Vec2, rings: readonly Vec2[][]) => {
+  let winding = 0;
+  for (const ring of rings)
+    if (pointInPolygon(p, close(ring))) winding += Math.sign(ringArea(ring));
+  return winding > 0;
+};
+
+/** The runs of the segment `a`-`b` where `ok` holds, sampled every half metre, those a metre long
+ * or more. */
+function runs(a: Vec2, b: Vec2, ok: (p: Vec2) => boolean): [Vec2, Vec2][] {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const n = Math.max(1, Math.ceil(length / 0.5));
+  const at = (i: number) => ({ x: a.x + ((b.x - a.x) * i) / n, y: a.y + ((b.y - a.y) * i) / n });
+  const found: [Vec2, Vec2][] = [];
+  let start = -1;
+  for (let i = 0; i <= n; i++) {
+    const good = ok(at(i));
+    if (good && start < 0) start = i;
+    if ((!good || i === n) && start >= 0) {
+      const end = good ? i : i - 1;
+      if (((end - start) / n) * length >= 1) found.push([at(start), at(end)]);
+      start = -1;
+    }
+  }
+  return found;
+}
+
+/** A site's fence along its boundary and the shrubby hedge inside it, open where a mapped path,
+ * road or stream comes in and clear of mapped paths, water and buildings; shrubs and now and then
+ * a tree in the hedge. */
+function perimeter(wound: Vec2[][], obstacles: AllotmentObstacles, rng: Random) {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const p of wound[0]!) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  const near = (points: readonly Vec2[], pad: number) =>
+    points.some((p) => p.x >= x0 - pad && p.x <= x1 + pad && p.y >= y0 - pad && p.y <= y1 + pad);
+  const lines = obstacles.lines.filter(({ line, halfM }) => near(line, halfM + 5));
+  const areas = (obstacles.areas ?? []).filter((ring) => near(ring, 2));
+  const buildings = obstacles.buildings.filter((ring) => near(ring, 2));
+  // The entrances: where a line crosses the boundary, open by its half width and a bit.
+  const gates: { at: Vec2; radius: number }[] = [];
+  for (const { line, halfM } of lines)
+    for (const ring of wound)
+      for (let k = 1; k < line.length; k++)
+        for (let e = 0; e < ring.length; e++) {
+          const a = ring[e]!,
+            b = ring[(e + 1) % ring.length]!;
+          const p = line[k - 1]!,
+            q = line[k]!;
+          if (!crosses(p, q, a, b)) continue;
+          const t = cross(a, b, p) / (cross(a, b, p) - cross(a, b, q));
+          gates.push({
+            at: { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t },
+            radius: halfM + 1.2,
+          });
+        }
+  const ok = (pad: number) => (p: Vec2) =>
+    !gates.some((g) => Math.hypot(p.x - g.at.x, p.y - g.at.y) < g.radius) &&
+    !lines.some(({ line, halfM }) => {
+      for (let k = 1; k < line.length; k++)
+        if (segmentDistance(p, line[k - 1]!, line[k]!) < halfM + pad) return true;
+      return false;
+    }) &&
+    !areas.some((ring) => pointInPolygon(p, ring)) &&
+    !buildings.some((ring) => pointInPolygon(p, ring));
+  const along = (inset: number, pad: number) => {
+    const found: [Vec2, Vec2][] = [];
+    const test = ok(pad);
+    for (const ring of inflatePathsD(
+      wound,
+      -inset,
+      JoinType.Miter,
+      EndType.Polygon,
+      2,
+      2,
+    ) as Vec2[][])
+      for (let e = 0; e < ring.length; e++)
+        found.push(...runs(ring[e]!, ring[(e + 1) % ring.length]!, test));
+    return found;
+  };
+  const height = rng.uniform(1.5, 1.9);
+  const fences: AllotmentFence[] = along(0.2, 0).map(([from, to]) => ({
+    from,
+    to,
+    kind: 'perimeter',
+    heightM: height,
+  }));
+  // The hedge in pieces of three to five metres, each its own height and width, so it reads as
+  // shrubs grown together; a shrub or a tree in it every so often.
+  const hedges: AllotmentHedge[] = [];
+  const shrubs: Vec2[] = [];
+  const trees: Vec2[] = [];
+  for (const [a, b] of along(1, 0.4)) {
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    let t = 0;
+    while (t < length - 0.5) {
+      const step = Math.min(length - t, rng.uniform(2.5, 5));
+      const from = { x: a.x + ((b.x - a.x) * t) / length, y: a.y + ((b.y - a.y) * t) / length };
+      const to = {
+        x: a.x + ((b.x - a.x) * (t + step)) / length,
+        y: a.y + ((b.y - a.y) * (t + step)) / length,
+      };
+      if (rng.next() < 0.9)
+        hedges.push({ from, to, heightM: rng.uniform(1.4, 2.4), widthM: rng.uniform(0.8, 1.3) });
+      const mid = { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 };
+      const roll = rng.next();
+      if (roll < 0.08) trees.push(mid);
+      else if (roll < 0.4) shrubs.push(mid);
+      t += step;
+    }
+  }
+  return { fences, green: { hedges, shrubs, trees } };
 }
 
 const open = (ring: readonly Vec2[]) =>
@@ -229,10 +429,11 @@ function pathAxis(outer: Vec2[], paths: [Vec2, Vec2][]): number | undefined {
  * row's front on a path. A plot the piece's edge cuts is cut with it and kept if enough is left. */
 function layoutPiece(
   rings: Vec2[][],
+  band: Vec2[][],
   blocked: ReturnType<typeof obstacleTest>,
   rng: Random,
   paths: [Vec2, Vec2][],
-): AllotmentPlot[] {
+): { plots: AllotmentPlot[]; fences: AllotmentFence[] } {
   const outer = rings[0]!;
   // Along the paths and roads beside it, else its long axis.
   const axis = pathAxis(outer, paths) ?? coverAxis(outer);
@@ -253,13 +454,17 @@ function layoutPiece(
     v1 = Math.max(v1, v);
   }
   const size = allotmentSize;
-  // The piece less half the gap between plots, wound as Clipper wants (outer anticlockwise).
-  const wound = rings.map((r, k) => {
-    const ring = open(r);
-    return ringArea(ring) > 0 === (k === 0) ? ring : ring.reverse();
-  });
-  const inner = inflatePathsD(wound, -size.gapM / 2, JoinType.Miter, EndType.Polygon, 2, 2);
-  if (!inner.length) return [];
+  // The piece inside the site's fence and hedge, and that less half the gap between plots.
+  const zone = booleanOpD(
+    ClipType.Intersection,
+    windRings(rings),
+    band,
+    FillRule.NonZero,
+    2,
+  ) as Vec2[][];
+  const inner = inflatePathsD(zone, -size.gapM / 2, JoinType.Miter, EndType.Polygon, 2, 2);
+  if (!inner.length) return { plots: [], fences: [] };
+  const inZone = (p: Vec2) => insideRings(p, zone);
   // How many rows across, and how deep: nearest the middle of the plots' depths.
   const across = v1 - v0;
   const target = (size.depthM[0] + size.depthM[1]) / 2;
@@ -278,25 +483,39 @@ function layoutPiece(
     }
   }
   if (!rows) {
-    if (across < size.minDepthM) return [];
+    if (across < size.minDepthM) return { plots: [], fences: [] };
     rows = 1;
     depth = Math.min(across, size.maxDepthM);
   }
   const front = rng.uniform(size.frontM[0], size.frontM[1]);
   const plots: AllotmentPlot[] = [];
+  const fences: AllotmentFence[] = [];
+  const fenceRng = rng.derive('fences');
+  // Fences between plots, kept after the plots are laid where there is a plot either side of them
+  // (not along a path the piece wraps round).
+  const pending: AllotmentFence[] = [];
+  const fence = (from: Vec2, to: Vec2, kind: AllotmentFence['kind'], heightM: number) =>
+    pending.push({ from, to, kind, heightM });
   let v = v0;
   for (let row = 0; row < rows; row++) {
     // A pair's first row faces the path before it, its second the path after it.
     const second = row % 2 === 1;
     const frontV = second ? v + 2 * depth : v;
     const inward = second ? -1 : 1;
+    // Neighbours along the row get a low wire fence between them now and then; a pair's first row
+    // a wooden one along its back, toward the second, most plots.
+    const backed = !second && row + 1 < rows;
+    let previous: { ub: number } | undefined;
     let count = 0;
     let ua = u0 + rng.uniform(0, front * 0.4);
     while (ua < u1) {
       const width = front * rng.uniform(0.86, 1.14);
       const cell = { ua, ub: ua + width, va: frontV, vb: frontV + inward * depth };
       ua += width;
-      if (++count % size.plotsBetweenCrossPaths === 0) ua += size.crossPathM;
+      const crossPath = ++count % size.plotsBetweenCrossPaths === 0;
+      if (crossPath) ua += size.crossPathM;
+      const neighbour = previous && Math.abs(previous.ub - cell.ua) < 1e-6;
+      previous = undefined;
       const rect = [
         toWorld(cell.ua, cell.va),
         toWorld(cell.ub, cell.va),
@@ -315,6 +534,21 @@ function layoutPiece(
       if (ringArea(ring) < 0) ring.reverse();
       const hit = blocked(ring);
       if (hit === 'blocked') continue;
+      if (!crossPath) previous = cell;
+      if (neighbour && fenceRng.next() < 0.3)
+        fence(
+          toWorld(cell.ua, frontV + inward * 0.3),
+          toWorld(cell.ua, cell.vb),
+          'wire',
+          fenceRng.uniform(0.8, 1.1),
+        );
+      if (backed && fenceRng.next() < 0.7)
+        fence(
+          toWorld(cell.ua, cell.vb),
+          toWorld(cell.ub, cell.vb),
+          'wood',
+          fenceRng.uniform(1.4, 1.8),
+        );
       plots.push(
         plot(
           cell,
@@ -329,7 +563,34 @@ function layoutPiece(
     }
     if (second || row === rows - 1) v += (second ? 2 : 1) * depth + size.pathM;
   }
-  return plots;
+  const boxes = plots.map((plot) => {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of plot.ring) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    return { x0, y0, x1, y1, ring: plot.ring };
+  });
+  const inPlot = (p: Vec2) =>
+    boxes.some(
+      (b) => p.x >= b.x0 && p.x <= b.x1 && p.y >= b.y0 && p.y <= b.y1 && pointInPolygon(p, b.ring),
+    );
+  for (const { from, to, kind, heightM } of pending) {
+    const dx = to.x - from.x,
+      dy = to.y - from.y;
+    const length = Math.hypot(dx, dy) || 1;
+    const nx = (-dy / length) * 1.5,
+      ny = (dx / length) * 1.5;
+    const between = (p: Vec2) =>
+      inZone(p) && inPlot({ x: p.x + nx, y: p.y + ny }) && inPlot({ x: p.x - nx, y: p.y - ny });
+    for (const [a, b] of runs(from, to, between)) fences.push({ from: a, to: b, kind, heightM });
+  }
+  return { plots, fences };
 }
 
 /** Whether a plot's cell is clear: `blocked` if a mapped path or road crosses it or a building
@@ -453,33 +714,40 @@ function plot(
   const inner = at(0, 1),
     edge = at(0, 0);
   const facing = { x: edge.x - inner.x, y: edge.y - inner.y };
-  // A hedge along the path, most plots, with a gate a metre and a bit wide: in runs where the
-  // lawn reaches the path.
-  const hedges: AllotmentPlot['hedges'] = [];
-  const hedgeRuns = (from: number, to: number, heightM: number) => {
-    let start: number | undefined;
-    for (let a = from; a <= to + 1e-9; a += 0.5) {
-      const ok = inLawn(Math.min(a, to), 0.3);
-      if (ok && start === undefined) start = a;
-      if ((!ok || a + 0.5 > to + 1e-9) && start !== undefined) {
-        const end = ok ? Math.min(a, to) : a - 0.5;
-        if (end - start >= 1) hedges.push({ from: at(start, 0.2), to: at(end, 0.2), heightM });
-        start = undefined;
-      }
-    }
-  };
-  if (rng.next() < 0.75) {
-    const heightM = rng.uniform(0.9, 1.7);
+  // A hedge along the path on most plots, a low picket fence on some, with a gate a metre and a
+  // bit wide: in runs where the lawn reaches the path.
+  const hedges: AllotmentHedge[] = [];
+  const fences: AllotmentFence[] = [];
+  const inFront = (p: Vec2) => pointInPolygon(p, ring);
+  const edging = rng.next();
+  if (edging < 0.85) {
+    const hedge = edging < 0.6;
+    const heightM = hedge ? rng.uniform(0.9, 1.7) : rng.uniform(0.8, 1);
+    const widthM = rng.uniform(0.5, 0.7);
     const gate = rng.uniform(1.2, Math.max(1.2, width - 2.4));
-    hedgeRuns(0.2, gate, heightM);
-    hedgeRuns(gate + 1.2, width - 0.2, heightM);
+    for (const [from, to] of [
+      [0.2, gate],
+      [gate + 1.2, width - 0.2],
+    ] as const)
+      if (to > from)
+        for (const [a, b] of runs(at(from, hedge ? 0.3 : 0.1), at(to, hedge ? 0.3 : 0.1), inFront))
+          if (hedge) hedges.push({ from: a, to: b, heightM, widthM });
+          else fences.push({ from: a, to: b, kind: 'picket', heightM });
   }
-  // The shed: a little behind the middle, to one side, unless a mapped building is the plot's;
-  // on the other side if it does not fit, else none.
+  // The shed or garden house: a little behind the middle, to one side, unless a mapped building is
+  // the plot's; on the other side if it does not fit, else none.
   const sheds: AllotmentShed[] = [];
-  const shedW = rng.uniform(2.6, 4.6);
-  const shedD = Math.min(rng.uniform(2.4, 4.4), allotmentSize.shedM2 / shedW);
-  const porchM = rng.next() < 0.45 ? rng.uniform(1, 2) : 0;
+  const kindRoll = rng.next();
+  const den = kindRoll < 0.38;
+  const shedW = den ? rng.uniform(4, 6) : rng.uniform(2.4, 4.2);
+  const shedD = Math.min(
+    den ? rng.uniform(3.2, 4.5) : rng.uniform(2.2, 3.8),
+    (den ? allotmentSize.denM2 * 0.8 : allotmentSize.shedM2) / shedW,
+  );
+  const porchM = Math.min(
+    rng.next() < (den ? 0.6 : 0.3) ? (den ? rng.uniform(1.5, 2.5) : rng.uniform(0.8, 1.5)) : 0,
+    den ? allotmentSize.denM2 / shedW - shedD : 1.5,
+  );
   const shedB = depth * rng.uniform(0.42, 0.7);
   const fits = (a: number, w: number, b: number, d: number) =>
     [
@@ -493,22 +761,32 @@ function plot(
   if (!fits(sideA(left, shedW), shedW, shedB - porchM / 2, shedD + porchM)) left = !left;
   const shedA = sideA(left, shedW);
   const hasShed =
-    !mappedShed && rng.next() < 0.93 && fits(shedA, shedW, shedB - porchM / 2, shedD + porchM);
-  const roof = weighted(rng, roofWeights);
-  const wallM = rng.uniform(2, 2.4),
-    roofM = rng.uniform(0.35, 0.9);
-  const walls = shedWalls[Math.floor(rng.next() * shedWalls.length)]!;
+    !mappedShed && kindRoll < 0.93 && fits(shedA, shedW, shedB - porchM / 2, shedD + porchM);
+  const walls = shedWalls[weighted(rng, wallWeights)]!;
+  const roof = shedRoofs[weighted(rng, roofWeights)]!;
+  const roofRoll = rng.next();
+  const roofKind = roofRoll < (den ? 0.55 : 0.45) ? 'gable' : roofRoll < 0.88 ? 'mono' : 'flat';
+  const wallM = den ? rng.uniform(2.3, 2.6) : rng.uniform(2, 2.3);
+  const roofM = den ? rng.uniform(0.8, 1.4) : rng.uniform(0.4, 0.9);
+  const pitch = roofKind === 'mono' ? rng.uniform(0.14, 0.26) : 0.05;
+  const trim = rng.next() < 0.6 ? 0xeeeae0 : rng.next() < 0.5 ? 0x3a3a36 : walls;
+  const door = rng.next() < 0.5 ? walls : doorColours[Math.floor(rng.next() * doorColours.length)]!;
   if (hasShed)
     sheds.push({
+      kind: den ? 'den' : 'shed',
       pos: at(shedA, shedB),
       angle: axis,
       widthM: shedW,
       depthM: shedD,
       wallM,
+      roofKind,
       roofM,
+      pitch,
       walls,
-      roof: shedRoofs[roof]!,
-      greenhouse: false,
+      roof,
+      trim,
+      door,
+      openings: openings(den, shedW, shedD, wallM, rng),
       porchM,
       facing,
     });
@@ -517,10 +795,13 @@ function plot(
   const beds: Vec2[][] = [];
   const lawnM2 = Math.abs(ringArea(ring.slice(0, -1)));
   const share = rng.next() < 0.25 ? 0 : rng.uniform(0.1, 0.38);
+  // Beds stand clear of the shed and its porch; on some plots they are raised, in strips a
+  // metre and a bit wide in wooden frames with paths between.
+  const raised: Vec2[][] = [];
+  const framed = rng.next() < 0.35;
   const shedFrom = shedB - shedD / 2 - porchM - 1.2,
     shedTo = shedB + shedD / 2 + 1.2;
-  const bedAcross = (a0: number, a1: number, b0: number, b1: number) => {
-    if (a1 - a0 < 1.5 || b1 - b0 < 1.2) return;
+  const bed = (a0: number, a1: number, b0: number, b1: number, frame: boolean) => {
     const cut = booleanOpD(
       ClipType.Intersection,
       [rect(a0, b0, a1, b1)],
@@ -529,10 +810,17 @@ function plot(
       2,
     ) as Vec2[][];
     for (const piece of cut) {
-      if (Math.abs(ringArea(piece)) < 3) continue;
+      if (Math.abs(ringArea(piece)) < (frame ? 1.5 : 3)) continue;
       if (ringArea(piece) < 0) piece.reverse();
-      beds.push([...piece, piece[0]!]);
+      const closed = [...piece, piece[0]!];
+      beds.push(closed);
+      if (frame) raised.push(closed);
     }
+  };
+  const bedAcross = (a0: number, a1: number, b0: number, b1: number) => {
+    if (a1 - a0 < 1.5 || b1 - b0 < 1.2) return;
+    if (!framed) return bed(a0, a1, b0, b1, false);
+    for (let a = a0; a + 0.9 <= a1; a += 1.7) bed(a, Math.min(a + 1.2, a1), b0, b1, true);
   };
   if (share > 0) {
     let want = share * lawnM2;
@@ -563,15 +851,20 @@ function plot(
     const a = sideA(!left, w);
     if (fits(a, w, shedB, d))
       sheds.push({
+        kind: 'greenhouse',
         pos: at(a, shedB),
         angle: axis,
         widthM: w,
         depthM: d,
         wallM: 1.8,
+        roofKind: 'gable',
         roofM: 0.6,
+        pitch: 0,
         walls: 0xdfe8e4,
         roof: 0xdfe8e4,
-        greenhouse: true,
+        trim: 0xdfe8e4,
+        door: 0xdfe8e4,
+        openings: [],
         porchM: 0,
         facing,
       });
@@ -608,7 +901,57 @@ function plot(
     if (!inLawn(side, b) || nearShed(side, b, 0.8) || onBed(side, b, 0.2)) continue;
     bushes.push(at(side, b));
   }
-  return { ring, beds, sheds, hedges, trees, bushes };
+  return { ring, beds, raised, sheds, hedges, fences, trees, bushes };
+}
+
+/** A shed's door and windows: the door on its front to one side; a tool shed a window beside it
+ * on half of them and one in a side now and then; a garden house one or two wide windows beside
+ * its door and more in its sides and back. */
+function openings(den: boolean, w: number, d: number, wallM: number, rng: Random): ShedOpening[] {
+  const found: ShedOpening[] = [];
+  const doorW = den ? rng.uniform(0.85, 1) : rng.uniform(0.75, 0.95);
+  const doorH = Math.min(wallM - 0.15, rng.uniform(1.8, 2));
+  const doorSide = rng.next() < 0.5 ? -1 : 1;
+  const doorAt = doorSide * Math.max(0, w / 2 - 0.4 - doorW / 2);
+  found.push({
+    kind: 'door',
+    side: 'front',
+    alongM: doorAt,
+    widthM: doorW,
+    heightM: doorH,
+    sillM: 0.05,
+  });
+  // What is left of the front beside the door.
+  const from = doorSide < 0 ? doorAt + doorW / 2 + 0.3 : -w / 2 + 0.3,
+    to = doorSide < 0 ? w / 2 - 0.3 : doorAt - doorW / 2 - 0.3;
+  const windowW = den ? rng.uniform(1, 1.4) : rng.uniform(0.5, 0.8);
+  const windowH = den ? rng.uniform(0.8, 1.1) : rng.uniform(0.45, 0.65);
+  const sill = Math.min(wallM - windowH - 0.25, den ? 0.9 : 1.1);
+  const front = den
+    ? to - from >= 2 * windowW + 0.4 && rng.next() < 0.5
+      ? 2
+      : 1
+    : rng.next() < 0.5
+      ? 1
+      : 0;
+  if (front && to - from >= windowW)
+    for (let k = 0; k < front; k++)
+      found.push({
+        kind: 'window',
+        side: 'front',
+        alongM: from + ((to - from) * (2 * k + 1)) / (2 * front),
+        widthM: windowW,
+        heightM: windowH,
+        sillM: sill,
+      });
+  for (const side of ['left', 'right', 'back'] as const) {
+    const chance = den ? (side === 'back' ? 0.3 : 0.5) : side === 'back' ? 0 : 0.2;
+    const span = side === 'back' ? w : d;
+    const size = Math.min(windowW, span - 0.8);
+    if (size < 0.4 || rng.next() >= chance) continue;
+    found.push({ kind: 'window', side, alongM: 0, widthM: size, heightM: windowH, sillM: sill });
+  }
+  return found;
 }
 
 const layoutsOf = new WeakMap<readonly ContextFeature[], Map<Area, AllotmentLayout>>();
@@ -667,7 +1010,11 @@ export function allotmentAreas(
             kind: 'area',
             class: 'building',
             rings: [[...ring, ring[0]!]],
-            heightM: shed.wallM + shed.roofM,
+            heightM:
+              shed.wallM +
+              (shed.roofKind === 'gable'
+                ? shed.roofM
+                : (shed.depthM + shed.porchM) * Math.tan(shed.pitch)),
           });
         }
     }

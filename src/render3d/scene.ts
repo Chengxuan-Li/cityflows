@@ -1239,6 +1239,8 @@ export class Scene3D {
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.allotments?.sheds, 'furniture');
     put(this.allotments?.roofs, 'furniture');
+    put(this.allotments?.wedges, 'furniture');
+    put(this.allotments?.details, 'furniture');
     put(this.allotments?.hedges, 'tree');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings

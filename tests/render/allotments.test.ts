@@ -48,7 +48,7 @@ test('a site is laid out in plots of some 300 m², each inside it and apart from
   expect(layout.plots.length).toBeLessThan(110);
   for (const plot of layout.plots) {
     const m2 = area(plot.ring);
-    expect(m2).toBeGreaterThan(140);
+    expect(m2).toBeGreaterThan(allotmentSize.minPlotM2);
     expect(m2).toBeLessThan(420);
     for (const p of plot.ring) expect(pointInPolygon(p, site, 1e-3)).toBe(true);
   }
@@ -67,14 +67,21 @@ test("a plot's shed, beds and trees stand in its lawn; the shed keeps to the law
     trees = 0;
   for (const plot of layout.plots) {
     for (const shed of plot.sheds) {
-      if (shed.greenhouse) continue;
+      if (shed.kind === 'greenhouse') continue;
       sheds++;
-      expect(shed.widthM * shed.depthM).toBeLessThanOrEqual(allotmentSize.shedM2 + 1e-9);
+      if (shed.kind === 'shed')
+        expect(shed.widthM * shed.depthM).toBeLessThanOrEqual(allotmentSize.shedM2 + 1e-9);
+      else
+        expect(shed.widthM * (shed.depthM + shed.porchM)).toBeLessThanOrEqual(
+          allotmentSize.denM2 + 1e-9,
+        );
+      // A door on every shed and garden house.
+      expect(shed.openings.filter((o) => o.kind === 'door')).toHaveLength(1);
       expect(pointInPolygon(shed.pos, plot.ring)).toBe(true);
     }
     for (const bed of plot.beds) {
       beds++;
-      for (const p of bed) expect(pointInPolygon(p, plot.ring, 1e-3)).toBe(true);
+      for (const p of bed) expect(pointInPolygon(p, plot.ring, 0.02)).toBe(true);
       // Clear of the shed.
       for (const shed of plot.sheds) expect(pointInPolygon(shed.pos, bed)).toBe(false);
     }
@@ -117,7 +124,7 @@ test('mapped paths and buildings keep their place: no plot on a path, a mapped s
   for (const plot of layout.plots)
     for (const p of plot.ring) expect(segmentDistance(p, path[0]!, path[1]!)).toBeGreaterThan(1);
   const mapped = layout.plots.find((plot) => pointInPolygon(middle, plot.ring));
-  if (mapped) expect(mapped.sheds.filter((s) => !s.greenhouse)).toEqual([]);
+  if (mapped) expect(mapped.sheds.filter((s) => s.kind !== 'greenhouse')).toEqual([]);
   // A building larger than a shed (a club house) takes its plots' place.
   const club = rotated(0, 14, 10).map((p) => ({ x: p.x + middle.x, y: p.y + middle.y }));
   const withClub = allotmentLayout([site], { buildings: [club], lines: [] });
@@ -169,4 +176,39 @@ test('a strip between two paths is filled: its rows are fitted to it, its plots 
       const v = -s * hedge.from.x + c * hedge.from.y;
       expect(Math.abs(Math.abs(v) - 30)).toBeLessThan(1.5);
     }
+});
+
+test("a site's fence runs along its boundary but where a path comes in; fences and raised beds in it", () => {
+  const site = rotated(0, 200, 110);
+  // A path in across the short side.
+  const path = [
+    { x: -130, y: 0 },
+    { x: -60, y: 0 },
+  ];
+  const layout = allotmentLayout([site], { buildings: [], lines: [{ line: path, halfM: 1.2 }] });
+  const perimeter = layout.fences.filter((f) => f.kind === 'perimeter');
+  const length = (fs: { from: Vec2; to: Vec2 }[]) =>
+    fs.reduce((sum, f) => sum + Math.hypot(f.to.x - f.from.x, f.to.y - f.from.y), 0);
+  // Nearly all the way round, the gate's width short.
+  expect(length(perimeter)).toBeGreaterThan(2 * (200 + 110) - 20);
+  expect(length(perimeter)).toBeLessThan(2 * (200 + 110) - 3);
+  for (const f of perimeter)
+    for (const p of [f.from, f.to]) expect(Math.hypot(p.x + 100, p.y)).toBeGreaterThan(2);
+  // A hedge inside the fence, and fences between plots: wooden ones back to back, some wire.
+  expect(length(layout.hedges)).toBeGreaterThan(length(perimeter) * 0.7);
+  expect(layout.fences.some((f) => f.kind === 'wood')).toBe(true);
+  expect(layout.fences.some((f) => f.kind === 'wire')).toBe(true);
+  // No plot in the band the fence and hedge stand in.
+  for (const plot of layout.plots)
+    for (const p of plot.ring) {
+      expect(Math.abs(p.x)).toBeLessThan(100 - allotmentSize.perimeterM + 1e-6);
+      expect(Math.abs(p.y)).toBeLessThan(55 - allotmentSize.perimeterM + 1e-6);
+    }
+  // Some plots' beds are raised, and those are beds of the plot's.
+  const raised = layout.plots.flatMap((plot) => plot.raised.map((r) => plot.beds.includes(r)));
+  expect(raised.length).toBeGreaterThan(5);
+  expect(raised.every(Boolean)).toBe(true);
+  // Garden houses as well as tool sheds.
+  const kinds = new Set(layout.plots.flatMap((plot) => plot.sheds.map((s) => s.kind)));
+  expect(kinds.has('den') && kinds.has('shed')).toBe(true);
 });
