@@ -30,26 +30,35 @@ import { punctualityColours } from '../render/debug-geometry';
 import type { DemoCameraPose } from '../render/demo-camera';
 import { mapPalettes, markingThemes, style } from '../render/style';
 import { buildingMaterial } from '../render3d/context';
-import { farBuildingMaterial, farRoadMaterial, setFarFocus, type FarLayer } from '../render3d/far';
+import {
+  farBuildingMaterial,
+  farDepthMaterial,
+  farRoadMaterial,
+  setFarFocus,
+  type FarLayer,
+} from '../render3d/far';
 import { focusTilesUniforms, setFocusTiles } from '../render3d/focus-tiles';
 import { flatOrder } from '../render3d/ground-depth';
 import { paintUniforms, thinPaint } from '../render3d/markings';
+import { reflect } from '../render3d/reflection';
 import { surfaceTexture } from '../render3d/vegetation';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
 import { gunzip } from './format';
 import { decodeTile3d, toBufferGeometry, type MeshKind } from './geometry3d';
+import type { DensityView, RoadHeightsView } from './layers/decks/view';
 import { decodeLayerTile, type LayerManifest } from './layers/format';
-import type { LayerFrame, LayerView, LayerViewModule } from './layers/types';
+import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
 import { layerViews } from './layers/views';
-import { createLook } from './look';
+import { createLook, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import {
   carMatrix,
   farCovered,
   placeCars,
   quantiles,
+  shareOnLine,
   tilesByPriority,
   type TileSquare,
 } from './stream3d';
@@ -88,6 +97,8 @@ interface Tile3d {
   /** A layer's tile (phase D): its layer; its key is `L:<layer>:<key>`. */
   layer?: string;
   meshes: Object3D[];
+  /** Phase D: its programs in the look are compiled (it may join the scene). */
+  ready: boolean;
   /** Geometry bytes (attributes and index, as decoded), gzipped bytes fetched, triangles. */
   bytes: number;
   gz: number;
@@ -156,8 +167,12 @@ export interface Frame3d {
   hulls: readonly (readonly Vec2[])[];
 }
 
-/** An instanced box whose capacity grows by doubling. */
-function boxes(size: readonly [number, number, number], scene: Scene) {
+/** An instanced box whose capacity grows by doubling; `made` is told of each mesh made. */
+function boxes(
+  size: readonly [number, number, number],
+  scene: Scene,
+  made: (mesh: InstancedMesh) => void,
+) {
   const geometry = new BoxGeometry(size[0], size[1], size[2]).translate(0, size[1] / 2, 0);
   const material = new MeshLambertMaterial();
   let mesh: InstancedMesh | null = null;
@@ -175,6 +190,7 @@ function boxes(size: readonly [number, number, number], scene: Scene) {
         mesh = new InstancedMesh(geometry, material, size);
         mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(size * 3), 3);
         mesh.frustumCulled = false;
+        made(mesh);
         scene.add(mesh);
         record = new Int32Array(size);
       }
@@ -221,7 +237,8 @@ export function createView3d(
   base: string,
   options: { onOwnerInput: () => void },
 ) {
-  const renderer = new WebGLRenderer({ canvas, antialias: true });
+  // With a stencil, as the scene's (the ground skips the lowered water by it).
+  const renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
   const scene = new Scene();
   const camera = new PerspectiveCamera(45, 1, 0.2, 50_000);
@@ -237,8 +254,19 @@ export function createView3d(
   canvas.addEventListener('pointerdown', options.onOwnerInput);
   canvas.addEventListener('wheel', options.onOwnerInput, { passive: true });
 
-  // The light, ground, sky and haze, and how a frame is drawn (look.ts).
-  const look = createLook(renderer, scene);
+  // The light, ground, sky and haze, and how a frame is drawn (look.ts): the Model style's, or
+  // Standard's with `&look=standard`.
+  const lookStyle: LookStyle =
+    new URLSearchParams(window.location.search).get('look') === 'standard' ? 'standard' : 'model';
+  const look = createLook(renderer, scene, camera, lookStyle);
+  // Test builds: the scene and its look, for headless checks.
+  if (import.meta.env.MODE === 'test')
+    (window as unknown as { cityflowsTiled3d?: unknown }).cityflowsTiled3d = {
+      renderer,
+      scene,
+      camera,
+      look,
+    };
 
   // Each kind's material, as the 3D view's (scene.ts addSurfaces, addPaint; context.ts; far.ts).
   const surfaces = new MeshLambertMaterial({ color: style.asphalt, side: DoubleSide });
@@ -259,24 +287,51 @@ export function createView3d(
     },
     counts: { buildings: 0, ridges: 0, guessed: 0 },
   };
-  const materials: Partial<Record<MeshKind, { material: Material; order: number }>> = {
-    surfaces: { material: surfaces, order: flatOrder.road },
+  /** Each kind's material, draw order, part in the drawn style (scene.ts styleParts: the far
+   * buildings and roads as the buildings and roads, slabs and piers by their colour as decks) and
+   * shadows (scene.ts addMesh, addSurfaces on flat ground, addPaint, addFarSteps, addPiers). */
+  interface KindLook {
+    material: Material;
+    order: number;
+    role: StyleRole;
+    cast: boolean;
+  }
+  const materials: Partial<Record<MeshKind, KindLook>> = {
+    surfaces: { material: surfaces, order: flatOrder.road, role: 'road', cast: true },
     slabs: {
       material: new MeshLambertMaterial({ color: 0x899b99, side: DoubleSide }),
       order: 0,
+      role: 'deck',
+      cast: true,
     },
-    markings: { material: markings, order: flatOrder.markings },
+    markings: { material: markings, order: flatOrder.markings, role: 'marking', cast: false },
     crossings: {
       material: new MeshLambertMaterial({
         color: markingThemes.de.colors.stop,
         side: DoubleSide,
       }),
       order: flatOrder.crossings,
+      role: 'marking',
+      cast: false,
     },
-    detailedBuildings: { material: buildingMaterial(palette.buildings.window), order: 0 },
-    farBuildings: { material: farBuildingMaterial(far, palette.buildings.window), order: 0 },
-    farRoads: { material: farRoadMaterial(far), order: 0 },
+    detailedBuildings: {
+      material: buildingMaterial(palette.buildings.window),
+      order: 0,
+      role: 'building',
+      cast: true,
+    },
+    farBuildings: {
+      material: farBuildingMaterial(far, palette.buildings.window),
+      order: 0,
+      role: 'building',
+      cast: true,
+    },
+    farRoads: { material: farRoadMaterial(far), order: 0, role: 'road', cast: false },
   };
+  // The far buildings' shadows sink with them where a near tile is shown (far.ts).
+  const farDepth = farDepthMaterial(far);
+  // The bridge piers (scene.ts addPiers).
+  const pierMaterial = new MeshLambertMaterial({ color: 0x95a29c });
 
   let manifest: Manifest3d | null = null;
   let nearSquares: TileSquare[] = [];
@@ -378,6 +433,8 @@ export function createView3d(
     const state = layers.get(name)!;
     const decoded = decodeLayerTile(raw);
     const objects = state.view.objects(decoded);
+    // Its part in the drawn style, by its roots' `userData.styleRole`.
+    for (const o of objects) look.tag(o);
     let bytes = 0;
     const seen = new Set<unknown>();
     for (const o of objects)
@@ -395,7 +452,7 @@ export function createView3d(
       });
     let triangles = 0;
     for (const m of Object.values(decoded.meshes)) triangles += m.index.length / 3;
-    return { key, far: false, layer: name, meshes: objects, bytes, gz, triangles };
+    return { key, far: false, layer: name, meshes: objects, bytes, gz, triangles, ready: false };
   }
 
   /** Tiles decoded and waiting to join the scene (`UPLOAD_BYTES` a frame), and those in it. */
@@ -436,7 +493,7 @@ export function createView3d(
       const t0 = performance.now();
       const raw = await gunzip(gz);
       const t1 = performance.now();
-      const { meta, meshes } = decodeTile3d(raw);
+      const { meta, meshes, piers } = decodeTile3d(raw);
       const tile: Tile3d = {
         key,
         far: isFar,
@@ -444,14 +501,15 @@ export function createView3d(
         bytes: 0,
         gz: gz.byteLength,
         triangles: 0,
+        ready: false,
       };
       const box = meta.box;
-      for (const [kind, plain] of Object.entries(meshes) as [
+      for (const [name, plain] of Object.entries(meshes) as [
         MeshKind,
         (typeof meshes)[MeshKind],
       ][]) {
-        const look = materials[kind];
-        if (!look || !plain) continue;
+        const kind = materials[name];
+        if (!kind || !plain) continue;
         const geometry = toBufferGeometry(plain);
         // Its bounds from the tile's (no pass over the positions), from the tile's corner.
         if (box) {
@@ -472,12 +530,41 @@ export function createView3d(
           });
         }
         tile.triangles += plain.index.length / 3;
-        const mesh = new Mesh(geometry, look.material);
+        const mesh = new Mesh(geometry, kind.material);
         mesh.position.set(meta.origin.x, 0, meta.origin.z);
-        mesh.renderOrder = look.order;
+        mesh.renderOrder = kind.order;
         mesh.matrixAutoUpdate = false;
         mesh.updateMatrix();
         mesh.raycast = () => {};
+        mesh.receiveShadow = true;
+        mesh.castShadow = kind.cast;
+        if (name === 'farBuildings') mesh.customDepthMaterial = farDepth;
+        // TASK-512: they show in the water (scene.ts: the buildings, slabs and piers).
+        if (name === 'detailedBuildings' || name === 'slabs') reflect(mesh);
+        look.tag(mesh, kind.role);
+        tile.meshes.push(mesh);
+      }
+      // The bridge piers (scene.ts addPiers): x, z, height and base a pier.
+      if (piers.length) {
+        const count = piers.length / 4;
+        const mesh = new InstancedMesh(new BoxGeometry(1.2, 1, 1.2), pierMaterial, count);
+        const m = new Matrix4();
+        for (let k = 0; k < count; k++) {
+          const height = piers[4 * k + 2]!;
+          m.makeScale(1, height, 1).setPosition(
+            piers[4 * k]!,
+            piers[4 * k + 3]! + height / 2,
+            piers[4 * k + 1]!,
+          );
+          mesh.setMatrixAt(k, m);
+        }
+        mesh.castShadow = mesh.receiveShadow = true;
+        mesh.name = 'piers';
+        mesh.raycast = () => {};
+        reflect(mesh);
+        look.tag(mesh, 'deck');
+        tile.bytes += mesh.instanceMatrix.array.byteLength;
+        tile.triangles += 12 * count;
         tile.meshes.push(mesh);
       }
       const t2 = performance.now();
@@ -487,13 +574,19 @@ export function createView3d(
       decode.buildMaxMs = Math.max(decode.buildMaxMs, t2 - t1);
       return { value: tile, bytes: tile.bytes };
     },
-    onLoad: (_, tile) => pending.push(tile),
+    onLoad: (_, tile) => {
+      pending.push(tile);
+      // Its programs in the look, compiled in the background before it joins (scene.ts prepare).
+      const ready = () => (tile.ready = true);
+      look.prepare(tile.meshes).then(ready, ready);
+    },
     onEvict: (key, tile) => {
       evicted++;
       const at = pending.indexOf(tile);
       if (at >= 0) pending.splice(at, 1);
       for (const object of tile.meshes) {
-        scene.remove(object);
+        object.removeFromParent();
+        look.untag(object);
         object.traverse((child) => {
           (child as Mesh).geometry?.dispose();
           if (child instanceof InstancedMesh) child.dispose();
@@ -505,9 +598,14 @@ export function createView3d(
     onError: (key, e) => (error = `${key}: ${String(e)}`),
   });
 
-  // Traffic and the demo camera's marks.
-  const cars = boxes(CAR, scene);
-  const puppets = boxes(PUPPET, scene);
+  // Traffic and the demo camera's marks. The cars cast shadows and draw as vehicles (scene.ts
+  // applyCasters, styleParts).
+  const vehicle = (mesh: InstancedMesh) => {
+    mesh.castShadow = mesh.receiveShadow = true;
+    look.tag(mesh, 'vehicle');
+  };
+  const cars = boxes(CAR, scene, vehicle);
+  const puppets = boxes(PUPPET, scene, vehicle);
   const marker = new Mesh(
     new ConeGeometry(0.5, 1.4, 4, 1)
       .rotateY(Math.PI / 4)
@@ -526,8 +624,18 @@ export function createView3d(
   );
   const zoneFill = dynamic(new Mesh(new BufferGeometry(), overlay(CAMERA, 0.18)));
   const hullFill = dynamic(new Mesh(new BufferGeometry(), overlay(ACTIVATED, 0.12)));
-  for (const o of [marker, cameraLines.object, hullLines.object, zoneFill.object, hullFill.object])
+  for (const o of [
+    marker,
+    cameraLines.object,
+    hullLines.object,
+    zoneFill.object,
+    hullFill.object,
+  ]) {
+    // The marks keep their colours: not tinted as unlit surfaces are, drawn as `other`.
+    for (const m of [(o as Mesh).material].flat()) m.userData.lit = true;
+    look.tag(o, 'other');
     scene.add(o);
+  }
   zoneFill.object.renderOrder = hullFill.object.renderOrder = 5;
 
   // The owner's view (scene.ts setView's maths, on flat ground).
@@ -694,12 +802,20 @@ export function createView3d(
     }
   }
 
-  /** Joins decoded tiles to the scene, a few MB a frame, and shows the near tiles wanted. */
+  /** Joins decoded tiles whose programs are ready to the scene, a few MB a frame, in the order
+   * they came, and shows the near tiles wanted. The labels layer's objects draw over the finished
+   * frame (look.ts `overlay`). */
   function stage() {
     let added = 0;
-    while (pending.length && added < UPLOAD_BYTES) {
-      const tile = pending.shift()!;
-      for (const mesh of tile.meshes) scene.add(mesh);
+    for (let k = 0; k < pending.length && added < UPLOAD_BYTES;) {
+      const tile = pending[k]!;
+      if (!tile.ready) {
+        k++;
+        continue;
+      }
+      pending.splice(k, 1);
+      const parent = tile.layer === 'labels' ? look.overlay : scene;
+      for (const mesh of tile.meshes) parent.add(mesh);
       inScene.set(tile.key, tile);
       added += tile.bytes;
     }
@@ -733,6 +849,13 @@ export function createView3d(
     }
   }
 
+  // Phase D: the raised roads' heights (layers/decks), so the cars stand on decks and ramps; the
+  // built density for the model city's lawns.
+  const roadHeights = layers.get('road-heights')?.view as RoadHeightsView | undefined;
+  const density = layers.get('built-density')?.view as DensityView | undefined;
+  const heightOf =
+    roadHeights && ((road: number, share: number) => roadHeights.heightAt(road, share));
+
   let carCount = 0;
   let puppetCount = 0;
   function drawTraffic(input: Frame3d) {
@@ -754,14 +877,24 @@ export function createView3d(
         const a = placed.heading[k]!;
         // The puppet's place is its front; its body runs back along its heading.
         const half = PUPPET[0] / 2;
-        carMatrix(
-          out.matrix,
-          16 * k,
-          placed.x[k]! - Math.cos(a) * half,
-          LIFT_M,
-          placed.y[k]! - Math.sin(a) * half,
-          a,
-        );
+        const x = placed.x[k]! - Math.cos(a) * half,
+          z = placed.y[k]! - Math.sin(a) * half;
+        // On a raised road: its surface's height at the share of its line nearest the puppet.
+        let y = LIFT_M;
+        const road = records.road[placed.record[k]!]!;
+        const tile = input.roadTile[road];
+        if (roadHeights?.has(road) && tile) {
+          const share = shareOnLine(
+            tile.offsets,
+            tile.xy,
+            tile.cum,
+            input.roadLine.get(road)!,
+            x,
+            z,
+          );
+          y += roadHeights.heightAt(road, share);
+        }
+        carMatrix(out.matrix, 16 * k, x, y, z, a);
       }
       puppetCount = placed.count;
       puppets.commit(
@@ -778,6 +911,7 @@ export function createView3d(
       LIFT_M,
       out.matrix,
       out.record,
+      heightOf,
     );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
   }
@@ -883,13 +1017,17 @@ export function createView3d(
       layerTime.value = now / 1000;
       const layerFrame: LayerFrame = { nowMs: now, target: controls.target, distance };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
+      if (density) look.setDensity(density.texture, density.rect);
+      // The far layer's guessed ridges rise in the style that guesses roofs (scene.ts addFarSteps).
+      far.uniforms.farGuess.value = look.drawn() === 'model' ? 1 : 0;
       drawTraffic(input);
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
       look.render(camera);
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;
-      if (!marked && shown.size) {
+      // The first frame in the look chosen with a near tile shown.
+      if (!marked && shown.size && look.drawn() === lookStyle) {
         marked = true;
         performance.mark('cityflows:first-frame-3d');
       }
