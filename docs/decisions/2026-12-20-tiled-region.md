@@ -172,6 +172,63 @@ builds) and served by a static server on their own port: a CDN in miniature.
   `<mesh>:index`, the piers as Float32 (x, z, height, base). Empty tiles are not written.
   `3d-manifest.json` gives the grid and, for each tile written, its gz and raw bytes, build time,
   vertices and triangles by mesh, and its box (world, y up), with the height range of all.
+- D27. C2: The 3D view is a small three scene of its own (`src/tiled/view3d.ts`), not `Scene3D`
+  (which builds from a compiled city). It takes from `src/render3d` (read only, nothing there
+  changed) each kind's material: the road surfaces' asphalt grain (`surfaceTexture`), the paint's
+  vertex colours and `thinPaint`, the crossings' stop colour and the slabs' grey as `addPaint`,
+  `buildingMaterial`, `farBuildingMaterial` and `farRoadMaterial`; the flat order and the ground
+  tiers; and `setView`'s maths, the camera (45 degrees, near plane a tenth of the distance) and the
+  `MapControls` settings of scene.ts. The light is the Day preset's (sky 2, sun 0.95) without
+  shadows, tone mapping, sky dome or haze; a flat ground at -40 mm in the map's background colour
+  (the region has no terrain); a plain fog from 6 to 14 km beyond the target hides where the far
+  tiles end.
+- D28. C2: What is wanted: the near tiles whose square is within 2 km of the target while the
+  camera is within 5 km of it (further off the far layer alone shows: from the overview the 68
+  near tiles under the target drew 0.8 M triangles that cover a few pixels); the far tiles out to
+  12 km (or 1.5 times the camera's distance) but those whose every existing near tile is shown
+  (`farCovered`). Order: near tiles in the view (the camera's frustum against the tile's box from
+  the manifest), far tiles in the view, the other near tiles, the other far ones, each nearest
+  first (`tilesByPriority`). One loader for both, four requests in flight; least recently used
+  first past 150 MB of geometry (the loader's new `capBytes`); a wanted tile is never dropped. A
+  kept tile that is not wanted is hidden, so the far layer shows where a near tile is hidden.
+- D29. C2: The far layer gives way under the near tiles shown through the scene's own means: the
+  focus's box is the whole grid with a fade of a metre (`setFarFocus`), and the tile mask
+  (`setFocusTiles`) has a texel a near tile, set where that tile is shown; a far building whose
+  middle is in a shown tile sinks, a far road is cut away over one. The `FarLayer` the far
+  materials take is made with empty geometries, for its uniforms.
+- D30. C2: Decoding stays on the main thread. Measured on an idle page of the same origin
+  (`bench/tiled-3d-poses.mjs`): the gunzip (`DecompressionStream`) of a near tile 0.2 to 1.4 ms
+  for most, 5.0 ms for the largest (484 kB gz; the longest gap a 1 ms heartbeat saw 3.9 ms), 6 to
+  8 ms for the three largest far tiles; the decode and the meshes after it 0.2 ms a tile on the
+  mean, 4 ms at most. The frames measured (software GL, 67 to 480 ms) show none of it. On a real
+  GPU at 60 frames a second the largest far tile is half a frame: a decode worker is the next
+  step if it shows there.
+- D31. C2: A loaded tile's meshes join the scene at most 6 MB of geometry a frame (three uploads
+  them as it first draws them). Each attribute's array is let go once uploaded (`onUpload`, as the
+  scene does for its far layer), so the budget counts what the GPU holds and the page's heap
+  stays near 11 MB; the meshes' bounds come from the manifest's box (no pass over the positions).
+  Piers are not drawn.
+- D32. C2: The coarse cars are one `InstancedMesh` of 4.5 by 1.5 by 1.8 m boxes, their floor at
+  0.12 m, each centred where the 2D view puts its dot (its share of its road's middle lane line,
+  from the loaded map tiles) and along that line, in its punctuality band's colour lightened 30 %
+  toward white; the puppets a second one of 5 by 1.8 by 2.1 m boxes in the full colour, a
+  puppet's place its front. In 3D the map tiles wanted are those within twice the camera's
+  distance (at least 2 km) of the target, and 400 m more, by the 2D view's loader and cap.
+- D33. C2: The demo camera's control (`demo.ts`) is unchanged: in 3D it is given the 3D view's
+  screen and ground (the plane y = 0) in place of the 2D view's, so its icon and heading handle
+  sit on the ground under it and drag there, and its tour and activation are the same code on
+  the same clock. Drawn: a four-sided cone at its height along its axis (scaled with the owner's
+  distance), its footprint, its near zone filled, the rays to the footprint's corners and the
+  activated cells' hulls filled, 0.6 m up. Following: the owner's camera looks at where the demo
+  camera's axis meets the ground (at most 500 m ahead), from behind its heading, 38 degrees down,
+  at twice its height plus 150 m (250 m to 9 km), eased each frame toward that (a 450 ms time
+  constant: no jumps, no throttle needed). The owner's pointer or wheel on the 3D view ends the
+  following; "My view follows" and "Resume tour" bring it back.
+- D34. C2: `&view=3d` opens in 3D; the 2D and 3D buttons switch and keep the address in step. The
+  3D view (its WebGL context and tiles) is made on first use and kept, undrawn, in 2D; switching
+  hands the view's centre and scale (px a metre) to the other unless it follows the demo camera.
+  The 2D view's `cityflows:first-frame` is marked only by a 2D frame; `cityflows:first-frame-3d`
+  by the first 3D frame drawn with a near tile shown.
 
 ## Results
 
@@ -347,3 +404,86 @@ the paint with vertex colours and `thinPaint`, crossings and slabs plain, the bu
 take the world position through the model matrix, so a placed mesh works); a far tile under
 near tiles needs the focus's box and tile mask (`setFarFocus`, `setFocusTiles`) as the scene sets
 them. The piers need the scene's pier mesh (`addPiers`).
+
+### Phase C2: the 3D view, streamed by tile (2026-12-20)
+
+What is there: `src/tiled/view3d.ts` (the 3D view: scene, camera, streaming, traffic, the demo
+camera's marks, following), `src/tiled/stream3d.ts` (its pure parts: the tiles' order, a far
+tile covered, the cars' matrices) with `stream3d.test.ts` (the order by distance and view, a far
+tile covered, the loader's budget in bytes, a car along a line); the loader's `capBytes`
+(`tiles.ts`); the 2D/3D buttons, `&view=3d` and the 3D lines of the panel (`page.tsx`); the mode
+in `view.ts`; `bench/tiled-3d-poses.mjs`; `--3d` in `bench/tiled-identity.ts`; `--hold` in
+`bench/tiled-load.mjs`. Nothing outside `src/tiled/`, `bench/tiled-*` and this note changed.
+
+How to open it: the tile host as in phase B (`node bench/tiles-serve.mjs dist-tiles 5366`, the
+3D tiles built by `bench/tiles-build-3d.ts`), a build of the page (`vite build --outDir
+dist-production/tiled-c2`, `vite preview` on 5367), then
+`http://localhost:5367/?city=luebeck-region&tiled&view=3d`, or the 3D button of the panel. It
+opens following the demo camera's tour; a drag or the wheel takes the camera by hand, "My view
+follows" or "Resume tour" give it back.
+
+**Opening** (`bench/tiled-load.mjs --3d`, the production build headless at 1600 x 900, twice;
+the app's 3D view today as given for this phase):
+
+| | 3D app today | Tiled page, 3D |
+|---|---|---|
+| First 3D frame (`cityflows:first-frame-3d`) | 44.8 s | 0.41 s, 0.44 s |
+| Traffic moving (the clock changes) | | 1.4 s, 1.4 s |
+| Peak memory, the browser's whole process tree | 7.6 GB | 682 MB, 682 MB |
+| JS heap of the page | 3.3 GB | 13 MB, 13 MB (the main thread; the worker's is not in it) |
+
+At the end of a run (4 s after the marks) 32 near tiles and 4 far tiles were in, 10.6 MB gz and
+48 MB of geometry, of 66 near and 127 far wanted. Held 100 s more on the tour (`--hold 100`):
+peak 1,038 MB, the geometry at its budget (150 MB) with 49 tiles let go, 49 near tiles shown of
+129 kept and 116 far shown; the heap still 13 MB. The app, opened for the comparison screenshot
+below, drew its first 3D frame at 42.6 s, and its detail round the old town was still building
+40 s later.
+
+**Frame times and loads by pose** (`bench/tiled-3d-poses.mjs`, the production build, one page
+going from pose to pose, so what is kept builds up; at each pose it waits until the wanted tiles
+are in, then takes 10 s of frames). Headless Chromium draws with SwiftShader, software GL on the
+CPU: these times are pessimistic, far above a GPU's, and track the triangles drawn.
+
+| Pose | In after | Frame median / p95 | Near shown | Far shown | Geometry kept | Triangles drawn | Cars / puppets |
+|---|---|---|---|---|---|---|---|
+| Overview: the region's middle, 26 km off, 55 degrees | 67 s | 417 / 417 ms | 0 | 139 | 75 MB | 1.82 M | 6,901 / 0 |
+| Old town, the Marienkirche, about 150 m up, 35 degrees | 14 s | 150 / 183 ms | 64 | 123 | 128 MB | 0.76 M | 2,792 / 339 |
+| The airport, 1.6 km off, 45 degrees | 5.4 s | 67 / 67 ms | 50 | 91 | 136 MB | 0.22 M | 3,394 / 155 |
+| Puppets: the demo camera held at 60 m on Schwartauer Allee, the camera 200 m behind | 6.9 s | 183 / 217 ms | 68 | 125 | 150 MB | 1.05 M | 3,782 / 243 |
+| Following the demo tour, 60 s (394 frames) | | 117 / 333 ms | 57 | 117 | 150 MB | 1.09 M | 5,524 / 358 |
+
+Bytes fetched: the overview 13.9 MB gz (every far tile; no near tile beyond 5 km, D28), the old
+town 14.8 MB of near tiles, the airport 17.0 MB near; on the tour 409 requests and 165 tiles let
+go in the 60 s. The overview took 67 s to come in because each software frame holds the main
+thread 0.4 s, and the fetches' callbacks wait for it. Decoding (D30): 0.2 ms a tile on the mean
+after the gunzip.
+
+**Identity** (`bench/tiled-identity.ts --3d`, the production build): with the wandering page in
+3D (`setView3D` over the region: 250 3D tile requests, 218 map tile requests) and again with the
+touring page in 3D, following the tour (152 3D tile requests): the worker's hash at 08:05:00 is
+2963367943 in both pages each time, and in node from the same core, as in phase B; 9,201 on the
+road and 13,858 done.
+
+**Screenshots** (not in git, `C:/Users/liche/AppData/Local/Temp/claude/traffic-cells/out/tiled/`):
+`3d-overview.png`, `3d-oldtown-street.png`, `3d-airport.png` (no runways: the airside is not in the
+tiles), `3d-puppets-close.png` (the demo camera's cone and footprint over the activated cells, the
+puppets on their lanes), `3d-demo-follow.png` (following the tour, 323 puppets in cells 60, 62
+and 65), and `app-3d-oldtown.png` (the app's 3D at the old town pose, for comparison: the app's
+look with land cover, trees and labels, its detail still building at 82 s). The load runs'
+last frames are `load-3d-c2-*.png`.
+
+**Checks.** The six hash places as before, all 18 hashes (luebeck 3268268084 3127079114
+2520027330, zurich-airport 3825956182 574121798 101610826, luebeck-region-w3-3 3039093619
+3730198594 1577676703, luebeck-region-w1-2 1875853240 1728746860 3580040305, sindelfingen
+2544125182 3719994331 4201239095, munich 1147492675 1268507508 4002456265). Typecheck, lint and
+the format check pass; the unit tests pass but for the two known failures in
+`tests/sim/T523-anticipation.test.ts`; the production build (`vite build --outDir
+dist-production/tiled-c2`) passes.
+
+**Left open.** Frame times on a GPU were not measured (headless only has SwiftShader), so neither
+was whether the main thread's decoding (D30) shows there; the decode worker is not built. Not
+drawn in 3D: what the tile build leaves out (C1: land cover, water, the airside and its runways,
+signals, trees, street furniture, rail, labels) and the piers; no shadows, night or looks. The
+cars stand on flat ground, so on a bridge they are under its deck. The near tiles' radius and the
+5 km above which only the far layer shows are fixed, not tuned to the view. Under software GL a
+pose far out (the overview, 1.8 M triangles) takes about a minute to load all of its tiles.
