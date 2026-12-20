@@ -187,7 +187,7 @@ interface Chunk {
 
 /** Ballast gravel, concrete grain: a value noise in world space, faded out where a pixel spans
  * several stones. `gravel` per vertex, or one amount for the whole material. */
-function grain(material: MeshLambertMaterial, key: string, amount?: number) {
+export function grain(material: MeshLambertMaterial, key: string, amount?: number) {
   material.onBeforeCompile = (shader) => {
     const perVertex = amount === undefined;
     shader.vertexShader = shader.vertexShader
@@ -240,7 +240,7 @@ function grain(material: MeshLambertMaterial, key: string, amount?: number) {
 }
 
 /** A unit box without its bottom face, which lies in the ballast. */
-function sleeperBox() {
+export function sleeperBox() {
   const box = new BoxGeometry(1, 1, 1);
   const index = box.getIndex()!;
   // BoxGeometry's faces: +x, -x, +y, -y, +z, -z, six indices each.
