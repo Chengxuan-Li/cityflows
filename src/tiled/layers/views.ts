@@ -1,3 +1,4 @@
+import { views as decks } from './decks/view';
 import { views as ground } from './ground/view';
 import { views as labels } from './labels/view';
 import { views as roofs } from './roofs/view';
@@ -16,4 +17,5 @@ export const layerViews: LayerViewModule[] = [
   ...transit,
   ...roofs,
   ...labels,
+  ...decks,
 ];

@@ -1,3 +1,4 @@
+import { builders as decks } from './decks/build';
 import { builders as ground } from './ground/build';
 import { builders as labels } from './labels/build';
 import { builders as roofs } from './roofs/build';
@@ -17,4 +18,5 @@ export const layerBuilders: LayerBuilder[] = [
   ...transit,
   ...roofs,
   ...labels,
+  ...decks,
 ];
