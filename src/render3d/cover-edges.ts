@@ -14,7 +14,7 @@ import { landCoverOf, type CoverCategory } from '../render/land-cover';
 // to outer; 3 to 4 a mown edge.
 
 /** What an edge meets: a category, open water, or the place's own ground between areas. */
-export type EdgeSide = CoverCategory | 'water' | 'open';
+export type EdgeSide = CoverCategory | 'water' | 'open' | 'track';
 
 /** A band: its width, m, and kind (0 none, 1 soft, 3 mown). */
 export interface EdgeBand {
@@ -24,12 +24,14 @@ export interface EdgeBand {
 const NO_BAND: EdgeBand = { widthM: 0, kind: 0 },
   MOWN: EdgeBand = { widthM: 0.8, kind: 3 },
   WOODLAND: EdgeBand = { widthM: 3, kind: 1 },
-  RURAL: EdgeBand = { widthM: 4, kind: 1 };
+  RURAL: EdgeBand = { widthM: 4, kind: 1 },
+  TRACK: EdgeBand = { widthM: 0.6, kind: 1 };
 const crisp = (s: EdgeSide) => s === 'built' || s === 'bare' || s === 'water';
 
 /** The band for an area of `upper` against `lower` (shared, not copied). */
 export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
   if (crisp(upper) || crisp(lower) || upper === 'open') return NO_BAND;
+  if (upper === 'track' || lower === 'track') return TRACK;
   if (upper === 'managed' || lower === 'managed') return MOWN;
   if (upper === 'woodland' || lower === 'woodland') return WOODLAND;
   return RURAL;
@@ -40,10 +42,15 @@ export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
 export function edgeSide(feature: ContextFeature): EdgeSide {
   if (feature.class === 'water' || feature.class === 'waterway') return 'water';
   if (feature.kind !== 'area') return 'built';
+  // An allotment site's dirt tracks (src/render/allotments.ts) fade into their grass verges over
+  // half a metre; its plots' lawns meet the verges as lawns do; its beds and terraces are crisp.
+  if (feature.sub === 'allotments:path') return 'track';
+  if (feature.sub === 'allotments:plot') return 'managed';
+  if (feature.sub?.startsWith('allotments:')) return 'built';
   return landCoverOf(feature)?.type.category ?? 'built';
 }
 
-const soft = (s: EdgeSide) => s === 'rural' || s === 'woodland' || s === 'managed';
+const soft = (s: EdgeSide) => s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track';
 
 /** Edges longer than this are probed and banded in pieces, m: a field's long side may meet two. */
 const PIECE_M = 25;

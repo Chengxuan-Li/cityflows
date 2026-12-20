@@ -502,3 +502,76 @@ Elsewhere: vineyard, flowerbed, greenfield, animal keeping, dune, beach, shingle
 | --- | ---: | ---: |
 | barrier=hedge | 83 | 16.2 |
 | natural=tree_row | 37 | 1.3 |
+
+## Owner, 20 Dec: allotment plots
+
+Owner, with a picture of the Kleingärtnerverein Mühlentor in Lübeck: allotments should read as
+allotments, not as a park. OSM maps a site's outline and seldom more: in the bundled places and the
+test place no plot is tagged, and a site holds at most a few footways and 0 to 4 buildings. So the
+renderer lays the plots out by one rule (`src/render/allotments.ts`):
+
+- **Pieces and orientation.** The site is cut along the mapped paths, roads and water that cross it
+  (owner: the plots follow the network inside the site). Each piece takes the direction of the paths
+  beside it, or its own long axis where less than 20 m of path runs beside it.
+- **Blocks and plots.** Blocks of two rows back to back, with a 3 m path between blocks and a
+  2.5 m cross path every seven plots. Plots are 11 to 15 m wide and 21 to 26 m deep, about 300 m².
+  Sixteen offsets of the grid are tried and the fullest is kept, then rows of the others, and of
+  shallower plots, where they fit in what it leaves.
+- **A plot.**
+  - A hedge along its path with a gate, on three plots in four.
+  - A shed of at most 20 m² (the Bundeskleingartengesetz's 24 m² with its porch), under a gable
+    roof, with a covered porch on about half. Felt greys are the commonest roofs, then red tile,
+    green, pale and a blue tarp.
+  - Now and then a greenhouse.
+  - Vegetable beds on 10 to 38 % of the plot, across it or on one side.
+  - One to five fruit trees and some berry bushes.
+- **Mapped buildings.** A plot a mapped path, road or water crosses is left out. A mapped building
+  under 40 m² in a plot is its shed. A larger one (a club house) takes its plots' place.
+- **How it is drawn.**
+  - The plots and beds are land cover areas of their own over the site (`allotments:plot`,
+    `allotments:bed`). The 2D map and the 3D ground draw them with their textures, weather and the
+    drawn styles.
+  - Beds grow vegetable heads near the camera, as the fields grow crops.
+  - Sheds and hedges are instanced meshes in 3D, and the sheds are footprints on the 2D map.
+  - The trees go through the vegetation generator.
+
+- **Rows fitted to each strip.** A fixed grid left bands of lawn along the paths wherever its
+  spacing did not match the strip between two paths. Each piece now takes as many rows as fit its
+  width across the paths, in pairs back to back, each between 12 and 32 m deep and as near 23.5 m
+  as it can. A plot the site's edge cuts is cut with it and kept if 110 m² and a third of it are
+  left; its shed, hedge, beds and trees keep inside what is left.
+
+- **Fences and houses** (the owner's second pass, with aerials of a Lübeck colony and photos of
+  English allotments).
+  - The site's boundary has a green mesh fence and a shrubby hedge inside it, in pieces of
+    different heights with shrubs and now and then a tree. Both are open where a mapped path, road
+    or stream comes in, and no plot is laid in the 1.9 m band they stand in.
+  - Between plots back to back there is a wooden board fence on seven pairs in ten. Neighbours
+    along a path have a low wire fence between them on three in ten. A fence is kept only where
+    there is a plot on both sides of it, so none runs along a path that a piece wraps round.
+  - Along a plot's path there is a hedge on six plots in ten, a low picket fence on a quarter, and
+    nothing on the rest.
+  - About four plots in ten have a garden house (a Laube): 4 to 6 m wide, at most 24 m² with its
+    terrace, under a gable, lean-to or felt roof. The rest have a tool shed of at most 15 m².
+  - Every shed has a door on its front. Windows: one beside the door on half the tool sheds, one or
+    two wide ones on a garden house, and more in its sides and back. A porch's roof stands on two
+    posts. Walls are stained brown, sage, Swedish red, pine, blue-grey, weathered grey or white.
+  - A third of the plots have raised beds: strips 1.2 m wide in wooden frames with paths between.
+
+- **Paths, plants and things** (the owner's third and fourth passes).
+  - The ground between the plots is a dirt track along each row's front and round each block. It
+    is yellowish dirt (`allotments:path`), with a half-metre grass verge between it and the plots
+    that it fades into over half a metre. The first try filled the whole strip with a mottle of
+    dirt and grass, which read as blotches.
+  - Plot hedges and the site's hedge are runs of leafy clumps, lumpy and darker underneath as the
+    trees' crowns are, each run its own height and shade.
+  - Beds grow vegetables, potatoes, beans up canes or flowers, each with its own plants near the
+    camera. Only one plot in eight is all lawn.
+  - Most garden houses have a paved terrace. Plots have compost bins, water butts, benches, and a
+    table on the terrace. Now and then there is a trampoline, a polytunnel or a cold frame.
+  - Each plot has two to eight berry bushes and up to three flowering shrubs.
+
+Across the test place's five sites there are 179 plots and 156 sheds, garden houses and
+greenhouses. The first, fixed grid had 89 plots, and fitting the rows to each strip made 190;
+the perimeter band takes the difference. Heathrow's three sites had 298 plots and Zürich airport's
+four 108 before the band. Laying a place out takes about 0.1 s.

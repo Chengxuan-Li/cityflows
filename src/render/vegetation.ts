@@ -16,6 +16,7 @@ import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
 import { waterwayWidthM } from './style';
+import { allotmentLayouts } from './allotments';
 import {
   coverAxis,
   landCoverOf,
@@ -398,7 +399,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   const planted = features.flatMap((feature, i) => {
     if (feature.kind !== 'area') return [];
     const type = landCoverOf(feature)?.type;
-    if (!type?.cover && !type?.edge) return [];
+    if (!type || (!type.cover && !type.edge && feature.sub !== 'allotments')) return [];
     let x0 = Infinity,
       y0 = Infinity,
       x1 = -Infinity,
@@ -416,6 +417,22 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   for (const { i, feature, type } of planted) {
     yield;
     const rng = root.derive(`area:${i}`);
+    // An allotment site's fruit trees and berry bushes stand in its plots (allotments.ts).
+    const plots = feature.sub === 'allotments' ? allotmentLayouts(source).get(feature) : undefined;
+    for (const plot of plots?.plots ?? []) {
+      if (generated >= treeCap) {
+        capped = true;
+        break;
+      }
+      for (const pos of plot.trees) add(plantAt(pos, plotTree, rng), 0, 1.5);
+      for (const pos of plot.bushes) add(plantAt(pos, berryBush, rng), 0, 0.8);
+      for (const pos of plot.shrubs) add(plantAt(pos, gardenShrub, rng), 0, 1);
+    }
+    // And in the hedge inside its fence, shrubs and now and then a tree.
+    if (plots && generated < treeCap) {
+      for (const pos of plots.trees) add(plantAt(pos, edgeTree, rng), 0, 2);
+      for (const pos of plots.shrubs) add(plantAt(pos, edgeShrub, rng), 0, 1);
+    }
     // A plant stands inside the area, its crown too.
     const fits = (tree: Tree) =>
       inside(tree.pos, feature.rings) &&
@@ -470,6 +487,14 @@ const hedgeBudget = 20000,
   rowsBudget = 6000;
 const hedgeShrub: Plant = { needle: 0, heightM: [2.5, 4], crownM: [2.2, 3.2], source: 'hedge' };
 const overstander: Plant = { needle: 0, heightM: [12, 18], crownM: [7, 10], source: 'row' };
+/** An allotment plot's fruit tree, mostly kept low on a dwarfing stock, and its berry bush. */
+const plotTree: Plant = { needle: 0, heightM: [2.6, 5], crownM: [2, 3.6], source: 'orchard' };
+const berryBush: Plant = { needle: 0, heightM: [0.8, 1.5], crownM: [0.8, 1.3], source: 'shrub' };
+/** A plot's flowering shrub: lilac, hydrangea, buddleia. */
+const gardenShrub: Plant = { needle: 0, heightM: [1.4, 2.6], crownM: [1.3, 2.2], source: 'shrub' };
+/** A tree and a shrub in the hedge inside an allotment site's fence. */
+const edgeTree: Plant = { needle: 0, heightM: [6, 11], crownM: [4, 7], source: 'row' };
+const edgeShrub: Plant = { needle: 0, heightM: [2, 3.5], crownM: [1.8, 3], source: 'hedge' };
 
 /** A plant at `pos`, its size and leaf by `rng`. */
 export function plantAt(pos: Vec2, plant: Plant, rng: ReturnType<typeof createRandom>): Tree {
