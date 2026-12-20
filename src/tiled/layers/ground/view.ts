@@ -1,4 +1,163 @@
-import type { LayerViewModule } from '../types';
+import {
+  Box3,
+  DoubleSide,
+  Mesh,
+  MeshLambertMaterial,
+  Sphere,
+  Vector3,
+  type BufferAttribute,
+  type Material,
+  type Object3D,
+} from 'three';
+import { style } from '../../../render/style';
+import { groundMaterial } from '../../../render3d/context';
+import { flatOrder, groundTier, setGroundTier } from '../../../render3d/ground-depth';
+import { skipTrench } from '../../../render3d/tunnels';
+import { toBufferGeometry } from '../../geometry3d';
+import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '../types';
+
+/**
+ * Tiled region, phase D: the ground layers' views (build.ts makes their tiles). Each mesh is drawn
+ * with the material, ground tier, draw order, drawn-style role and shadow flags scene.ts gives it:
+ *
+ * - the wide surroundings: `groundMaterial(true)` (the far green), transparent without depth
+ *   writes, drawn last of the ground (`renderOrder` 3), `surroundings`;
+ * - the place tints: vertex colours on the places' tier, `place`;
+ * - the walk: the palette's walk colours at `flatOrder.walk` and `walkSteps`, `walk`;
+ * - the lots on the lots' tier, the strips at `flatOrder.strip`, `lot`; their paint in the stall
+ *   colour at `stallPaint` and `stripPaint` (no role: the drawn styles take it by colour);
+ * - the model city's pitch markings (pitches.ts): mown stripes in vertex colours and white lines,
+ *   pulled forward, `marking`.
+ *
+ * None casts a shadow; all take one (scene.ts `addMesh` with `shadow` false; pitches.ts). Place
+ * tints and lots skip an open trench (scene.ts `skipTrench`: a no-op unless the trench's footprint
+ * marks the stencil).
+ */
+
+interface Look {
+  material: Material;
+  order: number;
+  role?: StyleRole;
+}
+
+/** A tile's mesh for `plain`, placed at the tile's corner, its bounds from the tile's box and its
+ * arrays let go once uploaded (as view3d.ts does for the 3D tiles). */
+function meshOf(tile: LayerTile, name: string, look: Look): Mesh | null {
+  const plain = tile.meshes[name];
+  if (!plain) return null;
+  const geometry = toBufferGeometry(plain);
+  if (tile.box) {
+    const { min, max } = tile.box;
+    geometry.boundingBox = new Box3(
+      new Vector3(min[0] - tile.origin.x, min[1], min[2] - tile.origin.z),
+      new Vector3(max[0] - tile.origin.x, max[1], max[2] - tile.origin.z),
+    );
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
+  } else {
+    geometry.computeBoundingBox();
+    geometry.computeBoundingSphere();
+  }
+  for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
+    (attribute as BufferAttribute).onUpload(function (this: { array: unknown }) {
+      this.array = null;
+    });
+  const mesh = new Mesh(geometry, look.material);
+  mesh.name = name;
+  mesh.position.set(tile.origin.x, 0, tile.origin.z);
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
+  mesh.renderOrder = look.order;
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.raycast = () => {};
+  if (look.role) mesh.userData.styleRole = look.role;
+  return mesh;
+}
+
+function objectsOf(tile: LayerTile, looks: Record<string, Look>): Object3D[] {
+  const out: Object3D[] = [];
+  for (const [name, look] of Object.entries(looks)) {
+    const mesh = meshOf(tile, name, look);
+    if (mesh) out.push(mesh);
+  }
+  return out;
+}
+
+const lambert = (color: number) => new MeshLambertMaterial({ color, side: DoubleSide });
+
+function groundView(): LayerViewModule {
+  return {
+    name: 'ground',
+    grid: 'ground',
+    create() {
+      // scene.ts `addSurroundings`: one ordered mesh that cannot write depth against itself,
+      // transparent for its draw order.
+      const surroundings = groundMaterial(true);
+      surroundings.depthWrite = false;
+      surroundings.transparent = true;
+      // scene.ts `addGround`: the place tints.
+      const places = lambert(0xffffff);
+      places.vertexColors = true;
+      setGroundTier(places, groundTier.places);
+      skipTrench(places);
+      const looks: Record<string, Look> = {
+        surroundings: { material: surroundings, order: 3, role: 'surroundings' },
+        places: { material: places, order: 0, role: 'place' },
+      };
+      return {
+        objects: (tile) => objectsOf(tile, looks),
+        dispose() {
+          surroundings.dispose();
+          places.dispose();
+        },
+      };
+    },
+  };
+}
+
+function nearGroundView(): LayerViewModule {
+  return {
+    name: 'ground-near',
+    grid: 'near',
+    create(ctx: LayerViewContext) {
+      const palette = ctx.look.palette;
+      const lots = lambert(palette.context.parking);
+      setGroundTier(lots, groundTier.lots);
+      skipTrench(lots);
+      // pitches.ts: flat, both sides, pulled toward the camera over the green.
+      const pitch = (vertexColors: boolean) =>
+        new MeshLambertMaterial({
+          color: 0xffffff,
+          vertexColors,
+          side: DoubleSide,
+          polygonOffset: true,
+          polygonOffsetFactor: -2,
+          polygonOffsetUnits: -2,
+        });
+      const looks: Record<string, Look> = {
+        sidewalks: {
+          material: lambert(palette.walk.sidewalk),
+          order: flatOrder.walk,
+          role: 'walk',
+        },
+        footways: { material: lambert(palette.walk.footway), order: flatOrder.walk, role: 'walk' },
+        steps: { material: lambert(palette.walk.steps), order: flatOrder.walkSteps, role: 'walk' },
+        lots: { material: lots, order: 0, role: 'lot' },
+        stalls: { material: lambert(style.stall), order: flatOrder.stallPaint },
+        strips: { material: lambert(style.context.parking), order: flatOrder.strip, role: 'lot' },
+        stripPaint: { material: lambert(style.stall), order: flatOrder.stripPaint },
+        pitchStripes: { material: pitch(true), order: 0, role: 'marking' },
+        pitchLines: { material: pitch(false), order: 0, role: 'marking' },
+      };
+      return {
+        objects: (tile) => objectsOf(tile, looks),
+        dispose() {
+          for (const look of Object.values(looks)) look.material.dispose();
+        },
+      };
+    },
+  };
+}
 
 /** Tiled region, phase D: the ground layers' views (the tiled 3D view draws them). */
-export const views: LayerViewModule[] = [];
+export const views: LayerViewModule[] = [groundView(), nearGroundView()];
