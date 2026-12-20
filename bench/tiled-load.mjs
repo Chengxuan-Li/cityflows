@@ -7,12 +7,16 @@ import { chromium } from '@playwright/test';
 // the page's own performance marks and its clock; the JS heap of the page; and the peak working
 // set of the whole browser (every process of the tree: page, workers, GPU), sampled every 2 s.
 // Windows only (the process tree is read with PowerShell).
-// Usage: node bench/tiled-load.mjs <url> <out.json> [--3d] [--seconds 600]
+// `--hold <s>` keeps sampling that long after the marks (phase C2: the 3D tiles streaming on the
+// demo tour), with the page's own 3D stats at the end.
+// Usage: node bench/tiled-load.mjs <url> <out.json> [--3d] [--seconds 600] [--hold 4]
 const [url, out, ...rest] = process.argv.slice(2);
 if (!url || !out) throw new Error('Usage: node bench/tiled-load.mjs <url> <out.json> [--3d]');
 const want3D = rest.includes('--3d');
 const at = rest.indexOf('--seconds');
 const limitS = at < 0 ? 600 : Number(rest[at + 1]);
+const holdAt = rest.indexOf('--hold');
+const holdS = holdAt < 0 ? 4 : Number(rest[holdAt + 1]);
 
 /** The working set of the process `root` and all its descendants, MB. */
 function treeMB(root) {
@@ -83,7 +87,10 @@ while (Date.now() - t0 < limitS * 1000) {
   const done3D = !want3D || marks['cityflows:first-frame-3d'] !== undefined;
   if (result.movingS && done3D) break;
 }
-await page.waitForTimeout(4000);
+await page.waitForTimeout(holdS * 1000);
+result.view3d = await page
+  .evaluate(() => window.cityflowsTiled?.stats().view3d ?? null)
+  .catch(() => null);
 result.heapMB = await page
   .evaluate(() => (performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : -1))
   .catch(() => -1);
@@ -101,6 +108,12 @@ console.log(
     opened: result.marks?.['cityflows:opened'],
     heapMB: result.heapMB,
     peakMB,
+    view3d: result.view3d && {
+      near: result.view3d.near,
+      far: result.view3d.far,
+      geometryMB: result.view3d.geometryMB,
+      evicted: result.view3d.evicted,
+    },
     errors: errors.length,
   }),
 );

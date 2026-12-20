@@ -7,7 +7,7 @@ import { chromium } from '@playwright/test';
 // the demo camera's tour. At each pose it waits until the wanted tiles are in (or 90 s), then
 // takes the frame times over `--seconds` (60 for the tour) and a screenshot.
 // Usage: node bench/tiled-3d-poses.mjs <tiled page url with &view=3d> <out dir> [--seconds 10]
-//          [--only overview,oldtown,airport,demo]
+//          [--only overview,oldtown,airport,puppets,demo]
 const [url, outDir, ...rest] = process.argv.slice(2);
 if (!url || !outDir) throw new Error('Usage: node bench/tiled-3d-poses.mjs <url> <out dir>');
 const option = (name) => {
@@ -44,6 +44,17 @@ const poses = [
     distanceM: 1600,
     pitch: 45,
     bearing: 160,
+  },
+  // The demo camera held low on Schwartauer Allee (its tour at 19 s), the owner's camera close
+  // behind it: the activated cells' puppets.
+  {
+    name: 'puppets',
+    file: '3d-puppets-close.png',
+    demo: { x: -1703, y: -480, heightM: 60, headingDeg: 32, pitchDeg: 28 },
+    centre: { x: -1640, y: -580 },
+    distanceM: 200,
+    pitch: 35,
+    bearing: -32,
   },
   { name: 'demo', file: '3d-demo-follow.png' },
 ].filter((p) => !only || only.includes(p.name));
@@ -125,7 +136,7 @@ async function settle(limitS = 90) {
   for (;;) {
     const s = (await stats()).view3d;
     const done =
-      s.near.wanted > 0 &&
+      s.near.wanted + s.far.wanted > 0 &&
       s.inFlight === 0 &&
       s.near.kept >= s.near.wanted &&
       s.far.kept >= s.far.wanted &&
@@ -144,6 +155,7 @@ for (const pose of poses) {
     await page.evaluate(() => window.cityflowsTiled.setDemoCamera(null));
     settled = { settledS: 0, done: true };
   } else {
+    if (pose.demo) await page.evaluate((d) => window.cityflowsTiled.setDemoCamera(d), pose.demo);
     await page.evaluate(
       ({ centre, distanceM, pitch, bearing }) =>
         window.cityflowsTiled.setView3D(
