@@ -67,7 +67,9 @@ import { createRailCrossings } from './rail-crossings';
 import { createAircraftFleet, type AircraftFleet } from './aircraft';
 import {
   markRings,
+  punctualityBand,
   type CellsDebug,
+  type CellsSummary,
   type DebugRequest,
   type DebugSnapshot,
   type WaitLink,
@@ -159,6 +161,9 @@ const EXITED = 2;
 const ARRIVED = 3;
 const RATE_MINUTES = 5;
 const RATE_SLOTS = RATE_MINUTES + 1;
+/** The cells debug summary's delay histogram: 5 s bins up to 4 h. */
+const DELAY_BIN_S = 5;
+const DELAY_BINS = (4 * 3600) / DELAY_BIN_S;
 function createRun({
   compiled,
   trips: requested,
@@ -3407,16 +3412,60 @@ function createRun({
     ids.forEach((publicId, i) => {
       const car = publicId - 1;
       carTier[i] =
-        model.cell[car] !== -1 ? 2 : farField && farField.queues.road[car] !== -1 ? 1 : 0;
+        model.cell[car] !== -1
+          ? 2
+          : farField && farField.queues.road[car] !== -1
+            ? 1
+            : vehicles.state[car] === IN_LOT
+              ? 3
+              : 0;
       delayS[i] = scheduleDelayS(car, timeS);
     });
+    // Every car on the road (driving, or queued at its destination): its tier and its delay
+    // against schedule, by band and in 5 s bins up to 4 h for the median and 90th percentile.
+    const summary: CellsSummary = {
+      onRoad: 0,
+      detailed: 0,
+      queued: 0,
+      records: 0,
+      bands: [0, 0, 0, 0, 0],
+      medianDelayS: null,
+      p90DelayS: null,
+    };
+    const bins = new Int32Array(DELAY_BINS + 1);
+    let scheduled = 0;
+    for (let car = 0; car < vehicles.count; car++) {
+      const state = vehicles.state[car];
+      if (state !== DRIVING && state !== QUEUED_DESTINATION) continue;
+      summary.onRoad++;
+      if (model.cell[car] !== -1) summary.records++;
+      else if (farField && farField.queues.road[car] !== -1) summary.queued++;
+      else summary.detailed++;
+      const delay = scheduleDelayS(car, timeS);
+      summary.bands[punctualityBand(delay)]!++;
+      if (Number.isNaN(delay)) continue;
+      scheduled++;
+      bins[Math.min(DELAY_BINS, Math.max(0, Math.floor(delay / DELAY_BIN_S)))]!++;
+    }
+    const quantile = (q: number) => {
+      const wanted = Math.ceil(q * scheduled);
+      let seen = 0;
+      for (let b = 0; b <= DELAY_BINS; b++) {
+        seen += bins[b]!;
+        if (seen >= wanted) return (b + 0.5) * DELAY_BIN_S;
+      }
+      return null;
+    };
+    if (scheduled) [summary.medianDelayS, summary.p90DelayS] = [quantile(0.5), quantile(0.9)];
     return {
       layout: id,
       ...(request.cellsLayout !== id && {
         cellOfRoad: Int32Array.from(layout.cellOfRoad),
         cellOfNode: Int32Array.from(layout.cellOfNode),
+        neighbours: layout.neighbours.map((list) => [...list]),
       }),
       cells: cellList,
+      summary,
       fifos: [...byRoad].sort((a, b) => a[0] - b[0]).map(([road, waiting]) => ({ road, waiting })),
       carTier,
       delayS,

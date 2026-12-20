@@ -25,6 +25,13 @@ const hex = (colour: number) => `#${colour.toString(16).padStart(6, '0')}`;
 const font = '11px Arimo, sans-serif';
 const point = new Float64Array(2);
 
+/** A panel of rows at the canvas's top left (`left` pixels in, past a panel over the map), a row
+ * with a `swatch` led by a dot of that colour. */
+export interface DebugPanel {
+  left: number;
+  rows: readonly { text: string; swatch?: number }[];
+}
+
 /** A target as last drawn: its screen points (a dot: one, with its radius). */
 interface Drawn {
   target: DebugTarget;
@@ -47,6 +54,10 @@ export class DebugCanvas {
   private used = 0;
   /** Items drawn in the last frame, by layer, for the canvas's data attributes. */
   counts: number[] = [];
+  /** The leading `cached` layers as last drawn, for the view and layers in `key`. */
+  private cache: { key: string; canvas: HTMLCanvasElement; counts: number[] } | null = null;
+  private readonly layerIds = new WeakMap<DebugLayer, number>();
+  private layerSerial = 0;
 
   constructor(beside: HTMLCanvasElement) {
     this.element.className = 'debug-overlay';
@@ -62,8 +73,10 @@ export class DebugCanvas {
     palette: DebugPalette,
     key: string,
     readout: readonly string[] | null,
+    panel: DebugPanel | null = null,
   ) {
-    const next = `${key}|${view.key}|${readout?.join('/') ?? ''}`;
+    const panelKey = panel ? `${panel.left}:${panel.rows.map((row) => row.text).join('/')}` : '';
+    const next = `${key}|${view.key}|${readout?.join('/') ?? ''}|${panelKey}`;
     if (next === this.drawnKey) return false;
     this.drawnKey = next;
     const canvas = this.element;
@@ -81,7 +94,17 @@ export class DebugCanvas {
     this.used = 0;
     this.counts = [];
     const texts: { x: number; y: number; text: string; colour: number }[] = [];
-    for (const layer of layers) {
+    let first = 0;
+    while (first < layers.length && layers[first]!.cached) first++;
+    if (first) {
+      this.drawCached(layers.slice(0, first), view, palette, dpr, w, h);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(this.cache!.canvas, 0, 0);
+      ctx.restore();
+      this.counts.push(...this.cache!.counts);
+    }
+    for (const layer of layers.slice(first)) {
       const items = this.visible(layer, view);
       this.counts.push(items.length);
       this.drawLines(ctx, items, view, palette);
@@ -100,7 +123,67 @@ export class DebugCanvas {
     }
     this.drawTexts(ctx, texts, palette, view);
     if (readout?.length) this.drawReadout(ctx, readout, palette, view);
+    if (panel) this.drawPanel(ctx, panel, palette);
     return true;
+  }
+
+  /** The leading `cached` layers into a picture of their own, drawn again only when they or the
+   *  view change (their items carry no targets). */
+  private drawCached(
+    layers: readonly DebugLayer[],
+    view: DebugProjector,
+    palette: DebugPalette,
+    dpr: number,
+    w: number,
+    h: number,
+  ) {
+    const ids = layers.map((layer) => {
+      let id = this.layerIds.get(layer);
+      if (id === undefined) this.layerIds.set(layer, (id = ++this.layerSerial));
+      return id;
+    });
+    const key = `${ids.join()}|${view.key}|${w}x${h}|${palette.halo}`;
+    if (this.cache?.key === key) return;
+    const canvas = this.cache?.canvas ?? document.createElement('canvas');
+    if (canvas.width !== w || canvas.height !== h) [canvas.width, canvas.height] = [w, h];
+    const ctx = canvas.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, view.width, view.height);
+    ctx.lineCap = 'butt';
+    ctx.lineJoin = 'bevel';
+    const counts: number[] = [];
+    for (const layer of layers) {
+      const items = this.visible(layer, view);
+      counts.push(items.length);
+      this.drawLines(ctx, items, view, palette);
+      this.drawDots(ctx, items, view, palette);
+    }
+    this.cache = { key, canvas, counts };
+  }
+
+  private drawPanel(ctx: CanvasRenderingContext2D, panel: DebugPanel, palette: DebugPalette) {
+    ctx.font = font;
+    ctx.textBaseline = 'top';
+    const width = Math.max(...panel.rows.map((row) => ctx.measureText(row.text).width)) + 26;
+    const x = panel.left,
+      y = 8;
+    ctx.globalAlpha = 0.94;
+    ctx.fillStyle = hex(palette.halo);
+    ctx.beginPath();
+    ctx.roundRect(x, y, width, panel.rows.length * 15 + 8, 5);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    panel.rows.forEach((row, i) => {
+      const ty = y + 5 + i * 15;
+      if (row.swatch !== undefined) {
+        ctx.fillStyle = hex(row.swatch);
+        ctx.beginPath();
+        ctx.arc(x + 10, ty + 6, 4, 0, 2 * Math.PI);
+        ctx.fill();
+      }
+      ctx.fillStyle = hex(palette.ink.grey);
+      ctx.fillText(row.text, x + (row.swatch !== undefined ? 19 : 6), ty);
+    });
   }
 
   /** Forces the next `draw` to repaint (a resize, a new canvas size). */
@@ -292,7 +375,7 @@ export class DebugCanvas {
     // Small dots (through nodes, walk nodes, conflict points) go without a casing, as hairlines.
     const buckets = new Map<
       string,
-      { path: Path2D; colour: number; hollow: boolean; cased: boolean }
+      { path: Path2D; colour: number; hollow: boolean; cased: boolean; rim: boolean }
     >();
     for (const item of items) {
       if (item.kind !== 'dot') continue;
@@ -301,12 +384,19 @@ export class DebugCanvas {
       if (x < -8 || y < -8 || x > view.width + 8 || y > view.height + 8) continue;
       const colour = this.colour(item, palette);
       const cased = item.radius > 2;
-      const key = `${colour}|${item.hollow ? 1 : 0}|${cased ? 1 : 0}`;
+      const key = `${colour}|${item.hollow ? 1 : 0}|${cased ? 1 : 0}|${item.rim ? 1 : 0}`;
       let bucket = buckets.get(key);
       if (!bucket)
-        buckets.set(key, (bucket = { path: new Path2D(), colour, hollow: !!item.hollow, cased }));
-      bucket.path.moveTo(x + item.radius, y);
-      bucket.path.arc(x, y, item.radius, 0, 2 * Math.PI);
+        buckets.set(
+          key,
+          (bucket = { path: new Path2D(), colour, hollow: !!item.hollow, cased, rim: !!item.rim }),
+        );
+      const r = item.radius;
+      if (item.square) bucket.path.rect(x - r, y - r, 2 * r, 2 * r);
+      else {
+        bucket.path.moveTo(x + r, y);
+        bucket.path.arc(x, y, r, 0, 2 * Math.PI);
+      }
       if (item.target) this.record(item.target, [x, y], item.radius);
     }
     ctx.globalAlpha = 0.85;
@@ -317,7 +407,7 @@ export class DebugCanvas {
       ctx.stroke(path);
     }
     ctx.globalAlpha = 1;
-    for (const { path, colour, hollow } of buckets.values()) {
+    for (const { path, colour, hollow, rim } of buckets.values()) {
       if (hollow) {
         ctx.lineWidth = 1.5;
         ctx.strokeStyle = hex(colour);
@@ -325,6 +415,11 @@ export class DebugCanvas {
       } else {
         ctx.fillStyle = hex(colour);
         ctx.fill(path);
+        if (rim) {
+          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = '#1f2328';
+          ctx.stroke(path);
+        }
       }
     }
   }

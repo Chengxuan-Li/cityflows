@@ -2,13 +2,19 @@ import { expect, test } from 'vitest';
 import { generatePopulation, scheduleTrips } from '../../src/demand';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { town } from '../../src/fixtures/town';
-import { cellExtent, convexHull } from '../../src/render/debug-geometry';
+import {
+  cellExtent,
+  cellsMapSummary,
+  colourCells,
+  convexHull,
+} from '../../src/render/debug-geometry';
 import { createEngine } from '../../src/sim/engine';
 import { focusArea, type Bounds } from '../../src/sim/focus';
 import { limit } from '../timeouts';
 import { setup } from './fixtures';
 
-// Traffic cells, the debug overlay (docs/decisions/2026-12-17-traffic-cells.md, section 19): on
+// Traffic cells, the debug overlay and the cells map (docs/decisions/2026-12-17-traffic-cells.md,
+// section 19): on
 // the fixture town cut into cells of 6 lane-km, every cell coarse but those of its south-west
 // corner, the overlay's cell extents and entry roads match the layout, its rates match a count by
 // hand of the records coming and going, and asking for it changes nothing in the run.
@@ -187,7 +193,7 @@ test(
 );
 
 test(
-  'asking for the cells overlay changes nothing in the run',
+  'asking for the cells overlay or the cells map changes nothing in the run',
   () => {
     const plain = start().engine;
     const watched = start().engine;
@@ -196,15 +202,78 @@ test(
       plain.step(1);
       watched.step(1);
       if (s % 20 !== 0) continue;
+      // The cells overlay's request, then the cells map's (cells alone: the summary counts every
+      // car on the road, and a view of a corner of the town).
+      const overlay = s % 40 === 0;
       const snapshot = watched.snapshot(
-        { cells: true, vehicles: true, cellsLayout: layout },
-        { coarseView: WHOLE },
+        { cells: true, vehicles: overlay, cellsLayout: layout },
+        { coarseView: overlay ? WHOLE : box(0, 0, 400) },
       );
       layout = snapshot.debug!.cells!.layout;
+      if (!overlay) expect(snapshot.debug!.cells!.summary.onRoad).toBeGreaterThan(0);
       for (let i = 0; i < snapshot.count; i += 7) watched.inspect(snapshot.id[i]!);
     }
     expect(watched.stateHash()).toBe(plain.stateHash());
     expect(watched.metrics()).toEqual(plain.metrics());
+  },
+  limit(120_000),
+);
+
+test('the cells map colours neighbouring cells apart', () => {
+  // A wheel: a hub with eight cells round it, each touching the next.
+  const wheel = Array.from({ length: 9 }, (_, c) =>
+    c === 0
+      ? [1, 2, 3, 4, 5, 6, 7, 8]
+      : [0, ((c % 8) + 1) as number, (((c + 6) % 8) + 1) as number],
+  );
+  const colours = colourCells(wheel);
+  wheel.forEach((list, c) => {
+    for (const n of list) expect(colours[n]).not.toBe(colours[c]);
+  });
+  const { engine } = start();
+  stepTo(engine, 7 * 3600 + 60);
+  const cells = engine.snapshot({ cells: true }).debug!.cells!;
+  const neighbours = cells.neighbours!;
+  expect(neighbours.length).toBe(cells.cells.length);
+  const town = colourCells(neighbours);
+  let pairs = 0;
+  neighbours.forEach((list, c) => {
+    for (const n of list) {
+      pairs++;
+      expect(town[n]).not.toBe(town[c]);
+    }
+  });
+  expect(pairs).toBeGreaterThan(0);
+});
+
+test(
+  "the cells map's counts sum to every car on the road",
+  () => {
+    const { engine } = start();
+    for (const untilS of [7.25 * 3600, 7.5 * 3600]) {
+      stepTo(engine, untilS);
+      const plain = engine.snapshot({ cells: true });
+      const { summary, carTier } = plain.debug!.cells!;
+      expect(summary.detailed + summary.queued + summary.records).toBe(summary.onRoad);
+      expect(summary.bands.reduce((a, b) => a + b, 0)).toBe(summary.onRoad);
+      expect(summary.records).toBe(engine.probe().recordCell!.filter((c) => c !== -1).length);
+      expect(summary.records).toBeGreaterThan(0);
+      // Without a view the snapshot holds every car on the road but the records.
+      expect(plain.count + summary.records).toBe(summary.onRoad);
+      expect([...carTier].filter((t) => t === 2)).toHaveLength(0);
+      expect(summary.medianDelayS).not.toBeNull();
+      expect(summary.p90DelayS!).toBeGreaterThanOrEqual(summary.medianDelayS!);
+      // With the whole town in view: every record drawn, the view's counts complete.
+      const whole = engine.snapshot({ cells: true }, { coarseView: WHOLE });
+      const counts = cellsMapSummary(whole, WHOLE)!;
+      expect(counts.coarseInView).toBe(summary.records);
+      expect(counts.detailedInView).toBe(summary.detailed);
+      expect(counts.detailedOutsideView).toBe(0);
+      // A view of nothing: every car on lanes outside it.
+      const none = cellsMapSummary(whole, box(-9000, -9000, 10))!;
+      expect(none.detailedOutsideView).toBe(summary.detailed);
+      expect(none.coarseInView).toBe(0);
+    }
   },
   limit(120_000),
 );

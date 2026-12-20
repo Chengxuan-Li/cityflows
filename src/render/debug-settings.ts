@@ -27,6 +27,7 @@ export const overlayGroups = [
       ['aircraft', 'Aircraft'],
       ['gridlock', 'Gridlock'],
       ['cells', 'Cells'],
+      ['cellsMap', 'Cells map'],
       ['stats', 'Stats readout'],
     ],
   },
@@ -94,9 +95,13 @@ export function activeDebug(settings: DebugSettings, enabled: boolean, view3D: b
   if (!enabled) return null;
   const overlays = { ...settings.overlays };
   if (!view3D) for (const key of overlayKeys) if (only3D.has(key)) overlays[key] = false;
-  const plain = !settings.rendered || (!view3D && only3D.has(settings.shading));
+  // Traffic cells: the cells map is 2D only, and replaces the scene and the Cells overlay.
+  if (view3D) overlays.cellsMap = false;
+  if (overlays.cellsMap) overlays.cells = false;
+  const plain =
+    !settings.rendered || overlays.cellsMap || (!view3D && only3D.has(settings.shading));
   return {
-    rendered: settings.rendered,
+    rendered: settings.rendered && !overlays.cellsMap,
     shading: plain ? 'normal' : settings.shading,
     overlays,
   } satisfies DebugSettings;
@@ -105,4 +110,11 @@ export function activeDebug(settings: DebugSettings, enabled: boolean, view3D: b
 /** `?debug` in the address turns developer tools on for the visit, as the switch does. */
 export function debugFromUrl(search: string) {
   return new URLSearchParams(search).has('debug');
+}
+
+/** `?debug=cellsmap` (any overlay's key, any case, several by commas) turns those overlays on for
+ * the visit. */
+export function debugOverlaysFromUrl(search: string): DebugOverlay[] {
+  const named = (new URLSearchParams(search).get('debug') ?? '').toLowerCase().split(',');
+  return overlayKeys.filter((key) => named.includes(key.toLowerCase()));
 }

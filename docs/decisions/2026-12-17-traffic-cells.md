@@ -2131,8 +2131,8 @@ while cells are on (`?cells`), in 2D and 3D alike (TASK-400's overlay canvas).
   corridor + departures inside it; exits by an exit road + arrivals in it; the model's expected
   exit rate; its exit roads' capacity; with spillback its supply).
 - The cars by delay against schedule: records filled, other cars hollow (from 0.5 px/m); green under
-  1 min, amber under 5, red under 15, purple beyond; at most 2,500 marks, records first. Each is
-  pickable.
+  1 min, yellow under 3, orange under 10, red beyond, grey with no schedule (the cells map's bands,
+  below); at most 2,500 marks, records first. Each is pickable.
 - The stats readout: the records in all cells, the exits with records waiting, the entry roads, and
   the five cells with most records with their rates.
 - Details of a picked car (with cells on): its tier and cell; as a record, when it came in, its
@@ -2196,3 +2196,60 @@ as scheduled, 2.7 min since (trip 9.5 min at free flow), 1.8 min late.
   `#fff`); `parseInt('fff', 16)` made the halo and every shortened ink blue, so all TASK-400 overlays
   were blue-cased in builds. The palette now reads a 3-digit colour as 6 (`src/ui/debug-frame.ts`).
 - The only console error is the known `THREE.Object3D.add` one.
+
+### The cells map (2026-12-19)
+
+The owner then asked for a plain view of the cells without the scene: the network coloured by cell,
+how many cars are simulated in detail and how many exist, and the cars as dots by punctuality.
+
+**How to open it.** `?cells&debug=cellsmap` (with `city=` and `at=` as usual), or developer tools,
+Sim state, Cells map. It is 2D only: a city opened with `?debug=cellsmap` starts in 2D, and turning
+the switch on leaves 3D. `?debug=` takes any overlay's key (any case, several by commas) for the
+visit. The Cells overlay steps aside while the map is on.
+
+**What it shows.** The scene is hidden (terrain, land cover, buildings, labels, vehicle models: the
+debug setting that hides it, `setDebugScene(false)`, which the Rendered switch already used) and the
+plain canvas shows through. Every road is a line in its cell's colour, from a palette of nine,
+assigned by greedy colouring of the cells' neighbours (most neighbours first), so neighbouring cells
+differ; corridor roads are light grey. The cell tier's roads are solid and thicker, the queue tier's
+dashed, micro's thin. Small arrows mark the entry roads from 0.6 px/m; each cell's number sits at its
+centre, quietly. The lines are built again only with the layout or a cell's tier, and drawn into a
+picture of their own that is reused while the view stays. Every car on the road in the snapshot is a
+dot coloured by its delay against schedule (section 19's definition): under 1 min green, 1 to 3
+yellow, 3 to 10 orange, over 10 red, no schedule grey. The tier shows by shape: a filled circle on
+the lanes, a square in a queue, a circle with a dark rim for a cell record (every record in view,
+Track 3's `coarseCars`). At most 8,000 dots (the snapshot's order: lanes and queues, then records).
+Each picks, and Details shows the cell block above. Cars driving inside car parks are left out.
+
+**The summary** (top left, past the inspector; with each snapshot): the clock and speed against real
+time (over the last 3 s); cars simulated in detail and those in view; detailed outside the view;
+in queues; in cells; on the road in total; coarse cars in view; the on-time share, median and 90th
+percentile delay; and the share in each band, which is the legend. The counts are the engine's
+(`CellsDebug.summary`): every car driving or queued at its destination, by tier, which sum to the
+total, by band, and the median and 90th percentile to 5 s. The in-view counts are the page's, from the
+snapshot. Read only, as the rest of the overlay.
+
+**Checks.** The town test adds: the colouring of a wheel of cells and of the town's cells leaves no
+two neighbours alike; the summary's tiers and bands sum to the cars on the road, its records equal
+the engine's, without a view the snapshot holds every car but the records, and with the whole town
+in view the page's in-view counts equal the engine's; the hash test asks alternately for the
+overlay's request and the map's (cells alone, a corner of the town in view) and ends with the same
+state hash and metrics. `?debug=cellsmap` parses, and the map is off in 3D.
+
+**In the browser** (as above, `?city=luebeck-region&cells&debug=cellsmap&at=7:50`, test-mode build).
+Opened in 137 to 212 s, in 2D with no scene. At 07:50 about 6,900 cars on the road: 3,581 in detail,
+1,896 in queues, 1,420 in cells; 15% on time, median delay 2.6 min, 90th percentile 6.8 min (42%
+1 to 3 min, 41% 3 to 10, 2% over 10, none without a schedule). The whole region (36,736 road lines,
+6,897 dots) drew at 16.7 ms a frame (median), the town and street zooms likewise once the map had
+settled (the first seconds after a zoom, up to 1.3 s frames, are the 2D map's own building; the
+cells map redraws its lines only on a view change). The passes open on the whole region and zoom in,
+so the freeze zooming out (above) was not exercised. A record picked at street zoom showed its
+Details. No console errors.
+
+- What the summary shows at once: the cars simulated in detail do not follow the camera. At the whole
+  region all 3,511 are in view; zoomed to the town 443 of 3,577, at a street in cell C36 3 of 3,606,
+  and still 3 after a further 20 s (60 s in another run). The page sends the focus (the 5 km box
+  round the street, `focusTrace`), but with cells on the engine's `setFocus` changes nothing unless
+  `CellParams.followCamera`, which is off by default (Track 3: the camera never changes traffic), so
+  the tiers stay those of the opening focus. Making them follow the camera is a model decision (and
+  the hash places would change with the view), not the map's; left for the owner.

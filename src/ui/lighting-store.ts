@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import {
   debugFromUrl,
+  debugOverlaysFromUrl,
   defaultDebug,
   parseDebug,
   type DebugOverlay,
@@ -131,6 +132,17 @@ export function loadDebug(storage: Storage | undefined): DebugSettings {
   }
 }
 
+/** The overlays `?debug=...` names, on for the visit (stored only with a later change). */
+function withUrlOverlays(debug: DebugSettings): DebugSettings {
+  if (!featureEnabled('debug') || typeof location === 'undefined') return debug;
+  const named = debugOverlaysFromUrl(location.search);
+  if (!named.length) return debug;
+  return {
+    ...debug,
+    overlays: { ...debug.overlays, ...Object.fromEntries(named.map((key) => [key, true])) },
+  };
+}
+
 export const useDebug = create<{
   debug: DebugSettings;
   /** `?debug` in the address: developer tools are on for this visit, the switch aside (not on a
@@ -139,7 +151,7 @@ export const useDebug = create<{
   setDebug: (next: Partial<DebugSettings>) => void;
   setOverlay: (key: DebugOverlay, on: boolean) => void;
 }>((set, get) => ({
-  debug: loadDebug(browserStorage()),
+  debug: withUrlOverlays(loadDebug(browserStorage())),
   fromUrl:
     featureEnabled('debug') && typeof location !== 'undefined' && debugFromUrl(location.search),
   setDebug: (next) => {

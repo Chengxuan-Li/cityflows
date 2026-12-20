@@ -4,7 +4,12 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { gradeHeightM, gradeProfiles, profileHeightAt } from '../network/heights';
 import { railHeightAt, railHeights } from '../network/rail';
-import type { CellsDebug, DebugSnapshot, VehicleDebug } from '../sim/debug-snapshot';
+import {
+  punctualityBand,
+  type CellsDebug,
+  type DebugSnapshot,
+  type VehicleDebug,
+} from '../sim/debug-snapshot';
 import type { DebugOverlay } from './debug-settings';
 import { unusedBusStops } from './bus-stops';
 import { movementLight, signalHeads, signalLight } from './layers/signals';
@@ -53,7 +58,16 @@ export type DebugItem =
       /** A chevron at the middle, in the line's direction. */
       arrow?: boolean;
     })
-  | (Common & { kind: 'dot'; at: P3; radius: number; hollow?: boolean })
+  | (Common & {
+      kind: 'dot';
+      at: P3;
+      radius: number;
+      hollow?: boolean;
+      /** A square in place of a circle. */
+      square?: boolean;
+      /** A thin dark rim round a filled mark. */
+      rim?: boolean;
+    })
   | (Common & { kind: 'text'; at: P3; text: string });
 
 export interface DebugLayer {
@@ -61,6 +75,9 @@ export interface DebugLayer {
   /** Whether items lie near the ground, so the view may skip those outside its ground area.
    * Aircraft on approach and the glide path do not. */
   grounded: boolean;
+  /** Drawn once a view into a picture the canvas keeps while the layer and the view stay (a
+   * leading layer of lines and dots without targets: the cells map's network). */
+  cached?: boolean;
   index?: Flatbush;
 }
 
@@ -1095,10 +1112,20 @@ function gridlockLayer(
 /** The overlays that follow the run. */
 /** Traffic cells, debug overlay: the cell layout the page holds (`CellsDebug`'s arrays come only
  * when the engine's layout id differs from the one a request names). */
-let heldLayout: { id: number; cellOfRoad: Int32Array; cellOfNode: Int32Array } | null = null;
+let heldLayout: {
+  id: number;
+  cellOfRoad: Int32Array;
+  cellOfNode: Int32Array;
+  neighbours: number[][];
+} | null = null;
 export function holdCellsLayout(cells: CellsDebug | undefined) {
   if (cells?.cellOfRoad && cells.cellOfNode && heldLayout?.id !== cells.layout)
-    heldLayout = { id: cells.layout, cellOfRoad: cells.cellOfRoad, cellOfNode: cells.cellOfNode };
+    heldLayout = {
+      id: cells.layout,
+      cellOfRoad: cells.cellOfRoad,
+      cellOfNode: cells.cellOfNode,
+      neighbours: cells.neighbours ?? [],
+    };
 }
 export const heldCellsLayout = () => heldLayout;
 
@@ -1172,8 +1199,20 @@ export function cellExtent(
 
 const tierNames = ['micro', 'queue', 'cell'];
 /** Delay against schedule: on time, late, very late, stuck. */
-const delayInk = (delayS: number): Ink =>
-  delayS < 60 ? 'green' : delayS < 300 ? 'amber' : delayS < 900 ? 'red' : 'purple';
+/** Punctuality colours by `punctualityBand`: on time (under 1 min) green, 1 to 3 min yellow, 3 to
+ * 10 orange, over 10 red; no schedule grey (the ink). */
+export const punctualityColours = [0x1a9641, 0xe6b800, 0xf07800, 0xd7191c] as const;
+export const punctualityNames = [
+  'under 1 min',
+  '1–3 min',
+  '3–10 min',
+  'over 10 min',
+  'no schedule',
+];
+const punctuality = (delayS: number): { ink: Ink; colour?: number } => {
+  const band = punctualityBand(delayS);
+  return band < 4 ? { ink: 'grey', colour: punctualityColours[band] } : { ink: 'grey' };
+};
 const perH = (v: number) => Math.round(v).toLocaleString('en');
 /** At most this many car marks and exit marks, so a whole region stays quick to draw. */
 export const CELL_CAR_MARKS = 2500;
@@ -1320,7 +1359,7 @@ function cellsLayer(
           heights === flatHeights
             ? { x: snapshot.x[i]!, y: snapshot.y[i]!, z: 0 }
             : vehiclePlace(snapshot, i, city, heights),
-        ink: delayInk(delayS),
+        ...punctuality(delayS),
         radius: records ? 3.5 : 2.5,
         hollow: !records,
         minScale: records ? undefined : 0.5,
@@ -1333,8 +1372,177 @@ function cellsLayer(
   return items;
 }
 
+/** Traffic cells, the cells map: a colour for each cell, from `cellMapColours`, by greedy
+ * colouring of its neighbours (most neighbours first), so neighbouring cells always differ while
+ * the palette lasts (past it, colours repeat). */
+export const cellMapColours = [
+  0x4e79a7, 0x59a5d8, 0x2f8f8a, 0x86bcb6, 0x8e6bb8, 0xc38ed6, 0xd0558f, 0x9c755f, 0x5b5f97,
+] as const;
+export function colourCells(neighbours: readonly (readonly number[])[]): Int32Array {
+  const colour = new Int32Array(neighbours.length).fill(-1);
+  const order = neighbours
+    .map((_, c) => c)
+    .sort((a, b) => neighbours[b]!.length - neighbours[a]!.length || a - b);
+  for (const c of order) {
+    const used = new Set(neighbours[c]!.map((n) => colour[n]));
+    let k = 0;
+    while (used.has(k) && k < cellMapColours.length) k++;
+    colour[c] = k < cellMapColours.length ? k : c % cellMapColours.length;
+  }
+  return colour;
+}
+const corridorColour = 0xc4c6c8;
+const heldColours = new WeakMap<readonly (readonly number[])[], Int32Array>();
+
+/** What the cells map's network is drawn from: the layout and each cell's tier. */
+export function cellsNetworkKey(cells: CellsDebug | undefined) {
+  return cells ? `${cells.layout}:${cells.cells.map((cell) => cell.tier).join('')}` : '';
+}
+
+/** Traffic cells, the cells map's network: every road as a line in its cell's colour (the
+ * corridor's light grey); the cell tier solid and thicker, the queue tier dashed, micro thin; and
+ * small arrows into each cell at its entry roads, from 0.6 px/m. Built once a layout and set of
+ * tiers. */
+export function cellsNetworkLayer(
+  city: CompiledCity,
+  cells: CellsDebug | undefined,
+  heights: DebugHeights,
+): DebugItem[] {
+  holdCellsLayout(cells);
+  if (!cells || !heldLayout || heldLayout.id !== cells.layout) return [];
+  if (heldLayout.cellOfRoad.length !== city.roads.length) return [];
+  const { neighbours } = heldLayout;
+  let colours = heldColours.get(neighbours);
+  if (!colours) heldColours.set(neighbours, (colours = colourCells(neighbours)));
+  const { cellOfRoad } = heldLayout;
+  const { entries } = cellExtent(city, heldLayout);
+  const items: DebugItem[] = [];
+  city.roads.forEach((road, r) => {
+    const lane = city.lanes[road.lanes[0]!];
+    if (!lane) return;
+    const c = cellOfRoad[r]!;
+    const tier = c >= 0 ? (cells.cells[c]?.tier ?? 0) : -1;
+    items.push({
+      kind: 'line',
+      points: lane.polyline.map((p, i) => at(p, heights.lane(lane.idx, i))),
+      ink: 'grey',
+      colour: c >= 0 ? cellMapColours[colours[c]!] : corridorColour,
+      width: tier === 2 ? 2.5 : tier === 1 ? 1.8 : 1,
+      dash: tier === 1,
+    });
+  });
+  entries.forEach((roads, c) => {
+    for (const r of roads) {
+      const lane = city.lanes[city.roads[r]!.lanes[0]!];
+      if (!lane) continue;
+      const lengthM = lane.cumulative.at(-1) ?? 0;
+      const line = stretch(lane.polyline, lane.cumulative, 0, Math.min(lengthM * 0.6, 15));
+      items.push({
+        kind: 'line',
+        points: line.map((p) => at(p, heights.ground(p) + 0.3)),
+        ink: 'grey',
+        colour: cellMapColours[colours[c]!],
+        width: 1,
+        arrow: true,
+        minScale: 0.6,
+      });
+    }
+  });
+  return items;
+}
+
+/** At most this many cars on the cells map (the snapshot's order: cars on lanes and in queues,
+ * then the records in view). */
+export const CELL_MAP_CARS = 8000;
+
+/** Traffic cells, the cells map with each snapshot: each cell's number at its centre, quietly, and
+ * every car of the snapshot as a dot by its punctuality: on lanes a filled circle, queued a filled
+ * square, a record a filled circle with a dark rim. */
+function cellsMapLayer(
+  city: CompiledCity,
+  snapshot: VehicleSnapshot,
+  debug: DebugSnapshot | undefined,
+  heights: DebugHeights,
+): DebugItem[] {
+  const cells = debug?.cells;
+  holdCellsLayout(cells);
+  if (!cells || !heldLayout || heldLayout.id !== cells.layout) return [];
+  if (heldLayout.cellOfRoad.length !== city.roads.length) return [];
+  const { hull } = cellExtent(city, heldLayout);
+  const items: DebugItem[] = [];
+  hull.forEach((ring, c) => {
+    if (!ring.length) return;
+    let x = 0,
+      y = 0;
+    for (const n of ring) {
+      x += city.nodes[n]!.pos.x;
+      y += city.nodes[n]!.pos.y;
+    }
+    const centre = { x: x / ring.length, y: y / ring.length };
+    items.push({
+      kind: 'text',
+      at: at(centre, heights.ground(centre)),
+      text: `C${c}`,
+      ink: 'grey',
+      minScale: 0.05,
+    });
+  });
+  const count = Math.min(snapshot.count, CELL_MAP_CARS);
+  for (let i = 0; i < count; i++) {
+    const tier = cells.carTier[i]!;
+    if (tier === 3) continue;
+    const delayS = cells.delayS[i]!;
+    const id = snapshot.id[i]!;
+    items.push({
+      kind: 'dot',
+      at:
+        heights === flatHeights
+          ? { x: snapshot.x[i]!, y: snapshot.y[i]!, z: 0 }
+          : vehiclePlace(snapshot, i, city, heights),
+      ...punctuality(delayS),
+      radius: 2.5,
+      square: tier === 1,
+      rim: tier === 2,
+      target: {
+        label: `Vehicle ${id} · ${tierNames[tier]} · ${
+          Number.isNaN(delayS) ? 'no schedule' : `${(delayS / 60).toFixed(1)} min late`
+        }`,
+        pick: { kind: 'vehicle', id },
+      },
+    });
+  }
+  return items;
+}
+
+/** Traffic cells, the cells map's summary: the engine's counts of every car on the road, and of the
+ * snapshot's cars those in the view `bounds` (on lanes, and records drawn there; not those in car
+ * parks). */
+export function cellsMapSummary(
+  snapshot: VehicleSnapshot & { debug?: DebugSnapshot },
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+) {
+  const cells = snapshot.debug?.cells;
+  if (!cells) return null;
+  let detailedInView = 0,
+    coarseInView = 0;
+  for (let i = 0; i < snapshot.count; i++) {
+    const x = snapshot.x[i]!,
+      y = snapshot.y[i]!;
+    if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) continue;
+    if (cells.carTier[i] === 0) detailedInView++;
+    else if (cells.carTier[i] === 2) coarseInView++;
+  }
+  const { summary } = cells;
+  return {
+    ...summary,
+    detailedInView,
+    detailedOutsideView: summary.detailed - detailedInView,
+    coarseInView,
+  };
+}
+
 export function simLayer(
-  overlay: 'vehicles' | 'signals' | 'aircraft' | 'gridlock' | 'cells',
+  overlay: 'vehicles' | 'signals' | 'aircraft' | 'gridlock' | 'cells' | 'cellsMap',
   city: CompiledCity,
   snapshot: VehicleSnapshot & { debug?: DebugSnapshot },
   selection: Pick | null,
@@ -1363,6 +1571,8 @@ export function simLayer(
       return gridlockLayer(snapshot, snapshot.debug, city, heights);
     case 'cells':
       return cellsLayer(city, snapshot, snapshot.debug, heights);
+    case 'cellsMap':
+      return cellsMapLayer(city, snapshot, snapshot.debug, heights);
   }
 }
 
@@ -1372,6 +1582,7 @@ export const simOverlays = [
   'aircraft',
   'gridlock',
   'cells',
+  'cellsMap',
 ] as const satisfies readonly DebugOverlay[];
 export const networkOverlays = [
   'roadGraph',

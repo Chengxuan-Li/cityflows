@@ -11,6 +11,7 @@ import {
 import {
   activeDebug,
   debugFromUrl,
+  debugOverlaysFromUrl,
   defaultDebug,
   parseDebug,
 } from '../../src/render/debug-settings';
@@ -32,7 +33,7 @@ describe('debug settings', () => {
     expect(parsed.shading).toBe('overdraw');
     expect(parsed.overlays.roadGraph).toBe(true);
     expect(parsed.overlays.wireframe).toBe(false);
-    expect(Object.keys(parsed.overlays)).toHaveLength(14); // with Cells (traffic cells debug overlay)
+    expect(Object.keys(parsed.overlays)).toHaveLength(15); // with Cells and Cells map (traffic cells)
     expect(parseDebug({ shading: 'contactShadows' }).shading).toBe('normal');
     expect(parseDebug({ rendered: 'no' }).rendered).toBe(true);
   });
@@ -61,6 +62,20 @@ describe('debug settings', () => {
     expect(activeDebug({ ...settings, shading: 'heights' }, true, false)!.shading).toBe('heights');
     // Rendered view off: no shading applies.
     expect(activeDebug({ ...settings, rendered: false }, true, true)!.shading).toBe('normal');
+  });
+
+  test('the cells map: 2D only, without the scene or the Cells overlay; ?debug=cellsmap', () => {
+    const settings = parseDebug({ overlays: { cellsMap: true, cells: true, stats: true } });
+    const flat = activeDebug(settings, true, false)!;
+    expect(flat.rendered).toBe(false);
+    expect(flat.overlays).toMatchObject({ cellsMap: true, cells: false, stats: true });
+    const solid = activeDebug(settings, true, true)!;
+    expect(solid.rendered).toBe(true);
+    expect(solid.overlays).toMatchObject({ cellsMap: false, cells: true });
+    expect(debugOverlaysFromUrl('?cells&debug=cellsmap')).toEqual(['cellsMap']);
+    expect(debugOverlaysFromUrl('?debug=Stats,CELLSMAP')).toEqual(['cellsMap', 'stats']);
+    expect(debugOverlaysFromUrl('?debug')).toEqual([]);
+    expect(debugFromUrl('?cells&debug=cellsmap')).toBe(true);
   });
 });
 

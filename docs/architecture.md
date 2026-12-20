@@ -3827,6 +3827,14 @@ queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers
   FIFOs, a label at each cell's centre from 0.08 px/m (rates from 0.5), the cars by delay (at most
   2,500 marks, records first; the outlines and entries are built again only when a cell changes
   tier or load band) and the five cells with most records in the stats readout.
+- The cells map (developer tools, Sim state, Cells map, or `?debug=cellsmap`; 2D only, a city
+  opened so starts in 2D and turning it on leaves 3D): the scene hidden (`setDebugScene(false)`)
+  and in its place every road as a line in its cell's colour (greedy colouring of
+  `CellsDebug.neighbours`, sent with the layout, so neighbouring cells differ), with every car of
+  the snapshot as a dot by punctuality (`punctualityBand`: under 1, 3, 10 min, over, none) and a
+  summary from `CellsDebug.summary: CellsSummary`: every car on the road (driving or queued at its
+  destination) by tier, which sum to `onRoad`, by punctuality band, and the median and 90th
+  percentile delay; read only, as the rest of `CellsDebug`.
 
 ## 9. Demand
 

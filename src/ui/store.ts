@@ -71,6 +71,8 @@ import {
   type OpenRequest,
 } from './open-city';
 import { selectionAfterEdit } from './edit-selection';
+import { featureEnabled } from './features';
+import { debugOverlaysFromUrl } from '../render/debug-settings';
 import { restoreBaseline, saveBaseline, type Variant } from '../project/scenarios';
 import type { HeadlessResult } from '../host/protocol';
 import type { GeneratedLines } from '../transit/generate';
@@ -357,6 +359,13 @@ function traceFocus(entry: FocusTraceEntry) {
  *  specs were written for it, opens in 2D. */
 function initialView(): AppState['viewMode'] {
   if (import.meta.env.MODE === 'test' || typeof matchMedia === 'undefined') return '2d';
+  // Traffic cells: `?debug=cellsmap` opens on the flat cells map.
+  if (
+    featureEnabled('debug') &&
+    typeof location !== 'undefined' &&
+    debugOverlaysFromUrl(location.search).includes('cellsMap')
+  )
+    return '2d';
   return matchMedia('(pointer: coarse), (max-width: 600px)').matches ? '2d' : '3d';
 }
 

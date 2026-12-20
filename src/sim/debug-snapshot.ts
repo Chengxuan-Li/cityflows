@@ -69,6 +69,30 @@ export interface CellDebug {
   supplyPerH: number | null;
 }
 
+/** Punctuality bands of a delay against schedule: under 1 min, 1 to 3, 3 to 10, over 10, and
+ * none (no schedule: a bus, or a car not on its trip). */
+export const PUNCTUALITY_BANDS_S = [60, 180, 600] as const;
+export function punctualityBand(delayS: number) {
+  if (Number.isNaN(delayS)) return 4;
+  let band = 0;
+  while (band < PUNCTUALITY_BANDS_S.length && delayS >= PUNCTUALITY_BANDS_S[band]!) band++;
+  return band;
+}
+
+/** Traffic cells: every car on the road (driving, or queued at its destination), not only the
+ * snapshot's. `detailed` drive in the lanes, `queued` in the queue tier, `records` are the cell
+ * tier's; they sum to `onRoad`. `bands`: by `punctualityBand`. The median and 90th percentile
+ * delay of those with a schedule (to 5 s; null with none). */
+export interface CellsSummary {
+  onRoad: number;
+  detailed: number;
+  queued: number;
+  records: number;
+  bands: number[];
+  medianDelayS: number | null;
+  p90DelayS: number | null;
+}
+
 export interface CellsDebug {
   /** The layout's id (a hash of its cells): a new one after a load or an edit that changes it. */
   layout: number;
@@ -76,11 +100,15 @@ export interface CellsDebug {
    * `layout`. */
   cellOfRoad?: Int32Array;
   cellOfNode?: Int32Array;
+  /** Each cell's neighbours (cells a movement joins), with the arrays. */
+  neighbours?: number[][];
   cells: CellDebug[];
+  summary: CellsSummary;
   /** The exit roads with records waiting at their end. */
   fifos: { road: number; waiting: number }[];
   /** By the snapshot's vehicles, in its order: the tier it drives in (0 the lanes, 1 a queue, 2 a
-   * record) and its delay against its schedule, s (NaN for a bus or a car not on its trip). */
+   * record; 3 in a car park, off the road) and its delay against its schedule, s (NaN for a bus or
+   * a car not on its trip). */
   carTier: Uint8Array;
   delayS: Float32Array;
 }

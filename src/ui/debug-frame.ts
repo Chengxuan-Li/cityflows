@@ -1,8 +1,12 @@
 import type { Scene3D } from '../render3d/scene';
 import { activeDebug } from '../render/debug-settings';
 import type { CompiledCity } from '../network';
+import type { DebugPanel } from '../render/debug-canvas';
 import {
   cellExtent,
+  cellsMapSummary,
+  punctualityColours,
+  punctualityNames,
   cellRates,
   cellSummary,
   heldCellsLayout,
@@ -105,6 +109,69 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
     surface.addEventListener('pointerleave', leave);
   }
 
+  /** The sim clock against the wall clock over the last few seconds, for the speed shown. */
+  const clockSamples: { wallMs: number; timeS: number }[] = [];
+  /** Traffic cells, the cells map's summary and legend, at the map's top left past the
+   *  inspector. */
+  function cellsMapPanel(
+    snapshot: DebugViewSnapshot | null,
+    projector: { bounds: { minX: number; minY: number; maxX: number; maxY: number } },
+    now: number,
+  ): DebugPanel | null {
+    const counts = snapshot && cellsMapSummary(snapshot, projector.bounds);
+    if (!snapshot || !counts)
+      return { left: 8, rows: [{ text: 'Cells map: no cells yet (open the city with ?cells)' }] };
+    if (clockSamples.at(-1)?.timeS !== snapshot.timeS)
+      clockSamples.push({ wallMs: now, timeS: snapshot.timeS });
+    while (clockSamples.length > 2 && now - clockSamples[0]!.wallMs > 3000) clockSamples.shift();
+    const first = clockSamples[0]!,
+      last = clockSamples.at(-1)!;
+    const speed =
+      last.wallMs > first.wallMs
+        ? ((last.timeS - first.timeS) * 1000) / (last.wallMs - first.wallMs)
+        : 0;
+    const canvas = canvas2D.getBoundingClientRect();
+    const inspector = document.getElementById('inspector')?.getBoundingClientRect();
+    const left =
+      inspector &&
+      inspector.width &&
+      inspector.left < canvas.left + 40 &&
+      inspector.top < canvas.top + 200
+        ? Math.max(8, inspector.right - canvas.left + 8)
+        : 8;
+    const n = (value: number) => value.toLocaleString('en');
+    const share = (value: number) => `${Math.round((100 * value) / Math.max(1, counts.onRoad))}%`;
+    const minutes = (value: number | null) =>
+      value === null ? '—' : `${(value / 60).toFixed(1)} min`;
+    surface.dataset.cellsMap = JSON.stringify({ ...counts, timeS: snapshot.timeS, speed });
+    const seconds = Math.floor(snapshot.timeS);
+    const clock = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
+      .map((v) => String(v).padStart(2, '0'))
+      .join(':');
+    return {
+      left,
+      rows: [
+        { text: `Cells map · ${clock} · ×${speed.toFixed(1)} real time` },
+        {
+          text: `Cars simulated in detail: ${n(counts.detailed)} (in view ${n(counts.detailedInView)})`,
+        },
+        { text: `Detailed outside view: ${n(counts.detailedOutsideView)}` },
+        { text: `In queues: ${n(counts.queued)}` },
+        { text: `In cells (coarse): ${n(counts.records)}` },
+        { text: `Cars on the road in total: ${n(counts.onRoad)}` },
+        { text: `Coarse cars in view: ${n(counts.coarseInView)}` },
+        {
+          text: `On time ${share(counts.bands[0]!)} · median ${minutes(counts.medianDelayS)} · 90th percentile ${minutes(counts.p90DelayS)}`,
+        },
+        ...punctualityNames.map((name, band) => ({
+          text: `${name}: ${share(counts.bands[band]!)} (${n(counts.bands[band]!)})`,
+          swatch: band < 4 ? punctualityColours[band] : debugPalette().ink.grey,
+        })),
+        { text: 'Dots: filled circle lanes · square queue · dark rim cell record' },
+      ],
+    };
+  }
+
   function hideTooltip() {
     hovered = '';
     if (tooltip) tooltip.hidden = true;
@@ -187,6 +254,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
           extra:
             view3D && three && settings.overlays.detailRanges ? three.debugRanges() : undefined,
           readout,
+          panel: settings.overlays.cellsMap ? cellsMapPanel(snapshot, projector, now) : null,
         },
         projector,
       );

@@ -56,7 +56,13 @@ export function DebugSection() {
                 <input
                   type="checkbox"
                   checked={debug.overlays[key]}
-                  onChange={(event) => setOverlay(key, event.currentTarget.checked)}
+                  onChange={(event) => {
+                    const on = event.currentTarget.checked;
+                    setOverlay(key, on);
+                    // Traffic cells: the cells map is a flat map; turning it on leaves 3D.
+                    if (key === 'cellsMap' && on && useAppStore.getState().viewMode === '3d')
+                      useAppStore.getState().toggleView();
+                  }}
                 />
                 {label}
               </label>

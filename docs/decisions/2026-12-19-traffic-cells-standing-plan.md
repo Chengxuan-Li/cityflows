@@ -188,3 +188,6 @@ Budget: 6 all-coarse region runs, 1 full-detail run. Each run is one line here, 
   `claude/traffic-cells-debug` (from `claude/traffic-cells-all`). Choices: a cell's extent is the convex hull of
   its nodes; a car's schedule is its trip's `departS` with every road at free flow; the rates count records over
   the last 5 simulated minutes, read only. Note section 19.
+- 2026-12-19, the owner's request (cells map): `?cells&debug=cellsmap` or Sim state, Cells map, on the same
+  branch. 2D only, the scene hidden; roads by cell (greedy colouring of neighbours), cars as dots by punctuality,
+  and a summary of the engine's counts of every car on the road. Note section 19, "The cells map".
