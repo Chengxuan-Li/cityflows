@@ -107,6 +107,43 @@ builds) and served by a static server on their own port: a CDN in miniature.
 - D11. Times in the core are kept to the engine's step (0.1 s, Uint32), shares along a road to
   1/255, lengths in Float32; free-flow times, cell lane metres and the calibration in Float64, so
   the cell model runs on exactly the engine's numbers.
+- D12. The page's switch is in `src/site/entry.ts`, not `src/main.tsx`: the entry already picks the
+  front page or the app by a dynamic import, so `?tiled` imports `src/tiled/page.tsx` there and the
+  app's bundle is never fetched (main.tsx's static imports would load it all). Without `tiled` the
+  line that imports `../main` is as it was.
+- D13. The cells' hulls (the convex hull of each cell's nodes, `convexHull`, Float32) are in the
+  core, format version 2, so activation needs no tile; the tiles were rebuilt (the same 41,682
+  trips; the core 2.69 MB gz). The runner's records also give each record's next road (no rebuild).
+- D14. The worker takes from the page the tile host and the opening time (once), then only play,
+  pause, the speed, a time to pause at and hash requests. It steps whole core steps owed by speed
+  times wall time, so the state at a simulated time does not depend on the speed or on when the
+  snapshots are read (`records()` is read only; phase A's test).
+- D15. A puppet's lane: of the package's movements from its road onto its next road (by from-lane
+  index), the one at its id modulo their count; with none, a lane of its road the same way. Its
+  free place is its share of the road times that lane and movement's length; a record waiting at
+  its exit stands at its lane's end; the stop line holds it while its movement's signal (the
+  package's fixed program, D10) is not green or while it waits. Every puppet is 4.5 m long (the core
+  has no vehicle profiles). Display only, as the app's.
+- D16. The 2D view is a Canvas 2D: the network is drawn into an offscreen canvas twice the view's
+  size, again when the view has stood still 150 ms or a tile came or went, or when the view leaves
+  the cached area or its scale changes 1.5 times; a moving view (a glide, a drag) draws that canvas
+  moved and scaled, one `drawImage` a frame. Roads as the cells map draws them (cell colour 2.5 px,
+  corridor grey 1 px); records as dots by punctuality band, rimmed in a cell; puppets as diamonds
+  (oriented bodies from 3 px/m), a red rim when held; activated cells' lanes 0.75 px.
+- D17. Map tiles: the view's own and 400 m round it, nearest first, four in flight, at most 48 kept
+  (the view's own always kept, so a view over the whole region keeps all 135). Cell packages: the
+  activated cells', three in flight, at most 24 kept.
+- D18. The demo camera's control on the tiled page is `src/tiled/demo.ts`, a copy of
+  `src/ui/demo-camera-control.ts` with the core's hulls in place of the compiled city's (that file
+  reads the compiled city and the cells map's held layout); the pure parts (`demo-camera.ts`) and
+  the follow glide's rule (0.35 px/m floor, 0.6 s, the middle half and 1.6 times) are the same. The
+  app's files are not changed.
+- D19. The tile host (`bench/tiles-serve.mjs`) serves the `.gz` files as `application/gzip` without
+  `Content-Encoding` (the page gunzips them, as a CDN serving files as they are), the manifest
+  `no-cache` and the tiles an hour's `max-age`, CORS for any origin; on 127.0.0.1 only, 400 for a
+  path that does not decode, 403 for one that leaves its folder (the lead, after a security review).
+- D20. Marks: `cityflows:first-frame` on the first frame that draws a loaded map tile,
+  `cityflows:opened` at the first snapshot later than the first (the traffic moving).
 - D21. C1: The 3D tiles are the app's own tile build (`buildGeometrySteps` with `tileFocus`, a
   tile's build, the light palette, no context ground), on a grid of 500 m laid from the 2 km multiple
   below the lowest x and z of the region's road surfaces, nodes and context features ((-12000,
@@ -205,6 +242,62 @@ production build (`vite build --outDir dist-production/tiled-a`) passes.
 went at x42 to 10:00, and a run to midnight was not tried). The
 runner's corridor has no capacity, the part of its 7 % lead that the engine's queues would take.
 The core's routes are fixed: no reroute.
+
+### Phase B: the tiled page (2D) on a static tile host (2026-12-20)
+
+What is there: `src/tiled/page.tsx` (the page and its panel), `view.ts` (the 2D view, the loaders,
+the drawing), `worker.ts` and `protocol.ts` (the traffic's worker), `tiles.ts` (the tiles of a view
+and the loader with its cache), `detail.ts` (map tiles, cell packages, the puppets), `demo.ts` (the
+demo camera's control), `bench/tiles-serve.mjs` (the host), `bench/tiled-identity.ts`; the hulls in
+the core (D13); tests in `src/tiled/tiles.test.ts` and `tests/tiled/tiled-core.test.ts` (the tile
+order and cache, the hulls, the puppets' lane, red light and packing). The only change outside
+`src/tiled/` and `bench/` is the entry's switch (D12).
+
+How to open it: `node bench/tiles-serve.mjs dist-tiles 5366` (after `bench/tiles-build.ts`), then a
+build of the page (`vite build --mode test --outDir dist-production/tiled-b`, `vite preview` on
+5365) at `http://localhost:5365/?city=luebeck-region&tiled` (`&at=7:50` by default;
+`&tiles=<url>` for another host). It never asks for `fixtures/projects/`.
+
+**Opening** (`bench/tiled-load.mjs`, the production build headless at 1600 x 900, twice):
+
+| | 2D cells demo today | Tiled page |
+|---|---|---|
+| Traffic moving (the clock changes) | 125.5 s | 1.0 s, 1.1 s |
+| First 2D frame (`cityflows:first-frame`) | 34.9 s | 0.15 s, 0.17 s |
+| `cityflows:opened` (the first later snapshot) | | 0.41 s, 0.45 s |
+| Peak memory, the browser's whole process tree | 7.7 GB | 447 MB, 449 MB |
+| JS heap of the page | 1.9 GB | 10 MB (the main thread; the worker's is not in `performance.memory`) |
+
+What it loads to move: the manifest, the core (2.69 MB gz), the map tiles of the view (6 at the
+tour's start, 0.22 MB) and the activated cells' packages (3 to 7, 0.2 to 0.4 MB); its scripts are
+1.24 MB (the page and the chunks it shares with the app: React, the cells map's colours) and
+0.14 MB (the worker). The whole region in view loads all 135 map tiles, 0.99 MB. The core runner
+warms up from 07:00 to 07:50 in the worker in about 0.2 s (phase A: 0.066 ms a simulated second).
+
+**Identity** (`bench/tiled-identity.ts`, the production build): two pages paused at 08:05:00, one
+following the tour at x60 (9 map tiles asked, cells 62 65 66 60 59 61 56 55 activated on the way),
+the other with the camera dragged to (6500, 5200) and the owner's view wandering over the region at
+x30 (316 map tile requests in another order, cells 62 65 66 121): the worker's hash 2963367943 in
+both, and the core runner's in node from the same core.bin.gz the same, 2963367943; 9,201 on the
+road and 13,858 done in each. (The same on the dev server.)
+
+**Screenshots** (not in git, `C:/Users/liche/AppData/Local/Temp/claude/traffic-cells/out/tiled/`):
+`tiled-overview.png` (the region, all tiles), `tiled-camera-low.png` and
+`tiled-camera-low-close.png` (the camera at 60 m on Schwartauer Allee: cells 56, 60, 61 activated,
+their lanes and some 250 puppets on them), `tiled-owner-elsewhere.png` (the owner's view off the
+tour), `app-cells-map-demo.png` (the app's cells map with the demo camera at the same moment, for
+comparison: the same colours, footprint, activated hulls and puppets).
+
+**Checks.** The six hash places as before, all 18 hashes (luebeck 3268268084 3127079114 2520027330
+... munich 1147492675 1268507508 4002456265). Typecheck, lint and the format check pass; the unit
+tests pass but for the two known failures in `tests/sim/T523-anticipation.test.ts`; the production
+build (`vite build --mode test --outDir dist-production/tiled-b`) passes.
+
+**Left open.** The 3D view (phase C). The puppets' lane is a stand-in for the route's movements
+(the core has roads only, D15) and every puppet is 4.5 m long. The map tiles carry no road class,
+so the roads are drawn by cell only (as the cells map draws them). The worker's heap is not read
+(the process tree's peak holds it). The tiles' cache lifetime (an hour) suits a build that does not
+change under its names; a rebuild on the same host needs a fresh browser or another folder.
 
 ### Phase C1: the region's 3D geometry by tile (2026-12-20)
 
