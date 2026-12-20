@@ -1,4 +1,117 @@
-import type { LayerViewModule } from '../types';
+import {
+  Box3,
+  Color,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshLambertMaterial,
+  SRGBColorSpace,
+  Sphere,
+  Vector3,
+  type Object3D,
+} from 'three';
+import { buildingMaterial } from '../../../render3d/context';
+import { toBufferGeometry } from '../../geometry3d';
+import type { LayerTile, LayerViewModule, StyleRole } from '../types';
+import { PROP_SETS, propGeometry } from './props';
+
+/**
+ * Tiled region, phase D: the roofs layer drawn (build.ts makes its tiles). The guessed roofs with
+ * the buildings' material (context.ts `buildingMaterial`, as the near tiles' detailed buildings
+ * and the app's guessed roofs, scene.ts `styleExtrasSteps`), drawn as buildings in the drawn
+ * styles; the roof props as the app's instanced meshes in a plain white Lambert with each one's
+ * colour ('other' in the drawn styles, as the app's, which no part claims). Both cast and take
+ * shadows, as the app's do.
+ */
+
+const tag = (o: Object3D, role: StyleRole) => {
+  o.userData.styleRole = role;
+  return o;
+};
+
+export const roofsView: LayerViewModule = {
+  name: 'roofs',
+  grid: 'near',
+  create(ctx) {
+    const roofMaterial = buildingMaterial(ctx.look.palette.buildings.window);
+    const propMaterial = new MeshLambertMaterial({ color: 0xffffff });
+    const matrix = new Matrix4(),
+      colour = new Color();
+    return {
+      objects(tile: LayerTile) {
+        const out: Object3D[] = [];
+        const { origin } = tile;
+        const plain = tile.meshes.roofs;
+        if (plain) {
+          const geometry = toBufferGeometry(plain);
+          if (tile.box) {
+            geometry.boundingBox = new Box3(
+              new Vector3(tile.box.min[0] - origin.x, tile.box.min[1], tile.box.min[2] - origin.z),
+              new Vector3(tile.box.max[0] - origin.x, tile.box.max[1], tile.box.max[2] - origin.z),
+            );
+            geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
+          }
+          const mesh = new Mesh(geometry, roofMaterial);
+          mesh.name = 'guessed-roofs';
+          mesh.position.set(origin.x, 0, origin.z);
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.matrixAutoUpdate = false;
+          mesh.updateMatrix();
+          mesh.raycast = () => {};
+          out.push(tag(mesh, 'building'));
+        }
+        for (const set of PROP_SETS) {
+          const instances = tile.instances[set];
+          if (!instances?.matrix || !instances.colour) continue;
+          const m = instances.matrix.array,
+            c = instances.colour.array;
+          const n = m.length / 12;
+          if (!n) continue;
+          const mesh = new InstancedMesh(propGeometry(set), propMaterial, n);
+          for (let i = 0; i < n; i++) {
+            const k = i * 12;
+            matrix.set(
+              m[k]!,
+              m[k + 3]!,
+              m[k + 6]!,
+              m[k + 9]! + origin.x,
+              m[k + 1]!,
+              m[k + 4]!,
+              m[k + 7]!,
+              m[k + 10]!,
+              m[k + 2]!,
+              m[k + 5]!,
+              m[k + 8]!,
+              m[k + 11]! + origin.z,
+              0,
+              0,
+              0,
+              1,
+            );
+            mesh.setMatrixAt(i, matrix);
+            colour.setRGB(
+              c[i * 3]! / 255,
+              c[i * 3 + 1]! / 255,
+              c[i * 3 + 2]! / 255,
+              SRGBColorSpace,
+            );
+            mesh.setColorAt(i, colour);
+          }
+          mesh.computeBoundingSphere();
+          mesh.name = `roof-props ${set}`;
+          mesh.castShadow = mesh.receiveShadow = true;
+          mesh.raycast = () => {};
+          out.push(tag(mesh, 'other'));
+        }
+        return out;
+      },
+      dispose() {
+        roofMaterial.dispose();
+        propMaterial.dispose();
+      },
+    };
+  },
+};
 
 /** Tiled region, phase D: the roofs layers' views (the tiled 3D view draws them). */
-export const views: LayerViewModule[] = [];
+export const views: LayerViewModule[] = [roofsView];

@@ -1,4 +1,228 @@
-import type { LayerViewModule } from '../types';
+import { Group, type Scene } from 'three';
+import type { Vec2 } from '../../../geo/vec2';
+import type { LabelCandidate } from '../../../render/labels';
+import {
+  Labels3D,
+  loadLabelAtlas,
+  Occluders,
+  sampleLines,
+  type LabelLines,
+  type PreparedLabels,
+  type Prism,
+} from '../../../render3d/labels';
+import { looks } from '../../../render3d/style-looks';
+import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
+import {
+  byRank,
+  lineCandidates,
+  pointCandidate,
+  tilePrisms,
+  type PlaceExtra,
+  type StreetExtra,
+} from './format';
+
+/**
+ * Tiled region, phase D: the labels drawn (build.ts makes their tiles; format.ts says what they
+ * hold). One `Labels3D` (the app's: its placement when the camera settles, its glyph atlas and
+ * its two instanced draws over the scene) for both layers, fed what `Labels3D.prepare` would
+ * give it for a focus, from the tiles shown: their candidates in placement order, their street
+ * lines sampled (`sampleLines`), their areas, and the occluders of the near tiles shown. The
+ * set is made again when the tiles shown change (`apply`, keeping the labels placed until the
+ * next placement, as the app's refocus does). Each tile's own part is decoded once.
+ *
+ * The face is the style's (`looks[style].labels`: serif in the Model style), the inks the
+ * palette's. The region has no terrain: a point label stands on the ground at 0.
+ */
+
+interface TilePart {
+  /** The empty object the host shows, hides and drops with the tile. */
+  object: Group;
+  /** Street lines by id, each with its candidates and samples. */
+  lines: { id: number; candidates: LabelCandidate[]; samples: LabelLines }[];
+  points: { candidate: LabelCandidate; area?: readonly Vec2[] }[];
+  buildings: Prism[];
+  decks: Prism[];
+}
+
+/** Everything placed round all of it: the labels kept across a change of tiles. */
+const everywhere = {
+  minX: -Infinity,
+  minY: -Infinity,
+  maxX: Infinity,
+  maxY: Infinity,
+  centre: { x: 0, y: 0 },
+};
+
+class LabelHub {
+  readonly labels = new Labels3D(loadLabelAtlas());
+  private readonly parts = new Set<TilePart>();
+  private shownKey = '';
+  private lastNow = -1;
+  /** The tiles' sets as last applied, for the page's stats. */
+  stats = { tiles: 0, candidates: 0, lines: 0, buildings: 0, decks: 0, applyMs: 0 };
+
+  constructor(private readonly ctx: LayerViewContext) {
+    this.labels.group.name = 'labels';
+    // Over the finished frame, as the app's (a drawn style's overlay).
+    this.labels.group.userData.overlay = true;
+    ctx.scene.add(this.labels.group);
+    this.labels.setColours(ctx.look.palette.label);
+    // Test mode: what the labels hold and place, for the page's checks.
+    if (import.meta.env.MODE === 'test')
+      (window as unknown as { cityflowsTiledLabels?: () => unknown }).cityflowsTiledLabels =
+        () => ({
+          ...this.stats,
+          counts: this.labels.counts,
+        });
+  }
+
+  add(part: TilePart) {
+    this.parts.add(part);
+    part.object.addEventListener('removed', () => this.parts.delete(part));
+  }
+
+  /** Once a frame (whichever layer's view comes first). */
+  frame(frame: LayerFrame) {
+    if (frame.nowMs === this.lastNow) return;
+    this.lastNow = frame.nowMs;
+    const { look, camera, renderer } = this.ctx;
+    this.labels.setFamily(
+      look.style === 'standard' ? 'sans' : (looks[look.style].labels ?? 'sans'),
+    );
+    this.labels.setColours(look.palette.label);
+    const shown = [...this.parts].filter((p) => p.object.parent && p.object.visible);
+    const key = shown.map((p) => p.object.id).join();
+    if (key !== this.shownKey) {
+      this.shownKey = key;
+      this.apply(shown);
+    }
+    const canvas = renderer.domElement;
+    this.labels.update(
+      { camera, width: canvas.clientWidth, height: canvas.clientHeight },
+      frame.nowMs,
+    );
+  }
+
+  private apply(shown: TilePart[]) {
+    const t0 = performance.now();
+    const seen = new Set<number>();
+    const candidates: LabelCandidate[] = [];
+    const lines: LabelLines = new Map();
+    const areas = new Map<LabelCandidate, readonly Vec2[]>();
+    const buildings: Prism[] = [],
+      decks: Prism[] = [];
+    for (const part of shown) {
+      for (const line of part.lines) {
+        if (seen.has(line.id)) continue;
+        seen.add(line.id);
+        candidates.push(...line.candidates);
+        for (const [k, v] of line.samples) lines.set(k, v);
+      }
+      for (const { candidate, area } of part.points) {
+        candidates.push(candidate);
+        if (area) areas.set(candidate, area);
+      }
+      for (const p of part.buildings) buildings.push(p);
+      for (const p of part.decks) decks.push(p);
+    }
+    candidates.sort(byRank);
+    // What `Labels3D.prepare` returns for a focus; its city and source are what it would build
+    // from, which nothing here does.
+    const prepared = {
+      city: undefined,
+      source: undefined,
+      focus: undefined,
+      all: candidates,
+      candidates,
+      areas,
+      pointHeight: () => 0,
+      lines,
+      buildings: new Occluders(buildings),
+      decks: new Occluders(decks),
+    } as unknown as PreparedLabels;
+    this.labels.apply(prepared, everywhere);
+    this.stats = {
+      tiles: shown.length,
+      candidates: candidates.length,
+      lines: seen.size,
+      buildings: buildings.length,
+      decks: decks.length,
+      applyMs: Math.round((performance.now() - t0) * 10) / 10,
+    };
+  }
+
+  dispose() {
+    this.labels.group.removeFromParent();
+    this.labels.destroy();
+  }
+}
+
+const hubs = new WeakMap<Scene, { hub: LabelHub; users: number }>();
+
+function hubFor(ctx: LayerViewContext) {
+  let entry = hubs.get(ctx.scene);
+  if (!entry) hubs.set(ctx.scene, (entry = { hub: new LabelHub(ctx), users: 0 }));
+  entry.users++;
+  return entry;
+}
+
+function labelView(ctx: LayerViewContext, part: (tile: LayerTile) => Omit<TilePart, 'object'>) {
+  const entry = hubFor(ctx);
+  const view: LayerView = {
+    objects(tile) {
+      const object = new Group();
+      object.name = `labels ${tile.layer} ${tile.key}`;
+      entry.hub.add({ object, ...part(tile) });
+      return [object];
+    },
+    frame: (frame) => entry.hub.frame(frame),
+    dispose() {
+      if (--entry.users === 0) {
+        entry.hub.dispose();
+        hubs.delete(ctx.scene);
+      }
+    },
+  };
+  return view;
+}
+
+export const streetLabelsView: LayerViewModule = {
+  name: 'labels',
+  grid: 'near',
+  create: (ctx) =>
+    labelView(ctx, (tile) => {
+      const extra = tile.extra as StreetExtra | undefined;
+      const lines = (extra?.lines ?? []).map((entry) => {
+        const { candidates, heights } = lineCandidates(entry);
+        return {
+          id: entry.id,
+          candidates,
+          samples: sampleLines(candidates, (p) => heights.get(p) ?? 0),
+        };
+      });
+      return {
+        lines,
+        points: [],
+        buildings: tilePrisms(tile, 'b'),
+        decks: tilePrisms(tile, 'd'),
+      };
+    }),
+};
+
+export const placeLabelsView: LayerViewModule = {
+  name: 'place-labels',
+  grid: 'ground',
+  create: (ctx) =>
+    labelView(ctx, (tile) => {
+      const extra = tile.extra as PlaceExtra | undefined;
+      return {
+        lines: [],
+        points: (extra?.points ?? []).map(pointCandidate),
+        buildings: [],
+        decks: [],
+      };
+    }),
+};
 
 /** Tiled region, phase D: the labels layers' views (the tiled 3D view draws them). */
-export const views: LayerViewModule[] = [];
+export const views: LayerViewModule[] = [streetLabelsView, placeLabelsView];
