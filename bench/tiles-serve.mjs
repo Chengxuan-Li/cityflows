@@ -6,6 +6,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 // miniature. Serves the files under <dir> by plain GET (and HEAD), with CORS for any origin, a
 // cache lifetime and a content type by extension. The `.gz` files are served as they are
 // (application/gzip, no Content-Encoding): the page gunzips them itself. No ranges, no listing.
+// It listens on 127.0.0.1 only; a malformed path is a 400, a path out of <dir> a 403.
 // Usage: node bench/tiles-serve.mjs <dir> <port>
 const [dir, port] = process.argv.slice(2);
 if (!dir || !port) throw new Error('Usage: node bench/tiles-serve.mjs <dir> <port>');
@@ -29,13 +30,22 @@ createServer((req, res) => {
     res.writeHead(405, { Allow: 'GET, HEAD, OPTIONS' });
     return res.end();
   }
-  const path = normalize(join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+  let path;
+  try {
+    path = normalize(join(root, decodeURIComponent(new URL(req.url, 'http://x').pathname)));
+  } catch {
+    res.writeHead(400, { 'Content-Type': 'text/plain' });
+    return res.end('Bad request');
+  }
+  // Nothing outside the root, whatever the path's dots or escapes.
+  if (!path.startsWith(root + sep)) {
+    res.writeHead(403, { 'Content-Type': 'text/plain' });
+    return res.end('Forbidden');
+  }
   let size = -1;
   try {
-    if (path.startsWith(root + sep)) {
-      const stat = statSync(path);
-      if (stat.isFile()) size = stat.size;
-    }
+    const stat = statSync(path);
+    if (stat.isFile()) size = stat.size;
   } catch {
     // Not there: 404 below.
   }
@@ -51,4 +61,7 @@ createServer((req, res) => {
   });
   if (req.method === 'HEAD') return res.end();
   createReadStream(path).pipe(res);
-}).listen(Number(port), () => console.log(`tiles: ${root} on http://localhost:${port}/`));
+  // On the loopback only: the tiles are not offered to the network.
+}).listen(Number(port), '127.0.0.1', () =>
+  console.log(`tiles: ${root} on http://127.0.0.1:${port}/`),
+);
