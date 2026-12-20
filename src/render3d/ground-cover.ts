@@ -100,7 +100,7 @@ export function modelShrub(season: Season, u: number): { colour: number; shape?:
 }
 
 /** A tuft: a few thin blades leaning out, in the unit (half a metre tall at scale 1). */
-function tuftGeometry() {
+export function tuftGeometry() {
   const blades: BufferGeometry[] = [];
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
