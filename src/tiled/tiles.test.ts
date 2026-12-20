@@ -1,0 +1,73 @@
+import { expect, test } from 'vitest';
+import { createLoader, tilesInView } from './tiles';
+
+const grid = { origin: { x: -2000, y: -2000 }, tileM: 1000, cols: 4, rows: 4 };
+const all = new Set(
+  Array.from({ length: 16 }, (_, i) => `${i % 4}-${Math.floor(i / 4)}`).filter((k) => k !== '3-3'),
+);
+
+test('the tiles in a view: those it meets that exist, nearest its middle first', () => {
+  // A view round (-400, -400): it meets columns and rows 1 and 2.
+  const keys = tilesInView(grid, { minX: -900, minY: -900, maxX: 100, maxY: 100 }, all);
+  expect(keys).toEqual(['1-1', '1-2', '2-1', '2-2']);
+  // Grown by a margin, clamped to the grid; 3-3 does not exist.
+  const wide = tilesInView(grid, { minX: 500, minY: 500, maxX: 900, maxY: 900 }, all, 600);
+  expect(wide[0]).toBe('2-2');
+  expect(wide).not.toContain('3-3');
+  expect(new Set(wide)).toEqual(new Set(['1-1', '1-2', '1-3', '2-1', '2-2', '2-3', '3-1', '3-2']));
+});
+
+function fakeLoads() {
+  const pending = new Map<string, () => void>();
+  const load = (key: string) =>
+    new Promise<{ value: string; bytes: number }>((resolve) =>
+      pending.set(key, () => resolve({ value: `v${key}`, bytes: 10 })),
+    );
+  const finish = async (key: string) => {
+    pending.get(key)!();
+    pending.delete(key);
+    await new Promise((r) => setTimeout(r, 0));
+  };
+  return { pending, load, finish };
+}
+
+test('the loader asks for the wanted tiles in order, a few at a time', async () => {
+  const { pending, load, finish } = fakeLoads();
+  const loader = createLoader({ cap: 10, maxInFlight: 2, load });
+  loader.want(['a', 'b', 'c', 'd']);
+  expect([...pending.keys()]).toEqual(['a', 'b']);
+  await finish('b');
+  expect([...pending.keys()]).toEqual(['a', 'c']);
+  // A new view: what it wants now goes first; a tile in flight is not asked for again.
+  loader.want(['x', 'a', 'd']);
+  await finish('c');
+  expect([...pending.keys()]).toEqual(['a', 'x']);
+  await finish('a');
+  await finish('x');
+  await finish('d');
+  expect(loader.requestOrder()).toEqual(['a', 'b', 'c', 'x', 'd']);
+  expect(loader.stats()).toMatchObject({ loaded: 5, bytes: 50, inFlight: 0, requested: 5 });
+  expect(loader.get('x')).toBe('vx');
+});
+
+test('past its cap the loader drops the least recently used tile, never a wanted one', async () => {
+  const { load, finish } = fakeLoads();
+  const evicted: string[] = [];
+  const loader = createLoader({ cap: 3, maxInFlight: 4, load, onEvict: (k) => evicted.push(k) });
+  loader.want(['a', 'b', 'c']);
+  for (const k of ['a', 'b', 'c']) await finish(k);
+  // Wanting `b` again makes it the most recent: `a` and `c` go first, in that order.
+  loader.want(['b']);
+  loader.want(['d', 'e']);
+  await finish('d');
+  expect(evicted).toEqual(['a']);
+  await finish('e');
+  expect(evicted).toEqual(['a', 'c']);
+  expect([...loader.entries()].map(([k]) => k)).toEqual(['b', 'd', 'e']);
+  // A view wanting more than the cap keeps them all.
+  loader.want(['b', 'd', 'e', 'f']);
+  await finish('f');
+  expect(loader.stats().loaded).toBe(4);
+  expect(evicted).toEqual(['a', 'c']);
+  expect(loader.stats().bytes).toBe(40);
+});

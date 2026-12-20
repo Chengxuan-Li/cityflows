@@ -12,7 +12,15 @@ import {
   coreInput,
   runSignals,
 } from '../../src/tiled/build';
+import { signalStateAt } from '../../src/network/signals';
 import { decodeCore, encodeCore } from '../../src/tiled/core';
+import {
+  cellDetail,
+  movementRed,
+  placePuppets,
+  PUPPET_LENGTH_M,
+  puppetLane,
+} from '../../src/tiled/detail';
 import { createCoreRunner } from '../../src/tiled/core-run';
 import { decodeTiled, encodeTiled, gunzip, gzip, readTiled } from '../../src/tiled/format';
 import { limit } from '../timeouts';
@@ -192,6 +200,128 @@ test(
     expect(m.done).toBe(total);
     expect(m.meanTravelS).toBeGreaterThan(30);
     expect(m.p90TravelS).toBeGreaterThanOrEqual(m.meanTravelS * 0.8);
+  },
+  limit(240_000),
+);
+
+test(
+  "the core carries each cell's hull: its nodes' convex hull, holding every node of the cell",
+  () => {
+    const { compiled, layout } = built();
+    const core = decodeCore(decodeTiled(built().core));
+    expect(core.hullOffsets.length).toBe(layout.cellCount + 1);
+    for (let c = 0; c < layout.cellCount; c++) {
+      const ring: { x: number; y: number }[] = [];
+      for (let k = core.hullOffsets[c]!; k < core.hullOffsets[c + 1]!; k++)
+        ring.push({ x: core.hullXy[2 * k]!, y: core.hullXy[2 * k + 1]! });
+      const nodes = compiled.nodes.filter((n) => layout.cellOfNode[n.idx] === c);
+      if (nodes.length < 3) continue;
+      expect(ring.length).toBeGreaterThanOrEqual(3);
+      // Each corner is one of the cell's nodes (to Float32).
+      for (const p of ring)
+        expect(
+          nodes.some((n) => Math.abs(n.pos.x - p.x) < 1e-3 && Math.abs(n.pos.y - p.y) < 1e-3),
+        ).toBe(true);
+      // Counter-clockwise in x east, y south: every node on the inner side of every edge.
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i]!,
+          b = ring[(i + 1) % ring.length]!;
+        for (const { pos } of nodes)
+          expect((b.x - a.x) * (pos.y - a.y) - (b.y - a.y) * (pos.x - a.x)).toBeGreaterThanOrEqual(
+            -1e-2,
+          );
+      }
+    }
+  },
+  limit(240_000),
+);
+
+test(
+  'a puppet stands on a lane of its road whose movement goes onto its next road, and a red light or its exit holds it at the stop line',
+  () => {
+    const { compiled, layout, cellTiles } = built();
+    const details = cellTiles.map((bytes) => cellDetail(decodeTiled(bytes)));
+    let checked = 0;
+    for (const detail of details)
+      for (const [key, moves] of detail.moves) {
+        const [road, next] = key.split('>').map(Number) as [number, number];
+        for (let id = 0; id < 3; id++) {
+          const choice = puppetLane(detail, road, next, id)!;
+          const lane = compiled.lanes[detail.lane[choice.lane]!]!;
+          const movement = compiled.movements[detail.movement[choice.movement]!]!;
+          expect(lane.road).toBe(road);
+          expect(movement.fromLane).toBe(lane.idx);
+          expect(compiled.lanes[movement.toLane]!.road).toBe(next);
+          expect(choice.movement).toBe(moves[id % moves.length]);
+          checked++;
+        }
+        // On its last road, or with no movement onto `next`: a lane of its road.
+        const last = puppetLane(detail, road, -1, 5)!;
+        expect(compiled.lanes[detail.lane[last.lane]!]!.road).toBe(road);
+        expect(last.movement).toBe(-1);
+      }
+    expect(checked).toBeGreaterThan(50);
+    // A signalled movement: red when its signal's program (the package's) does not show it green.
+    const signalled = details.find((d) => d.programs.length)!;
+    expect(signalled).toBeDefined();
+    const slot = signalled.movementSignal.findIndex((s) => s >= 0);
+    const movement = compiled.movements[signalled.movement[slot]!]!;
+    const signal = compiled.nodes[movement.node]!.signal!;
+    let reds = 0;
+    for (let t = 0; t < signal.cycleS; t += 0.5) {
+      const { phase, state } = signalStateAt(signal, 25_200 + t);
+      const green = state === 'green' && signal.phases[phase]!.movements.includes(movement.idx);
+      expect(movementRed(signalled, slot, 25_200 + t)).toBe(!green);
+      reds += Number(!green);
+    }
+    expect(reds).toBeGreaterThan(0);
+    // Three records on the movement's road: two at its end (one waiting at its exit), packed back
+    // from the stop line while red; one further back, free.
+    const fromRoad = compiled.lanes[movement.fromLane]!.road;
+    const nextRoad = compiled.lanes[movement.toLane]!.road;
+    const cell = layout.cellOfRoad[fromRoad]!;
+    let redAt = 25_200;
+    while (!movementRed(signalled, slot, redAt)) redAt += 0.5;
+    const ids = [0, 1, 2].map((k) => {
+      const moves = signalled.moves.get(`${fromRoad}>${nextRoad}`)!;
+      return moves.indexOf(slot) + k * moves.length;
+    });
+    const records = {
+      count: 3,
+      id: Int32Array.from(ids),
+      road: Int32Array.from([fromRoad, fromRoad, fromRoad]),
+      along: Float32Array.from([0.99, 0.99, 0.02]),
+      next: Int32Array.from([nextRoad, nextRoad, nextRoad]),
+      cell: Int32Array.from([cell, cell, cell]),
+      waiting: Uint8Array.from([0, 1, 0]),
+      delayS: Float32Array.from([0, 0, 0]),
+    };
+    const placed = placePuppets(new Map([[cell, signalled]]), records, redAt);
+    expect(placed.count).toBe(3);
+    const lane = compiled.lanes[movement.fromLane]!;
+    const along = (k: number) => {
+      const p = { x: placed.x[k]!, y: placed.y[k]! };
+      let best = Infinity,
+        at = 0;
+      for (let i = 1; i < lane.polyline.length; i++) {
+        const a = lane.polyline[i - 1]!,
+          b = lane.polyline[i]!;
+        const len = Math.hypot(b.x - a.x, b.y - a.y);
+        const t = Math.max(
+          0,
+          Math.min(1, ((p.x - a.x) * (b.x - a.x) + (p.y - a.y) * (b.y - a.y)) / (len * len)),
+        );
+        const d = Math.hypot(a.x + (b.x - a.x) * t - p.x, a.y + (b.y - a.y) * t - p.y);
+        if (d < best) [best, at] = [d, lane.cumulative[i - 1]! + t * len];
+      }
+      return at;
+    };
+    expect(placed.held[0]! + placed.held[1]!).toBeGreaterThanOrEqual(1);
+    const front = Math.max(along(0), along(1));
+    const second = Math.min(along(0), along(1));
+    expect(front).toBeLessThanOrEqual(lane.stopM + 0.2);
+    expect(front - second).toBeGreaterThanOrEqual(PUPPET_LENGTH_M + 2 - 0.2);
+    expect(placed.held[2]).toBe(0);
   },
   limit(240_000),
 );

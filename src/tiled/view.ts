@@ -1,0 +1,723 @@
+import type { Vec2 } from '../geo/vec2';
+import { cellMapColours, colourCells, punctualityColours } from '../render/debug-geometry';
+import {
+  DEMO_CUTOFF_M,
+  demoBounds,
+  tourFor,
+  tourPose,
+  type DemoCameraPose,
+} from '../render/demo-camera';
+import { punctualityBand } from '../sim/debug-snapshot';
+import { createTiledDemoCamera, type TiledDemoCamera } from './demo';
+import {
+  cellDetail,
+  mapTile,
+  placePuppets,
+  pointOnLine,
+  type CellDetail,
+  type MapTile,
+} from './detail';
+import { readTiled } from './format';
+import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
+import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
+
+/**
+ * Tiled region, phase B: the tiled page's 2D view on a canvas. The traffic runs in its worker
+ * (`worker.ts`), which loads the core itself; this side loads the manifest, the map tiles of the
+ * view (nearest first, a few at a time, least recently used dropped past a cap) and the detail
+ * packages of the cells the demo camera activates, and draws the roads by cell, the records as
+ * dots by punctuality where their road is loaded, the activated cells' lanes and puppets, and the
+ * demo camera. Nothing drawn or loaded here goes back to the worker.
+ */
+
+interface Manifest {
+  place: string;
+  tileM: number;
+  origin: { x: number; y: number };
+  grid: { cols: number; rows: number };
+  bbox: [number, number, number, number];
+  counts: { roads: number; cells: number; trips: number };
+  files: Record<string, { bytes: number; raw: number }>;
+}
+
+/** Map tiles kept at most (the view's own are always kept), cell packages kept at most, and the
+ * requests in flight at once. */
+const MAP_CAP = 48;
+const CELL_CAP = 24;
+const MAP_IN_FLIGHT = 4;
+const CELL_IN_FLIGHT = 3;
+/** The owner's view does not follow the demo camera out below this (as the cells map). */
+const FOLLOW_MIN_SCALE = 0.35;
+const MIN_SCALE = 0.02;
+const MAX_SCALE = 40;
+const CORRIDOR = '#c4c6c8';
+const BACKGROUND = '#f2f0eb';
+const ACTIVATED = '#c2185b';
+const CAMERA = '#1f4e9c';
+const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+const BANDS = [...punctualityColours.map(hex), '#8e8e93'];
+
+export interface TiledStats {
+  timeS: number | null;
+  playing: boolean;
+  speed: number;
+  trips: number;
+  departed: number;
+  onRoad: number;
+  done: number;
+  activated: number[];
+  puppets: number;
+  dotsDrawn: number;
+  camera: DemoCameraPose | null;
+  aboveCutoff: boolean;
+  touring: boolean;
+  following: boolean;
+  core: { bytes: number; fetchMs: number; decodeMs: number } | null;
+  warmUpMs: number | null;
+  map: { loaded: number; bytes: number; requested: number; inFlight: number; total: number };
+  cells: { loaded: number; bytes: number; requested: number; inFlight: number };
+  heapMB: number | null;
+  view: { centre: Vec2; zoom: number };
+  error: string | null;
+}
+
+export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: number) {
+  const ctx = canvas.getContext('2d')!;
+  const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  const send = (message: ToWorker) => worker.postMessage(message);
+  send({ type: 'init', base, atS });
+
+  let manifest: Manifest | null = null;
+  let grid: Grid | null = null;
+  let exists = new Set<string>();
+  let layout: CoreLayoutMessage | null = null;
+  let hulls: Vec2[][] = [];
+  let centres: Vec2[] = [];
+  let colours: string[] = [];
+  let demo: TiledDemoCamera | null = null;
+  let snapshot: SnapshotMessage | null = null;
+  let firstSnapshotS: number | null = null;
+  let warmUpMs: number | null = null;
+  let error: string | null = null;
+  let marked = false;
+  let opened = false;
+  let puppetCount = 0;
+  let dotsDrawn = 0;
+  const hashes = new Map<number, (hash: number) => void>();
+  let nextHash = 1;
+  const pauseWaits: { timeS: number; resolve: () => void }[] = [];
+
+  /** The owner's view: the world point at the canvas's middle and the scale, px a metre. */
+  const view = { cx: 0, cy: 0, scale: 0.35 };
+  let viewChangedMs = 0;
+  let glide: { fromX: number; fromY: number; fromZoom: number; startMs: number } | null = null;
+
+  /** Where each road's line is: the loaded map tile holding it and its line there. */
+  let roadTile: (MapTile | null)[] = [];
+  const roadLine = new Map<number, number>();
+  let networkDirty = true;
+
+  const mapLoader = createLoader<MapTile>({
+    cap: MAP_CAP,
+    maxInFlight: MAP_IN_FLIGHT,
+    load: async (key) => {
+      const bytes = await fetchBytes(`map/${key}.bin.gz`);
+      return { value: mapTile(key, await readTiled(bytes)), bytes: bytes.byteLength };
+    },
+    onLoad: (_, tile) => {
+      tile.road.forEach((r, l) => {
+        roadTile[r] = tile;
+        roadLine.set(r, l);
+      });
+      networkDirty = true;
+    },
+    onEvict: (_, tile) => {
+      for (const r of tile.road) if (roadTile[r] === tile) roadTile[r] = null;
+      paths.delete(tile);
+      networkDirty = true;
+    },
+    onError: (key, e) => (error = `map/${key}: ${String(e)}`),
+  });
+  const cellLoader = createLoader<CellDetail>({
+    cap: CELL_CAP,
+    maxInFlight: CELL_IN_FLIGHT,
+    load: async (key) => {
+      const bytes = await fetchBytes(`cells/${key}.bin.gz`);
+      return { value: cellDetail(await readTiled(bytes)), bytes: bytes.byteLength };
+    },
+    onEvict: (_, detail) => lanePaths.delete(detail),
+    onError: (key, e) => (error = `cells/${key}: ${String(e)}`),
+  });
+
+  async function fetchBytes(path: string) {
+    const response = await fetch(new URL(path, base));
+    if (!response.ok) throw new Error(`${path}: ${response.status}`);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+
+  void fetch(new URL('manifest.json', base))
+    .then((r) => {
+      if (!r.ok) throw new Error(`manifest.json: ${r.status}`);
+      return r.json() as Promise<Manifest>;
+    })
+    .then((m) => {
+      manifest = m;
+      grid = { origin: m.origin, tileM: m.tileM, cols: m.grid.cols, rows: m.grid.rows };
+      exists = new Set(
+        Object.keys(m.files)
+          .filter((f) => f.startsWith('map/'))
+          .map((f) => f.slice(4, -'.bin.gz'.length)),
+      );
+      roadTile = new Array<MapTile | null>(m.counts.roads).fill(null);
+      // Open where the demo camera's tour starts, framed as the following frames it.
+      const [minX, minY, maxX, maxY] = m.bbox;
+      frame(demoBounds(tourPose(0, tourFor({ minX, minY, maxX, maxY }))), 1);
+    })
+    .catch((e: unknown) => (error = String(e)));
+
+  worker.onmessage = (event: MessageEvent<ToPage>) => {
+    const message = event.data;
+    switch (message.type) {
+      case 'core': {
+        layout = message;
+        const neighbours = Array.from({ length: message.cellCount }, (_, c) =>
+          Array.from(
+            message.neighbours.subarray(
+              message.neighbourOffsets[c],
+              message.neighbourOffsets[c + 1],
+            ),
+          ),
+        );
+        colours = Array.from(colourCells(neighbours), (k) => hex(cellMapColours[k]!));
+        hulls = Array.from({ length: message.cellCount }, (_, c) => {
+          const ring: Vec2[] = [];
+          for (let k = message.hullOffsets[c]!; k < message.hullOffsets[c + 1]!; k++)
+            ring.push({ x: message.hullXy[2 * k]!, y: message.hullXy[2 * k + 1]! });
+          return ring;
+        });
+        centres = hulls.map((ring) => ({
+          x: ring.reduce((s, p) => s + p.x, 0) / Math.max(1, ring.length),
+          y: ring.reduce((s, p) => s + p.y, 0) / Math.max(1, ring.length),
+        }));
+        const box = manifest?.bbox ?? [
+          Math.min(...hulls.flat().map((p) => p.x)),
+          Math.min(...hulls.flat().map((p) => p.y)),
+          Math.max(...hulls.flat().map((p) => p.x)),
+          Math.max(...hulls.flat().map((p) => p.y)),
+        ];
+        demo = createTiledDemoCamera(canvas, hulls, {
+          minX: box[0],
+          minY: box[1],
+          maxX: box[2],
+          maxY: box[3],
+        });
+        paths.clear();
+        networkDirty = true;
+        break;
+      }
+      case 'ready':
+        warmUpMs = message.warmUpMs;
+        break;
+      case 'snapshot':
+        snapshot = message;
+        firstSnapshotS ??= message.timeS;
+        if (!opened && message.timeS > firstSnapshotS) {
+          opened = true;
+          performance.mark('cityflows:opened');
+        }
+        for (let i = pauseWaits.length - 1; i >= 0; i--) {
+          const wait = pauseWaits[i]!;
+          if (!message.playing && message.timeS + 1e-6 >= wait.timeS) {
+            pauseWaits.splice(i, 1);
+            wait.resolve();
+          }
+        }
+        break;
+      case 'hash':
+        hashes.get(message.id)?.(message.hash);
+        hashes.delete(message.id);
+        break;
+      case 'error':
+        error = message.message;
+        break;
+    }
+  };
+
+  // The owner's view: drag to pan, wheel to zoom about the pointer.
+  const size = () => ({ w: canvas.clientWidth, h: canvas.clientHeight });
+  const toScreen = (p: Vec2): Vec2 => {
+    const { w, h } = size();
+    return { x: (p.x - view.cx) * view.scale + w / 2, y: (p.y - view.cy) * view.scale + h / 2 };
+  };
+  const toWorld = (s: Vec2): Vec2 => {
+    const { w, h } = size();
+    return { x: (s.x - w / 2) / view.scale + view.cx, y: (s.y - h / 2) / view.scale + view.cy };
+  };
+  const setView = (cx: number, cy: number, scale: number) => {
+    const s = Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
+    if (cx === view.cx && cy === view.cy && s === view.scale) return;
+    view.cx = cx;
+    view.cy = cy;
+    view.scale = s;
+    viewChangedMs = performance.now();
+  };
+  /** The view on `bounds`, `margin` times their size. */
+  function frame(bounds: Bounds, margin: number) {
+    const { w, h } = size();
+    const scale = Math.min(
+      w / Math.max(1, (bounds.maxX - bounds.minX) * margin),
+      h / Math.max(1, (bounds.maxY - bounds.minY) * margin),
+    );
+    setView((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, scale);
+  }
+  let dragging: { x: number; y: number; cx: number; cy: number } | null = null;
+  canvas.addEventListener('pointerdown', (e) => {
+    canvas.setPointerCapture(e.pointerId);
+    glide = null;
+    dragging = { x: e.clientX, y: e.clientY, cx: view.cx, cy: view.cy };
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    setView(
+      dragging.cx - (e.clientX - dragging.x) / view.scale,
+      dragging.cy - (e.clientY - dragging.y) / view.scale,
+      view.scale,
+    );
+  });
+  const endDrag = () => (dragging = null);
+  canvas.addEventListener('pointerup', endDrag);
+  canvas.addEventListener('pointercancel', endDrag);
+  canvas.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      glide = null;
+      const box = canvas.getBoundingClientRect();
+      const at = { x: e.clientX - box.left, y: e.clientY - box.top };
+      const before = toWorld(at);
+      const scale = Math.min(
+        MAX_SCALE,
+        Math.max(MIN_SCALE, view.scale * Math.exp(-e.deltaY * 0.0015)),
+      );
+      const { w, h } = size();
+      setView(before.x - (at.x - w / 2) / scale, before.y - (at.y - h / 2) / scale, scale);
+    },
+    { passive: false },
+  );
+
+  /** The owner's view frames the touring camera's footprint (at least 800 m across, not out below
+   * 0.35 px/m): still while the footprint's middle is in the middle half of the screen and the
+   * zoom within 1.6 times of the one wanted, else a glide there in 0.6 s (as the cells map's
+   * `followDemo`). */
+  function followDemo(bounds: Bounds, now: number) {
+    const { w, h } = size();
+    if (!w || !h) return;
+    const cx = (bounds.minX + bounds.maxX) / 2,
+      cy = (bounds.minY + bounds.maxY) / 2;
+    const target = Math.max(
+      FOLLOW_MIN_SCALE,
+      Math.min(
+        w / 800,
+        w / Math.max(1, (bounds.maxX - bounds.minX) * 1.3),
+        h / Math.max(1, (bounds.maxY - bounds.minY) * 1.3),
+      ),
+    );
+    if (!glide) {
+      const on = toScreen({ x: cx, y: cy });
+      const ratio = target / view.scale;
+      const settled =
+        on.x > w * 0.25 &&
+        on.x < w * 0.75 &&
+        on.y > h * 0.25 &&
+        on.y < h * 0.75 &&
+        ratio < 1.6 &&
+        ratio > 1 / 1.6;
+      if (settled) return;
+      glide = { fromX: view.cx, fromY: view.cy, fromZoom: view.scale, startMs: now };
+    }
+    const t = Math.min(1, (now - glide.startMs) / 600);
+    const k = t * t * (3 - 2 * t);
+    const scale = glide.fromZoom * (target / glide.fromZoom) ** k;
+    setView(glide.fromX + (cx - glide.fromX) * k, glide.fromY + (cy - glide.fromY) * k, scale);
+    if (t >= 1) glide = null;
+  }
+
+  const viewBounds = (): Bounds => {
+    const { w, h } = size();
+    const a = toWorld({ x: 0, y: 0 }),
+      b = toWorld({ x: w, y: h });
+    return { minX: a.x, minY: a.y, maxX: b.x, maxY: b.y };
+  };
+
+  // The network, cached: drawn into an offscreen canvas round the view (half a view's margin on
+  // each side) when the view has stood still 150 ms, the tiles changed, or the view left the
+  // cached area or its scale; a moving view draws the cache moved and scaled.
+  const paths = new Map<MapTile, { colour: string; width: number; path: Path2D }[]>();
+  const lanePaths = new Map<CellDetail, Path2D>();
+  const cache = document.createElement('canvas');
+  const cacheCtx = cache.getContext('2d')!;
+  let cached: { cx: number; cy: number; scale: number; w: number; h: number } | null = null;
+
+  function tilePaths(tile: MapTile) {
+    let list = paths.get(tile);
+    if (list) return list;
+    const byColour = new Map<string, Path2D>();
+    for (let l = 0; l < tile.road.length; l++) {
+      const c = tile.cell[l]!;
+      const colour = c >= 0 && colours.length ? colours[c]! : CORRIDOR;
+      const key = `${colour}|${c >= 0 ? 2.5 : 1}`;
+      let path = byColour.get(key);
+      if (!path) byColour.set(key, (path = new Path2D()));
+      const [a, b] = [tile.offsets[l]!, tile.offsets[l + 1]!];
+      path.moveTo(tile.xy[2 * a]!, tile.xy[2 * a + 1]!);
+      for (let k = a + 1; k < b; k++) path.lineTo(tile.xy[2 * k]!, tile.xy[2 * k + 1]!);
+    }
+    list = [...byColour].map(([key, path]) => {
+      const [colour, width] = key.split('|');
+      return { colour: colour!, width: Number(width), path };
+    });
+    // The corridor's thin grey first, beneath the cells' roads.
+    list.sort((p, q) => p.width - q.width);
+    paths.set(tile, list);
+    return list;
+  }
+
+  function renderNetwork(dpr: number) {
+    const { w, h } = size();
+    const W = Math.ceil(w * 2 * dpr),
+      H = Math.ceil(h * 2 * dpr);
+    if (cache.width !== W || cache.height !== H) {
+      cache.width = W;
+      cache.height = H;
+    }
+    cacheCtx.setTransform(1, 0, 0, 1, 0, 0);
+    cacheCtx.clearRect(0, 0, W, H);
+    const s = view.scale * dpr;
+    cacheCtx.setTransform(s, 0, 0, s, W / 2 - view.cx * s, H / 2 - view.cy * s);
+    cacheCtx.lineCap = 'round';
+    cacheCtx.lineJoin = 'round';
+    const reach = { minX: view.cx - w / view.scale, maxX: view.cx + w / view.scale };
+    const reachY = { minY: view.cy - h / view.scale, maxY: view.cy + h / view.scale };
+    const tiles = [...mapLoader.entries()].map(([, t]) => t.value);
+    for (const pass of [1, 2.5])
+      for (const tile of tiles) {
+        const [x0, y0, x1, y1] = tile.meta.bbox;
+        if (x1 < reach.minX || x0 > reach.maxX || y1 < reachY.minY || y0 > reachY.maxY) continue;
+        for (const { colour, width, path } of tilePaths(tile)) {
+          if (width !== pass) continue;
+          cacheCtx.strokeStyle = colour;
+          cacheCtx.lineWidth = (width * dpr) / s;
+          cacheCtx.stroke(path);
+        }
+      }
+    cached = { cx: view.cx, cy: view.cy, scale: view.scale, w, h };
+    networkDirty = false;
+  }
+
+  function drawNetwork(now: number, dpr: number) {
+    const { w, h } = size();
+    const stale =
+      !cached ||
+      cached.w !== w ||
+      cached.h !== h ||
+      Math.abs(view.cx - cached.cx) * view.scale > w / 2 ||
+      Math.abs(view.cy - cached.cy) * view.scale > h / 2 ||
+      view.scale / cached.scale > 1.5 ||
+      view.scale / cached.scale < 1 / 1.5;
+    const moved =
+      cached && (cached.cx !== view.cx || cached.cy !== view.cy || cached.scale !== view.scale);
+    if (stale || ((networkDirty || moved) && now - viewChangedMs > 150)) renderNetwork(dpr);
+    const c = cached!;
+    const k = view.scale / c.scale;
+    // Cache pixel (i, j) is world c + ((i, j) / dpr - (w, h)) / c.scale.
+    ctx.setTransform(
+      k,
+      0,
+      0,
+      k,
+      (w / 2 + (c.cx - view.cx) * view.scale - w * k) * dpr,
+      (h / 2 + (c.cy - view.cy) * view.scale - h * k) * dpr,
+    );
+    ctx.drawImage(cache, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  const worldPath = (points: readonly Vec2[], close: boolean) => {
+    ctx.beginPath();
+    points.forEach((p, i) => {
+      const s = toScreen(p);
+      if (i) ctx.lineTo(s.x, s.y);
+      else ctx.moveTo(s.x, s.y);
+    });
+    if (close) ctx.closePath();
+  };
+
+  function drawDemo() {
+    if (!demo) return;
+    for (const c of demo.activated()) {
+      const ring = hulls[c];
+      if (!ring?.length) continue;
+      worldPath(ring, true);
+      ctx.globalAlpha = 0.12;
+      ctx.fillStyle = ACTIVATED;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = ACTIVATED;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+    }
+    const { trapezoid, zone } = demo.footprint();
+    if (zone.length) {
+      worldPath(zone, true);
+      ctx.globalAlpha = 0.18;
+      ctx.fillStyle = CAMERA;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = CAMERA;
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    worldPath(trapezoid, true);
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = CAMERA;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    const pose = demo.pose();
+    const rad = (pose.headingDeg * Math.PI) / 180;
+    const reach = Math.max(60, pose.heightM * 0.4);
+    const a = toScreen(pose),
+      b = toScreen({ x: pose.x + Math.sin(rad) * reach, y: pose.y - Math.cos(rad) * reach });
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y);
+    ctx.lineTo(b.x, b.y);
+    const head = Math.atan2(b.y - a.y, b.x - a.x);
+    for (const turn of [-2.6, 2.6]) {
+      ctx.moveTo(b.x, b.y);
+      ctx.lineTo(b.x + Math.cos(head + turn) * 8, b.y + Math.sin(head + turn) * 8);
+    }
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
+  function drawLanes(details: CellDetail[]) {
+    ctx.save();
+    ctx.setTransform(
+      view.scale * dprNow,
+      0,
+      0,
+      view.scale * dprNow,
+      (size().w / 2 - view.cx * view.scale) * dprNow,
+      (size().h / 2 - view.cy * view.scale) * dprNow,
+    );
+    ctx.strokeStyle = '#3a3a3c';
+    ctx.lineWidth = 0.75 / view.scale;
+    for (const detail of details) {
+      let path = lanePaths.get(detail);
+      if (!path) {
+        path = new Path2D();
+        const { laneOffsets: o, laneXy: xy } = detail;
+        for (let l = 0; l + 1 < o.length; l++) {
+          path.moveTo(xy[2 * o[l]!]!, xy[2 * o[l]! + 1]!);
+          for (let k = o[l]! + 1; k < o[l + 1]!; k++) path.lineTo(xy[2 * k]!, xy[2 * k + 1]!);
+        }
+        lanePaths.set(detail, path);
+      }
+      ctx.stroke(path);
+    }
+    ctx.restore();
+  }
+
+  const point = { x: 0, y: 0, heading: 0 };
+  function drawTraffic(details: Map<number, CellDetail>) {
+    const snap = snapshot;
+    puppetCount = 0;
+    dotsDrawn = 0;
+    if (!snap) return;
+    const { records } = snap;
+    const puppets = details.size ? placePuppets(details, records, snap.timeS) : null;
+    const asPuppet = new Uint8Array(records.count);
+    if (puppets) for (const i of puppets.record) asPuppet[i] = 1;
+    const { w, h } = size();
+    const bands = BANDS.map(() => ({ plain: new Path2D(), rimmed: new Path2D() }));
+    const r = 2.5;
+    for (let i = 0; i < records.count; i++) {
+      if (asPuppet[i]) continue;
+      const road = records.road[i]!;
+      const tile = roadTile[road];
+      if (!tile) continue;
+      const line = roadLine.get(road)!;
+      const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
+      pointOnLine(tile.offsets, tile.xy, tile.cum, line, records.along[i]! * total, point);
+      const s = toScreen(point);
+      if (s.x < -4 || s.y < -4 || s.x > w + 4 || s.y > h + 4) continue;
+      const band = bands[punctualityBand(records.delayS[i]!)]!;
+      const path = records.cell[i]! >= 0 ? band.rimmed : band.plain;
+      path.moveTo(s.x + r, s.y);
+      path.arc(s.x, s.y, r, 0, Math.PI * 2);
+      dotsDrawn++;
+    }
+    ctx.strokeStyle = '#2b2b2b';
+    ctx.lineWidth = 1;
+    bands.forEach(({ plain, rimmed }, b) => {
+      ctx.fillStyle = BANDS[b]!;
+      ctx.fill(plain);
+      ctx.fill(rimmed);
+      ctx.stroke(rimmed);
+    });
+    if (!puppets) return;
+    puppetCount = puppets.count;
+    const oriented = view.scale >= 3;
+    for (let k = 0; k < puppets.count; k++) {
+      const i = puppets.record[k]!;
+      const s = toScreen({ x: puppets.x[k]!, y: puppets.y[k]! });
+      if (s.x < -10 || s.y < -10 || s.x > w + 10 || s.y > h + 10) continue;
+      ctx.fillStyle = BANDS[punctualityBand(records.delayS[i]!)]!;
+      ctx.beginPath();
+      if (oriented) {
+        const a = puppets.heading[k]!;
+        const [l, half] = [4.5 * view.scale, 0.9 * view.scale];
+        const [cx, cy] = [Math.cos(a), Math.sin(a)];
+        // The puppet's place is its front; its body runs back along its heading.
+        ctx.moveTo(s.x - cy * half, s.y + cx * half);
+        ctx.lineTo(s.x + cy * half, s.y - cx * half);
+        ctx.lineTo(s.x + cy * half - cx * l, s.y - cx * half - cy * l);
+        ctx.lineTo(s.x - cy * half - cx * l, s.y + cx * half - cy * l);
+      } else {
+        ctx.moveTo(s.x, s.y - 3.5);
+        ctx.lineTo(s.x + 3.5, s.y);
+        ctx.lineTo(s.x, s.y + 3.5);
+        ctx.lineTo(s.x - 3.5, s.y);
+      }
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = puppets.held[k] ? '#d7191c' : '#2b2b2b';
+      ctx.lineWidth = puppets.held[k] ? 1.5 : 1;
+      ctx.stroke();
+    }
+  }
+
+  function drawLabels() {
+    if (view.scale < 0.05 || view.scale > 2) return;
+    ctx.font = '11px Arimo, Helvetica, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(60,60,67,0.75)';
+    centres.forEach((p, c) => {
+      if (!hulls[c]!.length) return;
+      const s = toScreen(p);
+      ctx.fillText(`C${c}`, s.x, s.y);
+    });
+  }
+
+  let dprNow = 1;
+  let lastWanted = '';
+  let lastCells = '';
+  let animation = 0;
+  function draw(now: number) {
+    animation = requestAnimationFrame(draw);
+    const dpr = (dprNow = window.devicePixelRatio || 1);
+    const { w, h } = size();
+    if (!w || !h) return;
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+      cached = null;
+    }
+    if (demo) {
+      demo.update(now, { toScreen, toWorld });
+      const bounds = demo.followBounds();
+      if (bounds) followDemo(bounds, now);
+      else glide = null;
+    }
+    if (grid) {
+      const wanted = tilesInView(grid, viewBounds(), exists, 400);
+      const key = wanted.join();
+      if (key !== lastWanted) {
+        lastWanted = key;
+        mapLoader.want(wanted);
+      }
+    }
+    const activated = demo?.activated() ?? [];
+    const cellsKey = activated.join();
+    if (cellsKey !== lastCells) {
+      lastCells = cellsKey;
+      cellLoader.want(activated.map(String));
+    }
+    const details = new Map<number, CellDetail>();
+    for (const c of activated) {
+      const detail = cellLoader.get(String(c));
+      if (detail) details.set(c, detail);
+    }
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = BACKGROUND;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    if (!grid) return;
+    drawNetwork(now, dpr);
+    drawLanes([...details.values()]);
+    drawDemo();
+    drawTraffic(details);
+    drawLabels();
+    if (!marked && mapLoader.stats().loaded > 0) {
+      marked = true;
+      performance.mark('cityflows:first-frame');
+    }
+  }
+  animation = requestAnimationFrame(draw);
+
+  return {
+    send,
+    stats(): TiledStats {
+      const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
+      const pose = demo?.pose() ?? null;
+      const map = mapLoader.stats();
+      return {
+        timeS: snapshot?.timeS ?? null,
+        playing: snapshot?.playing ?? false,
+        speed: snapshot?.speed ?? 1,
+        trips: snapshot?.trips ?? layout?.trips ?? 0,
+        departed: snapshot?.departed ?? 0,
+        onRoad: snapshot?.onRoad ?? 0,
+        done: snapshot?.done ?? 0,
+        activated: demo?.activated() ?? [],
+        puppets: puppetCount,
+        dotsDrawn,
+        camera: pose,
+        aboveCutoff: !!pose && pose.heightM >= DEMO_CUTOFF_M,
+        touring: !!demo?.touring(),
+        following: !!demo?.followBounds(),
+        core: layout && { bytes: layout.bytes, fetchMs: layout.fetchMs, decodeMs: layout.decodeMs },
+        warmUpMs,
+        map: { ...map, total: exists.size },
+        cells: cellLoader.stats(),
+        heapMB: memory ? Math.round(memory.usedJSHeapSize / 1e6) : null,
+        view: { centre: { x: view.cx, y: view.cy }, zoom: view.scale },
+        error,
+      };
+    },
+    requestOrder: () => ({ map: mapLoader.requestOrder(), cells: cellLoader.requestOrder() }),
+    hash: () =>
+      new Promise<number>((resolve) => {
+        const id = nextHash++;
+        hashes.set(id, resolve);
+        send({ type: 'hash', id });
+      }),
+    pauseAt: (timeS: number) =>
+      new Promise<void>((resolve) => {
+        pauseWaits.push({ timeS, resolve });
+        send({ type: 'pauseAt', timeS });
+      }),
+    setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
+    /** The owner's view on `centre` at `zoom` px a metre; it stops following the demo camera. */
+    setView(centre: Vec2, zoom: number) {
+      demo?.stopFollowing();
+      glide = null;
+      setView(centre.x, centre.y, zoom);
+    },
+    destroy() {
+      cancelAnimationFrame(animation);
+      worker.terminate();
+      demo?.destroy();
+    },
+  };
+}
+export type TiledView = ReturnType<typeof createTiledView>;
