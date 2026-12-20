@@ -497,7 +497,7 @@ export function createView3d(
       pose.heightM / Math.tan((Math.max(5, pose.pitchDeg) * Math.PI) / 180),
     );
     const centre = { x: pose.x + Math.sin(rad) * ahead, y: pose.y - Math.cos(rad) * ahead };
-    const distance = Math.min(9000, Math.max(350, pose.heightM * 2.5 + 250));
+    const distance = Math.min(9000, Math.max(250, pose.heightM * 2 + 150));
     return {
       target: new Vector3(centre.x, 0, centre.y),
       position: distanceFor(centre, distance, FOLLOW_PITCH_DEG, -pose.headingDeg),
@@ -588,7 +588,12 @@ export function createView3d(
       added += tile.bytes;
     }
     for (const [key, tile] of inScene) {
-      if (tile.far) continue;
+      // A far tile shows while wanted: in reach and not covered by the near tiles shown.
+      if (tile.far) {
+        const on = wantedFar.has(key);
+        for (const mesh of tile.meshes) mesh.visible = on;
+        continue;
+      }
       const name = key.slice(2);
       const on = wantedNear.has(name);
       for (const mesh of tile.meshes) mesh.visible = on;
@@ -720,7 +725,7 @@ export function createView3d(
     frame(now: number, input: Frame3d) {
       if (lastFrameMs) {
         frameTimes.push(now - lastFrameMs);
-        if (frameTimes.length > 240) frameTimes.shift();
+        if (frameTimes.length > 3600) frameTimes.shift();
       }
       const dt = lastFrameMs ? now - lastFrameMs : 16;
       lastFrameMs = now;
@@ -778,7 +783,8 @@ export function createView3d(
         k.kept++;
         k.gz += value.gz;
       }
-      for (const tile of inScene.values()) if (tile.far) kinds.far.shown++;
+      for (const tile of inScene.values())
+        if (tile.far && tile.meshes[0]?.visible) kinds.far.shown++;
       kinds.near.shown = shown.size;
       const s = loader.stats();
       const t = quantiles(frameTimes);
