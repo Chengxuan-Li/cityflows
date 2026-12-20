@@ -20,6 +20,7 @@ import {
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
+import { createView3d, type View3d, type View3dStats } from './view3d';
 
 /**
  * Tiled region, phase B: the tiled page's 2D view on a canvas. The traffic runs in its worker
@@ -27,8 +28,12 @@ import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
  * view (nearest first, a few at a time, least recently used dropped past a cap) and the detail
  * packages of the cells the demo camera activates, and draws the roads by cell, the records as
  * dots by punctuality where their road is loaded, the activated cells' lanes and puppets, and the
- * demo camera. Nothing drawn or loaded here goes back to the worker.
+ * demo camera. Nothing drawn or loaded here goes back to the worker. Phase C2: the same, in 3D
+ * (`view3d.ts`) on a second canvas while the mode is 3D; the map tiles then cover the ground round
+ * the 3D camera's target, and the demo camera's handles are placed through the 3D camera.
  */
+
+export type ViewMode = '2d' | '3d';
 
 interface Manifest {
   place: string;
@@ -78,10 +83,18 @@ export interface TiledStats {
   cells: { loaded: number; bytes: number; requested: number; inFlight: number };
   heapMB: number | null;
   view: { centre: Vec2; zoom: number };
+  mode: ViewMode;
+  view3d: View3dStats | null;
   error: string | null;
 }
 
-export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: number) {
+export function createTiledView(
+  canvas: HTMLCanvasElement,
+  canvas3d: HTMLCanvasElement,
+  base: string,
+  atS: number,
+  initialMode: ViewMode,
+) {
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const send = (message: ToWorker) => worker.postMessage(message);
@@ -106,6 +119,8 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
   const hashes = new Map<number, (hash: number) => void>();
   let nextHash = 1;
   const pauseWaits: { timeS: number; resolve: () => void }[] = [];
+  let mode: ViewMode = '2d';
+  let view3d: View3d | null = null;
 
   /** The owner's view: the world point at the canvas's middle and the scale, px a metre. */
   const view = { cx: 0, cy: 0, scale: 0.35 };
@@ -616,21 +631,24 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
   function draw(now: number) {
     animation = requestAnimationFrame(draw);
     const dpr = (dprNow = window.devicePixelRatio || 1);
+    const in3d = mode === '3d' && view3d;
     const { w, h } = size();
-    if (!w || !h) return;
-    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-      cached = null;
+    if (!in3d) {
+      if (!w || !h) return;
+      if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
+        canvas.width = Math.round(w * dpr);
+        canvas.height = Math.round(h * dpr);
+        cached = null;
+      }
     }
     if (demo) {
-      demo.update(now, { toScreen, toWorld });
+      demo.update(now, in3d ? view3d! : { toScreen, toWorld });
       const bounds = demo.followBounds();
-      if (bounds) followDemo(bounds, now);
+      if (bounds && !in3d) followDemo(bounds, now);
       else glide = null;
     }
     if (grid) {
-      const wanted = tilesInView(grid, viewBounds(), exists, 400);
+      const wanted = tilesInView(grid, in3d ? view3d!.groundBounds() : viewBounds(), exists, 400);
       const key = wanted.join();
       if (key !== lastWanted) {
         lastWanted = key;
@@ -648,6 +666,10 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
       const detail = cellLoader.get(String(c));
       if (detail) details.set(c, detail);
     }
+    if (in3d) {
+      view3d!.frame(now, { snapshot, roadTile, roadLine, details, demo, hulls });
+      return;
+    }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -664,12 +686,31 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
   }
   animation = requestAnimationFrame(draw);
 
+  /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
+  function setMode(next: ViewMode) {
+    if (next === mode) return;
+    const following = !!demo?.followBounds();
+    if (next === '3d') {
+      view3d ??= createView3d(canvas3d, base, { onOwnerInput: () => demo?.stopFollowing() });
+      if (!following) view3d.setView({ x: view.cx, y: view.cy }, view.scale, 55, 0);
+    } else if (view3d && !following) {
+      const { centre, zoom } = view3d.getView();
+      setView(centre.x, centre.y, zoom);
+    }
+    mode = next;
+    canvas.style.display = next === '2d' ? 'block' : 'none';
+    canvas3d.style.display = next === '3d' ? 'block' : 'none';
+    networkDirty = true;
+  }
+  setMode(initialMode);
+
   return {
     send,
     stats(): TiledStats {
       const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       const pose = demo?.pose() ?? null;
       const map = mapLoader.stats();
+      const v3 = view3d?.stats() ?? null;
       return {
         timeS: snapshot?.timeS ?? null,
         playing: snapshot?.playing ?? false,
@@ -679,8 +720,8 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
         onRoad: snapshot?.onRoad ?? 0,
         done: snapshot?.done ?? 0,
         activated: demo?.activated() ?? [],
-        puppets: puppetCount,
-        dotsDrawn,
+        puppets: mode === '3d' && v3 ? v3.puppets : puppetCount,
+        dotsDrawn: mode === '3d' && v3 ? v3.cars : dotsDrawn,
         camera: pose,
         aboveCutoff: !!pose && pose.heightM >= DEMO_CUTOFF_M,
         touring: !!demo?.touring(),
@@ -691,7 +732,9 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
         cells: cellLoader.stats(),
         heapMB: memory ? Math.round(memory.usedJSHeapSize / 1e6) : null,
         view: { centre: { x: view.cx, y: view.cy }, zoom: view.scale },
-        error,
+        mode,
+        view3d: v3,
+        error: error ?? view3d?.error() ?? null,
       };
     },
     requestOrder: () => ({ map: mapLoader.requestOrder(), cells: cellLoader.requestOrder() }),
@@ -707,6 +750,15 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
         send({ type: 'pauseAt', timeS });
       }),
     setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
+    setMode,
+    /** The 3D view on `centre` at `zoom` px a metre (scene.ts setView); it stops following the
+     * demo camera. */
+    setView3D(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
+      setMode('3d');
+      demo?.stopFollowing();
+      view3d!.setView(centre, zoom, pitch, bearing);
+    },
+    resetFrameTimes: () => view3d?.resetFrameTimes(),
     /** The owner's view on `centre` at `zoom` px a metre; it stops following the demo camera. */
     setView(centre: Vec2, zoom: number) {
       demo?.stopFollowing();
@@ -717,6 +769,7 @@ export function createTiledView(canvas: HTMLCanvasElement, base: string, atS: nu
       cancelAnimationFrame(animation);
       worker.terminate();
       demo?.destroy();
+      view3d?.destroy();
     },
   };
 }

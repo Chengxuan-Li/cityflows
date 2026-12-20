@@ -50,11 +50,13 @@ export interface Loaded<T> {
 /**
  * A loader of keyed files: `want(keys)` names what is wanted now, in order; it starts the first
  * of those not loaded nor in flight while fewer than `maxInFlight` are, and as each finishes the
- * next. Loaded values are kept, most recently used last; past `cap` the least recently used one
- * that is not wanted goes. A failed load is kept out of the cache and reported (`failed`).
+ * next. Loaded values are kept, most recently used last; past `cap` values, or past `capBytes`
+ * bytes (their `bytes` summed; phase C2's 3D tiles), the least recently used one that is not
+ * wanted goes. A failed load is kept out of the cache and reported (`failed`).
  */
 export function createLoader<T>(options: {
   cap: number;
+  capBytes?: number;
   maxInFlight: number;
   load: (key: string) => Promise<Loaded<T>>;
   onLoad?: (key: string, value: T) => void;
@@ -62,6 +64,7 @@ export function createLoader<T>(options: {
   onError?: (key: string, error: unknown) => void;
 }) {
   const { cap, maxInFlight, load } = options;
+  const capBytes = options.capBytes ?? Infinity;
   const cache = new Map<string, Loaded<T>>();
   const inFlight = new Set<string>();
   const failed = new Set<string>();
@@ -71,10 +74,11 @@ export function createLoader<T>(options: {
   let bytes = 0;
   const order: string[] = [];
 
+  const over = () => cache.size > cap || bytes > capBytes;
   function evict() {
-    if (cache.size <= cap) return;
+    if (!over()) return;
     for (const key of [...cache.keys()]) {
-      if (cache.size <= cap) break;
+      if (!over()) break;
       if (wantedSet.has(key)) continue;
       const gone = cache.get(key)!;
       bytes -= gone.bytes;

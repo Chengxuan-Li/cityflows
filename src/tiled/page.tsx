@@ -2,13 +2,14 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Vec2 } from '../geo/vec2';
 import { DEMO_CUTOFF_M, type DemoCameraPose } from '../render/demo-camera';
-import { createTiledView, type TiledStats, type TiledView } from './view';
+import { createTiledView, type TiledStats, type TiledView, type ViewMode } from './view';
 
 /**
  * Tiled region, phase B: the tiled page, `?city=<place>&tiled` (docs/decisions/
  * 2026-12-20-tiled-region.md). It opens without the project: the traffic's worker loads the core
  * from the tile host (`?tiles=<url>`), the view loads map tiles and cell packages from there, and
- * the page shows the clock, the speed, the counts, the demo camera and what is loaded.
+ * the page shows the clock, the speed, the counts, the demo camera and what is loaded. Phase C2: a
+ * 2D or 3D view (`&view=3d`), the 3D one streaming the region's 3D tiles from the same host.
  */
 
 declare global {
@@ -19,6 +20,9 @@ declare global {
       pauseAt: (timeS: number) => Promise<void>;
       setDemoCamera: (pose: DemoCameraPose | null) => void;
       setView: (centre: Vec2, zoom: number) => void;
+      setView3D: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
+      setMode: (mode: ViewMode) => void;
+      resetFrameTimes: () => void;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
     };
   }
@@ -45,13 +49,32 @@ function clock(timeS: number) {
 const mb = (bytes: number) => `${(bytes / 1e6).toFixed(2)} MB`;
 const count = (n: number) => n.toLocaleString('en');
 
-export function TiledPage({ base, atS }: { base: string; atS: number }) {
+/** The address's `view` as the mode: `&view=3d` or not. */
+function showMode(mode: ViewMode) {
+  const url = new URL(location.href);
+  if (mode === '3d') url.searchParams.set('view', '3d');
+  else url.searchParams.delete('view');
+  // `tiled` stays a bare word (URLSearchParams would write `tiled=`).
+  url.search = url.search.replace(/([?&])tiled=(?=&|$)/, '$1tiled');
+  history.replaceState(history.state, '', url);
+}
+
+export function TiledPage({
+  base,
+  atS,
+  initialMode,
+}: {
+  base: string;
+  atS: number;
+  initialMode: ViewMode;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<TiledView | null>(null);
   const [stats, setStats] = useState<TiledStats | null>(null);
 
   useEffect(() => {
-    const view = createTiledView(canvasRef.current!, base, atS);
+    const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode);
     viewRef.current = view;
     window.cityflowsTiled = {
       hash: view.hash,
@@ -59,6 +82,12 @@ export function TiledPage({ base, atS }: { base: string; atS: number }) {
       pauseAt: view.pauseAt,
       setDemoCamera: view.setDemoCamera,
       setView: view.setView,
+      setView3D: view.setView3D,
+      setMode: (mode) => {
+        view.setMode(mode);
+        showMode(mode);
+      },
+      resetFrameTimes: view.resetFrameTimes,
       stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
     };
     const timer = setInterval(() => setStats(view.stats()), 100);
@@ -68,17 +97,29 @@ export function TiledPage({ base, atS }: { base: string; atS: number }) {
       view.destroy();
       viewRef.current = null;
     };
-  }, [base, atS]);
+  }, [base, atS, initialMode]);
 
   const send = (message: Parameters<TiledView['send']>[0]) => viewRef.current?.send(message);
   const s = stats;
   const camera = s?.camera;
+  const mode = s?.mode ?? initialMode;
+  const v3 = s?.view3d;
+  const setMode = (next: ViewMode) => {
+    viewRef.current?.setMode(next);
+    showMode(next);
+    if (viewRef.current) setStats(viewRef.current.stats());
+  };
   return (
     <div style={{ position: 'fixed', inset: 0, overflow: 'hidden' }}>
       <canvas
         ref={canvasRef}
         style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
         aria-label="Road network map"
+      />
+      <canvas
+        ref={canvas3dRef}
+        style={{ width: '100%', height: '100%', display: 'none', touchAction: 'none' }}
+        aria-label="3D view"
       />
       <section
         aria-label="Tiled traffic"
@@ -120,6 +161,27 @@ export function TiledPage({ base, atS }: { base: string; atS: number }) {
             ))}
           </select>
         </div>
+        <div role="group" aria-label="View" style={{ display: 'flex', gap: 4, margin: '4px 0' }}>
+          {(['2d', '3d'] as const).map((m) => (
+            <button
+              key={m}
+              type="button"
+              aria-pressed={mode === m}
+              onClick={() => setMode(m)}
+              style={{
+                flex: 1,
+                font: 'inherit',
+                padding: '2px 0',
+                borderRadius: 6,
+                border: '1px solid #c8c8c8',
+                background: mode === m ? '#0064D1' : '#ffffff',
+                color: mode === m ? '#ffffff' : '#1d1d1f',
+              }}
+            >
+              {m.toUpperCase()}
+            </button>
+          ))}
+        </div>
         {s?.error && <div style={{ color: '#c41e3a' }}>{s.error}</div>}
         <div>
           Cars on the road {count(s?.onRoad ?? 0)} · done {count(s?.done ?? 0)}
@@ -142,6 +204,21 @@ export function TiledPage({ base, atS }: { base: string; atS: number }) {
           <div>Core {s?.core ? mb(s.core.bytes) : '-'}</div>
           <div>Map tiles {s ? `${s.map.loaded} of ${s.map.total}, ${mb(s.map.bytes)}` : '-'}</div>
           <div>Cell packages {s ? `${s.cells.loaded}, ${mb(s.cells.bytes)}` : '-'}</div>
+          {mode === '3d' && v3 && (
+            <>
+              <div>
+                3D tiles {v3.near.shown} near, {v3.far.shown} far,{' '}
+                {mb((v3.near.gzMB + v3.far.gzMB) * 1e6)}
+              </div>
+              <div>
+                Geometry {count(Math.round(v3.geometryMB))} of {count(v3.budgetMB)} MB,{' '}
+                {count(Math.round(v3.triangles / 1000))}k triangles
+              </div>
+              <div>
+                Frame {v3.frameMs.median} ms (p95 {v3.frameMs.p95})
+              </div>
+            </>
+          )}
           <div>JS heap {s?.heapMB != null ? `${count(s.heapMB)} MB` : '-'}</div>
         </div>
         <div style={{ color: '#6e6e73', fontSize: 11 }}>
@@ -160,6 +237,7 @@ createRoot(document.getElementById('root')!).render(
     <TiledPage
       base={new URL(base, location.href).href}
       atS={parseClock(query.get('at'), 7 * 3600 + 50 * 60)}
+      initialMode={query.get('view') === '3d' ? '3d' : '2d'}
     />
   </StrictMode>,
 );
