@@ -149,35 +149,35 @@ unitTest(
   },
 );
 
+// A forest's margin shrubs are counted apart (source `shrub`); scrub stands in thickets (land
+// cover's clusters), its shrubs at least 2.6 m apart rather than spread evenly.
 unitTest.each([
-  ['wood', 40],
-  ['forest', 40],
+  ['wood', 'wood', 40, Math.sqrt(40) * 0.7],
+  ['forest', 'wood', 40, Math.sqrt(40) * 0.7],
   // A nature reserve is planted as a wood (Ithaca's Cascadilla Gorge).
-  ['nature_reserve', 40],
-  ['scrub', 60],
-  ['park', 300],
+  ['nature_reserve', 'wood', 40, Math.sqrt(40) * 0.7],
+  ['scrub', 'scrub', 60, 2.6],
+  ['park', 'park', 300, Math.sqrt(300) * 0.7],
 ] as const)(
   'V106 %s fills within 15%% of its density, preserves holes, and has separated irregular trees',
-  (sub, density) => {
+  (sub, source, density, spacing) => {
     const city = grid5x5();
     const rings = [rectangle(1000, 1000, 400), rectangle(1150, 1150, 100)];
     city.context = { features: [{ kind: 'area', class: 'green', sub, rings }] };
     const result = placeTrees(compiled(city), city);
-    const trees = result.trees.filter((t) => t.source !== 'street');
+    const trees = result.trees.filter((t) => t.source === source);
     expect(trees.length).toBeGreaterThanOrEqual((150000 / density) * 0.85);
     expect(trees.length).toBeLessThanOrEqual((150000 / density) * 1.15);
     for (const tree of trees) expect(pointInPolygon(tree.pos, rings[1]!)).toBe(false);
     expect(new Set(trees.map((t) => t.heightM)).size).toBeGreaterThan(20);
     for (let i = 0; i < 30; i++)
       for (let j = i + 1; j < trees.length; j++)
-        expect(distance(trees[i]!.pos, trees[j]!.pos)).toBeGreaterThanOrEqual(
-          Math.sqrt(density) * 0.7,
-        );
+        expect(distance(trees[i]!.pos, trees[j]!.pos)).toBeGreaterThanOrEqual(spacing);
   },
 );
 
 unitTest(
-  'V106 grass stays open, rows use tagged spacing, and generated trees stop at 60000',
+  'V106 grass stays open, a meadow has its odd solitary tree, rows use tagged spacing, and generated trees stop at 60000',
   () => {
     const city = grid5x5();
     city.context = {
@@ -201,7 +201,11 @@ unitTest(
     };
     let result = placeTrees(compiled(city), city);
     expect(result.counts.row).toBe(3);
-    expect(result.counts.wood + result.counts.scrub + result.counts.park).toBe(0);
+    // One tree to 6,000 m² of meadow (land-cover.ts), none on grass or grassland.
+    expect(result.counts.scrub + result.counts.park).toBe(0);
+    expect(result.counts.wood).toBeLessThanOrEqual(2);
+    for (const tree of result.trees.filter((t) => t.source === 'wood'))
+      expect(pointInPolygon(tree.pos, rectangle(1000, 1000, 100))).toBe(true);
     city.context.features.push({
       kind: 'area',
       class: 'green',
@@ -230,13 +234,16 @@ test.each(tierCities(['grid', 'town', 'munich-donnersberger', 'sindelfingen-a81'
     expect(hash(compile(city))).toBe(baselines[name]);
     // TASK-131 keeps every OSM node, each with its 15 m tree clearance: Munich main gives
     // street 1410 and wood 45; 9 of the 10 wood trees lost stand by a node new to it.
+    // Land cover (2026-12-12): Munich's wood is 43 (36 before), all in its three forests, planted by
+    // the land cover table's scatter: the same density and sizes, drawn in another order, so other
+    // candidates fit these narrow strips. The forests' 40 edge shrubs count apart.
     const expected =
       name === 'grid'
         ? { street: 559, wood: 0 }
         : name === 'town'
           ? { street: 7100, wood: 0 }
           : name === 'munich-donnersberger'
-            ? { street: 1309, wood: 36 }
+            ? { street: 1309, wood: 43 }
             : { street: 1844, wood: 32 };
     const start = performance.now();
     const result = placeTrees(compiled(city), treeContext(city));

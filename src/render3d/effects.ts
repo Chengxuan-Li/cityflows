@@ -340,6 +340,7 @@ float depthAt(vec2 uv) {
 // f)). With the aperture scaled to the focus distance, as for a miniature (tilt-shift) look, that
 // is c∞ |1 − s / z|: c∞ at the horizon, growing as s / z toward the near ground.
 float cocAt(float z) { return min(cocMax, cocInfinity * abs(1.0 - focus / z)); }
+vec3 rootOf(vec3 c) { return sign(c) * sqrt(abs(c)); }
 // A gather in the manner of Gustafsson ("Bokeh depth of field in a single pass", 2018): a sample
 // counts where its own circle reaches this pixel; one behind this pixel reaches no further than
 // twice this pixel's circle, so a sharp subject does not smear onto the background.
@@ -351,8 +352,10 @@ void main() {
   float own = cocAt(z);
   // Averaged in a perceptual space (square roots of the linear light), as the screen's own
   // multisampling averages its encoded colours: a dark wire thinner than a pixel keeps its weight.
-  // A root of a negative channel is NaN, which the gather would spread (TASK-536).
-  vec3 sum = sqrt(max(texture2D(tColour, centre).rgb, 0.0));
+  // Signed, for a colour past the gamut (the model city's crop flowers, style-looks.ts), which the
+  // tone curve brings back; a plain root of a negative channel would be NaN, which the gather would
+  // spread (TASK-536).
+  vec3 sum = rootOf(texture2D(tColour, centre).rgb);
   // The gather reaches as far as this pixel's own circle, or the horizon's where that is smaller,
   // so the near field's wider circles spread at least that far over what lies behind them. Ten
   // samples on a golden-angle (Vogel) disc, each a bilinear fetch of four pixels.
@@ -364,12 +367,12 @@ void main() {
     float sz = depthAt(uv);
     float size = cocAt(sz);
     if (sz > z) size = min(size, own * 2.0);
-    sum += mix(sum / n, sqrt(max(texture2D(tColour, uv).rgb, 0.0)), smoothstep(r - 0.5, r + 0.5, size));
+    sum += mix(sum / n, rootOf(texture2D(tColour, uv).rgb), smoothstep(r - 0.5, r + 0.5, size));
     n += 1.0;
   }
   sum /= n;
   // The depth as a share of the far plane's, within a half float's range.
-  gl_FragColor = vec4(sum * sum, z / cameraFar);
+  gl_FragColor = vec4(sum * abs(sum), z / cameraFar);
 }`;
 const compositeFragment = `
 #include <packing>

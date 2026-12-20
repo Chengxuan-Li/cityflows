@@ -26,7 +26,18 @@ import type { BuildingTheme, ContextFeature } from '../schema';
 import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
-import { mapPalettes, overWater, style, waterwayWidthM, type MapPalette } from '../render/style';
+import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
+import { coverEdgesSteps } from './cover-edges';
+import { finish } from './steps';
+import { coverAxis, landCoverOf } from '../render/land-cover';
+import {
+  areaColour,
+  contextDrawOrder,
+  mapPalettes,
+  style,
+  waterwayWidthM,
+  type MapPalette,
+} from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
 import {
   cropRings,
@@ -684,24 +695,7 @@ export function buildContext(
   };
   let groundCount = 0,
     buildingCount = 0;
-  const order = {
-    tree: -1,
-    street_lamp: -1,
-    elevator: -1,
-    tree_row: -1,
-    landuse: 0,
-    green: 1,
-    water: 2,
-    parking: 3,
-    building: 4,
-    waterway: 5,
-    rail: 6,
-    tram: 7,
-    city_wall: 4,
-    city_gate: 4,
-  };
-  const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
+  const surfaces = groundSurfaces();
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
   const commercial = features.filter(
@@ -729,7 +723,10 @@ export function buildContext(
       elevatorShaft(shaft.rings, 0, shaft.topM, shaft.landings, palette).translate(0, base, 0),
     );
   }
-  for (const feature of [...features].sort((a, b) => rank(a) - rank(b))) {
+  const ordered = contextDrawOrder(features);
+  // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
+  const edges = groundMeshes && !terrain?.grid ? finish(coverEdgesSteps(ordered)) : undefined;
+  for (const feature of ordered) {
     if (feature.kind === 'point' || feature.class === 'tree_row') continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);
@@ -906,10 +903,7 @@ export function buildContext(
     let rings: Vec2[][], color: number;
     if (feature.kind === 'area') {
       rings = feature.rings;
-      color =
-        feature.class === 'landuse'
-          ? (palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse)
-          : palette.context[feature.class];
+      color = areaColour(feature, palette, true);
     } else {
       const width =
         feature.class === 'waterway'
@@ -938,14 +932,20 @@ export function buildContext(
       } else geometry = drape(geometry, terrain, lift);
     }
     const surfaceIndex = surfaceOf(feature);
-    const p = geometry.getAttribute('position');
     // TASK-523: the grain is laid by world position (`groundMaterial`), not by uv.
     if (geometry.getAttribute('uv')) geometry.deleteAttribute('uv');
-    geometry.setAttribute(
-      'surfaceIndex',
-      new Float32BufferAttribute(new Float32Array(p.count).fill(surfaceIndex), 1),
-    );
+    const axis = axisOf(feature);
     ground.push(paint(geometry, color));
+    surfaces.add(geometry.getAttribute('position').count, surfaceIndex, axis);
+    // Its band over its neighbours, right after it: over the areas drawn before, under those after.
+    // Not on terrain, whose ground (`buildTerrainGround`) is one mesh cut by the areas.
+    const band = edges?.bandsOf(feature);
+    if (band) {
+      const edge = band.getAttribute('coverEdge').array as Float32Array;
+      band.deleteAttribute('coverEdge');
+      ground.push(paint(band.translate(0, lift, 0), color));
+      surfaces.add(edge.length, surfaceIndex, axis, edge);
+    }
   }
   if (plinths.positions.length) {
     const plinth = new BufferGeometry().setAttribute(
@@ -973,9 +973,51 @@ export function buildContext(
       plain: legacy.getAttribute('position').count / 3,
       detailed: details.getAttribute('position').count / 3,
     },
-    ground: merged(ground),
+    ground: surfaces.onto(merged(ground)),
     buildingCount,
     groundCount,
+  };
+}
+
+/** The ground pieces' per-vertex surface, land cover axis and band edge (`coverEdge`), set on the
+ * merged ground rather than on each piece, which the merge would copy and drop (TASK-523). */
+function groundSurfaces() {
+  let runs = new Float64Array(3 * 256),
+    count = 0,
+    vertices = 0;
+  const edges: { at: number; edge: Float32Array }[] = [];
+  return {
+    /** The next piece: its vertex count, surface index, axis, and band edge if a band. */
+    add(n: number, surfaceIndex: number, axis: number, edge?: Float32Array) {
+      if (3 * (count + 1) > runs.length) {
+        const grown = new Float64Array(runs.length * 2);
+        grown.set(runs);
+        runs = grown;
+      }
+      runs[3 * count] = n;
+      runs[3 * count + 1] = surfaceIndex;
+      runs[3 * count + 2] = axis;
+      count++;
+      if (edge) edges.push({ at: vertices, edge });
+      vertices += n;
+    },
+    onto(geometry: BufferGeometry) {
+      const total = geometry.getAttribute('position').count;
+      const surface = new Float32Array(total),
+        axes = new Float32Array(total),
+        edge = new Float32Array(total);
+      for (let r = 0, at = 0; r < count; r++) {
+        const n = runs[3 * r]!;
+        surface.fill(runs[3 * r + 1]!, at, at + n);
+        axes.fill(runs[3 * r + 2]!, at, at + n);
+        at += n;
+      }
+      for (const band of edges) edge.set(band.edge, band.at);
+      geometry.setAttribute('surfaceIndex', new Float32BufferAttribute(surface, 1));
+      geometry.setAttribute('coverAxis', new Float32BufferAttribute(axes, 1));
+      geometry.setAttribute('coverEdge', new Float32BufferAttribute(edge, 1));
+      return geometry;
+    },
   };
 }
 
@@ -991,9 +1033,13 @@ const residentialSurface = 5;
 const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
 
 /** A context feature's `surfaceIndex`: its grain (`GRAIN_SURFACES`), 5 and 6 for residential and
- * hard land use (the model city's ground; Standard draws them plain), 7 for open water. */
+ * hard land use (the model city's ground; Standard draws them plain), 7 for open water; from
+ * `COVER_SURFACE` up, a land cover kind (land-cover.ts), drawn procedurally along its area's long
+ * axis (`axisOf`). */
 function surfaceOf(feature: ContextFeature) {
   if (isWater(feature)) return waterSurface;
+  const cover = feature.kind === 'area' ? landCoverOf(feature) : undefined;
+  if (cover) return COVER_SURFACE + cover.index;
   const surface = feature.kind === 'area' ? groundSurface(feature) : undefined;
   if (surface) return GRAIN_SURFACES.indexOf(surface) + 1;
   if (feature.kind !== 'area' || feature.class !== 'landuse') return 0;
@@ -1003,6 +1049,10 @@ function surfaceOf(feature: ContextFeature) {
       ? residentialSurface
       : 0;
 }
+
+/** The `coverAxis` of a context feature: its land cover area's long axis, else 0. */
+const axisOf = (feature: ContextFeature) =>
+  feature.kind === 'area' && landCoverOf(feature) ? coverAxis(feature.rings[0]!) : 0;
 
 /** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
  * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its
@@ -1041,19 +1091,22 @@ export function groundMaterial() {
   });
   setGroundTier(material, groundTier.context);
   material.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, grassUniforms, { groundGrains: { value: groundGrains() } });
+    Object.assign(shader.uniforms, grassUniforms, coverUniforms(), {
+      groundGrains: { value: groundGrains() },
+    });
     shader.vertexShader =
-      'attribute float surfaceIndex; varying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
-        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
+        '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvCoverEdge = coverEdge;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
       );
-    // Lawns and meadows: the place's procedural grass (grass.ts), kept at the palette green's
-    // brightness so the map's light and dark palettes hold; the other surfaces their grain.
+    // Land cover, lawns and meadows: procedural (land-cover.ts, grass.ts) in their own colour, so
+    // the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      '#define CF_SURFACES\nvarying float vSurfaceIndex; varying vec2 vGroundXZ;\n' +
+      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
       'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
+      coverGlsl +
       '\n' +
       shader.fragmentShader.replace(
         '#include <map_fragment>',
@@ -1061,11 +1114,14 @@ export function groundMaterial() {
         // halved, so up to two texels a pixel it is drawn texel by texel as before (the near
         // look) and the mipmaps take over beyond.
         `vec2 grainUv = vGroundXZ / 2.56, grainDx = 0.5 * dFdx(grainUv), grainDy = 0.5 * dFdy(grainUv);
-        if (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5) {
-          vec3 g = grassColour(vGroundXZ, step(1.5, vSurfaceIndex));
-          float own = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          float lush = dot(grassLush, vec3(0.2126, 0.7152, 0.0722));
-          diffuseColor.rgb = g * own / max(lush, 1e-3);
+        // A land cover band (cover-edges.ts) fades out over its neighbour.
+        diffuseColor.a *= cfCoverFade(vCoverEdge, vGroundXZ);
+        // Land cover (land-cover.ts): its colour, over the place's grass for a grassy kind, and its
+        // pattern; a lawn or meadow of no kind, the grass in its colour.
+        if (vSurfaceIndex > ${COVER_SURFACE - 0.5} || (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5)) {
+          diffuseColor.rgb = vSurfaceIndex > ${COVER_SURFACE - 0.5}
+            ? cfCoverGround(diffuseColor.rgb, vSurfaceIndex, vGroundXZ, vCoverAxis)
+            : grassTinted(diffuseColor.rgb, vGroundXZ, step(1.5, vSurfaceIndex));
         } else
           // Across, 63 of the 64 texels as the atlas before (the same texels close up).
           diffuseColor *= textureGrad(groundGrains, vec3((fract(grainUv.x) * 63.0 + 0.5) / 64.0, fract(grainUv.y), vSurfaceIndex > ${GRAIN_LAYERS - 0.5} ? 0.0 : vSurfaceIndex), grainDx * vec2(63.0 / 64.0, 1.0), grainDy * vec2(63.0 / 64.0, 1.0));`,
@@ -1080,64 +1136,42 @@ export function buildTerrainGround(
   features: readonly ContextFeature[],
   palette: MapPalette = mapPalettes.light,
 ) {
-  const order = {
-    tree: -1,
-    street_lamp: -1,
-    elevator: -1,
-    tree_row: -1,
-    landuse: 0,
-    green: 1,
-    water: 2,
-    parking: 3,
-    building: 4,
-    waterway: 5,
-    rail: 6,
-    tram: 7,
-    city_wall: 4,
-    city_gate: 4,
-  };
-  // TASK-106's path areas rank between parking and buildings, as in the flat ground.
-  const rank = (f: ContextFeature) =>
-    f.kind === 'area' && f.sub === 'path' ? 3.5 : overWater(f) ? 2.5 : order[f.class];
-  const areas = [...features]
-    .sort((a, b) => rank(a) - rank(b))
-    .flatMap((feature) => {
-      if (feature.kind === 'point' || feature.class === 'tree_row') return [];
-      if (
-        feature.class === 'building' ||
-        feature.class === 'city_wall' ||
-        feature.class === 'city_gate'
-      )
-        return [];
-      let rings: Vec2[][];
-      if (feature.kind === 'area') rings = feature.rings;
-      else {
-        const width =
-          feature.class === 'waterway'
-            ? waterwayWidthM(feature)
-            : feature.class === 'tram'
-              ? 0.45
-              : 0.7;
-        rings = [
-          [
-            ...parallelOffset(feature.line, -width / 2),
-            ...parallelOffset(feature.line, width / 2).reverse(),
-          ],
-        ];
-      }
-      rings = rings.map((ring, i) => (areaD(ring) > 0 === (i === 0) ? ring : [...ring].reverse()));
-      const colour =
-        feature.class === 'landuse'
-          ? (palette.context.landuseSub[feature.sub ?? ''] ?? palette.context.landuse)
-          : feature.class === 'waterway'
-            ? palette.context.water
-            : feature.kind === 'area'
-              ? palette.context[feature.class]
-              : style.context[feature.class];
-      // As the flat ground's surfaces, so the lawns and grains are the same on terrain.
-      const surface = surfaceOf(feature);
-      return [{ rings, color: new Color(colour), surface, bank: surface === residentialSurface }];
-    });
+  const areas = contextDrawOrder(features).flatMap((feature) => {
+    if (feature.kind === 'point' || feature.class === 'tree_row') return [];
+    if (
+      feature.class === 'building' ||
+      feature.class === 'city_wall' ||
+      feature.class === 'city_gate'
+    )
+      return [];
+    let rings: Vec2[][];
+    if (feature.kind === 'area') rings = feature.rings;
+    else {
+      const width =
+        feature.class === 'waterway'
+          ? waterwayWidthM(feature)
+          : feature.class === 'tram'
+            ? 0.45
+            : 0.7;
+      rings = [
+        [
+          ...parallelOffset(feature.line, -width / 2),
+          ...parallelOffset(feature.line, width / 2).reverse(),
+        ],
+      ];
+    }
+    rings = rings.map((ring, i) => (areaD(ring) > 0 === (i === 0) ? ring : [...ring].reverse()));
+    const colour =
+      feature.kind === 'area'
+        ? areaColour(feature, palette, true)
+        : feature.class === 'waterway'
+          ? palette.context.water
+          : style.context[feature.class];
+    // As the flat ground's surfaces, so the lawns and grains are the same on terrain.
+    const surface = surfaceOf(feature);
+    const bank = surface === residentialSurface;
+    return [{ rings, color: new Color(colour), surface, axis: axisOf(feature), bank }];
+  });
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));
@@ -1147,6 +1181,7 @@ export function buildTerrainGround(
     colors: new Floats(),
     normals: new Floats(),
     surfaces: new Floats(),
+    axes: new Floats(),
   });
   const opaque = lists(),
     transparent = lists();
@@ -1175,6 +1210,7 @@ export function buildTerrainGround(
           target.colors.push(color.r, color.g, color.b);
           target.normals.push(n.getX(j), n.getY(j), n.getZ(j));
           target.surfaces.push(0);
+          target.axes.push(0);
         }
       continue;
     }
@@ -1185,7 +1221,14 @@ export function buildTerrainGround(
     // Open ground and residential land on a steep slope turn to wooded bank (slopes.ts), by
     // each vertex's normal so the edge follows the ground rather than its triangles.
     const tint = new Color();
-    const emit = (paths: Vec2[][], color: Color, covered: boolean, surface = 0, bank = false) => {
+    const emit = (
+      paths: Vec2[][],
+      color: Color,
+      covered: boolean,
+      surface = 0,
+      bank = false,
+      axis = 0,
+    ) => {
       // The whole triangle, wound as triangulating it would wind it.
       for (const triangle of paths.length === 1 && paths[0] === whole
         ? [[...whole]]
@@ -1206,6 +1249,7 @@ export function buildTerrainGround(
             target.positions.push(v.x, h, v.y);
             target.colors.push(tint.r, tint.g, tint.b);
             target.surfaces.push(surface);
+            target.axes.push(axis);
             target.normals.push(...normal);
           }
         }
@@ -1221,7 +1265,7 @@ export function buildTerrainGround(
       const area = areas[j]!;
       if (!crossing!.has(j)) {
         if (!prepared.contains(j, centre)) continue;
-        emit(pieces, area.color, true, area.surface, area.bank);
+        emit(pieces, area.color, true, area.surface, area.bank, area.axis);
         pieces = [];
         break;
       }
@@ -1232,6 +1276,7 @@ export function buildTerrainGround(
         true,
         area.surface,
         area.bank,
+        area.axis,
       );
       pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
@@ -1247,6 +1292,8 @@ export function buildTerrainGround(
     geometry.setAttribute('normal', new BufferAttribute(data.normals.array(), 3));
     // TASK-513: open water's surface index keeps snow off it (wet-snow.ts).
     geometry.setAttribute('surfaceIndex', new BufferAttribute(data.surfaces.array(), 1));
+    // Land cover's patterns run along its area's long axis (`groundMaterial`).
+    geometry.setAttribute('coverAxis', new BufferAttribute(data.axes.array(), 1));
     const result = mergeVertices(geometry);
     geometry.dispose();
     return result;

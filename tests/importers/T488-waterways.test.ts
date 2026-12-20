@@ -51,8 +51,9 @@ test('T488 piers and beaches are land use over the water; a pier line is a deck 
   expect(one({ man_made: 'pier' }, square).features).toMatchObject([
     { kind: 'area', class: 'landuse', sub: 'pier' },
   ]);
+  // Land cover (2026-12-12) tells sand and shingle from a beach; all three lie over the water.
   for (const natural of ['beach', 'sand', 'shingle'])
-    expect(one({ natural }, square).features).toMatchObject([{ class: 'landuse', sub: 'beach' }]);
+    expect(one({ natural }, square).features).toMatchObject([{ class: 'landuse', sub: natural }]);
   const deck = one({ man_made: 'pier', highway: 'footway', width: '3' }, across).features;
   expect(deck).toMatchObject([{ kind: 'area', class: 'landuse', sub: 'pier' }]);
   const ys = deck[0]!.kind === 'area' ? deck[0]!.rings[0]!.map((p) => p.y) : [];

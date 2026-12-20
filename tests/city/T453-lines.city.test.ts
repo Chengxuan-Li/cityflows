@@ -57,6 +57,8 @@ const expected: Record<string, [lines: number, hubsWithout: Record<string, strin
   ],
   'zurich-airport': [4, {}],
   'boston-logan': [6, {}],
+  // Land cover's test place (2026-12-12), held out of the panel: two lines through Wulfsdorf.
+  'luebeck-wulfsdorf': [2, {}],
 };
 const bus = vehicleClasses.indexOf('bus');
 const leftHand = ['york', 'london-city-airport', 'heathrow'];
@@ -258,8 +260,8 @@ describe.for(Object.keys(expected))('%s', (id) => {
   });
 });
 
-test('the ten cities give 32 lines, none in Sindelfingen', () => {
+test('the ten cities and the land cover test place give 34 lines, none in Sindelfingen', () => {
   expect(Object.keys(counts).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
-  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(32);
+  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(34);
   expect(counts.sindelfingen).toBe(0);
 });

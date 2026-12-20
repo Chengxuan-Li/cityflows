@@ -12,6 +12,7 @@ import {
 import type { Season } from '../render/lighting';
 import type { City } from '../schema';
 import { leafy } from './crowns';
+import { modelExtra } from '../render/land-cover';
 import { shrubMeshes, shrubShape, type Shrub, type ShrubShape, type ShrubWeights } from './shrubs';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what grows below
@@ -104,7 +105,9 @@ export function* greeneryParts(
 
   for (const f of features) {
     // No shrubs or beds on a sports pitch.
-    if (f.kind !== 'area' || f.class !== 'green' || f.sub === 'pitch' || !f.rings[0]) continue;
+    // Shrubs and beds in parks and gardens, beds only on an open lawn (land-cover.ts).
+    if (f.kind !== 'area' || !modelExtra(f, 'beds') || !f.rings[0]) continue;
+    const shrubbed = modelExtra(f, 'shrubs');
     const ring = f.rings[0];
     const holes = f.rings.slice(1);
     const c = ring[0]!;
@@ -138,7 +141,7 @@ export function* greeneryParts(
     let budget = 400;
 
     // Clumps along the edge, a step in from it, with gaps.
-    for (let i = 0; i < ring.length && budget > 0; i++) {
+    for (let i = 0; shrubbed && i < ring.length && budget > 0; i++) {
       const a = ring[i]!,
         b = ring[(i + 1) % ring.length]!;
       const l = Math.hypot(b.x - a.x, b.y - a.y);
@@ -170,7 +173,11 @@ export function* greeneryParts(
       return undefined;
     };
     // Loose groups inside.
-    for (let g = 0; g < Math.min(30, area / 500) * (gathers ? 3 : 1) && budget > 0; g++) {
+    for (
+      let g = 0;
+      shrubbed && g < Math.min(30, area / 500) * (gathers ? 3 : 1) && budget > 0;
+      g++
+    ) {
       const hub = spot();
       if (!hub || (gathers && !gathers(hub))) continue;
       for (let j = 0, n = 3 + Math.floor(rand() * 5); j < n && budget > 0; j++) {

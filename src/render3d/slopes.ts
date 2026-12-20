@@ -1,5 +1,6 @@
 import type { Vec2 } from '../geo/vec2';
 import { mix32 } from '../render/lighting';
+import { overWater } from '../render/style';
 import type { Tree } from '../render/vegetation';
 import type { City } from '../schema';
 import type { Terrain } from './terrain';
@@ -24,7 +25,8 @@ export function slopeCover(ny: number) {
 
 type Features = NonNullable<City['context']>['features'];
 
-/** Land use that is paved or kept open whatever its slope. */
+/** Land use that is paved or kept open whatever its slope, with what lies over the water
+ * (`overWater`: beaches, sand, shingle, dunes and mud by their land cover). */
 const kept = new Set([
   'commercial',
   'retail',
@@ -32,7 +34,6 @@ const kept = new Set([
   'railway',
   'construction',
   'pier',
-  'beach',
   'apron',
 ]);
 
@@ -56,7 +57,10 @@ export function slopeTrees(
   for (const t of existing)
     taken.add(`${Math.floor(t.pos.x / cell)},${Math.floor(t.pos.y / cell)}`);
   const hard = features.flatMap((f) =>
-    f.kind === 'area' && f.class === 'landuse' && kept.has(f.sub ?? '') && f.rings[0]
+    f.kind === 'area' &&
+    f.class === 'landuse' &&
+    (kept.has(f.sub ?? '') || overWater(f)) &&
+    f.rings[0]
       ? [f.rings]
       : [],
   );

@@ -325,6 +325,8 @@ export interface ContextAreaFeature {
   kind: 'area';
   class: ContextArea;
   rings: Vec2[][];
+  /** The building, parking or water kind; for green and land use, the land cover's key
+   * (src/importers/osm/land-cover.ts: `farmland`, `forest:needleleaved`, `golf:fairway`). */
   sub?: string;
   heightM?: number;
   levels?: number;
@@ -356,7 +358,8 @@ export type ContextFeature =
       kind: 'line';
       class: ContextLine;
       line: Vec2[];
-      /** TASK-488, waterways: the `waterway` value (river, stream, canal). */
+      /** TASK-488, waterways: the `waterway` value (river, stream, canal); `hedge` for a tree row
+       * that is a `barrier=hedge`. */
       sub?: string;
       /** TASK-509, waterways: the UNECE class (`CEMT`), the vessel height limit
        * (`maxheight:physical`, else `maxheight`) and `boat`, when tagged. */

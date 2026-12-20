@@ -51,7 +51,10 @@ const pins = {
   // railings run from 1 m up down to a 0.5 m drop, one rail with end posts each (2 m to 19 m, 3 runs).
   // Owner 2026-12-19: footbridges over water for no more than 20 m keep their approaches' level,
   // with their deck and fascia over the water (13 piers go, see V262); piers stand in the water.
-  freiburg: '9e62e3e95ae938c109d6c0645d4a91b49e45c38b123df742bf2acc496b43414d',
+  // Land cover (2026-12-12): the rebuilt archive draws a multipolygon's tagged inner ways as areas
+  // of their own; one is a building (centre -26, -472), and the walk keeps clear of it. With main's
+  // archive the land cover code gives main's hash.
+  freiburg: 'b7100622c77e2d956ba13400aee6e366556d737dbf32dc8716435199ad219bec',
   // TASK-432: lot aisles are drawn up to the kerb of a street they are not joined to.
   // TASK-432: Munich's lot aisles that cross its service drives end at junctions there (r:10881-r:10888).
   munich: '1c9e3fc269f294e500950706a9ca99afac5f92aa428c9fbcda911972001bd82e',
