@@ -558,6 +558,19 @@ renderer lays the plots out by one rule (`src/render/allotments.ts`):
     posts. Walls are stained brown, sage, Swedish red, pine, blue-grey, weathered grey or white.
   - A third of the plots have raised beds: strips 1.2 m wide in wooden frames with paths between.
 
+- **Paths, plants and things** (the owner's third and fourth passes).
+  - The ground between the plots is a dirt track along each row's front and round each block. It
+    is yellowish dirt (`allotments:path`), with a half-metre grass verge between it and the plots
+    that it fades into over half a metre. The first try filled the whole strip with a mottle of
+    dirt and grass, which read as blotches.
+  - Plot hedges and the site's hedge are runs of leafy clumps, lumpy and darker underneath as the
+    trees' crowns are, each run its own height and shade.
+  - Beds grow vegetables, potatoes, beans up canes or flowers, each with its own plants near the
+    camera. Only one plot in eight is all lawn.
+  - Most garden houses have a paved terrace. Plots have compost bins, water butts, benches, and a
+    table on the terrace. Now and then there is a trampoline, a polytunnel or a cold frame.
+  - Each plot has two to eight berry bushes and up to three flowering shrubs.
+
 Across the test place's five sites there are 179 plots and 156 sheds, garden houses and
 greenhouses. The first, fixed grid had 89 plots, and fitting the rows to each strip made 190;
 the perimeter band takes the difference. Heathrow's three sites had 298 plots and Zürich airport's

@@ -131,7 +131,7 @@ test('mapped paths and buildings keep their place: no plot on a path, a mapped s
   expect(withClub.plots.some((plot) => pointInPolygon(middle, plot.ring))).toBe(false);
 });
 
-test('the plots and beds are land cover areas drawn over the site, the same list each time', () => {
+test('the plots, beds and paths are land cover areas drawn over the site, the same list each time', () => {
   const site: ContextFeature = {
     kind: 'area',
     class: 'green',
@@ -145,8 +145,10 @@ test('the plots and beds are land cover areas drawn over the site, the same list
   const keys = drawn.slice(1).map((f) => (f.kind === 'area' ? landCoverOf(f)?.key : undefined));
   const plots = keys.filter((k) => k === 'allotments:plot').length;
   expect(plots).toBe(allotmentLayouts(source).get(site as never)!.plots.length);
-  expect(keys.filter((k) => k === 'allotments:bed').length).toBeGreaterThan(plots / 2);
-  expect(keys.every((k) => k === 'allotments:plot' || k === 'allotments:bed')).toBe(true);
+  expect(keys.filter((k) => k?.startsWith('allotments:bed')).length).toBeGreaterThan(plots / 2);
+  // Every one an allotment kind: the plots, their beds and terraces, and the worn paths.
+  expect(keys.every((k) => k?.startsWith('allotments:'))).toBe(true);
+  expect(keys).toContain('allotments:path');
   // A place without allotments draws its own list.
   const none: ContextFeature[] = [];
   expect(withAllotmentAreas(none, { context: { features: none } })).toBe(none);
@@ -211,4 +213,33 @@ test("a site's fence runs along its boundary but where a path comes in; fences a
   // Garden houses as well as tool sheds.
   const kinds = new Set(layout.plots.flatMap((plot) => plot.sheds.map((s) => s.kind)));
   expect(kinds.has('den') && kinds.has('shed')).toBe(true);
+});
+
+test('a plot has more in it than a shed: bins, butts, benches and shrubs, beds of several crops; paths round the plots', () => {
+  const layout = allotmentLayout([rotated(0.2, 220, 130)]);
+  const plots = layout.plots;
+  const props = plots.flatMap((plot) => plot.props);
+  const kinds = new Set(props.map((p) => p.kind));
+  for (const kind of ['compost', 'butt', 'bench'] as const) expect(kinds.has(kind)).toBe(true);
+  // Every thing on its plot's lawn.
+  for (const plot of plots)
+    for (const prop of plot.props) expect(pointInPolygon(prop.pos, plot.ring)).toBe(true);
+  expect(props.length).toBeGreaterThan(plots.length * 1.5);
+  const crops = new Set(plots.flatMap((plot) => plot.crops));
+  expect(crops.size).toBeGreaterThanOrEqual(3);
+  for (const plot of plots) expect(plot.crops).toHaveLength(plot.beds.length);
+  // Bushes and shrubs: some five a plot on average.
+  const plants = plots.reduce((sum, plot) => sum + plot.bushes.length + plot.shrubs.length, 0);
+  expect(plants / plots.length).toBeGreaterThan(4);
+  // Paths round the plots, none over a plot.
+  expect(layout.paths.length).toBeGreaterThan(0);
+  for (const plot of plots) {
+    const mid = centre(plot.ring);
+    expect(
+      layout.paths.some(
+        (rings) =>
+          pointInPolygon(mid, rings[0]!) && !rings.slice(1).some((h) => pointInPolygon(mid, h)),
+      ),
+    ).toBe(false);
+  }
 });

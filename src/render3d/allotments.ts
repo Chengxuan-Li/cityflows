@@ -1,9 +1,11 @@
 import {
   BoxGeometry,
   BufferGeometry,
+  CylinderGeometry,
   Color,
   Float32BufferAttribute,
   Group,
+  IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
@@ -15,14 +17,17 @@ import type {
   AllotmentFence,
   AllotmentHedge,
   AllotmentLayout,
+  AllotmentProp,
   AllotmentShed,
 } from '../render/allotments';
 import type { Vec2 } from '../geo/vec2';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Allotment sheds, fences and hedges in 3D (src/render/allotments.ts lays them out). A shed is a
 // box under a gable roof, or under a lean-to or felt roof (a wedge of wall under a sloping slab),
 // with its door, windows and porch posts; fences are posts and rails, boards or pickets; raised
-// beds are wooden frames; hedges are clipped boxes. Each kind is one instanced mesh for the whole
+// beds are wooden frames; hedges are rows of leafy clumps, lumpy and darker underneath, as the
+// trees' crowns are (crowns.ts). Each kind is one instanced mesh for the whole
 // place, coloured per instance; the small parts all share one box mesh. A shed stands on the
 // lowest ground under it, its floor sunk a little on a slope.
 
@@ -35,7 +40,17 @@ export interface AllotmentMeshes {
   /** Doors, windows, porch posts, sloping roofs, fences and bed frames: unit boxes. */
   details: InstancedMesh;
   hedges: InstancedMesh;
-  counts: { plots: number; sheds: number; hedges: number; fences: number; details: number };
+  /** Water butts and trampolines: unit cylinders; polytunnels: half cylinders. */
+  rounds: InstancedMesh;
+  tunnels: InstancedMesh;
+  counts: {
+    plots: number;
+    sheds: number;
+    hedges: number;
+    fences: number;
+    details: number;
+    props: number;
+  };
   dispose(): void;
 }
 
@@ -102,6 +117,55 @@ function fromTriangles(p: number[][]): BufferGeometry {
   return g;
 }
 
+/** A smooth pseudo-random field over space, for a clump's lumps. */
+const lumps = (x: number, y: number, z: number, seed: number) => {
+  const s = (v: number) => Math.sin(v * 1.7 + seed) * 0.5 + 0.5;
+  return s(x * 3.1 + y * 1.3) * s(y * 2.7 - z * 1.9 + 2.1) * 0.6 + s(z * 4.3 + x * 2.2 + 4.7) * 0.4;
+};
+
+/** A unit run of hedge: 1 m long (x), 1 m high from y = 0, 1 m thick (z), of four leafy clumps
+ * along it and two smaller on top, lumpy, with a vertex colour darker underneath and inside. Runs
+ * of it overlap end to end, so a hedge reads as one mass of foliage. */
+function hedgeGeometry(): BufferGeometry {
+  const clumps: [number, number, number, number, number][] = [
+    // x, y, z, radius along, radius up.
+    [-0.38, 0.5, 0.02, 0.3, 0.52],
+    [-0.12, 0.52, -0.04, 0.3, 0.5],
+    [0.14, 0.5, 0.03, 0.3, 0.52],
+    [0.4, 0.5, -0.02, 0.3, 0.5],
+    [-0.22, 0.86, 0.0, 0.24, 0.2],
+    [0.2, 0.88, 0.02, 0.24, 0.2],
+  ];
+  const parts = clumps.map(([cx, cy, cz, r, h], k) => {
+    let g: BufferGeometry = new IcosahedronGeometry(1, 1);
+    g.deleteAttribute('normal');
+    g.deleteAttribute('uv');
+    g = mergeVertices(g);
+    const pos = g.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i),
+        y = pos.getY(i),
+        z = pos.getZ(i);
+      const out = 0.86 + 0.26 * lumps(x, y, z, k * 2.3 + 1);
+      pos.setXYZ(i, cx + x * r * out, Math.max(0, cy + y * h * out), cz + z * 0.5 * out);
+    }
+    g.computeVertexNormals();
+    const colors = new Float32Array(pos.count * 3);
+    for (let i = 0; i < pos.count; i++) {
+      const top = Math.min(1, Math.max(0, pos.getY(i) / 0.95));
+      const lump = lumps(pos.getX(i) * 3, pos.getY(i) * 3, pos.getZ(i) * 3, 5);
+      const v = (0.55 + 0.5 * top) * (0.9 + 0.2 * lump);
+      colors.set([v, v * (0.98 + 0.04 * lump), v], i * 3);
+    }
+    g.setAttribute('color', new Float32BufferAttribute(colors, 3));
+    return g;
+  });
+  const geometry = mergeGeometries(parts, false)!;
+  for (const g of parts) g.dispose();
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
 const unitBox = () => new BoxGeometry(1, 1, 1).translate(0, 0.5, 0);
 
 /** A box: its base's middle, size, turn and colour. */
@@ -130,7 +194,8 @@ export function buildAllotments(
   const sheds: AllotmentShed[] = [],
     hedges: AllotmentHedge[] = [],
     fences: AllotmentFence[] = [],
-    frames: Vec2[][] = [];
+    frames: Vec2[][] = [],
+    props: AllotmentProp[] = [];
   const mid = (a: Vec2, b: Vec2) => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
   let plots = 0;
   for (const layout of layouts) {
@@ -143,6 +208,8 @@ export function buildAllotments(
       for (const fence of plot.fences)
         if (clear(mid(fence.from, fence.to), 0.1)) fences.push(fence);
       frames.push(...plot.raised);
+      for (const prop of plot.props)
+        if (clear(prop.pos, Math.max(prop.widthM, prop.depthM) / 2)) props.push(prop);
     }
     for (const hedge of layout.hedges)
       if (clear(mid(hedge.from, hedge.to), 0.5)) hedges.push(hedge);
@@ -155,6 +222,8 @@ export function buildAllotments(
   const gables: { shed: AllotmentShed; base: number }[] = [];
   const wedges: { at: Vector3; size: Vector3; turn: Quaternion; colour: number }[] = [];
   const shedBases: number[] = [];
+  const rounds: Box[] = [];
+  const tunnels: Box[] = [];
 
   for (const shed of sheds) {
     // The lowest ground under its corners, so no corner floats on a slope.
@@ -337,6 +406,92 @@ export function buildAllotments(
     }
   }
 
+  // Things in the plots.
+  for (const prop of props) {
+    const turn = new Quaternion().setFromAxisAngle(up, -prop.angle);
+    const ground = groundAt(prop.pos.x, prop.pos.y);
+    const local = (x: number, y: number, z: number) =>
+      new Vector3(x, y, z).applyQuaternion(turn).add(new Vector3(prop.pos.x, ground, prop.pos.y));
+    const w = prop.widthM,
+      d = prop.depthM;
+    const legs = (height: number, colour: number, inset: number) => {
+      for (const [x, z] of [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ] as const)
+        box(
+          local(x * (w / 2 - inset), -0.05, z * (d / 2 - inset)),
+          new Vector3(0.05, height + 0.05, 0.05),
+          turn,
+          colour,
+        );
+    };
+    switch (prop.kind) {
+      case 'compost':
+        box(local(0, -0.05, 0), new Vector3(w, 0.95, d), turn, prop.colour);
+        box(
+          local(0, 0.9, 0),
+          new Vector3(w + 0.06, 0.05, d + 0.06),
+          turn,
+          shade(prop.colour, 0.75),
+        );
+        break;
+      case 'butt':
+        rounds.push({
+          at: local(0, -0.05, 0),
+          size: new Vector3(w, 1.05, w),
+          turn,
+          colour: prop.colour,
+        });
+        rounds.push({
+          at: local(0, 1, 0),
+          size: new Vector3(w + 0.04, 0.04, w + 0.04),
+          turn,
+          colour: shade(prop.colour, 0.7),
+        });
+        break;
+      case 'bench':
+        box(local(0, 0.42, 0), new Vector3(w, 0.05, d), turn, prop.colour);
+        box(local(0, 0.47, -d / 2 + 0.03), new Vector3(w, 0.42, 0.05), turn, prop.colour);
+        legs(0.42, shade(prop.colour, 0.7), 0.08);
+        break;
+      case 'table':
+        box(local(0, 0.72, 0), new Vector3(w, 0.05, d), turn, prop.colour);
+        legs(0.72, shade(prop.colour, 0.8), 0.1);
+        break;
+      case 'trampoline':
+        // A black mat in a padded rim on legs.
+        rounds.push({
+          at: local(0, 0.78, 0),
+          size: new Vector3(w + 0.3, 0.08, w + 0.3),
+          turn,
+          colour: prop.colour,
+        });
+        rounds.push({
+          at: local(0, 0.8, 0),
+          size: new Vector3(w, 0.07, w),
+          turn,
+          colour: 0x1c1e20,
+        });
+        legs(0.78, 0x5a5e60, w * 0.15);
+        break;
+      case 'tunnel':
+        tunnels.push({
+          at: local(0, -0.02, 0),
+          size: new Vector3(w, w, d),
+          turn,
+          colour: prop.colour,
+        });
+        break;
+      case 'coldframe':
+        box(local(0, -0.05, 0), new Vector3(w, 0.4, d), turn, prop.colour);
+        box(local(0, 0.35, 0), new Vector3(w - 0.08, 0.03, d - 0.08), turn, 0xbcd3d6);
+        break;
+    }
+  }
+
   const group = new Group();
   group.name = 'allotments';
   const material = () => new MeshLambertMaterial({ color: 0xffffff });
@@ -351,7 +506,44 @@ export function buildAllotments(
   const roofMesh = mesh(gableGeometry(), gables.length, 'allotment roofs');
   const wedgeMesh = mesh(wedgeGeometry(), wedges.length, 'allotment wedges');
   const detailMesh = mesh(unitBox(), boxes.length, 'allotment details');
-  const hedgeMesh = mesh(unitBox(), hedges.length, 'allotment hedges');
+  // Each hedge in runs of one and a half to two and a half metres, overlapping a little, each its
+  // own height and shade within the hedge.
+  const runs: { from: Vec2; to: Vec2; heightM: number; widthM: number; tone: number }[] = [];
+  for (const hedge of hedges) {
+    const dx = hedge.to.x - hedge.from.x,
+      dy = hedge.to.y - hedge.from.y;
+    const length = Math.hypot(dx, dy);
+    const n = Math.max(1, Math.round(length / 2));
+    const wide = hedge.widthM > 0.75;
+    const base = wide
+      ? 0.8 + 0.4 * hash(hedge.from.x, hedge.from.y)
+      : 0.9 + 0.2 * hash(hedge.from.x, hedge.from.y);
+    for (let k = 0; k < n; k++) {
+      const a = k / n,
+        b = (k + 1) / n;
+      const h = hash(hedge.from.x + k * 1.7, hedge.from.y - k * 0.9);
+      runs.push({
+        from: { x: hedge.from.x + dx * a, y: hedge.from.y + dy * a },
+        to: { x: hedge.from.x + dx * b, y: hedge.from.y + dy * b },
+        heightM: hedge.heightM * (0.92 + 0.16 * h),
+        widthM: hedge.widthM,
+        tone: base * (0.93 + 0.14 * h) * (wide ? 1 : 1.04),
+      });
+    }
+  }
+  const hedgeMesh = mesh(hedgeGeometry(), runs.length, 'allotment hedges');
+  (hedgeMesh.material as MeshLambertMaterial).vertexColors = true;
+  const roundMesh = mesh(
+    new CylinderGeometry(0.5, 0.5, 1, 16).translate(0, 0.5, 0),
+    rounds.length,
+    'allotment butts and trampolines',
+  );
+  // A half cylinder, its flat side down and its length along z.
+  const tunnelMesh = mesh(
+    new CylinderGeometry(0.5, 0.5, 1, 12, 1, false, -Math.PI / 2, Math.PI).rotateX(-Math.PI / 2),
+    tunnels.length,
+    'allotment polytunnels',
+  );
   const m = new Matrix4(),
     q = new Quaternion(),
     at = new Vector3(),
@@ -387,34 +579,33 @@ export function buildAllotments(
     wedgeMesh.setMatrixAt(i, m.compose(wedge.at, wedge.turn, wedge.size));
     wedgeMesh.setColorAt(i, colour.setHex(wedge.colour));
   });
-  boxes.forEach((b, i) => {
-    detailMesh.setMatrixAt(i, m.compose(b.at, b.turn, b.size));
-    detailMesh.setColorAt(i, colour.setHex(b.colour));
-  });
-  hedges.forEach((hedge, i) => {
-    const dx = hedge.to.x - hedge.from.x,
-      dy = hedge.to.y - hedge.from.y;
+  for (const [list, target] of [
+    [boxes, detailMesh],
+    [rounds, roundMesh],
+    [tunnels, tunnelMesh],
+  ] as const)
+    list.forEach((b, i) => {
+      target.setMatrixAt(i, m.compose(b.at, b.turn, b.size));
+      target.setColorAt(i, colour.setHex(b.colour));
+    });
+  runs.forEach((run, i) => {
+    const dx = run.to.x - run.from.x,
+      dy = run.to.y - run.from.y;
     const length = Math.hypot(dx, dy);
-    const x = (hedge.from.x + hedge.to.x) / 2,
-      y = (hedge.from.y + hedge.to.y) / 2;
+    const x = (run.from.x + run.to.x) / 2,
+      y = (run.from.y + run.to.y) / 2;
     q.setFromAxisAngle(up, -Math.atan2(dy, dx));
     m.compose(
-      at.set(
-        x,
-        Math.min(groundAt(hedge.from.x, hedge.from.y), groundAt(hedge.to.x, hedge.to.y)) - 0.05,
-        y,
-      ),
+      at.set(x, Math.min(groundAt(run.from.x, run.from.y), groundAt(run.to.x, run.to.y)) - 0.05, y),
       q,
-      scale.set(length, hedge.heightM + 0.05, hedge.widthM),
+      // A little longer than its run and wider than the hedge's line, so the clumps meet.
+      scale.set(length * 1.18 + 0.2, run.heightM + 0.05, run.widthM * 1.15),
     );
     hedgeMesh.setMatrixAt(i, m);
-    // Clipped privet and beech, a little lighter or darker plot by plot; the site's own hedge of
-    // mixed shrubs, more so.
-    const wide = hedge.widthM > 0.75;
-    const tone = wide ? 0.8 + 0.4 * hash(x, y) : 0.88 + 0.24 * hash(x, y);
-    hedgeMesh.setColorAt(i, colour.setHex(wide ? 0x48663a : 0x4e6b39).multiplyScalar(tone));
+    // Privet, beech and hawthorn, a little lighter or darker run by run.
+    hedgeMesh.setColorAt(i, colour.setHex(0x55763f).multiplyScalar(run.tone));
   });
-  const meshes = [shedMesh, roofMesh, wedgeMesh, detailMesh, hedgeMesh];
+  const meshes = [shedMesh, roofMesh, wedgeMesh, detailMesh, hedgeMesh, roundMesh, tunnelMesh];
   for (const part of meshes) {
     part.instanceMatrix.needsUpdate = true;
     if (part.instanceColor) part.instanceColor.needsUpdate = true;
@@ -430,12 +621,15 @@ export function buildAllotments(
     wedges: wedgeMesh,
     details: detailMesh,
     hedges: hedgeMesh,
+    rounds: roundMesh,
+    tunnels: tunnelMesh,
     counts: {
       plots,
       sheds: sheds.length,
       hedges: hedges.length,
       fences: fences.length,
       details: boxes.length - fenceParts,
+      props: props.length,
     },
     dispose() {
       group.removeFromParent();

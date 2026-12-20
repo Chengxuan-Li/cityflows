@@ -78,13 +78,30 @@ export interface AllotmentHedge {
   heightM: number;
   widthM: number;
 }
+/** What a bed grows: vegetables in heads, potatoes, beans and peas up canes, or flowers to cut. */
+export type BedCrop = 'vegetables' | 'potatoes' | 'beans' | 'flowers';
+/** A thing in a plot: a compost bin, a water butt, a bench, a table, a trampoline, a polytunnel
+ * or a cold frame; its middle, turn (radians), size and colour. */
+export interface AllotmentProp {
+  kind: 'compost' | 'butt' | 'bench' | 'table' | 'trampoline' | 'tunnel' | 'coldframe';
+  pos: Vec2;
+  angle: number;
+  widthM: number;
+  depthM: number;
+  colour: number;
+}
 export interface AllotmentPlot {
   /** The plot's lawn, closed, inside its cell by a hedge's width. */
   ring: Vec2[];
   /** Vegetable beds, closed rings inside the lawn. */
   beds: Vec2[][];
+  /** What each of `beds` grows. */
+  crops: BedCrop[];
   /** The beds in wooden frames, raised beds (some of `beds`). */
   raised: Vec2[][];
+  /** A paved terrace in front of a garden house, closed. */
+  terraces: Vec2[][];
+  props: AllotmentProp[];
   sheds: AllotmentShed[];
   /** The hedge along the path, in pieces either side of the gate. */
   hedges: AllotmentHedge[];
@@ -93,6 +110,8 @@ export interface AllotmentPlot {
   /** Where fruit trees and berry bushes stand. */
   trees: Vec2[];
   bushes: Vec2[];
+  /** Flowering shrubs in the plot's front and by its shed. */
+  shrubs: Vec2[];
 }
 export interface AllotmentLayout {
   axis: number;
@@ -104,6 +123,8 @@ export interface AllotmentLayout {
   hedges: AllotmentHedge[];
   shrubs: Vec2[];
   trees: Vec2[];
+  /** The worn dirt paths between and round the plots, each its rings (outer first, closed). */
+  paths: Vec2[][][];
 }
 
 /** The rule's sizes, m: a plot's frontage and depth (German allotments are some 300 m², 400 at
@@ -169,6 +190,7 @@ export function allotmentLayout(
   const seed = Math.floor(ringSeed(outer) * 4294967296);
   const plots: AllotmentPlot[] = [];
   const fences: AllotmentFence[] = [];
+  const worn: Vec2[][][] = [];
   const paths = guides(rings, obstacles);
   const wound = windRings(rings);
   // The site less the band its fence and hedge stand in.
@@ -184,9 +206,16 @@ export function allotmentLayout(
     const laid = layoutPiece(piece, band, blocked, createRandom(seed).derive(k), paths);
     plots.push(...laid.plots);
     fences.push(...laid.fences);
+    worn.push(...laid.paths);
   }
   const edge = perimeter(wound, obstacles, createRandom(seed).derive('perimeter'));
-  return { axis: coverAxis(outer), plots, fences: [...edge.fences, ...fences], ...edge.green };
+  return {
+    axis: coverAxis(outer),
+    plots,
+    fences: [...edge.fences, ...fences],
+    ...edge.green,
+    paths: worn,
+  };
 }
 
 /** Rings wound as Clipper wants, open: the outer anticlockwise, holes clockwise. */
@@ -354,10 +383,15 @@ function sitePieces(rings: Vec2[][], obstacles: AllotmentObstacles): Vec2[][][] 
     unionD(cutters, FillRule.NonZero),
     FillRule.NonZero,
   ) as Vec2[][];
-  // Outers wind as the largest ring does; each hole goes to the outer it lies in.
+  return grouped(result, 150);
+}
+
+/** Clipper's rings as areas, each its rings (outer first, closed): outers wind as the largest ring
+ * does, those under `minM2` left out, and each hole goes to the outer it lies in. */
+function grouped(result: Vec2[][], minM2: number): Vec2[][][] {
   const largest = result.reduce((a, b) => (Math.abs(areaD(b)) > Math.abs(areaD(a)) ? b : a), []);
   const sign = Math.sign(areaD(largest));
-  const outers = result.filter((r) => Math.sign(areaD(r)) === sign && Math.abs(areaD(r)) > 150);
+  const outers = result.filter((r) => Math.sign(areaD(r)) === sign && Math.abs(areaD(r)) > minM2);
   const pieces = outers.map((r) => [close(r)]);
   for (const hole of result.filter((r) => Math.sign(areaD(r)) !== sign)) {
     const at = outers.findIndex((r) => pointInPolygon(hole[0]!, close(r)));
@@ -433,7 +467,7 @@ function layoutPiece(
   blocked: ReturnType<typeof obstacleTest>,
   rng: Random,
   paths: [Vec2, Vec2][],
-): { plots: AllotmentPlot[]; fences: AllotmentFence[] } {
+): { plots: AllotmentPlot[]; fences: AllotmentFence[]; paths: Vec2[][][] } {
   const outer = rings[0]!;
   // Along the paths and roads beside it, else its long axis.
   const axis = pathAxis(outer, paths) ?? coverAxis(outer);
@@ -463,7 +497,7 @@ function layoutPiece(
     2,
   ) as Vec2[][];
   const inner = inflatePathsD(zone, -size.gapM / 2, JoinType.Miter, EndType.Polygon, 2, 2);
-  if (!inner.length) return { plots: [], fences: [] };
+  if (!inner.length) return { plots: [], fences: [], paths: [] };
   const inZone = (p: Vec2) => insideRings(p, zone);
   // How many rows across, and how deep: nearest the middle of the plots' depths.
   const across = v1 - v0;
@@ -483,7 +517,7 @@ function layoutPiece(
     }
   }
   if (!rows) {
-    if (across < size.minDepthM) return { plots: [], fences: [] };
+    if (across < size.minDepthM) return { plots: [], fences: [], paths: [] };
     rows = 1;
     depth = Math.min(across, size.maxDepthM);
   }
@@ -590,7 +624,33 @@ function layoutPiece(
       inZone(p) && inPlot({ x: p.x + nx, y: p.y + ny }) && inPlot({ x: p.x - nx, y: p.y - ny });
     for (const [a, b] of runs(from, to, between)) fences.push({ from: a, to: b, kind, heightM });
   }
-  return { plots, fences };
+  return { plots, fences, paths: wornPaths(plots, zone) };
+}
+
+/** The worn paths of a piece's plots: a dirt track along each row's front and round the block,
+ * with a strip of grass between it and the plots (and the gaps between neighbours, where their
+ * hedges and fences stand). */
+function wornPaths(plots: AllotmentPlot[], zone: Vec2[][]): Vec2[][][] {
+  if (!plots.length) return [];
+  const lawns = unionD(
+    plots.map((plot) => open(plot.ring)),
+    FillRule.NonZero,
+  ) as Vec2[][];
+  const grow = (rings: Vec2[][], by: number, join: JoinType) =>
+    inflatePathsD(rings, by, join, EndType.Polygon, 2, 2) as Vec2[][];
+  // The lawns closed over the gaps between neighbours, and their verges; the ground a path's
+  // width round them, so the tracks from facing rows meet.
+  const closed = grow(grow(lawns, 0.45, JoinType.Miter), -0.45, JoinType.Miter);
+  const verges = grow(closed, 0.5, JoinType.Round);
+  const near = booleanOpD(
+    ClipType.Intersection,
+    grow(lawns, allotmentSize.pathM * 0.75, JoinType.Round),
+    zone,
+    FillRule.NonZero,
+    2,
+  );
+  const worn = booleanOpD(ClipType.Difference, near, verges, FillRule.NonZero, 2) as Vec2[][];
+  return worn.length ? grouped(worn, 2) : [];
 }
 
 /** Whether a plot's cell is clear: `blocked` if a mapped path or road crosses it or a building
@@ -794,14 +854,14 @@ function plot(
   // of it; some plots are mostly lawn. Cut by the lawn's edge.
   const beds: Vec2[][] = [];
   const lawnM2 = Math.abs(ringArea(ring.slice(0, -1)));
-  const share = rng.next() < 0.25 ? 0 : rng.uniform(0.1, 0.38);
+  const share = rng.next() < 0.12 ? 0 : rng.uniform(0.18, 0.45);
   // Beds stand clear of the shed and its porch; on some plots they are raised, in strips a
   // metre and a bit wide in wooden frames with paths between.
+  const crops: BedCrop[] = [];
   const raised: Vec2[][] = [];
   const framed = rng.next() < 0.35;
-  const shedFrom = shedB - shedD / 2 - porchM - 1.2,
-    shedTo = shedB + shedD / 2 + 1.2;
-  const bed = (a0: number, a1: number, b0: number, b1: number, frame: boolean) => {
+  /** A rectangle in the plot's frame cut by its lawn, its pieces of `minM2` or more. */
+  const inLawnRect = (a0: number, b0: number, a1: number, b1: number, minM2: number) => {
     const cut = booleanOpD(
       ClipType.Intersection,
       [rect(a0, b0, a1, b1)],
@@ -809,18 +869,47 @@ function plot(
       FillRule.NonZero,
       2,
     ) as Vec2[][];
-    for (const piece of cut) {
-      if (Math.abs(ringArea(piece)) < (frame ? 1.5 : 3)) continue;
-      if (ringArea(piece) < 0) piece.reverse();
-      const closed = [...piece, piece[0]!];
+    return cut
+      .filter((piece) => Math.abs(ringArea(piece)) >= minM2)
+      .map((piece) => {
+        if (ringArea(piece) < 0) piece.reverse();
+        return [...piece, piece[0]!];
+      });
+  };
+  // A paved terrace in front of most garden houses, beyond the porch.
+  const terraces: Vec2[][] = [];
+  const shedFront = shedB - shedD / 2 - porchM;
+  let terraceM = 0;
+  if (hasShed && den && rng.next() < 0.55) {
+    terraceM = rng.uniform(2, 3);
+    const spread = rng.uniform(0, 1);
+    terraces.push(
+      ...inLawnRect(
+        shedA - shedW / 2 - spread,
+        shedFront - terraceM,
+        shedA + shedW / 2 + spread,
+        shedFront,
+        3,
+      ),
+    );
+    if (!terraces.length) terraceM = 0;
+  }
+  const shedFrom = shedFront - terraceM - 1.2,
+    shedTo = shedB + shedD / 2 + 1.2;
+  const pickCrop = (): BedCrop =>
+    (['vegetables', 'potatoes', 'beans', 'flowers'] as const)[weighted(rng, [5, 2, 1.5, 1.2])]!;
+  const bed = (a0: number, a1: number, b0: number, b1: number, frame: boolean, crop: BedCrop) => {
+    for (const closed of inLawnRect(a0, b0, a1, b1, frame ? 1.5 : 3)) {
       beds.push(closed);
+      crops.push(crop);
       if (frame) raised.push(closed);
     }
   };
   const bedAcross = (a0: number, a1: number, b0: number, b1: number) => {
     if (a1 - a0 < 1.5 || b1 - b0 < 1.2) return;
-    if (!framed) return bed(a0, a1, b0, b1, false);
-    for (let a = a0; a + 0.9 <= a1; a += 1.7) bed(a, Math.min(a + 1.2, a1), b0, b1, true);
+    if (!framed) return bed(a0, a1, b0, b1, false, pickCrop());
+    for (let a = a0; a + 0.9 <= a1; a += 1.7)
+      bed(a, Math.min(a + 1.2, a1), b0, b1, true, pickCrop());
   };
   if (share > 0) {
     let want = share * lawnM2;
@@ -883,25 +972,145 @@ function plot(
         Math.max(shed.widthM, shed.depthM + shed.porchM) / 2 + margin
       );
     });
+  const onTerrace = (a: number, b: number, margin: number) =>
+    terraces.length > 0 &&
+    a > shedA - shedW / 2 - 1 - margin &&
+    a < shedA + shedW / 2 + 1 + margin &&
+    b > shedFront - terraceM - margin &&
+    b < shedFront + margin;
+  // Things in the plot: compost bins at its back, a water butt by the shed, a bench before it, a
+  // table on the terrace; now and then a trampoline, a polytunnel or a cold frame.
+  const props: AllotmentProp[] = [];
+  const nearProp = (a: number, b: number, margin: number) =>
+    props.some((prop) => {
+      const p = at(a, b);
+      return (
+        Math.hypot(p.x - prop.pos.x, p.y - prop.pos.y) <
+        Math.max(prop.widthM, prop.depthM) / 2 + margin
+      );
+    });
+  const free = (a: number, b: number, r: number) =>
+    inLawn(a, b) &&
+    inLawn(a - r, b - r) &&
+    inLawn(a + r, b - r) &&
+    inLawn(a + r, b + r) &&
+    inLawn(a - r, b + r) &&
+    !onBed(a, b, r) &&
+    !nearShed(a, b, r) &&
+    !onTerrace(a, b, r) &&
+    !nearProp(a, b, r * 0.5);
+  const prop = (
+    kind: AllotmentProp['kind'],
+    a: number,
+    b: number,
+    widthM: number,
+    depthM: number,
+    colour: number,
+    turn = 0,
+  ) => props.push({ kind, pos: at(a, b), angle: axis + turn, widthM, depthM, colour });
+  const wood = [0x7a5f45, 0x8c7356, 0x6b543f][Math.floor(rng.next() * 3)]!;
+  if (rng.next() < 0.8) {
+    const a = left ? width - 1.4 : 1.4;
+    const b = depth - 1.4;
+    const plastic = rng.next() < 0.3;
+    const bins = rng.next() < 0.5 ? 2 : 1;
+    for (let k = 0; k < bins; k++) {
+      const ak = a + (left ? -1.15 : 1.15) * k;
+      if (free(ak, b, 0.55)) prop('compost', ak, b, 1, 1, plastic ? 0x2b2e2b : wood);
+    }
+  }
+  if (hasShed && rng.next() < 0.7) {
+    const a = shedA + (left ? 1 : -1) * (shedW / 2 + 0.45),
+      b = shedB + shedD / 2 - 0.45;
+    if (inLawn(a, b))
+      prop('butt', a, b, 0.65, 0.65, [0x2f4a33, 0x1f2224, 0x3a5d8a][Math.floor(rng.next() * 3)]!);
+  }
+  if (terraces.length && rng.next() < 0.7) {
+    const b = shedFront - terraceM / 2;
+    prop('table', shedA, b, 1.4, 0.85, rng.next() < 0.5 ? 0xe8e8e2 : wood);
+    prop('bench', shedA, b - 0.8, 1.4, 0.4, wood);
+    prop('bench', shedA, b + 0.8, 1.4, 0.4, wood, Math.PI);
+  } else if (hasShed && rng.next() < 0.45) {
+    const b = shedFront - 0.75;
+    if (inLawn(shedA, b) && !onBed(shedA, b, 0.3))
+      prop('bench', shedA, b, 1.5, 0.45, rng.next() < 0.4 ? 0xe8e8e2 : wood);
+  }
+  const extras: [AllotmentProp['kind'], number][] = [
+    ['trampoline', 0.1],
+    ['tunnel', 0.07],
+    ['coldframe', 0.25],
+  ];
+  for (const [kind, chance] of extras) {
+    if (rng.next() >= chance) continue;
+    for (let tries = 0; tries < 12; tries++) {
+      const a = rng.uniform(2, width - 2),
+        b = rng.uniform(3, depth - 2);
+      if (kind === 'trampoline') {
+        const size = rng.uniform(3, 3.7);
+        if (!free(a, b, size / 2 + 0.3)) continue;
+        prop(kind, a, b, size, size, [0x2f6fb0, 0x3f8a4a, 0x2b2e2b][Math.floor(rng.next() * 3)]!);
+      } else if (kind === 'tunnel') {
+        const w = rng.uniform(2.6, 3.2),
+          d = rng.uniform(4.5, 7);
+        // Its length across the plot, so it fits the plot's narrower way.
+        if (![-1, 1].every((y) => free(a, b + (y * d) / 2 - y, w / 2))) continue;
+        prop(kind, a, b, w, d, 0xe9eef0, Math.PI / 2);
+      } else {
+        if (!free(a, b, 0.7)) continue;
+        prop(kind, a, b, 1.2, 0.8, wood);
+      }
+      break;
+    }
+  }
+  const nearTree = (p: Vec2, list: Vec2[], margin: number) =>
+    list.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < margin);
   const trees: Vec2[] = [];
-  const want = Math.floor(rng.uniform(1, 5.5));
-  for (let tries = 0; trees.length < want && tries < 20; tries++) {
+  const want = Math.floor(rng.uniform(1, 6.5));
+  for (let tries = 0; trees.length < want && tries < 24; tries++) {
     const a = rng.uniform(1.8, width - 1.8),
       b = rng.uniform(2.5, depth - 1.8);
-    if (!inLawn(a, b) || onBed(a, b, 0.5) || nearShed(a, b, 2)) continue;
+    if (!inLawn(a, b) || onBed(a, b, 0.5) || nearShed(a, b, 2) || onTerrace(a, b, 1.5)) continue;
+    if (nearProp(a, b, 1.5)) continue;
     const p = at(a, b);
-    if (trees.some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 3.5)) continue;
+    if (nearTree(p, trees, 3.5)) continue;
     trees.push(p);
   }
+  // Berry bushes along the sides, and flowering shrubs in front and by the shed.
   const bushes: Vec2[] = [];
-  const bushCount = Math.floor(rng.uniform(1, 6));
+  const bushCount = Math.floor(rng.uniform(2, 9));
   for (let i = 0; i < bushCount; i++) {
     const side = rng.next() < 0.5 ? 0.7 : width - 0.7;
     const b = rng.uniform(2, depth - 1);
     if (!inLawn(side, b) || nearShed(side, b, 0.8) || onBed(side, b, 0.2)) continue;
+    if (nearProp(side, b, 0.6) || nearTree(at(side, b), bushes, 1)) continue;
     bushes.push(at(side, b));
   }
-  return { ring, beds, raised, sheds, hedges, fences, trees, bushes };
+  const shrubs: Vec2[] = [];
+  const shrubCount = Math.floor(rng.uniform(0, 4));
+  for (let i = 0; i < shrubCount; i++) {
+    const byShed = hasShed && rng.next() < 0.4;
+    const a = byShed
+      ? shedA + (left ? 1 : -1) * (shedW / 2 + rng.uniform(1, 1.8))
+      : rng.uniform(1.2, width - 1.2);
+    const b = byShed ? shedB + rng.uniform(-1, 1) : rng.uniform(1.1, 1.8);
+    if (!inLawn(a, b) || onBed(a, b, 0.6) || nearShed(a, b, 0.6) || onTerrace(a, b, 0.4)) continue;
+    if (nearProp(a, b, 0.6) || nearTree(at(a, b), [...trees, ...shrubs], 1.5)) continue;
+    shrubs.push(at(a, b));
+  }
+  return {
+    ring,
+    beds,
+    crops,
+    raised,
+    terraces,
+    props,
+    sheds,
+    hedges,
+    fences,
+    trees,
+    bushes,
+    shrubs,
+  };
 }
 
 /** A shed's door and windows: the door on its front to one side; a tool shed a window beside it
@@ -992,11 +1201,15 @@ export function allotmentAreas(
   sheds = false,
 ): Area[] {
   const areas: Area[] = [];
-  for (const layout of allotmentLayouts(source).values())
+  for (const layout of allotmentLayouts(source).values()) {
+    for (const rings of layout.paths)
+      areas.push({ kind: 'area', class: 'green', sub: 'allotments:path', rings });
     for (const plot of layout.plots) {
       areas.push({ kind: 'area', class: 'green', sub: 'allotments:plot', rings: [plot.ring] });
-      for (const bed of plot.beds)
-        areas.push({ kind: 'area', class: 'green', sub: 'allotments:bed', rings: [bed] });
+      for (const [k, bed] of plot.beds.entries())
+        areas.push({ kind: 'area', class: 'green', sub: bedKinds[plot.crops[k]!], rings: [bed] });
+      for (const terrace of plot.terraces)
+        areas.push({ kind: 'area', class: 'green', sub: 'allotments:terrace', rings: [terrace] });
       if (sheds)
         for (const shed of plot.sheds) {
           const c = Math.cos(shed.angle),
@@ -1018,8 +1231,17 @@ export function allotmentAreas(
           });
         }
     }
+  }
   return areas;
 }
+
+/** The land cover kind of a bed by its crop (land-cover.ts). */
+const bedKinds: Record<BedCrop, string> = {
+  vegetables: 'allotments:bed',
+  potatoes: 'allotments:bed:potatoes',
+  beans: 'allotments:bed:beans',
+  flowers: 'allotments:flowers',
+};
 
 const withAreas = [
   new WeakMap<readonly ContextFeature[], readonly ContextFeature[]>(),

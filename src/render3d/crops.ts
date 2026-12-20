@@ -100,6 +100,34 @@ export const crops: Record<string, Crop> = {
       autumn: { shape: 'head', colour: 0x6a8a4c, heightM: 0.26 },
     },
   },
+  'allotments:bed:potatoes': {
+    rows: 1,
+    alongM: 0.45,
+    season: {
+      spring: { shape: 'sprout', colour: 0x86ad55, heightM: 0.15 },
+      summer: { shape: 'bush', colour: 0x5f8a3e, heightM: 0.55 },
+      autumn: { shape: 'bush', colour: 0x8a8a4e, heightM: 0.35 },
+    },
+  },
+  // Beans and peas up their canes.
+  'allotments:bed:beans': {
+    rows: 1,
+    alongM: 0.4,
+    season: {
+      spring: { shape: 'sprout', colour: 0x7fa850, heightM: 0.3 },
+      summer: { shape: 'stalk', colour: 0x557f34, heightM: 1.9 },
+      autumn: { shape: 'stalk', colour: 0x8a8550, heightM: 1.7 },
+    },
+  },
+  'allotments:flowers': {
+    rows: 1,
+    alongM: 0.35,
+    season: {
+      spring: { shape: 'bush', colour: 0x6f9a4a, heightM: 0.35 },
+      summer: { shape: 'bush', colour: 0x6a9446, heightM: 0.7, tops: 0xe58fb2 },
+      autumn: { shape: 'bush', colour: 0x7a8a4a, heightM: 0.6, tops: 0xe0a040 },
+    },
+  },
   'farmland:young': {
     rows: 2,
     alongM: 0.22,

@@ -426,6 +426,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       }
       for (const pos of plot.trees) add(plantAt(pos, plotTree, rng), 0, 1.5);
       for (const pos of plot.bushes) add(plantAt(pos, berryBush, rng), 0, 0.8);
+      for (const pos of plot.shrubs) add(plantAt(pos, gardenShrub, rng), 0, 1);
     }
     // And in the hedge inside its fence, shrubs and now and then a tree.
     if (plots && generated < treeCap) {
@@ -489,6 +490,8 @@ const overstander: Plant = { needle: 0, heightM: [12, 18], crownM: [7, 10], sour
 /** An allotment plot's fruit tree, mostly kept low on a dwarfing stock, and its berry bush. */
 const plotTree: Plant = { needle: 0, heightM: [2.6, 5], crownM: [2, 3.6], source: 'orchard' };
 const berryBush: Plant = { needle: 0, heightM: [0.8, 1.5], crownM: [0.8, 1.3], source: 'shrub' };
+/** A plot's flowering shrub: lilac, hydrangea, buddleia. */
+const gardenShrub: Plant = { needle: 0, heightM: [1.4, 2.6], crownM: [1.3, 2.2], source: 'shrub' };
 /** A tree and a shrub in the hedge inside an allotment site's fence. */
 const edgeTree: Plant = { needle: 0, heightM: [6, 11], crownM: [4, 7], source: 'row' };
 const edgeShrub: Plant = { needle: 0, heightM: [2, 3.5], crownM: [1.8, 3], source: 'hedge' };
