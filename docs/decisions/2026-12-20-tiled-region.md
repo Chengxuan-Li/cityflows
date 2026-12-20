@@ -1,8 +1,8 @@
 # Tiled region: a test version of the Lübeck region that loads by tile
 
-Status: test version, local branch `claude/tiled-region` (from `claude/traffic-cells-demo` at
-138be2db). Nothing pushed or merged; nothing in the app changes unless the page is opened with
-`?tiled`.
+Status: test version done (phases A, B, C1, C2), local branch `claude/tiled-region` (from
+`claude/traffic-cells-demo` at 138be2db). Nothing pushed or merged; nothing in the app changes
+unless the page is opened with `?tiled`. Feasible: see the next section.
 
 ## Why
 
@@ -19,6 +19,56 @@ Owner's answers before the start:
   (no hard limit); a lower peak memory; the tiled traffic *similar* to today's (it need not be
   identical to the run that loads everything), but *identical* within the tiled version whatever
   tiles load and whatever the camera does; the six hash places unchanged.
+
+## Feasibility: what the test shows (2026-12-20)
+
+Feasible. Measured headless (bench/tiled-load.mjs, the whole browser's process tree), against
+today's app on the same machine; the lead repeated the tiled runs at the end:
+
+| | Today's app | Tiled page |
+|---|---|---|
+| Traffic moving (2D, demo camera, from 7:50) | 125.5 s | 1.0 to 1.1 s |
+| First 2D frame | 34.9 s | 0.15 to 0.25 s |
+| First 3D frame | 44.8 s | 0.41 to 0.44 s |
+| Peak memory, 2D | 7.7 GB | 447 to 457 MB |
+| Peak memory, 3D | 7.6 GB | 682 to 748 MB at opening; about 1.0 GB after 100 s of touring (geometry capped at 150 MB) |
+| Page JS heap | 1.9 GB (2D), 3.3 GB (3D) | 10 to 13 MB (the traffic worker's heap is not read this way; its runner peaks near 42 MB in node) |
+| Download to start moving | 24.7 MB core + project tiles | 2.7 MB core + about 0.2 MB of map tiles; 3D adds about 10 MB near the camera |
+| Traffic | the engine, every mode | the cells only: trips done +2.5 % by 09:00, mean travel 1,049 s against 1,123 s, records per cell correlate 0.996 |
+| Same traffic whatever loads or is viewed | | yes: hash 2963367943 at 08:05 in pages with different cameras, load orders and 2D or 3D, equal to a node run |
+
+The whole region on the host: core 2.7 MB, 135 map tiles 1.0 MB, 129 cell packages 4.4 MB, 1,354
+near 3D tiles 81 MB, 139 far tiles 14 MB (gzipped; about 103 MB in all). A session loads what its
+views reach: 10 to 35 MB in the runs above. The six hash places are unchanged.
+
+Per part:
+
+- Traffic from a small core: go. The core runner is the cell model alone, about 450 times cheaper
+  than the engine for the same run. Its gaps are the test's own choices (D5 to D11): routes and
+  departures are taken from one run of today's engine (so building the core still needs the whole
+  city once, offline, about 5 minutes and 4 GB); no rerouting; a trip's first and last road, the
+  corridor and the airside at free flow; trips only to 10:00; no walkers, parking, rail, buses or
+  aircraft.
+- 2D map and detail by tile: go. Map tiles by view and cell packages by activation, cached; the
+  demo camera, its activation and the puppets work as in the app's cells map.
+- 3D by tile: go for roads, markings and buildings (near) and the far layer; the rest of the app's
+  3D (ground and land cover, water, trees, furniture, walks, rail and stations, labels, signs,
+  piers, terrain, night) is not in the tiles yet. Frame times were measured under software
+  rendering only (67 to 417 ms); a real GPU was not measured.
+- Static host: go. A plain folder behind a small static server (loopback only), files named by
+  place and tile, cached; a CDN would serve the same files.
+
+Open, for the owner (not done; each needs a decision):
+
+1. Whether to take this further into the app: merging, and which parts (the core runner beside or
+   instead of the engine's far field).
+2. Editing over tiles (a contract change in `src/schema` and `docs/architecture.md`).
+3. Routing at run time (reroutes, edits) against routes built offline.
+4. The other modes (walkers, parking, rail, buses, aircraft) by tile.
+5. The 3D kinds still missing, and terrain.
+6. Hosting in public: the OSM ODbL terms for tiles built from OpenStreetMap, and publishing the
+   region work that has never been pushed.
+7. The 2D map's freeze near 0.22 px/m in the app (traffic cells note, section 20), still not found.
 
 ## Today (measured 2026-12-20, see Results)
 
