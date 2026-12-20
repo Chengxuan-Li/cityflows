@@ -2277,11 +2277,21 @@ runs as queues, and about 290 cars stay on lanes (where, below).
 **The camera.** A perspective camera on the page: a ground point, a compass heading, a height and a
 pitch below the horizon, with a lens 70 degrees across and 45 up and down. On the map: a round icon
 at its ground point, a heading handle, its view on the ground as a dashed trapezoid (to 30 km at
-most), and its near zone shaded: the trapezoid up to 500 m ahead of the ground point. A tour of 120 s
-loops: 12 s high over the region (9 km up), down into the old town, along Schwartauer Allee at 60 m,
-across to Bad Schwartau and along its Lübecker Straße at 80 m, and up again. Elsewhere the same
-shape flies round the place's middle. The owner can drag the icon, turn the heading handle and set
-the height with a slider (30 m to 12 km); Resume tour returns it to the tour.
+most), and its near zone shaded: the trapezoid up to 500 m ahead of the ground point. A tour of 100 s
+loops, low most of the time (owner, 2026-12-20: at 120 s with 25 s at 9 km, the activated cells
+read as always none): it opens over the old town at 500 m, goes down to Schwartauer Allee at 60 m,
+across to Bad Schwartau and along its Lübecker Straße at 80 m, then up to 3,500 m, above the
+cut-off, for about 17 s, and back. Elsewhere the same shape flies round the place's middle. The
+owner can drag the icon, turn the heading handle and set the height with a slider (30 m to 12 km);
+Resume tour returns it to the tour. While it tours, the owner's own 2D view follows it (framing its
+footprint, at least 800 m across, never out below 0.35 px/m) until the owner pans or zooms; a
+checkbox, or Resume tour, turns that back on. Display only: the owner's view still reaches nothing
+of the run. The view stands still while the camera is in the middle half of the screen and the
+zoom within 1.6 times of the one wanted, and otherwise glides there in 0.6 s: a view moved every
+frame drew the whole cells map again each frame (100 to 170 ms frames headless at street zoom, up
+to 2.8 s zoomed out), a still one draws it from its cache (17 ms). The floor of 0.35 px/m keeps
+it off about 0.22 px/m, where the 2D map froze for minutes in one headless run of the earlier
+eased follow, as with the fast wheel zoom above; that fault is not found yet.
 
 **Activation.** A cell is activated when its hull (the convex hull of its nodes, as on the overlay)
 meets the near zone and the camera is under 1,200 m; above, none. A cell stays activated 3 s (wall

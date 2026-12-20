@@ -159,28 +159,28 @@ interface TourStop extends DemoCameraPose {
   cruise?: boolean;
 }
 
-/** The scripted tour of the Lübeck region, about 2 minutes a loop: high over the region (nothing
- * activated); down into the old town; along Schwartauer Allee at street height; across to Bad
- * Schwartau and along its Lübecker Straße; and up again. Other places fly the same shape round
- * their own middle (`tourFor`). */
+/** The scripted tour of the Lübeck region, 100 s a loop, low most of the time: it opens over the
+ * old town at 500 m; down to street height and along Schwartauer Allee; across to Bad Schwartau
+ * and along its Lübecker Straße; then up to 3,500 m, above the cut-off, for a short while
+ * (nothing activated), and back down to the start. Other places fly the same shape round their
+ * own middle (`tourFor`). */
 const LUEBECK_TOUR: TourStop[] = [
-  { atS: 0, x: -400, y: -1800, heightM: 9000, headingDeg: 0, pitchDeg: 75 },
-  { atS: 12, x: -400, y: -1800, heightM: 9000, headingDeg: 0, pitchDeg: 75 },
-  { atS: 28, x: -900, y: 150, heightM: 700, headingDeg: -30, pitchDeg: 55 },
-  { atS: 36, x: -1900, y: 120, heightM: 90, headingDeg: 20, pitchDeg: 30 },
-  { atS: 42, x: -1857, y: -107, heightM: 60, headingDeg: 22, pitchDeg: 28, cruise: true },
-  { atS: 47, x: -1703, y: -480, heightM: 60, headingDeg: 32, pitchDeg: 28, cruise: true },
-  { atS: 52, x: -1480, y: -835, heightM: 60, headingDeg: 8, pitchDeg: 28, cruise: true },
-  { atS: 57, x: -1427, y: -1240, heightM: 60, headingDeg: 13, pitchDeg: 28, cruise: true },
-  { atS: 62, x: -1332, y: -1651, heightM: 60, headingDeg: 35, pitchDeg: 28 },
-  { atS: 67, x: -1093, y: -1998, heightM: 120, headingDeg: 20, pitchDeg: 35 },
-  { atS: 78, x: -600, y: -4250, heightM: 600, headingDeg: 15, pitchDeg: 45 },
-  { atS: 84, x: -552, y: -4408, heightM: 80, headingDeg: 16, pitchDeg: 30, cruise: true },
-  { atS: 89, x: -411, y: -4889, heightM: 80, headingDeg: 25, pitchDeg: 30, cruise: true },
-  { atS: 94, x: -224, y: -5297, heightM: 80, headingDeg: 18, pitchDeg: 30, cruise: true },
-  { atS: 99, x: -95, y: -5678, heightM: 80, headingDeg: 18, pitchDeg: 30 },
-  { atS: 112, x: -400, y: -1800, heightM: 9000, headingDeg: 0, pitchDeg: 75 },
-  { atS: 120, x: -400, y: -1800, heightM: 9000, headingDeg: 0, pitchDeg: 75 },
+  { atS: 0, x: -900, y: 150, heightM: 500, headingDeg: -30, pitchDeg: 55 },
+  { atS: 8, x: -1900, y: 120, heightM: 90, headingDeg: 20, pitchDeg: 30 },
+  { atS: 14, x: -1857, y: -107, heightM: 60, headingDeg: 22, pitchDeg: 28, cruise: true },
+  { atS: 19, x: -1703, y: -480, heightM: 60, headingDeg: 32, pitchDeg: 28, cruise: true },
+  { atS: 24, x: -1480, y: -835, heightM: 60, headingDeg: 8, pitchDeg: 28, cruise: true },
+  { atS: 29, x: -1427, y: -1240, heightM: 60, headingDeg: 13, pitchDeg: 28, cruise: true },
+  { atS: 34, x: -1332, y: -1651, heightM: 60, headingDeg: 35, pitchDeg: 28 },
+  { atS: 39, x: -1093, y: -1998, heightM: 120, headingDeg: 20, pitchDeg: 35 },
+  { atS: 50, x: -600, y: -4250, heightM: 600, headingDeg: 15, pitchDeg: 45 },
+  { atS: 56, x: -552, y: -4408, heightM: 80, headingDeg: 16, pitchDeg: 30, cruise: true },
+  { atS: 61, x: -411, y: -4889, heightM: 80, headingDeg: 25, pitchDeg: 30, cruise: true },
+  { atS: 66, x: -224, y: -5297, heightM: 80, headingDeg: 18, pitchDeg: 30, cruise: true },
+  { atS: 71, x: -95, y: -5678, heightM: 80, headingDeg: 18, pitchDeg: 30 },
+  { atS: 82, x: -400, y: -1800, heightM: 3500, headingDeg: 0, pitchDeg: 70 },
+  { atS: 90, x: -400, y: -1800, heightM: 3500, headingDeg: 0, pitchDeg: 70 },
+  { atS: 100, x: -900, y: 150, heightM: 500, headingDeg: -30, pitchDeg: 55 },
 ];
 export const DEMO_TOUR_S = LUEBECK_TOUR.at(-1)!.atS;
 

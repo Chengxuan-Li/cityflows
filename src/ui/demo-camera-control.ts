@@ -28,6 +28,8 @@ const KNOB_PX = 46;
 export function createDemoCamera(beside: HTMLCanvasElement) {
   const startedMs = performance.now();
   let manual: DemoCameraPose | null = null;
+  /** The owner's view follows the touring camera until the owner pans or zooms it. */
+  let follow = true;
   let pose: DemoCameraPose = tourPose(0);
   let activated: number[] = [];
   const lastInMs = new Map<number, number>();
@@ -111,7 +113,26 @@ export function createDemoCamera(beside: HTMLCanvasElement) {
   const resume = document.createElement('button');
   resume.type = 'button';
   resume.textContent = 'Resume tour';
-  panel.append(caption, slider, readout, resume);
+  const followLabel = document.createElement('label');
+  followLabel.style.display = 'flex';
+  followLabel.style.gap = '4px';
+  followLabel.style.alignItems = 'center';
+  const followBox = document.createElement('input');
+  followBox.type = 'checkbox';
+  followBox.checked = follow;
+  followBox.setAttribute('aria-label', 'My view follows the demo camera');
+  followLabel.append(followBox, 'My view follows');
+  panel.append(caption, slider, readout, resume, followLabel);
+  const setFollow = (on: boolean) => {
+    follow = on;
+    followBox.checked = on;
+  };
+  followBox.addEventListener('change', () => setFollow(followBox.checked));
+  // The owner's own pan or zoom on the map ends the following (the camera's handles are not on
+  // the canvas, so dragging them does not).
+  const stopFollowing = () => setFollow(false);
+  beside.addEventListener('wheel', stopFollowing, { passive: true });
+  beside.addEventListener('pointerdown', stopFollowing);
 
   const sliderOf = (heightM: number) =>
     Math.round((1000 * Math.log(heightM / MIN_HEIGHT_M)) / Math.log(MAX_HEIGHT_M / MIN_HEIGHT_M));
@@ -124,6 +145,7 @@ export function createDemoCamera(beside: HTMLCanvasElement) {
   });
   resume.addEventListener('click', () => {
     manual = null;
+    setFollow(true);
   });
   const local = (event: PointerEvent): Vec2 => {
     const box = beside.getBoundingClientRect();
@@ -244,6 +266,10 @@ export function createDemoCamera(beside: HTMLCanvasElement) {
     activated: () => activated,
     /** The snapshots' view: the camera's footprint. */
     view: () => demoBounds(pose),
+    /** What the owner's view should frame this frame: the footprint while the camera tours and
+     *  the owner lets the view follow, else null. Display only (the owner's view reaches nothing
+     *  of the run while the demo camera runs). */
+    followBounds: () => (follow && !manual ? demoBounds(pose) : null),
     /** The camera's layer on the cells map, keyed by what it is drawn from. */
     layer(city: CompiledCity, heights: Parameters<typeof demoLayer>[5]) {
       const footprint = demoFootprint(pose);
@@ -256,6 +282,8 @@ export function createDemoCamera(beside: HTMLCanvasElement) {
     },
     destroy() {
       if (window.cityflows) delete window.cityflows.setDemoCamera;
+      beside.removeEventListener('wheel', stopFollowing);
+      beside.removeEventListener('pointerdown', stopFollowing);
       icon.remove();
       knob.remove();
       panel.remove();

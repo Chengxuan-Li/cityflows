@@ -1071,6 +1071,62 @@ export function MapView() {
         return false;
       }
 
+      /** The owner's view's glide towards the demo camera, while one runs. */
+      let glide: { fromX: number; fromY: number; fromZoom: number; startMs: number } | null = null;
+      /** Traffic cells, the demo camera: the owner's 2D view frames `bounds` (the touring camera's
+       *  footprint, at least 800 m across, at 0.35 px/m or closer). The view stands still while the footprint's middle is
+       *  in the middle half of the screen and its zoom is within 1.6 times of the one wanted, and
+       *  otherwise glides there in 0.6 s: a moving view draws the whole cells map again each frame,
+       *  a still one draws it from its cache. Display only: while the demo camera runs the owner's
+       *  view reaches nothing of the run. */
+      function followDemo(
+        bounds: { minX: number; minY: number; maxX: number; maxY: number },
+        now: number,
+      ) {
+        const w = canvas.clientWidth,
+          h = canvas.clientHeight;
+        if (!w || !h) return;
+        const cx = (bounds.minX + bounds.maxX) / 2,
+          cy = (bounds.minY + bounds.maxY) / 2;
+        // Not out below 0.35 px/m: about 0.22 px/m, the 2D map can freeze for minutes (a
+        // pre-existing fault, seen with a fast wheel zoom too, not yet found).
+        const target = Math.max(
+          0.35,
+          Math.min(
+            w / 800,
+            w / Math.max(1, (bounds.maxX - bounds.minX) * 1.3),
+            h / Math.max(1, (bounds.maxY - bounds.minY) * 1.3),
+          ),
+        );
+        const zoom = view.camera.zoom;
+        if (!glide) {
+          const on = view.camera.worldToScreen({ x: cx, y: cy });
+          const ratio = target / zoom;
+          const settled =
+            on.x > w * 0.25 &&
+            on.x < w * 0.75 &&
+            on.y > h * 0.25 &&
+            on.y < h * 0.75 &&
+            ratio < 1.6 &&
+            ratio > 1 / 1.6;
+          if (settled) return;
+          const at = view.camera.screenToWorld({ x: w / 2, y: h / 2 });
+          glide = { fromX: at.x, fromY: at.y, fromZoom: zoom, startMs: now };
+        }
+        const t = Math.min(1, (now - glide.startMs) / 600);
+        const k = t * t * (3 - 2 * t);
+        const scale = glide.fromZoom * (target / glide.fromZoom) ** k;
+        const x = glide.fromX + (cx - glide.fromX) * k,
+          y = glide.fromY + (cy - glide.fromY) * k;
+        if (t >= 1) glide = null;
+        const hw = w / 2 / scale,
+          hh = h / 2 / scale;
+        view.camera.fitToBounds(
+          { minX: x - hw, minY: y - hh, maxX: x + hw, maxY: y + hh },
+          { minX: 0, minY: 0, maxX: w, maxY: h },
+        );
+      }
+
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
@@ -1078,6 +1134,9 @@ export function MapView() {
         // TASK-523: a place compiled by detail takes it to where the map looks, at street zoom.
         // Not while the demo camera runs: the owner's view reaches nothing of the run then.
         const demo = debug.demoRunning(active3D);
+        const demoFrame = debug.demoFollow(active3D);
+        if (demoFrame) followDemo(demoFrame, now);
+        else glide = null;
         if (session?.compiled.detail && !active3D && !busy && !demo && now - detailCheck > 1000) {
           detailCheck = now;
           const a = view.camera.screenToWorld({ x: 0, y: 0 }),

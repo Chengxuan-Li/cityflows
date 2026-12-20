@@ -268,6 +268,11 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
       const pick = overlays.hit(screen.x, screen.y)?.pick;
       return pick?.kind === 'vehicle' ? pick : null;
     },
+    /** Traffic cells, the demo camera: what the owner's 2D view should frame (its footprint while
+     *  it tours and the owner lets the view follow), else null. */
+    demoFollow(view3D: boolean) {
+      return demo && !view3D && this.demoRunning(view3D) ? demo.followBounds() : null;
+    },
     /** The snapshots' view while the demo camera runs: its footprint, not the owner's view. */
     coarseView(view3D: boolean) {
       return demo && this.demoRunning(view3D) ? demo.view() : undefined;

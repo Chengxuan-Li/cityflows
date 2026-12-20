@@ -8,6 +8,7 @@ import {
   DEMO_CUTOFF_M,
   DEMO_HOLD_MS,
   DEMO_NEAR_M,
+  DEMO_TOUR_S,
   activateCells,
   cellsInNearZone,
   convexOverlap,
@@ -112,11 +113,14 @@ test('activated cells hold for a while after they leave the zone, and drop above
   expect(lastIn.size).toBe(0);
 });
 
-test('the tour flies high over the region, down to street height and up again', () => {
-  const heights = Array.from({ length: 120 }, (_, s) => tourPose(s).heightM);
+test('the tour starts low, stays under the cut-off most of the loop, and climbs above it once', () => {
+  const heights = Array.from({ length: DEMO_TOUR_S * 2 }, (_, i) => tourPose(i / 2).heightM);
+  expect(heights[0]).toBeLessThan(DEMO_CUTOFF_M);
   expect(Math.max(...heights)).toBeGreaterThan(DEMO_CUTOFF_M);
   expect(Math.min(...heights)).toBeLessThan(100);
-  expect(tourPose(0)).toEqual(tourPose(120));
+  const under = heights.filter((h) => h < DEMO_CUTOFF_M).length / heights.length;
+  expect(under).toBeGreaterThan(0.75);
+  expect(tourPose(0)).toEqual(tourPose(DEMO_TOUR_S));
 });
 
 test('puppets on a lane keep a car length and a gap apart, and a red light holds the lead', () => {
