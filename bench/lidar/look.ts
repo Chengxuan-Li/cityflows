@@ -3,6 +3,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import process from 'node:process';
 import { chromium, type Page } from '@playwright/test';
+import { firstVisual } from '../../src/render/lighting';
 import { boxRing, readAreas, readProject } from './load';
 
 // TASK-580: the Ithaca project before and after the LiDAR in the app's 3D view (Model city style,
@@ -23,6 +24,12 @@ const option = (name: string, fallback: string) => {
 const before = option('--before', 'lidar-data/ithaca/ithaca.cityflows.json');
 const after = option('--after', 'lidar-data/ithaca/ithaca-lidar.cityflows.json');
 const out = option('--out', 'lidar-data/look');
+// Owner 2026-12-21: views show autumn foliage by default, so crowns are drawn in full (no bare
+// winter twigs) for comparing them with the LiDAR canopy; --season auto keeps the date's.
+const season = option('--season', 'autumn');
+// src/ui/lighting-store.ts's visualKey and visualVersion (that module needs Vite's environment).
+const visualKey = 'cityflows.visual';
+const visualVersion = 2;
 const port = Number(option('--port', '5417'));
 /** What tells the two projects apart once open: surveyed trees, ground insets and (TASK-583)
  * buildings in parts. */
@@ -182,7 +189,17 @@ async function main() {
           origins: [
             {
               origin: new URL(url).origin,
-              localStorage: [{ name: 'cityflows.quality', value: 'high' }],
+              localStorage: [
+                { name: 'cityflows.quality', value: 'high' },
+                {
+                  name: visualKey,
+                  value: JSON.stringify({
+                    ...firstVisual,
+                    foliageSeason: season,
+                    version: visualVersion,
+                  }),
+                },
+              ],
             },
           ],
         },
