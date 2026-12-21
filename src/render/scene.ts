@@ -21,6 +21,7 @@ import type { placeTrees } from './vegetation';
 import { placeDetailsParts, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
+import { drawLandforms } from './layers/landforms';
 import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
 import { airsideAreas } from './airside-geometry';
 import { airsideMarkings } from './airside-markings';
@@ -367,6 +368,25 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const vehicles = new Vehicles();
   const parkedCars = new ParkedCars();
   let surroundings: ReturnType<typeof drawContext> | undefined;
+  // Cliffs, summits and rocks (layers/landforms.ts): none where the place has none.
+  let landforms: ReturnType<typeof drawLandforms> | undefined;
+  const updateLandforms = () => landforms?.update(camera.zoom, layerVisibility.context);
+  /** Draws the landforms of `features` in `palette`: the ground part over the street grade's
+   * place tints, with the walls; the symbols above its places. */
+  const placeLandforms = (features: readonly ContextFeature[]) => {
+    landforms?.destroy();
+    landforms = drawLandforms(features, palette);
+    if (!landforms) return;
+    if (!surroundings) {
+      landforms.destroy();
+      return void (landforms = undefined);
+    }
+    const walls = surroundings.walls.parent!;
+    walls.addChildAt(landforms.ground, walls.getChildIndex(surroundings.walls) + 1);
+    const street = visibleGrades.find((grade) => grade.layer === 0)!;
+    street.group.addChildAt(landforms.markers, street.group.getChildIndex(street.places) + 1);
+    updateLandforms();
+  };
   let lots: ReturnType<typeof drawLots> | undefined;
   // TASK-166: the canvas, land use, buildings, lots, place tints and paving follow the appearance.
   let palette = mapPalettes.light;
@@ -603,6 +623,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   }
 
   function applyVisibility() {
+    updateLandforms();
     if (trainsVisible !== layerVisibility.rail) {
       trainsVisible = layerVisibility.rail;
       if (trainsVisible) updateTrainPoses();
@@ -850,6 +871,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     vehicleRing.scale.set(1 / camera.zoom);
     vehicles.setZoom(camera.zoom);
     parkedCars.setStyle(camera.zoom, layerVisibility.vehicleClasses);
+    // Before the terrain's cache: the hachures it holds follow the zoom.
+    updateLandforms();
     updateTerrainCache();
     for (const layer of furniture) layer.container.visible = camera.zoom >= 1.5;
     updateCatenary();
@@ -1158,6 +1181,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         surroundings.walls,
         street.terrain.getChildIndex(street.placeFills) + 1,
       );
+      landforms = undefined;
+      placeLandforms(contextFeatures);
       lots = drawLots(compiled, source, palette.context.parking);
       visibleGrades[0]!.terrain.addChildAt(lots.container, 1);
       if (source?.terrain) {
@@ -1688,6 +1713,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       surroundings.container.destroy({ children: true, context: true });
       surroundings = context;
       redrawPower();
+      placeLandforms(contextFeatures);
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));

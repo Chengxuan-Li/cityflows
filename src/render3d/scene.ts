@@ -2,6 +2,7 @@ import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
 import { buildStructures, type StructureMeshes } from './structures';
 import { withoutStructureOutlines } from '../render/structures';
+import { buildLandforms, type LandformMeshes } from './landforms';
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
@@ -335,6 +336,8 @@ export class Scene3D {
   /** Chimneys, masts, towers, tanks, cooling towers and cranes (structures.ts), shown with the
    * buildings. */
   private structures: StructureMeshes | undefined;
+  /** Cliff faces and boulders (landforms.ts), shown with the surroundings. */
+  private landforms: LandformMeshes | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -879,6 +882,12 @@ export class Scene3D {
     this.structures = buildStructures(renderedSource.context?.features ?? [], terrain);
     this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
     if (this.structures) this.content.add(this.structures.group);
+    this.landforms = buildLandforms(renderedSource.context?.features ?? [], terrain, this.palette);
+    if (this.landforms) {
+      this.landforms.group.visible = this.surroundingsVisible;
+      this.content.add(this.landforms.group);
+    }
+    this.canvas.dataset.landforms = JSON.stringify(this.landforms?.counts ?? {});
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1313,6 +1322,7 @@ export class Scene3D {
     put(this.allotments?.hedges, 'tree');
     put(this.solar?.field?.group, 'furniture');
     put(this.structures?.group, 'furniture');
+    put(this.landforms?.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -1933,6 +1943,7 @@ export class Scene3D {
     walk.steps.material.color.set(palette.walk.steps);
     this.lotSurface!.material.color.set(palette.context.parking);
     this.ground!.material.color.set(palette.background);
+    this.landforms?.setPalette(palette);
     this.lightKey = '';
     this.canvas.dataset.paletteMs = (performance.now() - start).toFixed(1);
   }
@@ -2440,6 +2451,7 @@ export class Scene3D {
     if (this.allotments) this.allotments.group.visible = visible && buildings;
     if (this.turbines) this.turbines.group.visible = visible && !this.belowGround;
     if (this.structures) this.structures.group.visible = visible && buildings;
+    if (this.landforms) this.landforms.group.visible = visible;
     this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
@@ -3662,6 +3674,7 @@ export class Scene3D {
     this.solar?.field?.dispose();
     this.solar = undefined;
     this.structures = undefined;
+    this.landforms = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {

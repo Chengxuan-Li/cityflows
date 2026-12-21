@@ -20,6 +20,7 @@ import { isStructure, structureSize } from './structures';
 import { allotmentLayouts } from './allotments';
 import { towerBaseM } from './layers/turbines';
 import { monorailDeckM } from './monorail';
+import { cliffBackM, cliffBand, cliffWidthM, isCliff } from './landforms';
 import {
   coverAxis,
   landCoverOf,
@@ -138,6 +139,12 @@ export function vegetationClearance(
       const structure = structureSize(feature);
       if (structure) obstacles.push({ pos: feature.pos, radius: structure.diameterM / 2 + 2 });
     }
+    // A cliff's band of rock (landforms.ts) and its rock behind the edge, where its 3D face and
+    // lid stand; an untagged one as wide as its band can be, as its height comes from the terrain.
+    if (isCliff(feature))
+      obstacles.push({
+        rings: [cliffBand(feature, feature.heightM ? cliffWidthM(feature.heightM) : 8, cliffBackM)],
+      });
     if (feature.kind === 'line' && groundFeature(feature))
       obstacles.push({
         line: feature.line,

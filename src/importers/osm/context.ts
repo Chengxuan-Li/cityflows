@@ -29,6 +29,7 @@ import { barrierClass, barrierDetails, barrierNodes, damArea } from './waterwork
 import { settleSolar } from './solar';
 import { importPower } from './power';
 import { importStructures } from './structures';
+import { importLandforms } from './landforms';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (isWindTurbine(tag)) return;
@@ -643,6 +644,7 @@ export function importContext(
       diagnostics,
     ),
   );
+  features.push(...importLandforms(data, positions, snapped, round));
   // TASK-274: an elevator mapped only as a node. One tagged `indoor=yes` is left out, and so is one
   // inside a building outline, indoors, unless the outline is its tower: at most `elevatorTowerM2`,
   // without parts and not itself valued `elevator` (that shaft is drawn by TASK-263).

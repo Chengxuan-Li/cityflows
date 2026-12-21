@@ -331,7 +331,16 @@ export function createLabelLayer() {
     },
     /** Labels visible in the view, by kind, and the glyph sprites drawn around it. */
     get counts() {
-      const counts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0, runs: 0, drawnPx: 0 };
+      const counts = {
+        street: 0,
+        station: 0,
+        stop: 0,
+        place: 0,
+        landform: 0,
+        glyphs: 0,
+        runs: 0,
+        drawnPx: 0,
+      };
       if (!container.visible || !atlas) return counts;
       for (const label of inView) counts[label.candidate.kind]++;
       counts.glyphs = glyphs;

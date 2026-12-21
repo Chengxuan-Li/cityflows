@@ -84,6 +84,9 @@ export const labelMetres = {
   streetMax: 12,
   station: 14,
   stop: 6,
+  /** A summit's or ridge's name (render/landforms.ts), the size of a small place's name or a
+   * little larger; a saddle's, a cliff's or a rock's, which `emM` sets, a small place's. */
+  landform: 12,
   placeMin: 8,
   placeSpan: 0.5,
   placeMax: 150,
@@ -791,7 +794,7 @@ export function placeLabels3D(
   };
   /** A point label's em in metres, for text read along `angle` on the ground. */
   const pointMetres = (c: PointCandidate, angle: number) => {
-    if (c.kind !== 'place') return labelMetres[c.kind];
+    if (c.kind !== 'place') return c.emM ?? labelMetres[c.kind];
     const area = areas.get(c);
     if (!area) return labelMetres.placeMin;
     const along = area.map((q) => q.x * Math.cos(angle) + q.y * Math.sin(angle));
@@ -1340,7 +1343,10 @@ void main() {
   gl_FragColor = vec4(colour, a);
 }`;
 
-export type LabelCounts = Record<'street' | 'station' | 'stop' | 'place' | 'glyphs', number>;
+export type LabelCounts = Record<
+  'street' | 'station' | 'stop' | 'place' | 'landform' | 'glyphs',
+  number
+>;
 
 const allLabelLayers: LabelLayers = {
   roadNames: true,
@@ -1351,7 +1357,7 @@ const allLabelLayers: LabelLayers = {
 
 /** The names drawn as text in 3D: stations and stops are icons there (`MapIcons`). */
 const textKinds = (candidates: readonly LabelCandidate[]) =>
-  candidates.filter((c) => c.kind === 'street' || c.kind === 'place');
+  candidates.filter((c) => c.kind === 'street' || c.kind === 'place' || c.kind === 'landform');
 
 /** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
  * fills), and the station and stop icons, placed first. */
@@ -1390,7 +1396,14 @@ export class Labels3D {
   };
   private readonly meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[];
   private capacity = 0;
-  private placedCounts: LabelCounts = { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
+  private placedCounts: LabelCounts = {
+    street: 0,
+    station: 0,
+    stop: 0,
+    place: 0,
+    landform: 0,
+    glyphs: 0,
+  };
   readonly icons = new MapIcons();
   /** Plan v2 step 5: the key places' callouts, placed first; drawn by the interface. */
   private subjects: readonly CalloutSubject[] = [];
@@ -1605,7 +1618,7 @@ export class Labels3D {
   get counts(): LabelCounts {
     return this.visible
       ? this.placedCounts
-      : { street: 0, station: 0, stop: 0, place: 0, glyphs: 0 };
+      : { street: 0, station: 0, stop: 0, place: 0, landform: 0, glyphs: 0 };
   }
 
   private fill(view?: LabelView) {
@@ -1676,6 +1689,7 @@ export class Labels3D {
     const counts: LabelCounts = {
       street: 0,
       place: 0,
+      landform: 0,
       ...this.icons.counts,
       glyphs: glyphs.length,
     };
