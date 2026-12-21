@@ -321,6 +321,24 @@ export type RoofShape =
   | 'round'
   | 'dome'
   | 'onion';
+/** TASK-579: a source of data other than the city's import (`geo.source`), as LiDAR, Overture or
+ * an official building model (docs/decisions/2026-12-21-data-sources.md). */
+export interface DataSource {
+  name: string;
+  licence: string;
+  attribution: string;
+  /** ISO date of the survey or release. */
+  date?: string;
+}
+/** TASK-579: the source of one field: a key of `City.sources`, and the confidence the source
+ * gives, in [0, 1], where it gives one. */
+export interface SourceRef {
+  source: string;
+  confidence?: number;
+}
+/** The fields of an area (or building part) and of a point that may come from another source. */
+export type AreaSourced = 'rings' | 'sub' | 'heightM' | 'levels' | 'roof' | 'minHeightM';
+export type PointSourced = 'pos' | 'sub' | 'heightM' | 'crownM';
 export interface ContextAreaFeature {
   kind: 'area';
   class: ContextArea;
@@ -342,6 +360,8 @@ export interface ContextAreaFeature {
   colour?: string;
   material?: string;
   minHeightM?: number;
+  /** TASK-579: the fields that came from another source; a field not listed is the import's. */
+  sources?: Partial<Record<AreaSourced, SourceRef>>;
   /** TASK-201: a building's `building:part` areas (`sub` is the part's value). 3D draws these,
    * and (TASK-272) the outline's area no part covers when the outline is a body of its own rather
    * than a wrapper as tall as its tallest part; 2D draws the outline. Absent for a building without
@@ -383,6 +403,8 @@ export type ContextFeature =
       heightM?: number;
       crownM?: number;
       sub?: string;
+      /** TASK-579: as on areas. */
+      sources?: Partial<Record<PointSourced, SourceRef>>;
     };
 
 export type MarkingThemeId = 'de' | 'us' | 'uk';
@@ -419,6 +441,9 @@ export interface City {
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2; absent = none
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131; absent = none
+  /** TASK-579: the sources other than the import that values in this city came from, by key;
+   * every key a context feature's `sources` names. Absent = none. */
+  sources?: Record<string, DataSource>;
   terrain?: {
     source: string;
     originM: Vec2;
