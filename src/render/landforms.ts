@@ -103,26 +103,41 @@ export function cliffBand(
   return [...ring, ring[0]!];
 }
 
+/** How far the rock reaches behind a cliff's top: the 3D lid (render3d/landforms.ts), and the
+ * trees kept off it (vegetation.ts). */
+export const cliffBackM = 3.5;
+
+/** A boulder's tagged height is kept within this, in metres (a tag of 150 is a typo or a crag). */
+const boulderHeightM = { min: 0.3, max: 15 } as const;
+const clampHeight = (h: number) => Math.min(boulderHeightM.max, Math.max(boulderHeightM.min, h));
+
 /** A rock's or stone's boulder: a mapped outcrop its width (`crownM`) and `height`, else half its
- * width up to 8 m; a node its `height` (rock 3 m, stone 1.2 m) and a third more across. */
+ * width up to 8 m; a node its `height` (rock 3 m, stone 1.2 m) and a third more across. Heights
+ * are kept within 0.3 to 15 m. */
 export function boulderSize(p: LandformPoint): { widthM: number; heightM: number } {
   if (p.crownM !== undefined)
-    return { widthM: p.crownM, heightM: p.heightM ?? Math.min(8, 0.5 * p.crownM) };
-  const heightM = p.heightM ?? (p.sub === 'stone' ? 1.2 : 3);
+    return {
+      widthM: p.crownM,
+      heightM: clampHeight(p.heightM ?? Math.min(8, 0.5 * p.crownM)),
+    };
+  const heightM = clampHeight(p.heightM ?? (p.sub === 'stone' ? 1.2 : 3));
   return { widthM: (heightM * 4) / 3, heightM };
 }
 
 /** Lines of one name nearer than this carry one label. */
 const sameNameM = 200;
 
-/** The labels of named landforms, in the placement order of `rankBase` (the place names' tier):
- * "Großer Feldberg 880 m", a summit's name and its elevation in whole metres (the name alone
- * without one), higher summits first, after every place name; a rock's at its marker; a cliff's,
+/** The labels of named landforms: a summit's (peak, volcano) in the placement order of
+ * `summitBase` (the place names' tier), "Großer Feldberg 880 m", its name and its elevation in
+ * whole metres (the name alone without one), higher summits first, after every place name; the
+ * rest in the order of `otherBase` (after the minor streets' names): a rock's or a saddle's at its
+ * marker; a cliff's,
  * ridge's or arete's at the middle of its line, from closer in, once for lines of one name within
  * `sameNameM` of each other (a crag mapped as several ways). `key` is the feature's index. */
 export function landformCandidates(
   features: readonly ContextFeature[],
-  rankBase: number,
+  summitBase: number,
+  otherBase: number,
 ): PointCandidate[] {
   const result: PointCandidate[] = [];
   const lines: PointCandidate[] = [];
@@ -137,7 +152,7 @@ export function landformCandidates(
         ...(!summit && { emM: 8 }),
         ...common,
         text: f.eleM === undefined ? f.name : `${f.name} ${Math.round(f.eleM)} m`,
-        rank: rankBase + 5e5 - (f.eleM ?? 0),
+        rank: (summit ? summitBase : otherBase) + 5e5 - (f.eleM ?? 0),
         pos: f.pos,
         minZoom: summit ? 0.15 : 0.6,
         maxZoom: Infinity,
@@ -156,7 +171,7 @@ export function landformCandidates(
       const candidate: PointCandidate = {
         ...common,
         text: name,
-        rank: rankBase + 5e5,
+        rank: otherBase + 5e5,
         pos,
         // A cliff is a few metres to a few hundred: its name at a rock's size, a ridge's larger.
         ...(f.sub === 'cliff' && { emM: 8 }),

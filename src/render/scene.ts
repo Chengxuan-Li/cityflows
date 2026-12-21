@@ -359,7 +359,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const placeLandforms = (features: readonly ContextFeature[]) => {
     landforms?.destroy();
     landforms = drawLandforms(features, palette);
-    if (!landforms.count || !surroundings) return void (landforms = undefined);
+    if (!landforms) return;
+    if (!surroundings) {
+      landforms.destroy();
+      return void (landforms = undefined);
+    }
     const walls = surroundings.walls.parent!;
     walls.addChildAt(landforms.ground, walls.getChildIndex(surroundings.walls) + 1);
     const street = visibleGrades.find((grade) => grade.layer === 0)!;

@@ -36,6 +36,8 @@ test('ele reads metres with either decimal mark, negative too, and drops anythin
   expect(elevation('879.5')).toBe(879.5);
   expect(elevation(' 410 m')).toBe(410);
   expect(elevation('-12')).toBe(-12);
+  expect(elevation('88480')).toBe(9000);
+  expect(elevation('-11000')).toBe(-500);
   expect(elevation('approx 500')).toBeUndefined();
   expect(elevation('1200 ft')).toBeUndefined();
   expect(elevation(undefined)).toBeUndefined();

@@ -2,7 +2,6 @@ import { polylineLength } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import type { ContextFeature } from '../../schema';
 import { clipPart, contains, type Bounds } from './clip';
-import { measurement } from './context';
 import type { OsmData } from './parse';
 import { polygonCenter } from './places';
 
@@ -15,12 +14,23 @@ const lineKinds = new Set(['cliff', 'ridge', 'arete']);
 const summits = new Set(['peak', 'volcano', 'saddle']);
 
 /** An `ele` in metres: a number with `.` or `,` as its decimal mark, optionally negative, with an
- * optional `m`; anything else (`approx 500`, feet) is dropped. */
+ * optional `m`, kept within -500 to 9000 m; anything else (`approx 500`, feet) is dropped. */
 export function elevation(value: string | undefined): number | undefined {
+  const n = metres(value);
+  return n === undefined ? undefined : Math.min(9000, Math.max(-500, n));
+}
+
+function metres(value: string | undefined) {
   const match = value && /^\s*(-?\d+(?:[.,]\d+)?)\s*(m)?\s*$/.exec(value);
   if (!match) return;
   const n = Number(match[1]!.replace(',', '.'));
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** A `height` in metres, as `metres` reads it, above 0. */
+function height(value: string | undefined) {
+  const n = metres(value);
+  return n !== undefined && n > 0 ? n : undefined;
 }
 
 const tenth = (p: Vec2) => ({ x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 });
@@ -43,7 +53,7 @@ export function importLandforms(
     if (!p || !contains(bounds, p)) continue;
     const name = node.tag.name?.trim();
     const eleM = summits.has(sub) ? elevation(node.tag.ele) : undefined;
-    const heightM = summits.has(sub) ? undefined : measurement(node.tag.height);
+    const heightM = summits.has(sub) ? undefined : height(node.tag.height);
     features.push({
       kind: 'point',
       class: 'landform',
@@ -58,7 +68,7 @@ export function importLandforms(
     const sub = way.tag.natural;
     if (!sub) continue;
     const name = way.tag.name?.trim();
-    const heightM = measurement(way.tag.height);
+    const heightM = height(way.tag.height);
     if (sub === 'rock' || sub === 'stone') {
       if (way.nd.length < 4 || way.nd[0] !== way.nd.at(-1)) continue;
       const ring = way.nd.map((id) => positions.get(id));

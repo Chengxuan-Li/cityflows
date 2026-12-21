@@ -53,9 +53,11 @@ function saddleShape() {
  * Landforms in 2D (render/landforms.ts): each cliff a band of rock on its low side, its top edge
  * drawn darker and hachures pointing down it; summits, volcanoes and saddles as screen-sized
  * symbols; rocks and stones as discs of their width. `ground` lies with the walls over the place
- * tints; `markers` above the places. Both follow the context layer's switch.
+ * tints; `markers` above the places. Both follow the context layer's switch. Undefined where
+ * there are none.
  */
 export function drawLandforms(features: readonly ContextFeature[], palette: MapPalette) {
+  if (!features.some((f) => isCliff(f) || isLandformPoint(f))) return;
   const rock = palette.context.cover.rock!;
   const ink = mixColor(rock, 0x000000, 0.4);
   const ground = new Container();
@@ -95,6 +97,8 @@ export function drawLandforms(features: readonly ContextFeature[], palette: MapP
         rocky ? disc : f.sub === 'saddle' ? saddle : f.sub === 'volcano' ? volcano : summit,
       );
       graphics.position.set(f.pos.x, f.pos.y);
+      // A wood's rocks run to hundreds: off screen, skipped.
+      graphics.cullable = true;
       markers.addChild(graphics);
       scaled.push(
         rocky
@@ -124,7 +128,10 @@ export function drawLandforms(features: readonly ContextFeature[], palette: MapP
       }
     },
     destroy() {
-      ground.destroy({ children: true });
+      // The bands and hachures own their contexts; the markers share theirs, destroyed below.
+      bands.destroy({ context: true });
+      hachures.destroy({ context: true });
+      ground.destroy();
       markers.destroy({ children: true });
       for (const context of [summit, volcano, saddle, disc]) context.destroy();
     },

@@ -57,7 +57,7 @@ test("Glashütten's crags, tower, summits and outcrops", () => {
     ['rock', undefined, undefined],
   ]);
   for (const outcrop of points.slice(2)) expect(outcrop.crownM).toBeGreaterThan(8);
-  expect(landformCandidates(features, 0).map((c) => c.text)).toEqual([
+  expect(landformCandidates(features, 0, 1).map((c) => c.text)).toEqual([
     'Weilsberg 701 m',
     'Großer Zacken',
     'Beilstein',

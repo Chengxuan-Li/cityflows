@@ -96,7 +96,7 @@ test('landform labels: summits with their elevation, higher first, a ridge at it
       ],
     },
   ];
-  const labels = landformCandidates(features, 3e6).sort((a, b) => a.rank - b.rank);
+  const labels = landformCandidates(features, 3e6, 5e6).sort((a, b) => a.rank - b.rank);
   expect(labels.map((l) => l.text)).toEqual([
     'Großer Feldberg 880 m',
     'Weilsberg 701 m',
@@ -115,6 +115,31 @@ test('landform labels: summits with their elevation, higher first, a ridge at it
   const first = all.findIndex((c) => c.kind === 'landform');
   expect(all.filter((c) => c.kind === 'landform')).toHaveLength(4);
   expect(all.slice(first).some((c) => c.kind === 'place')).toBe(false);
+});
+
+test("a summit's name comes after the place names, a rock's after the minor streets' too", () => {
+  const city = grid5x5();
+  city.context = {
+    features: [
+      { kind: 'point', class: 'landform', sub: 'rock', pos: { x: 10, y: 10 }, name: 'Rabenstein' },
+      { kind: 'point', class: 'landform', sub: 'peak', pos: { x: 90, y: 90 }, name: 'Staufen' },
+    ],
+  };
+  for (const road of Object.values(city.roads)) road.name = 'Lindenweg';
+  const result = compile(city);
+  if (!result.ok) throw new Error('invalid city');
+  const all = labelCandidates(result.compiled, city);
+  const at = (test: (c: (typeof all)[number]) => boolean) => all.findIndex(test);
+  const lastOf = (test: (c: (typeof all)[number]) => boolean) => all.findLastIndex(test);
+  const street = (c: (typeof all)[number]) => c.kind === 'street' && c.style === 'minor';
+  const place = (c: (typeof all)[number]) => c.kind === 'place';
+  expect(at(street)).toBeGreaterThanOrEqual(0);
+  expect(at(place)).toBeGreaterThanOrEqual(0);
+  const peak = at((c) => c.text === 'Staufen'),
+    rock = at((c) => c.text === 'Rabenstein');
+  expect(peak).toBeGreaterThan(lastOf(place));
+  expect(peak).toBeLessThan(at(street));
+  expect(rock).toBeGreaterThan(lastOf(street));
 });
 
 test("no tree stands in a cliff's band of rock in a wood", () => {
@@ -166,7 +191,8 @@ test('2D: summits, a volcano and saddles as symbols of a fixed size on screen, r
     ]),
     { kind: 'point', class: 'tree', pos: { x: 0, y: 100 } },
   ];
-  const layer = drawLandforms(features, mapPalettes.light);
+  expect(drawLandforms(features.slice(-1), mapPalettes.light)).toBeUndefined();
+  const layer = drawLandforms(features, mapPalettes.light)!;
   expect(layer.count).toBe(5);
   const [peak, volcano, saddle, rock] = layer.markers.children as Graphics[];
   // The volcano has its own symbol, the notched triangle.

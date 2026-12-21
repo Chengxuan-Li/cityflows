@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest';
 import { Matrix4, Vector3 } from 'three';
-import type { LandformPoint } from '../render/landforms';
+import { boulderSize, cliffBackM, type LandformPoint } from '../render/landforms';
 import { mapPalettes } from '../render/style';
 import type { City, ContextFeature } from '../schema';
 import { boulders, buildLandforms, stepM, sunkShare } from './landforms';
@@ -80,6 +80,64 @@ test('on flat ground a cliff is a rock step of its height up to 2.5 m; its ends 
     const ends = points.filter((p) => p.x < 30.5 || p.x > 169.5);
     expect(ends.length).toBeGreaterThan(0);
     for (const p of ends) expect(p.h).toBeLessThan(0.05);
+    // The lid reaches no further back than the trees are kept off (render/vegetation.ts).
+    for (const p of points) expect(p.y).toBeGreaterThan(50 - cliffBackM - 0.1);
+  }
+});
+
+test('a cliff mapped the wrong way round faces down the terrain all the same', () => {
+  const grid = stepGrid();
+  const mapped = line(102, 15) as Extract<ContextFeature, { kind: 'line' }>;
+  const points = vertices([{ ...mapped, line: [...mapped.line].reverse() }], grid);
+  const middle = points.filter((p) => p.x > 60 && p.x < 140);
+  expect(Math.abs(Math.max(...middle.map((p) => p.h)) - 115)).toBeLessThan(0.5);
+});
+
+test('the scree: one tone, short of folding in a tight pit, under the roads, cut by a building', () => {
+  // A pit 6 m across, its low side inside: a 15 m cliff's scree (7.5 m) would cross the middle.
+  const ring = Array.from({ length: 13 }, (_, i) => ({
+    x: 50 + 6 * Math.cos((i % 12) * (Math.PI / 6)),
+    y: 50 + 6 * Math.sin((i % 12) * (Math.PI / 6)),
+  }));
+  const pit: ContextFeature = {
+    kind: 'line',
+    class: 'landform',
+    sub: 'cliff',
+    line: ring,
+    heightM: 15,
+  };
+  const built = buildLandforms([pit], createTerrain(), mapPalettes.light)!;
+  const scree = built.scree!.geometry;
+  const position = scree.getAttribute('position');
+  for (let i = 0; i < position.count; i++) {
+    expect(Math.hypot(position.getX(i) - 50, position.getZ(i) - 50)).toBeGreaterThan(0.3);
+    expect(position.getY(i)).toBeCloseTo(-0.008, 6);
+  }
+  const colour = scree.getAttribute('color');
+  for (let i = 1; i < colour.count; i++) expect(colour.getX(i)).toBe(colour.getX(0));
+  expect(built.scree!.material).toMatchObject({ polygonOffset: true });
+  // A building over the cliff's middle: no face, lid or scree in it.
+  const grid = stepGrid();
+  const building: ContextFeature = {
+    kind: 'area',
+    class: 'building',
+    rings: [
+      [
+        { x: 90, y: 90 },
+        { x: 110, y: 90 },
+        { x: 110, y: 115 },
+        { x: 90, y: 115 },
+      ],
+    ],
+  };
+  const cut = buildLandforms([line(102, 15)], createTerrain(grid, [building]), mapPalettes.light)!;
+  for (const mesh of [cut.faces!, cut.scree!]) {
+    const p = mesh.geometry.getAttribute('position');
+    for (let i = 0; i < p.count; i += 3) {
+      const x = (p.getX(i) + p.getX(i + 1) + p.getX(i + 2)) / 3,
+        y = (p.getZ(i) + p.getZ(i + 1) + p.getZ(i + 2)) / 3;
+      expect(x > 91 && x < 109 && y > 91 && y < 114).toBe(false);
+    }
   }
 });
 
@@ -90,6 +148,9 @@ test('a boulder a rock or stone, 3 to 5 for a wide outcrop, each sunk a quarter 
   expect(one[0]).toMatchObject({ widthM: 4, heightM: 3, base: 7 - 3 * sunkShare });
   const stone = boulders({ ...rock(20, 10), sub: 'stone' }, ground);
   expect(stone[0]).toMatchObject({ heightM: 1.2 });
+  // A tagged height is kept within 0.3 to 15 m, the width with it.
+  expect(boulderSize(rock(30, 10, { heightM: 150 }))).toEqual({ heightM: 15, widthM: 20 });
+  expect(boulderSize(rock(30, 20, { heightM: 0.05 })).heightM).toBe(0.3);
   for (let i = 0; i < 20; i++) {
     const outcrop = boulders(rock(40 + i * 31, 10, { crownM: 20, heightM: 6 }), ground);
     expect(outcrop.length).toBeGreaterThanOrEqual(3);

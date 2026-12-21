@@ -13,10 +13,10 @@ import {
   SRGBColorSpace,
   Vector3,
 } from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { Vec2 } from '../geo/vec2';
 import {
   boulderSize,
+  cliffBackM,
   cliffHeightM,
   cliffSamples,
   cliffWidthM,
@@ -29,6 +29,7 @@ import { mix32 } from '../render/lighting';
 import type { MapPalette } from '../render/style';
 import type { ContextFeature } from '../schema';
 import { computeVertexNormals } from './buffers';
+import { groundTier, setGroundTier } from './ground-depth';
 import { drape, type Terrain } from './terrain';
 
 // Landforms in 3D (render/landforms.ts holds what 2D shares): a cliff's rock face and the scree at
@@ -42,6 +43,9 @@ import { drape, type Terrain } from './terrain';
 
 /** The rock step a cliff adds over ground that does not drop. */
 export const stepM = 2.5;
+/** The scree's tone (a share of the rock's colour) and its height over the ground. */
+const toeTone = 0.77;
+const toeLiftM = -0.008;
 /** An outcrop wider than this is a cluster of boulders. */
 const clusterM = 8;
 /** How far under the ground a boulder sits, as a share of its height. */
@@ -63,10 +67,52 @@ interface Point3 {
   h: number;
 }
 
+/** `f` with its low side where the terrain is low: a way mapped the wrong way round (the ground
+ * clearly higher on its right) is turned. */
+export function orientedCliff(f: LandformLine, terrain: Terrain): LandformLine {
+  if (!terrain.grid) return f;
+  const samples = cliffSamples(f.line);
+  let drop = 0;
+  for (const { p, n } of samples)
+    drop +=
+      terrain.groundAt(p.x - n.x * 4, p.y - n.y * 4) -
+      terrain.groundAt(p.x + n.x * 8, p.y + n.y * 8);
+  return drop / samples.length < -flipDropM ? { ...f, line: [...f.line].reverse() } : f;
+}
+/** The mean drop across a cliff, in metres, below which it is taken as mapped the wrong way. */
+const flipDropM = 2;
+
+/** How far the toe may reach from row `i` without folding over its neighbours', where the line
+ * bends toward its low side: nine tenths of the bend's radius. */
+function toeReach(samples: readonly { p: Vec2; n: Vec2 }[], i: number, closed: boolean) {
+  let reach = Infinity;
+  for (const j of [i - 1, i + 1]) {
+    const k = closed ? (j + samples.length) % samples.length : j;
+    const a = samples[i]!,
+      b = samples[k];
+    if (!b || k === i) continue;
+    const dx = b.p.x - a.p.x,
+      dy = b.p.y - a.p.y;
+    // The normals close in toward the low side: offsets there meet at the bend's centre.
+    if ((b.n.x - a.n.x) * dx + (b.n.y - a.n.y) * dy >= 0) continue;
+    const turn = Math.acos(Math.min(1, a.n.x * b.n.x + a.n.y * b.n.y));
+    if (turn > 1e-3) reach = Math.min(reach, (0.9 * Math.hypot(dx, dy)) / turn);
+  }
+  return reach;
+}
+
+/** Whether a point is in a building's or a water body's patch of `terrain` (cut from the ground). */
+function inPatch(terrain: Terrain, x: number, y: number) {
+  const areas = terrain.patchAreas;
+  return Boolean(areas?.near(x, y, x, y).some((id) => areas.contains(id, { x, y })));
+}
+
 /** One cliff's rows across it, each sample's profile (the lid's back and middle, the top, the lip,
- * the foot) and its toe (the foot to the band's edge), paired with the next row's. */
-function cliffRows(f: LandformLine, terrain: Terrain) {
+ * the foot) and its toe (the foot to the band's edge, short of where a bend toward the low side
+ * would fold it), paired with the next row's. */
+function cliffRows(mapped: LandformLine, terrain: Terrain) {
   const ground = (x: number, y: number) => terrain.groundAt(x, y);
+  const f = orientedCliff(mapped, terrain);
   const heightM = cliffHeightM(f, terrain.grid ? ground : undefined);
   const widthM = cliffWidthM(heightM);
   const samples = cliffSamples(f.line);
@@ -87,7 +133,9 @@ function cliffRows(f: LandformLine, terrain: Terrain) {
       const below = ground(q.x, q.y) - 0.1;
       return { ...q, h: below + (h - below) * k };
     };
-    const backD = -(3 + 2 * Math.max(0, top - gH));
+    // The lid slopes back to the ground over up to `cliffBackM`, gentler where the top stands
+    // little above the ground behind.
+    const backD = -Math.min(3 + 2 * Math.max(0, top - gH), cliffBackM);
     const back = at(backD);
     const backH = ground(back.x, back.y) - 0.1;
     const mid = at(backD / 2);
@@ -108,7 +156,15 @@ function cliffRows(f: LandformLine, terrain: Terrain) {
         point(lipD, top),
         point(footD, footH),
       ],
-      toe: [at(footD), at(Math.max(widthM, footD + 1))],
+      toe: [
+        at(footD),
+        at(
+          Math.max(
+            footD + 0.2,
+            Math.min(Math.max(widthM, footD + 1), toeReach(samples, i, closed)),
+          ),
+        ),
+      ],
     };
   });
   const pairs = rows.slice(1).map((row, i) => [rows[i]!, row] as const);
@@ -117,19 +173,22 @@ function cliffRows(f: LandformLine, terrain: Terrain) {
 }
 
 /** Quads between two rows of points, as triangles facing up and out (toward the low side), each
- * with its tone from `tone(band, quad half)`. */
+ * with its tone from `tone(band, quad half)`; a quad whose middle is in a building or water
+ * (`cut`) is left out. */
 function strip(
   a: readonly Point3[],
   b: readonly Point3[],
   tone: (band: number, half: number, at: Point3) => number,
   positions: number[],
   tones: number[],
+  cut: (x: number, y: number) => boolean,
 ) {
   for (let k = 0; k + 1 < a.length; k++) {
     const p = a[k]!,
       q = b[k]!,
       r = b[k + 1]!,
       s = a[k + 1]!;
+    if (cut((p.x + q.x + r.x + s.x) / 4, (p.y + q.y + r.y + s.y) / 4)) continue;
     for (const [half, triangle] of [
       [p, r, q],
       [p, s, r],
@@ -233,8 +292,10 @@ export function boulders(p: LandformPoint, groundAt: (x: number, y: number) => n
 
 export interface LandformMeshes {
   group: Group;
-  /** Every cliff's lid, face and scree toe in one flat-shaded mesh, coloured per vertex. */
+  /** Every cliff's lid and face in one flat-shaded mesh, coloured per vertex. */
   faces?: Mesh<BufferGeometry, MeshLambertMaterial>;
+  /** The scree at the faces' feet, on the ground. */
+  scree?: Mesh;
   /** The boulders, one instanced mesh a rock shape, coloured per instance. */
   boulders: InstancedMesh[];
   counts: { cliffs: number; faceVertices: number; boulders: number };
@@ -261,12 +322,13 @@ export function buildLandforms(
   const srgb = rock.getRGB(new Color(), SRGBColorSpace);
   const shade = (t: number, into = new Color()) =>
     into.setRGB(srgb.r * t, srgb.g * t, srgb.b * t, SRGBColorSpace);
-  let faces: LandformMeshes['faces'];
+  let faces: LandformMeshes['faces'], scree: Mesh | undefined;
   if (cliffs.length) {
     const positions: number[] = [],
       tones: number[] = [];
     const toePositions: number[] = [],
       toeTones: number[] = [];
+    const cut = (x: number, y: number) => inPatch(terrain, x, y);
     for (const f of cliffs) {
       for (const [a, b] of cliffRows(f, terrain)) {
         // Lid and top darker than the ground's bare rock, the face darker still and streaked on
@@ -282,15 +344,11 @@ export function buildLandforms(
                 : (0.56 + 0.14 * rand(at.x, at.y, 5 + half)) * (a.streak ? 0.85 : 1),
           positions,
           tones,
+          cut,
         );
+        // The scree one tone: where a bend folds it over itself, nothing to flicker.
         const flat = (row: typeof a) => row.toe.map((q) => ({ ...q, h: 0 }));
-        strip(
-          flat(a),
-          flat(b),
-          (_, half, at) => 0.72 + 0.1 * rand(at.x, at.y, 7 + half),
-          toePositions,
-          toeTones,
-        );
+        strip(flat(a), flat(b), () => toeTone, toePositions, toeTones, cut);
       }
     }
     const geometry = (values: number[], toneValues: number[]) => {
@@ -305,17 +363,20 @@ export function buildLandforms(
       computeVertexNormals(g);
       return g;
     };
-    const face = geometry(positions, tones);
-    let toe = geometry(toePositions, toeTones);
-    // The scree lies on the ground, cut where the ground is cut (buildings, water).
-    toe = terrain.grid ? drape(toe, terrain, 0.04) : toe.translate(0, 0.03, 0);
-    const merged = mergeGeometries([face, toe])!;
-    face.dispose();
-    toe.dispose();
-    faces = new Mesh(merged, rockMaterial({ vertexColors: true }));
+    faces = new Mesh(geometry(positions, tones), rockMaterial({ vertexColors: true }));
     faces.name = 'cliff faces';
     faces.castShadow = faces.receiveShadow = true;
     group.add(faces);
+    // The scree lies on the ground just under the roads and paths, a layer of the context
+    // ground (ground-depth.ts), cut where the ground is cut (buildings, water).
+    let toe = geometry(toePositions, toeTones);
+    toe = terrain.grid ? drape(toe, terrain, toeLiftM) : toe.translate(0, toeLiftM, 0);
+    const material = rockMaterial({ vertexColors: true });
+    setGroundTier(material, groundTier.context);
+    scree = new Mesh(toe, material);
+    scree.name = 'scree';
+    scree.receiveShadow = true;
+    group.add(scree);
   }
   const placed = points.flatMap((p) => boulders(p, (x, y) => terrain.groundAt(x, y)));
   const shapes = rockShapes();
@@ -356,6 +417,7 @@ export function buildLandforms(
   return {
     group,
     faces,
+    scree,
     boulders: boulderMeshes,
     counts: {
       cliffs: cliffs.length,
@@ -364,8 +426,9 @@ export function buildLandforms(
     },
     setPalette(next) {
       const to = new Color(next.context.ground.rock!);
-      if (faces) {
-        const colour = faces.geometry.getAttribute('color');
+      for (const mesh of [faces, scree]) {
+        if (!mesh) continue;
+        const colour = mesh.geometry.getAttribute('color');
         for (let i = 0; i < colour.count; i++)
           colour.setXYZ(
             i,

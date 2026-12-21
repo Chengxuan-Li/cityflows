@@ -17,7 +17,7 @@ import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
 import { groundFeature, waterwayWidthM } from './style';
 import { allotmentLayouts } from './allotments';
-import { cliffBand, cliffWidthM, isCliff } from './landforms';
+import { cliffBackM, cliffBand, cliffWidthM, isCliff } from './landforms';
 import {
   coverAxis,
   landCoverOf,
@@ -131,11 +131,11 @@ export function vegetationClearance(
         landCoverOf(feature)?.type.open)
     )
       obstacles.push({ rings: feature.rings });
-    // A cliff's band of rock (landforms.ts) and 2 m behind its edge, where its 3D face stands; an
-    // untagged one as wide as its band can be, as its height comes from the terrain.
+    // A cliff's band of rock (landforms.ts) and its rock behind the edge, where its 3D face and
+    // lid stand; an untagged one as wide as its band can be, as its height comes from the terrain.
     if (isCliff(feature))
       obstacles.push({
-        rings: [cliffBand(feature, feature.heightM ? cliffWidthM(feature.heightM) : 8, 2)],
+        rings: [cliffBand(feature, feature.heightM ? cliffWidthM(feature.heightM) : 8, cliffBackM)],
       });
     if (feature.kind === 'line' && groundFeature(feature))
       obstacles.push({

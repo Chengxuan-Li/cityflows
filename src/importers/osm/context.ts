@@ -127,7 +127,7 @@ const area = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-export function measurement(value: string | undefined, allowZero = false): number | undefined {
+function measurement(value: string | undefined, allowZero = false): number | undefined {
   if (!value) return;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?\s*$/.exec(value);
   if (!match) return;

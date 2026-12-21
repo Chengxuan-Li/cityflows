@@ -422,8 +422,15 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
       maxZoom: 12,
     });
   }
-  // Summits, rocks and ridges by name (landforms.ts), after the place names.
-  result.push(...landformCandidates(source.context?.features ?? [], tiers.place * 1e6));
+  // Summits by name (landforms.ts) after the place names; rocks, saddles, cliffs and ridges after
+  // the minor streets' names.
+  result.push(
+    ...landformCandidates(
+      source.context?.features ?? [],
+      tiers.place * 1e6,
+      (tiers.minor + 1) * 1e6,
+    ),
+  );
   return result.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
