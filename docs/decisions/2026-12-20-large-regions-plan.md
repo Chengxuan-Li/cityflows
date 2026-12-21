@@ -141,6 +141,11 @@ page stay out of git.
   be recalibrated from the land-use mix with these figures; it will be higher. The airport's
   footbridge canopies (205,000 triangles in one 500 m tile) are heavy, in the app too.
 - **Build time:** 1 to 20 s of 3D tiles and 20 to 100 s of layers per sample on the laptop.
+- **Owner's review (2026-12-21):** all good except the ground of built-up areas, one beige
+  between the buildings. Cause: on terrain this branch's terrain ground carries no surface index,
+  so residential land never gets the model city's lawn-where-open rule. Main fixed it on
+  2026-12-18 (be236f9a, lawns, wooded banks and yard trees on terrain); it arrives with the Stage
+  0 merge, and the samples are re-pictured after it as the check.
 - **The samples themselves:** Eltville's box ends at the Rhine, so its islands are outside
   (extend it south and west in round 2); Höchst's centre falls on the Schwanheim dunes, its
   conditions are in the place views.
