@@ -346,6 +346,8 @@ export const style = {
       // TASK-488: a pier's deck and a beach, drawn over the water.
       pier: 0xd8d3c8,
       beach: 0xefe3c0,
+      // A dam mapped as an area: a grassed embankment, as a grass bank (waterBank).
+      dam: 0xb9d6ad,
     } as Record<string, number>,
     /** Land cover by its key (land-cover.ts). */
     cover: landCoverColours('light'),
@@ -550,11 +552,13 @@ export function waterwayWidthM(feature: { widthM?: number; sub?: string }): numb
 }
 
 /** TASK-488: piers, beaches and the like (land-cover.ts) are drawn over the water they reach
- * into. */
+ * into; so is a dam mapped as an area. */
 export const overWater = (feature: { kind: string; class: string; sub?: string }) =>
   feature.kind === 'area' &&
   feature.class === 'landuse' &&
-  (feature.sub === 'pier' || !!landCoverTypes[feature.sub ?? '']?.overWater);
+  (feature.sub === 'pier' ||
+    feature.sub === 'dam' ||
+    !!landCoverTypes[feature.sub ?? '']?.overWater);
 
 /** The order the flat ground draws its layers in, later over earlier: built land use, land cover
  * (its broad kinds, then the details drawn over them: land-cover.ts `layer`), water, what lies over
@@ -740,6 +744,7 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         apron: 0x3d3a35,
         pier: 0x3b3935,
         beach: 0x3a3527,
+        dam: 0x1d2f22,
       },
       cover: landCoverColours('dark'),
       ground: landCoverColours('dark'),

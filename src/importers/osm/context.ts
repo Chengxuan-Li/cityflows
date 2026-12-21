@@ -25,6 +25,7 @@ import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
 import { importTurbines, isWindTurbine } from './turbines';
+import { barrierClass, barrierDetails, barrierNodes, damArea } from './waterworks';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (isWindTurbine(tag)) return;
@@ -38,6 +39,7 @@ function areaClass(tag: OsmTags): ContextArea | undefined {
     return 'water';
   const cover = landCover(tag);
   if (cover) return cover.class;
+  if (damArea(tag)) return 'landuse';
   if (
     ['residential', 'commercial', 'retail', 'industrial', 'railway', 'construction'].includes(
       tag.landuse ?? '',
@@ -76,6 +78,8 @@ function navigation(tag: OsmTags) {
 }
 
 function lineClass(tag: OsmTags): ContextLine | undefined {
+  const barrier = barrierClass(tag);
+  if (barrier) return barrier;
   // A hedge is a row of shrubs (`sub: 'hedge'`), drawn as a tree row is.
   if (tag.natural === 'tree_row' || tag.barrier === 'hedge') return 'tree_row';
   if (cityWall(tag)) return 'city_wall';
@@ -128,7 +132,7 @@ const area = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-function measurement(value: string | undefined, allowZero = false): number | undefined {
+export function measurement(value: string | undefined, allowZero = false): number | undefined {
   if (!value) return;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?\s*$/.exec(value);
   if (!match) return;
@@ -393,11 +397,20 @@ export function importContext(
           : kind === 'parking'
             ? tag.parking
             : kind === 'water'
-              ? (tag.water ?? tag.landuse ?? tag.natural ?? tag.waterway)
+              ? (tag.water ??
+                (tag.lock === 'yes' ? 'lock' : undefined) ??
+                tag.landuse ??
+                tag.natural ??
+                tag.waterway)
               : tag.man_made === 'pier'
                 ? 'pier'
-                : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
-      const heightM = kind === 'building' ? measurement(tag.height) : undefined;
+                : kind === 'landuse' && damArea(tag)
+                  ? 'dam'
+                  : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
+      const heightM =
+        kind === 'building' || (kind === 'landuse' && damArea(tag))
+          ? measurement(tag.height)
+          : undefined;
       const levels = kind === 'building' ? measurement(tag['building:levels']) : undefined;
       features.push({
         kind: 'area',
@@ -497,6 +510,8 @@ export function importContext(
     // TASK-488: a pier mapped as a line is a deck of its `width`, else 2 m.
     const pier = way.tag.man_made === 'pier' && way.nd[0] !== way.nd.at(-1);
     if (!kind && !path && !pier) continue;
+    // A dam on a closed way is an area unless tagged `area=no`.
+    if (damArea(way.tag) && way.nd.length >= 4 && way.nd[0] === way.nd.at(-1)) continue;
     // Missing nodes break a line rather than drawing a fabricated bridge across the gap.
     let run: Vec2[] = [];
     const flush = () => {
@@ -581,6 +596,9 @@ export function importContext(
           ...(heightM !== undefined && { heightM }),
           ...(wall && walkways.has(way.tag.highway ?? '') && { walkway: true as const }),
           ...(wall && way.tag.bridge && way.tag.bridge !== 'no' && { bridge: true as const }),
+          ...(kind === 'weir' || kind === 'dam' || kind === 'lock_gate'
+            ? barrierDetails(way.tag)
+            : {}),
         });
       }
       run = [];
@@ -593,6 +611,7 @@ export function importContext(
     flush();
   }
   features.push(...gateArches(data, positions, snapped, buildings, round));
+  features.push(...barrierNodes(data, positions, snapped, features, round));
   // TASK-274: an elevator mapped only as a node. One tagged `indoor=yes` is left out, and so is one
   // inside a building outline, indoors, unless the outline is its tower: at most `elevatorTowerM2`,
   // without parts and not itself valued `elevator` (that shaft is drawn by TASK-263).

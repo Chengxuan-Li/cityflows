@@ -88,6 +88,7 @@ import { buildingBase, plinthWalls } from './footing';
 import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
 import { slopeCover } from './slopes';
+import { worksBuildings } from './water-barriers';
 
 type Building = Extract<ContextFeature, { kind: 'area' }>;
 
@@ -685,6 +686,8 @@ export function buildContext(
   themed = false,
 ) {
   const start = performance.now();
+  // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
+  features = worksBuildings(features);
   const buildings: BufferGeometry[] = [],
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];

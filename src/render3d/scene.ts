@@ -178,6 +178,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
+import { worksBuildings } from './water-barriers';
 import { buildingBase } from './footing';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
@@ -1248,6 +1249,9 @@ export class Scene3D {
     put(this.water?.body, 'surroundings');
     put(this.water?.body.getObjectByName('water falls'), 'marking');
     put(this.water?.body.getObjectByName('docks'), 'deck');
+    put(this.water?.body.getObjectByName('waterworks'), 'deck');
+    put(this.water?.body.getObjectByName('works gates'), 'furniture');
+    put(this.water?.body.getObjectByName('works foam'), 'marking');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.allotments?.sheds, 'furniture');
@@ -1368,11 +1372,14 @@ export class Scene3D {
       const start = performance.now();
       const style = this.styles.selected;
       const extras = style === 'standard' ? undefined : looks[style].extras;
+      // The buildings of weirs, dams and lock gates as buildContext draws them: works sheds,
+      // without shop awnings (water-barriers.ts).
+      const works = worksBuildings(features);
       const guessed =
         extras?.guessedRoofs && this.buildings
           ? guessedRoofs(
               this.geometry.context.roofs,
-              features,
+              works,
               centre,
               1500,
               this.buildings.material,
@@ -1381,7 +1388,7 @@ export class Scene3D {
             )
           : undefined;
       const roofs = rooftopProps(
-        guessed?.kept ?? features,
+        guessed?.kept ?? works,
         (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
@@ -1807,16 +1814,16 @@ export class Scene3D {
       this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
-      for (const mesh of [
-        this.water.body,
-        this.water.footprint,
-        this.water.surface,
-        ...(this.water.body.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-        ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-      ]) {
+      // Every mesh under the body and the surface: the waterworks and the docks are groups.
+      const meshes: Mesh[] = [this.water.footprint];
+      for (const root of [this.water.body, this.water.surface])
+        root.traverse((o) => {
+          if (o instanceof Mesh) meshes.push(o);
+        });
+      for (const mesh of meshes) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
-        mesh.material.dispose();
+        for (const m of [mesh.material].flat()) m.dispose();
       }
       this.water = this.addWater(rendered, palette);
     }

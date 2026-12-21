@@ -52,6 +52,15 @@ import {
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
 import type { Terrain } from './terrain';
+import { structureWidth } from '../render/waterworks';
+import { buildWaterworks } from './waterworks';
+import {
+  barriersOf,
+  barrierStations,
+  signedDistance,
+  woodDam,
+  type BarrierStation,
+} from './water-barriers';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -186,15 +195,34 @@ function polygons(united: Vec2[][]) {
  * holes and fills where one area overlaps another's hole. */
 function waterOutline(features: readonly ContextFeature[]): Vec2[][] {
   const paths: Vec2[][] = [];
+  // A dam line (not a beaver's) cuts the waterway ribbons it crosses over its crest's width, so a
+  // stream does not run through the embankment: the reservoir and the stream below it are two
+  // bodies on one course.
+  const dams = features.flatMap((f) =>
+    f.kind === 'line' && f.class === 'dam' && f.sub !== 'wood'
+      ? inflatePathsD([f.line], (structureWidth(f) ?? 4) / 2, JoinType.Miter, EndType.Butt, 2, 2)
+      : [],
+  );
   for (const f of features) {
     if (f.kind === 'area' && f.class === 'water')
       paths.push(...f.rings.map((r, i) => wound(r.slice(0, -1), i === 0)));
-    else if (f.kind === 'line' && f.class === 'waterway')
+    else if (f.kind === 'line' && f.class === 'waterway') {
+      const ribbon = inflatePathsD(
+        [f.line],
+        waterwayWidthM(f) / 2,
+        JoinType.Round,
+        EndType.Butt,
+        2,
+        2,
+      ).map((r) => wound(r, true));
       paths.push(
-        ...inflatePathsD([f.line], waterwayWidthM(f) / 2, JoinType.Round, EndType.Butt, 2, 2).map(
-          (r) => wound(r, true),
-        ),
+        ...(dams.length
+          ? (booleanOpD(ClipType.Difference, ribbon, dams, FillRule.NonZero) as Vec2[][]).map((r) =>
+              wound(r, areaD(r) > 0),
+            )
+          : ribbon),
       );
+    }
   }
   if (!paths.length) return [];
   // A beach lies over the water at ground level: cut out of it. A pier stands over the water on
@@ -592,7 +620,7 @@ export function buildWater(
       ),
     );
   const piers = areaEdges((f) => f.class === 'landuse' && f.sub === 'pier'),
-    beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier'),
+    beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier' && f.sub !== 'dam'),
     harbours = areaEdges((f) => f.class === 'water' && HARBOUR.has(f.sub ?? '')),
     greens = areaEdges((f) => f.class === 'green');
   const canalLines = features.flatMap((f) =>
@@ -740,7 +768,16 @@ export function buildWater(
     const wa = model.at(body, a),
       wb = model.at(body, b);
     if (wa.course !== undefined && wa.course === wb.course && wa.s !== wb.s)
-      for (const f of model.courses[wa.course]!.falls) ts.push((f.s - wa.s!) / (wb.s! - wa.s!));
+      for (const f of model.courses[wa.course]!.falls) {
+        // A barrier's fall where the edge crosses its line, else where it passes its station.
+        const da = f.barrier?.side(a),
+          db = f.barrier?.side(b);
+        ts.push(
+          da !== undefined && db !== undefined && da < 0 !== db < 0
+            ? da / (da - db)
+            : (f.s - wa.s!) / (wb.s! - wa.s!),
+        );
+      }
     return [...new Set(ts.filter((t) => t >= 0 && t < 1 - 1e-6))].sort((x, y) => x - y);
   };
   rings.forEach((ring, r) => {
@@ -1134,6 +1171,9 @@ export function buildWater(
     stats.docks = docks.decks;
     stats.piles = docks.piles;
   }
+  // Weirs, dams and lock gates (waterworks.ts), on the drawn water's levels.
+  const works = buildWaterworks(features, (p) => waterLevelAt(levels, p.x, p.y), palette, terrain);
+  if (works) body.add(works.group);
   stats.triangles = (positions.length + surface.length) / 9;
   stats.buildMs = performance.now() - start;
   return {
@@ -1423,6 +1463,10 @@ export function skipWater(material: Material, skip = true) {
 const SAMPLE_M = 2;
 const POOL_M = 20;
 const FALL_M = 1.5;
+/** A barrier (water-barriers.ts) is a fall wherever the water steps down this much at it. */
+const BARRIER_FALL_M = 0.1;
+/** A triangle within this of a barrier's line on both sides is cut along it. */
+const STEP_REACH_M = 12;
 /** Foam below a fall reaches this far downstream. */
 const FOAM_M = 8;
 /** Bank tops lie on the draped ground (the ground mesh 4 cm down, the context ground 1.5 cm
@@ -1447,7 +1491,10 @@ interface Course {
   points: Vec2[];
   smooth: number[];
   knots: { s: number; y: number }[];
-  falls: { s: number; top: number; foot: number }[];
+  /** A fall at a barrier carries it (water-barriers.ts). */
+  falls: { s: number; top: number; foot: number; barrier?: BarrierStation }[];
+  /** The weirs, dams and lock gates across the course, in order. */
+  barriers: BarrierStation[];
 }
 
 interface TerrainBody {
@@ -1511,6 +1558,13 @@ function densify(ring: readonly Vec2[], stepM: number) {
   return out;
 }
 
+/** The first of the evenly spaced stations `s` at or past `at`. */
+function indexAt(s: readonly number[], at: number) {
+  const step = s.at(-1)! / Math.max(1, s.length - 1);
+  if (!step) return at <= 0 ? 0 : s.length;
+  return Math.max(0, Math.min(s.length, Math.ceil(at / step - 1e-9)));
+}
+
 /** The level of a course's drawn profile at station `s` (at a fall, the pool below it). */
 function knotLevel(knots: readonly { s: number; y: number }[], s: number) {
   let lo = 0,
@@ -1562,9 +1616,13 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     return -1;
   };
 
-  // The courses, sampled and turned downhill.
+  // The courses, sampled and turned downhill; the caps from each sample's own ground and from the
+  // shore, apart until the barriers have been placed.
+  // A beaver dam steps no water (water-barriers.ts `woodDam`).
+  const barriers = barriersOf(features).filter((b) => !woodDam(b));
   const courses: Course[] = [];
   const caps: number[][] = [];
+  const shores: number[][] = [];
   for (const f of features) {
     if (f.kind !== 'line' || f.class !== 'waterway' || f.line.length < 2) continue;
     const sample = (line: Vec2[]) => {
@@ -1604,6 +1662,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
         (p, i) => ground(p) - bodies[at[i]! >= 0 ? at[i]! : [...inBodies][0]!]!.depthM,
       ),
     );
+    shores.push(sampled.points.map(() => Infinity));
     courses.push({
       line: sampled.line,
       cum: sampled.cum,
@@ -1614,6 +1673,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       smooth: [],
       knots: [],
       falls: [],
+      barriers: barrierStations(sampled.line, sampled.cum, barriers),
     });
   }
 
@@ -1662,6 +1722,18 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     }
     return best;
   };
+  /** Near a barrier, a point's station on its own side of the barrier's line, whatever station it
+   * projects to (a skewed weir). */
+  const sided = (c: number, s: number, p: Vec2) => {
+    for (const b of courses[c]!.barriers) {
+      if (s < b.s - b.up || s > b.s + b.down) continue;
+      const d = b.side(p);
+      if (d === undefined || Math.abs(d) > Math.max(b.up, b.down)) continue;
+      if (d < 0 && s >= b.s) return b.s - 1e-6;
+      if (d >= 0 && s < b.s) return b.s;
+    }
+    return s;
+  };
   const sampleOf = (c: number, s: number) =>
     Math.max(
       0,
@@ -1680,8 +1752,8 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
         else {
           const near = nearest(b, q);
           if (!near) continue;
-          const i = sampleOf(near.course, near.s);
-          caps[near.course]![i] = Math.min(caps[near.course]![i]!, cap);
+          const i = sampleOf(near.course, sided(near.course, near.s, q));
+          shores[near.course]![i] = Math.min(shores[near.course]![i]!, cap);
         }
       }
   });
@@ -1709,7 +1781,50 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     };
     return courses.map((_, c) => run(c));
   };
+  // Each sample's cap is the lower of its own ground's and its shore's, but at a barrier: in the
+  // window above it the shore's alone (the DEM smears the step over the water upstream), a sample
+  // with no shore point taking the window's first cap; in the window below it the window's lowest.
+  // So the running minimum steps at the barrier.
+  courses.forEach((course, c) => {
+    const own = caps[c]!,
+      shore = shores[c]!;
+    for (let i = 0; i < own.length; i++) own[i] = Math.min(own[i]!, shore[i]!);
+    for (const b of course.barriers) {
+      const i0 = indexAt(course.s, b.s - b.up),
+        ib = indexAt(course.s, b.s),
+        i1 = indexAt(course.s, b.s + b.down + 1e-6) - 1;
+      const first = own[i0]!;
+      for (let i = i0; i < ib; i++) own[i] = Number.isFinite(shore[i]!) ? shore[i]! : first;
+      let low = Infinity;
+      for (let i = ib; i <= i1; i++) low = Math.min(low, own[i]!);
+      for (let i = ib; i <= i1; i++) own[i] = low;
+    }
+  });
   let smooth = flow(caps);
+  // Each barrier's least drop (a weir's height, else 0.4 m): where the water steps less, the
+  // window below it is lowered, never the water above it raised.
+  for (let pass = 0; pass < 3; pass++) {
+    let lowered = false;
+    courses.forEach((course, k) => {
+      for (const b of course.barriers) {
+        const ib = indexAt(course.s, b.s);
+        if (!b.leastDrop || ib === 0 || ib >= course.s.length) continue;
+        // No more than the body is deep.
+        const body = bodies[bodyAt(course.points[ib]!)];
+        const least = Math.min(b.leastDrop, body ? body.depthM : b.leastDrop);
+        const top = smooth[k]![ib - 1]!;
+        if (top - smooth[k]![ib]! >= least - 1e-6) continue;
+        const i1 = Math.max(ib, indexAt(course.s, b.s + b.down + 1e-6) - 1);
+        for (let i = ib; i <= i1; i++)
+          if (caps[k]![i]! > top - least) {
+            caps[k]![i] = top - least;
+            lowered = true;
+          }
+      }
+    });
+    if (!lowered) break;
+    smooth = flow(caps);
+  }
 
   // Still water in a flowing body: the lowest level its courses reach in it, flattened.
   const stillAreas = features.filter(
@@ -1745,13 +1860,30 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       for (const [k, i] of hits) pool.level = Math.min(pool.level, smooth[k]![i]!);
   }
 
-  // Falls and pools.
+  // Falls and pools: a fall at every barrier the water steps down at (`BARRIER_FALL_M` or more),
+  // and between them, each steep stretch.
   courses.forEach((c, k) => {
     const level = (c.smooth = smooth[k]!);
     const knots = [{ s: c.s[0]!, y: level[0]! }];
+    const stops = c.barriers
+      .map((b) => ({ b, i: indexAt(c.s, b.s) }))
+      .filter(({ i }) => i > 0 && i < c.s.length);
+    let next = 0;
     for (let i = 0; i < c.s.length - 1;) {
+      while (stops[next] && stops[next]!.i <= i) next++;
+      const stop = stops[next];
+      if (stop && stop.i === i + 1) {
+        const top = level[i]!,
+          foot = level[i + 1]!;
+        knots.push({ s: stop.b.s, y: top }, { s: stop.b.s, y: foot }, { s: c.s[i + 1]!, y: foot });
+        if (top - foot >= BARRIER_FALL_M) c.falls.push({ s: stop.b.s, top, foot, barrier: stop.b });
+        i++;
+        continue;
+      }
+      // A generic fall's pool does not reach over a barrier.
+      const limit = stop ? stop.i - 1 : c.s.length - 1;
       let j = i + 1;
-      while (j < c.s.length - 1 && c.s[j]! - c.s[i]! < POOL_M) j++;
+      while (j < limit && c.s[j]! - c.s[i]! < POOL_M) j++;
       if (level[i]! - level[j]! >= FALL_M) {
         knots.push({ s: c.s[i]!, y: level[j]! }, { s: c.s[j]!, y: level[j]! });
         c.falls.push({ s: c.s[i]!, top: level[i]!, foot: level[j]! });
@@ -1770,13 +1902,16 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     if (pool) return { level: pool.level };
     const near = nearest(b, p);
     if (!near) return { level: body.level };
-    return { level: knotLevel(courses[near.course]!.knots, near.s), ...near };
+    const s = sided(near.course, near.s, p);
+    return { level: knotLevel(courses[near.course]!.knots, s), course: near.course, s };
   };
   return {
     bodies,
     courses,
     bodyAt,
     at,
+    /** The weirs, dams and lock gates, each as one line. */
+    barriers: barriers.map((b) => ({ kind: b.kind, line: b.pieces.flat() })),
     /** The water's level at a point, or undefined on land. */
     levelAt: (p: Vec2) => {
       const b = bodyAt(p);
@@ -1956,6 +2091,7 @@ function terrainSurfaces(
       if (point.course === undefined) return 0;
       let w = 0;
       for (const f of model.courses[point.course]!.falls) {
+        if (f.barrier && f.barrier.barrier.kind !== 'weir') continue;
         const d = point.s! - f.s;
         if (d >= 0 && d < FOAM_M)
           w = Math.max(w, (1 - d / FOAM_M) * Math.min(1, (f.top - f.foot) / 2));
@@ -1993,6 +2129,49 @@ function terrainSurfaces(
       if (!point) known.set(key, (point = { p, ...model.at(b, p) }));
       return point;
     };
+    /** A barrier's line a triangle's points lie either side of, where their levels differ, with
+     * the points' signed distances from it. */
+    const barrierAcross = (points: readonly SurfacePoint[]) => {
+      const heights = points.map((q) => q.level);
+      if (Math.max(...heights) - Math.min(...heights) < BARRIER_FALL_M) return undefined;
+      for (const barrier of model.barriers) {
+        const d = points.map((q) => signedDistance(barrier.line, q.p));
+        if (d.some((v) => v === undefined || Math.abs(v) > STEP_REACH_M)) continue;
+        if (d.every((v) => v! < 0) || d.every((v) => v! >= 0)) continue;
+        return { kind: barrier.kind, d: d as number[] };
+      }
+      return undefined;
+    };
+    /** Falling water between `e0` and `e1`, from `top` to `foot` at each, in streaks across the
+     * stream, darker and lighter, all white at the foot. */
+    const sheet = (
+      e0: Vec2,
+      e1: Vec2,
+      top: [number, number],
+      foot: [number, number],
+      seed: number,
+    ) => {
+      const columns = Math.max(1, Math.round(Math.hypot(e1.x - e0.x, e1.y - e0.y) / STREAK_M));
+      for (let k = 0; k < columns; k++) {
+        const at = (u: number) => ({
+          x: e0.x + ((e1.x - e0.x) * u) / columns,
+          y: e0.y + ((e1.y - e0.y) * u) / columns,
+          top: top[0] + ((top[1] - top[0]) * u) / columns,
+          foot: foot[0] + ((foot[1] - foot[0]) * u) / columns,
+        });
+        const a = at(k),
+          q = at(k + 1);
+        const tone = (k + seed) % 2 ? lip : streak;
+        const corners: Corner[] = [
+          [a.x, a.top, a.y],
+          [q.x, q.top, q.y],
+          [q.x, q.foot, q.y],
+          [a.x, a.foot, a.y],
+        ];
+        triangle([corners[0]!, corners[1]!, corners[2]!], [tone, tone, white], undefined, true);
+        triangle([corners[0]!, corners[2]!, corners[3]!], [tone, white, white], undefined, true);
+      }
+    };
     /** The fall a triangle's points straddle on one course, if any. */
     const fallIn = (points: readonly SurfacePoint[]) => {
       const course = points[0]!.course;
@@ -2016,7 +2195,13 @@ function terrainSurfaces(
           const q = points[(i + 1) % 3]!;
           (a.s! < fall.s ? above : below).push(a);
           if (a.s! < fall.s !== q.s! < fall.s) {
-            const k = (fall.s - a.s!) / (q.s! - a.s!);
+            // Along a barrier's line where both ends tell its sides apart, else at the station.
+            const da = fall.barrier?.side(a.p),
+              dq = fall.barrier?.side(q.p);
+            const k =
+              da !== undefined && dq !== undefined && da < 0 !== dq < 0
+                ? da / (da - dq)
+                : (fall.s - a.s!) / (q.s! - a.s!);
             const p = { x: a.p.x + (q.p.x - a.p.x) * k, y: a.p.y + (q.p.y - a.p.y) * k };
             edge.push(p);
             above.push({ p, level: knotLevel(knots, fall.s - 1e-6), course, s: fall.s - 1e-6 });
@@ -2025,29 +2210,44 @@ function terrainSurfaces(
         });
         for (const part of [above, below])
           for (let k = 1; k + 1 < part.length; k++) lay([part[0]!, part[k]!, part[k + 1]!]);
+        falls++;
+        // A dam or a lock gate fills the step itself (waterworks.ts): no falling water.
+        if (fall.barrier && fall.barrier.barrier.kind !== 'weir') continue;
         const [e0, e1] = edge as [Vec2, Vec2];
         const top = knotLevel(knots, fall.s - 1e-6),
           foot = knotLevel(knots, fall.s);
-        // In streaks across the stream, darker and lighter, all white at the foot.
-        const columns = Math.max(1, Math.round(Math.hypot(e1.x - e0.x, e1.y - e0.y) / STREAK_M));
-        for (let k = 0; k < columns; k++) {
-          const at = (u: number) => ({
-            x: e0.x + ((e1.x - e0.x) * u) / columns,
-            y: e0.y + ((e1.y - e0.y) * u) / columns,
-          });
-          const a = at(k),
-            q = at(k + 1);
-          const tone = (k + Math.round(fall.s)) % 2 ? lip : streak;
-          const sheet: Corner[] = [
-            [a.x, top, a.y],
-            [q.x, top, q.y],
-            [q.x, foot, q.y],
-            [a.x, foot, a.y],
-          ];
-          triangle([sheet[0]!, sheet[1]!, sheet[2]!], [tone, tone, white], undefined, true);
-          triangle([sheet[0]!, sheet[2]!, sheet[3]!], [tone, white, white], undefined, true);
+        sheet(e0, e1, [top, top], [foot, foot], Math.round(fall.s));
+        continue;
+      }
+      // Where a triangle's points lie on two courses either side of a barrier (a weir's bay by a
+      // lock's canal), it is cut along the barrier's line too, each side at its own points' levels.
+      const across = barrierAcross(points);
+      if (across) {
+        const sides = [[], []] as [SurfacePoint[], SurfacePoint[]];
+        const edge: { p: Vec2; levels: [number, number] }[] = [];
+        points.forEach((a, i) => {
+          const q = points[(i + 1) % 3]!;
+          const da = across.d[i]!,
+            dq = across.d[(i + 1) % 3]!;
+          sides[da < 0 ? 0 : 1].push(a);
+          if (da < 0 !== dq < 0) {
+            const k = da / (da - dq);
+            const p = { x: a.p.x + (q.p.x - a.p.x) * k, y: a.p.y + (q.p.y - a.p.y) * k };
+            const [one, other] = da < 0 ? [a, q] : [q, a];
+            sides[0].push({ ...one, p });
+            sides[1].push({ ...other, p });
+            edge.push({ p, levels: [one.level, other.level] });
+          }
+        });
+        for (const part of sides)
+          for (let k = 1; k + 1 < part.length; k++) lay([part[0]!, part[k]!, part[k + 1]!]);
+        if (across.kind === 'weir') {
+          const [e0, e1] = edge as [(typeof edge)[number], (typeof edge)[number]];
+          const tops = [e0, e1].map((e) => Math.max(...e.levels)) as [number, number],
+            feet = [e0, e1].map((e) => Math.min(...e.levels)) as [number, number];
+          if (Math.max(tops[0] - feet[0], tops[1] - feet[1]) > 0.05)
+            sheet(e0.p, e1.p, tops, feet, Math.round(e0.p.x + e0.p.y));
         }
-        falls++;
         continue;
       }
       const heights = points.map((q) => q.level);
