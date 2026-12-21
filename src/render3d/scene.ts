@@ -2777,7 +2777,7 @@ export class Scene3D {
     shadow.updateProjectionMatrix();
     this.vegetation?.update(distance);
     this.styleExtras?.groves?.vegetation.update(distance);
-    this.power?.setCamera(this.camera.position);
+    this.power?.setCamera(this.camera.position, this.visual.allWhite);
     this.catenary?.setZoom(
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance),
     );

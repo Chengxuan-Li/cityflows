@@ -3,6 +3,7 @@ import type { Vec2 } from '../geo/vec2';
 import { powerLayout, type PowerSupport } from '../render/power-layout';
 import type { ContextFeature } from '../schema';
 import { supportGeometry } from './power-towers';
+import { buildWires } from './power-wires';
 
 // Power lines in 3D: their supports, one instanced mesh per model and distance (power-towers.ts),
 // laid out by power-layout.ts. A function of the features, the ground and nothing else, so a tile
@@ -26,8 +27,9 @@ export interface PowerMeshes {
   group: Group;
   counts: { supports: number; implied: number; spans: number; wires: number; templates: number };
   /** Sorts the supports into their near and far models for a camera at `camera` (three.js
-   * coordinates); cheap unless the camera has moved `recountM`. */
-  setCamera(camera: Vector3): void;
+   * coordinates); cheap unless the camera has moved `recountM`. `white`: the wires in the white
+   * model's lighter grey. */
+  setCamera(camera: Vector3, white?: boolean): void;
 }
 
 interface Template {
@@ -79,6 +81,8 @@ export function buildPower(
     }
     templates.push({ supports, near, far });
   }
+  const wires = layout.wires.length ? buildWires(layout.wires) : undefined;
+  if (wires) group.add(wires.mesh);
   const matrices = new Map<PowerSupport, Matrix4>();
   for (const s of layout.supports) matrices.set(s, supportMatrix(s));
   const place = (camera?: Vec2) => {
@@ -110,7 +114,8 @@ export function buildPower(
       wires: layout.wires.length,
       templates: templates.length,
     },
-    setCamera(camera) {
+    setCamera(camera, white = false) {
+      wires?.setWhite(white);
       const at = { x: camera.x, y: camera.z };
       if (last && Math.hypot(at.x - last.x, at.y - last.y) < recountM) return;
       last = at;

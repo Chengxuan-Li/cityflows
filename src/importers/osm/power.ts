@@ -45,6 +45,8 @@ function total(value: string | undefined): number | undefined {
   const list = numbers(value).filter(Number.isInteger);
   return list.length ? list.reduce((sum, n) => sum + n, 0) : undefined;
 }
+const atMost = (n: number | undefined, max: number) =>
+  n !== undefined && n <= max ? n : undefined;
 /** The largest bundle in a `;` list of `wires` values. */
 function bundleOf(value: string | undefined): number | undefined {
   const list = (value ?? '')
@@ -89,8 +91,9 @@ export function importPower(
     if (!keptLine(tag)) continue;
     for (const id of way.nd) supportIds.add(id);
     const kv = voltageKv(tag.voltage),
-      cables = total(tag.cables),
-      circuits = total(tag.circuits),
+      // A conductor count past any real line is a mistyped tag: dropped, the line kept.
+      cables = atMost(total(tag.cables), 24),
+      circuits = atMost(total(tag.circuits), 12),
       bundle = bundleOf(tag.wires);
     let run: Vec2[] = [];
     const flush = () => {

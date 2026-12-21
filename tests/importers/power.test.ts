@@ -122,6 +122,16 @@ test('substations: a yard is land use with its voltage, kiosk buildings stay bui
   expect(buildings.length).toBe(kiosks.length);
 });
 
+test('a mistyped conductor count is dropped, the line kept', () => {
+  const { features, positions } = read(
+    withTags(karben, 129640792, { cables: '4000', circuits: '2;400' }),
+  );
+  const [ltg] = linesOf(features, positions, 129640792);
+  expect(ltg).toMatchObject({ voltageKv: 380, bundle: 4 });
+  expect(ltg!.cables).toBeUndefined();
+  expect(ltg!.circuits).toBeUndefined();
+});
+
 test('an underground line is left out, and a line cut by tight bounds ends on the boundary', () => {
   const underground = read(withTags(karben, 129640792, { location: 'underground' }));
   expect(lines(underground.features)).toHaveLength(15);

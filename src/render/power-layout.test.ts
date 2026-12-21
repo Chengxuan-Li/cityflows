@@ -152,3 +152,20 @@ test('two ways over one pair of supports are one set of conductors', () => {
   expect(layout.wires.filter((w) => w.kind !== 'earth')).toHaveLength(12 * 4);
   expect(layout.wires.filter((w) => w.kind === 'earth')).toHaveLength(1);
 });
+
+test('an absurd conductor count from the map is clamped', () => {
+  const run = [
+    { x: 0, y: 0 },
+    { x: 350, y: 0 },
+  ];
+  const layout = powerLayout(
+    [
+      line(run, { voltageKv: 380, cables: 4000, bundle: 4 }),
+      line(run, { voltageKv: 380, cables: 4000 }),
+      ...run.map((p) => tower(p)),
+    ],
+    flat,
+  );
+  expect(layout.supports.every((s) => s.slots.length <= 24)).toBe(true);
+  expect(layout.wires.filter((w) => w.kind !== 'earth').length).toBeLessThanOrEqual(24 * 4);
+});

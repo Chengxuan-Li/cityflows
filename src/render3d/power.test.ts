@@ -1,7 +1,8 @@
-import { InstancedMesh, Vector3 } from 'three';
+import { InstancedBufferGeometry, InstancedMesh, Mesh, Vector3 } from 'three';
 import { expect, test } from 'vitest';
 import type { ContextFeature } from '../schema';
 import { buildPower, farSupportM } from './power';
+import { wireAlpha } from './power-wires';
 
 const run = [0, 350, 700].map((x) => ({ x, y: 0 }));
 const features: ContextFeature[] = [
@@ -40,4 +41,13 @@ test('a three-tower line: one model near and far, every tower once', () => {
 
 test('no power line, nothing built', () => {
   expect(buildPower([], () => 0)).toBeUndefined();
+});
+
+test('one wire mesh, an instance a wire; a wire under 1.2 px fades by the ratio', () => {
+  const power = buildPower(features, () => 0)!;
+  const wires = power.group.getObjectByName('power wires') as Mesh<InstancedBufferGeometry>;
+  expect(wires.geometry.instanceCount).toBe(power.counts.wires);
+  expect(wireAlpha(3)).toBe(1);
+  expect(wireAlpha(1.2)).toBe(1);
+  expect(wireAlpha(0.3)).toBeCloseTo(0.25, 6);
 });

@@ -87,9 +87,12 @@ const poleM = 12,
 const portalPhaseM = [6, 5, 3.5, 1.5];
 const crossarmM = 1.6;
 
-/** A line's conductors when untagged. */
+/** The most conductors a span set or a support carries: map data beyond it (a mistyped
+ * `cables`, a summed list) draws no more. */
+export const maxCables = 24;
+/** A line's conductors, the default when untagged. */
 export function defaultCables(f: { voltageKv?: number; sub?: string; cables?: number }) {
-  return f.cables ?? (f.sub === 'minor_line' ? 4 : kvOf(f) >= 110 ? 6 : 3);
+  return Math.min(maxCables, f.cables ?? (f.sub === 'minor_line' ? 4 : kvOf(f) >= 110 ? 6 : 3));
 }
 
 /** The arms of a tower's `design` (lowercased, `;` from top to bottom) carrying `cables`. Without
@@ -239,9 +242,9 @@ export function powerLayout(
       const id = ends.join('|');
       const set = sets.get(id);
       const cables = defaultCables(line),
-        bundle = line.bundle ?? 1;
+        bundle = Math.min(8, line.bundle ?? 1);
       if (set) {
-        set.cables += cables;
+        set.cables = Math.min(maxCables, set.cables + cables);
         set.kv = Math.max(set.kv, kv);
         set.bundle = Math.max(set.bundle, bundle);
         set.minor &&= minor;
@@ -286,7 +289,7 @@ export function powerLayout(
       if ((other.x - v.pos.x) * dir.x + (other.y - v.pos.y) * dir.y >= 0) ahead += s.cables;
       else behind += s.cables;
     }
-    const cables = Math.max(ahead, behind, 1);
+    const cables = Math.min(maxCables, Math.max(ahead, behind, 1));
     supports.set(key, support(v.pos, dir, point, v.minor, kv, cables, groundAt));
   }
   // Each support's slots are dealt out to its span sets, the most cables first, so two sets on
@@ -343,7 +346,7 @@ export function powerLayout(
     const offsets = bundleOffsets(set.bundle);
     // This set's slots at each end, matched left to right (then low to high) across the span,
     // so its wires do not cross where the two ends' arms differ (a tower into a portal).
-    const n = Math.min(set.cables, A.slots.length - A.first, B.slots.length - B.first);
+    const n = Math.min(maxCables, set.cables, A.slots.length - A.first, B.slots.length - B.first);
     const order = (slots: readonly Slot[], first: number) =>
       slots.slice(first, first + Math.max(0, n)).sort((u, w) => u.lateral - w.lateral || u.z - w.z);
     const from = order(A.slots, A.first),
