@@ -27,6 +27,9 @@ test.each<[OsmTags, string | undefined]>([
   [{ ...generator, location: 'overhead' }, undefined],
   [{ ...generator, 'generator:place': 'roof' }, undefined],
   [{ ...generator, building: 'yes' }, undefined],
+  [{ ...generator, amenity: 'parking' }, undefined],
+  [{ ...generator, parking: 'surface' }, undefined],
+  [{ ...park, amenity: 'parking' }, undefined],
   [{ power: 'generator', 'generator:source': 'wind' }, undefined],
 ])('ground solar of %o is %s', (tag, key) => {
   expect(solarCover(tag)?.key).toBe(key);
@@ -55,10 +58,10 @@ function osm() {
     const nd = [a, node({ x: x1, y: y0 }), node({ x: x1, y: y1 }), node({ x: x0, y: y1 }), a];
     data.way.push({ id: id++, nd, tag });
   };
-  const read = () => {
+  const read = (omitLots = false) => {
     const diagnostics: Diagnostic[] = [];
     const bounds = { min: { x: -1000, y: -1000 }, max: { x: 1000, y: 1000 } };
-    const features = importContext(data, positions, bounds, diagnostics);
+    const features = importContext(data, positions, bounds, diagnostics, omitLots);
     return { features, diagnostics };
   };
   return { rect, way, read };
@@ -77,9 +80,45 @@ test('an untagged array centred on a warehouse roof is left out; one beside it s
     {
       severity: 'info',
       code: 'osm_solar_roof',
-      message: 'Left out 1 solar array on building roofs',
+      message: 'Left out 1 solar area on building roofs or over car parks',
     },
   ]);
+});
+
+test('a car park with solar tags stays a car park; an array over one is left out', () => {
+  // Tagged on the car park itself: the car park, as before ground solar.
+  let { rect, read } = osm();
+  rect(0, 0, 60, 40, { amenity: 'parking', ...generator });
+  let { features, diagnostics } = read();
+  expect(features).toMatchObject([{ kind: 'area', class: 'parking' }]);
+  expect(subs(features)).toEqual([]);
+  expect(diagnostics).toEqual([]);
+  // Mapped on its own over a car park, drawn by the context or (a surface lot) by the lots
+  // importer: a carport, left out.
+  for (const omitLots of [false, true]) {
+    ({ rect, read } = osm());
+    rect(0, 0, 60, 40, { amenity: 'parking', parking: 'surface' });
+    rect(5, 5, 55, 15, generator);
+    rect(100, 0, 140, 20, generator);
+    ({ features, diagnostics } = read(omitLots));
+    expect(subs(features)).toEqual(['solar:array']);
+    expect(diagnostics).toMatchObject([{ code: 'osm_solar_roof' }]);
+  }
+});
+
+test('a park lying within a building is a roof plant; one round its inverter house stays', () => {
+  let { rect, read } = osm();
+  rect(0, 0, 80, 50, { building: 'industrial' });
+  rect(2, 2, 78, 48, park);
+  let { features, diagnostics } = read();
+  expect(subs(features)).toEqual([]);
+  expect(diagnostics).toMatchObject([{ code: 'osm_solar_roof' }]);
+  ({ rect, read } = osm());
+  rect(0, 0, 200, 100, park);
+  rect(95, 45, 105, 55, { building: 'service' });
+  ({ features, diagnostics } = read());
+  expect(subs(features)).toEqual(['solar']);
+  expect(diagnostics).toEqual([]);
 });
 
 test("a park's mapped arrays are its panels where they cover a tenth of it, else it is filled", () => {

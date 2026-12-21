@@ -378,10 +378,15 @@ export function importContext(
         : [[outer, ...holes]];
     });
   };
+  const lots: Vec2[][] = [];
   for (const source of polygonSources(data, (tag) => areaClass(tag) !== undefined, {
     ownInners: true,
   })) {
-    if (omitLots && surfaceLot(source.tag)) continue;
+    if (omitLots && surfaceLot(source.tag)) {
+      // Ground solar: the arrays over a car park the lots importer draws are its carports.
+      lots.push(...areas(source).map((rings) => rings[0]!));
+      continue;
+    }
     for (const rings of areas(source)) {
       const tag = source.tag;
       const kind = areaClass(tag)!;
@@ -447,10 +452,12 @@ export function importContext(
   // TASK-523: the outlines by box; the smallest around a centre is the first in that order whose
   // box holds it (Lübeck's region tested every outline for each part).
   const buildingBoxes = ringBoxIndex(buildings.map(({ feature }) => feature.rings[0]!));
+  const lotBoxes = ringBoxIndex(lots);
   settleSolar(
     features,
     (p) => buildingBoxes(p, p).some((i) => pointInPolygon(p, buildings[i]!.feature.rings[0]!)),
     diagnostics,
+    (p) => lotBoxes(p, p).some((i) => pointInPolygon(p, lots[i]!)),
   );
   let orphans = 0;
   for (const source of polygonSources(data, buildingPart))
@@ -486,7 +493,7 @@ export function importContext(
   const wooded = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
-      (f.class === 'green' || f.class === 'landuse') &&
+      (f.class === 'green' || !!f.sub?.startsWith('solar')) &&
       ['wood', 'forest', 'nature_reserve', 'scrub', 'park', 'solar'].includes(
         f.sub?.split(':')[0] ?? '',
       ),
