@@ -25,7 +25,8 @@ import { buildContext } from './context';
 import { asMapped } from './mapped-source';
 import { roofRegion } from './roof-finish';
 import { liftCanopies } from './footbridges';
-import { drape, indexTerrain, terrainAreas } from './terrain';
+import { drape, drapeSteps, indexTerrain, terrainAreas } from './terrain';
+import { finish } from './steps';
 import { paintedCity } from '../render/road-paint';
 import { airsideAreas } from '../render/airside-geometry';
 import { style } from '../render/style';
@@ -254,23 +255,24 @@ export function* buildGeometryParts(
         }
   }
   yield;
-  const placeGeometry = buildPlaces(city, source, heights, palette);
+  const placeGeometry = yield* buildPlacesSteps(city, source, heights, palette);
   const { heads, supports } = signalLayout(city, heights);
   if (source.terrain)
     for (const part of [...heads, ...supports]) {
       const road = city.roads['road' in part ? part.road : city.lanes[part.lane]!.road]!;
       part.height += heights.roads[road.idx]!.crossfall?.(roadStation(road, part), part) ?? 0;
     }
-  const terrainBuffer = (
+  // TASK-588: draped a few triangles a step.
+  const terrainBuffer = function* (
     flat: Floats,
     land: Floats,
     smooth = false,
     areas?: Vec2[][],
     areaOffset = 0,
-  ) => {
+  ) {
     if (!source.terrain) return buffer(flat, smooth);
     const a = buffer(flat),
-      b = drape(buffer(land), heights.terrain, 0, true);
+      b = yield* drapeSteps(buffer(land), heights.terrain, 0, true);
     const parts = [a, b];
     if (areas) parts.push(terrainAreas(areas, heights.terrain).translate(0, areaOffset, 0));
     const result = mergeGeometries(parts)!;
@@ -282,7 +284,7 @@ export function* buildGeometryParts(
   yield;
   const context = buildMapContext(city, source, heights, omitContextGround, palette);
   yield;
-  const surfaceGeometry = terrainBuffer(surfaces, landSurfaces, true, flatAreas);
+  const surfaceGeometry = yield* terrainBuffer(surfaces, landSurfaces, true, flatAreas);
   const positions = surfaceGeometry.getAttribute('position');
   const uv = new Float32BufferAttribute(new Float32Array(positions.count * 2), 2);
   for (let i = 0; i < positions.count; i++)
@@ -291,12 +293,13 @@ export function* buildGeometryParts(
   yield;
   const markings = buildMarkings(city, asMapped(source), heights);
   yield;
+  const crossingGeometry = yield* terrainBuffer(crossings, landCrossings);
   return {
     context,
     surfaces: surfaceGeometry,
     slabs: buffer(slabs),
     markings,
-    crossings: terrainBuffer(crossings, landCrossings),
+    crossings: crossingGeometry,
     places: placeGeometry,
     airside: source.airport ? buildAirside(source, heights) : undefined,
     piers,
@@ -311,6 +314,16 @@ type Heights = ReturnType<typeof cityHeights>;
 /** Place tints. With `buildMapContext`, all the 3D geometry the map palette colours (TASK-166):
  * an appearance change rebuilds just these two (TASK-176). */
 export function buildPlaces(
+  city: CompiledCity,
+  source: CityGeometry,
+  heights: Heights,
+  palette: MapPalette,
+) {
+  return finish(buildPlacesSteps(city, source, heights, palette));
+}
+
+/** TASK-588: `buildPlaces`, its tints draped a few triangles a step (`buildGeometryParts`). */
+function* buildPlacesSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
@@ -337,7 +350,7 @@ export function buildPlaces(
   const geometry = buffer(places);
   geometry.setAttribute('color', new Float32BufferAttribute(colors.array(), 3));
   return source.terrain
-    ? indexTerrain(drape(geometry, heights.terrain, -0.02, false, true))
+    ? indexTerrain(yield* drapeSteps(geometry, heights.terrain, -0.02, false, true))
     : geometry;
 }
 

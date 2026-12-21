@@ -75,6 +75,27 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
     if (tooltip) tooltip.hidden = true;
   }
 
+  /** TASK-585: what the LiDAR view drew, a few times a second; a survey placed for another city
+   * is let go. */
+  function lidarReadout(session: Session, three: Scene3D | undefined, now: number, alone = false) {
+    const lidar = useLidar.getState();
+    const origin = session.project.city.geo?.origin;
+    if (
+      lidar.cloud &&
+      (lidar.cloud.origin.lon !== origin?.lon || lidar.cloud.origin.lat !== origin?.lat)
+    )
+      useLidar.setState({ cloud: null, stats: null });
+    const lidarStats = lidar.cloud && three ? three.lidarStats() : null;
+    if (now - lidarAt > 250 || !lidarStats !== !lidar.stats) {
+      lidarAt = now;
+      // Drawn alone, the frames are the 2D view's: no frame time is read out.
+      useLidar.setState({
+        stats: lidarStats && { ...lidarStats, frameMs: alone ? NaN : frameMs, fps },
+      });
+    }
+    return lidarStats;
+  }
+
   return {
     /** The settings in force for the view: null with developer tools off. */
     settings(view3D: boolean) {
@@ -160,20 +181,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
         },
         projector,
       );
-      // TASK-585: what the LiDAR view drew, a few times a second; a survey placed for another
-      // city is let go.
-      const lidar = useLidar.getState();
-      const origin = session.project.city.geo?.origin;
-      if (
-        lidar.cloud &&
-        (lidar.cloud.origin.lon !== origin?.lon || lidar.cloud.origin.lat !== origin?.lat)
-      )
-        useLidar.setState({ cloud: null, stats: null });
-      const lidarStats = lidar.cloud && view3D && three ? three.lidarStats() : null;
-      if (now - lidarAt > 250 || !lidarStats !== !lidar.stats) {
-        lidarAt = now;
-        useLidar.setState({ stats: lidarStats && { ...lidarStats, frameMs, fps } });
-      }
+      const lidarStats = lidarReadout(session, view3D ? three : undefined, now);
       report({
         ...debugDataset(settings)!,
         ...(lidarStats && { debugLidar: JSON.stringify(lidarStats) }),
@@ -190,6 +198,25 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
       if (hovered !== target.label) tooltip.textContent = hovered = target.label;
       tooltip.hidden = false;
       tooltip.style.translate = `${pointer!.x + 12}px ${pointer!.y + 14}px`;
+    },
+    /** TASK-588: until the 3D view shows its city (the map still drawn, the city built), the
+     * LiDAR view's points alone on its canvas, and their readout; the 2D view's overlays are
+     * hidden with its canvas. Whether any are drawn. */
+    drawLidarAlone(three: Scene3D, session: Session) {
+      overlays?.clear();
+      hideTooltip();
+      const settings = this.settings(true);
+      three.setLidar(
+        useLidar.getState().cloud,
+        settings?.lidar ?? null,
+        settings && debugPalette(),
+        false,
+      );
+      three.drawLidarAlone();
+      const stats = settings && lidarReadout(session, three, performance.now(), true);
+      if (stats) canvas3D.dataset.debugLidar = JSON.stringify(stats);
+      else delete canvas3D.dataset.debugLidar;
+      return !!stats;
     },
     destroy() {
       for (const surface of [canvas2D, canvas3D]) {

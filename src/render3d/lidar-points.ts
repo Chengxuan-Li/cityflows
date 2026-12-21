@@ -130,11 +130,15 @@ export interface LidarCloud {
   /** x east, elevation, y south (three's axes), by tile, then class group, shuffled within. */
   position: Float32Array;
   code: Uint8Array;
+  /** Each point's height above the survey's own ground (`aboveSurveyGround`), metres. */
+  above: Float32Array;
   tiles: LidarTile[];
   files: { name: string; points: number; kept: number }[];
   /** How long the reader took, ms. */
   readMs: number;
 }
+
+const tileKey = (tx: number, ty: number) => (ty + 2 ** 20) * 2 ** 21 + (tx + 2 ** 20);
 
 /** The points binned into tiles, ordered by tile (row by row), then class group, each run shuffled
  * (seeded) so that any prefix is an even sample of it. */
@@ -154,7 +158,7 @@ export function tileCloud(
     for (let i = 0; i < part.count; i++, k++) {
       const tx = Math.floor(part.x[i]! / tileM),
         ty = Math.floor(part.y[i]! / tileM);
-      const key = (ty + 2 ** 20) * 2 ** 21 + (tx + 2 ** 20);
+      const key = tileKey(tx, ty);
       keys[k] = key;
       if (!found.has(key)) found.set(key, { tx, ty });
     }
@@ -207,7 +211,82 @@ export function tileCloud(
         code[i] = code[j]!;
         code[j] = v;
       }
-  return { origin, count, tileM, position, code, tiles, files, readMs };
+  const above = aboveSurveyGround(position, code);
+  return { origin, count, tileM, position, code, above, tiles, files, readMs };
+}
+
+/**
+ * TASK-588: each point's height above the survey's own ground, the height colour until the
+ * drawn ground is there: the lowest ground point in its cell (4 m, coarser over a frame of more
+ * than four million such cells), an empty cell taking the nearest cell's (two raster sweeps);
+ * with no ground point at all, the lowest point.
+ */
+export function aboveSurveyGround(position: Float32Array, code: Uint8Array) {
+  const count = code.length;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity,
+    lowest = Infinity;
+  for (let i = 0; i < count; i++) {
+    const x = position[i * 3]!,
+      y = position[i * 3 + 2]!;
+    if (x < minX) minX = x;
+    if (x > maxX) maxX = x;
+    if (y < minY) minY = y;
+    if (y > maxY) maxY = y;
+    if (position[i * 3 + 1]! < lowest) lowest = position[i * 3 + 1]!;
+  }
+  const cellM = Math.max(4, Math.sqrt(((maxX - minX) * (maxY - minY)) / 4e6));
+  const cols = Math.floor((maxX - minX) / cellM) + 1,
+    rows = Math.floor((maxY - minY) / cellM) + 1;
+  const cellOf = (i: number) =>
+    Math.floor((position[i * 3 + 2]! - minY) / cellM) * cols +
+    Math.floor((position[i * 3]! - minX) / cellM);
+  const ground = new Float32Array(cols * rows).fill(Infinity);
+  for (let i = 0; i < count; i++)
+    if ((code[i]! & 7) === 0) {
+      const c = cellOf(i);
+      ground[c] = Math.min(ground[c]!, position[i * 3 + 1]!);
+    }
+  // The nearest cell with ground, by cell, propagated from the neighbours already swept.
+  const from = new Int32Array(cols * rows).fill(-1);
+  for (let c = 0; c < from.length; c++) if (ground[c] !== Infinity) from[c] = c;
+  const distance = (c: number, s: number) => {
+    const dx = (c % cols) - (s % cols),
+      dy = Math.floor(c / cols) - Math.floor(s / cols);
+    return dx * dx + dy * dy;
+  };
+  const take = (c: number, n: number) => {
+    const s = from[n]!;
+    if (s >= 0 && (from[c]! < 0 || distance(c, s) < distance(c, from[c]!))) from[c] = s;
+  };
+  for (let row = 0; row < rows; row++)
+    for (let col = 0; col < cols; col++) {
+      const c = row * cols + col;
+      if (col > 0) take(c, c - 1);
+      if (row > 0) {
+        take(c, c - cols);
+        if (col > 0) take(c, c - cols - 1);
+        if (col < cols - 1) take(c, c - cols + 1);
+      }
+    }
+  for (let row = rows - 1; row >= 0; row--)
+    for (let col = cols - 1; col >= 0; col--) {
+      const c = row * cols + col;
+      if (col < cols - 1) take(c, c + 1);
+      if (row < rows - 1) {
+        take(c, c + cols);
+        if (col < cols - 1) take(c, c + cols + 1);
+        if (col > 0) take(c, c + cols - 1);
+      }
+    }
+  const above = new Float32Array(count);
+  for (let i = 0; i < count; i++) {
+    const s = from[cellOf(i)]!;
+    above[i] = position[i * 3 + 1]! - (s >= 0 ? ground[s]! : lowest);
+  }
+  return above;
 }
 
 /**
@@ -278,6 +357,9 @@ export interface LidarStats {
   offsetM: number;
   /** The survey's ground points above the drawn ground, median, metres; null without any. */
   groundM: number | null;
+  /** TASK-588: what the heights are measured from: the survey's own ground until the drawn
+   * ground is there, then (`fitting` while the points are being set against it) the drawn ground. */
+  ground: 'survey' | 'fitting' | 'drawn';
 }
 
 const median = (values: Float64Array) => {
@@ -338,53 +420,52 @@ void main() {
 const rgb = (hex: number) =>
   new Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
 
-/** The points of a cloud as the view draws them, over the finished frame. */
+/** Points of each tile's ground run measured for the offset and the ground check: an even sample. */
+const GROUND_SAMPLE = 4000;
+
+/** The points of a cloud as the view draws them, over the finished frame. Drawn at the survey's
+ * own elevations as soon as they are tiled, coloured by height over the survey's own ground;
+ * `fitGround` then sets them against the drawn ground, a slice a frame (TASK-588). */
 export class LidarPoints {
   /** Drawn on its own after the scene, so the drawn styles' frame passes leave the points alone. */
   readonly scene = new Scene();
-  readonly offsetM: number;
-  readonly groundM: number | null;
+  offsetM = 0;
+  groundM: number | null = null;
   /** The survey's point spacing, metres: a tile's area over its points, the median tile's. */
   readonly spacingM: number;
   drawn = 0;
+  private ground: LidarStats['ground'] = 'survey';
+  /** The drawn ground being fitted to, and the next point to set against it. */
+  private fit: { ground: LidarGround; next: number } | undefined;
+  /** The survey's ground elevation, median, metres (from an even sample). */
+  private readonly surveyGroundM: number;
+  private readonly tileAt = new Map<number, number>();
   private readonly runs: (Points | undefined)[];
   private readonly boxes: Box3[];
   private readonly counts: Uint32Array;
   private readonly distance2: Float64Array;
   private readonly geometries: BufferGeometry[] = [];
   private readonly material: ShaderMaterial;
+  private readonly above: BufferAttribute;
   private readonly frustum = new Frustum();
   private readonly matrix = new Matrix4();
   private readonly closest = new Vector3();
 
-  constructor(
-    readonly cloud: LidarCloud,
-    ground: LidarGround,
-  ) {
+  constructor(readonly cloud: LidarCloud) {
     const { position, code, tiles } = cloud;
-    // The offset and its check from the ground points, a prefix of each tile's (an even sample).
     const sample: number[] = [];
     for (const { runs } of tiles)
-      for (let i = runs[0]!; i < Math.min(runs[1]!, runs[0]! + 4000); i++) sample.push(i);
-    const rawGround = median(Float64Array.from(sample, (i) => position[i * 3 + 1]!));
-    this.offsetM = ground.terrain
-      ? 0
-      : -(Number.isFinite(rawGround) ? rawGround : median(Float64Array.from(tiles, (t) => t.zMin)));
-    const groundM = median(
-      Float64Array.from(
-        sample,
-        (i) =>
-          position[i * 3 + 1]! + this.offsetM - ground.at(position[i * 3]!, position[i * 3 + 2]!),
-      ),
-    );
-    this.groundM = Number.isFinite(groundM) ? groundM : null;
+      for (let i = runs[0]!; i < Math.min(runs[1]!, runs[0]! + 500); i++) sample.push(i);
+    const raw = median(Float64Array.from(sample, (i) => position[i * 3 + 1]!));
+    this.surveyGroundM = Number.isFinite(raw)
+      ? raw
+      : median(Float64Array.from(tiles, (t) => t.zMin));
     this.spacingM = median(
       Float64Array.from(tiles, (t) => cloud.tileM / Math.sqrt(t.runs[GROUPS]! - t.runs[0]!)),
     );
-    const above = new Float32Array(cloud.count);
-    for (let i = 0; i < cloud.count; i++)
-      above[i] =
-        position[i * 3 + 1]! + this.offsetM - ground.at(position[i * 3]!, position[i * 3 + 2]!);
+    tiles.forEach((t, k) =>
+      this.tileAt.set(tileKey(t.minX / cloud.tileM, t.minY / cloud.tileM), k),
+    );
     this.material = new ShaderMaterial({
       vertexShader,
       fragmentShader,
@@ -392,7 +473,7 @@ export class LidarPoints {
         size: { value: 2 },
         spacing: { value: this.spacingM },
         projScale: { value: 1 },
-        offset: { value: this.offsetM },
+        offset: { value: 0 },
         mode: { value: 0 },
         rampTop: { value: lidarRampTopM },
         classColours: { value: Array.from({ length: GROUPS }, () => new Vector3()) },
@@ -404,18 +485,15 @@ export class LidarPoints {
         viewport: { value: new Vector2(1, 1) },
       },
     });
+    // The view's own copy: the cloud keeps the survey's heights for a view built again.
+    this.above = new BufferAttribute(cloud.above.slice(), 1);
     const attributes = {
       position: new BufferAttribute(position, 3),
       code: new BufferAttribute(code, 1),
-      above: new BufferAttribute(above, 1),
+      above: this.above,
     };
-    this.boxes = tiles.map(
-      (t) =>
-        new Box3(
-          new Vector3(t.minX, t.zMin + this.offsetM, t.minY),
-          new Vector3(t.minX + cloud.tileM, t.zMax + this.offsetM, t.minY + cloud.tileM),
-        ),
-    );
+    this.boxes = tiles.map(() => new Box3());
+    this.placeBoxes();
     // One geometry per run, all on the same buffers (three uploads an attribute once), each with
     // its tile's sphere: three would otherwise measure every point of the buffers for each.
     this.runs = tiles.flatMap(({ runs }, t) =>
@@ -440,8 +518,75 @@ export class LidarPoints {
     this.scene.matrixWorldAutoUpdate = false;
   }
 
-  /** The level of detail and the look for this view; returns the points drawn. */
+  /** The tiles' boxes at the drawn heights. */
+  private placeBoxes() {
+    const { tiles, tileM } = this.cloud;
+    tiles.forEach((t, k) => {
+      this.boxes[k]!.min.set(t.minX, t.zMin + this.offsetM, t.minY);
+      this.boxes[k]!.max.set(t.minX + tileM, t.zMax + this.offsetM, t.minY + tileM);
+    });
+  }
+
+  /** The survey's own ground at a point (its tile's sampled ground, else the whole survey's), at
+   * the drawn heights: where to aim before the drawn ground is there. */
+  surveyGroundAt(x: number, y: number) {
+    const { tileM, tiles, position } = this.cloud;
+    const t = this.tileAt.get(tileKey(Math.floor(x / tileM), Math.floor(y / tileM)));
+    const runs = t === undefined ? undefined : tiles[t]!.runs;
+    if (!runs || runs[1] === runs[0]) return this.surveyGroundM + this.offsetM;
+    const n = Math.min(256, runs[1]! - runs[0]!);
+    const sample = Float64Array.from({ length: n }, (_, k) => position[(runs[0]! + k) * 3 + 1]!);
+    return median(sample) + this.offsetM;
+  }
+
+  /** TASK-588: sets the points against the drawn ground, a slice of them at each `update`; the
+   * colour changes once they all are. On level ground the survey is lowered to it at once. */
+  fitGround(ground: LidarGround) {
+    this.offsetM = ground.terrain ? 0 : -this.surveyGroundM;
+    this.material.uniforms.offset!.value = this.offsetM;
+    this.placeBoxes();
+    this.runs.forEach((points, r) => {
+      if (points)
+        this.boxes[Math.floor(r / GROUPS)]!.getBoundingSphere(points.geometry.boundingSphere!);
+    });
+    this.fit = { ground, next: 0 };
+    this.ground = 'fitting';
+  }
+
+  /** Whether `fitGround` is still under way: each frame should draw until it is done. */
+  get fitting() {
+    return this.ground === 'fitting';
+  }
+
+  private fitSlice(budgetMs: number) {
+    const fit = this.fit!;
+    const { position, count, tiles } = this.cloud;
+    const above = this.above.array as Float32Array;
+    const start = performance.now();
+    while (fit.next < count && performance.now() - start < budgetMs) {
+      const end = Math.min(count, fit.next + 65536);
+      for (let i = fit.next; i < end; i++)
+        above[i] =
+          position[i * 3 + 1]! +
+          this.offsetM -
+          fit.ground.at(position[i * 3]!, position[i * 3 + 2]!);
+      fit.next = end;
+    }
+    if (fit.next < count) return;
+    const sample: number[] = [];
+    for (const { runs } of tiles)
+      for (let i = runs[0]!; i < Math.min(runs[1]!, runs[0]! + GROUND_SAMPLE); i++) sample.push(i);
+    const groundM = median(Float64Array.from(sample, (i) => above[i]!));
+    this.groundM = Number.isFinite(groundM) ? groundM : null;
+    this.above.needsUpdate = true;
+    this.fit = undefined;
+    this.ground = 'drawn';
+  }
+
+  /** The level of detail and the look for this view; returns the points drawn. A part of
+   * `fitGround`'s work, if any, takes up to 8 ms of it. */
   update(camera: PerspectiveCamera, settings: LidarSettings, palette: DebugPalette) {
+    if (this.fit) this.fitSlice(8);
     this.frustum.setFromProjectionMatrix(
       this.matrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
@@ -504,6 +649,7 @@ export class LidarPoints {
       drawn: this.drawn,
       offsetM: this.offsetM,
       groundM: this.groundM,
+      ground: this.ground,
     };
   }
 

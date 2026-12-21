@@ -32,7 +32,7 @@ import { selectionAnchor } from './selection-anchor';
 import { createDebugFrame } from './debug-frame';
 import { activeDebug } from '../render/debug-settings';
 import { unusedBusStops } from '../render/bus-stops';
-import { developerTools, useDebug } from './lighting-store';
+import { developerTools, useDebug, useLidar } from './lighting-store';
 
 function snapshotForMap(
   snapshot: VehicleSnapshot,
@@ -469,8 +469,10 @@ export function MapView() {
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
   const calloutsRef = useRef<HTMLDivElement>(null);
   const parkingRef = useRef<HTMLDivElement>(null);
-  // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
-  const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
+  // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds);
+  // TASK-588: but for the LiDAR view's points, drawn alone on the 3D canvas meanwhile.
+  const pointsAlone = useLidar((state) => state.alone);
+  const mode = useAppStore((state) => (state.opening && !pointsAlone ? '2d' : state.viewMode));
   const tool = useAppStore((state) => state.tool);
 
   useEffect(() => {
@@ -906,6 +908,31 @@ export function MapView() {
         );
       }
 
+      /** TASK-588: before a session's 3D build begins (its map still drawn), the 3D canvas shows
+       * the LiDAR view's points alone, from where the 3D view will open. */
+      let lidarAimed: Session['editor'] | null = null;
+      let lidarShownAlone = false;
+      const showLidarAlone = (shown: boolean) => {
+        if (shown !== lidarShownAlone) useLidar.setState({ alone: (lidarShownAlone = shown) });
+      };
+      function lidarBefore3D() {
+        const { session, viewMode } = getState();
+        if (!session || viewMode !== '3d' || active3D || !useLidar.getState().cloud)
+          return showLidarAlone(false);
+        if (!three) {
+          if (!loading3D && failed3D !== session.editor) void load3D();
+          return showLidarAlone(false);
+        }
+        if (lidarAimed !== session.editor) {
+          lidarAimed = session.editor;
+          // Aimed as the build will aim it, which then opens on the showcase camera if any.
+          const shown = showcased;
+          if (!session.keepView) aim3D(session);
+          showcased = shown;
+        }
+        showLidarAlone(debug.drawLidarAlone(three, session));
+      }
+
       function frame(now: number) {
         animation = requestAnimationFrame(frame);
         if (!active3D) pointer.advance(now);
@@ -966,14 +993,14 @@ export function MapView() {
           const deadline = Math.max(now + 46, performance.now() + 30);
           let done = false;
           while (!done && performance.now() < deadline) done = !!build2D.parts.next().done;
-          if (!done) return;
+          if (!done) return lidarBefore3D();
           const finished = build2D;
           build2D = null;
           finished.done();
           // The next frame starts the details (or draws the session): none of them in this one.
           return;
         }
-        if (!session || busy) return;
+        if (!session || busy) return showLidarAlone(false);
         if (active3D && (shift3D.x || shift3D.y))
           three!.panScreen(three!.getView().centre, shift3D.x, shift3D.y);
         shift3D = { x: 0, y: 0 };
@@ -1309,7 +1336,10 @@ export function MapView() {
             : null;
         if (shown3D) three!.follow(followed);
         const playing = run?.status === 'playing';
-        if (shown3D || !active3D) debug.prepare(view, three, active3D);
+        // TASK-588: while a session's 3D view builds, its canvas shows the LiDAR view's points
+        // alone (the 2D view, hidden, draws as before).
+        const lidarAlone = want3D && !active3D && !!building;
+        if (!lidarAlone && (shown3D || !active3D)) debug.prepare(view, three, active3D);
         if (shown3D) three!.render(snapshotAgeS, run?.timeS ?? 0, playing, motionTimeS);
         else if (!active3D) {
           view.animateVehicles(snapshotAgeS, playing, motionTimeS);
@@ -1351,7 +1381,8 @@ export function MapView() {
               pulling = false;
             });
         }
-        if (shown3D || !active3D)
+        showLidarAlone(lidarAlone && debug.drawLidarAlone(three!, session));
+        if (!lidarAlone && (shown3D || !active3D))
           debug.draw(view, three, active3D, session, latestSnapshot, selection, now);
       }
 

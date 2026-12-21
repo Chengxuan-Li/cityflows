@@ -70,6 +70,7 @@ function LidarGroup() {
       </div>
       {!placed && <p className="muted">The city has no geographic reference.</p>}
       {loading && <p role="status">{loading}…</p>}
+      {cloud && lidar.shown && !stats && <p role="status">Uploading…</p>}
       {error && <p role="alert">{error}</p>}
       {cloud && (
         <>
@@ -147,11 +148,18 @@ function LidarGroup() {
           ))}
           {stats && (
             <p className="muted" aria-label="LiDAR readout">
-              Drawn {count(stats.drawn)} · frame {stats.frameMs.toFixed(1)} ms
+              Drawn {count(stats.drawn)}
+              {Number.isFinite(stats.frameMs) && ` · frame ${stats.frameMs.toFixed(1)} ms`}
               <br />
-              Survey heights {signed(stats.offsetM)}
-              {stats.groundM !== null &&
-                ` · its ground ${signed(stats.groundM)} from the drawn ground (median)`}
+              {stats.ground === 'survey'
+                ? "Heights over the survey's own ground; waiting for the city's 3D build"
+                : stats.ground === 'fitting'
+                  ? 'Setting the points on the drawn ground…'
+                  : `Survey heights ${signed(stats.offsetM)}${
+                      stats.groundM === null
+                        ? ''
+                        : ` · its ground ${signed(stats.groundM)} from the drawn ground (median)`
+                    }`}
             </p>
           )}
         </>

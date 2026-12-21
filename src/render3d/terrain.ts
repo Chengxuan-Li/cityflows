@@ -12,6 +12,7 @@ import { pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema/city';
 import type { Bounds } from '../render/camera';
+import { finish } from './steps';
 import { waterBodies } from './water';
 
 export interface Terrain {
@@ -637,8 +638,16 @@ export function cropRings(
   });
 }
 
-/** Excavate water and building footprints, retaining island/courtyard holes. */
-function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
+/** Triangles between the yields of a step generator here: a few milliseconds of cutting. */
+const TRIANGLES_A_STEP = 64;
+
+/** Excavate water and building footprints, retaining island/courtyard holes; TASK-588: with a
+ * yield every `TRIANGLES_A_STEP` triangles (`Scene3D.buildCity`). */
+function* cutGroundSteps(
+  geometry: BufferGeometry,
+  terrain: Terrain,
+  offset = 0,
+): Generator<undefined, BufferGeometry> {
   if (!terrain.patches.length) return geometry;
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const p = input.getAttribute('position'),
@@ -646,6 +655,7 @@ function cutGround(geometry: BufferGeometry, terrain: Terrain, offset = 0) {
   const positions = new Floats(),
     colors = new Floats();
   for (let i = 0; i < p.count; i += 3) {
+    if (i % (3 * TRIANGLES_A_STEP) === 3 * TRIANGLES_A_STEP - 3) yield;
     const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
     const nearby = nearbyPatches(terrain, ringBounds(triangle));
     let pieces = [triangle];
@@ -929,6 +939,15 @@ function insetGround(terrain: Terrain, bounds: Bounds, offset: number) {
 
 /** Shared-vertex mesh, also used for draped basemap tiles (with their UVs). */
 export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
+  return finish(groundMeshSteps(terrain, bounds, offset));
+}
+
+/** TASK-588: `groundMesh` a few triangles at a time (`Scene3D.buildCity`), the same mesh. */
+export function* groundMeshSteps(
+  terrain: Terrain,
+  bounds: Bounds,
+  offset = 0,
+): Generator<undefined, BufferGeometry> {
   const onLine = (v: number, origin: number, count: number) => {
     const n = (v - origin) / terrain.grid!.cellM;
     return n <= 0 || n >= count - 1 || Number.isInteger(n);
@@ -991,13 +1010,14 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
   geometry.setIndex(indices);
   computeVertexNormals(geometry);
   if (terrain.grid) {
-    if (!aligned) geometry = drape(geometry, terrain, offset);
+    if (!aligned) geometry = yield* drapeSteps(geometry, terrain, offset);
     else {
       if (terrain.insets) {
         geometry.dispose();
         geometry = insetGround(terrain, bounds, offset);
+        yield;
       }
-      if (terrain.patches.length) geometry = cutGround(geometry, terrain, offset);
+      if (terrain.patches.length) geometry = yield* cutGroundSteps(geometry, terrain, offset);
     }
     const p = geometry.getAttribute('position'),
       uv: number[] = [];
@@ -1038,7 +1058,9 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     geometry = cut;
   }
   if (!terrain.grid) return geometry;
+  yield;
   geometry = mergeGroundPlanes(geometry, terrain, offset);
+  yield;
   // Excavation sides belong to the ground, even when Buildings/Surroundings is hidden.
   const positionsWithBanks = Array.from(geometry.getAttribute('position').array);
   let grid = terrain.grid;
@@ -1183,6 +1205,17 @@ export function drape(
   relative = false,
   fillPatches = false,
 ) {
+  return finish(drapeSteps(geometry, terrain, offset, relative, fillPatches));
+}
+
+/** TASK-588: `drape` with a yield every `TRIANGLES_A_STEP` triangles (`Scene3D.buildCity`). */
+export function* drapeSteps(
+  geometry: BufferGeometry,
+  terrain: Terrain,
+  offset = -0.025,
+  relative = false,
+  fillPatches = false,
+): Generator<undefined, BufferGeometry> {
   // TASK-523: typed lists, outside the JS heap; a city's draped paint and place tints ran to
   // millions of vertices, and their number[] copies took the tab's heap past its limit.
   const patchPositions = new Floats(),
@@ -1192,6 +1225,7 @@ export function drape(
     const p = source.getAttribute('position'),
       colors = source.getAttribute('color');
     for (let i = 0; i < p.count; i += 3) {
+      if (i % (3 * TRIANGLES_A_STEP) === 3 * TRIANGLES_A_STEP - 3) yield;
       const triangle = [0, 1, 2].map((j) => ({ x: p.getX(i + j), y: p.getZ(i + j) }));
       if (areaD(triangle) < 0) triangle.reverse();
       const nearby = nearbyPatches(terrain, ringBounds(triangle));
@@ -1217,13 +1251,14 @@ export function drape(
     }
     if (source !== geometry) source.dispose();
   }
-  if (!relative) geometry = cutGround(geometry, terrain);
+  if (!relative) geometry = yield* cutGroundSteps(geometry, terrain);
   const input = geometry.index ? geometry.toNonIndexed() : geometry;
   const position = input.getAttribute('position');
   const values = new Floats();
   const inputColors = input.getAttribute('color'),
     colors = new Floats();
   for (let i = 0; i < position.count; i += 3) {
+    if (i % (3 * TRIANGLES_A_STEP) === 3 * TRIANGLES_A_STEP - 3) yield;
     const at = (j: number) => ({ x: position.getX(j), y: position.getZ(j) });
     const triangle = [at(i), at(i + 1), at(i + 2)];
     const [a, b, c] = triangle as [Vec2, Vec2, Vec2];

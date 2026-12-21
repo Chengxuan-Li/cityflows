@@ -26,7 +26,7 @@ self.onmessage = async ({ data }: MessageEvent<LidarRequest>) => {
     }
     post({ kind: 'progress', text: 'Tiling' });
     const cloud = tileCloud(parts, data.geo.origin, files, performance.now() - start);
-    post({ kind: 'done', cloud }, [cloud.position.buffer, cloud.code.buffer]);
+    post({ kind: 'done', cloud }, [cloud.position.buffer, cloud.code.buffer, cloud.above.buffer]);
   } catch (error) {
     post({ kind: 'error', message: error instanceof Error ? error.message : String(error) });
   }

@@ -13,6 +13,7 @@ import {
   placeLas,
   tileCloud,
   utmZone,
+  type LidarGround,
   type LidarTile,
   type PlacedPoints,
 } from '../../src/render3d/lidar-points';
@@ -212,9 +213,20 @@ describe('the drawn points', () => {
     ramp: [1, 2, 3, 4, 5],
   };
   const cloud = tileCloud([scattered(30_000, 600, 4)], ithaca.origin, []);
+  const camera = new PerspectiveCamera(45, 1.6, 1, 5000);
+  camera.position.set(0, 1200, 900);
+  camera.lookAt(0, 0, 0);
+  camera.updateMatrixWorld();
+  /** TASK-588: the points set against `ground`, a slice a frame. */
+  const fitted = (ground: LidarGround) => {
+    const view = new LidarPoints(cloud);
+    view.fitGround(ground);
+    while (view.fitting) view.update(camera, defaultLidar, palette);
+    return view;
+  };
 
   test('on terrain no offset, and the ground points measured against the drawn ground', () => {
-    const view = new LidarPoints(cloud, { at: () => 250.4, terrain: true });
+    const view = fitted({ at: () => 250.4, terrain: true });
     expect(view.offsetM).toBe(0);
     // The scattered ground lies evenly 250 to 270 m: its median is 10 m above 250.
     expect(view.groundM).toBeGreaterThan(9);
@@ -223,14 +235,10 @@ describe('the drawn points', () => {
   });
 
   test('on level ground the survey is lowered to it; a camera draws within the budget', () => {
-    const view = new LidarPoints(cloud, { at: () => 0, terrain: false });
+    const view = fitted({ at: () => 0, terrain: false });
     expect(view.offsetM).toBeGreaterThan(-261);
     expect(view.offsetM).toBeLessThan(-259);
     expect(Math.abs(view.groundM!)).toBeLessThan(0.1);
-    const camera = new PerspectiveCamera(45, 1.6, 1, 5000);
-    camera.position.set(0, 1200, 900);
-    camera.lookAt(0, 0, 0);
-    camera.updateMatrixWorld();
     const all = view.update(camera, defaultLidar, palette);
     expect(all).toBe(30_000);
     expect(view.update(camera, { ...defaultLidar, budget: 10_000 }, palette)).toBeLessThanOrEqual(

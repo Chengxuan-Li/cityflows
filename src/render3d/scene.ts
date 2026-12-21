@@ -100,7 +100,7 @@ import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh } from './terrain';
+import { clipGround, groundMeshSteps } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
@@ -391,7 +391,13 @@ export class Scene3D {
   private debugPasses: DebugPasses | undefined;
   /** TASK-585: the LiDAR view's points for the opened survey, on the terrain they were set
    * against, and how they draw (null: not drawn). */
-  private lidar: { view: LidarPoints; terrain: unknown } | undefined;
+  private lidar: LidarPoints | undefined;
+  /** TASK-588: the terrain the points were set against (`LidarPoints.fitGround`). */
+  private lidarTerrain: unknown;
+  /** TASK-588: the camera and look the points were last drawn alone with (`drawLidarAlone`). */
+  private lidarAloneKey = '';
+  /** TASK-588: whether a `buildCity` is under way: its terrain is not drawn yet. */
+  private cityBuilding = false;
   private lidarLook: { settings: LidarSettings; palette: DebugPalette } | null = null;
   private lidarKey = '';
   /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
@@ -581,6 +587,7 @@ export class Scene3D {
     )
       return;
     this.invalidate();
+    this.cityBuilding = true;
     const start = performance.now();
     this.shadowView = '';
     this.disposeContent();
@@ -1011,21 +1018,28 @@ export class Scene3D {
     const ring = renderedSource.geo?.boundary?.map(([lon, lat]) =>
       lonLatToLocal(renderedSource.geo!, { lon, lat }),
     );
+    // TASK-588: the terrain's ground a few triangles a step (the same mesh), not one long step.
+    const terrainGround = renderedSource.terrain
+      ? yield* groundMeshSteps(terrain, bounds, -0.04)
+      : undefined;
+    yield;
     this.ground = new Mesh(
-      renderedSource.terrain
+      terrainGround
         ? ring
-          ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
-          : groundMesh(terrain, bounds, -0.04)
+          ? clipGround(terrainGround, ring)
+          : terrainGround
         : ring
           ? new ShapeGeometry(new Shape(ring.map(({ x, y }) => new Vector2(x, -y))))
           : new PlaneGeometry(width, depth),
       new MeshLambertMaterial({ color: this.palette.background }),
     );
+    yield;
     this.ground.renderOrder = 2;
     setGroundTier(this.ground.material, groundTier.base);
     // TASK-488: water below the land behind its banks; on terrain it follows the ground.
     this.water = this.addWater(renderedSource, this.palette);
     this.applyWater();
+    yield;
     if (!renderedSource.terrain) {
       this.ground.rotation.x = -Math.PI / 2;
       if (ring) this.ground.position.set(0, -0.04, 0);
@@ -1082,7 +1096,10 @@ export class Scene3D {
     this.lightKey = '';
     this.applyLight();
     this.compilePending = true;
-    if (!precompile) return;
+    if (!precompile) {
+      this.cityBuilding = false;
+      return;
+    }
     let compiled = false;
     const done = () => (compiled = true);
     // The style's extras (built at the first frame otherwise) are part of what it draws.
@@ -1091,6 +1108,7 @@ export class Scene3D {
     yield;
     this.styles.compileAsync(this.scene, this.styleParts()).then(done, done);
     while (!compiled) yield;
+    this.cityBuilding = false;
   }
 
   private currentTreeLook(): TreeLook {
@@ -2924,8 +2942,10 @@ export class Scene3D {
     }
     this.compilePending = false;
     // TASK-585: the LiDAR view's level of detail for this camera, drawn over the finished frame.
-    const lidar = this.lidarLook && this.lidar?.view;
+    const lidar = this.lidarLook && this.lidar;
     lidar?.update(this.camera, this.lidarLook!.settings, this.lidarLook!.palette);
+    // TASK-588: each frame sets a slice of the points against the drawn ground until all are.
+    if (lidar && lidar.fitting) this.invalidate();
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
@@ -3411,22 +3431,29 @@ export class Scene3D {
   }
 
   /** TASK-585: the survey's points over the scene while the LiDAR view is on (`settings`), built
-   * once per survey and terrain; null `cloud` frees them. */
-  setLidar(cloud: LidarCloud | null, settings: LidarSettings | null, palette: DebugPalette | null) {
-    const terrain = this.geometry?.heights.terrain;
-    if (this.lidar && (this.lidar.view.cloud !== cloud || this.lidar.terrain !== terrain)) {
-      this.lidar.view.dispose();
-      this.lidar = undefined;
+   * once per survey and drawn as soon as it is there; null `cloud` frees them. TASK-588: once the
+   * city's build has drawn its terrain (`fit`: the city shown is the survey's), the points are set
+   * against it. */
+  setLidar(
+    cloud: LidarCloud | null,
+    settings: LidarSettings | null,
+    palette: DebugPalette | null,
+    fit = true,
+  ) {
+    if (this.lidar && this.lidar.cloud !== cloud) {
+      this.lidar.dispose();
+      this.lidar = this.lidarTerrain = undefined;
+      this.lidarAloneKey = '';
       this.invalidate();
     }
-    if (cloud && terrain && !this.lidar) {
-      this.lidar = {
-        view: new LidarPoints(cloud, {
-          at: (x, y) => terrain.surfaceAt(x, y),
-          terrain: !!terrain.grid,
-        }),
-        terrain,
-      };
+    if (cloud && !this.lidar) {
+      this.lidar = new LidarPoints(cloud);
+      this.invalidate();
+    }
+    const terrain = fit && !this.cityBuilding ? this.geometry?.heights.terrain : undefined;
+    if (this.lidar && terrain && terrain !== this.lidarTerrain) {
+      this.lidarTerrain = terrain;
+      this.lidar.fitGround({ at: (x, y) => terrain.surfaceAt(x, y), terrain: !!terrain.grid });
       this.invalidate();
     }
     const look = settings?.shown && palette ? { settings, palette } : null;
@@ -3442,7 +3469,33 @@ export class Scene3D {
 
   /** TASK-585: the LiDAR view's points loaded and last drawn, or null while none are. */
   lidarStats() {
-    return this.lidar && this.lidarLook ? this.lidar.view.stats() : null;
+    return this.lidar && this.lidarLook ? this.lidar.stats() : null;
+  }
+
+  /**
+   * TASK-588: while the city's build runs (its canvas shown, nothing of it drawn yet), the LiDAR
+   * view's points alone over the background, from the camera the build was aimed with, its
+   * target lifted to the survey's own ground there (the build sets it on the drawn ground at its
+   * end). Nothing the build makes is touched; drawn again only when the camera or the look
+   * changes.
+   */
+  drawLidarAlone() {
+    const lidar = this.lidarLook && this.lidar;
+    if (!lidar) return;
+    const target = this.controls.target;
+    const lift = lidar.surveyGroundAt(target.x, target.z) - target.y;
+    if (Math.abs(lift) > 0.01) {
+      target.y += lift;
+      this.camera.position.y += lift;
+    }
+    this.camera.updateMatrixWorld();
+    const key = `${this.lidarKey}|${this.camera.matrixWorld.elements.join()}|${this.camera.aspect}`;
+    if (key === this.lidarAloneKey) return;
+    this.lidarAloneKey = key;
+    lidar.update(this.camera, this.lidarLook!.settings, this.lidarLook!.palette);
+    this.renderer.setRenderTarget(null);
+    this.renderer.clear();
+    lidar.draw(this.renderer, this.camera, null);
   }
 
   /** TASK-400: where the debug overlays sit on this view. */
@@ -3613,7 +3666,7 @@ export class Scene3D {
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();
-    this.lidar?.view.dispose();
+    this.lidar?.dispose();
     this.sun.shadow.dispose();
     this.drain?.dispose();
     this.renderer.dispose();

@@ -175,7 +175,10 @@ export const useLidar = create<{
   loading: string | null;
   error: string | null;
   stats: (LidarStats & { frameMs: number; fps: number }) | null;
-}>(() => ({ cloud: null, loading: null, error: null, stats: null }));
+  /** TASK-588: the 3D canvas shows the points alone, before its city is drawn: shown over the
+   * map an opening shows meanwhile. */
+  alone: boolean;
+}>(() => ({ cloud: null, loading: null, error: null, stats: null, alone: false }));
 
 /** Whether developer tools are on: the Visual quality switch, or `?debug`; never on a build without
  *  them (TASK-527), whatever a preview visit stored. */
