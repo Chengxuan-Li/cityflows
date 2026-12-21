@@ -18,8 +18,9 @@ Status: plan. Nothing here is built. It follows the tiled Lübeck test
 - Elevation comes from the Copernicus DEM GLO-30 (30 m, Europe-wide), an exception to the
   OSM-only rule for terrain; its attribution is shown beside the OSM one.
 - Conditions that Lübeck never had are tested on small samples before the large geometry build.
-- The tiled mode is merged into main first, as an extra mode beside today's; airports and distant
-  stand-ins are decided after that merge.
+- Unseen conditions are tested before the merge (2026-12-21). The order is Stage 1 (foundations),
+  Stage 2 (the condition gallery), Stage 0 (the merge into main, an extra mode beside today's),
+  then the pilot. Airports and distant stand-ins are decided after the merge.
 
 ## Stage 0: the streamed mode in main
 
