@@ -683,3 +683,81 @@ test("a double track's portals are one mouth, clear of the trains and the overhe
     0,
   );
 });
+
+/** Two ground tracks `gap` m apart (centre to centre), north one's portal `shift` m further
+ * west, each descending east into its tunnel, on flat ground. */
+function besideCuttings(gap: number, shift: number) {
+  const { city } = buildCity('Beside', 1);
+  const node = (id: string, x: number, y: number): RailNode => ({
+    id,
+    pos: { x, y },
+    kind: 'plain',
+    layer: 0,
+  });
+  const track = (id: string, from: RailNode, to: RailNode, tunnel = false): RailTrack => ({
+    id,
+    from: from.id,
+    to: to.id,
+    line: [from.pos, to.pos],
+    kind: 'rail',
+    layer: tunnel ? -1 : 0,
+    ...(tunnel && { tunnel }),
+  });
+  const nodes = [
+    node('rn:1', -400, 0),
+    node('rn:2', 0, 0),
+    node('rn:3', 300, 0),
+    node('rn:4', -400, gap),
+    node('rn:5', -shift, gap),
+    node('rn:6', 300, gap),
+  ];
+  const [a, b, c, d, e, f] = nodes as [RailNode, RailNode, RailNode, RailNode, RailNode, RailNode];
+  city.rail = {
+    nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
+    tracks: Object.fromEntries(
+      [
+        track('rt:1', a, b),
+        track('rt:2', b, c, true),
+        track('rt:3', d, e),
+        track('rt:4', e, f, true),
+      ].map((t) => [t.id, t]),
+    ),
+    platforms: {},
+  };
+  const result = compile(city);
+  if (!result.ok) throw Error('compile');
+  const compiled = result.compiled;
+  const rail = buildRail(compiled, city, cityHeights(compiled, city));
+  const p = (rail.group.getObjectByName('rail-structures') as Mesh).geometry.getAttribute(
+    'position',
+  );
+  const triangles = Array.from({ length: p.count / 3 }, (_, t) =>
+    [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, t * 3 + k)),
+  );
+  const at = (id: string, x: number) => {
+    const t = compiled.rail!.tracks.find((t) => t.id === id)!;
+    return railHeightAt(rail.heights!, t, x + 400);
+  };
+  return { rail, triangles, at };
+}
+
+test('close, nearly parallel cuttings at different depths share one floor, straight across the gap', () => {
+  // 14 m apart, 8.3 m between the cuttings' outlines: past the 8 m their closing joins, within
+  // the pair rule's 12 m. The northern track runs 1.2 m deeper (30 m further at 4%).
+  const { rail, triangles, at } = besideCuttings(14, 30);
+  for (const x of [-120, -80, -60]) {
+    const south = at('rt:1', x),
+      north = at('rt:3', x);
+    expect(south - north).toBeGreaterThan(1);
+    // No ridge of ground between them: the floor at the middle lies midway between the beds.
+    expect(solidTop(triangles, x, 7)).toBeCloseTo((south + north) / 2 - 0.02, 1);
+    expect(solidTop(triangles, x, 3.5)).toBeCloseTo(south + (north - south) * 0.25, 0);
+    expect(rail.inCutting({ x, y: 7 })).toBe(true);
+  }
+  // 24 m apart, the ground between stays.
+  const apart = besideCuttings(24, 30);
+  for (const x of [-120, -80, -60]) {
+    expect(solidTop(apart.triangles, x, 12)).toBe(-Infinity);
+    expect(apart.rail.inCutting({ x, y: 12 })).toBe(false);
+  }
+});
