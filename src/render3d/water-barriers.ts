@@ -197,13 +197,14 @@ const worksKinds = new Set(['service', 'yes', 'building', 'industrial']);
  * unspecific or service building with a corner within `WORKS_BUILDING_M` of a barrier's line. These take the works look (facade-style.ts `industrialKinds`):
  * their `sub` becomes `industrial`. Every other feature, and every place without barriers, is
  * returned as it was. */
-export function worksBuildings(features: readonly ContextFeature[]): readonly ContextFeature[] {
+export function worksBuildings(features: readonly ContextFeature[]): ContextFeature[] {
   const lines = features.flatMap((f) =>
     f.kind === 'line' && (f.class === 'weir' || f.class === 'dam' || f.class === 'lock_gate')
       ? [f.line]
       : [],
   );
-  if (!lines.length) return features;
+  // Unchanged, the same array: callers' caches keyed on it hold.
+  if (!lines.length) return features as ContextFeature[];
   const near = (ring: readonly Vec2[]) =>
     lines.some((line) =>
       line.some((a, i) => {
