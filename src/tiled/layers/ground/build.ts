@@ -20,16 +20,17 @@ import { cutSquare, soup, type Soup } from './cut';
  *
  * - `ground` (2 km, every tile in reach): the wide surroundings (scene.ts `wideGroundSteps`: the
  *   place's land use, greens, land cover, water areas and waterways, `buildContextSteps` without
- *   buildings and without the land cover's soft edges) and the place tints (`buildPlaces`), each
- *   triangle clipped to the tiles it lies in.
+ *   buildings and without the land cover's soft edges), each triangle clipped to the tiles it lies
+ *   in.
+ * - `places` (2 km, the same): the place tints (`buildPlaces`), cut likewise; a layer of its own,
+ *   as the app's 3D view hides them by default (render/types.ts layers `places: false`).
  * - `ground-near` (500 m, with the near tiles): the walk (`buildWalk`, a tile's own links: those
  *   whose box's middle lies in it), the parking lots and their stall paint (`lotGeometry`), the
  *   parking strips and their ticks (`stripGeometry`), clipped as above, and the model city's pitch
  *   markings (`pitchMarkings`, the pitches whose first corner lies in the tile).
  */
 
-/** The meshes of the `ground` layer and the `ground-near` layer (view.ts draws each by name). */
-export const GROUND_MESHES = ['surroundings', 'places'] as const;
+/** The meshes of the `ground-near` layer (view.ts draws each by name). */
 export const NEAR_GROUND_MESHES = [
   'sidewalks',
   'footways',
@@ -91,20 +92,21 @@ function cutAll(soups: [string, Soup][], minX: number, minZ: number, sizeM: numb
   return meshes;
 }
 
-function groundLayer(): LayerBuilder {
+/** A layer on the `ground` grid: `make`'s meshes, built once and cut into its tiles. */
+function wideLayer(
+  name: string,
+  make: (ctx: LayerBuildContext) => Record<string, BufferGeometry>,
+): LayerBuilder {
   let soups: [string, Soup][] = [];
   return {
-    name: 'ground',
+    name,
     grid: 'ground',
     prepare(ctx) {
-      const surroundings = wideGround(ctx);
-      const places = buildPlaces(ctx.painted, ctx.source, ctx.heights, ctx.palette);
-      soups = [
-        ['surroundings', soup(surroundings)],
-        ['places', soup(places)],
-      ];
-      surroundings.dispose();
-      places.dispose();
+      soups = Object.entries(make(ctx)).map(([mesh, geometry]) => {
+        const s = soup(geometry);
+        geometry.dispose();
+        return [mesh, s];
+      });
     },
     tile(ctx, c, r): LayerTileContent | null {
       const meshes = cutAll(
@@ -203,4 +205,10 @@ function nearGroundLayer(): LayerBuilder {
 }
 
 /** Tiled region, phase D: the ground layers' builders (bench/tiles-build-layers.ts runs them). */
-export const builders: LayerBuilder[] = [groundLayer(), nearGroundLayer()];
+export const builders: LayerBuilder[] = [
+  wideLayer('ground', (ctx) => ({ surroundings: wideGround(ctx) })),
+  wideLayer('places', (ctx) => ({
+    places: buildPlaces(ctx.painted, ctx.source, ctx.heights, ctx.palette),
+  })),
+  nearGroundLayer(),
+];

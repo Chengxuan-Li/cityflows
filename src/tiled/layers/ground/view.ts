@@ -22,7 +22,8 @@ import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '..
  *
  * - the wide surroundings: `groundMaterial(true)` (the far green), transparent without depth
  *   writes, drawn last of the ground (`renderOrder` 3), `surroundings`;
- * - the place tints: vertex colours on the places' tier, `place`;
+ * - the place tints: vertex colours on the places' tier, `place`, hidden as the app's are by
+ *   default;
  * - the walk: the palette's walk colours at `flatOrder.walk` and `walkSteps`, `walk`;
  * - the lots on the lots' tier, the strips at `flatOrder.strip`, `lot`; their paint in the stall
  *   colour at `stallPaint` and `stripPaint` (no role: the drawn styles take it by colour);
@@ -95,21 +96,38 @@ function groundView(): LayerViewModule {
       const surroundings = groundMaterial(true);
       surroundings.depthWrite = false;
       surroundings.transparent = true;
+      const looks: Record<string, Look> = {
+        surroundings: { material: surroundings, order: 3, role: 'surroundings' },
+      };
+      return {
+        objects: (tile) => objectsOf(tile, looks),
+        dispose: () => surroundings.dispose(),
+      };
+    },
+  };
+}
+
+/** Whether the place tints show: the app's 3D view hides them by default (render/types.ts layers
+ * `places: false`, scene.ts `setPlaces`). */
+export const PLACES_SHOWN = false;
+
+function placesView(): LayerViewModule {
+  return {
+    name: 'places',
+    grid: 'ground',
+    create() {
       // scene.ts `addGround`: the place tints.
       const places = lambert(0xffffff);
       places.vertexColors = true;
       setGroundTier(places, groundTier.places);
       skipTrench(places);
+      places.visible = PLACES_SHOWN;
       const looks: Record<string, Look> = {
-        surroundings: { material: surroundings, order: 3, role: 'surroundings' },
         places: { material: places, order: 0, role: 'place' },
       };
       return {
         objects: (tile) => objectsOf(tile, looks),
-        dispose() {
-          surroundings.dispose();
-          places.dispose();
-        },
+        dispose: () => places.dispose(),
       };
     },
   };
@@ -160,4 +178,4 @@ function nearGroundView(): LayerViewModule {
 }
 
 /** Tiled region, phase D: the ground layers' views (the tiled 3D view draws them). */
-export const views: LayerViewModule[] = [groundView(), nearGroundView()];
+export const views: LayerViewModule[] = [groundView(), placesView(), nearGroundView()];

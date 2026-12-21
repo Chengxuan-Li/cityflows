@@ -10,7 +10,7 @@ import { mapPalettes } from '../../src/render/style';
 import { buildPlaces } from '../../src/render3d/geometry';
 import { cityHeights } from '../../src/render3d/heights';
 import { buildWalk } from '../../src/render3d/walk';
-import { builders, wideGround } from '../../src/tiled/layers/ground/build';
+import { builders, NEAR_GROUND_MESHES, wideGround } from '../../src/tiled/layers/ground/build';
 import { cutSquare, soup } from '../../src/tiled/layers/ground/cut';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerTileContent } from '../../src/tiled/layers/types';
@@ -127,12 +127,14 @@ describe('tiled region, phase D: the ground layers', () => {
     'TASK-D2 the surroundings and place tints cut into 2 km tiles cover the whole, once',
     () => {
       const ctx = context();
+      let surroundings = 0,
+        tints = 0;
       const whole = wideGround(ctx);
       const places = buildPlaces(ctx.painted, ctx.source, ctx.heights, ctx.palette);
       const { out, sizeM } = tilesOf('ground', ctx);
       expect(out.length).toBeGreaterThan(0);
-      let surroundings = 0,
-        tints = 0;
+      for (const { content } of tilesOf('places', ctx).out)
+        tints += area(content.meshes!.places as BufferGeometry);
       for (const { i, j, content } of out) {
         const origin = { x: ctx.origin.x + i * sizeM, z: ctx.origin.y + j * sizeM };
         const encoded = encodeLayerTile('ground', `${i}-${j}`, origin, content)!;
@@ -149,7 +151,6 @@ describe('tiled region, phase D: the ground layers', () => {
         ]);
         const geometry = content.meshes!.surroundings as BufferGeometry;
         surroundings += area(geometry);
-        if (content.meshes!.places) tints += area(content.meshes!.places as BufferGeometry);
         const p = s!.attributes.position!.array;
         for (let v = 0; v < p.length; v += 3) {
           expect(p[v]).toBeGreaterThanOrEqual(-1e-3);
@@ -182,18 +183,7 @@ describe('tiled region, phase D: the ground layers', () => {
         const tile = decodeLayerTile(
           encodeLayerTile('ground-near', `${i}_${j}`, origin, content)!.bytes,
         );
-        for (const name of Object.keys(tile.meshes))
-          expect([
-            'sidewalks',
-            'footways',
-            'steps',
-            'lots',
-            'stalls',
-            'strips',
-            'stripPaint',
-            'pitchStripes',
-            'pitchLines',
-          ]).toContain(name);
+        for (const name of Object.keys(tile.meshes)) expect(NEAR_GROUND_MESHES).toContain(name);
       }
     },
     limit(120_000),
