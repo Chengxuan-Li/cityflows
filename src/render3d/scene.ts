@@ -140,7 +140,7 @@ import { Overlays3D } from './overlays';
 const flightMs = 900;
 const flightZoom = 1.2;
 import type { LabelLayers } from '../render/labels';
-import type { DebugSettings } from '../render/debug-settings';
+import type { DebugSettings, LidarSettings } from '../render/debug-settings';
 import { flatHeights, type DebugHeights, type DebugPalette } from '../render/debug-geometry';
 import { DebugPasses } from './debug-passes';
 import { elementOf, fogScatter, nightScatter, StylePass, type StyleParts } from './style-pass';
@@ -192,6 +192,7 @@ import { greeneryParts, type greenery } from './greenery';
 import { advance, type Steps } from './steps';
 import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
+import { LidarPoints, type LidarCloud } from './lidar-points';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
 function styleExtras(style: DrawnMapStyle) {
@@ -388,6 +389,11 @@ export class Scene3D {
   private debug: DebugSettings | null = null;
   private debugKey = '';
   private debugPasses: DebugPasses | undefined;
+  /** TASK-585: the LiDAR view's points for the opened survey, on the terrain they were set
+   * against, and how they draw (null: not drawn). */
+  private lidar: { view: LidarPoints; terrain: unknown } | undefined;
+  private lidarLook: { settings: LidarSettings; palette: DebugPalette } | null = null;
+  private lidarKey = '';
   /** The drawn styles (docs/decisions/2026-12-08-map-styles.md). */
   private readonly styles: StylePass;
   /** The model city's puffy crowns beside the kit trees (crowns.ts). */
@@ -2917,9 +2923,18 @@ export class Scene3D {
       this.styles.compile(this.scene, this.styleParts());
     }
     this.compilePending = false;
+    // TASK-585: the LiDAR view's level of detail for this camera, drawn over the finished frame.
+    const lidar = this.lidarLook && this.lidar?.view;
+    lidar?.update(this.camera, this.lidarLook!.settings, this.lidarLook!.palette);
     const draw = () => {
       this.clouds.draw(this.renderer, this.camera);
       this.drawScene();
+      if (lidar)
+        lidar.draw(
+          this.renderer,
+          this.camera,
+          this.asSeen() ? this.styles.sceneDepth(this.framed) : null,
+        );
     };
     if (import.meta.env.MODE === 'test') this.timeGpu(draw);
     else draw();
@@ -3395,6 +3410,41 @@ export class Scene3D {
     this.invalidate();
   }
 
+  /** TASK-585: the survey's points over the scene while the LiDAR view is on (`settings`), built
+   * once per survey and terrain; null `cloud` frees them. */
+  setLidar(cloud: LidarCloud | null, settings: LidarSettings | null, palette: DebugPalette | null) {
+    const terrain = this.geometry?.heights.terrain;
+    if (this.lidar && (this.lidar.view.cloud !== cloud || this.lidar.terrain !== terrain)) {
+      this.lidar.view.dispose();
+      this.lidar = undefined;
+      this.invalidate();
+    }
+    if (cloud && terrain && !this.lidar) {
+      this.lidar = {
+        view: new LidarPoints(cloud, {
+          at: (x, y) => terrain.surfaceAt(x, y),
+          terrain: !!terrain.grid,
+        }),
+        terrain,
+      };
+      this.invalidate();
+    }
+    const look = settings?.shown && palette ? { settings, palette } : null;
+    const key = look
+      ? `${JSON.stringify(settings)}|${palette!.ramp.join()}|${palette!.ink.red}`
+      : '';
+    if (key !== this.lidarKey) {
+      this.lidarKey = key;
+      this.lidarLook = look;
+      this.invalidate();
+    }
+  }
+
+  /** TASK-585: the LiDAR view's points loaded and last drawn, or null while none are. */
+  lidarStats() {
+    return this.lidar && this.lidarLook ? this.lidar.view.stats() : null;
+  }
+
   /** TASK-400: where the debug overlays sit on this view. */
   debugProjector() {
     return projector3D(
@@ -3563,6 +3613,7 @@ export class Scene3D {
     this.selection.geometry.dispose();
     this.selection.material.dispose();
     this.debugPasses?.dispose();
+    this.lidar?.view.dispose();
     this.sun.shadow.dispose();
     this.drain?.dispose();
     this.renderer.dispose();

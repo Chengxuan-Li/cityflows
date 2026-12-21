@@ -96,6 +96,8 @@ const light = [
   'T556-genlab',
   // TASK-564: the Generation lab's Reference mode: a reference area and the fingerprint.
   'T564-genlab-reference',
+  // TASK-585: the LiDAR debug view with a small synthetic survey.
+  'T585-lidar-view',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??

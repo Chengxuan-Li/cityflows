@@ -57,11 +57,55 @@ export const only3D: ReadonlySet<DebugOverlay | DebugShading> = new Set([
   'overdraw',
 ]);
 
+/** TASK-585: the LiDAR view's class groups, by the survey's ASPRS class: 2 ground; 3 to 5
+ * vegetation; 6 building; 9 water; 0 and 1 never classified or unclassified; the rest (noise,
+ * bridge decks, wires) other. */
+export const lidarClasses = [
+  ['ground', 'Ground'],
+  ['vegetation', 'Vegetation'],
+  ['building', 'Building'],
+  ['water', 'Water'],
+  ['unclassified', 'Unclassified'],
+  ['other', 'Other'],
+] as const;
+export type LidarClass = (typeof lidarClasses)[number][0];
+export const lidarClassKeys: readonly LidarClass[] = lidarClasses.map(([key]) => key);
+
+export const lidarColours = [
+  ['class', 'Class'],
+  ['height', 'Height above ground'],
+  ['return', 'Return'],
+] as const;
+export type LidarColour = (typeof lidarColours)[number][0];
+/** Points drawn at most (render speed) and their size in pixels (weight). */
+export const lidarBudgets = [250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 8_000_000];
+export const lidarSizes = [1, 2, 3, 4, 6];
+
+export interface LidarSettings {
+  shown: boolean;
+  budget: number;
+  size: number;
+  colour: LidarColour;
+  classes: Record<LidarClass, boolean>;
+}
+
 export interface DebugSettings {
   rendered: boolean;
   shading: DebugShading;
   overlays: Record<DebugOverlay, boolean>;
+  lidar: LidarSettings;
 }
+
+export const defaultLidar: LidarSettings = {
+  shown: true,
+  budget: 2_000_000,
+  size: 2,
+  colour: 'class',
+  classes: Object.fromEntries(lidarClassKeys.map((key) => [key, true])) as Record<
+    LidarClass,
+    boolean
+  >,
+};
 
 export const defaultDebug: DebugSettings = {
   rendered: true,
@@ -70,12 +114,30 @@ export const defaultDebug: DebugSettings = {
     DebugOverlay,
     boolean
   >,
+  lidar: defaultLidar,
 };
+
+function parseLidar(value: unknown): LidarSettings {
+  if (typeof value !== 'object' || value === null) return defaultLidar;
+  const { shown, budget, size, colour, classes } = value as Record<string, unknown>;
+  const checked = (typeof classes === 'object' && classes) as Record<string, unknown> | false;
+  return {
+    shown: typeof shown === 'boolean' ? shown : defaultLidar.shown,
+    budget: lidarBudgets.includes(budget as number) ? (budget as number) : defaultLidar.budget,
+    size: lidarSizes.includes(size as number) ? (size as number) : defaultLidar.size,
+    colour: lidarColours.some(([key]) => key === colour)
+      ? (colour as LidarColour)
+      : defaultLidar.colour,
+    classes: Object.fromEntries(
+      lidarClassKeys.map((key) => [key, checked ? checked[key] !== false : true]),
+    ) as Record<LidarClass, boolean>,
+  };
+}
 
 /** Settings from storage; each malformed field falls back on its own. */
 export function parseDebug(value: unknown): DebugSettings {
   if (typeof value !== 'object' || value === null) return defaultDebug;
-  const { rendered, shading, overlays } = value as Record<string, unknown>;
+  const { rendered, shading, overlays, lidar } = value as Record<string, unknown>;
   const checked = (typeof overlays === 'object' && overlays) as Record<string, unknown> | false;
   return {
     rendered: typeof rendered === 'boolean' ? rendered : defaultDebug.rendered,
@@ -85,6 +147,7 @@ export function parseDebug(value: unknown): DebugSettings {
     overlays: Object.fromEntries(
       overlayKeys.map((key) => [key, checked ? checked[key] === true : false]),
     ) as Record<DebugOverlay, boolean>,
+    lidar: parseLidar(lidar),
   };
 }
 
@@ -98,6 +161,8 @@ export function activeDebug(settings: DebugSettings, enabled: boolean, view3D: b
     rendered: settings.rendered,
     shading: plain ? 'normal' : settings.shading,
     overlays,
+    // The LiDAR points are drawn in 3D only.
+    lidar: view3D ? settings.lidar : { ...settings.lidar, shown: false },
   } satisfies DebugSettings;
 }
 

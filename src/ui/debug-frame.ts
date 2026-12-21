@@ -9,7 +9,7 @@ import {
 } from '../render/debug-view';
 import type { createScene } from '../render/scene';
 import type { Pick } from '../render/types';
-import { developerTools, useDebug } from './lighting-store';
+import { developerTools, useDebug, useLidar } from './lighting-store';
 import type { Session } from './store';
 
 type Scene2D = ReturnType<typeof createScene>;
@@ -48,6 +48,7 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
   let lastFrame = 0;
   let readoutAt = 0;
   let readout: string[] | null = null;
+  let lidarAt = 0;
 
   let surface = canvas2D;
   const clearDataset = (canvas: HTMLCanvasElement) => {
@@ -90,6 +91,12 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
         view3D || !settings || (settings.rendered && settings.shading !== 'heights'),
       );
       three?.setDebug(view3D ? settings : null, colours);
+      // TASK-585: the survey's points, kept while developer tools are off; drawn while they are on.
+      three?.setLidar(
+        useLidar.getState().cloud,
+        view3D ? (settings?.lidar ?? null) : null,
+        colours,
+      );
     },
     /** After the scene drew: the overlays, the readout and the tooltip. `startMs`: when the
      *  frame's work began, for the readout's frame time. */
@@ -153,7 +160,25 @@ export function createDebugFrame(canvas2D: HTMLCanvasElement, canvas3D: HTMLCanv
         },
         projector,
       );
-      report(debugDataset(settings)!);
+      // TASK-585: what the LiDAR view drew, a few times a second; a survey placed for another
+      // city is let go.
+      const lidar = useLidar.getState();
+      const origin = session.project.city.geo?.origin;
+      if (
+        lidar.cloud &&
+        (lidar.cloud.origin.lon !== origin?.lon || lidar.cloud.origin.lat !== origin?.lat)
+      )
+        useLidar.setState({ cloud: null, stats: null });
+      const lidarStats = lidar.cloud && view3D && three ? three.lidarStats() : null;
+      if (now - lidarAt > 250 || !lidarStats !== !lidar.stats) {
+        lidarAt = now;
+        useLidar.setState({ stats: lidarStats && { ...lidarStats, frameMs, fps } });
+      }
+      report({
+        ...debugDataset(settings)!,
+        ...(lidarStats && { debugLidar: JSON.stringify(lidarStats) }),
+      });
+      if (!lidarStats) delete surface.dataset.debugLidar;
       const target = pointer && overlays.hit(pointer.x, pointer.y);
       if (!target) return hideTooltip();
       if (!tooltip) {

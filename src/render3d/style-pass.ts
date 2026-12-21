@@ -661,6 +661,14 @@ export class StylePass {
     }));
   }
 
+  /** TASK-585: the scene's depth as the last frame left it in a target, for what draws over the
+   * finished frame: the lens's (Standard with the focal blur) or a drawn style's frame; null where
+   * the scene was drawn straight to the canvas. */
+  sceneDepth(framed: boolean) {
+    if (framed) return this.lens?.depth ?? null;
+    return this.shown === 'standard' ? null : (this.frame?.depth ?? null);
+  }
+
   /** Resolves once the selected style draws. */
   whenReady() {
     return this.ready;

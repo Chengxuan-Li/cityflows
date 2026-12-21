@@ -5,6 +5,7 @@ import {
   parseDebug,
   type DebugOverlay,
   type DebugSettings,
+  type LidarSettings,
 } from '../render/debug-settings';
 import {
   firstVisual,
@@ -15,6 +16,7 @@ import {
   type QualityPreset,
   type VisualSettings,
 } from '../render/lighting';
+import type { LidarCloud, LidarStats } from '../render3d/lidar-points';
 import { featureEnabled } from './features';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
@@ -147,6 +149,7 @@ export const useDebug = create<{
   fromUrl: boolean;
   setDebug: (next: Partial<DebugSettings>) => void;
   setOverlay: (key: DebugOverlay, on: boolean) => void;
+  setLidar: (next: Partial<LidarSettings>) => void;
 }>((set, get) => ({
   debug: loadDebug(browserStorage()),
   fromUrl:
@@ -161,7 +164,18 @@ export const useDebug = create<{
     set({ debug });
   },
   setOverlay: (key, on) => get().setDebug({ overlays: { ...get().debug.overlays, [key]: on } }),
+  setLidar: (next) => get().setDebug({ lidar: { ...get().debug.lidar, ...next } }),
 }));
+
+/** TASK-585: the survey opened in the LiDAR view, for this visit only (never saved), and what the
+ * view last drew. */
+export const useLidar = create<{
+  cloud: LidarCloud | null;
+  /** What the reader is doing, while it reads. */
+  loading: string | null;
+  error: string | null;
+  stats: (LidarStats & { frameMs: number; fps: number }) | null;
+}>(() => ({ cloud: null, loading: null, error: null, stats: null }));
 
 /** Whether developer tools are on: the Visual quality switch, or `?debug`; never on a build without
  *  them (TASK-527), whatever a preview visit stored. */
