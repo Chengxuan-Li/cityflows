@@ -187,3 +187,44 @@ export function barrierStations(
     };
   });
 }
+
+/** A works building stands within this of a weir, dam or lock gate line. */
+export const WORKS_BUILDING_M = 10;
+/** Building values a works building may carry: unspecific ones only. */
+const worksKinds = new Set(['service', 'yes', 'building', 'industrial']);
+
+/** The buildings that belong to a weir, dam or lock gate (Griesheim's pier and gate houses): an
+ * unspecific or service building with a corner within `WORKS_BUILDING_M` of a barrier's line. These take the works look (facade-style.ts `industrialKinds`):
+ * their `sub` becomes `industrial`. Every other feature, and every place without barriers, is
+ * returned as it was. */
+export function worksBuildings(features: readonly ContextFeature[]): readonly ContextFeature[] {
+  const lines = features.flatMap((f) =>
+    f.kind === 'line' && (f.class === 'weir' || f.class === 'dam' || f.class === 'lock_gate')
+      ? [f.line]
+      : [],
+  );
+  if (!lines.length) return features;
+  const near = (ring: readonly Vec2[]) =>
+    lines.some((line) =>
+      line.some((a, i) => {
+        const b = line[i + 1];
+        if (!b) return false;
+        const dx = b.x - a.x,
+          dy = b.y - a.y,
+          l2 = dx * dx + dy * dy || 1;
+        return ring.some((p) => {
+          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+          return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= WORKS_BUILDING_M;
+        });
+      }),
+    );
+  return features.map((f) =>
+    f.kind === 'area' &&
+    f.class === 'building' &&
+    worksKinds.has(f.sub ?? 'yes') &&
+    f.sub !== 'industrial' &&
+    near(f.rings[0]!)
+      ? { ...f, sub: 'industrial' }
+      : f,
+  );
+}

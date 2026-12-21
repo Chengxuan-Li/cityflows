@@ -5,7 +5,7 @@ import { mapPalettes } from '../render/style';
 import type { City, ContextFeature } from '../schema';
 import { createTerrain } from './terrain';
 import { buildWater, terrainWater, waterLevelAt } from './water';
-import { signedDistance } from './water-barriers';
+import { signedDistance, worksBuildings } from './water-barriers';
 
 const positions = (geometry: BufferGeometry) => {
   const p = geometry.getAttribute('position');
@@ -309,4 +309,36 @@ describe('the level step at a barrier on terrain', () => {
     expect(part(water, 'water falls')).toBeUndefined();
     expect(part(water, 'works crests')).toBeDefined();
   });
+});
+
+test('the buildings of a weir take the works look; houses and places without works keep theirs', () => {
+  const house = (sub: string | undefined, x: number): ContextFeature => ({
+    kind: 'area',
+    class: 'building',
+    sub,
+    rings: [
+      [
+        { x, y: 0 },
+        { x: x + 6, y: 0 },
+        { x: x + 6, y: 6 },
+        { x, y: 6 },
+      ],
+    ],
+  });
+  const weir = line('weir', [
+    { x: 0, y: -20 },
+    { x: 0, y: -4 },
+  ]);
+  const near = [
+    house('service', 2),
+    house(undefined, -8),
+    house('apartments', 3),
+    house('service', 30),
+  ];
+  const subs = worksBuildings([weir, ...near]).flatMap((f) =>
+    f.class === 'building' ? [f.sub] : [],
+  );
+  expect(subs).toEqual(['industrial', 'industrial', 'apartments', 'service']);
+  const plain = [house('service', 2)];
+  expect(worksBuildings(plain)).toBe(plain);
 });
