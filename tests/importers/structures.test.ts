@@ -111,7 +111,7 @@ test('a square tank without building is a bare building of its kind', () => {
   ]);
 });
 
-test('a tower part is left to the building; a crane way is skipped', () => {
+test('a tower part is left to the building, with plain walls; a crane way is skipped', () => {
   const p = place();
   p.way(p.rect({ x: 100, y: 100 }, 30, 30), { building: 'yes' });
   p.way(p.circle({ x: 100, y: 100 }, 5, 16), {
@@ -125,7 +125,7 @@ test('a tower part is left to the building; a crane way is skipped', () => {
   const features = p.run();
   expect(structures(features)).toEqual([]);
   expect(buildings(features)).toHaveLength(1);
-  expect(buildings(features)[0]).toMatchObject({ parts: [{ heightM: 83 }] });
+  expect(buildings(features)[0]).toMatchObject({ parts: [{ heightM: 83, sub: 'tower' }] });
 });
 
 test('a round cooling tower building of 141 m becomes a cooling tower', () => {

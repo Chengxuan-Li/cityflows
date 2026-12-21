@@ -63,7 +63,8 @@ export function structurePromotion(tag: OsmTags): string | undefined {
   const kind = structureKind(tag);
   if (tag.building !== 'yes' || !kind) return;
   if (coolingTower(kind, tag)) return 'cooling_tower';
-  if (['silo', 'storage_tank', 'chimney', 'water_tower', 'cooling'].includes(kind)) return kind;
+  if (['silo', 'storage_tank', 'chimney', 'water_tower', 'cooling', 'tower'].includes(kind))
+    return kind;
 }
 
 /** A length in metres or feet, as the context's `measurement`. */
@@ -209,6 +210,8 @@ export function importStructures(
     return 2 * Math.sqrt(area / Math.PI);
   };
   const added: ContextAreaFeature[] = [];
+  const key = (ring: Vec2[]) => ring.map((p) => `${p.x},${p.y}`).join(';');
+  const partKinds = new Map<string, string>();
   for (const { tag, rings } of outlines(
     (tag) => !!structureKind(tag) && (!tag.building || tag.building === 'no'),
   )) {
@@ -217,8 +220,12 @@ export function importStructures(
     // A crane's outline is not drawn, so its node is.
     if (kind === 'crane') continue;
     owned.push(ring);
-    // R1: a part (it carries no `building`, so it is no building outline either).
-    if (tag['building:part'] && tag['building:part'] !== 'no') continue;
+    // R1: a part (it carries no `building`, so it is no building outline either). A chimney's or
+    // tower's part takes its kind, for plain walls.
+    if (tag['building:part'] && tag['building:part'] !== 'no') {
+      if (kind === 'chimney' || kind === 'tower') partKinds.set(key(ring), kind);
+      continue;
+    }
     const centre = polygonCenter(ring);
     if (!centre) continue;
     const diameter = roundDiameter(kind, tag, ring);
@@ -241,7 +248,6 @@ export function importStructures(
   );
   const replaced = new Set<ContextAreaFeature>();
   if (sources.length) {
-    const key = (ring: Vec2[]) => ring.map((p) => `${p.x},${p.y}`).join(';');
     const byRing = new Map(sources.map((s) => [key(s.rings[0]!), s.tag]));
     const firsts = new Set(sources.map((s) => key([s.rings[0]![0]!])));
     for (const { feature } of buildings) {
@@ -262,6 +268,12 @@ export function importStructures(
       if (promoted) feature.sub = promoted;
     }
   }
+  if (partKinds.size)
+    for (const { feature } of buildings)
+      for (const part of feature.parts ?? []) {
+        const kind = partKinds.get(key(part.rings[0]!));
+        if (kind) part.sub = kind;
+      }
   // R6: the nodes.
   const nodes = data.node.filter((node) => structureKind(node.tag));
   if (nodes.length) {

@@ -275,24 +275,31 @@ function tank() {
 }
 
 /** A hyperboloid shell: radius 0.5 at the foot, 0.31 at the throat (0.78 up) and about 0.33 at
- * the open top; darker toward the rim. Its inner wall shows (the mesh draws both sides). */
+ * the open top, darker toward the rim; its inner wall, darker, faces in. */
 function coolingTower() {
   const throat = 0.78,
     a = 0.31,
     b2 = (0.25 - a * a) / throat ** 2;
   const rings = 12;
-  const points = Array.from(
-    { length: rings + 1 },
-    (_, i) => new Vector2(Math.sqrt(a * a + b2 * (i / rings - throat) ** 2), i / rings),
-  );
-  const g = painted(new LatheGeometry(points, 32), colours.cooling);
-  const p = g.getAttribute('position'),
-    c = g.getAttribute('color');
+  const profile = (inset: number) =>
+    Array.from(
+      { length: rings + 1 },
+      (_, i) => new Vector2(Math.sqrt(a * a + b2 * (i / rings - throat) ** 2) - inset, i / rings),
+    );
+  const outer = painted(new LatheGeometry(profile(0), 32), colours.cooling);
+  const p = outer.getAttribute('position'),
+    c = outer.getAttribute('color');
   for (let i = 0; i < p.count; i++) {
     const f = 1 - 0.14 * p.getY(i) ** 2;
     c.setXYZ(i, c.getX(i) * f, c.getY(i) * f, c.getZ(i) * f);
   }
-  return merged([g, frustum(0.345, 0.345, 0.995, 1.0, 32, 0xb3afa5)]);
+  // The profile run downward turns the faces inward.
+  const inner = painted(new LatheGeometry(profile(0.006).reverse(), 32), 0x55524d);
+  const rim = painted(
+    new CylinderGeometry(0.336, 0.336, 0.006, 32, 1, true).translate(0, 0.997, 0),
+    0xb3afa5,
+  );
+  return merged([outer, inner, rim]);
 }
 
 function craneTower() {

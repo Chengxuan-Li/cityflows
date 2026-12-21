@@ -2,7 +2,6 @@ import Flatbush from 'flatbush';
 import {
   BufferGeometry,
   Color,
-  DoubleSide,
   Float32BufferAttribute,
   Group,
   InstancedMesh,
@@ -84,7 +83,8 @@ export function shapeOf(s: Structure): ShapeName {
     case 'water_tower':
       return 'waterTower';
     case 'silo':
-      return 'silo';
+      // A round store wider than it is tall (a coal store) is domed, as a tank.
+      return s.diameterM > s.heightM ? 'tank' : 'silo';
     case 'storage_tank':
       return 'tank';
     case 'cooling_tower':
@@ -185,14 +185,14 @@ export function buildStructures(
   const counts: Record<string, number> = {};
   const byShape = new Map<ShapeName, StructureInstance[]>();
   for (const i of instances) {
-    byShape.set(i.shape, [...(byShape.get(i.shape) ?? []), i]);
+    const list = byShape.get(i.shape);
+    if (list) list.push(i);
+    else byShape.set(i.shape, [i]);
     counts[i.shape] = (counts[i.shape] ?? 0) + 1;
   }
   const m = new Matrix4();
   for (const [shape, list] of [...byShape].sort(([a], [b]) => a.localeCompare(b))) {
     const material = new MeshLambertMaterial({ vertexColors: true });
-    // The cooling tower's shell is open at the top: its inner wall shows.
-    if (shape === 'coolingTower') material.side = DoubleSide;
     const mesh = new InstancedMesh(shapeGeometry(shape), material, list.length);
     mesh.name = `structures ${shape}`;
     list.forEach((i, k) => mesh.setMatrixAt(k, instanceMatrix(i, m)));

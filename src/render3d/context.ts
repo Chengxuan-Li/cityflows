@@ -242,6 +242,12 @@ const windowless = new Set([
   'pavilion',
   'toilets',
   'static_caravan',
+  // Structures kept as buildings or parts (importers/osm/structures.ts).
+  'chimney',
+  'tower',
+  'water_tower',
+  'cooling',
+  'cooling_tower',
 ]);
 
 /** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
