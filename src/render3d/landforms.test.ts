@@ -67,7 +67,7 @@ test('on terrain the face takes the drop the grid smoothed: never deep under the
   expect(low).toBeLessThan(terrain.groundAt(100, 104));
 });
 
-test('on flat ground a cliff is a rock step of its height up to 2.5 m; its ends sink to the ground', () => {
+test('on flat ground a cliff is a rock step of its height up to 3 m; its ends sink to the ground', () => {
   for (const [heightM, step] of [
     [15, stepM],
     [1.5, 1.5],
