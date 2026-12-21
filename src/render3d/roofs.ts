@@ -73,7 +73,8 @@ function bounds(ring: Vec2[], u: Vec2, v: Vec2) {
   return { minU, maxU, minV, maxV, area: (maxU - minU) * (maxV - minV) };
 }
 
-function rectangle(ring: Vec2[]) {
+/** The outline's least-area box, its long side along `u` (TASK-580: the LiDAR roof fit's axes). */
+export function rectangle(ring: Vec2[]) {
   const convex = hull(ring);
   let best = {
     u: { x: 1, y: 0 },

@@ -88,7 +88,13 @@ import type { LonLat } from '../geo/projection';
 import { buildHalos, buildPools, type LightPoint } from './lights';
 import { tramStopSize } from '../render/tram-stops';
 import { buildVegetation, surfaceTexture, treeDetailM, type TreeLook } from './vegetation';
-import { treeCap, vegetationClearance, type placeTrees, type Tree } from '../render/vegetation';
+import {
+  surveyedArea,
+  treeCap,
+  vegetationClearance,
+  type placeTrees,
+  type Tree,
+} from '../render/vegetation';
 import { placeDetailsParts, type placeStreet } from '../render/street';
 import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
@@ -792,13 +798,15 @@ export class Scene3D {
     // Wooded banks on the terrain's steep open ground (slopes.ts), within what the placement
     // leaves of the tree cap; none on flat ground.
     const generated = placed.trees.length - placed.counts.osm;
+    // TASK-580: none where a survey's trees are the mapped ones.
+    const surveyed = surveyedArea(renderedSource.context);
     const banks = slopeTrees(
       terrain,
       renderedSource.context?.features ?? [],
       clear,
       kept,
       Math.max(0, treeCap - generated),
-    );
+    ).filter((t) => !surveyed(t.pos));
     this.canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
     this.treeCounts = { ...placed.counts, wood: placed.counts.wood + banks.length };
     this.canvas.dataset.treeCounts = JSON.stringify(this.treeCounts);
@@ -1438,6 +1446,7 @@ export class Scene3D {
       let groves: NonNullable<typeof this.styleExtras>['groves'];
       if (extras?.groves && this.trees) {
         const look = this.currentTreeLook();
+        const surveyed = surveyedArea(this.source?.context);
         const trees = groveTrees(
           features,
           centre,
@@ -1445,33 +1454,37 @@ export class Scene3D {
           clear,
           this.density?.built?.at,
           this.trees.trees,
-        );
+        ).filter((t) => !surveyed(t.pos));
         const vegetation = buildVegetation(trees, this.trees.groundAt, look);
         vegetation.group.name = 'groves';
         const crowns = crownTwins(vegetation.group, look.season === 'winter');
         group.add(vegetation.group);
         groves = { vegetation, crowns, count: trees.length };
       }
-      // The model city's water plants: lily pads, reeds and willows along the banks.
-      const waterPlants =
+      // The model city's water plants: lily pads, reeds and willows along the banks; TASK-580: no
+      // willow or bank shrub where a survey's trees are the mapped ones.
+      const spots =
         extras?.groves && this.water
-          ? buildWaterPlants(
-              waterPlantSpots(
-                this.water.levels,
-                centre,
-                1500,
-                clear,
-                groundAt,
-                features.flatMap((f) =>
-                  f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
-                    ? [{ class: f.class, sub: f.sub, rings: f.rings }]
-                    : [],
-                ),
-                this.density?.built?.at,
+          ? waterPlantSpots(
+              this.water.levels,
+              centre,
+              1500,
+              clear,
+              groundAt,
+              features.flatMap((f) =>
+                f.kind === 'area' && (f.class === 'water' || f.sub === 'pier')
+                  ? [{ class: f.class, sub: f.sub, rings: f.rings }]
+                  : [],
               ),
-              season,
+              this.density?.built?.at,
             )
           : undefined;
+      if (spots) {
+        const surveyed = surveyedArea(this.source?.context);
+        spots.willows = spots.willows.filter((w) => !surveyed(w.pos));
+        spots.shrubs = spots.shrubs.filter((w) => !surveyed(w.pos));
+      }
+      const waterPlants = spots ? buildWaterPlants(spots, season) : undefined;
       if (waterPlants) group.add(waterPlants.group);
       const pitches = extras?.pitches ? pitchMarkings(features, groundAt, centre, 1500) : undefined;
       if (pitches) group.add(pitches.group);

@@ -437,6 +437,7 @@ const cityFields = {
       features: z.array(contextFeature),
       streetTrees: z.literal('mapped').optional(),
       themes: z.literal('tagged').optional(),
+      surveyedTrees: z.array(z.array(vec2).min(4)).optional(),
     })
     .optional(),
   parking: z.record(parkingId, parkingFacility).optional(),

@@ -9,7 +9,7 @@ import {
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import { crossingEnabled, crossingPlacement } from '../network/crossings';
-import type { ContextFeature } from '../schema';
+import type { City, ContextFeature } from '../schema';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
@@ -220,6 +220,26 @@ export function vegetationClearance(
   return clear;
 }
 
+/** TASK-580: whether a generated plant at a point stands inside a survey's rings
+ * (`context.surveyedTrees`), where the trees are the mapped points only and none is generated. */
+export function surveyedArea(context: City['context']): (p: Vec2) => boolean {
+  const rings = (context?.surveyedTrees ?? []).map((ring) => {
+    const xs = ring.map((p) => p.x),
+      ys = ring.map((p) => p.y);
+    return {
+      ring,
+      x0: Math.min(...xs),
+      y0: Math.min(...ys),
+      x1: Math.max(...xs),
+      y1: Math.max(...ys),
+    };
+  });
+  return (p) =>
+    rings.some(
+      (r) => p.x >= r.x0 && p.x <= r.x1 && p.y >= r.y0 && p.y <= r.y1 && pointInPolygon(p, r.ring),
+    );
+}
+
 /** The most trees generated for a city (all but the mapped ones), for the draw and memory cost;
  * the 3D view's wooded banks (render3d/slopes.ts) take what the placement leaves of it. */
 export const treeCap = 60000;
@@ -253,6 +273,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   const root = createRandom(106);
   const features = source.context?.features ?? [];
   const clear = vegetationClearance(city, source);
+  const surveyed = surveyedArea(source.context);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {
@@ -280,13 +301,18 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       )
     )
       return false;
-    if (tree.source !== 'osm' && generated >= treeCap) {
+    // TASK-580: in a survey's rings the trees are the mapped ones; a generated tree there holds
+    // its place, unseen, so the rest is planted as before and no denser.
+    const held = tree.source !== 'osm' && surveyed(tree.pos);
+    if (!held && tree.source !== 'osm' && generated >= treeCap) {
       capped = true;
       return false;
     }
-    trees.push(tree);
-    counts[tree.source]++;
-    if (tree.source !== 'osm') generated++;
+    if (!held) {
+      trees.push(tree);
+      counts[tree.source]++;
+      if (tree.source !== 'osm') generated++;
+    }
     const key = `${Math.floor(tree.pos.x / 8)},${Math.floor(tree.pos.y / 8)}`;
     if (!cells.has(key)) cells.set(key, []);
     cells.get(key)!.push(tree);

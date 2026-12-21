@@ -112,7 +112,16 @@ export function ViewSwitch() {
 export function MapCorners() {
   const run = useAppStore((state) => state.run);
   const session = useAppStore((state) => state.session !== null);
-  const attribution = useAppStore((state) => state.session?.project.city.geo?.source.attribution);
+  // TASK-580: the import's credit, then each other source's (City.sources), as the manifest lists
+  // them.
+  const attribution = useAppStore((state) => {
+    const city = state.session?.project.city;
+    const credits = [
+      city?.geo?.source.attribution,
+      ...Object.values(city?.sources ?? {}).map((source) => source.attribution),
+    ].filter(Boolean);
+    return [...new Set(credits)].join('; ') || undefined;
+  });
   const phone = usePhone();
   // TASK-535: on a phone the credits stand above an open sheet rather than under it.
   const sheetHeight = useAppStore((state) => state.sheetHeight);

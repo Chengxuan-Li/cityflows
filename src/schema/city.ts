@@ -436,8 +436,15 @@ export interface City {
   /** `streetTrees: 'mapped'` (TASK-565): every street tree is in `features`, as in a generated
    * town; the renderer adds none of its own along the streets. `themes: 'tagged'` (TASK-570): the
    * Model city draws each building's `architecture` theme; a city without it draws none, whatever
-   * its buildings carry. The Generation lab sets it on the towns it generates; no import does. */
-  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged' };
+   * its buildings carry. The Generation lab sets it on the towns it generates; no import does.
+   * `surveyedTrees` (TASK-580): closed rings in local metres (a LiDAR survey's areas) inside which
+   * the trees are the mapped tree points only: the renderer generates none there. */
+  context?: {
+    features: ContextFeature[];
+    streetTrees?: 'mapped';
+    themes?: 'tagged';
+    surveyedTrees?: Vec2[][];
+  };
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2; absent = none
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131; absent = none

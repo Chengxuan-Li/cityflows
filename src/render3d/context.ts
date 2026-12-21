@@ -337,9 +337,9 @@ export function outlineFacts(
       heightM,
       areaM2,
       // TASK-546: as the map gives them (facade-style.ts mappedRoofShape).
-      pitched: pieces.some((p) => (mappedRoofShape(p.roof) ?? 'flat') !== 'flat')
+      pitched: pieces.some((p) => (mappedRoofShape(p.roof, p.sources) ?? 'flat') !== 'flat')
         ? true
-        : pieces.some((p) => mappedRoofShape(p.roof) === 'flat')
+        : pieces.some((p) => mappedRoofShape(p.roof, p.sources) === 'flat')
           ? false
           : undefined,
       commercialLand: land,

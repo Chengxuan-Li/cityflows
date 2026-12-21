@@ -118,7 +118,12 @@ export function guessRoof(
   region: RoofRegion = 'neutral',
   verdict?: Pick<BuildingVerdict, 'age' | 'roof'>,
 ) {
-  if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
+  if (
+    mappedRoofShape(piece.roof, piece.sources) ||
+    verdict?.roof === 'flat' ||
+    verdict?.roof === 'mapped'
+  )
+    return;
   const sub = piece.sub ?? '';
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
@@ -417,7 +422,8 @@ export function modelRoof(
  * Undefined for any other piece. TASK-546: by the shed's `age` where it is known: half the older
  * works, a third of the post-war ones, one new shed in twelve. */
 export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
-  if ((mappedRoofShape(piece.roof) ?? 'flat') !== 'flat') return;
+  // TASK-580: a measured roof takes no guessed teeth, flat as it is.
+  if ((mappedRoofShape(piece.roof) ?? 'flat') !== 'flat' || piece.sources?.roof) return;
   if (piece.rings.length !== 1 || !industrialKinds.has(piece.sub ?? '')) return;
   const heightM = tagTopM(piece);
   if (heightM < 5 || heightM > 20) return;

@@ -264,7 +264,8 @@ interface City {
   roads: Record<RoadId, Road>;
   places: Record<PlaceId, Place>;
   markingTheme?: 'de' | 'us' | 'uk'; // display only; absent = geography default
-  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged' }; // display-only OSM surroundings, see below
+  context?: { features: ContextFeature[]; streetTrees?: 'mapped'; themes?: 'tagged';
+              surveyedTrees?: Vec2[][] }; // display-only OSM surroundings, see below
   parking?: Record<ParkingId, ParkingFacility>; // Phase 2 format, see below
   walk?: { nodes: Record<WalkNodeId, WalkNode>; links: Record<WalkLinkId, WalkLink> };
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131, absent = none
@@ -451,6 +452,12 @@ whole roof object. Every source a feature names must be a key of `City.sources`,
 rejects a city where one is not. Each source's attribution joins the import's and the terrain's in
 the project manifest. Values that rules derive when drawing (the 10 m default height, guessed roofs)
 are not stored and name no source. Display-only like the rest of the context; old files omit both.
+
+TASK-580 adds `context.surveyedTrees?: Vec2[][]`, closed rings in local metres (a LiDAR survey's
+areas), without a schema-version bump. Inside a ring the trees are the mapped tree points only: the
+renderer adds no generated tree (land cover, yard, grove, bank, water, street, row or allotment
+plants) whose position is inside it. Mapped tree points draw as before, inside and outside. Old
+files omit it.
 
 TASK-106 adds tree points (`sub` is `leaf_type`, dimensions are metres) and tree-row lines
 with optional `spacingM` (minimum 2 m) from OSM `spacing` (default 8 m). This is an optional context

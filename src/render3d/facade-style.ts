@@ -746,12 +746,12 @@ export interface BuildingVerdict {
 }
 export function buildingVerdict(
   outline: Outline,
-  piece: Pick<Area, 'material'> & { roof?: Area['roof'] },
+  piece: Pick<Area, 'material' | 'sources'> & { roof?: Area['roof'] },
   region: RoofRegion,
 ): BuildingVerdict {
   const age = ageOf(outline, piece, region);
   const flats = apartmentStyleOf(outline, age);
-  const roof: RoofCall = mappedRoofShape(piece.roof)
+  const roof: RoofCall = mappedRoofShape(piece.roof, piece.sources)
     ? 'mapped'
     : flats
       ? 'flat'
@@ -766,9 +766,15 @@ export function buildingVerdict(
  * or `roof:levels` but no `roof:shape`), and the city data cannot tell that from a mapped flat
  * roof (a schema change would). What it can tell: a flat roof never carries tiles, slates or
  * shingles, nor storeys or a height of its own; such a roof is unmapped and its shape is guessed.
- * A roof with only a colour stays a mapped flat roof. */
-export function mappedRoofShape(roof: Area['roof'] | undefined): RoofShape | undefined {
+ * A roof with only a colour stays a mapped flat roof. A roof with a source (TASK-579) is measured,
+ * whatever its tags. */
+export function mappedRoofShape(
+  roof: Area['roof'] | undefined,
+  sources?: Area['sources'],
+): RoofShape | undefined {
   if (!roof?.shape) return undefined;
+  // TASK-580: a roof another source measured (a LiDAR fit) is the roof, flat ones too.
+  if (sources?.roof) return roof.shape;
   if (
     roof.shape === 'flat' &&
     ((roof.material !== undefined && pitchedMaterials.has(roof.material)) ||

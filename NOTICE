@@ -99,3 +99,13 @@ E190 (e190, E-jet-family), E175 (e170, E-jet-family), CRJ900 (crj900, CRJ700-fam
 flat colours, simplified to two levels of detail (about 15,000 and 1,500 triangles), turned and
 scaled to the catalogue length and span, window panes and door panels added, by
 bench/aircraft-models.ts.
+
+Gheospatial (Environmental Systems Lab), point-cloud classification and canopy segmentation
+Source: https://github.com/EnvironmentalSystemsLab/Gheospatial at commit 4a3eeb8
+License: the owner's grant of 2026-12-21. Ported to TypeScript (TASK-580) in
+src/importers/lidar/classify.ts (ground filter by progressive square openings, roof plane
+support with neighbour votes) and src/importers/lidar/trees.ts (canopy height model and
+watershed crowns); src/importers/lidar/roofs.ts takes over its plane refit idea only. Changed:
+rewritten for the app's local frame, with bridge, water and power-line masks, a slope term in
+the ground threshold and bilinear ground heights added; no Gheospatial code is bundled
+otherwise.
