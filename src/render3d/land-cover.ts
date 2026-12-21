@@ -119,7 +119,7 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
   // Every area a shade of its own, and broad patches across it, so no two fields are alike.
   c *= 0.95 + 0.1 * fract(sin(axis * 917.13) * 437.58);
   c *= 0.93 + 0.14 * (cfCoverNoise(xz / 41.0) * 0.6 + cfCoverNoise(xz / 13.0 + 3.1) * 0.4);
-  float t = 0.0;
+  float t = 0.0, panels = 0.0;
   if (abs(pattern - ${p('rows')}) < 0.5) {
     // Planted rows with soil between: the accent is the soil.
     float s = smoothstep(0.25, 0.75, 0.5 + 0.5 * cos(6.2832 * q.y / period));
@@ -151,6 +151,16 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
   } else if (abs(pattern - ${p('grain')}) < 0.5) {
     float n = cfCoverNoise(xz / (period * 0.25)) * 0.5 + cfCoverNoise(xz / period + 7.7) * 0.5;
     t = mix(0.5, n, fine);
+  } else if (abs(pattern - ${p('panels')}) < 0.5) {
+    // Ground solar: rows of panel tables a period apart, each 0.40 of it deep (a 4 m table at 25°
+    // on a 9 m pitch), a 0.6 m gap every 20.6 m along (render/solar.ts sets its tables on them);
+    // fading to their mean share where finer than a few pixels.
+    float w = fw / period, f = fract(q.y / period);
+    float band = smoothstep(0.0, w, f) * (1.0 - smoothstep(0.40 - w, 0.40, f));
+    float g = fract(q.x / 20.6) * 20.6;
+    band *= mix(1.0, smoothstep(0.0, fw, g - 0.6), fine);
+    t = mix(0.40, band, 1.0 - smoothstep(0.25 * period, 0.6 * period, fw));
+    panels = 1.0;
   }
   // Where the rows are finer than a pixel, the drilling's broad banding and the tramlines keep
   // showing the field's direction: bands 6 m across, and the tracks, pixel-smoothed; each
@@ -168,7 +178,8 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
     t = max(t, cfCoverTrack);
   }
   cfCoverT = clamp(t, 0.0, 1.0);
-  return mix(c, c * a.rgb, cfCoverT * strength);
+  // The panels' accent is their own colour, not a tint (navy times meadow green would be black).
+  return mix(c, panels > 0.5 ? a.rgb : c * a.rgb, cfCoverT * strength);
 }
 vec3 cfCoverGround(vec3 own, float surface, vec2 xz, float axis) {
   float grass = cfCoverGrass(surface);

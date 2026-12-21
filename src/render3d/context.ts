@@ -29,7 +29,7 @@ import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
 import { coverEdgesSteps } from './cover-edges';
 import { finish } from './steps';
-import { coverAxis, landCoverOf } from '../render/land-cover';
+import { coverAxisOf, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
   contextDrawOrder,
@@ -1051,9 +1051,9 @@ function surfaceOf(feature: ContextFeature) {
       : 0;
 }
 
-/** The `coverAxis` of a context feature: its land cover area's long axis, else 0. */
+/** The `coverAxis` of a context feature: its land cover area's axis (`coverAxisOf`), else 0. */
 const axisOf = (feature: ContextFeature) =>
-  feature.kind === 'area' && landCoverOf(feature) ? coverAxis(feature.rings[0]!) : 0;
+  feature.kind === 'area' && landCoverOf(feature) ? coverAxisOf(feature) : 0;
 
 /** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
  * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its

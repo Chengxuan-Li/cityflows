@@ -2,7 +2,7 @@ import { BufferImageSource, Container, FillPattern, Graphics, Matrix, Texture } 
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
-import { coverAxis, landCoverOf, patternPixels, type Pattern } from '../land-cover';
+import { coverAxisOf, landCoverOf, patternPixels, type Pattern } from '../land-cover';
 import {
   areaColour,
   contextDrawOrder,
@@ -89,7 +89,7 @@ export function drawContext(
               texture: coverTexture(cover.pattern, cover.contrast),
               matrix: new Matrix()
                 .scale(Math.max(cover.periodM, 2) / 16, Math.max(cover.periodM, 2) / 16)
-                .rotate(coverAxis(feature.rings[0]!)),
+                .rotate(coverAxisOf(feature)),
               textureSpace: 'global',
               color,
             }
