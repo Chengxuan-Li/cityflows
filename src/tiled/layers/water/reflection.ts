@@ -33,6 +33,8 @@ export interface WaterReflector {
   watch(surface: Mesh): void;
   /** Once a frame: the orbit target and the levels of the water shown. */
   frame(frame: LayerFrame, levels: readonly LevelBox[]): void;
+  /** Reflections drawn (for the page's tests). */
+  draws(): number;
   dispose(): void;
 }
 
@@ -137,6 +139,7 @@ export function createReflection(ctx: LayerViewContext): WaterReflector {
       shownKey = `${ctx.scene.children.length},${n}`;
       if (!levels.length) reflection.off();
     },
+    draws: () => reflection.draws,
     dispose() {
       reflection.dispose();
     },

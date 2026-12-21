@@ -150,6 +150,7 @@ function sharedOf(ctx: LayerViewContext): Shared {
       scene: ctx.scene,
       near: s.near,
       far: s.far2,
+      reflections: () => s.reflection.draws(),
     };
   return s;
 }
