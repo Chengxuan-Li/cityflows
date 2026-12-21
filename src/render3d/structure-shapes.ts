@@ -155,7 +155,7 @@ function chimney(marked: boolean) {
   // The open top: a rim a tenth of the top's diameter thick, and the dark flue inside.
   const r = chimneyR(1),
     inner = r - 0.2 * r;
-  parts.push(annulus(inner, r, 1, 16, 0x5e5a55), ...flue(inner, 0.9, 1, 16, 0x1c1b1a));
+  parts.push(annulus(inner, r, 1, 16, 0x5e5a55), ...flue(inner, 0.9, 1, 16, 0x050505));
   return merged(parts);
 }
 
@@ -323,13 +323,22 @@ function coolingTower() {
     const f = 1 - 0.14 * p.getY(i) ** 2;
     c.setXYZ(i, c.getX(i) * f, c.getY(i) * f, c.getZ(i) * f);
   }
-  // A wall 1.5 % of the top's diameter thick (1.5 m on a 100 m tower): a flat lip on top, and the
-  // inner wall, the profile run downward to face in, darker.
+  // The ring beam that stiffens the top: 3 % of the base's diameter wide (3 m on a 100 m tower),
+  // standing out a little past the shell, a step lighter; the inner wall below it, the profile run
+  // downward to face in, darker.
   const top = profile(0)[rings]!.x,
-    wall = 0.015 * 2 * top;
+    wall = 0.03,
+    out = top + 0.25 * wall,
+    beamY = 1 - 0.02,
+    beam = 0xd8d4ca;
   const inner = painted(new LatheGeometry(profile(wall).reverse(), 32), 0x55524d);
-  const lip = annulus(top - wall, top, 1, 32, 0xb3afa5);
-  return merged([outer, inner, lip]);
+  return merged([
+    outer,
+    inner,
+    annulus(top - wall, out, 1, 32, beam),
+    frustum(out, out, beamY, 1, 32, beam, true),
+    annulus(top, out, beamY, 32, beam, true),
+  ]);
 }
 
 function craneTower() {
