@@ -61,15 +61,21 @@ export function buildCatenary(
 ) {
   const group = new Group();
   const { roadGrades, nodeGrades } = cityGrades(city);
-  const lines: Catenary | undefined = city.rail
-    ? catenary(city, roadGrades, nodeGrades)
-    : undefined;
   const base = raisedRail && railHeights(city, roadGrades, nodeGrades);
   const tracks = city.rail?.tracks;
   const elevation = (track: number, s: number, h: number) =>
     (base && raisedRail && base.profiles[track] !== raisedRail.profiles[track]
       ? railHeightAt(raisedRail, tracks![track]!, s)
       : h) + (rise?.(track, s) ?? 0);
+  // Supports grouped by the rails' level as drawn, on the terrain.
+  const lines: Catenary | undefined = city.rail
+    ? catenary(
+        city,
+        roadGrades,
+        nodeGrades,
+        (t, s, p, h) => heights.terrain.groundAt(p.x, p.y) + elevation(t.idx, s, h),
+      )
+    : undefined;
   const nearest = new Map<number, ReturnType<typeof polylineNearest>>();
   const lift = (p: Vec2, indices: readonly number[]) => {
     if (

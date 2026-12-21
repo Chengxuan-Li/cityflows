@@ -49,8 +49,12 @@ export const catenaryRule = {
   portalMaxM: 60,
   /** How much further out than `mastOffsetM` a portal's mast may stand (beyond a yard road). */
   portalReachM: 15,
-  /** Tracks whose rails differ by more than this do not share a support. */
+  /** A mast's height band: road surfaces and tracks within this of its foot are at its level. */
   levelM: 2.5,
+  /** Owner, 2026-12-21: tracks share a support only within one level band this high, centred on
+   * the rail where it stands: a cant or a slight ramp shares its masts, a cutting or an embankment
+   * beside level track gets its own, at its own level, and no beam joins two levels. */
+  levelBinM: 2,
   /** Fixings of the wire in tunnels and under roofs. */
   fixingM: 50,
 };
@@ -143,7 +147,7 @@ const cached = new WeakMap<RailGraph, Catenary>();
  * TASK-134: overhead lines. Wired tracks are chained through their continuations; chains are
  * walked longest first, and wherever a chain's supports are further apart than the spacing a
  * support is placed across it. A support spans every wired track of the same system (railway or
- * tram) and level that crosses its cross line within `bundleAngleDeg`, chained outward while
+ * tram) and level band (`levelBinM`) that crosses its cross line within `bundleAngleDeg`, chained outward while
  * each next track lies within `bundleGapM` of the last: a portal with a mast on each side for
  * `portalTracks` or more tracks, one mast with an arm otherwise. Tracks it spans get a drop
  * unless one of theirs is near already, so later chains fill only their own gaps. A support
@@ -156,9 +160,12 @@ export function catenary(
   city: CompiledCity,
   roadGrades: readonly number[],
   nodeGrades: readonly number[],
+  /** The rail's elevation for the level bands (`levelBinM`), from its height `h` above the
+   * ground; without it, `h` (flat ground). */
+  elevation?: (track: Track, s: number, pos: Vec2, h: number) => number,
 ): Catenary {
   const rail = city.rail!;
-  const hit = cached.get(rail);
+  const hit = elevation ? undefined : cached.get(rail);
   if (hit) return hit;
   const heights = railHeights(city, roadGrades, nodeGrades);
   const rule = catenaryRule;
@@ -166,6 +173,10 @@ export function catenary(
   const tracks = rail.tracks;
   const at = (t: Track, s: number) => pointAtDistance(t.line, t.cumulative, s);
   const heightOf = (t: Track, s: number) => railHeightAt(heights, t, s);
+  const levelOf = (t: Track, s: number) =>
+    elevation ? elevation(t, s, at(t, s), heightOf(t, s)) : heightOf(t, s);
+  /** Each support's lowest and highest rail elevation. */
+  const levels = new WeakMap<CatenarySupport, { lo: number; hi: number }>();
   const gradeOf = (t: Track): Chain['grade'] =>
     heights.grades[t.idx] === 'tunnel'
       ? 'tunnel'
@@ -389,7 +400,7 @@ export function catenary(
       if (Math.abs(e.x * u.x + e.y * u.y) / len < Math.cos((rule.bundleAngleDeg * Math.PI) / 180))
         return;
       const s = t.cumulative[k - 1]! + f * len;
-      if (Math.abs(heightOf(t, s) - level) > rule.levelM) return;
+      if (Math.abs(levelOf(t, s) - level) > rule.levelBinM / 2) return;
       const old = found.get(track);
       if (!old || Math.abs(o) < Math.abs(old.o))
         found.set(track, {
@@ -466,7 +477,7 @@ export function catenary(
     const { t, s } = fromChain(c, d);
     const p = at(t, s),
       h = heightOf(t, s);
-    const { n, members } = crossSection(t, p, headingAt(c, d), c.tram, h);
+    const { n, members } = crossSection(t, p, headingAt(c, d), c.tram, levelOf(t, s));
     const level = Math.max(...members.map((m) => heightOf(tracks[m.track]!, m.s)));
     const point = (o: number) => ({ x: p.x + n.x * o, y: p.y + n.y * o });
     const lo = members[0]!.o,
@@ -529,7 +540,8 @@ export function catenary(
     }
     if (!feet) return null;
     const ends = portal ? feet : [...feet, lo - 0.5, hi + 0.5];
-    return {
+    const rails = members.map((m) => levelOf(tracks[m.track]!, m.s));
+    const support: CatenarySupport = {
       kind: portal ? 'portal' : 'cantilever',
       tram: c.tram,
       layer: t.layer,
@@ -549,6 +561,8 @@ export function catenary(
       spans: members.map((m) => m.track),
       shiftM: 0,
     };
+    levels.set(support, { lo: Math.min(...rails), hi: Math.max(...rails) });
+    return support;
   };
   /** Keeps the drops (always the reference track's) whose chains have no drop within `gap`
    * yet, and records them. */
@@ -635,7 +649,7 @@ export function catenary(
   /** The tightest spacing among the tracks a cross line at chain distance `d` spans. */
   const rowSpacing = (c: Chain, d: number) => {
     const { t, s } = fromChain(c, d);
-    const { members } = crossSection(t, at(t, s), headingAt(c, d), c.tram, heightOf(t, s));
+    const { members } = crossSection(t, at(t, s), headingAt(c, d), c.tram, levelOf(t, s));
     return Math.min(
       ...members.map((m) => {
         const { chain, d } = toChain(m.track, m.s);
@@ -705,7 +719,10 @@ export function catenary(
           const d = run + f * len;
           if (f >= 0 && f <= 1 && along >= 0 && along <= span && (!best || d > best.d)) {
             const { t, s } = fromChain(c, d);
-            if (Math.abs(heightOf(t, s) - support.h) <= rule.levelM)
+            const band = levels.get(support),
+              level = levelOf(t, s);
+            // Within the support's level band.
+            if (band && Math.max(band.hi, level) - Math.min(band.lo, level) <= rule.levelBinM)
               best = {
                 support,
                 d,
@@ -734,6 +751,11 @@ export function catenary(
       support.beam[end] = foot;
     }
     support.drops.push({ track: t.idx, s, pos, h: heightOf(t, s) });
+    const band = levels.get(support);
+    if (band) {
+      const level = levelOf(t, s);
+      levels.set(support, { lo: Math.min(band.lo, level), hi: Math.max(band.hi, level) });
+    }
     support.spans.push(t.idx);
     c.anchors.push(d);
     return d;
@@ -820,6 +842,6 @@ export function catenary(
     };
   });
   const result = { wired, supports, wires, bundles, skipped, mapped, frogs };
-  cached.set(rail, result);
+  if (!elevation) cached.set(rail, result);
   return result;
 }

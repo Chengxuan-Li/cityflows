@@ -97,7 +97,7 @@ import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh } from './terrain';
+import { clipGround, groundMesh, openGround } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
@@ -273,6 +273,8 @@ export class Scene3D {
   private content = new Group();
   private city: CompiledCity | undefined;
   private rail: ReturnType<typeof buildRail> | undefined;
+  /** The rail's earthwork slopes, drawn as the ground they border (`paintEarthworks`). */
+  private earthworks: Mesh | undefined;
   /** Road trenches and portals, and every tunnel's mouth. */
   private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
@@ -619,6 +621,10 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
+    openGround(terrain, this.rail.openedGround);
+    this.earthworks = undefined;
+    this.paintEarthworks(renderedSource);
     yield;
     this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
     yield;
@@ -1872,6 +1878,33 @@ export class Scene3D {
     this.applyLight();
   }
 
+  /** The rail's earthwork slopes (rail.ts `earthworks`) in the colour and grain of the land cover
+   * they lie in, as the ground beside them is drawn (`buildTerrainGround`), in the palette. */
+  private paintEarthworks(source: CityGeometry) {
+    const slopes = this.rail?.earthworks;
+    if (!slopes) return;
+    const painted = buildTerrainGround(
+      slopes,
+      withAllotmentAreas(source.context?.features ?? [], source),
+      this.palette,
+      false,
+    );
+    painted.transparent.dispose();
+    if (this.earthworks) {
+      this.earthworks.geometry.dispose();
+      this.earthworks.geometry = painted.opaque;
+      return;
+    }
+    const material = groundMaterial();
+    material.transparent = false;
+    material.depthWrite = true;
+    material.side = DoubleSide;
+    this.earthworks = new Mesh(painted.opaque, material);
+    this.earthworks.name = 'rail-earthworks';
+    this.earthworks.receiveShadow = true;
+    this.rail!.group.add(this.earthworks);
+  }
+
   /** TASK-176: an appearance change recolours the built scene, the same scene a rebuild in the new
    * palette gives: the place tints and the context (buildings, land use) are built again, and the
    * paving, lot, ground and window colours set on their materials. Nothing else depends on it. */
@@ -1888,6 +1921,7 @@ export class Scene3D {
     this.shadowView = '';
     // As after a rebuild, the next frame draws the rail paint from its mesh.
     this.rail?.paintCache.reset();
+    this.paintEarthworks(rendered);
     this.builtPalette = palette;
     const places = this.content.getObjectByName('places') as Mesh;
     places.geometry.dispose();
