@@ -159,6 +159,8 @@ export interface Look {
     /** More trees on open ground, in groves and clearings by a noise map (groves.ts); with it,
      * shrubs in the style's seasonal colours, in thickets by the same map. */
     groves?: boolean;
+    /** Vapour plumes over working chimneys and cooling towers (plumes.ts). */
+    plumes?: boolean;
   };
 }
 
@@ -2435,6 +2437,7 @@ export const looks: Record<DrawnStyle, Look> = {
       pitches: true,
       groundCover: true,
       groves: true,
+      plumes: true,
     },
     frame: {
       outline: 0.06,

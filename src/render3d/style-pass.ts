@@ -252,6 +252,10 @@ uniform vec3 nightSky;
 // The weather's clouds (clouds.ts): their opacity, at half resolution, and the layer's base, top
 // and whether it is drawn.
 uniform sampler2D tClouds;
+// The plumes (plumes.ts): their half-resolution march, whether it drew, and their colours.
+uniform sampler2D tPlumes;
+uniform float plumesOn;
+uniform vec3 plumeSun, plumeSky;
 uniform vec3 cloudSlab;
 varying vec2 vUv;
 // Where a ray from o along the unit d, len long, is below the height h: from x to y (none if y <= x).
@@ -426,6 +430,27 @@ void main() {
     if (max(ta, tb) > max(min(ta, tb), 0.0) && max(min(ta, tb), 0.0) < length(viewAt(vUv)))
       rgb = mix(rgb, c.rgb, texture2D(tClouds, vUv).a);
   }
+  if (plumesOn > 0.5) {
+    // The plumes over everything nearer than the surface they march to: the march's sunlight and
+    // skylight per unit of opacity in the clouds' colours, and the height fog at their own
+    // distance (the haze above).
+    vec4 pl = texture2D(tPlumes, vUv);
+    if (pl.a > 0.003) {
+      vec3 m = pl.rgb / pl.a;
+      vec3 vapour = plumeSun * m.x + plumeSky * m.y;
+      if (haze > 0.0 && fogOn > 0.5) {
+        float len = m.z * 1000.0, t0 = min(hazeNear, len);
+        float yc = cameraWorld[3].y, yp = yc + dir.y * len;
+        float a = max(0.0, mix(yc, yp, t0 / max(len, 1e-3)) - fogBase) / fogHeight;
+        float b = max(0.0, yp - fogBase) / fogHeight;
+        float meanDensity = abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
+        float x = (len - t0) * meanDensity / fogVisibility;
+        vec3 air = (cieSky > 0.5 ? mix(skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))), hazeColour, fogLit) : hazeColour) + nightSky + skyGlow;
+        vapour = mix(air, vapour, exp(-3.912 * x * x));
+      }
+      rgb = mix(rgb, vapour, pl.a);
+    }
+  }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
@@ -480,6 +505,17 @@ export class StylePass {
   private readonly clouds = {
     tClouds: { value: null as Texture | null },
     cloudSlab: { value: new Vector3() },
+  };
+  /** The plumes (plumes.ts), marched after the styled scene from the frame's depth: their target
+   * and colours, or null when none drew. Set only while a place's plumes are shown. */
+  plumes:
+    ((depth: DepthTexture) => { texture: Texture; sun: Vector3; sky: Vector3 } | null) | null =
+    null;
+  private readonly plumeUniforms = {
+    tPlumes: { value: null as Texture | null },
+    plumesOn: { value: 0 },
+    plumeSun: { value: new Vector3() },
+    plumeSky: { value: new Vector3() },
   };
   /** The clouds' opacity and the layer's base and top, m, or none. */
   setClouds(clouds: { texture: Texture; base: number; top: number } | null) {
@@ -1020,6 +1056,7 @@ export class StylePass {
         skyGlow: { value: new Vector3() },
         nightSky: { value: new Vector3() },
         ...this.clouds,
+        ...this.plumeUniforms,
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
@@ -1185,6 +1222,14 @@ export class StylePass {
       // The frame's settings first: the sky draws with the scene from them.
       this.finish(look, frame, filmic);
       this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
+      const plumes = this.plumes?.(frame.depth) ?? null;
+      const p = this.plumeUniforms;
+      p.tPlumes.value = plumes?.texture ?? null;
+      p.plumesOn.value = plumes ? 1 : 0;
+      if (plumes) {
+        p.plumeSun.value.copy(plumes.sun);
+        p.plumeSky.value.copy(plumes.sky);
+      }
       this.frameEffects(look, frame);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);

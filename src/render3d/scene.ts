@@ -1,6 +1,7 @@
 import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
 import { buildStructures, type StructureMeshes } from './structures';
+import { plumeEmitters, Plumes, type Emitter } from './plumes';
 import { withoutStructureOutlines } from '../render/structures';
 import { buildLandforms, type LandformMeshes } from './landforms';
 import { withRoundaboutIslands } from '../render/islands';
@@ -336,6 +337,11 @@ export class Scene3D {
   /** Chimneys, masts, towers, tanks, cooling towers and cranes (structures.ts), shown with the
    * buildings. */
   private structures: StructureMeshes | undefined;
+  /** The chimneys and cooling towers giving off vapour (plumes.ts), and their plumes, made only
+   * while a style that draws them (looks' `extras.plumes`: the model city) shows them. */
+  private plumeEmitters: Emitter[] = [];
+  private plumes: Plumes | undefined;
+  private plumeMs = 0;
   /** Cliff faces and boulders (landforms.ts), shown with the surroundings. */
   private landforms: LandformMeshes | undefined;
   private paint: Mesh[] = [];
@@ -882,6 +888,13 @@ export class Scene3D {
     this.structures = buildStructures(renderedSource.context?.features ?? [], terrain);
     this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
     if (this.structures) this.content.add(this.structures.group);
+    this.plumeEmitters = this.structures
+      ? plumeEmitters(this.structures.instances, renderedSource.context?.features ?? [])
+      : [];
+    this.canvas.dataset.plumes =
+      import.meta.env.MODE === 'test'
+        ? JSON.stringify(this.plumeEmitters.map((e) => [e.kind, e.x, e.z, e.top].map(String)))
+        : String(this.plumeEmitters.length);
     this.landforms = buildLandforms(renderedSource.context?.features ?? [], terrain, this.palette);
     if (this.landforms) {
       this.landforms.group.visible = this.surroundingsVisible;
@@ -2822,6 +2835,7 @@ export class Scene3D {
       )
     )
       this.invalidate();
+    if (this.updatePlumes(now, playing)) this.invalidate();
     // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
     // clouds drift with the simulation's clock.
     const weatherShown = this.asSeen();
@@ -3644,6 +3658,46 @@ export class Scene3D {
       shown && this.catenary ? JSON.stringify(this.catenary.counts) : '';
   }
 
+  /** The plumes for this frame: made while the shown style draws them over a place with emitters
+   * and the structures show, gone otherwise. Their billows move on the wall clock while the
+   * simulation plays (held under reduced motion, and in tests unless the view draws
+   * continuously); true when a frame is wanted (Plumes.update). */
+  private updatePlumes(now: number, playing: boolean) {
+    const dtS = Math.min(0.1, Math.max(0, (now - this.plumeMs) / 1000));
+    this.plumeMs = now;
+    const style = this.styles.style;
+    const shown =
+      style !== 'standard' &&
+      !!looks[style].extras?.plumes &&
+      this.plumeEmitters.length > 0 &&
+      !!this.structures?.group.visible &&
+      !this.belowGround;
+    if (!shown) {
+      this.disposePlumes();
+      return false;
+    }
+    if (!this.plumes) {
+      const plumes = (this.plumes = new Plumes(this.plumeEmitters));
+      this.styles.plumes = (depth) => {
+        const texture = plumes.draw(this.renderer, this.camera, depth);
+        return texture && { texture, sun: plumes.sun, sky: plumes.sky };
+      };
+    }
+    this.plumes.setWeather(this.weather, foliageSeason(this.visual, this.lightOrigin), this.light);
+    const running =
+      playing &&
+      !this.reducedMotion?.matches &&
+      (import.meta.env.MODE !== 'test' || renderContinuously());
+    return this.plumes.update(now, dtS, running, this.camera, this.canvas.clientHeight);
+  }
+
+  private disposePlumes() {
+    if (!this.plumes) return;
+    this.plumes.dispose();
+    this.plumes = undefined;
+    this.styles.plumes = null;
+  }
+
   private disposeContent() {
     this.disposeStyleExtras();
     this.disposeCrops();
@@ -3674,6 +3728,8 @@ export class Scene3D {
     this.solar?.field?.dispose();
     this.solar = undefined;
     this.structures = undefined;
+    this.disposePlumes();
+    this.plumeEmitters = [];
     this.landforms = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
