@@ -2,7 +2,14 @@ import { expect, test } from 'vitest';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { coverAxis, coverAxisOf, equatorAxis, solarPhase } from './land-cover';
+import {
+  coverAxis,
+  coverAxisAttribute,
+  coverAxisOf,
+  equatorAxis,
+  solarPhase,
+  solarRows,
+} from './land-cover';
 import { SOLAR_DEPTH_M, SOLAR_PITCH_M, SOLAR_SHORTEST_M, solarTables } from './solar';
 
 const deg = Math.PI / 180;
@@ -29,15 +36,56 @@ test('solar rows face the equator: east-west, or along a long axis within 30° o
   expect(equatorAxis(rect(40 * deg, 300, 100))).toBe(0);
   // Every other kind keeps its long axis.
   const vineyard = { sub: 'vineyard', rings: [rect(40 * deg, 300, 100)] };
-  expect(coverAxisOf(vineyard)).toBeCloseTo(coverAxis(vineyard.rings[0]!), 9);
+  expect(coverAxisOf(vineyard)).toBe(coverAxis(vineyard.rings[0]!));
   expect(coverAxisOf(vineyard)).toBeCloseTo(40 * deg, 9);
-  // A solar area's turns carry its rows' phase and leave its direction as it was.
+  // A solar area's rows: its axis on a grid of 2^-15 rad, where they start within the pitch.
   const park = { sub: 'solar', rings: [rect(20 * deg, 300, 100, 13.37, -5)] };
-  const turned = coverAxisOf(park);
-  expect(Math.cos(turned)).toBeCloseTo(Math.cos(20 * deg), 9);
-  expect(Math.sin(turned)).toBeCloseTo(Math.sin(20 * deg), 9);
-  expect(solarPhase(turned)).toBeGreaterThanOrEqual(0);
-  expect(solarPhase(turned)).toBeLessThan(SOLAR_PITCH_M);
+  const { axis, steps } = solarRows(park);
+  expect(axis).toBeCloseTo(20 * deg, 4);
+  expect(axis * 2 ** 15).toBe(Math.round(axis * 2 ** 15));
+  expect(solarPhase(steps)).toBeGreaterThanOrEqual(0);
+  expect(solarPhase(steps)).toBeLessThan(SOLAR_PITCH_M);
+});
+
+test('the 3D ground’s axis attribute reads back exactly from a float32', () => {
+  const f32 = (v: number) => Math.fround(v);
+  // As render3d/land-cover.ts takes it apart, in float32 steps.
+  const decode = (v: number) => {
+    const steps = Math.floor(f32(v * 0.25));
+    return { axis: f32(v - 4 * steps), steps };
+  };
+  for (const angle of [0, 7, 20, 29.9, 150.1, 160, 179.99])
+    for (const [x, y] of [
+      [0, 0],
+      [13.37, -5],
+      [-4321.5, 2877.25],
+      [29_000, -31_000],
+    ])
+      for (const sub of ['solar', 'solar:array', 'solar:floating']) {
+        const feature = { sub, rings: [rect(angle * deg, 300, 77.7, x, y)] };
+        const rows = solarRows(feature);
+        expect(rows.steps).toBeLessThan(128);
+        expect(decode(f32(coverAxisAttribute(feature)))).toEqual(rows);
+      }
+  // Every other kind's attribute is its axis as before, and reads back as its float32.
+  for (const angle of [0, 40, 89.5, 179.9]) {
+    const vineyard = { sub: 'vineyard', rings: [rect(angle * deg, 300, 100, 5, 5)] };
+    const old = coverAxis(vineyard.rings[0]!);
+    expect(coverAxisAttribute(vineyard)).toBe(old);
+    expect(decode(f32(old))).toEqual({ axis: f32(old), steps: 0 });
+  }
+});
+
+test('the low edge faces the equator whichever way the axis runs', () => {
+  for (const angle of [20, 160]) {
+    const tables = solarTables([area('solar', rect(angle * deg, 300, 100))], () => true, 1);
+    expect(tables.count).toBeGreaterThan(0);
+    // The low edge's direction across the row, facing · (-sin, cos): toward +y, the south.
+    for (let i = 0; i < tables.count; i++)
+      expect(tables.facing[i]! * Math.cos(tables.axis[i]!)).toBeGreaterThan(0.8);
+  }
+  const north = solarTables([area('solar', rect(160 * deg, 300, 100))], () => true, -1);
+  expect(north.facing[0]! * Math.cos(north.axis[0]!)).toBeLessThan(-0.8);
 });
 
 test('a park’s tables stand on the pattern’s bands, inside it and off obstacles', () => {
@@ -45,7 +93,7 @@ test('a park’s tables stand on the pattern’s bands, inside it and off obstac
   const tables = solarTables([area('solar', ring)], () => true, 1);
   // The bands centred across the park (y 2 to 62): 3.2 to 6.8, ..., 57.2 to 60.8; seven rows of
   // tables from x = 3 (the outline) to 20.6, 21.2 to 41.2, ..., 83 to 103.
-  expect(solarPhase(coverAxisOf({ sub: 'solar', rings: [ring] }))).toBeCloseTo(3.2, 9);
+  expect(solarPhase(solarRows({ sub: 'solar', rings: [ring] }).steps)).toBeCloseTo(3.2, 9);
   expect(tables.count).toBe(7 * 5);
   for (let i = 0; i < tables.count; i++) {
     const x = tables.x[i]!,
@@ -85,7 +133,7 @@ test('a mapped array’s rows are centred across it', () => {
   const tables = solarTables([area('solar:array', ring)], () => true, 1);
   // 21 m deep: two bands, 3.2 to 6.8 and 12.2 to 15.8, the 4.2 m to spare at either side; two
   // tables along each.
-  expect(solarPhase(coverAxisOf({ sub: 'solar:array', rings: [ring] }))).toBeCloseTo(3.2, 9);
+  expect(solarPhase(solarRows({ sub: 'solar:array', rings: [ring] }).steps)).toBeCloseTo(3.2, 9);
   expect([...new Set([...tables.y].map((y) => Math.round(y * 10) / 10))]).toEqual([5, 14]);
   expect(tables.count).toBe(4);
   // One row's depth or less: one band in its middle, reaching over a little.

@@ -869,22 +869,23 @@ export function equatorAxis(ring: readonly Vec2[]): number {
   return Math.min(axis, Math.PI - axis) <= Math.PI / 6 + 1e-9 ? axis : 0;
 }
 
-const TURN = 2 * Math.PI;
 const PHASE_STEP_M = 0.1;
-/** Where a solar area's rows start across its axis (m, within its pattern's period), from the
- * whole turns `coverAxisOf` adds to its axis: 0.1 m a turn. */
-export const solarPhase = (axis: number) => Math.floor(axis / TURN + 0.01) * PHASE_STEP_M;
+/** An axis on a grid of 2^-15 rad, so that it and `AXIS_STRIDE` times a whole number up to 127
+ * add exactly in a float32 (below 512, its step is 2^-15). */
+const AXIS_GRID = 2 ** 15;
+const AXIS_STRIDE = 4;
 
-/** The axis a land cover area's pattern and plants follow: `coverAxis` for most kinds. Ground solar
- * takes `equatorAxis`, plus whole turns that carry where its rows start (`solarPhase`, read by the
- * 3D ground's pattern and the tables): its bands are centred across the outline, as many whole
- * ones as fit, so a mapped array's one or two rows fall on its panels rather than a band cut by
- * its outline with no table on it. The turns leave every rotation as it was. */
-export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
+/** Ground solar's rows: their axis (`equatorAxis`, on a grid of 2^-15 rad, which the 3D ground
+ * reads exactly) and where they start across it (m, within the pattern's period, a multiple of
+ * 0.1 m). The bands are centred across the outline, as many whole ones as fit, so a mapped array's
+ * one or two rows fall on its panels rather than a band cut by its outline with no table on it. */
+export function solarRows(feature: Pick<Area, 'sub' | 'rings'>): {
+  axis: number;
+  steps: number;
+} {
   const ring = feature.rings[0]!;
-  if (!feature.sub?.startsWith('solar')) return coverAxis(ring);
-  const axis = equatorAxis(ring);
-  const period = landCoverTypes[feature.sub]?.periodM ?? 9;
+  const axis = Math.round(equatorAxis(ring) * AXIS_GRID) / AXIS_GRID;
+  const period = landCoverTypes[feature.sub ?? '']?.periodM ?? 9;
   // The pattern's band: 40% of the period (render3d/land-cover.ts).
   const band = 0.4 * period;
   let vMin = Infinity,
@@ -896,10 +897,29 @@ export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
   }
   const spare = vMax - vMin - band;
   const start = vMin + (spare < 0 ? spare : spare % period) / 2;
-  const steps = Math.round(period / PHASE_STEP_M);
-  const turns =
-    ((Math.round((((start % period) + period) % period) / PHASE_STEP_M) % steps) + steps) % steps;
-  return axis + turns * TURN;
+  const count = Math.round(period / PHASE_STEP_M);
+  const steps =
+    ((Math.round((((start % period) + period) % period) / PHASE_STEP_M) % count) + count) % count;
+  return { axis, steps };
+}
+
+/** Where a solar area's rows start (m), from `solarRows`' steps. */
+export const solarPhase = (steps: number) => steps * PHASE_STEP_M;
+
+/** The axis a land cover area's pattern and plants follow: `coverAxis` for most kinds, ground
+ * solar's rows' (`solarRows`). */
+export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
+  return feature.sub?.startsWith('solar') ? solarRows(feature).axis : coverAxis(feature.rings[0]!);
+}
+
+/** The 3D ground's `coverAxis` attribute: `coverAxisOf`, and for ground solar `AXIS_STRIDE` times
+ * where its rows start (in 0.1 m steps), which render3d/land-cover.ts takes off with
+ * `floor(axis * 0.25)`. Exact in a float32: every axis lies in [0, π), a solar one on a grid of
+ * 2^-15 rad, and the sum below 512. */
+export function coverAxisAttribute(feature: Pick<Area, 'sub' | 'rings'>): number {
+  if (!feature.sub?.startsWith('solar')) return coverAxis(feature.rings[0]!);
+  const { axis, steps } = solarRows(feature);
+  return axis + AXIS_STRIDE * steps;
 }
 
 /** The colour of each kind for one appearance. */

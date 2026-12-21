@@ -110,10 +110,10 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
   vec4 a = cfCoverTexel(surface, 0), m = cfCoverTexel(surface, 1);
   vec4 r = cfCoverTexel(surface, 2);
   float pattern = a.a, period = r.r, tram = r.b, strength = m.a;
-  // Ground solar carries where its rows start in whole turns of its axis (render/land-cover.ts's
-  // \`coverAxisOf\`, 0.1 m a turn); every other kind has none.
-  float turns = floor(axis / 6.28318531 + 0.01);
-  axis -= turns * 6.28318531;
+  // Ground solar carries where its rows start in steps of 0.1 m, 4 each, on its axis
+  // (render/land-cover.ts's \`coverAxisAttribute\`, exact in a float32); every other kind has none.
+  float steps = floor(axis * 0.25);
+  axis -= 4.0 * steps;
   float fw = max(length(fwidth(xz)), 1e-4);
   // Fine detail (the period's scale) and finer still (a third of it), each fading to its mean.
   float detail = 1.0 - smoothstep(0.2 * period, 0.6 * period, fw);
@@ -160,7 +160,7 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
     // on a 9 m pitch), a 0.6 m gap every 20.6 m along (render/solar.ts sets its tables on them);
     // where finer than a few pixels, an even share of panel larger than their 40% of the ground,
     // as tilted panels seen from afar hide most of the grass between them.
-    float w = fw / period, f = fract((q.y - 0.1 * turns) / period);
+    float w = fw / period, f = fract((q.y - 0.1 * steps) / period);
     float band = smoothstep(0.0, w, f) * (1.0 - smoothstep(0.40 - w, 0.40, f));
     float g = fract(q.x / 20.6) * 20.6;
     band *= mix(1.0, smoothstep(0.0, fw, g - 0.6), fine);

@@ -1,14 +1,14 @@
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { coverAxisOf, solarPhase } from './land-cover';
+import { solarPhase, solarRows } from './land-cover';
 
 /**
  * Ground solar's panel tables (src/importers/osm/solar.ts): where each table of a park or a mapped
  * array stands, on the rows its ground pattern draws (render3d/land-cover.ts's `panels`), for the
  * 3D view's tables near the camera (render3d/solar.ts). Rows run along the area's equator-facing
- * axis (`coverAxisOf`), `SOLAR_PITCH_M` apart; along a row, tables of `SOLAR_TABLE_M` on a lattice
+ * axis (`solarRows`), `SOLAR_PITCH_M` apart; along a row, tables of `SOLAR_TABLE_M` on a lattice
  * of `SOLAR_LATTICE_M`, in the same phase as the pattern (across the rows, the area's own:
- * `solarPhase`, which centres the bands across the outline). A table stands where the pattern
+ * `solarRows`, which centres the bands across the outline). A table stands where the pattern
  * draws its band, up to the outline, and off what `clear` blocks (roads, buildings, water,
  * tracks); where an outline or an obstacle cuts one, a shorter table stands. The ground pattern
  * has no margin, so neither have the tables: a fence's strip would need both (not drawn yet).
@@ -81,14 +81,17 @@ export function solarTables(
   const xs: number[] = [],
     ys: number[] = [],
     axes: number[] = [],
-    lengths: number[] = [];
+    lengths: number[] = [],
+    facings: number[] = [];
   for (const f of features) {
     if (f.kind !== 'area' || f.class !== 'landuse') continue;
     // A park whose arrays are mapped (`solar:grounds`) stands no tables, a floating park none yet.
     if (f.sub !== 'solar' && f.sub !== 'solar:array') continue;
-    const turned = coverAxisOf(f);
-    const phase = solarPhase(turned);
-    const axis = turned - Math.round(phase / 0.1) * 2 * Math.PI;
+    const { axis, steps: start } = solarRows(f);
+    const phase = solarPhase(start);
+    // The low edge toward the equator: an axis past 90° (`equatorAxis` gives 150° to 180°) turns
+    // the table's frame round.
+    const facing = south * (Math.cos(axis) >= 0 ? 1 : -1);
     const c = Math.cos(axis),
       s = Math.sin(axis);
     // Every edge in (u, v): along and across the rows, the pattern's frame.
@@ -151,6 +154,7 @@ export function solarTables(
             ys.push(s * um + c * v);
             axes.push(axis);
             lengths.push(u1 - u0);
+            facings.push(facing);
           }
         }
       }
@@ -163,6 +167,6 @@ export function solarTables(
     y: Float64Array.from(ys),
     axis: Float32Array.from(axes),
     lengthM: Float32Array.from(lengths),
-    facing: new Int8Array(count).fill(south),
+    facing: Int8Array.from(facings),
   };
 }
