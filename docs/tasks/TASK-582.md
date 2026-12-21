@@ -86,3 +86,104 @@ the TASK-582 row in `docs/plan.md`. Commit with Conventional Commits and push to
 - Roof parts and building shape (the next task).
 - Storing crown outlines, or leaf type.
 - Any change to bundled cities.
+
+## Results
+
+Done 2026-12-21 on `task/582-lidar-canopy`. Crowns now stay off roofs, eaves and the roofs the classes missed:
+eave crowns fall from 8 to 20% of crowns to 0 to 0.3%, crowns on vegetation rise from 73 to 86% to 90 to 97%, and
+the blind audit finds 4 false crowns in 432 (0.9%; 14, 3.2%, counting the uncertain ones). Canopy found stays within
+2 points of TASK-580's except Fall Creek (2.3 below), and the written city has 2,503 crowns where TASK-581's had
+3,433. The network compiles identically.
+
+### What changed
+
+`src/importers/lidar/trees.ts`, all in `treeSettings`:
+- **Eave returns.** A vegetation return in a cell next to a roof cell (8 neighbours), from 1.5 m below that cell's
+  lowest building return to 1 m above its highest, is the roof's edge and joins no crown (`eaveBelowM`,
+  `eaveAboveM`, `eaveCells`).
+- **Crowns at outlines.** `findCrowns` takes an optional distance to the nearest footprint (the bench passes
+  OSM's, `bench/lidar/run.ts`). A crown centred inside an outline or within 1.5 m of one is kept only if it rises
+  more than 2 m above the highest building return within 4 cells of its peak (with none there: above 10 m inside,
+  any height outside) and holds 2 or more multiple-return vegetation returns a cell. Trees over houses hold 2.6
+  to 11 at Ithaca; the Cascadilla house whose roof the classes took for vegetation holds 1 or fewer
+  (`footprintAboveM`, `footprintCells`, `footprintBareM`, `nearFootprintM`, `footprintVotes`).
+- **Peak spacing.** A new peak is suppressed within 0.3 of its height of a higher one (was 0.23; 2 to 6 m), which
+  joins the split crowns of large trees (`peakRadiusPerM`).
+
+`bench/lidar/canopy.ts` (new) scores the crowns on NAIP and draws the audit tiles and contact sheets;
+`bench/lidar/run.ts` calls it per area (`--audit <name>`, `--no-place`; `CITYFLOWS_CANOPY_BEFORE=<dir>` sheets the
+crowns a change lost). Tests: `tests/importers/T582-canopy.test.ts` (6).
+
+### Development areas and Belle Sherman
+
+TASK-580's crowns (Phase 0) beside the final ones. Belle Sherman was scored once, with the settings frozen; its
+Phase 0 column ran after, with TASK-580's settings.
+
+| Measure (target) | downtown | cascadilla | artsquad | fallcreek | bellesherman |
+| --- | --- | --- | --- | --- | --- |
+| Crowns | 422 → 290 | 879 → 702 | 452 → 307 | 817 → 545 | 853 → 652 |
+| Crowns on vegetation (95% or more) | 76.5 → **95.2** | 86.1 → 93.4 | 83.4 → **97.4** | 73.4 → 90.5 | 81.2 → 92.8 |
+| Eave crowns (1% or less) | 19.2 → **0** | 7.7 → **0.1** | 15.3 → **0.3** | 19.7 → **0** | 12.4 → **0.2** |
+| Canopy found (no more than 2 points below) | 67.0 → **65.6** | 76.4 → **75.9** | 71.8 → **70.4** | 73.9 → 71.6 | 74.3 → **73.5** |
+| Canopy drawn on vegetation | 90.1 → 96.2 | 90.5 → 92.6 | 92.1 → 98.3 | 85.9 → 90.3 | 88.1 → 91.2 |
+| Heights, median / P90 m | 0.27 / 1.58 → 0.27 / 1.35 | 0.39 / 1.74 → 0.42 / 1.68 | 0.27 / 1.07 → 0.28 / 0.95 | 0.26 / 1.38 → 0.25 / 1.04 | 0.36 / 1.50 → 0.37 / 1.37 |
+| Vegetation over footprints | 24.6 | 14.1 | 8.8 | 19.1 | 18.7 |
+| NDVI threshold (equal error) | −0.11 (22%) | 0.23 (15%) | −0.06 (12%) | 0.20 (21%) | 0.21 (17%) |
+
+Heights: crown top against the highest held-out vegetation return in its core; bias −0.06 to 0. Network: `compile`
+hashes identical (bench `place.json`, and the T582 test).
+
+**Visual audit, blind** (the tiles named by a hash, judged before `key.json` was read; judgments kept in
+`lidar-data/audit/judged-final.md`):
+
+| Area | Crowns in tiles | False | Uncertain |
+| --- | --- | --- | --- |
+| downtown | 69 | 1 (corner of a small building) | 1 (by a shed) |
+| cascadilla | 135 | 1 (house corner) | 3 (house corner and edges) |
+| artsquad | 35 | 0 | 0 |
+| fallcreek | 91 | 2 (roof corners) | 5 (small, at house edges and a shed) |
+| bellesherman | 102 | 0 | 1 (shed corner) |
+| all | 432 | 4 (0.9%) | 10 (2.3%) |
+
+False crowns are 5% or less in every area; counting every uncertain crown false, Fall Creek is 7.7% and the rest 3%
+or less. No tree was seen without a crown, and no crown over two trees. Split crowns remain in dense clumps of small
+trees (Art Quad's southeast clump has 6 crowns, downtown's north clump 11): NAIP's 0.6 m pixels cannot say how many
+trees they are, and no peak spacing tried (0.23, 0.3, 0.38) changed them. At Phase 0 downtown's two tiles had rows
+of crowns on eaves (10 of 39 crowns in the first); with the eave rules alone, 8 crowns still stood on one Cascadilla
+roof the classes had taken for vegetation, which the vote rule removed.
+
+**Cost and look** (`bench/lidar/look.ts`, TASK-580's crowns against these, same city otherwise, RTX 4070 SUPER):
+the project is 238 KB smaller (36.50 MB, was 36.74); opening takes 19.0 s either way; frame time stays at the
+16.67 ms vsync in nine of ten views and is 17.13 ms (+2.8%) in downtown's overview; render time changes by −6.6% to
++10.9% from view to view, both ways, within the runs' noise. In 3D the conifers on eaves and the row of trees along
+the long downtown building are gone; trees in parks and gardens are cut differently where peaks were joined. The
+screenshots are in `lidar-data/look-582/` (local). Owner's review pending.
+
+### What failed and why
+
+- **Crowns on vegetation is 90.5 to 93.4%** in Fall Creek, Cascadilla and Belle Sherman, against 95%. The remaining
+  crowns off vegetation are not at outlines (eave crowns are 0 to 0.2% there); on the contact sheets they are
+  mostly crowns in the shadows of taller trees (the photograph was taken in the morning, shadows fall northwest
+  and are dark in both bands) and small crowns over lawn edges. Where NDVI tells canopy from roofs worst (Fall
+  Creek, 21% equal error), crowns on vegetation is lowest. Read as the reference's limit, not a finder's.
+- **Canopy found in Fall Creek is 2.3 points below** TASK-580's, against 2. The contact sheet of the 77 crowns
+  that were on vegetation and are gone shows roof-edge returns beside houses (3 to 7 m, several over lawn, which
+  NDVI also counts as vegetation), two large trees now cut into different crowns that still cover them, and one or
+  two small trees by houses. The measure counts canopy a false crown's disk happened to cover.
+- **Vegetation over footprints** is 9 to 25% of footprint area, of the order of NDVI's error between roofs and
+  canopy (12 to 22%), so it was not taken as common; trees over houses are kept (above).
+
+### Checks
+
+`npm run check`: 497 files passed, 1 skipped; 3,737 tests passed, 5 skipped; build OK. `test:city`: 589 passed,
+9 skipped. `test:traffic:light`: 5 passed, 1 expected fail. `test:e2e:light`: 89 passed, 1 skipped.
+
+### Deviations from the brief
+
+- **The NDVI threshold is set per area**, not 0.30: NAIP Plus serves raw counts, and at 0.30 half the LiDAR's
+  canopy downtown fell below it. The threshold is where LiDAR canopy cells and roof cells are told apart with equal
+  error (table). A per-area fit of a shift and a lean per metre of height lays the crowns' tops on the photograph.
+- **A footprint test in the finder**, beyond the brief's eave rules: crowns inside outlines were the larger share
+  of false crowns (a roof the classes missed, edges inside the outline).
+- **No pole rule.** No crown on a pole or a lamp was seen in the audit or on the contact sheets; the synthetic pole
+  makes none with the existing support test (`minCrownCells`, the five-cell watershed).

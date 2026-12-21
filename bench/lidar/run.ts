@@ -24,6 +24,7 @@ import {
 } from '../../src/importers/lidar/roofs';
 import { groundGrid, insetBox, terrainInset } from '../../src/importers/lidar/ground';
 import { placeScores, type PlaceInput } from './place';
+import { canopyScores, closeCanopy } from './canopy';
 import { findCrowns, treeSettings, type Crown } from '../../src/importers/lidar/trees';
 import type { TerrainInset } from '../../src/schema';
 import { openProject } from '../../src/project/open';
@@ -65,6 +66,8 @@ const tuning = JSON.parse(process.env.CITYFLOWS_LIDAR ?? '{}') as {
   classify?: Partial<typeof classifySettings>;
   roof?: Partial<typeof roofSettings>;
   tree?: Partial<typeof treeSettings>;
+  /** TASK-582: drop crowns centred inside a mapped footprint (default on). */
+  footprint?: boolean;
 };
 const settings = {
   classify: { ...classifySettings, ...tuning.classify },
@@ -72,12 +75,60 @@ const settings = {
   tree: { ...treeSettings, ...tuning.tree },
 };
 
+/** How far a point lies from the nearest footprint (0 inside, Infinity beyond 3 m), with a 20 m
+ * bucket index. */
+function footprintTest(rings: Vec2[][]) {
+  const B = 20,
+    REACH = 3;
+  const buckets = new Map<string, Vec2[][]>();
+  for (const open of rings) {
+    const first = open[0]!,
+      last = open[open.length - 1]!;
+    const ring = first.x === last.x && first.y === last.y ? open : [...open, first];
+    const xs = ring.map((q) => q.x),
+      ys = ring.map((q) => q.y);
+    for (
+      let bx = Math.floor((Math.min(...xs) - REACH) / B);
+      bx <= Math.floor((Math.max(...xs) + REACH) / B);
+      bx++
+    )
+      for (
+        let by = Math.floor((Math.min(...ys) - REACH) / B);
+        by <= Math.floor((Math.max(...ys) + REACH) / B);
+        by++
+      ) {
+        const k = `${bx},${by}`;
+        const list = buckets.get(k);
+        if (list) list.push(ring);
+        else buckets.set(k, [ring]);
+      }
+  }
+  return (p: Vec2) => {
+    let best = Infinity;
+    for (const ring of buckets.get(`${Math.floor(p.x / B)},${Math.floor(p.y / B)}`) ?? []) {
+      if (pointInPolygon(p, ring)) return 0;
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1]!,
+          b = ring[i]!;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const t = Math.max(
+          0,
+          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+        );
+        best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+      }
+    }
+    return best <= REACH ? best : Infinity;
+  };
+}
+
 const { city } = readProject(projectFile);
 const masks = readMasks(city, extract);
 const reference = referenceHeights(city, referenceFile, 'BldgHeight_M_ESL');
 const tags = osmRoofTags(city, extract);
 const args = process.argv.slice(2);
-const wanted = args.filter((a) => !a.startsWith('--'));
+const wanted = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--audit');
 // TASK-581: the held-out area only with --with-held-out (its final, frozen run).
 const areas = readAreas().filter((a) =>
   wanted.length
@@ -573,7 +624,14 @@ function runArea(area: Area) {
   const t4 = performance.now();
 
   // Trees: crowns whose peak is in the box.
-  const crowns = findCrowns(cloud, classes, terrain, owns, settings.tree);
+  const crowns = findCrowns(
+    cloud,
+    classes,
+    terrain,
+    owns,
+    settings.tree,
+    tuning.footprint === false ? undefined : footprintTest(masks.footprints),
+  );
   // TASK-581: the area's ground set into the city's terrain, from the ground points not withheld
   // (bench/lidar/ground-score.ts scores the drawn terrain against the rest).
   const box = insetBox(city.terrain!, ring);
@@ -736,17 +794,30 @@ function runArea(area: Area) {
     peakRssMB: Math.round(peakRss / 1e6),
   };
   writeFileSync(`lidar-data/out/${area.name}.json`, JSON.stringify(result, null, 1));
-  return { result, fits, crowns, ring, ground, place };
+  return { result, fits, crowns, ring, ground, place, lidar: { cloud, classes, terrain } };
 }
 
-const all = areas.map((area) => {
-  const out = runArea(area);
+// TASK-582: the crowns against the aerial photograph (bench/lidar/canopy.ts), per area, with the
+// audit tiles drawn under the variant name given by --audit <name>.
+const auditAt = args.indexOf('--audit');
+const audit = auditAt < 0 ? undefined : args[auditAt + 1];
+const all = [];
+for (const area of areas) {
+  const { lidar, ...out } = runArea(area);
+  const canopy = await canopyScores({ area, city, ...lidar, crowns: out.crowns, audit });
+  writeFileSync(`lidar-data/out/canopy-${area.name}.json`, JSON.stringify(canopy, null, 1));
   const { roofShape, ...brief } = out.result;
+  const { falseCandidates, ...canopyBrief } = canopy;
   console.log(
-    JSON.stringify({ ...brief, roofShape: { tagged: roofShape.tagged, agree: roofShape.agree } }),
+    JSON.stringify({
+      ...brief,
+      roofShape: { tagged: roofShape.tagged, agree: roofShape.agree },
+      canopy: { ...canopyBrief, falseCandidates: falseCandidates.length },
+    }),
   );
-  return out;
-});
+  all.push(out);
+}
+await closeCanopy();
 
 {
   const project = await openProject(readFileSync(projectFile, 'utf8'));
@@ -771,17 +842,19 @@ const all = areas.map((area) => {
       ground: all.map((a): TerrainInset => a.ground),
     },
   );
-  // TASK-581: what stands on the drawn ground, today's and the LiDAR's.
-  const place = placeScores(
-    project.project.city,
-    next,
-    all.map((a) => a.place),
-  );
-  writeFileSync(
-    `lidar-data/out/place${wanted.length ? '-' + wanted.join('-') : ''}.json`,
-    JSON.stringify(place, null, 1),
-  );
-  console.log(JSON.stringify(place));
+  // TASK-581: what stands on the drawn ground, today's and the LiDAR's (not with --no-place).
+  if (!args.includes('--no-place')) {
+    const place = placeScores(
+      project.project.city,
+      next,
+      all.map((a) => a.place),
+    );
+    writeFileSync(
+      `lidar-data/out/place${wanted.length ? '-' + wanted.join('-') : ''}.json`,
+      JSON.stringify(place, null, 1),
+    );
+    console.log(JSON.stringify(place));
+  }
   if (args.includes('--no-write') || wanted.length) process.exit(0);
   const json = await saveProjectJson(
     { ...project.project, city: next },

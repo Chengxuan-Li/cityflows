@@ -7,7 +7,32 @@ import { Class, gridAt, type Cloud, type Grid } from './classify';
 // down with peaks kept apart in proportion to their height, and each crown checked for support.
 // Cells holding a building point take no part, so no crown merges with a roof.
 
-export const treeSettings = { minHeightM: 3, minCrownPoints: 8, minCrownCells: 3 };
+export const treeSettings = {
+  minHeightM: 3,
+  minCrownPoints: 8,
+  minCrownCells: 3,
+  /** TASK-582: a vegetation return in a cell next to a roof cell (8-neighbours), from `eaveBelowM`
+   * below that roof's lowest building return to `eaveAboveM` above its highest, is the roof's edge
+   * (an eave or parapet whose pulse went on to the ground), not a crown. 0 turns the rule off. */
+  eaveBelowM: 1.5,
+  eaveAboveM: 1,
+  /** How many cells from a roof cell the eave rule looks. */
+  eaveCells: 1,
+  /** A crown centred inside a footprint is kept only if it rises this far above the highest
+   * building return within `footprintCells` of its peak (a tree over the house), or, with no
+   * building return there, above `footprintBareM` (a roof the classes missed is lower). */
+  footprintAboveM: 2,
+  footprintCells: 4,
+  footprintBareM: 10,
+  /** A crown centred outside a footprint but within `nearFootprintM` of it is held to the same
+   * test (with no building return near, any height passes). */
+  nearFootprintM: 1.5,
+  /** ... and must hold this many multiple-return vegetation returns a cell: a tree over a house has
+   * 2.6 to 11 at Ithaca, the roofs the classes missed (Cascadilla) 1 or fewer. */
+  footprintVotes: 2,
+  /** A new peak is suppressed within this share of its height of a higher one (2 to 6 m). */
+  peakRadiusPerM: 0.3,
+};
 
 export interface Crown {
   pos: Vec2;
@@ -27,6 +52,9 @@ interface Cell {
   smooth: number;
   vegetation: number;
   roof: boolean;
+  /** The lowest and highest building return in the cell. */
+  roofLow: number;
+  roofHigh: number;
   returns: number[];
   owner?: Cell;
 }
@@ -43,6 +71,10 @@ export function findCrowns(
   /** Whether a crown with its peak here belongs to the caller (the area's box). */
   own: (p: Vec2) => boolean,
   settings: typeof treeSettings = treeSettings,
+  /** TASK-582: how far a point lies from the nearest building footprint, 0 inside (Infinity when
+   * further than a few metres). A crown centred inside that does not rise clearly above the roof is
+   * the roof's edge or a roof the classes missed; a low crown just outside is a porch or an eave. */
+  footprintDistance?: (p: Vec2) => number,
 ): Crown[] {
   const map = new Map<number, Cell>();
   const key = (x: number, y: number) => x * 1000003 + y;
@@ -62,16 +94,41 @@ export function findCrowns(
           smooth: 0,
           vegetation: 0,
           roof: false,
+          roofLow: Infinity,
+          roofHigh: -Infinity,
           returns: [],
         }),
       );
     return cell;
   };
   for (let j = 0; j < cloud.count; j++) {
+    if (classes[j] !== Class.building) continue;
+    const cell = cellAt(j);
+    cell.roof = true;
+    cell.roofLow = Math.min(cell.roofLow, cloud.z[j]!);
+    cell.roofHigh = Math.max(cell.roofHigh, cloud.z[j]!);
+  }
+  const eave = (j: number, cell: Cell) => {
+    if (!(settings.eaveBelowM > 0 || settings.eaveAboveM > 0)) return false;
+    const z = cloud.z[j]!;
+    const reach = settings.eaveCells;
+    for (let x = cell.x - reach; x <= cell.x + reach; x++)
+      for (let y = cell.y - reach; y <= cell.y + reach; y++) {
+        const q = map.get(key(x, y));
+        if (
+          q?.roof &&
+          z >= q.roofLow - settings.eaveBelowM &&
+          z <= q.roofHigh + settings.eaveAboveM
+        )
+          return true;
+      }
+    return false;
+  };
+  for (let j = 0; j < cloud.count; j++) {
     const cls = classes[j]!;
-    if (cls === Class.building) cellAt(j).roof = true;
     if (cls !== Class.low && cls !== Class.medium && cls !== Class.high) continue;
     const cell = cellAt(j);
+    if (eave(j, cell)) continue;
     const h = cloud.z[j]! - cell.ground;
     if (h < 1.5) continue;
     cell.top = Math.max(cell.top, h);
@@ -113,7 +170,7 @@ export function findCrowns(
         peak = q.owner;
       }
     if (!peak && p.top >= settings.minHeightM) {
-      const r = Math.min(6, Math.max(2, p.top * 0.23));
+      const r = Math.min(6, Math.max(2, p.top * settings.peakRadiusPerM));
       let nearest = Infinity;
       for (const q of nearby(p, Math.ceil(r)))
         if (q.owner === q && distance(q, p) < r && distance(q, p) < nearest) {
@@ -146,6 +203,20 @@ export function findCrowns(
     const radius = Math.min(Math.sqrt(cells.length / Math.PI), top * 0.45);
     const x = 0.5 + 0.5 * (peak.x + cells.reduce((s, p) => s + p.x, 0) / cells.length),
       y = 0.5 + 0.5 * (peak.y + cells.reduce((s, p) => s + p.y, 0) / cells.length);
+    const outline = footprintDistance?.({ x, y }) ?? Infinity;
+    if (outline <= settings.nearFootprintM) {
+      let roofTop = -Infinity;
+      const reach = settings.footprintCells;
+      for (let cx = peak.x - reach; cx <= peak.x + reach; cx++)
+        for (let cy = peak.y - reach; cy <= peak.y + reach; cy++) {
+          const q = map.get(key(cx, cy));
+          if (q?.roof) roofTop = Math.max(roofTop, q.roofHigh - q.ground);
+        }
+      const aboveRoof = Number.isFinite(roofTop)
+        ? top > roofTop + settings.footprintAboveM
+        : top > (outline === 0 ? settings.footprintBareM : 0);
+      if (!aboveRoof || votes < settings.footprintVotes * cells.length) continue;
+    }
     const z = gridAt(terrain, x, y);
     // Returns in this watershed inside the fitted sphere, with half a cell of tolerance: trunk
     // and understorey hits far below the crown do not count.
