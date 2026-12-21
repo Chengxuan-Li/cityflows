@@ -185,6 +185,8 @@ import { themeExtras, themeRadiusM } from './themes/extras';
 import { greeneryParts, type greenery } from './greenery';
 import { advance, type Steps } from './steps';
 import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
+import { solarTables } from '../render/solar';
+import { SolarField, solarReach } from './solar';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -314,6 +316,9 @@ export class Scene3D {
   private street: ReturnType<typeof buildStreet> | undefined;
   /** Allotment sheds and hedges (allotments.ts), shown with the buildings. */
   private allotments: AllotmentMeshes | undefined;
+  /** Ground solar's panel tables near the target (solar.ts), shown with the buildings; whether
+   * they are ready to draw in the style they were last built in. */
+  private solar: { field: SolarField; style?: string; ready: boolean } | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -816,6 +821,16 @@ export class Scene3D {
     );
     this.canvas.dataset.allotments = JSON.stringify(this.allotments.counts);
     this.content.add(this.allotments.group);
+    // Ground solar's panel tables (render/solar.ts), placed once; built near the target.
+    const tables = solarTables(
+      asMapped(source).context?.features ?? [],
+      (p, radius) => clear(p, radius),
+      (source.geo?.origin.lat ?? 1) < 0 ? -1 : 1,
+    );
+    this.solar = tables.count
+      ? { field: new SolarField(tables, (x, y) => terrain.groundAt(x, y)), ready: false }
+      : undefined;
+    this.canvas.dataset.solarTables = String(tables.count);
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1244,6 +1259,7 @@ export class Scene3D {
     put(this.allotments?.rounds, 'furniture');
     put(this.allotments?.tunnels, 'furniture');
     put(this.allotments?.hedges, 'tree');
+    put(this.solar?.field.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -1647,6 +1663,43 @@ export class Scene3D {
       this.invalidate();
     }
     if (this.crops) this.crops.group.visible = visible && this.visual.weather !== 'snow';
+  }
+
+  /** Ground solar's tables round the target (solar.ts), built again once it has moved a third of
+   * their reach; none on Low, nor while the camera is too far off for them to show. In a drawn
+   * style they show once its programs are compiled. Kept in snow: panels shed it. */
+  private updateSolar(visible: boolean) {
+    const solar = this.solar;
+    if (!solar) return;
+    const reach = solarReach[currentPreset(this.visual)];
+    const near = this.camera.position.distanceTo(this.controls.target) < 1.5 * reach;
+    const style = this.styles.selected;
+    const centre = { x: this.controls.target.x, y: this.controls.target.z };
+    // A cached light map (terrain without traffic) is drawn again for the tables' shadows.
+    const changed = () => {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.invalidate();
+    };
+    if (solar.field.update(centre, near ? reach : 0) || solar.style !== style) {
+      if (!solar.field.group.parent) this.scene.add(solar.field.group);
+      this.canvas.dataset.solar = String(solar.field.count);
+      changed();
+      if (solar.style !== style) {
+        solar.style = style;
+        solar.ready = style === 'standard';
+        if (style !== 'standard')
+          void this.styles
+            .prepare(solar.field.group, this.scene, style, this.styleParts())
+            .then(() => {
+              if (solar.style === style) solar.ready = true;
+              changed();
+            });
+      }
+    }
+    if (solar.field.group.visible !== (visible && solar.ready)) {
+      solar.field.group.visible = visible && solar.ready;
+      changed();
+    }
   }
 
   private disposeCrops() {
@@ -2802,6 +2855,7 @@ export class Scene3D {
     if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras) this.disposeStyleExtras();
     this.updateCrops(this.surroundingsVisible);
+    this.updateSolar(this.surroundingsVisible && this.buildingsVisible);
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     if (this.crowns) {
@@ -3516,6 +3570,8 @@ export class Scene3D {
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
     this.allotments = undefined;
+    this.solar?.field.dispose();
+    this.solar = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {
