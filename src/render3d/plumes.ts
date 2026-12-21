@@ -1,7 +1,11 @@
 import {
   BackSide,
   BoxGeometry,
+  BufferGeometry,
+  Color,
   CustomBlending,
+  DoubleSide,
+  Float32BufferAttribute,
   Frustum,
   HalfFloatType,
   LinearFilter,
@@ -14,9 +18,8 @@ import {
   Sphere,
   Vector2,
   Vector3,
-  WebGLRenderTarget,
-  Color,
   Vector4,
+  WebGLRenderTarget,
   type DepthTexture,
   type PerspectiveCamera,
   type WebGLRenderer,
@@ -24,6 +27,9 @@ import {
 import { pointInPolygon } from '../geo/polyline';
 import type { ContextFeature } from '../schema';
 import type { Season, SceneLight } from '../render/lighting';
+import { centroid, structureOutlines } from '../render/structures';
+import type { Vec2 } from '../geo/vec2';
+import { tagTopM } from './roofs';
 import { pixelScale } from './airfield-lights';
 import { cloudColors, sharedNoise } from './clouds';
 import type { Weather } from './effects';
@@ -39,7 +45,10 @@ import { weatherBalance } from './weather';
 //   still works, and a natural-draft tower's plume is the plant's landmark;
 // - a chimney emits if it is not idle and stands in industrial land use (a power plant or works
 //   is mapped so) or is at least 100 m tall (only plants build such stacks); a house's or a
-//   bakery's chimney is no mapped structure, and a short one outside industry is taken as cold.
+//   bakery's chimney is no mapped structure, and a short one outside industry is taken as cold;
+//   a chimney or cooling tower mapped as a building or a building's part (`structure_chimney`,
+//   `structure_cooling_tower`: Staudinger's working 195 m stack, Höchst's cooling cells) by the
+//   same rule, from its top, at its outline's centre and width.
 // Both give off water vapour: a cooling tower's from its rim, wide and slow; a chimney's from its
 // narrow top, a thinner, shorter plume (flue gas is washed, what shows is its moisture).
 //
@@ -59,12 +68,37 @@ import { weatherBalance } from './weather';
 // snow): a warm, dry, sunny day leaves a stub, rain, snow and fog a long white trail; strong
 // wind tears it and bends it low (the rise falls as 1/U).
 //
-// Drawing (`Plumes`): after the styled scene, each plume's oriented box is marched along each
-// pixel's ray (its back faces: one draw a plume) into a half-resolution target, clipped by the
-// frame's depth; the march writes the sunlight and skylight it scatters toward the eye, the
-// distance and the opacity, as clouds.ts does, and the frame pass (style-pass.ts) composites it
-// in the clouds' colours, fogging it at its own distance. Lit by the sun through the plume (two
-// samples toward it) and by the sky from above.
+// Drawing (`Plumes`): after the styled scene, into a half-resolution target clipped by the frame's
+// depth, one draw a plume. The nearest few plumes large enough on screen are marched: the box's
+// back faces, each pixel's ray through the density, lit by the sun through the plume (two samples
+// toward it) and by the sky from above. The rest, and all of them on the Low preset, are ribbons:
+// a strip along the centreline turned to face the camera, with the same density across it and
+// the same billows. Both write the sunlight and skylight scattered toward the eye, the distance
+// and the opacity, as clouds.ts does; the frame pass (style-pass.ts) composites them in the
+// clouds' colours, nearly white (`plumeTuning`), fogging them at their own distance.
+
+/** The look's knobs, in one place for tuning. */
+export const plumeTuning = {
+  /** The share of the sun's tint the vapour keeps; the rest is white light of the same level. */
+  sunTint: 0.2,
+  /** The skylight's tint at its own level: neutral, a touch cool. */
+  skyTint: [0.97, 0.99, 1.03] as const,
+  /** A chimney's plume against a tower's: its length per outlet diameter and its density. */
+  chimneyLength: 2.5,
+  chimneyDensity: 0.6,
+  /** Under a lid the section spreads this much wider (in fog, `fogWide`) and `lidThin` as tall. */
+  lidWide: 1.6,
+  fogWide: 2.4,
+  lidThin: 0.45,
+  /** The wind's tearing never falls below this (in fog, `fogTurbulence`): billows still show. */
+  turbulence: 0.1,
+  fogTurbulence: 0.35,
+  /** A plume is marched while its outlet is at least this many pixels across (a big tower's to
+   * about 1.6 km), at most
+   * `marchedMax` of them, the nearest; the rest are ribbons. */
+  marchedPx: 40,
+  marchedMax: 4,
+};
 
 /** One chimney or cooling tower giving off vapour. World coordinates (x, z the map's x, y). */
 export interface Emitter {
@@ -81,34 +115,50 @@ export interface Emitter {
 /** Chimneys at least this tall emit anywhere. */
 const tallChimneyM = 100;
 
-/** The emitters among the structures (the rule above). */
+/** The kinds of building and part `structure_*` subs that emit (importers/osm/structures.ts R1
+ * and R5: a chimney's or cooling tower's outline that is not round, or a building's part). */
+const pieceKinds: Record<string, Emitter['kind']> = {
+  structure_chimney: 'chimney',
+  structure_cooling_tower: 'tower',
+};
+
+/** The emitters among the structures, and the chimneys and cooling towers mapped as buildings or
+ * building parts (the rule above; their idle tags are not carried, so they emit by kind and
+ * place alone); `groundAt` gives a building's ground. */
 export function plumeEmitters(
   instances: readonly StructureInstance[],
   features: readonly ContextFeature[],
+  groundAt: (x: number, y: number) => number,
 ): Emitter[] {
   const candidates = instances.filter(
     (i) =>
       (i.structure.kind === 'cooling_tower' || i.structure.kind === 'chimney') &&
       i.structure.type !== 'idle',
   );
-  if (!candidates.length) return [];
-  const industrial = candidates.some((i) => i.structure.kind === 'chimney')
-    ? features.filter(
-        (f): f is Extract<ContextFeature, { kind: 'area' }> =>
-          f.kind === 'area' && f.class === 'landuse' && f.sub === 'industrial',
-      )
-    : [];
-  const inIndustry = (i: StructureInstance) =>
+  // A round outline is drawn as its structure point, which emits already.
+  const outlines = structureOutlines(features);
+  const pieces: { kind: Emitter['kind']; ring: readonly Vec2[]; topM: number }[] = [];
+  for (const f of features) {
+    if (f.kind !== 'area' || f.class !== 'building') continue;
+    for (const piece of [...(outlines.has(f) ? [] : [f]), ...(f.parts ?? [])]) {
+      const kind = pieceKinds[piece.sub ?? ''];
+      if (kind) pieces.push({ kind, ring: piece.rings[0]!, topM: tagTopM(piece) });
+    }
+  }
+  if (!candidates.length && !pieces.length) return [];
+  const industrial = features.filter(
+    (f): f is Extract<ContextFeature, { kind: 'area' }> =>
+      f.kind === 'area' && f.class === 'landuse' && f.sub === 'industrial',
+  );
+  const inIndustry = (p: Vec2) =>
     industrial.some(
-      (a) =>
-        pointInPolygon(i.pos, a.rings[0]!) &&
-        !a.rings.slice(1).some((h) => pointInPolygon(i.pos, h)),
+      (a) => pointInPolygon(p, a.rings[0]!) && !a.rings.slice(1).some((h) => pointInPolygon(p, h)),
     );
   const emitters: Emitter[] = [];
   for (const i of candidates) {
     const s = i.structure;
     const tower = s.kind === 'cooling_tower';
-    if (!tower && s.heightM < tallChimneyM && !inIndustry(i)) continue;
+    if (!tower && s.heightM < tallChimneyM && !inIndustry(i.pos)) continue;
     emitters.push({
       kind: tower ? 'tower' : 'chimney',
       x: i.pos.x,
@@ -117,6 +167,21 @@ export function plumeEmitters(
       top: i.base + s.heightM,
       // A natural-draft tower's rim is about 0.6 of its base's width; a chimney's top, half.
       radiusM: tower ? 0.3 * s.diameterM : Math.max(1, 0.25 * s.diameterM),
+    });
+  }
+  for (const { kind, ring, topM } of pieces) {
+    const c = centroid(ring);
+    if (!c || (kind === 'chimney' && topM < tallChimneyM && !inIndustry(c))) continue;
+    const ground = Math.min(...ring.map((p) => groundAt(p.x, p.y)));
+    emitters.push({
+      kind,
+      x: c.x,
+      z: c.y,
+      ground,
+      top: ground + topM,
+      // A chimney's top is about half its foot; a block of cooling cells steams from its fans,
+      // over about half its roof.
+      radiusM: Math.max(1, 0.5 * Math.sqrt(c.area / Math.PI)),
     });
   }
   return emitters;
@@ -132,8 +197,10 @@ export interface PlumeWeather {
   turbulence: number;
   /** The final rise's share of a neutral day's. */
   stability: number;
-  /** The lid's height above the ground, m (a cloud deck's base, fog's inversion), or none. */
+  /** The lid's height above the ground, m (a cloud deck's base, fog's inversion), or none; and
+   * how much wider the section spreads under it. */
   lidM: number | null;
+  lidWide: number;
   windMs: number;
   windFromDeg: number;
 }
@@ -158,20 +225,21 @@ export function plumeWeather(weather: Weather, season: Season): PlumeWeather {
               ? [4, 0.55]
               : [2.5, 0.35];
   const chill = weather.precipitation === 'snow' || weather.snowCover > 0 ? 1 : cold[season];
-  const turbulence = Math.min(1, Math.max(0, (weather.windMs - 2) / 8));
+  const wind = Math.min(1, Math.max(0, (weather.windMs - 2) / 8));
   return {
-    // Cold air holds little moisture: the vapour stays visible longer.
-    lengthD: lengthD * (1 + 0.8 * chill) * (1 - 0.35 * turbulence),
+    // Cold air holds little moisture: the vapour stays visible longer; wind mixes it away.
+    lengthD: lengthD * (1 + 0.8 * chill) * (1 - 0.35 * wind),
     density: density + 0.25 * chill * (1 - density),
-    turbulence,
+    turbulence: Math.max(wind, fog ? plumeTuning.fogTurbulence : plumeTuning.turbulence),
     stability: fog ? 0.5 : 1,
     lidM: fog ? 300 : (weather.clouds?.baseM ?? null),
+    lidWide: fog ? plumeTuning.fogWide : plumeTuning.lidWide,
     windMs: weather.windMs,
     windFromDeg: weather.windFromDeg,
   };
 }
 
-/** One plume's shape, as the shader draws it. */
+/** One plume's shape, as the shaders draw it. */
 export interface PlumeShape {
   /** Downwind, a unit vector in the world's x, z. */
   axis: [number, number];
@@ -181,8 +249,9 @@ export interface PlumeShape {
   riseA: number;
   /** The final rise, m (under the lid). */
   riseM: number;
-  /** Whether the lid holds the rise down. */
+  /** Whether the lid holds the rise down, and how much wider the section spreads under it. */
   capped: boolean;
+  lidWide: number;
   radiusM: number;
   /** The visible length along the plume, m. */
   lengthM: number;
@@ -219,47 +288,64 @@ export function plumeShape(e: Emitter, w: PlumeWeather): PlumeShape {
   const riseM = Math.max(20, Math.min(final, lid));
   const capped = lid < final;
   // A chimney's plume is shorter and thinner for its size: it is a jet of little vapour.
-  const lengthM = 2 * r * w.lengthD * (tower ? 1 : 2.5);
+  const lengthM = 2 * r * w.lengthD * (tower ? 1 : plumeTuning.chimneyLength);
   const spread = 0.1 + 0.08 * w.turbulence;
+  const toward = ((w.windFromDeg + 180) * Math.PI) / 180;
   const shape: PlumeShape = {
-    axis: [0, 0],
+    // North is −z (the map's y points south).
+    axis: [Math.sin(toward), -Math.cos(toward)],
     windMs: U,
     riseA,
     riseM,
     capped,
+    lidWide: w.lidWide,
     radiusM: r,
     lengthM,
     spread,
-    density: w.density * (tower ? 1 : 0.6),
+    density: w.density * (tower ? 1 : plumeTuning.chimneyDensity),
     turbulence: w.turbulence,
     min: [0, 0, 0],
     max: [0, 0, 0],
   };
-  const toward = ((w.windFromDeg + 180) * Math.PI) / 180;
-  // North is −z (the map's y points south).
-  shape.axis = [Math.sin(toward), -Math.cos(toward)];
   // The box: out to where the centreline has run the visible length, as wide as the widest
   // section allows (2.5 σ, flatter and wider under a lid).
   let x = 0;
   while (x < lengthM && Math.hypot(x, riseAt(shape, x)) < lengthM) x += lengthM / 64;
   const sigma = 0.7 * r + spread * lengthM;
-  const wide = capped ? 1.6 : 1,
-    flat = capped ? 0.5 : 1;
+  const wide = capped ? w.lidWide : 1,
+    flat = capped ? plumeTuning.lidThin : 1;
   const top = riseAt(shape, x);
   shape.min = [-1.5 * r - sigma, -1.5 * r, -2.5 * sigma * wide];
   shape.max = [x + 2.5 * sigma, top + 2.5 * sigma * flat, 2.5 * sigma * wide];
   return shape;
 }
 
-const vertexShader = `
-varying vec3 vWorld;
-void main() {
-  vec4 world = modelMatrix * vec4(position, 1.0);
-  vWorld = world.xyz;
-  gl_Position = projectionMatrix * viewMatrix * world;
-}`;
+/** `n + 1` points along the centreline, evenly by the distance along it: [x, rise, s] each. */
+export function centreline(shape: PlumeShape, n: number) {
+  const fine = 512;
+  const xs: number[] = [],
+    hs: number[] = [],
+    ss: number[] = [];
+  const xEnd = shape.max[0];
+  for (let i = 0; i <= fine; i++) {
+    const x = (xEnd * i) / fine;
+    xs.push(x);
+    hs.push(riseAt(shape, x));
+    ss.push(i ? ss[i - 1]! + Math.hypot(x - xs[i - 1]!, hs[i]! - hs[i - 1]!) : 0);
+  }
+  const points: [number, number, number][] = [];
+  let j = 0;
+  for (let k = 0; k <= n; k++) {
+    const s = Math.min((shape.lengthM * k) / n, ss[fine]!);
+    while (j < fine - 1 && ss[j + 1]! < s) j++;
+    const t = (s - ss[j]!) / Math.max(1e-6, ss[j + 1]! - ss[j]!);
+    points.push([xs[j]! + (xs[j + 1]! - xs[j]!) * t, hs[j]! + (hs[j + 1]! - hs[j]!) * t, s]);
+  }
+  return points;
+}
 
-const marchShader = `
+// The uniforms both draws share, and the section.
+const common = `
 precision highp sampler3D;
 uniform sampler3D plumeNoise;
 uniform sampler2D plumeDepth;
@@ -269,12 +355,62 @@ uniform vec3 plumeSun;
 uniform float plumeTime;
 // Per plume: the outlet, the downwind axis, the box in the plume's frame, the shape (Briggs'
 // coefficient, final rise, outlet radius, visible length), the look (spread, density, turbulence,
-// whether the lid holds it), and a seed.
+// the lid's widening or 0 without a lid), the wind and a seed.
 uniform vec3 plumeOrigin;
 uniform vec2 plumeAxis;
 uniform vec3 plumeMin, plumeMax;
 uniform vec4 plumeShape, plumeLook;
 uniform float plumeWind, plumeSeed;
+
+// The section's σ across (x) and up (y) at s along, its centreline h over the outlet.
+vec2 section(float s, float h) {
+  float sigma = 0.7 * plumeShape.z + plumeLook.x * s;
+  // Under the lid the plume spreads flat.
+  float capped = step(0.5, plumeLook.w) * smoothstep(0.7, 1.0, h / plumeShape.y);
+  return sigma * vec2(mix(1.0, plumeLook.w, capped), mix(1.0, LID_THIN, capped));
+}`;
+
+// The fragment shaders': the scene's depth, the billows and the light.
+const fragmentCommon = `
+${common}
+// The scene's surface along this pixel's ray, m from the camera.
+float surfaceDistance() {
+  vec2 uv = gl_FragCoord.xy / plumeTarget;
+  vec4 view = plumeProjectionInverse * vec4(uv * 2.0 - 1.0, texture2D(plumeDepth, uv).x * 2.0 - 1.0, 1.0);
+  return length(view.xyz / view.w);
+}
+// The vapour left of the Gaussian g by the dilution and evaporation, shaped by billows riding
+// downwind that grow with the plume, a slower set rolling through them; dv and dz the offsets
+// in the section.
+float vapour(float g, float s, float dv, float dz) {
+  float r = plumeShape.z, L = plumeShape.w;
+  float d = g * pow(0.7 * r / (0.7 * r + plumeLook.x * s), 0.7) * (1.0 - smoothstep(0.3 * L, L, s));
+  float scale = 5.0 * r + 0.35 * s;
+  vec3 q = vec3(s - plumeTime * plumeWind, dv, dz) / scale + plumeSeed;
+  float billow = textureLod(plumeNoise, q, 0.0).g;
+  float roll = textureLod(plumeNoise, vec3(s - 0.6 * plumeTime * plumeWind, dv, dz) / (2.0 * scale) + plumeSeed + 0.37, 0.0).r;
+  float n = clamp((mix(billow, roll, 0.35) - 0.29) / 0.4, 0.0, 1.0);
+  float erosion = mix(0.2, 0.8, smoothstep(0.05 * L, 0.8 * L, s)) * (0.7 + 0.6 * plumeLook.z);
+  // The billows shape the body too, not only its edges.
+  return clamp(d * mix(0.7, 2.0, n) - (1.0 - n) * erosion, 0.0, 1.0);
+}
+// Henyey-Greenstein, g = 0.6, over a flat part: brighter toward the sun.
+float phaseOf(vec3 rd) {
+  return 0.7 + 0.5 * 0.64 / pow(1.36 - 1.2 * dot(rd, plumeSun), 1.5);
+}
+// Extinction at full density, per metre: the core is opaque within about its radius.
+float extinction() { return 2.5 * plumeLook.y / plumeShape.z; }`;
+
+const marchVertex = `
+varying vec3 vWorld;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+
+const marchShader = `
+${fragmentCommon}
 varying vec3 vWorld;
 
 float rise(float x) {
@@ -302,40 +438,22 @@ float density(vec3 p, out float s, out float v) {
   }
   float h = rise(x);
   s = length(vec2(x, h));
-  float r = plumeShape.z, L = plumeShape.w;
-  float sigma = 0.7 * r + plumeLook.x * s;
-  // Under the lid the plume spreads flat.
-  float capped = plumeLook.w * smoothstep(0.7, 1.0, h / plumeShape.y);
-  float sv = sigma * mix(1.0, 0.5, capped), sh = sigma * mix(1.0, 1.6, capped);
+  float r = plumeShape.z;
+  vec2 sg = section(s, h);
   float dv = sign(p.y - h) * length(vec2(p.x - x, p.y - h));
-  v = dv / sv;
-  float gauss = exp(-0.5 * (v * v + p.z * p.z / (sh * sh)));
-  if (gauss < 0.01 || s > L) return 0.0;
-  // Mixing dilutes it; the vapour evaporates by the visible length.
-  float d = gauss * pow(0.7 * r / sigma, 0.7) * (1.0 - smoothstep(0.3 * L, L, s));
-  // Nothing below the rim at the outlet.
-  d *= mix(smoothstep(-0.3 * r, 0.2 * r, p.y), 1.0, smoothstep(r, 3.0 * r, s));
-  if (plumeLook.w > 0.5) d *= 1.0 - smoothstep(plumeShape.y - 0.2 * sv, plumeShape.y + sv, p.y);
-  // Billows riding downwind, growing with the plume; a slower second set rolls through them.
-  float scale = 5.0 * r + 0.35 * s;
-  float along = s - plumeTime * plumeWind;
-  vec3 q = vec3(along, dv, p.z) / scale + plumeSeed;
-  float billow = textureLod(plumeNoise, q, 0.0).g;
-  float roll = textureLod(plumeNoise, vec3(s - 0.6 * plumeTime * plumeWind, dv, p.z) / (2.0 * scale) + plumeSeed + 0.37, 0.0).r;
-  float n = clamp((mix(billow, roll, 0.35) - 0.29) / 0.4, 0.0, 1.0);
-  float erosion = mix(0.2, 0.8, smoothstep(0.05 * L, 0.8 * L, s)) * (0.7 + 0.6 * plumeLook.z);
-  // The billows shape the body too, not only its edges.
-  return clamp(d * mix(0.7, 2.0, n) - (1.0 - n) * erosion, 0.0, 1.0);
+  v = dv / sg.y;
+  float gauss = exp(-0.5 * (v * v + p.z * p.z / (sg.x * sg.x)));
+  if (gauss < 0.01 || s > plumeShape.w) return 0.0;
+  // Nothing below the rim at the outlet, nor over the lid.
+  gauss *= mix(smoothstep(-0.3 * r, 0.2 * r, p.y), 1.0, smoothstep(r, 3.0 * r, s));
+  if (plumeLook.w > 0.5) gauss *= 1.0 - smoothstep(plumeShape.y - 0.2 * sg.y, plumeShape.y + sg.y, p.y);
+  return vapour(gauss, s, dv, p.z);
 }
 
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vWorld - ro);
-  // The scene's surface along this pixel's ray.
-  vec2 uv = gl_FragCoord.xy / plumeTarget;
-  vec4 view = plumeProjectionInverse * vec4(uv * 2.0 - 1.0, texture2D(plumeDepth, uv).x * 2.0 - 1.0, 1.0);
-  float surface = length(view.xyz / view.w);
-  // The ray in the plume's frame.
+  // The ray in the plume's frame, through its box, to the scene's surface.
   vec3 ex = vec3(plumeAxis.x, 0.0, plumeAxis.y), ez = vec3(-plumeAxis.y, 0.0, plumeAxis.x);
   vec3 o = ro - plumeOrigin;
   vec3 lo = vec3(dot(o, ex), o.y, dot(o, ez)), ld = vec3(dot(rd, ex), rd.y, dot(rd, ez));
@@ -343,17 +461,14 @@ void main() {
   vec3 ta = (plumeMin - lo) * inv, tb = (plumeMax - lo) * inv;
   vec3 near = min(ta, tb), far = max(ta, tb);
   float t0 = max(max(max(near.x, near.y), near.z), 0.0);
-  float t1 = min(min(min(far.x, far.y), far.z), surface);
+  float t1 = min(min(min(far.x, far.y), far.z), surfaceDistance());
   if (t1 <= t0) discard;
   float dt = (t1 - t0) / float(STEPS);
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float t = t0 + jitter * dt;
   vec3 sunL = vec3(dot(plumeSun, ex), plumeSun.y, dot(plumeSun, ez));
-  float cosSun = dot(rd, plumeSun);
-  // Henyey-Greenstein, g = 0.6, over a flat part: brighter toward the sun.
-  float phase = 0.7 + 0.5 * 0.64 / pow(1.36 - 1.2 * cosSun, 1.5);
-  // Extinction at full density, per metre: the core is opaque within about its radius.
-  float sigmaE = 2.5 * plumeLook.y / plumeShape.z;
+  float phase = phaseOf(rd);
+  float sigmaE = extinction();
   float transmittance = 1.0;
   vec3 sum = vec3(0.0);
   for (int i = 0; i < STEPS; i++) {
@@ -382,16 +497,63 @@ void main() {
   gl_FragColor = vec4(sum, alpha);
 }`;
 
+// The ribbon: each vertex a point of the centreline (world), its direction, its distance along,
+// its side and its rise; pushed out across, facing the camera, by 2.5 σ of the section.
+const ribbonVertex = `
+${common}
+attribute vec3 tangent3;
+attribute vec3 along;
+varying vec3 vWorld;
+varying vec3 vAlong;
+void main() {
+  vec3 t = normalize(tangent3);
+  vec3 side = cross(t, normalize(position - cameraPosition));
+  side = length(side) < 1e-4 ? vec3(-plumeAxis.y, 0.0, plumeAxis.x) : normalize(side);
+  vec2 sg = section(along.x, along.z);
+  // Seen from the side its height shows, from above its width.
+  float sigma = mix(sg.x, sg.y, abs(side.y));
+  vec3 p = position + side * along.y * 2.5 * sigma;
+  vWorld = p;
+  vAlong = vec3(along.x, along.y * 2.5, sigma);
+  gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+}`;
+
+const ribbonShader = `
+${fragmentCommon}
+varying vec3 vWorld;
+varying vec3 vAlong;
+void main() {
+  float dist = length(vWorld - cameraPosition);
+  if (dist > surfaceDistance()) discard;
+  // u across in σ; the section's depth along the view, as the ribbon has none.
+  float s = vAlong.x, u = vAlong.y, sigma = vAlong.z;
+  float d = vapour(exp(-0.5 * u * u), s, u * sigma, 0.0);
+  float a = 1.0 - exp(-extinction() * d * 1.2 * sigma * sqrt(max(0.0, 1.0 - u * u / 6.25)));
+  if (a < 0.002) discard;
+  float sun = 0.75 * phaseOf((vWorld - cameraPosition) / dist) + 0.45;
+  gl_FragColor = vec4(a * vec3(sun, 1.1, dist / 1000.0), a);
+}`;
+
+/** Segments of a plume's ribbon. */
+const ribbonSegments = 32;
+
 const sphere = new Sphere(),
   frustum = new Frustum(),
-  projScreen = new Matrix4();
+  projScreen = new Matrix4(),
+  outlet = new Vector3();
+
+interface Plume {
+  emitter: Emitter;
+  shape?: PlumeShape;
+  march: Mesh<BoxGeometry, ShaderMaterial>;
+  ribbon: Mesh<BufferGeometry, ShaderMaterial>;
+}
 
 /** The plumes of a place's emitters, drawn in the model city. */
 export class Plumes {
   private readonly scene = new Scene();
-  private readonly meshes: Mesh<BoxGeometry, ShaderMaterial>[];
-  private readonly shapes: PlumeShape[] = [];
-  private readonly geometry = new BoxGeometry(1, 1, 1);
+  private readonly plumes: Plume[];
+  private readonly box = new BoxGeometry(1, 1, 1);
   private readonly target = new WebGLRenderTarget(1, 1, {
     type: HalfFloatType,
     depthBuffer: false,
@@ -406,7 +568,7 @@ export class Plumes {
     plumeSun: { value: new Vector3(0, 1, 0) },
     plumeTime: { value: 0 },
   };
-  /** The vapour's sunlight and skylight colours, linear (clouds.ts cloudColors). */
+  /** The vapour's sunlight and skylight colours, linear. */
   readonly sun = new Vector3();
   readonly sky = new Vector3();
   private weatherKey = '';
@@ -415,41 +577,67 @@ export class Plumes {
   private frameMs = -Infinity;
   private readonly size = new Vector2();
   private readonly clearColor = new Color();
+  /** How many plumes the last draw marched and drew as ribbons. */
+  drawn = { marched: 0, ribbons: 0 };
 
   constructor(readonly emitters: readonly Emitter[]) {
-    this.meshes = emitters.map((e, i) => {
-      const material = new ShaderMaterial({
-        uniforms: {
-          ...this.shared,
-          plumeOrigin: { value: new Vector3(e.x, e.top, e.z) },
-          plumeAxis: { value: new Vector2(1, 0) },
-          plumeMin: { value: new Vector3() },
-          plumeMax: { value: new Vector3() },
-          plumeShape: { value: new Vector4() },
-          plumeLook: { value: new Vector4() },
-          plumeWind: { value: 1 },
-          // Each plume its own stretch of the noise.
-          plumeSeed: { value: (i * 0.618034) % 1 },
-        },
-        defines: { STEPS: 40 },
-        vertexShader,
-        fragmentShader: marchShader,
-        side: BackSide,
-        depthTest: false,
-        depthWrite: false,
-        transparent: true,
-        blending: CustomBlending,
-        blendSrc: OneFactor,
-        blendDst: OneMinusSrcAlphaFactor,
-        blendSrcAlpha: OneFactor,
-        blendDstAlpha: OneMinusSrcAlphaFactor,
-      });
-      const mesh = new Mesh(this.geometry, material);
-      mesh.name = `plume ${e.kind}`;
-      mesh.matrixAutoUpdate = false;
-      mesh.frustumCulled = false;
-      this.scene.add(mesh);
-      return mesh;
+    const blend = {
+      depthTest: false,
+      depthWrite: false,
+      transparent: true,
+      blending: CustomBlending,
+      blendSrc: OneFactor,
+      blendDst: OneMinusSrcAlphaFactor,
+      blendSrcAlpha: OneFactor,
+      blendDstAlpha: OneMinusSrcAlphaFactor,
+    } as const;
+    const defines = { STEPS: 40, LID_THIN: plumeTuning.lidThin.toFixed(3) };
+    this.plumes = emitters.map((emitter, i) => {
+      const uniforms = {
+        ...this.shared,
+        plumeOrigin: { value: new Vector3(emitter.x, emitter.top, emitter.z) },
+        plumeAxis: { value: new Vector2(1, 0) },
+        plumeMin: { value: new Vector3() },
+        plumeMax: { value: new Vector3() },
+        plumeShape: { value: new Vector4() },
+        plumeLook: { value: new Vector4() },
+        plumeWind: { value: 1 },
+        // Each plume its own stretch of the noise.
+        plumeSeed: { value: (i * 0.618034) % 1 },
+      };
+      const march = new Mesh(
+        this.box,
+        new ShaderMaterial({
+          uniforms,
+          defines,
+          vertexShader: marchVertex,
+          fragmentShader: marchShader,
+          // The back faces: a camera in the box still marches it.
+          side: BackSide,
+          ...blend,
+        }),
+      );
+      const ribbon = new Mesh(
+        new BufferGeometry(),
+        new ShaderMaterial({
+          uniforms,
+          defines,
+          vertexShader: ribbonVertex,
+          fragmentShader: ribbonShader,
+          side: DoubleSide,
+          ...blend,
+        }),
+      );
+      for (const [mesh, name] of [
+        [march, 'plume'],
+        [ribbon, 'plume ribbon'],
+      ] as const) {
+        mesh.name = `${name} ${emitter.kind}`;
+        mesh.matrixAutoUpdate = false;
+        mesh.frustumCulled = false;
+        this.scene.add(mesh);
+      }
+      return { emitter, march, ribbon };
     });
   }
 
@@ -457,10 +645,16 @@ export class Plumes {
   setWeather(weather: Weather, season: Season, light: SceneLight) {
     const c = cloudColors('model', light, weather);
     // The clouds' sunlight is the clear day's above the layer; a plume under it has the share of
-    // the direct light the weather leaves.
+    // the direct light the weather leaves. The vapour is white: the light keeps only a little of
+    // its tint, the sky's a touch cool.
     const direct = Math.min(1, weatherBalance(weather).direct);
-    this.sun.set(c.sun[0]! * direct, c.sun[1]! * direct, c.sun[2]! * direct);
-    this.sky.set(c.sky[0]!, c.sky[1]!, c.sky[2]!);
+    const level = (v: readonly number[]) => 0.2126 * v[0]! + 0.7152 * v[1]! + 0.0722 * v[2]!;
+    const sunLevel = level(c.sun),
+      skyLevel = level(c.sky);
+    const { sunTint, skyTint } = plumeTuning;
+    const tinted = (k: number) => (sunLevel + (c.sun[k]! - sunLevel) * sunTint) * direct;
+    this.sun.set(tinted(0), tinted(1), tinted(2));
+    this.sky.set(skyLevel * skyTint[0], skyLevel * skyTint[1], skyLevel * skyTint[2]);
     this.shared.plumeSun.value.set(...light.sun).normalize();
     const w = plumeWeather(weather, season);
     const key = JSON.stringify(w);
@@ -468,11 +662,10 @@ export class Plumes {
     this.weatherKey = key;
     const m = new Matrix4(),
       basis = new Matrix4();
-    this.emitters.forEach((e, i) => {
-      const shape = plumeShape(e, w);
-      this.shapes[i] = shape;
-      const mesh = this.meshes[i]!;
-      const u = mesh.material.uniforms;
+    for (const plume of this.plumes) {
+      const e = plume.emitter;
+      const shape = (plume.shape = plumeShape(e, w));
+      const u = plume.march.material.uniforms;
       const [ax, az] = shape.axis;
       (u.plumeAxis!.value as Vector2).set(ax, az);
       (u.plumeMin!.value as Vector3).set(...shape.min);
@@ -482,20 +675,22 @@ export class Plumes {
         shape.spread,
         shape.density,
         shape.turbulence,
-        shape.capped ? 1 : 0,
+        shape.capped ? shape.lidWide : 0,
       );
       u.plumeWind!.value = Math.max(3, shape.windMs);
       // The unit box onto the plume's box, turned to the wind.
       const [x0, y0, z0] = shape.min,
         [x1, y1, z1] = shape.max;
       basis.makeBasis(new Vector3(ax, 0, az), new Vector3(0, 1, 0), new Vector3(-az, 0, ax));
-      mesh.matrix
+      plume.march.matrix
         .makeTranslation(e.x, e.top, e.z)
         .multiply(basis)
         .multiply(m.makeTranslation((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))
         .multiply(m.makeScale(x1 - x0, y1 - y0, z1 - z0));
-      mesh.matrixWorld.copy(mesh.matrix);
-    });
+      plume.march.matrixWorld.copy(plume.march.matrix);
+      plume.ribbon.geometry.dispose();
+      plume.ribbon.geometry = ribbonGeometry(e, shape);
+    }
   }
 
   /** Each frame: runs the clock by `dtS` while `running`; true when a frame is wanted: a plume in
@@ -513,12 +708,11 @@ export class Plumes {
     this.setFrustum(camera);
     const scale = pixelScale(camera, heightPx);
     let pxPerS = 0;
-    this.meshes.forEach((mesh, i) => {
-      const shape = this.shapes[i];
-      if (!shape || !this.inView(mesh)) return;
+    for (const plume of this.plumes) {
+      if (!plume.shape || !this.inView(plume)) continue;
       const distance = Math.max(1, sphere.distanceToPoint(camera.position));
-      pxPerS = Math.max(pxPerS, Math.max(3, shape.windMs) / (distance * scale));
-    });
+      pxPerS = Math.max(pxPerS, Math.max(3, plume.shape.windMs) / (distance * scale));
+    }
     if (pxPerS <= 0) return false;
     if (nowMs - this.frameMs < 1000 * Math.max(1 / 30, 0.5 / pxPerS)) return false;
     this.frameMs = nowMs;
@@ -532,22 +726,41 @@ export class Plumes {
   }
 
   /** Whether the plume's box is in the frustum (`setFrustum`); leaves its bounds in `sphere`. */
-  private inView(mesh: Mesh) {
-    if (!this.geometry.boundingSphere) this.geometry.computeBoundingSphere();
-    sphere.copy(this.geometry.boundingSphere!).applyMatrix4(mesh.matrix);
+  private inView(plume: Plume) {
+    if (!this.box.boundingSphere) this.box.computeBoundingSphere();
+    sphere.copy(this.box.boundingSphere!).applyMatrix4(plume.march.matrix);
     return frustum.intersectsSphere(sphere);
   }
 
-  /** Marches the plumes in view into the half-resolution target, clipped by the frame's `depth`;
-   * returns the target's texture, or null when none drew. */
-  draw(renderer: WebGLRenderer, camera: PerspectiveCamera, depth: DepthTexture) {
+  /** Draws the plumes in view into the half-resolution target, clipped by the frame's `depth`:
+   * the nearest few large enough on screen marched, the rest as ribbons (all of them with
+   * `ribbonsOnly`, the Low preset). Returns the target's texture, or null when none drew. */
+  draw(
+    renderer: WebGLRenderer,
+    camera: PerspectiveCamera,
+    depth: DepthTexture,
+    ribbonsOnly: boolean,
+  ) {
     this.setFrustum(camera);
-    let shown = 0;
-    this.meshes.forEach((mesh, i) => {
-      mesh.visible = !!this.shapes[i] && this.inView(mesh);
-      if (mesh.visible) shown++;
-    });
-    if (!shown) return null;
+    const scale = pixelScale(camera, renderer.domElement.clientHeight || 1);
+    const shown: { plume: Plume; px: number; distance: number }[] = [];
+    for (const plume of this.plumes) {
+      plume.march.visible = plume.ribbon.visible = false;
+      if (!plume.shape || !this.inView(plume)) continue;
+      const e = plume.emitter;
+      const distance = Math.max(1, outlet.set(e.x, e.top, e.z).distanceTo(camera.position));
+      shown.push({ plume, px: (2 * e.radiusM) / (distance * scale), distance });
+    }
+    this.drawn = { marched: 0, ribbons: 0 };
+    if (!shown.length) return null;
+    shown.sort((a, b) => a.distance - b.distance);
+    for (const { plume, px } of shown) {
+      const marched =
+        !ribbonsOnly && px >= plumeTuning.marchedPx && this.drawn.marched < plumeTuning.marchedMax;
+      plume.march.visible = marched;
+      plume.ribbon.visible = !marched;
+      this.drawn[marched ? 'marched' : 'ribbons']++;
+    }
     renderer.getDrawingBufferSize(this.size);
     const width = Math.ceil(this.size.x / 2),
       height = Math.ceil(this.size.y / 2);
@@ -559,15 +772,15 @@ export class Plumes {
     const previous = renderer.getRenderTarget();
     const clear = renderer.getClearColor(this.clearColor);
     const clearAlpha = renderer.getClearAlpha();
+    const autoClear = renderer.autoClear;
     try {
       renderer.setRenderTarget(this.target);
       renderer.setClearColor(0x000000, 0);
       renderer.clear(true, false, false);
-      const autoClear = renderer.autoClear;
       renderer.autoClear = false;
       renderer.render(this.scene, camera);
-      renderer.autoClear = autoClear;
     } finally {
+      renderer.autoClear = autoClear;
       renderer.setRenderTarget(previous);
       renderer.setClearColor(clear, clearAlpha);
     }
@@ -575,8 +788,44 @@ export class Plumes {
   }
 
   dispose() {
-    for (const mesh of this.meshes) mesh.material.dispose();
-    this.geometry.dispose();
+    for (const { march, ribbon } of this.plumes) {
+      march.material.dispose();
+      ribbon.material.dispose();
+      ribbon.geometry.dispose();
+    }
+    this.box.dispose();
     this.target.dispose();
   }
+}
+
+/** A plume's ribbon: two vertices at each point of its centreline (`centreline`), in the world. */
+function ribbonGeometry(e: Emitter, shape: PlumeShape) {
+  const points = centreline(shape, ribbonSegments);
+  const [ax, az] = shape.axis;
+  const position: number[] = [],
+    tangent: number[] = [],
+    along: number[] = [];
+  points.forEach(([x, h, s], k) => {
+    const [x0, h0] = points[Math.max(0, k - 1)]!,
+      [x1, h1] = points[Math.min(points.length - 1, k + 1)]!;
+    // At the outlet the plume leaves straight up.
+    const dx = k ? x1 - x0 : 0,
+      dh = k ? h1 - h0 : 1;
+    for (const side of [-1, 1]) {
+      position.push(e.x + ax * x, e.top + h, e.z + az * x);
+      tangent.push(ax * dx, dh, az * dx);
+      along.push(s, side, h);
+    }
+  });
+  const index: number[] = [];
+  for (let k = 0; k < points.length - 1; k++) {
+    const a = 2 * k;
+    index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+  }
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(position, 3));
+  geometry.setAttribute('tangent3', new Float32BufferAttribute(tangent, 3));
+  geometry.setAttribute('along', new Float32BufferAttribute(along, 3));
+  geometry.setIndex(index);
+  return geometry;
 }

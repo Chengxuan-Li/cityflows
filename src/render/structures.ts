@@ -119,7 +119,9 @@ export function guyAnchors(pos: Vec2, s: Structure): Vec2[] {
 }
 
 /** A closed ring's centroid and area. */
-function centroid(ring: readonly Vec2[]): { x: number; y: number; area: number } | undefined {
+export function centroid(
+  ring: readonly Vec2[],
+): { x: number; y: number; area: number } | undefined {
   const o = ring[0]!;
   let a = 0,
     x = 0,

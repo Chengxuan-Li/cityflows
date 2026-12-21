@@ -1,6 +1,13 @@
 import { expect, test } from 'vitest';
 import type { ContextFeature } from '../schema';
-import { plumeEmitters, plumeShape, plumeWeather, riseAt, type Emitter } from './plumes';
+import {
+  centreline,
+  plumeEmitters,
+  plumeShape,
+  plumeWeather,
+  riseAt,
+  type Emitter,
+} from './plumes';
 import { buildStructures } from './structures';
 import { weatherOf } from './weather';
 
@@ -36,7 +43,7 @@ test('working cooling towers and plant chimneys emit; idle ones, short ones outs
     { kind: 'area', class: 'landuse', sub: 'industrial', rings: square(1050, 0, 100) },
   ];
   const instances = buildStructures(features, flat)!.instances;
-  const emitters = plumeEmitters(instances, features);
+  const emitters = plumeEmitters(instances, features, () => 10);
   expect(emitters.map((e) => [e.kind, e.x])).toEqual([
     ['tower', 0],
     ['chimney', 400],
@@ -44,7 +51,38 @@ test('working cooling towers and plant chimneys emit; idle ones, short ones outs
   ]);
   expect(emitters[0]).toMatchObject({ ground: 10, top: 151, radiusM: 30 });
   // None without a cooling tower or chimney.
-  expect(plumeEmitters(instances.slice(6), features)).toEqual([]);
+  expect(plumeEmitters(instances.slice(6), features, () => 10)).toEqual([]);
+});
+
+test("a building's chimney part and a cooling tower's building emit from their tops", () => {
+  const building = (x: number, heightM: number, sub = 'structure_chimney'): ContextFeature => ({
+    kind: 'area',
+    class: 'building',
+    rings: square(x, 0, 30),
+    parts: [{ rings: square(x, 0, 8), sub, heightM }],
+  });
+  const features: ContextFeature[] = [
+    building(0, 195),
+    building(200, 40),
+    building(400, 195, 'tower'),
+    building(600, 40),
+    { kind: 'area', class: 'building', rings: square(800, 0, 10), sub: 'structure_cooling_tower' },
+    { kind: 'area', class: 'landuse', sub: 'industrial', rings: square(600, 0, 100) },
+  ];
+  const emitters = plumeEmitters([], features, (x) => 5 + x / 100);
+  expect(emitters).toEqual([
+    {
+      kind: 'chimney',
+      x: 0,
+      z: 0,
+      ground: expect.closeTo(4.92),
+      top: expect.closeTo(199.92),
+      radiusM: expect.closeTo(4.51, 2),
+    },
+    expect.objectContaining({ x: 600, top: expect.closeTo(50.92) }),
+    // A block of cooling cells, at the default building's height.
+    expect.objectContaining({ kind: 'tower', x: 800, radiusM: expect.closeTo(5.64, 2) }),
+  ]);
 });
 
 test('humid, cold weather gives longer, denser plumes; a deck or fog puts a lid on them', () => {
@@ -92,4 +130,18 @@ test('the plume rises, levels out and bends downwind, lower in strong wind and u
   );
   expect(chimney.lengthM).toBeLessThan(calm.lengthM);
   expect(chimney.density).toBeLessThan(calm.density);
+});
+
+test("the ribbon's centreline points lie evenly along the plume, from the outlet up", () => {
+  const shape = plumeShape(tower, plumeWeather(weatherOf.rain, 'winter'));
+  const points = centreline(shape, 32);
+  expect(points).toHaveLength(33);
+  expect(points[0]).toEqual([0, 0, 0]);
+  expect(points[32]![2]).toBeCloseTo(shape.lengthM, 0);
+  for (let k = 1; k < points.length; k++) {
+    const [x0, h0] = points[k - 1]!,
+      [x1, h1] = points[k]!;
+    expect(Math.hypot(x1 - x0, h1 - h0)).toBeCloseTo(shape.lengthM / 32, 0);
+    expect(h1).toBeCloseTo(riseAt(shape, x1), 1);
+  }
 });

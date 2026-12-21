@@ -889,7 +889,9 @@ export class Scene3D {
     this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
     if (this.structures) this.content.add(this.structures.group);
     this.plumeEmitters = this.structures
-      ? plumeEmitters(this.structures.instances, renderedSource.context?.features ?? [])
+      ? plumeEmitters(this.structures.instances, renderedSource.context?.features ?? [], (x, y) =>
+          terrain.groundAt(x, y),
+        )
       : [];
     this.canvas.dataset.plumes =
       import.meta.env.MODE === 'test'
@@ -3679,7 +3681,15 @@ export class Scene3D {
     if (!this.plumes) {
       const plumes = (this.plumes = new Plumes(this.plumeEmitters));
       this.styles.plumes = (depth) => {
-        const texture = plumes.draw(this.renderer, this.camera, depth);
+        // Low: ribbons only.
+        const texture = plumes.draw(
+          this.renderer,
+          this.camera,
+          depth,
+          currentPreset(this.visual) === 'low',
+        );
+        if (import.meta.env.MODE === 'test')
+          this.canvas.dataset.plumesDrawn = JSON.stringify(plumes.drawn);
         return texture && { texture, sun: plumes.sun, sky: plumes.sky };
       };
     }
@@ -3695,6 +3705,7 @@ export class Scene3D {
     if (!this.plumes) return;
     this.plumes.dispose();
     this.plumes = undefined;
+    delete this.canvas.dataset.plumesDrawn;
     this.styles.plumes = null;
   }
 
