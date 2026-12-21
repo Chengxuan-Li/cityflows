@@ -759,8 +759,9 @@ export function createView3d(
     const reach = Math.max(FAR_REACH_M, distance * 1.5);
     const farKeys = tilesByPriority(farOpen, target, reach, inView);
     wantedFar = new Set(farKeys);
-    // The layers' tiles: a near layer's where the near tiles are wanted, a far one's where the far
-    // layer's are, the ground's every one in reach. In view: as the tile it goes with.
+    // The layers' tiles: a near layer's within the near tiles' reach (from its own tiles: a wood
+    // has trees but no 3D near tile), a far one's where the far layer's are, the ground's every one
+    // in reach. In view: by its own box, or as the far tile it goes with.
     const layerNear: [string, boolean][] = [],
       layerGround: [string, boolean][] = [],
       layerFar: [string, boolean][] = [];
@@ -769,12 +770,11 @@ export function createView3d(
       const m = state.manifest;
       if (!m) continue;
       const prefix = `L:${name}:`;
-      if (m.grid === 'near')
-        for (const k of near) {
-          const key = k.slice(2);
-          if (key in m.tiles) layerNear.push([prefix + key, inView(k)]);
-        }
-      else if (m.grid === 'far')
+      if (m.grid === 'near') {
+        if (distance <= NEAR_DISTANCE_M)
+          for (const key of tilesByPriority(state.squares, target, NEAR_RADIUS_M, inView))
+            layerNear.push([key, inView(key) || inView(`n:${key.slice(prefix.length)}`)]);
+      } else if (m.grid === 'far')
         for (const k of farKeys) {
           const key = k.slice(2);
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
@@ -819,7 +819,8 @@ export function createView3d(
         continue;
       }
       pending.splice(k, 1);
-      const parent = tile.layer === 'labels' ? look.overlay : scene;
+      const parent =
+        tile.layer === 'labels' || tile.layer === 'place-labels' ? look.overlay : scene;
       for (const mesh of tile.meshes) parent.add(mesh);
       inScene.set(tile.key, tile);
       added += tile.bytes;
@@ -1020,7 +1021,12 @@ export function createView3d(
       want();
       stage();
       layerTime.value = now / 1000;
-      const layerFrame: LayerFrame = { nowMs: now, target: controls.target, distance };
+      const layerFrame: LayerFrame = {
+        nowMs: now,
+        target: controls.target,
+        distance,
+        simTimeS: input.snapshot?.timeS ?? null,
+      };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
       if (density) look.setDensity(density.texture, density.rect);
       // The far layer's guessed ridges rise in the style that guesses roofs (scene.ts addFarSteps).

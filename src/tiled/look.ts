@@ -30,6 +30,7 @@ import { hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from '../re
 import { groundTier, setGroundTier } from '../render3d/ground-depth';
 import { reflect } from '../render3d/reflection';
 import { looks } from '../render3d/style-looks';
+import { skipWater } from '../render3d/water';
 import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
 import type { StyleRole, TiledLook } from './layers/types';
@@ -129,6 +130,9 @@ export function createLook(
   // The base ground (scene.ts: `plain` surroundings, no terrain).
   const groundMaterial = new MeshLambertMaterial({ color: palette.background });
   setGroundTier(groundMaterial, groundTier.base);
+  // scene.ts applyWater: the plain skips the footprints that mark the ground (the water's, the
+  // rail cuttings' and trenches', the bank paths' cuts), before the style's variants are made.
+  skipWater(groundMaterial);
   const ground = new Mesh(
     new PlaneGeometry(PLAIN_M, PLAIN_M, PLAIN_CELLS, PLAIN_CELLS),
     groundMaterial,

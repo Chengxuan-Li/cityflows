@@ -114,15 +114,15 @@ describe('tiled region, phase D: vegetation', () => {
       // round the target up close.
       expect(SEASON).toBe('winter');
       const target = new Vector3(tile!.origin.x + 250, 0, tile!.origin.z + 250);
-      view.frame!({ nowMs: 0, target, distance: 200 });
+      view.frame!({ nowMs: 0, target, distance: 200, simTimeS: null });
       const branched = meshes([roots[0]!]).filter((m) => m.name.startsWith('branched-'));
       expect(branched.reduce((n, m) => n + m.count, 0)).toBeGreaterThan(0);
       for (const m of kits) expect(m.parent!.visible).toBe(true);
-      view.frame!({ nowMs: 0, target, distance: treeDetailM + 100 });
+      view.frame!({ nowMs: 0, target, distance: treeDetailM + 100, simTimeS: null });
       for (const m of kits) expect(m.parent!.visible).toBe(false);
       // Its drop (the host disposes its geometries) lets its trees go from the frame.
       roots.forEach((r) => r.traverse((o) => (o as InstancedMesh).geometry?.dispose()));
-      view.frame!({ nowMs: 0, target, distance: 200 });
+      view.frame!({ nowMs: 0, target, distance: 200, simTimeS: null });
       view.dispose!();
     },
     limit(120_000),
@@ -168,7 +168,8 @@ describe('tiled region, phase D: vegetation', () => {
         0,
         ctx.origin.y + (j + 0.5) * TILE_M,
       );
-      for (let k = 0; k < 400; k++) view.frame!({ nowMs: 0, target: centre, distance: 300 });
+      for (let k = 0; k < 400; k++)
+        view.frame!({ nowMs: 0, target: centre, distance: 300, simTimeS: null });
       const mine = meshes(roots).filter((m) => m.name === 'tufts');
       const count = mine.reduce((n, m) => n + m.count, 0);
       // The scene's own, round the same target.
@@ -207,6 +208,7 @@ describe('tiled region, phase D: vegetation', () => {
           nowMs: 0,
           target: centre.clone().add(new Vector3(5000, 0, 0)),
           distance: 300,
+          simTimeS: null,
         });
       expect(meshes(roots).filter((m) => m.name === 'tufts')).toHaveLength(0);
       view.dispose!();

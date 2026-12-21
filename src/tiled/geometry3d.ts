@@ -164,7 +164,11 @@ export function unplanes(bytes: Uint8Array, size: number): Uint16Array | Uint32A
 
 /** The mesh's attributes (as `quantised` keeps them) and its vertices welded: equal ones made one
  * through the index, the triangles as they were. */
-export function welded(kind: string, mesh: MeshSource, origin: { x: number; z: number }): PlainMesh {
+export function welded(
+  kind: string,
+  mesh: MeshSource,
+  origin: { x: number; z: number },
+): PlainMesh {
   const names = Object.keys(mesh.attributes)
     .filter((name) => !unreadAttribute(kind, name))
     .sort();

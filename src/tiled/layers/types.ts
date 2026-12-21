@@ -95,11 +95,13 @@ export interface LayerViewContext {
   time: { value: number };
 }
 
-/** Per frame: the camera's target on the ground and its distance to it. */
+/** Per frame: the camera's target on the ground and its distance to it, and the simulation's
+ * clock (seconds of the day of the latest snapshot; null before the first). */
 export interface LayerFrame {
   nowMs: number;
   target: Vector3;
   distance: number;
+  simTimeS: number | null;
 }
 
 export interface LayerView {

@@ -188,7 +188,10 @@ const streetView: LayerViewModule = {
     };
     const lights = new Set<Lights>();
     let lastS = -Infinity;
-    const timeS = () => ctx.time.value;
+    // The simulation's clock, so the lamps are in step with the cars (the page's before the first
+    // snapshot).
+    let simS: number | null = null;
+    const timeS = () => simS ?? ctx.time.value;
 
     return {
       objects(tile) {
@@ -269,7 +272,8 @@ const streetView: LayerViewModule = {
         if (bus.children.length) objects.push(tag(bus, 'other'));
         return objects;
       },
-      frame() {
+      frame(frame) {
+        simS = frame.simTimeS;
         const now = timeS();
         // The lamps change at whole seconds at the soonest (amber is 3 s): four looks a second.
         if (Math.abs(now - lastS) < 0.25) return;

@@ -132,9 +132,9 @@ describe('tiled region, phase D: the look', () => {
       expect(Buffer.from(b.data).equals(Buffer.from(a.data))).toBe(true);
       // Uploaded once the tiles are in, at most every 300 ms.
       const version = texture.version;
-      view.frame!({ nowMs: 1000, target: undefined!, distance: 0 });
+      view.frame!({ nowMs: 1000, target: undefined!, distance: 0, simTimeS: null });
       expect(texture.version).toBe(version + 1);
-      view.frame!({ nowMs: 1100, target: undefined!, distance: 0 });
+      view.frame!({ nowMs: 1100, target: undefined!, distance: 0, simTimeS: null });
       expect(texture.version).toBe(version + 1);
     },
     limit(120_000),

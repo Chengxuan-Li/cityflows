@@ -13,6 +13,7 @@ import { style } from '../../../render/style';
 import { groundMaterial } from '../../../render3d/context';
 import { flatOrder, groundTier, setGroundTier } from '../../../render3d/ground-depth';
 import { skipTrench } from '../../../render3d/tunnels';
+import { skipWater } from '../../../render3d/water';
 import { toBufferGeometry } from '../../geometry3d';
 import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '../types';
 
@@ -96,6 +97,8 @@ function groundView(): LayerViewModule {
       const surroundings = groundMaterial(true);
       surroundings.depthWrite = false;
       surroundings.transparent = true;
+      // scene.ts applyWater: it skips the footprints that mark the ground (water, cuttings).
+      skipWater(surroundings);
       const looks: Record<string, Look> = {
         surroundings: { material: surroundings, order: 3, role: 'surroundings' },
       };

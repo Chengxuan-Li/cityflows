@@ -21,7 +21,7 @@ import {
   type Object3D,
   type Scene,
 } from 'three';
-import { FAR_WATER_STENCIL, groundFootprint, skipWater } from '../../../render3d/water';
+import { FAR_WATER_STENCIL, groundFootprint } from '../../../render3d/water';
 import {
   patch,
   setWaterWind,
@@ -80,9 +80,6 @@ interface Shared {
   reflection: WaterReflector;
   reduced: boolean;
   users: number;
-  /** The scene's roots looked at, and the ground materials made to skip the water. */
-  seen: WeakSet<Object3D>;
-  skipping: WeakSet<Material>;
 }
 
 /** The mask's cells a side (500 m each: 64 km). */
@@ -137,8 +134,6 @@ function sharedOf(ctx: LayerViewContext): Shared {
       typeof window !== 'undefined' &&
       !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches,
     users: 1,
-    seen: new WeakSet(),
-    skipping: new WeakSet(),
   };
   // The far water's shore: none (open water), as the app's beyond its focus's grid.
   waterUniforms.waterShore.value = null;
@@ -358,35 +353,6 @@ function farObjects(s: Shared, tile: LayerTile): Object3D[] {
   return roots;
 }
 
-/**
- * scene.ts `applyWater`: while the water shows, the ground under it (the base plain, the flat
- * context ground) skips its footprints, so the lowered banks and surface show through: each new
- * root of the scene drawn as `ground` or `surroundings` (not the water's own banks) gets
- * `skipWater` once (a no-op without a stencil buffer). Better done by whoever makes those
- * materials, before their variants: see the report.
- */
-function groundSkips(scene: Scene, s: Shared) {
-  for (const root of scene.children) {
-    if (s.seen.has(root)) continue;
-    s.seen.add(root);
-    // The base plain (look.ts) by its name, the layers' by their role.
-    const role =
-      (root.userData.styleRole as StyleRole | undefined) ??
-      (root.name === 'ground' ? 'ground' : undefined);
-    if (root.userData.water || (role !== 'ground' && role !== 'surroundings')) continue;
-    const material = (root as Partial<Mesh>).material;
-    for (const m of [material ?? []].flat())
-      if (!s.skipping.has(m)) {
-        s.skipping.add(m);
-        if (m.stencilWrite) continue;
-        skipWater(m);
-        // A drawn style's variant made before is a copy without it: dropped, to be made again
-        // (style-pass.ts forgets a material's variants when it is disposed).
-        m.dispose();
-      }
-  }
-}
-
 /** The near tile (i, j) of a key `<i>_<j>`. */
 const cellOf = (key: string) => key.split('_').map(Number) as [number, number];
 
@@ -424,7 +390,6 @@ function nearView(ctx: LayerViewContext): LayerView {
     frame(frame) {
       // The waves by the page's clock (held still for a viewer who prefers reduced motion).
       waterUniforms.waterTime.value = s.reduced ? 0 : ctx.time.value;
-      groundSkips(ctx.scene, s);
       // The far water gives way where a near tile's water is shown.
       const data = s.mask.texture.image.data as Uint8Array;
       let changed = false;
