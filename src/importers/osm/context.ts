@@ -81,6 +81,8 @@ function lineClass(tag: OsmTags): ContextLine | undefined {
   if (waterways.has(tag.waterway ?? ''))
     return tag.tunnel && tag.tunnel !== 'no' ? undefined : 'waterway';
   if (tag.tunnel === 'yes' && Number(tag.layer) < 0) return;
+  // railway=monorail: a guideway (render3d/monorail.ts); none in a tunnel or a building passage.
+  if (tag.railway === 'monorail') return tag.tunnel && tag.tunnel !== 'no' ? undefined : 'monorail';
   if (['rail', 'light_rail', 'subway', 'narrow_gauge'].includes(tag.railway ?? '')) return 'rail';
   if (tag.railway === 'tram') return 'tram';
 }
@@ -578,7 +580,10 @@ export function importContext(
           ...(Number.isInteger(layer) && { layer }),
           ...(heightM !== undefined && { heightM }),
           ...(wall && walkways.has(way.tag.highway ?? '') && { walkway: true as const }),
-          ...(wall && way.tag.bridge && way.tag.bridge !== 'no' && { bridge: true as const }),
+          ...((wall || kind === 'monorail') &&
+            way.tag.bridge &&
+            way.tag.bridge !== 'no' && { bridge: true as const }),
+          ...(kind === 'monorail' && way.tag.service && { sub: way.tag.service }),
         });
       }
       run = [];

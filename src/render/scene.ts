@@ -27,6 +27,7 @@ import { airsideMarkings } from './airside-markings';
 import { drawAirside, drawAirsidePaint } from './layers/airside';
 import { drawRail } from './layers/rail';
 import { catenaryZooms, drawCatenary } from './layers/catenary';
+import { drawMonorail } from './monorail';
 import { catenary } from '../network/catenary';
 import { drawTrains, pickTrain, trainLayers } from './layers/trains';
 import { Aircraft2D, pickAircraft } from './layers/aircraft';
@@ -1089,6 +1090,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.group.addChildAt(container, grade.group.getChildIndex(grade.trains) + 1);
         }
       } else overhead = undefined;
+      // The guideways (monorail.ts) over the trains, a bridge's at its layer or the highest below.
+      for (const [layer, container] of drawMonorail(features)) {
+        const grade = visibleGrades.findLast((g) => g.layer <= layer)!;
+        grade.group.addChildAt(container, grade.group.getChildIndex(grade.trains) + 1);
+      }
       for (const shape of railGeometry(compiled, source)) {
         const grade = grades.get(shape.layer)!;
         const over = shape.tram === 'rail' || shape.tram === 'street' || shape.over;
