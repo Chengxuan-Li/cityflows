@@ -64,8 +64,11 @@ test('T585 LiDAR view: a synthetic LAS opened in the debug section draws its poi
       drawn: number;
       offsetM: number;
       groundM: number;
+      ground: string;
     } | null;
   await expect.poll(async () => (await lidar())?.drawn).toBe(2000);
+  // TASK-588: drawn at once, then set on the drawn ground in slices.
+  await expect.poll(async () => (await lidar())?.ground).toBe('drawn');
   // No terrain: the survey's ground is brought to the level ground, and the view says so.
   const stats = (await lidar())!;
   expect(stats.offsetM).toBeCloseTo(-300, 3);
