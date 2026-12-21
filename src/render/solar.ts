@@ -1,15 +1,17 @@
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { coverAxisOf } from './land-cover';
+import { coverAxisOf, solarInsetM, solarPhase } from './land-cover';
 
 /**
  * Ground solar's panel tables (src/importers/osm/solar.ts): where each table of a park or a mapped
  * array stands, on the rows its ground pattern draws (render3d/land-cover.ts's `panels`), for the
  * 3D view's tables near the camera (render3d/solar.ts). Rows run along the area's equator-facing
  * axis (`coverAxisOf`), `SOLAR_PITCH_M` apart; along a row, tables of `SOLAR_TABLE_M` on a lattice
- * of `SOLAR_LATTICE_M`, in the same phase as the pattern. A table keeps inside its area, inset
+ * of `SOLAR_LATTICE_M`, in the same phase as the pattern (across the rows, the area's own:
+ * `solarPhase`). A table keeps inside its area, inset
  * from the outline, and off what `clear` blocks (roads, buildings, water, tracks); where an
- * outline or an obstacle cuts one, a shorter table of `SOLAR_SHORTEST_M` or more stands.
+ * outline or an obstacle cuts one, a shorter table of `SOLAR_SHORTEST_M` or more stands (2 m in a
+ * mapped array).
  */
 
 export const SOLAR_PITCH_M = 9;
@@ -18,8 +20,8 @@ export const SOLAR_DEPTH_M = 4 * Math.cos((25 * Math.PI) / 180);
 export const SOLAR_TABLE_M = 20;
 export const SOLAR_LATTICE_M = 20.6;
 export const SOLAR_SHORTEST_M = 6;
-/** The band a table stands on starts at each multiple of the pitch (the pattern's phase); its
- * middle is this share of the pitch in. */
+/** The band a table stands on starts at each multiple of the pitch past its area's phase
+ * (`solarPhase`); its middle is this share of the pitch in. */
 const BAND_MIDDLE = SOLAR_DEPTH_M / 2 / SOLAR_PITCH_M;
 /** The clearance a table's footing needs round each point along it, m: half its depth and a
  * little. */
@@ -36,11 +38,6 @@ export interface SolarTables {
   lengthM: Float32Array;
   facing: Int8Array;
 }
-
-/** The kinds that stand tables, and their inset from the outline, m: a park's fence keeps its
- * distance, a mapped array is its tables' own outline. A park whose arrays are mapped
- * (`solar:grounds`) has none; a floating park none yet. */
-const insets: Record<string, number> = { solar: 4, 'solar:array': 0.5 };
 
 /** The crossings of the line at `v` with the edges (u0, v0, u1, v1 each), sorted: inside between
  * each pair. */
@@ -86,9 +83,15 @@ export function solarTables(
     lengths: number[] = [];
   for (const f of features) {
     if (f.kind !== 'area' || f.class !== 'landuse') continue;
-    const inset = insets[f.sub ?? ''];
+    // The kinds that stand tables (`solarInsetM`): a park whose arrays are mapped (`solar:grounds`)
+    // has none, a floating park none yet.
+    const inset = solarInsetM[f.sub ?? ''];
     if (inset === undefined) continue;
-    const axis = coverAxisOf(f);
+    const turned = coverAxisOf(f);
+    const phase = solarPhase(turned);
+    const axis = turned - Math.round(phase / 0.1) * 2 * Math.PI;
+    // A mapped array's tables are as long as its outline allows; a park's no shorter than 6 m.
+    const shortest = inset < 1 ? 2 : SOLAR_SHORTEST_M;
     const c = Math.cos(axis),
       s = Math.sin(axis);
     // Every edge in (u, v): along and across the rows, the pattern's frame.
@@ -110,11 +113,11 @@ export function solarTables(
         vMax = Math.max(vMax, edges[e - 3]!);
       }
     for (
-      let row = Math.floor(vMin / SOLAR_PITCH_M);
-      row <= Math.ceil(vMax / SOLAR_PITCH_M);
+      let row = Math.floor((vMin - phase) / SOLAR_PITCH_M);
+      row <= Math.ceil((vMax - phase) / SOLAR_PITCH_M);
       row++
     ) {
-      const v = (row + BAND_MIDDLE) * SOLAR_PITCH_M;
+      const v = phase + (row + BAND_MIDDLE) * SOLAR_PITCH_M;
       // The whole table's depth inside, its outer edges inset: the outline at its middle and at
       // both its long edges.
       const side = SOLAR_DEPTH_M / 2 + inset;
@@ -125,13 +128,13 @@ export function solarTables(
       for (let k = 0; k + 1 < inside.length; k += 2) {
         const from = inside[k]! + inset,
           to = inside[k + 1]! - inset;
-        if (to - from < SOLAR_SHORTEST_M) continue;
+        if (to - from < shortest) continue;
         // The lattice's cells: a table from 0.6 m into each to its end.
         const gap = SOLAR_LATTICE_M - SOLAR_TABLE_M;
         for (let cell = Math.floor(from / SOLAR_LATTICE_M); cell * SOLAR_LATTICE_M < to; cell++) {
           const a = Math.max(from, cell * SOLAR_LATTICE_M + gap),
             b = Math.min(to, (cell + 1) * SOLAR_LATTICE_M);
-          if (b - a < SOLAR_SHORTEST_M) continue;
+          if (b - a < shortest) continue;
           // Samples along it, about 2 m apart: each clear run of them is a table.
           const steps = Math.ceil((b - a) / 2);
           let start = -1;
@@ -145,7 +148,7 @@ export function solarTables(
             const u0 = a + ((b - a) * start) / steps,
               u1 = a + ((b - a) * (i - 1)) / steps;
             start = -1;
-            if (u1 - u0 < SOLAR_SHORTEST_M - 1e-9) continue;
+            if (u1 - u0 < shortest - 1e-9) continue;
             const um = (u0 + u1) / 2;
             xs.push(c * um - s * v);
             ys.push(s * um + c * v);

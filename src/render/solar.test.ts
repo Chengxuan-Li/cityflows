@@ -2,7 +2,7 @@ import { expect, test } from 'vitest';
 import { pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
-import { coverAxis, coverAxisOf, equatorAxis } from './land-cover';
+import { coverAxis, coverAxisOf, equatorAxis, solarPhase } from './land-cover';
 import { SOLAR_DEPTH_M, SOLAR_PITCH_M, SOLAR_SHORTEST_M, solarTables } from './solar';
 
 const deg = Math.PI / 180;
@@ -31,6 +31,13 @@ test('solar rows face the equator: east-west, or along a long axis within 30° o
   const vineyard = { sub: 'vineyard', rings: [rect(40 * deg, 300, 100)] };
   expect(coverAxisOf(vineyard)).toBeCloseTo(coverAxis(vineyard.rings[0]!), 9);
   expect(coverAxisOf(vineyard)).toBeCloseTo(40 * deg, 9);
+  // A solar area's turns carry its rows' phase and leave its direction as it was.
+  const park = { sub: 'solar', rings: [rect(20 * deg, 300, 100, 13.37, -5)] };
+  const turned = coverAxisOf(park);
+  expect(Math.cos(turned)).toBeCloseTo(Math.cos(20 * deg), 9);
+  expect(Math.sin(turned)).toBeCloseTo(Math.sin(20 * deg), 9);
+  expect(solarPhase(turned)).toBeGreaterThanOrEqual(0);
+  expect(solarPhase(turned)).toBeLessThan(SOLAR_PITCH_M);
 });
 
 test('a park’s tables stand on the pattern’s bands, inside its inset and off obstacles', () => {
@@ -41,8 +48,9 @@ test('a park’s tables stand on the pattern’s bands, inside its inset and off
     const x = tables.x[i]!,
       y = tables.y[i]!,
       half = tables.lengthM[i]! / 2;
-    // On a band: its middle a little under a fifth of the pitch into it.
-    const f = (((y / SOLAR_PITCH_M) % 1) + 1) % 1;
+    // On a band: its middle a little under a fifth of the pitch into it, the first band 4 m in
+    // from the park's northern edge (y = 2).
+    const f = ((((y - 6) / SOLAR_PITCH_M) % 1) + 1) % 1;
     expect(f * SOLAR_PITCH_M).toBeCloseTo(SOLAR_DEPTH_M / 2, 6);
     expect(tables.lengthM[i]).toBeGreaterThanOrEqual(SOLAR_SHORTEST_M - 1e-6);
     expect(tables.lengthM[i]).toBeLessThanOrEqual(20 + 1e-6);
@@ -81,7 +89,9 @@ test('a park’s tables stand on the pattern’s bands, inside its inset and off
 test('a mapped array fills to half a metre of its outline', () => {
   const ring = rect(0, 41.2, 21, 0, -1);
   const tables = solarTables([area('solar:array', ring)], () => true, 1);
-  // Bands at 0-3.6, 9-12.6, 18-21.6: rows at 1.8 and 10.8 (19.8 would reach past 19.5).
-  expect([...new Set(tables.y)].map((y) => Math.round(y * 10) / 10)).toEqual([1.8, 10.8]);
+  // Its rows start half a metre in: bands at -0.5 to 3.1 and 8.5 to 12.1 (17.5 to 21.1 would
+  // reach past 19.5).
+  expect(solarPhase(coverAxisOf({ sub: 'solar:array', rings: [ring] }))).toBeCloseTo(8.5, 9);
+  expect([...new Set([...tables.y].map((y) => Math.round(y * 10) / 10))]).toEqual([1.3, 10.3]);
   expect(tables.count).toBe(4);
 });

@@ -869,10 +869,33 @@ export function equatorAxis(ring: readonly Vec2[]): number {
   return Math.min(axis, Math.PI - axis) <= Math.PI / 6 + 1e-9 ? axis : 0;
 }
 
-/** The axis a land cover area's pattern and plants follow: `equatorAxis` for ground solar,
- * `coverAxis` for every other kind. */
-export const coverAxisOf = (feature: Pick<Area, 'sub' | 'rings'>) =>
-  feature.sub?.startsWith('solar') ? equatorAxis(feature.rings[0]!) : coverAxis(feature.rings[0]!);
+/** How far in from its outline a solar area's first row of tables stands, m: a park's fence keeps
+ * its distance, a mapped array is its panels' own outline. */
+export const solarInsetM: Record<string, number> = { solar: 4, 'solar:array': 0.5 };
+const TURN = 2 * Math.PI;
+const PHASE_STEP_M = 0.1;
+/** Where a solar area's rows start across its axis (m, within its pattern's period), from the
+ * whole turns `coverAxisOf` adds to its axis: 0.1 m a turn. */
+export const solarPhase = (axis: number) => Math.floor(axis / TURN + 0.01) * PHASE_STEP_M;
+
+/** The axis a land cover area's pattern and plants follow: `coverAxis` for most kinds. Ground solar
+ * takes `equatorAxis`, plus whole turns that carry where its rows start (`solarPhase`, read by the
+ * 3D ground's pattern and the tables): its first band lies its inset in from the outline's edge,
+ * so a mapped array's one or two rows fall on its panels, not across its outline. The turns leave
+ * every rotation as it was. */
+export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
+  const ring = feature.rings[0]!;
+  if (!feature.sub?.startsWith('solar')) return coverAxis(ring);
+  const axis = equatorAxis(ring);
+  const period = landCoverTypes[feature.sub]?.periodM ?? 9;
+  let vMin = Infinity;
+  for (const p of ring) vMin = Math.min(vMin, -Math.sin(axis) * p.x + Math.cos(axis) * p.y);
+  const start = vMin + (solarInsetM[feature.sub] ?? 0);
+  const steps = Math.round(period / PHASE_STEP_M);
+  const turns =
+    ((Math.round((((start % period) + period) % period) / PHASE_STEP_M) % steps) + steps) % steps;
+  return axis + turns * TURN;
+}
 
 /** The colour of each kind for one appearance. */
 export const landCoverColours = (appearance: 'light' | 'dark' | 'model' | 'ground') =>
