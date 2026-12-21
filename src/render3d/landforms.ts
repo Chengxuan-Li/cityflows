@@ -8,6 +8,7 @@ import {
   Matrix4,
   Mesh,
   MeshLambertMaterial,
+  type MeshLambertMaterialParameters,
   Quaternion,
   SRGBColorSpace,
   Vector3,
@@ -140,6 +141,13 @@ function strip(
       }
     }
   }
+}
+
+/** The rock's material. `CF_ROCK` tells a drawn style it is bare rock (style-looks.ts). */
+function rockMaterial(parameters: MeshLambertMaterialParameters) {
+  const material = new MeshLambertMaterial(parameters);
+  material.defines = { CF_ROCK: '' };
+  return material;
 }
 
 /** Three rock shapes: an icosphere, each vertex moved up to a quarter in or out along its radius,
@@ -304,7 +312,7 @@ export function buildLandforms(
     const merged = mergeGeometries([face, toe])!;
     face.dispose();
     toe.dispose();
-    faces = new Mesh(merged, new MeshLambertMaterial({ vertexColors: true }));
+    faces = new Mesh(merged, rockMaterial({ vertexColors: true }));
     faces.name = 'cliff faces';
     faces.castShadow = faces.receiveShadow = true;
     group.add(faces);
@@ -315,7 +323,7 @@ export function buildLandforms(
     const list = placed.filter((b) => b.variant === variant);
     const mesh = new InstancedMesh(
       shape,
-      new MeshLambertMaterial({ color: 0xffffff }),
+      rockMaterial({ color: 0xffffff }),
       Math.max(1, list.length),
     );
     mesh.name = 'boulders';
