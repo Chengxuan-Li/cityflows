@@ -63,6 +63,15 @@ export const guideway = {
   pierSpacingM: 25,
   /** A pier moves at most this far along the deck to clear a road, a track bed or a building. */
   pierSlideM: 8,
+  /** Where no spot within `pierSlideM` is clear and the last pier is more than this far back, a
+   * pier stands anyway: beside the deck under a longer cap, up to `pierSideM` off, else where it
+   * blocks least. */
+  forceSpanM: 40,
+  pierSideM: 12,
+  /** A deck's width and its layer are kept to these (a mistagged way). */
+  minWidthM: 2,
+  maxWidthM: 8,
+  maxLayer: 5,
   /** Piers of two decks this close share one column with a cap beam under both. */
   pierMergeM: 6,
   /** An octagonal column's width, a cap beam's depth and a lone pier's cap length. */
@@ -212,6 +221,27 @@ function polygonIndex<T>(items: readonly T[], ring: (item: T) => readonly Vec2[]
   };
 }
 
+/** A line's deck width, kept to `minWidthM`..`maxWidthM`. */
+export const deckWidthOf = (line: Line) =>
+  Math.min(guideway.maxWidthM, Math.max(guideway.minWidthM, line.widthM ?? guideway.deckWidthM));
+
+/** A line's layer: 0 at grade, else 1..`maxLayer`. */
+const layerOf = (line: Line) =>
+  line.bridge ? Math.min(guideway.maxLayer, Math.max(1, line.layer ?? 1)) : 0;
+
+/** Whether `ring`'s box meets `box`. */
+const meets = (box: readonly [number, number, number, number], ring: readonly Vec2[]) => {
+  const [x0, y0, x1, y1] = boxOf(ring);
+  return x0 <= box[2] && x1 >= box[0] && y0 <= box[3] && y1 >= box[1];
+};
+
+/** The box round all the guideways, `margin` out. */
+const linesBox = (lines: readonly Line[], margin: number) =>
+  boxOf(
+    lines.flatMap((l) => l.line),
+    margin,
+  );
+
 const buildingsOf = (source: CityGeometry) =>
   (source.context?.features ?? []).filter(
     (f): f is Area => f.kind === 'area' && f.class === 'building' && f.sub !== 'roof',
@@ -236,10 +266,13 @@ export function monorailProfiles(
   rail?: RailHeights,
 ): GuidewayProfile[] {
   const g = guideway;
-  const lines = (source.context?.features ?? []).filter(
+  const all = (source.context?.features ?? []).filter(
     (f): f is Line => f.kind === 'line' && f.class === 'monorail' && f.line.length >= 2,
   );
+  // A line of no length has no samples to run on.
+  const lines = all.filter((line) => sampleLine(line.line, g.stepM).length >= 2);
   const sampled = lines.map((line) => sampleLine(line.line, g.stepM));
+  const box = linesBox(lines, g.deckWidthM + g.groundSpanM);
   const offsets: number[] = [];
   let count = 0;
   for (const samples of sampled) {
@@ -279,12 +312,15 @@ export function monorailProfiles(
   const levels = new Float64Array(count),
     own = new Float64Array(count),
     needs = new Float64Array(count).fill(Infinity);
-  const buildings = polygonIndex(buildingsOf(source), (b) => b.rings[0]!);
+  const buildings = polygonIndex(
+    buildingsOf(source).filter((b) => meets(box, b.rings[0]!)),
+    (b) => b.rings[0]!,
+  );
   /** Whether a building at `p` reaches a deck running `z` over the ground there. */
   const inBuilding = (p: Vec2, z: number) =>
     buildings.at(p).some((f) => buildingHeights(f).topM > z - undersideM + 0.5);
-  const layerOf = (line: Line) => (line.bridge ? Math.max(1, line.layer ?? 1) : 0);
-  const roads = city.roads.filter((r) => r.surface.length >= 3);
+  const roads = city.roads.filter((r) => r.surface.length >= 3 && meets(box, r.surface));
+  const roadTests = new Map<number, (p: Vec2) => boolean>();
   const roadIndex = new Flatbush(Math.max(1, roads.length));
   for (const road of roads) roadIndex.add(...boxOf(road.surface));
   if (!roads.length) roadIndex.add(0, 0, 0, 0);
@@ -312,11 +348,24 @@ export function monorailProfiles(
         if (samples[i]!.s >= from && samples[i]!.s <= to)
           needs[base + i] = -Math.max(-needs[base + i]!, top);
     };
-    const reach = line.widthM ?? g.deckWidthM;
+    const reach = deckWidthOf(line);
     const [x0, y0, x1, y1] = boxOf(line.line);
     for (const r of roadIndex.search(x0, y0, x1, y1)) {
       const road = roads[r];
       if (!road || road.grade >= layer) continue;
+      // A deck along a road, over its surface, clears it at every sample there.
+      const [rx0, ry0, rx1, ry1] = boxOf(road.surface);
+      for (const q of samples) {
+        if (q.p.x < rx0 || q.p.x > rx1 || q.p.y < ry0 || q.p.y > ry1) continue;
+        let inside = roadTests.get(r);
+        if (!inside) roadTests.set(r, (inside = preparePolygon(closed(road.surface))));
+        if (inside(q.p))
+          need(
+            q.s - reach,
+            q.s + reach,
+            roadSurfaceAt(road, heights.roads[road.idx]!, q.p) + g.clearanceM + undersideM,
+          );
+      }
       const crossings = polylineCrossings(line.line, closed(road.surface));
       if (!crossings.length) continue;
       const along = crossings.map((c) => c.alongA);
@@ -354,7 +403,7 @@ export function monorailProfiles(
       sum = 0;
     return {
       line,
-      widthM: line.widthM ?? g.deckWidthM,
+      widthM: deckWidthOf(line),
       samples: samples.map(({ p, s }, i) => {
         while (b < samples.length && samples[b]!.s <= s + g.groundSpanM) sum += ground[b++]!;
         while (samples[a]!.s < s - g.groundSpanM) sum -= ground[a++]!;
@@ -441,15 +490,19 @@ export function monorailPiers(
   heights: Heights,
 ): GuidewayPier[] {
   const g = guideway;
+  const box = linesBox(
+    profiles.map((p) => p.line),
+    g.pierSideM + g.deckWidthM,
+  );
   const surfaces = polygonIndex(
     [
       ...city.roads.filter((r) => r.surface.length >= 3).map((r) => r.surface),
       ...city.nodes.filter((n) => n.outline.length >= 3).map((n) => n.outline),
       ...buildingsOf(source).map((b) => b.rings[0]!),
-    ],
+    ].filter((ring) => meets(box, ring)),
     (ring) => ring,
   );
-  const tracks = (city.rail?.tracks ?? []).filter((t) => !t.tunnel);
+  const tracks = (city.rail?.tracks ?? []).filter((t) => !t.tunnel && meets(box, t.line));
   const segments = tracks.flatMap((t) => t.line.slice(1).map((b, i) => [t.line[i]!, b] as const));
   const bedM = railGrade.sharedBedM / 2 + 1;
   const segmentIndex = new Flatbush(Math.max(1, segments.length));
@@ -457,17 +510,21 @@ export function monorailPiers(
   if (!segments.length) segmentIndex.add(0, 0, 0, 0);
   segmentIndex.finish();
   const r = g.pierM / 2 + 0.3;
-  const clear = (q: Vec2) =>
+  const onBed = (q: Vec2) =>
+    segmentIndex
+      .search(q.x, q.y, q.x, q.y)
+      .some((i) => segments[i] && segmentDistance(q, segments[i][0], segments[i][1]) < bedM);
+  /** How much a column at `q` stands on: its centre and four sides on surfaces, a track bed
+   * counting as all five. 0 is clear. */
+  const blocked = (q: Vec2) =>
     [
       q,
       { x: q.x + r, y: q.y },
       { x: q.x - r, y: q.y },
       { x: q.x, y: q.y + r },
       { x: q.x, y: q.y - r },
-    ].every((c) => !surfaces.at(c).length) &&
-    !segmentIndex
-      .search(q.x, q.y, q.x, q.y)
-      .some((i) => segments[i] && segmentDistance(q, segments[i][0], segments[i][1]) < bedM);
+    ].filter((c) => surfaces.at(c).length).length + (onBed(q) ? 5 : 0);
+  const clear = (q: Vec2) => blocked(q) === 0;
 
   interface Candidate {
     p: Vec2;
@@ -477,7 +534,13 @@ export function monorailPiers(
     line: number;
     /** Under a junction's deck. */
     junction: boolean;
+    /** Placed where nothing was clear: stands alone, under this cap. */
+    forced?: [Vec2, Vec2];
   }
+  const across = (c: { p: Vec2; dir: Vec2 }, half: number): [Vec2, Vec2] => [
+    { x: c.p.x - c.dir.y * half, y: c.p.y + c.dir.x * half },
+    { x: c.p.x + c.dir.y * half, y: c.p.y - c.dir.x * half },
+  ];
   const candidates: Candidate[] = [];
   profiles.forEach((profile, k) => {
     const samples = profile.samples;
@@ -493,8 +556,13 @@ export function monorailPiers(
         to = samples[j]!.s;
       const n = Math.floor((to - from) / g.pierSpacingM);
       const first = from + (to - from - n * g.pierSpacingM) / 2;
+      // The run's ends stand on the ground, a building or a junction.
+      let last = from;
       for (let m = 0; m <= n; m++) {
         const target = first + m * g.pierSpacingM;
+        let placed = false,
+          carried = false;
+        let best: { s: number; at: ReturnType<typeof poseAt>; bad: number } | undefined;
         for (const slide of [
           0,
           ...Array.from(
@@ -506,8 +574,15 @@ export function monorailPiers(
           if (s < from || s > to) continue;
           const at = poseAt(samples, s);
           // Under a junction an earlier line's piers carry the deck.
-          if (samples[at.i - 1]!.later && samples[at.i]!.later) break;
-          if (!clear(at.p)) continue;
+          if (samples[at.i - 1]!.later && samples[at.i]!.later) {
+            carried = true;
+            break;
+          }
+          const bad = blocked(at.p);
+          if (bad) {
+            if (!best || bad < best.bad) best = { s, at, bad };
+            continue;
+          }
           candidates.push({
             p: at.p,
             under: at.z - undersideM,
@@ -515,8 +590,46 @@ export function monorailPiers(
             line: k,
             junction: samples[at.i - 1]!.junction || samples[at.i]!.junction,
           });
+          placed = true;
+          last = s;
           break;
         }
+        if (carried) last = target;
+        if (placed || carried || !best || target - last <= g.forceSpanM) continue;
+        // Nothing clear and the span grows long: beside the deck (a road's edge), under a cap
+        // from the column across the deck; else where the column blocks least.
+        const { at } = best;
+        let side: Vec2 | undefined;
+        for (let d = 0.5; !side && d <= g.pierSideM; d += 0.5)
+          for (const sign of [1, -1]) {
+            const q = { x: at.p.x - at.dir.y * d * sign, y: at.p.y + at.dir.x * d * sign };
+            if (clear(q)) {
+              side = q;
+              break;
+            }
+          }
+        const u = side && {
+          x: (at.p.x - side.x) / distance(side, at.p),
+          y: (at.p.y - side.y) / distance(side, at.p),
+        };
+        candidates.push({
+          p: side ?? at.p,
+          under: at.z - undersideM,
+          dir: at.dir,
+          line: k,
+          junction: false,
+          forced:
+            side && u
+              ? [
+                  { x: side.x - (u.x * g.pierM) / 2, y: side.y - (u.y * g.pierM) / 2 },
+                  {
+                    x: at.p.x + (u.x * g.capLengthM) / 2,
+                    y: at.p.y + (u.y * g.capLengthM) / 2,
+                  },
+                ]
+              : across(at, g.capLengthM / 2),
+        });
+        last = best.s;
       }
       i = j + 1;
     }
@@ -535,13 +648,19 @@ export function monorailPiers(
     for (const j of index.search(pier.p.x - m, pier.p.y - m, pier.p.x + m, pier.p.y + m))
       if (candidates[j]?.junction && distance(candidates[j].p, pier.p) < m) used.add(j);
   };
-  const across = (c: Candidate, half: number): [Vec2, Vec2] => [
-    { x: c.p.x - c.dir.y * half, y: c.p.y + c.dir.x * half },
-    { x: c.p.x + c.dir.y * half, y: c.p.y - c.dir.x * half },
-  ];
   candidates.forEach((c, i) => {
     if (used.has(i)) return;
     used.add(i);
+    if (c.forced) {
+      place({
+        p: c.p,
+        base: heights.foundationAt(c.p.x, c.p.y),
+        top: c.under,
+        cap: c.forced,
+        shared: false,
+      });
+      return;
+    }
     const m = g.pierMergeM;
     const partner = index
       .search(c.p.x - m, c.p.y - m, c.p.x + m, c.p.y + m)
@@ -550,6 +669,7 @@ export function monorailPiers(
         return (
           o &&
           !used.has(j) &&
+          !o.forced &&
           o.line !== c.line &&
           distance(o.p, c.p) <= m &&
           Math.abs(o.under - c.under) < 0.5 &&
@@ -576,11 +696,16 @@ export function monorailPiers(
     place({
       p,
       base: heights.foundationAt(p.x, p.y),
-      top: Math.min(o.under, c.under),
-      cap: [
-        { x: p.x - u.x * half, y: p.y - u.y * half },
-        { x: p.x + u.x * half, y: p.y + u.y * half },
-      ],
+      // Up to the higher girder; the lower sits into the cap.
+      top: Math.max(o.under, c.under),
+      // Two candidates at one spot (decks crossing): a lone pier's cap.
+      cap:
+        gap < 0.1
+          ? across({ p, dir: c.dir }, g.capLengthM / 2)
+          : [
+              { x: p.x - u.x * half, y: p.y - u.y * half },
+              { x: p.x + u.x * half, y: p.y + u.y * half },
+            ],
       shared: true,
     });
   });

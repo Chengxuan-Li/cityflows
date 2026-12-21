@@ -199,3 +199,59 @@ test('a crossover between parallel decks: one deck surface, upstands on its oute
     for (const q of piers.slice(i + 1))
       expect(Math.hypot(p.p.x - q.p.x, p.p.y - q.p.y)).toBeGreaterThanOrEqual(g.pierMergeM);
 });
+
+test('two decks crossing at one level: one pier at the crossing, its cap a lone one', () => {
+  const built = guideways([
+    { line: straight(-100, 100), bridge: true, layer: 2 },
+    {
+      line: [
+        { x: 0, y: -100 },
+        { x: 0, y: 100 },
+      ],
+      bridge: true,
+      layer: 2,
+    },
+  ]);
+  const result = buildMonorail(built.compiled, built.city, built.heights)!;
+  for (const pier of result.piers)
+    for (const v of [pier.p, ...pier.cap]) expect(Number.isFinite(v.x + v.y)).toBe(true);
+  const crossing = result.piers.filter((p) => Math.hypot(p.p.x, p.p.y) < 1);
+  expect(crossing).toHaveLength(1);
+  expect(
+    Math.hypot(
+      crossing[0]!.cap[1].x - crossing[0]!.cap[0].x,
+      crossing[0]!.cap[1].y - crossing[0]!.cap[0].y,
+    ),
+  ).toBeCloseTo(g.capLengthM, 6);
+  const positions = (result.group.children as Mesh[]).flatMap((m) =>
+    Array.from(m.geometry.getAttribute('position').array),
+  );
+  expect(positions.every(Number.isFinite)).toBe(true);
+});
+
+test('a deck laid along a road clears it, and stands on piers beside it', () => {
+  const built = guideways(
+    [{ line: straight(-250, 250), bridge: true, layer: 1 }],
+    ({ node, road }) => road(node(-400, 0), node(400, 0), { roadClass: 'primary', lanes: 2 }),
+  );
+  const road = built.compiled.roads.find((r) =>
+    r.surface.some((p) => Math.abs(p.x) < 400 && Math.abs(p.y) < 20),
+  )!;
+  const half = Math.max(...road.surface.map((p) => Math.abs(p.y)));
+  // Over the road all along: 6 m at layer 1 is raised to the road's clearance under the girder.
+  for (const q of built.profiles[0]!.samples)
+    expect(q.z).toBeGreaterThanOrEqual(g.clearanceM + under - 1e-6);
+  const piers = monorailPiers(built.profiles, built.compiled, built.city, built.heights);
+  const xs = piers.map((p) => p.p.x).sort((a, b) => a - b);
+  // No pier could stand clear under the deck; with none, the 500 m deck would span unsupported.
+  expect(xs.length).toBeGreaterThanOrEqual(8);
+  for (const [i, x] of [-250, ...xs, 250].entries())
+    if (i) expect(x - [-250, ...xs][i - 1]!).toBeLessThanOrEqual(g.forceSpanM + g.pierSpacingM);
+  // Beside the road, each under a cap that reaches across the deck.
+  for (const pier of piers) {
+    expect(Math.abs(pier.p.y)).toBeGreaterThan(half);
+    const ys = pier.cap.map((c) => c.y);
+    expect(Math.min(...ys)).toBeLessThan(-g.girderWidthM / 2);
+    expect(Math.max(...ys)).toBeGreaterThan(g.girderWidthM / 2);
+  }
+});

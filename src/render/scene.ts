@@ -375,6 +375,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let levelCrossings: ReturnType<typeof drawLevelCrossings> | undefined;
   let crossingStates: Uint8Array | undefined;
   let overhead: { grades: ReturnType<typeof drawCatenary>; counts: string } | undefined;
+  /** The guideways' bands (monorail.ts), shown with the rail layer. */
+  let guideways: Container[] = [];
   /** TASK-134: overhead lines with Rail and Overhead lines on; supports and wires by zoom. */
   const updateCatenary = () => {
     const visible = layerVisibility.rail && layerVisibility.overheadLines;
@@ -590,6 +592,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       if (trainsVisible) updateTrainPoses();
     }
     for (const grade of visibleGrades) grade.trains.visible = layerVisibility.rail;
+    for (const container of guideways) container.visible = layerVisibility.rail;
     canvas.dataset.trains = String(layerVisibility.rail ? trainPoses.length : 0);
     canvas.dataset.trams = String(
       layerVisibility.rail ? trainPoses.filter((p) => p.kind === 'tram').length : 0,
@@ -1091,7 +1094,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         }
       } else overhead = undefined;
       // The guideways (monorail.ts) over the trains, a bridge's at its layer or the highest below.
+      guideways = [];
       for (const [layer, container] of drawMonorail(features)) {
+        guideways.push(container);
+        container.visible = layerVisibility.rail;
         const grade = visibleGrades.findLast((g) => g.layer <= layer)!;
         grade.group.addChildAt(container, grade.group.getChildIndex(grade.trains) + 1);
       }

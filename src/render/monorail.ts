@@ -25,8 +25,9 @@ export function monorailBands(features: readonly ContextFeature[]): MonorailBand
     .filter((f): f is Line => f.kind === 'line' && f.class === 'monorail')
     .map((f) => ({
       line: f.line,
-      widthM: f.widthM ?? monorailDeckM,
-      grade: f.bridge ? Math.max(1, f.layer ?? 1) : 0,
+      // Kept to 2..8 m and layer 5, as the 3D deck (render3d/monorail.ts).
+      widthM: Math.min(8, Math.max(2, f.widthM ?? monorailDeckM)),
+      grade: f.bridge ? Math.min(5, Math.max(1, f.layer ?? 1)) : 0,
     }));
 }
 
