@@ -35,6 +35,9 @@ const option = (name: string) => {
 const beforeFile = option('--before') ?? 'lidar-data/ithaca/ithaca-lidar.cityflows.json';
 const afterFile = option('--after');
 const variant = option('--variant') ?? 'audit';
+// TASK-586: --margin <m> samples the buildings past the box, within <m> of it, that --after gives a
+// LiDAR roof (12 an area by hash, no split extras); the photograph and hillshade reach that far.
+const marginM = Number(option('--margin') ?? 0);
 const named = args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
 const areas = readAreas().filter((a) => (named.length ? named.includes(a.name) : true));
 
@@ -201,34 +204,39 @@ const code = (s: string) =>
 async function runArea(area: Area) {
   const city: City = before;
   const ring = boxRing(city, area.box);
+  const [ax0, ay0, ax1, ay1] = area.box;
+  const grown = boxRing(city, [ax0 - marginM, ay0 - marginM, ax1 + marginM, ay1 + marginM]);
   const features = city.context!.features;
-  const own = features.flatMap((f, i) =>
-    f.kind === 'area' && f.class === 'building' && pointInPolygon(centreOf(f.rings[0]!), ring)
-      ? [i]
-      : [],
-  );
+  const own = features.flatMap((f, i) => {
+    if (f.kind !== 'area' || f.class !== 'building') return [];
+    const c = centreOf(f.rings[0]!);
+    const inBox = pointInPolygon(c, ring);
+    return (marginM ? !inBox && pointInPolygon(c, grown) : inBox) ? [i] : [];
+  });
   const beforeOf = (i: number) => features[i] as Feature;
   const afterOf = (i: number) => after?.context!.features[i] as Feature | undefined;
-  const roofed = own.filter((i) => lidarRoof(beforeOf(i)));
+  const roofed = own.filter((i) =>
+    marginM ? !!afterOf(i) && lidarRoof(afterOf(i)!) : lidarRoof(beforeOf(i)),
+  );
   const byHash = (list: number[]) =>
     list.toSorted((a, b) => hash01(a * 7 + 583) - hash01(b * 7 + 583));
   const sample = byHash(roofed).slice(0, SAMPLE);
-  const split = after
-    ? byHash(own.filter((i) => !sample.includes(i) && (afterOf(i)?.parts?.length ?? 0) > 1)).slice(
-        0,
-        SPLIT,
-      )
-    : [];
+  const split =
+    after && !marginM
+      ? byHash(
+          own.filter((i) => !sample.includes(i) && (afterOf(i)?.parts?.length ?? 0) > 1),
+        ).slice(0, SPLIT)
+      : [];
   const chosen = [...sample, ...split];
 
   // The photograph, its grey levels and their gradient, smoothed.
   const box: [number, number, number, number] = [
-    area.box[0] - MARGIN_M,
-    area.box[1] - MARGIN_M,
-    area.box[2] + MARGIN_M,
-    area.box[3] + MARGIN_M,
+    area.box[0] - MARGIN_M - marginM,
+    area.box[1] - MARGIN_M - marginM,
+    area.box[2] + MARGIN_M + marginM,
+    area.box[3] + MARGIN_M + marginM,
   ];
-  const photo = await ortho(`${area.name}.png`, box);
+  const photo = await ortho(marginM ? `${area.name}-m${marginM}.png` : `${area.name}.png`, box);
   const { width: W, height: H, g } = await grey(photo);
   const gradient = new Float32Array(W * H);
   for (let r = 1; r < H - 1; r++)

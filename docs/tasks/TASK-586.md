@@ -56,3 +56,51 @@ TASK-584's, tested there.
 ## Not in this task
 
 - Ground insets beyond the box; fetching more survey; tuning on the margins.
+
+## Results
+
+Done 2026-12-21 on `task/586-lidar-extent`. Each area now fits roofs and places crowns out to 90 m past its box,
+with TASK-584's settings and the box's registration shift. The written city carries LiDAR roofs on 1,074
+buildings (410 before) and 6,538 crowns (2,503), and its surveyed-tree rings are the grown boxes. Inside the
+boxes nothing changed. In the margins the roofs fit the held-out points nearly as well as in the boxes, except
+on the Arts Quad's campus buildings; the blind judge finds the fitted margin roofs wrong in 19 of 60 against 49
+of 60 for OSM's defaults they replace. Three fixed targets are missed: Cascadilla's and the Arts Quad's margin
+points within 0.5 m, and the margin audit in the Arts Quad and Belle Sherman.
+
+| What | Downtown | Cascadilla | Arts Quad | Fall Creek | Belle Sherman (held out) | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| Box, points within 0.5 m (TASK-584 → now) | 93.5 → 93.5% | 89.6 → 89.6% | 86.8 → 86.8% | 86.4 → 86.4% | 79.7 → 79.7% | ±0.5 point: met |
+| Margin, points within 0.5 m | 88.5% | 84.3% | 70.1% | 88.3% | 84.6% | ≥ box − 5: missed Cascadilla (−5.3), Arts Quad (−16.7) |
+| Margin, per-building median; P90 (m) | 0.15; 0.35 | 0.19; 0.39 | 0.22; 0.61 | 0.17; 0.37 | 0.14; 0.45 | report |
+| Margin buildings: fitted; under canopy; no points | 133: 129; 3; 1 | 136: 124; 10; 2 | 18: 15; 2; 1 | 237: 232; 5; 0 | 184: 164; 18; 2 | report |
+| Margin, split; fans (≥ 4 extra creases) | 63; 0 | 76; 1 | 12; 0 | 115; 4 | 97; 6 | report |
+| Margin audit, wrong of 12 (OSM defaults → fitted) | 8 → 3 | 10 → 3 | 9 → 6 | 11 → 2 | 11 → 5 | ≤ 3: missed Arts Quad, Belle Sherman |
+| Crowns a hectare, box; margin | 32.3; 41.7 | 78.2; 66.7 | 34.2; 43.5 | 60.7; 65.4 | 72.7; 70.0 | margin ½ to 2× box: met |
+
+The margin's unfitted buildings are those TASK-583 also leaves: under canopy (fewer than half their cells hold
+roof returns, most of them in Belle Sherman and Cascadilla's wooded lots) or with no building points.
+
+**Network** identical. **Cost:** frame time 16.67 to 16.99 ms in every view against 16.67 to 17.36 before (+1.9%
+at most); the project grows by 1.58 MB (36.7 to 38.3 MB); opening 22.7 to 22.9 s (19.0 to 22.9 s before); roof
+fitting 52 to 131 s per area (13 to 37 s), for three times the buildings.
+
+**Audit:** `bench/lidar/roof-audit.ts --margin 90` samples 12 margin buildings an area that the fit roofs, drawn
+before (TASK-584's city: OSM's defaults) and after, judged blind by a fresh judge (R 40, W 68, U 12 of 120 tiles).
+The fitted roofs judged wrong are, as in the boxes, mostly a pitched wing or slope drawn flat (13 of 19); the
+rest a ridge across, a gable as one slope, a hip as a gable or the reverse. No fan or stripe was judged wrong.
+
+**LiDAR view** (TASK-585, autumn): across Belle Sherman's old box edge the buildings past it were drawn several
+metres above the survey's roof returns; after, the returns lie on them, and the margin's trees have crowns. A tall
+tree inside the box near house 6700 still has none (a TASK-582 canopy miss, not this task's).
+
+**Checks:** `npm run check`, 499 files passed, 1 skipped; 3,748 tests passed, 5 skipped; build OK. `test:city`
+589 passed, 9 skipped; `test:traffic:light` 5 passed, 1 expected fail; `test:e2e:light` 88 passed, 1 skipped, 1
+failed: `gate1-save`, the flake that also fails on TASK-582's commit (TASK-584's Results).
+
+**What still fails, and why.**
+- *The Arts Quad's margin* holds 18 large campus buildings with wings at several levels, the outlines TASK-583
+  and TASK-584 already found hardest; six cuts and box shapes leave pitched wings flat.
+- *Flat wings on pitched houses* are the main error in both boxes and margins: a part cut on a slope fits it as
+  flat when its points are few.
+
+Images and judgments stay in `lidar-data/` (`roof-audit/m586-*`, `judged-m586.txt`, `look-586/`), not committed.
