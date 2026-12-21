@@ -598,3 +598,79 @@ signals, trees, street furniture, rail, labels) and the piers; no shadows, night
 cars stand on flat ground, so on a bridge they are under its deck. The near tiles' radius and the
 5 km above which only the far layer shows are fixed, not tuned to the view. Under software GL a
 pose far out (the overview, 1.8 M triangles) takes about a minute to load all of its tiles.
+
+### Phase D: the Model style's whole scene, by tile (2026-12-20)
+
+What is there: the layer frame (`src/tiled/layers/types.ts`, `format.ts`, `builders.ts`,
+`views.ts`, `bench/tiles-build-layers.ts`), the look (`src/tiled/look.ts`) and seven groups of
+layers, each in its own folder of `src/tiled/layers/`: `ground` (ground, ground-near), `water`
+(water, water-far), `vegetation` (vegetation, ground-cover), `street` (street, footbridges),
+`transit` (rail, rail-near, airport), `roofs` and `labels` (roofs, labels, place-labels), `decks`
+(road-heights, built-density). Tests: `tests/tiled/tiled-{layers,ground,water,vegetation,street,
+transit,roofs,labels,look}.test.ts`. App files changed: the `export` keyword only, on
+`grain` and `sleeperBox` (render3d/track-detail.ts) and `tuftGeometry`, `growth` and `hash2`
+(render3d/ground-cover.ts).
+
+**The tiles** (whole region, each layer built under the bench lock; the place opened in about
+50 s a run; street 642 s, vegetation 648 s, ground cover 414 s, the rest under 100 s each):
+
+| Layer | Grid | Tiles | gz MB |
+|---|---|---|---|
+| vegetation | near | 1,944 | 55.18 |
+| roofs | near | 1,083 | 38.44 |
+| water | near | 1,232 | 35.93 |
+| ground-cover | near | 1,842 | 25.80 |
+| street | near | 1,224 | 22.74 |
+| ground-near | near | 1,068 | 15.93 |
+| rail-near | near | 224 | 9.39 |
+| labels | near | 1,308 | 8.95 |
+| rail | ground | 120 | 7.93 |
+| ground | ground | 144 | 3.38 |
+| place-labels | ground | 137 | 2.61 |
+| water-far | ground | 143 | 2.44 |
+| footbridges | near | 59 | 2.17 |
+| built-density | ground | 141 | 0.56 |
+| airport | ground | 3 | 0.08 |
+| road-heights | ground | 79 | 0.05 |
+| **layers** | | | **231.6** |
+
+With the 3D tiles (95.2 MB) and the core and map tiles the host holds about 330 MB gz for the
+region; a session loads the tiles within 2 km (near) and 12 km (far, ground): 40 to 60 MB at the
+poses below.
+
+**Opening, on the GPU** (`bench/tiled-load.mjs --3d --gpu`, headless Chromium on the laptop's
+RTX 5070 through ANGLE/D3D11, 1600 by 900; the Model style is unusable on SwiftShader, D39):
+
+| | The app, Model style (`--click-3d`) | Tiled, Model style |
+|---|---|---|
+| First 3D frame | 67.8 s | 1.25 s |
+| Traffic moving | not within 10 min (the clock waits) | 1.8 s |
+| Peak memory, browser tree | 8.85 GB | 1.92 GB |
+| JS heap | 2.76 GB | 0.48 GB |
+
+**At the reference poses** (the app's own poses and its Model style, captured from the app the same
+way; tiled vsync off, 5 s of frames after the tiles settled):
+
+| Pose | Settled | Frame median / p95 | Triangles | Draw calls | Geometry MB |
+|---|---|---|---|---|---|
+| Old town, street height | 29 s | 12.3 / 27.9 ms | 5.2 M | 1,053 | 290 |
+| Old town | 19 s | 21.9 / 34.1 ms | 8.7 M | 2,703 | 290 |
+| Harbour | 8 s | 15.0 / 32.8 ms | 5.8 M | 1,298 | 304 |
+| Airport | 11 s | 10.3 / 14.8 ms | 8.0 M | 1,418 | 150 |
+| Region | 7 s | 8.1 / 11.2 ms | 5.0 M | 1,074 | 150 |
+
+Against the app's pictures at the same poses the tiled view is close to the same: the brick and
+tile, the lawns and fields, the water with its reflections, trees, roofs and their props, rail,
+the airport's runway and apron, the labels in serif. Errors: only the two 404s of the place tints'
+layer, which is left out (D41).
+
+**Checks.** Typecheck, lint and format pass; the unit tests pass but for the two known failures
+in `tests/sim/T523-anticipation.test.ts` (3,475 passed); the production build passes; the look
+group's run of `bench/tiled-identity.ts --3d` gave 2963367943 as before. The six hash places were
+not run again (the app's code changed by `export` keywords only).
+
+**Left open.** The geometry kept goes past the 150 MB budget (the layers' wanted tiles are never
+dropped: 290 to 300 MB in the old town); the far rail's per-sleeper paint loads out to 12 km
+(a coarser far version would save most of its 8 MB); the frame's p95 near 30 ms where the most
+tiles join; walkers, trains, aircraft and parked cars, night and other weather and seasons are
+out (D37); the signals run their fixed plans on the simulation's clock, not the engine's actuation.
