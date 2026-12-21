@@ -39,6 +39,7 @@ export const CENSUS_COLUMNS = [
   'type',
   'meadow',
   'orchard',
+  'location',
 ] as const;
 /** The `highway` values counted: areas and features that are not a road's line. Roads themselves
  * are counted only by their structures (`tunnel`, `bridge`, `layer`). */
@@ -82,8 +83,17 @@ export function censusPieces([w, s, e, n]: Box, cols: number, rows: number): Box
 /** A box's four quarters, for a piece too large for one request. */
 export const quarters = (box: Box) => censusPieces(box, 2, 2);
 
+/**
+ * A way created shortly before the census date (version 1, 2026-12-14T09:39:33Z). Some public
+ * Overpass instances serve a database months old, and a dated query there answers with that old
+ * state without a word; a reply that lacks this way is from such an instance. (XML replies carry
+ * `osm_base`, the database's time; CSV replies do not.)
+ */
+export const FRESHNESS_WITNESS = 1594255621;
+
 /** The census request for one piece, as tab-separated values (type, id, centre, the columns),
- * tags and centres only, closed by a `census_end` row so that a cut-off reply is caught. */
+ * tags and centres only, closed by a `census_end` row so that a cut-off reply is caught; its id
+ * is that of the freshness witness, 0 where the database lacks it. */
 export function censusQuery([w, s, e, n]: Box, date: string): string {
   const b = `(${s},${w},${n},${e})`;
   const columns = CENSUS_COLUMNS.map((c) => `"${c}"`).join(',');
@@ -100,7 +110,8 @@ export function censusQuery([w, s, e, n]: Box, date: string): string {
   return (
     `[out:csv(::type,::id,::lat,::lon,${columns};false;"\\t")][timeout:900][maxsize:2000000000]` +
     `[date:"${date}"];(${selected});out tags center;` +
-    `(way[building]${b};rel[building]${b};node[building]${b};);out tags;make census_end;out;`
+    `(way[building]${b};rel[building]${b};node[building]${b};);out tags;` +
+    `way(id:${FRESHNESS_WITNESS});make census_end ::id=sum(id());out;`
   );
 }
 
@@ -112,18 +123,28 @@ export interface CensusRow {
   tags: Tags;
 }
 
-/** The rows of a census reply; throws when its closing row is missing (a cut-off reply). */
-export function parseCensus(text: string): CensusRow[] {
+/** The rows of a census reply; throws when its closing row is missing (a cut-off reply) or lacks
+ * the freshness witness (a stale database). */
+export const parseCensus = (text: string) => parseRows(text, CENSUS_COLUMNS);
+
+/** The rows of a tab-separated reply with `columns` after type, id and centre, closed by the
+ * `census_end` row (see `censusQuery`). */
+export function parseRows(text: string, columns: readonly string[]): CensusRow[] {
   const lines = text.split('\n').filter((l) => l.length);
-  if (lines.at(-1)?.split('\t')[0] !== 'census_end')
+  const end = lines.at(-1)?.split('\t');
+  if (end?.[0] !== 'census_end')
     throw new Error(`Census reply incomplete: ${JSON.stringify(text.slice(-300))}`);
+  if (end.length !== 4 + columns.length)
+    throw new Error('Census reply with other columns (an older census)');
+  if (end[1] !== String(FRESHNESS_WITNESS))
+    throw new Error('Census reply from a stale database: the freshness witness is missing');
   return lines.slice(0, -1).map((line) => {
     const cells = line.split('\t');
     const type = cells[0] as OsmType;
     if (type !== 'node' && type !== 'way' && type !== 'relation')
       throw new Error(`Census row of type ${type}: ${line.slice(0, 200)}`);
     const tags: Tags = {};
-    CENSUS_COLUMNS.forEach((column, i) => {
+    columns.forEach((column, i) => {
       const value = cells[4 + i];
       if (value) tags[column] = value;
     });
@@ -227,18 +248,58 @@ export const total = (e: Pick<CensusEntry, 'node' | 'way' | 'relation'>) =>
 
 /** The kinds the Wetterau sample is picked for. */
 export type WetterauKind = 'turbine' | 'solar' | 'field' | 'orchard';
-export function wetterauKind(tags: Tags): WetterauKind | undefined {
+/** A solar park is a solar plant, or a solar generator mapped as an area, on the ground: not on a
+ * roof (`location`) and not a building's outline. Roof panels are mapped either way too. */
+export function wetterauKind(type: OsmType, tags: Tags): WetterauKind | undefined {
   if (tags.power === 'generator' && tags['generator:source'] === 'wind') return 'turbine';
-  if (tags.power === 'plant' && tags['plant:source'] === 'solar') return 'solar';
+  const onGround = !/roof/.test(tags.location ?? '') && !tags.building;
+  if (
+    onGround &&
+    ((tags.power === 'plant' && tags['plant:source'] === 'solar') ||
+      (type !== 'node' && tags.power === 'generator' && tags['generator:source'] === 'solar'))
+  )
+    return 'solar';
   if (tags.landuse === 'farmland') return 'field';
   if (tags.landuse === 'orchard' || tags.meadow === 'meadow_orchard') return 'orchard';
 }
+
+/** The columns the Wetterau request reads. */
+export const WETTERAU_COLUMNS = [
+  'power',
+  'generator:source',
+  'plant:source',
+  'location',
+  'building',
+  'landuse',
+  'meadow',
+] as const;
+
+/** The request for the Wetterau kinds within a box (power generators and plants, fields,
+ * orchards, orchard meadows), as `censusQuery`: centres, a closing row with the witness. */
+export function wetterauQuery([w, s, e, n]: Box, date: string): string {
+  const b = `(${s},${w},${n},${e})`;
+  const columns = WETTERAU_COLUMNS.map((c) => `"${c}"`).join(',');
+  return (
+    `[out:csv(::type,::id,::lat,::lon,${columns};false;"\\t")][timeout:900][date:"${date}"];` +
+    `(nwr[power~"^(generator|plant)$"]${b};nwr[landuse~"^(farmland|orchard)$"]${b};` +
+    `nwr[meadow~"^meadow_orchard$"]${b};);out tags center;` +
+    `way(id:${FRESHNESS_WITNESS});make census_end ::id=sum(id());out;`
+  );
+}
+
+/** The Wetterau points of a reply to `wetterauQuery`. */
+export const wetterauPoints = (text: string) =>
+  parseRows(text, WETTERAU_COLUMNS).flatMap((row) => {
+    const kind = wetterauKind(row.type, row.tags);
+    return kind && row.lon !== undefined && row.lat !== undefined
+      ? [{ kind, lon: row.lon, lat: row.lat }]
+      : [];
+  });
 
 export class Census {
   readonly entries = new Map<string, CensusEntry>();
   /** Per sample, the count of each entry with its centre inside the box, and within `NEAR_M`. */
   readonly bySample = new Map<string, Map<string, { inside: number; near: number }>>();
-  readonly points: { kind: WetterauKind; lon: number; lat: number }[] = [];
   private readonly seen = {
     node: new Set<number>(),
     way: new Set<number>(),
@@ -268,8 +329,6 @@ export class Census {
       else this.entries.set(entry.label, { ...entry, node: 0, way: 0, relation: 0, [row.type]: 1 });
     }
     if (row.lon === undefined || row.lat === undefined) return;
-    const kind = wetterauKind(row.tags);
-    if (kind) this.points.push({ kind, lon: row.lon, lat: row.lat });
     for (const { id, box, grown } of this.near) {
       if (!within(grown, row.lon, row.lat)) continue;
       const inside = within(box, row.lon, row.lat);
@@ -467,6 +526,14 @@ const handled: {
     status: 'drawn',
     how: 'a gate arch over the road it stands on (context line city_gate), in the near tiles',
     types: ['node'],
+  },
+  {
+    key: 'historic',
+    values: ['city_gate'],
+    status: 'dropped',
+    how: 'fetched, but read only on nodes (context.ts gateArches); an outline is drawn only by its own building tag, counted under building=',
+    types: ['way', 'relation'],
+    fallback: true,
   },
   {
     key: 'amenity',
@@ -668,13 +735,15 @@ export function insideSegments(
 export interface SquareScore {
   box: Box;
   counts: Record<WetterauKind, number>;
+  /** How many of the four kinds it holds. */
+  kinds: number;
   score: number;
 }
 
 /**
- * The `sizeM` squares (on a `stepM` lattice over `within`) holding all four kinds, best first:
- * scored by the sum of log(1 + count) of the kinds, so a square with some of each beats one with
- * many of one. `accept` keeps a square by its centre.
+ * The `sizeM` squares (on a `stepM` lattice over `within`) holding at least two of the kinds,
+ * best first: those holding more kinds first, then by the sum of log(1 + count) of the kinds, so a
+ * square with some of each beats one with many of one. `accept` keeps a square by its centre.
  */
 export function bestSquares(
   points: { kind: WetterauKind; lon: number; lat: number }[],
@@ -714,8 +783,10 @@ export function bestSquares(
           return [k, sum];
         }),
       ) as Record<WetterauKind, number>;
-      if (kinds.some((k) => !counts[k])) continue;
-      out.push({ box, counts, score: kinds.reduce((sum, k) => sum + Math.log1p(counts[k]), 0) });
+      const held = kinds.filter((k) => counts[k]).length;
+      if (held < 2) continue;
+      const score = kinds.reduce((sum, k) => sum + Math.log1p(counts[k]), 0);
+      out.push({ box, counts, kinds: held, score });
     }
-  return out.sort((a, b) => b.score - a.score);
+  return out.sort((a, b) => b.kinds - a.kinds || b.score - a.score);
 }

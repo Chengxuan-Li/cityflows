@@ -107,6 +107,23 @@ export const gallerySamples: GallerySample[] = [
     ],
     tests: 'a ridge, a summit rock, steep forest, towers',
   },
+  {
+    // `bench/gallery.ts wetterau` ranked it second; the first (8.91564, 50.30834, Florstadt) owes
+    // its "solar parks" to two arrays on a warehouse roof that OSM does not mark as on a roof.
+    id: 'wetterau',
+    name: 'Nidda east (Wetterau)',
+    box: [9.02483, 50.39377, 9.053, 50.41176],
+    anchors: [
+      { osm: 'node/1768143481', name: 'wind turbine, 0.6 MW (one of four)', at: [9.0488, 50.4075] },
+      { osm: 'way/1431612982', name: 'solar array on the ground, 70 x 52 m', at: [9.0286, 50.411] },
+      {
+        osm: 'way/1431612983',
+        name: 'solar array on the ground, 69 x 64 m',
+        at: [9.0275, 50.4112],
+      },
+    ],
+    tests: 'open farmland: wind turbines, a small solar park, fields, orchard meadows',
+  },
 ];
 
 /** A box's ring for a polygon import, [longitude, latitude], open. */

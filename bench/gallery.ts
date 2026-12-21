@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
 import { registerHooks } from 'node:module';
 import process from 'node:process';
 import { gunzipSync, gzipSync } from 'node:zlib';
@@ -21,6 +22,8 @@ import {
   classify,
   fetchedBy,
   insideSegments,
+  wetterauPoints,
+  wetterauQuery,
   NEAR_M,
   ordered,
   parseCensus,
@@ -50,6 +53,7 @@ import {
 // dist-tiles/gallery/ (ignored by git).
 //   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts import [ids] [--terrain dgm1-hessen|aws]
 //   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts census
+//   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts wetterau
 // `import` fetches each sample's extract with the app's own query (`buildQuery`) at OSM_DATE,
 // gzipped to osm/<id>.osm.gz (reused if present), imports it over its box as a polygon import
 // with terrain (--terrain: Hesse`s DGM1 by default, or AWS Terrain Tiles; src/importers/
@@ -61,12 +65,17 @@ import {
 // (and bench/tiles-build-layers.ts likewise), writing dist-tiles/gallery/tiles/<id>/.
 // `census` counts the pilot box's features by key=value in pieces (replies cached under census/),
 // classifies each value as drawn, dropped or unknown, and writes census/census.json and census.txt.
+// `wetterau` (also part of `census`) ranks the 2 km squares of the Wetteraukreis by its wind
+// turbines, solar parks, fields and orchards (one request over the Kreis, cached).
+// Every reply must come from a database at least as new as OSM_DATE: some public instances serve
+// one months old and answer a dated query from it without a word (see FRESHNESS_WITNESS).
 
 const ROOT = 'dist-tiles/gallery';
 const USER_AGENT = 'cityflows-gallery/0.1';
-// Public Overpass instances that answer dated (attic) queries; on 2026-12-21 private.coffee and
-// mail.ru answered (some of their backends fail at once), overpass-api.de was mostly at capacity
-// and kumi.systems had lost its database.
+// Public Overpass instances that answer dated (attic) queries. On 2026-12-21: mail.ru answered
+// slowly but from a current database; private.coffee's backends either failed at once (no
+// database) or served one from May to July 2026; kumi.systems likewise; overpass-api.de was at
+// capacity, then unreachable. The freshness checks below reject the stale replies.
 const ENDPOINTS = [
   'https://overpass.private.coffee/api/interpreter',
   'https://overpass-api.de/api/interpreter',
@@ -91,6 +100,40 @@ export const galleryQuery = (box: Box) => datedQuery(buildQuery(box), OSM_DATE);
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
 
+/** A form POST by node:https: `fetch` gives up on a reply whose headers take over 300 s, and an
+ * Overpass instance sends them only once the query has run. */
+function post(url: string, form: URLSearchParams): Promise<{ status: number; text: string }> {
+  const body = form.toString();
+  return new Promise((resolve, reject) => {
+    const request = https.request(
+      url,
+      {
+        method: 'POST',
+        headers: {
+          'User-Agent': USER_AGENT,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          'Content-Length': Buffer.byteLength(body),
+        },
+        timeout: 20 * 60_000,
+      },
+      (response) => {
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => chunks.push(chunk));
+        response.on('end', () =>
+          resolve({
+            status: response.statusCode ?? 0,
+            text: Buffer.concat(chunks).toString('utf8'),
+          }),
+        );
+        response.on('error', reject);
+      },
+    );
+    request.on('timeout', () => request.destroy(new Error('timed out after 20 min')));
+    request.on('error', reject);
+    request.end(body);
+  });
+}
+
 /** An Overpass reply that `check` accepts, trying each endpoint for `rounds` rounds with backoff.
  * An endpoint that fails at once (a backend without its database) is asked again a few times. */
 async function overpass(query: string, check: (text: string) => void, rounds = 10) {
@@ -100,14 +143,8 @@ async function overpass(query: string, check: (text: string) => void, rounds = 1
       for (let quick = 0; quick < 6; quick++) {
         const started = performance.now();
         try {
-          const response = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'User-Agent': USER_AGENT },
-            body: new URLSearchParams({ data: query }),
-            signal: AbortSignal.timeout(20 * 60_000),
-          });
-          const text = await response.text();
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const { status, text } = await post(endpoint, new URLSearchParams({ data: query }));
+          if (status !== 200) throw new Error(`HTTP ${status}`);
           check(text);
           return text;
         } catch (error) {
@@ -122,18 +159,37 @@ async function overpass(query: string, check: (text: string) => void, rounds = 1
   throw new Error(`Overpass: no endpoint answered after ${rounds} rounds`);
 }
 
+/** A whole OSM XML reply from a database at least as new as the pinned date (some public
+ * instances serve one months old, and answer a dated query from it without a word). */
 const checkXml = (text: string) => {
   if (!text.startsWith('<?xml') || !text.trimEnd().endsWith('</osm>'))
     throw new Error(`not OSM XML: ${text.slice(0, 120)}`);
   const remark = /<remark>([^<]*)<\/remark>/.exec(text);
   if (remark) throw new Error(`remark: ${remark[1]!.trim()}`);
+  const base = /<meta osm_base="([^"]+)"/.exec(text.slice(0, 1000))?.[1];
+  if (!base || Date.parse(base) < Date.parse(OSM_DATE))
+    throw new Error(`stale database: osm_base ${base ?? 'missing'}, before ${OSM_DATE}`);
 };
+
+/** The cached reply at `path` when it passes `check` (else it is fetched again). */
+function cached(path: string, check: (text: string) => void): string | undefined {
+  if (!existsSync(path)) return undefined;
+  const text = gunzipSync(readFileSync(path)).toString('utf8');
+  try {
+    check(text);
+    return text;
+  } catch (error) {
+    console.warn(`${path}: ${(error as Error).message}; fetching it again`);
+    return undefined;
+  }
+}
 
 // --- import --------------------------------------------------------------------------------------
 
 async function extractOf(sample: GallerySample) {
   const path = `${ROOT}/osm/${sample.id}.osm.gz`;
-  if (existsSync(path)) return { xml: gunzipSync(readFileSync(path)).toString('utf8'), fetchS: 0 };
+  const xml0 = cached(path, checkXml);
+  if (xml0) return { xml: xml0, fetchS: 0 };
   const t0 = performance.now();
   const xml = await overpass(galleryQuery(sample.box), checkXml);
   mkdirSync(`${ROOT}/osm`, { recursive: true });
@@ -271,9 +327,8 @@ async function addPiece(census: Census, box: Box, depth = 0): Promise<number> {
     for (const q of quarters(box)) pieces += await addPiece(census, q, depth + 1);
     return pieces;
   }
-  let text: string;
-  if (existsSync(pieceFile(box))) text = gunzipSync(readFileSync(pieceFile(box))).toString('utf8');
-  else {
+  let text = cached(pieceFile(box), (t) => void parseCensus(t));
+  if (!text) {
     const t0 = performance.now();
     try {
       text = await overpass(
@@ -302,7 +357,12 @@ async function wetteraukreis(): Promise<[number, number, number, number][]> {
   if (!existsSync(path)) {
     const text = await overpass(
       `[out:json][timeout:120][date:"${OSM_DATE}"];rel(${WETTERAUKREIS});out geom;`,
-      (t) => void JSON.parse(t),
+      (t) => {
+        const base = (JSON.parse(t) as { osm3s?: { timestamp_osm_base?: string } }).osm3s
+          ?.timestamp_osm_base;
+        if (!base || Date.parse(base) < Date.parse(OSM_DATE))
+          throw new Error(`stale database: osm_base ${base ?? 'missing'}`);
+      },
     );
     writeFileSync(path, text);
   }
@@ -323,6 +383,34 @@ async function wetteraukreis(): Promise<[number, number, number, number][]> {
           ])
       : [],
   );
+}
+
+/** The Wetterau square: the five best 2 km squares of the Wetteraukreis, apart, by its wind
+ * turbines, solar parks, fields and orchards (`bestSquares`). */
+async function wetterauSquares(): Promise<SquareScore[]> {
+  const outline = await wetteraukreis();
+  const lons = outline.flatMap(([a, , c]) => [a, c]),
+    lats = outline.flatMap(([, b, , d]) => [b, d]);
+  const area: Box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
+  const path = `${CENSUS}/wetterau.tsv.gz`;
+  let text = cached(path, (t) => void wetterauPoints(t));
+  if (!text) {
+    text = await overpass(wetterauQuery(area, OSM_DATE), (t) => void wetterauPoints(t));
+    writeFileSync(path, gzipSync(text, { level: 9 }));
+  }
+  const points = wetterauPoints(text);
+  const squares: SquareScore[] = [];
+  for (const s of bestSquares(points, area, (lon, lat) => insideSegments(outline, lon, lat)))
+    if (squares.length < 5 && squares.every((t) => !overlaps(t.box, s.box))) squares.push(s);
+  return squares;
+}
+
+async function wetterauCommand() {
+  mkdirSync(CENSUS, { recursive: true });
+  for (const s of await wetterauSquares())
+    console.info(
+      `${s.box.map((v) => v.toFixed(5)).join(', ')}  ${JSON.stringify(s.counts)}  kinds ${s.kinds}  score ${s.score.toFixed(2)}`,
+    );
 }
 
 async function censusCommand() {
@@ -373,14 +461,7 @@ async function censusCommand() {
       .filter((s) => s.status !== 'drawn')
       .sort((a, b) => b.inside - a.inside || b.near - a.near);
 
-  // The Wetterau square: the best 2 km squares with turbines, solar parks, fields and orchards.
-  const outline = await wetteraukreis();
-  const lons = outline.flatMap(([a, , c]) => [a, c]),
-    lats = outline.flatMap(([, b, , d]) => [b, d]);
-  const area: Box = [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)];
-  const squares: SquareScore[] = [];
-  for (const s of bestSquares(census.points, area, (lon, lat) => insideSegments(outline, lon, lat)))
-    if (squares.length < 5 && squares.every((t) => !overlaps(t.box, s.box))) squares.push(s);
+  const squares = await wetterauSquares();
 
   const json = {
     date: OSM_DATE,
@@ -425,10 +506,13 @@ function censusText(
         `  ${s.status.padEnd(8)} ${s.label.padEnd(50)} inside ${String(s.inside).padStart(5)}  near ${String(s.near).padStart(5)}`,
       );
   }
-  out.push('', 'Wetterau: the best 2 km squares (turbines, solar parks, fields, orchards), apart:');
+  out.push(
+    '',
+    'Wetterau: the best 2 km squares (turbines, solar parks on the ground, fields, orchards), apart:',
+  );
   for (const s of squares)
     out.push(
-      `  ${s.box.map((v) => v.toFixed(5)).join(', ')}  ${JSON.stringify(s.counts)}  score ${s.score.toFixed(2)}`,
+      `  ${s.box.map((v) => v.toFixed(5)).join(', ')}  ${JSON.stringify(s.counts)}  kinds ${s.kinds}  score ${s.score.toFixed(2)}`,
     );
   return out.join('\n') + '\n';
 }
@@ -437,5 +521,9 @@ const [command, ...rest] = process.argv.slice(2);
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gallery.ts')) {
   if (command === 'import') await importCommand(rest);
   else if (command === 'census') await censusCommand();
-  else throw new Error('Usage: bench/gallery.ts import [ids] [--terrain dgm1-hessen|aws] | census');
+  else if (command === 'wetterau') await wetterauCommand();
+  else
+    throw new Error(
+      'Usage: bench/gallery.ts import [ids] [--terrain dgm1-hessen|aws] | census | wetterau',
+    );
 }

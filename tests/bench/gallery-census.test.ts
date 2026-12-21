@@ -9,9 +9,14 @@ import {
   fetchedBy,
   insideSegments,
   parseCensus,
+  FRESHNESS_WITNESS,
   queryStatements,
   type CensusRow,
   type OsmType,
+  wetterauKind,
+  wetterauPoints,
+  wetterauQuery,
+  WETTERAU_COLUMNS,
 } from '../../bench/gallery-census';
 import { probeContext } from '../../bench/gallery-probe';
 import { buildQuery } from '../../src/importers/overpass';
@@ -44,7 +49,7 @@ test('census rows are counted once by key=value, with refinements and structures
       line('node', 1, turbine),
       line('way', 2, { landuse: 'farmland' }),
       line('node', 3, { amenity: 'school' }),
-      'census_end\t1',
+      `census_end\t${FRESHNESS_WITNESS}${'\t'.repeat(2 + CENSUS_COLUMNS.length)}`,
     ].join('\n'),
   );
   expect(rows[0]!.tags).toEqual(turbine);
@@ -65,9 +70,11 @@ test('census rows are counted once by key=value, with refinements and structures
     'highway+tunnel=yes (way not fetched)': 1,
     'highway=pedestrian area=yes': 1,
   });
-  // An amenity node (school) is not counted; the turbine and the field are Wetterau points.
-  expect(census.points.map((p) => p.kind)).toEqual(['turbine', 'field']);
+  // An amenity node (school) is not counted.
   expect(() => parseCensus('node\t1\t50\t8\n')).toThrow(/incomplete/);
+  expect(() =>
+    parseCensus(`node\t1\t50\t8\ncensus_end\t0${'\t'.repeat(2 + CENSUS_COLUMNS.length)}\n`),
+  ).toThrow(/stale database/);
 });
 
 test('values are drawn only when the app fetches them and the importer makes something of them', () => {
@@ -138,9 +145,10 @@ test('pieces tile the box; the best square holds every kind', () => {
     .map(([x, y], i): [number, number, number, number] => [square[i]![0]!, square[i]![1]!, x!, y!]);
   expect(insideSegments(segments, 8.5, 50.5)).toBe(true);
   expect(insideSegments(segments, 9.5, 50.5)).toBe(false);
-  // Many fields in the west, all four kinds together in the east.
+  // Many fields and orchards in the west, all four kinds together in the east.
   const points = [
     ...Array.from({ length: 50 }, () => ({ kind: 'field' as const, lon: 8.1, lat: 50.5 })),
+    ...Array.from({ length: 50 }, () => ({ kind: 'orchard' as const, lon: 8.1, lat: 50.5 })),
     { kind: 'turbine' as const, lon: 8.8, lat: 50.5 },
     { kind: 'solar' as const, lon: 8.801, lat: 50.501 },
     { kind: 'field' as const, lon: 8.802, lat: 50.5 },
@@ -152,6 +160,44 @@ test('pieces tile the box; the best square holds every kind', () => {
   expect(best!.counts).toEqual({ turbine: 1, solar: 1, field: 1, orchard: 1 });
   expect(best!.box[0]).toBeLessThanOrEqual(8.8);
   expect(best!.box[2]).toBeGreaterThanOrEqual(8.803);
+  expect(best!.kinds).toBe(4);
+
+  // Solar parks are on the ground: not on a roof, not a building, not a lone node.
+  const solar = { power: 'generator', 'generator:source': 'solar' };
+  expect(wetterauKind('way', solar)).toBe('solar');
+  expect(wetterauKind('node', solar)).toBeUndefined();
+  expect(wetterauKind('way', { ...solar, location: 'roof' })).toBeUndefined();
+  expect(wetterauKind('way', { ...solar, building: 'yes' })).toBeUndefined();
+  expect(
+    wetterauKind('relation', { power: 'plant', 'plant:source': 'solar', location: 'rooftop' }),
+  ).toBeUndefined();
+  expect(wetterauKind('node', { power: 'generator', 'generator:source': 'wind' })).toBe('turbine');
+  expect(wetterauKind('way', { landuse: 'meadow', meadow: 'meadow_orchard' })).toBe('orchard');
+
+  // The Wetterau request and its reply.
+  const query = wetterauQuery([8.5, 50.1, 9.3, 50.6], '2026-12-15T00:00:00Z');
+  expect(query).toContain('[date:"2026-12-15T00:00:00Z"]');
+  expect(query).toContain('nwr[power~"^(generator|plant)$"](50.1,8.5,50.6,9.3);');
+  const row = (cells: string[]) =>
+    cells.concat(Array(4 + WETTERAU_COLUMNS.length - cells.length).fill('')).join('\t');
+  const column = (name: (typeof WETTERAU_COLUMNS)[number]) => 4 + WETTERAU_COLUMNS.indexOf(name);
+  const cells = (
+    type: string,
+    id: number,
+    tags: Partial<Record<(typeof WETTERAU_COLUMNS)[number], string>>,
+  ) => {
+    const out = [type, String(id), '50.3', '8.8'];
+    for (const [k, v] of Object.entries(tags))
+      out[column(k as (typeof WETTERAU_COLUMNS)[number])] = v;
+    return row(out.map((c) => c ?? ''));
+  };
+  const reply = [
+    cells('node', 1, { power: 'generator', 'generator:source': 'wind' }),
+    cells('way', 2, { power: 'generator', 'generator:source': 'solar', location: 'roof' }),
+    cells('way', 3, { landuse: 'farmland' }),
+    row(['census_end', String(FRESHNESS_WITNESS)]),
+  ].join('\n');
+  expect(wetterauPoints(reply).map((p) => p.kind)).toEqual(['turbine', 'field']);
 });
 
 test('the dated query fetches what the app`s query fetches', () => {
