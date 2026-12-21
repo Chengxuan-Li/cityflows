@@ -12,12 +12,23 @@ import { boxRing, readAreas, readProject } from './load';
 // Opens both projects through the app's Open input. Writes lidar-data/look/<area>-<before|after>
 // -<overview|close>.jpg and lidar-data/look/frames.json. The images are of Ithaca: they stay in
 // lidar-data/.
+// TASK-581: --before <file> --after <file> --out <dir> compare two other projects (the LiDAR city
+// without its ground insets against with them); each open is timed (openMs, from the Open input to
+// the city in the app).
 
-const before = 'lidar-data/ithaca/ithaca.cityflows.json';
-const after = 'lidar-data/ithaca/ithaca-lidar.cityflows.json';
-const out = 'lidar-data/look';
-const portAt = process.argv.indexOf('--port');
-const port = portAt < 0 ? 5417 : Number(process.argv[portAt + 1]);
+const option = (name: string, fallback: string) => {
+  const at = process.argv.indexOf(name);
+  return at < 0 ? fallback : process.argv[at + 1]!;
+};
+const before = option('--before', 'lidar-data/ithaca/ithaca.cityflows.json');
+const after = option('--after', 'lidar-data/ithaca/ithaca-lidar.cityflows.json');
+const out = option('--out', 'lidar-data/look');
+const port = Number(option('--port', '5417'));
+/** What tells the two projects apart once open: surveyed trees and ground insets. */
+const markOf = (file: string) => {
+  const { city } = readProject(file);
+  return { trees: !!city.context?.surveyedTrees, insets: city.terrain?.insets?.length ?? 0 };
+};
 
 const city = readProject(after).city;
 const views = readAreas().map((area) => {
@@ -34,23 +45,29 @@ const views = readAreas().map((area) => {
 const cameras = { overview: [3.4, 50, 20], close: [9, 55, 20] } as const;
 
 async function openProject(page: Page, file: string) {
+  const t0 = Date.now();
   await page.getByLabel('Open project').setInputFiles({
     name: file.split('/').at(-1)!,
     mimeType: 'application/json',
     buffer: readFileSync(file),
   });
   await page.waitForFunction(
-    (lidar) => {
+    (mark) => {
       try {
-        return !!window.cityflows?.city?.()?.context?.surveyedTrees === lidar;
+        const city = window.cityflows?.city?.();
+        return (
+          !!city?.context?.surveyedTrees === mark.trees &&
+          (city?.terrain?.insets?.length ?? 0) === mark.insets
+        );
       } catch {
         return false;
       }
     },
-    file === after,
+    markOf(file),
     { timeout: 180_000 },
   );
   await page.getByRole('button', { name: 'Play', exact: true }).isEnabled();
+  return Date.now() - t0;
 }
 
 const framesOf = async (page: Page) =>
@@ -185,7 +202,8 @@ async function main() {
           const debug = gl?.getExtension('WEBGL_debug_renderer_info');
           return debug ? String(gl!.getParameter(debug.UNMASKED_RENDERER_WEBGL)) : 'unavailable';
         });
-        await openProject(page, file);
+        const openMs = await openProject(page, file);
+        report.push({ round, project: label, openMs });
         await page.waitForTimeout(2000);
         if (!(await page.evaluate(() => !!window.cityflows?.view3D?.()))) {
           await page.getByRole('button', { name: '3D', exact: true }).click();
@@ -227,7 +245,17 @@ async function main() {
         };
       }),
     );
-    writeFileSync(join(out, 'frames.json'), JSON.stringify({ gpu, summary, report }, null, 1));
+    const opens = Object.fromEntries(
+      ['before', 'after'].map((label) => [
+        label,
+        report.filter((r) => r.project === label && 'openMs' in r).map((r) => r.openMs),
+      ]),
+    );
+    writeFileSync(
+      join(out, 'frames.json'),
+      JSON.stringify({ gpu, before, after, opens, summary, report }, null, 1),
+    );
+    console.info(JSON.stringify(opens));
     console.info(JSON.stringify(summary, null, 1));
   } finally {
     await browser.close();

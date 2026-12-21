@@ -271,7 +271,9 @@ interface City {
   junctionGroups?: Record<JunctionGroupId, JunctionGroup>; // TASK-131, absent = none
   sources?: Record<string, DataSource>; // TASK-579: sources other than the import, see below
   terrain?: { source: string; originM: Vec2; cellM: number; cols: number; rows: number;
-              baseM: number; heights: string }; // base64 Int16 LE decimetres above baseM
+              baseM: number; heights: string;  // base64 Int16 LE decimetres above baseM
+              insets?: { source: string; originM: Vec2; cellM: number; cols: number;
+                         rows: number; heights: string }[] }; // TASK-581, see below
   nextId: number;          // single counter for all id kinds
 }
 ```
@@ -382,6 +384,17 @@ validates positive spacing, at least two rows and columns, base64 and exactly tw
 sample. Old files omit terrain. Edits retain it without incrementing `city.version`, and
 `compile(city)` ignores it. Geography, entity geometry, IDs and the compiled network are
 identical with terrain present or absent.
+
+TASK-581 adds optional `terrain.insets`: finer node grids over surveyed areas, without a
+schema-version bump. An inset shares the grid's frame, `baseM` and encoding; its `source` is the
+key of its survey in `City.sources`, which credits it. The boundary checks two bytes per node,
+that the inset's spacing divides the grid's a whole number of times, that its edges lie on the
+grid's lines inside the grid, and that insets do not overlap. The 3D terrain samples an inset
+before the grid; an inset's outermost nodes are drawn at the grid's surface there, so the two
+meet without a step whatever the stored edge holds. Its lattice, on the grid's origin, refines
+the grid's cells and diagonals, so the ground mesh, drapes, footings, banks and road grading
+work on it as on the grid. Insets are display-only like the grid: `compile` ignores them, and the
+2D hillshade stays on the grid.
 
 ~~~ts
 type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';
@@ -5056,6 +5069,13 @@ cities without terrain follow the same path as before. `LayerVisibility.terrain`
 on and its control appears only when the city has terrain. The 2D hillshade uses north-west
 light at 45 degrees, low opacity, below surroundings in the shared overview texture cache.
 3D editing remains out of scope.
+
+TASK-581: with insets, `groundAt`/`surfaceAt` read the inset holding the point, else the grid.
+`terrainLattice(terrain, box)` gives the lattice that a box's cuts follow: the inset's where the
+box meets one, else the grid's. The ground mesh takes the grid's triangles outside insets, with
+the inset's edge nodes as corners of the grid triangles along its edge (no T-junctions), and the
+inset's triangles inside. Coplanar planes merge within the grid or within one inset, never across
+an inset's edge. Road grading moves an inset's nodes near roads as it moves the grid's.
 
 TASK-115: each view coalesces visible changes with one scene-owned invalidation flag,
 consumed at most once per animation frame. Zoom-dependent marking/sign opacity is applied

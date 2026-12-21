@@ -1,6 +1,6 @@
 import { areaD } from 'clipper2-ts';
 import type { Vec2 } from '../geo/vec2';
-import type { Terrain } from './terrain';
+import { terrainLattice, type Terrain } from './terrain';
 
 /** How a building meets sloping ground. On terrain its outline's ground falls by some drop from
  * the uphill side to the downhill side. The ground floor (the base every storey, roof and roof
@@ -23,7 +23,13 @@ export const footingSize = {
  * linear between the grid's lines and the cells' folds (x + y constant), so its extremes on the
  * segment lie at those crossings or the ends. */
 export function edgeGround(a: Vec2, b: Vec2, terrain: Terrain): [number, number] {
-  const grid = terrain.grid!,
+  const grid = terrainLattice(
+      terrain,
+      Math.min(a.x, b.x),
+      Math.min(a.y, b.y),
+      Math.max(a.x, b.x),
+      Math.max(a.y, b.y),
+    ),
     step = grid.cellM;
   let low = Infinity,
     high = -Infinity;

@@ -15,6 +15,69 @@ const junctionGroupId = z.string().regex(/^jg:\d+$/);
 const count = z.int().nonnegative();
 const nonnegative = z.number().nonnegative();
 const vec2 = z.object({ x: z.number(), y: z.number() });
+const base64Heights = z
+  .string()
+  .regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/);
+const heightBytes = (heights: string) =>
+  (heights.length * 3) / 4 - (heights.endsWith('==') ? 2 : heights.endsWith('=') ? 1 : 0);
+
+/** TASK-581: the problems of a terrain grid's insets, by index: each must match its dimensions,
+ * divide the grid's cell a whole number of times, lie on the grid's lines within the grid, and
+ * overlap no other. */
+export function terrainInsetIssues(grid: {
+  originM: { x: number; y: number };
+  cellM: number;
+  cols: number;
+  rows: number;
+  insets?: {
+    originM: { x: number; y: number };
+    cellM: number;
+    cols: number;
+    rows: number;
+    heights: string;
+  }[];
+}): [number, string][] {
+  const issues: [number, string][] = [];
+  const whole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
+  const boxes = (grid.insets ?? []).map((inset) => ({
+    x0: inset.originM.x,
+    y0: inset.originM.y,
+    x1: inset.originM.x + (inset.cols - 1) * inset.cellM,
+    y1: inset.originM.y + (inset.rows - 1) * inset.cellM,
+  }));
+  (grid.insets ?? []).forEach((inset, k) => {
+    const box = boxes[k]!;
+    if (heightBytes(inset.heights) !== inset.cols * inset.rows * 2)
+      issues.push([k, 'Inset byte length must match its dimensions']);
+    if (!(inset.cellM < grid.cellM) || !whole(grid.cellM / inset.cellM))
+      issues.push([k, "An inset's cell must divide the grid's cell a whole number of times"]);
+    if (
+      ![box.x0, box.x1].every((x) => whole((x - grid.originM.x) / grid.cellM)) ||
+      ![box.y0, box.y1].every((y) => whole((y - grid.originM.y) / grid.cellM))
+    )
+      issues.push([k, "An inset's edges must lie on the grid's lines"]);
+    const tolerance = 1e-6 * grid.cellM;
+    if (
+      box.x0 < grid.originM.x - tolerance ||
+      box.y0 < grid.originM.y - tolerance ||
+      box.x1 > grid.originM.x + (grid.cols - 1) * grid.cellM + tolerance ||
+      box.y1 > grid.originM.y + (grid.rows - 1) * grid.cellM + tolerance
+    )
+      issues.push([k, 'An inset must lie within the grid']);
+    if (
+      boxes.some(
+        (other, j) =>
+          j < k &&
+          other.x0 < box.x1 - tolerance &&
+          box.x0 < other.x1 - tolerance &&
+          other.y0 < box.y1 - tolerance &&
+          box.y0 < other.y1 - tolerance,
+      )
+    )
+      issues.push([k, 'Insets must not overlap']);
+  });
+  return issues;
+}
 const provenance = z.object({
   source: z.enum(['osm', 'authored', 'generated']),
   osmIds: z.array(z.int()).optional(),
@@ -462,14 +525,28 @@ const cityFields = {
       cols: z.int().min(2),
       rows: z.int().min(2),
       baseM: z.number(),
-      heights: z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+      heights: base64Heights,
+      insets: z
+        .array(
+          z.object({
+            source: z.string().min(1),
+            originM: vec2,
+            cellM: z.number().positive(),
+            cols: z.int().min(2),
+            rows: z.int().min(2),
+            heights: base64Heights,
+          }),
+        )
+        .optional(),
     })
-    .refine((grid) => {
-      const bytes =
-        (grid.heights.length * 3) / 4 -
-        (grid.heights.endsWith('==') ? 2 : grid.heights.endsWith('=') ? 1 : 0);
-      return bytes === grid.cols * grid.rows * 2;
-    }, 'Terrain byte length must match its dimensions')
+    .refine(
+      (grid) => heightBytes(grid.heights) === grid.cols * grid.rows * 2,
+      'Terrain byte length must match its dimensions',
+    )
+    .superRefine((grid, ctx) => {
+      for (const [k, issue] of terrainInsetIssues(grid))
+        ctx.addIssue({ code: 'custom', path: ['insets', k], message: issue });
+    })
     .optional(),
   nextId: count,
 };

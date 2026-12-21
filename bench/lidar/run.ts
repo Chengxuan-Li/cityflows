@@ -22,7 +22,10 @@ import {
   surfaceOf,
   type BuildingFit,
 } from '../../src/importers/lidar/roofs';
+import { groundGrid, insetBox, terrainInset } from '../../src/importers/lidar/ground';
+import { placeScores, type PlaceInput } from './place';
 import { findCrowns, treeSettings, type Crown } from '../../src/importers/lidar/trees';
+import type { TerrainInset } from '../../src/schema';
 import { openProject } from '../../src/project/open';
 import { saveProjectJson } from '../../src/project/save';
 import { buildRoof } from '../../src/render3d/roofs';
@@ -43,13 +46,13 @@ import {
 
 // TASK-580: the LiDAR pipeline on the test areas, its evaluation, and the city with the LiDAR
 // (docs/tasks/TASK-580.md).
-//   node --experimental-strip-types --import ./bench/register.ts bench/lidar/run.ts [area ...]
-//     [--no-write]
+//   node --experimental-transform-types --import ./bench/register.ts bench/lidar/run.ts [area ...]
+//     [--no-write] [--with-held-out]
 // Reads lidar-data/ithaca/ithaca.cityflows.json, its OSM extract and lidar-data/<area>.las. The
 // reference heights (scoring only, never copied) come from
 // ../Gheospatial/Examples/IthacaFootprintData.geojson or CITYFLOWS_REFERENCE. Writes
-// lidar-data/out/<area>.json (the scores) and, for all four areas,
-// lidar-data/ithaca/ithaca-lidar.cityflows.json.
+// lidar-data/out/<area>.json (the scores) and, when no area is named (the development areas,
+// and the held-out one with --with-held-out), lidar-data/ithaca/ithaca-lidar.cityflows.json.
 
 const projectFile = 'lidar-data/ithaca/ithaca.cityflows.json';
 const extract = 'lidar-data/ithaca/ithaca-city.osm';
@@ -75,7 +78,12 @@ const reference = referenceHeights(city, referenceFile, 'BldgHeight_M_ESL');
 const tags = osmRoofTags(city, extract);
 const args = process.argv.slice(2);
 const wanted = args.filter((a) => !a.startsWith('--'));
-const areas = readAreas().filter((a) => !wanted.length || wanted.includes(a.name));
+// TASK-581: the held-out area only with --with-held-out (its final, frozen run).
+const areas = readAreas().filter((a) =>
+  wanted.length
+    ? wanted.includes(a.name)
+    : a.role === 'development' || args.includes('--with-held-out'),
+);
 const features = city.context!.features;
 mkdirSync('lidar-data/out', { recursive: true });
 
@@ -500,6 +508,7 @@ function runArea(area: Area) {
     pointErrors: number[] = [];
   const shapes: { osm: RoofShape; fitted?: RoofShape }[] = [];
   const held = (j: number) => hash01(j) < 0.2;
+  const placed: PlaceInput['roofs'] = [];
   for (const i of owned) {
     const feature = features[i] as ContextAreaFeature;
     if (feature.parts?.length) continue;
@@ -539,6 +548,7 @@ function runArea(area: Area) {
         }
       }
     const d = drawnDistances(feature, test, pts, zs);
+    placed.push({ feature, fit: test, points: pts, zs });
     if (d.length >= 5) surfaceErrors.push(median(d));
     if (process.env.CITYFLOWS_DEBUG)
       console.error(
@@ -564,6 +574,23 @@ function runArea(area: Area) {
 
   // Trees: crowns whose peak is in the box.
   const crowns = findCrowns(cloud, classes, terrain, owns, settings.tree);
+  // TASK-581: the area's ground set into the city's terrain, from the ground points not withheld
+  // (bench/lidar/ground-score.ts scores the drawn terrain against the rest).
+  const box = insetBox(city.terrain!, ring);
+  const lidar = groundGrid(cloud, (j) => classes[j] === Class.ground && !held(j), box);
+  const ground = terrainInset(city.terrain!, lidar, ring, SOURCE);
+  const heldGround: number[] = [];
+  for (let j = 0; j < cloud.count; j++)
+    if (held(j) && classes[j] === Class.ground && inArea(j))
+      heldGround.push(cloud.x[j]!, cloud.y[j]!, cloud.z[j]!);
+  const place: PlaceInput = {
+    name: area.name,
+    ring,
+    heldGround,
+    roofs: placed,
+    crowns: crowns.map((c) => ({ pos: c.pos, ground: gridAt(terrain, c.pos.x, c.pos.y) })),
+    lidar,
+  };
   sampleMemory();
   const t5 = performance.now();
 
@@ -709,7 +736,7 @@ function runArea(area: Area) {
     peakRssMB: Math.round(peakRss / 1e6),
   };
   writeFileSync(`lidar-data/out/${area.name}.json`, JSON.stringify(result, null, 1));
-  return { result, fits, crowns, ring };
+  return { result, fits, crowns, ring, ground, place };
 }
 
 const all = areas.map((area) => {
@@ -721,7 +748,7 @@ const all = areas.map((area) => {
   return out;
 });
 
-if (!args.includes('--no-write') && areas.length === readAreas().length) {
+{
   const project = await openProject(readFileSync(projectFile, 'utf8'));
   if (!project.ok) throw new Error(JSON.stringify(project));
   const buildings = new Map<number, BuildingFit>();
@@ -736,8 +763,26 @@ if (!args.includes('--no-write') && areas.length === readAreas().length) {
       attribution: 'USGS 3D Elevation Program',
       date: '2020-05-13',
     },
-    { buildings, keepHeight: osmHeight, crowns, areas: all.map((a) => a.ring) },
+    {
+      buildings,
+      keepHeight: osmHeight,
+      crowns,
+      areas: all.map((a) => a.ring),
+      ground: all.map((a): TerrainInset => a.ground),
+    },
   );
+  // TASK-581: what stands on the drawn ground, today's and the LiDAR's.
+  const place = placeScores(
+    project.project.city,
+    next,
+    all.map((a) => a.place),
+  );
+  writeFileSync(
+    `lidar-data/out/place${wanted.length ? '-' + wanted.join('-') : ''}.json`,
+    JSON.stringify(place, null, 1),
+  );
+  console.log(JSON.stringify(place));
+  if (args.includes('--no-write') || wanted.length) process.exit(0);
   const json = await saveProjectJson(
     { ...project.project, city: next },
     { projectId: 'ithaca-lidar', savedAt: '2026-12-21T00:00:00.000Z' },

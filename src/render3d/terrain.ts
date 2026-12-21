@@ -16,6 +16,8 @@ import { waterBodies } from './water';
 
 export interface Terrain {
   grid: City['terrain'];
+  /** TASK-581: the grid's finer insets, each sampled before the grid within its rectangle. */
+  insets?: TerrainInset[];
   groundAt(x: number, y: number): number;
   surfaceAt(x: number, y: number): number;
   patches: {
@@ -142,10 +144,21 @@ export function indexTerrain(geometry: BufferGeometry) {
   return indexed;
 }
 
-/** TASK-514: the grid's heights decoded once into metres above `baseM`, by row; every 3D vertex
- * on terrain reads them. */
-export function terrainHeights(grid?: City['terrain']) {
-  const binary = grid ? atob(grid.heights) : '';
+/** TASK-581: a finer grid set into the city's (`City['terrain']['insets']`), its heights decoded
+ * into metres above the city grid's `baseM`. Its outermost nodes take the city grid's surface, so
+ * the ground has no step at its edge. */
+export interface TerrainInset {
+  originM: Vec2;
+  cellM: number;
+  cols: number;
+  rows: number;
+  heights: Float64Array;
+  maxX: number;
+  maxY: number;
+}
+
+function decodeHeights(base64: string) {
+  const binary = atob(base64);
   const heights = new Float64Array(binary.length / 2);
   for (let i = 0; i < heights.length; i++) {
     const value = binary.charCodeAt(2 * i) | (binary.charCodeAt(2 * i + 1) << 8);
@@ -154,50 +167,145 @@ export function terrainHeights(grid?: City['terrain']) {
   return heights;
 }
 
+/** TASK-514: the grid's heights decoded once into metres above `baseM`, by row; every 3D vertex
+ * on terrain reads them. */
+export function terrainHeights(grid?: City['terrain']) {
+  return decodeHeights(grid ? grid.heights : '');
+}
+
+/** TASK-581: each inset's heights, decoded as the grid's. */
+export function insetHeights(grid?: City['terrain']) {
+  return (grid?.insets ?? []).map((inset) => decodeHeights(inset.heights));
+}
+
+/** The inset holding (x, y), edges included. */
+function insetAt(insets: readonly TerrainInset[] | undefined, x: number, y: number) {
+  if (insets)
+    for (const inset of insets)
+      if (x >= inset.originM.x && x <= inset.maxX && y >= inset.originM.y && y <= inset.maxY)
+        return inset;
+  return undefined;
+}
+
+/** TASK-581: the lattice whose lines and folds the drawn surface bends on over a box: the grid's,
+ * or, where the box meets an inset, the finest inset's spacing on the grid's origin (every grid
+ * line and fold is one of its lines and folds, as an inset's cell divides the grid's). */
+export function terrainLattice(
+  terrain: Pick<Terrain, 'grid' | 'insets'>,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+): NonNullable<City['terrain']> {
+  const grid = terrain.grid!;
+  let cellM = grid.cellM;
+  for (const inset of terrain.insets ?? [])
+    if (
+      inset.cellM < cellM &&
+      maxX >= inset.originM.x &&
+      minX <= inset.maxX &&
+      maxY >= inset.originM.y &&
+      minY <= inset.maxY
+    )
+      cellM = inset.cellM;
+  if (cellM === grid.cellM) return grid;
+  const ratio = Math.round(grid.cellM / cellM);
+  return {
+    ...grid,
+    cellM,
+    cols: (grid.cols - 1) * ratio + 1,
+    rows: (grid.rows - 1) * ratio + 1,
+  };
+}
+
+/** Heights at a node grid's nodes: bilinear (`groundAt`) and on the fixed triangles
+ * (`surfaceAt`), both clamped to the grid. */
+function nodeSampler(
+  originM: Vec2,
+  cellM: number,
+  cols: number,
+  rows: number,
+  baseM: number,
+  heights: Float64Array,
+) {
+  const node = (col: number, row: number) =>
+    baseM +
+    heights[Math.max(0, Math.min(rows - 1, row)) * cols + Math.max(0, Math.min(cols - 1, col))]!;
+  return {
+    groundAt(x: number, y: number) {
+      const col = Math.max(0, Math.min(cols - 1, (x - originM.x) / cellM));
+      const row = Math.max(0, Math.min(rows - 1, (y - originM.y) / cellM));
+      const c = Math.min(cols - 2, Math.floor(col)),
+        r = Math.min(rows - 2, Math.floor(row));
+      const dx = col - c,
+        dy = row - r;
+      const i = r * cols + c;
+      return (
+        baseM +
+        (heights[i]! * (1 - dx) + heights[i + 1]! * dx) * (1 - dy) +
+        (heights[i + cols]! * (1 - dx) + heights[i + cols + 1]! * dx) * dy
+      );
+    },
+    surfaceAt(x: number, y: number) {
+      const col = Math.floor((x - originM.x) / cellM),
+        row = Math.floor((y - originM.y) / cellM);
+      const x0 = originM.x + col * cellM,
+        y0 = originM.y + row * cellM;
+      const dx = (x - x0) / cellM,
+        dy = (y - y0) / cellM;
+      if (dx + dy <= 1) {
+        const h = node(col, row);
+        return h + (node(col + 1, row) - h) * dx + (node(col, row + 1) - h) * dy;
+      }
+      const h = node(col + 1, row + 1);
+      return h + (node(col, row + 1) - h) * (1 - dx) + (node(col + 1, row) - h) * (1 - dy);
+    },
+  };
+}
+
 export function createTerrain(
   grid?: City['terrain'],
   features: readonly ContextFeature[] = [],
   /** The grid's heights (`terrainHeights`), or the ground graded for its roads (heights.ts
    * `gradedGround`). */
   heights: Float64Array = terrainHeights(grid),
+  /** Each inset's heights (`insetHeights`), likewise. */
+  insetZ: readonly Float64Array[] = insetHeights(grid),
 ): Terrain {
-  const groundAt = (x: number, y: number): number => {
-    if (!grid) return 0;
-    const col = Math.max(0, Math.min(grid.cols - 1, (x - grid.originM.x) / grid.cellM));
-    const row = Math.max(0, Math.min(grid.rows - 1, (y - grid.originM.y) / grid.cellM));
-    const c = Math.min(grid.cols - 2, Math.floor(col)),
-      r = Math.min(grid.rows - 2, Math.floor(row));
-    const dx = col - c,
-      dy = row - r;
-    const i = r * grid.cols + c;
-    return (
-      grid.baseM +
-      (heights[i]! * (1 - dx) + heights[i + 1]! * dx) * (1 - dy) +
-      (heights[i + grid.cols]! * (1 - dx) + heights[i + grid.cols + 1]! * dx) * dy
-    );
+  const city = grid
+    ? nodeSampler(grid.originM, grid.cellM, grid.cols, grid.rows, grid.baseM, heights)
+    : undefined;
+  // TASK-581: an inset's outermost nodes take the grid's surface, the rest their own heights.
+  const insets: TerrainInset[] | undefined = grid?.insets?.map((inset, k) => {
+    const z = Float64Array.from(insetZ[k]!);
+    for (let row = 0; row < inset.rows; row++)
+      for (let col = 0; col < inset.cols; col++)
+        if (row === 0 || col === 0 || row === inset.rows - 1 || col === inset.cols - 1)
+          z[row * inset.cols + col] =
+            city!.surfaceAt(
+              inset.originM.x + col * inset.cellM,
+              inset.originM.y + row * inset.cellM,
+            ) - grid.baseM;
+    return {
+      originM: inset.originM,
+      cellM: inset.cellM,
+      cols: inset.cols,
+      rows: inset.rows,
+      heights: z,
+      maxX: inset.originM.x + (inset.cols - 1) * inset.cellM,
+      maxY: inset.originM.y + (inset.rows - 1) * inset.cellM,
+    };
+  });
+  const samplers = insets?.map((inset) =>
+    nodeSampler(inset.originM, inset.cellM, inset.cols, inset.rows, grid!.baseM, inset.heights),
+  );
+  const finer = (x: number, y: number) => {
+    const inset = insetAt(insets, x, y);
+    return inset && samplers![insets!.indexOf(inset)];
   };
-  // A grid node's height, clamped to the grid as `groundAt` clamps it.
-  const node = (col: number, row: number) =>
-    grid!.baseM +
-    heights[
-      Math.max(0, Math.min(grid!.rows - 1, row)) * grid!.cols +
-        Math.max(0, Math.min(grid!.cols - 1, col))
-    ]!;
-  const surfaceAt = (x: number, y: number) => {
-    if (!grid) return 0;
-    const col = Math.floor((x - grid.originM.x) / grid.cellM),
-      row = Math.floor((y - grid.originM.y) / grid.cellM);
-    const x0 = grid.originM.x + col * grid.cellM,
-      y0 = grid.originM.y + row * grid.cellM;
-    const dx = (x - x0) / grid.cellM,
-      dy = (y - y0) / grid.cellM;
-    if (dx + dy <= 1) {
-      const h = node(col, row);
-      return h + (node(col + 1, row) - h) * dx + (node(col, row + 1) - h) * dy;
-    }
-    const h = node(col + 1, row + 1);
-    return h + (node(col, row + 1) - h) * (1 - dx) + (node(col + 1, row) - h) * (1 - dy);
-  };
+  const groundAt = (x: number, y: number): number =>
+    !city ? 0 : (finer(x, y) ?? city).groundAt(x, y);
+  const surfaceAt = (x: number, y: number) => (!city ? 0 : (finer(x, y) ?? city).surfaceAt(x, y));
   const patches: Terrain['patches'] = grid
     ? features.flatMap((feature) =>
         feature.kind === 'area' && feature.class === 'building'
@@ -223,7 +331,13 @@ export function createTerrain(
         building: false,
         water: true,
       });
-  const terrain: Terrain = { grid, groundAt, surfaceAt, patches };
+  const terrain: Terrain = {
+    grid,
+    groundAt,
+    surfaceAt,
+    patches,
+    ...(insets?.length && { insets }),
+  };
   if (patches.length) {
     for (const area of patches) area.level = lowestGround(area.rings, terrain, area.building);
     terrain.patchAreas = prepareAreas(patches.map((patch) => patch.rings));
@@ -270,7 +384,10 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
   const outer = rings.filter((ring) => areaD(ring) > 0),
     holes = rings.filter((ring) => areaD(ring) < 0);
   return outer.flatMap((ring) => {
-    const inside = holes.filter((hole) => pointInPolygon(hole[0]!, ring));
+    // `pointInPolygon` reads a closed ring; clipper's are open (TASK-581: the open ring lost a
+    // side, and a hole whose test crossed it was filled).
+    const closed = [...ring, ring[0]!];
+    const inside = holes.filter((hole) => pointInPolygon(hole[0]!, closed));
     const points = [...ring, ...inside.flat()];
     return ShapeUtils.triangulateShape(
       ring.map((p) => new Vector2(p.x, p.y)),
@@ -286,6 +403,48 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
 export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
   rings = rings.map((ring) => (areaD(ring) < 0 ? [...ring].reverse() : ring));
   const positions = new Floats();
+  /** The parts of the rings in one cell of a lattice, cut by its fold where it lies on the
+   * lattice, as triangles on the ground. */
+  const cellAreas = (
+    nearby: Vec2[][],
+    x: number,
+    y: number,
+    right: number,
+    bottom: number,
+    grid: NonNullable<City['terrain']>,
+  ) => {
+    const step = grid.cellM;
+    const cell = [
+      { x, y },
+      { x: right, y },
+      { x: right, y: bottom },
+      { x, y: bottom },
+    ];
+    const c = Math.floor(((x + right) / 2 - grid.originM.x) / step),
+      r = Math.floor(((y + bottom) / 2 - grid.originM.y) / step);
+    const gx = grid.originM.x + c * step,
+      gy = grid.originM.y + r * step;
+    const clips =
+      c >= 0 && c < grid.cols - 1 && r >= 0 && r < grid.rows - 1
+        ? [
+            [
+              { x: gx, y: gy },
+              { x: gx + step, y: gy },
+              { x: gx, y: gy + step },
+            ],
+            [
+              { x: gx + step, y: gy },
+              { x: gx + step, y: gy + step },
+              { x: gx, y: gy + step },
+            ],
+          ]
+        : [cell];
+    for (const clip of clips) {
+      const paths = booleanOpD(ClipType.Intersection, nearby, [clip], FillRule.NonZero, 5);
+      for (const triangle of triangulate(paths))
+        for (const p of triangle.reverse()) positions.push(p.x, terrain.surfaceAt(p.x, p.y), p.y);
+    }
+  };
   if (rings.length) {
     const index = new Flatbush(rings.length);
     for (const ring of rings) {
@@ -311,37 +470,26 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
           return ring.length >= 3 ? [ring] : [];
         });
         if (!nearby.length) continue;
-        const cell = [
-          { x, y },
-          { x: right, y },
-          { x: right, y: bottom },
-          { x, y: bottom },
-        ];
-        const c = Math.floor(((x + right) / 2 - grid.originM.x) / step),
-          r = Math.floor(((y + bottom) / 2 - grid.originM.y) / step);
-        const gx = grid.originM.x + c * step,
-          gy = grid.originM.y + r * step;
-        const clips =
-          c >= 0 && c < grid.cols - 1 && r >= 0 && r < grid.rows - 1
-            ? [
-                [
-                  { x: gx, y: gy },
-                  { x: gx + step, y: gy },
-                  { x: gx, y: gy + step },
-                ],
-                [
-                  { x: gx + step, y: gy },
-                  { x: gx + step, y: gy + step },
-                  { x: gx, y: gy + step },
-                ],
-              ]
-            : [cell];
-        for (const clip of clips) {
-          const paths = booleanOpD(ClipType.Intersection, nearby, [clip], FillRule.NonZero, 5);
-          for (const triangle of triangulate(paths))
-            for (const p of triangle.reverse())
-              positions.push(p.x, terrain.surfaceAt(p.x, p.y), p.y);
+        // TASK-581: a cell inside an inset is cut by the inset's cells.
+        const inset = insetAt(terrain.insets, (x + right) / 2, (y + bottom) / 2);
+        if (!inset) {
+          cellAreas(nearby, x, y, right, bottom, grid);
+          continue;
         }
+        const fine = terrainLattice(terrain, x, y, right, bottom);
+        for (let sy = y; sy < bottom - 1e-9; sy += fine.cellM)
+          for (let sx = x; sx < right - 1e-9; sx += fine.cellM) {
+            const sr = Math.min(right, sx + fine.cellM),
+              sb = Math.min(bottom, sy + fine.cellM);
+            const parts = nearby.flatMap((ring) => {
+              let cut = clipRing(ring, (p) => p.x - sx);
+              cut = clipRing(cut, (p) => sr - p.x);
+              cut = clipRing(cut, (p) => p.y - sy);
+              cut = clipRing(cut, (p) => sb - p.y);
+              return cut.length >= 3 ? [cut] : [];
+            });
+            if (parts.length) cellAreas(parts, sx, sy, sr, sb, fine);
+          }
       }
   }
   const geometry = new BufferGeometry().setAttribute(
@@ -403,6 +551,27 @@ function gridPieces(
         }
       }
     }
+}
+
+/** TASK-581: `gridPieces` on the grid, and again on an inset's lattice for the pieces that meet
+ * an inset, so a large triangle is cut finely only where the ground is fine. */
+function surfacePieces(
+  triangle: readonly Vec2[],
+  terrain: Terrain,
+  emit: (a: Vec2, b: Vec2, c: Vec2) => void,
+) {
+  if (!terrain.insets) return gridPieces(triangle, terrain.grid!, emit);
+  gridPieces(triangle, terrain.grid!, (a, b, c) => {
+    const lattice = terrainLattice(
+      terrain,
+      Math.min(a.x, b.x, c.x),
+      Math.min(a.y, b.y, c.y),
+      Math.max(a.x, b.x, c.x),
+      Math.max(a.y, b.y, c.y),
+    );
+    if (lattice === terrain.grid) emit(a, b, c);
+    else gridPieces([a, b, c], lattice, emit);
+  });
 }
 
 /** Sutherland-Hodgman: the part of a convex ring where the distance is not negative. */
@@ -533,7 +702,15 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
     rings: Vec2[][];
   }
   const planes: Plane[] = [];
-  const planeIndex = new Map<number, Map<number, Map<number, Plane>>>();
+  // TASK-581: planes are merged within the grid or within one inset, never across an inset's
+  // edge, so a merged plane's outline there is the inset's straight edge (without insets every
+  // triangle is the grid's, as before).
+  const planeIndex = new Map<number, Map<number, Map<number, Map<number, Plane>>>>();
+  const regionOf = (a: Vec2, b: Vec2, c: Vec2) => {
+    if (!terrain.insets) return 0;
+    const inset = insetAt(terrain.insets, (a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3);
+    return inset ? terrain.insets.indexOf(inset) + 1 : 0;
+  };
   type Corner = Vec2 & { h: number; plane: number; shared: boolean };
   const corners = new Map<number, Map<number, Corner[]>>();
   const cornersAt = (p: Vec2) => corners.get(Math.round(p.x * 1e5))?.get(Math.round(p.y * 1e5));
@@ -580,8 +757,11 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
     let plane: Plane | undefined;
     if (valid) {
       // As the joined-string key did, -0 and 0 are one slope.
-      let bySy = planeIndex.get(sx + 0);
-      if (!bySy) planeIndex.set(sx + 0, (bySy = new Map()));
+      const region = regionOf(a, b, c);
+      let bySx = planeIndex.get(region);
+      if (!bySx) planeIndex.set(region, (bySx = new Map()));
+      let bySy = bySx.get(sx + 0);
+      if (!bySy) bySx.set(sx + 0, (bySy = new Map()));
       let byK = bySy.get(sy + 0);
       if (!byK) bySy.set(sy + 0, (byK = new Map()));
       plane = byK.get(k);
@@ -652,22 +832,137 @@ function mergeGroundPlanes(geometry: BufferGeometry, terrain: Terrain, offset: n
   return new BufferGeometry().setAttribute('position', new BufferAttribute(positions.array(), 3));
 }
 
+/** TASK-581: the grid's triangles over `bounds` (whose edges lie on its lines or beyond it)
+ * outside the insets, and each inset's triangles inside it. A grid triangle along an inset's edge
+ * takes the inset's nodes on that edge as corners too (a fan of pieces on its plane), so the mesh
+ * has no T-junctions there. Each triangle as three (x, height, y) corners, wound as `groundMesh`
+ * winds its cells. */
+function insetGround(terrain: Terrain, bounds: Bounds, offset: number) {
+  const grid = terrain.grid!,
+    insets = terrain.insets!;
+  const positions = new Floats();
+  const at = (p: Vec2) => positions.push(p.x, terrain.surfaceAt(p.x, p.y) + offset, p.y);
+  /** The inset nodes strictly between a and b, on an inset's edge a to b lies along. */
+  const between = (a: Vec2, b: Vec2): Vec2[] => {
+    for (const inset of insets) {
+      const tol = 1e-6 * inset.cellM;
+      const vertical = Math.abs(a.x - b.x) < tol,
+        horizontal = Math.abs(a.y - b.y) < tol;
+      const onX =
+        vertical &&
+        (Math.abs(a.x - inset.originM.x) < tol || Math.abs(a.x - inset.maxX) < tol) &&
+        Math.min(a.y, b.y) >= inset.originM.y - tol &&
+        Math.max(a.y, b.y) <= inset.maxY + tol;
+      const onY =
+        horizontal &&
+        (Math.abs(a.y - inset.originM.y) < tol || Math.abs(a.y - inset.maxY) < tol) &&
+        Math.min(a.x, b.x) >= inset.originM.x - tol &&
+        Math.max(a.x, b.x) <= inset.maxX + tol;
+      if (!onX && !onY) continue;
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.round(length / inset.cellM);
+      return Array.from({ length: Math.max(0, n - 1) }, (_, k) => ({
+        x: a.x + ((b.x - a.x) * (k + 1)) / n,
+        y: a.y + ((b.y - a.y) * (k + 1)) / n,
+      }));
+    }
+    return [];
+  };
+  const triangle = (a: Vec2, b: Vec2, c: Vec2) => {
+    const ab = between(a, b),
+      bc = between(b, c),
+      ca = between(c, a);
+    if (!ab.length && !bc.length && !ca.length) return [a, b, c].forEach(at);
+    // A fan from the corner opposite the one split edge, else from the centre.
+    const ring = [a, ...ab, b, ...bc, c, ...ca];
+    const split = [ab, bc, ca].filter((e) => e.length).length;
+    const from =
+      split > 1
+        ? { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 }
+        : ab.length
+          ? c
+          : bc.length
+            ? a
+            : b;
+    const start = ring.indexOf(from);
+    const order = start < 0 ? ring : [...ring.slice(start), ...ring.slice(0, start)];
+    if (start < 0) {
+      for (let k = 0; k < order.length; k++)
+        [from, order[k]!, order[(k + 1) % order.length]!].forEach(at);
+    } else for (let k = 1; k < order.length - 1; k++) [from, order[k]!, order[k + 1]!].forEach(at);
+  };
+  const quad = (x0: number, y0: number, x1: number, y1: number) => {
+    // The cells' fixed fold, from (x1, y0) to (x0, y1).
+    triangle({ x: x0, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y0 });
+    triangle({ x: x1, y: y0 }, { x: x0, y: y1 }, { x: x1, y: y1 });
+  };
+  const xs = gridAxis(bounds.minX, bounds.maxX, grid.originM.x, grid.cols, grid.cellM);
+  const ys = gridAxis(bounds.minY, bounds.maxY, grid.originM.y, grid.rows, grid.cellM);
+  for (let row = 0; row < ys.length - 1; row++)
+    for (let col = 0; col < xs.length - 1; col++) {
+      const x0 = xs[col]!,
+        x1 = xs[col + 1]!,
+        y0 = ys[row]!,
+        y1 = ys[row + 1]!;
+      if (!insetAt(insets, (x0 + x1) / 2, (y0 + y1) / 2)) quad(x0, y0, x1, y1);
+    }
+  for (const inset of insets)
+    for (let row = 0; row < inset.rows - 1; row++)
+      for (let col = 0; col < inset.cols - 1; col++) {
+        const x0 = inset.originM.x + col * inset.cellM,
+          y0 = inset.originM.y + row * inset.cellM;
+        if (x0 >= bounds.maxX || y0 >= bounds.maxY || x0 + inset.cellM <= bounds.minX) continue;
+        if (y0 + inset.cellM <= bounds.minY) continue;
+        const a = { x: x0, y: y0 },
+          b = { x: x0, y: y0 + inset.cellM },
+          c = { x: x0 + inset.cellM, y: y0 },
+          d = { x: x0 + inset.cellM, y: y0 + inset.cellM };
+        [a, b, c, c, b, d].forEach(at);
+      }
+  const geometry = new BufferGeometry().setAttribute(
+    'position',
+    new BufferAttribute(positions.array(), 3),
+  );
+  computeVertexNormals(geometry);
+  return geometry;
+}
+
 /** Shared-vertex mesh, also used for draped basemap tiles (with their UVs). */
 export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
-  const step =
-    terrain.grid?.cellM ?? Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
+  const onLine = (v: number, origin: number, count: number) => {
+    const n = (v - origin) / terrain.grid!.cellM;
+    return n <= 0 || n >= count - 1 || Number.isInteger(n);
+  };
+  // TASK-514: with every edge on or beyond the grid's lines the mesh is the grid's own
+  // triangles, which only the patches cut; a basemap tile's partial cells are draped.
+  const aligned =
+    !!terrain.grid &&
+    [
+      onLine(bounds.minX, terrain.grid.originM.x, terrain.grid.cols),
+      onLine(bounds.maxX, terrain.grid.originM.x, terrain.grid.cols),
+      onLine(bounds.minY, terrain.grid.originM.y, terrain.grid.rows),
+      onLine(bounds.maxY, terrain.grid.originM.y, terrain.grid.rows),
+    ].every(Boolean);
+  // TASK-581: a draped tile meeting an inset takes its finer lattice; an aligned mesh is built
+  // with the insets by `insetGround`.
+  const lattice = !terrain.grid
+    ? undefined
+    : aligned
+      ? terrain.grid
+      : terrainLattice(terrain, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
+  const step = lattice?.cellM ?? Math.max(bounds.maxX - bounds.minX, bounds.maxY - bounds.minY);
   const xs = gridAxis(
     bounds.minX,
     bounds.maxX,
-    terrain.grid?.originM.x ?? bounds.minX,
-    terrain.grid?.cols ?? 2,
+    lattice?.originM.x ?? bounds.minX,
+    lattice?.cols ?? 2,
     step,
   );
   const ys = gridAxis(
     bounds.minY,
     bounds.maxY,
-    terrain.grid?.originM.y ?? bounds.minY,
-    terrain.grid?.rows ?? 2,
+    lattice?.originM.y ?? bounds.minY,
+    lattice?.rows ?? 2,
     step,
   );
   const cols = xs.length - 1,
@@ -696,23 +991,14 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
   geometry.setIndex(indices);
   computeVertexNormals(geometry);
   if (terrain.grid) {
-    const grid = terrain.grid;
-    const onLine = (v: number, origin: number, count: number) => {
-      const n = (v - origin) / grid.cellM;
-      return n <= 0 || n >= count - 1 || Number.isInteger(n);
-    };
-    // TASK-514: with every edge on or beyond the grid's lines the mesh is the grid's own
-    // triangles, which only the patches cut; a basemap tile's partial cells are draped.
-    if (
-      ![
-        onLine(bounds.minX, grid.originM.x, grid.cols),
-        onLine(bounds.maxX, grid.originM.x, grid.cols),
-        onLine(bounds.minY, grid.originM.y, grid.rows),
-        onLine(bounds.maxY, grid.originM.y, grid.rows),
-      ].every(Boolean)
-    )
-      geometry = drape(geometry, terrain, offset);
-    else if (terrain.patches.length) geometry = cutGround(geometry, terrain, offset);
+    if (!aligned) geometry = drape(geometry, terrain, offset);
+    else {
+      if (terrain.insets) {
+        geometry.dispose();
+        geometry = insetGround(terrain, bounds, offset);
+      }
+      if (terrain.patches.length) geometry = cutGround(geometry, terrain, offset);
+    }
     const p = geometry.getAttribute('position'),
       uv: number[] = [];
     for (let i = 0; i < p.count; i++)
@@ -755,7 +1041,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
   geometry = mergeGroundPlanes(geometry, terrain, offset);
   // Excavation sides belong to the ground, even when Buildings/Surroundings is hidden.
   const positionsWithBanks = Array.from(geometry.getAttribute('position').array);
-  const grid = terrain.grid;
+  let grid = terrain.grid;
   // The grid lines from first to last that can lie between two values, a line either side.
   const lines = (u: number, v: number, origin: number, first: number, last: number) => [
     Math.max(first, Math.ceil((Math.min(u, v) - origin) / grid.cellM) - 1),
@@ -768,6 +1054,13 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
           b = ring[(i + 1) % ring.length]!;
         const dx = b.x - a.x,
           dy = b.y - a.y;
+        grid = terrainLattice(
+          terrain,
+          Math.min(a.x, b.x),
+          Math.min(a.y, b.y),
+          Math.max(a.x, b.x),
+          Math.max(a.y, b.y),
+        );
         const cuts = [0, 1];
         const crossing = (value: number, start: number, delta: number) => {
           const t = (value - start) / delta;
@@ -948,7 +1241,7 @@ export function drape(
     const color = inputColors
       ? [inputColors.getX(i), inputColors.getY(i), inputColors.getZ(i)]
       : [];
-    gridPieces(triangle, terrain.grid!, (a, b, c) => {
+    surfacePieces(triangle, terrain, (a, b, c) => {
       for (const p of [a, b, c]) {
         values.push(p.x, terrain.surfaceAt(p.x, p.y) + offset + relativeHeight(p), p.y);
         if (inputColors) colors.push(color[0]!, color[1]!, color[2]!);
@@ -974,7 +1267,14 @@ export function lowestGround(rings: readonly Vec2[][], terrain: Terrain, include
     for (let i = 1; i < ring.length; i++) {
       const a = ring[i - 1]!,
         b = ring[i]!;
-      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / terrain.grid!.cellM));
+      const { cellM } = terrainLattice(
+        terrain,
+        Math.min(a.x, b.x),
+        Math.min(a.y, b.y),
+        Math.max(a.x, b.x),
+        Math.max(a.y, b.y),
+      );
+      const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / cellM));
       for (let j = 0; j <= steps; j++)
         lowest = Math.min(
           lowest,
@@ -983,7 +1283,7 @@ export function lowestGround(rings: readonly Vec2[][], terrain: Terrain, include
     }
   if (includeInterior) {
     const bounds = ringBounds(rings[0]!),
-      grid = terrain.grid!;
+      grid = terrainLattice(terrain, bounds.minX, bounds.minY, bounds.maxX, bounds.maxY);
     const firstCol = Math.max(0, Math.ceil((bounds.minX - grid.originM.x) / grid.cellM));
     const lastCol = Math.min(
       grid.cols - 1,

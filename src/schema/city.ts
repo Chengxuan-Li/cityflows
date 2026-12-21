@@ -459,8 +459,26 @@ export interface City {
     rows: number;
     baseM: number;
     heights: string;
+    /** TASK-581: finer grids set into this one (a LiDAR survey's ground), each drawn in place of
+     * the grid within its rectangle. An inset's cell divides the grid's a whole number of times,
+     * its edges lie on the grid's lines, and insets do not overlap. Its heights are stored as the
+     * grid's, about the grid's `baseM`; its outermost nodes are drawn at the grid's surface. */
+    insets?: TerrainInset[];
   };
   nextId: number; // single counter for all id kinds
+}
+
+/** TASK-581: a finer grid of terrain inside the city's (`City['terrain']['insets']`). */
+export interface TerrainInset {
+  /** Where its heights came from, a key of `City.sources` where it has one. */
+  source: string;
+  /** Its north-west node, on a line of the city grid. */
+  originM: Vec2;
+  cellM: number;
+  cols: number;
+  rows: number;
+  /** Base64 Int16 LE decimetres above the city grid's `baseM`, by row. */
+  heights: string;
 }
 
 /** An editable roundabout on its center node (TASK-049, TASK-059, TASK-389). The ring's lanes, the

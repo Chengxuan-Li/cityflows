@@ -1,5 +1,5 @@
 import type { Vec2 } from '../../geo/vec2';
-import type { City, ContextFeature, DataSource } from '../../schema';
+import type { City, ContextFeature, DataSource, TerrainInset } from '../../schema';
 import type { BuildingFit } from './roofs';
 import type { Crown } from './trees';
 
@@ -14,6 +14,9 @@ export interface LidarResult {
   crowns: Crown[];
   /** The surveyed areas, closed rings in the city's frame: their trees are the mapped points. */
   areas: Vec2[][];
+  /** TASK-581: the surveyed areas' ground, set into the city's terrain grid (ground.ts
+   * `terrainInset`), replacing any insets from the same source. */
+  ground?: TerrainInset[];
 }
 
 const round = (v: number, step: number) => Math.round(v / step) * step;
@@ -88,8 +91,16 @@ export function applyLidar(city: City, key: string, source: DataSource, result: 
         sources: { pos: { source: key }, heightM: { source: key }, crownM: { source: key } },
       });
   }
+  const insets = [
+    ...(city.terrain?.insets ?? []).filter((inset) => !result.ground || inset.source !== key),
+    ...(result.ground ?? []),
+  ];
   return {
     ...city,
+    ...(city.terrain &&
+      result.ground && {
+        terrain: { ...city.terrain, ...(insets.length && { insets }) },
+      }),
     sources: { ...city.sources, [key]: source },
     context: {
       ...city.context,

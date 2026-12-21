@@ -38,7 +38,7 @@ import { waterwayWidthM } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { MinHeap } from '../routing/heap';
 import { footbridgeSize, isFootbridge } from './footbridges';
-import { createTerrain, terrainHeights, type Terrain } from './terrain';
+import { createTerrain, insetHeights, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
 import { terrainWater, waterLevels } from './water';
 
@@ -149,10 +149,15 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
   const walks: (Float64Array | undefined)[] = [];
   const features = source.context?.features ?? [];
   const raw = terrainHeights(source.terrain);
+  const insetRaw = insetHeights(source.terrain);
+  const graded = source.terrain
+    ? gradedTerrain(city, createTerrain(source.terrain, [], raw, insetRaw), raw, insetRaw)
+    : undefined;
   const terrain = createTerrain(
     source.terrain,
     source.context?.features,
-    source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
+    graded?.city ?? raw,
+    graded?.insets ?? insetRaw,
   );
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
   const spans = source.terrain ? bridgeSpans(city, terrain, roads, nodes) : undefined;
@@ -375,6 +380,12 @@ export const grading = {
   passes: 50,
   crossfall: 0.02,
   shoulderM: 15,
+  /** TASK-581: on a survey's inset the ground beside a road is measured, its sidewalks, kerbs and
+   * banks included, so only the nodes under the carriageway take the road's plane, with no
+   * shoulder. With the grid's zone and shoulder, Cascadilla's drawn ground was 0.21 m off the
+   * held-out ground at the median and 1.44 m at P90; with these, 0.06 m and 0.26 m. */
+  insetFullM: 0,
+  insetShoulderM: 0,
   /** The shoulder raises or lowers the ground this much at most, or what a bank of `bankSlope`
    * from the plane leaves, if more: a gorge beside a road stays open, an embankment has sides. */
   shoulderDropM: 2,
@@ -410,6 +421,17 @@ export const grading = {
  * stands on the graded ground.
  */
 export function gradedGround(city: CompiledCity, bare: Terrain, raw: Float64Array): Float64Array {
+  return gradedTerrain(city, bare, raw, []).city;
+}
+
+/** `gradedGround` for the grid and, alike, each of its insets (TASK-581), whose own nodes take
+ * the roads' planes at their own spacing; the profiles read the ground with the insets in it. */
+export function gradedTerrain(
+  city: CompiledCity,
+  bare: Terrain,
+  raw: Float64Array,
+  insetRaw: readonly Float64Array[],
+): { city: Float64Array; insets: Float64Array[] } {
   const grid = bare.grid!;
   const ground = (p: Vec2) => bare.groundAt(p.x, p.y);
   const atGrade = (r: CRoad) =>
@@ -522,108 +544,128 @@ export function gradedGround(city: CompiledCity, bare: Terrain, raw: Float64Arra
   }
 
   // Each grid node near a road at grade: the road's plane there, by weight.
-  const cells = grid.cols * grid.rows;
-  const weights = new Float64Array(cells),
-    targets = new Float64Array(cells),
-    most = new Float32Array(cells),
-    outside = new Float32Array(cells).fill(Infinity),
-    seen = new Int32Array(cells).fill(-1);
-  // The ground triangles a sidewalk beside the carriageway lies on reach a grid cell beyond it.
-  const full = sidewalkM + grid.cellM,
-    reach = full + grading.shoulderM;
-  const ease = (u: number) => (u <= 0 ? 1 : u >= 1 ? 0 : 1 - u * u * (3 - 2 * u));
-  // Per road, each grid node within reach, nearest first: its distance from the reference line,
-  // station, offset across and distance past a held end.
-  const away = new Float64Array(cells),
-    along = new Float64Array(cells),
-    side = new Float64Array(cells),
-    past = new Float64Array(cells);
-  const touched: number[] = [];
-  chains.forEach(({ road, lengthM, half, vertices, cross }, i) => {
-    const line = road.reference;
-    const margin = half + reach;
-    touched.length = 0;
-    for (let j = 1, start = 0; j < line.length; j++) {
-      const a = line[j - 1]!,
-        b = line[j]!,
-        length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (!(length > 0)) continue;
-      const ux = (b.x - a.x) / length,
-        uy = (b.y - a.y) / length;
-      const first = start === 0,
-        last = j === line.length - 1;
-      const c0 = Math.max(
-        0,
-        Math.ceil((Math.min(a.x, b.x) - margin - grid.originM.x) / grid.cellM),
-      );
-      const c1 = Math.min(
-        grid.cols - 1,
-        Math.floor((Math.max(a.x, b.x) + margin - grid.originM.x) / grid.cellM),
-      );
-      const r0 = Math.max(
-        0,
-        Math.ceil((Math.min(a.y, b.y) - margin - grid.originM.y) / grid.cellM),
-      );
-      const r1 = Math.min(
-        grid.rows - 1,
-        Math.floor((Math.max(a.y, b.y) + margin - grid.originM.y) / grid.cellM),
-      );
-      for (let row = r0; row <= r1; row++)
-        for (let col = c0; col <= c1; col++) {
-          const cell = row * grid.cols + col;
-          const dx = grid.originM.x + col * grid.cellM - a.x,
-            dy = grid.originM.y + row * grid.cellM - a.y;
-          const u = dx * ux + dy * uy,
-            v = ux * dy - uy * dx;
-          const t = Math.max(0, Math.min(length, u));
-          const d = Math.hypot(u - t, v);
-          if (seen[cell] !== i) {
-            seen[cell] = i;
-            touched.push(cell);
-          } else if (d >= away[cell]!) continue;
-          away[cell] = d;
-          along[cell] = start + t;
-          side[cell] = v;
-          // Past a raised abutment the ground lies on the approach's plane a cell on.
-          past[cell] =
-            first && u < 0 && held[road.from]
-              ? -u - (raised.has(road.from) ? grid.cellM : 0)
-              : last && u > length && held[road.to]
-                ? u - length - (raised.has(road.to) ? grid.cellM : 0)
-                : 0;
-        }
-      start += length;
-    }
-    const at = (s: number, values: (k: number) => number) => {
-      const x = Math.max(0, Math.min(1, s / lengthM)) * (vertices.length - 1);
-      const k = Math.min(vertices.length - 2, Math.floor(x));
-      return values(k) + (values(k + 1) - values(k)) * (x - k);
-    };
-    for (const cell of touched) {
-      const beyond = away[cell]! - half;
-      // Past an end the road holds, the ground eases back soon.
-      const w = ease((beyond - full) / grading.shoulderM) * ease(past[cell]! / grading.endM);
+  const gradeNodes = (
+    grid: { originM: Vec2; cellM: number; cols: number; rows: number; baseM: number },
+    raw: Float64Array,
+    shoulderM: number,
+    fullM = sidewalkM + grid.cellM,
+  ) => {
+    const cells = grid.cols * grid.rows;
+    const weights = new Float64Array(cells),
+      targets = new Float64Array(cells),
+      most = new Float32Array(cells),
+      outside = new Float32Array(cells).fill(Infinity),
+      seen = new Int32Array(cells).fill(-1);
+    // The ground triangles a sidewalk beside the carriageway lies on reach a grid cell beyond it.
+    const full = fullM,
+      reach = full + shoulderM;
+    const ease = (u: number) => (u <= 0 ? 1 : u >= 1 ? 0 : 1 - u * u * (3 - 2 * u));
+    // Per road, each grid node within reach, nearest first: its distance from the reference line,
+    // station, offset across and distance past a held end.
+    const away = new Float64Array(cells),
+      along = new Float64Array(cells),
+      side = new Float64Array(cells),
+      past = new Float64Array(cells);
+    const touched: number[] = [];
+    chains.forEach(({ road, lengthM, half, vertices, cross }, i) => {
+      const line = road.reference;
+      const margin = half + reach;
+      touched.length = 0;
+      for (let j = 1, start = 0; j < line.length; j++) {
+        const a = line[j - 1]!,
+          b = line[j]!,
+          length = Math.hypot(b.x - a.x, b.y - a.y);
+        if (!(length > 0)) continue;
+        const ux = (b.x - a.x) / length,
+          uy = (b.y - a.y) / length;
+        const first = start === 0,
+          last = j === line.length - 1;
+        const c0 = Math.max(
+          0,
+          Math.ceil((Math.min(a.x, b.x) - margin - grid.originM.x) / grid.cellM),
+        );
+        const c1 = Math.min(
+          grid.cols - 1,
+          Math.floor((Math.max(a.x, b.x) + margin - grid.originM.x) / grid.cellM),
+        );
+        const r0 = Math.max(
+          0,
+          Math.ceil((Math.min(a.y, b.y) - margin - grid.originM.y) / grid.cellM),
+        );
+        const r1 = Math.min(
+          grid.rows - 1,
+          Math.floor((Math.max(a.y, b.y) + margin - grid.originM.y) / grid.cellM),
+        );
+        for (let row = r0; row <= r1; row++)
+          for (let col = c0; col <= c1; col++) {
+            const cell = row * grid.cols + col;
+            const dx = grid.originM.x + col * grid.cellM - a.x,
+              dy = grid.originM.y + row * grid.cellM - a.y;
+            const u = dx * ux + dy * uy,
+              v = ux * dy - uy * dx;
+            const t = Math.max(0, Math.min(length, u));
+            const d = Math.hypot(u - t, v);
+            if (seen[cell] !== i) {
+              seen[cell] = i;
+              touched.push(cell);
+            } else if (d >= away[cell]!) continue;
+            away[cell] = d;
+            along[cell] = start + t;
+            side[cell] = v;
+            // Past a raised abutment the ground lies on the approach's plane a cell on.
+            past[cell] =
+              first && u < 0 && held[road.from]
+                ? -u - (raised.has(road.from) ? grid.cellM : 0)
+                : last && u > length && held[road.to]
+                  ? u - length - (raised.has(road.to) ? grid.cellM : 0)
+                  : 0;
+          }
+        start += length;
+      }
+      const at = (s: number, values: (k: number) => number) => {
+        const x = Math.max(0, Math.min(1, s / lengthM)) * (vertices.length - 1);
+        const k = Math.min(vertices.length - 2, Math.floor(x));
+        return values(k) + (values(k + 1) - values(k)) * (x - k);
+      };
+      for (const cell of touched) {
+        const beyond = away[cell]! - half;
+        // Past an end the road holds, the ground eases back soon.
+        const w =
+          (shoulderM > 0 ? ease((beyond - full) / shoulderM) : beyond <= full ? 1 : 0) *
+          ease(past[cell]! / grading.endM);
+        if (!(w > 0)) continue;
+        outside[cell] = Math.min(outside[cell]!, Math.max(0, beyond - full, past[cell]!));
+        const s = along[cell]!;
+        const target = at(s, (k) => profile[vertices[k]!]!) + at(s, (k) => cross[k]!) * side[cell]!;
+        const k = w / (1 + Math.max(0, beyond)) ** 2;
+        weights[cell]! += k;
+        targets[cell]! += k * target;
+        most[cell] = Math.max(most[cell]!, w);
+      }
+    });
+    const graded = raw.slice();
+    for (let cell = 0; cell < cells; cell++) {
+      const w = most[cell]!;
       if (!(w > 0)) continue;
-      outside[cell] = Math.min(outside[cell]!, Math.max(0, beyond - full, past[cell]!));
-      const s = along[cell]!;
-      const target = at(s, (k) => profile[vertices[k]!]!) + at(s, (k) => cross[k]!) * side[cell]!;
-      const k = w / (1 + Math.max(0, beyond)) ** 2;
-      weights[cell]! += k;
-      targets[cell]! += k * target;
-      most[cell] = Math.max(most[cell]!, w);
+      const change = targets[cell]! / weights[cell]! - grid.baseM - raw[cell]!;
+      const bound = outside[cell]!
+        ? Math.max(w * grading.shoulderDropM, Math.abs(change) - grading.bankSlope * outside[cell]!)
+        : Infinity;
+      graded[cell] = raw[cell]! + Math.max(-bound, Math.min(bound, w * change));
     }
-  });
-  const graded = raw.slice();
-  for (let cell = 0; cell < cells; cell++) {
-    const w = most[cell]!;
-    if (!(w > 0)) continue;
-    const change = targets[cell]! / weights[cell]! - grid.baseM - raw[cell]!;
-    const bound = outside[cell]!
-      ? Math.max(w * grading.shoulderDropM, Math.abs(change) - grading.bankSlope * outside[cell]!)
-      : Infinity;
-    graded[cell] = raw[cell]! + Math.max(-bound, Math.min(bound, w * change));
-  }
-  return graded;
+    return graded;
+  };
+  return {
+    city: gradeNodes(grid, raw, grading.shoulderM),
+    insets: (grid.insets ?? []).map((inset, k) =>
+      gradeNodes(
+        { ...inset, baseM: grid.baseM },
+        insetRaw[k]!,
+        grading.insetShoulderM,
+        grading.insetFullM,
+      ),
+    ),
+  };
 }
 
 /**

@@ -1,3 +1,6 @@
+import { pointInPolygon } from '../../geo/polyline';
+import type { Vec2 } from '../../geo/vec2';
+import type { City, TerrainInset } from '../../schema';
 import { refit, type Cloud } from './classify';
 
 // TASK-581: the LiDAR ground as a grid of heights at nodes, drawn as the app draws its terrain
@@ -296,4 +299,107 @@ export function fitTo(
     for (let k = 0; k < n; k++) p[k] = r[k]! + beta * p[k]!;
   }
   return Float64Array.from(x, (v, k) => (active[k] ? v : NaN));
+}
+
+/** The city's terrain grid as node heights in metres (its Int16 decimetres about `baseM`). */
+export function cityNodeGrid(terrain: NonNullable<City['terrain']>): NodeGrid {
+  const binary = atob(terrain.heights);
+  const z = new Float64Array(terrain.cols * terrain.rows);
+  for (let i = 0; i < z.length; i++) {
+    const value = binary.charCodeAt(2 * i) | (binary.charCodeAt(2 * i + 1) << 8);
+    z[i] = terrain.baseM + ((value << 16) >> 16) / 10;
+  }
+  return {
+    x0: terrain.originM.x,
+    y0: terrain.originM.y,
+    cellM: terrain.cellM,
+    cols: terrain.cols,
+    rows: terrain.rows,
+    z,
+  };
+}
+
+export const insetSettings = {
+  cellM: 2,
+  /** The band outside a surveyed area over which its ground eases into the city's. */
+  bandM: 30,
+};
+
+/** The rectangle of whole city cells, within the city grid, that holds `ring` and the band around
+ * it: [x0, y0, x1, y1], on the grid's lines. */
+export function insetBox(
+  terrain: NonNullable<City['terrain']>,
+  ring: readonly Vec2[],
+  bandM = insetSettings.bandM,
+): [number, number, number, number] {
+  const { originM, cellM, cols, rows } = terrain;
+  const xs = ring.map((p) => p.x),
+    ys = ring.map((p) => p.y);
+  const line = (v: number, origin: number, last: number, up: boolean) =>
+    origin +
+    Math.max(0, Math.min(last, (up ? Math.ceil : Math.floor)((v - origin) / cellM))) * cellM;
+  return [
+    line(Math.min(...xs) - bandM, originM.x, cols - 1, false),
+    line(Math.min(...ys) - bandM, originM.y, rows - 1, false),
+    line(Math.max(...xs) + bandM, originM.x, cols - 1, true),
+    line(Math.max(...ys) + bandM, originM.y, rows - 1, true),
+  ];
+}
+
+/** The distance from p to a closed ring's outline; 0 inside it. */
+function outside(ring: readonly Vec2[], p: Vec2) {
+  if (pointInPolygon(p, ring as Vec2[])) return 0;
+  let best = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const a = ring[i - 1]!,
+      b = ring[i]!;
+    const dx = b.x - a.x,
+      dy = b.y - a.y;
+    const t = Math.max(
+      0,
+      Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+    );
+    best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+  }
+  return best;
+}
+
+/** TASK-581: a surveyed area's ground as an inset of the city's terrain grid over `insetBox`, at
+ * `insetSettings.cellM` on the grid's lattice: the ground inside `ring`, easing over the band to the
+ * city's terrain (smoothstep on the distance from the ring), which it meets at the inset's edges.
+ * `source` is the survey's key in `City.sources`. */
+export function terrainInset(
+  terrain: NonNullable<City['terrain']>,
+  ground: NodeGrid,
+  ring: readonly Vec2[],
+  source: string,
+  settings: typeof insetSettings = insetSettings,
+): TerrainInset {
+  const [x0, y0, x1, y1] = insetBox(terrain, ring, settings.bandM);
+  const city = cityNodeGrid(terrain);
+  const cols = Math.round((x1 - x0) / settings.cellM) + 1,
+    rows = Math.round((y1 - y0) / settings.cellM) + 1;
+  const bytes = new Uint8Array(cols * rows * 2);
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++) {
+      const p = { x: x0 + c * settings.cellM, y: y0 + r * settings.cellM };
+      const u = Math.min(1, outside(ring, p) / settings.bandM);
+      const w = 1 - u * u * (3 - 2 * u);
+      const here = nodeSurfaceAt(city, p.x, p.y);
+      const z = here + w * (nodeSurfaceAt(ground, p.x, p.y) - here);
+      const value = Math.max(-32768, Math.min(32767, Math.round((z - terrain.baseM) * 10)));
+      bytes[2 * (r * cols + c)] = value & 0xff;
+      bytes[2 * (r * cols + c) + 1] = (value >> 8) & 0xff;
+    }
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000)
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return {
+    source,
+    originM: { x: x0, y: y0 },
+    cellM: settings.cellM,
+    cols,
+    rows,
+    heights: btoa(binary),
+  };
 }
