@@ -40,6 +40,7 @@ import { MinHeap } from '../routing/heap';
 import { footbridgeSize, isFootbridge } from './footbridges';
 import { createTerrain, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
+import { barriersOf } from './water-barriers';
 import { terrainWater, waterLevels } from './water';
 
 const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
@@ -155,7 +156,15 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
   );
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
-  const spans = source.terrain ? bridgeSpans(city, terrain, roads, nodes) : undefined;
+  const spans = source.terrain
+    ? bridgeSpans(
+        city,
+        terrain,
+        roads,
+        nodes,
+        barriersOf(features).flatMap((b) => b.pieces),
+      )
+    : undefined;
   const clearance = profileBridges(city, features, water, roads, nodes, walks, spans);
   const bankPaths = profileBankPaths(city, source, water, roads, walks, spans);
   const dipped = new Set(bankPaths.dipped);
@@ -833,11 +842,50 @@ function spanLevels(
  * terrain grid under a bridge at grade with its approaches, which keeps its heights. */
 export const gorgeDepthM = 2;
 
+/** Owner 2026-12-21: a footbridge with most of its length within this of a weir, dam or lock
+ * gate line, running along it, is that barrier's walkway (`bridgeSpans`). */
+export const overBarrierM = 8;
+
+/** Whether most of footbridge `l` runs along one of `lines` (within `overBarrierM`, within 30
+ * degrees of it). */
+function alongBarrier(l: CWalkLink, lines: readonly (readonly Vec2[])[]) {
+  const box = boxOf(l.line);
+  const near = lines.filter((line) => {
+    const b = boxOf(line);
+    return (
+      b.minX - overBarrierM <= box.maxX &&
+      box.minX <= b.maxX + overBarrierM &&
+      b.minY - overBarrierM <= box.maxY &&
+      box.minY <= b.maxY + overBarrierM
+    );
+  });
+  if (!near.length || !(l.lengthM > 0)) return false;
+  const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+  let on = 0;
+  for (let i = 0; i <= count; i++) {
+    const s = (i * l.lengthM) / count;
+    const p = pointAtDistance(l.line, l.cumulative, s),
+      heading = headingAtDistance(l.line, l.cumulative, s);
+    if (
+      near.some((line) => {
+        const n = nearestOnPolyline(line, p);
+        return (
+          n.away <= overBarrierM &&
+          Math.abs(Math.sin(heading - Math.atan2(n.direction.y, n.direction.x))) < 0.5
+        );
+      })
+    )
+      on++;
+  }
+  return on * 2 > count + 1;
+}
+
 export function bridgeSpans(
   city: CompiledCity,
   terrain: Terrain,
   roadHeights: RoadHeight[],
   nodeHeights: number[],
+  barrierLines: readonly (readonly Vec2[])[] = [],
 ): BridgeSpans {
   const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
   const lengthOf = (r: CRoad) => r.stations.at(-1)! - r.stations[0]!;
@@ -985,6 +1033,40 @@ export function bridgeSpans(
   // The footbridges, alike: abutments on the ground, or abreast of a road bridge.
   const links = city.walk.links.filter((l) => l.kind !== 'steps' && isFootbridge(city, l));
   const walkLevel = walkLevels(city);
+  const gradeOf = (l: CWalkLink): RoadProfile => ({
+    lengthM: l.lengthM,
+    fromM: walkLevel[l.from]! * 5,
+    toM: walkLevel[l.to]! * 5,
+    deckM: l.layer * 5,
+  });
+  // Owner 2026-12-21: a footbridge along a weir, dam or lock gate is one level deck over all its
+  // bays, as high as its grade profile reaches over the ground anywhere along it (a pier, a
+  // bank), not rising and sagging with the piers and the water under it. Its raised nodes are
+  // held there, its line runs level between them and it keeps its whole profile.
+  const along = barrierLines.length ? links.filter((l) => alongBarrier(l, barrierLines)) : [];
+  const levelNodes = new Map<number, number>();
+  if (along.length) {
+    const group = new UnionFind(city.walk.links.length);
+    const first = new Map<number, number>();
+    for (const l of along)
+      for (const n of [l.from, l.to]) {
+        const other = first.get(n);
+        if (other === undefined) first.set(n, l.idx);
+        else group.join(other, l.idx);
+      }
+    const top = new Map<number, number>();
+    for (const l of along) {
+      const g = group.find(l.idx);
+      for (const s of samples(l.lengthM)) {
+        const h = ground(pointAtDistance(l.line, l.cumulative, s)) + profileHeightAt(gradeOf(l), s);
+        top.set(g, Math.max(top.get(g) ?? -Infinity, h));
+      }
+    }
+    for (const l of along)
+      for (const n of [l.from, l.to])
+        if (walkLevel[n]! >= 1) levelNodes.set(n, top.get(group.find(l.idx))!);
+  }
+  const levelled = new Set(along.map((l) => l.idx));
   const widest = city.walk.nodes.map(() => 0);
   for (const l of links) for (const n of [l.from, l.to]) widest[n] = Math.max(widest[n]!, l.widthM);
   const walkPins = new Map<number, number>();
@@ -992,6 +1074,11 @@ export function bridgeSpans(
   for (const l of links)
     for (const n of [l.from, l.to]) {
       if (walkPins.has(n)) continue;
+      const held = levelNodes.get(n);
+      if (held !== undefined) {
+        walkPins.set(n, held - walkLevel[n]! * 5);
+        continue;
+      }
       const p = city.walk.nodes[n]!.pos;
       const b = beside(p, widest[n]!);
       if (b) {
@@ -1008,12 +1095,6 @@ export function bridgeSpans(
   const walks: BridgeSpans['walks'] = city.walk.links.map(() => undefined);
   // A footbridge's share of its profile: that of the road bridges it runs abreast of, or its own.
   const linkShare = new Map<number, number>();
-  const gradeOf = (l: CWalkLink): RoadProfile => ({
-    lengthM: l.lengthM,
-    fromM: walkLevel[l.from]! * 5,
-    toM: walkLevel[l.to]! * 5,
-    deckM: l.layer * 5,
-  });
   // A structure joins through its raised walk nodes; it spans where it runs abreast of a road
   // bridge that does, or over a gorge of its own.
   const walkGroup = new UnionFind(city.walk.links.length);
@@ -1054,7 +1135,9 @@ export function bridgeSpans(
     walks[l.idx] = span;
     linkShare.set(
       l.idx,
-      share ?? lacking(l.lengthM, (s) => profileHeightAt(gradeOf(l), s), span, at),
+      levelled.has(l.idx)
+        ? 1
+        : (share ?? lacking(l.lengthM, (s) => profileHeightAt(gradeOf(l), s), span, at)),
     );
     for (const n of [l.from, l.to]) {
       if (walkLevel[n]! < 1 && !onRoad.has(n)) continue;
@@ -1065,6 +1148,7 @@ export function bridgeSpans(
     walkSpans.set(
       l.idx,
       share !== undefined ||
+        levelled.has(l.idx) ||
         onRoad.has(l.from) ||
         onRoad.has(l.to) ||
         depthUnder(l.lengthM, span, at) >= gorgeDepthM,
@@ -1087,6 +1171,7 @@ export function bridgeSpans(
       nodeShare.set(n, Math.min(nodeShare.get(n) ?? 1, share));
     }
   }
+  for (const n of levelNodes.keys()) if (nodeShare.has(n)) nodeShare.set(n, 1);
   const walkProfiles: BridgeSpans['walkProfiles'] = city.walk.links.map(() => undefined);
   for (const [i, share] of linkShare) {
     const l = city.walk.links[i]!,

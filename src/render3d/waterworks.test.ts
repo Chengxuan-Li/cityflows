@@ -603,3 +603,52 @@ describe('the review of 2026-12-21', () => {
     );
   });
 });
+
+test('a weir tints the water dark above it and pale below it, fading back within 18 m', () => {
+  const features = [
+    river(),
+    flowing,
+    line('weir', [
+      { x: 100, y: 3 },
+      { x: 100, y: 37 },
+    ]),
+  ];
+  const water = buildWater({}, features, mapPalettes.light);
+  const level = waterLevelAt(water.levels, 50, 20)!;
+  const tint = part(water, 'works tint')!;
+  expect(tint.material).toMatchObject({ transparent: true, depthWrite: false });
+  const spots = positions(tint.geometry);
+  const colour = tint.geometry.getAttribute('color');
+  expect(spots.every((v) => Math.abs(v.h - level - 0.1) < 1e-5)).toBe(true);
+  expect(Math.min(...spots.map((v) => v.x))).toBeGreaterThan(100 - 2.05 - 18 - 1e-4);
+  expect(Math.max(...spots.map((v) => v.x))).toBeLessThan(100 + 18.05 + 1e-4);
+  // Above the line darker than below, and none at the bands' outer edges.
+  const lightness = (i: number) => colour.getX(i) + colour.getY(i) + colour.getZ(i);
+  const above = spots.flatMap((v, i) => (v.x < 99 ? [lightness(i)] : []));
+  const below = spots.flatMap((v, i) => (v.x > 101 ? [lightness(i)] : []));
+  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+  expect(mean(above)).toBeLessThan(mean(below));
+  spots.forEach((v, i) => {
+    if (v.x > 118.5 || v.x < 100 - 20.5) expect(colour.getW(i)).toBeCloseTo(0, 5);
+  });
+});
+
+test('the submerged parts of a weir are kept to show through the water, each with its level', () => {
+  const features = [
+    river(),
+    flowing,
+    line('weir', [
+      { x: 100, y: 3 },
+      { x: 100, y: 37 },
+    ]),
+  ];
+  const water = buildWater({}, features, mapPalettes.light);
+  const level = waterLevelAt(water.levels, 50, 20)!;
+  const under = part(water, 'works submerged')!;
+  const levels = under.geometry.getAttribute('level');
+  const spots = positions(under.geometry);
+  expect(spots.length).toBeGreaterThan(0);
+  for (let i = 0; i < levels.count; i++) expect(levels.getX(i)).toBeCloseTo(level, 5);
+  expect(Math.min(...spots.map((v) => v.h))).toBeCloseTo(level - worksSize.BED_M, 5);
+  expect(under.material).toMatchObject({ transparent: true, depthWrite: false });
+});

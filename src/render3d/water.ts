@@ -58,6 +58,7 @@ import {
   barriersOf,
   barrierStations,
   signedDistance,
+  WINDOW_M,
   woodDam,
   type BarrierStation,
 } from './water-barriers';
@@ -1695,16 +1696,61 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   }
   if (!segments.length) segmentIndex.add(0, 0, 0, 0);
   segmentIndex.finish();
-  /** The nearest course of body `b` to `p` and the station `p` projects to there. */
-  const nearest = (b: number, p: Vec2) => {
+  // Each weir's and dam's courses (those crossing it), and how far its line reaches.
+  const governing = barriers.flatMap((barrier) => {
+    if (barrier.kind === 'lock_gate') return [];
+    const crossing = new Set<number>();
+    courses.forEach((c, k) => {
+      if (c.barriers.some((st) => st.barrier === barrier)) crossing.add(k);
+    });
+    if (!crossing.size) return [];
+    const line = barrier.pieces.flat();
+    const box = boxOf(line);
+    return [{ line, crossing, box }];
+  });
+  /** The courses a point near a weir or dam may take its level from: a point within `WINDOW_M`
+   * either side of its line takes it from a course crossing it, not from a nearer one beside it
+   * (Griesheim's boat lock, between its weir's southern bay and the bank). Undefined: any. */
+  const allowedAt = (p: Vec2) => {
+    let allowed: Set<number> | undefined;
+    for (const g of governing) {
+      if (
+        p.x < g.box.minX - WINDOW_M ||
+        p.x > g.box.maxX + WINDOW_M ||
+        p.y < g.box.minY - WINDOW_M ||
+        p.y > g.box.maxY + WINDOW_M
+      )
+        continue;
+      const d = signedDistance(g.line, p);
+      if (d === undefined || Math.abs(d) > WINDOW_M) continue;
+      allowed ??= new Set();
+      for (const k of g.crossing) allowed.add(k);
+    }
+    return allowed;
+  };
+  /** The nearest course of body `b` to `p` and the station `p` projects to there; `governed`, among
+   * the courses crossing a weir or dam near `p` (`allowedAt`): the drawn water, not the shores
+   * that set the courses' levels. */
+  const nearest = (b: number, p: Vec2, governed = false) => {
     let best: { course: number; s: number } | undefined,
       distance = Infinity;
+    const allowed = governed && governing.length ? allowedAt(p) : undefined;
+    const inBody = (k: number) => !!segments[k] && courses[segments[k].course]!.bodies.has(b);
+    const own =
+      allowed &&
+      segmentIndex.neighbors(
+        p.x,
+        p.y,
+        1,
+        Infinity,
+        (k) => inBody(k) && allowed.has(segments[k]!.course),
+      ).length > 0;
     for (const k of segmentIndex.neighbors(
       p.x,
       p.y,
       12,
       Infinity,
-      (k) => !!segments[k] && courses[segments[k].course]!.bodies.has(b),
+      (k) => inBody(k) && (!own || allowed!.has(segments[k]!.course)),
     )) {
       const { course, i } = segments[k]!;
       const c = courses[course]!;
@@ -1727,6 +1773,10 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
   const sided = (c: number, s: number, p: Vec2) => {
     for (const b of courses[c]!.barriers) {
       if (s < b.s - b.up || s > b.s + b.down) continue;
+      // A barrier at the course's end (a lock's gate) has no water below it on this course: what
+      // lies past the end is beside it, and takes the water above it; at its start, below it.
+      if (b.down <= 0 && s >= b.s) return b.s - 1e-6;
+      if (b.up <= 0 && s < b.s) return b.s;
       const d = b.side(p);
       if (d === undefined || Math.abs(d) > Math.max(b.up, b.down)) continue;
       if (d < 0 && s >= b.s) return b.s - 1e-6;
@@ -1900,7 +1950,7 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
     if (body.still) return { level: body.level };
     const pool = body.pools.find((pool) => pool.inside(p));
     if (pool) return { level: pool.level };
-    const near = nearest(b, p);
+    const near = nearest(b, p, true);
     if (!near) return { level: body.level };
     const s = sided(near.course, near.s, p);
     return { level: knotLevel(courses[near.course]!.knots, s), course: near.course, s };
