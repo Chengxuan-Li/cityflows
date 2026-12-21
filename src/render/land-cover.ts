@@ -869,9 +869,6 @@ export function equatorAxis(ring: readonly Vec2[]): number {
   return Math.min(axis, Math.PI - axis) <= Math.PI / 6 + 1e-9 ? axis : 0;
 }
 
-/** How far in from its outline a solar area's first row of tables stands, m: a park's fence keeps
- * its distance, a mapped array is its panels' own outline. */
-export const solarInsetM: Record<string, number> = { solar: 4, 'solar:array': 0.5 };
 const TURN = 2 * Math.PI;
 const PHASE_STEP_M = 0.1;
 /** Where a solar area's rows start across its axis (m, within its pattern's period), from the
@@ -880,17 +877,25 @@ export const solarPhase = (axis: number) => Math.floor(axis / TURN + 0.01) * PHA
 
 /** The axis a land cover area's pattern and plants follow: `coverAxis` for most kinds. Ground solar
  * takes `equatorAxis`, plus whole turns that carry where its rows start (`solarPhase`, read by the
- * 3D ground's pattern and the tables): its first band lies its inset in from the outline's edge,
- * so a mapped array's one or two rows fall on its panels, not across its outline. The turns leave
- * every rotation as it was. */
+ * 3D ground's pattern and the tables): its bands are centred across the outline, as many whole
+ * ones as fit, so a mapped array's one or two rows fall on its panels rather than a band cut by
+ * its outline with no table on it. The turns leave every rotation as it was. */
 export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
   const ring = feature.rings[0]!;
   if (!feature.sub?.startsWith('solar')) return coverAxis(ring);
   const axis = equatorAxis(ring);
   const period = landCoverTypes[feature.sub]?.periodM ?? 9;
-  let vMin = Infinity;
-  for (const p of ring) vMin = Math.min(vMin, -Math.sin(axis) * p.x + Math.cos(axis) * p.y);
-  const start = vMin + (solarInsetM[feature.sub] ?? 0);
+  // The pattern's band: 40% of the period (render3d/land-cover.ts).
+  const band = 0.4 * period;
+  let vMin = Infinity,
+    vMax = -Infinity;
+  for (const p of ring) {
+    const v = -Math.sin(axis) * p.x + Math.cos(axis) * p.y;
+    vMin = Math.min(vMin, v);
+    vMax = Math.max(vMax, v);
+  }
+  const spare = vMax - vMin - band;
+  const start = vMin + (spare < 0 ? spare : spare % period) / 2;
   const steps = Math.round(period / PHASE_STEP_M);
   const turns =
     ((Math.round((((start % period) + period) % period) / PHASE_STEP_M) % steps) + steps) % steps;

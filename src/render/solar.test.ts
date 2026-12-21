@@ -40,34 +40,28 @@ test('solar rows face the equator: east-west, or along a long axis within 30° o
   expect(solarPhase(turned)).toBeLessThan(SOLAR_PITCH_M);
 });
 
-test('a park’s tables stand on the pattern’s bands, inside its inset and off obstacles', () => {
+test('a park’s tables stand on the pattern’s bands, inside it and off obstacles', () => {
   const ring = rect(0, 100, 60, 3, 2);
   const tables = solarTables([area('solar', ring)], () => true, 1);
-  expect(tables.count).toBeGreaterThan(8);
+  // The bands centred across the park (y 2 to 62): 3.2 to 6.8, ..., 57.2 to 60.8; seven rows of
+  // tables from x = 3 (the outline) to 20.6, 21.2 to 41.2, ..., 83 to 103.
+  expect(solarPhase(coverAxisOf({ sub: 'solar', rings: [ring] }))).toBeCloseTo(3.2, 9);
+  expect(tables.count).toBe(7 * 5);
   for (let i = 0; i < tables.count; i++) {
     const x = tables.x[i]!,
       y = tables.y[i]!,
       half = tables.lengthM[i]! / 2;
-    // On a band: its middle a little under a fifth of the pitch into it, the first band 4 m in
-    // from the park's northern edge (y = 2).
-    const f = ((((y - 6) / SOLAR_PITCH_M) % 1) + 1) % 1;
+    // On a band: its middle a little under a fifth of the pitch into it.
+    const f = ((((y - 3.2) / SOLAR_PITCH_M) % 1) + 1) % 1;
     expect(f * SOLAR_PITCH_M).toBeCloseTo(SOLAR_DEPTH_M / 2, 6);
     expect(tables.lengthM[i]).toBeGreaterThanOrEqual(SOLAR_SHORTEST_M - 1e-6);
     expect(tables.lengthM[i]).toBeLessThanOrEqual(20 + 1e-6);
-    // Its corners 4 m inside the park.
-    for (const [dx, dy] of [
-      [-half, -SOLAR_DEPTH_M / 2],
-      [half, -SOLAR_DEPTH_M / 2],
-      [-half, SOLAR_DEPTH_M / 2],
-      [half, SOLAR_DEPTH_M / 2],
-    ])
-      for (const [ox, oy] of [
-        [-4, 0],
-        [4, 0],
-        [0, -4],
-        [0, 4],
-      ])
-        expect(pointInPolygon({ x: x + dx! + ox!, y: y + dy! + oy! }, ring)).toBe(true);
+    // Wholly in the park.
+    expect(x - half).toBeGreaterThanOrEqual(3 - 1e-6);
+    expect(x + half).toBeLessThanOrEqual(103 + 1e-6);
+    expect(y - SOLAR_DEPTH_M / 2).toBeGreaterThanOrEqual(2);
+    expect(y + SOLAR_DEPTH_M / 2).toBeLessThanOrEqual(62);
+    expect(pointInPolygon({ x, y }, ring)).toBe(true);
     expect(tables.facing[i]).toBe(1);
   }
   // A track 6 m wide across the park at x = 50: no table reaches it.
@@ -86,12 +80,17 @@ test('a park’s tables stand on the pattern’s bands, inside its inset and off
   ).toBe(0);
 });
 
-test('a mapped array fills to half a metre of its outline', () => {
+test('a mapped array’s rows are centred across it', () => {
   const ring = rect(0, 41.2, 21, 0, -1);
   const tables = solarTables([area('solar:array', ring)], () => true, 1);
-  // Its rows start half a metre in: bands at -0.5 to 3.1 and 8.5 to 12.1 (17.5 to 21.1 would
-  // reach past 19.5).
-  expect(solarPhase(coverAxisOf({ sub: 'solar:array', rings: [ring] }))).toBeCloseTo(8.5, 9);
-  expect([...new Set([...tables.y].map((y) => Math.round(y * 10) / 10))]).toEqual([1.3, 10.3]);
+  // 21 m deep: two bands, 3.2 to 6.8 and 12.2 to 15.8, the 4.2 m to spare at either side; two
+  // tables along each.
+  expect(solarPhase(coverAxisOf({ sub: 'solar:array', rings: [ring] }))).toBeCloseTo(3.2, 9);
+  expect([...new Set([...tables.y].map((y) => Math.round(y * 10) / 10))]).toEqual([5, 14]);
   expect(tables.count).toBe(4);
+  // One row's depth or less: one band in its middle, reaching over a little.
+  const thin = rect(0, 30, 3, 0, 0);
+  const one = solarTables([area('solar:array', thin)], () => true, 1);
+  expect(one.count).toBe(2);
+  for (const y of one.y) expect(y).toBeCloseTo(1.5, 1);
 });
