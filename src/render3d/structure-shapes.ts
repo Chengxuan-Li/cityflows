@@ -7,6 +7,7 @@ import {
   Float32BufferAttribute,
   LatheGeometry,
   Quaternion,
+  RingGeometry,
   Vector2,
   Vector3,
 } from 'three';
@@ -77,9 +78,31 @@ function painted(g: BufferGeometry, colour: number): BufferGeometry {
   return flat;
 }
 
-/** A frustum from `y0` (radius `r0`) to `y1` (radius `r1`). */
-const frustum = (r0: number, r1: number, y0: number, y1: number, sides: number, colour: number) =>
-  painted(new CylinderGeometry(r1, r0, y1 - y0, sides).translate(0, (y0 + y1) / 2, 0), colour);
+/** A frustum from `y0` (radius `r0`) to `y1` (radius `r1`), without its ends if `open`. */
+const frustum = (
+  r0: number,
+  r1: number,
+  y0: number,
+  y1: number,
+  sides: number,
+  colour: number,
+  open = false,
+) =>
+  painted(
+    new CylinderGeometry(r1, r0, y1 - y0, sides, 1, open).translate(0, (y0 + y1) / 2, 0),
+    colour,
+  );
+/** A flat ring at `y` from radius `r0` to `r1`, facing up (or down, if `down`). */
+const annulus = (r0: number, r1: number, y: number, sides: number, colour: number, down = false) =>
+  painted(
+    new RingGeometry(r0, r1, sides).rotateX(down ? Math.PI / 2 : -Math.PI / 2).translate(0, y, 0),
+    colour,
+  );
+/** An open top's inside: a wall of radius `r` facing in, from `y1` down to `y0`, and a floor. */
+const flue = (r: number, y0: number, y1: number, sides: number, colour: number) => [
+  painted(new LatheGeometry([new Vector2(r, y1), new Vector2(r, y0)], sides), colour),
+  annulus(0, r, y0, sides, colour),
+];
 const box = (w: number, h: number, d: number, x: number, y: number, z: number, colour: number) =>
   painted(new BoxGeometry(w, h, d).translate(x, y + h / 2, z), colour);
 /** A square rod `size` thick from `a` to `b`. */
@@ -109,7 +132,7 @@ const chimneyR = (y: number) => 0.5 - 0.19 * y;
 function chimney(marked: boolean) {
   const parts: BufferGeometry[] = [];
   const band = (y0: number, y1: number, colour: number) =>
-    parts.push(frustum(chimneyR(y0), chimneyR(y1), y0, y1, 16, colour));
+    parts.push(frustum(chimneyR(y0), chimneyR(y1), y0, y1, 16, colour, true));
   const top = 0.96;
   if (marked) {
     // The aviation marking: red and white bands over its top third.
@@ -122,10 +145,17 @@ function chimney(marked: boolean) {
       );
   } else band(0, top, colours.concrete);
   band(top, 1, colours.soot);
-  // The lip, 4 % wider.
+  // The collar, 4 % wider, with its ledges.
+  const collar = [chimneyR(0.95) * 1.04, chimneyR(0.975) * 1.04];
   parts.push(
-    frustum(chimneyR(0.95) * 1.04, chimneyR(0.975) * 1.04, 0.95, 0.975, 16, colours.concrete),
+    frustum(collar[0]!, collar[1]!, 0.95, 0.975, 16, colours.concrete, true),
+    annulus(chimneyR(0.975), collar[1]!, 0.975, 16, colours.concrete),
+    annulus(chimneyR(0.95), collar[0]!, 0.95, 16, colours.concrete, true),
   );
+  // The open top: a rim a tenth of the top's diameter thick, and the dark flue inside.
+  const r = chimneyR(1),
+    inner = r - 0.2 * r;
+  parts.push(annulus(inner, r, 1, 16, 0x5e5a55), ...flue(inner, 0.9, 1, 16, 0x050505));
   return merged(parts);
 }
 
@@ -293,13 +323,22 @@ function coolingTower() {
     const f = 1 - 0.14 * p.getY(i) ** 2;
     c.setXYZ(i, c.getX(i) * f, c.getY(i) * f, c.getZ(i) * f);
   }
-  // The profile run downward turns the faces inward.
-  const inner = painted(new LatheGeometry(profile(0.006).reverse(), 32), 0x55524d);
-  const rim = painted(
-    new CylinderGeometry(0.336, 0.336, 0.006, 32, 1, true).translate(0, 0.997, 0),
-    0xb3afa5,
-  );
-  return merged([outer, inner, rim]);
+  // The ring beam that stiffens the top: 3 % of the base's diameter wide (3 m on a 100 m tower),
+  // standing out a little past the shell, a step lighter; the inner wall below it, the profile run
+  // downward to face in, darker.
+  const top = profile(0)[rings]!.x,
+    wall = 0.03,
+    out = top + 0.25 * wall,
+    beamY = 1 - 0.02,
+    beam = 0xd8d4ca;
+  const inner = painted(new LatheGeometry(profile(wall).reverse(), 32), 0x55524d);
+  return merged([
+    outer,
+    inner,
+    annulus(top - wall, out, 1, 32, beam),
+    frustum(out, out, beamY, 1, 32, beam, true),
+    annulus(top, out, beamY, 32, beam, true),
+  ]);
 }
 
 function craneTower() {
