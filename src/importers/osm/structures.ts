@@ -306,11 +306,28 @@ export function importStructures(
     }
   }
   if (partKinds.size)
-    for (const { feature } of buildings)
-      for (const part of feature.parts ?? []) {
+    for (const { feature } of buildings) {
+      const parts = feature.parts ?? [];
+      for (const part of parts) {
         const sub = partKinds.get(key(part.rings[0]!));
         if (sub) part.sub = sub;
       }
+      // An untagged round part round or inside a tower's or chimney's part of the same building
+      // (the Feldberg tower's glazed section round its shaft) is that structure's too.
+      for (const tower of parts) {
+        if (tower.sub !== 'structure_tower' && tower.sub !== 'structure_chimney') continue;
+        const ring = tower.rings[0]!;
+        const centre = polygonCenter(ring);
+        for (const part of parts) {
+          if (part === tower || (part.sub && part.sub !== 'yes')) continue;
+          const other = part.rings[0]!;
+          if (other.length < 6 || roundness(other) < roundMin) continue;
+          const at = polygonCenter(other);
+          if ((centre && pointInPolygon(centre, other)) || (at && pointInPolygon(at, ring)))
+            part.sub = tower.sub;
+        }
+      }
+    }
   // R6: the nodes.
   const nodes = data.node.filter((node) => structureKind(node.tag));
   if (nodes.length) {
