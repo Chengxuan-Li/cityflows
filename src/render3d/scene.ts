@@ -316,9 +316,12 @@ export class Scene3D {
   private street: ReturnType<typeof buildStreet> | undefined;
   /** Allotment sheds and hedges (allotments.ts), shown with the buildings. */
   private allotments: AllotmentMeshes | undefined;
-  /** Ground solar's panel tables near the target (solar.ts), shown with the buildings; whether
-   * they are ready to draw in the style they were last built in. */
-  private solar: { field: SolarField; style?: string; ready: boolean } | undefined;
+  /** Ground solar's panel tables near the target (solar.ts), shown with the buildings: placed the
+   * first time a preset draws them; whether they are ready to draw in the style they were last
+   * built in. */
+  private solar:
+    | { place: () => SolarField | undefined; field?: SolarField; style?: string; ready: boolean }
+    | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -821,16 +824,22 @@ export class Scene3D {
     );
     this.canvas.dataset.allotments = JSON.stringify(this.allotments.counts);
     this.content.add(this.allotments.group);
-    // Ground solar's panel tables (render/solar.ts), placed once; built near the target.
-    const tables = solarTables(
-      asMapped(source).context?.features ?? [],
-      (p, radius) => clear(p, radius),
-      (source.geo?.origin.lat ?? 1) < 0 ? -1 : 1,
-    );
-    this.solar = tables.count
-      ? { field: new SolarField(tables, (x, y) => terrain.groundAt(x, y)), ready: false }
+    // Ground solar's panel tables (render/solar.ts): placed once, when a preset first draws them
+    // (none on Low); built near the target.
+    const solarFeatures = asMapped(source).context?.features ?? [];
+    const south = (source.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+    this.solar = solarFeatures.some((f) => f.sub === 'solar' || f.sub === 'solar:array')
+      ? {
+          place: () => {
+            const tables = solarTables(solarFeatures, (p, radius) => clear(p, radius), south);
+            this.canvas.dataset.solarTables = String(tables.count);
+            return tables.count
+              ? new SolarField(tables, (x, y) => terrain.groundAt(x, y))
+              : undefined;
+          },
+          ready: false,
+        }
       : undefined;
-    this.canvas.dataset.solarTables = String(tables.count);
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1259,7 +1268,7 @@ export class Scene3D {
     put(this.allotments?.rounds, 'furniture');
     put(this.allotments?.tunnels, 'furniture');
     put(this.allotments?.hedges, 'tree');
-    put(this.solar?.field.group, 'furniture');
+    put(this.solar?.field?.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -1666,13 +1675,24 @@ export class Scene3D {
   }
 
   /** Ground solar's tables round the target (solar.ts), built again once it has moved a third of
-   * their reach; none on Low, nor while the camera is too far off for them to show. In a drawn
-   * style they show once its programs are compiled. Kept in snow: panels shed it. */
+   * their reach; none on Low. As the camera draws back past 1.5 times the reach, the ring of
+   * tables shrinks to nothing by 2.5 times, in tenths. In a drawn style they show once its
+   * programs are compiled. Kept in snow: panels shed it. */
   private updateSolar(visible: boolean) {
     const solar = this.solar;
     if (!solar) return;
-    const reach = solarReach[currentPreset(this.visual)];
-    const near = this.camera.position.distanceTo(this.controls.target) < 1.5 * reach;
+    const full = solarReach[currentPreset(this.visual)];
+    if (full && !solar.field) {
+      solar.field = solar.place();
+      if (!solar.field) {
+        this.solar = undefined;
+        return;
+      }
+    }
+    const field = solar.field;
+    if (!field) return;
+    const off = this.camera.position.distanceTo(this.controls.target) / Math.max(full, 1);
+    const reach = full * Math.min(1, Math.max(0, Math.round((2.5 - off) * 10) / 10));
     const style = this.styles.selected;
     const centre = { x: this.controls.target.x, y: this.controls.target.z };
     // A cached light map (terrain without traffic) is drawn again for the tables' shadows.
@@ -1680,24 +1700,22 @@ export class Scene3D {
       this.renderer.shadowMap.needsUpdate = true;
       this.invalidate();
     };
-    if (solar.field.update(centre, near ? reach : 0) || solar.style !== style) {
-      if (!solar.field.group.parent) this.scene.add(solar.field.group);
-      this.canvas.dataset.solar = String(solar.field.count);
+    if (field.update(centre, reach) || solar.style !== style) {
+      if (!field.group.parent) this.scene.add(field.group);
+      this.canvas.dataset.solar = String(field.count);
       changed();
       if (solar.style !== style) {
         solar.style = style;
         solar.ready = style === 'standard';
         if (style !== 'standard')
-          void this.styles
-            .prepare(solar.field.group, this.scene, style, this.styleParts())
-            .then(() => {
-              if (solar.style === style) solar.ready = true;
-              changed();
-            });
+          void this.styles.prepare(field.group, this.scene, style, this.styleParts()).then(() => {
+            if (solar.style === style) solar.ready = true;
+            changed();
+          });
       }
     }
-    if (solar.field.group.visible !== (visible && solar.ready)) {
-      solar.field.group.visible = visible && solar.ready;
+    if (field.group.visible !== (visible && solar.ready)) {
+      field.group.visible = visible && solar.ready;
       changed();
     }
   }
@@ -3570,7 +3588,7 @@ export class Scene3D {
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
     this.allotments = undefined;
-    this.solar?.field.dispose();
+    this.solar?.field?.dispose();
     this.solar = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
