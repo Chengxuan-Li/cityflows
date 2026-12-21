@@ -1,5 +1,6 @@
 import { Color, InstancedMesh, MeshBasicMaterial, type BufferGeometry, type Mesh } from 'three';
 import { focusSource, inFocus, ownsFeature, tileFocus } from '../../../render/focus';
+import { smoothFacadeNormals } from '../../../render3d/facade-normals';
 import { buildMapContext } from '../../../render3d/geometry';
 import { guessedRoofs } from '../../../render3d/guessed-roofs';
 import { roofRegion } from '../../../render3d/roof-finish';
@@ -118,6 +119,10 @@ export function roofsTile(ctx: LayerBuildContext, i: number, j: number) {
   );
   const origin = { x: focus.own!.minX, z: focus.own!.minY };
   const roofMesh = guessed.group.children[0] as Mesh | undefined;
+  // The Model style's building variant reads the facades' smoothed normals (style-pass.ts makes
+  // them as it first draws a building mesh, from float normals: the tile's are bytes), as the
+  // near 3D tiles carry theirs (D22).
+  if (roofMesh) smoothFacadeNormals(roofMesh.geometry);
   const instances = propInstances(props.group.children as InstancedMesh[], origin);
   const content: LayerTileContent = {
     ...(roofMesh && { meshes: { roofs: roofMesh.geometry } }),

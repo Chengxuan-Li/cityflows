@@ -37,6 +37,8 @@ import {
 interface TilePart {
   /** The empty object the host shows, hides and drops with the tile. */
   object: Group;
+  /** A street labels' tile (the host puts these in the look's overlay). */
+  street: boolean;
   /** Street lines by id, each with its candidates and samples. */
   lines: { id: number; candidates: LabelCandidate[]; samples: LabelLines }[];
   points: { candidate: LabelCandidate; area?: readonly Vec2[] }[];
@@ -63,8 +65,7 @@ class LabelHub {
 
   constructor(private readonly ctx: LayerViewContext) {
     this.labels.group.name = 'labels';
-    // Over the finished frame, as the app's (a drawn style's overlay).
-    this.labels.group.userData.overlay = true;
+    // In the scene until a street labels' tile shows where the host draws the overlay.
     ctx.scene.add(this.labels.group);
     this.labels.setColours(ctx.look.palette.label);
     // Test mode: what the labels hold and place, for the page's checks.
@@ -91,6 +92,10 @@ class LabelHub {
     );
     this.labels.setColours(look.palette.label);
     const shown = [...this.parts].filter((p) => p.object.parent && p.object.visible);
+    // The labels draw where the host puts the street labels' tiles: the look's overlay, over the
+    // finished frame, sharp (look.ts, view3d.ts `stage`).
+    const host = shown.find((p) => p.street)?.object.parent;
+    if (host && this.labels.group.parent !== host) host.add(this.labels.group);
     const key = shown.map((p) => p.object.id).join();
     if (key !== this.shownKey) {
       this.shownKey = key;
@@ -166,13 +171,17 @@ function hubFor(ctx: LayerViewContext) {
   return entry;
 }
 
-function labelView(ctx: LayerViewContext, part: (tile: LayerTile) => Omit<TilePart, 'object'>) {
+function labelView(
+  ctx: LayerViewContext,
+  street: boolean,
+  part: (tile: LayerTile) => Omit<TilePart, 'object' | 'street'>,
+) {
   const entry = hubFor(ctx);
   const view: LayerView = {
     objects(tile) {
       const object = new Group();
       object.name = `labels ${tile.layer} ${tile.key}`;
-      entry.hub.add({ object, ...part(tile) });
+      entry.hub.add({ object, street, ...part(tile) });
       return [object];
     },
     frame: (frame) => entry.hub.frame(frame),
@@ -190,7 +199,7 @@ export const streetLabelsView: LayerViewModule = {
   name: 'labels',
   grid: 'near',
   create: (ctx) =>
-    labelView(ctx, (tile) => {
+    labelView(ctx, true, (tile) => {
       const extra = tile.extra as StreetExtra | undefined;
       const lines = (extra?.lines ?? []).map((entry) => {
         const { candidates, heights } = lineCandidates(entry);
@@ -213,7 +222,7 @@ export const placeLabelsView: LayerViewModule = {
   name: 'place-labels',
   grid: 'ground',
   create: (ctx) =>
-    labelView(ctx, (tile) => {
+    labelView(ctx, false, (tile) => {
       const extra = tile.extra as PlaceExtra | undefined;
       return {
         lines: [],

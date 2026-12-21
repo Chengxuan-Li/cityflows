@@ -128,6 +128,7 @@ describe('tiled region, phase D: roofs', () => {
       'facade',
       'normal',
       'position',
+      'smoothNormal',
       'windowInfo',
       'windowSeed',
     ]);
