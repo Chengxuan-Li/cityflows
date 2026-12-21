@@ -618,7 +618,8 @@ function runArea(area: Area) {
   const marginErrors = { surface: [] as number[], points: [] as number[] };
   const shapes: { osm: RoofShape; fitted?: RoofShape }[] = [];
   const held = (j: number) => hash01(j) < 0.2;
-  const placed: PlaceInput['roofs'] = [];
+  const placed: PlaceInput['roofs'] = [],
+    marginPlaced: PlaceInput['roofs'] = [];
   for (const i of [...owned, ...margin]) {
     const feature = features[i] as ContextAreaFeature;
     if (feature.parts?.length) continue;
@@ -660,6 +661,7 @@ function runArea(area: Area) {
       }
     const d = drawnDistances(feature, test, pts, zs);
     if (inMargin.has(i)) {
+      marginPlaced.push({ feature, fit: test, points: pts, zs });
       if (d.length >= 5) marginErrors.surface.push(median(d));
       marginErrors.points.push(...d);
       continue;
@@ -734,22 +736,31 @@ function runArea(area: Area) {
     tuning.footprint === false ? undefined : footprintTest(masks.footprints),
   );
   // TASK-581: the area's ground set into the city's terrain, from the ground points not withheld
-  // (bench/lidar/ground-score.ts scores the drawn terrain against the rest).
-  const box = insetBox(city.terrain!, ring);
+  // (place.ts scores the drawn terrain against the rest). TASK-587: over the grown box, so that the
+  // margin's buildings and crowns stand on the ground they were fitted on; the band eases into
+  // today's terrain outside it.
+  const box = insetBox(city.terrain!, extent);
   const lidar = groundGrid(cloud, (j) => classes[j] === Class.ground && !held(j), box);
-  const ground = terrainInset(city.terrain!, lidar, ring, SOURCE);
+  const ground = terrainInset(city.terrain!, lidar, extent, SOURCE);
+  const inGrown = (i: number) =>
+    cloud.e[i]! >= bx0 - fitPadM &&
+    cloud.e[i]! < bx1 + fitPadM &&
+    cloud.n[i]! >= by0 - fitPadM &&
+    cloud.n[i]! < by1 + fitPadM;
   const heldGround: number[] = [];
   for (let j = 0; j < cloud.count; j++)
-    if (held(j) && classes[j] === Class.ground && inArea(j))
+    if (held(j) && classes[j] === Class.ground && inGrown(j))
       heldGround.push(cloud.x[j]!, cloud.y[j]!, cloud.z[j]!);
+  const crownGround = (c: Crown) => ({ pos: c.pos, ground: gridAt(terrain, c.pos.x, c.pos.y) });
   const place: PlaceInput = {
     name: area.name,
     ring,
+    extent,
     heldGround,
     roofs: placed,
-    crowns: crowns
-      .filter((c) => owns(c.pos))
-      .map((c) => ({ pos: c.pos, ground: gridAt(terrain, c.pos.x, c.pos.y) })),
+    marginRoofs: marginPlaced,
+    crowns: crowns.filter((c) => owns(c.pos)).map(crownGround),
+    marginCrowns: crowns.filter((c) => !owns(c.pos)).map(crownGround),
     lidar,
   };
   sampleMemory();
