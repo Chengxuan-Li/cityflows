@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
+import { walkHeight } from './walk';
 import {
   cityHeights,
   heightAt,
@@ -139,4 +140,87 @@ it('gives a level road the height its station would, without looking the station
         expect(roadSurfaceAt(road, height, q)).toBe(heightAt(height, roadStation(road, q)));
     }
   }
+});
+
+it('runs a footbridge along a weir level over its bays, on terrain', () => {
+  // Ground in bumps (piers at x = 20 and 60, 2 m up) under a footbridge along a weir at y = 14.
+  const deck = (weir: boolean) => {
+    const { city, node, street } = buildCity('Weir walkway', 1);
+    street(node(0, -60), node(80, -60));
+    const dm = [0, 20, 0, 20, 0];
+    const bytes = Buffer.alloc(dm.length * 3 * 2);
+    for (let r = 0; r < 3; r++)
+      dm.forEach((v, c) => bytes.writeUInt16LE(v, (r * dm.length + c) * 2));
+    city.terrain = {
+      source: 'Test elevations',
+      originM: { x: 0, y: 0 },
+      cellM: 20,
+      cols: dm.length,
+      rows: 3,
+      baseM: 100,
+      heights: bytes.toString('base64'),
+    };
+    const at = [0, 10, 30, 50, 70, 80];
+    city.walk = {
+      nodes: Object.fromEntries(
+        at.map((x, i) => [
+          `wn:${i}`,
+          {
+            id: `wn:${i}`,
+            pos: { x, y: 10 },
+            layer: i === 0 || i === at.length - 1 ? 0 : 1,
+            provenance: { source: 'osm' as const },
+          },
+        ]),
+      ),
+      links: Object.fromEntries(
+        at.slice(1).map((x, i) => [
+          `wl:${i}`,
+          {
+            id: `wl:${i}`,
+            from: `wn:${i}`,
+            to: `wn:${i + 1}`,
+            line: [
+              { x: at[i]!, y: 10 },
+              { x, y: 10 },
+            ],
+            kind: 'footway' as const,
+            layer: 1,
+            widthM: 2,
+            provenance: { source: 'osm' as const },
+          },
+        ]),
+      ),
+    };
+    city.context = {
+      features: weir
+        ? [
+            {
+              kind: 'line',
+              class: 'weir',
+              line: [
+                { x: 10, y: 14 },
+                { x: 70, y: 14 },
+              ],
+            },
+          ]
+        : [],
+    };
+    const result = compile(city);
+    if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+    const heights = cityHeights(result.compiled, city);
+    const net = result.compiled;
+    return [12, 20, 30, 40, 50, 60, 68].map((x) => {
+      const l = net.walk.links.find(
+        (k) => k.kind === 'footway' && k.line[0]!.x <= x && k.line.at(-1)!.x >= x,
+      )!;
+      return walkHeight(net, heights, l)({ x, y: 10 });
+    });
+  };
+  const free = deck(false),
+    level = deck(true);
+  // Without the weir the deck rises and sags with the ground; along it, one height.
+  expect(Math.max(...free) - Math.min(...free)).toBeGreaterThan(1);
+  expect(Math.max(...level) - Math.min(...level)).toBeLessThan(0.01);
+  expect(level[0]).toBeCloseTo(Math.max(...free), 1);
 });
