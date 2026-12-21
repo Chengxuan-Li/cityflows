@@ -33,6 +33,7 @@ import { coverAxis, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
   contextDrawOrder,
+  groundFeature,
   mapPalettes,
   style,
   waterwayWidthM,
@@ -727,7 +728,7 @@ export function buildContext(
   // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
   const edges = groundMeshes && !terrain?.grid ? finish(coverEdgesSteps(ordered)) : undefined;
   for (const feature of ordered) {
-    if (feature.kind === 'point' || feature.class === 'tree_row') continue;
+    if (!groundFeature(feature)) continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
       const ring = strip(feature.line, -1, 1);
       const base = terrain?.grid ? lowestGround([ring], terrain, true) : 0;
@@ -1137,7 +1138,7 @@ export function buildTerrainGround(
   palette: MapPalette = mapPalettes.light,
 ) {
   const areas = contextDrawOrder(features).flatMap((feature) => {
-    if (feature.kind === 'point' || feature.class === 'tree_row') return [];
+    if (!groundFeature(feature)) return [];
     if (
       feature.class === 'building' ||
       feature.class === 'city_wall' ||

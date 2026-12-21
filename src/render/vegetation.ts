@@ -15,7 +15,7 @@ import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
-import { waterwayWidthM } from './style';
+import { groundFeature, waterwayWidthM } from './style';
 import { allotmentLayouts } from './allotments';
 import {
   coverAxis,
@@ -130,7 +130,7 @@ export function vegetationClearance(
         landCoverOf(feature)?.type.open)
     )
       obstacles.push({ rings: feature.rings });
-    if (feature.kind === 'line' && feature.class !== 'tree_row')
+    if (feature.kind === 'line' && groundFeature(feature))
       obstacles.push({
         line: feature.line,
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),

@@ -306,9 +306,41 @@ export const buildingThemes = [
 export type BuildingTheme = (typeof buildingThemes)[number];
 
 export type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';
-/** TASK-274: `elevator` is a `highway=elevator` node outside every building outline. */
-export type ContextPoint = 'tree' | 'street_lamp' | 'elevator';
-export type ContextLine = 'rail' | 'tram' | 'waterway' | 'tree_row' | 'city_wall' | 'city_gate';
+/** TASK-274: `elevator` is a `highway=elevator` node outside every building outline. Map
+ * objects (2026-12-21, query version 17): `wind_turbine` (`power=generator` +
+ * `generator:source=wind`); `structure` (a chimney, tower, mast, water tower, silo, tank, cooling
+ * tower or crane, `sub` its kind); the supports of a power line (`power_tower`, `power_portal`,
+ * `power_pole`), a substation mapped as a node (`power_substation`) and a transformer
+ * (`power_transformer`); `landform` (`natural=peak|volcano|saddle|rock|stone`, `sub` the value). */
+export type ContextPoint =
+  | 'tree'
+  | 'street_lamp'
+  | 'elevator'
+  | 'wind_turbine'
+  | 'structure'
+  | 'power_tower'
+  | 'power_portal'
+  | 'power_pole'
+  | 'power_substation'
+  | 'power_transformer'
+  | 'landform';
+/** Lines drawn as objects of their own rather than as ground (`groundLine`, render/style.ts):
+ * `power_line` (its `line` is its supports in order, unsimplified), `monorail` (a guideway),
+ * `weir`, `dam`, `lock_gate` (across the water), `landform` (`natural=cliff|ridge|arete`, a cliff
+ * with its low side on the right of the way's direction). */
+export type ContextLine =
+  | 'rail'
+  | 'tram'
+  | 'waterway'
+  | 'tree_row'
+  | 'city_wall'
+  | 'city_gate'
+  | 'power_line'
+  | 'monorail'
+  | 'weir'
+  | 'dam'
+  | 'lock_gate'
+  | 'landform';
 export type RoofShape =
   | 'flat'
   | 'gabled'
@@ -350,6 +382,8 @@ export interface ContextAreaFeature {
   /** TASK-570: a building's design theme, from `building:architecture` when its value is one of
    * `buildingThemes`; drawn only where the city's `context.themes` is `tagged`. */
   architecture?: BuildingTheme;
+  /** A substation yard's highest voltage, kV (`class: 'landuse'`, `sub: 'substation'`). */
+  voltageKv?: number;
 }
 export type BuildingPart = Omit<ContextAreaFeature, 'kind' | 'class' | 'parts' | 'architecture'>;
 export type ContextFeature =
@@ -373,16 +407,36 @@ export type ContextFeature =
       heightM?: number;
       /** TASK-273: a wall that carries a mapped footway on its top. */
       walkway?: true;
-      /** TASK-273: a wall tagged `bridge`, spanning an opening (a road, a river) below its top. */
+      /** TASK-273: a wall tagged `bridge`, spanning an opening (a road, a river) below its top;
+       * a monorail tagged `bridge`. */
       bridge?: true;
+      /** Power lines: the highest voltage (kV), conductors (`cables`, summed over a list),
+       * `circuits`, and conductors to a bundle (`wires`: single 1 to sextuple 6). */
+      voltageKv?: number;
+      cables?: number;
+      circuits?: number;
+      bundle?: number;
+      /** Landforms: the tagged `name` (a cliff, ridge or arete). */
+      name?: string;
     }
   | {
       kind: 'point';
       class: ContextPoint;
       pos: Vec2;
+      /** A tree's height; a wind turbine's hub height; a structure's or support's height; a
+       * rock's or stone's height. */
       heightM?: number;
+      /** A tree's crown diameter; a wind turbine's rotor diameter; a mapped outcrop's width. */
       crownM?: number;
       sub?: string;
+      /** Structures: the base diameter (tag `diameter`, else the outline's), metres. */
+      diameterM?: number;
+      /** Power supports: `structure` (lattice, tubular, solid). */
+      structure?: string;
+      /** Landforms: the tagged `name`, and `ele` (metres above sea level) of a peak, volcano or
+       * saddle. */
+      name?: string;
+      eleM?: number;
     };
 
 export type MarkingThemeId = 'de' | 'us' | 'uk';

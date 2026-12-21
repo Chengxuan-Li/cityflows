@@ -7,6 +7,7 @@ import {
   areaColour,
   contextDrawOrder,
   contextRank,
+  groundFeature,
   mapPalettes,
   style,
   waterwayWidthM,
@@ -76,7 +77,7 @@ export function drawContext(
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
   for (const feature of contextDrawOrder(features)) {
-    if (feature.kind === 'point' || feature.class === 'tree_row') continue;
+    if (!groundFeature(feature)) continue;
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;
       const color = areaColour(feature, palette);

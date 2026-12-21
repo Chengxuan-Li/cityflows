@@ -2,7 +2,7 @@ import { landCoverValues } from './osm/land-cover';
 import type { ImportOptions } from './types';
 
 export type Bbox = NonNullable<ImportOptions['bbox']>;
-export const queryVersion = 16;
+export const queryVersion = 17;
 export const defaultEndpoint =
   import.meta.env.VITE_OVERPASS_URL || 'https://overpass-api.de/api/interpreter';
 let active = false;
@@ -46,6 +46,13 @@ export function buildQuery(bbox: Bbox, context = true): string {
         '[amenity=parking]',
         '[highway~"^(footway|path|cycleway|pedestrian|steps|track)$"]',
         '[railway~"^(rail|light_rail|subway|narrow_gauge|tram)$"]',
+        // Query version 17, map objects: ground solar parks and arrays (src/importers/osm/solar.ts),
+        // structures (structures.ts), substation yards (power.ts), weirs, dams and lock gates.
+        '[power=plant]["plant:source"~"solar"]',
+        '[power=generator]["generator:source"~"solar"][location!~"roof|overhead"]["generator:place"!=roof][!building]',
+        '[man_made~"^(chimney|tower|mast|water_tower|silo|storage_tank|tank|cooling_tower|cooling|crane|communications_tower)$"]',
+        '[power=substation]',
+        '[waterway~"^(weir|dam|lock_gate)$"]',
       ]
         .map(
           (tags) =>
@@ -63,7 +70,15 @@ export function buildQuery(bbox: Bbox, context = true): string {
       `node[highway=street_lamp](${s},${w},${n},${e});` +
       `node[natural=tree](${s},${w},${n},${e});way[natural=tree_row](${s},${w},${n},${e});` +
       // TASK-273: city walls (either tagging) and their gates, nodes on the road or gatehouses.
-      `way[barrier=city_wall](${s},${w},${n},${e});way[historic=citywalls](${s},${w},${n},${e});nwr[historic=city_gate](${s},${w},${n},${e});`
+      `way[barrier=city_wall](${s},${w},${n},${e});way[historic=citywalls](${s},${w},${n},${e});nwr[historic=city_gate](${s},${w},${n},${e});` +
+      // Query version 17, map objects: wind turbines (turbines.ts), structures mapped as nodes,
+      // power lines with their supports as nodes, kiosk substations and transformers (power.ts),
+      // the airport people mover (monorail.ts), landforms (landforms.ts).
+      `nwr[power=generator]["generator:source"=wind](${s},${w},${n},${e});` +
+      `node[man_made~"^(chimney|tower|mast|water_tower|silo|storage_tank|tank|cooling_tower|cooling|crane|communications_tower)$"](${s},${w},${n},${e});` +
+      `way[power~"^(line|minor_line)$"](${s},${w},${n},${e});node[power~"^(substation|transformer)$"](${s},${w},${n},${e});` +
+      `way[railway=monorail](${s},${w},${n},${e});` +
+      `node[natural~"^(peak|volcano|saddle|rock|stone)$"](${s},${w},${n},${e});way[natural~"^(cliff|ridge|arete|rock|stone)$"](${s},${w},${n},${e});`
     : '';
   const lots = `way[highway=service][service=parking_aisle](${s},${w},${n},${e});way[amenity=parking](${s},${w},${n},${e});rel[amenity=parking][type=multipolygon](${s},${w},${n},${e});`;
   const entrances = `node[amenity=parking_entrance](${s},${w},${n},${e})->.parkingEntrances;`;
