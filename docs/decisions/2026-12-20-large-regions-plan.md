@@ -15,6 +15,8 @@ Status: plan. Nothing here is built. It follows the tiled Lübeck test
 - Whatever can combine without a rerun is built as modular units that combine and ship as they
   are. Whatever must be rerun on combining is recomputed, and that recompute must be cheap.
 - The pilot is area A2 below, Frankfurt Rhine-Main.
+- Elevation comes from the Copernicus DEM GLO-30 (30 m, Europe-wide), an exception to the
+  OSM-only rule for terrain; its attribution is shown beside the OSM one.
 - Conditions that Lübeck never had are tested on small samples before the large geometry build.
 - The tiled mode is merged into main first, as an extra mode beside today's; airports and distant
   stand-ins are decided after that merge.
@@ -168,13 +170,11 @@ pilot replace them.
 
 ## Open decisions (owner)
 
-1. Elevation data: Copernicus GLO-30 (open, Europe-wide), the states' 1 m models, or OSM only
-   (not enough for ridges). Needed before the gallery.
-2. Hosting and the licence: PMTiles on Cloudflare R2 is suggested; a public host publishes an
+1. Hosting and the licence: PMTiles on Cloudflare R2 is suggested; a public host publishes an
    ODbL-derived database and the region work.
-3. A rented build machine; its account and payment are the owner's.
-4. The router: our own partition-based router, or an external tool (a new dependency).
-5. For Stage 0: which bodies of work go to main, the traffic cells' schema change, whether the
+2. A rented build machine; its account and payment are the owner's.
+3. The router: our own partition-based router, or an external tool (a new dependency).
+4. For Stage 0: which bodies of work go to main, the traffic cells' schema change, whether the
    region keeps the full load as a developer option, and which controls the streamed mode needs.
 
 ## After the merge, for the owner to decide
