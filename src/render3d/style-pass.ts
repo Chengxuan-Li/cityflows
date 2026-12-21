@@ -276,6 +276,27 @@ vec3 normalAt(vec2 uv, vec3 p, vec2 o) {
   return normalize(cross(viewAt(uv + vec2(o.x, 0.0)) - p, viewAt(uv + vec2(0.0, o.y)) - p));
 }
 float idAt(vec2 uv) { return floor(texture2D(tColour, uv).a * 16.0 + 0.5); }
+// One half-resolution plume texel (its texel coordinates t) and its bilinear weight b, left out
+// where its vapour lies behind this pixel's surface (scene, m): the edge of a building in front.
+void plumeTap(vec2 t, vec2 size, float b, float scene, inout vec4 sum, inout float weight) {
+  vec4 p = texture2D(tPlumes, (t + 0.5) / size);
+  if (p.a > 0.003 && p.b / p.a * 1000.0 > scene * 1.01 + 1.0) return;
+  sum += p * b;
+  weight += b;
+}
+// The plumes at uv, upsampled to the frame by depth: the four nearest texels, as bilinear, but
+// none from behind the surface.
+vec4 plumesAt(vec2 uv, float scene) {
+  vec2 size = vec2(textureSize(tPlumes, 0));
+  vec2 f = uv * size - 0.5, i = floor(f), w = f - i;
+  vec4 sum = vec4(0.0);
+  float weight = 0.0;
+  plumeTap(i, size, (1.0 - w.x) * (1.0 - w.y), scene, sum, weight);
+  plumeTap(i + vec2(1.0, 0.0), size, w.x * (1.0 - w.y), scene, sum, weight);
+  plumeTap(i + vec2(0.0, 1.0), size, (1.0 - w.x) * w.y, scene, sum, weight);
+  plumeTap(i + vec2(1.0, 1.0), size, w.x * w.y, scene, sum, weight);
+  return weight > 1e-4 ? sum / weight : vec4(0.0);
+}
 // The heavy things: buildings, bridge decks, vehicles and aircraft.
 float heavy(float id) { return id == 8.0 || id == 7.0 || id == 10.0 || id == 12.0 ? 1.0 : 0.0; }
 // The soft things: ground, greens, footways and place tints.
@@ -435,6 +456,7 @@ void main() {
     // skylight per unit of opacity in the clouds' colours, and the height fog at their own
     // distance (the haze above).
     vec4 pl = texture2D(tPlumes, vUv);
+    if (pl.a > 0.003) pl = plumesAt(vUv, sky ? 1e9 : length(viewAt(vUv)));
     if (pl.a > 0.003) {
       vec3 m = pl.rgb / pl.a;
       vec3 vapour = plumeSun * m.x + plumeSky * m.y;
