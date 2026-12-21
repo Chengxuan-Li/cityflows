@@ -149,8 +149,8 @@ with the same pattern; snow lies on it as on lawns (a land cover surface is not 
 snow's `cfwOpenWater` is now 7 only, not 7 and over).
 
 Terrain places (a ground draped over elevations, `buildTerrainGround`) take the same surface
-index and axis as the flat ground, as main draws its lawns and grains there; they have no edge
-bands.
+index and axis as the flat ground, as main draws its lawns and grains there, and the same edge
+bands (below).
 
 **Weather.** Each kind has a category (rural, woodland, managed, built, bare) and a weather in the
 table (`weather`, the cover shader's fourth row). The weather sets how much darker the kind is when
@@ -177,21 +177,49 @@ overcast sky, and a rainy day as dark as night. Main has since treated grey days
 - *Pond banks staying bright in rain.* Grass of no kind (a lawn's surface, a bank) now darkens when
   wet as a lawn does.
 
-**Edges.** Where two areas meet, the edge depends on their categories (`edgeBand` in
-src/render3d/cover-edges.ts):
+**Edges.** Where two areas meet, the edge depends on their natures (`edgeBand` in
+src/render3d/cover-edges.ts, 2026-12-21): greenery (rural, woodland, managed green, an allotment's
+dirt tracks), bare ground, built land and water. Areas of one nature blend; of different natures
+they meet crisply; built land and water are crisp even against their own kind. An area's nature is
+what its ground is drawn as, not its land use class (owner, 2026-12-21): residential land is drawn
+as the open ground between areas is, a lawn where it is not built up, and counts as that ground;
+commercial, retail, industrial, railway and construction land are drawn as hard ground, and parking
+and paths as paving, and stay built.
 
 | Edge | Look |
 | --- | --- |
-| rural with rural, or with the open ground between areas | soft, 4 m |
-| woodland with rural or woodland | soft, 3 m; the forest's edge shrubs stay |
-| managed green with anything | a mown edge: crisp, 0.4 m out, antialiased |
-| anything with built land, bare ground or water | crisp |
+| rural with rural, or with the open ground or residential land | soft, 8 m |
+| woodland with rural, woodland, the open ground or residential land | soft, 6 m; the forest's edge shrubs stay |
+| plain grass (`landuse=grass`, a verge) with rural or woodland | as rural or woodland |
+| managed green (and plain grass) with managed green, the open ground or residential land | a mown edge: crisp, 0.4 m out, antialiased |
+| an allotment's dirt track with greenery | soft, 0.6 m |
+| bare ground with bare ground (rock, scree, sand, shingle, mud, a quarry) | soft, 3 m |
+| greenery with bare ground; anything with built land or water | crisp |
+
+Defaults the owner may change: ploughed and bare-soil fields are crop land (greenery); wetland is
+greenery, a tidal flat (mud) bare; farmyards, brownfield, landfill and greenhouses are built; the
+open ground takes a band from greenery but not from bare ground; a beach or sand beside a meadow is
+crisp. A soft band is at most 40 % of the local width of the area it lies over and of its own
+(a strip of meadow), measured across the edge's middle (owner, 2026-12-21: wider, and a gradient).
 
 The upper area (the later in draw order) draws a band outward over its neighbour along each edge,
 in its own colour and pattern. Bands are built in typed arrays: an edge is cut into pieces of at
 most 25 m, and like pieces of one edge become one quad. Each band point has a `coverEdge` value,
 and its offset is mitred, at the narrower band's width, so a band tapers out where its neighbour
-turns crisp.
+turns crisp (over that end's piece only: an edge whose two ends met crisp land had no band).
+
+*Terrain.* The terrain ground is one mesh of the terrain's triangles cut by the areas
+(`buildTerrainGround`), not areas drawn over each other. The same bands, as quads, are cut into it
+(`terrainBands`): each ground part a band of an area drawn after its own covers is cut by the
+band's sides (convex clipping, no polygon operations) and emitted twice, the same points both
+times, as the ground and then as the band with its `coverEdge`. The band so lies on the ground's
+own planes and passes the depth test on the ground's depth, on any slope; no two bands overlap.
+The terrain material blends with NormalBlending's factors when opaque too (`blendBands`), where
+the ground's own alpha of 1 draws as unblended; the transparent ground over the tiles is the
+covered triangles' index into the same vertices. On the gallery's terrain places the bands add
+8 to 16 % to the terrain ground's build and 25 to 50 % to its vertices; sharing the vertices
+between the two grounds more than pays for it (build 0.69 s against main's 0.79 s at Feldberg,
+2.1 s against 2.3 s at Höchst-Griesheim; memory 11.8 MB against 13.3 MB and 49 MB against 61 MB).
 
 The neighbour is found through a grid of every ground area's outline segments (`src/geo/box-grid.ts`): the
 nearest other outline within 1.5 m of the piece's middle. Failing that, it is the smallest area
@@ -201,16 +229,17 @@ The bands are drawn differently in the two styles:
 
 - *Standard* fades the band's alpha along a ragged line. The 1.6 m and 5 m noise each gives way to
   the plain line before its cells would be under a few pixels.
-- *Model city* cannot blend, because its alpha names the element. It drops fragments by a 0.35 m
-  stipple against the same coverage, which turns into the plain line at half coverage before its
-  specks reach about 2 px.
+- *Model city* writes the element to alpha, so its ground blends by a constant alpha instead
+  (style-pass.ts `coverBlend`): the colour by the band's coverage, the alpha by the element, so a
+  band keeps the element of the ground under it. The same gradient as Standard, no stipple
+  (owner, 2026-12-21; it was a 0.35 m stipple).
 
 The fade is exactly 1 at the area's edge and 0 at the band's outer edge, so neither edge shows as a
 line. An earlier version left a line there, which flickered.
 
 **Cost.** On the branch, the bands added at most 4 MB to the ground of a 4 km square (held once in
 JavaScript and once on the GPU): Wulfsdorf's ground has fewer than 15,000 triangles without them.
-Terrain has no bands.
+For terrain see above.
 
 **Flicker**, measured on the branch with the TASK-523 metric (a scratch script): the bearing turns 0.05°
 a frame over six frames, and a pixel flickers if it changes and changes back. Wulfsdorf,

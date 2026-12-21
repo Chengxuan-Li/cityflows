@@ -2,12 +2,17 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
+  CustomBlending,
   DataArrayTexture,
+  type Material,
   MeshLambertMaterial,
   NearestFilter,
   NearestMipmapLinearFilter,
+  OneFactor,
+  OneMinusSrcAlphaFactor,
   RepeatWrapping,
   RGBAFormat,
+  SrcAlphaFactor,
   SRGBColorSpace,
   ExtrudeGeometry,
   Float32BufferAttribute,
@@ -27,7 +32,7 @@ import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
-import { coverEdgesSteps } from './cover-edges';
+import { coverEdgesSteps, MOST_GROUND_POINTS, terrainBands } from './cover-edges';
 import { finish } from './steps';
 import { coverAxisAttribute, landCoverOf } from '../render/land-cover';
 import {
@@ -1104,6 +1109,8 @@ export function groundMaterial() {
     depthWrite: false,
   });
   setGroundTier(material, groundTier.context);
+  // Its land cover bands blend in the drawn styles too (style-pass.ts `coverBlend`).
+  material.userData.coverBands = true;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, grassUniforms, coverUniforms(), {
       groundGrains: { value: groundGrains() },
@@ -1142,6 +1149,18 @@ export function groundMaterial() {
       );
   };
   return material;
+}
+
+/** The terrain ground's material (`groundMaterial`) blends its land cover bands (`terrainBands`)
+ * over the ground under them when it is opaque too: NormalBlending's factors, which three drops for
+ * an opaque material. The ground itself has alpha 1, so it draws as unblended; the drawn styles'
+ * copies do not blend (style-pass.ts). */
+export function blendBands(material: Material) {
+  material.blending = CustomBlending;
+  material.blendSrc = SrcAlphaFactor;
+  material.blendDst = OneMinusSrcAlphaFactor;
+  material.blendSrcAlpha = OneFactor;
+  material.blendDstAlpha = OneMinusSrcAlphaFactor;
 }
 
 /** Split the shared terrain by context boundaries, keeping one colour pass and exact heights. */
@@ -1184,21 +1203,26 @@ export function buildTerrainGround(
     // As the flat ground's surfaces, so the lawns and grains are the same on terrain.
     const surface = surfaceOf(feature);
     const bank = surface === residentialSurface;
-    return [{ rings, color: new Color(colour), surface, axis: axisOf(feature), bank }];
+    return [{ feature, rings, color: new Color(colour), surface, axis: axisOf(feature), bank }];
   });
+  // The land cover's edges (cover-edges.ts), cut with the ground they lie over.
+  const bands = terrainBands(areas.map((area) => area.feature));
+  const ring = { array: new Float64Array(2 * MOST_GROUND_POINTS), size: 0 };
   // TASK-201/514: a ground triangle no edge of an area touches is wholly inside or outside it
   // and needs no clipping (Freiburg's 190,000 triangles took 14 s clipped each).
   const prepared = prepareAreas(areas.map((area) => area.rings));
   // TASK-523: typed lists, outside the JS heap (a city's ground is millions of vertices).
-  const lists = () => ({
+  // One list for both grounds, each vertex marked covered (by an area or a band) or not: the
+  // transparent ground over the tiles is the covered triangles, sharing the opaque's vertices.
+  const opaque = {
     positions: new Floats(),
     colors: new Floats(),
     normals: new Floats(),
     surfaces: new Floats(),
     axes: new Floats(),
-  });
-  const opaque = lists(),
-    transparent = lists();
+    edges: new Floats(),
+    covered: new Floats(),
+  };
   const p = ground.getAttribute('position'),
     n = ground.getAttribute('normal');
   const count = ground.index?.count ?? p.count;
@@ -1218,14 +1242,15 @@ export function buildTerrainGround(
       // must banks a few centimetres off the vertical, whose clipped pieces took their heights
       // from a near-singular plane (spikes hundreds of metres tall in Freiburg).
       const color = new Color(palette.context.buildingEdge);
-      for (const target of [opaque, transparent])
-        for (const j of ids) {
-          target.positions.push(p.getX(j), p.getY(j), p.getZ(j));
-          target.colors.push(color.r, color.g, color.b);
-          target.normals.push(n.getX(j), n.getY(j), n.getZ(j));
-          target.surfaces.push(0);
-          target.axes.push(0);
-        }
+      for (const j of ids) {
+        opaque.positions.push(p.getX(j), p.getY(j), p.getZ(j));
+        opaque.colors.push(color.r, color.g, color.b);
+        opaque.normals.push(n.getX(j), n.getY(j), n.getZ(j));
+        opaque.surfaces.push(0);
+        opaque.axes.push(0);
+        opaque.edges.push(0);
+        opaque.covered.push(1);
+      }
       continue;
     }
     const triangle = vertices.map(({ x, y }) => ({ x, y }));
@@ -1235,6 +1260,42 @@ export function buildTerrainGround(
     // Open ground and residential land on a steep slope turn to wooded bank (slopes.ts), by
     // each vertex's normal so the edge follows the ground rather than its triangles.
     const tint = new Color();
+    // The corners' normals, for each point's (by its place in the triangle).
+    const n0x = n.getX(ids[0]!),
+      n0y = n.getY(ids[0]!),
+      n0z = n.getZ(ids[0]!),
+      n1x = n.getX(ids[1]!),
+      n1y = n.getY(ids[1]!),
+      n1z = n.getZ(ids[1]!),
+      n2x = n.getX(ids[2]!),
+      n2y = n.getY(ids[2]!),
+      n2z = n.getZ(ids[2]!);
+    const put = (
+      x: number,
+      y: number,
+      color: Color,
+      covered: boolean,
+      surface: number,
+      bank: boolean,
+      axis: number,
+      edge: number,
+    ) => {
+      const u = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / det;
+      const w = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / det;
+      const h = a.h + u * (b.h - a.h) + w * (c.h - a.h);
+      const nx = n0x * (1 - u - w) + n1x * u + n2x * w,
+        ny = n0y * (1 - u - w) + n1y * u + n2y * w,
+        nz = n0z * (1 - u - w) + n1z * u + n2z * w;
+      tint.copy(color);
+      if (bank) tint.lerp(green, slopeCover(ny / Math.hypot(nx, ny, nz)));
+      opaque.positions.push3(x, h, y);
+      opaque.colors.push3(tint.r, tint.g, tint.b);
+      opaque.surfaces.push1(surface);
+      opaque.axes.push1(axis);
+      opaque.normals.push3(nx, ny, nz);
+      opaque.edges.push1(edge);
+      opaque.covered.push1(covered ? 1 : 0);
+    };
     const emit = (
       paths: Vec2[][],
       color: Color,
@@ -1242,36 +1303,56 @@ export function buildTerrainGround(
       surface = 0,
       bank = false,
       axis = 0,
+      level = -1,
     ) => {
+      // Near a band (`terrainBands`): each convex part, and the bands of the areas drawn after
+      // it over theirs, each band right after the ground it covers; the vertices keep this
+      // order to the GPU. A convex piece is split whole, not by its triangles, so its band is
+      // one part rather than one a triangle.
+      const part = (
+        points: Float64Array,
+        m: number,
+        edge: Float64Array | undefined,
+        owner: number,
+      ) => {
+        const over = edge && areas[owner]!;
+        for (let i = 1; i + 1 < m; i++)
+          for (const v of [0, i, i + 1])
+            if (over)
+              put(
+                points[2 * v]!,
+                points[2 * v + 1]!,
+                over.color,
+                true,
+                over.surface,
+                false,
+                over.axis,
+                edge[v]!,
+              );
+            else put(points[2 * v]!, points[2 * v + 1]!, color, covered, surface, bank, axis, 0);
+      };
+      if (banded && paths.length === 1 && convexRing(paths[0]!, ring)) {
+        bands.split(ring.array, ring.size, level, part);
+        return;
+      }
       // The whole triangle, wound as triangulating it would wind it.
       for (const triangle of paths.length === 1 && paths[0] === whole
         ? [[...whole]]
-        : triangulate(paths))
-        for (const v of triangle.reverse()) {
-          const u = ((v.x - a.x) * (c.y - a.y) - (v.y - a.y) * (c.x - a.x)) / det;
-          const w = ((b.x - a.x) * (v.y - a.y) - (b.y - a.y) * (v.x - a.x)) / det;
-          const h = a.h + u * (b.h - a.h) + w * (c.h - a.h);
-          const normal = [0, 1, 2].map(
-            (axis) =>
-              n.getComponent(ids[0]!, axis) * (1 - u - w) +
-              n.getComponent(ids[1]!, axis) * u +
-              n.getComponent(ids[2]!, axis) * w,
-          ) as [number, number, number];
-          tint.copy(color);
-          if (bank) tint.lerp(green, slopeCover(normal[1] / Math.hypot(...normal)));
-          for (const target of covered ? [opaque, transparent] : [opaque]) {
-            target.positions.push(v.x, h, v.y);
-            target.colors.push(tint.r, tint.g, tint.b);
-            target.surfaces.push(surface);
-            target.axes.push(axis);
-            target.normals.push(...normal);
-          }
+        : triangulate(paths)) {
+        const [p, q, r] = triangle.reverse() as [Vec2, Vec2, Vec2];
+        if (!banded) {
+          for (const v of [p, q, r]) put(v.x, v.y, color, covered, surface, bank, axis, 0);
+          continue;
         }
+        ring.array.set([p.x, p.y, q.x, q.y, r.x, r.y]);
+        bands.split(ring.array, 3, level, part);
+      }
     };
     const minX = Math.min(a.x, b.x, c.x),
       minY = Math.min(a.y, b.y, c.y),
       maxX = Math.max(a.x, b.x, c.x),
       maxY = Math.max(a.y, b.y, c.y);
+    const banded = bands.any && bands.gather(minX, minY, maxX, maxY);
     const nearby = prepared.near(minX, minY, maxX, maxY).reverse();
     const crossing = nearby.length ? prepared.crossing(triangle) : undefined;
     const centre = { x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 };
@@ -1279,7 +1360,7 @@ export function buildTerrainGround(
       const area = areas[j]!;
       if (!crossing!.has(j)) {
         if (!prepared.contains(j, centre)) continue;
-        emit(pieces, area.color, true, area.surface, area.bank, area.axis);
+        emit(pieces, area.color, true, area.surface, area.bank, area.axis, j);
         pieces = [];
         break;
       }
@@ -1291,6 +1372,7 @@ export function buildTerrainGround(
         area.surface,
         area.bank,
         area.axis,
+        j,
       );
       pieces = booleanOpD(ClipType.Difference, pieces, rings, FillRule.NonZero, 5);
       if (!pieces.length) break;
@@ -1299,18 +1381,60 @@ export function buildTerrainGround(
     // up, as the flat ground's base is (style-looks.ts `openGround`).
     emit(pieces, background, false, residentialSurface, true);
   }
-  const buffer = (data: typeof opaque) => {
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(data.positions.array(), 3));
-    geometry.setAttribute('color', new BufferAttribute(data.colors.array(), 3));
-    geometry.setAttribute('normal', new BufferAttribute(data.normals.array(), 3));
-    // TASK-513: open water's surface index keeps snow off it (wet-snow.ts).
-    geometry.setAttribute('surfaceIndex', new BufferAttribute(data.surfaces.array(), 1));
-    // Land cover's patterns run along its area's long axis (`groundMaterial`).
-    geometry.setAttribute('coverAxis', new BufferAttribute(data.axes.array(), 1));
-    const result = mergeVertices(geometry);
-    geometry.dispose();
-    return result;
-  };
-  return { opaque: buffer(opaque), transparent: buffer(transparent) };
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(opaque.positions.array(), 3));
+  geometry.setAttribute('color', new BufferAttribute(opaque.colors.array(), 3));
+  geometry.setAttribute('normal', new BufferAttribute(opaque.normals.array(), 3));
+  // TASK-513: open water's surface index keeps snow off it (wet-snow.ts).
+  geometry.setAttribute('surfaceIndex', new BufferAttribute(opaque.surfaces.array(), 1));
+  // Land cover's patterns run along its area's long axis (`groundMaterial`).
+  geometry.setAttribute('coverAxis', new BufferAttribute(opaque.axes.array(), 1));
+  // The bands' fade over the ground they cover (`cfCoverFade`). mergeVertices keeps the
+  // triangles' order, and so does the transparent ground's index: each band draws after its
+  // ground.
+  if (bands.any) geometry.setAttribute('coverEdge', new BufferAttribute(opaque.edges.array(), 1));
+  const merged = mergeVertices(geometry);
+  geometry.dispose();
+  const covered = opaque.covered.array(),
+    index = merged.index!.array;
+  let kept = 0;
+  for (let t = 0; t < covered.length; t += 3) if (covered[t]) kept += 3;
+  const coveredIndex = new (index.constructor as Uint32ArrayConstructor)(kept);
+  for (let t = 0, k = 0; t < covered.length; t += 3)
+    if (covered[t]) {
+      coveredIndex[k++] = index[t]!;
+      coveredIndex[k++] = index[t + 1]!;
+      coveredIndex[k++] = index[t + 2]!;
+    }
+  const transparent = new BufferGeometry();
+  for (const [name, attribute] of Object.entries(merged.attributes))
+    transparent.setAttribute(name, attribute);
+  transparent.setIndex(new BufferAttribute(coveredIndex, 1));
+  return { opaque: merged, transparent };
+}
+
+/** Whether `path` (a ring, closed or not) is convex, of at most `MOST_GROUND_POINTS` points; if so,
+ * its points into `ring`, wound as the terrain ground's triangles (clockwise in x, y). */
+function convexRing(path: Vec2[], ring: { array: Float64Array; size: number }) {
+  let m = path.length;
+  if (m > 1 && path[0]!.x === path[m - 1]!.x && path[0]!.y === path[m - 1]!.y) m--;
+  if (m < 3 || m > MOST_GROUND_POINTS) return false;
+  let sign = 0;
+  for (let i = 0; i < m; i++) {
+    const p = path[i]!,
+      q = path[(i + 1) % m]!,
+      r = path[(i + 2) % m]!;
+    const turn = (q.x - p.x) * (r.y - q.y) - (q.y - p.y) * (r.x - q.x);
+    if (Math.abs(turn) < 1e-9) continue;
+    if (sign && Math.sign(turn) !== sign) return false;
+    sign = Math.sign(turn);
+  }
+  if (!sign) return false;
+  for (let i = 0; i < m; i++) {
+    const p = path[sign > 0 ? m - 1 - i : i]!;
+    ring.array[2 * i] = p.x;
+    ring.array[2 * i + 1] = p.y;
+  }
+  ring.size = m;
+  return true;
 }

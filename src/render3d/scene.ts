@@ -101,7 +101,7 @@ import { clipGround, groundMesh } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
-import { buildTerrainGround } from './context';
+import { blendBands, buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
@@ -1110,6 +1110,7 @@ export class Scene3D {
       surface.dispose();
       this.surroundings.geometry.dispose();
       this.surroundings.material.forceSinglePass = true;
+      blendBands(this.surroundings.material);
       this.updateTerrainBackdrop();
     }
     yield cityParts[11]!;

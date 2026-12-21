@@ -2339,8 +2339,6 @@ export const looks: Record<DrawnStyle, Look> = {
          // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
          // grassy kinds over the place's grass.
          if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
-           // A band over its neighbour (cover-edges.ts), stippled out.
-           if (cfCoverDrop(vCoverEdge, wp.xz)) discard;
            base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
            sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
          }
@@ -2698,6 +2696,16 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
     // over the gather, which drew vehicles near the camera black.
     gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[given.e] / 16).toFixed(4)}));
+    ${
+      given.e === 'surroundings'
+        ? `#ifdef CF_SURFACES
+    // A land cover band (cover-edges.ts) fades over the ground under it by its alpha, which the
+    // blend (style-pass.ts \`coverBlend\`) keeps out of the element; none in a reflection.
+    if (styleCoverage > 0.5) { if (vCoverEdge > 0.5) discard; }
+    else gl_FragColor.a = cfCoverFade(vCoverEdge, wp.xz);
+    #endif`
+        : ''
+    }
   }
 }`;
 }

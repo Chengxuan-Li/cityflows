@@ -1,4 +1,5 @@
 import {
+  ConstantAlphaFactor,
   ACESFilmicToneMapping,
   AdditiveBlending,
   AgXToneMapping,
@@ -56,6 +57,7 @@ import type { UseMap } from './overlays';
 import type { LightGrid } from './light-grid';
 import { styleReflectionLayer } from './reflection';
 import {
+  element,
   fragmentTail,
   head,
   looks,
@@ -146,6 +148,22 @@ const byColour = new Map<number, Element>([
 ]);
 
 /** The element `o` is drawn as in `style`: by the part it belongs to, else by its colour. */
+/**
+ * The blend of the ground's land cover bands (cover-edges.ts) in a drawn style, whose alpha names
+ * the element: its fragments write alpha 1 and its bands their coverage (style-looks.ts). The
+ * colour blends by that alpha; the alpha by the constant, the element, so a fragment of alpha 1
+ * writes the element and its colour as unblended, and a band over it, `a * element + (1 - a) *
+ * element`, keeps it.
+ */
+export const coverBlend = (alpha: number) => ({
+  blending: CustomBlending,
+  blendSrc: SrcAlphaFactor,
+  blendDst: OneMinusSrcAlphaFactor,
+  blendSrcAlpha: ConstantAlphaFactor,
+  blendDstAlpha: OneMinusSrcAlphaFactor,
+  blendAlpha: alpha,
+});
+
 export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
   const m = (o as Mesh).material as MeshLambertMaterial;
   if (m.color?.getHex() === KERB) return 'walk';
@@ -816,7 +834,11 @@ export class StylePass {
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
       `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
-    if (source.transparent) copy.blending = NoBlending;
+    // The ground's land cover bands blend over the ground under them, the element kept.
+    if (source.userData.coverBands) {
+      Object.assign(copy, coverBlend(element[e] / 16));
+      copy.userData.coverBlend = element[e] / 16;
+    } else if (source.transparent) copy.blending = NoBlending;
     return copy;
   }
 
@@ -1248,6 +1270,11 @@ export class StylePass {
     u.styleCamera.value = camera.matrixWorld;
     u.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
     u.styleCoverage.value = 1;
+    // Coverage in alpha: the ground's whole (its bands are dropped there).
+    const grounds = [...this.copies.values()].flatMap((copies) =>
+      [...copies.values()].filter((copy) => copy.userData.coverBlend),
+    );
+    for (const copy of grounds) copy.blendAlpha = 1;
     camera.layers.enable(styleReflectionLayer);
     try {
       this.renderer.render(scene, camera);
@@ -1256,6 +1283,7 @@ export class StylePass {
       u.styleCamera.value = view;
       u.styleSunView.value.copy(sunView);
       u.styleCoverage.value = 0;
+      for (const copy of grounds) copy.blendAlpha = copy.userData.coverBlend;
     }
   }
 
