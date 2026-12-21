@@ -2,7 +2,9 @@ import { expect, test } from 'vitest';
 import { Ray, Vector3, type Mesh } from 'three';
 import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
-import { cityHeights } from './heights';
+import { cityHeights, terrainCutting } from './heights';
+import { groundMesh, openGround } from './terrain';
+import { pointInPolygon } from '../geo/polyline';
 import { buildRail, pickRail3D } from './rail';
 import { railHeightAt, railHeights, type RailGraph } from '../network/rail';
 import { headingAtDistance, nearestOnPolyline, pointAtDistance } from '../geo/polyline';
@@ -498,4 +500,127 @@ test('TASK-509 a cutting slopes where it has room and stands on a retaining wall
   expect([0, -4, 2].map((y) => rail.inCutting({ x: -50, y }))).toEqual([true, true, true]);
   expect(rail.inCutting({ x: -50, y: 4 })).toBe(false);
   expect(rail.inCutting({ x: -50, y: -40 })).toBe(false);
+});
+
+/** Ground track from x = -400 descending east to a tunnel's portal at x = 0, the tunnel on to
+ * x = 300, on terrain `ground` (metres over a 10 m grid) or on flat ground. */
+function portalCity(ground?: (x: number, y: number) => number) {
+  const { city } = buildCity('Portal', 1);
+  if (ground) {
+    const cols = 101,
+      rows = 41,
+      bytes = Buffer.alloc(cols * rows * 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        bytes.writeInt16LE(
+          Math.round(ground(-500 + c * 10, -200 + r * 10) * 10),
+          (r * cols + c) * 2,
+        );
+    city.terrain = {
+      source: 'Test elevations',
+      originM: { x: -500, y: -200 },
+      cellM: 10,
+      cols,
+      rows,
+      baseM: 100,
+      heights: bytes.toString('base64'),
+    };
+  }
+  const node = (id: string, x: number): RailNode => ({
+    id,
+    pos: { x, y: 0 },
+    kind: 'plain',
+    layer: 0,
+  });
+  const track = (id: string, from: RailNode, to: RailNode, tunnel = false): RailTrack => ({
+    id,
+    from: from.id,
+    to: to.id,
+    line: [from.pos, to.pos],
+    kind: 'rail',
+    layer: tunnel ? -1 : 0,
+    ...(tunnel && { tunnel }),
+  });
+  const [a, b, c] = [node('rn:1', -400), node('rn:2', 0), node('rn:3', 300)];
+  city.rail = {
+    nodes: { 'rn:1': a, 'rn:2': b, 'rn:3': c },
+    tracks: { 'rt:1': track('rt:1', a, b), 'rt:2': track('rt:2', b, c, true) },
+    platforms: {},
+  };
+  const result = compile(city);
+  if (!result.ok) throw Error('compile');
+  const compiled = result.compiled;
+  const heights = cityHeights(compiled, city);
+  const { roadGrades, nodeGrades } = cityGrades(compiled);
+  return {
+    heights,
+    rail: buildRail(compiled, city, heights),
+    network: railHeights(compiled, roadGrades, nodeGrades),
+    approach: compiled.rail!.tracks.find((t) => t.id === 'rt:1')!,
+  };
+}
+
+/** A hillside rising 6% east to a portal at x = 0, 12 m up, and 50% over the tunnel; `cut`, the
+ * terrain model holds the railway's cutting (floor 0 m, 10 m wide, sides 1:1) up to 10 m short. */
+const hill = (cut: boolean) => (x: number, y: number) => {
+  const natural = x > 0 ? Math.min(40, 12 + 0.5 * x) : Math.max(0, (x + 200) * 0.06);
+  return cut && x <= -10 ? Math.min(natural, Math.max(0, Math.abs(y) - 5)) : natural;
+};
+
+test('TASK-509 on terrain holding the cutting, the bed lies on its floor and the ground is open', () => {
+  const { heights, rail, network, approach } = portalCity(hill(true));
+  // Heights over the grid's base, 100 m.
+  const g = (x: number) => heights.terrain.groundAt(x, 0) - 100;
+  const z = (x: number) => g(x) + railHeightAt(rail.heights!, approach, x + 400);
+  // The network's ramp, 7 m under the model at the portal, would bury the bed under the model's
+  // floor 3 m deep at x = -100; it lies bedM under it.
+  expect(g(-100) + railHeightAt(network, approach, 300)).toBeLessThan(-2.5);
+  for (const x of [-150, -100, -50, -20]) expect(z(x)).toBeCloseTo(-terrainCutting.bedM, 1);
+  // The portal stands in the hillside 12 m up; the bed runs on into it at no more than 4%, with
+  // the mouth's full height under the hillside.
+  expect(z(0)).toBeLessThan(z(-20) + 0.04 * 20 + 0.01);
+  expect(g(0) - z(0)).toBeGreaterThan(7);
+  // On to where the ramp ends, the ground is cut open over the cutting, and the cutting's floor,
+  // slopes and walls fill it; the ground made after (terrain.ts `openGround`) leaves it out.
+  const inside = (p: { x: number; y: number }) =>
+    rail.openedGround.some((ring) => pointInPolygon(p, [...ring, ring[0]!]));
+  expect([-150, -50, -2].map((x) => inside({ x, y: 0 }))).toEqual([true, true, true]);
+  expect(inside({ x: -250, y: 0 })).toBe(false);
+  expect(rail.inCutting({ x: -50, y: 0 })).toBe(true);
+  // Each opened outline cuts the ground, wherever it comes in the list (this one across the
+  // hillside's grade break).
+  const far = [
+    { x: -20, y: 90 },
+    { x: 25, y: 90 },
+    { x: 25, y: 130 },
+  ];
+  openGround(heights.terrain, [far, ...rail.openedGround]);
+  const p = groundMesh(heights.terrain, { minX: -500, minY: -200, maxX: 500, maxY: 200 })
+    .toNonIndexed()
+    .getAttribute('position');
+  const covered = (x: number, y: number) =>
+    Array.from({ length: p.count / 3 }, (_, t) =>
+      [0, 1, 2].map((k) => ({ x: p.getX(t * 3 + k), y: p.getZ(t * 3 + k) })),
+    ).some((triangle) => pointInPolygon({ x, y }, [...triangle, triangle[0]!]));
+  expect([
+    covered(-50, 0),
+    covered(-2, 0),
+    covered(15, 100),
+    covered(-250, 0),
+    covered(-50, 30),
+  ]).toEqual([false, false, false, true, true]);
+});
+
+test('TASK-509 on terrain without the cutting, and on flat ground, the network depth stands', () => {
+  // A coarse model (GLO-30) holds no cutting: the ramp's depth is the network's.
+  const coarse = portalCity(hill(false));
+  expect(coarse.rail.heights!.profiles[coarse.approach.idx]).toEqual(
+    coarse.network.profiles[coarse.approach.idx],
+  );
+  expect(coarse.rail.openedGround.length).toBeGreaterThan(0);
+  // Without terrain the heights are the network's and the flat ground's stencil opens the cutting.
+  const flat = portalCity();
+  expect(flat.rail.heights!.profiles).toEqual(flat.network.profiles);
+  expect(flat.rail.openedGround).toEqual([]);
+  expect(flat.rail.opensGround).toBe(true);
 });

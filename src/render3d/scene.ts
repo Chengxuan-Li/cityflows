@@ -94,7 +94,7 @@ import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh } from './terrain';
+import { clipGround, groundMesh, openGround } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
@@ -593,6 +593,8 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
+    openGround(terrain, this.rail.openedGround);
     yield;
     this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
     yield;

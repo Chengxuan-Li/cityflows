@@ -26,6 +26,8 @@ export interface Terrain {
     /** Water (water.ts `waterBodies`): cut from the ground with no floor or sides, which
      * `buildWater` draws. */
     water?: boolean;
+    /** A rail cutting (`openGround`): cut likewise, its floor and sides rail.ts's. */
+    open?: boolean;
   }[];
   patchAreas?: PreparedAreas;
 }
@@ -229,6 +231,51 @@ export function createTerrain(
     terrain.patchAreas = prepareAreas(patches.map((patch) => patch.rings));
   }
   return terrain;
+}
+
+/** TASK-509: opens the ground over `rings` (outer rings wound positive and holes negative, as
+ * `booleanOpD` gives them), the rail cuttings that rail.ts floors and sides: every ground mesh made
+ * after this leaves them out. Each outer ring is a patch of its own, with the holes inside it. */
+export function openGround(terrain: Terrain, rings: Vec2[][]) {
+  if (!terrain.grid || !rings.length) return;
+  const outers = rings.filter((ring) => areaD(ring) > 0).sort((a, b) => areaD(a) - areaD(b));
+  const holes = outers.map((): Vec2[][] => []);
+  for (const hole of rings.filter((ring) => areaD(ring) < 0)) {
+    const i = outers.findIndex((outer) => pointInPolygon(hole[0]!, [...outer, outer[0]!]));
+    if (i >= 0) holes[i]!.push(hole);
+  }
+  outers.forEach((outer, i) =>
+    terrain.patches.push({
+      rings: [outer, ...holes[i]!],
+      level: 0,
+      bounds: ringBounds(outer),
+      building: false,
+      open: true,
+    }),
+  );
+  terrain.patchAreas = prepareAreas(terrain.patches.map((patch) => patch.rings));
+}
+
+/** The fractions along `a`-`b`, 0 and 1 included and in order, where it crosses the grid's lines
+ * and its cells' folds (x + y constant): between two, the segment lies on one plane of the ground
+ * (`surfaceAt`), so a surface whose edge takes the ground's height there meets the cut ground's
+ * edge exactly. */
+export function gridCrossings(a: Vec2, b: Vec2, grid: NonNullable<City['terrain']>) {
+  const cuts = [0, 1];
+  const cross = (u: number, v: number, origin: number) => {
+    for (
+      let k = Math.ceil((Math.min(u, v) - origin) / grid.cellM);
+      origin + k * grid.cellM < Math.max(u, v);
+      k++
+    ) {
+      const t = (origin + k * grid.cellM - u) / (v - u);
+      if (t > 1e-9 && t < 1 - 1e-9) cuts.push(t);
+    }
+  };
+  cross(a.x, b.x, grid.originM.x);
+  cross(a.y, b.y, grid.originM.y);
+  cross(a.x + a.y, b.x + b.y, grid.originM.x + grid.originM.y);
+  return cuts.sort((p, q) => p - q);
 }
 
 function ringBounds(ring: readonly Vec2[]): Bounds {
@@ -735,7 +782,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     ];
     for (const id of patches) {
       const area = terrain.patches[id]!;
-      if (area.water) continue;
+      if (area.water || area.open) continue;
       const rings = booleanOpD(ClipType.Intersection, area.rings, [rectangle], FillRule.EvenOdd, 5);
       for (const triangle of triangulate(rings))
         for (const p of triangle.reverse()) positions.push(p.x, area.level + offset, p.y);
@@ -762,7 +809,7 @@ export function groundMesh(terrain: Terrain, bounds: Bounds, offset = 0) {
     Math.min(last, Math.floor((Math.max(u, v) - origin) / grid.cellM) + 1),
   ];
   for (const patch of patches.map((id) => terrain.patches[id]!))
-    for (const ring of patch.water ? [] : patch.rings)
+    for (const ring of patch.water || patch.open ? [] : patch.rings)
       for (let i = 0; i < ring.length; i++) {
         const a = ring[i]!,
           b = ring[(i + 1) % ring.length]!;
@@ -906,7 +953,7 @@ export function drape(
       const centre = centreOf(triangle);
       for (const id of nearby) {
         const area = terrain.patches[id]!;
-        if (area.water) continue;
+        if (area.water || area.open) continue;
         // A patch no edge touches holds the whole triangle or none of it.
         const rings = crossing!.has(id)
           ? booleanOpD(ClipType.Intersection, [triangle], area.rings, FillRule.EvenOdd, 5)
