@@ -685,9 +685,20 @@ test("a double track's portals are one mouth, clear of the trains and the overhe
 });
 
 /** Two ground tracks `gap` m apart (centre to centre), north one's portal `shift` m further
- * west, each descending east into its tunnel, on flat ground. */
-function besideCuttings(gap: number, shift: number) {
+ * west, each descending east into its tunnel, on flat ground; `building`, a building between
+ * them from x = -100 to -60. */
+function besideCuttings(gap: number, shift: number, building = false) {
   const { city } = buildCity('Beside', 1);
+  if (building) {
+    const ring = [
+      { x: -100, y: gap / 2 - 2 },
+      { x: -60, y: gap / 2 - 2 },
+      { x: -60, y: gap / 2 + 2 },
+      { x: -100, y: gap / 2 + 2 },
+      { x: -100, y: gap / 2 - 2 },
+    ];
+    city.context = { features: [{ kind: 'area', class: 'building', rings: [ring] }] };
+  }
   const node = (id: string, x: number, y: number): RailNode => ({
     id,
     pos: { x, y },
@@ -743,7 +754,7 @@ function besideCuttings(gap: number, shift: number) {
 
 test('close, nearly parallel cuttings at different depths share one floor, straight across the gap', () => {
   // 14 m apart, 8.3 m between the cuttings' outlines: past the 8 m their closing joins, within
-  // the pair rule's 12 m. The northern track runs 1.2 m deeper (30 m further at 4%).
+  // the pair rule's 25 m between beds. The northern track runs 1.2 m deeper (30 m further at 4%).
   const { rail, triangles, at } = besideCuttings(14, 30);
   for (const x of [-120, -80, -60]) {
     const south = at('rt:1', x),
@@ -754,10 +765,21 @@ test('close, nearly parallel cuttings at different depths share one floor, strai
     expect(solidTop(triangles, x, 3.5)).toBeCloseTo(south + (north - south) * 0.25, 0);
     expect(rail.inCutting({ x, y: 7 })).toBe(true);
   }
-  // 24 m apart, the ground between stays.
-  const apart = besideCuttings(24, 30);
+  // 24 m apart (21.3 m between beds) one floor still; 30 m apart, the ground between stays.
+  const wide = besideCuttings(24, 30);
+  expect(wide.rail.inCutting({ x: -80, y: 12 })).toBe(true);
+  const apart = besideCuttings(30, 30);
   for (const x of [-120, -80, -60]) {
-    expect(solidTop(apart.triangles, x, 12)).toBe(-Infinity);
-    expect(apart.rail.inCutting({ x, y: 12 })).toBe(false);
+    expect(solidTop(apart.triangles, x, 15)).toBe(-Infinity);
+    expect(apart.rail.inCutting({ x, y: 15 })).toBe(false);
   }
+  // 20 m apart (17.3 m between beds) at very different depths, steeper than 1:5 across, the
+  // ground stays.
+  const deep = besideCuttings(20, 100);
+  expect(deep.at('rt:1', -150) - deep.at('rt:3', -150)).toBeGreaterThan(17.3 / 5);
+  expect(deep.rail.inCutting({ x: -150, y: 10 })).toBe(false);
+  // And at a building between them, while beyond it the floor is shared.
+  const built = besideCuttings(20, 30, true);
+  expect(built.rail.inCutting({ x: -80, y: 10 })).toBe(false);
+  expect(built.rail.inCutting({ x: -140, y: 10 })).toBe(true);
 });

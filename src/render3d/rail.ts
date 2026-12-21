@@ -107,11 +107,14 @@ const structure = {
   /** Gaps up to twice this between the cuttings of neighbouring tracks close, so a wide cutting
    * has one floor and no ridge of ground between its beds. */
   cutCloseM: 4,
-  /** Owner, 2026-12-21: two tracks closer than this, outline to outline, and within
-   * `pairAngleDeg` of parallel share the ground between them at their level (`pairBridges`):
-   * two cuttings one floor, two embankments one fill top, never a ridge or trough between. */
-  pairGapM: 12,
+  /** Owner, 2026-12-21: two tracks closer than this, bed to bed, and within `pairAngleDeg` of
+   * parallel share the ground between them at their level (`pairBridges`): two cuttings one
+   * floor, two embankments one fill top, never a ridge or trough between. Beyond `pairNearM`
+   * apart only if the ground between slopes no steeper than 1:`pairSlope` across. */
+  pairGapM: 25,
   pairAngleDeg: 15,
+  pairNearM: 15,
+  pairSlope: 5,
   colors: {
     concrete: 0xc8c5bb,
     deck: 0xb9b8b0,
@@ -300,20 +303,16 @@ const isCap = (a: Vec2, b: Vec2, nearest: (p: Vec2) => { p: Vec2; half: number }
   return distance(m, s.p) < s.half * 0.6;
 };
 /**
- * Owner, 2026-12-21: where two tracks run close (under `structure.pairGapM` between their
- * outlines, `margin` beyond each bed) and within `structure.pairAngleDeg` of parallel, the ground
- * between them lies at their level, whatever their depths: a quad from each two consecutive
+ * Owner, 2026-12-21: where two tracks run close (under `structure.pairGapM` between their beds)
+ * and within `structure.pairAngleDeg` of parallel, the ground between them lies at their level,
+ * whatever their depths within `structure.pairNearM`, further apart at most 1:`pairSlope` across
+ * (tracks far apart at very different depths stay apart): a quad from each two consecutive
  * samples of one to the samples abreast on the other joins their outlines (`band`'s `extra`), and
  * `partners` lets the height field reach across the whole gap (`heightField`), so a cutting's
  * floor or an embankment's top runs straight from one bed to the other. Not across a third track
- * (`others`) or where `blocked` (a building, water, a bed at grade).
+ * (`others`) or anywhere `blocked` between them (a building, a road, water, a bed at grade).
  */
-function pairBridges(
-  points: Sample[],
-  margin: number,
-  others: Sample[],
-  blocked: (p: Vec2) => boolean,
-) {
+function pairBridges(points: Sample[], others: Sample[], blocked: (p: Vec2) => boolean) {
   const quads: Vec2[][] = [];
   const partners = new Map<Sample, Sample[]>();
   if (points.length < 2) return { quads, partners };
@@ -346,14 +345,20 @@ function pairBridges(
       if (t <= 0 || t >= 1) continue;
       if (Math.abs((c.p.x - a.p.x) * dy - (c.p.y - a.p.y) * dx) / len < c.half) return true;
     }
-    for (const t of [0.25, 0.5, 0.75])
+    // Every 2 m between the beds, from 1.5 m beyond them (a bed beside one is not between).
+    const from = (a.half + 1.5) / len,
+      to = 1 - (b.half + 1.5) / len,
+      n = Math.max(1, Math.ceil(((to - from) * len) / 2));
+    for (let k = 0; k <= n; k++) {
+      const t = from + ((to - from) * k) / n;
       if (blocked({ x: a.p.x + dx * t, y: a.p.y + dy * t })) return true;
+    }
     return false;
   };
   // Each sample's partner abreast on every other track in reach.
   const abreast = points.map((a) => {
     const best = new Map<Track, { b: Sample; d: number }>();
-    const r = a.half + widest + 2 * margin + structure.pairGapM;
+    const r = a.half + widest + structure.pairGapM;
     for (const i of spatial.search(a.p.x - r, a.p.y - r, a.p.x + r, a.p.y + r)) {
       const b = points[i]!;
       if (b.track === a.track) continue;
@@ -363,9 +368,11 @@ function pairBridges(
     }
     const out = new Map<Track, Sample>();
     for (const [track, { b, d }] of best) {
-      const along = (a.p.x - b.p.x) * Math.cos(b.heading) + (a.p.y - b.p.y) * Math.sin(b.heading);
+      const along = (a.p.x - b.p.x) * Math.cos(b.heading) + (a.p.y - b.p.y) * Math.sin(b.heading),
+        gap = d - a.half - b.half;
       if (
-        d - a.half - b.half - 2 * margin < structure.pairGapM &&
+        gap < structure.pairGapM &&
+        (gap <= structure.pairNearM || Math.abs(a.h - b.h) * structure.pairSlope <= gap) &&
         Math.abs(Math.cos(a.heading - b.heading)) >= parallel &&
         Math.abs(along) <= 1.5 &&
         !crossed(a, b)
@@ -689,9 +696,10 @@ function slopeRoom(city: CompiledCity, source: CityGeometry, flat: Sample[]) {
       }
     return true;
   };
-  /** Whether a building, water or a bed at grade stands at `p`: the ground between two tracks
-   * there stays (`pairBridges`). A road crossing between them passes over the shared floor. */
-  const blocked = (p: Vec2) => at(p).some((i) => areas[i]!.kind === 'block') || onFlatBed(p);
+  /** Whether a building, a road, water or a bed at grade stands at `p`: the ground between two
+   * tracks there stays (`pairBridges`). */
+  const blocked = (p: Vec2) =>
+    at(p).some((i) => areas[i]!.kind !== 'owned' && areas[i]!.kind !== 'railway') || onFlatBed(p);
   return Object.assign(room, { blocked });
 }
 
@@ -1062,7 +1070,7 @@ function buildStructures(
   // Close, nearly parallel tracks share the ground between them (`pairBridges`).
   const others = [...flat, ...cuttings, ...raised, ...bridge.bridges];
   const blocked = (p: Vec2) => (roomOf ??= slopeRoom(city, source, flat)).blocked(p);
-  const cutPairs = pairBridges(cuttings, 1.5, others, blocked);
+  const cutPairs = pairBridges(cuttings, others, blocked);
   const cutting = band(cuttings, 1.5, structure.cutCloseM, [], cutPairs.quads);
   // One floor through every track in it, straight across between beds at different depths.
   const cutField = heightField(rail, cuttings, cutPairs.partners);
@@ -1246,7 +1254,7 @@ function buildStructures(
   // only; where an embankment meets a deck or ends, a wall stands from the ground to its top.
   const { triangles: deckTriangles, outline: decks } = bridge;
   const { bridges } = bridge;
-  const bankPairs = pairBridges(raised, structure.deckM, others, blocked);
+  const bankPairs = pairBridges(raised, others, blocked);
   const banks = band(raised, structure.deckM, structure.closeM, decks.rings, bankPairs.quads);
   const field = heightField(rail, [...bridges, ...raised], bankPairs.partners);
   // Ground track that joins an embankment after the lift can be lower than the neighbouring
