@@ -6,6 +6,7 @@ import {
   Group,
   Mesh,
   MeshLambertMaterial,
+  ShaderMaterial,
   ShapeUtils,
   Vector2,
 } from 'three';
@@ -62,13 +63,12 @@ export const worksSize = {
   PIER_LONGER_M: 4,
   /** A weir's calm and aerated water: full for `TINT_FULL_M` from the structure, back to the
    * river's colour at `TINT_M`; their strengths. */
-  TINT_FULL_M: 4,
+  TINT_FULL_M: 5,
   TINT_M: 18,
-  CALM_ALPHA: 0.6,
+  CALM_ALPHA: 0.8,
   AERATED_ALPHA: 0.55,
-  /** A structure's submerged outline: gone `OUTLINE_M` from its face; its strength there. */
-  OUTLINE_M: 3,
-  OUTLINE_ALPHA: 0.5,
+  /** The structures' submerged parts show through the water, fading out by this depth. */
+  SEE_M: 3,
   /** Weir pieces closer than this leave no pier between them. */
   PIER_GAP_M: 0.5,
   /** A beaver dam stands at most this over the water (its `heightM` else 0.3 m). */
@@ -83,11 +83,11 @@ const EXTEND_STEP_M = 0.5;
 const EXTEND_MAX_M = 4;
 /** The foam's colour (water.ts `FOAM`), over the water by `FOAM_ABOVE_M`. */
 const FOAM = 0xeaf4f6;
-/** The tints' targets: a weir's calm pool (deep green-blue), its aerated water (white-green), and
- * a structure's submerged shadow (dark blue). */
+/** The tints' targets: a weir's calm pool (deep green-blue) and its aerated water (white-green). */
 const CALM = 0x0c3a38;
 const AERATED = 0xf2fff6;
-const SHADOW = 0x0b2a40;
+/** What the submerged parts fade toward with depth. */
+const DEEP = 0x0b2a40;
 /** The tints lie this far over the water, clear of its ripples (water.ts `FOAM_ABOVE_M`). */
 const TINT_ABOVE_M = 0.1;
 const FOAM_ABOVE_M = 0.03;
@@ -263,15 +263,11 @@ export function buildWaterworks(
     // The water by a weir: calm, dark and deep above it, aerated and pale below; and the
     // structures' submerged bodies, a dark blue shadow through the water.
     calm = c(palette.context.water).lerp(c(CALM), 0.85),
-    aerated = c(palette.context.water).lerp(c(AERATED), 0.9),
-    shadow = c(palette.context.water).lerp(c(SHADOW), 0.85);
+    aerated = c(palette.context.water).lerp(c(AERATED), 0.9);
   const concrete = mesh(),
     gates = mesh(),
     foam = mesh(true),
     tint = mesh(true);
-  /** The submerged body's shadow along a structure's face (`from` its line, toward `side`). */
-  const outline = (line: readonly Vec2[], side: number, from: number) =>
-    waterBand(tint, line, side, from, S.OUTLINE_M, shadow, S.OUTLINE_ALPHA, levelAt);
   const crests: ReturnType<typeof strip>[] = [];
   const stats: WaterworksStats = { weirs: 0, piers: 0, gates: 0, dams: 0 };
 
@@ -398,22 +394,12 @@ export function buildWaterworks(
       }
       if (!onTerrain || !side.step) weirFoam(foam, whole, down, upper, levelAt, foamTone);
       // Above the weir its calm pool, below it the aerated water, each back to the river's
-      // colour over `TINT_M`; the crest's and the piers' submerged outlines.
+      // colour over `TINT_M`.
       const face = S.CREST_FRONT_M + thick;
       waterBand(tint, whole, -down, face, S.TINT_M, calm, S.CALM_ALPHA, levelAt);
       waterBand(tint, whole, down, S.CREST_FRONT_M, S.TINT_M, aerated, S.AERATED_ALPHA, levelAt);
-      outline(whole, -down, face);
-      outline(whole, down, S.CREST_FRONT_M);
-      for (let i = 1; i < pieces.length; i++) {
-        const gap = [pieces[i - 1]!.at(-1)!, pieces[i]![0]!];
-        if (Math.hypot(gap[1]!.x - gap[0]!.x, gap[1]!.y - gap[0]!.y) < S.PIER_GAP_M) continue;
-        const half = thick / 2 + S.PIER_LONGER_M / 2;
-        outline(gap, -down, Math.abs(-down * (S.CREST_FRONT_M + thick / 2) - down * half));
-        outline(gap, down, Math.max(0, half - S.CREST_FRONT_M - thick / 2));
-      }
     } else if (barrier.kind === 'lock_gate') {
       stats.gates++;
-      for (const k of [1, -1]) outline(whole, k, S.GATE_M / 2 + 0.1);
       const top = (onTerrain ? bank : 0) + 0.2;
       solid(
         gates,
@@ -449,7 +435,6 @@ export function buildWaterworks(
         continue;
       }
       const crestW = structureWidth(first!) ?? (kind === 'concrete' ? 2 : 4);
-      for (const k of [1, -1]) outline(whole, k, crestW / 2);
       if (onTerrain) {
         crests.push(strip(whole, crestW, kind === 'concrete' ? coping : gravel));
         if (kind === 'concrete')
@@ -539,6 +524,14 @@ export function buildWaterworks(
     new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
   );
   if (doors) group.add(doors);
+  // Their parts under the water, seen through it (`submerged`).
+  const under = submerged(
+    [works, doors],
+    barriers.map((b) => b.pieces.flat()),
+    levelAt,
+    c(DEEP),
+  );
+  if (under) group.add(under);
   // The foam as the falls' (water.ts): opaque, thinned by alpha hashing.
   const white = foam.build(
     'works foam',
@@ -724,6 +717,206 @@ function waterBand(
         order.map((k) => strength(rows[k < 2 ? r : r + 1]!)),
       );
     }
+}
+
+/** The see-through water's shader: each fragment of a structure under the water (below `level`,
+ * the water its face meets) is drawn at the depth of the water's surface along the view ray, so it
+ * shows wherever that surface does and nowhere a bank hides it, blending toward `deep` and fading
+ * out by `SEE_M` below the surface. Over the camera's own water (a reflection's mirrored camera
+ * below it) nothing is drawn. */
+const seeVertex = `
+attribute float level;
+varying vec3 vWorld, vColour;
+varying float vLevel;
+void main() {
+  vec4 world = modelMatrix * vec4(position, 1.0);
+  vWorld = world.xyz;
+  vColour = color;
+  // The level in the world, as the position (the water's group may stand moved or scaled).
+  vLevel = (modelMatrix * vec4(position.x, level, position.z, 1.0)).y;
+  gl_Position = projectionMatrix * viewMatrix * world;
+}`;
+const seeFragment = `
+uniform mat4 projectionMatrix;
+uniform vec3 deep;
+uniform float seeM, strength;
+varying vec3 vWorld, vColour;
+varying float vLevel;
+void main() {
+  float below = vLevel - vWorld.y;
+  vec3 ray = vWorld - cameraPosition;
+  if (below <= 0.0 || abs(ray.y) < 1e-4) discard;
+  float t = (vLevel - cameraPosition.y) / ray.y;
+  if (t <= 0.0 || t >= 1.0) discard;
+  // The surface point, a little toward the camera: it wins over the water drawn there.
+  vec3 surface = cameraPosition + ray * t - normalize(ray) * 0.3;
+  vec4 clip = projectionMatrix * viewMatrix * vec4(surface, 1.0);
+  gl_FragDepth = clamp(0.5 * clip.z / clip.w + 0.5, 0.0, 1.0);
+  float k = clamp(below / seeM, 0.0, 1.0);
+  gl_FragColor = vec4(mix(vColour * 0.85, deep, 0.35 + 0.6 * k), strength * (1.0 - k) * (1.0 - k));
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
+/** The structures' parts under the water, to show through it: their triangles below the water each
+ * face meets, with that level. */
+function submerged(
+  meshes: readonly (Mesh | undefined)[],
+  lines: readonly (readonly Vec2[])[],
+  levelAt: (p: Vec2) => number | undefined,
+  deep: Color,
+) {
+  const positions = new Floats(),
+    colours = new Floats(),
+    levels = new Floats();
+  for (const m of meshes) {
+    if (!m) continue;
+    const p = m.geometry.getAttribute('position'),
+      col = m.geometry.getAttribute('color');
+    for (let i = 0; i + 2 < p.count; i += 3) {
+      const corners = [i, i + 1, i + 2].map((k) => ({
+        x: p.getX(k),
+        y: p.getY(k),
+        z: p.getZ(k),
+        r: col.getX(k),
+        g: col.getY(k),
+        b: col.getZ(k),
+      }));
+      // Split at the nearest barrier line, so a pier's side reads each pool's level on its side.
+      for (const v of across(corners as Tri, lines)) add(v);
+    }
+  }
+  function add(v: Tri) {
+    const [a, b, c] = v;
+    const ux = b.x - a.x,
+      uy = b.y - a.y,
+      uz = b.z - a.z,
+      vx = c.x - a.x,
+      vy = c.y - a.y,
+      vz = c.z - a.z;
+    const nx = uy * vz - uz * vy,
+      nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, nz);
+    const mid = { x: (a.x + b.x + c.x) / 3, y: (a.z + b.z + c.z) / 3 };
+    // A wall: the lower of the water a metre either side (its inside is the structure's, on
+    // the higher water's side of a barrier); a floor or a top: the water there.
+    const wall = l > 1e-6 * Math.hypot(nx, uz * vx - ux * vz, nz);
+    const out = wall ? { x: mid.x + nx / l, y: mid.y + nz / l } : mid,
+      back = wall ? { x: mid.x - nx / l, y: mid.y - nz / l } : mid;
+    const lo = levelAt(out),
+      hi = levelAt(back);
+    const levels2 = [lo, hi].filter((v): v is number => v !== undefined);
+    const level = levels2.length ? Math.min(...levels2) : undefined;
+    if (level === undefined || Math.min(a.y, b.y, c.y) >= level) return;
+    // Wound to face the water it meets, so its inside is culled (seen through the structure,
+    // an inside face would take the other pool's surface): a wall toward its lower water where
+    // the two differ by more than a river's own slope, else away from the barrier's line; a
+    // floor down, a top up.
+    let facing: boolean;
+    if (wall) {
+      if (lo !== undefined && hi !== undefined && Math.abs(lo - hi) > DROP_SEEN_M) facing = lo < hi;
+      else facing = distanceTo(lines, out) >= distanceTo(lines, back);
+    } else {
+      const ny = uz * vx - ux * vz;
+      const bottom = Math.max(a.y, b.y, c.y) < level - 0.5;
+      facing = bottom ? ny < 0 : ny > 0;
+    }
+    const order = facing ? [0, 1, 2] : [0, 2, 1];
+    for (const k of order) {
+      const q = v[k]!;
+      positions.push(q.x, q.y, q.z);
+      colours.push(q.r, q.g, q.b);
+      levels.push(level);
+    }
+  }
+  if (!positions.length) return undefined;
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(positions.array(), 3));
+  geometry.setAttribute('color', new Float32BufferAttribute(colours.array(), 3));
+  geometry.setAttribute('level', new Float32BufferAttribute(levels.array(), 1));
+  const material = new ShaderMaterial({
+    vertexShader: seeVertex,
+    fragmentShader: seeFragment,
+    uniforms: {
+      deep: { value: deep },
+      seeM: { value: S.SEE_M },
+      strength: { value: 0.85 },
+    },
+    vertexColors: true,
+    transparent: true,
+    depthWrite: false,
+  });
+  const mesh = new Mesh(geometry, material);
+  mesh.name = 'works submerged';
+  mesh.renderOrder = 3;
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/** A corner of a submerged triangle: its position and colour. */
+type Corner = { x: number; y: number; z: number; r: number; g: number; b: number };
+type Tri = [Corner, Corner, Corner];
+
+/** A level difference either side of a wall that is a barrier's step, not a river's slope. */
+const DROP_SEEN_M = 0.2;
+
+/** `t` cut by the vertical plane of the barrier segment nearest it (within 10 m), in pieces
+ * wound as it is. */
+function across(t: Tri, lines: readonly (readonly Vec2[])[]): Tri[] {
+  const mid = { x: (t[0].x + t[1].x + t[2].x) / 3, y: (t[0].z + t[1].z + t[2].z) / 3 };
+  let seg: [Vec2, Vec2] | undefined,
+    best = 10;
+  for (const line of lines)
+    for (let i = 0; i + 1 < line.length; i++) {
+      const d = distanceTo([[line[i]!, line[i + 1]!]], mid);
+      if (d < best) [best, seg] = [d, [line[i]!, line[i + 1]!]];
+    }
+  if (!seg) return [t];
+  const [a, b] = seg;
+  const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+  const d = t.map((q) => ((b.x - a.x) * (q.z - a.y) - (b.y - a.y) * (q.x - a.x)) / l);
+  const eps = 0.05;
+  if (d.every((v) => v > -eps) || d.every((v) => v < eps)) return [t];
+  // The corner alone on its side first, the order kept.
+  const k = [0, 1, 2].find(
+    (i) =>
+      Math.sign(d[i]!) !== Math.sign(d[(i + 1) % 3]!) &&
+      Math.sign(d[i]!) !== Math.sign(d[(i + 2) % 3]!),
+  )!;
+  const [L, P, Q] = [t[k]!, t[(k + 1) % 3]!, t[(k + 2) % 3]!];
+  const [dl, dp, dq] = [d[k]!, d[(k + 1) % 3]!, d[(k + 2) % 3]!];
+  const lerp = (u: Corner, w: Corner, s: number): Corner => ({
+    x: u.x + (w.x - u.x) * s,
+    y: u.y + (w.y - u.y) * s,
+    z: u.z + (w.z - u.z) * s,
+    r: u.r + (w.r - u.r) * s,
+    g: u.g + (w.g - u.g) * s,
+    b: u.b + (w.b - u.b) * s,
+  });
+  const X = lerp(L, P, dl / (dl - dp)),
+    Y = lerp(L, Q, dl / (dl - dq));
+  return [
+    [L, X, Y],
+    [X, P, Q],
+    [X, Q, Y],
+  ];
+}
+
+/** How far `p` lies from the nearest of `lines`. */
+function distanceTo(lines: readonly (readonly Vec2[])[], p: Vec2) {
+  let best = Infinity;
+  for (const line of lines)
+    for (let i = 0; i + 1 < line.length; i++) {
+      const a = line[i]!,
+        b = line[i + 1]!;
+      const dx = b.x - a.x,
+        dy = b.y - a.y,
+        l2 = dx * dx + dy * dy || 1;
+      const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+      best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+    }
+  return best;
 }
 
 /** A flat strip `width` wide along a line in one colour, for draping. */
