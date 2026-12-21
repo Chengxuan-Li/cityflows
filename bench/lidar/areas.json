@@ -1,7 +1,7 @@
 {
   "dataset": "NY_FingerLakes_1_2020",
   "crs": "EPSG:32618 (WGS 84 / UTM 18N), metres; heights NAVD88 metres",
-  "note": "TASK-580 test areas, xmin ymin xmax ymax. Each is fetched with a margin (fetch_ept.py --pad) for classification context.",
+  "note": "TASK-580 and TASK-581 test areas, xmin ymin xmax ymax. Each is fetched with a margin (fetch_ept.py --pad) for classification context.",
   "areas": {
     "downtown": {
       "box": [375800, 4699600, 376100, 4699900],
@@ -20,8 +20,13 @@
     },
     "fallcreek": {
       "box": [376630, 4700680, 376930, 4700980],
+      "role": "development",
+      "about": "Fall Creek: houses and street trees; TASK-580's held-out area, a development area from TASK-581 on"
+    },
+    "bellesherman": {
+      "box": [378080, 4699490, 378380, 4699790],
       "role": "held-out",
-      "about": "Fall Creek: houses and street trees; scored once, at the end, with the frozen settings"
+      "about": "Belle Sherman: houses on a slope (32 m of relief, median slope 8%); TASK-581's held-out area, scored once, at the end, with the frozen settings"
     }
   }
 }

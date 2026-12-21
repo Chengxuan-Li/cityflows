@@ -119,3 +119,51 @@ Commit with Conventional Commits and push to `task/581-lidar-ground`.
 - Buildings' parts, Overture, measured fallbacks.
 - The large-regions terrain plan (`2026-12-20-large-regions-plan.md` on `claude/tiled-region`, not on any branch
   this one sees): if option B is chosen, its patches must agree with that plan; ask the lead for it first.
+
+## Phase 0 (2026-12-21): the ground on the city grid, a 5 m grid and 2 m patches
+
+`bench/lidar/ground.ts`, on the four development areas; Belle Sherman is not scored (the script refuses it without
+`--score-held-out`). 20% of the ground points are withheld (`hash01 < 0.2`, as TASK-580). The ground grid is built
+from the rest over each area's box and a 30 m margin. Each surface is drawn as the app draws terrain (two
+triangles per cell, `render3d/terrain.ts` `surfaceAt`, which a test checks `nodeSurfaceAt` against) and stored as
+the app stores it (int16 decimetres; B also in centimetres):
+
+- **today:** the AWS Terrain Tiles grid as it is (10 m).
+- **A averaged / A fitted:** the LiDAR ground on today's 10 m nodes, the mean over each node's cell, then the node
+  heights whose triangles come closest to the 2 m ground (least squares), the best that A can draw.
+- **C:** the same fit on a 5 m grid for the whole city.
+- **B:** node grids of the LiDAR ground at 2 m and, for scale, 1 m.
+
+Absolute error at the withheld ground points inside the area, median and P90, metres (target: 0.10 and 0.30):
+
+| Surface | downtown | cascadilla | artsquad | fallcreek |
+| --- | --- | --- | --- | --- |
+| today | 0.22, 0.66 | 1.65, 7.06 | 0.52, 1.40 | 0.21, 0.63 |
+| A averaged, dm | 0.05, 0.13 | 0.22, 0.96 | 0.09, 0.27 | 0.06, 0.15 |
+| A fitted, dm | 0.04, 0.12 | **0.18, 0.71** | 0.04, 0.15 | 0.05, 0.14 |
+| C 5 m fitted, dm | 0.03, 0.09 | 0.09, **0.34** | 0.03, 0.08 | 0.04, 0.10 |
+| B 2 m, dm | 0.03, 0.07 | 0.05, 0.19 | 0.02, 0.06 | 0.03, 0.07 |
+| B 2 m, cm | 0.02, 0.06 | 0.04, 0.19 | 0.02, 0.05 | 0.02, 0.06 |
+| B 1 m, cm | 0.02, 0.05 | 0.03, 0.14 | 0.01, 0.04 | 0.02, 0.05 |
+
+Withheld points: 25,798, 25,996, 77,292 and 49,928. On slopes over 15% (13,893 points in Cascadilla, 20,832 in the
+Arts Quad, under 200 elsewhere), P90: A fitted 0.94 and 0.20 m, C 0.46 and 0.10 m, B 2 m 0.27 and 0.07 m. Bias
+is under 1 cm for every LiDAR surface; today's is +1.52 m in Cascadilla.
+
+- **A** meets the target in three areas and misses it in Cascadilla, where 10 m triangles cannot follow the gorge.
+- **C** misses Cascadilla's P90 too (0.34 m), and stores the whole city at 5 m: about 3.0 MB of heights against
+  0.74 MB today, four times the size for detail that only the surveyed areas have.
+- **B at 2 m** meets the target in all four areas. Decimetres cost 0.01 m of median at most; centimetres need no
+  more bytes (int16 centimetres reach ±327 m about `baseM`). A patch of an area and its margin is 90 KB of
+  base64 at 2 m, 360 KB at 1 m; the brief's 45 KB was for the box without the margin.
+- **The grid itself:** each node is the median of the ground points within a cell of it (77 to 86% of the nodes at
+  2 m); the rest, under buildings and bridges, are filled as a membrane through the measured nodes, which keeps a
+  slope a slope. A plane through the points instead of their median removes a bias beside walls on a slope (a
+  synthetic deck's end: 0.10 m) but did no better on the withheld points (Cascadilla P90 0.197 m against 0.187 m
+  with a plane only where the points lie to one side; 0.215 m with one at every node), so it is off
+  (`groundSettings.planeFit`) until Phase 3 shows whether footings need it.
+
+**Decision for the owner:** A, B or C. Phase 0 shows A misses the ground target and B meets it, so by the brief B
+is the one to build, with its contract change (`src/schema/city*.ts`, `src/render3d/terrain.ts`,
+`docs/architecture.md`) and the lead's check against the large-regions plan. If B: the field cannot be called
+`patches`, which `render3d/terrain.ts` already uses for building and water floors.
