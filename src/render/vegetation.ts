@@ -17,6 +17,7 @@ import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
 import { groundFeature, waterwayWidthM } from './style';
 import { allotmentLayouts } from './allotments';
+import { towerBaseM } from './layers/turbines';
 import {
   coverAxis,
   landCoverOf,
@@ -134,6 +135,12 @@ export function vegetationClearance(
       obstacles.push({
         line: feature.line,
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
+      });
+    // A wind turbine's tower and its crane pad, kept clear in a forest.
+    if (feature.kind === 'point' && feature.class === 'wind_turbine')
+      obstacles.push({
+        pos: feature.pos,
+        radius: towerBaseM(feature.heightM ?? 135, feature.crownM ?? 115) / 2 + 15,
       });
   }
   // No tree, shrub or tuft on a track bed, with half a metre each side, or, beside heavy rail,
