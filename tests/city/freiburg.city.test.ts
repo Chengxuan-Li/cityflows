@@ -284,7 +284,8 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // TASK-509: rebuilt; 41 waterway lines keep their `boat` tag (navigation clearance), context only.
     // Land cover (2026-12-12): rebuilt; context only: land cover kinds in `sub` and three tagged inner
     // ways of multipolygons as areas of their own (a building, grass, a construction site).
-    'd26958f739cbad4f163f47bc1b5fab6dcd066721d4a9df195a77ecbf75520a1c',
+    // Map objects (query 17): rebuilt; context only: one mast as a structure point.
+    '1f8ded627ab628cb906150c652d601f5371e4102f7dc59d3337e5448d922c5f5',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
