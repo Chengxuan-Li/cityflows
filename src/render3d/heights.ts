@@ -32,12 +32,15 @@ import {
   type RailGraph,
   type RailHeights,
 } from '../network/rail';
+import { catenaryRule } from '../network/catenary';
 import { STOP_BACK_M } from '../network/stops';
+import { bedWidthM } from '../render/rail-geometry';
 import type { ContextFeature } from '../schema';
 import { waterwayWidthM } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { MinHeap } from '../routing/heap';
 import { footbridgeSize, isFootbridge } from './footbridges';
+import { trainVariants } from './train-variants';
 import { createTerrain, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
 import { terrainWater, waterLevels } from './water';
@@ -1327,6 +1330,88 @@ export function raiseRailProfiles(
  * ground it was cut from is looked for, and how far below the model's floor the bed is kept. */
 export const terrainCutting = { reachM: [10, 20, 30, 40], bedM: 0.5 };
 
+/** What a rail tunnel's bore and mouth clear, from the track's centre and the rail top: the widest
+ * rolling stock drawn (train-variants.ts) and the overhead line's messenger wire (the contact wire
+ * and the messenger above it), with `marginM` beside and above. */
+export const railEnvelope = (() => {
+  const marginM = 0.5;
+  const widest = Math.max(...Object.values(trainVariants).map((v) => v!.widthM));
+  return {
+    halfM: widest / 2 + marginM,
+    topM: catenaryRule.contactM + catenaryRule.messengerM + marginM,
+    /** Ground kept over a mouth's roof. */
+    coverM: 0.2,
+  };
+})();
+
+/** Tunnel portals side by side, the parallel tracks of one bore, as one mouth: heading within 20
+ * degrees, and within `acrossM` of a neighbour across the tracks and `alongM` along them. Each
+ * group's face lies at `c`, `u` the unit into the bore, `half` its half span: every member's bed
+ * and 1 m beside it (the tube's wall, rail.ts), and at least `railEnvelope.halfM` from its
+ * centre line. `through`: a short bore whose mouths, one at either end, meet (`mouthM` each). */
+export function railPortalGroups(graph: RailGraph, rail: RailHeights, mouthM: number) {
+  const acrossM = 12,
+    alongM = 6,
+    parallel = Math.cos((20 * Math.PI) / 180);
+  const tunnelPortals = rail.portals.filter((p) => p.kind === 'tunnel');
+  const ends = tunnelPortals.map((portal) => {
+    const track = graph.tracks[portal.track]!,
+      s0 = portal.atEnd ? track.lengthM : 0;
+    const heading =
+      headingAtDistance(track.line, track.cumulative, s0) + (portal.atEnd ? Math.PI : 0);
+    const other = tunnelPortals.some((p) => p.track === track.idx && p.atEnd !== portal.atEnd);
+    return {
+      portal,
+      track,
+      s0,
+      dir: portal.atEnd ? -1 : 1,
+      p: graph.nodes[portal.node]!.pos,
+      u: { x: Math.cos(heading), y: Math.sin(heading) },
+      half: Math.max(bedWidthM(track) / 2 + 1, railEnvelope.halfM),
+      through: other && track.lengthM <= 2 * mouthM,
+    };
+  });
+  const root = ends.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i]!)));
+  ends.forEach((a, i) =>
+    ends.forEach((b, j) => {
+      if (j <= i || a.u.x * b.u.x + a.u.y * b.u.y < parallel) return;
+      const dx = b.p.x - a.p.x,
+        dy = b.p.y - a.p.y;
+      if (Math.abs(dx * a.u.x + dy * a.u.y) < alongM && Math.abs(dx * a.u.y - dy * a.u.x) < acrossM)
+        root[find(j)] = find(i);
+    }),
+  );
+  const groups = new Map<number, typeof ends>();
+  ends.forEach((end, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), end]));
+  return [...groups.values()].map((members) => {
+    const sum = members.reduce((s, m) => ({ x: s.x + m.u.x, y: s.y + m.u.y }), { x: 0, y: 0 });
+    const length = Math.hypot(sum.x, sum.y) || 1;
+    const u = { x: sum.x / length, y: sum.y / length },
+      v = { x: -u.y, y: u.x };
+    const o = members[0]!.p;
+    let along = 0,
+      left = Infinity,
+      right = -Infinity;
+    for (const m of members) {
+      const dx = m.p.x - o.x,
+        dy = m.p.y - o.y,
+        across = dx * v.x + dy * v.y;
+      along += (dx * u.x + dy * u.y) / members.length;
+      left = Math.min(left, across - m.half);
+      right = Math.max(right, across + m.half);
+    }
+    const mid = (left + right) / 2;
+    return {
+      c: { x: o.x + u.x * along + v.x * mid, y: o.y + u.y * along + v.y * mid },
+      u,
+      half: (right - left) / 2,
+      members,
+      through: members.every((m) => m.through),
+    };
+  });
+}
+
 /**
  * On terrain, the heights of track below grade (a ramp down to a tunnel, and the tunnel) for the
  * 3D view, where the terrain model already holds its cutting. The network's heights lie below the
@@ -1338,7 +1423,8 @@ export const terrainCutting = { reachM: [10, 20, 30, 40], bedM: 0.5 };
  * ground either side (the lower of the two, at the highest of `terrainCutting.reachM`) above the
  * model under the track. The bed keeps the network's depth less that cut, and at least
  * `terrainCutting.bedM` while the network's is deeper, so the cutting stays open over the model's
- * floor. A tunnel's portal keeps its depth below the model, which is the hillside at the mouth.
+ * floor. A tunnel's portal keeps its depth below the model, which is the hillside at the mouth, and
+ * with the bore at least the depth that clears `railEnvelope` under the ground.
  * Then a lower envelope at the rail's grade limit, over the same graph as `raiseRailProfiles`,
  * carries the portal's depth out along the approach and into the bore. It lowers the bed at the
  * portals, in the bores and where the model holds a cut deeper than `terrainCutting.bedM`; other
@@ -1370,7 +1456,8 @@ export function fitCuttingsToTerrain(
     const tunnel = base.grades[track] === 'tunnel';
     const node =
       i === starts[track] ? t.fromNode : i === starts[track]! + counts[track]! ? t.toNode : -1;
-    let fitted = h;
+    // The bore and its mouths under the model, the envelope clear under the cover.
+    let fitted = Math.min(h, -railEnvelope.topM - railEnvelope.coverM);
     if (!tunnel && !portals.has(node)) {
       const nx = -Math.sin(heading),
         ny = Math.cos(heading);

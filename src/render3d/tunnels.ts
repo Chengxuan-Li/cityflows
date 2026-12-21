@@ -15,12 +15,11 @@ import {
   ReplaceStencilOp,
   type Material,
 } from 'three';
-import { distance, headingAtDistance, pointAtDistance, segmentDistance } from '../geo/polyline';
+import { distance, pointAtDistance, segmentDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, type RailHeights } from '../network/rail';
-import { bedWidthM } from '../render/rail-geometry';
-import { gradeAt, heightAt, type cityHeights } from './heights';
+import { gradeAt, heightAt, railEnvelope, railPortalGroups, type cityHeights } from './heights';
 import { GROUND_STENCIL } from './water';
 
 /**
@@ -59,10 +58,6 @@ export const tunnel = {
   /** The headwall reaches this far beyond the trench's walls on either side. */
   wingOverM: 1.2,
   mouthM: 24,
-  /** A rail tunnel's mouth: the bed's half width plus this, up to the lintel (rail.ts: a tube
-   * 6.3 m high over the rail, its lintel 1 m deep). */
-  railSideM: 1,
-  railMouthM: 5.3,
   colors: {
     wall: 0xc8c5bb,
     coping: 0xe2dfd6,
@@ -474,8 +469,10 @@ function roadTunnels(city: CompiledCity, heights: Heights, dark: Builder) {
 }
 
 /** Rail tunnels' mouths behind rail.ts's portals, and a headwall with wings over each portal's
- * frame, as the roads' portals have. A portal with no room for a mouth under the ground (a tunnel
- * mapped from a bridge or from track at grade) gets neither. */
+ * frame, as the roads' portals have: one across the tracks side by side into one bore
+ * (`railPortalGroups`), clear of the trains and the overhead line (`railEnvelope`) where the
+ * ground over it allows. A portal with no room for a mouth under the ground (a tunnel mapped from
+ * a bridge or from track at grade) gets neither. */
 function railPortals(
   city: CompiledCity,
   rail: RailHeights,
@@ -484,51 +481,61 @@ function railPortals(
   dark: Builder,
 ) {
   const graph = city.rail!;
+  const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  const top = (z: number, g: number) => Math.min(z + railEnvelope.topM, g - railEnvelope.coverM);
   let mouths = 0;
-  const portals = rail.portals.filter((p) => p.kind === 'tunnel');
-  for (const portal of portals) {
-    const t = graph.tracks[portal.track]!;
-    const s0 = portal.atEnd ? t.lengthM : 0,
-      dir = portal.atEnd ? -1 : 1;
-    const other = portals.some((p) => p.track === t.idx && p.atEnd !== portal.atEnd);
-    const through = other && t.lengthM <= 2 * tunnel.mouthM;
-    const length = through ? t.lengthM : Math.min(tunnel.mouthM, t.lengthM);
-    const half = bedWidthM(t) / 2 + tunnel.railSideM;
-    const p = graph.nodes[portal.node]!.pos,
-      heading = headingAtDistance(t.line, t.cumulative, s0) + (portal.atEnd ? Math.PI : 0);
-    const u = { x: Math.cos(heading), y: Math.sin(heading) };
-    const g = heights.terrain.groundAt(p.x, p.y),
-      z = g + railHeightAt(rail, t, s0);
-    const top = Math.min(z + tunnel.railMouthM, g - 0.2);
-    if (top - z < 2) continue;
-    // Just proud of rail.ts's jambs and lintel, which stand 0.5 m either side of the node.
-    buildPortal(solid, {
-      c: { x: p.x - u.x * 0.52, y: p.y - u.y * 0.52 },
-      u,
-      half,
-      z,
-      top,
-      ground: g,
-    });
-    if (through && portal.atEnd) continue;
-    const steps = Math.max(1, Math.ceil(length / tunnel.stepM));
-    const sections = Array.from({ length: steps + 1 }, (_, k): Section => {
-      const d = (k * length) / steps,
-        s = s0 + dir * d;
-      const p = pointAtDistance(t.line, t.cumulative, s),
-        heading = headingAtDistance(t.line, t.cumulative, s);
-      const v = { x: -Math.sin(heading), y: Math.cos(heading) };
-      const g = heights.terrain.groundAt(p.x, p.y),
-        z = g + railHeightAt(rail, t, s);
+  for (const { c, u, half, members, through } of railPortalGroups(graph, rail, tunnel.mouthM)) {
+    const atEnd = members.every((m) => m.portal.atEnd);
+    const length = Math.min(
+      ...members.map((m) => (through ? m.track.lengthM : Math.min(tunnel.mouthM, m.track.lengthM))),
+    );
+    /** The mouth's section `d` into the bore: across every member's envelope, on the lowest rail
+     * and under the highest one's clearance. */
+    const section = (d: number): Section => {
+      const at = members.map((m) => {
+        const s = m.s0 + m.dir * d;
+        const p = pointAtDistance(m.track.line, m.track.cumulative, s);
+        return { m, p, z: ground(p) + railHeightAt(rail, m.track, s) };
+      });
+      const mid = {
+        x: at.reduce((sum, q) => sum + q.p.x, 0) / at.length,
+        y: at.reduce((sum, q) => sum + q.p.y, 0) / at.length,
+      };
+      const v = { x: -u.y, y: u.x };
+      let left = Infinity,
+        right = -Infinity;
+      for (const { m, p } of at) {
+        const across = (p.x - mid.x) * v.x + (p.y - mid.y) * v.y;
+        left = Math.min(left, across - m.half);
+        right = Math.max(right, across + m.half);
+      }
+      const z = Math.min(...at.map((q) => q.z));
       return {
-        l: { x: p.x + v.x * half, y: p.y + v.y * half },
-        r: { x: p.x - v.x * half, y: p.y - v.y * half },
+        l: { x: mid.x + v.x * left, y: mid.y + v.y * left },
+        r: { x: mid.x + v.x * right, y: mid.y + v.y * right },
         z,
-        top: Math.min(z + tunnel.railMouthM, g - 0.2),
+        top: top(Math.max(...at.map((q) => q.z)), ground(mid)),
         depth: through ? Math.min(d, length - d) : d,
       };
+    };
+    const face = section(0);
+    if (face.top - face.z < 2) continue;
+    // Just proud of rail.ts's jambs and lintel, which stand 0.5 m either side of the face.
+    buildPortal(solid, {
+      c: { x: c.x - u.x * 0.52, y: c.y - u.y * 0.52 },
+      u,
+      half,
+      z: face.z,
+      top: face.top,
+      ground: ground(c),
     });
-    buildMouth(dark, sections, !through);
+    if (through && atEnd) continue;
+    const steps = Math.max(1, Math.ceil(length / tunnel.stepM));
+    buildMouth(
+      dark,
+      Array.from({ length: steps + 1 }, (_, k) => section((k * length) / steps)),
+      !through,
+    );
     mouths++;
   }
   return mouths;

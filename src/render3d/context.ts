@@ -1135,6 +1135,9 @@ export function buildTerrainGround(
   ground: BufferGeometry,
   features: readonly ContextFeature[],
   palette: MapPalette = mapPalettes.light,
+  /** Steep open ground turns to wooded bank (`slopeCover`); not on an earthwork's slope (rail.ts),
+   * which draws as the ground it borders. */
+  banks = true,
 ) {
   const areas = contextDrawOrder(features).flatMap((feature) => {
     if (feature.kind === 'point' || feature.class === 'tree_row') return [];
@@ -1244,7 +1247,7 @@ export function buildTerrainGround(
               n.getComponent(ids[2]!, axis) * w,
           ) as [number, number, number];
           tint.copy(color);
-          if (bank) tint.lerp(green, slopeCover(normal[1] / Math.hypot(...normal)));
+          if (bank && banks) tint.lerp(green, slopeCover(normal[1] / Math.hypot(...normal)));
           for (const target of covered ? [opaque, transparent] : [opaque]) {
             target.positions.push(v.x, h, v.y);
             target.colors.push(tint.r, tint.g, tint.b);

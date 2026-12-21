@@ -317,7 +317,10 @@ export function triangulate(rings: Vec2[][], simplify = true): Vec2[][] {
   const outer = rings.filter((ring) => areaD(ring) > 0),
     holes = rings.filter((ring) => areaD(ring) < 0);
   return outer.flatMap((ring) => {
-    const inside = holes.filter((hole) => pointInPolygon(hole[0]!, ring));
+    // `pointInPolygon` takes a closed ring: the open one missed its closing edge, and with it
+    // holes inside (and found some outside) the ring.
+    const closed = [...ring, ring[0]!];
+    const inside = holes.filter((hole) => pointInPolygon(hole[0]!, closed));
     const points = [...ring, ...inside.flat()];
     return ShapeUtils.triangulateShape(
       ring.map((p) => new Vector2(p.x, p.y)),

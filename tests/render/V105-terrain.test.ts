@@ -22,7 +22,7 @@ import { citySchema } from '../../src/schema/city.schema';
 import { cityHeights, heightAt, roadStation } from '../../src/render3d/heights';
 import { VehicleDetailView } from '../../src/render3d/vehicle-detail';
 import { Vehicles3D } from '../../src/render3d/vehicles';
-import { clipGround, createTerrain, groundMesh } from '../../src/render3d/terrain';
+import { clipGround, createTerrain, groundMesh, triangulate } from '../../src/render3d/terrain';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
 import { footingSize } from '../../src/render3d/footing';
 import { style } from '../../src/render/style';
@@ -738,3 +738,25 @@ function unitOrCity(name: string) {
     }
   });
 }
+
+test('a hole is found inside a ring whatever edge closes it', () => {
+  // The ring's closing edge (10,0)-(10,10) is the only one right of the hole's first corner.
+  const outer = [
+    { x: 10, y: 10 },
+    { x: 0, y: 10 },
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+  ];
+  const hole = [
+    { x: 3, y: 3 },
+    { x: 3, y: 7 },
+    { x: 7, y: 7 },
+    { x: 7, y: 3 },
+  ];
+  const area = triangulate([outer, hole]).reduce(
+    (sum, [a, b, c]) =>
+      sum + Math.abs((b!.x - a!.x) * (c!.y - a!.y) - (c!.x - a!.x) * (b!.y - a!.y)) / 2,
+    0,
+  );
+  expect(area).toBeCloseTo(84);
+});

@@ -35,6 +35,8 @@ import type { Vec2 } from '../geo/vec2';
 import {
   fitCuttingsToTerrain,
   once,
+  railEnvelope,
+  railPortalGroups,
   railSheetReachM,
   raiseRailProfiles,
   roadSurfaceAt,
@@ -56,6 +58,7 @@ import {
 } from '../geo/polyline';
 import { walkHeight } from './walk';
 import { gridCrossings } from './terrain';
+import { tunnel } from './tunnels';
 import { groundFootprint } from './water';
 
 type Track = RailGraph['tracks'][number];
@@ -79,12 +82,11 @@ const mottle = (x: number, y: number) => {
 };
 
 /** TASK-132: structure sizes in metres and colours. A tunnel tube's walls stand `tubeM` from the
- * bed's edge and its roof `tubeHeightM` over the rail; decks reach `deckM` beyond the bed with
- * parapets `parapetM` high; piers every `pierSpacingM`; cutting walls end `parapetM` above
- * ground. */
+ * bed's edge and its roof over the rail clears `railEnvelope` (heights.ts); decks reach `deckM`
+ * beyond the bed with parapets `parapetM` high; piers every `pierSpacingM`; cutting walls end
+ * `parapetM` above ground. */
 const structure = {
   tubeM: 1,
-  tubeHeightM: 6.3,
   deckM: 1,
   deckDepthM: 1,
   parapetM: 0.9,
@@ -97,14 +99,20 @@ const structure = {
   /** TASK-509: earthwork slopes, cutting and embankment, at 1:1.5 (DB Ril 836's regular
    * inclination; see `slopeRoom`). */
   slope: 1.5,
+  /** Earthwork sides (owner, 2026-12-21): up to this high, a slope drawn as the ground it borders
+   * (`earthworks`, coloured and grained by the land cover there); higher, a vertical retaining
+   * wall. At 1:1.5 such a slope reaches at most 3 m out, a bank of the ground; a deeper one is a
+   * green band of its own between the beds. */
+  wallFromM: 2,
+  /** Gaps up to twice this between the cuttings of neighbouring tracks close, so a wide cutting
+   * has one floor and no ridge of ground between its beds. */
+  cutCloseM: 4,
   colors: {
     concrete: 0xc8c5bb,
     deck: 0xb9b8b0,
     pier: 0x95a29c,
     bank: 0xbcb69e,
     tube: 0x98a09a,
-    /** TASK-509: grassed earthwork slopes, the tram's grass bed. */
-    slope: 0x9dbf88,
   },
 };
 
@@ -877,11 +885,15 @@ function buildStructures(
   const graph = city.rail!;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   const solid = new Builder(),
-    tube = new Builder();
-  const { concrete, deck, pier, bank, slope, tube: tubeColor } = structure.colors;
-  // Tunnel tubes.
+    tube = new Builder(),
+    // Earthwork slopes, drawn as the ground they border (scene.ts colours them by its cover).
+    earth = new Builder();
+  const { concrete, deck, pier, bank, tube: tubeColor } = structure.colors;
+  // Tunnel tubes, their roof clear of the envelope but under the ground.
   const tunnels = samples(graph, rail, (t) => rail.grades[t.idx] === 'tunnel');
   const tubes = band(tunnels, structure.tubeM);
+  const roof = (p: Vec2, z: number) =>
+    Math.max(z + 2, Math.min(z + railEnvelope.topM, ground(p) - railEnvelope.coverM));
   for (const ring of tubes.rings)
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!,
@@ -889,22 +901,10 @@ function buildStructures(
       if (isCap(a, b, tubes.nearest)) continue;
       const za = ground(a) + tubes.nearest(a).h,
         zb = ground(b) + tubes.nearest(b).h;
-      tube.wall(
-        a,
-        b,
-        za - 0.3,
-        za + structure.tubeHeightM,
-        zb - 0.3,
-        zb + structure.tubeHeightM,
-        tubeColor,
-      );
+      tube.wall(a, b, za - 0.3, roof(a, za), zb - 0.3, roof(b, zb), tubeColor);
     }
   for (const triangle of fill(tubes.rings)) {
-    const [a, b, c] = triangle.map((p) => [
-      p.x,
-      ground(p) + tubes.nearest(p).h + structure.tubeHeightM,
-      p.y,
-    ]);
+    const [a, b, c] = triangle.map((p) => [p.x, roof(p, ground(p) + tubes.nearest(p).h), p.y]);
     tube.triangle(a!, b!, c!, tubeColor);
   }
   // TASK-280: track at grade beside an embankment, which its slope would bury.
@@ -913,9 +913,10 @@ function buildStructures(
   const room: ReturnType<typeof slopeRoom> = (...edge) =>
     (roomOf ??= slopeRoom(city, source, flat))(...edge);
   // TASK-509: the sides of a cutting beside ground track below grade: an earthwork slope where it
-  // has room (`slopeRoom`), else a retaining wall ending above the ground as a parapet.
+  // is shallow (`structure.wallFromM`) and has room (`slopeRoom`), else a retaining wall ending
+  // above the ground as a parapet.
   const cuttings = samples(graph, rail, (t, h) => rail.grades[t.idx] === 'ground' && h < -0.2);
-  const cutting = band(cuttings, 1.5);
+  const cutting = band(cuttings, 1.5, structure.cutCloseM);
   const cutSign = cutting.rings.length ? Math.sign(signedArea(largest(cutting.rings))) : 1;
   // On terrain the ground is cut open over the cutting (`openGround`), and its sides rise to the
   // cut ground's edge: the terrain's surface, not the smoother `groundAt` the tracks follow.
@@ -926,9 +927,7 @@ function buildStructures(
   const cutReach = grid
     ? (p: Vec2) => structure.slope * Math.max(0, surface(p) - formation(p))
     : (p: Vec2) => structure.slope * Math.max(0, 0.02 - cutting.nearest(p).h);
-  const portalsAt = rail.portals
-    .filter((p) => p.kind === 'tunnel')
-    .map((p) => graph.nodes[p.node]!.pos);
+  const mouths = railPortalGroups(graph, rail, tunnel.mouthM);
   let cuttingWalls = 0,
     cuttingSlopes = 0;
   // The floor between the walls or slopes, and the footprint the ground leaves open over it all.
@@ -936,14 +935,20 @@ function buildStructures(
   const open = (...points: number[][]) => {
     for (const [x, , y] of points) mask.push(x!, 0, y!);
   };
-  for (const [a, b, c] of cellTriangles(cutting.rings, band(cuttings, 0).rings, cuttings, 1.5, 4)) {
+  for (const [a, b, c] of cellTriangles(
+    cutting.rings,
+    band(cuttings, 0).rings,
+    cuttings,
+    1.5 + structure.cutCloseM,
+    4,
+  )) {
     const [pa, pb, pc] = [a!, b!, c!].map((p) => [p.x, formation(p), p.y]);
     solid.triangle(pa!, pb!, pc!, bank);
     open(pa!, pb!, pc!);
   }
   /** On terrain: from the floor's edge `a`-`b` up to the cut ground's edge `edge` (a point
    * `t` along it), in pieces between the grid's crossings of `from`-`to` (`a`-`b` if none),
-   * each open to the sky. */
+   * each open to the sky, into `target`. */
   const strip = (
     a: Vec2,
     b: Vec2,
@@ -953,6 +958,7 @@ function buildStructures(
     color: number,
     from = a,
     to = b,
+    target = solid,
   ) => {
     const cuts = gridCrossings(from, to, grid!);
     const low = (t: number) => [a.x + (b.x - a.x) * t, za + (zb - za) * t, a.y + (b.y - a.y) * t];
@@ -965,7 +971,7 @@ function buildStructures(
         high(cuts[k]!),
         high(cuts[k - 1]!),
       ];
-      solid.quad(l0!, l1!, h1!, h0!, color);
+      target.quad(l0!, l1!, h1!, h0!, color);
       open(l0!, l1!, h1!, l0!, h1!, h0!);
     }
   };
@@ -975,14 +981,29 @@ function buildStructures(
       const d = distance(a, b) || 1;
       return { x: (cutSign * (b.y - a.y)) / d, y: (-cutSign * (b.x - a.x)) / d };
     };
-    const cap = ring.map((a, i) => isCap(a, ring[(i + 1) % n]!, cutting.nearest));
+    // The cutting's ends, and across a mouth between the tracks into it (the closed outline's
+    // edge there), where no wall stands in front of the bore.
+    const atMouth = (a: Vec2, b: Vec2) => {
+      const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      return mouths.some(({ c, u, half }) => {
+        const dx = m.x - c.x,
+          dy = m.y - c.y;
+        return Math.abs(dx * u.x + dy * u.y) < 3 && Math.abs(dx * u.y - dy * u.x) < half + 0.5;
+      });
+    };
+    const cap = ring.map((a, i) => {
+      const b = ring[(i + 1) % n]!;
+      return isCap(a, b, cutting.nearest) || atMouth(a, b);
+    });
     const wall = closeSlivers(
       ring,
       ring.map((a, i) => {
         const b = ring[(i + 1) % n]!;
         if (cap[i] || isAcross(a, b, cutting, structure.wingM)) return true;
+        const reach = Math.max(cutReach(a), cutReach(b));
+        if (reach > structure.slope * structure.wallFromM) return true;
         const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        return !room(a, b, normal(a, b), Math.max(cutReach(a), cutReach(b)), cutting.nearest(m).p);
+        return !room(a, b, normal(a, b), reach, cutting.nearest(m).p);
       }),
     );
     const top = grid ? surface : ground;
@@ -994,7 +1015,7 @@ function buildStructures(
       if (cap[i]) {
         // On terrain, the cut ground's edge across the cutting's end, but a tunnel's mouth.
         const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        if (grid && !portalsAt.some((q) => distance(q, m) < cutting.nearest(m).half + 2.5))
+        if (grid && !atMouth(a, b) && !mouths.some((q) => distance(q.c, m) < q.half + 2.5))
           strip(a, b, formation(a), formation(b), (p) => [p.x, surface(p), p.y], bank);
         continue;
       }
@@ -1021,15 +1042,16 @@ function buildStructures(
             const q = { x: fa!.x + (fb!.x - fa!.x) * t, y: fa!.y + (fb!.y - fa!.y) * t };
             return [q.x, surface(q), q.y];
           },
-          slope,
+          0,
           fa,
           fb,
+          earth,
         );
         cuttingSlopes++;
       } else {
         const pa = [a.x, formation(a), a.y],
           pb = [b.x, formation(b), b.y];
-        solid.quad(pa, pb, foot[j]!, foot[i]!, slope);
+        earth.quad(pa, pb, foot[j]!, foot[i]!, 0);
         open(pa, pb, foot[j]!, pa, foot[j]!, foot[i]!);
         cuttingSlopes++;
       }
@@ -1038,29 +1060,29 @@ function buildStructures(
         solid.triangle([b.x, formation(b), b.y], foot[j]!, [b.x, top(b), b.y], concrete);
     }
   }
-  // Portals: two jambs and a lintel at the tunnel's mouth, up to a headwall above the ground.
-  for (const portal of rail.portals.filter((p) => p.kind === 'tunnel')) {
-    const t = graph.tracks[portal.track]!,
-      p = graph.nodes[portal.node]!.pos,
-      s = portal.atEnd ? t.lengthM : 0;
-    const h = railHeightAt(rail, t, s),
-      g = ground(p);
-    const heading = headingAtDistance(t.line, t.cumulative, s) + (portal.atEnd ? Math.PI : 0);
-    const u = { x: Math.cos(heading), y: Math.sin(heading) },
-      v = { x: -u.y, y: u.x };
-    const half = bedWidthM(t) / 2 + structure.tubeM,
-      top = Math.max(g + h + structure.tubeHeightM, g + structure.parapetM);
+  // Portals: two jambs and a lintel at the tunnel's mouth, up to a headwall above the ground; one
+  // across the tracks side by side into one bore (`railPortalGroups`), clear of their envelope.
+  for (const { c, u, half, members } of mouths) {
+    const v = { x: -u.y, y: u.x },
+      g = ground(c);
+    const rails = members.map((m) => ground(m.p) + railHeightAt(rail, m.track, m.s0));
+    const low = Math.min(...rails),
+      lintel = Math.max(
+        Math.max(...rails) + 2,
+        Math.min(Math.max(...rails) + railEnvelope.topM, g - railEnvelope.coverM),
+      ),
+      top = Math.max(lintel + 1, g + structure.parapetM);
     for (const side of [-1, 1])
       solid.box(
-        { x: p.x + v.x * side * (half + 0.45), y: p.y + v.y * side * (half + 0.45) },
+        { x: c.x + v.x * side * (half + 0.45), y: c.y + v.y * side * (half + 0.45) },
         u,
         0.5,
         0.45,
-        g + h - 0.5,
+        low - 0.5,
         top,
         concrete,
       );
-    solid.box(p, u, 0.5, half, g + h + structure.tubeHeightM - 1, top, concrete);
+    solid.box(c, u, 0.5, half, lintel, top, concrete);
   }
   // TASK-260: bridge decks and the embankments under raised ground track as one structure: the
   // decks' outline, and the embankments' outline less the decks, with gaps between neighbouring
@@ -1188,14 +1210,17 @@ function buildStructures(
         );
       });
     };
-    // TASK-509: and one whose footprint has no room (`slopeRoom`), then no sliver of slope.
+    // TASK-509: and one whose footprint has no room (`slopeRoom`), or higher than
+    // `structure.wallFromM`, then no sliver of slope.
     const wall = closeSlivers(
       ring,
       ring.map((a, i) => {
         const b = ring[(i + 1) % n]!;
         if (onDeck(a, b) || isAcross(a, b, banks, structure.wingM) || besideFlat(a, b)) return true;
+        const reach = Math.max(bankReach(a), bankReach(b));
+        if (reach > structure.slope * structure.wallFromM) return true;
         const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-        return !room(a, b, normal(a, b), Math.max(bankReach(a), bankReach(b)), banks.nearest(m).p);
+        return !room(a, b, normal(a, b), reach, banks.nearest(m).p);
       }),
     );
     const foot = slopeFeet(ring, wall, normal, bankReach, ground);
@@ -1206,16 +1231,21 @@ function buildStructures(
       if (wall[i]) {
         solid.wall(a, b, ground(a), top(a), ground(b), top(b), concrete);
         walls++;
-      } else solid.quad([a.x, top(a), a.y], [b.x, top(b), b.y], foot[j]!, foot[i]!, slope);
-      // Where a slope meets a wall, a wing closes the slope's end.
+      } else earth.quad([a.x, top(a), a.y], [b.x, top(b), b.y], foot[j]!, foot[i]!, 0);
+      // Where a slope meets a wall, the wall's wing closes the slope's end.
       if (wall[i] !== wall[j])
-        solid.triangle([b.x, top(b), b.y], foot[j]!, [b.x, ground(b), b.y], slope);
+        solid.triangle([b.x, top(b), b.y], foot[j]!, [b.x, ground(b), b.y], concrete);
     }
   }
   const solidMesh = solid.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   const tubeMesh = tube.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   solidMesh.name = 'rail-structures';
   tubeMesh.name = 'rail-tubes';
+  // Face normals, for the ground's light; no colour: the ground's cover colours it (scene.ts).
+  const earthworks = earth.positions.length
+    ? new BufferGeometry().setAttribute('position', new Float32BufferAttribute(earth.positions, 3))
+    : undefined;
+  earthworks?.computeVertexNormals();
   // The flat ground skips the footprint by a stencil (TASK-488); terrain is cut open over it, as
   // around a building, by `openGround` (terrain.ts).
   const footprint =
@@ -1248,6 +1278,7 @@ function buildStructures(
     tubeMesh,
     footprint,
     opened,
+    earthworks,
     inCutting,
     counts: {
       tunnels: tunnels.length,
@@ -1480,6 +1511,8 @@ export function buildRail(
     opensGround: !!structures?.footprint,
     /** On terrain, the ground to cut open over the cuttings (terrain.ts `openGround`). */
     openedGround: structures?.opened ?? [],
+    /** Earthwork slopes, to draw as the ground they border (scene.ts, `buildTerrainGround`). */
+    earthworks: structures?.earthworks,
     inCutting: (p: Vec2) => !!inCutting?.(p),
   };
 }
