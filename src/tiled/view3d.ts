@@ -74,6 +74,11 @@ import { createLoader, type Bounds } from './tiles';
  * as boxes along their roads' lines from the loaded map tiles, the activated cells' puppets on
  * their lanes. The demo camera is a marker with its footprint on the ground; the owner's camera
  * only watches, by hand or following the demo camera from behind and above.
+ *
+ * Phase D: the layers (layers/views.ts) stream with the tiles; everything draws in the Model
+ * style's look (look.ts), each mesh as its part (`look.tag`) with the scene's shadow flags, a
+ * tile joining once its programs are compiled. The near tiles' bridge piers are drawn, and the
+ * cars stand on the raised roads' surfaces (layers/decks `road-heights`).
  */
 
 interface Entry3d {
@@ -1109,6 +1114,8 @@ export function createView3d(
         for (const object of tile.meshes)
           object.traverse((child) => (child as Mesh).geometry?.dispose());
       for (const { view } of layers.values()) view.dispose?.();
+      pierMaterial.dispose();
+      farDepth.dispose();
       look.dispose();
       renderer.dispose();
     },
