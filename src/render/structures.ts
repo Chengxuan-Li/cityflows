@@ -20,7 +20,8 @@ export type StructureKindName =
 export interface Structure {
   kind: StructureKindName;
   /** A mast's or tower's `tower:type` (`communication`, `observation`, `lighting`, `bell_tower`,
-   * `defensive`, `diving`, `other`), a crane's (`tower`, `portal`, `gantry`, `floor`). */
+   * `defensive`, `diving`, `other`), a crane's (`tower`, `portal`, `gantry`, `floor`); `idle` for
+   * a chimney or cooling tower out of use (no plume, render3d/plumes.ts). */
   type: string;
   /** A mast's or tower's build: `tube`, `lattice`, `guyed_tube`, `guyed_lattice`, `concrete`. */
   build: string;
@@ -118,7 +119,9 @@ export function guyAnchors(pos: Vec2, s: Structure): Vec2[] {
 }
 
 /** A closed ring's centroid and area. */
-function centroid(ring: readonly Vec2[]): { x: number; y: number; area: number } | undefined {
+export function centroid(
+  ring: readonly Vec2[],
+): { x: number; y: number; area: number } | undefined {
   const o = ring[0]!;
   let a = 0,
     x = 0,

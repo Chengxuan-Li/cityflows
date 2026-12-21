@@ -3,7 +3,7 @@ import type { Vec2 } from '../../src/geo/vec2';
 import { importContext } from '../../src/importers/osm/context';
 import { buildQuery } from '../../src/importers/overpass';
 import type { OsmData, OsmTags } from '../../src/importers/osm/parse';
-import { roundness, structureSub } from '../../src/importers/osm/structures';
+import { plainSub, roundness, structureSub } from '../../src/importers/osm/structures';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { citySchema } from '../../src/schema/city.schema';
 import type { ContextAreaFeature, ContextFeature } from '../../src/schema';
@@ -264,6 +264,42 @@ test('an outline of a chimney or mast without building is a point at its centre'
       diameterM: 2,
     },
   ]);
+});
+
+test('a demolished, removed or razed structure is not imported', () => {
+  const p = place();
+  // Staudinger's razed cooling towers (way 145477332).
+  p.way(p.circle({ x: 200, y: 200 }, 30, 24), {
+    'demolished:building': 'cooling_tower',
+    man_made: 'cooling_tower',
+    height: '38',
+  });
+  p.node({ x: 400, y: 400 }, { man_made: 'chimney', 'removed:man_made': 'chimney' });
+  p.node({ x: 500, y: 400 }, { man_made: 'mast', 'razed:building': 'yes' });
+  p.node({ x: 600, y: 400 }, { man_made: 'chimney' });
+  const features = p.run();
+  expect(structures(features)).toEqual([expect.objectContaining({ pos: { x: 600, y: 400 } })]);
+  expect(buildings(features)).toEqual([]);
+});
+
+test('a chimney or cooling tower out of use is idle', () => {
+  expect(structureSub('chimney', { disused: 'yes' })).toBe('chimney:idle');
+  expect(structureSub('chimney', { abandoned: 'yes' })).toBe('chimney:idle');
+  expect(structureSub('chimney', { historic: 'industrial' })).toBe('chimney:idle');
+  expect(structureSub('chimney', { 'disused:man_made': 'chimney' })).toBe('chimney:idle');
+  expect(structureSub('chimney', { disused: 'no' })).toBe('chimney');
+  expect(structureSub('tower', { 'tower:type': 'cooling', 'abandoned:power': 'plant' })).toBe(
+    'cooling_tower:idle',
+  );
+  expect(structureSub('mast', { disused: 'yes' })).toBe('mast:other:tube');
+  // A chimney's or cooling tower's building or part keeps its plain walls, marked idle.
+  expect(plainSub({ man_made: 'chimney', disused: 'yes', 'building:part': 'yes' })).toBe(
+    'structure_chimney_idle',
+  );
+  expect(plainSub({ man_made: 'cooling_tower', 'disused:power': 'plant', building: 'yes' })).toBe(
+    'structure_cooling_tower_idle',
+  );
+  expect(plainSub({ man_made: 'chimney', 'building:part': 'yes' })).toBe('structure_chimney');
 });
 
 test('aliases, turbines and power supports, and the bounds', () => {

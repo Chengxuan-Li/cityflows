@@ -2,6 +2,9 @@ import { InstancedMesh, LineSegments, Matrix4, Quaternion, Vector3 } from 'three
 import { expect, test } from 'vitest';
 import type { ContextFeature } from '../schema';
 import { structureOutlines, structureSize } from '../render/structures';
+import type { Graphics } from 'pixi.js';
+import { drawStructures } from '../render/layers/structures';
+import type { MapPalette } from '../render/style';
 import { buildStructures } from './structures';
 
 // The structures' 3D build (structures.ts): instances by shape, each standing on the lowest ground
@@ -110,6 +113,33 @@ test('untagged sizes by kind', () => {
   expect(size('cooling_tower', { diameterM: 100 })).toMatchObject({ heightM: 130 });
   expect(size('cooling_tower')).toMatchObject({ heightM: 100, diameterM: 77 });
   expect(size('crane:tower')).toMatchObject({ heightM: 40, diameterM: 36 });
+});
+
+test('an idle chimney or cooling tower is drawn as one', () => {
+  const features = [
+    point(0, 0, 'chimney:idle', { heightM: 120 }),
+    point(100, 0, 'chimney:idle'),
+    point(200, 0, 'cooling_tower:idle', { heightM: 141, diameterM: 100 }),
+  ];
+  const sizes = features.map((f) => structureSize(f as Extract<ContextFeature, { kind: 'point' }>));
+  expect(sizes).toMatchObject([
+    { kind: 'chimney', type: 'idle', heightM: 120 },
+    { kind: 'chimney', type: 'idle', heightM: 30, diameterM: 2 },
+    { kind: 'cooling_tower', type: 'idle', heightM: 141, diameterM: 100 },
+  ]);
+  const built = buildStructures(features, terrain)!;
+  expect(built.counts).toMatchObject({ chimneyMarked: 1, chimney: 1, coolingTower: 1 });
+  // The 2D layer: a dark disc for each chimney, a pale one for the tower.
+  const fills: number[] = [];
+  const g = {
+    circle: () => g,
+    fill: (c: number) => (fills.push(c), g),
+    stroke: () => g,
+  };
+  drawStructures(g as unknown as Graphics, features, {
+    context: { building: 1, buildingEdge: 2 },
+  } as unknown as MapPalette);
+  expect(fills).toEqual([2, 2, 1]);
 });
 
 test('the cooling tower narrows to its throat and widens to its top', () => {

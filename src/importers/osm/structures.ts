@@ -49,10 +49,16 @@ const aliases: Record<string, StructureKind> = {
 /** A wind turbine and a power line's support are drawn by their own modules. */
 const powerObjects = new Set(['generator', 'tower', 'pole', 'portal', 'terminal', 'catenary_mast']);
 
-/** The structure a feature's tags describe, if any. */
+/** A lifecycle prefix of a structure that no longer stands (Staudinger's five razed cooling
+ * towers keep `man_made=cooling_tower` beside `demolished:building`). */
+const gone = (tag: OsmTags) => Object.keys(tag).some((k) => /^(demolished|removed|razed):/.test(k));
+
+/** The structure a feature's tags describe, if any: none for one tagged as demolished, removed or
+ * razed. */
 export function structureKind(tag: OsmTags): StructureKind | undefined {
   const value = tag.man_made;
-  if (!value || powerObjects.has(tag.power ?? '') || tag['tower:type'] === 'power') return;
+  if (!value || powerObjects.has(tag.power ?? '') || tag['tower:type'] === 'power' || gone(tag))
+    return;
   const kind = aliases[value] ?? value;
   return (kinds as readonly string[]).includes(kind) ? (kind as StructureKind) : undefined;
 }
@@ -81,12 +87,17 @@ const churchOrKeep = (tag: OsmTags) =>
   !!tag.historic;
 
 /** R5 and R1: the plain-walled `sub` a structure's building or part takes, if any: a kind OSM's
- * `building` never uses (`structure_<kind>`), or its own `silo` and `storage_tank`. */
+ * `building` never uses (`structure_<kind>`, `structure_chimney_idle` and
+ * `structure_cooling_tower_idle` for one out of use, as the points' `:idle`), or its own `silo`
+ * and `storage_tank`. */
 export function plainSub(tag: OsmTags): string | undefined {
   const kind = structureKind(tag);
   if (!kind || kind === 'mast' || kind === 'crane' || churchOrKeep(tag)) return;
   if (kind === 'silo' || kind === 'storage_tank') return kind;
-  return `structure_${coolingTower(kind, tag) ? 'cooling_tower' : kind}`;
+  const sub = `structure_${coolingTower(kind, tag) ? 'cooling_tower' : kind}`;
+  return (sub === 'structure_chimney' || sub === 'structure_cooling_tower') && idle(tag)
+    ? `${sub}_idle`
+    : sub;
 }
 /** R5: the `sub` a `building=yes` outline of a structure takes. */
 export const structurePromotion = (tag: OsmTags) =>
@@ -116,11 +127,21 @@ const builds: Record<string, string> = {
   concrete: 'concrete',
 };
 
+/** Out of use: `disused` or `abandoned` (other than `no`), `historic`, or a `disused:` or
+ * `abandoned:` key. Such a chimney or cooling tower is drawn but gives off no plume. */
+export const idle = (tag: OsmTags) =>
+  (!!tag.disused && tag.disused !== 'no') ||
+  (!!tag.abandoned && tag.abandoned !== 'no') ||
+  !!tag.historic ||
+  Object.keys(tag).some((k) => /^(disused|abandoned):/.test(k));
+
 /** The point's `sub`: the kind, or `mast:<type>:<build>`, `tower:<type>:<build>`,
- * `crane:<type>` (render/structures.ts reads it). An untagged build follows the height: a mast
- * of 100 m or more is guyed, a communication tower under 60 m (tagged) is a lattice. */
+ * `crane:<type>`, and `chimney:idle` or `cooling_tower:idle` for one out of use (render/
+ * structures.ts reads it). An untagged build follows the height: a mast of 100 m or more is
+ * guyed, a communication tower under 60 m (tagged) is a lattice. */
 export function structureSub(kind: StructureKind, tag: OsmTags, heightM?: number): string {
-  if (coolingTower(kind, tag)) return 'cooling_tower';
+  if (coolingTower(kind, tag)) return idle(tag) ? 'cooling_tower:idle' : 'cooling_tower';
+  if (kind === 'chimney' && idle(tag)) return 'chimney:idle';
   const construction = tag['tower:construction']?.trim();
   if (kind === 'mast') {
     const type = towerType(tag);
@@ -315,7 +336,10 @@ export function importStructures(
       // An untagged round part round or inside a tower's or chimney's part of the same building
       // (the Feldberg tower's glazed section round its shaft) is that structure's too.
       for (const tower of parts) {
-        if (tower.sub !== 'structure_tower' && tower.sub !== 'structure_chimney') continue;
+        if (
+          !['structure_tower', 'structure_chimney', 'structure_chimney_idle'].includes(tower.sub!)
+        )
+          continue;
         const ring = tower.rings[0]!;
         const centre = polygonCenter(ring);
         for (const part of parts) {
