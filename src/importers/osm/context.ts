@@ -24,6 +24,7 @@ import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
+import { importStructures } from './structures';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (tag.building && tag.building !== 'no') return 'building';
@@ -616,6 +617,12 @@ export function importContext(
       ...(node.tag.level && { sub: node.tag.level }),
     });
   }
+  // Chimneys, towers, masts, tanks, silos, cooling towers and cranes (structures.ts).
+  importStructures(data, features, buildings, pointAt, (accepts) =>
+    polygonSources(data, accepts).flatMap((source) =>
+      areas(source).map((rings) => ({ tag: source.tag, rings })),
+    ),
+  );
   for (const [shape, mapped] of mappedShapes)
     diagnostics.push({
       severity: 'warning',

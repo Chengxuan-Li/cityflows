@@ -708,6 +708,11 @@ const bareKinds = new Set([
   'parking',
   'silo',
   'storage_tank',
+  // Structures kept as buildings (importers/osm/structures.ts R3, R5).
+  'chimney',
+  'water_tower',
+  'cooling',
+  'cooling_tower',
   'container',
   'service',
   'transformer_tower',

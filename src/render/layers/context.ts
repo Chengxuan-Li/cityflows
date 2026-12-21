@@ -13,6 +13,7 @@ import {
   waterwayWidthM,
   type MapPalette,
 } from '../style';
+import { drawStructures } from './structures';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -152,6 +153,7 @@ export function drawContext(
       }
     }
   }
+  drawStructures(shapes, features, palette);
   ties.stroke({ color: style.context.rail, width: 0.35 });
   const bounds = (aerodrome ? container : shapes).getLocalBounds();
   return {

@@ -1,5 +1,6 @@
 import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
+import { buildStructures, type StructureMeshes } from './structures';
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
@@ -314,6 +315,9 @@ export class Scene3D {
   private street: ReturnType<typeof buildStreet> | undefined;
   /** Allotment sheds and hedges (allotments.ts), shown with the buildings. */
   private allotments: AllotmentMeshes | undefined;
+  /** Chimneys, masts, towers, tanks, cooling towers and cranes (structures.ts), shown with the
+   * buildings. */
+  private structures: StructureMeshes | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -816,6 +820,9 @@ export class Scene3D {
     );
     this.canvas.dataset.allotments = JSON.stringify(this.allotments.counts);
     this.content.add(this.allotments.group);
+    this.structures = buildStructures(renderedSource.context?.features ?? [], terrain);
+    this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
+    if (this.structures) this.content.add(this.structures.group);
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1244,6 +1251,7 @@ export class Scene3D {
     put(this.allotments?.rounds, 'furniture');
     put(this.allotments?.tunnels, 'furniture');
     put(this.allotments?.hedges, 'tree');
+    put(this.structures?.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -2315,6 +2323,7 @@ export class Scene3D {
     if (this.surroundings) this.surroundings.visible = visible;
     if (this.buildings) this.buildings.visible = visible && buildings;
     if (this.allotments) this.allotments.group.visible = visible && buildings;
+    if (this.structures) this.structures.group.visible = visible && buildings;
     this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
@@ -3516,6 +3525,7 @@ export class Scene3D {
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
     this.allotments = undefined;
+    this.structures = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {
