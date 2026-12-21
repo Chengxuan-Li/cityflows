@@ -137,8 +137,13 @@ export function* nearestTufts(
 let prototype: ReturnType<typeof tuftGeometry> | undefined;
 
 /** The tufts of a tile's `cells` (ground-cover.ts: their size, colour and turn by where they
- * stand), in `material`, on flat ground. */
-export function tuftMesh(tile: TileTufts, cells: readonly number[], material: Material) {
+ * stand), in `material`, on the ground (`groundAt`; flat at 0 without). */
+export function tuftMesh(
+  tile: TileTufts,
+  cells: readonly number[],
+  material: Material,
+  groundAt?: (x: number, z: number) => number,
+) {
   prototype ??= tuftGeometry();
   const mesh = new InstancedMesh(prototype, material, cells.length);
   const matrix = new Matrix4(),
@@ -153,7 +158,7 @@ export function tuftMesh(tile: TileTufts, cells: readonly number[], material: Ma
     const p = tuftAt(tile.grid.k0 + ck, tile.grid.m0 + cm);
     const meadow = tile.meadow[cell >> 3]! & (1 << (cell & 7)) ? 1 : 0;
     const r = hash2(p.x * 3.7, p.y * 1.9);
-    at.set(p.x, 0, p.y);
+    at.set(p.x, groundAt ? groundAt(p.x, p.y) : 0, p.y);
     turn.setFromAxisAngle(up, hash2(at.x, at.z + 1.3) * Math.PI * 2);
     mesh.setMatrixAt(
       i,

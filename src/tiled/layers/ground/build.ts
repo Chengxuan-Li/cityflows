@@ -1,14 +1,16 @@
 import type { BufferGeometry, Mesh } from 'three';
+import { lonLatToLocal } from '../../../geo/projection';
 import type { Vec2 } from '../../../geo/vec2';
 import type { CWalkLink } from '../../../network';
 import { ownsBox, tileBox, TILE_M } from '../../../render/focus';
 import type { ContextFeature } from '../../../schema';
-import { buildContextSteps } from '../../../render3d/context';
+import { buildContextSteps, buildTerrainGround } from '../../../render3d/context';
 import { buildPlaces } from '../../../render3d/geometry';
 import { pitchMarkings } from '../../../render3d/pitches';
 import { lotGeometry } from '../../../render3d/stalls';
 import { finish } from '../../../render3d/steps';
 import { stripGeometry } from '../../../render3d/strips';
+import { clipGround, groundMesh } from '../../../render3d/terrain';
 import { buildTunnels } from '../../../render3d/tunnels';
 import { buildWalk } from '../../../render3d/walk';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
@@ -21,7 +23,9 @@ import { cutSquare, soup, type Soup } from './cut';
  * - `ground` (2 km, every tile in reach): the wide surroundings (scene.ts `wideGroundSteps`: the
  *   place's land use, greens, land cover, water areas and waterways, `buildContextSteps` without
  *   buildings and without the land cover's soft edges), each triangle clipped to the tiles it lies
- *   in.
+ *   in. On a place with terrain, the terrain's ground instead (`terrainGround`, mesh `terrain`),
+ *   as the app's 3D view draws it there, cut likewise: a seam's points are computed from the same
+ *   triangle on both sides, so neighbouring tiles meet on the same vertices.
  * - `places` (2 km, the same): the place tints (`buildPlaces`), cut likewise; a layer of its own,
  *   as the app's 3D view hides them by default (render/types.ts layers `places: false`).
  * - `ground-near` (500 m, with the near tiles): the walk (`buildWalk`, a tile's own links: those
@@ -66,6 +70,49 @@ export function wideGround(ctx: Pick<LayerBuildContext, 'source' | 'palette'>) {
       false,
     ),
   ).ground;
+}
+
+/** The place's terrain ground as the app's 3D view makes it on terrain (scene.ts, after the
+ * walk signals): the terrain's mesh (`groundMesh`, 4 cm down) over the road surfaces' box grown by
+ * 250 m and the terrain grid, cut to the boundary ring of a polygon import (`clipGround`), raised
+ * 1.5 cm and split by the land cover, water and other context areas in their colours
+ * (`buildTerrainGround`'s opaque mesh: no tiles under it). */
+export function terrainGround(
+  ctx: Pick<LayerBuildContext, 'compiled' | 'source' | 'heights' | 'palette'>,
+): BufferGeometry {
+  const terrain = ctx.heights.terrain;
+  const grid = terrain.grid;
+  if (!grid) throw new Error('terrainGround: the place has no terrain');
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const road of ctx.compiled.roads)
+    for (const p of road.surface) {
+      if (p.x < minX) minX = p.x;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.y > maxY) maxY = p.y;
+    }
+  // scene.ts: an empty box is 100 m round the origin.
+  if (minX > maxX) [minX, minY, maxX, maxY] = [-50, -50, 50, 50];
+  const bounds = {
+    minX: Math.min(minX - 250, grid.originM.x),
+    minY: Math.min(minY - 250, grid.originM.y),
+    maxX: Math.max(maxX + 250, grid.originM.x + (grid.cols - 1) * grid.cellM),
+    maxY: Math.max(maxY + 250, grid.originM.y + (grid.rows - 1) * grid.cellM),
+  };
+  const geo = ctx.source.geo;
+  const ring = geo?.boundary?.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
+  const ground = ring
+    ? clipGround(groundMesh(terrain, bounds, -0.04), ring)
+    : groundMesh(terrain, bounds, -0.04);
+  const surface = ground.clone().translate(0, 0.015, 0);
+  ground.dispose();
+  const built = buildTerrainGround(surface, ctx.source.context?.features ?? [], ctx.palette);
+  surface.dispose();
+  built.transparent.dispose();
+  return built.opaque;
 }
 
 /** `meshes` with their x and z on a 1/1024 m grid (in place): exact in the tile's Float32 from its
@@ -206,7 +253,9 @@ function nearGroundLayer(): LayerBuilder {
 
 /** Tiled region, phase D: the ground layers' builders (bench/tiles-build-layers.ts runs them). */
 export const builders: LayerBuilder[] = [
-  wideLayer('ground', (ctx) => ({ surroundings: wideGround(ctx) })),
+  wideLayer('ground', (ctx): Record<string, BufferGeometry> =>
+    ctx.source.terrain ? { terrain: terrainGround(ctx) } : { surroundings: wideGround(ctx) },
+  ),
   wideLayer('places', (ctx) => ({
     places: buildPlaces(ctx.painted, ctx.source, ctx.heights, ctx.palette),
   })),

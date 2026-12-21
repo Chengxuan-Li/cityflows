@@ -23,6 +23,9 @@ import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '..
  *
  * - the wide surroundings: `groundMaterial(true)` (the far green), transparent without depth
  *   writes, drawn last of the ground (`renderOrder` 3), `surroundings`;
+ * - on terrain, the terrain's ground in its place: the same material, opaque and writing depth
+ *   (scene.ts `updateTerrainBackdrop` without map tiles: its triangles never overlap), one pass,
+ *   `surroundings`;
  * - the place tints: vertex colours on the places' tier, `place`, hidden as the app's are by
  *   default;
  * - the walk: the palette's walk colours at `flatOrder.walk` and `walkSteps`, `walk`;
@@ -99,12 +102,22 @@ function groundView(): LayerViewModule {
       surroundings.transparent = true;
       // scene.ts applyWater: it skips the footprints that mark the ground (water, cuttings).
       skipWater(surroundings);
+      // On terrain (scene.ts, after the walk signals, and `updateTerrainBackdrop`).
+      const terrain = groundMaterial(true);
+      terrain.transparent = false;
+      terrain.depthWrite = true;
+      terrain.forceSinglePass = true;
+      skipWater(terrain);
       const looks: Record<string, Look> = {
         surroundings: { material: surroundings, order: 3, role: 'surroundings' },
+        terrain: { material: terrain, order: 3, role: 'surroundings' },
       };
       return {
         objects: (tile) => objectsOf(tile, looks),
-        dispose: () => surroundings.dispose(),
+        dispose() {
+          surroundings.dispose();
+          terrain.dispose();
+        },
       };
     },
   };

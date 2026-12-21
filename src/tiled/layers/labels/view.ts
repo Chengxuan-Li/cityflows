@@ -31,7 +31,8 @@ import {
  * next placement, as the app's refocus does). Each tile's own part is decoded once.
  *
  * The face is the style's (`looks[style].labels`: serif in the Model style), the inks the
- * palette's. The region has no terrain: a point label stands on the ground at 0.
+ * palette's. A point label stands on the ground (the view's `ground`: 0 on a flat place); the set
+ * is made again when the ground's heights change.
  */
 
 interface TilePart {
@@ -96,7 +97,7 @@ class LabelHub {
     // finished frame, sharp (look.ts, view3d.ts `stage`).
     const host = shown.find((p) => p.street)?.object.parent;
     if (host && this.labels.group.parent !== host) host.add(this.labels.group);
-    const key = shown.map((p) => p.object.id).join();
+    const key = `${shown.map((p) => p.object.id).join()}|${this.ctx.ground.version}`;
     if (key !== this.shownKey) {
       this.shownKey = key;
       this.apply(shown);
@@ -140,7 +141,7 @@ class LabelHub {
       all: candidates,
       candidates,
       areas,
-      pointHeight: () => 0,
+      pointHeight: (p: Vec2) => this.ctx.ground.at(p.x, p.y),
       lines,
       buildings: new Occluders(buildings),
       decks: new Occluders(decks),

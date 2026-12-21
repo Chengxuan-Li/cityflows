@@ -78,6 +78,7 @@ const viewContext = (): LayerViewContext => ({
   camera: new PerspectiveCamera(),
   look: { style: 'model', palette: mapPalettes.light, sunDirection: new Vector3(0, 1, 0) },
   time: { value: 0 },
+  ground: { at: () => 0, version: 0 },
 });
 
 const meshes = (roots: Object3D[]) => {

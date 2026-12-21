@@ -32,13 +32,15 @@ import { atCorner, Materials, paintRadius, partObjects } from './parts-view';
  * tile's objects as the app made them (parts-view.ts); per frame the near view shows the track
  * detail within its range (track-detail.ts `update`: chunks within 240 m, sleepers within 100 m),
  * the catenary from its zooms (catenary.ts `setZoom`), and the airport view sizes the airfield's
- * lights (`pixelScale`). The region is flat: the furniture made here stands on the ground at 0.
+ * lights (`pixelScale`). The furniture made here stands on the view's ground (0 on a flat place;
+ * the host makes a tile's objects once the heights under it are in).
  */
 
-/** The heights the app's furniture classes read: the region has no terrain (ground at 0). */
-const flat = {
-  terrain: { groundAt: () => 0, surfaceAt: () => 0 },
-} as unknown as ReturnType<typeof cityHeights>;
+/** The heights the app's furniture classes read: the terrain's ground, as the view has it. */
+const heightsOf = (ctx: LayerViewContext) => {
+  const at = (x: number, y: number) => ctx.ground.at(x, y);
+  return { terrain: { groundAt: at, surfaceAt: at } } as unknown as ReturnType<typeof cityHeights>;
+};
 
 /** Objects a view made, let go when the host drops their tile (their root leaves the scene). */
 class Live<T extends { root: Object3D }> {
@@ -148,6 +150,7 @@ const nearView: LayerViewModule = {
   name: 'rail-near',
   grid: 'near',
   create(ctx) {
+    const heights = heightsOf(ctx);
     const materials = new Materials();
     const detail = grain(new MeshLambertMaterial({ vertexColors: true }), 'track-detail');
     const sleeperMaterial = grain(new MeshLambertMaterial(), 'track-sleepers', 0.35);
@@ -209,7 +212,7 @@ const nearView: LayerViewModule = {
               extra.stations.furniture,
               {} as RailGraph,
               {} as TrainTimetable,
-              flat,
+              heights,
             );
             const boards = extra.stations.boards;
             // The boards' text as of the build (prepare.ts `BOARD_TIME_S`): no trains run here.
@@ -221,7 +224,7 @@ const nearView: LayerViewModule = {
             root.add(stations.group);
           }
           if (extra.tramStops?.length) {
-            const stops = new TramStops3D(extra.tramStops, flat);
+            const stops = new TramStops3D(extra.tramStops, heights);
             litPanels(stops.panels);
             textures.push(...texturesOf(stops));
             root.add(stops.group);

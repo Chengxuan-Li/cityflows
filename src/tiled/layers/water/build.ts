@@ -48,6 +48,10 @@ export type { FarWaterExtra, LevelBox, NearWaterExtra };
  *   tile's square) in the instance set `shore`; `extra` the levels and the grid's size.
  * - `water-far` (ground, 2 km): `buildFarWaterSteps` over the whole place once, its banks and
  *   surface cut into the squares (cut.ts); the view makes the footprint from the surface.
+ *
+ * A place with terrain has neither: the app's 3D view draws its water as the terrain's ground
+ * does (scene.ts: no water bodies on terrain; `buildTerrainGround` colours the water areas, which
+ * the terrain lowers to their level), so the `ground` layer has it.
  */
 
 const levelBox = (l: WaterLevel): LevelBox => [
@@ -302,6 +306,15 @@ export function farWaterTile(
 
 /** Tiled region, phase D: the water layers' builders (bench/tiles-build-layers.ts runs them). */
 export const builders: LayerBuilder[] = [
-  { name: NEAR_WATER, grid: 'near', tile: nearWaterTile },
-  { name: FAR_WATER, grid: 'ground', prepare: (ctx) => void farPlace(ctx), tile: farWaterTile },
+  {
+    name: NEAR_WATER,
+    grid: 'near',
+    tile: (ctx, i, j) => (ctx.source.terrain ? null : nearWaterTile(ctx, i, j)),
+  },
+  {
+    name: FAR_WATER,
+    grid: 'ground',
+    prepare: (ctx) => void (ctx.source.terrain || farPlace(ctx)),
+    tile: (ctx, c, r) => (ctx.source.terrain ? null : farWaterTile(ctx, c, r)),
+  },
 ];

@@ -191,6 +191,11 @@ export function createLook(
         ),
       );
     },
+    /** Whether the base ground (the plain to the horizon) is drawn: a flat place's ground, which
+     * a place with terrain does not have (scene.ts draws only its terrain's ground). */
+    setPlain(visible: boolean) {
+      ground.visible = visible;
+    },
     /** The model city's built density (built-density.ts), or none. */
     setDensity(texture: Texture | null, rect: [number, number, number, number]) {
       styles.setDensity(texture, rect);

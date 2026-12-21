@@ -214,6 +214,8 @@ function tileTufts(tile: LayerTile): TileTufts | undefined {
 }
 
 function coverView(ctx: LayerViewContext): LayerView {
+  // The tufts and crops stand on the view's ground (0 on a flat place).
+  const groundAt = (x: number, z: number) => ctx.ground.at(x, z);
   const live = new Set<Cover>();
   // A material each, as ground-cover.ts makes them (the styles draw them apart).
   const materials = {
@@ -249,7 +251,7 @@ function coverView(ctx: LayerViewContext): LayerView {
       t.mesh.dispose();
       t.mesh = undefined;
     }
-    if (cells?.length) t.root.add((t.mesh = tuftMesh(t, cells, materials.tufts)));
+    if (cells?.length) t.root.add((t.mesh = tuftMesh(t, cells, materials.tufts, groundAt)));
   };
   return {
     objects(tile) {
@@ -322,7 +324,7 @@ function coverView(ctx: LayerViewContext): LayerView {
         const tiles = [...live].filter(
           (c) => c.tufts && boxDistance(centre.x, centre.y, c.min, c.max) < COVER_M,
         );
-        const key = tiles.map((c) => `${c.min.x},${c.min.y}`).join(';');
+        const key = `${tiles.map((c) => `${c.min.x},${c.min.y}`).join(';')}|${ctx.ground.version}`;
         const latest = tufts.build ?? tufts.done;
         if (
           !latest ||
@@ -353,7 +355,8 @@ function coverView(ctx: LayerViewContext): LayerView {
       const near = [...live].filter(
         (c) => c.fields.length && boxDistance(centre.x, centre.y, c.min, c.max) < reach,
       );
-      const key = near.map((c) => `${c.min.x},${c.min.y}`).join(';') + `|${style}`;
+      const key =
+        near.map((c) => `${c.min.x},${c.min.y}`).join(';') + `|${style}|${ctx.ground.version}`;
       if (key !== cropKey) {
         cropKey = key;
         // A new list: crops.ts indexes the fields once per list.
@@ -368,7 +371,7 @@ function coverView(ctx: LayerViewContext): LayerView {
         crops.build = {
           steps: cropPlantsSteps(
             cropFields as NonNullable<Parameters<typeof cropPlantsSteps>[0]>,
-            () => 0,
+            groundAt,
             centre,
             CROP_REACH.radiusM,
             SEASON,

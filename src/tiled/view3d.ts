@@ -49,6 +49,7 @@ import { gunzip } from './format';
 import { decodeTile3d, toBufferGeometry, type MeshKind } from './geometry3d';
 import type { DensityView, RoadHeightsView } from './layers/decks/view';
 import { decodeLayerTile, type LayerManifest } from './layers/format';
+import { createGround } from './layers/terrain/view';
 import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
 import { layerViews } from './layers/views';
 import { createLook, type LookStyle } from './look';
@@ -79,6 +80,12 @@ import { createLoader, type Bounds } from './tiles';
  * style's look (look.ts), each mesh as its part (`look.tag`) with the scene's shadow flags, a
  * tile joining once its programs are compiled. The near tiles' bridge piers are drawn, and the
  * cars stand on the raised roads' surfaces (layers/decks `road-heights`).
+ *
+ * On a place with terrain the ground's height comes from the `terrain-heights` layer
+ * (layers/terrain): the camera's target stands on the ground as the app's `setView` puts it (eased
+ * there as the heights come in), the cars, the demo camera's marks and the layers' things placed
+ * in the page stand on it, a layer's tile waits for the heights under it, and the look's flat
+ * plain is off (the app draws none round a place with terrain). A flat place is at 0 as before.
  */
 
 interface Entry3d {
@@ -94,6 +101,8 @@ interface Manifest3d {
   grid: { cols: number; rows: number };
   near: Record<string, Entry3d>;
   far: Record<string, Entry3d>;
+  /** The near and far tiles' lowest and highest y (absent in older manifests). */
+  heightRange?: { near?: [number, number]; far?: [number, number] };
 }
 
 interface Tile3d {
@@ -130,6 +139,8 @@ const LIFT_M = 0.12;
 const OVERLAY_M = 0.6;
 /** Following the demo camera: the owner's camera eases there with this time constant, ms. */
 const FOLLOW_EASE_MS = 450;
+/** The target's height eases to the ground's with this time constant as the heights come, ms. */
+const GROUND_EASE_MS = 300;
 const FOLLOW_PITCH_DEG = 38;
 
 const palette = mapPalettes.light;
@@ -157,6 +168,9 @@ export interface View3dStats {
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
   /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
   layers: Record<string, { shown: number; kept: number; gzMB: number }>;
+  /** The ground: whether the place has terrain (null: not known yet), the heights' version, and
+   * the ground's height under the target and whether its own heights tile gave it. */
+  ground: { terrain: boolean | null; version: number; targetM: number; exact: boolean };
   cars: number;
   puppets: number;
   camera: { centre: Vec2; zoom: number; pitch: number; bearing: number };
@@ -392,6 +406,14 @@ export function createView3d(
     .catch((e: unknown) => (error = String(e)));
   let gridBox: Bounds | null = null;
 
+  // The ground's height (layers/terrain): until a point's heights are in, the middle of the 3D
+  // tiles' heights.
+  const ground = createGround(base, () => {
+    const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
+    return range ? (range[0] + range[1]) / 2 : null;
+  });
+  const groundOf = (x: number, z: number) => ground.at(x, z);
+
   // Phase D: the layers (layers/views.ts), each from its own manifest; one that has none is off.
   const layerTime = { value: 0 };
   interface LayerState {
@@ -404,7 +426,14 @@ export function createView3d(
   for (const module of layerViews) {
     const state: LayerState = {
       module,
-      view: module.create({ scene, renderer, camera, look: look.state, time: layerTime }),
+      view: module.create({
+        scene,
+        renderer,
+        camera,
+        look: look.state,
+        time: layerTime,
+        ground,
+      }),
       manifest: null,
       squares: [],
     };
@@ -430,6 +459,14 @@ export function createView3d(
         state.manifest = m;
       })
       .catch((e: unknown) => (error = `layer ${module.name}: ${String(e)}`));
+  }
+
+  /** A layer tile's square on the ground. */
+  function layerSquare(m: LayerManifest, key: string) {
+    const [c, r] = key.split(m.grid === 'near' ? '_' : '-').map(Number) as [number, number];
+    const minX = m.origin.x + c * m.tileM,
+      minZ = m.origin.z + r * m.tileM;
+    return { minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
   }
 
   /** A layer tile's objects and their geometry bytes. */
@@ -474,8 +511,14 @@ export function createView3d(
     load: async (key) => {
       if (key.startsWith('L:')) {
         const at = key.indexOf(':', 2);
-        const path = `layers/${key.slice(2, at)}/${key.slice(at + 1)}.bin.gz`;
-        const response = await fetch(new URL(path, base));
+        const name = key.slice(2, at),
+          tileKey = key.slice(at + 1);
+        const path = `layers/${name}/${tileKey}.bin.gz`;
+        // On terrain its objects are made on the ground: the heights under it first.
+        const [response] = await Promise.all([
+          fetch(new URL(path, base)),
+          ground.ready(layerSquare(layers.get(name)!.manifest!, tileKey)),
+        ]);
         if (!response.ok) throw new Error(`${path}: ${response.status}`);
         const gz = new Uint8Array(await response.arrayBuffer());
         const t0 = performance.now();
@@ -643,16 +686,37 @@ export function createView3d(
   }
   zoneFill.object.renderOrder = hullFill.object.renderOrder = 5;
 
-  // The owner's view (scene.ts setView's maths, on flat ground).
+  // The owner's view (scene.ts setView's maths): the target on the ground under the centre (a
+  // stand-in height until its heights are in, then eased there: `settleTarget`).
   function setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
     viewSet = true;
     const damping = controls.enableDamping;
     controls.enableDamping = false;
     controls.update();
     controls.enableDamping = damping;
-    controls.target.set(centre.x, 0, centre.y);
+    const { h, exact } = ground.sample(centre.x, centre.y);
+    controls.target.set(centre.x, h, centre.y);
     camera.position.copy(poseFor(centre, zoom, pitch, bearing));
+    camera.position.y += h;
+    targetSettled = exact;
     controls.update();
+  }
+  let targetSettled = false;
+  /** Eases the target (and the camera with it) to the ground's height under it, until its own
+   * heights tile has given it. */
+  function settleTarget(dt: number) {
+    if (targetSettled) return;
+    const t = controls.target;
+    const { h, exact } = ground.sample(t.x, t.z);
+    if (Math.abs(h - t.y) < 0.01) {
+      camera.position.y += h - t.y;
+      t.y = h;
+      targetSettled = exact;
+      return;
+    }
+    const dy = (h - t.y) * (1 - Math.exp(-dt / GROUND_EASE_MS));
+    t.y += dy;
+    camera.position.y += dy;
   }
   function poseFor(centre: Vec2, zoom: number, pitch: number, bearing: number) {
     const distance =
@@ -691,17 +755,17 @@ export function createView3d(
     );
     const centre = { x: pose.x + Math.sin(rad) * ahead, y: pose.y - Math.cos(rad) * ahead };
     const distance = Math.min(9000, Math.max(250, pose.heightM * 2 + 150));
-    return {
-      target: new Vector3(centre.x, 0, centre.y),
-      position: distanceFor(centre, distance, FOLLOW_PITCH_DEG, -pose.headingDeg),
-    };
+    const h = ground.at(centre.x, centre.y);
+    const position = distanceFor(centre, distance, FOLLOW_PITCH_DEG, -pose.headingDeg);
+    position.y += h;
+    return { target: new Vector3(centre.x, h, centre.y), position };
   }
   let followed = false;
 
   // Screen and ground: the demo camera's handles (demo.ts) are placed and dragged through these.
   const ndc = new Vector3();
   const toScreen = (p: Vec2): Vec2 => {
-    ndc.set(p.x, 0, p.y).project(camera);
+    ndc.set(p.x, ground.at(p.x, p.y), p.y).project(camera);
     if (ndc.z > 1) return { x: -9999, y: -9999 };
     return {
       x: ((ndc.x + 1) / 2) * canvas.clientWidth,
@@ -717,8 +781,15 @@ export function createView3d(
       .unproject(camera)
       .sub(camera.position)
       .normalize();
-    // Above the horizon: as far as 30 km along the ground in that direction.
-    const reach = ray.y < -1e-4 ? Math.min(30_000, -camera.position.y / ray.y) : 30_000;
+    // Above the horizon: as far as 30 km along the ground in that direction. On terrain the
+    // ground's height where the ray meets it, a few times over (from the target's).
+    let h = ground.terrain ? controls.target.y : 0;
+    let reach = 30_000;
+    for (let k = 0; k < (ground.terrain ? 4 : 1); k++) {
+      reach = ray.y < -1e-4 ? Math.min(30_000, (h - camera.position.y) / ray.y) : 30_000;
+      if (reach <= 0) break;
+      h = ground.at(camera.position.x + ray.x * reach, camera.position.z + ray.z * reach);
+    }
     return { x: camera.position.x + ray.x * reach, y: camera.position.z + ray.z * reach };
   };
 
@@ -886,7 +957,7 @@ export function createView3d(
         const x = placed.x[k]! - Math.cos(a) * half,
           z = placed.y[k]! - Math.sin(a) * half;
         // On a raised road: its surface's height at the share of its line nearest the puppet.
-        let y = LIFT_M;
+        let y = LIFT_M + (ground.terrain ? ground.at(x, z) : 0);
         const road = records.road[placed.record[k]!]!;
         const tile = input.roadTile[road];
         if (roadHeights?.has(road) && tile) {
@@ -918,6 +989,7 @@ export function createView3d(
       out.matrix,
       out.record,
       heightOf,
+      ground.terrain ? groundOf : undefined,
     );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
   }
@@ -929,28 +1001,31 @@ export function createView3d(
     const pose = demo.pose();
     const rad = (pose.headingDeg * Math.PI) / 180,
       pitch = (pose.pitchDeg * Math.PI) / 180;
-    marker.position.set(pose.x, pose.heightM, pose.y);
+    // Its height is above the ground under it.
+    const eye = pose.heightM + ground.at(pose.x, pose.y);
+    marker.position.set(pose.x, eye, pose.y);
     marker.lookAt(
       pose.x + Math.sin(rad) * Math.cos(pitch),
-      pose.heightM - Math.sin(pitch),
+      eye - Math.sin(pitch),
       pose.y - Math.cos(rad) * Math.cos(pitch),
     );
     marker.scale.setScalar(Math.max(8, camera.position.distanceTo(marker.position) * 0.04));
     const { trapezoid, zone } = demo.footprint();
     const lines: number[] = [];
+    const over = (p: Vec2) => OVERLAY_M + ground.at(p.x, p.y);
     const loop = (ring: readonly Vec2[], out: number[]) => {
       ring.forEach((p, k) => {
         const q = ring[(k + 1) % ring.length]!;
-        out.push(p.x, OVERLAY_M, p.y, q.x, OVERLAY_M, q.y);
+        out.push(p.x, over(p), p.y, q.x, over(q), q.y);
       });
     };
     loop(trapezoid, lines);
     loop(zone, lines);
-    for (const p of trapezoid) lines.push(pose.x, pose.heightM, pose.y, p.x, OVERLAY_M, p.y);
+    for (const p of trapezoid) lines.push(pose.x, eye, pose.y, p.x, over(p), p.y);
     cameraLines.set(lines);
     const fan = (ring: readonly Vec2[], out: number[]) => {
       for (let k = 1; k + 1 < ring.length; k++)
-        for (const p of [ring[0]!, ring[k]!, ring[k + 1]!]) out.push(p.x, OVERLAY_M, p.y);
+        for (const p of [ring[0]!, ring[k]!, ring[k + 1]!]) out.push(p.x, over(p), p.y);
     };
     const zoneTriangles: number[] = [];
     fan(zone, zoneTriangles);
@@ -973,6 +1048,7 @@ export function createView3d(
   let triangles = 0;
   let calls = 0;
   let size = { w: 0, h: 0 };
+  let plainOff = false;
 
   return {
     toScreen,
@@ -1010,9 +1086,18 @@ export function createView3d(
         controls.target.lerp(goal.target, k);
         camera.position.lerp(goal.position, k);
         followed = true;
-      } else followed = false;
+      } else {
+        followed = false;
+        settleTarget(dt);
+      }
+      // The look's plain is the ground of a flat place only.
+      if (ground.terrain && !plainOff) {
+        plainOff = true;
+        look.setPlain(false);
+      }
       controls.update();
       const distance = camera.position.distanceTo(controls.target);
+      ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
       camera.near = Math.max(0.2, distance / 10);
       camera.far = Math.max(20_000, distance * 10);
       camera.updateProjectionMatrix();
@@ -1101,6 +1186,15 @@ export function createView3d(
           buildMaxMs: round(decode.buildMaxMs),
         },
         layers: byLayer,
+        ground: (() => {
+          const s = ground.sample(controls.target.x, controls.target.z);
+          return {
+            terrain: ground.terrain,
+            version: ground.version,
+            targetM: round(s.h, 2),
+            exact: s.exact,
+          };
+        })(),
         cars: carCount,
         puppets: puppetCount,
         camera: getView(),
@@ -1110,7 +1204,7 @@ export function createView3d(
     resetFrameTimes() {
       frameTimes.length = 0;
     },
-    error: () => error,
+    error: () => error ?? ground.error(),
     requestOrder: () => loader.requestOrder(),
     destroy() {
       canvas.removeEventListener('pointerdown', options.onOwnerInput);

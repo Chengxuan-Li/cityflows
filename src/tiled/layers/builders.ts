@@ -3,6 +3,7 @@ import { builders as ground } from './ground/build';
 import { builders as labels } from './labels/build';
 import { builders as roofs } from './roofs/build';
 import { builders as street } from './street/build';
+import { builders as terrain } from './terrain/build';
 import { builders as transit } from './transit/build';
 import { builders as vegetation } from './vegetation/build';
 import { builders as water } from './water/build';
@@ -19,4 +20,5 @@ export const layerBuilders: LayerBuilder[] = [
   ...roofs,
   ...labels,
   ...decks,
+  ...terrain,
 ];

@@ -104,9 +104,9 @@ export interface RoadLines {
 /**
  * The coarse cars: each record (but those `skip` marks, the puppets) whose road's line is loaded
  * (`roadTile`, its line there `roadLine`), at its share of that line, standing at `liftM` above its
- * road's surface there (`heightOf(road, share)`, 0 without: phase D's raised roads), as an
- * instance matrix in `matrix` and its record in `record`. Returns how many; at most `record`'s
- * length.
+ * road's surface there (`heightOf(road, share)`, 0 without: phase D's raised roads) over the
+ * ground there (`groundOf(x, z)`, 0 without: a place with terrain), as an instance matrix in
+ * `matrix` and its record in `record`. Returns how many; at most `record`'s length.
  */
 export function placeCars(
   records: Pick<CoreRecords, 'count' | 'road' | 'along'>,
@@ -117,6 +117,7 @@ export function placeCars(
   matrix: Float32Array,
   record: Int32Array,
   heightOf?: (road: number, share: number) => number,
+  groundOf?: (x: number, z: number) => number,
 ) {
   const point = { x: 0, y: 0, heading: 0 };
   let n = 0;
@@ -128,7 +129,10 @@ export function placeCars(
     const line = roadLine.get(road)!;
     const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
     pointOnLine(tile.offsets, tile.xy, tile.cum, line, records.along[i]! * total, point);
-    const y = liftM + (heightOf ? heightOf(road, records.along[i]!) : 0);
+    const y =
+      liftM +
+      (heightOf ? heightOf(road, records.along[i]!) : 0) +
+      (groundOf ? groundOf(point.x, point.y) : 0);
     carMatrix(matrix, 16 * n, point.x, y, point.y, point.heading);
     record[n++] = i;
   }

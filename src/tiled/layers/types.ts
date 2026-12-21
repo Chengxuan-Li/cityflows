@@ -86,6 +86,14 @@ export interface TiledLook {
   sunDirection: Vector3;
 }
 
+/** The ground's height under a point, world metres: the terrain's (layer `terrain-heights`) on a
+ * place with terrain, 0 on a flat one. `version` grows whenever a height may have changed (a
+ * heights tile came or went), so what was placed on the ground can be placed again. */
+export interface TiledGround {
+  at(x: number, z: number): number;
+  readonly version: number;
+}
+
 /** What a layer's view is given once. `time.value` is the page's seconds (for water, wind). */
 export interface LayerViewContext {
   scene: Scene;
@@ -93,6 +101,7 @@ export interface LayerViewContext {
   camera: PerspectiveCamera;
   look: TiledLook;
   time: { value: number };
+  ground: TiledGround;
 }
 
 /** Per frame: the camera's target on the ground and its distance to it, and the simulation's
