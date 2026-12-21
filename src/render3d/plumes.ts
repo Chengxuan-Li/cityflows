@@ -93,11 +93,24 @@ export const plumeTuning = {
   /** The wind's tearing never falls below this (in fog, `fogTurbulence`): billows still show. */
   turbulence: 0.1,
   fogTurbulence: 0.35,
+  /** How much the plume breaks into puffs along its length, the billows' contrast (both more
+   * with the wind's tearing) and how ragged its edge is. */
+  breakup: 1,
+  contrast: 1,
+  ragged: 1,
   /** A plume is marched while its outlet is at least this many pixels across (a big tower's to
-   * about 1.6 km), at most
-   * `marchedMax` of them, the nearest; the rest are ribbons. */
+   * about 1.6 km), at most `marchedMax` of them, the nearest; the rest are ribbons. Within
+   * `fadeBand` of the size either way both draw, cross-fading. */
   marchedPx: 40,
   marchedMax: 4,
+  fadeBand: 0.25,
+  /** A block of cooling cells: a plume a cell about `cellM` square, at most `cellsMax`, each from
+   * a fan this share of the cell's width across, rising to `cellRise` of the block's height
+   * before it bends. */
+  cellM: 18,
+  cellsMax: 8,
+  cellFan: 0.35,
+  cellRise: 1.5,
 };
 
 /** One chimney or cooling tower giving off vapour. World coordinates (x, z the map's x, y). */
@@ -110,6 +123,8 @@ export interface Emitter {
   top: number;
   /** The outlet's radius, m. */
   radiusM: number;
+  /** The most the plume rises over its outlet, m (a cooling cell's fan plume). */
+  riseCapM?: number;
 }
 
 /** Chimneys at least this tall emit anywhere. */
@@ -123,8 +138,8 @@ const pieceKinds: Record<string, Emitter['kind']> = {
 };
 
 /** The emitters among the structures, and the chimneys and cooling towers mapped as buildings or
- * building parts (the rule above; their idle tags are not carried, so they emit by kind and
- * place alone); `groundAt` gives a building's ground. */
+ * building parts (the rule above; an idle one's sub is `structure_<kind>_idle`, which does not
+ * emit); `groundAt` gives a building's ground. */
 export function plumeEmitters(
   instances: readonly StructureInstance[],
   features: readonly ContextFeature[],
@@ -173,18 +188,84 @@ export function plumeEmitters(
     const c = centroid(ring);
     if (!c || (kind === 'chimney' && topM < tallChimneyM && !inIndustry(c))) continue;
     const ground = Math.min(...ring.map((p) => groundAt(p.x, p.y)));
+    const at = { ground, top: ground + topM };
+    if (kind === 'tower' && !round(ring, c.area)) {
+      for (const { x, z, radiusM } of coolingCells(ring))
+        emitters.push({ kind, x, z, radiusM, ...at, riseCapM: (plumeTuning.cellRise - 1) * topM });
+      continue;
+    }
     emitters.push({
       kind,
       x: c.x,
       z: c.y,
-      ground,
-      top: ground + topM,
-      // A chimney's top is about half its foot; a block of cooling cells steams from its fans,
-      // over about half its roof.
-      radiusM: Math.max(1, 0.5 * Math.sqrt(c.area / Math.PI)),
+      ...at,
+      // A chimney's top is about half its foot, a natural-draft tower's rim 0.6 of it.
+      radiusM: Math.max(1, (kind === 'tower' ? 0.6 : 0.5) * Math.sqrt(c.area / Math.PI)),
     });
   }
   return emitters;
+}
+
+/** Whether an outline of area `area` is round (a natural-draft tower's), as the importer's R2. */
+function round(ring: readonly Vec2[], area: number) {
+  let perimeter = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    perimeter += Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  return ring.length >= 6 && (4 * Math.PI * area) / perimeter ** 2 >= 0.85;
+}
+
+/** A block of mechanical-draft cooling cells: cells about `cellM` square in rows along its long
+ * axis (its outline's smallest box), a fan plume each (the caller caps its rise at `cellRise`
+ * of the block's height). */
+export function coolingCells(outline: readonly Vec2[]) {
+  const [first, last] = [outline[0]!, outline[outline.length - 1]!];
+  const ring = first.x === last.x && first.y === last.y ? outline.slice(0, -1) : outline;
+  // The smallest box round it along one of its edges.
+  let best = { area: Infinity, u: { x: 1, y: 0 }, u0: 0, u1: 0, v0: 0, v1: 0 };
+  ring.forEach((p, i) => {
+    const q = ring[(i + 1) % ring.length]!;
+    const edge = Math.hypot(q.x - p.x, q.y - p.y);
+    if (edge < 1e-6) return;
+    const u = { x: (q.x - p.x) / edge, y: (q.y - p.y) / edge };
+    const along = ring.map((r) => r.x * u.x + r.y * u.y),
+      across = ring.map((r) => r.y * u.x - r.x * u.y);
+    const box = {
+      u,
+      u0: Math.min(...along),
+      u1: Math.max(...along),
+      v0: Math.min(...across),
+      v1: Math.max(...across),
+    };
+    const area = (box.u1 - box.u0) * (box.v1 - box.v0);
+    if (area < best.area - 1e-6) best = { area, ...box };
+  });
+  // Its long side along u.
+  const long = best.u1 - best.u0 >= best.v1 - best.v0;
+  const u = long ? best.u : { x: -best.u.y, y: best.u.x },
+    v = { x: -u.y, y: u.x };
+  const [u0, u1, v0, v1] = long
+    ? [best.u0, best.u1, best.v0, best.v1]
+    : [best.v0, best.v1, -best.u1, -best.u0];
+  const length = u1 - u0,
+    width = Math.max(1, v1 - v0);
+  // Cells about `cellM` square: rows along the block, a row or two across it.
+  const { cellM, cellsMax, cellFan } = plumeTuning;
+  let nu = Math.max(1, Math.round(length / cellM)),
+    nv = Math.max(1, Math.round(width / cellM));
+  if (nu * nv > cellsMax) {
+    const k = Math.sqrt(cellsMax / (nu * nv));
+    nv = Math.max(1, Math.floor(nv * k));
+    nu = Math.max(1, Math.floor(cellsMax / nv));
+  }
+  const radiusM = Math.max(1, cellFan * Math.min(length / nu, width / nv));
+  return Array.from({ length: nu * nv }, (_, k) => {
+    const a = u0 + ((Math.floor(k / nv) + 0.5) * length) / nu,
+      b = v0 + (((k % nv) + 0.5) * width) / nv;
+    return { x: u.x * a + v.x * b, z: u.y * a + v.y * b, radiusM };
+  });
 }
 
 /** What the weather makes of a plume. */
@@ -285,7 +366,8 @@ export function plumeShape(e: Emitter, w: PlumeWeather): PlumeShape {
   const xStar = F >= 55 ? 34 * F ** 0.4 : 14 * F ** 0.625;
   const final = riseA * (3.5 * xStar) ** (2 / 3) * w.stability;
   const lid = w.lidM === null ? Infinity : w.lidM + e.ground - e.top - 10;
-  const riseM = Math.max(20, Math.min(final, lid));
+  // A cooling cell's fan plume rises only a little over its block (`riseCapM`).
+  const riseM = Math.min(e.riseCapM ?? Infinity, Math.max(20, Math.min(final, lid)));
   const capped = lid < final;
   // A chimney's plume is shorter and thinner for its size: it is a jet of little vapour.
   const lengthM = 2 * r * w.lengthD * (tower ? 1 : plumeTuning.chimneyLength);
@@ -361,6 +443,10 @@ uniform vec2 plumeAxis;
 uniform vec3 plumeMin, plumeMax;
 uniform vec4 plumeShape, plumeLook;
 uniform float plumeWind, plumeSeed;
+// The look's break-up, billow contrast and ragged edge (plumeTuning); this draw's share of the
+// plume while it cross-fades between march and ribbon.
+uniform vec3 plumeBreak;
+uniform float plumeFade;
 
 // The section's σ across (x) and up (y) at s along, its centreline h over the outlet.
 vec2 section(float s, float h) {
@@ -379,20 +465,30 @@ float surfaceDistance() {
   vec4 view = plumeProjectionInverse * vec4(uv * 2.0 - 1.0, texture2D(plumeDepth, uv).x * 2.0 - 1.0, 1.0);
   return length(view.xyz / view.w);
 }
-// The vapour left of the Gaussian g by the dilution and evaporation, shaped by billows riding
-// downwind that grow with the plume, a slower set rolling through them; dv and dz the offsets
-// in the section.
-float vapour(float g, float s, float dv, float dz) {
-  float r = plumeShape.z, L = plumeShape.w;
+// The last vapour's billow, 0 to 1: the light shades the billows' hollows a little.
+float billows = 0.5;
+// The vapour at v and w σ from the centreline (up and across) at s along, in the section sg,
+// times the outlet's and the lid's mask: the Gaussian with its edge warped ragged by eddies of
+// the plume's own size, thinned by the dilution and evaporation, shaped by billows riding
+// downwind that grow with the plume and a slower set rolling through them, and broken along its
+// length into puffs that drift off.
+float vapour(float v, float w, float s, vec2 sg, float mask) {
+  float r = plumeShape.z, L = plumeShape.w, turb = plumeLook.z;
+  float scale = 3.0 * r + 0.2 * s, drift = s - plumeTime * plumeWind;
+  vec3 at = vec3(drift, v * sg.y, w * sg.x);
+  float billow = textureLod(plumeNoise, at / scale + plumeSeed, 0.0).g;
+  vec2 roll = textureLod(plumeNoise, (at + vec3(0.4 * plumeTime * plumeWind, 0.0, 0.0)) / (2.0 * scale) + plumeSeed + 0.37, 0.0).rg;
+  vec2 warp = (roll - vec2(0.5, 0.45)) * 2.0 * plumeBreak.z * (0.6 + turb) * smoothstep(0.0, 4.0 * r, s);
+  float g = exp(-0.5 * ((v + warp.x) * (v + warp.x) + (w + warp.y) * (w + warp.y))) * mask;
   float d = g * pow(0.7 * r / (0.7 * r + plumeLook.x * s), 0.7) * (1.0 - smoothstep(0.3 * L, L, s));
-  float scale = 5.0 * r + 0.35 * s;
-  vec3 q = vec3(s - plumeTime * plumeWind, dv, dz) / scale + plumeSeed;
-  float billow = textureLod(plumeNoise, q, 0.0).g;
-  float roll = textureLod(plumeNoise, vec3(s - 0.6 * plumeTime * plumeWind, dv, dz) / (2.0 * scale) + plumeSeed + 0.37, 0.0).r;
-  float n = clamp((mix(billow, roll, 0.35) - 0.29) / 0.4, 0.0, 1.0);
-  float erosion = mix(0.2, 0.8, smoothstep(0.05 * L, 0.8 * L, s)) * (0.7 + 0.6 * plumeLook.z);
+  float puff = textureLod(plumeNoise, vec3(drift / (3.0 * scale), plumeSeed, 0.5 + 0.5 * plumeSeed), 0.0).r;
+  d *= mix(1.0, smoothstep(0.4, 0.56, puff), min(1.0, plumeBreak.x * (0.8 + 0.4 * turb)) * smoothstep(0.1 * L, 0.4 * L, s));
+  float n = clamp((mix(billow, roll.x, 0.35) - 0.29) / 0.4, 0.0, 1.0);
+  billows = n;
+  float c = clamp(plumeBreak.y * (0.4 + turb), 0.0, 1.0);
+  float erosion = mix(0.2, 0.8, smoothstep(0.05 * L, 0.8 * L, s)) * (0.7 + 0.6 * turb) * (0.6 + 1.4 * (1.0 - g));
   // The billows shape the body too, not only its edges.
-  return clamp(d * mix(0.7, 2.0, n) - (1.0 - n) * erosion, 0.0, 1.0);
+  return clamp(d * mix(mix(0.7, 0.2, c), mix(2.0, 3.0, c), n) - (1.0 - n) * erosion, 0.0, 1.0);
 }
 // Henyey-Greenstein, g = 0.6, over a flat part: brighter toward the sun.
 float phaseOf(vec3 rd) {
@@ -440,14 +536,14 @@ float density(vec3 p, out float s, out float v) {
   s = length(vec2(x, h));
   float r = plumeShape.z;
   vec2 sg = section(s, h);
-  float dv = sign(p.y - h) * length(vec2(p.x - x, p.y - h));
-  v = dv / sg.y;
-  float gauss = exp(-0.5 * (v * v + p.z * p.z / (sg.x * sg.x)));
-  if (gauss < 0.01 || s > plumeShape.w) return 0.0;
+  v = sign(p.y - h) * length(vec2(p.x - x, p.y - h)) / sg.y;
+  float w = p.z / sg.x;
+  // Past 3.5 σ even the ragged edge holds nothing.
+  if (v * v + w * w > 12.0 || s > plumeShape.w) return 0.0;
   // Nothing below the rim at the outlet, nor over the lid.
-  gauss *= mix(smoothstep(-0.3 * r, 0.2 * r, p.y), 1.0, smoothstep(r, 3.0 * r, s));
-  if (plumeLook.w > 0.5) gauss *= 1.0 - smoothstep(plumeShape.y - 0.2 * sg.y, plumeShape.y + sg.y, p.y);
-  return vapour(gauss, s, dv, p.z);
+  float mask = mix(smoothstep(-0.3 * r, 0.2 * r, p.y), 1.0, smoothstep(r, 3.0 * r, s));
+  if (plumeLook.w > 0.5) mask *= 1.0 - smoothstep(plumeShape.y - 0.2 * sg.y, plumeShape.y + sg.y, p.y);
+  return vapour(v, w, s, sg, mask);
 }
 
 void main() {
@@ -485,16 +581,16 @@ void main() {
       // only a little darker.
       float sun = exp(-tau) * phase + 0.5 * exp(-0.2 * tau);
       // The sky's light from above: the top of the section brightest, its underside light grey.
-      float sky = 0.85 + 0.45 * smoothstep(-1.2, 1.2, v);
+      float sky = (0.85 + 0.45 * smoothstep(-1.2, 1.2, v)) * mix(0.8, 1.06, billows);
       float a = 1.0 - exp(-sigmaE * d * dt);
       sum += transmittance * a * vec3(sun, sky, t / 1000.0);
       transmittance *= 1.0 - a;
     }
     t += dt;
   }
-  float alpha = 1.0 - transmittance;
+  float alpha = (1.0 - transmittance) * plumeFade;
   if (alpha < 0.002) discard;
-  gl_FragColor = vec4(sum, alpha);
+  gl_FragColor = vec4(sum * plumeFade, alpha);
 }`;
 
 // The ribbon: each vertex a point of the centreline (world), its direction, its distance along,
@@ -527,11 +623,11 @@ void main() {
   if (dist > surfaceDistance()) discard;
   // u across in σ; the section's depth along the view, as the ribbon has none.
   float s = vAlong.x, u = vAlong.y, sigma = vAlong.z;
-  float d = vapour(exp(-0.5 * u * u), s, u * sigma, 0.0);
-  float a = 1.0 - exp(-extinction() * d * 1.2 * sigma * sqrt(max(0.0, 1.0 - u * u / 6.25)));
+  float d = vapour(u, 0.0, s, vec2(sigma), 1.0);
+  float a = (1.0 - exp(-extinction() * d * 1.2 * sigma * sqrt(max(0.0, 1.0 - u * u / 6.25)))) * plumeFade;
   if (a < 0.002) discard;
-  float sun = 0.75 * phaseOf((vWorld - cameraPosition) / dist) + 0.45;
-  gl_FragColor = vec4(a * vec3(sun, 1.1, dist / 1000.0), a);
+  float sun = (0.75 * phaseOf((vWorld - cameraPosition) / dist) + 0.45) * mix(0.85, 1.05, billows);
+  gl_FragColor = vec4(a * vec3(sun, 1.1 * mix(0.8, 1.06, billows), dist / 1000.0), a);
 }`;
 
 /** Segments of a plume's ribbon. */
@@ -567,6 +663,7 @@ export class Plumes {
     plumeTarget: { value: new Vector2() },
     plumeSun: { value: new Vector3(0, 1, 0) },
     plumeTime: { value: 0 },
+    plumeBreak: { value: new Vector3() },
   };
   /** The vapour's sunlight and skylight colours, linear. */
   readonly sun = new Vector3();
@@ -608,7 +705,7 @@ export class Plumes {
       const march = new Mesh(
         this.box,
         new ShaderMaterial({
-          uniforms,
+          uniforms: { ...uniforms, plumeFade: { value: 1 } },
           defines,
           vertexShader: marchVertex,
           fragmentShader: marchShader,
@@ -620,7 +717,7 @@ export class Plumes {
       const ribbon = new Mesh(
         new BufferGeometry(),
         new ShaderMaterial({
-          uniforms,
+          uniforms: { ...uniforms, plumeFade: { value: 1 } },
           defines,
           vertexShader: ribbonVertex,
           fragmentShader: ribbonShader,
@@ -656,6 +753,7 @@ export class Plumes {
     this.sun.set(tinted(0), tinted(1), tinted(2));
     this.sky.set(skyLevel * skyTint[0], skyLevel * skyTint[1], skyLevel * skyTint[2]);
     this.shared.plumeSun.value.set(...light.sun).normalize();
+    this.shared.plumeBreak.value.set(plumeTuning.breakup, plumeTuning.contrast, plumeTuning.ragged);
     const w = plumeWeather(weather, season);
     const key = JSON.stringify(w);
     if (key === this.weatherKey) return;
@@ -734,7 +832,8 @@ export class Plumes {
 
   /** Draws the plumes in view into the half-resolution target, clipped by the frame's `depth`:
    * the nearest few large enough on screen marched, the rest as ribbons (all of them with
-   * `ribbonsOnly`, the Low preset). Returns the target's texture, or null when none drew. */
+   * `ribbonsOnly`, the Low preset), both cross-fading in a band of sizes round the switch.
+   * Returns the target's texture, or null when none drew. */
   draw(
     renderer: WebGLRenderer,
     camera: PerspectiveCamera,
@@ -754,12 +853,18 @@ export class Plumes {
     this.drawn = { marched: 0, ribbons: 0 };
     if (!shown.length) return null;
     shown.sort((a, b) => a.distance - b.distance);
+    const { marchedPx, marchedMax, fadeBand } = plumeTuning;
     for (const { plume, px } of shown) {
       const marched =
-        !ribbonsOnly && px >= plumeTuning.marchedPx && this.drawn.marched < plumeTuning.marchedMax;
-      plume.march.visible = marched;
-      plume.ribbon.visible = !marched;
-      this.drawn[marched ? 'marched' : 'ribbons']++;
+        ribbonsOnly || this.drawn.marched >= marchedMax
+          ? 0
+          : smoothstep(marchedPx * (1 - fadeBand), marchedPx * (1 + fadeBand), px);
+      plume.march.visible = marched > 0.002;
+      plume.ribbon.visible = marched < 0.998;
+      plume.march.material.uniforms.plumeFade!.value = marched;
+      plume.ribbon.material.uniforms.plumeFade!.value = 1 - marched;
+      if (plume.march.visible) this.drawn.marched++;
+      if (plume.ribbon.visible) this.drawn.ribbons++;
     }
     renderer.getDrawingBufferSize(this.size);
     const width = Math.ceil(this.size.x / 2),
@@ -828,4 +933,9 @@ function ribbonGeometry(e: Emitter, shape: PlumeShape) {
   geometry.setAttribute('along', new Float32BufferAttribute(along, 3));
   geometry.setIndex(index);
   return geometry;
+}
+
+function smoothstep(a: number, b: number, x: number) {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
 }

@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest';
 import type { ContextFeature } from '../schema';
 import {
+  coolingCells,
   centreline,
   plumeEmitters,
   plumeShape,
@@ -82,7 +83,8 @@ test("a building's chimney part and a cooling tower's building emit from their t
     },
     expect.objectContaining({ x: 600, top: expect.closeTo(50.92) }),
     // A block of cooling cells, at the default building's height.
-    expect.objectContaining({ kind: 'tower', x: 800, radiusM: expect.closeTo(5.64, 2) }),
+    // A block of cooling cells (here one), its fan plume rising to 1.5 times its height.
+    expect.objectContaining({ kind: 'tower', x: 800, radiusM: 7, riseCapM: expect.any(Number) }),
   ]);
 });
 
@@ -145,4 +147,29 @@ test("the ribbon's centreline points lie evenly along the plume, from the outlet
     expect(Math.hypot(x1 - x0, h1 - h0)).toBeCloseTo(shape.lengthM / 32, 0);
     expect(h1).toBeCloseTo(riseAt(shape, x1), 1);
   }
+});
+
+test('a block of cooling cells: a fan plume a cell along its long axis', () => {
+  // 72 m by 18 m, turned 30° off the axes: four cells in a row.
+  const c = Math.cos(Math.PI / 6),
+    s = Math.sin(Math.PI / 6);
+  const at = (u: number, v: number) => ({ x: 100 + u * c - v * s, y: 50 + u * s + v * c });
+  // From a short side first, so the long axis is not the first edge's.
+  const cells = coolingCells([at(-36, 9), at(-36, -9), at(36, -9), at(36, 9)]);
+  expect(cells).toHaveLength(4);
+  cells.forEach((cell, k) => {
+    const want = at(-27 + 18 * k, 0);
+    // In either direction along the axis.
+    const other = at(27 - 18 * k, 0);
+    const near = (p: { x: number; y: number }) => Math.hypot(cell.x - p.x, cell.z - p.y) < 1e-6;
+    expect(near(want) || near(other)).toBe(true);
+    expect(cell.radiusM).toBeCloseTo(6.3);
+  });
+  // A square block 40 m across: two by two.
+  expect(coolingCells([at(0, 0), at(40, 0), at(40, 40), at(0, 40)])).toHaveLength(4);
+  const block = plumeShape(
+    { kind: 'tower', x: 0, z: 0, ground: 0, top: 20, radiusM: 5.25, riseCapM: 10 },
+    plumeWeather(weatherOf.rain, 'winter'),
+  );
+  expect(block.riseM).toBe(10);
 });
