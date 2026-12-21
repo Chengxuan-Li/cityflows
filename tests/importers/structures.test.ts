@@ -266,6 +266,22 @@ test('an outline of a chimney or mast without building is a point at its centre'
   ]);
 });
 
+test('a demolished, removed or razed structure is not imported', () => {
+  const p = place();
+  // Staudinger's razed cooling towers (way 145477332).
+  p.way(p.circle({ x: 200, y: 200 }, 30, 24), {
+    'demolished:building': 'cooling_tower',
+    man_made: 'cooling_tower',
+    height: '38',
+  });
+  p.node({ x: 400, y: 400 }, { man_made: 'chimney', 'removed:man_made': 'chimney' });
+  p.node({ x: 500, y: 400 }, { man_made: 'mast', 'razed:building': 'yes' });
+  p.node({ x: 600, y: 400 }, { man_made: 'chimney' });
+  const features = p.run();
+  expect(structures(features)).toEqual([expect.objectContaining({ pos: { x: 600, y: 400 } })]);
+  expect(buildings(features)).toEqual([]);
+});
+
 test('aliases, turbines and power supports, and the bounds', () => {
   const p = place();
   p.node({ x: 10, y: 10 }, { man_made: 'communications_tower', height: '40' });

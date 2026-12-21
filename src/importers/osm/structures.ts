@@ -49,10 +49,16 @@ const aliases: Record<string, StructureKind> = {
 /** A wind turbine and a power line's support are drawn by their own modules. */
 const powerObjects = new Set(['generator', 'tower', 'pole', 'portal', 'terminal', 'catenary_mast']);
 
-/** The structure a feature's tags describe, if any. */
+/** A lifecycle prefix of a structure that no longer stands (Staudinger's five razed cooling
+ * towers keep `man_made=cooling_tower` beside `demolished:building`). */
+const gone = (tag: OsmTags) => Object.keys(tag).some((k) => /^(demolished|removed|razed):/.test(k));
+
+/** The structure a feature's tags describe, if any: none for one tagged as demolished, removed or
+ * razed. */
 export function structureKind(tag: OsmTags): StructureKind | undefined {
   const value = tag.man_made;
-  if (!value || powerObjects.has(tag.power ?? '') || tag['tower:type'] === 'power') return;
+  if (!value || powerObjects.has(tag.power ?? '') || tag['tower:type'] === 'power' || gone(tag))
+    return;
   const kind = aliases[value] ?? value;
   return (kinds as readonly string[]).includes(kind) ? (kind as StructureKind) : undefined;
 }
