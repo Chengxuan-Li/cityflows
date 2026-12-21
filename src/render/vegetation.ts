@@ -18,6 +18,7 @@ import { bedWidthM } from './rail-geometry';
 import { groundFeature, waterwayWidthM } from './style';
 import { allotmentLayouts } from './allotments';
 import { towerBaseM } from './layers/turbines';
+import { monorailDeckM } from './monorail';
 import {
   coverAxis,
   landCoverOf,
@@ -142,6 +143,9 @@ export function vegetationClearance(
         pos: feature.pos,
         radius: towerBaseM(feature.heightM ?? 135, feature.crownM ?? 115) / 2 + 15,
       });
+    // A guideway (render3d/monorail.ts): no tree through its deck or beside it.
+    if (feature.kind === 'line' && feature.class === 'monorail')
+      obstacles.push({ line: feature.line, width: (feature.widthM ?? monorailDeckM) + 2 });
   }
   // No tree, shrub or tuft on a track bed, with half a metre each side, or, beside heavy rail,
   // within the trains' clearance (a metre and a half past the ballast's shoulder); none on a

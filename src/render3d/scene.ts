@@ -104,6 +104,7 @@ import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
+import { buildMonorail } from './monorail';
 import { buildRail, pickRail3D } from './rail';
 import { buildTunnels, markTrench, skipTrench } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
@@ -372,6 +373,8 @@ export class Scene3D {
   private stripSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
+  /** The people mover's guideways (monorail.ts). */
+  private monorail: Group | undefined;
   /** TASK-519: whether bank paths dipped under decks open the ground. */
   private bankCuts = false;
   /** TASK-519: whether a point lies in a bank path's cut, where the ground is opened. */
@@ -789,6 +792,13 @@ export class Scene3D {
     this.inBankCut = footbridges.inCut;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
+    const monorail = buildMonorail(city, renderedSource, geometry.heights, this.rail.heights);
+    this.monorail = monorail?.group;
+    if (monorail) {
+      monorail.group.visible = this.railVisible;
+      this.content.add(monorail.group);
+      this.canvas.dataset.monorail = JSON.stringify(monorail.counts);
+    } else delete this.canvas.dataset.monorail;
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     asphalt.material.map = surfaceTexture('asphalt');
     yield cityParts[6]!;
@@ -1277,6 +1287,7 @@ export class Scene3D {
     put(this.crops?.group, 'marking');
     put(this.cropBuild?.built?.group, 'marking');
     put(this.footbridges, 'deck');
+    put(this.monorail, 'deck');
     // Plan v2 step 7: the overlays draw as the buildings, roads and markings they colour.
     for (const [mesh, e] of this.overlays.styleRoots()) put(mesh, e);
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
@@ -3496,6 +3507,7 @@ export class Scene3D {
     this.railVisible = visible;
     this.applyLight();
     if (this.rail) this.rail.group.visible = visible;
+    if (this.monorail) this.monorail.visible = visible;
     if (this.trains) this.trains.group.visible = visible;
     if (this.stations) this.stations.group.visible = visible;
     if (this.tramStops) this.tramStops.group.visible = visible;
