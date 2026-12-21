@@ -5,18 +5,22 @@ import type { ContextFeature } from '../schema';
 import { landCoverOf, type CoverCategory } from '../render/land-cover';
 
 // The edges between land cover areas (docs/findings/2026-12-12-land-cover/README.md). Areas of one
-// nature blend; areas of different natures meet crisply. Greenery (fields, meadows, wetland, woods,
-// lawns, an allotment's dirt tracks): a field meets a meadow over a few metres, ragged; woodland
-// meets them softly too; a lawn's edge is mown, fairly crisp. Bare ground (rock, scree, sand, mud)
-// runs into bare ground over two metres. Built land and water meet everything crisply, their own
-// kind too: paving and shores are real lines. The upper area (the later in `contextDrawOrder`)
+// nature blend; areas of different natures meet crisply. An area's nature is what its ground is
+// drawn as, not its land use class. Greenery (fields, meadows, wetland, woods, lawns, an
+// allotment's dirt tracks): a field meets a meadow over a few metres, ragged; woodland meets them
+// softly too; a lawn's edge is mown, fairly crisp, but plain grass meets fields and woods as they
+// meet each other. Residential land is drawn as the open ground between areas is (a lawn where it
+// is not built up), and takes greenery's bands as that ground does. Bare ground (rock, scree,
+// sand, mud) runs into bare ground over a few metres. Built land (paving, hard land use: commercial,
+// retail, industrial, railway, construction) and water meet everything crisply, their own kind
+// too: paving and shores are real lines. The upper area (the later in `contextDrawOrder`)
 // draws a band outward over its neighbour along each edge, in its own colour and pattern, whose
 // `coverEdge` runs across it: the ground's shader fades it (`cfCoverFade`, land-cover.ts) with a
 // noise that gives way where it would be finer than a pixel. 0 is no band (the areas themselves,
 // and a mesh without the attribute); 1 to 2 a soft band, inner to outer; 3 to 4 a mown edge.
 
 /** What an edge meets: a category, open water, or the place's own ground between areas. */
-export type EdgeSide = CoverCategory | 'water' | 'open' | 'track';
+export type EdgeSide = CoverCategory | 'water' | 'open' | 'track' | 'grass';
 
 /** A band: its width, m, and kind (0 none, 1 soft, 3 mown). */
 export interface EdgeBand {
@@ -32,11 +36,17 @@ const NO_BAND: EdgeBand = { widthM: 0, kind: 0 },
 /** A soft band is at most this share of the width of the area it lies over, and of its own. */
 const THIN_SHARE = 0.4;
 const greenery = (s: EdgeSide) =>
-  s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track';
+  s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track' || s === 'grass';
+/** Plain grass (a verge, the grass over a tunnel) meets fields and woods as a meadow does, and
+ * lawns, parks and the open ground as a lawn does. */
+const grassAgainst = (other: EdgeSide): EdgeSide =>
+  other === 'rural' || other === 'woodland' ? 'rural' : 'managed';
 
 /** The band for an area of `upper` against `lower` (shared, not copied). The open ground between
  * areas takes a band from greenery, not from bare ground. */
 export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
+  if (upper === 'grass') upper = grassAgainst(lower);
+  if (lower === 'grass') lower = grassAgainst(upper);
   if (upper === 'bare') return lower === 'bare' ? BARE : NO_BAND;
   if (!greenery(upper) || !(greenery(lower) || lower === 'open')) return NO_BAND;
   if (upper === 'track' || lower === 'track') return TRACK;
@@ -45,17 +55,21 @@ export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
   return RURAL;
 }
 
-/** A ground area's side for its neighbours' edges. Areas of no land cover kind (residential and
- * other built land use, parking) are crisp. */
+/** A ground area's side for its neighbours' edges, by what its ground is drawn as. Residential
+ * land is the open ground's lawn where it is not built up (context.ts `surfaceOf`, style-looks.ts
+ * `openGround`); other areas of no land cover kind (hard land use, parking, paths) are paving. */
 export function edgeSide(feature: ContextFeature): EdgeSide {
   if (feature.class === 'water' || feature.class === 'waterway') return 'water';
   if (feature.kind !== 'area') return 'built';
+  if (feature.class === 'landuse' && feature.sub === 'residential') return 'open';
   // An allotment site's dirt tracks (src/render/allotments.ts) fade into their grass verges over
   // half a metre; its plots' lawns meet the verges as lawns do; its beds and terraces are crisp.
   if (feature.sub === 'allotments:path') return 'track';
   if (feature.sub === 'allotments:plot') return 'managed';
   if (feature.sub?.startsWith('allotments:')) return 'built';
-  return landCoverOf(feature)?.type.category ?? 'built';
+  const cover = landCoverOf(feature);
+  if (cover?.key === 'grass') return 'grass';
+  return cover?.type.category ?? 'built';
 }
 
 const soft = (s: EdgeSide) => greenery(s) || s === 'bare';

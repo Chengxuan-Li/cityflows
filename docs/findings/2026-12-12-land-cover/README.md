@@ -180,13 +180,18 @@ overcast sky, and a rainy day as dark as night. Main has since treated grey days
 **Edges.** Where two areas meet, the edge depends on their natures (`edgeBand` in
 src/render3d/cover-edges.ts, 2026-12-21): greenery (rural, woodland, managed green, an allotment's
 dirt tracks), bare ground, built land and water. Areas of one nature blend; of different natures
-they meet crisply; built land and water are crisp even against their own kind.
+they meet crisply; built land and water are crisp even against their own kind. An area's nature is
+what its ground is drawn as, not its land use class (owner, 2026-12-21): residential land is drawn
+as the open ground between areas is, a lawn where it is not built up, and counts as that ground;
+commercial, retail, industrial, railway and construction land are drawn as hard ground, and parking
+and paths as paving, and stay built.
 
 | Edge | Look |
 | --- | --- |
-| rural with rural, or with the open ground between areas | soft, 8 m |
-| woodland with rural, woodland or the open ground | soft, 6 m; the forest's edge shrubs stay |
-| managed green with greenery or the open ground | a mown edge: crisp, 0.4 m out, antialiased |
+| rural with rural, or with the open ground or residential land | soft, 8 m |
+| woodland with rural, woodland, the open ground or residential land | soft, 6 m; the forest's edge shrubs stay |
+| plain grass (`landuse=grass`, a verge) with rural or woodland | as rural or woodland |
+| managed green (and plain grass) with managed green, the open ground or residential land | a mown edge: crisp, 0.4 m out, antialiased |
 | an allotment's dirt track with greenery | soft, 0.6 m |
 | bare ground with bare ground (rock, scree, sand, shingle, mud, a quarry) | soft, 3 m |
 | greenery with bare ground; anything with built land or water | crisp |

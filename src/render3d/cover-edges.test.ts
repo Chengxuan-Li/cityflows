@@ -9,7 +9,7 @@ import {
   type BufferGeometry,
 } from 'three';
 import { blendBands, buildContext, buildTerrainGround } from './context';
-import { coverEdges, edgeBand } from './cover-edges';
+import { coverEdges, edgeBand, edgeSide } from './cover-edges';
 import { createTerrain, groundMesh } from './terrain';
 
 const square = (x: number, y: number, s: number) => [
@@ -65,6 +65,37 @@ test('edges by nature: bare ground blends into bare ground, built land and water
   expect(edgeBand('woodland', 'open')).toEqual({ widthM: 6, kind: 1 });
 });
 
+test('edges by the drawn ground: residential land is open ground, plain grass is soft at fields', () => {
+  // Residential land draws as the open ground between areas does; hard land use, parking and
+  // paths draw as paving and stay crisp.
+  expect(edgeSide(area('landuse', 'residential', 0))).toBe('open');
+  for (const sub of ['commercial', 'retail', 'industrial', 'railway', 'construction', 'path'])
+    expect(edgeSide(area('landuse', sub, 0))).toBe('built');
+  expect(edgeSide({ ...area('landuse', undefined, 0), class: 'parking' } as ContextFeature)).toBe(
+    'built',
+  );
+  expect(edgeSide(area('green', 'grass', 0))).toBe('grass');
+  expect(edgeSide(area('green', undefined, 0))).toBe('grass');
+  expect(edgeSide(area('green', 'park', 0))).toBe('managed');
+  expect(edgeBand('rural', 'open')).toEqual({ widthM: 8, kind: 1 });
+  // Plain grass meets fields and woods softly, lawns and the open ground mown.
+  expect(edgeBand('grass', 'rural')).toEqual({ widthM: 8, kind: 1 });
+  expect(edgeBand('rural', 'grass')).toEqual({ widthM: 8, kind: 1 });
+  expect(edgeBand('grass', 'woodland')).toEqual({ widthM: 6, kind: 1 });
+  expect(edgeBand('grass', 'open')).toEqual({ widthM: 0.8, kind: 3 });
+  expect(edgeBand('managed', 'grass')).toEqual({ widthM: 0.8, kind: 3 });
+  expect(edgeBand('grass', 'built').kind).toBe(0);
+  expect(edgeBand('bare', 'grass').kind).toBe(0);
+});
+
+test('a meadow bands over the residential land around it, not over a car park', () => {
+  const meadow = area('landuse', 'meadow', 100);
+  const residential = { ...area('landuse', 'residential', 0), rings: [square(0, -50, 300)] };
+  const yard = { ...area('landuse', 'industrial', 0), rings: [square(0, -50, 300)] };
+  expect(band([residential, meadow] as ContextFeature[], 1)).toBeDefined();
+  expect(band([yard, meadow] as ContextFeature[], 1)).toBeUndefined();
+});
+
 test('a meadow bands over the meadow beside it, softly and outward only', () => {
   const features = [area('landuse', 'meadow', 0), area('landuse', 'meadow', 100)];
   const b = band(features, 1)!;
@@ -74,13 +105,16 @@ test('a meadow bands over the meadow beside it, softly and outward only', () => 
   expect(new Set(b.edges)).toEqual(new Set([1, 2]));
 });
 
-test('a meadow beside residential land is crisp there; a lawn has a mown edge', () => {
-  const beside = [area('landuse', 'residential', 0), area('landuse', 'meadow', 100)];
+test('a meadow beside industrial land is crisp there; a lawn has a mown edge', () => {
+  const beside = [area('landuse', 'industrial', 0), area('landuse', 'meadow', 100)];
   const b = band(beside, 1)!;
-  // No band over the residential square: nothing reaches past x 100 minus a hair, but the far side
+  // No band over the industrial square: nothing reaches past x 100 minus a hair, but the far side
   // is banded into the open (with a taper at the corners).
   expect(Math.min(...b.xs)).toBeGreaterThan(99.9);
-  const lawn = [area('landuse', 'meadow', 0), area('landuse', 'grass', 100)];
+  // Over residential land, as over the open ground, it bands.
+  const home = [area('landuse', 'residential', 0), area('landuse', 'meadow', 100)];
+  expect(Math.min(...band(home, 1)!.xs)).toBeCloseTo(92, 0);
+  const lawn = [area('landuse', 'meadow', 0), area('landuse', 'park', 100)];
   expect(new Set(band(lawn, 1)!.edges)).toEqual(new Set([3, 4]));
   expect(band([area('landuse', 'residential', 0)], 0)).toBeUndefined();
   expect(band([area('water', undefined, 0), area('landuse', 'meadow', 100)], 0)).toBeUndefined();
@@ -105,7 +139,7 @@ test('a field inside a forest takes the forest as its neighbour', () => {
     ...area('landuse', 'meadow', 100),
     rings: [square(100, 100, 100)],
   } as ContextFeature;
-  const inside = { kind: 'area', class: 'landuse', sub: 'residential', rings: [square(0, 0, 300)] };
+  const inside = { kind: 'area', class: 'landuse', sub: 'industrial', rings: [square(0, 0, 300)] };
   const b = band([forest, field], 1)!;
   expect(Math.min(...b.xs)).toBeCloseTo(94, 0);
   expect(band([inside as ContextFeature, field], 1)).toBeUndefined();
