@@ -21,7 +21,8 @@ import { buildTunnelsSteps } from '../../../render3d/tunnels';
 import type { ContextFeature } from '../../../schema';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { SEASON, SHRUB_SHAPES, ZONE } from './look';
-import { packPlaced, packTrees, type Packed } from './pack';
+import { countOf, packPlaced, packTrees, type Packed } from './pack';
+import { packTufts } from './tufts';
 
 /**
  * Tiled region, phase D: the vegetation layers' builders (bench/tiles-build-layers.ts runs them),
@@ -181,7 +182,7 @@ function vegetationTile(ctx: LayerBuildContext, i: number, j: number): LayerTile
       tile.mine,
     );
     if (packed) instances[`shrub-${shape}`] = packed;
-    lastCounts[`shrub-${shape}`] = packed ? packed.p!.array.length / 3 : 0;
+    lastCounts[`shrub-${shape}`] = packed ? countOf(packed) : 0;
   }
   const beds = packPlaced(
     meshesOf(plants.group, (m) => !m.name.startsWith('shrub-')),
@@ -189,14 +190,11 @@ function vegetationTile(ctx: LayerBuildContext, i: number, j: number): LayerTile
     tile.mine,
   );
   if (beds) instances.beds = beds;
-  lastCounts.beds = beds ? beds.p!.array.length / 3 : 0;
+  lastCounts.beds = beds ? countOf(beds) : 0;
   plants.dispose();
   logCounts('vegetation', i, j, performance.now() - t0);
   return Object.keys(instances).length ? { instances } : null;
 }
-
-/** The ground cover's tufts at most, a tile (see the view: they thin with distance). */
-export const TUFTS_A_TILE = 60000;
 
 function coverTile(ctx: LayerBuildContext, i: number, j: number): LayerTileContent | null {
   const p = prepare(ctx);
@@ -221,14 +219,17 @@ function coverTile(ctx: LayerBuildContext, i: number, j: number): LayerTileConte
   );
   const instances: Record<string, Packed> = {};
   const { tufts, blooms, bushes } = cover.parts;
-  for (const [name, meshes] of [
-    ['tufts', tufts ? [tufts] : []],
-    ['blooms', blooms ? [blooms] : []],
-  ] as const) {
-    const set = packPlaced(meshes, origin, tile.mine);
-    lastCounts[name] = set ? set.p!.array.length / 3 : 0;
-    if (set) instances[name] = set;
-  }
+  // The tufts as the masks of their cells (tufts.ts), the flowers as placed.
+  const tuftMasks = tufts && packTufts(tufts, tile.own);
+  if (tuftMasks?.count)
+    instances.tufts = {
+      bits: { array: tuftMasks.bits, itemSize: 1 },
+      meadow: { array: tuftMasks.meadow, itemSize: 1 },
+    };
+  lastCounts.tufts = tuftMasks?.count ?? 0;
+  const bloomSet = blooms && packPlaced([blooms], origin, tile.mine);
+  lastCounts.blooms = bloomSet ? countOf(bloomSet) : 0;
+  if (bloomSet) instances.blooms = bloomSet;
   for (const shape of SHRUB_SHAPES) {
     const set =
       bushes &&
@@ -237,7 +238,7 @@ function coverTile(ctx: LayerBuildContext, i: number, j: number): LayerTileConte
         origin,
         tile.mine,
       );
-    lastCounts[`bush-${shape}`] = set ? set.p!.array.length / 3 : 0;
+    lastCounts[`bush-${shape}`] = set ? countOf(set) : 0;
     if (set) instances[`bush-${shape}`] = set;
   }
   cover.dispose();
@@ -274,7 +275,10 @@ function coverTile(ctx: LayerBuildContext, i: number, j: number): LayerTileConte
   lastCounts.fields = fields.length;
   logCounts('ground-cover', i, j, performance.now() - t0);
   if (!Object.keys(instances).length && !fields.length) return null;
-  return { instances, ...(fields.length && { extra: { fields } }) };
+  return {
+    instances,
+    extra: { ...(tuftMasks?.count && { tufts: tuftMasks.grid }), ...(fields.length && { fields }) },
+  };
 }
 
 /** Tiled region, phase D: the vegetation layers' builders (bench/tiles-build-layers.ts runs them). */

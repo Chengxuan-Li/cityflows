@@ -8,11 +8,14 @@ import { TILE_M } from '../../src/render/focus';
 import { paintedCity } from '../../src/render/road-paint';
 import { mapPalettes } from '../../src/render/style';
 import { cityHeights } from '../../src/render3d/heights';
+import { groundCover } from '../../src/render3d/ground-cover';
 import { treeDetailM } from '../../src/render3d/vegetation';
+import { vegetationClearance } from '../../src/render/vegetation';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerTile, LayerViewContext } from '../../src/tiled/layers/types';
 import { builders } from '../../src/tiled/layers/vegetation/build';
-import { SEASON } from '../../src/tiled/layers/vegetation/look';
+import { SEASON, ZONE } from '../../src/tiled/layers/vegetation/look';
+import { COVER_M } from '../../src/tiled/layers/vegetation/tufts';
 import { unpackTrees } from '../../src/tiled/layers/vegetation/pack';
 import { views } from '../../src/tiled/layers/vegetation/view';
 import { limit } from '../timeouts';
@@ -134,42 +137,78 @@ describe('tiled region, phase D: vegetation', () => {
       for (const set of Object.keys(a.instances))
         for (const name of Object.keys(a.instances[set]!))
           expect([...b.instances[set]![name]!.array]).toEqual([...a.instances[set]![name]!.array]);
-      const inside = (p: ArrayLike<number>) => {
-        for (let k = 0; k < p.length; k += 3) {
-          expect(p[k]).toBeGreaterThanOrEqual(0);
-          expect(p[k]).toBeLessThan(TILE_M);
-          expect(p[k + 2]).toBeGreaterThanOrEqual(0);
-          expect(p[k + 2]).toBeLessThan(TILE_M);
-        }
-      };
-      for (const set of Object.values(a.instances)) inside(set.p!.array);
+      // The groves' trees in the square, as the trees are.
+      const p = a.instances.groves!.p!.array;
+      for (let k = 0; k < p.length; k += 3) {
+        expect(p[k]).toBeGreaterThanOrEqual(0);
+        expect(p[k]).toBeLessThan(TILE_M);
+        expect(p[k + 2]).toBeGreaterThanOrEqual(0);
+        expect(p[k + 2]).toBeLessThan(TILE_M);
+      }
+      expect(Object.keys(a.instances).some((k) => k.startsWith('shrub-'))).toBe(true);
     },
     limit(120_000),
   );
 
   it(
-    'TASK-D vegetation: ground cover near the target only, crops from the fields',
+    'TASK-D vegetation: the tufts round the target are the app tufts, made from the tile masks',
     () => {
+      const ctx = context();
       const { i, j } = middle();
-      const tile = built('ground-cover', i, j);
-      expect(tile).not.toBeNull();
-      expect(Object.keys(tile!.instances)).toContain('tufts');
-      const ctx = viewContext();
-      const view = views.find((v) => v.name === 'ground-cover')!.create(ctx);
-      const roots = view.objects(tile!);
-      const roles = roots.map((r) => r.userData.styleRole);
-      expect(roles).toContain('surroundings');
-      const tufts = meshes(roots).find((m) => m.geometry.getAttribute('position').count > 0)!;
-      expect(tufts.count).toBe(tile!.instances.tufts!.p!.array.length / 3);
-      const centre = new Vector3(tile!.origin.x + 250, 0, tile!.origin.z + 250);
-      view.frame!({ nowMs: 0, target: centre, distance: 300 });
-      expect(roots[0]!.children[0]!.visible).toBe(true);
-      view.frame!({
-        nowMs: 0,
-        target: centre.clone().add(new Vector3(3000, 0, 0)),
-        distance: 300,
-      });
-      expect(roots[0]!.children[0]!.visible).toBe(false);
+      const view = views.find((v) => v.name === 'ground-cover')!.create(viewContext());
+      const roots: Object3D[] = [];
+      for (let dj = -1; dj <= 1; dj++)
+        for (let di = -1; di <= 1; di++) {
+          const tile = built('ground-cover', i + di, j + dj);
+          if (tile) roots.push(...view.objects(tile));
+        }
+      expect(roots.map((r) => r.userData.styleRole)).toContain('surroundings');
+      const centre = new Vector3(
+        ctx.origin.x + (i + 0.5) * TILE_M,
+        0,
+        ctx.origin.y + (j + 0.5) * TILE_M,
+      );
+      for (let k = 0; k < 400; k++) view.frame!({ nowMs: 0, target: centre, distance: 300 });
+      const mine = meshes(roots).filter((m) => m.name === 'tufts');
+      const count = mine.reduce((n, m) => n + m.count, 0);
+      // The scene's own, round the same target.
+      const clearance = vegetationClearance(ctx.compiled, ctx.source, true);
+      const clear = (q: { x: number; y: number }, r: number) => clearance(q, r, false);
+      const app = groundCover(
+        ctx.source.context!.features,
+        () => 0,
+        { x: centre.x, y: centre.z },
+        COVER_M,
+        ZONE,
+        SEASON,
+        clear,
+      );
+      const theirs = app.parts.tufts!;
+      expect(count).toBeGreaterThan(1000);
+      // Where green areas overlap, the app lays a tuft twice on the same spot; a mask holds it once.
+      const at = new Set<string>();
+      const key = (x: number, z: number) => `${Math.round(x * 20)},${Math.round(z * 20)}`;
+      for (let k = 0; k < theirs.count; k++) {
+        const m = theirs.instanceMatrix.array;
+        at.add(key(m[k * 16 + 12]!, m[k * 16 + 14]!));
+      }
+      expect(Math.abs(count - at.size)).toBeLessThan(at.size * 0.01);
+      let same = 0;
+      for (const mesh of mine)
+        for (let k = 0; k < mesh.count; k++) {
+          const m = mesh.instanceMatrix.array;
+          if (at.has(key(m[k * 16 + 12]!, m[k * 16 + 14]!))) same++;
+        }
+      expect(same / count).toBeGreaterThan(0.97);
+      app.dispose();
+      // Away from the target, none: the shrubs hide and the tufts are built where it is.
+      for (let k = 0; k < 50; k++)
+        view.frame!({
+          nowMs: 0,
+          target: centre.clone().add(new Vector3(5000, 0, 0)),
+          distance: 300,
+        });
+      expect(meshes(roots).filter((m) => m.name === 'tufts')).toHaveLength(0);
       view.dispose!();
     },
     limit(120_000),

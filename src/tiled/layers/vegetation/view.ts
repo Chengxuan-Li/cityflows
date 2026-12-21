@@ -13,7 +13,6 @@ import type { Vec2 } from '../../../geo/vec2';
 import { looks } from '../../../render3d/style-looks';
 import { crownTwins, type CrownTwins } from '../../../render3d/crowns';
 import { CROP_FADE_M, cropPlantsSteps, type Crops } from '../../../render3d/crops';
-import { tuftGeometry } from '../../../render3d/ground-cover';
 import { reflect } from '../../../render3d/reflection';
 import { shrubGeometry, type ShrubShape } from '../../../render3d/shrubs';
 import { advance, type Steps } from '../../../render3d/steps';
@@ -22,6 +21,14 @@ import type { ContextFeature } from '../../../schema';
 import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { CROP_REACH, SEASON, SHRUB_SHAPES, treeLook } from './look';
 import { countOf, placedMesh, unpackTrees, type Packed } from './pack';
+import {
+  COVER_M,
+  COVER_MOVE_M,
+  nearestTufts,
+  tuftMesh,
+  type TileTufts,
+  type TuftGrid,
+} from './tufts';
 
 /**
  * Tiled region, phase D: the vegetation layers' views. A tile's trees are built in the page by
@@ -62,9 +69,8 @@ const prototypes = new Map<string, BufferGeometry>();
 function prototype(name: string): BufferGeometry {
   let g = prototypes.get(name);
   if (g) return g;
-  if (name === 'tufts') g = tuftGeometry();
   // ground-cover.ts and greenery.ts make these inline.
-  else if (name === 'blooms') g = new IcosahedronGeometry(0.09, 0).translate(0, 0.32, 0);
+  if (name === 'blooms') g = new IcosahedronGeometry(0.09, 0).translate(0, 0.32, 0);
   else if (name === 'beds') g = new CylinderGeometry(1, 1, 0.35, 8).translate(0, 0.17, 0);
   else g = shrubGeometry(name.replace(/^(shrub|bush)-/, '') as ShrubShape);
   prototypes.set(name, g);
@@ -188,17 +194,23 @@ function vegetationView(ctx: LayerViewContext): LayerView {
   };
 }
 
-/** The tufts and flowers are drawn within this far of the target (ground-cover.ts: the scene's
- * cover reaches 450 m round it), counted from a tile's square. */
-export const COVER_M = 450;
-
 interface Cover {
   min: Vec2;
   max: Vec2;
-  /** Tufts and blooms: drawn near the target only. */
+  /** Its shrubs and flowers: drawn near the target only. */
   near: Object3D[];
+  /** Its tufts' cells, and the root their mesh (round the target) goes under. */
+  tufts?: TileTufts & { root: Group; mesh?: InstancedMesh };
   /** The tile's fields, as context features (world metres). */
   fields: ContextFeature[];
+}
+
+/** A tile's tuft masks, from its instances and extra. */
+function tileTufts(tile: LayerTile): TileTufts | undefined {
+  const set = tile.instances.tufts;
+  const grid = (tile.extra as { tufts?: TuftGrid } | undefined)?.tufts;
+  if (!set?.bits || !set.meadow || !grid) return undefined;
+  return { grid, bits: set.bits.array, meadow: set.meadow.array };
 }
 
 function coverView(ctx: LayerViewContext): LayerView {
@@ -209,11 +221,18 @@ function coverView(ctx: LayerViewContext): LayerView {
     blooms: new MeshLambertMaterial(),
     bushes: new MeshLambertMaterial(),
   };
-  // The crops round the target (scene.ts `updateCrops`), from the fields of the tiles in.
-  const crops: {
-    built?: Crops & { centre: Vec2; key: string };
-    build?: { steps: Steps<Crops>; centre: Vec2; key: string };
+  /** A build round the target (scene.ts `updateGroundCover`, `updateCrops`): its steps, where
+   * it is round and what it was made from; the last one done. */
+  interface Round<T> {
+    steps: Steps<T>;
+    centre: Vec2;
+    key: string;
+  }
+  const tufts: {
+    build?: Round<number[][]> & { tiles: Cover[] };
+    done?: { centre: Vec2; key: string };
   } = {};
+  const crops: { built?: Crops & { centre: Vec2; key: string }; build?: Round<Crops> } = {};
   const dropCrops = () => {
     crops.build = undefined;
     crops.built?.dispose();
@@ -221,23 +240,39 @@ function coverView(ctx: LayerViewContext): LayerView {
   };
   let cropFields: ContextFeature[] = [];
   let cropKey = '';
+  const setTufts = (c: Cover, cells: readonly number[] | undefined) => {
+    const t = c.tufts;
+    if (!t) return;
+    if (t.mesh) {
+      t.mesh.removeFromParent();
+      // The prototype is kept (tufts.ts); the instances go.
+      t.mesh.dispose();
+      t.mesh = undefined;
+    }
+    if (cells?.length) t.root.add((t.mesh = tuftMesh(t, cells, materials.tufts)));
+  };
   return {
     objects(tile) {
       const roots: Object3D[] = [];
       const min = { x: tile.origin.x, y: tile.origin.z },
         max = { x: tile.origin.x + 500, y: tile.origin.z + 500 };
       const cover: Cover = { min, max, near: [], fields: [] };
-      for (const [name, role] of [
-        ['tufts', 'surroundings'],
-        ['blooms', 'marking'],
-      ] as const) {
-        const set = tile.instances[name];
-        if (!set || !countOf(set)) continue;
-        const mesh = placedMesh(set, prototype(name), materials[name], tile.origin);
+      const masks = tileTufts(tile);
+      if (masks) {
+        // Tufts are drawn as the lawn they grow from (scene.ts `styleParts`).
+        const root = new Group();
+        root.userData.styleRole = 'surroundings';
+        cover.tufts = { ...masks, root };
+        roots.push(root);
+      }
+      const blooms = tile.instances.blooms;
+      if (blooms && countOf(blooms)) {
+        const mesh = placedMesh(blooms, prototype('blooms'), materials.blooms, tile.origin);
         mesh.castShadow = false;
         mesh.receiveShadow = true;
         cover.near.push(mesh);
-        roots.push(rooted(mesh, role));
+        // Flowers as markings: their own colour.
+        roots.push(rooted(mesh, 'marking'));
       }
       const bushes = new Group();
       bushes.name = 'ground-cover-shrubs';
@@ -250,6 +285,7 @@ function coverView(ctx: LayerViewContext): LayerView {
       }
       if (bushes.children.length) {
         cover.near.push(bushes);
+        // Shrubs as trees.
         roots.push(rooted(bushes, 'tree'));
       }
       const extra = tile.extra as
@@ -275,13 +311,44 @@ function coverView(ctx: LayerViewContext): LayerView {
     frame({ target, distance }: LayerFrame) {
       const style = ctx.look.style;
       const shown = !!extrasOf(style)?.groundCover;
+      const centre = { x: target.x, y: target.z };
       for (const c of live) {
-        const near = shown && boxDistance(target.x, target.z, c.min, c.max) < COVER_M;
+        const near = shown && boxDistance(centre.x, centre.y, c.min, c.max) < COVER_M;
         for (const o of c.near) o.visible = near;
+        if (c.tufts) c.tufts.root.visible = shown;
+      }
+      // The tufts round the target, the nearest first, built again once it has moved 200 m.
+      if (shown) {
+        const tiles = [...live].filter(
+          (c) => c.tufts && boxDistance(centre.x, centre.y, c.min, c.max) < COVER_M,
+        );
+        const key = tiles.map((c) => `${c.min.x},${c.min.y}`).join(';');
+        const latest = tufts.build ?? tufts.done;
+        if (
+          !latest ||
+          latest.key !== key ||
+          Math.hypot(centre.x - latest.centre.x, centre.y - latest.centre.y) >= COVER_MOVE_M
+        )
+          tufts.build = {
+            steps: nearestTufts(
+              tiles.map((c) => c.tufts!),
+              centre,
+            ),
+            centre,
+            key,
+            tiles,
+          };
+        const build = tufts.build;
+        const done = build && advance(build.steps, 4);
+        if (build && done) {
+          tufts.build = undefined;
+          tufts.done = { centre: build.centre, key: build.key };
+          const cells = new Map(build.tiles.map((c, i) => [c, done.value[i]]));
+          for (const c of live) setTufts(c, cells.get(c));
+        }
       }
       // Crops: none while the camera is too far off for any to show.
       if (distance > CROP_REACH.radiusM + CROP_FADE_M[1]) return dropCrops();
-      const centre = { x: target.x, y: target.z };
       const reach = CROP_REACH.radiusM + 500;
       const near = [...live].filter(
         (c) => c.fields.length && boxDistance(centre.x, centre.y, c.min, c.max) < reach,
@@ -312,19 +379,19 @@ function coverView(ctx: LayerViewContext): LayerView {
           key,
         };
       const build = crops.build;
-      if (build) {
-        const done = advance(build.steps, 4);
-        if (done) {
-          crops.build = undefined;
-          crops.built?.dispose();
-          crops.built = { ...done.value, centre: build.centre, key: build.key };
-          crops.built.group.userData.styleRole = 'marking';
-          ctx.scene.add(crops.built.group);
-        }
+      const done = build && advance(build.steps, 4);
+      if (build && done) {
+        crops.build = undefined;
+        crops.built?.dispose();
+        crops.built = { ...done.value, centre: build.centre, key: build.key };
+        // Crops in their own colours, as the flowers (scene.ts `styleParts`).
+        crops.built.group.userData.styleRole = 'marking';
+        ctx.scene.add(crops.built.group);
       }
     },
     dispose() {
       dropCrops();
+      for (const c of live) setTufts(c, undefined);
       live.clear();
       for (const m of Object.values(materials)) m.dispose();
     },

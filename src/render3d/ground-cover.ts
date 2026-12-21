@@ -29,7 +29,7 @@ interface P {
   y: number;
 }
 
-const hash2 = (x: number, y: number) => {
+export const hash2 = (x: number, y: number) => {
   const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return v - Math.floor(v);
 };
@@ -65,7 +65,7 @@ function inside(ring: readonly P[], p: P) {
 }
 
 /** How much grows in a zone (0 to 1), and the tuft colours, green to straw. */
-const growth: Record<ClimateZone, { amount: number; tuft: [number, number] }> = {
+export const growth: Record<ClimateZone, { amount: number; tuft: [number, number] }> = {
   temperate: { amount: 1, tuft: [0x557f30, 0x8e9450] },
   boreal: { amount: 0.85, tuft: [0x4f7535, 0x86865a] },
   mediterranean: { amount: 0.7, tuft: [0x6b8a3a, 0xb09c5c] },

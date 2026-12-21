@@ -18,7 +18,8 @@ import { TREE_SOURCES } from './look';
  *   x, ground, z from the tile's corner (Float32), `d` height and crown (Float32), `k` its source's
  *   index times two, plus one for a conifer (Uint8).
  * - Placed things (shrubs, flower beds, tufts, blooms): what the app's builder made, one
- *   instance each, turned about the vertical alone: `p` x, y, z from the tile's corner (Float32),
+ *   instance each, turned about the vertical alone: `q` x and z from the tile's corner in
+ *   65,535ths of the tile (Uint16, 7.6 mm), `y` its height (Float32),
  *   `t` the turn in 256ths of a circle (Uint8), `s` the scale in millimetres (Uint16; one value
  *   when uniform, else x, y, z), `c` the colour as sRGB bytes.
  */
@@ -74,6 +75,9 @@ export function unpackTrees(set: Packed, origin: Origin) {
 }
 
 const TURN = 256 / (Math.PI * 2);
+/** A placed thing's x or z from the tile's corner (a tile keeps those in its square). */
+const QUANTUM = 500 / 65535;
+const quantise = (v: number) => Math.min(65535, Math.max(0, Math.round(v / QUANTUM)));
 const colour = new Color();
 
 /** The instances of `meshes` (all of one prototype) that `keep` keeps (by world x and z), packed;
@@ -101,30 +105,32 @@ export function packPlaced(
     Math.hypot(m[at + 8]!, m[at + 10]!),
   ]);
   const uniform = scales.every(([x, y, z]) => Math.abs(x! - y!) < 5e-4 && Math.abs(x! - z!) < 5e-4);
-  const p = new Float32Array(n * 3),
+  const q = new Uint16Array(n * 2),
+    y = new Float32Array(n),
     t = new Uint8Array(n),
     s = new Uint16Array(n * (uniform ? 1 : 3)),
     c = new Uint8Array(n * 3);
   const mm = (v: number) => Math.min(65535, Math.max(0, Math.round(v * 1000)));
   kept.forEach(({ m, at, c: hex }, i) => {
-    p[i * 3] = m[at + 12]! - origin.x;
-    p[i * 3 + 1] = m[at + 13]!;
-    p[i * 3 + 2] = m[at + 14]! - origin.z;
+    q[i * 2] = quantise(m[at + 12]! - origin.x);
+    y[i] = m[at + 13]!;
+    q[i * 2 + 1] = quantise(m[at + 14]! - origin.z);
     const turn = Math.atan2(-m[at + 2]!, m[at]!);
     t[i] = ((Math.round(turn * TURN) % 256) + 256) % 256;
-    const [x, y, z] = scales[i]!;
-    if (uniform) s[i] = mm(x!);
+    const [sx, sy, sz] = scales[i]!;
+    if (uniform) s[i] = mm(sx!);
     else {
-      s[i * 3] = mm(x!);
-      s[i * 3 + 1] = mm(y!);
-      s[i * 3 + 2] = mm(z!);
+      s[i * 3] = mm(sx!);
+      s[i * 3 + 1] = mm(sy!);
+      s[i * 3 + 2] = mm(sz!);
     }
     c[i * 3] = (hex >> 16) & 255;
     c[i * 3 + 1] = (hex >> 8) & 255;
     c[i * 3 + 2] = hex & 255;
   });
   return {
-    p: { array: p, itemSize: 3 },
+    q: { array: q, itemSize: 2 },
+    y: { array: y, itemSize: 1 },
     t: { array: t, itemSize: 1 },
     s: { array: s, itemSize: uniform ? 1 : 3 },
     c: { array: c, itemSize: 3 },
@@ -132,7 +138,10 @@ export function packPlaced(
 }
 
 /** The count of a packed set. */
-export const countOf = (set: Packed) => set.p!.array.length / 3;
+export const countOf = (set: Packed) => {
+  const first = Object.values(set)[0];
+  return first ? first.array.length / first.itemSize : 0;
+};
 
 /** An instanced mesh of `geometry` in `material` with a packed set's instances, in the world. */
 export function placedMesh(
@@ -141,11 +150,12 @@ export function placedMesh(
   material: Material,
   origin: Origin,
 ): InstancedMesh {
-  const p = set.p!.array,
+  const q = set.q!.array,
+    y = set.y!.array,
     t = set.t!.array,
     s = set.s!,
     c = set.c!.array;
-  const n = p.length / 3;
+  const n = t.length;
   const mesh = new InstancedMesh(geometry, material, n);
   const m = mesh.instanceMatrix.array as Float32Array;
   const colours = new Float32Array(n * 3);
@@ -158,23 +168,23 @@ export function placedMesh(
       sy = (uniform ? s.array[i]! : s.array[i * 3 + 1]!) / 1000,
       sz = (uniform ? s.array[i]! : s.array[i * 3 + 2]!) / 1000;
     // Column-major: a turn about y, then the scale.
-    const q = i * 16;
-    m[q] = cs * sx;
-    m[q + 1] = 0;
-    m[q + 2] = -sn * sx;
-    m[q + 3] = 0;
-    m[q + 4] = 0;
-    m[q + 5] = sy;
-    m[q + 6] = 0;
-    m[q + 7] = 0;
-    m[q + 8] = sn * sz;
-    m[q + 9] = 0;
-    m[q + 10] = cs * sz;
-    m[q + 11] = 0;
-    m[q + 12] = origin.x + p[i * 3]!;
-    m[q + 13] = p[i * 3 + 1]!;
-    m[q + 14] = origin.z + p[i * 3 + 2]!;
-    m[q + 15] = 1;
+    const o = i * 16;
+    m[o] = cs * sx;
+    m[o + 1] = 0;
+    m[o + 2] = -sn * sx;
+    m[o + 3] = 0;
+    m[o + 4] = 0;
+    m[o + 5] = sy;
+    m[o + 6] = 0;
+    m[o + 7] = 0;
+    m[o + 8] = sn * sz;
+    m[o + 9] = 0;
+    m[o + 10] = cs * sz;
+    m[o + 11] = 0;
+    m[o + 12] = origin.x + q[i * 2]! * QUANTUM;
+    m[o + 13] = y[i]!;
+    m[o + 14] = origin.z + q[i * 2 + 1]! * QUANTUM;
+    m[o + 15] = 1;
     colour.setRGB(c[i * 3]! / 255, c[i * 3 + 1]! / 255, c[i * 3 + 2]! / 255, 'srgb');
     colours[i * 3] = colour.r;
     colours[i * 3 + 1] = colour.g;
