@@ -122,11 +122,21 @@ const builds: Record<string, string> = {
   concrete: 'concrete',
 };
 
+/** Out of use: `disused` or `abandoned` (other than `no`), `historic`, or a `disused:` or
+ * `abandoned:` key. Such a chimney or cooling tower is drawn but gives off no plume. */
+export const idle = (tag: OsmTags) =>
+  (!!tag.disused && tag.disused !== 'no') ||
+  (!!tag.abandoned && tag.abandoned !== 'no') ||
+  !!tag.historic ||
+  Object.keys(tag).some((k) => /^(disused|abandoned):/.test(k));
+
 /** The point's `sub`: the kind, or `mast:<type>:<build>`, `tower:<type>:<build>`,
- * `crane:<type>` (render/structures.ts reads it). An untagged build follows the height: a mast
- * of 100 m or more is guyed, a communication tower under 60 m (tagged) is a lattice. */
+ * `crane:<type>`, and `chimney:idle` or `cooling_tower:idle` for one out of use (render/
+ * structures.ts reads it). An untagged build follows the height: a mast of 100 m or more is
+ * guyed, a communication tower under 60 m (tagged) is a lattice. */
 export function structureSub(kind: StructureKind, tag: OsmTags, heightM?: number): string {
-  if (coolingTower(kind, tag)) return 'cooling_tower';
+  if (coolingTower(kind, tag)) return idle(tag) ? 'cooling_tower:idle' : 'cooling_tower';
+  if (kind === 'chimney' && idle(tag)) return 'chimney:idle';
   const construction = tag['tower:construction']?.trim();
   if (kind === 'mast') {
     const type = towerType(tag);
