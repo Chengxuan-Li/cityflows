@@ -1,4 +1,5 @@
 import type { OsmTags } from './parse';
+import { solarCover } from './solar';
 
 /**
  * Land cover (docs/findings/2026-12-12-land-cover): what an area's tags say covers the ground, as
@@ -168,6 +169,9 @@ export function landCover(tag: OsmTags): LandCover | undefined {
       class: golf === 'bunker' ? 'landuse' : 'green',
       key: `golf:${golf === 'driving_range' ? 'fairway' : golf}`,
     };
+  // Ground solar (solar.ts), before `landuse`: a park tagged industrial is a solar park.
+  const solar = solarCover(tag);
+  if (solar) return solar;
   const green = (key: string): LandCover => ({ class: 'green', key });
   const bare = (key: string): LandCover => ({ class: 'landuse', key });
   switch (tag.landuse) {

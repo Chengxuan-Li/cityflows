@@ -29,7 +29,7 @@ import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
 import { coverEdgesSteps } from './cover-edges';
 import { finish } from './steps';
-import { coverAxis, landCoverOf } from '../render/land-cover';
+import { coverAxisAttribute, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
   contextDrawOrder,
@@ -1054,9 +1054,9 @@ function surfaceOf(feature: ContextFeature) {
       : 0;
 }
 
-/** The `coverAxis` of a context feature: its land cover area's long axis, else 0. */
+/** The `coverAxis` of a context feature: its land cover area's (`coverAxisAttribute`), else 0. */
 const axisOf = (feature: ContextFeature) =>
-  feature.kind === 'area' && landCoverOf(feature) ? coverAxis(feature.rings[0]!) : 0;
+  feature.kind === 'area' && landCoverOf(feature) ? coverAxisAttribute(feature) : 0;
 
 /** The surfaces with a grain of their own, in their `surfaceIndex` order from 1 (0: none). A
  * surface added here gets a layer of `groundGrains` and its mipmaps with no other change; its
@@ -1099,7 +1099,7 @@ export function groundMaterial() {
       groundGrains: { value: groundGrains() },
     });
     shader.vertexShader =
-      'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
+      'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverEdge; flat varying float vCoverAxis; varying vec2 vGroundXZ;\n' +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvCoverEdge = coverEdge;\nvGroundXZ = (modelMatrix * vec4(transformed, 1.0)).xz;',
@@ -1107,7 +1107,7 @@ export function groundMaterial() {
     // Land cover, lawns and meadows: procedural (land-cover.ts, grass.ts) in their own colour, so
     // the map's light and dark palettes hold; the other surfaces their grain.
     shader.fragmentShader =
-      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverAxis, vCoverEdge; varying vec2 vGroundXZ;\n' +
+      '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverEdge; flat varying float vCoverAxis; varying vec2 vGroundXZ;\n' +
       'uniform sampler2DArray groundGrains;\n' +
       grassGlsl +
       coverGlsl +
