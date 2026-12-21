@@ -65,6 +65,7 @@ test("a building's chimney part and a cooling tower's building emit from their t
     building(0, 195),
     building(200, 40),
     building(400, 195, 'tower'),
+    building(500, 195, 'structure_chimney_idle'),
     building(600, 40),
     { kind: 'area', class: 'building', rings: square(800, 0, 10), sub: 'structure_cooling_tower' },
     { kind: 'area', class: 'landuse', sub: 'industrial', rings: square(600, 0, 100) },

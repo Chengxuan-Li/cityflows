@@ -292,10 +292,14 @@ test('a chimney or cooling tower out of use is idle', () => {
     'cooling_tower:idle',
   );
   expect(structureSub('mast', { disused: 'yes' })).toBe('mast:other:tube');
-  // A chimney's part keeps its plain walls.
+  // A chimney's or cooling tower's building or part keeps its plain walls, marked idle.
   expect(plainSub({ man_made: 'chimney', disused: 'yes', 'building:part': 'yes' })).toBe(
-    'structure_chimney',
+    'structure_chimney_idle',
   );
+  expect(plainSub({ man_made: 'cooling_tower', 'disused:power': 'plant', building: 'yes' })).toBe(
+    'structure_cooling_tower_idle',
+  );
+  expect(plainSub({ man_made: 'chimney', 'building:part': 'yes' })).toBe('structure_chimney');
 });
 
 test('aliases, turbines and power supports, and the bounds', () => {

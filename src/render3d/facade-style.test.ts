@@ -18,6 +18,9 @@ describe('facade style (TASK-543)', () => {
     expect(groundOf(outline({ sub: 'house', heightM: 7 }))).toBe('base');
     expect(groundOf(outline({ sub: 'garage' }))).toBe('none');
     expect(groundOf(outline({ sub: 'industrial' }))).toBe('none');
+    // A chimney's or cooling tower's building, in use or idle: bare walls.
+    for (const sub of ['structure_chimney_idle', 'structure_cooling_tower_idle'])
+      expect(groundOf(outline({ sub })), sub).toBe('none');
     // Mixed blocks: most on commercial land, about half in a dense centre, none in a suburb.
     const share = (over: Partial<Outline>) => {
       let shops = 0;

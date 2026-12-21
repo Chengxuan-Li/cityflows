@@ -87,12 +87,17 @@ const churchOrKeep = (tag: OsmTags) =>
   !!tag.historic;
 
 /** R5 and R1: the plain-walled `sub` a structure's building or part takes, if any: a kind OSM's
- * `building` never uses (`structure_<kind>`), or its own `silo` and `storage_tank`. */
+ * `building` never uses (`structure_<kind>`, `structure_chimney_idle` and
+ * `structure_cooling_tower_idle` for one out of use, as the points' `:idle`), or its own `silo`
+ * and `storage_tank`. */
 export function plainSub(tag: OsmTags): string | undefined {
   const kind = structureKind(tag);
   if (!kind || kind === 'mast' || kind === 'crane' || churchOrKeep(tag)) return;
   if (kind === 'silo' || kind === 'storage_tank') return kind;
-  return `structure_${coolingTower(kind, tag) ? 'cooling_tower' : kind}`;
+  const sub = `structure_${coolingTower(kind, tag) ? 'cooling_tower' : kind}`;
+  return (sub === 'structure_chimney' || sub === 'structure_cooling_tower') && idle(tag)
+    ? `${sub}_idle`
+    : sub;
 }
 /** R5: the `sub` a `building=yes` outline of a structure takes. */
 export const structurePromotion = (tag: OsmTags) =>
@@ -331,7 +336,10 @@ export function importStructures(
       // An untagged round part round or inside a tower's or chimney's part of the same building
       // (the Feldberg tower's glazed section round its shaft) is that structure's too.
       for (const tower of parts) {
-        if (tower.sub !== 'structure_tower' && tower.sub !== 'structure_chimney') continue;
+        if (
+          !['structure_tower', 'structure_chimney', 'structure_chimney_idle'].includes(tower.sub!)
+        )
+          continue;
         const ring = tower.rings[0]!;
         const centre = polygonCenter(ring);
         for (const part of parts) {
