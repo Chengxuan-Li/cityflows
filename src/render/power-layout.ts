@@ -67,6 +67,8 @@ export interface PowerWire {
   offset: [number, number];
   /** At least 60 kV: drawn from far. */
   high: boolean;
+  /** At least 110 kV: drawn firmer from far, so the line reads across kilometres. */
+  trunk?: true;
   /** The span ends at `b` without a support outside any yard: where the import cut the line, so
    * the wire fades out toward `b` rather than stop in the air. */
   fade?: true;
@@ -358,6 +360,7 @@ export function powerLayout(
     const kv = set.kv;
     const length = Math.hypot(q.x - p.x, q.y - p.y);
     const high = kv >= 60 && !set.minor;
+    const trunk = kv >= 110 && !set.minor;
     const widthM = set.minor ? 0.012 : kv >= 60 ? 0.032 : 0.016;
     const a = set.minor ? 300 : kv >= 110 ? 1400 : 700;
     const clear = clearanceM[band(kv)]!;
@@ -381,6 +384,7 @@ export function powerLayout(
           kind: k ? 'sub' : 'phase',
           offset,
           high,
+          ...(trunk && { trunk: true as const }),
         }),
       );
     }
@@ -397,6 +401,7 @@ export function powerLayout(
         kind: 'earth',
         offset: [0, 0],
         high,
+        ...(trunk && { trunk: true as const }),
       });
     }
   }
@@ -583,6 +588,9 @@ export interface YardBox {
   w: number;
   d: number;
   h: number;
+  /** A small part (a fence post, a phase post or its plinth): drawn only while the camera is
+   * near its yard, whose middle this is. */
+  small?: Vec2;
 }
 
 /** A yard this small (m²) is a kiosk. */
@@ -723,7 +731,7 @@ export function yardLayout(
       }
       for (let s = 0; s < l && !full(); s += 3) {
         const p = { x: a.x + u.x * s, y: a.y + u.y * s };
-        yard.push(box('fence', p, u, 0.08, 0.08, 2.2, 0.3));
+        yard.push({ ...box('fence', p, u, 0.08, 0.08, 2.2, 0.3), small: rect.centre });
       }
     }
     const kv = f.voltageKv ?? 20;
@@ -780,8 +788,12 @@ export function yardLayout(
           // Three phase posts on plinths across the bay.
           for (const k of [-1, 0, 1]) {
             const p = at(along, across + (k * grid.bay) / 4);
-            yard.push(box('plinth', p, u, 1.2, 1.2, 0.5, 0.3));
-            yard.push({ ...box('steel', p, u, 0.3, 0.3, 4), z0: groundAt(p.x, p.y) + 0.5 });
+            yard.push({ ...box('plinth', p, u, 1.2, 1.2, 0.5, 0.3), small: rect.centre });
+            yard.push({
+              ...box('steel', p, u, 0.3, 0.3, 4),
+              z0: groundAt(p.x, p.y) + 0.5,
+              small: rect.centre,
+            });
           }
           // A gantry over every second row, at the row's start: two legs and a beam across.
           if (r % 2 === 0) {

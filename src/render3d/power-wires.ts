@@ -23,8 +23,14 @@ import { catenaryX0, type PowerWire } from '../render/power-layout';
 export const wireSegments = 16;
 const minPx = 1.2;
 const collapseM = 800;
-/** The least opacity of a high-voltage line's wire, however thin it draws. */
+/** The least opacity of a high-voltage line's wire, however thin it draws; of a line of 110 kV
+ * and over, firmer, so it reads from kilometres away. */
 const highFloor = 0.25;
+const trunkFloor = 0.6;
+/** From here to `farToneM` a wire darkens by `farTone`, so a far line holds against the haze. */
+const farFromM = 300;
+const farToneM = 2500;
+const farTone = 0.3;
 export const wireColours = { standard: 0x2f3335, white: 0x8a8f94 };
 const kinds = { phase: 0, sub: 1, earth: 2 } as const;
 
@@ -53,8 +59,9 @@ export function buildWires(wires: readonly PowerWire[]) {
     a.set([w.a[0], w.a[2], w.a[1]], i * 3);
     b.set([w.b[0], w.b[2], w.b[1]], i * 3);
     const length = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]);
-    // The kind, plus 4 for a line of 60 kV or more, plus 8 for a wire fading out toward B.
-    const flag = kinds[w.kind] + (w.high ? 4 : 0) + (w.fade ? 8 : 0);
+    // The kind, plus 4 for a line of 60 kV or more, 8 for a wire fading out toward B, 16 for a
+    // line of 110 kV or more.
+    const flag = kinds[w.kind] + (w.high ? 4 : 0) + (w.fade ? 8 : 0) + (w.trunk ? 16 : 0);
     k.set([w.catenary, catenaryX0(length, w.b[2] - w.a[2], w.catenary), w.widthM, flag], i * 4);
     o.set(w.offset, i * 2);
   });
@@ -72,6 +79,7 @@ export function buildWires(wires: readonly PowerWire[]) {
         minPx: { value: minPx },
         collapseM: { value: collapseM },
         highFloor: { value: highFloor },
+        trunkFloor: { value: trunkFloor },
       },
     ]),
     vertexShader: `
@@ -79,11 +87,13 @@ export function buildWires(wires: readonly PowerWire[]) {
       uniform float minPx;
       uniform float collapseM;
       uniform float highFloor;
+      uniform float trunkFloor;
       attribute vec3 wa;
       attribute vec3 wb;
       attribute vec4 wk;
       attribute vec2 wo;
       varying float vAlpha;
+      varying float vFar;
       #include <fog_pars_vertex>
       void main() {
         float t = position.x;
@@ -116,10 +126,12 @@ export function buildWires(wires: readonly PowerWire[]) {
         // A high-voltage line's wires keep a trace of opacity however far, so the line still
         // reads from kilometres away; a bundle's other sub-conductors fade as they close.
         float kind = mod(wk.w, 4.0);
-        float least = mod(wk.w, 8.0) >= 4.0 && kind != 1.0 ? highFloor : 0.0;
+        bool trunk = wk.w >= 16.0;
+        float least = kind == 1.0 ? 0.0 : trunk ? trunkFloor : mod(wk.w, 8.0) >= 4.0 ? highFloor : 0.0;
+        vFar = smoothstep(${farFromM.toFixed(1)}, ${farToneM.toFixed(1)}, dist) * ${farTone.toFixed(2)};
         vAlpha = max(min(1.0, truePx / drawn), least) * (kind == 1.0 ? open : 1.0);
         // A wire the import cut fades out along its span.
-        if (wk.w >= 8.0) vAlpha *= 1.0 - smoothstep(0.15, 0.95, t);
+        if (mod(wk.w, 16.0) >= 8.0) vAlpha *= 1.0 - smoothstep(0.15, 0.95, t);
         // A closed bundle's other sub-conductors: nothing to draw, so no fragments either.
         if (kind == 1.0 && open <= 0.0) clip = vec4(2.0, 2.0, 2.0, 1.0);
         gl_Position = clip;
@@ -128,10 +140,11 @@ export function buildWires(wires: readonly PowerWire[]) {
     fragmentShader: `
       uniform vec3 colour;
       varying float vAlpha;
+      varying float vFar;
       #include <fog_pars_fragment>
       void main() {
         if (vAlpha < 0.004) discard;
-        gl_FragColor = vec4(colour, vAlpha);
+        gl_FragColor = vec4(colour * (1.0 - vFar), vAlpha);
         #include <colorspace_fragment>
         #include <fog_fragment>
       }`,

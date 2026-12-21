@@ -56,7 +56,7 @@ export function buildPower(
   const group = new Group();
   group.name = 'power';
   const yards = buildYards(yardBoxes);
-  if (yards) group.add(yards);
+  if (yards) group.add(yards.group);
   const byKey = new Map<string, PowerSupport[]>();
   for (const s of layout.supports) {
     const list = byKey.get(s.template);
@@ -133,6 +133,7 @@ export function buildPower(
     setCamera(camera, white = false) {
       wires?.setWhite(white);
       const at = { x: camera.x, y: camera.z };
+      yards?.setCamera({ ...at, z: camera.y });
       if (last && Math.hypot(at.x - last.x, at.y - last.y) < recountM) return;
       last = at;
       place(at);
