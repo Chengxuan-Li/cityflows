@@ -24,6 +24,7 @@ import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
+import { settleSolar } from './solar';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (tag.building && tag.building !== 'no') return 'building';
@@ -446,6 +447,11 @@ export function importContext(
   // TASK-523: the outlines by box; the smallest around a centre is the first in that order whose
   // box holds it (Lübeck's region tested every outline for each part).
   const buildingBoxes = ringBoxIndex(buildings.map(({ feature }) => feature.rings[0]!));
+  settleSolar(
+    features,
+    (p) => buildingBoxes(p, p).some((i) => pointInPolygon(p, buildings[i]!.feature.rings[0]!)),
+    diagnostics,
+  );
   let orphans = 0;
   for (const source of polygonSources(data, buildingPart))
     for (const rings of areas(source)) {
@@ -480,8 +486,10 @@ export function importContext(
   const wooded = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
-      f.class === 'green' &&
-      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub?.split(':')[0] ?? ''),
+      (f.class === 'green' || f.class === 'landuse') &&
+      ['wood', 'forest', 'nature_reserve', 'scrub', 'park', 'solar'].includes(
+        f.sub?.split(':')[0] ?? '',
+      ),
   );
   const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {
