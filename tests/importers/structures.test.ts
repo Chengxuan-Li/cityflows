@@ -157,6 +157,31 @@ test('a tower part is left to the building, with plain walls; a crane way is ski
   });
 });
 
+test('an untagged round part round a tower part takes its plain walls; a square one does not', () => {
+  const p = place();
+  p.way(p.rect({ x: 100, y: 100 }, 40, 40), { building: 'yes' });
+  p.way(p.circle({ x: 100, y: 100 }, 6, 16), {
+    'building:part': 'yes',
+    man_made: 'tower',
+    height: '83',
+  });
+  // The glazed section round the shaft, and a square annex beside it.
+  p.way(p.circle({ x: 100, y: 100 }, 11, 8), {
+    'building:part': 'yes',
+    height: '40',
+    min_height: '20',
+  });
+  p.way(p.rect({ x: 112, y: 112 }, 10, 10), { 'building:part': 'yes', height: '10' });
+  const [building] = buildings(p.run()) as ContextAreaFeature[];
+  expect(building!.parts!.map((part) => [part.heightM, part.sub])).toEqual(
+    expect.arrayContaining([
+      [83, 'structure_tower'],
+      [40, 'structure_tower'],
+      [10, 'yes'],
+    ]),
+  );
+});
+
 test("a church's bell tower part and a building=tower keep their own kind and windows", () => {
   const p = place();
   p.way(p.rect({ x: 100, y: 100 }, 40, 20), { building: 'church', amenity: 'place_of_worship' });
