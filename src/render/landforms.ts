@@ -112,15 +112,20 @@ export function boulderSize(p: LandformPoint): { widthM: number; heightM: number
   return { widthM: (heightM * 4) / 3, heightM };
 }
 
+/** Lines of one name nearer than this carry one label. */
+const sameNameM = 200;
+
 /** The labels of named landforms, in the placement order of `rankBase` (the place names' tier):
  * "Großer Feldberg 880 m", a summit's name and its elevation in whole metres (the name alone
  * without one), higher summits first, after every place name; a rock's at its marker; a cliff's,
- * ridge's or arete's at the middle of its line, from closer in. `key` is the feature's index. */
+ * ridge's or arete's at the middle of its line, from closer in, once for lines of one name within
+ * `sameNameM` of each other (a crag mapped as several ways). `key` is the feature's index. */
 export function landformCandidates(
   features: readonly ContextFeature[],
   rankBase: number,
 ): PointCandidate[] {
   const result: PointCandidate[] = [];
+  const lines: PointCandidate[] = [];
   for (const [i, f] of features.entries()) {
     if (f.class !== 'landform' || !f.name) continue;
     const common = { kind: 'landform' as const, style: 'place' as const, key: `landform/${i}` };
@@ -128,6 +133,8 @@ export function landformCandidates(
       const summit = f.sub === 'peak' || f.sub === 'volcano';
       const rock = f.sub === 'rock' || f.sub === 'stone';
       result.push({
+        // In 3D a summit's name is read from kilometres away, a saddle's or a rock's from closer.
+        ...(!summit && { emM: 8 }),
         ...common,
         text: f.eleM === undefined ? f.name : `${f.name} ${Math.round(f.eleM)} m`,
         rank: rankBase + 5e5 - (f.eleM ?? 0),
@@ -138,14 +145,26 @@ export function landformCandidates(
       });
     } else if (f.kind === 'line') {
       const lengths = cumulativeLengths(f.line);
-      result.push({
+      const pos = pointAtDistance(f.line, lengths, lengths.at(-1)! / 2);
+      const name = f.name;
+      if (
+        lines.some(
+          (c) => c.text === name && Math.hypot(c.pos.x - pos.x, c.pos.y - pos.y) < sameNameM,
+        )
+      )
+        continue;
+      const candidate: PointCandidate = {
         ...common,
-        text: f.name,
+        text: name,
         rank: rankBase + 5e5,
-        pos: pointAtDistance(f.line, lengths, lengths.at(-1)! / 2),
+        pos,
+        // A cliff is a few metres to a few hundred: its name at a rock's size, a ridge's larger.
+        ...(f.sub === 'cliff' && { emM: 8 }),
         minZoom: 0.6,
         maxZoom: Infinity,
-      });
+      };
+      lines.push(candidate);
+      result.push(candidate);
     }
   }
   return result;

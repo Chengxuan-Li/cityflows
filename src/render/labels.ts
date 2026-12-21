@@ -131,6 +131,8 @@ export interface PointCandidate extends Common {
   maxZoom: number;
   /** For a place drawn as a marker: the text sits under it, clear of the marker's radius. */
   markerM?: number;
+  /** In 3D, the em of a landform's name in metres (render3d/labels.ts `labelMetres`). */
+  emM?: number;
 }
 export type LabelCandidate = StreetCandidate | PointCandidate;
 

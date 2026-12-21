@@ -1,9 +1,12 @@
+import type { Graphics } from 'pixi.js';
 import { expect, test } from 'vitest';
 import { pointInPolygon } from '../geo/polyline';
 import { compile } from '../network';
 import { grid5x5 } from '../fixtures/grid5x5';
 import type { ContextFeature } from '../schema';
 import { labelCandidates } from './labels';
+import { drawLandforms } from './layers/landforms';
+import { mapPalettes } from './style';
 import {
   cliffBand,
   cliffHeightM,
@@ -149,4 +152,36 @@ test("no tree stands in a cliff's band of rock in a wood", () => {
   // The wood is still there on both sides of the band.
   expect(trees.some((t) => t.pos.y < 1140 && t.pos.y > 1100)).toBe(true);
   expect(trees.some((t) => t.pos.y > 1175 && t.pos.y < 1220)).toBe(true);
+});
+
+test('2D: summits, a volcano and saddles as symbols of a fixed size on screen, rocks as discs of their width', () => {
+  const features: ContextFeature[] = [
+    { kind: 'point', class: 'landform', sub: 'peak', pos: { x: 0, y: 0 }, name: 'Weilsberg' },
+    { kind: 'point', class: 'landform', sub: 'volcano', pos: { x: 50, y: 0 }, name: 'Taufstein' },
+    { kind: 'point', class: 'landform', sub: 'saddle', pos: { x: 100, y: 0 } },
+    { kind: 'point', class: 'landform', sub: 'rock', pos: { x: 150, y: 0 } },
+    cliff([
+      { x: 0, y: 50 },
+      { x: 60, y: 50 },
+    ]),
+    { kind: 'point', class: 'tree', pos: { x: 0, y: 100 } },
+  ];
+  const layer = drawLandforms(features, mapPalettes.light);
+  expect(layer.count).toBe(5);
+  const [peak, volcano, saddle, rock] = layer.markers.children as Graphics[];
+  // The volcano has its own symbol, the notched triangle.
+  expect(volcano!.context).not.toBe(peak!.context);
+  layer.update(0.2, true);
+  expect([peak, volcano, saddle, rock].map((g) => g!.visible)).toEqual([true, true, false, false]);
+  expect(peak!.scale.x).toBeCloseTo(8 / 0.2, 6);
+  const [, hachures] = layer.ground.children;
+  expect(hachures!.visible).toBe(false);
+  layer.update(2, true);
+  expect(rock!.visible).toBe(true);
+  expect(rock!.scale.x).toBeCloseTo(2, 6);
+  expect(saddle!.scale.x).toBeCloseTo(6 / 2, 6);
+  expect(hachures!.visible).toBe(true);
+  layer.update(2, false);
+  expect(layer.ground.visible || layer.markers.visible).toBe(false);
+  layer.destroy();
 });

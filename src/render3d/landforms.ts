@@ -9,6 +9,7 @@ import {
   Mesh,
   MeshLambertMaterial,
   Quaternion,
+  SRGBColorSpace,
   Vector3,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -61,7 +62,8 @@ interface Point3 {
   h: number;
 }
 
-/** One cliff's face (lid, top, face) and toe rows, as triangles with a tone each. */
+/** One cliff's rows across it, each sample's profile (the lid's back and middle, the top, the lip,
+ * the foot) and its toe (the foot to the band's edge), paired with the next row's. */
 function cliffRows(f: LandformLine, terrain: Terrain) {
   const ground = (x: number, y: number) => terrain.groundAt(x, y);
   const heightM = cliffHeightM(f, terrain.grid ? ground : undefined);
@@ -110,7 +112,7 @@ function cliffRows(f: LandformLine, terrain: Terrain) {
   });
   const pairs = rows.slice(1).map((row, i) => [rows[i]!, row] as const);
   if (closed) pairs.push([rows.at(-1)!, rows[0]!]);
-  return { pairs, heightM };
+  return pairs;
 }
 
 /** Quads between two rows of points, as triangles facing up and out (toward the low side), each
@@ -215,7 +217,7 @@ export function boulders(p: LandformPoint, groundAt: (x: number, y: number) => n
       heightM,
       yaw: r(50 + i) * 2 * Math.PI,
       depth: 0.75 + 0.25 * r(60 + i),
-      tone: 0.85 + 0.2 * r(70 + i),
+      tone: 0.62 + 0.16 * r(70 + i),
       variant: Math.floor(r(80 + i) * 3),
     };
   });
@@ -246,7 +248,11 @@ export function buildLandforms(
   if (!cliffs.length && !points.length) return;
   const group = new Group();
   group.name = 'landforms';
+  // Tones are shares of the rock's sRGB colour, as the eye sees them; the colours are linear.
   const rock = new Color(palette.context.ground.rock!);
+  const srgb = rock.getRGB(new Color(), SRGBColorSpace);
+  const shade = (t: number, into = new Color()) =>
+    into.setRGB(srgb.r * t, srgb.g * t, srgb.b * t, SRGBColorSpace);
   let faces: LandformMeshes['faces'];
   if (cliffs.length) {
     const positions: number[] = [],
@@ -254,19 +260,18 @@ export function buildLandforms(
     const toePositions: number[] = [],
       toeTones: number[] = [];
     for (const f of cliffs) {
-      const { pairs } = cliffRows(f, terrain);
-      for (const [a, b] of pairs) {
-        // Lid and top a little darker than the ground's rock, the face darker still and streaked
-        // on every third row, each facet its own shade.
+      for (const [a, b] of cliffRows(f, terrain)) {
+        // Lid and top darker than the ground's bare rock, the face darker still and streaked on
+        // every third row, each facet its own shade.
         strip(
           a.face,
           b.face,
           (band, half, at) =>
             band < 2
-              ? 0.95
+              ? 0.86
               : band === 2
-                ? 0.9
-                : (0.7 + 0.12 * rand(at.x, at.y, 5 + half)) * (a.streak ? 0.85 : 1),
+                ? 0.78
+                : (0.56 + 0.14 * rand(at.x, at.y, 5 + half)) * (a.streak ? 0.85 : 1),
           positions,
           tones,
         );
@@ -274,7 +279,7 @@ export function buildLandforms(
         strip(
           flat(a),
           flat(b),
-          (_, half, at) => 0.86 + 0.08 * rand(at.x, at.y, 7 + half),
+          (_, half, at) => 0.72 + 0.1 * rand(at.x, at.y, 7 + half),
           toePositions,
           toeTones,
         );
@@ -286,7 +291,8 @@ export function buildLandforms(
         new Float32BufferAttribute(values, 3),
       );
       const colours = new Float32Array(toneValues.length * 3);
-      toneValues.forEach((t, i) => colours.set([rock.r * t, rock.g * t, rock.b * t], i * 3));
+      const c = new Color();
+      toneValues.forEach((t, i) => colours.set(shade(t, c).toArray(), i * 3));
       g.setAttribute('color', new Float32BufferAttribute(colours, 3));
       computeVertexNormals(g);
       return g;
@@ -326,7 +332,7 @@ export function buildLandforms(
         new Vector3(b.widthM, b.heightM, b.widthM * b.depth),
       );
       mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, colour.copy(rock).multiplyScalar(b.tone));
+      mesh.setColorAt(i, shade(b.tone, colour));
     });
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
@@ -361,14 +367,13 @@ export function buildLandforms(
           );
         colour.needsUpdate = true;
       }
+      rock.copy(to);
+      rock.getRGB(srgb, SRGBColorSpace);
       const c = new Color();
       for (const mesh of boulderMeshes) {
-        (mesh.userData.tones as number[]).forEach((t, i) =>
-          mesh.setColorAt(i, c.copy(to).multiplyScalar(t)),
-        );
+        (mesh.userData.tones as number[]).forEach((t, i) => mesh.setColorAt(i, shade(t, c)));
         mesh.instanceColor!.needsUpdate = true;
       }
-      rock.copy(to);
     },
   };
 }

@@ -50,6 +50,8 @@ test('landforms: summits, rocks, cliffs, ridges and outcrops, clipped and in fil
   node(90, 20, { natural: 'stone' });
   node(900, 20, { natural: 'peak', name: 'Outside', ele: '700' });
   node(110, 20, { natural: 'cliff' });
+  // No volcano in the pilot area (the Vogelsberg lies outside it): a hand-made one.
+  node(130, 20, { natural: 'volcano', name: 'Taufstein', ele: '773', 'volcano:status': 'extinct' });
   // An east-running cliff: its low side is south (+y), so it keeps its node order.
   way(
     [
@@ -95,22 +97,24 @@ test('landforms: summits, rocks, cliffs, ridges and outcrops, clipped and in fil
     'point saddle',
     'point rock',
     'point stone',
+    'point volcano',
     'line cliff',
     'line cliff',
     'line ridge',
     'point rock',
   ]);
-  const [feldberg, unnamed, saddle, walterstein, stone, zacken, cut, ridge, outcrop] = features as [
-    Extract<ContextFeature, { kind: 'point' }>,
-    Extract<ContextFeature, { kind: 'point' }>,
-    Extract<ContextFeature, { kind: 'point' }>,
-    Extract<ContextFeature, { kind: 'point' }>,
-    Extract<ContextFeature, { kind: 'point' }>,
-    Extract<ContextFeature, { kind: 'line' }>,
-    Extract<ContextFeature, { kind: 'line' }>,
-    Extract<ContextFeature, { kind: 'line' }>,
-    Extract<ContextFeature, { kind: 'point' }>,
+  type Point = Extract<ContextFeature, { kind: 'point' }>;
+  type Line = Extract<ContextFeature, { kind: 'line' }>;
+  const [feldberg, unnamed, saddle, walterstein, stone, volcano] = features as [
+    Point,
+    Point,
+    Point,
+    Point,
+    Point,
+    Point,
   ];
+  const [zacken, cut, ridge] = features.slice(6) as [Line, Line, Line];
+  const outcrop = features[9] as Point;
   expect(feldberg).toMatchObject({ name: 'Großer Feldberg', eleM: 879.5 });
   near(feldberg.pos, 10, 20);
   expect(unnamed.name).toBeUndefined();
@@ -119,6 +123,7 @@ test('landforms: summits, rocks, cliffs, ridges and outcrops, clipped and in fil
   expect(walterstein).toMatchObject({ name: 'Walterstein', heightM: 6 });
   expect(walterstein.eleM).toBeUndefined();
   expect(stone.heightM).toBeUndefined();
+  expect(volcano).toMatchObject({ sub: 'volcano', name: 'Taufstein', eleM: 773 });
   expect(zacken).toMatchObject({ name: 'Großer Zacken', heightM: 15 });
   near(zacken.line[0]!, 0, 100);
   near(zacken.line.at(-1)!, 80, 102);

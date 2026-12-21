@@ -84,8 +84,9 @@ export const labelMetres = {
   streetMax: 12,
   station: 14,
   stop: 6,
-  /** A summit's, rock's or ridge's name (landforms.ts): read from a few kilometres. */
-  landform: 24,
+  /** A summit's or ridge's name (render/landforms.ts), the size of a small place's name or a
+   * little larger; a saddle's, a cliff's or a rock's, which `emM` sets, a small place's. */
+  landform: 12,
   placeMin: 8,
   placeSpan: 0.5,
   placeMax: 150,
@@ -793,7 +794,7 @@ export function placeLabels3D(
   };
   /** A point label's em in metres, for text read along `angle` on the ground. */
   const pointMetres = (c: PointCandidate, angle: number) => {
-    if (c.kind !== 'place') return labelMetres[c.kind];
+    if (c.kind !== 'place') return c.emM ?? labelMetres[c.kind];
     const area = areas.get(c);
     if (!area) return labelMetres.placeMin;
     const along = area.map((q) => q.x * Math.cos(angle) + q.y * Math.sin(angle));
