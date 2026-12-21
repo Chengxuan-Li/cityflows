@@ -4,14 +4,16 @@ import type { Vec2 } from '../geo/vec2';
 import type { ContextFeature } from '../schema';
 import { landCoverOf, type CoverCategory } from '../render/land-cover';
 
-// The edges between land cover areas (docs/findings/2026-12-12-land-cover/README.md). A field
-// meets a meadow over a few metres, ragged; woodland meets them softly too; a lawn's edge is mown,
-// fairly crisp; anything meets paving, buildings' ground, bare ground or water crisply. The upper
-// area (the later in `contextDrawOrder`) draws a band outward over its neighbour along each edge,
-// in its own colour and pattern, whose `coverEdge` runs across it: the ground's shader fades it
-// (`cfCoverFade`, land-cover.ts) with a noise that gives way where it would be finer than a pixel.
-// 0 is no band (the areas themselves, and a mesh without the attribute); 1 to 2 a soft band, inner
-// to outer; 3 to 4 a mown edge.
+// The edges between land cover areas (docs/findings/2026-12-12-land-cover/README.md). Areas of one
+// nature blend; areas of different natures meet crisply. Greenery (fields, meadows, wetland, woods,
+// lawns, an allotment's dirt tracks): a field meets a meadow over a few metres, ragged; woodland
+// meets them softly too; a lawn's edge is mown, fairly crisp. Bare ground (rock, scree, sand, mud)
+// runs into bare ground over two metres. Built land and water meet everything crisply, their own
+// kind too: paving and shores are real lines. The upper area (the later in `contextDrawOrder`)
+// draws a band outward over its neighbour along each edge, in its own colour and pattern, whose
+// `coverEdge` runs across it: the ground's shader fades it (`cfCoverFade`, land-cover.ts) with a
+// noise that gives way where it would be finer than a pixel. 0 is no band (the areas themselves,
+// and a mesh without the attribute); 1 to 2 a soft band, inner to outer; 3 to 4 a mown edge.
 
 /** What an edge meets: a category, open water, or the place's own ground between areas. */
 export type EdgeSide = CoverCategory | 'water' | 'open' | 'track';
@@ -25,12 +27,16 @@ const NO_BAND: EdgeBand = { widthM: 0, kind: 0 },
   MOWN: EdgeBand = { widthM: 0.8, kind: 3 },
   WOODLAND: EdgeBand = { widthM: 3, kind: 1 },
   RURAL: EdgeBand = { widthM: 4, kind: 1 },
-  TRACK: EdgeBand = { widthM: 0.6, kind: 1 };
-const crisp = (s: EdgeSide) => s === 'built' || s === 'bare' || s === 'water';
+  TRACK: EdgeBand = { widthM: 0.6, kind: 1 },
+  BARE: EdgeBand = { widthM: 2, kind: 1 };
+const greenery = (s: EdgeSide) =>
+  s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track';
 
-/** The band for an area of `upper` against `lower` (shared, not copied). */
+/** The band for an area of `upper` against `lower` (shared, not copied). The open ground between
+ * areas takes a band from greenery, not from bare ground. */
 export function edgeBand(upper: EdgeSide, lower: EdgeSide): EdgeBand {
-  if (crisp(upper) || crisp(lower) || upper === 'open') return NO_BAND;
+  if (upper === 'bare') return lower === 'bare' ? BARE : NO_BAND;
+  if (!greenery(upper) || !(greenery(lower) || lower === 'open')) return NO_BAND;
   if (upper === 'track' || lower === 'track') return TRACK;
   if (upper === 'managed' || lower === 'managed') return MOWN;
   if (upper === 'woodland' || lower === 'woodland') return WOODLAND;
@@ -50,7 +56,7 @@ export function edgeSide(feature: ContextFeature): EdgeSide {
   return landCoverOf(feature)?.type.category ?? 'built';
 }
 
-const soft = (s: EdgeSide) => s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track';
+const soft = (s: EdgeSide) => greenery(s) || s === 'bare';
 
 /** Edges longer than this are probed and banded in pieces, m: a field's long side may meet two. */
 const PIECE_M = 25;
@@ -59,7 +65,7 @@ const PIECE_M = 25;
 const NEAR_M = 1.5;
 
 /** A growable scratch array, kept between calls: the bands allocate only what they return. */
-class Scratch<T extends Float64Array | Float32Array | Uint8Array> {
+class Scratch<T extends Float64Array | Float32Array | Uint8Array | Int32Array> {
   constructor(
     public array: T,
     private readonly make: (n: number) => T,
@@ -162,6 +168,19 @@ function areaBounds(areas: readonly GroundArea[]) {
   }
   return bounds;
 }
+
+/** A band's quad: inner edge a to b, outer c to e (c across from b), and its kind. */
+type Quad = (
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  ex: number,
+  ey: number,
+  kind: number,
+) => void;
 
 /** `bandsOf` over the indexes. */
 function bandMaker(
@@ -289,7 +308,9 @@ function bandMaker(
     }
   };
 
-  const bandsOf = (feature: ContextFeature): BufferGeometry | undefined => {
+  /** The band of `feature` as geometry; or, given `quad`, as its quads, each from its inner edge
+   * (a to b, on the area's outline) to its outer (c across from b, e from a). */
+  const bandsOf = (feature: ContextFeature, quad?: Quad): BufferGeometry | undefined => {
     const i = index.get(feature);
     if (i === undefined || !soft(sides[i]!)) return;
     const upper = sides[i]!;
@@ -345,9 +366,20 @@ function bandMaker(
       }
       for (let k = 0; k < m; k++) {
         if (!kind[k]) continue;
-        // The pieces of one edge with the same band make one quad.
+        // The pieces of one edge with the same band make one quad; but a piece that tapers (at a
+        // point with no offset, where a crisp neighbour begins) stays one of its own, so the band
+        // tapers over that piece rather than the whole edge (which, tapered at both ends, had none).
+        const taper = (point: number) => offset[2 * point] === 0 && offset[2 * point + 1] === 0;
         let end = k + 1;
-        while (end < m && cut[end] && kind[end] === kind[k] && w[end] === w[k]) end++;
+        if (!taper(k))
+          while (
+            end < m &&
+            cut[end] &&
+            kind[end] === kind[k] &&
+            w[end] === w[k] &&
+            !((end + 1 === m || !cut[end + 1]) && taper((end + 1) % m))
+          )
+            end++;
         const j = end % m,
           from = k;
         k = end - 1;
@@ -360,6 +392,10 @@ function bandMaker(
           ex = ax + offset[2 * from]!,
           ey = ay + offset[2 * from + 1]!;
         if (cx === bx && cy === by && ex === ax && ey === ay) continue;
+        if (quad) {
+          quad(ax, ay, bx, by, cx, cy, ex, ey, kind[from]!);
+          continue;
+        }
         const inner = kind[from]!,
           outer = inner + 1;
         triangle(ax, ay, inner, bx, by, inner, cx, cy, outer);
@@ -412,4 +448,261 @@ function pieces(
     }
   }
   return count;
+}
+
+/** Band pieces a ground triangle takes at most, topmost first: the work a triangle costs. */
+const MOST_BANDS = 8;
+/** The most points of a ground part `split` takes, and of a part it makes: one cut by the four
+ * sides of each band piece it takes. */
+export const MOST_GROUND_POINTS = 16;
+const MOST_POINTS = MOST_GROUND_POINTS + 4 * MOST_BANDS;
+
+/**
+ * The bands on terrain (`buildTerrainGround`), whose ground is one mesh of the terrain's triangles
+ * cut by the areas, not areas drawn over each other. `drawn` is that ground's areas and lines in
+ * draw order; a band's owner is its area's place there. `gather` the bands meeting a ground
+ * triangle's box; then `split` each triangle cut from it for the area drawn at `level` (-1, the
+ * open ground) by the bands of the areas drawn after it, topmost first, as the flat ground's order
+ * shows them. `piece` gets each part, convex, in the triangle's winding: a part no band covers
+ * once (`edge` undefined); a covered part twice, the same points both times, first as the ground
+ * (`edge` undefined) and then as the band of area `owner`, with each point's `coverEdge`. Being
+ * the same points, the band passes the depth test of the ground under it and blends over it; no
+ * two bands overlap. The parts are cut by the band pieces' sides, with no polygon operation.
+ */
+export function terrainBands(drawn: readonly ContextFeature[]) {
+  const { bandsOf } = coverEdges(drawn);
+  // Each piece: a convex quad (a, b, c, e), or where its mitre folds it, its two triangles
+  // (a, b, c and a, c, e, the fourth point repeating the third); its kind and owner.
+  const corners: number[] = [],
+    kinds: number[] = [],
+    owners: number[] = [];
+  let owning = 0;
+  const cross = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) =>
+    (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  const add: Quad = (ax, ay, bx, by, cx, cy, ex, ey, kind) => {
+    const s0 = cross(ax, ay, bx, by, cx, cy),
+      s1 = cross(bx, by, cx, cy, ex, ey),
+      s2 = cross(cx, cy, ex, ey, ax, ay),
+      s3 = cross(ex, ey, ax, ay, bx, by);
+    if ((s0 > 0 && s1 > 0 && s2 > 0 && s3 > 0) || (s0 < 0 && s1 < 0 && s2 < 0 && s3 < 0)) {
+      corners.push(ax, ay, bx, by, cx, cy, ex, ey);
+      kinds.push(kind);
+      owners.push(owning);
+      return;
+    }
+    // Folded: its triangles, the outer points' kind marked by a half (a, b inner, c and e outer).
+    if (Math.abs(s0) > 1e-9) {
+      corners.push(ax, ay, bx, by, cx, cy, cx, cy);
+      kinds.push(-kind);
+      owners.push(owning);
+    }
+    if (Math.abs(cross(ax, ay, cx, cy, ex, ey)) > 1e-9) {
+      corners.push(ax, ay, ex, ey, cx, cy, cx, cy);
+      kinds.push(-kind - 0.5);
+      owners.push(owning);
+    }
+  };
+  drawn.forEach((feature, i) => {
+    owning = i;
+    bandsOf(feature, add);
+  });
+  const n = owners.length;
+  const q = Float64Array.from(corners),
+    kind = Float64Array.from(kinds),
+    owner = Int32Array.from(owners);
+  const boxes = new Float64Array(n * 4);
+  for (let k = 0; k < n; k++) {
+    const o = 8 * k;
+    boxes[4 * k] = Math.min(q[o]!, q[o + 2]!, q[o + 4]!, q[o + 6]!);
+    boxes[4 * k + 1] = Math.min(q[o + 1]!, q[o + 3]!, q[o + 5]!, q[o + 7]!);
+    boxes[4 * k + 2] = Math.max(q[o]!, q[o + 2]!, q[o + 4]!, q[o + 6]!);
+    boxes[4 * k + 3] = Math.max(q[o + 1]!, q[o + 3]!, q[o + 5]!, q[o + 7]!);
+  }
+  const grid = new BoxGrid(boxes, 16);
+
+  /** The `coverEdge` at (x, y) in piece `k`: a quad's by its nearness to the inner and outer
+   * edges; a triangle's across it (a folded quad's: a, b inner, or a inner, both others outer). */
+  const edgeAt = (k: number, x: number, y: number) => {
+    const o = 8 * k,
+      value = kind[k]!;
+    const ax = q[o]!,
+      ay = q[o + 1]!,
+      bx = q[o + 2]!,
+      by = q[o + 3]!,
+      cx = q[o + 4]!,
+      cy = q[o + 5]!;
+    if (value > 0) {
+      const ex = q[o + 6]!,
+        ey = q[o + 7]!;
+      const inner = Math.abs(cross(ax, ay, bx, by, x, y)) / (Math.hypot(bx - ax, by - ay) || 1),
+        outer = Math.abs(cross(ex, ey, cx, cy, x, y)) / (Math.hypot(cx - ex, cy - ey) || 1);
+      return value + inner / (inner + outer || 1);
+    }
+    // Barycentric: the weight of a (always inner), b (inner for the first triangle), c (outer).
+    const det = cross(ax, ay, bx, by, cx, cy);
+    const wb = cross(ax, ay, x, y, cx, cy) / det,
+      wc = cross(ax, ay, bx, by, x, y) / det;
+    const first = value === Math.round(value);
+    const base = first ? -value : -value - 0.5;
+    return base + wc + (first ? 0 : wb);
+  };
+
+  // The gathered pieces, topmost first.
+  const found = new Scratch(new Int32Array(64), (m) => new Int32Array(m));
+  let count = 0;
+  const collect = (k: number) => {
+    found.ensure(count + 1, count)[count++] = k;
+  };
+  // The parts in the work and the next, as x, y pairs at a stride of `MOST_POINTS`; and scratch.
+  const stride = 2 * MOST_POINTS;
+  const make = (m: number) => new Float64Array(m);
+  let parts = new Scratch(new Float64Array(stride * 8), make),
+    next = new Scratch(new Float64Array(stride * 8), make),
+    sizes = new Scratch(new Int32Array(8), (m) => new Int32Array(m)),
+    nextSizes = new Scratch(new Int32Array(8), (m) => new Int32Array(m));
+  let nextCount = 0;
+  const inner = new Float64Array(stride),
+    rest = new Float64Array(stride),
+    out = new Float64Array(stride),
+    edge = new Float64Array(MOST_POINTS);
+
+  /** `from`'s `m` points clipped to where `sign` times the cross product with the side from
+   * (sx, sy) along (dx, dy) is not negative, into `to`; their number. */
+  const clip = (
+    from: Float64Array,
+    m: number,
+    sx: number,
+    sy: number,
+    dx: number,
+    dy: number,
+    sign: number,
+    to: Float64Array,
+  ) => {
+    let k = 0;
+    for (let i = 0; i < m; i++) {
+      const j = i + 1 === m ? 0 : i + 1;
+      const px = from[2 * i]!,
+        py = from[2 * i + 1]!,
+        qx = from[2 * j]!,
+        qy = from[2 * j + 1]!;
+      const sp = sign * (dx * (py - sy) - dy * (px - sx)),
+        sq = sign * (dx * (qy - sy) - dy * (qx - sx));
+      if (sp >= 0) {
+        to[2 * k] = px;
+        to[2 * k + 1] = py;
+        k++;
+      }
+      if (sp >= 0 !== sq >= 0) {
+        const f = sp / (sp - sq);
+        to[2 * k] = px + f * (qx - px);
+        to[2 * k + 1] = py + f * (qy - py);
+        k++;
+      }
+    }
+    return k;
+  };
+  /** Whether `m` points of `p` make a part worth keeping (not a sliver of a point or line). */
+  const real = (p: Float64Array, m: number) => {
+    if (m < 3) return false;
+    let twice = 0;
+    for (let i = 0; i < m; i++) {
+      const j = i + 1 === m ? 0 : i + 1;
+      twice += p[2 * i]! * p[2 * j + 1]! - p[2 * j]! * p[2 * i + 1]!;
+    }
+    return Math.abs(twice) > 2e-6;
+  };
+  const keep = (p: Float64Array, m: number) => {
+    next
+      .ensure(stride * (nextCount + 1), stride * nextCount)
+      .set(p.subarray(0, 2 * m), stride * nextCount);
+    nextSizes.ensure(nextCount + 1, nextCount)[nextCount++] = m;
+  };
+
+  return {
+    /** Whether there are bands at all. */
+    any: n > 0,
+    /** Gathers the bands meeting a box, topmost first; whether there are any. */
+    gather(minX: number, minY: number, maxX: number, maxY: number) {
+      count = 0;
+      if (n) grid.forEach(minX, minY, maxX, maxY, collect);
+      found.array.subarray(0, count).sort((a, b) => owner[b]! - owner[a]! || a - b);
+      return count > 0;
+    },
+    /** Splits the convex part of `size` (at most `MOST_GROUND_POINTS`) points in `ground`. */
+    split(
+      ground: Float64Array,
+      size: number,
+      level: number,
+      piece: (p: Float64Array, m: number, edge: Float64Array | undefined, owner: number) => void,
+    ) {
+      parts.array.set(ground.subarray(0, 2 * size));
+      sizes.array[0] = size;
+      let partCount = 1,
+        used = 0;
+      let x0 = Infinity,
+        y0 = Infinity,
+        x1 = -Infinity,
+        y1 = -Infinity;
+      for (let v = 0; v < size; v++) {
+        x0 = Math.min(x0, ground[2 * v]!);
+        y0 = Math.min(y0, ground[2 * v + 1]!);
+        x1 = Math.max(x1, ground[2 * v]!);
+        y1 = Math.max(y1, ground[2 * v + 1]!);
+      }
+      const ids = found.array;
+      for (let f = 0; f < count && used < MOST_BANDS && partCount; f++) {
+        const k = ids[f]!;
+        if (owner[k]! <= level) break;
+        const b = 4 * k;
+        if (boxes[b]! > x1 || boxes[b + 2]! < x0 || boxes[b + 1]! > y1 || boxes[b + 3]! < y0)
+          continue;
+        used++;
+        const o = 8 * k,
+          sides = kind[k]! > 0 ? 4 : 3;
+        const sign =
+          cross(q[o]!, q[o + 1]!, q[o + 2]!, q[o + 3]!, q[o + 4]!, q[o + 5]!) > 0 ? 1 : -1;
+        nextCount = 0;
+        for (let i = 0; i < partCount; i++) {
+          const part = parts.array.subarray(stride * i),
+            size = sizes.array[i]!;
+          // The part inside the band piece; if none, the part as it was.
+          let m = size;
+          inner.set(part.subarray(0, 2 * m));
+          for (let s = 0; s < sides && m >= 3; s++) {
+            const sx = q[o + 2 * s]!,
+              sy = q[o + 2 * s + 1]!,
+              e = s === sides - 1 ? o : o + 2 * s + 2;
+            m = clip(inner, m, sx, sy, q[e]! - sx, q[e + 1]! - sy, sign, out);
+            inner.set(out.subarray(0, 2 * m));
+          }
+          if (!real(inner, m)) {
+            keep(part, size);
+            continue;
+          }
+          // The rest: beyond each side, inside the sides before it, so the parts tile the old.
+          let r = size;
+          rest.set(part.subarray(0, 2 * r));
+          for (let s = 0; s < sides && r >= 3; s++) {
+            const sx = q[o + 2 * s]!,
+              sy = q[o + 2 * s + 1]!,
+              e = s === sides - 1 ? o : o + 2 * s + 2;
+            const beyond = clip(rest, r, sx, sy, q[e]! - sx, q[e + 1]! - sy, -sign, out);
+            if (real(out, beyond)) keep(out, beyond);
+            r = clip(rest, r, sx, sy, q[e]! - sx, q[e + 1]! - sy, sign, out);
+            rest.set(out.subarray(0, 2 * r));
+          }
+          for (let v = 0; v < m; v++) edge[v] = edgeAt(k, inner[2 * v]!, inner[2 * v + 1]!);
+          // In this order, in one draw: the ground, then its band over it (blended, and passing
+          // the depth test on the ground's own depth), so the band never draws before the ground.
+          piece(inner, m, undefined, -1);
+          piece(inner, m, edge, owner[k]!);
+        }
+        [parts, next] = [next, parts];
+        [sizes, nextSizes] = [nextSizes, sizes];
+        partCount = nextCount;
+      }
+      for (let i = 0; i < partCount; i++)
+        piece(parts.array.subarray(stride * i), sizes.array[i]!, undefined, -1);
+    },
+  };
 }

@@ -816,7 +816,9 @@ export class StylePass {
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
       `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
-    if (source.transparent) copy.blending = NoBlending;
+    // The surroundings never blend here, though the terrain's blend its bands (context.ts
+    // `blendBands`): the alpha carries the element, and their bands are stippled.
+    if (source.transparent || e === 'surroundings') copy.blending = NoBlending;
     return copy;
   }
 

@@ -216,6 +216,27 @@ export class Floats {
   constructor(capacity = 1024) {
     this.data = new Float32Array(capacity);
   }
+  /** One value, without `push`'s list of them. */
+  push1(value: number) {
+    if (this.length === this.data.length) this.grow(this.length + 1);
+    this.data[this.length++] = value;
+  }
+  /** Three values, without `push`'s list of them. */
+  push3(a: number, b: number, c: number) {
+    if (this.length + 3 > this.data.length) this.grow(this.length + 3);
+    const data = this.data;
+    data[this.length] = a;
+    data[this.length + 1] = b;
+    data[this.length + 2] = c;
+    this.length += 3;
+  }
+  private grow(need: number) {
+    let size = Math.max(1, this.data.length * 2);
+    while (size < need) size *= 2;
+    const grown = new Float32Array(size);
+    grown.set(this.data.subarray(0, this.length));
+    this.data = grown;
+  }
   push(...values: number[]) {
     const need = this.length + values.length;
     if (need > this.data.length) {
