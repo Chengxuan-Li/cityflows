@@ -154,12 +154,13 @@ vec3 cfCover(vec3 c, float surface, vec2 xz, float axis) {
   } else if (abs(pattern - ${p('panels')}) < 0.5) {
     // Ground solar: rows of panel tables a period apart, each 0.40 of it deep (a 4 m table at 25°
     // on a 9 m pitch), a 0.6 m gap every 20.6 m along (render/solar.ts sets its tables on them);
-    // fading to their mean share where finer than a few pixels.
+    // where finer than a few pixels, an even share of panel larger than their 40% of the ground,
+    // as tilted panels seen from afar hide most of the grass between them.
     float w = fw / period, f = fract(q.y / period);
     float band = smoothstep(0.0, w, f) * (1.0 - smoothstep(0.40 - w, 0.40, f));
     float g = fract(q.x / 20.6) * 20.6;
     band *= mix(1.0, smoothstep(0.0, fw, g - 0.6), fine);
-    t = mix(0.40, band, 1.0 - smoothstep(0.25 * period, 0.6 * period, fw));
+    t = mix(0.7, band, 1.0 - smoothstep(0.25 * period, 0.6 * period, fw));
     panels = 1.0;
   }
   // Where the rows are finer than a pixel, the drilling's broad banding and the tramlines keep
