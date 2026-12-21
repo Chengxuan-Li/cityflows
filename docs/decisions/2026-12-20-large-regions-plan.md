@@ -21,9 +21,10 @@ Status: plan. Nothing here is built. It follows the tiled Lübeck test
   source). Every terrain source fills the same terrain output (`City['terrain']`), so further
   sources can be added without changing what the builders read.
 - Conditions that Lübeck never had are tested on small samples before the large geometry build.
-- Unseen conditions are tested before the merge (2026-12-21). The order is Stage 1 (foundations),
-  Stage 2 (the condition gallery), Stage 0 (the merge into main, an extra mode beside today's),
-  then the pilot. Airports and distant stand-ins are decided after the merge.
+- Unseen conditions are tested before the merge (2026-12-21). The gallery runs on today's
+  builders, so the order is Stage 2 (the gallery), Stage 0 (the merge into main, an extra mode
+  beside today's), Stage 1 (foundations), then the pilot. Airports and distant stand-ins are
+  decided after the merge.
 
 ## Stage 0: the streamed mode in main
 
