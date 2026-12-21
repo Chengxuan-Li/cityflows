@@ -60,6 +60,15 @@ export const worksSize = {
   GATE_M: 0.8,
   WALKWAY_M: 0.15,
   PIER_LONGER_M: 4,
+  /** A weir's calm and aerated water: full for `TINT_FULL_M` from the structure, back to the
+   * river's colour at `TINT_M`; their strengths. */
+  TINT_FULL_M: 4,
+  TINT_M: 18,
+  CALM_ALPHA: 0.6,
+  AERATED_ALPHA: 0.55,
+  /** A structure's submerged outline: gone `OUTLINE_M` from its face; its strength there. */
+  OUTLINE_M: 3,
+  OUTLINE_ALPHA: 0.5,
   /** Weir pieces closer than this leave no pier between them. */
   PIER_GAP_M: 0.5,
   /** A beaver dam stands at most this over the water (its `heightM` else 0.3 m). */
@@ -74,6 +83,13 @@ const EXTEND_STEP_M = 0.5;
 const EXTEND_MAX_M = 4;
 /** The foam's colour (water.ts `FOAM`), over the water by `FOAM_ABOVE_M`. */
 const FOAM = 0xeaf4f6;
+/** The tints' targets: a weir's calm pool (deep green-blue), its aerated water (white-green), and
+ * a structure's submerged shadow (dark blue). */
+const CALM = 0x0c3a38;
+const AERATED = 0xf2fff6;
+const SHADOW = 0x0b2a40;
+/** The tints lie this far over the water, clear of its ripples (water.ts `FOAM_ABOVE_M`). */
+const TINT_ABOVE_M = 0.1;
 const FOAM_ABOVE_M = 0.03;
 
 type Line = Extract<ContextFeature, { kind: 'line' }>;
@@ -243,10 +259,19 @@ export function buildWaterworks(
     gravel = c(palette.context.landuseSub.path ?? palette.context.landuse),
     grass = c(palette.context.waterBank),
     wood = c(palette.context.waterEarth).multiplyScalar(0.75),
-    foamTone = c(FOAM);
+    foamTone = c(FOAM),
+    // The water by a weir: calm, dark and deep above it, aerated and pale below; and the
+    // structures' submerged bodies, a dark blue shadow through the water.
+    calm = c(palette.context.water).lerp(c(CALM), 0.85),
+    aerated = c(palette.context.water).lerp(c(AERATED), 0.9),
+    shadow = c(palette.context.water).lerp(c(SHADOW), 0.85);
   const concrete = mesh(),
     gates = mesh(),
-    foam = mesh(true);
+    foam = mesh(true),
+    tint = mesh(true);
+  /** The submerged body's shadow along a structure's face (`from` its line, toward `side`). */
+  const outline = (line: readonly Vec2[], side: number, from: number) =>
+    waterBand(tint, line, side, from, S.OUTLINE_M, shadow, S.OUTLINE_ALPHA, levelAt);
   const crests: ReturnType<typeof strip>[] = [];
   const stats: WaterworksStats = { weirs: 0, piers: 0, gates: 0, dams: 0 };
 
@@ -372,8 +397,23 @@ export function buildWaterworks(
         );
       }
       if (!onTerrain || !side.step) weirFoam(foam, whole, down, upper, levelAt, foamTone);
+      // Above the weir its calm pool, below it the aerated water, each back to the river's
+      // colour over `TINT_M`; the crest's and the piers' submerged outlines.
+      const face = S.CREST_FRONT_M + thick;
+      waterBand(tint, whole, -down, face, S.TINT_M, calm, S.CALM_ALPHA, levelAt);
+      waterBand(tint, whole, down, S.CREST_FRONT_M, S.TINT_M, aerated, S.AERATED_ALPHA, levelAt);
+      outline(whole, -down, face);
+      outline(whole, down, S.CREST_FRONT_M);
+      for (let i = 1; i < pieces.length; i++) {
+        const gap = [pieces[i - 1]!.at(-1)!, pieces[i]![0]!];
+        if (Math.hypot(gap[1]!.x - gap[0]!.x, gap[1]!.y - gap[0]!.y) < S.PIER_GAP_M) continue;
+        const half = thick / 2 + S.PIER_LONGER_M / 2;
+        outline(gap, -down, Math.abs(-down * (S.CREST_FRONT_M + thick / 2) - down * half));
+        outline(gap, down, Math.max(0, half - S.CREST_FRONT_M - thick / 2));
+      }
     } else if (barrier.kind === 'lock_gate') {
       stats.gates++;
+      for (const k of [1, -1]) outline(whole, k, S.GATE_M / 2 + 0.1);
       const top = (onTerrain ? bank : 0) + 0.2;
       solid(
         gates,
@@ -409,6 +449,7 @@ export function buildWaterworks(
         continue;
       }
       const crestW = structureWidth(first!) ?? (kind === 'concrete' ? 2 : 4);
+      for (const k of [1, -1]) outline(whole, k, crestW / 2);
       if (onTerrain) {
         crests.push(strip(whole, crestW, kind === 'concrete' ? coping : gravel));
         if (kind === 'concrete')
@@ -504,6 +545,24 @@ export function buildWaterworks(
     new MeshLambertMaterial({ vertexColors: true, alphaHash: true }),
   );
   if (white) group.add(white);
+  // Blended over the water (drawn before it is opaque), clear of its ripples, no depth written.
+  const tints = tint.build(
+    'works tint',
+    new MeshLambertMaterial({
+      vertexColors: true,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
+    }),
+  );
+  if (tints) {
+    tints.castShadow = false;
+    tints.receiveShadow = false;
+    tints.renderOrder = 2;
+    group.add(tints);
+  }
   return group.children.length ? { group, stats } : undefined;
 }
 
@@ -620,6 +679,49 @@ function weirFoam(
         order.map((k) => [q[k]!.x, y, q[k]!.y] as const),
         tone,
         order.map((k) => alpha(k < 2 ? r : r + 1)),
+      );
+    }
+}
+
+/**
+ * A band of tint on the water along `line` toward `side` (+1 its left), from `from` out to `from +
+ * reach`: `alpha` strong for its first `TINT_FULL_M` (the whole of a reach no longer), then easing
+ * to none. Each corner lies `TINT_ABOVE_M` over the water there; a quad with a corner on land is
+ * left out.
+ */
+function waterBand(
+  b: Builder,
+  line: readonly Vec2[],
+  side: number,
+  from: number,
+  reach: number,
+  tone: Color,
+  alpha: number,
+  levelAt: (p: Vec2) => number | undefined,
+) {
+  if (line.length < 2) return;
+  const points = densify(line, 1);
+  const n = mitres(points);
+  const full = Math.min(S.TINT_FULL_M, reach / 3);
+  const rows = [0, full, full + (reach - full) * 0.35, full + (reach - full) * 0.7, reach];
+  const strength = (d: number) =>
+    (d <= full ? 1 : (1 - (d - full) / (reach - full)) ** 1.3) * alpha;
+  const at = (i: number, r: number) => {
+    const o = side * (from + rows[r]!);
+    const p = { x: points[i]!.x + n[i]!.x * o, y: points[i]!.y + n[i]!.y * o };
+    return { p, level: levelAt(p) };
+  };
+  for (let i = 0; i + 1 < points.length; i++)
+    for (let r = 0; r + 1 < rows.length; r++) {
+      const q = [at(i, r), at(i + 1, r), at(i + 1, r + 1), at(i, r + 1)];
+      if (q.some((v) => v.level === undefined)) continue;
+      const [a, c, d] = [q[0]!.p, q[1]!.p, q[2]!.p];
+      const cw = (c.x - a.x) * (d.y - a.y) - (c.y - a.y) * (d.x - a.x) < 0;
+      const order = cw ? [0, 1, 2, 3] : [0, 3, 2, 1];
+      b.quad(
+        order.map((k) => [q[k]!.p.x, q[k]!.level! + TINT_ABOVE_M, q[k]!.p.y] as const),
+        tone,
+        order.map((k) => strength(rows[k < 2 ? r : r + 1]!)),
       );
     }
 }
