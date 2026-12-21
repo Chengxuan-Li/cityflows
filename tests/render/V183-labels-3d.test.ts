@@ -331,7 +331,14 @@ unitTest(
     const shown = labels.labels;
     expect(labels.setLayers(none)).toBe(true);
     expect(labels.group.visible).toBe(false);
-    expect(labels.counts).toEqual({ street: 0, station: 0, stop: 0, place: 0, glyphs: 0 });
+    expect(labels.counts).toEqual({
+      street: 0,
+      station: 0,
+      stop: 0,
+      place: 0,
+      landform: 0,
+      glyphs: 0,
+    });
     expect(labels.labels).toEqual([]);
     expect(labels.update(moved, 5000)).toBe(false);
     expect(labels.setLayers(all)).toBe(true);

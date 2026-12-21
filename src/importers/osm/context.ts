@@ -24,6 +24,7 @@ import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
+import { importLandforms } from './landforms';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (tag.building && tag.building !== 'no') return 'building';
@@ -126,7 +127,7 @@ const area = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-function measurement(value: string | undefined, allowZero = false): number | undefined {
+export function measurement(value: string | undefined, allowZero = false): number | undefined {
   if (!value) return;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?\s*$/.exec(value);
   if (!match) return;
@@ -591,6 +592,7 @@ export function importContext(
     flush();
   }
   features.push(...gateArches(data, positions, snapped, buildings, round));
+  features.push(...importLandforms(data, positions, snapped, round));
   // TASK-274: an elevator mapped only as a node. One tagged `indoor=yes` is left out, and so is one
   // inside a building outline, indoors, unless the outline is its tower: at most `elevatorTowerM2`,
   // without parts and not itself valued `elevator` (that shaft is drawn by TASK-263).

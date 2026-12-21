@@ -78,6 +78,18 @@ test('TASK-273 fetches city walls and their gates with the surroundings', () => 
   expect(buildQuery(bbox, false)).not.toContain('city_wall');
 });
 
+test('query version 17 fetches landforms with the surroundings: summits and rocks, cliffs and ridges', () => {
+  const bbox: [number, number, number, number] = [8.408, 50.218, 8.436, 50.236];
+  const full = buildQuery(bbox);
+  expect(full).toContain(
+    'node[natural~"^(peak|volcano|saddle|rock|stone)$"](50.218,8.408,50.236,8.436);',
+  );
+  expect(full).toContain(
+    'way[natural~"^(cliff|ridge|arete|rock|stone)$"](50.218,8.408,50.236,8.436);',
+  );
+  expect(buildQuery(bbox, false)).not.toContain('peak');
+});
+
 test('TASK-295 fetches the airside and terminal and hangar buildings, with or without surroundings', () => {
   const bbox: [number, number, number, number] = [0.0356, 51.4995, 0.0724, 51.509];
   for (const context of [true, false]) {

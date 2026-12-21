@@ -2,6 +2,7 @@ import { cumulativeLengths, distance, pointAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { cityGrades } from './grades';
+import { landformCandidates } from './landforms';
 import { style as mapStyle, type MapPalette } from './style';
 import type { CityGeometry, LayerVisibility } from './types';
 
@@ -47,6 +48,7 @@ export const labelInk: Record<LabelStyle, Exclude<keyof MapPalette['label'], 'ha
 export const labelLayers = {
   street: 'roadNames',
   place: 'placeNames',
+  landform: 'placeNames',
   stop: 'stopNames',
   station: 'stationNames',
 } as const satisfies Record<LabelCandidate['kind'], keyof LayerVisibility>;
@@ -123,7 +125,7 @@ export interface StreetCandidate extends Common {
   level: number;
 }
 export interface PointCandidate extends Common {
-  kind: 'station' | 'stop' | 'place';
+  kind: 'station' | 'stop' | 'place' | 'landform';
   pos: Vec2;
   minZoom: number;
   maxZoom: number;
@@ -418,6 +420,8 @@ export function labelCandidates(city: CompiledCity, source: CityGeometry): Label
       maxZoom: 12,
     });
   }
+  // Summits, rocks and ridges by name (landforms.ts), after the place names.
+  result.push(...landformCandidates(source.context?.features ?? [], tiers.place * 1e6));
   return result.sort((a, b) => a.rank - b.rank || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
