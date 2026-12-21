@@ -17,7 +17,7 @@ import { grid3d, OLD_TOWN, open } from './tiles-build-3d';
 // layers/<layer>/manifest.json. The place is opened once for all the layers asked for.
 // Usage:
 //   node --max-old-space-size=16000 --experimental-transform-types --import ./bench/register.ts \
-//     bench/tiles-build-layers.ts [--place luebeck-region] [--out dist-tiles]
+//     bench/tiles-build-layers.ts [--place luebeck-region] [--out dist-tiles] [--project <dir>]
 //     [--layers a,b] [--around oldtown|lon,lat --radius 1000] [--only "key;key"]
 // A run with --around or --only writes its tiles over the layer's folder and adds them to its
 // manifest (marked incomplete); a whole run replaces the layer's folder.
@@ -30,7 +30,8 @@ async function main() {
     const at = args.indexOf(`--${name}`);
     return at < 0 ? undefined : args[at + 1];
   };
-  const place = option('place') ?? 'luebeck-region';
+  const project = option('project')?.replace(/[\\/]+$/, '');
+  const place = option('place') ?? project?.split(/[\\/]/).at(-1) ?? 'luebeck-region';
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const names = option('layers')?.split(',');
   const chosen = names ? layerBuilders.filter((b) => names.includes(b.name)) : layerBuilders;
@@ -40,7 +41,7 @@ async function main() {
   if (!chosen.length) throw new Error('No layers to build');
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, source } = await open(place);
+  const { compiled, source } = await open(place, project);
   const painted = paintedCity(compiled);
   const heights = cityHeights(painted, source);
   const { origin, cols, rows } = grid3d(compiled, source);

@@ -36,9 +36,11 @@ import {
 // by four near tiles make a far one.
 // Usage:
 //   node --max-old-space-size=16000 --experimental-transform-types --import ./bench/register.ts \
-//     bench/tiles-build-3d.ts [--place luebeck-region] [--out dist-tiles]
+//     bench/tiles-build-3d.ts [--place luebeck-region] [--out dist-tiles] [--project <dir>]
 //     [--only "i,j;i,j"] [--around oldtown|lon,lat --radius 1000] [--no-far] [--plain-buildings]
 // A run with --only or --around writes its tiles over the folder's and a manifest of those alone.
+// --project opens the project in <dir> (core.cityflows.json.gz and its tiles) in place of
+// fixtures/projects/<place>/, the place named after the directory unless --place is given.
 // The plain building set (`buildings`, drawn when the view's building details are off) is left
 // out unless --plain-buildings: the 3D view draws `detailedBuildings` by default.
 
@@ -48,8 +50,7 @@ export const OLD_TOWN = { lon: 10.6855, lat: 53.8677 };
 
 /** The place opened and compiled as the page does for its 3D view (the walk detail round its
  * middle), its source as the scene draws it. */
-export async function open(place: string) {
-  const dir = `fixtures/projects/${place}`;
+export async function open(place: string, dir = `fixtures/projects/${place}`) {
   const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
   const opened = await openProject(read('core.cityflows.json'), { tile: async (f) => read(f) });
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
@@ -136,11 +137,12 @@ async function main() {
     const at = args.indexOf(`--${name}`);
     return at < 0 ? undefined : args[at + 1];
   };
-  const place = option('place') ?? 'luebeck-region';
+  const project = option('project')?.replace(/[\\/]+$/, '');
+  const place = option('place') ?? project?.split(/[\\/]/).at(-1) ?? 'luebeck-region';
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, source } = await open(place);
+  const { compiled, source } = await open(place, project);
   const openS = seconds(t0);
   console.info(`${place}: opened and compiled in ${openS} s; ${compiled.roads.length} roads`);
   const t1 = performance.now();
