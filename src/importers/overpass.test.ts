@@ -86,3 +86,10 @@ test('TASK-295 fetches the airside and terminal and hangar buildings, with or wi
     expect(query).toContain('nwr[building~"^(terminal|hangar)$"](51.4995,0.0356,51.509,0.0724);');
   }
 });
+
+test('fetches wind turbines with the surroundings only', () => {
+  const bbox: [number, number, number, number] = [9.02483, 50.39377, 9.053, 50.41176];
+  const clause = 'nwr[power=generator]["generator:source"=wind](50.39377,9.02483,50.41176,9.053);';
+  expect(buildQuery(bbox)).toContain(clause);
+  expect(buildQuery(bbox, false)).not.toContain('"generator:source"=wind');
+});

@@ -24,8 +24,10 @@ import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
+import { importTurbines, isWindTurbine } from './turbines';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
+  if (isWindTurbine(tag)) return;
   if (tag.building && tag.building !== 'no') return 'building';
   if (
     tag.natural === 'water' ||
@@ -312,9 +314,8 @@ export function importContext(
       .filter((p, i, a) => !i || p.x !== a[i - 1]!.x || p.y !== a[i - 1]!.y);
   const features: ContextFeature[] = [];
   const mappedShapes = new Map<string, { shape: RoofShape; count: number }>();
-  /** A node's position rounded to 0.1 m, when it lies in the bounds. */
-  const pointAt = (id: number) => {
-    const p = positions.get(id);
+  /** A position rounded to 0.1 m, when it lies in the bounds. */
+  const placeAt = (p: Vec2 | undefined) => {
     if (
       !p ||
       p.x < snapped.min.x ||
@@ -326,6 +327,7 @@ export function importContext(
       return;
     return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
   };
+  const pointAt = (id: number) => placeAt(positions.get(id));
   for (const node of data.node) {
     const lamp = node.tag.highway === 'street_lamp';
     if (!lamp && node.tag.natural !== 'tree') continue;
@@ -616,6 +618,7 @@ export function importContext(
       ...(node.tag.level && { sub: node.tag.level }),
     });
   }
+  features.push(...importTurbines(data, positions, placeAt));
   for (const [shape, mapped] of mappedShapes)
     diagnostics.push({
       severity: 'warning',
