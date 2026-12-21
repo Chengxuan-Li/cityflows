@@ -50,7 +50,12 @@ export const worksSize = {
   INTO_BANK_M: 0.5,
   CREST_FRONT_M: 0.05,
   CREST_ABOVE_M: 0.04,
-  BED_M: 0.6,
+  /** The piers, the weir's and dam's bodies and the lock gates reach this far below the lower
+   * water, down to the river bed (the water model keeps no bed depth): seen through the water,
+   * they stand on the bed rather than float. */
+  BED_M: 3,
+  /** A beaver dam's foot and a weir outline's below the water: low things. */
+  SHALLOW_BED_M: 0.6,
   FOAM_M: 4,
   GATE_M: 0.8,
   WALKWAY_M: 0.15,
@@ -300,7 +305,7 @@ export function buildWaterworks(
       ring.line,
       S.WEIR_OUTLINE_M,
       S.WEIR_OUTLINE_M,
-      level - S.BED_M,
+      level - S.SHALLOW_BED_M,
       level + S.CREST_ABOVE_M,
       { top: coping, side: copingSide },
     );
@@ -400,7 +405,7 @@ export function buildWaterworks(
       if (kind === 'wood') {
         // Low: a beaver dam steps no water (water-barriers.ts `woodDam`).
         const top = Math.max(upper, lower) + Math.min(S.WOOD_ABOVE_MAX_M, first!.heightM ?? 0.3);
-        ridge(concrete, whole, 0.3, 1.5, bed, top, { top: wood, side: wood });
+        ridge(concrete, whole, 0.3, 1.5, lower - S.SHALLOW_BED_M, top, { top: wood, side: wood });
         continue;
       }
       const crestW = structureWidth(first!) ?? (kind === 'concrete' ? 2 : 4);
