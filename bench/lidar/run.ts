@@ -327,14 +327,23 @@ function drawnDistances(
   points: Vec2[],
   zs: number[],
 ) {
-  const f = fit.fit!;
-  const top = Math.round(f.topM * 10) / 10,
-    rise = Math.round((f.topM - f.eaveM) * 10) / 10;
-  const drawn = buildRoof(roofed(feature, f, top, rise));
-  const surface = surfaceOf(drawn.roof.getAttribute('position').array as Float32Array);
+  // As apply.ts writes it: one roof, or (TASK-583) the parts, each its own roof.
+  const pieces = fit.parts
+    ? fit.parts.map((p) => ({ ...feature, rings: p.rings, fit: p.fit }))
+    : [{ ...feature, fit: fit.fit! }];
+  const surfaces = pieces.map(({ fit: f, ...piece }) => {
+    const top = Math.round(f.topM * 10) / 10,
+      rise = Math.round((f.topM - f.eaveM) * 10) / 10;
+    const drawn = buildRoof(roofed(piece, f, top, rise));
+    return surfaceOf(drawn.roof.getAttribute('position').array as Float32Array);
+  });
   const out: number[] = [];
   points.forEach((p, k) => {
-    const h = surfaceAt(surface, p.x, p.y);
+    let h = NaN;
+    for (const surface of surfaces) {
+      const v = surfaceAt(surface, p.x, p.y);
+      if (!(v <= h)) h = v;
+    }
     if (!Number.isNaN(h)) out.push(Math.abs(zs[k]! - fit.ground - h));
   });
   return out;
@@ -616,12 +625,48 @@ function runArea(area: Area) {
           residual: r2(test.fit.medianResidualM),
           surface: r2(median(d)),
           stepped: test.fit.stepped,
+          parts: test.parts?.map((p) => p.fit.shape).join('+'),
+          held: d.length,
+          over05: d.filter((x) => x > 0.5).length,
         }),
       );
     pointErrors.push(...d);
   }
   sampleMemory();
   const t4 = performance.now();
+
+  // TASK-583: unmapped buildings, reported and not added: 1 m cells of building returns more than
+  // 1 m from every footprint, joined into clusters of 20 m² or more.
+  const unmapped = (() => {
+    const distance = footprintTest(masks.footprints);
+    const cells = new Set<string>();
+    for (let j = 0; j < cloud.count; j++) {
+      if (classes[j] !== Class.building) continue;
+      const p = { x: cloud.x[j]!, y: cloud.y[j]! };
+      if (!owns(p)) continue;
+      const k = `${Math.floor(p.x)},${Math.floor(p.y)}`;
+      if (!cells.has(k) && distance(p) > 1) cells.add(k);
+    }
+    const seen = new Set<string>();
+    const sizes: number[] = [];
+    for (const start of cells) {
+      if (seen.has(start)) continue;
+      seen.add(start);
+      let size = 0;
+      const stack = [start];
+      while (stack.length) {
+        const [x, y] = stack.pop()!.split(',').map(Number) as [number, number];
+        size++;
+        for (const k of [`${x + 1},${y}`, `${x - 1},${y}`, `${x},${y + 1}`, `${x},${y - 1}`])
+          if (cells.has(k) && !seen.has(k)) {
+            seen.add(k);
+            stack.push(k);
+          }
+      }
+      if (size >= 20) sizes.push(size);
+    }
+    return { clusters: sizes.length, m2: sizes.reduce((a, b) => a + b, 0) };
+  })();
 
   // Trees: crowns whose peak is in the box.
   const crowns = findCrowns(
@@ -752,17 +797,25 @@ function runArea(area: Area) {
     coverage: {
       buildings: owned.length,
       withParts: owned.filter((i) => (features[i] as ContextAreaFeature).parts?.length).length,
+      unmapped,
+      // TASK-583: buildings the fit splits, and their parts.
+      split: [...fits.values()].filter((f) => f.parts).length,
+      parts: [...fits.values()].reduce((n, f) => n + (f.parts?.length ?? 0), 0),
       lidarValue: valued.length,
       highConfidence: fitList.filter((f) => f.confidence!.roof >= 0.7).length,
       stepped: fitList.filter((f) => f.fit!.stepped).length,
       canopy: owned.filter((i) => fits.get(i)?.unsupported === 'canopy').length,
       missing: owned.filter((i) => fits.get(i)?.unsupported === 'missing').length,
-      shapes: Object.fromEntries(
-        [...new Set(fitList.map((f) => f.fit!.shape))].map((s) => [
-          s,
-          fitList.filter((f) => f.fit!.shape === s).length,
-        ]),
-      ),
+      // The roofs drawn: a split building's parts each count (TASK-583).
+      shapes: (() => {
+        const drawn = fitList.flatMap((f) => (f.parts ? f.parts.map((p) => p.fit) : [f.fit!]));
+        return Object.fromEntries(
+          [...new Set(drawn.map((f) => f.shape))].map((s) => [
+            s,
+            drawn.filter((f) => f.shape === s).length,
+          ]),
+        );
+      })(),
     },
     trees: {
       crowns: crowns.length,

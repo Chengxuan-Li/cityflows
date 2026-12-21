@@ -24,10 +24,17 @@ const before = option('--before', 'lidar-data/ithaca/ithaca.cityflows.json');
 const after = option('--after', 'lidar-data/ithaca/ithaca-lidar.cityflows.json');
 const out = option('--out', 'lidar-data/look');
 const port = Number(option('--port', '5417'));
-/** What tells the two projects apart once open: surveyed trees and ground insets. */
+/** What tells the two projects apart once open: surveyed trees, ground insets and (TASK-583)
+ * buildings in parts. */
+const partsOf = (features: { parts?: unknown[] }[] = []) =>
+  features.filter((f) => f.parts?.length).length;
 const markOf = (file: string) => {
   const { city } = readProject(file);
-  return { trees: !!city.context?.surveyedTrees, insets: city.terrain?.insets?.length ?? 0 };
+  return {
+    trees: !!city.context?.surveyedTrees,
+    insets: city.terrain?.insets?.length ?? 0,
+    parts: partsOf(city.context?.features as { parts?: unknown[] }[]),
+  };
 };
 
 const city = readProject(after).city;
@@ -57,7 +64,9 @@ async function openProject(page: Page, file: string) {
         const city = window.cityflows?.city?.();
         return (
           !!city?.context?.surveyedTrees === mark.trees &&
-          (city?.terrain?.insets?.length ?? 0) === mark.insets
+          (city?.terrain?.insets?.length ?? 0) === mark.insets &&
+          (city?.context?.features ?? []).filter((f: { parts?: unknown[] }) => f.parts?.length)
+            .length === mark.parts
         );
       } catch {
         return false;

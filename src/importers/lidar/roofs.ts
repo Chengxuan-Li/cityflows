@@ -1,3 +1,11 @@
+import {
+  areaD,
+  booleanOpDWithPolyTree,
+  ClipType,
+  FillRule,
+  PolyTreeD,
+  type PathD,
+} from 'clipper2-ts';
 import { pointInPolygon } from '../../geo/polyline';
 import type { Vec2 } from '../../geo/vec2';
 import { buildRoof, rectangle } from '../../render3d/roofs';
@@ -25,12 +33,38 @@ export const roofSettings = {
   /** The score's cost per roof plane beyond the first, in mean Huber loss (m²); tuned on the
    * development areas only. */
   planeCost: 0.001,
+  /** TASK-583: a further cost for shapes the fit chose where the photographs show another (a
+   * skillion is a free tilted plane, so it wins on houses no shape fits well), tuned on the
+   * development areas' audit. */
+  shapeCost: {
+    skillion: 0.01,
+    gambrel: 0.005,
+    'half-hipped': 0.005,
+    mansard: 0.005,
+    round: 0.01,
+  } as Partial<Record<RoofShape, number>>,
+  /** TASK-583: the shapes a part may take. */
+  partShapes: ['flat', 'skillion', 'gabled', 'hipped'] as RoofShape[],
   /** At most this many points are fitted (a seeded sample). */
   maxPoints: 4000,
   /** Pitched roofs less steep than this are flat. */
   minPitchDeg: 8,
-  /** A storey: the walls the renderer keeps under a roof. */
+  /** A storey: the walls the renderer keeps under a roof. A shape is chosen on a fit with free
+   * walls (TASK-583: a garage's gable beats a flat top at the storey), then its walls are raised
+   * to the storey where they are lower. */
   storeyM: 3,
+  /** TASK-583, parts: the score's cost per part beyond the first, in mean Huber loss (m²), tuned
+   * on the development areas only; at most `maxParts`, each at least `minPartWidthM` wide in
+   * both directions of the building's box, `minPartM2` in area and `minPartPoints` points. */
+  partCost: 0.01,
+  maxParts: 6,
+  minPartWidthM: 3,
+  minPartM2: 15,
+  minPartPoints: 20,
+  /** A cut is tried where the median roof height of 1 m strips changes by this much. */
+  stepM: 1.5,
+  /** Cuts are also tried every this many metres across the box (0: only at corners and steps). */
+  cutStepM: 1,
 };
 
 /** Roof planes in each shape's box form, for the complexity cost. */
@@ -339,7 +373,17 @@ export interface BuildingFit {
   /** Why there is no LiDAR value: too few building points, under canopy or missing. */
   unsupported?: 'canopy' | 'missing';
   fit?: RoofFit;
+  /** TASK-583: the parts the footprint is split into, each with its own roof; absent when one
+   * roof over the whole footprint scores best. */
+  parts?: PartFit[];
   confidence?: { height: number; roof: number };
+}
+
+export interface PartFit {
+  /** Outer ring, then holes, closed, in the city's frame. */
+  rings: Vec2[][];
+  fit: RoofFit;
+  points: number;
 }
 
 /** A seeded hash in [0, 1) for withholding and sampling points by index. */
@@ -419,44 +463,27 @@ export function fitBuilding(
   const floor = new Set(['roof', 'carport', 'canopy']).has(feature.sub ?? '')
     ? 0
     : settings.storeyM;
-  const fits: RoofFit[] = [];
-  for (const c of candidates(feature, options.shape)) {
-    const s: number[] = [],
-      z: number[] = [];
-    for (const i of order) {
-      const h = surfaceAt(c.surface, xsFit[i]!, ysFit[i]!);
-      if (Number.isNaN(h)) continue;
-      s.push(h);
-      z.push(zsFit[i]!);
-    }
-    if (s.length < 8) continue;
-    const { eave, rise, loss } = fitProfile(s, z, settings.huberM, floor);
-    // Under the least pitch a roof is flat, as OSM tags low-pitched roofs.
-    if (
-      c.shape !== 'flat' &&
-      rise * c.slopePerRise < Math.tan((settings.minPitchDeg * Math.PI) / 180)
-    )
-      continue;
-    const residuals = z.map((v, i) => Math.abs(v - eave - rise * s[i]!));
-    fits.push({
-      shape: c.shape,
-      ...(c.orientation && { orientation: c.orientation }),
-      ...(c.directionDeg !== undefined && { directionDeg: c.directionDeg }),
-      topM: eave + rise,
-      eaveM: eave,
-      loss: loss + settings.planeCost * ((planes[c.shape] ?? 1) - 1),
-      medianResidualM: residuals.sort((a, b) => a - b)[Math.floor((residuals.length - 1) / 2)]!,
-      stepped: stepped(z, residuals),
-    });
-  }
+  const pts = {
+    x: order.map((i) => xsFit[i]!),
+    y: order.map((i) => ysFit[i]!),
+    z: order.map((i) => zsFit[i]!),
+  };
+  const all = pts.x.map((_, i) => i);
+  const fits = fitShapes(feature, pts, all, floor, settings, options.shape);
   if (!fits.length) {
     result.unsupported = 'missing';
     return result;
   }
-  fits.sort((a, b) => a.loss - b.loss);
   const best = fits[0]!;
   const next = fits.find((f) => f.shape !== best.shape);
-  if (next) best.gap = next.loss - best.loss;
+  // The gap is the data's: the shape costs choose between near ties, they do not settle them.
+  const prior = (f: RoofFit) => settings.shapeCost[f.shape] ?? 0;
+  if (next) best.gap = Math.max(0, next.loss - prior(next) - (best.loss - prior(best)));
+  // TASK-583: parts, where OSM names no roof shape.
+  if (!options.shape && settings.maxParts > 1) {
+    const parts = splitParts(feature, pts, best.loss, floor, settings);
+    if (parts) result.parts = parts;
+  }
   result.fit = best;
   // Confidence: coverage and the residual for the height; for the roof also, where much of it
   // is hidden, how far the next shape is behind.
@@ -466,6 +493,235 @@ export function fitBuilding(
   const gapTerm = coverage < 0.7 && best.gap !== undefined ? Math.min(1, best.gap / 0.01) : 1;
   result.confidence = { height, roof: height * gapTerm };
   return result;
+}
+
+interface Points {
+  x: number[];
+  y: number[];
+  z: number[];
+}
+
+/** The shapes fitted to the points `idx` on this outline, best first. Each is scored on a fit with
+ * free walls; its heights are then fitted again with the walls at `floor` or above. */
+function fitShapes(
+  feature: Area,
+  pts: Points,
+  idx: number[],
+  floor: number,
+  settings: typeof roofSettings,
+  only?: RoofShape,
+  allowed?: RoofShape[],
+): RoofFit[] {
+  const fits: RoofFit[] = [];
+  for (const c of candidates(feature, only)) {
+    if (allowed && !allowed.includes(c.shape)) continue;
+    const s: number[] = [],
+      z: number[] = [];
+    for (const i of idx) {
+      const h = surfaceAt(c.surface, pts.x[i]!, pts.y[i]!);
+      if (Number.isNaN(h)) continue;
+      s.push(h);
+      z.push(pts.z[i]!);
+    }
+    if (s.length < 8) continue;
+    const free = fitProfile(s, z, settings.huberM, 0);
+    // Under the least pitch a roof is flat, as OSM tags low-pitched roofs.
+    if (
+      c.shape !== 'flat' &&
+      free.rise * c.slopePerRise < Math.tan((settings.minPitchDeg * Math.PI) / 180)
+    )
+      continue;
+    const { eave, rise } = free.eave >= floor ? free : fitProfile(s, z, settings.huberM, floor);
+    const residuals = z.map((v, i) => Math.abs(v - eave - rise * s[i]!));
+    fits.push({
+      shape: c.shape,
+      ...(c.orientation && { orientation: c.orientation }),
+      ...(c.directionDeg !== undefined && { directionDeg: c.directionDeg }),
+      topM: eave + rise,
+      eaveM: eave,
+      loss:
+        free.loss +
+        settings.planeCost * ((planes[c.shape] ?? 1) - 1) +
+        (settings.shapeCost[c.shape] ?? 0),
+      medianResidualM: residuals.sort((a, b) => a - b)[Math.floor((residuals.length - 1) / 2)]!,
+      stepped: stepped(z, residuals),
+    });
+  }
+  return fits.sort((a, b) => a.loss - b.loss);
+}
+
+/** TASK-583: the footprint split into parts by straight cuts along or across its box, greedily,
+ * each cut where it lowers the summed loss (points times mean loss, over all points) by more than
+ * `partCost`. Cuts are tried at the outline's corners and where the roof height steps. Returns
+ * undefined when one roof scores best. */
+function splitParts(
+  feature: Area,
+  pts: Points,
+  wholeLoss: number,
+  floor: number,
+  settings: typeof roofSettings,
+): PartFit[] | undefined {
+  const outer = feature.rings[0]!;
+  const box = rectangle(outer.slice(0, -1));
+  const { u, v } = box;
+  const pu = pts.x.map((x, i) => x * u.x + pts.y[i]! * u.y),
+    pv = pts.x.map((x, i) => x * v.x + pts.y[i]! * v.y);
+  const corners = outer.map((p) => ({ u: p.x * u.x + p.y * u.y, v: p.x * v.x + p.y * v.y }));
+  const N = pts.x.length;
+  interface Region {
+    lo: [number, number];
+    hi: [number, number];
+    idx: number[];
+    rings: Vec2[][];
+    fit: RoofFit;
+    cost: number;
+  }
+  const region = (lo: [number, number], hi: [number, number]): Region | undefined => {
+    const rings = clipToBox(feature.rings, u, v, lo, hi);
+    if (!rings) return undefined;
+    const ring = rings[0]!;
+    if (
+      Math.abs(ringAreaOf(ring)) - rings.slice(1).reduce((a, h) => a + Math.abs(ringAreaOf(h)), 0) <
+      settings.minPartM2
+    )
+      return undefined;
+    const ru = ring.map((p) => p.x * u.x + p.y * u.y),
+      rv = ring.map((p) => p.x * v.x + p.y * v.y);
+    if (
+      Math.max(...ru) - Math.min(...ru) < settings.minPartWidthM ||
+      Math.max(...rv) - Math.min(...rv) < settings.minPartWidthM
+    )
+      return undefined;
+    const idx: number[] = [];
+    for (let i = 0; i < N; i++)
+      if (pu[i]! >= lo[0] && pu[i]! < hi[0] && pv[i]! >= lo[1] && pv[i]! < hi[1]) idx.push(i);
+    if (idx.length < settings.minPartPoints) return undefined;
+    const fit = fitShapes(
+      { ...feature, rings },
+      pts,
+      idx,
+      floor,
+      settings,
+      undefined,
+      settings.partShapes,
+    )[0];
+    if (!fit) return undefined;
+    // The data's loss weighs by the part's points; a shape's cost is a prior on each roof drawn,
+    // in full whatever the part's size.
+    const prior = settings.shapeCost[fit.shape] ?? 0;
+    return { lo, hi, idx, rings, fit, cost: ((fit.loss - prior) * idx.length) / N + prior };
+  };
+  /** The best cut of a region and what it saves. */
+  const bestCut = (r: Region) => {
+    let best: { saving: number; parts: [Region, Region] } | undefined;
+    for (const axis of [0, 1] as const) {
+      const proj = axis === 0 ? pu : pv;
+      const lo = r.lo[axis],
+        hi = r.hi[axis];
+      const at = new Set<number>();
+      for (const c of corners) at.add(Math.round((axis === 0 ? c.u : c.v) * 2) / 2);
+      // Steps in the median height of 1 m strips.
+      const strips = new Map<number, number[]>();
+      for (const i of r.idx) {
+        const k = Math.floor(proj[i]!);
+        const list = strips.get(k);
+        if (list) list.push(pts.z[i]!);
+        else strips.set(k, [pts.z[i]!]);
+      }
+      const keys = [...strips.keys()]
+        .filter((k) => strips.get(k)!.length >= 3)
+        .sort((a, b) => a - b);
+      const med = (k: number) => {
+        const list = strips.get(k)!.toSorted((a, b) => a - b);
+        return list[list.length >> 1]!;
+      };
+      if (settings.cutStepM > 0)
+        for (
+          let c = Math.ceil(lo / settings.cutStepM) * settings.cutStepM;
+          c < hi;
+          c += settings.cutStepM
+        )
+          at.add(Math.round(c * 2) / 2);
+      for (let k = 1; k < keys.length; k++)
+        if (
+          keys[k] === keys[k - 1]! + 1 &&
+          Math.abs(med(keys[k]!) - med(keys[k - 1]!)) >= settings.stepM
+        )
+          at.add(keys[k]!);
+      for (const cut of at) {
+        if (cut < lo + settings.minPartWidthM || cut > hi - settings.minPartWidthM) continue;
+        const aHi: [number, number] = [...r.hi];
+        aHi[axis] = cut;
+        const bLo: [number, number] = [...r.lo];
+        bLo[axis] = cut;
+        const a = region(r.lo, aHi),
+          b = region(bLo, r.hi);
+        if (!a || !b) continue;
+        const saving = r.cost - a.cost - b.cost - settings.partCost;
+        if (saving > 0 && (!best || saving > best.saving)) best = { saving, parts: [a, b] };
+      }
+    }
+    return best;
+  };
+  const pad = 1;
+  const whole: Region = {
+    lo: [box.minU - pad, box.minV - pad],
+    hi: [box.maxU + pad, box.maxV + pad],
+    idx: pts.x.map((_, i) => i),
+    rings: feature.rings,
+    fit: undefined as unknown as RoofFit,
+    cost: wholeLoss,
+  };
+  let leaves: Region[] = [whole];
+  const cuts = new Map<Region, ReturnType<typeof bestCut>>();
+  while (leaves.length < settings.maxParts) {
+    let pick: { leaf: Region; cut: NonNullable<ReturnType<typeof bestCut>> } | undefined;
+    for (const leaf of leaves) {
+      if (!cuts.has(leaf)) cuts.set(leaf, bestCut(leaf));
+      const cut = cuts.get(leaf);
+      if (cut && (!pick || cut.saving > pick.cut.saving)) pick = { leaf, cut };
+    }
+    if (!pick) break;
+    leaves = [...leaves.filter((l) => l !== pick.leaf), ...pick.cut.parts];
+  }
+  if (leaves.length < 2) return undefined;
+  return leaves.map((l) => ({ rings: l.rings, fit: l.fit, points: l.idx.length }));
+}
+
+const ringAreaOf = (ring: Vec2[]) => {
+  let a = 0;
+  for (let i = 1; i < ring.length; i++)
+    a += ring[i - 1]!.x * ring[i]!.y - ring[i]!.x * ring[i - 1]!.y;
+  return a / 2;
+};
+
+/** The rings clipped to the box [lo, hi] in the (u, v) frame: one outer ring with its holes,
+ * closed, or undefined when the clip leaves nothing or several pieces. */
+function clipToBox(
+  rings: Vec2[][],
+  u: Vec2,
+  v: Vec2,
+  lo: [number, number],
+  hi: [number, number],
+): Vec2[][] | undefined {
+  const at = (a: number, b: number) => ({ x: a * u.x + b * v.x, y: a * u.y + b * v.y });
+  const rect: PathD = [at(lo[0], lo[1]), at(hi[0], lo[1]), at(hi[0], hi[1]), at(lo[0], hi[1])];
+  const subject: PathD[] = rings.map((r) => r.slice(0, -1).map(({ x, y }) => ({ x, y })));
+  const tree = new PolyTreeD();
+  booleanOpDWithPolyTree(ClipType.Intersection, subject, [rect], tree, FillRule.EvenOdd, 2);
+  const outers = Array.from({ length: tree.count }, (_, i) => tree.child(i)).filter(
+    (c) => Math.abs(areaD(c.poly!)) > 0.5,
+  );
+  if (outers.length !== 1) return undefined;
+  const outerNode = outers[0]!;
+  const close = (path: PathD) => [
+    ...path.map(({ x, y }) => ({ x, y })),
+    { x: path[0]!.x, y: path[0]!.y },
+  ];
+  return [
+    close(outerNode.poly!),
+    ...Array.from({ length: outerNode.count }, (_, i) => close(outerNode.child(i).poly!)),
+  ];
 }
 
 /** A roof the fit leaves far from many points, which split into two levels at least 2 m apart,

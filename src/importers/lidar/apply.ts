@@ -1,6 +1,6 @@
 import type { Vec2 } from '../../geo/vec2';
 import type { City, ContextFeature, DataSource, TerrainInset } from '../../schema';
-import type { BuildingFit } from './roofs';
+import type { BuildingFit, RoofFit } from './roofs';
 import type { Crown } from './trees';
 
 // TASK-580: the LiDAR's heights, roofs and trees written into a copy of the city, each value
@@ -19,6 +19,12 @@ export interface LidarResult {
   ground?: TerrainInset[];
 }
 
+const ringArea = (ring: Vec2[]) => {
+  let a = 0;
+  for (let i = 1; i < ring.length; i++)
+    a += ring[i - 1]!.x * ring[i]!.y - ring[i]!.x * ring[i - 1]!.y;
+  return Math.abs(a / 2);
+};
 const round = (v: number, step: number) => Math.round(v / step) * step;
 const tenth = (v: number) => +round(v, 0.1).toFixed(1);
 const hundredth = (v: number) => +round(v, 0.01).toFixed(2);
@@ -27,27 +33,44 @@ export function applyLidar(city: City, key: string, source: DataSource, result: 
   const features: ContextFeature[] = (city.context?.features ?? []).map((feature, i) => {
     const fit = result.buildings.get(i);
     if (feature.kind !== 'area' || !fit?.fit) return feature;
-    const { shape, orientation, directionDeg, topM, eaveM } = fit.fit;
     const keep = result.keepHeight.has(i);
-    const rise = tenth(topM - eaveM);
     const confidence = fit.confidence!;
-    return {
+    const roofOf = (f: RoofFit) => ({
+      ...(feature.roof?.colour && { colour: feature.roof.colour }),
+      ...(feature.roof?.material && { material: feature.roof.material }),
+      shape: f.shape,
+      ...(f.shape !== 'flat' && { heightM: tenth(f.topM - f.eaveM) }),
+      ...(f.orientation && { orientation: f.orientation }),
+      ...(f.directionDeg !== undefined && { directionDeg: f.directionDeg }),
+    });
+    const heightSource = { source: key, confidence: hundredth(confidence.height) },
+      roofSource = { source: key, confidence: hundredth(confidence.roof) };
+    // TASK-583: a building in parts keeps its outline as the parts' envelope: the tallest part's
+    // height and the largest part's roof (2D draws the outline; 3D draws the parts).
+    const parts = !keep && fit.parts;
+    const main = parts
+      ? parts.reduce((a, b) => (ringArea(b.rings[0]!) > ringArea(a.rings[0]!) ? b : a)).fit
+      : fit.fit;
+    const topM = parts ? Math.max(...parts.map((p) => p.fit.topM)) : fit.fit.topM;
+    const out: ContextFeature = {
       ...feature,
       ...(!keep && { heightM: tenth(topM) }),
-      roof: {
-        ...(feature.roof?.colour && { colour: feature.roof.colour }),
-        ...(feature.roof?.material && { material: feature.roof.material }),
-        shape,
-        ...(shape !== 'flat' && { heightM: rise }),
-        ...(orientation && { orientation }),
-        ...(directionDeg !== undefined && { directionDeg }),
-      },
+      roof: roofOf(main),
       sources: {
         ...feature.sources,
-        ...(!keep && { heightM: { source: key, confidence: hundredth(confidence.height) } }),
-        roof: { source: key, confidence: hundredth(confidence.roof) },
+        ...(!keep && { heightM: heightSource }),
+        roof: roofSource,
       },
     };
+    if (parts)
+      out.parts = parts.map((p) => ({
+        rings: p.rings,
+        ...(feature.sub && { sub: feature.sub }),
+        heightM: tenth(p.fit.topM),
+        roof: roofOf(p.fit),
+        sources: { rings: { source: key }, heightM: heightSource, roof: roofSource },
+      }));
+    return out;
   });
 
   // A crown within its radius of a mapped tree measures that tree; the others are new trees.

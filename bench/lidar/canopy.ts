@@ -46,7 +46,7 @@ const dir = 'lidar-data/naip',
 
 let browser: Browser | undefined;
 let page: Page | undefined;
-async function browserPage() {
+export async function browserPage() {
   browser ??= await chromium.launch();
   page ??= await browser.newPage();
   return page;
