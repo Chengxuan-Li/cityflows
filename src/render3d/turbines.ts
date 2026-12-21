@@ -55,6 +55,10 @@ export const markedTipM = 100;
 export const towerLightTipM = 150;
 /** The tower's reach below the lowest ground round it, so it never floats on a slope. */
 const footM = 3;
+/** The night lights' glow: 8 m across, and never under 3 px either side of its centre, so a
+ * farm's lights read from the horizon. */
+const haloM = 8,
+  haloPx = 3;
 /** The narrowest the parts are drawn, in pixels either side of each surface. */
 const minPx = 0.45;
 
@@ -322,8 +326,8 @@ export class Turbines3D {
     for (const rotor of this.rotors) rotor.receiveShadow = false;
     const lit = sites.filter((s) => tipM(s) > markedTipM);
     const towerLit = sites.filter((s) => tipM(s) > towerLightTipM);
-    this.lights = pointHalos(Math.max(1, lit.length), 1.5);
-    this.towerLights = pointHalos(Math.max(1, towerLit.length), 1.5);
+    this.lights = pointHalos(Math.max(1, lit.length), haloPx, 4);
+    this.towerLights = pointHalos(Math.max(1, towerLit.length), haloPx, 4);
     const red = new Color(LIGHT_RED);
     const place = (
       halos: typeof this.lights,
@@ -332,7 +336,7 @@ export class Turbines3D {
       name: string,
     ) => {
       list.forEach((s, i) => {
-        halos.centres.setXYZW(i, s.x, y(s), s.z, 3);
+        halos.centres.setXYZW(i, s.x, y(s), s.z, haloM);
         halos.tints.setXYZ(i, red.r, red.g, red.b);
       });
       halos.geometry.instanceCount = list.length;
@@ -362,8 +366,8 @@ export class Turbines3D {
     const { lights, towerLights, light } = this;
     lights.mesh.visible = light > 0 && lights.geometry.instanceCount > 0;
     towerLights.mesh.visible = light > 0 && towerLights.geometry.instanceCount > 0;
-    lights.material.uniforms.intensity!.value = 1.1 * light * (this.flash ? 1 : 0);
-    towerLights.material.uniforms.intensity!.value = 1.1 * light;
+    lights.material.uniforms.intensity!.value = 2 * light * (this.flash ? 1 : 0);
+    towerLights.material.uniforms.intensity!.value = 2 * light;
   }
 
   /** Yaws the nacelles and turns the rotors to `timeS`. */
