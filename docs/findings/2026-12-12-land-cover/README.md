@@ -184,17 +184,18 @@ they meet crisply; built land and water are crisp even against their own kind.
 
 | Edge | Look |
 | --- | --- |
-| rural with rural, or with the open ground between areas | soft, 4 m |
-| woodland with rural, woodland or the open ground | soft, 3 m; the forest's edge shrubs stay |
+| rural with rural, or with the open ground between areas | soft, 8 m |
+| woodland with rural, woodland or the open ground | soft, 6 m; the forest's edge shrubs stay |
 | managed green with greenery or the open ground | a mown edge: crisp, 0.4 m out, antialiased |
 | an allotment's dirt track with greenery | soft, 0.6 m |
-| bare ground with bare ground (rock, scree, sand, shingle, mud, a quarry) | soft, 2 m |
+| bare ground with bare ground (rock, scree, sand, shingle, mud, a quarry) | soft, 3 m |
 | greenery with bare ground; anything with built land or water | crisp |
 
 Defaults the owner may change: ploughed and bare-soil fields are crop land (greenery); wetland is
 greenery, a tidal flat (mud) bare; farmyards, brownfield, landfill and greenhouses are built; the
 open ground takes a band from greenery but not from bare ground; a beach or sand beside a meadow is
-crisp.
+crisp. A soft band is at most 40 % of the local width of the area it lies over and of its own
+(a strip of meadow), measured across the edge's middle (owner, 2026-12-21: wider, and a gradient).
 
 The upper area (the later in draw order) draws a band outward over its neighbour along each edge,
 in its own colour and pattern. Bands are built in typed arrays: an edge is cut into pieces of at
@@ -223,9 +224,10 @@ The bands are drawn differently in the two styles:
 
 - *Standard* fades the band's alpha along a ragged line. The 1.6 m and 5 m noise each gives way to
   the plain line before its cells would be under a few pixels.
-- *Model city* cannot blend, because its alpha names the element. It drops fragments by a 0.35 m
-  stipple against the same coverage, which turns into the plain line at half coverage before its
-  specks reach about 2 px.
+- *Model city* writes the element to alpha, so its ground blends by a constant alpha instead
+  (style-pass.ts `coverBlend`): the colour by the band's coverage, the alpha by the element, so a
+  band keeps the element of the ground under it. The same gradient as Standard, no stipple
+  (owner, 2026-12-21; it was a 0.35 m stipple).
 
 The fade is exactly 1 at the area's edge and 0 at the band's outer edge, so neither edge shows as a
 line. An earlier version left a line there, which flickered.

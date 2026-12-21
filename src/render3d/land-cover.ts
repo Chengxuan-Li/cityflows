@@ -93,16 +93,6 @@ float cfCoverFade(float e, vec2 xz) {
     + (cfCoverNoise(xz / 5.0 + 1.7) - 0.5) * 0.8 * (1.0 - smoothstep(0.8, 2.5, fw)));
   return 1.0 - smoothstep(0.0, 1.0, d);
 }
-// The drawn styles do not blend (their alpha names the element): whether a band's fragment is
-// dropped, by a stipple of 0.35 m noise against its coverage, which gives way to the plain line at
-// half coverage before its specks would come under about 2 px (a moving camera would make them
-// shimmer).
-bool cfCoverDrop(float e, vec2 xz) {
-  if (e < 0.5) return false;
-  float a = cfCoverFade(e, xz);
-  float k = e < 2.5 ? 1.0 - smoothstep(0.06, 0.17, length(fwidth(xz))) : 0.0;
-  return a < mix(0.5, smoothstep(0.2, 0.8, cfCoverNoise(xz / 0.35 + 7.7)), k);
-}
 vec3 cfCoverModel(float surface) { return cfCoverTexel(surface, 1).rgb; }
 // 0 no grass, 1 a lawn, 2 a meadow: the kind's ground is the place's grass in its colour.
 float cfCoverGrass(float surface) { return cfCoverTexel(surface, 2).g; }

@@ -44,7 +44,7 @@ function band(features: ContextFeature[], which: number) {
 }
 
 test('edges: soft between rural and woodland, mown at a lawn, crisp at built land and water', () => {
-  expect(edgeBand('rural', 'rural')).toEqual({ widthM: 4, kind: 1 });
+  expect(edgeBand('rural', 'rural')).toEqual({ widthM: 8, kind: 1 });
   expect(edgeBand('woodland', 'rural').kind).toBe(1);
   expect(edgeBand('rural', 'open').kind).toBe(1);
   expect(edgeBand('managed', 'rural')).toEqual({ widthM: 0.8, kind: 3 });
@@ -57,20 +57,20 @@ test('edges: soft between rural and woodland, mown at a lawn, crisp at built lan
 });
 
 test('edges by nature: bare ground blends into bare ground, built land and water never blend', () => {
-  expect(edgeBand('bare', 'bare')).toEqual({ widthM: 2, kind: 1 });
+  expect(edgeBand('bare', 'bare')).toEqual({ widthM: 3, kind: 1 });
   for (const other of ['rural', 'woodland', 'managed', 'track', 'open', 'built', 'water'] as const)
     expect(edgeBand('bare', other).kind).toBe(0);
   for (const own of ['built', 'water'] as const) expect(edgeBand(own, own).kind).toBe(0);
   expect(edgeBand('track', 'rural')).toEqual({ widthM: 0.6, kind: 1 });
-  expect(edgeBand('woodland', 'open')).toEqual({ widthM: 3, kind: 1 });
+  expect(edgeBand('woodland', 'open')).toEqual({ widthM: 6, kind: 1 });
 });
 
 test('a meadow bands over the meadow beside it, softly and outward only', () => {
   const features = [area('landuse', 'meadow', 0), area('landuse', 'meadow', 100)];
   const b = band(features, 1)!;
-  // Outward from the second square: over the first (x < 100) by up to 4 m, and into the open.
-  expect(Math.min(...b.xs)).toBeCloseTo(96, 0);
-  expect(Math.max(...b.xs)).toBeCloseTo(204, 0);
+  // Outward from the second square: over the first (x < 100) by up to 8 m, and into the open.
+  expect(Math.min(...b.xs)).toBeCloseTo(92, 0);
+  expect(Math.max(...b.xs)).toBeCloseTo(208, 0);
   expect(new Set(b.edges)).toEqual(new Set([1, 2]));
 });
 
@@ -90,7 +90,7 @@ test('rock bands over the rock beside it, though crisp land closes both ends of 
   // The shared edge's ends meet the open ground, crisp to rock: the band tapers over the end
   // pieces only (before, over the whole edge, which left none).
   const b = band([area('landuse', 'rock', 0), area('landuse', 'rock', 100)], 1)!;
-  expect(Math.min(...b.xs)).toBeCloseTo(98, 5);
+  expect(Math.min(...b.xs)).toBeCloseTo(97, 5);
   expect(Math.max(...b.xs)).toBe(100);
 });
 
@@ -107,7 +107,7 @@ test('a field inside a forest takes the forest as its neighbour', () => {
   } as ContextFeature;
   const inside = { kind: 'area', class: 'landuse', sub: 'residential', rings: [square(0, 0, 300)] };
   const b = band([forest, field], 1)!;
-  expect(Math.min(...b.xs)).toBeCloseTo(97, 0);
+  expect(Math.min(...b.xs)).toBeCloseTo(94, 0);
   expect(band([inside as ContextFeature, field], 1)).toBeUndefined();
 });
 
@@ -131,25 +131,34 @@ const rect = (x: number, y: number, w: number, h: number) => [
 const at = (cls: string, sub: string | undefined, ring: ReturnType<typeof rect>) =>
   ({ kind: 'area', class: cls, sub, rings: [ring] }) as ContextFeature;
 
-test('the flat ground of greenery or built land alone is as it was before bare ground blended', () => {
-  const greenery = [
-    at('landuse', 'meadow', rect(0, 0, 120, 80)),
-    at('landuse', 'forest', rect(120, 0, 90, 80)),
-    at('landuse', 'farmland', rect(0, 80, 120, 70)),
-    at('landuse', 'grass', rect(120, 80, 40, 40)),
-    at('green', 'park', rect(160, 80, 50, 70)),
-    at('landuse', 'allotments:path', rect(40, 150, 60, 3)),
-    at('green', 'wetland', rect(60, 20, 30, 30)),
-  ];
+test('the flat ground of built land or water alone, with no bands, is as it was on main', () => {
   const built = [
     at('landuse', 'residential', rect(0, 0, 120, 80)),
     at('landuse', 'industrial', rect(120, 0, 90, 80)),
     at('parking', undefined, rect(20, 20, 30, 20)),
     at('landuse', 'farmyard', rect(0, 80, 60, 40)),
   ];
-  expect(coverEdges(greenery).bandsOf(greenery[3]!)).toBeDefined();
-  expect(hashOf(buildContext(greenery).ground)).toBe('795309e8');
+  const water = [
+    at('water', 'river', rect(0, 0, 120, 40)),
+    at('water', 'pond', rect(0, 40, 120, 40)),
+    at('landuse', 'residential', rect(120, 0, 60, 80)),
+  ];
+  // Hashes of main's (71d25073) ground for the same areas.
   expect(hashOf(buildContext(built).ground)).toBe('1b536a3c');
+  expect(hashOf(buildContext(water).ground)).toBe('26112092');
+});
+
+test('a band over a thin strip, or from one, takes at most 40 % of its width', () => {
+  // A field beside a meadow strip 5 m wide, a forest beyond it.
+  const features = [
+    at('landuse', 'forest', rect(0, 0, 100, 100)),
+    at('landuse', 'meadow', rect(100, 0, 5, 100)),
+    at('landuse', 'farmland', rect(105, 0, 100, 100)),
+  ];
+  const b = band(features, 2)!;
+  expect(Math.min(...b.xs)).toBeCloseTo(103, 5);
+  // The strip's own band, over the forest: 2 m, not 8.
+  expect(Math.min(...band(features, 1)!.xs)).toBeCloseTo(98, 5);
 });
 
 /** A slope of 80 m square rising 3 m every 10 m east (a 17 degree hill), cells of 10 m. */
@@ -214,10 +223,10 @@ test('on terrain a field bands over the forest below it, laid on the ground it c
     const run = end - t + 1;
     for (let k = 0; k < run; k++) {
       const { corners, surface } = triangles[t + k]!;
-      // The meadow's, over the forest within 3 m of the edge (woodland's width), on the ground's plane.
+      // The meadow's, over the forest within 6 m of the edge (woodland's width), on the ground's plane.
       expect(surface).toBe(meadow);
       for (const [x, h, z] of corners) {
-        expect(x).toBeGreaterThan(36.99);
+        expect(x).toBeGreaterThan(33.99);
         expect(x).toBeLessThan(40.01);
         expect(h).toBeCloseTo(terrain.surfaceAt(x, z), 4);
       }
@@ -228,9 +237,9 @@ test('on terrain a field bands over the forest below it, laid on the ground it c
     }
     t = end;
   }
-  // It covers the 3 m strip along the 80 m edge (the meadow's band into the open runs off the
+  // It covers the 6 m strip along the 80 m edge (the meadow's band into the open runs off the
   // ground), and the ground under the bands is the whole ground, once.
-  expect(banded).toBeCloseTo(3 * 80, 0);
+  expect(banded).toBeCloseTo(6 * 80, 0);
   const groundArea = triangles
     .filter((t) => t.edge <= 0.5)
     .reduce((s, t) => s + flatArea(t.corners), 0);
@@ -258,7 +267,7 @@ test('on terrain rock meets a meadow crisply and blends into scree', () => {
   ]);
   const bands = terrainTriangles(scree.opaque).filter((t) => t.edge > 0.5);
   expect(bands.length).toBeGreaterThan(0);
-  for (const t of bands) for (const [x] of t.corners) expect(x).toBeGreaterThan(37.99);
+  for (const t of bands) for (const [x] of t.corners) expect(x).toBeGreaterThan(36.99);
   for (const r of [meadow, scree]) r.opaque.dispose();
   ground.dispose();
 });

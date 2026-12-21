@@ -1095,6 +1095,8 @@ export function groundMaterial() {
     depthWrite: false,
   });
   setGroundTier(material, groundTier.context);
+  // Its land cover bands blend in the drawn styles too (style-pass.ts `coverBlend`).
+  material.userData.coverBands = true;
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, grassUniforms, coverUniforms(), {
       groundGrains: { value: groundGrains() },

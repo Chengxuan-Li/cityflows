@@ -25,10 +25,12 @@ export interface EdgeBand {
 }
 const NO_BAND: EdgeBand = { widthM: 0, kind: 0 },
   MOWN: EdgeBand = { widthM: 0.8, kind: 3 },
-  WOODLAND: EdgeBand = { widthM: 3, kind: 1 },
-  RURAL: EdgeBand = { widthM: 4, kind: 1 },
+  WOODLAND: EdgeBand = { widthM: 6, kind: 1 },
+  RURAL: EdgeBand = { widthM: 8, kind: 1 },
   TRACK: EdgeBand = { widthM: 0.6, kind: 1 },
-  BARE: EdgeBand = { widthM: 2, kind: 1 };
+  BARE: EdgeBand = { widthM: 3, kind: 1 };
+/** A soft band is at most this share of the width of the area it lies over, and of its own. */
+const THIN_SHARE = 0.4;
 const greenery = (s: EdgeSide) =>
   s === 'rural' || s === 'woodland' || s === 'managed' || s === 'track';
 
@@ -256,6 +258,39 @@ function bandMaker(
     return who[1]! < 0 ? 'open' : sides[who[1]!]!;
   };
 
+  /** How far from (x, y) along (dx, dy) (a unit vector) the nearest outline lies beyond `from`
+   * metres, up to `reach`: the room a band has there. */
+  const ray = new Float64Array(6);
+  const crossing = (k: number) => {
+    const o = k * 4;
+    const ax = seg[o]!,
+      ay = seg[o + 1]!,
+      ex = seg[o + 2]! - ax,
+      ey = seg[o + 3]! - ay;
+    const dx = ray[2]!,
+      dy = ray[3]!;
+    const det = ex * dy - ey * dx;
+    if (Math.abs(det) < 1e-12) return;
+    const wx = ax - ray[0]!,
+      wy = ay - ray[1]!;
+    // The ray's distance to the crossing, and where on the segment it is.
+    const t = (ex * wy - ey * wx) / det,
+      u = (dx * wy - dy * wx) / det;
+    if (u >= 0 && u <= 1 && t > ray[4]! && t < ray[5]!) ray[5] = t;
+  };
+  const room = (x: number, y: number, dx: number, dy: number, from: number, reach: number) => {
+    ray[0] = x;
+    ray[1] = y;
+    ray[2] = dx;
+    ray[3] = dy;
+    ray[4] = from;
+    ray[5] = reach;
+    const ex = x + dx * reach,
+      ey = y + dy * reach;
+    segments.forEach(Math.min(x, ex), Math.min(y, ey), Math.max(x, ex), Math.max(y, ey), crossing);
+    return ray[5]!;
+  };
+
   /** The side of the nearest other outline within `NEAR_M` of (x, y), or undefined. */
   const near = (i: number, x: number, y: number): EdgeSide | undefined => {
     stats.probes++;
@@ -346,6 +381,21 @@ function bandMaker(
         const band = edgeBand(upper, near(i, ax + dx / 2, ay + dy / 2) ?? (outside ??= around(i)));
         w[k] = band.widthM;
         kind[k] = band.kind;
+        // A soft band over a thin area, or from one (a strip of meadow), at most `THIN_SHARE` of
+        // its width there, in steps of a quarter metre so the pieces of one edge still join.
+        if (band.kind === 1 && band.widthM > 1) {
+          const mx = ax + dx / 2,
+            my = ay + dy / 2,
+            nx = normal[2 * k]!,
+            ny = normal[2 * k + 1]!,
+            reach = band.widthM / THIN_SHARE;
+          const thin = Math.min(
+            room(mx, my, nx, ny, NEAR_M, reach),
+            room(mx, my, -nx, -ny, 0.05, reach),
+          );
+          if (thin < reach) w[k] = Math.floor(thin * THIN_SHARE * 4) / 4;
+          if (!w[k]) kind[k] = 0;
+        }
       }
       // Each point's offset: the mitre of its edges' normals, at the narrower band's width (so a
       // band tapers out where its neighbour turns crisp), at most twice the width at a sharp turn.
