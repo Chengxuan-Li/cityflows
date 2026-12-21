@@ -339,6 +339,8 @@ export const style = {
       commercial: 0xf0ecea,
       retail: 0xf2ebe8,
       industrial: 0xebeae7,
+      // A substation yard (power.ts): a cool grey a step darker than industrial.
+      substation: 0xe1e2e3,
       railway: 0xe9e8e5,
       construction: 0xedeae3,
       // TASK-389: a compact roundabout's mountable apron (setts).
@@ -739,6 +741,7 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         commercial: 0x2a2729,
         retail: 0x2c2728,
         industrial: 0x28292c,
+        substation: 0x2d2f33,
         railway: 0x29292b,
         construction: 0x2b2a27,
         apron: 0x3d3a35,

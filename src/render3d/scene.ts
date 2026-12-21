@@ -110,6 +110,7 @@ import { buildTunnels, markTrench, skipTrench } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
 import { trackRise } from './track-rise';
 import { buildCatenary } from './catenary';
+import { buildPower, type PowerMeshes } from './power';
 import { Trains3D } from './trains';
 import { Aircraft3D } from './aircraft';
 import { GroundVehicles3D } from './ground-vehicles';
@@ -284,6 +285,8 @@ export class Scene3D {
     | { from: ReturnType<Scene3D['getView']>; to: ReturnType<Scene3D['getView']>; startMs: number }
     | undefined;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
+  /** Power lines' supports and wires (power.ts); none where the map has no power line. */
+  private power: PowerMeshes | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
   /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
@@ -714,6 +717,11 @@ export class Scene3D {
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
     this.content.add(this.catenary.group);
+    this.power = buildPower(renderedSource.context?.features ?? [], (x, y) =>
+      terrain.groundAt(x, y),
+    );
+    if (this.power) this.content.add(this.power.group);
+    this.canvas.dataset.power = this.power ? JSON.stringify(this.power.counts) : '';
     this.setRail(this.railVisible);
     this.parking = new Parking3D(city, (p) => terrain.groundAt(p.x, p.y));
     // Plan v2 step 7: the garages and lots the parking overlay counts, largest first.
@@ -1325,6 +1333,7 @@ export class Scene3D {
     put(this.tunnels?.group, 'deck');
     put(this.tunnels?.mouths, 'other');
     put(this.catenary?.group, 'rail');
+    put(this.power?.group, 'furniture');
     put(this.trains?.group, 'vehicle');
     put(this.stations?.group, 'station');
     put(this.tramStops?.group, 'station');
@@ -2884,6 +2893,7 @@ export class Scene3D {
     shadow.updateProjectionMatrix();
     this.vegetation?.update(distance);
     this.styleExtras?.groves?.vegetation.update(distance);
+    this.power?.setCamera(this.camera.position, this.visual.allWhite);
     this.catenary?.setZoom(
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance),
     );

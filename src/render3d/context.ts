@@ -1034,7 +1034,7 @@ const isWater = (feature: ContextFeature) =>
   feature.class === 'water' || feature.class === 'waterway';
 /** Residential land: the model city's lawn where open, paving where built up (style-looks.ts). */
 const residentialSurface = 5;
-const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction'];
+const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction', 'substation'];
 
 /** A context feature's `surfaceIndex`: its grain (`GRAIN_SURFACES`), 5 and 6 for residential and
  * hard land use (the model city's ground; Standard draws them plain), 7 for open water; from

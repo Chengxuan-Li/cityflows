@@ -28,6 +28,7 @@ import { drawAirside, drawAirsidePaint } from './layers/airside';
 import { drawRail } from './layers/rail';
 import { catenaryZooms, drawCatenary } from './layers/catenary';
 import { drawMonorail } from './monorail';
+import { drawPower } from './layers/power';
 import { catenary } from '../network/catenary';
 import { drawTrains, pickTrain, trainLayers } from './layers/trains';
 import { Aircraft2D, pickAircraft } from './layers/aircraft';
@@ -328,8 +329,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       ).length,
     );
   };
+  // Power lines over every grade (their wires pass over bridges), under the labels.
+  const powerLayer = new Container();
+  let power: ReturnType<typeof drawPower>;
+  const updatePower = () => {
+    powerLayer.visible = layerVisibility.context;
+    power?.update(camera.zoom);
+  };
+  const redrawPower = () => {
+    for (const child of powerLayer.removeChildren()) child.destroy({ children: true });
+    power = drawPower(contextFeatures, palette);
+    if (power) powerLayer.addChild(power.container);
+    canvas.dataset.power = power ? JSON.stringify(power.counts) : '';
+    updatePower();
+  };
   world.addChild(
     map,
+    powerLayer,
     groundVehicles.container,
     aircraft.container,
     night.container,
@@ -599,6 +615,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     );
     updateStations();
     updateCatenary();
+    updatePower();
     updateLabels();
     canvas.dataset.stationFurniture = JSON.stringify(
       layerVisibility.rail && stations ? stations.counts : noFurniture,
@@ -836,6 +853,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     updateTerrainCache();
     for (const layer of furniture) layer.container.visible = camera.zoom >= 1.5;
     updateCatenary();
+    updatePower();
     drawEditOverlay(editOverlay, editPreview, camera.zoom);
     updatePlaces?.(camera.zoom);
     updateStations();
@@ -1022,6 +1040,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       airsidePaint = undefined;
       canvas.dataset.airsideAreas = String(airside.length);
       surroundings = drawContext(contextFeatures, palette, !!airport);
+      redrawPower();
       contextCount = features.length;
       map.addChild(surroundings.container);
       if (import.meta.env.MODE === 'test')
@@ -1668,6 +1687,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       walls.addChildAt(context.walls, walls.getChildIndex(surroundings.walls));
       surroundings.container.destroy({ children: true, context: true });
       surroundings = context;
+      redrawPower();
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));
