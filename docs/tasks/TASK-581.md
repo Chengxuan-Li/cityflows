@@ -259,8 +259,8 @@ it are the survey's. Houses and trees stand as before. Two things show at 2 m th
   dark triangles: they lie on 2 m facets of uneven ground, each flat-shaded.
 - Beside a road on a hillside the ground now folds at the carriageway's edge, since only the carriageway takes the
   road's plane (the change above).
-No step is visible where an inset meets the grid. For the owner: whether the strips and road edges are acceptable,
-or paths should be graded along their length as roads are (a further change, not in this task).
+No step is visible where an inset meets the grid. Owner, 2026-12-21: the strips are acceptable. Later, paths
+may be flattened, or drawn as an entity with a flat top a little above the terrain; not in this task.
 
 **What failed and why.**
 - Seam: the band is steeper than both sources in 0.9 to 7.2% of its samples (5.0% in Belle Sherman), by up to 42
