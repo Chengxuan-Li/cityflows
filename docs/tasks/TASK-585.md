@@ -116,3 +116,9 @@ so a house's ridge falls mid-ramp. Extra files: `src/render3d/lidar-worker.ts`, 
 `src/ui/lighting-store.ts` (the view's store), `src/ui/debug-frame.ts` (wiring and readout),
 `src/ui/app.css`, `playwright.config.ts` (the e2e in the light tier), `tests/render3d/las-file.ts` (a LAS
 writer for the tests), `tests/e2e/T585-lidar-view.spec.ts`, `bench/lidar/view.ts`.
+
+**Checks.** `npm run check` passes (499 test files, 3,754 tests passed, 5 skipped); `test:city` 115 files, 589
+passed; `test:traffic:light` 5 passed and 1 expected fail; `test:e2e:light` 207 passed, 4 failed, T585
+passed. The four fail on the branch's base (1445cc63) as well, run alone on the same machine: `qa-framing`
+"Freiburg above the phone sheet in 3D" (timeout), T62 Munich rail and T64 moving-train frame budgets (388 ms
+against 357 ms allowed), and `gate1-save` (flaky: 2 of 3 passed on the branch, 3 of 4 on the base).
