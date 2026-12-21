@@ -4,6 +4,7 @@ import type { Vec2 } from '../geo/vec2';
 import { mapPalettes } from '../render/style';
 import type { City, ContextFeature } from '../schema';
 import { createHash } from 'node:crypto';
+import { worksSize } from './waterworks';
 import { createTerrain } from './terrain';
 import { buildWater, terrainWater, waterLevelAt } from './water';
 import { leastDrop, barriersOf, signedDistance, worksBuildings } from './water-barriers';
@@ -59,7 +60,7 @@ describe('weirs, dams and lock gates on flat ground', () => {
     expect(waterLevelAt(water.levels, 150, 20)).toBe(level);
     const crest = positions(part(water, 'works concrete')!.geometry);
     expect(Math.max(...crest.map((v) => v.h))).toBeCloseTo(level + 0.04, 5);
-    expect(Math.min(...crest.map((v) => v.h))).toBeCloseTo(level - 0.6, 5);
+    expect(Math.min(...crest.map((v) => v.h))).toBeCloseTo(level - worksSize.BED_M, 5);
     // Lengthened into both banks, upstream of the line (the river runs east).
     const ys = crest.map((v) => v.y);
     expect(Math.min(...ys)).toBeLessThan(0);
@@ -111,7 +112,7 @@ describe('weirs, dams and lock gates on flat ground', () => {
     const level = waterLevelAt(water.levels, 50, 20)!;
     const slab = positions(part(water, 'works gates')!.geometry).map((v) => v.h);
     expect(Math.max(...slab)).toBeCloseTo(0.2, 5);
-    expect(Math.min(...slab)).toBeCloseTo(level - 0.6, 5);
+    expect(Math.min(...slab)).toBeCloseTo(level - worksSize.BED_M, 5);
     const dam = [
       river('reservoir'),
       line(
@@ -200,7 +201,7 @@ describe('the level step at a barrier on terrain', () => {
     // The crest 4 cm over the upper water, from below the lower.
     const crest = positions(part(water, 'works concrete')!.geometry).map((v) => v.h);
     expect(Math.max(...crest)).toBeCloseTo(fall!.top + 0.04, 2);
-    expect(Math.min(...crest)).toBeCloseTo(fall!.foot - 0.6, 2);
+    expect(Math.min(...crest)).toBeCloseTo(fall!.foot - worksSize.BED_M, 2);
   });
 
   test('a weir where the ground shows no step drops by its height, the water staying low', () => {
@@ -290,7 +291,7 @@ describe('the level step at a barrier on terrain', () => {
     // The gate stands above both pools.
     const gate = positions(part(water, 'works gates')!.geometry).map((v) => v.h);
     expect(Math.max(...gate)).toBeGreaterThan(fall!.top);
-    expect(Math.min(...gate)).toBeCloseTo(fall!.foot - 0.6, 2);
+    expect(Math.min(...gate)).toBeCloseTo(fall!.foot - worksSize.BED_M, 2);
   });
 
   test('a dam across a stream cuts it in two bodies on one course, with no white water', () => {
