@@ -1,0 +1,27 @@
+{
+  "dataset": "NY_FingerLakes_1_2020",
+  "crs": "EPSG:32618 (WGS 84 / UTM 18N), metres; heights NAVD88 metres",
+  "note": "TASK-580 test areas, xmin ymin xmax ymax. Each is fetched with a margin (fetch_ept.py --pad) for classification context.",
+  "areas": {
+    "downtown": {
+      "box": [375800, 4699600, 376100, 4699900],
+      "role": "development",
+      "about": "Downtown Ithaca west of the Commons; Gheospatial's README area A (held-out roof error median 0.051 m)"
+    },
+    "cascadilla": {
+      "box": [377100, 4699870, 377400, 4700170],
+      "role": "development",
+      "about": "Cascadilla Gorge and Collegetown: dense canopy, steep ground, roofs under trees; Gheospatial's area B (median 0.072 m, P90 1.215 m)"
+    },
+    "artsquad": {
+      "box": [377710, 4700530, 378010, 4700830],
+      "role": "development",
+      "about": "Cornell's Arts Quad: large, complex roofs"
+    },
+    "fallcreek": {
+      "box": [376630, 4700680, 376930, 4700980],
+      "role": "held-out",
+      "about": "Fall Creek: houses and street trees; scored once, at the end, with the frozen settings"
+    }
+  }
+}
