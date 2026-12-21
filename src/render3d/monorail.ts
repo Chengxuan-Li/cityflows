@@ -9,9 +9,11 @@ import {
   ShapeUtils,
   Vector2,
 } from 'three';
+import { areaD, FillRule, unionD } from 'clipper2-ts';
 import {
   distance,
   nearestOnPolyline,
+  pointInPolygon,
   polylineCrossings,
   preparePolygon,
   segmentDistance,
@@ -67,10 +69,13 @@ export const guideway = {
   pierM: 1.4,
   capM: 1,
   capLengthM: 2.6,
-  /** Two decks whose running surfaces are this close in height meet at a switch: the later is
-   * dropped a little under the first and loses its upstands there. */
-  switchM: 1.5,
-  switchDropM: 0.05,
+  /** Decks that lie over each other with running surfaces this close in height are one deck there
+   * (a switch, a crossover, a yard's fan, two ways' shared end). */
+  junctionM: 0.3,
+  /** A later line's guide rail starts where its centre line is this far off the earlier one's. */
+  guideJoinM: 0.3,
+  /** A later line's girder ends this much higher where it runs under an earlier one's deck. */
+  girderLiftM: 0.1,
   colours: { concrete: 0xc8c5bb, pier: 0x95a29c, guide: 0x6b6f6c },
 };
 
@@ -84,8 +89,12 @@ export interface GuidewaySample {
   z: number;
   /** Inside a building that reaches the deck: not drawn, no pier. */
   hidden: boolean;
-  /** Over another deck at a switch: no upstands. */
-  merged: boolean;
+  /** Over another deck at one height: part of a junction's one deck (`markJunctions`). */
+  junction: boolean;
+  /** Over the deck of a line earlier in rank: that line's piers carry it; and, on its centre
+   * line, its guide rail is the earlier one's. */
+  later: boolean;
+  onEarlier: boolean;
 }
 
 export interface GuidewayProfile {
@@ -354,47 +363,58 @@ export function monorailProfiles(
         const t = Math.min(1, Math.max(0, (h - g.groundM) / (undersideM + g.lowM)));
         const z = ground[i]! + t * (sum / (b - a) - ground[i]!) + h;
         const hidden = inBuilding(p, z - ground[i]!);
-        return { p, s, ground: ground[i]!, z, hidden, merged: false };
+        return {
+          p,
+          s,
+          ground: ground[i]!,
+          z,
+          hidden,
+          junction: false,
+          later: false,
+          onEarlier: false,
+        };
       }),
     };
   });
-  markSwitches(profiles);
+  markJunctions(profiles);
   return profiles;
 }
 
-/** Where a later line's deck lies over an earlier one's (a crossover leaving a track, a yard's
- * fan), it is the switch: the later line drops `switchDropM` under the first and has no upstands
- * there. Lines in service (yard, crossover, siding) are later than running lines. */
-function markSwitches(profiles: GuidewayProfile[]) {
+/** Where two lines' decks lie over each other at one height (a switch, a crossover, a yard's fan,
+ * two ways' shared end) the samples are `junction`: the deck there is one surface (`buildMonorail`).
+ * Running lines rank before lines in service, then the longer first; a line is `later` where it
+ * lies over the deck of one earlier in rank. */
+function markJunctions(profiles: GuidewayProfile[]) {
   const g = guideway;
-  const order = profiles
-    .map((profile, i) => ({ profile, i }))
-    .sort((a, b) => Number(!!a.profile.line.sub) - Number(!!b.profile.line.sub) || a.i - b.i)
-    .map(({ profile }) => profile);
-  const index = new Flatbush(Math.max(1, order.length));
-  for (const p of order) index.add(...boxOf(p.line.line, g.deckWidthM));
-  if (!order.length) index.add(0, 0, 0, 0);
+  const rank = new Map(
+    profiles
+      .map((profile, i) => ({ profile, i }))
+      .sort(
+        (a, b) =>
+          Number(!!a.profile.line.sub) - Number(!!b.profile.line.sub) ||
+          b.profile.samples.at(-1)!.s - a.profile.samples.at(-1)!.s ||
+          a.i - b.i,
+      )
+      .map(({ profile }, r) => [profile, r]),
+  );
+  const index = new Flatbush(Math.max(1, profiles.length));
+  for (const p of profiles) index.add(...boxOf(p.line.line, g.deckWidthM));
+  if (!profiles.length) index.add(0, 0, 0, 0);
   index.finish();
-  order.forEach((profile, k) => {
-    let merged = false;
-    for (const sample of profile.samples) {
+  for (const profile of profiles)
+    for (const sample of profile.samples)
       for (const j of index.search(sample.p.x, sample.p.y, sample.p.x, sample.p.y)) {
-        if (j >= k) continue;
-        const other = order[j]!;
+        const other = profiles[j];
+        if (!other || other === profile || other.samples.length < 2) continue;
         const near = nearestOnPolyline(other.line.line, sample.p);
-        const length = other.samples.at(-1)!.s;
-        if (near.away >= (profile.widthM + other.widthM) / 2 || near.along < 1) continue;
-        if (near.along > length - 1) continue;
-        const i = Math.min(
-          other.samples.length - 1,
-          other.samples.findIndex((q) => q.s >= near.along),
-        );
-        if (Math.abs(other.samples[i]!.z - sample.z) > g.switchM) continue;
-        sample.merged = merged = true;
+        if (near.away >= (profile.widthM + other.widthM) / 2) continue;
+        if (Math.abs(poseAt(other.samples, near.along).z - sample.z) > g.junctionM) continue;
+        sample.junction = true;
+        if (rank.get(other)! < rank.get(profile)!) {
+          sample.later = true;
+          if (near.away < g.guideJoinM) sample.onEarlier = true;
+        }
       }
-    }
-    if (merged) for (const sample of profile.samples) sample.z -= g.switchDropM;
-  });
 }
 
 export interface GuidewayPier {
@@ -455,6 +475,8 @@ export function monorailPiers(
     under: number;
     dir: Vec2;
     line: number;
+    /** Under a junction's deck. */
+    junction: boolean;
   }
   const candidates: Candidate[] = [];
   profiles.forEach((profile, k) => {
@@ -483,8 +505,16 @@ export function monorailPiers(
           const s = target + slide;
           if (s < from || s > to) continue;
           const at = poseAt(samples, s);
+          // Under a junction an earlier line's piers carry the deck.
+          if (samples[at.i - 1]!.later && samples[at.i]!.later) break;
           if (!clear(at.p)) continue;
-          candidates.push({ p: at.p, under: at.z - undersideM, dir: at.dir, line: k });
+          candidates.push({
+            p: at.p,
+            under: at.z - undersideM,
+            dir: at.dir,
+            line: k,
+            junction: samples[at.i - 1]!.junction || samples[at.i]!.junction,
+          });
           break;
         }
       }
@@ -497,6 +527,14 @@ export function monorailPiers(
   index.finish();
   const used = new Set<number>();
   const piers: GuidewayPier[] = [];
+  /** Under a junction's deck one column within `pierMergeM`: the candidates there round a placed
+   * pier are left out. */
+  const place = (pier: GuidewayPier) => {
+    piers.push(pier);
+    const m = g.pierMergeM;
+    for (const j of index.search(pier.p.x - m, pier.p.y - m, pier.p.x + m, pier.p.y + m))
+      if (candidates[j]?.junction && distance(candidates[j].p, pier.p) < m) used.add(j);
+  };
   const across = (c: Candidate, half: number): [Vec2, Vec2] => [
     { x: c.p.x - c.dir.y * half, y: c.p.y + c.dir.x * half },
     { x: c.p.x + c.dir.y * half, y: c.p.y - c.dir.x * half },
@@ -520,7 +558,7 @@ export function monorailPiers(
       })
       .sort((a, b) => distance(candidates[a]!.p, c.p) - distance(candidates[b]!.p, c.p))[0];
     if (partner === undefined) {
-      piers.push({
+      place({
         p: c.p,
         base: heights.foundationAt(c.p.x, c.p.y),
         top: c.under,
@@ -535,7 +573,7 @@ export function monorailPiers(
     const gap = distance(o.p, c.p);
     const u = { x: (o.p.x - c.p.x) / gap, y: (o.p.y - c.p.y) / gap };
     const half = gap / 2 + g.capLengthM / 2;
-    piers.push({
+    place({
       p,
       base: heights.foundationAt(p.x, p.y),
       top: Math.min(o.under, c.under),
@@ -558,6 +596,7 @@ function poseAt(samples: readonly GuidewaySample[], s: number) {
   const t = b.s > a.s ? Math.min(1, Math.max(0, (s - a.s) / (b.s - a.s))) : 0;
   const length = distance(a.p, b.p) || 1;
   return {
+    i,
     p: { x: a.p.x + (b.p.x - a.p.x) * t, y: a.p.y + (b.p.y - a.p.y) * t },
     z: a.z + (b.z - a.z) * t,
     dir: { x: (b.p.x - a.p.x) / length, y: (b.p.y - a.p.y) / length },
@@ -569,6 +608,23 @@ class Solid {
   readonly positions = new Floats();
   quad(a: number[], b: number[], c: number[], d: number[]) {
     this.positions.push(...a, ...b, ...c, ...a, ...c, ...d);
+  }
+  /** A triangle wound so that its face looks along `dir` (lighting and shadows take the side
+   * from the winding). */
+  facing(dir: number[], a: number[], b: number[], c: number[]) {
+    const u = [b[0]! - a[0]!, b[1]! - a[1]!, b[2]! - a[2]!],
+      v = [c[0]! - a[0]!, c[1]! - a[1]!, c[2]! - a[2]!];
+    const n = [
+      u[1]! * v[2]! - u[2]! * v[1]!,
+      u[2]! * v[0]! - u[0]! * v[2]!,
+      u[0]! * v[1]! - u[1]! * v[0]!,
+    ];
+    const dot = n[0]! * dir[0]! + n[1]! * dir[1]! + n[2]! * dir[2]!;
+    this.positions.push(...a, ...(dot < 0 ? c : b), ...(dot < 0 ? b : c));
+  }
+  quadFacing(dir: number[], a: number[], b: number[], c: number[], d: number[]) {
+    this.facing(dir, a, b, c);
+    this.facing(dir, a, c, d);
   }
   /** A flat polygon, its corners in 3D and in its own plane. */
   polygon(points: number[][], plane: [number, number][]) {
@@ -587,40 +643,45 @@ class Solid {
 }
 
 /**
- * The cross-section at a sample, as (across, up from the running surface) pairs around the
- * outline: the upstands and the running surface between them, the slab and the girder under it.
- * Where there is less than `lowM` under the girder (ramps, at grade) the slab's sides go down into
- * the ground and the girder folds into them; the outline keeps its 12 corners so that the two
- * shapes join.
+ * The slab's outline at a sample, as (across, up from the running surface) pairs: the upstands
+ * and the running surface between them, the slab's sides and its underside. Where there is less
+ * than `lowM` under the girder (ramps, at grade) the sides go down into the ground.
  */
-function section(sample: GuidewaySample, widthM: number): [number, number][] {
+function slabSection(sample: GuidewaySample, widthM: number): [number, number][] {
   const g = guideway;
   const w = widthM / 2,
-    inner = w - g.wallWidthM,
-    girder = g.girderWidthM / 2;
-  const wall = sample.merged ? 0 : g.wallM;
-  const bottom = sample.ground - 0.3 - sample.z;
-  const low = sample.z - undersideM - sample.ground < g.lowM;
-  const top: [number, number][] = [
-    [-w, wall],
-    [-inner, wall],
+    inner = w - g.wallWidthM;
+  const bottom = low(sample) ? sample.ground - 0.3 - sample.z : -g.slabM;
+  return [
+    [-w, g.wallM],
+    [-inner, g.wallM],
     [-inner, 0],
     [inner, 0],
-    [inner, wall],
-    [w, wall],
+    [inner, g.wallM],
+    [w, g.wallM],
+    [w, bottom],
+    [-w, bottom],
   ];
-  return low
-    ? [...top, [w, bottom], [w, bottom], [w, bottom], [-w, bottom], [-w, bottom], [-w, bottom]]
-    : [
-        ...top,
-        [w, -g.slabM],
-        [girder, -g.slabM],
-        [girder, -undersideM],
-        [-girder, -undersideM],
-        [-girder, -g.slabM],
-        [-w, -g.slabM],
-      ];
 }
+
+/** The girder's sides and underside under the slab; folded flat into the slab on a low deck, and
+ * `girderLiftM` higher where a later line runs under an earlier one's deck. */
+function girderSection(sample: GuidewaySample): [number, number][] {
+  const g = guideway;
+  const half = g.girderWidthM / 2;
+  const bottom = low(sample)
+    ? -g.slabM
+    : -undersideM + (sample.later && sample.junction ? g.girderLiftM : 0);
+  return [
+    [half, -g.slabM],
+    [half, bottom],
+    [-half, bottom],
+    [-half, -g.slabM],
+  ];
+}
+
+/** Less than `lowM` under the girder: the deck stands on walls to the ground. */
+const low = (q: { z: number; ground: number }) => q.z - undersideM - q.ground < guideway.lowM;
 
 /** The guide rail's section: its sides and top. */
 const guideRail: [number, number][] = [
@@ -637,15 +698,26 @@ export interface MonorailCounts {
   elevatedM: number;
   /** Deck length left out inside buildings. */
   hiddenM: number;
+  /** Junction decks: one surface where decks meet or lie over each other. */
+  junctions: number;
   piers: number;
   sharedPiers: number;
   /** The steepest drawn grade. */
   maxGrade: number;
 }
 
+/** A piece of a line's deck in a junction: the segment's plan quad and its centre line. */
+interface JunctionPiece {
+  quad: Vec2[];
+  a: GuidewaySample;
+  b: GuidewaySample;
+}
+
 /**
- * The guideways (`monorail` context lines): the deck's cross-section swept along each profile,
- * a guide rail on it, closed at the ends of each drawn run, and the piers with their caps. A
+ * The guideways (`monorail` context lines): the slab with its upstands, the girder and the guide
+ * rail swept along each profile and closed at the ends of each drawn run, and the piers with their
+ * caps. Where decks meet (`markJunctions`) the slab is one surface over the union of their plans:
+ * its upstands run along the union's outer edges only, and each line's guide rail runs on it. A
  * function of the city in a box, its heights and the rail's, so a tile can build its own.
  * Undefined where the city has no monorail line.
  */
@@ -668,10 +740,14 @@ export function buildMonorail(
     deckM: 0,
     elevatedM: 0,
     hiddenM: 0,
+    junctions: 0,
     piers: piers.length,
     sharedPiers: piers.filter((p) => p.shared).length,
     maxGrade: 0,
   };
+  const pieces: JunctionPiece[] = [];
+  /** Where a junction's deck meets a swept one: the swept slab's end across the deck. */
+  const cuts: [Vec2, Vec2][] = [];
   for (const profile of profiles) {
     const samples = profile.samples;
     // The left of the deck at each sample: the mitre of its two segments' normals.
@@ -696,46 +772,68 @@ export function buildMonorail(
         n = normals[i]!;
       return [q.p.x + n.x * u, q.z + v, q.p.y + n.y * u];
     };
-    const sections = samples.map((q) => section(q, profile.widthM));
-    const cap = (i: number, outline: [number, number][]) =>
-      concrete.polygon(
-        outline.map((c) => point(i, c)),
-        outline,
-      );
-    for (let i = 1; i < samples.length; i++) {
-      const a = samples[i - 1]!,
-        b = samples[i]!;
-      const length = b.s - a.s;
-      // A deck runs on to the first sample inside a building, so it meets the facade.
-      if (a.hidden && b.hidden) {
-        counts.hiddenM += length;
-        continue;
-      }
-      counts.deckM += length;
-      if (a.z - undersideM - a.ground >= g.lowM) counts.elevatedM += length;
-      if (length > 0.5) counts.maxGrade = Math.max(counts.maxGrade, Math.abs(b.z - a.z) / length);
-      const [sa, sb] = [sections[i - 1]!, sections[i]!];
-      for (let k = 0; k < sa.length; k++) {
+    const plan = (i: number, u: number) => {
+      const q = samples[i]!.p,
+        n = normals[i]!;
+      return { x: q.x + n.x * u, y: q.y + n.y * u };
+    };
+    const w = profile.widthM / 2;
+    const slabs = samples.map((q) => slabSection(q, profile.widthM));
+    const girders = samples.map(girderSection);
+    const sweep = (
+      solid: Solid,
+      i: number,
+      outline: (i: number) => [number, number][],
+      close: boolean,
+    ) => {
+      const [sa, sb] = [outline(i - 1), outline(i)];
+      for (let k = 0; k < (close ? sa.length : sa.length - 1); k++) {
         const k2 = (k + 1) % sa.length;
-        concrete.quad(
+        solid.quad(
           point(i - 1, sa[k]!),
           point(i, sb[k]!),
           point(i, sb[k2]!),
           point(i - 1, sa[k2]!),
         );
       }
-      for (let k = 0; k < guideRail.length - 1; k++)
-        guide.quad(
-          point(i - 1, guideRail[k]!),
-          point(i, guideRail[k]!),
-          point(i, guideRail[k + 1]!),
-          point(i - 1, guideRail[k + 1]!),
-        );
+    };
+    const cap = (i: number, outline: [number, number][]) =>
+      concrete.polygon(
+        outline.map((c) => point(i, c)),
+        outline,
+      );
+    // A deck runs on to the first sample inside a building, so it meets the facade.
+    const drawn = (i: number) =>
+      i >= 1 && i < samples.length && !(samples[i - 1]!.hidden && samples[i]!.hidden);
+    const joined = (i: number) => drawn(i) && (samples[i - 1]!.junction || samples[i]!.junction);
+    for (let i = 1; i < samples.length; i++) {
+      const a = samples[i - 1]!,
+        b = samples[i]!;
+      const length = b.s - a.s;
+      if (!drawn(i)) {
+        counts.hiddenM += length;
+        continue;
+      }
+      counts.deckM += length;
+      if (!low(a)) counts.elevatedM += length;
+      if (length > 0.5) counts.maxGrade = Math.max(counts.maxGrade, Math.abs(b.z - a.z) / length);
+      sweep(concrete, i, (k) => girders[k]!, false);
+      if (!(a.onEarlier && b.onEarlier)) sweep(guide, i, () => guideRail, false);
       // The ends of each drawn run.
-      if (i === 1 || (a.hidden && samples[i - 2]!.hidden)) cap(i - 1, sa);
-      if (i === samples.length - 1 || (b.hidden && samples[i + 1]!.hidden)) cap(i, sb);
+      if (!drawn(i - 1)) cap(i - 1, girders[i - 1]!);
+      if (!drawn(i + 1)) cap(i, girders[i]!);
+      if (joined(i)) {
+        pieces.push({ quad: [plan(i - 1, -w), plan(i - 1, w), plan(i, w), plan(i, -w)], a, b });
+        if (drawn(i - 1) && !joined(i - 1)) cuts.push([plan(i - 1, -w), plan(i - 1, w)]);
+        if (drawn(i + 1) && !joined(i + 1)) cuts.push([plan(i, -w), plan(i, w)]);
+        continue;
+      }
+      sweep(concrete, i, (k) => slabs[k]!, true);
+      if (!drawn(i - 1)) cap(i - 1, slabs[i - 1]!);
+      if (!drawn(i + 1)) cap(i, slabs[i]!);
     }
   }
+  counts.junctions = junctionDecks(pieces, cuts, concrete, heights);
   for (const pier of piers) {
     const capTop = pier.top,
       capBottom = pier.top - g.capM;
@@ -791,4 +889,140 @@ export function buildMonorail(
   for (const key of ['deckM', 'elevatedM', 'hiddenM', 'maxGrade'] as const)
     counts[key] = Math.round(counts[key] * 1000) / 1000;
   return { group, counts, profiles, piers };
+}
+
+/**
+ * The junctions' decks: the union of the pieces' plans, its top at the nearest piece's running
+ * surface, its underside a slab below; the slab's sides and the upstands along the union's edges,
+ * except where it meets a swept deck (`cuts`). Returns the number of junction decks.
+ */
+function junctionDecks(
+  pieces: readonly JunctionPiece[],
+  cuts: readonly [Vec2, Vec2][],
+  solid: Solid,
+  heights: Heights,
+) {
+  if (!pieces.length) return 0;
+  const g = guideway;
+  const rings = unionD(
+    pieces.map(({ quad }) => (areaD(quad) < 0 ? [...quad].reverse() : quad)),
+    FillRule.NonZero,
+  ).filter((ring) => ring.length >= 3);
+  const index = new Flatbush(pieces.length);
+  for (const { quad } of pieces) index.add(...boxOf(quad, 0.05));
+  index.finish();
+  /** The running surface at `p`: the nearest piece's centre line's. */
+  const top = (p: Vec2) => {
+    let best = Infinity,
+      z = 0;
+    for (const i of index.search(p.x, p.y, p.x, p.y)) {
+      const { a, b } = pieces[i]!;
+      const dx = b.p.x - a.p.x,
+        dy = b.p.y - a.p.y;
+      const length2 = dx * dx + dy * dy || 1;
+      const t = Math.min(1, Math.max(0, ((p.x - a.p.x) * dx + (p.y - a.p.y) * dy) / length2));
+      const away = Math.hypot(a.p.x + dx * t - p.x, a.p.y + dy * t - p.y);
+      if (away < best) [best, z] = [away, a.z + (b.z - a.z) * t];
+    }
+    return z;
+  };
+  const cutIndex = new Flatbush(Math.max(1, cuts.length));
+  for (const cut of cuts) cutIndex.add(...boxOf(cut, 0.05));
+  if (!cuts.length) cutIndex.add(0, 0, 0, 0);
+  cutIndex.finish();
+  const onCut = (p: Vec2) =>
+    cutIndex
+      .search(p.x, p.y, p.x, p.y)
+      .some((i) => cuts[i] && segmentDistance(p, cuts[i][0], cuts[i][1]) < 0.05);
+  /** Inside the deck: within an odd number of the union's rings. */
+  const inDeck = (p: Vec2) =>
+    rings.filter((ring) => pointInPolygon(p, closed(ring))).length % 2 === 1;
+
+  // Each outer ring with the holes inside it, triangulated, at the top and a slab below.
+  const outers = rings.filter((ring) => areaD(ring) > 0);
+  const holes = rings.filter((ring) => areaD(ring) < 0);
+  for (const outer of outers) {
+    const inner = holes.filter((hole) => pointInPolygon(hole[0]!, closed(outer)));
+    const all = [outer, ...inner].flat();
+    const z = all.map(top);
+    for (const [a, b, c] of ShapeUtils.triangulateShape(
+      outer.map((p) => new Vector2(p.x, p.y)),
+      inner.map((hole) => hole.map((p) => new Vector2(p.x, p.y))),
+    ))
+      for (const [drop, dir] of [
+        [0, [0, 1, 0]],
+        [g.slabM, [0, -1, 0]],
+      ] as const) {
+        const [pa, pb, pc] = [a!, b!, c!].map((k) => [all[k]!.x, z[k]! - drop, all[k]!.y]);
+        solid.facing(dir as unknown as number[], pa!, pb!, pc!);
+      }
+  }
+  // The sides and upstands along every edge but the cuts, in chains of edges.
+  for (const ring of rings) {
+    const n = ring.length;
+    const cut = ring.map((p, k) => onCut(p) && onCut(ring[(k + 1) % n]!));
+    const start = cut.indexOf(true);
+    const chains: Vec2[][] = [];
+    if (start < 0) chains.push([...ring, ring[0]!]);
+    else
+      for (let k = 1, chain: Vec2[] = []; k <= n; k++) {
+        const e = (start + k) % n;
+        if (cut[e]) {
+          if (chain.length) chains.push([...chain, ring[e]!]);
+          chain = [];
+        } else chain.push(ring[e]!);
+      }
+    for (const chain of chains) {
+      const z = chain.map(top);
+      // The upstand's inner edge: the chain moved `wallWidthM` into the deck, mitred.
+      const closedChain = chain.length > 2 && chain[0] === chain.at(-1);
+      const normal = (p: Vec2, q: Vec2) => {
+        const length = distance(p, q) || 1;
+        return { x: -(q.y - p.y) / length, y: (q.x - p.x) / length };
+      };
+      const first = normal(chain[0]!, chain[1]!);
+      const mid = { x: (chain[0]!.x + chain[1]!.x) / 2, y: (chain[0]!.y + chain[1]!.y) / 2 };
+      const side = inDeck({ x: mid.x + first.x * 0.05, y: mid.y + first.y * 0.05 }) ? 1 : -1;
+      const inner = chain.map((p, k) => {
+        const before = k > 0 ? chain[k - 1]! : closedChain ? chain.at(-2)! : undefined;
+        const after = k < chain.length - 1 ? chain[k + 1]! : closedChain ? chain[1]! : undefined;
+        const n1 = before ? normal(before, p) : normal(p, after!);
+        const n2 = after ? normal(p, after) : n1;
+        const m = { x: n1.x + n2.x, y: n1.y + n2.y };
+        const length = Math.hypot(m.x, m.y) || 1;
+        const scale =
+          (side * g.wallWidthM) / Math.max(0.5, (m.x * n1.x + m.y * n1.y) / length) / length;
+        return { x: p.x + m.x * scale, y: p.y + m.y * scale };
+      });
+      for (let k = 1; k < chain.length; k++) {
+        const [p, q] = [chain[k - 1]!, chain[k]!];
+        const [pi, qi] = [inner[k - 1]!, inner[k]!];
+        const [zp, zq] = [z[k - 1]!, z[k]!];
+        const foot = (r: Vec2, zr: number) => {
+          const ground = heights.terrain.groundAt(r.x, r.y);
+          return low({ z: zr, ground }) ? ground - 0.3 : zr - g.slabM;
+        };
+        const at = (r: Vec2, y: number) => [r.x, y, r.y];
+        // Out of the deck: from the upstand's inner edge to its outer one.
+        const out = [p.x + q.x - pi.x - qi.x, 0, p.y + q.y - pi.y - qi.y];
+        const into = out.map((c) => -c);
+        solid.quadFacing(
+          out,
+          at(p, foot(p, zp)),
+          at(q, foot(q, zq)),
+          at(q, zq + g.wallM),
+          at(p, zp + g.wallM),
+        );
+        solid.quadFacing(
+          [0, 1, 0],
+          at(p, zp + g.wallM),
+          at(q, zq + g.wallM),
+          at(qi, zq + g.wallM),
+          at(pi, zp + g.wallM),
+        );
+        solid.quadFacing(into, at(pi, zp + g.wallM), at(qi, zq + g.wallM), at(qi, zq), at(pi, zp));
+      }
+    }
+  }
+  return outers.length;
 }

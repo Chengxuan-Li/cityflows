@@ -153,3 +153,49 @@ test('the guideway mesh stands 12 m up with its upstands; none drawn inside a bu
   built.city.context = { features: [terminal] };
   expect(buildMonorail(built.compiled, built.city, built.heights)).toBeUndefined();
 });
+
+test('a crossover between parallel decks: one deck surface, upstands on its outer edges only', () => {
+  const crossover: Vec2[] = [
+    { x: 100, y: 0 },
+    { x: 140, y: 4.5 },
+  ];
+  const built = guideways([
+    { line: straight(0, 300), bridge: true, layer: 2 },
+    { line: straight(0, 300, 4.5), bridge: true, layer: 2 },
+    { line: crossover, bridge: true, layer: 2, sub: 'crossover' },
+  ]);
+  const result = buildMonorail(built.compiled, built.city, built.heights)!;
+  expect(result.counts.junctions).toBe(1);
+  const [deck, guide] = result.group.children as Mesh[];
+  /** The triangles of `mesh` level at height `y` that hold the plan point `p`. */
+  const over = (mesh: Mesh, y: number, p: Vec2) => {
+    const a = mesh.geometry.getAttribute('position');
+    let n = 0;
+    for (let i = 0; i < a.count; i += 3) {
+      const t = [0, 1, 2].map((k) => ({ x: a.getX(i + k), y: a.getZ(i + k), h: a.getY(i + k) }));
+      if (t.some((v) => Math.abs(v.h - y) > 1e-3)) continue;
+      const [u, v, w] = [t[0]!, t[1]!, t[2]!];
+      const d = (p1: Vec2, p2: Vec2) => (p.x - p2.x) * (p1.y - p2.y) - (p1.x - p2.x) * (p.y - p2.y);
+      const [d1, d2, d3] = [d(u, v), d(v, w), d(w, u)];
+      const area = Math.abs(d(u, v) + d(v, w) + d(w, u));
+      if (area < 1e-9) continue;
+      if ((d1 >= 0 && d2 >= 0 && d3 >= 0) || (d1 <= 0 && d2 <= 0 && d3 <= 0)) n++;
+    }
+    return n;
+  };
+  const centres: Vec2[] = [];
+  for (let x = 2.5; x < 300; x += 5) centres.push({ x, y: 0.1 }, { x, y: 4.4 });
+  for (let t = 0.05; t < 1; t += 0.1) centres.push({ x: 100 + 40 * t, y: 4.5 * t });
+  for (const p of centres) {
+    // The running surface once (no doubled slab), and no upstand across it.
+    expect(over(deck!, 12, p), `deck at ${p.x}, ${p.y}`).toBe(1);
+    expect(over(deck!, 12 + g.wallM, p), `upstand at ${p.x}, ${p.y}`).toBe(0);
+  }
+  // The crossover's own guide rail once it has left the track's.
+  expect(over(guide!, 12 + g.guideM, { x: 120, y: 2.25 })).toBeGreaterThan(0);
+  // One column for each place: none within the merging distance of another.
+  const piers = result.piers;
+  for (const [i, p] of piers.entries())
+    for (const q of piers.slice(i + 1))
+      expect(Math.hypot(p.p.x - q.p.x, p.p.y - q.p.y)).toBeGreaterThanOrEqual(g.pierMergeM);
+});
