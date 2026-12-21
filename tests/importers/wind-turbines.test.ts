@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
 import { importContext } from '../../src/importers/osm/context';
 import type { OsmData, OsmTags } from '../../src/importers/osm/parse';
-import { ratedKw, turbineSize } from '../../src/importers/osm/turbines';
+import { metres, ratedKw, turbineSize } from '../../src/importers/osm/turbines';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { defaultScenario } from '../../src/fixtures/scenarios';
 import { scenarioSchema } from '../../src/schema';
@@ -43,9 +43,11 @@ test('wind turbine sizes: tagged, tip height, hub height, estimated, typical', (
     hubM: 199.5,
     rotorM: 115.8,
   });
+  // A tagged hub without a power: the rotor by the hub's height in the table.
+  expect(size({ 'height:hub': '105' })).toEqual({ hubM: 105, rotorM: 82 });
   // Out of range, or a blade into the ground: the estimate.
   expect(size({ 'height:hub': '400', 'rotor:diameter': '2' })).toEqual({ hubM: 135, rotorM: 115 });
-  expect(size({ 'height:hub': '60', 'rotor:diameter': '160' })).toEqual({ hubM: 60, rotorM: 110 });
+  expect(size({ 'height:hub': '60', 'rotor:diameter': '160' })).toEqual({ hubM: 60, rotorM: 41.2 });
 });
 
 test('rated power parses W, kW, MW and bare numbers', () => {
@@ -55,8 +57,16 @@ test('rated power parses W, kW, MW and bare numbers', () => {
   expect(ratedKw('2300000 W')).toBe(2300);
   expect(ratedKw('800')).toBe(800);
   expect(ratedKw('2300000')).toBe(2300);
+  expect(ratedKw('3')).toBe(3000);
+  // Junk: a list, thousands separators.
+  expect(ratedKw('3 MW;3 MW')).toBe(3000);
+  expect(ratedKw('2.300 kW')).toBe(2300);
+  expect(ratedKw('3,050 kW')).toBe(3050);
+  expect(ratedKw('2,3 kW')).toBe(2.3);
   expect(ratedKw('yes')).toBeUndefined();
   expect(ratedKw(undefined)).toBeUndefined();
+  expect(metres('380 ft')).toBeCloseTo(115.824);
+  expect(metres('yes')).toBeUndefined();
 });
 
 test('wind turbines import as points from nodes and outlines', () => {

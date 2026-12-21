@@ -688,14 +688,14 @@ export class Scene3D {
         )
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
-    const turbines = new Turbines3D(renderedSource.context?.features ?? [], (x, y) =>
-      terrain.groundAt(x, y),
-    );
-    this.turbines = turbines.sites.length ? turbines : undefined;
+    const contextFeatures = renderedSource.context?.features ?? [];
+    this.turbines = contextFeatures.some((f) => f.class === 'wind_turbine')
+      ? new Turbines3D(contextFeatures, (x, y) => terrain.groundAt(x, y))
+      : undefined;
     if (this.turbines) {
       this.turbines.setWind(this.weather);
       this.content.add(this.turbines.group);
-    } else turbines.dispose();
+    }
     this.canvas.dataset.turbines = this.turbines ? JSON.stringify(this.turbines.counts()) : '';
     yield cityParts[4]!;
     this.content.add(this.rail.group);
@@ -2822,7 +2822,11 @@ export class Scene3D {
     ]
       .map((n) => n.toFixed(4))
       .join(',')
-      .concat(this.lightKey, this.styles.style, this.turbines?.shadowKey(target, extent) ?? '');
+      .concat(
+        this.lightKey,
+        this.styles.style,
+        this.turbines?.shadowKey(target, extent, this.sun.shadow.mapSize.x) ?? '',
+      );
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;

@@ -1,6 +1,6 @@
 import { Graphics } from 'pixi.js';
 import { Matrix4, PerspectiveCamera, Vector3 } from 'three';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test, vi } from 'vitest';
 import { drawTurbines, towerBaseM } from '../../src/render/layers/turbines';
 import { mapPalettes } from '../../src/render/style';
 import type { ContextFeature } from '../../src/schema';
@@ -18,6 +18,15 @@ const turbine = (x: number, y: number, hubM: number, rotorM: number): ContextFea
 const features = [turbine(0, 0, 166, 160), turbine(500, 0, 140, 112), turbine(0, 500, 65, 44)];
 const flat = () => 10;
 const slope = (x: number) => 100 + 0.2 * x;
+
+/** A camera at `x`, `z` (150 m up) looking at the hub at the origin, or toward `lookX`. */
+function view(x: number, z: number, lookX = 0) {
+  const camera = new PerspectiveCamera(45, 1, 1, 30_000);
+  camera.position.set(x, 150, z);
+  camera.lookAt(lookX, 150, 0);
+  camera.updateMatrixWorld();
+  return camera;
+}
 
 const at = (mesh: { getMatrixAt(i: number, m: Matrix4): void }, i: number) => {
   const m = new Matrix4();
@@ -45,8 +54,8 @@ test('rotors face the wind, upwind of the tower, and turn at the rotor speed', (
   t.setWind({ windMs: 3, windFromDeg: 270 });
   const centre = at(t.meshes.rotors[1]!, 0);
   // From the west: the rotor 0.05 * 112 + 1 m west of the axis, at the hub.
-  expect(centre.x).toBeCloseTo(-6.6);
-  expect(centre.z).toBeCloseTo(0);
+  expect(centre.x).toBeCloseTo(-6.6, 1);
+  expect(Math.abs(centre.z)).toBeLessThan(0.4);
   expect(centre.y).toBeCloseTo(150);
   // The rotor's axis points upwind (west), tilted up, with the yaw jitter of at most 3 degrees.
   const m = new Matrix4();
@@ -55,19 +64,63 @@ test('rotors face the wind, upwind of the tower, and turn at the rotor speed', (
   expect(axis.x).toBeLessThan(-0.99);
   expect(axis.y).toBeGreaterThan(0.08);
   // Turning: a still picture without a clock, moving with one.
-  const camera = new PerspectiveCamera(45, 1, 1, 10_000);
-  camera.position.set(-300, 150, 0);
-  camera.lookAt(0, 150, 0);
-  camera.updateMatrixWorld();
+  const camera = view(-300, 0);
   expect(t.update(5000, camera, 800, false)).toBe(false);
   const still = new Matrix4();
   t.meshes.rotors[1]!.getMatrixAt(0, still);
   expect(t.update(5000, camera, 800, true)).toBe(true);
+  // At most 30 frames a second.
+  expect(t.update(5010, camera, 800, true)).toBe(false);
+  expect(t.update(5100, camera, 800, true)).toBe(true);
   const turned = new Matrix4();
   t.meshes.rotors[1]!.getMatrixAt(0, turned);
   expect(turned.equals(still)).toBe(false);
-  // At most 30 frames a second.
-  expect(t.update(5010, camera, 800, true)).toBe(false);
+  // A change of wind turns the heading but keeps the blades' angle.
+  const before = new Matrix4().extractRotation(turned);
+  t.setWind({ windMs: 3, windFromDeg: 180 });
+  const after = new Matrix4();
+  t.meshes.rotors[1]!.getMatrixAt(0, after);
+  const blade = (m: Matrix4) => new Vector3(0, 1, 0).transformDirection(m).y;
+  expect(blade(after)).toBeCloseTo(blade(before), 1);
+  // Facing away, nothing to draw.
+  expect(t.update(6000, view(-300, 0, -1000), 800, true)).toBe(false);
+  t.dispose();
+});
+
+afterEach(() => vi.useRealTimers());
+
+test('frames: only for a rotor large on screen, or a lit turbine in view switching its light', () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  const t = new Turbines3D([turbine(0, 0, 140, 112)], flat);
+  // 9 km off the rotor is under 15 px: it turns, but asks for no frame of its own.
+  const far = view(-9000, 0);
+  vi.setSystemTime(0);
+  expect(t.update(0, far, 800, true)).toBe(false);
+  // By day the light's switching asks for nothing.
+  vi.setSystemTime(1000);
+  expect(t.update(1000, far, 800, true)).toBe(false);
+  t.setLight(1);
+  const frames = [500, 1000, 1200, 1500, 2000, 2500].map((ms) => {
+    vi.setSystemTime(ms + 4000);
+    return t.update(ms + 4000, far, 800, true);
+  });
+  expect(frames).toEqual([true, true, false, true, false, true]);
+  // Facing away at an edge, or hidden: nothing.
+  vi.setSystemTime(9000);
+  expect(t.update(9000, view(-9000, 0, -20_000), 800, true)).toBe(false);
+  t.group.visible = false;
+  vi.setSystemTime(9500);
+  expect(t.update(9500, far, 800, true)).toBe(false);
+  t.dispose();
+});
+
+test('the shadow map follows the rotor only where its blades show in the map', () => {
+  const t = new Turbines3D([turbine(0, 0, 140, 112)], flat);
+  const near = { x: 50, z: 0 };
+  // A 4.5 m chord over 2 texels of a 2048 map: an extent up to about 2.3 km.
+  expect(t.shadowKey(near, 500, 2048)).not.toBe('');
+  expect(t.shadowKey(near, 4000, 2048)).toBe('');
+  expect(t.shadowKey({ x: 5000, z: 0 }, 500, 2048)).toBe('');
   t.dispose();
 });
 

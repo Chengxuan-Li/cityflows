@@ -12,6 +12,7 @@ import {
   BoxGeometry,
   Vector2,
   Sphere,
+  Vector3,
   type PerspectiveCamera,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -59,6 +60,10 @@ const footM = 3;
  * farm's lights read from the horizon. */
 const haloM = 8,
   haloPx = 3;
+/** A rotor this many pixels across or more counts as turning on screen. */
+const turningPx = 15;
+/** The blades' mean chord, over the rotor's diameter, for the shadow map's key. */
+const bladeChord = 0.04;
 /** The narrowest the parts are drawn, in pixels either side of each surface. */
 const minPx = 0.45;
 
@@ -228,6 +233,8 @@ export function rotorGeometry(banded: boolean) {
   geometry.setAttribute('normal', new Float32BufferAttribute(normals, 3));
   geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
   geometry.setIndex(index);
+  // Spinning leaves an instance's bounds as they are: the unit disc's sphere.
+  geometry.boundingSphere = new Sphere(new Vector3(), 1);
   return geometry;
 }
 
@@ -272,8 +279,10 @@ export class Turbines3D {
   private readonly lights: ReturnType<typeof pointHalos>;
   private readonly towerLights: ReturnType<typeof pointHalos>;
   private wind: TurbineWind = { windMs: 3, windFromDeg: 250 };
-  private posedS = NaN;
-  private posedWind: TurbineWind | undefined;
+  /** Each turbine's blade angle, carried on across changes of wind. */
+  private readonly angles: Float64Array;
+  /** The wall-clock second the angles were last turned to; NaN while they stand at their phase. */
+  private turnedS = NaN;
   private frameMs = -Infinity;
   private light = 0;
   private flash = true;
@@ -345,7 +354,8 @@ export class Turbines3D {
     };
     place(this.lights, lit, (s) => s.groundY + s.hubM + 0.03 * s.rotorM + 2, 'turbine-lights');
     place(this.towerLights, towerLit, (s) => s.groundY + s.hubM / 2, 'turbine-tower-lights');
-    this.pose(0);
+    this.angles = Float64Array.from(sites, (s) => s.phase);
+    this.poseNacelles();
     this.setLight(0);
   }
 
@@ -353,7 +363,7 @@ export class Turbines3D {
   setWind(wind: TurbineWind) {
     if (wind.windMs === this.wind.windMs && wind.windFromDeg === this.wind.windFromDeg) return;
     this.wind = { windMs: wind.windMs, windFromDeg: wind.windFromDeg };
-    this.pose(this.posedS);
+    this.poseNacelles();
   }
 
   /** `on`: the scene's airfield-light level, 0 by day. */
@@ -370,100 +380,128 @@ export class Turbines3D {
     towerLights.material.uniforms.intensity!.value = 2 * light;
   }
 
-  /** Yaws the nacelles and turns the rotors to `timeS`. */
-  private pose(timeS: number) {
-    const { windMs, windFromDeg } = this.wind;
-    const f = (windFromDeg * Math.PI) / 180;
-    const ux = Math.sin(f),
-      uz = -Math.cos(f);
+  private yawOf(s: TurbineSite) {
+    return Math.PI / 2 - (this.wind.windFromDeg * Math.PI) / 180 + s.jitterRad;
+  }
+
+  /** Yaws the nacelles into the wind, and the rotors with them. */
+  private poseNacelles() {
     this.sites.forEach((s, i) => {
-      const psi = Math.PI / 2 - f + s.jitterRad;
-      yaw.makeRotationY(psi);
       const k = nacelleScale(s);
       m.makeScale(k, k, k)
-        .premultiply(yaw)
+        .premultiply(yaw.makeRotationY(this.yawOf(s)))
         .setPosition(s.x, s.groundY + s.hubM, s.z);
       this.nacelles.setMatrixAt(i, m);
     });
+    this.nacelles.instanceMatrix.needsUpdate = true;
+    this.nacelles.computeBoundingSphere();
+    this.poseRotors();
+    for (const rotor of this.rotors) rotor.computeBoundingSphere();
+  }
+
+  /** The rotors at their blade angles, upwind of the tower on the nacelle's heading. */
+  private poseRotors() {
     this.rotorSites.forEach((list, k) => {
       const rotor = this.rotors[k]!;
       list.forEach((i, j) => {
         const s = this.sites[i]!;
-        const psi = Math.PI / 2 - f + s.jitterRad;
-        // Clockwise seen from upwind: a negative turn about the upwind axis.
-        const angle = s.phase - rotorSpeed(windMs, s.hubM, s.rotorM) * timeS;
+        const psi = this.yawOf(s);
         const r = s.rotorM / 2,
           o = rotorOverhangM(s.rotorM);
         m.makeScale(r, r, r)
-          .premultiply(spin.makeRotationX(angle))
+          .premultiply(spin.makeRotationX(this.angles[i]!))
           .premultiply(tilt)
           .premultiply(yaw.makeRotationY(psi))
-          .setPosition(s.x + ux * o, s.groundY + s.hubM, s.z + uz * o);
+          .setPosition(s.x + Math.cos(psi) * o, s.groundY + s.hubM, s.z - Math.sin(psi) * o);
         rotor.setMatrixAt(j, m);
       });
       rotor.instanceMatrix.needsUpdate = true;
-      // Spinning in place leaves the bounds as they were; a new heading moves them.
-      if (this.posedWind !== this.wind) rotor.computeBoundingSphere();
     });
-    this.nacelles.instanceMatrix.needsUpdate = true;
-    if (this.posedWind !== this.wind) this.nacelles.computeBoundingSphere();
-    this.posedS = timeS;
-    this.posedWind = this.wind;
     this.frame++;
   }
 
-  /** Each frame: the parts' minimum width for the view, the rotors at `nowMs` (wall clock; still
-   * at 0 without `clock`), the night light's flash. True when a frame is wanted: a turning rotor
-   * at least 2 px across in view, at most 30 frames a second, or the light switching. */
+  /** Turns the blades on to wall-clock `timeS` at the wind's speed: clockwise seen from upwind, a
+   * negative turn about the upwind axis. */
+  private turn(timeS: number) {
+    if (Number.isFinite(this.turnedS)) {
+      const dt = timeS - this.turnedS;
+      this.sites.forEach((s, i) => {
+        this.angles[i] =
+          (this.angles[i]! - rotorSpeed(this.wind.windMs, s.hubM, s.rotorM) * dt) % (2 * Math.PI);
+      });
+    }
+    this.turnedS = timeS;
+    this.poseRotors();
+  }
+
+  /** Each frame: the parts' minimum width for the view, the rotors at `nowMs` (wall clock; at their
+   * phase without `clock`), the night light's flash. True when a frame is wanted: a rotor at least
+   * `turningPx` across in view, as often as its tips move half a pixel (at most 30 frames a
+   * second), or the light switching on a lit turbine in view. */
   update(nowMs: number, camera: PerspectiveCamera, heightPx: number, clock: boolean) {
-    if (!this.sites.length) return false;
+    if (!this.group.visible) return false;
     const scale = pixelScale(camera, heightPx);
     this.material.scale.value = scale;
     this.lights.material.uniforms.pixelScale!.value = scale;
     this.towerLights.material.uniforms.pixelScale!.value = scale;
+    const view = this.inView(camera, scale);
     let wanted = false;
     const flash = !clock || flashOn(Date.now());
     if (flash !== this.flash) {
       this.flash = flash;
       this.applyLight();
-      wanted = this.light > 0;
+      wanted = this.light > 0 && view.lit;
     }
-    const timeS = clock ? nowMs / 1000 : 0;
-    if (
-      clock &&
-      nowMs - this.frameMs >= 1000 / 30 &&
-      this.group.visible &&
-      this.turningInView(camera, scale)
-    ) {
-      this.pose(timeS);
-      this.frameMs = nowMs;
-      return true;
+    if (!clock) {
+      if (Number.isFinite(this.turnedS)) {
+        this.sites.forEach((s, i) => (this.angles[i] = s.phase));
+        this.turnedS = NaN;
+        this.poseRotors();
+        return true;
+      }
+      return wanted;
     }
-    if (!clock && this.posedS !== 0) {
-      this.pose(0);
-      return true;
+    if (view.tipPxPerS > 0) {
+      const intervalMs = 1000 * Math.max(1 / 30, 0.5 / view.tipPxPerS);
+      if (nowMs - this.frameMs >= intervalMs) {
+        this.turn(nowMs / 1000);
+        this.frameMs = nowMs;
+        return true;
+      }
     }
     return wanted;
   }
 
-  private turningInView(camera: PerspectiveCamera, scale: number) {
+  /** What of the turbines is in view: the fastest blade tip, px/s, of the rotors at least
+   * `turningPx` across (0 when none), and whether a lit turbine is in the frustum. */
+  private inView(camera: PerspectiveCamera, scale: number) {
     projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreen);
-    return this.sites.some((s) => {
+    let tipPxPerS = 0,
+      lit = false;
+    for (const s of this.sites) {
       sphere.center.set(s.x, s.groundY + s.hubM, s.z);
       sphere.radius = s.rotorM / 2;
-      const d = sphere.center.distanceTo(camera.position);
-      return s.rotorM / (Math.max(d, 1) * scale) >= 2 && frustum.intersectsSphere(sphere);
-    });
+      if (!frustum.intersectsSphere(sphere)) continue;
+      lit ||= tipM(s) > markedTipM;
+      const px = s.rotorM / (Math.max(sphere.center.distanceTo(camera.position), 1) * scale);
+      if (px >= turningPx)
+        tipPxPerS = Math.max(tipPxPerS, (rotorSpeed(this.wind.windMs, s.hubM, s.rotorM) * px) / 2);
+    }
+    return { tipPxPerS, lit };
   }
 
-  /** A key for the scene's cached shadow map: the rotor frame while a turbine stands within
-   * `extent` of `target` (its rotor's shadow turns), else empty. */
-  shadowKey(target: { x: number; z: number }, extent: number) {
-    const near = this.sites.some(
-      (s) => Math.hypot(s.x - target.x, s.z - target.z) < extent + s.rotorM,
+  /** A key for the scene's cached shadow map: changing with every fourth rotor pose while a
+   * turbine within `extent` of `target` has blades whose chord covers 2 texels of the shadow map
+   * (`mapSize` texels over `2 * extent`), else empty. */
+  shadowKey(target: { x: number; z: number }, extent: number, mapSize: number) {
+    const texel = (2 * extent) / mapSize;
+    const seen = this.sites.some(
+      (s) =>
+        bladeChord * s.rotorM >= 2 * texel &&
+        Math.hypot(s.x - target.x, s.z - target.z) < extent + s.rotorM,
     );
-    return near ? String(this.frame) : '';
+    return seen ? String(Math.floor(this.frame / 4)) : '';
   }
 
   /** Counts for tests and the canvas dataset. */

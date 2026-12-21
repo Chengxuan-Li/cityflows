@@ -18,15 +18,29 @@ export function metres(value?: string): number | undefined {
   return /^(ft|')$/i.test(match[2] ?? '') ? n * 0.3048 : n;
 }
 
-/** A rated power in kW: `W`, `kW`, `MW` (any case, a decimal point or comma); a bare number is kW
- * below 20,000 and W above. */
+/** A rated power in kW, from the first value of a list: `W`, `kW`, `MW` (any case, a decimal point
+ * or comma; before `kW` or `W` a point or comma followed by exactly three digits separates
+ * thousands); a bare number is MW below 20, kW below 20,000 and W above. */
 export function ratedKw(value?: string): number | undefined {
-  const match = /^\s*(\d+(?:[.,]\d+)?)\s*(w|kw|mw)?\s*$/i.exec(value ?? '');
+  const match = /^\s*(\d+(?:[.,]\d+)?)\s*(w|kw|mw)?\s*$/i.exec(value?.split(';')[0] ?? '');
   if (!match) return;
-  const n = Number(match[1]!.replace(',', '.'));
   const unit = match[2]?.toLowerCase();
+  const digits = match[1]!;
+  const n = Number(
+    (unit === 'kw' || unit === 'w') && /^\d+[.,]\d{3}$/.test(digits)
+      ? digits.replace(/[.,]/, '')
+      : digits.replace(',', '.'),
+  );
   const kw =
-    unit === 'mw' ? n * 1000 : unit === 'kw' ? n : unit === 'w' || n >= 20_000 ? n / 1000 : n;
+    unit === 'mw'
+      ? n * 1000
+      : unit === 'kw'
+        ? n
+        : unit === 'w' || n >= 20_000
+          ? n / 1000
+          : n < 20
+            ? n * 1000
+            : n;
   return kw > 0 ? kw : undefined;
 }
 
@@ -40,14 +54,12 @@ export const turbineTable = {
 /** The pilot's typical turbine, for one without a rated power. */
 const typical = { hubM: 135, rotorM: 115 };
 
-function estimate(kw: number | undefined) {
-  if (kw === undefined) return typical;
-  const { kw: at } = turbineTable;
-  const above = at.findIndex((k) => k >= kw);
-  const i = above < 0 ? at.length - 1 : Math.max(1, above);
-  const t = Math.max(0, Math.min(1, (kw - at[i - 1]!) / (at[i]! - at[i - 1]!)));
-  const lerp = (v: number[]) => v[i - 1]! + (v[i]! - v[i - 1]!) * t;
-  return { hubM: lerp(turbineTable.hubM), rotorM: lerp(turbineTable.rotorM) };
+/** `turbineTable`'s `out` column at `x` in its `by` column, interpolated, clamped at the ends. */
+function lookup(by: number[], out: number[], x: number) {
+  const above = by.findIndex((k) => k >= x);
+  const i = above < 0 ? by.length - 1 : Math.max(1, above);
+  const t = Math.max(0, Math.min(1, (x - by[i - 1]!) / (by[i]! - by[i - 1]!)));
+  return out[i - 1]! + (out[i]! - out[i - 1]!) * t;
 }
 
 const within = (v: number | undefined, min: number, max: number) =>
@@ -60,14 +72,23 @@ const tenth = (v: number) => Math.round(v * 10) / 10;
  * range (hub 10 to 200 m, rotor 5 to 200 m), or a rotor reaching within 5 m of the ground, is
  * replaced by the estimate. */
 export function turbineSize(tag: OsmTags): { hubM: number; rotorM: number } {
-  const guess = estimate(ratedKw(tag['generator:output:electricity']));
-  let rotorM = within(metres(tag['rotor:diameter']), 5, 200) ?? guess.rotorM;
-  let hubM = within(metres(tag['height:hub']), 10, 200);
+  const kw = ratedKw(tag['generator:output:electricity']);
+  const { kw: byKw, hubM: hubs, rotorM: rotors } = turbineTable;
+  const taggedHub = within(metres(tag['height:hub']), 10, 200);
+  // Without a rated power, a tagged hub height picks the rotor from the table.
+  const guessRotor =
+    kw !== undefined
+      ? lookup(byKw, rotors, kw)
+      : taggedHub !== undefined
+        ? lookup(hubs, rotors, taggedHub)
+        : typical.rotorM;
+  let rotorM = within(metres(tag['rotor:diameter']), 5, 200) ?? guessRotor;
+  let hubM = taggedHub;
   const height = metres(tag.height);
   if (hubM === undefined && height !== undefined)
     hubM = within(height - rotorM / 2 >= rotorM / 2 + 10 ? height - rotorM / 2 : height, 10, 200);
-  hubM ??= guess.hubM;
-  if (rotorM / 2 > hubM - 5) rotorM = guess.rotorM;
+  hubM ??= kw !== undefined ? lookup(byKw, hubs, kw) : typical.hubM;
+  if (rotorM / 2 > hubM - 5) rotorM = guessRotor;
   if (rotorM / 2 > hubM - 5) rotorM = 2 * (hubM - 5);
   return { hubM: tenth(hubM), rotorM: tenth(rotorM) };
 }
