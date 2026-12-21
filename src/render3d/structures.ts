@@ -18,12 +18,13 @@ import type { ContextAreaFeature, ContextFeature } from '../schema';
 import {
   guyAnchors,
   isStructure,
+  structureOutlines,
   structureSize,
   structureTurn,
   type Structure,
 } from '../render/structures';
 import { buildingBase } from './footing';
-import { tagTopM } from './roofs';
+import { buildingHeights, tagTopM } from './roofs';
 import { colours, latticeLegs, shapeGeometry, type Legs, type ShapeName } from './structure-shapes';
 import type { Terrain } from './terrain';
 
@@ -114,9 +115,18 @@ export function structureInstances(
 ): StructureInstance[] {
   const points = features.filter(isStructure);
   if (!points.length) return [];
-  const buildings = features.filter(
-    (f): f is ContextAreaFeature => f.kind === 'area' && f.class === 'building',
-  );
+  // The roofs a mast, crane or antenna tower may stand on: not the outlines structures stand for.
+  const roofed = points.some((p) => {
+    const s = structureSize(p);
+    return !!s && onRoofs(s);
+  });
+  const outlines = structureOutlines(features);
+  const buildings = roofed
+    ? features.filter(
+        (f): f is ContextAreaFeature =>
+          f.kind === 'area' && f.class === 'building' && !outlines.has(f),
+      )
+    : [];
   const inBuilding = ringIndex(buildings.map((b) => b.rings[0]!));
   const instances: StructureInstance[] = [];
   for (const point of points) {
@@ -150,7 +160,9 @@ export function structureInstances(
         base =
           (terrain.grid && terrain.surfaceAt
             ? buildingBase(roof.rings, terrain as Terrain)
-            : Math.min(...roof.rings[0]!.map((p) => terrain.groundAt(p.x, p.y)))) + tagTopM(roof);
+            : Math.min(...roof.rings[0]!.map((p) => terrain.groundAt(p.x, p.y)))) +
+          // On the eaves: a pitched roof's ridge is no footing.
+          buildingHeights(roof).wallM;
         lifted = true;
       }
     }

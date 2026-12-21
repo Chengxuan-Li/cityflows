@@ -618,7 +618,7 @@ export function importContext(
     });
   }
   // Chimneys, towers, masts, tanks, silos, cooling towers and cranes (structures.ts).
-  importStructures(data, features, buildings, pointAt, (accepts) =>
+  importStructures(data, features, buildings, buildingBoxes, pointAt, (accepts) =>
     polygonSources(data, accepts).flatMap((source) =>
       areas(source).map((rings) => ({ tag: source.tag, rings })),
     ),

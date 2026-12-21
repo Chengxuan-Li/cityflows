@@ -6,7 +6,9 @@ import type { OsmData, OsmTags } from '../../src/importers/osm/parse';
 import { roundness, structureSub } from '../../src/importers/osm/structures';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { citySchema } from '../../src/schema/city.schema';
-import type { ContextFeature } from '../../src/schema';
+import type { ContextAreaFeature, ContextFeature } from '../../src/schema';
+import { structureOutlines } from '../../src/render/structures';
+import { hasWindows } from '../../src/render3d/context';
 
 // Structures (importers/osm/structures.ts): its rules R1 to R6 on synthetic OSM data.
 
@@ -83,12 +85,14 @@ test('a chimney node in a hall is kept; a bell tower node in a church is the chu
   ]);
 });
 
-test('a round tank building becomes a point with its diameter, and its node is dropped', () => {
+test('a round tank building is also a point with its diameter, and its node is dropped', () => {
   const p = place();
   p.way(p.circle({ x: 200, y: 200 }, 10, 24), { building: 'yes', man_made: 'storage_tank' });
   p.node({ x: 201, y: 200 }, { man_made: 'storage_tank' });
   const features = p.run();
-  expect(buildings(features)).toEqual([]);
+  // The outline stays for the simulation and the walk; the renderer leaves it to the point.
+  expect(buildings(features)).toHaveLength(1);
+  expect(structureOutlines(features)).toEqual(new Set(buildings(features)));
   const [tank] = structures(features) as Extract<ContextFeature, { kind: 'point' }>[];
   expect(structures(features)).toHaveLength(1);
   expect(tank).toMatchObject({ sub: 'storage_tank', pos: { x: 200, y: 200 } });
@@ -107,7 +111,30 @@ test('a square tank without building is a bare building of its kind', () => {
       sub: 'storage_tank',
       heightM: 12,
     },
-    { kind: 'area', class: 'building', rings: [expect.any(Array)], sub: 'cooling', heightM: 5 },
+    {
+      kind: 'area',
+      class: 'building',
+      rings: [expect.any(Array)],
+      sub: 'structure_cooling',
+      heightM: 5,
+    },
+  ]);
+});
+
+test('raised outlines are not points: a tank keeps its min height, a chimney its building', () => {
+  const p = place();
+  p.way(p.circle({ x: 100, y: 100 }, 4, 16), { man_made: 'storage_tank', min_height: '20' });
+  p.way(p.rect({ x: 300, y: 100 }, 2, 2), { man_made: 'chimney', 'building:min_level': '4' });
+  const features = p.run();
+  expect(structures(features)).toEqual([]);
+  expect(buildings(features)).toMatchObject([{ sub: 'storage_tank', minHeightM: 20 }]);
+});
+
+test("an outline wider than a structure is drawn at its kind's size", () => {
+  const p = place();
+  p.way(p.rect({ x: 100, y: 100 }, 40, 40), { man_made: 'mast' });
+  expect(structures(p.run())).toEqual([
+    { kind: 'point', class: 'structure', pos: { x: 100, y: 100 }, sub: 'mast:other:tube' },
   ]);
 });
 
@@ -125,10 +152,35 @@ test('a tower part is left to the building, with plain walls; a crane way is ski
   const features = p.run();
   expect(structures(features)).toEqual([]);
   expect(buildings(features)).toHaveLength(1);
-  expect(buildings(features)[0]).toMatchObject({ parts: [{ heightM: 83, sub: 'tower' }] });
+  expect(buildings(features)[0]).toMatchObject({
+    parts: [{ heightM: 83, sub: 'structure_tower' }],
+  });
 });
 
-test('a round cooling tower building of 141 m becomes a cooling tower', () => {
+test("a church's bell tower part and a building=tower keep their own kind and windows", () => {
+  const p = place();
+  p.way(p.rect({ x: 100, y: 100 }, 40, 20), { building: 'church', amenity: 'place_of_worship' });
+  p.way(p.rect({ x: 85, y: 100 }, 6, 6), {
+    'building:part': 'tower',
+    man_made: 'tower',
+    'tower:type': 'bell_tower',
+    height: '60',
+  });
+  p.way(p.rect({ x: 300, y: 100 }, 8, 8), { building: 'tower' });
+  p.way(p.rect({ x: 500, y: 100 }, 8, 8), {
+    building: 'yes',
+    man_made: 'tower',
+    'tower:type': 'defensive',
+  });
+  const [church, tower, keep] = buildings(p.run()) as ContextAreaFeature[];
+  expect(church!.parts).toMatchObject([{ sub: 'tower' }]);
+  expect(tower!.sub).toBe('tower');
+  expect(keep!.sub).toBe('yes');
+  expect(hasWindows(tower!, 20)).toBe(true);
+  expect(hasWindows({ ...tower!, sub: 'structure_tower' }, 20)).toBe(false);
+});
+
+test('a round cooling tower building of 141 m is also a cooling tower', () => {
   const p = place();
   p.way(p.circle({ x: 300, y: 300 }, 50, 75), {
     building: 'industrial',
@@ -137,7 +189,7 @@ test('a round cooling tower building of 141 m becomes a cooling tower', () => {
     height: '141',
   });
   const features = p.run();
-  expect(buildings(features)).toEqual([]);
+  expect(structureOutlines(features)).toEqual(new Set(buildings(features)));
   expect(structures(features)).toEqual([
     {
       kind: 'point',
@@ -162,7 +214,7 @@ test('a non-round building of a structure keeps its outline and takes its kind i
   expect(buildings(p.run()).map((f) => f.kind === 'area' && f.sub)).toEqual([
     'silo',
     'industrial',
-    'cooling_tower',
+    'structure_cooling_tower',
   ]);
 });
 
@@ -245,4 +297,30 @@ test('the schema takes a structure point and refuses a zero diameter', () => {
     citySchema.safeParse({ ...grid5x5(), context: { features: [feature] } });
   expect(city(point).success).toBe(true);
   expect(city({ ...point, diameterM: 0 }).success).toBe(false);
+});
+
+test('the buildings the kerb strips, the walk and the airside see are the same without structures', () => {
+  const build = (structuresTagged: boolean) => {
+    const p = place();
+    const tag = (t: OsmTags) => (structuresTagged ? t : {});
+    p.way(p.circle({ x: 200, y: 200 }, 10, 24), {
+      building: 'yes',
+      ...tag({ man_made: 'storage_tank' }),
+    });
+    p.way(p.circle({ x: 400, y: 200 }, 40, 60), {
+      building: 'industrial',
+      ...tag({ man_made: 'tower', 'tower:type': 'cooling', height: '120' }),
+    });
+    p.way(p.rect({ x: 600, y: 200 }, 40, 10), { building: 'yes', ...tag({ man_made: 'silo' }) });
+    p.way(p.rect({ x: 200, y: 600 }, 60, 40), { building: 'industrial' });
+    p.node({ x: 200, y: 600 }, tag({ man_made: 'chimney', height: '80' }));
+    p.node({ x: 600, y: 600 }, tag({ man_made: 'mast', height: '40' }));
+    return p.run();
+  };
+  // What `safeStripRuns`, `walkGeometry` and `cityAirsideObstacles` read: the buildings' rings.
+  const rings = (features: ContextFeature[]) =>
+    features.flatMap((f) => (f.kind === 'area' && f.class === 'building' ? [f.rings] : []));
+  const tagged = build(true);
+  expect(structures(tagged)).toHaveLength(4);
+  expect(rings(tagged)).toEqual(rings(build(false)));
 });

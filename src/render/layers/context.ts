@@ -14,6 +14,7 @@ import {
   type MapPalette,
 } from '../style';
 import { drawStructures } from './structures';
+import { structureOutlines } from '../structures';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -77,8 +78,11 @@ export function drawContext(
   container.on('destroyed', () => walls.destroy());
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
+  // A round outline its structure's disc draws (render/structures.ts).
+  const drawnAsStructure = structureOutlines(features);
   for (const feature of contextDrawOrder(features)) {
     if (!groundFeature(feature)) continue;
+    if (feature.kind === 'area' && drawnAsStructure.has(feature)) continue;
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;
       const color = areaColour(feature, palette);

@@ -1,7 +1,7 @@
 import { InstancedMesh, LineSegments, Matrix4, Quaternion, Vector3 } from 'three';
 import { expect, test } from 'vitest';
 import type { ContextFeature } from '../schema';
-import { structureSize } from '../render/structures';
+import { structureOutlines, structureSize } from '../render/structures';
 import { buildStructures } from './structures';
 
 // The structures' 3D build (structures.ts): instances by shape, each standing on the lowest ground
@@ -134,4 +134,33 @@ test('the cooling tower narrows to its throat and widens to its top', () => {
 
 test('no structures, nothing built', () => {
   expect(buildStructures([], terrain)).toBeUndefined();
+});
+
+test('the 2D and 3D buildings leave out the round outline a structure point stands for, only that', () => {
+  const ring = (cx: number, cy: number, r: number, n: number) => {
+    const points = Array.from({ length: n }, (_, i) => ({
+      x: cx + r * Math.cos((i / n) * 2 * Math.PI),
+      y: cy + r * Math.sin((i / n) * 2 * Math.PI),
+    }));
+    return [...points, points[0]!];
+  };
+  const area = (rings: { x: number; y: number }[][]): ContextFeature => ({
+    kind: 'area',
+    class: 'building',
+    rings,
+  });
+  const tank = area([ring(100, 100, 10, 24)]);
+  // A hall round a chimney with its diameter at the hall's centre, and an untagged hall.
+  const hall = area([ring(300, 100, 30, 4)]);
+  const other = area([ring(500, 100, 10, 24)]);
+  const features = [
+    tank,
+    hall,
+    other,
+    point(100.2, 100, 'storage_tank', { diameterM: 20 }),
+    point(300, 100, 'chimney', { diameterM: 4 }),
+    point(500, 100, 'mast'),
+  ];
+  expect(structureOutlines(features)).toEqual(new Set([tank]));
+  expect(structureOutlines(features)).toBe(structureOutlines(features));
 });

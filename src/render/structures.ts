@@ -1,5 +1,6 @@
+import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
-import type { ContextFeature } from '../schema';
+import type { ContextAreaFeature, ContextFeature } from '../schema';
 
 // A structure point's kind and size (importers/osm/structures.ts writes them), shared by the 2D
 // layer, the 3D shapes and the tiled view. Only what OSM tags is in the file; the sizes of the
@@ -114,4 +115,60 @@ export function guyAnchors(pos: Vec2, s: Structure): Vec2[] {
     const a = turn + (k * 2 * Math.PI) / 3;
     return { x: pos.x + Math.cos(a) * out, y: pos.y + Math.sin(a) * out };
   });
+}
+
+/** A closed ring's centroid and area. */
+function centroid(ring: readonly Vec2[]): { x: number; y: number; area: number } | undefined {
+  const o = ring[0]!;
+  let a = 0,
+    x = 0,
+    y = 0;
+  for (let i = 1; i < ring.length - 1; i++) {
+    const p = ring[i]!,
+      q = ring[i + 1]!;
+    const cross = (p.x - o.x) * (q.y - o.y) - (p.y - o.y) * (q.x - o.x);
+    a += cross;
+    x += (p.x - o.x + q.x - o.x) * cross;
+    y += (p.y - o.y + q.y - o.y) * cross;
+  }
+  return a ? { x: o.x + x / (3 * a), y: o.y + y / (3 * a), area: Math.abs(a) / 2 } : undefined;
+}
+
+const outlinesOf = new WeakMap<readonly ContextFeature[], ReadonlySet<ContextAreaFeature>>();
+/** The building outlines a structure point stands for (importers/osm/structures.ts R2: a round
+ * outline drawn as its shape): a building without parts whose centroid lies within a metre of a
+ * point that carries the outline's diameter (within half again: a hall round a chimney stays). The 2D and 3D buildings leave them out; the
+ * simulation, the walk and the terrain keep them. Once per feature list. */
+export function structureOutlines(features: readonly ContextFeature[]) {
+  let found = outlinesOf.get(features);
+  if (found) return found;
+  const points = features.filter(isStructure).filter((f) => f.diameterM !== undefined);
+  const outlines = new Set<ContextAreaFeature>();
+  if (points.length) {
+    const index = new Flatbush(points.length);
+    for (const p of points) index.add(p.pos.x, p.pos.y, p.pos.x, p.pos.y);
+    index.finish();
+    for (const f of features) {
+      if (f.kind !== 'area' || f.class !== 'building' || f.parts) continue;
+      const c = centroid(f.rings[0]!);
+      if (!c) continue;
+      const across = 2 * Math.sqrt(c.area / Math.PI);
+      const near = index.neighbors(c.x, c.y, 1, 1, (i) => {
+        const d = points[i]!.diameterM!;
+        return across < 1.5 * d && d < 1.5 * across;
+      });
+      if (near.length) outlines.add(f);
+    }
+  }
+  outlinesOf.set(features, (found = outlines));
+  return found;
+}
+
+/** `list` without the building outlines a structure in `all` stands for. */
+export function withoutStructureOutlines<T extends ContextFeature>(
+  list: T[],
+  all: readonly ContextFeature[] = list,
+): T[] {
+  const outlines = structureOutlines(all);
+  return outlines.size ? list.filter((f) => !outlines.has(f as ContextAreaFeature)) : list;
 }

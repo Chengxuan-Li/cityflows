@@ -16,6 +16,7 @@ import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
 import { groundFeature, waterwayWidthM } from './style';
+import { isStructure, structureSize } from './structures';
 import { allotmentLayouts } from './allotments';
 import {
   coverAxis,
@@ -130,6 +131,11 @@ export function vegetationClearance(
         landCoverOf(feature)?.type.open)
     )
       obstacles.push({ rings: feature.rings });
+    // No tree in a chimney, mast or tank (structures.ts), nor in the two metres round its foot.
+    if (isStructure(feature)) {
+      const structure = structureSize(feature);
+      if (structure) obstacles.push({ pos: feature.pos, radius: structure.diameterM / 2 + 2 });
+    }
     if (feature.kind === 'line' && groundFeature(feature))
       obstacles.push({
         line: feature.line,

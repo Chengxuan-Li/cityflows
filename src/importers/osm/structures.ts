@@ -7,19 +7,23 @@ import { polygonCenter } from './places';
 
 // Structures (`man_made`): chimneys, towers, masts, water towers, silos, storage tanks, cooling
 // towers and cranes, as `structure` points (`sub` their kind, `heightM`, `diameterM`) for the
-// renderer's parametric shapes (render/structures.ts), or as bare-walled buildings. The rules, in
-// order:
-// R1. An outline that is a `building:part` is drawn as a part already; it is left alone.
+// renderer's parametric shapes (render/structures.ts). Every building outline stays as it was, so
+// the simulation, the walk and the terrain see the same buildings; the renderer leaves out the
+// outline a point stands for (`structureOutlines`). The rules, in order:
+// R1. An outline that is a `building:part` is drawn as a part already; it is left alone (a
+//     chimney's or tower's part takes `plainSub` for plain walls).
 // R2. A round outline (4πA/P² at least `roundMin`, 1 to 15,000 m², a pentagon or better) of a
 //     chimney, water tower, silo, storage tank or cooling tower, with or without `building`,
-//     becomes a point at its centre with its diameter; a building outline so converted (one
-//     without parts) leaves the buildings.
+//     not raised off the ground (`min_height`, `building:min_level`), is also a point at its
+//     centre with its diameter; a building outline must have no parts.
 // R3. Any other outline of a silo, storage tank or `man_made=cooling` without `building` is a
-//     building of that kind (`sub`): a bare-walled prism.
-// R4. Any other outline without `building` is a point at its centre, its diameter √A. Crane
-//     outlines are left out (a gantry along its rails needs a direction).
+//     building of that kind (`sub`): a bare-walled prism, raised by `min_height` if tagged.
+// R4. Any other outline without `building`, on the ground, is a point at its centre, its diameter
+//     √A (none over `outlineMaxM`: the kind's own). Crane outlines are left out (a gantry along
+//     its rails needs a direction).
 // R5. A non-round building outline stays a building; tagged `building=yes`, it takes the
-//     structure's kind as its `sub` (bare walls, no office windows).
+//     structure's kind as its `sub` (`structure_<kind>`, or OSM's own `silo` and `storage_tank`:
+//     bare walls, no office windows). Church and defensive towers keep theirs.
 // R6. Nodes are points, except (a) one inside a structure's outline (R1 to R5), a duplicate;
 //     (b) a tower other than a communication or lighting tower inside any building (a church's
 //     bell tower, a keep, a hose tower: the building draws it); (c) a water tower, silo, storage
@@ -58,21 +62,43 @@ const towerType = (tag: OsmTags) =>
 const coolingTower = (kind: StructureKind, tag: OsmTags) =>
   kind === 'cooling_tower' || (kind === 'tower' && towerType(tag) === 'cooling');
 
-/** R5: the `sub` a `building=yes` outline of a structure takes. */
-export function structurePromotion(tag: OsmTags): string | undefined {
+const worship = new Set([
+  'church',
+  'chapel',
+  'cathedral',
+  'mosque',
+  'synagogue',
+  'temple',
+  'shrine',
+]);
+/** A church's or a castle's tower: its own building draws it as it always has. */
+const churchOrKeep = (tag: OsmTags) =>
+  ['bell_tower', 'defensive', 'minaret'].includes(towerType(tag) ?? '') ||
+  tag.amenity === 'place_of_worship' ||
+  !!tag.religion ||
+  worship.has(tag.building ?? '') ||
+  worship.has(tag['building:part'] ?? '') ||
+  !!tag.historic;
+
+/** R5 and R1: the plain-walled `sub` a structure's building or part takes, if any: a kind OSM's
+ * `building` never uses (`structure_<kind>`), or its own `silo` and `storage_tank`. */
+export function plainSub(tag: OsmTags): string | undefined {
   const kind = structureKind(tag);
-  if (tag.building !== 'yes' || !kind) return;
-  if (coolingTower(kind, tag)) return 'cooling_tower';
-  if (['silo', 'storage_tank', 'chimney', 'water_tower', 'cooling', 'tower'].includes(kind))
-    return kind;
+  if (!kind || kind === 'mast' || kind === 'crane' || churchOrKeep(tag)) return;
+  if (kind === 'silo' || kind === 'storage_tank') return kind;
+  return `structure_${coolingTower(kind, tag) ? 'cooling_tower' : kind}`;
 }
+/** R5: the `sub` a `building=yes` outline of a structure takes. */
+export const structurePromotion = (tag: OsmTags) =>
+  tag.building === 'yes' ? plainSub(tag) : undefined;
 
 /** A length in metres or feet, as the context's `measurement`. */
 function metres(value: string | undefined): number | undefined {
   const match = value && /^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?\s*$/.exec(value);
   if (!match) return;
   const n = Number(match[1]) * (match[2] === 'ft' || match[2] === "'" ? 0.3048 : 1);
-  return Number.isFinite(n) && n > 0 ? n : undefined;
+  // The tallest structures stand about 650 m (a broadcast mast); a taller value is a typo.
+  return Number.isFinite(n) && n > 0 ? Math.min(n, maxHeightM) : undefined;
 }
 
 const towerTypes = new Set(['communication', 'observation', 'lighting', 'bell_tower', 'defensive']);
@@ -150,6 +176,10 @@ export function roundness(ring: readonly Vec2[]): number {
     perimeter += Math.hypot(ring[i]!.x - ring[i - 1]!.x, ring[i]!.y - ring[i - 1]!.y);
   return perimeter ? (4 * Math.PI * ringArea(ring)) / perimeter ** 2 : 0;
 }
+const maxHeightM = 650;
+/** R4: the widest a non-round outline gives a point; a wider one (a yard, a whole plant) is drawn
+ * at its kind's own size. */
+export const outlineMaxM = 25;
 /** R2: a regular pentagon gives 0.865, a square 0.785. */
 const roundMin = 0.82;
 /** R6 (c): the largest building read as the structure a node inside it maps. */
@@ -168,15 +198,16 @@ export interface StructureOutline {
   rings: Vec2[][];
 }
 
-/** Applies R1 to R6 to the context's `features` in place: adds the structures' points and areas,
- * removes the building outlines R2 converts, and gives R5's buildings their kind. `buildings`
- * are the building outlines (with `area`, smallest first); `outlines(accepts)` lists the polygon
- * sources whose tags `accepts`, clipped and rounded as the context's areas are; `pointAt` is a
- * node's position in the bounds. */
+/** Applies R1 to R6 to the context's `features` in place: adds the structures' points and gives
+ * R1's parts and R5's buildings their plain-walled kind. `buildings` are the building outlines
+ * (with `area`, smallest first) and `buildingBoxes` their index by box; `outlines(accepts)` lists
+ * the polygon sources whose tags `accepts`, clipped and rounded as the context's areas are;
+ * `pointAt` is a node's position in the bounds. */
 export function importStructures(
   data: OsmData,
   features: ContextFeature[],
   buildings: readonly { feature: ContextAreaFeature; area: number }[],
+  buildingBoxes: (min: Vec2, max: Vec2) => number[],
   pointAt: (id: number) => Vec2 | undefined,
   outlines: (accepts: (tag: OsmTags) => boolean) => StructureOutline[],
 ) {
@@ -202,10 +233,11 @@ export function importStructures(
       ...(diameterM !== undefined && diameterM > 0 && { diameterM }),
     });
   };
+  const raised = (tag: OsmTags) => !!(tag.min_height || tag['building:min_level']);
   /** R2: the diameter of a round outline of a kind that may be round, else undefined. */
   const roundDiameter = (kind: StructureKind, tag: OsmTags, ring: Vec2[]) => {
     const area = ringArea(ring);
-    if (!(roundKinds.has(kind) || coolingTower(kind, tag))) return;
+    if (!(roundKinds.has(kind) || coolingTower(kind, tag)) || raised(tag)) return;
     if (area < 1 || area > 15_000 || ring.length < 6 || roundness(ring) < roundMin) return;
     return 2 * Math.sqrt(area / Math.PI);
   };
@@ -220,10 +252,10 @@ export function importStructures(
     // A crane's outline is not drawn, so its node is.
     if (kind === 'crane') continue;
     owned.push(ring);
-    // R1: a part (it carries no `building`, so it is no building outline either). A chimney's or
-    // tower's part takes its kind, for plain walls.
+    // R1: a part (it carries no `building`, so it is no building outline either).
     if (tag['building:part'] && tag['building:part'] !== 'no') {
-      if (kind === 'chimney' || kind === 'tower') partKinds.set(key(ring), kind);
+      const sub = plainSub(tag);
+      if (sub) partKinds.set(key(ring), sub);
       continue;
     }
     const centre = polygonCenter(ring);
@@ -233,20 +265,27 @@ export function importStructures(
     else if (kind === 'silo' || kind === 'storage_tank' || kind === 'cooling') {
       // R3; small cooling units (often on a roof) are 5 m unless tagged (owner's default).
       const heightM = metres(tag.height) ?? (kind === 'cooling' ? 5 : undefined);
+      const minLevel = metres(tag['building:min_level']);
+      const minHeightM =
+        metres(tag.min_height) ?? (minLevel !== undefined ? minLevel * 3 : undefined);
       added.push({
         kind: 'area',
         class: 'building',
         rings,
-        sub: kind,
+        sub: kind === 'cooling' ? 'structure_cooling' : kind,
         ...(heightM !== undefined && { heightM }),
+        ...(minHeightM !== undefined && { minHeightM }),
       });
-    } else point(kind, tag, centre, Math.sqrt(ringArea(ring)));
+    } else if (!raised(tag)) {
+      // R4; one raised off the ground (on a roof) is left to its building.
+      const side = Math.sqrt(ringArea(ring));
+      point(kind, tag, centre, side <= outlineMaxM ? side : undefined);
+    }
   }
   // R2 and R5 for the building outlines, matched to their sources by their rounded outer ring.
   const sources = outlines(
     (tag) => !!tag.building && tag.building !== 'no' && !!structureKind(tag),
   );
-  const replaced = new Set<ContextAreaFeature>();
   if (sources.length) {
     const byRing = new Map(sources.map((s) => [key(s.rings[0]!), s.tag]));
     const firsts = new Set(sources.map((s) => key([s.rings[0]![0]!])));
@@ -259,32 +298,31 @@ export function importStructures(
       const kind = structureKind(tag)!;
       const diameter = feature.parts ? undefined : roundDiameter(kind, tag, ring);
       const centre = polygonCenter(ring);
-      if (diameter !== undefined && centre) {
-        replaced.add(feature);
-        point(kind, tag, centre, diameter);
-        continue;
+      if (diameter !== undefined && centre) point(kind, tag, centre, diameter);
+      else {
+        const promoted = structurePromotion(tag);
+        if (promoted) feature.sub = promoted;
       }
-      const promoted = structurePromotion(tag);
-      if (promoted) feature.sub = promoted;
     }
   }
   if (partKinds.size)
     for (const { feature } of buildings)
       for (const part of feature.parts ?? []) {
-        const kind = partKinds.get(key(part.rings[0]!));
-        if (kind) part.sub = kind;
+        const sub = partKinds.get(key(part.rings[0]!));
+        if (sub) part.sub = sub;
       }
   // R6: the nodes.
   const nodes = data.node.filter((node) => structureKind(node.tag));
   if (nodes.length) {
     const inOwned = ringIndex(owned);
-    const inBuilding = ringIndex(buildings.map(({ feature }) => feature.rings[0]!));
     for (const node of nodes) {
       const kind = structureKind(node.tag)!;
       if (kind === 'cooling') continue;
       const pos = pointAt(node.id);
       if (!pos || inOwned(pos).length) continue;
-      const around = inBuilding(pos).map((i) => buildings[i]!);
+      const around = buildingBoxes(pos, pos)
+        .map((i) => buildings[i]!)
+        .filter(({ feature }) => pointInPolygon(pos, feature.rings[0]!));
       if (around.length) {
         const type = towerType(node.tag);
         if (kind === 'tower' && type !== 'communication' && type !== 'lighting') continue;
@@ -296,12 +334,6 @@ export function importStructures(
       }
       point(kind, node.tag, pos);
     }
-  }
-  if (replaced.size) {
-    let kept = 0;
-    for (const feature of features)
-      if (!replaced.has(feature as ContextAreaFeature)) features[kept++] = feature;
-    features.length = kept;
   }
   features.push(...added, ...points);
 }

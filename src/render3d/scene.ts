@@ -1,6 +1,7 @@
 import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
 import { buildStructures, type StructureMeshes } from './structures';
+import { withoutStructureOutlines } from '../render/structures';
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
@@ -1375,7 +1376,7 @@ export class Scene3D {
             )
           : undefined;
       const roofs = rooftopProps(
-        guessed?.kept ?? features,
+        withoutStructureOutlines(guessed?.kept ?? features, features),
         (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
