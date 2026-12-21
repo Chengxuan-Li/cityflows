@@ -63,6 +63,9 @@ export const guideway = {
   pierSpacingM: 25,
   /** A pier moves at most this far along the deck to clear a road, a track bed or a building. */
   pierSlideM: 8,
+  /** Under the girder over a building whose height is a guess (no `height`, no levels): its
+   * roof may be higher than guessed. */
+  guessedRoofClearanceM: 4.5,
   /** Where no spot within `pierSlideM` is clear and the last pier is more than this far back, a
    * pier stands anyway: beside the deck under a longer cap, up to `pierSideM` off, else where it
    * blocks least. */
@@ -349,6 +352,15 @@ export function monorailProfiles(
           needs[base + i] = -Math.max(-needs[base + i]!, top);
     };
     const reach = deckWidthOf(line);
+    // Over a building of guessed height that the deck does not enter, clear the guessed roof.
+    const level = g.layerM * layer;
+    for (const q of samples)
+      for (const b of buildings.at(q.p)) {
+        if (b.heightM !== undefined || b.levels !== undefined) continue;
+        const { topM } = buildingHeights(b);
+        if (topM > level - undersideM + 0.5) continue;
+        need(q.s - reach, q.s + reach, topM + g.guessedRoofClearanceM + undersideM);
+      }
     const [x0, y0, x1, y1] = boxOf(line.line);
     for (const r of roadIndex.search(x0, y0, x1, y1)) {
       const road = roads[r];

@@ -14,13 +14,17 @@ const under = g.slabM + g.girderM;
 function guideways(
   lines: Omit<Line, 'kind' | 'class'>[],
   build?: (b: ReturnType<typeof buildCity>) => void,
+  others: ContextFeature[] = [],
 ) {
   const b = buildCity('Guideway', 1);
   // A road far off, so that the city compiles.
   b.road(b.node(-2000, -2000), b.node(-1900, -2000));
   build?.(b);
   b.city.context = {
-    features: lines.map((l) => ({ kind: 'line' as const, class: 'monorail' as const, ...l })),
+    features: [
+      ...lines.map((l) => ({ kind: 'line' as const, class: 'monorail' as const, ...l })),
+      ...others,
+    ],
   };
   const result = compile(b.city);
   if (!result.ok) throw Error('compile');
@@ -254,4 +258,35 @@ test('a deck laid along a road clears it, and stands on piers beside it', () => 
     expect(Math.min(...ys)).toBeLessThan(-g.girderWidthM / 2);
     expect(Math.max(...ys)).toBeGreaterThan(g.girderWidthM / 2);
   }
+});
+
+test('over a building of guessed height the deck clears its roof by 4.5 m, within 6%', () => {
+  const block = (x0: number, x1: number, tags: Partial<ContextFeature>): ContextFeature =>
+    ({
+      kind: 'area',
+      class: 'building',
+      sub: 'parking',
+      rings: [
+        [
+          { x: x0, y: -20 },
+          { x: x1, y: -20 },
+          { x: x1, y: 20 },
+          { x: x0, y: 20 },
+        ],
+      ],
+      ...tags,
+    }) as ContextFeature;
+  const line = [{ line: straight(-300, 300), bridge: true as const, layer: 2 }];
+  // No height and no levels: guessed at 10 m, 0.35 m under a layer 2 girder.
+  const guessed = guideways(line, undefined, [block(-40, 40, {})]).profiles;
+  const over = guessed[0]!.samples.filter((q) => Math.abs(q.p.x) <= 40);
+  for (const q of over) expect(q.z).toBeGreaterThanOrEqual(10 + 4.5 + under - 1e-6);
+  expect(over.every((q) => !q.hidden)).toBe(true);
+  expect(steepest(guessed)).toBeLessThanOrEqual(g.maxGrade + 1e-9);
+  expect(guessed[0]!.samples[0]!.z).toBeCloseTo(12, 6);
+  // Tagged heights are taken as they are: 3 levels (9 m) under a 12 m deck.
+  const tagged = guideways(line, undefined, [
+    block(-40, 40, { levels: 3 } as Partial<ContextFeature>),
+  ]);
+  expect(tagged.profiles[0]!.samples.every((q) => Math.abs(q.z - 12) < 1e-9)).toBe(true);
 });
