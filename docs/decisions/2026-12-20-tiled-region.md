@@ -297,6 +297,49 @@ builds) and served by a static server on their own port: a CDN in miniature.
   (D5). Weather other than a clear day, night and the seasons stay out (the Day preset).
 - D38. D: Whole-region builds take the bench lock (one region open is 8 to 16 GB); a group's
   work is tried on Lübeck's old town (`--around oldtown`), its unit tests on the old town fixture.
+- D39. D (look): The Model pass recolours everything from what the tiles carry, so the near 3D
+  tiles are not built again. The look is the app's `firstVisual` (a new viewer's: the Model
+  style, clear day), the light, sky, shadow map fitted to the target, drawn pass and grade the
+  app's own (`look.ts`); `&look=standard` draws the Standard look. A tile joins the scene once its
+  programs for the drawn style are compiled; `cityflows:first-frame-3d` waits for the drawn look.
+  The far buildings cast shadows through `farDepthMaterial`. Night's light grid is left out.
+- D40. D (look): Cars and puppets take their height from the raised roads' profiles (a
+  `road-heights` ground-grid layer, kept once loaded): the height at the car's share along the
+  road; they are not tilted on ramps. The built density the Model pass reads is a
+  `built-density` ground-grid layer. Bridge piers come from the near 3D tiles.
+- D41. D (ground): The surroundings (land cover, greens, water areas) and the place tints are
+  built once for the place and cut by clipping each triangle to the 2 km squares, in order, so
+  the depthless ground neither gaps nor doubles; positions snapped to 1/1024 m. Walks, lots,
+  stalls, strips and pitch markings are a near layer (`ground-near`). The place tints are hidden
+  in the app by default, so their layer (`places`) is left out of the region's tiles. The base
+  plain and the surroundings skip the ground's stencil marks (water, cuttings, bank cuts).
+- D42. D (water): Near water per 500 m tile (`buildWaterSteps` on the outline cut to the tile,
+  banks, footprint, surface, wet line, pier feet, a 2 m shore grid as bytes); far water from
+  `buildFarWaterSteps` once, clipped to 2 km squares on the ground grid (lakes away from roads
+  have no far 3D tile). The far water gives way through a mask of the near water tiles shown.
+  The reflection is the app's `WaterReflection`, drawn from the surface's `onBeforeRender`, so
+  the near tiles carry only the reflective look.
+- D43. D (vegetation): The season is the app's default for Lübeck in December, winter (bare
+  broadleaves), as the reference pictures show. Trees are placed per near tile with the app's
+  placement and kept in their own square; groves, greenery and ground cover the same. Tufts are
+  stored as a bit a cell and grown round the target as the app does (24,000 within 450 m);
+  crops are stored as field outlines and grown within 90 m of a camera within 140 m.
+- D44. D (street): Lamps, signs and curbs are placed per near tile; beacons, signals, walk
+  signals and bus stops are built once and cut by where each stands; footbridges once and cut by
+  triangle. Each signal lamp carries its colour plan through its cycle (the app's `signalLight`),
+  read on the simulation's clock that the layers are given (`LayerFrame.simTimeS`). Canvas faces
+  (signs, bus stop plates) are drawn in the browser.
+- D45. D (transit): Rail paint, structures, tunnels and the airport on the ground grid (seen from
+  far); track detail (pre-built 100 m chunks), catenary, level crossings at rest and station and
+  tram stop furniture (built in the browser, boards' text fixed at 07:50) on the near grid. The
+  app's objects are built whole in node and cut by tile. Airfield lights are built but off by
+  day, as in the app. Trains and aircraft stay out (D37).
+- D46. D (roofs, labels): The Model style's guessed roofs and roof props per near tile (they sit
+  on the buildings' flat roofs: the 3D tiles are unchanged), with smoothed normals. Labels: the
+  street candidates per near tile, place, station and stop names per 2 km square; the app's own
+  `Labels3D` places and draws them in the browser, in the look's overlay.
+- D47. D: The near layers are wanted from their own tiles within the near reach, not only where
+  a 3D near tile exists (a wood has trees but no roads or buildings).
 
 ## Results
 

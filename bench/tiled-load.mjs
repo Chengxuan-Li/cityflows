@@ -9,7 +9,11 @@ import { chromium } from '@playwright/test';
 // Windows only (the process tree is read with PowerShell).
 // `--hold <s>` keeps sampling that long after the marks (phase C2: the 3D tiles streaming on the
 // demo tour), with the page's own 3D stats at the end.
-// Usage: node bench/tiled-load.mjs <url> <out.json> [--3d] [--seconds 600] [--hold 4]
+// `--click-3d` (the app, which opens in 2D in a new browser) presses its 3D button once it is
+// enabled, so its first 3D frame is measured as an opening in 3D.
+// `--gpu` draws on the machine's GPU (Direct3D 11 through ANGLE) in place of SwiftShader (phase D:
+// the Model style's pass is unusable in software).
+// Usage: node bench/tiled-load.mjs <url> <out.json> [--3d] [--gpu] [--seconds 600] [--hold 4]
 const [url, out, ...rest] = process.argv.slice(2);
 if (!url || !out) throw new Error('Usage: node bench/tiled-load.mjs <url> <out.json> [--3d]');
 const want3D = rest.includes('--3d');
@@ -41,7 +45,12 @@ function treeMB(root) {
   return Math.round(bytes / 1e6);
 }
 
-const server = await chromium.launchServer();
+const gpu = rest.includes('--gpu');
+const server = await chromium.launchServer(
+  gpu
+    ? { channel: 'chromium', args: ['--use-angle=d3d11', '--enable-gpu', '--ignore-gpu-blocklist'] }
+    : {},
+);
 const pid = server.process().pid;
 const browser = await chromium.connect(server.wsEndpoint());
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
@@ -61,7 +70,12 @@ const sampler = setInterval(() => {
   }
 }, 2000);
 await page.goto(url);
-const result = { url, want3D };
+if (rest.includes('--click-3d'))
+  void page
+    .getByRole('button', { name: '3D', exact: true })
+    .click({ timeout: limitS * 1000 })
+    .catch(() => {});
+const result = { url, want3D, gpu };
 const clockText = () =>
   page
     .evaluate(() => (document.body.innerText.match(/\b\d\d:\d\d:\d\d\.\d\b/) ?? [''])[0])
