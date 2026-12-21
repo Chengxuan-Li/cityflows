@@ -113,6 +113,38 @@ inspected by the owner, who marks each pass, fail or accepted with a known issue
 ridges and the skyline move to the pilot. Shard seams built apart (identical bytes) need Stage 1's
 per-shard build and are checked there; the gallery checks seams between tiles.
 
+### Round 1 (2026-12-21)
+
+Six samples imported and built (the Wetterau square waits on the census); pictures of the tiled
+build and the app's Model view of the same project at the same poses (three fixed views and one at
+each named place, 40 in all) are on a local review page for the owner's marks. Pictures and the
+page stay out of git.
+
+- **Terrain was the one real failure.** The tiled path had been ported from the app's flat wide
+  region: the camera target, the 2 km ground and the far water sat at 0 m (on the Feldberg 700 m
+  under the hill). Fixed in 3bba1480: a `terrain-heights` layer (2 km tiles, the terrain grid's
+  own cells) gives the view its ground height; on terrain the `ground` layer is the app's terrain
+  ground with the land cover on it, cut into tiles; no flat water. Flat places build byte-identical
+  tiles (Lübeck old town, 347 files). The terrain ground is still built for the whole place at
+  once and needs the per-shard split in Stage 1.
+- **After the fix the tiled build matches the app** at street and 600 m views in all six samples.
+  The one systematic difference: the tiled build places each tile's trees as a close-up, while the
+  app thins them far from where it opened, so far views and distant places have more forest in the
+  tiled build (OSM has forest there).
+- **Built twice:** every tile file identical in all six samples; the manifests differ only in their
+  per-tile build times (`ms`), which move out of the manifests in Stage 1 so a manifest can be
+  content-addressed too.
+- **Seams** (bench/gallery-checks.ts): the cut meshes (lots, strips, stalls) and the terrain ground
+  meet with no step on every shared tile edge. Roads, sidewalks and footways go whole to one tile.
+- **Budgets:** 1.3 MB/km² (Feldberg forest), 3.5 to 5.8 (towns, airport, industry), 8.5
+  (Frankfurt centre), against the Lübeck region's 0.6 average. The Germany estimate (260 GB) is to
+  be recalibrated from the land-use mix with these figures; it will be higher. The airport's
+  footbridge canopies (205,000 triangles in one 500 m tile) are heavy, in the app too.
+- **Build time:** 1 to 20 s of 3D tiles and 20 to 100 s of layers per sample on the laptop.
+- **The samples themselves:** Eltville's box ends at the Rhine, so its islands are outside
+  (extend it south and west in round 2); Höchst's centre falls on the Schwanheim dunes, its
+  conditions are in the place views.
+
 ## Stage 3: the pilot's geometry
 
 **Area A2**: 5,909 km², about 4.0 million people, from OSM administrative boundaries.
