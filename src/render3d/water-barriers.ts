@@ -22,12 +22,22 @@ const direction = (line: readonly Vec2[]) => {
   return { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
 };
 
+/** A weir mapped as a closed way: the outline of a weir's area, not a line across the water. It
+ * makes no fall; waterworks.ts draws its outline. */
+export const closedWeir = (f: ContextFeature): f is Extract<ContextFeature, { kind: 'line' }> =>
+  f.kind === 'line' &&
+  f.class === 'weir' &&
+  f.line.length >= 4 &&
+  Math.hypot(f.line[0]!.x - f.line.at(-1)!.x, f.line[0]!.y - f.line.at(-1)!.y) < 0.01;
+
 /** The barriers among `features`: every weir, dam and lock gate line, the pieces of one weir
  * (ends within `JOIN_M`, near collinear) joined into one. */
 export function barriersOf(features: readonly ContextFeature[]): Barrier[] {
   const lines = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'line' }> =>
-      f.kind === 'line' && (f.class === 'weir' || f.class === 'dam' || f.class === 'lock_gate'),
+      f.kind === 'line' &&
+      (f.class === 'weir' || f.class === 'dam' || f.class === 'lock_gate') &&
+      !closedWeir(f),
   );
   const barriers: Barrier[] = lines.map((f) => ({
     kind: f.class as Barrier['kind'],
@@ -112,18 +122,25 @@ export interface BarrierStation {
 export const WINDOW_M = 60;
 /** A barrier touching a course this near (a gate through its end node) crosses it. */
 const TOUCH_M = 1;
-/** A weir's least drop where none is tagged, and the most a tagged height counts for. */
+/** A weir's least drop where none is tagged, and the most a tagged height counts for: a forced
+ * drop carries on down the river (the level never rises again), so it is kept small. */
 const WEIR_DROP_M = 0.4;
-const WEIR_DROP_MAX_M = 6;
+const DROP_MAX_M = 2;
 
-/** The least drop a barrier makes: a weir its tagged height (at most `WEIR_DROP_MAX_M`) else
- * `WEIR_DROP_M`, a dam its tagged height else none, a lock gate none. */
+/** The least drop a barrier makes: a weir its tagged height else `WEIR_DROP_M`, a dam its tagged
+ * height else none, each at most `DROP_MAX_M`; a lock gate and a beaver dam none. water.ts caps
+ * it at the body's depth too. */
 export function leastDrop(barrier: Barrier) {
   const heights = barrier.features.flatMap((f) => (f.heightM === undefined ? [] : [f.heightM]));
   const height = heights.length ? Math.max(...heights) : undefined;
-  if (barrier.kind === 'weir') return Math.min(WEIR_DROP_MAX_M, height ?? WEIR_DROP_M);
-  return barrier.kind === 'dam' ? (height ?? 0) : 0;
+  if (barrier.kind === 'weir') return Math.min(DROP_MAX_M, height ?? WEIR_DROP_M);
+  if (barrier.kind === 'dam' && !woodDam(barrier)) return Math.min(DROP_MAX_M, height ?? 0);
+  return 0;
 }
+
+/** A beaver dam (wood): drawn as a low ridge, stepping and cutting no water. */
+export const woodDam = (barrier: Pick<Barrier, 'kind' | 'features'>) =>
+  barrier.kind === 'dam' && barrier.features.every((f) => f.sub === 'wood');
 
 /** The barriers crossing a course (its line downstream, `cum` its stations), in order. */
 export function barrierStations(
@@ -190,42 +207,78 @@ export function barrierStations(
 
 /** A works building stands within this of a weir, dam or lock gate line. */
 export const WORKS_BUILDING_M = 10;
-/** Building values a works building may carry: unspecific ones only. */
-const worksKinds = new Set(['service', 'yes', 'building', 'industrial']);
+/** A works building's footprint: a hut over a gate to a weir's power house, not a town block. */
+const WORKS_AREA_M2 = [15, 2000] as const;
+/** Building values a works building may carry: unspecific ones only (a house keeps its look). */
+const worksKinds = new Set(['service', 'yes', 'building']);
+type Box = { minX: number; minY: number; maxX: number; maxY: number };
+const boxAround = (points: readonly Vec2[], grow = 0): Box => {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX: minX - grow, minY: minY - grow, maxX: maxX + grow, maxY: maxY + grow };
+};
+const overlaps = (a: Box, b: Box) =>
+  a.minX <= b.maxX && b.minX <= a.maxX && a.minY <= b.maxY && b.minY <= a.maxY;
+const ringArea = (ring: readonly Vec2[]) =>
+  Math.abs(
+    ring.reduce((s, p, i) => {
+      const q = ring[(i + 1) % ring.length]!;
+      return s + p.x * q.y - q.x * p.y;
+    }, 0) / 2,
+  );
+const worksCache = new WeakMap<readonly ContextFeature[], ContextFeature[]>();
 
-/** The buildings that belong to a weir, dam or lock gate (Griesheim's pier and gate houses): an
- * unspecific or service building with a corner within `WORKS_BUILDING_M` of a barrier's line. These take the works look (facade-style.ts `industrialKinds`):
- * their `sub` becomes `industrial`. Every other feature, and every place without barriers, is
- * returned as it was. */
+/** The buildings that belong to a weir, dam or lock gate (Griesheim's pier and gate houses): a
+ * service or unspecific building of 15 to 2,000 m� with a corner within `WORKS_BUILDING_M` of a
+ * barrier's line (a beaver dam has none). These take the works look (facade-style.ts
+ * `industrialKinds`): their `sub` becomes `industrial`. Every other feature is as it was, and a
+ * place without barriers gets its own array back. Once per feature list: buildContext and the
+ * style extras share it. */
 export function worksBuildings(features: readonly ContextFeature[]): ContextFeature[] {
+  const cached = worksCache.get(features);
+  if (cached) return cached;
   const lines = features.flatMap((f) =>
-    f.kind === 'line' && (f.class === 'weir' || f.class === 'dam' || f.class === 'lock_gate')
-      ? [f.line]
+    f.kind === 'line' &&
+    (f.class === 'weir' || f.class === 'lock_gate' || (f.class === 'dam' && f.sub !== 'wood'))
+      ? [{ line: f.line, box: boxAround(f.line, WORKS_BUILDING_M) }]
       : [],
   );
-  // Unchanged, the same array: callers' caches keyed on it hold.
-  if (!lines.length) return features as ContextFeature[];
-  const near = (ring: readonly Vec2[]) =>
-    lines.some((line) =>
-      line.some((a, i) => {
-        const b = line[i + 1];
-        if (!b) return false;
-        const dx = b.x - a.x,
-          dy = b.y - a.y,
-          l2 = dx * dx + dy * dy || 1;
-        return ring.some((p) => {
-          const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
-          return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= WORKS_BUILDING_M;
-        });
-      }),
+  const near = (ring: readonly Vec2[]) => {
+    const box = boxAround(ring);
+    return lines.some(
+      ({ line, box: reach }) =>
+        overlaps(box, reach) &&
+        line.some((a, i) => {
+          const b = line[i + 1];
+          if (!b) return false;
+          const dx = b.x - a.x,
+            dy = b.y - a.y,
+            l2 = dx * dx + dy * dy || 1;
+          return ring.some((p) => {
+            const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
+            return Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy) <= WORKS_BUILDING_M;
+          });
+        }),
     );
-  return features.map((f) =>
-    f.kind === 'area' &&
-    f.class === 'building' &&
-    worksKinds.has(f.sub ?? 'yes') &&
-    f.sub !== 'industrial' &&
-    near(f.rings[0]!)
-      ? { ...f, sub: 'industrial' }
-      : f,
-  );
+  };
+  const out = !lines.length
+    ? (features as ContextFeature[])
+    : features.map((f) => {
+        if (f.kind !== 'area' || f.class !== 'building' || !worksKinds.has(f.sub ?? 'yes'))
+          return f;
+        const ring = f.rings[0]!;
+        const area = ringArea(ring);
+        if (area < WORKS_AREA_M2[0] || area > WORKS_AREA_M2[1] || !near(ring)) return f;
+        return { ...f, sub: 'industrial' };
+      });
+  worksCache.set(features, out);
+  return out;
 }

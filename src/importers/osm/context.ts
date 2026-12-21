@@ -402,10 +402,13 @@ export function importContext(
                 tag.waterway)
               : tag.man_made === 'pier'
                 ? 'pier'
-                : damArea(tag)
+                : kind === 'landuse' && damArea(tag)
                   ? 'dam'
                   : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
-      const heightM = kind === 'building' || damArea(tag) ? measurement(tag.height) : undefined;
+      const heightM =
+        kind === 'building' || (kind === 'landuse' && damArea(tag))
+          ? measurement(tag.height)
+          : undefined;
       const levels = kind === 'building' ? measurement(tag['building:levels']) : undefined;
       features.push({
         kind: 'area',

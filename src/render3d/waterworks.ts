@@ -15,7 +15,8 @@ import type { ContextFeature } from '../schema';
 import type { MapPalette } from '../render/style';
 import { Floats } from './buffers';
 import { drape, type Terrain } from './terrain';
-import { barriersOf } from './water-barriers';
+import { structureWidth } from '../render/waterworks';
+import { barriersOf, closedWeir } from './water-barriers';
 
 /**
  * Weirs, dams and lock gates (query version 17), drawn with the water (`buildWater` adds the group
@@ -39,7 +40,8 @@ import { barriersOf } from './water-barriers';
  *   a parapet a metre high on each edge. On flat ground, earth is a ridge of trapezoid section (the
  *   crest, `heightM` else 3 m and at most 10 m high, sides of 1 in 2 in grass), concrete a wall
  *   `widthM` else 2 m thick and `heightM` else 3 m high. A beaver dam (wood) is a ridge 1.5 m wide at
- *   its foot on the bed, `heightM` (else 0.8 m) high, on either ground.
+ *   its foot on the bed, `heightM` (else 0.3 m, at most `WOOD_ABOVE_MAX_M`) over the water.
+ * - A weir mapped as a closed way: its outline as a low crest at the water's level, no fall.
  * - A dam area on flat ground: its outline raised `heightM` (else 2 m, at most 8 m); on terrain the
  *   ground holds it and its land use colours it.
  */
@@ -53,6 +55,12 @@ export const worksSize = {
   GATE_M: 0.8,
   WALKWAY_M: 0.15,
   PIER_LONGER_M: 4,
+  /** Weir pieces closer than this leave no pier between them. */
+  PIER_GAP_M: 0.5,
+  /** A beaver dam stands at most this over the water (its `heightM` else 0.3 m). */
+  WOOD_ABOVE_MAX_M: 0.6,
+  /** A weir mapped as a closed way: its outline, a crest this wide, `CREST_ABOVE_M` over the water. */
+  WEIR_OUTLINE_M: 0.8,
 };
 const S = worksSize;
 /** Lengthening a barrier: steps, and how far at most (an end further from the bank is as mapped:
@@ -211,13 +219,14 @@ export function buildWaterworks(
   terrain?: Terrain,
 ) {
   const barriers = barriersOf(features);
+  const weirAreas = features.filter(closedWeir);
   const damAreas = terrain?.grid
     ? []
     : features.filter(
         (f): f is Extract<ContextFeature, { kind: 'area' }> =>
           f.kind === 'area' && f.class === 'landuse' && f.sub === 'dam',
       );
-  if (!barriers.length && !damAreas.length) return undefined;
+  if (!barriers.length && !damAreas.length && !weirAreas.length) return undefined;
   const onTerrain = !!terrain?.grid;
   const groundAt = (p: Vec2) => (onTerrain ? terrain!.surfaceAt(p.x, p.y) : 0);
   const waterways = features.filter((f): f is Line => f.kind === 'line' && f.class === 'waterway');
@@ -278,6 +287,24 @@ export function buildWaterworks(
     return { upper, lower, down, step: upper - lower > 0.01 };
   };
 
+  for (const ring of weirAreas) {
+    const levels = densify(ring.line, 2).flatMap((p) => {
+      const l = levelAt(p);
+      return l === undefined ? [] : [l];
+    });
+    if (!levels.length) continue;
+    stats.weirs++;
+    const level = Math.min(...levels);
+    ridge(
+      concrete,
+      ring.line,
+      S.WEIR_OUTLINE_M,
+      S.WEIR_OUTLINE_M,
+      level - S.BED_M,
+      level + S.CREST_ABOVE_M,
+      { top: coping, side: copingSide },
+    );
+  }
   for (const barrier of barriers) {
     const [first] = barrier.features;
     const whole = extend(barrier.pieces.flat());
@@ -294,7 +321,7 @@ export function buildWaterworks(
     const bank = Math.max(groundAt(whole[0]!), groundAt(whole.at(-1)!));
     if (barrier.kind === 'weir') {
       stats.weirs++;
-      const thick = first!.widthM ?? (lengthOf(whole) > 20 ? 2 : 0.8);
+      const thick = structureWidth(first!) ?? (lengthOf(whole) > 20 ? 2 : 0.8);
       const crest = (side.step ? upper : Math.max(upper, lower)) + S.CREST_ABOVE_M;
       // Upstream of the line: the offsets on the side away from `down`.
       const near = -down * S.CREST_FRONT_M,
@@ -320,8 +347,10 @@ export function buildWaterworks(
           },
         );
       for (let i = 1; i < pieces.length; i++) {
-        stats.piers++;
         const gap = [pieces[i - 1]!.at(-1)!, pieces[i]![0]!];
+        // Pieces that meet (or nearly) leave no pier between them.
+        if (Math.hypot(gap[1]!.x - gap[0]!.x, gap[1]!.y - gap[0]!.y) < S.PIER_GAP_M) continue;
+        stats.piers++;
         const mid = -down * (S.CREST_FRONT_M + thick / 2);
         const half = thick / 2 + S.PIER_LONGER_M / 2;
         solid(
@@ -369,11 +398,12 @@ export function buildWaterworks(
       stats.dams++;
       const kind = first!.sub;
       if (kind === 'wood') {
-        const top = Math.max(upper + 0.1, lower + 0.1, bed + (first!.heightM ?? 0.8));
+        // Low: a beaver dam steps no water (water-barriers.ts `woodDam`).
+        const top = Math.max(upper, lower) + Math.min(S.WOOD_ABOVE_MAX_M, first!.heightM ?? 0.3);
         ridge(concrete, whole, 0.3, 1.5, bed, top, { top: wood, side: wood });
         continue;
       }
-      const crestW = first!.widthM ?? (kind === 'concrete' ? 2 : 4);
+      const crestW = structureWidth(first!) ?? (kind === 'concrete' ? 2 : 4);
       if (onTerrain) {
         crests.push(strip(whole, crestW, kind === 'concrete' ? coping : gravel));
         if (kind === 'concrete')

@@ -1800,16 +1800,16 @@ export class Scene3D {
       this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
-      for (const mesh of [
-        this.water.body,
-        this.water.footprint,
-        this.water.surface,
-        ...(this.water.body.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-        ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-      ]) {
+      // Every mesh under the body and the surface: the waterworks and the docks are groups.
+      const meshes: Mesh[] = [this.water.footprint];
+      for (const root of [this.water.body, this.water.surface])
+        root.traverse((o) => {
+          if (o instanceof Mesh) meshes.push(o);
+        });
+      for (const mesh of meshes) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
-        mesh.material.dispose();
+        for (const m of [mesh.material].flat()) m.dispose();
       }
       this.water = this.addWater(rendered, palette);
     }

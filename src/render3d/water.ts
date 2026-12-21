@@ -52,8 +52,15 @@ import {
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
 import type { Terrain } from './terrain';
+import { structureWidth } from '../render/waterworks';
 import { buildWaterworks } from './waterworks';
-import { barriersOf, barrierStations, signedDistance, type BarrierStation } from './water-barriers';
+import {
+  barriersOf,
+  barrierStations,
+  signedDistance,
+  woodDam,
+  type BarrierStation,
+} from './water-barriers';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -193,7 +200,7 @@ function waterOutline(features: readonly ContextFeature[]): Vec2[][] {
   // bodies on one course.
   const dams = features.flatMap((f) =>
     f.kind === 'line' && f.class === 'dam' && f.sub !== 'wood'
-      ? inflatePathsD([f.line], (f.widthM ?? 4) / 2, JoinType.Miter, EndType.Butt, 2, 2)
+      ? inflatePathsD([f.line], (structureWidth(f) ?? 4) / 2, JoinType.Miter, EndType.Butt, 2, 2)
       : [],
   );
   for (const f of features) {
@@ -1611,7 +1618,8 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
 
   // The courses, sampled and turned downhill; the caps from each sample's own ground and from the
   // shore, apart until the barriers have been placed.
-  const barriers = barriersOf(features);
+  // A beaver dam steps no water (water-barriers.ts `woodDam`).
+  const barriers = barriersOf(features).filter((b) => !woodDam(b));
   const courses: Course[] = [];
   const caps: number[][] = [];
   const shores: number[][] = [];
@@ -1801,12 +1809,15 @@ function modelWater(features: readonly ContextFeature[], terrain: Terrain) {
       for (const b of course.barriers) {
         const ib = indexAt(course.s, b.s);
         if (!b.leastDrop || ib === 0 || ib >= course.s.length) continue;
+        // No more than the body is deep.
+        const body = bodies[bodyAt(course.points[ib]!)];
+        const least = Math.min(b.leastDrop, body ? body.depthM : b.leastDrop);
         const top = smooth[k]![ib - 1]!;
-        if (top - smooth[k]![ib]! >= b.leastDrop - 1e-6) continue;
+        if (top - smooth[k]![ib]! >= least - 1e-6) continue;
         const i1 = Math.max(ib, indexAt(course.s, b.s + b.down + 1e-6) - 1);
         for (let i = ib; i <= i1; i++)
-          if (caps[k]![i]! > top - b.leastDrop) {
-            caps[k]![i] = top - b.leastDrop;
+          if (caps[k]![i]! > top - least) {
+            caps[k]![i] = top - least;
             lowered = true;
           }
       }

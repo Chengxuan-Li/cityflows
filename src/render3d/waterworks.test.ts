@@ -3,9 +3,10 @@ import type { BufferGeometry, Mesh } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import { mapPalettes } from '../render/style';
 import type { City, ContextFeature } from '../schema';
+import { createHash } from 'node:crypto';
 import { createTerrain } from './terrain';
 import { buildWater, terrainWater, waterLevelAt } from './water';
-import { signedDistance, worksBuildings } from './water-barriers';
+import { leastDrop, barriersOf, signedDistance, worksBuildings } from './water-barriers';
 
 const positions = (geometry: BufferGeometry) => {
   const p = geometry.getAttribute('position');
@@ -220,7 +221,10 @@ describe('the level step at a barrier on terrain', () => {
     const course = model.courses[0]!;
     expect(nonIncreasing(course.smooth)).toBe(true);
     const [fall] = course.falls;
-    expect(fall!.top - fall!.foot).toBeGreaterThanOrEqual(1 - 1e-6);
+    // Its height, no more than the stream is deep.
+    expect(fall!.top - fall!.foot).toBeGreaterThanOrEqual(
+      Math.min(1, model.bodies[0]!.depthM) - 1e-6,
+    );
     for (const q of model.bodies[0]!.outer)
       expect(model.at(0, q).level).toBeLessThanOrEqual(terrain.surfaceAt(q.x, q.y) - 0.3 + 1e-6);
     // An untagged weir: 0.4 m.
@@ -341,4 +345,260 @@ test('the buildings of a weir take the works look; houses and places without wor
   expect(subs).toEqual(['industrial', 'industrial', 'apartments', 'service']);
   const plain = [house('service', 2)];
   expect(worksBuildings(plain)).toBe(plain);
+});
+
+describe('the review of 2026-12-21', () => {
+  /** A gentle river 1 km long, 20 m wide (2 m deep), falling 1 m. */
+  const gentle = (() => {
+    const cellM = 10,
+      cols = 101,
+      rows = 11;
+    const bytes = Buffer.alloc(cols * rows * 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        bytes.writeInt16LE(
+          Math.round((24 - 0.001 * c * cellM + Math.abs(r * cellM - 50) * 0.05) * 10),
+          (r * cols + c) * 2,
+        );
+    return {
+      source: 'Test elevations',
+      originM: { x: 0, y: 0 },
+      cellM,
+      cols,
+      rows,
+      baseM: 100,
+      heights: bytes.toString('base64'),
+    } satisfies City['terrain'];
+  })();
+  const river: ContextFeature = {
+    kind: 'line',
+    class: 'waterway',
+    sub: 'river',
+    widthM: 20,
+    line: [
+      { x: 5, y: 50 },
+      { x: 995, y: 50 },
+    ],
+  };
+  const weirAt = (x: number, heightM = 5) =>
+    line(
+      'weir',
+      [
+        { x, y: 35 },
+        { x, y: 65 },
+      ],
+      { heightM },
+    );
+
+  test('five tall weirs in a row lower the far end by no more than their capped drops', () => {
+    const level = (features: ContextFeature[]) =>
+      terrainWater(features, createTerrain(gentle, features)).levelAt({ x: 980, y: 50 })!;
+    const free = level([river]);
+    const weirs = [150, 300, 450, 600, 750].map((x) => weirAt(x));
+    const caps = barriersOf(weirs).map(leastDrop);
+    expect(caps).toEqual([2, 2, 2, 2, 2]);
+    const model = terrainWater([river, ...weirs], createTerrain(gentle, [river, ...weirs]));
+    for (const fall of model.courses[0]!.falls) expect(fall.top - fall.foot).toBeLessThan(2.5);
+    const far = model.levelAt({ x: 980, y: 50 })!;
+    expect(far).toBeLessThanOrEqual(free + 1e-6);
+    expect(free - far).toBeLessThanOrEqual(caps.reduce((a, b) => a + b, 0) + 0.05);
+  });
+
+  test('a beaver dam steps no water; a closed weir way makes no fall', () => {
+    const beaver = line(
+      'dam',
+      [
+        { x: 500, y: 35 },
+        { x: 500, y: 65 },
+      ],
+      { sub: 'wood', heightM: 3 },
+    );
+    expect(leastDrop(barriersOf([beaver])[0]!)).toBe(0);
+    const ring = line('weir', [
+      { x: 400, y: 45 },
+      { x: 420, y: 45 },
+      { x: 420, y: 55 },
+      { x: 400, y: 55 },
+      { x: 400, y: 45 },
+    ]);
+    expect(barriersOf([ring])).toEqual([]);
+    const features = [river, beaver, ring];
+    const terrain = createTerrain(gentle, features);
+    const free = terrainWater([river], createTerrain(gentle, [river]));
+    const model = terrainWater(features, terrain);
+    expect(model.courses[0]!.falls).toEqual(free.courses[0]!.falls);
+    // Both drawn: the ridge low over the water, the outline at its level.
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    const tops = positions(part(water, 'works concrete')!.geometry).map((v) => v.h);
+    expect(Math.max(...tops)).toBeLessThanOrEqual(model.levelAt({ x: 500, y: 50 })! + 0.6 + 1e-6);
+  });
+
+  test('a tagged width over 6 m is the span, not the crest: the default thickness is drawn', () => {
+    const wide = [
+      river,
+      line(
+        'weir',
+        [
+          { x: 500, y: 35 },
+          { x: 500, y: 65 },
+        ],
+        { widthM: 30 },
+      ),
+    ];
+    const water = buildWater({}, wide, mapPalettes.light);
+    const xs = positions(part(water, 'works concrete')!.geometry).map((v) => v.x);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(3);
+  });
+
+  test('weir pieces that meet leave no pier', () => {
+    const pieces = [
+      line('weir', [
+        { x: 500, y: 35 },
+        { x: 500, y: 50 },
+      ]),
+      line('weir', [
+        { x: 500, y: 50.2 },
+        { x: 500, y: 65 },
+      ]),
+    ];
+    const water = buildWater({}, [river, ...pieces], mapPalettes.light);
+    expect(water.body.getObjectByName('waterworks')).toBeDefined();
+    const tops = positions(part(water, 'works concrete')!.geometry).map((v) => v.h);
+    // A pier would stand a metre over the bank.
+    expect(Math.max(...tops)).toBeLessThan(0.5);
+  });
+
+  test('the works look leaves houses, big blocks, sheds and beaver dams alone', () => {
+    const building = (sub: string | undefined, x: number, size: number): ContextFeature => ({
+      kind: 'area',
+      class: 'building',
+      sub,
+      rings: [
+        [
+          { x, y: 0 },
+          { x: x + size, y: 0 },
+          { x: x + size, y: size },
+          { x, y: size },
+        ],
+      ],
+    });
+    const weir = line('weir', [
+      { x: 0, y: -30 },
+      { x: 0, y: -4 },
+    ]);
+    const near = [
+      building('yes', 2, 6),
+      building('house', 2, 6),
+      building('residential', -8, 6),
+      building('yes', -30, 50),
+      building('service', 1, 3),
+    ];
+    const subs = (features: ContextFeature[]) =>
+      worksBuildings(features).flatMap((f) => (f.class === 'building' ? [f.sub] : []));
+    expect(subs([weir, ...near])).toEqual(['industrial', 'house', 'residential', 'yes', 'service']);
+    const beaver = line('dam', weir.kind === 'line' ? weir.line : [], { sub: 'wood' });
+    expect(subs([beaver, building('yes', 2, 6)])).toEqual(['yes']);
+    // Once per list.
+    const list = [weir, ...near];
+    expect(worksBuildings(list)).toBe(worksBuildings(list));
+  });
+
+  test('terrain water without barriers is drawn as before the waterworks, to the bit', () => {
+    // The hash of the same water from water.ts at 37cc93ed (the base, before any waterworks code).
+    const cellM = 10,
+      cols = 41,
+      rows = 21;
+    const bytes = Buffer.alloc(cols * rows * 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++) {
+        const x = c * cellM,
+          y = r * cellM;
+        const h = 130 - 0.02 * x + Math.abs(y - 100) * 0.04 + Math.sin(x / 37) * 0.6;
+        bytes.writeInt16LE(Math.round((h - 100) * 10), (r * cols + c) * 2);
+      }
+    const grid = {
+      source: 'Test',
+      originM: { x: 0, y: 0 },
+      cellM,
+      cols,
+      rows,
+      baseM: 100,
+      heights: bytes.toString('base64'),
+    };
+    const ring = (pts: number[][]) => pts.map(([x, y]) => ({ x: x!, y: y! }));
+    const features: ContextFeature[] = [
+      {
+        kind: 'area',
+        class: 'water',
+        sub: 'river',
+        rings: [
+          ring([
+            [0, 80],
+            [400, 85],
+            [400, 115],
+            [0, 120],
+          ]),
+        ],
+      },
+      {
+        kind: 'area',
+        class: 'water',
+        sub: 'pond',
+        rings: [
+          ring([
+            [250, 20],
+            [300, 25],
+            [290, 60],
+            [240, 50],
+          ]),
+        ],
+      },
+      {
+        kind: 'line',
+        class: 'waterway',
+        sub: 'river',
+        line: ring([
+          [0, 100],
+          [400, 100],
+        ]),
+      },
+      {
+        kind: 'line',
+        class: 'waterway',
+        sub: 'stream',
+        widthM: 4,
+        line: ring([
+          [100, 190],
+          [150, 150],
+          [200, 115],
+        ]),
+      },
+      {
+        kind: 'line',
+        class: 'waterway',
+        sub: 'canal',
+        line: ring([
+          [20, 20],
+          [380, 40],
+        ]),
+      },
+    ];
+    const terrain = createTerrain(grid, features);
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    const h = createHash('sha256');
+    const meshes: Mesh<BufferGeometry>[] = [water.footprint];
+    for (const root of [water.body, water.surface])
+      root.traverse((o) => {
+        if ((o as Mesh).isMesh) meshes.push(o as Mesh<BufferGeometry>);
+      });
+    for (const m of meshes)
+      for (const name of Object.keys(m.geometry.attributes).sort())
+        h.update(m.name + name).update(
+          Buffer.from((m.geometry.getAttribute(name).array as Float32Array).buffer),
+        );
+    expect(water.body.getObjectByName('waterworks')).toBeUndefined();
+    expect(h.digest('hex')).toBe(
+      'a4190e37b15791afa56db4bd39c480c12009cf4f198e6ffd44935bbac019254f',
+    );
+  });
 });

@@ -81,6 +81,10 @@ test('a dam on a closed way is a dam area; area=no keeps it a line; material set
   expect(run([{ ...river, tag: { waterway: 'dam', height: '4' } }])).toMatchObject([
     { kind: 'area', class: 'landuse', sub: 'dam', heightM: 4 },
   ]);
+  // A dam tag on a building or a water area does not make it a dam.
+  const [house] = run([{ ...river, tag: { waterway: 'dam', building: 'yes', height: '9' } }]);
+  expect(house).toMatchObject({ class: 'building', heightM: 9 });
+  expect(house!.sub).not.toBe('dam');
   expect(run([{ ...river, tag: { waterway: 'dam', area: 'no' } }])).toMatchObject([
     { kind: 'line', class: 'dam' },
   ]);
