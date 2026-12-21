@@ -2350,7 +2350,7 @@ export const looks: Record<DrawnStyle, Look> = {
       // warm sun would otherwise wash it into.
       furniture: () => `
 #ifdef CF_ROCK
-         base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 0.4) * vec3(0.70, 0.73, 0.79);
+         base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 0.2) * vec3(0.44, 0.49, 0.58);
 #endif
 `,
       // Crop plants (crops.ts) keep their colour. Flowers in bloom stay the landscape's most vivid
