@@ -14,6 +14,8 @@ export interface PowerHelpers {
   pointAt: (id: number) => Vec2 | undefined;
   areas: (source: ReturnType<typeof polygonSources>[number]) => Vec2[][][];
   buildings: readonly { feature: ContextAreaFeature }[];
+  /** The indices of `buildings` whose box meets the box from `min` to `max`. */
+  buildingBoxes: (min: Vec2, max: Vec2) => number[];
   measurement: (value: string | undefined) => number | undefined;
 }
 
@@ -78,7 +80,7 @@ const poleMountedM = 3;
 export function importPower(
   data: OsmData,
   positions: Map<number, Vec2>,
-  { snapped, pointAt, areas, buildings, measurement }: PowerHelpers,
+  { snapped, pointAt, areas, buildings, buildingBoxes, measurement }: PowerHelpers,
   diagnostics: Diagnostic[],
 ): ContextFeature[] {
   const features: ContextFeature[] = [];
@@ -176,7 +178,8 @@ export function importPower(
         features.push({ kind: 'point', class: 'power_transformer', pos });
       continue;
     }
-    if (buildings.some(({ feature }) => pointInPolygon(pos, feature.rings[0]!))) continue;
+    if (buildingBoxes(pos, pos).some((i) => pointInPolygon(pos, buildings[i]!.feature.rings[0]!)))
+      continue;
     if (supports.some((p) => Math.hypot(p.x - pos.x, p.y - pos.y) <= poleMountedM)) {
       poleMounted++;
       continue;

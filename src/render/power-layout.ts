@@ -49,6 +49,8 @@ export interface PowerSupport {
   implied: boolean;
   /** The shape's key: supports with one key share one model, scaled by height. */
   template: string;
+  /** It carries a minor line or one under 60 kV. */
+  low: boolean;
 }
 
 export type WireKind = 'phase' | 'sub' | 'earth';
@@ -326,12 +328,14 @@ export function powerLayout(
     spans++;
     const along = unit(q.x - p.x, q.y - p.y);
     const right = { x: -along.y, y: along.x };
-    /** A support's slots as seen along this span: the lateral sign is the span's right. */
+    /** A support's slots, each where it is on the support (left of its heading by `lateral`);
+     * `side` turns a lateral into its place across this span (+1: on the span's right). A line's
+     * end without a support takes the other end's. */
     const ends = (s: PowerSupport | undefined, pos: Vec2, key: string, other: PowerSupport) => {
       const base = s ?? other;
-      const sign = base.dir.x * along.x + base.dir.y * along.y >= 0 ? 1 : -1;
-      const sideX = s ? -s.dir.y * sign : right.x,
-        sideY = s ? s.dir.x * sign : right.y;
+      const sideX = -base.dir.y,
+        sideY = base.dir.x;
+      const side = sideX * right.x + sideY * right.y >= 0 ? 1 : -1;
       const z0 = s ? s.z0 : groundAt(pos.x, pos.y);
       const first = s ? (dealt.get(set)?.get(key) ?? 0) : (dealt.get(set)?.get(otherKey(key)) ?? 0);
       const place = (slot: Slot): [number, number, number] => [
@@ -339,7 +343,7 @@ export function powerLayout(
         pos.y + sideY * slot.lateral,
         z0 + slot.z,
       ];
-      return { slots: base.slots, earth: base.earth, first, place };
+      return { slots: base.slots, earth: base.earth, first, place, side };
     };
     const otherKey = (key: string) => (key === set.ends[0] ? set.ends[1] : set.ends[0]);
     const A = ends(sp, p, set.ends[0], sq!),
@@ -361,10 +365,10 @@ export function powerLayout(
     // This set's slots at each end, matched left to right (then low to high) across the span,
     // so its wires do not cross where the two ends' arms differ (a tower into a portal).
     const n = Math.min(maxCables, set.cables, A.slots.length - A.first, B.slots.length - B.first);
-    const order = (slots: readonly Slot[], first: number) =>
-      slots.slice(first, first + Math.max(0, n)).sort((u, w) => u.lateral - w.lateral || u.z - w.z);
-    const from = order(A.slots, A.first),
-      to = order(B.slots, B.first);
+    const order = (slots: readonly Slot[], side: number) =>
+      [...slots].sort((u, w) => side * (u.lateral - w.lateral) || u.z - w.z);
+    const from = order(A.slots.slice(A.first, A.first + Math.max(0, n)), A.side),
+      to = order(B.slots.slice(B.first, B.first + Math.max(0, n)), B.side);
     for (let c = 0; c < n; c++) {
       const ea = A.place(from[c]!),
         eb = B.place(to[c]!);
@@ -381,9 +385,11 @@ export function powerLayout(
       );
     }
     const earth = Math.min(A.earth.length, B.earth.length);
+    const earthA = order(A.earth, A.side),
+      earthB = order(B.earth, B.side);
     for (let e = 0; e < earth; e++) {
-      const ea = A.place(A.earth[e]!),
-        eb = B.place(B.earth[e]!);
+      const ea = A.place(earthA[e]!),
+        eb = B.place(earthB[e]!);
       wires.push({
         ...hang(ea, eb),
         catenary: clearCatenary(ea, eb, 1700, clear, groundAt, length),
@@ -462,9 +468,16 @@ function support(
         : 'tower';
   const b = band(kv);
   const pole = kind === 'pole';
-  const heightM =
-    point?.heightM ??
-    (kind === 'portal' ? portalM[b]! : pole ? (minor ? minorPoleM : poleM) : towerM[b]!);
+  // A mapped height, to the metre (so supports share templates) and within reason.
+  const heightM = point?.heightM
+    ? Math.min(150, Math.max(3, Math.round(point.heightM)))
+    : kind === 'portal'
+      ? portalM[b]!
+      : pole
+        ? minor
+          ? minorPoleM
+          : poleM
+        : towerM[b]!;
   const structure = pole ? (point?.sub ?? 'concrete') : (point?.structure ?? 'lattice');
   const insulator = pole ? 0.3 : insulatorM[b]!;
   let arms: Arm[];
@@ -553,6 +566,7 @@ function support(
     ...(beamM !== undefined && { beamM }),
     implied: !point,
     template,
+    low: minor || kv < 60,
   };
 }
 
@@ -658,7 +672,9 @@ export function yardLayout(
 ): YardBox[] {
   const boxes: YardBox[] = [];
   const buildings = features.flatMap((f) =>
-    f.kind === 'area' && f.class === 'building' ? [f.rings[0]!] : [],
+    f.kind === 'area' && f.class === 'building'
+      ? [{ ring: f.rings[0]!, box: boxOf(f.rings[0]!) }]
+      : [],
   );
   const transformers = features.flatMap((f) =>
     f.kind === 'point' && f.class === 'power_transformer' ? [f.pos] : [],
@@ -688,23 +704,39 @@ export function yardLayout(
       boxes.push(box('kiosk', rect.centre, rect.u, kiosk.w, kiosk.d, kiosk.h, 0.2));
       continue;
     }
-    // The fence: posts every 3 m, a rail along the top and a mesh panel under it, edge by edge.
+    // The fence: posts every 3 m, a rail along the top and a mesh panel under it, edge by edge,
+    // in pieces of about 20 m so it follows a slope.
     for (let i = 1; i < ring.length && !full(); i++) {
       const a = ring[i - 1]!,
         b = ring[i]!;
       const l = Math.hypot(b.x - a.x, b.y - a.y);
       if (l < 0.5) continue;
       const u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
-      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      const z = Math.min(groundAt(a.x, a.y), groundAt(b.x, b.y));
-      yard.push({ ...box('fence', mid, u, l, 0.05, 0.05), z0: z + 2.15 });
-      yard.push({ ...box('mesh', mid, u, l, 0.02, 2.1), z0: z });
+      const pieces = Math.min(50, Math.ceil(l / 20));
+      for (let k = 0; k < pieces && !full(); k++) {
+        const p0 = { x: a.x + (u.x * l * k) / pieces, y: a.y + (u.y * l * k) / pieces },
+          p1 = { x: a.x + (u.x * l * (k + 1)) / pieces, y: a.y + (u.y * l * (k + 1)) / pieces };
+        const mid = { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+        const z = Math.min(groundAt(p0.x, p0.y), groundAt(p1.x, p1.y));
+        yard.push({ ...box('fence', mid, u, l / pieces, 0.05, 0.05), z0: z + 2.15 });
+        yard.push({ ...box('mesh', mid, u, l / pieces, 0.02, 2.1), z0: z });
+      }
       for (let s = 0; s < l && !full(); s += 3) {
         const p = { x: a.x + u.x * s, y: a.y + u.y * s };
         yard.push(box('fence', p, u, 0.08, 0.08, 2.2, 0.3));
       }
     }
     const kv = f.voltageKv ?? 20;
+    // The buildings that may stand in this yard: those whose box meets its own.
+    const yardBox = boxOf(ring);
+    const inside = buildings.flatMap(({ ring: b, box }) =>
+      box.maxX >= yardBox.minX &&
+      box.minX <= yardBox.maxX &&
+      box.maxY >= yardBox.minY &&
+      box.minY <= yardBox.maxY
+        ? [b]
+        : [],
+    );
     const mapped = transformers.filter((p) => inRing(p, ring));
     for (const p of mapped)
       yard.push(box('transformer', p, rect.u, transformer.w, transformer.d, transformer.h, 0.2));
@@ -725,7 +757,7 @@ export function yardLayout(
         x: rect.centre.x + u.x * along + v.x * across,
         y: rect.centre.y + u.y * along + v.y * across,
       });
-      const free = (p: Vec2) => inRing(p, ring) && !buildings.some((b) => inRing(p, b));
+      const free = (p: Vec2) => inRing(p, ring) && !inside.some((b) => inRing(p, b));
       for (let r = 0; r < rows && !full(); r++)
         for (let b = 0; b < bays && !full(); b++) {
           const along = -half + (r + 0.5) * grid.row,
@@ -769,4 +801,19 @@ export function yardLayout(
     boxes.push(...yard.slice(0, Math.min(yardCap, yardsCap - boxes.length)));
   }
   return boxes;
+}
+
+/** A ring's bounding box. */
+function boxOf(ring: readonly Vec2[]) {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of ring) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
 }

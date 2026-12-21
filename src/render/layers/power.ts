@@ -69,7 +69,8 @@ export function drawPower(features: readonly ContextFeature[], palette: MapPalet
     }
     const h = (0.17 * s.heightM) / 2;
     const corners = [at(-h, -h), at(h, -h), at(h, h), at(-h, h)];
-    high
+    // A low-voltage tower shows with its wires.
+    (s.low ? low : high)
       .poly(corners)
       .moveTo(corners[0]!.x, corners[0]!.y)
       .lineTo(corners[2]!.x, corners[2]!.y)

@@ -228,7 +228,8 @@ test('a yard: a fence round it, bays of posts and gantries, transformers; a smal
   };
   // 380 kV, 200 x 120 m: inset 8 m, 22 m bays (4 across) and 45 m rows (4 along).
   const big = count([yard(square(0, 0, 200, 120), 380)]);
-  expect(big.mesh).toBe(4);
+  // The fence in pieces of about 20 m: 10 + 6 + 10 + 6.
+  expect(big.mesh).toBe(32);
   expect(big.plinth).toBe(3 * (4 * 4 - 1));
   // No mapped transformer: one in every third bay of the last row.
   expect(big.transformer).toBe(1);
@@ -255,4 +256,41 @@ test('a yard: a fence round it, bays of posts and gantries, transformers; a smal
   expect(yardLayout([yard(square(0, 0, 3000, 3000), 110)], flat)).toEqual([]);
   const many = Array.from({ length: 20 }, (_, i) => yard(square(i * 1000, 0, 990, 990), 110));
   expect(yardLayout(many, flat).length).toBeLessThanOrEqual(yardsCap);
+});
+
+test('an asymmetric design: each wire hangs from a slot where it is on its own tower', () => {
+  // A 20 kV delta line of four towers: the end towers face the line, so one faces against it.
+  const run = [0, 150, 300, 450].map((x) => ({ x, y: 0 }));
+  const { supports, wires } = powerLayout(
+    [line(run, { voltageKv: 20, cables: 3 }), ...run.map((p) => tower(p, 'delta'))],
+    flat,
+  );
+  expect(supports.some((s) => s.dir.x < 0)).toBe(true);
+  expect(supports.some((s) => s.dir.x > 0)).toBe(true);
+  // The delta's slots are not mirror images: one is alone on its side.
+  const lateral = supports[0]!.slots.map((s) => Math.sign(Math.round(s.lateral * 100)));
+  expect(lateral.filter((l) => l > 0).length).not.toBe(lateral.filter((l) => l < 0).length);
+  const slotsAt = (end: readonly number[]) => {
+    const s = supports.find((t) => Math.abs(t.pos.x - end[0]!) < 20)!;
+    return s.slots.map((slot) => [
+      s.pos.x - s.dir.y * slot.lateral,
+      s.pos.y + s.dir.x * slot.lateral,
+      s.z0 + slot.z,
+    ]);
+  };
+  const near = (p: readonly number[], q: readonly number[]) =>
+    p.every((v, i) => Math.abs(v - q[i]!) < 1e-6);
+  const phases = wires.filter((w) => w.kind === 'phase');
+  expect(phases).toHaveLength(3 * 3);
+  for (const w of phases)
+    for (const end of [w.a, w.b]) expect(slotsAt(end).some((p) => near(p, end))).toBe(true);
+  // Across each span the wires keep their order: none cross.
+  for (let i = 0; i < 3; i++) {
+    const span = phases.filter((w) => Math.min(w.a[0], w.b[0]) === run[i]!.x);
+    const order = (pick: (w: PowerWire) => readonly number[]) =>
+      [...span].sort((u, v) => pick(u)[1]! - pick(v)[1]! || pick(u)[2]! - pick(v)[2]!);
+    const left = (w: PowerWire) => (w.a[0] < w.b[0] ? w.a : w.b),
+      rightEnd = (w: PowerWire) => (w.a[0] < w.b[0] ? w.b : w.a);
+    expect(order(left).map((w) => order(rightEnd).indexOf(w))).toEqual([0, 1, 2]);
+  }
 });

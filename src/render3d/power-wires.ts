@@ -101,13 +101,18 @@ export function buildWires(wires: readonly PowerWire[]) {
         p += (across * wo.x + vec3(0.0, wo.y, 0.0)) * open;
         vec4 mvPosition = modelViewMatrix * vec4(p, 1.0);
         vec4 clip = projectionMatrix * mvPosition;
-        vec4 ahead = projectionMatrix * (modelViewMatrix * vec4(p + tangent, 1.0));
+        // The step along the wire grows with distance, so its screen direction stays exact.
+        vec4 ahead = projectionMatrix * (modelViewMatrix * vec4(p + tangent * 0.05 * max(clip.w, 1.0), 1.0));
         vec2 screen = viewport.zw * 0.5;
-        vec2 along = (ahead.xy / ahead.w - clip.xy / clip.w) * screen;
+        // The camera's near distance: a vertex nearer (or behind) is not widened, so a wire
+        // passing by the camera does not blow up across the screen.
+        float near = projectionMatrix[3][2] / (projectionMatrix[2][2] - 1.0);
+        bool widen = -mvPosition.z > near && ahead.w > near;
+        vec2 along = widen ? (ahead.xy / ahead.w - clip.xy / clip.w) * screen : vec2(1.0, 0.0);
         vec2 normal = length(along) > 1e-6 ? normalize(vec2(-along.y, along.x)) : vec2(0.0, 1.0);
         float truePx = wk.z * projectionMatrix[1][1] * screen.y / max(clip.w, 1e-3);
         float drawn = max(truePx, minPx);
-        clip.xy += normal * position.y * drawn * 0.5 / screen * clip.w;
+        if (widen) clip.xy += normal * position.y * drawn * 0.5 / screen * clip.w;
         // A high-voltage line's wires keep a trace of opacity however far, so the line still
         // reads from kilometres away; a bundle's other sub-conductors fade as they close.
         float kind = mod(wk.w, 4.0);
@@ -115,6 +120,8 @@ export function buildWires(wires: readonly PowerWire[]) {
         vAlpha = max(min(1.0, truePx / drawn), least) * (kind == 1.0 ? open : 1.0);
         // A wire the import cut fades out along its span.
         if (wk.w >= 8.0) vAlpha *= 1.0 - smoothstep(0.15, 0.95, t);
+        // A closed bundle's other sub-conductors: nothing to draw, so no fragments either.
+        if (kind == 1.0 && open <= 0.0) clip = vec4(2.0, 2.0, 2.0, 1.0);
         gl_Position = clip;
         #include <fog_vertex>
       }`,

@@ -597,7 +597,7 @@ export function importContext(
     ...importPower(
       data,
       positions,
-      { snapped, pointAt, areas, buildings, measurement },
+      { snapped, pointAt, areas, buildings, buildingBoxes, measurement },
       diagnostics,
     ),
   );

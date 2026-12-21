@@ -58,7 +58,11 @@ export function buildPower(
   const yards = buildYards(yardBoxes);
   if (yards) group.add(yards);
   const byKey = new Map<string, PowerSupport[]>();
-  for (const s of layout.supports) byKey.set(s.template, [...(byKey.get(s.template) ?? []), s]);
+  for (const s of layout.supports) {
+    const list = byKey.get(s.template);
+    if (list) list.push(s);
+    else byKey.set(s.template, [s]);
+  }
   const materials = new Map<string, MeshLambertMaterial>();
   const material = (structure: string) => {
     let m = materials.get(structure);
