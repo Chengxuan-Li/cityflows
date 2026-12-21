@@ -10,6 +10,7 @@ import {
   type PowerWire,
   yardLayout,
   yardCap,
+  yardsCap,
 } from './power-layout';
 
 const flat = () => 0;
@@ -248,8 +249,10 @@ test('a yard: a fence round it, bays of posts and gantries, transformers; a smal
   // Under 110 kV: one transformer; under 60 m², a kiosk.
   expect(count([yard(square(0, 0, 30, 20), 20)]).transformer).toBe(1);
   expect(count([yard(square(0, 0, 6, 6), 20)])).toEqual({ kiosk: 1 });
-  // However large, a yard stays under the cap.
-  expect(yardLayout([yard(square(0, 0, 3000, 3000), 110)], flat).length).toBeLessThanOrEqual(
-    yardCap,
-  );
+  // However large, a yard stays under the cap; a broken outline over 1 km is left out; all the
+  // yards of a place stay under theirs.
+  expect(yardLayout([yard(square(0, 0, 990, 990), 110)], flat).length).toBeLessThanOrEqual(yardCap);
+  expect(yardLayout([yard(square(0, 0, 3000, 3000), 110)], flat)).toEqual([]);
+  const many = Array.from({ length: 20 }, (_, i) => yard(square(i * 1000, 0, 990, 990), 110));
+  expect(yardLayout(many, flat).length).toBeLessThanOrEqual(yardsCap);
 });

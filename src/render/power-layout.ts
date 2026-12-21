@@ -573,8 +573,13 @@ export interface YardBox {
 
 /** A yard this small (m²) is a kiosk. */
 const kioskYardM2 = 60;
-/** The most boxes a yard draws. */
+/** The most boxes a yard draws, and all the yards of a place; a yard's rectangle longer than
+ * `yardMaxM` is a broken outline, not drawn. */
 export const yardCap = 4000;
+export const yardsCap = 40000;
+const yardMaxM = 1000;
+/** The most bays across and rows along a yard. */
+const gridMax = 64;
 const kiosk = { w: 2.5, d: 1.8, h: 2.4 };
 const transformer = { w: 6, d: 4, h: 5 };
 /** Bay width, row spacing and gantry height (m) by band: 380, 220, 110 kV. */
@@ -670,18 +675,21 @@ export function yardLayout(
     h: h + sink,
   });
   for (const f of features) {
+    if (boxes.length >= yardsCap) break;
     if (f.kind === 'point' && f.class === 'power_substation')
       boxes.push(box('kiosk', f.pos, east, kiosk.w, kiosk.d, kiosk.h, 0.2));
     if (f.kind !== 'area' || f.class !== 'landuse' || f.sub !== 'substation') continue;
     const ring = f.rings[0]!;
     const yard: YardBox[] = [];
     const rect = yardRectangle(ring);
+    if (2 * rect.half > yardMaxM) continue;
+    const full = () => yard.length >= yardCap;
     if (ringArea(ring) < kioskYardM2) {
       boxes.push(box('kiosk', rect.centre, rect.u, kiosk.w, kiosk.d, kiosk.h, 0.2));
       continue;
     }
     // The fence: posts every 3 m, a rail along the top and a mesh panel under it, edge by edge.
-    for (let i = 1; i < ring.length; i++) {
+    for (let i = 1; i < ring.length && !full(); i++) {
       const a = ring[i - 1]!,
         b = ring[i]!;
       const l = Math.hypot(b.x - a.x, b.y - a.y);
@@ -691,7 +699,7 @@ export function yardLayout(
       const z = Math.min(groundAt(a.x, a.y), groundAt(b.x, b.y));
       yard.push({ ...box('fence', mid, u, l, 0.05, 0.05), z0: z + 2.15 });
       yard.push({ ...box('mesh', mid, u, l, 0.02, 2.1), z0: z });
-      for (let s = 0; s < l; s += 3) {
+      for (let s = 0; s < l && !full(); s += 3) {
         const p = { x: a.x + u.x * s, y: a.y + u.y * s };
         yard.push(box('fence', p, u, 0.08, 0.08, 2.2, 0.3));
       }
@@ -711,15 +719,15 @@ export function yardLayout(
         v = { x: -u.y, y: u.x };
       const half = rect.half - 8,
         halfWidth = rect.halfWidth - 8;
-      const rows = Math.floor((2 * half) / grid.row),
-        bays = Math.floor((2 * halfWidth) / grid.bay);
+      const rows = Math.min(gridMax, Math.floor((2 * half) / grid.row)),
+        bays = Math.min(gridMax, Math.floor((2 * halfWidth) / grid.bay));
       const at = (along: number, across: number) => ({
         x: rect.centre.x + u.x * along + v.x * across,
         y: rect.centre.y + u.y * along + v.y * across,
       });
       const free = (p: Vec2) => inRing(p, ring) && !buildings.some((b) => inRing(p, b));
-      for (let r = 0; r < rows; r++)
-        for (let b = 0; b < bays; b++) {
+      for (let r = 0; r < rows && !full(); r++)
+        for (let b = 0; b < bays && !full(); b++) {
           const along = -half + (r + 0.5) * grid.row,
             across = -halfWidth + (b + 0.5) * grid.bay;
           if (!free(at(along, across))) continue;
@@ -758,7 +766,7 @@ export function yardLayout(
           }
         }
     }
-    boxes.push(...yard.slice(0, yardCap));
+    boxes.push(...yard.slice(0, Math.min(yardCap, yardsCap - boxes.length)));
   }
   return boxes;
 }

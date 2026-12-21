@@ -137,6 +137,8 @@ export function buildWires(wires: readonly PowerWire[]) {
   const mesh = new Mesh(geometry, material);
   mesh.name = 'power wires';
   mesh.frustumCulled = false;
+  // Its geometry is the unit strip the shader bends: nothing to pick.
+  mesh.raycast = () => {};
   // The viewport of the target being drawn (the canvas, or a style's or effect's own target).
   mesh.onBeforeRender = (renderer) => {
     renderer.getCurrentViewport(material.uniforms.viewport!.value as Vector4);
