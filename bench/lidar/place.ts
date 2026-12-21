@@ -261,11 +261,11 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
     });
 
     // Seam: the band of this area's inset, on a 1 m lattice, slopes from 1 m differences.
+    // The area's own inset: its LiDAR grid spans the inset's box (run.ts builds both on `insetBox`).
     const inset = insets.find(
       (i) =>
-        input.lidar.x0 >= i.originM.x - 1e-6 &&
-        input.lidar.y0 >= i.originM.y - 1e-6 &&
-        input.lidar.x0 <= i.originM.x + (i.cols - 1) * i.cellM,
+        Math.abs(input.lidar.x0 - i.originM.x) < 1e-6 &&
+        Math.abs(input.lidar.y0 - i.originM.y) < 1e-6,
     );
     const excess: number[] = [];
     let steeper = 0,
@@ -374,7 +374,7 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
         bandSamples: band,
         steeperThanBothBy5pts: band ? +((100 * steeper) / band).toFixed(1) : null,
         excessP99: r3(quantile(excess, 0.99)),
-        excessMax: r3(Math.max(...excess)),
+        excessMax: r3(excess.reduce((a, b) => Math.max(a, b), -Infinity)),
         edgeStepM: r3(edgeStep),
       },
       roofs: roofsInPlace(input.roofs, drawnToday.terrain, drawnNext.terrain),
