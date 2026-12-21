@@ -163,6 +163,55 @@ page stay out of git.
   (extend it south and west in round 2); Höchst's centre falls on the Schwanheim dunes, its
   conditions are in the place views.
 
+## Wind turbines and ground solar (planned 2026-12-21, before the pilot)
+
+The owner asked for both before the pilot. Neither is drawn today: the app's query fetches no
+`power` tags (census: every `power=generator` and `power=plant` is dropped). In the pilot box:
+467 turbines (456 mapped as points), 101 solar parks (`power=plant` + `plant:source=solar`, 94
+outlines), about 6,100 solar generator outlines, most of them on roofs.
+
+**Where it is built.** It is an app feature for every place, not a tiled one: a task branch from
+main, reviewed by the owner like any other. The tiled build picks it up through the Stage 0 merge
+and draws it through its existing layers (one addition for turbines, below). It does not wait on
+the merge, and building it does not merge anything.
+
+**The import** (src/importers/osm, the query's `queryVersion` bumped):
+
+- Turbines: `power=generator` + `generator:source=wind`, as points (a way's centre where mapped
+  as an outline). Hub height from `height` (OSM's hub height for turbines), rotor from
+  `rotor:diameter`; where untagged, both from `generator:output:electricity` by a small table
+  (0.6 MW about 65 m hub and 45 m rotor; 3 MW about 120 m and 115 m), else 120 and 115 m.
+- Ground solar: `power=plant` + `plant:source=solar` areas, and `power=generator` +
+  `generator:source=solar` areas that are not on a roof: not tagged `location=roof` or
+  `generator:place=roof`, and not inside a building outline (the census found a warehouse roof
+  array tagged as neither). Single solar points (house roofs) stay dropped; roof panels are a
+  later question.
+
+**The schema.** Ground solar needs no change: a land cover kind, `solar` on the `landuse` class
+(the `sub` key is already free, src/importers/osm/land-cover.ts). Turbines need one: a new
+`ContextPoint` value `wind_turbine` with its hub height and rotor diameter (`heightM` exists;
+`rotorM` is new), and the land cover contract in docs/architecture.md gains `solar`. A schema
+change needs the owner's approval before it is made (CLAUDE.md).
+
+**Drawing** (src/render3d, every style):
+
+- Turbines: instanced, a tapered tower, nacelle, hub and three blades, white in every style
+  except the model's own palette; the rotor faces the scene's wind and turns slowly with its
+  speed. They are 100 to 200 m tall and seen from 20 km, so they are not near-only: the tiled
+  build carries them on the 2 km ground grid (a few hundred instances in the pilot, a few kB),
+  and far views draw the tower and a still rotor.
+- Ground solar: from any distance a land cover pattern of dark blue-grey rows along the area's
+  long axis (as vineyards take theirs); near the camera, 3D panel tables (tilted about 25°,
+  south-facing, on legs, in rows) placed as the crop plants are, and kept out of roads, paths and
+  buildings.
+
+**Checks.** Importer tests on the tagging (a ground park, a roof array tagged and untagged, a
+turbine with and without heights); the Wetterau sample (4 turbines, 2 small arrays) plus two new
+small samples chosen from the census: a wind farm cluster and a large solar park (10 ha or more);
+pictures in the app and tiled, as in round 1, for the owner to mark.
+
+**Effort.** About two days of agent work, the turbine model and the panel tables most of it.
+
 ## Stage 3: the pilot's geometry
 
 **Area A2**: 5,909 km², about 4.0 million people, from OSM administrative boundaries.
