@@ -5,7 +5,9 @@ import { placeTramStops } from '../../../render/tram-stops';
 import { AirfieldLights3D } from '../../../render3d/airfield-lights';
 import { Apron3D } from '../../../render3d/apron';
 import { buildCatenary } from '../../../render3d/catenary';
+import { focusAround, type Focus } from '../../../render/focus';
 import { buildAirside } from '../../../render3d/geometry';
+import { buildMarkingsSteps } from '../../../render3d/markings';
 import { LevelCrossings3D } from '../../../render3d/level-crossings';
 import { buildRailSteps } from '../../../render3d/rail';
 import { finish } from '../../../render3d/steps';
@@ -53,6 +55,13 @@ function build(ctx: LayerBuildContext) {
   }
   const groundAt = (x: number, y: number) => heights.terrain.groundAt(x, y);
   const airside = source.airport ? buildAirside(source, heights) : [];
+  // The airside's paint, which the near tiles leave out (geometry.ts: a tile's markings have no
+  // airport): the markings of a focus nowhere, as scene.ts `tiledGeometrySteps` builds them.
+  const far = { x: ctx.origin.x + 1e9, y: ctx.origin.y + 1e9 };
+  const nowhere: Focus = { ...focusAround(far, 1), own: focusAround(far, 1) };
+  const airsideMarkings = source.airport
+    ? finish(buildMarkingsSteps(city, source, heights, nowhere))
+    : undefined;
   let apron: Object3D | undefined;
   let airfieldLights: AirfieldLights3D | undefined;
   if (city.airside) {
@@ -82,6 +91,7 @@ function build(ctx: LayerBuildContext) {
     tramStops,
     crossings,
     airside,
+    airsideMarkings,
     apron,
     airfieldLights,
   };

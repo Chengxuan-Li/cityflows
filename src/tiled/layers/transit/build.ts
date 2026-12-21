@@ -10,6 +10,7 @@ import {
 } from 'three';
 import type { Vec2 } from '../../../geo/vec2';
 import type { FurnitureBox } from '../../../render/station-furniture';
+import { flatOrder } from '../../../render3d/ground-depth';
 import { markTrench } from '../../../render3d/tunnels';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { addParts, TileSet } from './parts-build';
@@ -130,6 +131,17 @@ function makeCut(ctx: LayerBuildContext, t: Transit): Cut {
     mesh.receiveShadow = true;
     mesh.name = `airside-${kind}`;
     addParts(airport, mesh, 'airside', `a${kind[0]}`, { hook: () => `tier-${kind}` as Hook });
+  }
+  if (t.airsideMarkings?.getAttribute('position').count) {
+    // As the near tiles' markings (view3d.ts): lit, vertex coloured, thin lines kept a pixel wide.
+    const mesh = new Mesh(
+      t.airsideMarkings,
+      new MeshLambertMaterial({ color: 0xffffff, side: DoubleSide, vertexColors: true }),
+    );
+    mesh.name = 'airside-markings';
+    mesh.renderOrder = flatOrder.markings;
+    mesh.receiveShadow = true;
+    addParts(airport, mesh, 'marking', 'm', { hook: () => 'thin-paint' });
   }
   if (t.apron) addParts(airport, t.apron, 'other', 'p');
   if (t.airfieldLights) addLights(airport, t.airfieldLights);

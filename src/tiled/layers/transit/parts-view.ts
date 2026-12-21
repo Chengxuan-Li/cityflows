@@ -13,6 +13,7 @@ import {
   type Object3D,
 } from 'three';
 import { groundTier, setGroundTier } from '../../../render3d/ground-depth';
+import { thinPaint } from '../../../render3d/markings';
 import { fadePaint } from '../../../render3d/track-detail';
 import { surfaceTexture } from '../../../render3d/vegetation';
 import { toBufferGeometry } from '../../geometry3d';
@@ -96,6 +97,9 @@ function make(d: MaterialDesc): Material {
     case 'tier-taxiway':
     case 'tier-runway':
       setGroundTier(m, groundTier[d.hook.slice(5) as 'apron' | 'taxiway' | 'runway']);
+      break;
+    case 'thin-paint':
+      thinPaint(m);
       break;
     case 'asphalt':
       (m as MeshLambertMaterial).map = surfaceTexture('asphalt');

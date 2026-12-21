@@ -20,7 +20,9 @@ export type Hook =
   | 'tier-taxiway'
   | 'tier-runway'
   /** The tram paving's asphalt grain (rail.ts). */
-  | 'asphalt';
+  | 'asphalt'
+  /** Thin paint lines kept a pixel and a half wide (markings.ts `thinPaint`). */
+  | 'thin-paint';
 
 export interface MaterialDesc {
   type: 'basic' | 'lambert' | 'line';
