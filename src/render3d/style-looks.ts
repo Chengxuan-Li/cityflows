@@ -2347,10 +2347,13 @@ export const looks: Record<DrawnStyle, Look> = {
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
       // Bare rock (render3d/landforms.ts): cooler and darker than the walks' stone dust, which the
-      // warm sun would otherwise wash it into.
+      // warm sun would otherwise wash it into; its scree, flat in the full sun, more so.
       furniture: () => `
 #ifdef CF_ROCK
          base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 0.2) * vec3(0.44, 0.49, 0.58);
+#endif
+#ifdef CF_SCREE
+         base *= vec3(0.74, 0.78, 0.86);
 #endif
 `,
       // Crop plants (crops.ts) keep their colour. Flowers in bloom stay the landscape's most vivid

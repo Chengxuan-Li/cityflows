@@ -42,7 +42,7 @@ import { drape, type Terrain } from './terrain';
 // the large-region view can call it on the features in its box.
 
 /** The rock step a cliff adds over ground that does not drop. */
-export const stepM = 2.5;
+export const stepM = 3;
 /** The scree's tone (a share of the rock's colour) and its height over the ground. */
 const toeTone = 0.77;
 const toeLiftM = -0.008;
@@ -202,10 +202,11 @@ function strip(
   }
 }
 
-/** The rock's material. `CF_ROCK` tells a drawn style it is bare rock (style-looks.ts). */
-function rockMaterial(parameters: MeshLambertMaterialParameters) {
+/** The rock's material. `CF_ROCK` tells a drawn style it is bare rock, `CF_SCREE` its scree
+ * (style-looks.ts). */
+function rockMaterial(parameters: MeshLambertMaterialParameters, scree = false) {
   const material = new MeshLambertMaterial(parameters);
-  material.defines = { CF_ROCK: '' };
+  material.defines = scree ? { CF_ROCK: '', CF_SCREE: '' } : { CF_ROCK: '' };
   return material;
 }
 
@@ -371,7 +372,7 @@ export function buildLandforms(
     // ground (ground-depth.ts), cut where the ground is cut (buildings, water).
     let toe = geometry(toePositions, toeTones);
     toe = terrain.grid ? drape(toe, terrain, toeLiftM) : toe.translate(0, toeLiftM, 0);
-    const material = rockMaterial({ vertexColors: true });
+    const material = rockMaterial({ vertexColors: true }, true);
     setGroundTier(material, groundTier.context);
     scree = new Mesh(toe, material);
     scree.name = 'scree';
