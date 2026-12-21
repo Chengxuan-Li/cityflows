@@ -1,0 +1,184 @@
+# Large regions: plan and the Frankfurt Rhine-Main pilot (2026-12-20)
+
+Status: plan. Nothing here is built. It follows the tiled Lübeck test
+(`2026-12-20-tiled-region.md`, phases A to D) and the owner's discussion of 2026-12-20.
+
+## Decisions by the owner
+
+- The goal is the whole country (Germany), so the infrastructure is laid out for it now.
+- Geometry is a quad-tree of levels, each a cheap stand-in for the level below.
+- Traffic in large regions is precomputed offline and played back (option A), or driven by fixed
+  boundary flows (option B), whichever costs less upfront. Demand is hierarchical: flows between
+  regions first, then within each region.
+- Large regions are view-only: no editing.
+- One simulated day (one scenario) is enough.
+- Whatever can combine without a rerun is built as modular units that combine and ship as they
+  are. Whatever must be rerun on combining is recomputed, and that recompute must be cheap.
+- The pilot is area A2 below, Frankfurt Rhine-Main.
+- Conditions that Lübeck never had are tested on small samples before the large geometry build.
+- The tiled mode is merged into main first, as an extra mode beside today's; airports and distant
+  stand-ins are decided after that merge.
+
+## Stage 0: the streamed mode in main
+
+Pre-made cities keep today's mode. A city that names a tile host opens as a streamed region in
+the same shell (header, clock, speed, 2D and 3D, camera, Look and Show), with the tiled views in
+place of today's map and scene, and the editing tools, flight board and inspector off with a
+reason shown.
+
+1. A local integration branch from `origin/main`.
+2. The region work (77 files conflict in a trial merge, 28 of them in `src/render3d`), checked
+   against the six hash places and the region's look.
+3. The traffic cells, off by default and unchanged when off. Their `src/schema` change needs the
+   owner's approval.
+4. The tiled code and layers, mostly new files.
+5. The streamed mode in the original UI.
+6. The owner tests it locally. Nothing is pushed before the owner says so.
+7. Pull requests, once hosting is decided.
+
+## The grid, the packs and the join
+
+**Grid.** Web Mercator z/x/y everywhere. The levels sit two zooms apart: L0 = z16 (about 360 to
+410 m in Germany), L1 = z14, L2 = z12, L3 = z10, L4 = z8. A **shard** is one z10 tile (about
+25 km across, 640 km²), the unit of building. A shard too dense to build in memory splits into
+its four z11 children, which stay on the grid.
+
+**Shard packs** hold the geometry of one shard: the L0 tiles and the coarser levels of its area,
+terrain, and the road-network piece with its edge nodes listed by OSM ID. Each tile is a pure
+function of its clipped input (with a margin) and the builder version, so a tile never changes
+because a neighbour was built. A pack may be partial: it records which of its tiles exist, and a
+later build fills in the rest.
+
+**Region packs** hold the traffic of one region, a set of whole municipalities: its zones' share of
+the national demand (stable trip IDs and seeds), routes for trips that stay inside it, and its
+index for a partition-based router. Trips that leave end at boundary zones, loaded from the
+national county-to-county flows.
+
+**The join** recomputes only what ties packs together: parent tiles over a seam, the router's top
+level, routes of trips between regions (plus trips inside a region whose time worsened past a
+threshold), the coarse simulation over everything, and the traffic tiles. Budgets, enforced by a
+test: a Germany join under 2 hours on one machine, adding one region under 30 minutes.
+
+**Rules the pilot is built to:**
+
+1. One global grid and fixed shard keys.
+2. Each tile has one owning shard and is built from its own clipped input.
+3. One pinned OSM snapshot: the Germany extract at a fixed date, every region clipped from it.
+4. The national demand top level (about 400 counties) is computed first; regions fill in only
+   their own zones.
+5. A build cache addressed by content: each artefact is stored under a hash of its inputs and the
+   builder version, and a build skips what exists.
+6. PMTiles archives per shard block and level; adding a region adds archives and repacks none.
+7. A partition-based router (MLD or CRP style) whose cells align with the shards.
+8. One builder version for the geometry of a release.
+
+**Shipping.** A pack is a folder of PMTiles archives and a `pack.json` (content hash, OSM snapshot
+date, builder version, shard keys, interfaces). A release is a `release.json` listing packs by
+hash plus the join outputs; `current.json` points to the live release. The join refuses packs
+whose snapshot, builder version or edge nodes disagree, and names the shards to rebuild.
+
+## Stage 1: foundations
+
+The grid, packs, cache, release files, PMTiles packing and a byte-range reader in the loader.
+Lübeck is rebuilt on the global grid (about an hour) as the regression check against phase D.
+
+## Stage 2: the condition gallery (the gate before the pilot's geometry build)
+
+About 15 samples, each a 3 by 3 block of L0 tiles with its far tiles, built on the laptop in an
+hour or two:
+
+| Condition | Sample |
+|---|---|
+| Ridge, steep slopes, bare rock, forest on slopes | Großer Feldberg |
+| Town on a slope | Königstein im Taunus |
+| Vineyards on a slope by a river | Eltville and Kiedrich |
+| Rail tunnel and viaduct | Cologne-Frankfurt high-speed line near Niedernhausen |
+| Wide river with islands, bridges and ports | Rhine between Mainz and Wiesbaden |
+| Weir and lock (two water levels) | a Main barrage |
+| High-rises over 250 m | Frankfurt banking district |
+| Multi-level motorway interchange | Frankfurter Kreuz |
+| Large airport across a shard edge | FRA (across the 50.06° N edge) |
+| Big station, trams, S-Bahn underground | Frankfurt Hbf |
+| Large industry | Industriepark Höchst |
+| Orchard meadows | Berger Rücken |
+| Farmland, wind turbines, solar parks | Wetterau |
+| Quarry | Taunus |
+| Four shards meeting | 8.4375° E, 50.06° N |
+
+Each sample is checked automatically (heights and features continuous across tile and shard
+edges, no gaps or overlaps, triangles and bytes within budget, build time and memory recorded),
+against the full app's Model look where the app handles the condition, and by the owner from a
+gallery of views. Failures go back to the builders. The gallery also gives seconds and megabytes
+per km² by land type, which replace the Lübeck-only estimates.
+
+## Stage 3: the pilot's geometry
+
+**Area A2**: 5,909 km², about 4.0 million people, from OSM administrative boundaries.
+
+Counties and county-level cities (admin level 6, OSM relation in brackets): Frankfurt am Main
+(62400), Offenbach am Main (62695), Wiesbaden (62496), Darmstadt (62581), Mainz (62630), Hanau
+(535895), Main-Taunus-Kreis (62382), Hochtaunuskreis (62566), Landkreis Offenbach (62715), Kreis
+Groß-Gerau (62656), Landkreis Darmstadt-Dieburg (62704), Wetteraukreis (62519),
+Rheingau-Taunus-Kreis (62746), Landkreis Mainz-Bingen (62632).
+
+Main-Kinzig municipalities (admin level 8): Maintal (535888), Niederdorfelden (535889), Schöneck
+(535890), Nidderau (535891), Bruchköbel (535894), Hammersbach (535892), Großkrotzenburg (535940),
+Neuberg (535893), Erlensee (535896), Rodenbach (535899), Langenselbold (535898), Ronneburg
+(535897), Hasselroth (535901), Gründau (535927), Freigericht (535900), Gelnhausen (535928),
+Linsengericht (535929).
+
+**Shards touched** (z10 x/y, 19, three fully inside): 533/346, 533/347, 534/346, 534/347,
+534/348, 535/345, 535/346, 535/347, 535/348, 536/345, 536/346, 536/347, 536/348, 537/345,
+537/346, 537/347, 537/348, 538/345, 538/346. Only the L0 tiles touching the area plus a 2 km
+margin are built, about 7,000 km². The densest shard, 536/346 (Frankfurt, Offenbach, Bad
+Homburg), may need 30 to 60 GB and is measured first.
+
+**Build.** One command, about 70 independent jobs (one shard and one group of layers each), run in
+parallel as far as memory allows. Estimate on a 64-core, 256 GB machine: about an hour, 17 to
+25 CPU-hours in all; on the laptop, about a day.
+
+## Stage 4: the pilot's traffic
+
+- National county-to-county flows first, then zones and trips inside the pilot; trips to the rest
+  of Germany leave through boundary zones.
+- Two region packs along county lines: **west** (Wiesbaden, Mainz, Mainz-Bingen,
+  Rheingau-Taunus; 1,713 km²) and **east** (the rest; 4,196 km²). Their seam crosses the A3, A60
+  and A66 commuter flows on purpose.
+- About 4.5 million car trips on a weekday; routing with 4 congestion passes, 0.5 to 5 CPU-hours
+  with a fast router; the coarse simulation about 1.5 minutes a pass; about 0.5 GB per simulated
+  day.
+
+## Stage 5: proving the combine rule
+
+1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
+2. Run the traffic as one pack and as west plus east joined; measure the join against its budget
+   and how many routes the fixed-inside-a-pack compromise gets wrong.
+
+## Estimates
+
+| | Pilot A2 | Germany, one day |
+|---|---|---|
+| Geometry build | 17 to 25 CPU-hours | 400 to 800 CPU-hours |
+| Routing and simulation | 1 to 6 CPU-hours | 12 to 120 CPU-hours |
+| Hosted | about 5 to 8 GB | about 260 GB |
+| Wall time | about 2 hours on a 64-core machine | 2 to 3 days |
+
+These extrapolate from Lübeck and may be off by a factor of 2 either way; the gallery and the
+pilot replace them.
+
+## Open decisions (owner)
+
+1. Elevation data: Copernicus GLO-30 (open, Europe-wide), the states' 1 m models, or OSM only
+   (not enough for ridges). Needed before the gallery.
+2. Hosting and the licence: PMTiles on Cloudflare R2 is suggested; a public host publishes an
+   ODbL-derived database and the region work.
+3. A rented build machine; its account and payment are the owner's.
+4. The router: our own partition-based router, or an external tool (a new dependency).
+5. For Stage 0: which bodies of work go to main, the traffic cells' schema change, whether the
+   region keeps the full load as a developer option, and which controls the streamed mode needs.
+
+## After the merge, for the owner to decide
+
+- Airports: one always-on airport tile for aircraft, ground vehicles on the usual traffic tiling.
+- Cheap stand-ins for details that disappear at distance.
+- Rhine-Ruhr as the scale and congestion test, then Germany.
