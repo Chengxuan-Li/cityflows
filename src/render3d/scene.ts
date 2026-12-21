@@ -115,6 +115,7 @@ import { GroundVehicles3D } from './ground-vehicles';
 import { AircraftModels } from './aircraft-models';
 import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
+import { Turbines3D } from './turbines';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
 import { BusStops3D } from './bus-stops';
@@ -293,6 +294,8 @@ export class Scene3D {
   private airfieldLights: AirfieldLights3D | undefined;
   /** TASK-315: jet bridges, masts, stand boards and terminal glazing. */
   private apron: Apron3D | undefined;
+  /** Wind turbines (turbines.ts), shown with the surroundings. */
+  private turbines: Turbines3D | undefined;
   private followed: number | null = null;
   private followFrom: Vector3 | null = null;
   private aircraftFrameMs = performance.now();
@@ -685,6 +688,15 @@ export class Scene3D {
         )
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
+    const turbines = new Turbines3D(renderedSource.context?.features ?? [], (x, y) =>
+      terrain.groundAt(x, y),
+    );
+    this.turbines = turbines.sites.length ? turbines : undefined;
+    if (this.turbines) {
+      this.turbines.setWind(this.weather);
+      this.content.add(this.turbines.group);
+    } else turbines.dispose();
+    this.canvas.dataset.turbines = this.turbines ? JSON.stringify(this.turbines.counts()) : '';
     yield cityParts[4]!;
     this.content.add(this.rail.group);
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
@@ -1172,6 +1184,7 @@ export class Scene3D {
     this.lightMinute = minute;
     this.lightOrigin = origin;
     this.weather = weatherOf[settings.weather];
+    this.turbines?.setWind(this.weather);
     this.light = this.litLight(settings, minute, this.palette.background, origin);
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
@@ -1276,6 +1289,7 @@ export class Scene3D {
     put(this.stations?.group, 'station');
     put(this.tramStops?.group, 'station');
     put(this.aircraft?.group, 'aircraft');
+    put(this.turbines?.group, 'other');
     put(this.groundVehicles?.group, 'vehicle');
     put(this.content.getObjectByName('places'), 'place');
     put(this.lotSurface, 'lot');
@@ -1855,6 +1869,7 @@ export class Scene3D {
     this.groundVehicles?.setLight(airfieldLights);
     this.apron?.setLight(airfieldLights);
     this.airfieldLights?.setLight(airfieldLights);
+    this.turbines?.setLight(airfieldLights);
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
@@ -2068,6 +2083,7 @@ export class Scene3D {
     if (this.belowGround !== enabled) this.trainTimeS = NaN;
     if (this.belowGround !== enabled) this.invalidate();
     this.belowGround = enabled;
+    if (this.turbines) this.turbines.group.visible = this.surroundingsVisible && !enabled;
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
     this.tunnels?.setBelowGround(enabled);
@@ -2315,6 +2331,7 @@ export class Scene3D {
     if (this.surroundings) this.surroundings.visible = visible;
     if (this.buildings) this.buildings.visible = visible && buildings;
     if (this.allotments) this.allotments.group.visible = visible && buildings;
+    if (this.turbines) this.turbines.group.visible = visible && !this.belowGround;
     this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
@@ -2675,6 +2692,16 @@ export class Scene3D {
     );
     // TASK-512: the waves keep moving while reflective water is in view, at up to 30 frames a second.
     if (this.waterLook.moving && now - this.waterFrameMs >= 1000 / 30) this.invalidate();
+    // The wind turbines' rotors turn on the wall clock, as the water; their night lights flash.
+    if (
+      this.turbines?.update(
+        now,
+        this.camera,
+        this.canvas.clientHeight,
+        !this.reducedMotion?.matches && (import.meta.env.MODE !== 'test' || renderContinuously()),
+      )
+    )
+      this.invalidate();
     // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
     // clouds drift with the simulation's clock.
     const weatherShown = this.asSeen();
@@ -2795,7 +2822,7 @@ export class Scene3D {
     ]
       .map((n) => n.toFixed(4))
       .join(',')
-      .concat(this.lightKey, this.styles.style);
+      .concat(this.lightKey, this.styles.style, this.turbines?.shadowKey(target, extent) ?? '');
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
@@ -3516,6 +3543,7 @@ export class Scene3D {
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
     this.allotments = undefined;
+    this.turbines = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {
