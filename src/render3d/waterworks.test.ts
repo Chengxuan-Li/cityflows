@@ -2,8 +2,10 @@ import { describe, expect, test } from 'vitest';
 import type { BufferGeometry, Mesh } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import { mapPalettes } from '../render/style';
-import type { ContextFeature } from '../schema';
-import { buildWater, waterLevelAt } from './water';
+import type { City, ContextFeature } from '../schema';
+import { createTerrain } from './terrain';
+import { buildWater, terrainWater, waterLevelAt } from './water';
+import { signedDistance } from './water-barriers';
 
 const positions = (geometry: BufferGeometry) => {
   const p = geometry.getAttribute('position');
@@ -131,5 +133,180 @@ describe('weirs, dams and lock gates on flat ground', () => {
   test('water without works draws no works', () => {
     const water = buildWater({}, [river(), flowing], mapPalettes.light);
     expect(water.body.getObjectByName('waterworks')).toBeUndefined();
+  });
+});
+
+/** A terrain grid of `cellM` cells over `width` by `depth` metres (water.test.ts's). */
+function grid(width: number, depth: number, height: (x: number, y: number) => number, cellM = 10) {
+  const cols = width / cellM + 1,
+    rows = depth / cellM + 1;
+  const bytes = Buffer.alloc(cols * rows * 2);
+  for (let r = 0; r < rows; r++)
+    for (let c = 0; c < cols; c++)
+      bytes.writeInt16LE(Math.round((height(c * cellM, r * cellM) - 100) * 10), (r * cols + c) * 2);
+  return {
+    source: 'Test elevations',
+    originM: { x: 0, y: 0 },
+    cellM,
+    cols,
+    rows,
+    baseM: 100,
+    heights: bytes.toString('base64'),
+  } satisfies City['terrain'];
+}
+const stream = (widthM = 8): ContextFeature => ({
+  kind: 'line',
+  class: 'waterway',
+  sub: 'stream',
+  widthM,
+  line: [
+    { x: 5, y: 50 },
+    { x: 195, y: 50 },
+  ],
+});
+const nonIncreasing = (values: readonly number[]) =>
+  values.every((v, i) => i === 0 || v <= values[i - 1]! + 1e-9);
+/** Down 4 m from x = 100 to x = 140 (the DEM's water surface smeared below a weir), a valley across. */
+const ramp = grid(200, 100, (x, y) => {
+  const fall = Math.min(4, Math.max(0, (x - 100) / 10));
+  return 124 - fall + Math.abs(y - 50) * 0.05;
+});
+
+describe('the level step at a barrier on terrain', () => {
+  test('a weir at the top of a smeared step: one fall at its line, the water flat above it', () => {
+    const features = [
+      stream(),
+      line('weir', [
+        { x: 100, y: 44 },
+        { x: 100, y: 56 },
+      ]),
+    ];
+    const terrain = createTerrain(ramp, features);
+    const model = terrainWater(features, terrain);
+    const course = model.courses[0]!;
+    expect(course.falls).toHaveLength(1);
+    const [fall] = course.falls;
+    expect(fall!.barrier?.barrier.kind).toBe('weir');
+    expect(Math.abs(fall!.s - 95)).toBeLessThan(0.01);
+    expect(fall!.top - fall!.foot).toBeGreaterThan(3.5);
+    const above = [60, 70, 80, 90, 99].map((x) => model.levelAt({ x, y: 50 })!);
+    expect(Math.max(...above) - Math.min(...above)).toBeLessThan(0.01);
+    expect(model.levelAt({ x: 101, y: 50 })!).toBeLessThan(above[0]! - 3.5);
+    // A sheet of falling water at the weir's line, white foam below it.
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    const falls = positions(part(water, 'water falls')!.geometry);
+    expect(falls.some((v) => Math.abs(v.x - 100) < 0.01 && v.h > above[0]! - 0.01)).toBe(true);
+    // The crest 4 cm over the upper water, from below the lower.
+    const crest = positions(part(water, 'works concrete')!.geometry).map((v) => v.h);
+    expect(Math.max(...crest)).toBeCloseTo(fall!.top + 0.04, 2);
+    expect(Math.min(...crest)).toBeCloseTo(fall!.foot - 0.6, 2);
+  });
+
+  test('a weir where the ground shows no step drops by its height, the water staying low', () => {
+    const slope = grid(200, 100, (x, y) => 124 - 0.005 * x + Math.abs(y - 50) * 0.05);
+    const features = [
+      stream(),
+      line(
+        'weir',
+        [
+          { x: 100, y: 44 },
+          { x: 100, y: 56 },
+        ],
+        { heightM: 1 },
+      ),
+    ];
+    const terrain = createTerrain(slope, features);
+    const model = terrainWater(features, terrain);
+    const course = model.courses[0]!;
+    expect(nonIncreasing(course.smooth)).toBe(true);
+    const [fall] = course.falls;
+    expect(fall!.top - fall!.foot).toBeGreaterThanOrEqual(1 - 1e-6);
+    for (const q of model.bodies[0]!.outer)
+      expect(model.at(0, q).level).toBeLessThanOrEqual(terrain.surfaceAt(q.x, q.y) - 0.3 + 1e-6);
+    // An untagged weir: 0.4 m.
+    const plain = [
+      stream(),
+      line('weir', [
+        { x: 100, y: 44 },
+        { x: 100, y: 56 },
+      ]),
+    ];
+    const [low] = terrainWater(plain, createTerrain(slope, plain)).courses[0]!.falls;
+    expect(low!.top - low!.foot).toBeGreaterThanOrEqual(0.4 - 1e-6);
+  });
+
+  test('a skewed weir splits the water along its line, not across the course', () => {
+    const weir = [
+      { x: 90, y: 40 },
+      { x: 110, y: 60 },
+    ];
+    const features = [stream(16), line('weir', weir, { heightM: 2 })];
+    const terrain = createTerrain(ramp, features);
+    const model = terrainWater(features, terrain);
+    const [fall] = model.courses[0]!.falls;
+    expect(fall!.top - fall!.foot).toBeGreaterThan(2);
+    // Points a metre either side of the line, along all of it.
+    for (let t = 0.3; t <= 0.7; t += 0.1) {
+      const p = { x: 90 + 20 * t, y: 40 + 20 * t };
+      const n = { x: Math.SQRT1_2, y: -Math.SQRT1_2 };
+      const [below, above] = [1, -1].map((k) =>
+        model.levelAt({ x: p.x + n.x * k, y: p.y + n.y * k })!,
+      );
+      expect(above).toBeGreaterThanOrEqual(fall!.top - 1e-6);
+      expect(below).toBeLessThanOrEqual(fall!.foot + 1e-6);
+    }
+    // The drawn surface: every vertex near the line takes its side's level.
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    for (const v of positions(water.surface.geometry)) {
+      const d = signedDistance(weir, v);
+      if (d === undefined || Math.abs(d) < 0.01 || Math.abs(d) > 5) continue;
+      // The line's left (positive) side faces east, downstream.
+      if (d > 0) expect(v.h).toBeLessThanOrEqual(fall!.foot + 1e-3);
+      else expect(v.h).toBeGreaterThanOrEqual(fall!.top - 1e-3);
+    }
+  });
+
+  test('a lock gate steps the water as the ground does, with no falling water or foam', () => {
+    const features = [
+      stream(),
+      line('lock_gate', [
+        { x: 100, y: 44 },
+        { x: 100, y: 56 },
+      ]),
+    ];
+    const terrain = createTerrain(ramp, features);
+    const model = terrainWater(features, terrain);
+    const [fall] = model.courses[0]!.falls;
+    expect(fall!.barrier?.barrier.kind).toBe('lock_gate');
+    expect(fall!.top - fall!.foot).toBeGreaterThan(3.5);
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    const falls = part(water, 'water falls');
+    const near = falls ? positions(falls.geometry).filter((v) => v.x > 99 && v.x < 108) : [];
+    expect(near).toEqual([]);
+    // The gate stands above both pools.
+    const gate = positions(part(water, 'works gates')!.geometry).map((v) => v.h);
+    expect(Math.max(...gate)).toBeGreaterThan(fall!.top);
+    expect(Math.min(...gate)).toBeCloseTo(fall!.foot - 0.6, 2);
+  });
+
+  test('a dam across a stream cuts it in two bodies on one course, with no white water', () => {
+    const features = [
+      stream(),
+      line(
+        'dam',
+        [
+          { x: 100, y: 30 },
+          { x: 100, y: 70 },
+        ],
+        { heightM: 2 },
+      ),
+    ];
+    const terrain = createTerrain(ramp, features);
+    const model = terrainWater(features, terrain);
+    expect(model.bodies).toHaveLength(2);
+    expect(model.courses).toHaveLength(1);
+    const water = buildWater({}, features, mapPalettes.light, [], terrain);
+    expect(part(water, 'water falls')).toBeUndefined();
+    expect(part(water, 'works crests')).toBeDefined();
   });
 });

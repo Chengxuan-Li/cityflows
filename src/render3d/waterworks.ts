@@ -281,7 +281,13 @@ export function buildWaterworks(
   for (const barrier of barriers) {
     const [first] = barrier.features;
     const whole = extend(barrier.pieces.flat());
-    const side = sides(whole);
+    // A dam cuts the waterway ribbons it crosses (water.ts `waterOutline`): it may have no water
+    // beside it, and then stands on the ground.
+    const side =
+      sides(whole) ??
+      (barrier.kind === 'dam'
+        ? { upper: groundAt(whole[0]!), lower: groundAt(whole[0]!), down: 1, step: false }
+        : undefined);
     if (!side) continue;
     const { upper, lower, down } = side;
     const bed = lower - S.BED_M;
@@ -363,7 +369,7 @@ export function buildWaterworks(
       stats.dams++;
       const kind = first!.sub;
       if (kind === 'wood') {
-        const top = Math.max(lower + 0.1, bed + (first!.heightM ?? 0.8));
+        const top = Math.max(upper + 0.1, lower + 0.1, bed + (first!.heightM ?? 0.8));
         ridge(concrete, whole, 0.3, 1.5, bed, top, { top: wood, side: wood });
         continue;
       }
