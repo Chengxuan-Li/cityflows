@@ -146,6 +146,19 @@ page stay out of git.
   so residential land never gets the model city's lawn-where-open rule. Main fixed it on
   2026-12-18 (be236f9a, lawns, wooded banks and yard trees on terrain); it arrives with the Stage
   0 merge, and the samples are re-pictured after it as the check.
+- **Stale OSM servers:** some public Overpass instances answer a dated query from a database
+  months old (May to July 2026) without an error. Three samples (Feldberg, Niedernhausen,
+  Frankfurt centre) first came from one; bench/gallery.ts now rejects a reply whose database is
+  older than the pinned date, and those three were re-imported and rebuilt. The census is
+  provisional (4 of 52 pieces from a current database) and is rerun when the servers recover.
+  The pilot's extract should come from a dated planet or Geofabrik file, not public Overpass.
+- **Wetterau** (east of Nidda, chosen by the census): tiled matches the app, but its wind turbines
+  and ground solar arrays are not drawn at all (every `power=generator` is dropped), and its
+  fields are plain beige on this branch's terrain ground (main colours them by land cover).
+- **Census, provisional:** 1,257 values, 167 drawn. Dropped and worth a decision before the pilot:
+  wind turbines (467), ground solar (most of 17,880 solar generators are roofs), chimneys (311),
+  weirs (272), lock gates (94), dams (51), power lines and towers, cliffs (769), the airport's
+  people mover (monorail), and the 116 m Feldberg mast (a point).
 - **The samples themselves:** Eltville's box ends at the Rhine, so its islands are outside
   (extend it south and west in round 2); Höchst's centre falls on the Schwanheim dunes, its
   conditions are in the place views.
