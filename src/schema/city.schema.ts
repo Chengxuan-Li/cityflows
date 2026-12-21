@@ -257,6 +257,14 @@ const geo = z.object({
   }),
 });
 
+// TASK-579: a field's source (a key of `City.sources`) and its confidence.
+const sourceRef = z.object({
+  source: z.string().min(1),
+  confidence: z.number().min(0).max(1).optional(),
+});
+const sourcesOf = <K extends string>(fields: readonly [K, ...K[]]) =>
+  z.partialRecord(z.enum(fields), sourceRef).optional();
+
 const contextRing = z
   .array(vec2)
   .min(4)
@@ -301,6 +309,7 @@ const buildingPart = z.object({
     .optional(),
   material: z.string().optional(),
   minHeightM: nonnegative.optional(),
+  sources: sourcesOf(['rings', 'sub', 'heightM', 'levels', 'roof', 'minHeightM']),
 });
 const contextFeature = z.discriminatedUnion('kind', [
   z.object({
@@ -367,6 +376,7 @@ const contextFeature = z.discriminatedUnion('kind', [
     structure: z.string().optional(),
     name: z.string().min(1).optional(),
     eleM: z.number().optional(),
+    sources: sourcesOf(['pos', 'sub', 'heightM', 'crownM']),
   }),
 ]);
 
@@ -467,6 +477,17 @@ const cityFields = {
   parking: z.record(parkingId, parkingFacility).optional(),
   walk: walkNetwork.optional(),
   junctionGroups: z.record(junctionGroupId, junctionGroupSchema).optional(),
+  sources: z
+    .record(
+      z.string().min(1),
+      z.object({
+        name: z.string().min(1),
+        licence: z.string().min(1),
+        attribution: z.string().min(1),
+        date: z.iso.date().optional(),
+      }),
+    )
+    .optional(),
   terrain: z
     .object({
       source: z.string().min(1),
@@ -532,9 +553,27 @@ export function junctionGroupIssues(
 }
 
 function matchEntityIds(
-  city: Pick<City, 'nodes' | 'roads' | 'places' | 'parking' | 'walk' | 'junctionGroups'>,
+  city: Pick<
+    City,
+    'nodes' | 'roads' | 'places' | 'parking' | 'walk' | 'junctionGroups' | 'context' | 'sources'
+  >,
   context: z.RefinementCtx,
 ) {
+  // TASK-579: every source a feature names is one of the city's.
+  (city.context?.features ?? []).forEach((feature, i) => {
+    const named = [
+      feature.kind !== 'line' && feature.sources,
+      ...(feature.kind === 'area' ? (feature.parts ?? []).map((part) => part.sources) : []),
+    ];
+    for (const refs of named)
+      for (const ref of Object.values(refs || {}))
+        if (!city.sources?.[ref.source])
+          context.addIssue({
+            code: 'custom',
+            path: ['context', 'features', i, 'sources'],
+            message: `Unknown source ${ref.source}`,
+          });
+  });
   const records: [string[], Record<string, { id: string }>][] = [
     [['nodes'], city.nodes],
     [['roads'], city.roads],
