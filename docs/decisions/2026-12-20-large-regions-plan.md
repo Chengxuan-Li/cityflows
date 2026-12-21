@@ -15,8 +15,11 @@ Status: plan. Nothing here is built. It follows the tiled Lübeck test
 - Whatever can combine without a rerun is built as modular units that combine and ship as they
   are. Whatever must be rerun on combining is recomputed, and that recompute must be cheap.
 - The pilot is area A2 below, Frankfurt Rhine-Main.
-- Elevation comes from the Copernicus DEM GLO-30 (30 m, Europe-wide), an exception to the
-  OSM-only rule for terrain; its attribution is shown beside the OSM one.
+- Elevation comes from the states' bare-ground models (DGM1, 1 m; Hesse under dl-de/zero-2.0,
+  Rhineland-Palatinate under dl-de/by-2.0), resampled for the tiles; Copernicus GLO-30 is the
+  fallback where no open bare-ground model exists (2026-12-21, replacing GLO-30 as the main
+  source). Every terrain source fills the same terrain output (`City['terrain']`), so further
+  sources can be added without changing what the builders read.
 - Conditions that Lübeck never had are tested on small samples before the large geometry build.
 - Unseen conditions are tested before the merge (2026-12-21). The order is Stage 1 (foundations),
   Stage 2 (the condition gallery), Stage 0 (the merge into main, an extra mode beside today's),
@@ -87,32 +90,27 @@ Lübeck is rebuilt on the global grid (about an hour) as the regression check ag
 
 ## Stage 2: the condition gallery (the gate before the pilot's geometry build)
 
-About 15 samples, each a 3 by 3 block of L0 tiles with its far tiles, built on the laptop in an
-hour or two:
+Simplified on 2026-12-21: seven small samples (about 2 km squares, about 30 km² in all), OSM
+pinned to 2026-12-15, terrain from Hesse's DGM1, built on the laptop with today's builders:
 
-| Condition | Sample |
+| Sample | Tests |
 |---|---|
-| Ridge, steep slopes, bare rock, forest on slopes | Großer Feldberg |
-| Town on a slope | Königstein im Taunus |
-| Vineyards on a slope by a river | Eltville and Kiedrich |
-| Rail tunnel and viaduct | Cologne-Frankfurt high-speed line near Niedernhausen |
-| Wide river with islands, bridges and ports | Rhine between Mainz and Wiesbaden |
-| Weir and lock (two water levels) | a Main barrage |
-| High-rises over 250 m | Frankfurt banking district |
-| Multi-level motorway interchange | Frankfurter Kreuz |
-| Large airport across a shard edge | FRA (across the 50.06° N edge) |
-| Big station, trams, S-Bahn underground | Frankfurt Hbf |
-| Large industry | Industriepark Höchst |
-| Orchard meadows | Berger Rücken |
-| Farmland, wind turbines, solar parks | Wetterau |
-| Quarry | Taunus |
-| Four shards meeting | 8.4375° E, 50.06° N |
+| Frankfurt centre (Hbf to the banking district) | high-rises, big station, trams, S-Bahn underground, Main bridges |
+| FRA and the Frankfurter Kreuz | hub airport, multi-level interchange |
+| Höchst and the Griesheim barrage | large industry, weir and lock, two water levels |
+| Eltville | vineyards on a slope, wide Rhine with islands |
+| Niedernhausen | town on a slope, forest slopes, high-speed viaduct and tunnels |
+| Großer Feldberg | ridge, summit rock, steep forest |
+| A Wetterau square chosen by the census | fields, wind turbines, solar park, orchard meadows |
 
-Each sample is checked automatically (heights and features continuous across tile and shard
-edges, no gaps or overlaps, triangles and bytes within budget, build time and memory recorded),
-against the full app's Model look where the app handles the condition, and by the owner from a
-gallery of views. Failures go back to the builders. The gallery also gives seconds and megabytes
-per km² by land type, which replace the Lübeck-only estimates.
+A census of OSM tags across the whole pilot lists every value by count and whether the builders
+draw it, so unseen land types are found beyond the samples. Each sample is checked automatically
+(seams between tiles, objects on the ground, bridges and tunnels, flat water, budgets, identical
+bytes when built twice, coarse levels against detailed ones), pictured at fixed views (street
+level, about 300 m, 2 to 3 km) beside the full app where the app is a valid reference, and
+inspected by the owner, who marks each pass, fail or accepted with a known issue. Distance views of
+ridges and the skyline move to the pilot. Shard seams built apart (identical bytes) need Stage 1's
+per-shard build and are checked there; the gallery checks seams between tiles.
 
 ## Stage 3: the pilot's geometry
 
