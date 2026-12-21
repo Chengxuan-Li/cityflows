@@ -65,6 +65,9 @@ export interface PowerWire {
   offset: [number, number];
   /** At least 60 kV: drawn from far. */
   high: boolean;
+  /** The span ends at `b` without a support outside any yard: where the import cut the line, so
+   * the wire fades out toward `b` rather than stop in the air. */
+  fade?: true;
 }
 
 export interface PowerLayout {
@@ -251,6 +254,10 @@ export function powerLayout(
       } else sets.set(id, { ends, kv, cables, bundle, minor });
     });
   }
+  const yards = features.flatMap((f) =>
+    f.kind === 'area' && f.class === 'landuse' && f.sub === 'substation' ? [f.rings[0]!] : [],
+  );
+  const inYard = (p: Vec2) => yards.some((ring) => inRing(p, ring));
   const at = new Map<string, SpanSet[]>();
   for (const set of sets.values())
     for (const end of set.ends) at.set(end, [...(at.get(end) ?? []), set]);
@@ -337,6 +344,13 @@ export function powerLayout(
     const otherKey = (key: string) => (key === set.ends[0] ? set.ends[1] : set.ends[0]);
     const A = ends(sp, p, set.ends[0], sq!),
       B = ends(sq, q, set.ends[1], sp!);
+    // A line's end without a support outside every yard is where the import cut it: the wires
+    // fade toward it, drawn from the support's end.
+    const loose = (!sp && !inYard(p)) || (!sq && !inYard(q));
+    const hang = (ea: [number, number, number], eb: [number, number, number]) =>
+      loose && !sp
+        ? { a: eb, b: ea, fade: true as const }
+        : { a: ea, b: eb, ...(loose && { fade: true as const }) };
     const kv = set.kv;
     const length = Math.hypot(q.x - p.x, q.y - p.y);
     const high = kv >= 60 && !set.minor;
@@ -357,8 +371,7 @@ export function powerLayout(
       const catenary = clearCatenary(ea, eb, a, clear, groundAt, length);
       offsets.forEach((offset, k) =>
         wires.push({
-          a: ea,
-          b: eb,
+          ...hang(ea, eb),
           catenary,
           widthM,
           kind: k ? 'sub' : 'phase',
@@ -372,8 +385,7 @@ export function powerLayout(
       const ea = A.place(A.earth[e]!),
         eb = B.place(B.earth[e]!);
       wires.push({
-        a: ea,
-        b: eb,
+        ...hang(ea, eb),
         catenary: clearCatenary(ea, eb, 1700, clear, groundAt, length),
         widthM: 0.02,
         kind: 'earth',
@@ -542,4 +554,211 @@ function support(
     implied: !point,
     template,
   };
+}
+
+/** The parts of a substation yard, each drawn as boxes. */
+export type YardPart = 'fence' | 'mesh' | 'steel' | 'plinth' | 'transformer' | 'kiosk';
+/** A box standing on the ground at (`x`, `y`): `w` along `u`, `d` across it, `h` high, its base
+ * `z0` (absolute). */
+export interface YardBox {
+  part: YardPart;
+  x: number;
+  y: number;
+  z0: number;
+  u: Vec2;
+  w: number;
+  d: number;
+  h: number;
+}
+
+/** A yard this small (m²) is a kiosk. */
+const kioskYardM2 = 60;
+/** The most boxes a yard draws. */
+export const yardCap = 4000;
+const kiosk = { w: 2.5, d: 1.8, h: 2.4 };
+const transformer = { w: 6, d: 4, h: 5 };
+/** Bay width, row spacing and gantry height (m) by band: 380, 220, 110 kV. */
+const yardGrid = [
+  { bay: 22, row: 45, gantry: 22 },
+  { bay: 16, row: 35, gantry: 18 },
+  { bay: 12, row: 25, gantry: 12 },
+];
+
+const ringArea = (ring: readonly Vec2[]) => {
+  let sum = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    sum += ring[j]!.x * ring[i]!.y - ring[i]!.x * ring[j]!.y;
+  return Math.abs(sum) / 2;
+};
+const inRing = (p: Vec2, ring: readonly Vec2[]) => {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (a.y > p.y !== b.y > p.y && p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x)
+      inside = !inside;
+  }
+  return inside;
+};
+
+/** The smallest rectangle round a ring, its sides along one of the ring's edges: its centre, its
+ * long axis `u`, and half its length and width. */
+export function yardRectangle(ring: readonly Vec2[]) {
+  let best = { centre: ring[0]!, u: { x: 1, y: 0 }, half: 0, halfWidth: 0 };
+  let bestArea = Infinity;
+  for (let i = 1; i < ring.length; i++) {
+    const ex = ring[i]!.x - ring[i - 1]!.x,
+      ey = ring[i]!.y - ring[i - 1]!.y;
+    const l = Math.hypot(ex, ey);
+    if (l < 1e-6) continue;
+    const u = { x: ex / l, y: ey / l },
+      v = { x: -u.y, y: u.x };
+    let u0 = Infinity,
+      u1 = -Infinity,
+      v0 = Infinity,
+      v1 = -Infinity;
+    for (const p of ring) {
+      const a = p.x * u.x + p.y * u.y,
+        b = p.x * v.x + p.y * v.y;
+      u0 = Math.min(u0, a);
+      u1 = Math.max(u1, a);
+      v0 = Math.min(v0, b);
+      v1 = Math.max(v1, b);
+    }
+    const area = (u1 - u0) * (v1 - v0);
+    if (area >= bestArea) continue;
+    bestArea = area;
+    const cu = (u0 + u1) / 2,
+      cv = (v0 + v1) / 2;
+    const centre = { x: u.x * cu + v.x * cv, y: u.y * cu + v.y * cv };
+    best =
+      u1 - u0 >= v1 - v0
+        ? { centre, u, half: (u1 - u0) / 2, halfWidth: (v1 - v0) / 2 }
+        : { centre, u: v, half: (v1 - v0) / 2, halfWidth: (u1 - u0) / 2 };
+  }
+  return best;
+}
+
+/**
+ * The equipment of each substation yard, procedurally: a 2.2 m fence round it (posts every 3 m,
+ * a top rail, a see-through mesh); at 110 kV and over, in its smallest rectangle inset 8 m, bays
+ * across and rows along at the voltage's spacing, with a portal gantry over every second row and
+ * three phase posts on plinths in each bay, wherever the bay's centre is in the yard and in no
+ * building; its mapped transformers, else one in every third bay of the last row. A yard under
+ * 110 kV has one transformer; a yard under 60 m² and a kiosk point are a kiosk box.
+ */
+export function yardLayout(
+  features: readonly ContextFeature[],
+  groundAt: (x: number, y: number) => number,
+): YardBox[] {
+  const boxes: YardBox[] = [];
+  const buildings = features.flatMap((f) =>
+    f.kind === 'area' && f.class === 'building' ? [f.rings[0]!] : [],
+  );
+  const transformers = features.flatMap((f) =>
+    f.kind === 'point' && f.class === 'power_transformer' ? [f.pos] : [],
+  );
+  const east = { x: 1, y: 0 };
+  const box = (part: YardPart, p: Vec2, u: Vec2, w: number, d: number, h: number, sink = 0) => ({
+    part,
+    x: p.x,
+    y: p.y,
+    z0: groundAt(p.x, p.y) - sink,
+    u,
+    w,
+    d,
+    h: h + sink,
+  });
+  for (const f of features) {
+    if (f.kind === 'point' && f.class === 'power_substation')
+      boxes.push(box('kiosk', f.pos, east, kiosk.w, kiosk.d, kiosk.h, 0.2));
+    if (f.kind !== 'area' || f.class !== 'landuse' || f.sub !== 'substation') continue;
+    const ring = f.rings[0]!;
+    const yard: YardBox[] = [];
+    const rect = yardRectangle(ring);
+    if (ringArea(ring) < kioskYardM2) {
+      boxes.push(box('kiosk', rect.centre, rect.u, kiosk.w, kiosk.d, kiosk.h, 0.2));
+      continue;
+    }
+    // The fence: posts every 3 m, a rail along the top and a mesh panel under it, edge by edge.
+    for (let i = 1; i < ring.length; i++) {
+      const a = ring[i - 1]!,
+        b = ring[i]!;
+      const l = Math.hypot(b.x - a.x, b.y - a.y);
+      if (l < 0.5) continue;
+      const u = { x: (b.x - a.x) / l, y: (b.y - a.y) / l };
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const z = Math.min(groundAt(a.x, a.y), groundAt(b.x, b.y));
+      yard.push({ ...box('fence', mid, u, l, 0.05, 0.05), z0: z + 2.15 });
+      yard.push({ ...box('mesh', mid, u, l, 0.02, 2.1), z0: z });
+      for (let s = 0; s < l; s += 3) {
+        const p = { x: a.x + u.x * s, y: a.y + u.y * s };
+        yard.push(box('fence', p, u, 0.08, 0.08, 2.2, 0.3));
+      }
+    }
+    const kv = f.voltageKv ?? 20;
+    const mapped = transformers.filter((p) => inRing(p, ring));
+    for (const p of mapped)
+      yard.push(box('transformer', p, rect.u, transformer.w, transformer.d, transformer.h, 0.2));
+    if (kv < 110) {
+      if (!mapped.length && inRing(rect.centre, ring))
+        yard.push(
+          box('transformer', rect.centre, rect.u, transformer.w, transformer.d, transformer.h, 0.2),
+        );
+    } else {
+      const grid = yardGrid[band(kv)]!;
+      const u = rect.u,
+        v = { x: -u.y, y: u.x };
+      const half = rect.half - 8,
+        halfWidth = rect.halfWidth - 8;
+      const rows = Math.floor((2 * half) / grid.row),
+        bays = Math.floor((2 * halfWidth) / grid.bay);
+      const at = (along: number, across: number) => ({
+        x: rect.centre.x + u.x * along + v.x * across,
+        y: rect.centre.y + u.y * along + v.y * across,
+      });
+      const free = (p: Vec2) => inRing(p, ring) && !buildings.some((b) => inRing(p, b));
+      for (let r = 0; r < rows; r++)
+        for (let b = 0; b < bays; b++) {
+          const along = -half + (r + 0.5) * grid.row,
+            across = -halfWidth + (b + 0.5) * grid.bay;
+          if (!free(at(along, across))) continue;
+          if (!mapped.length && r === rows - 1 && b % 3 === 1) {
+            yard.push(
+              box(
+                'transformer',
+                at(along, across),
+                u,
+                transformer.w,
+                transformer.d,
+                transformer.h,
+                0.2,
+              ),
+            );
+            continue;
+          }
+          // Three phase posts on plinths across the bay.
+          for (const k of [-1, 0, 1]) {
+            const p = at(along, across + (k * grid.bay) / 4);
+            yard.push(box('plinth', p, u, 1.2, 1.2, 0.5, 0.3));
+            yard.push({ ...box('steel', p, u, 0.3, 0.3, 4), z0: groundAt(p.x, p.y) + 0.5 });
+          }
+          // A gantry over every second row, at the row's start: two legs and a beam across.
+          if (r % 2 === 0) {
+            const g = along - grid.row / 2 + 2;
+            for (const side of [-1, 1]) {
+              const p = at(g, across + (side * grid.bay) / 2);
+              yard.push(box('steel', p, u, 0.5, 0.5, grid.gantry, 0.5));
+            }
+            const p = at(g, across);
+            yard.push({
+              ...box('steel', p, v, grid.bay + 0.5, 0.5, 0.6),
+              z0: groundAt(p.x, p.y) + grid.gantry - 0.6,
+            });
+          }
+        }
+    }
+    boxes.push(...yard.slice(0, yardCap));
+  }
+  return boxes;
 }

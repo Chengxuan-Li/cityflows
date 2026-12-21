@@ -8,6 +8,8 @@ import {
   towerArms,
   wireZ,
   type PowerWire,
+  yardLayout,
+  yardCap,
 } from './power-layout';
 
 const flat = () => 0;
@@ -168,4 +170,86 @@ test('an absurd conductor count from the map is clamped', () => {
   );
   expect(layout.supports.every((s) => s.slots.length <= 24)).toBe(true);
   expect(layout.wires.filter((w) => w.kind !== 'earth').length).toBeLessThanOrEqual(24 * 4);
+});
+
+test('a line cut by the import fades toward the cut; one ending in a yard does not', () => {
+  const run = [
+    { x: 0, y: 0 },
+    { x: 300, y: 0 },
+    { x: 500, y: 0 },
+  ];
+  const cut = powerLayout([line(run, { voltageKv: 110 }), tower(run[0]!), tower(run[1]!)], flat);
+  const loose = cut.wires.filter((w) => w.fade);
+  expect(loose.length).toBeGreaterThan(0);
+  // Drawn from the tower toward the cut.
+  expect(loose.every((w) => w.b[0] === 500 && w.a[0] === 300)).toBe(true);
+  const yard: ContextFeature = {
+    kind: 'area',
+    class: 'landuse',
+    sub: 'substation',
+    voltageKv: 110,
+    rings: [
+      [
+        { x: 450, y: -50 },
+        { x: 550, y: -50 },
+        { x: 550, y: 50 },
+        { x: 450, y: 50 },
+        { x: 450, y: -50 },
+      ],
+    ],
+  };
+  const ending = powerLayout(
+    [...[line(run, { voltageKv: 110 }), tower(run[0]!), tower(run[1]!)], yard],
+    flat,
+  );
+  expect(ending.wires.some((w) => w.fade)).toBe(false);
+});
+
+test('a yard: a fence round it, bays of posts and gantries, transformers; a small one a kiosk', () => {
+  const square = (x0: number, y0: number, w: number, h: number) => [
+    { x: x0, y: y0 },
+    { x: x0 + w, y: y0 },
+    { x: x0 + w, y: y0 + h },
+    { x: x0, y: y0 + h },
+    { x: x0, y: y0 },
+  ];
+  const yard = (rings: Vec2[], voltageKv: number): ContextFeature => ({
+    kind: 'area',
+    class: 'landuse',
+    sub: 'substation',
+    voltageKv,
+    rings: [rings],
+  });
+  const count = (features: ContextFeature[]) => {
+    const parts: Record<string, number> = {};
+    for (const b of yardLayout(features, flat)) parts[b.part] = (parts[b.part] ?? 0) + 1;
+    return parts;
+  };
+  // 380 kV, 200 x 120 m: inset 8 m, 22 m bays (4 across) and 45 m rows (4 along).
+  const big = count([yard(square(0, 0, 200, 120), 380)]);
+  expect(big.mesh).toBe(4);
+  expect(big.plinth).toBe(3 * (4 * 4 - 1));
+  // No mapped transformer: one in every third bay of the last row.
+  expect(big.transformer).toBe(1);
+  // A building in the yard keeps the bays under it clear; mapped transformers replace the made-up.
+  const building: ContextFeature = {
+    kind: 'area',
+    class: 'building',
+    rings: [square(10, 10, 80, 100)],
+  };
+  const mapped: ContextFeature = {
+    kind: 'point',
+    class: 'power_transformer',
+    pos: { x: 150, y: 60 },
+  };
+  const busy = count([yard(square(0, 0, 200, 120), 380), building, mapped]);
+  expect(busy.plinth).toBeLessThan(big.plinth!);
+  expect(busy.transformer).toBe(1);
+  // Under 110 kV: one transformer; under 60 m², a kiosk.
+  expect(count([yard(square(0, 0, 30, 20), 20)]).transformer).toBe(1);
+  expect(count([yard(square(0, 0, 6, 6), 20)])).toEqual({ kiosk: 1 });
+  // However large, a yard stays under the cap.
+  expect(yardLayout([yard(square(0, 0, 3000, 3000), 110)], flat).length).toBeLessThanOrEqual(
+    yardCap,
+  );
 });

@@ -1,9 +1,10 @@
 import { Group, InstancedMesh, Matrix4, MeshLambertMaterial, Vector3 } from 'three';
 import type { Vec2 } from '../geo/vec2';
-import { powerLayout, type PowerSupport } from '../render/power-layout';
+import { powerLayout, yardLayout, type PowerSupport } from '../render/power-layout';
 import type { ContextFeature } from '../schema';
 import { supportGeometry } from './power-towers';
 import { buildWires } from './power-wires';
+import { buildYards } from './power-yard';
 
 // Power lines in 3D: their supports, one instanced mesh per model and distance (power-towers.ts),
 // laid out by power-layout.ts. A function of the features, the ground and nothing else, so a tile
@@ -25,7 +26,14 @@ const colours: Record<string, number> = {
 
 export interface PowerMeshes {
   group: Group;
-  counts: { supports: number; implied: number; spans: number; wires: number; templates: number };
+  counts: {
+    supports: number;
+    implied: number;
+    spans: number;
+    wires: number;
+    templates: number;
+    yardBoxes: number;
+  };
   /** Sorts the supports into their near and far models for a camera at `camera` (three.js
    * coordinates); cheap unless the camera has moved `recountM`. `white`: the wires in the white
    * model's lighter grey. */
@@ -43,9 +51,12 @@ export function buildPower(
   groundAt: (x: number, y: number) => number,
 ): PowerMeshes | undefined {
   const layout = powerLayout(features, groundAt);
-  if (!layout.supports.length && !layout.wires.length) return;
+  const yardBoxes = yardLayout(features, groundAt);
+  if (!layout.supports.length && !layout.wires.length && !yardBoxes.length) return;
   const group = new Group();
   group.name = 'power';
+  const yards = buildYards(yardBoxes);
+  if (yards) group.add(yards);
   const byKey = new Map<string, PowerSupport[]>();
   for (const s of layout.supports) byKey.set(s.template, [...(byKey.get(s.template) ?? []), s]);
   const materials = new Map<string, MeshLambertMaterial>();
@@ -113,6 +124,7 @@ export function buildPower(
       spans: layout.spans,
       wires: layout.wires.length,
       templates: templates.length,
+      yardBoxes: yardBoxes.length,
     },
     setCamera(camera, white = false) {
       wires?.setWhite(white);
