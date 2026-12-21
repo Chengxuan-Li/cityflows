@@ -383,8 +383,11 @@ identical with terrain present or absent.
 
 ~~~ts
 type ContextArea = 'building' | 'water' | 'green' | 'landuse' | 'parking';
-type ContextPoint = 'tree' | 'street_lamp' | 'elevator';
-type ContextLine = 'rail' | 'tram' | 'waterway' | 'tree_row' | 'city_wall' | 'city_gate';
+type ContextPoint = 'tree' | 'street_lamp' | 'elevator' | 'wind_turbine' | 'structure'
+  | 'power_tower' | 'power_portal' | 'power_pole' | 'power_substation' | 'power_transformer'
+  | 'landform';
+type ContextLine = 'rail' | 'tram' | 'waterway' | 'tree_row' | 'city_wall' | 'city_gate'
+  | 'power_line' | 'monorail' | 'weir' | 'dam' | 'lock_gate' | 'landform';
 
 type RoofShape = 'flat' | 'gabled' | 'hipped' | 'pyramidal' | 'skillion' | 'mansard'
   | 'gambrel' | 'half-hipped' | 'round' | 'dome' | 'onion';
@@ -393,11 +396,15 @@ type ContextFeature =
       roof?: { shape: RoofShape; heightM?: number; levels?: number; colour?: string;
                material?: string; orientation?: 'along' | 'across'; directionDeg?: number };
       colour?: string; material?: string; minHeightM?: number;
-      parts?: BuildingPart[] }  // TASK-201, buildings only
+      parts?: BuildingPart[];  // TASK-201, buildings only
+      voltageKv?: number }  // a substation yard (`landuse`, `sub: 'substation'`)
   | { kind: 'line'; class: ContextLine; line: Vec2[]; widthM?: number; layer?: number; spacingM?: number;
       heightM?: number; walkway?: true; bridge?: true   // the last three: TASK-273, walls and gates
-      sub?: string; cemt?: string; maxheightM?: number; boat?: boolean }  // waterways: TASK-488, 509
-  | { kind: 'point'; class: ContextPoint; pos: Vec2; heightM?: number; crownM?: number; sub?: string };
+      sub?: string; cemt?: string; maxheightM?: number; boat?: boolean   // waterways: TASK-488, 509
+      voltageKv?: number; cables?: number; circuits?: number; bundle?: number  // power lines
+      name?: string }  // landforms
+  | { kind: 'point'; class: ContextPoint; pos: Vec2; heightM?: number; crownM?: number; sub?: string;
+      diameterM?: number; structure?: string; name?: string; eleM?: number };
 // An area's own fields without kind, class and parts; `sub` is the `building:part` value.
 type BuildingPart = { rings: Vec2[][]; sub?: string; heightM?: number; levels?: number; roof?: …;
   colour?: string; material?: string; minHeightM?: number };
@@ -513,6 +520,25 @@ ways and multipolygons to the surroundings. Display only: src/render/land-cover.
 pattern, its 3D ground (a surface index from 16 up, a `coverAxis` attribute, edge bands between
 areas), its weather and its vegetation; crop plants grow on fields near the 3D camera. No
 schema-version bump; old files still open, their areas drawn by their keys.
+
+Query version 17 adds map objects the earlier queries dropped, all display only, without a
+schema-version bump; old files still open without them. Points: `wind_turbine`
+(`power=generator` + `generator:source=wind`, a node or an outline's centre; `heightM` the hub
+height and `crownM` the rotor diameter, tagged or estimated from the rated power); `structure`
+(`man_made=chimney|tower|mast|water_tower|silo|storage_tank|cooling_tower|cooling|crane`, a node or
+a round outline's centre, `sub` its kind, `heightM`, `diameterM`); the supports of a power line
+(`power_tower`, `power_portal`, `power_pole`, `sub` the `design` or `material`, `structure`),
+`power_substation` nodes and `power_transformer`; `landform` (`natural=peak|volcano|saddle|rock|stone`,
+`sub` the value, `name`, `eleM` from `ele`). Lines, drawn as objects of their own and never as ground
+(`groundFeature`, src/render/style.ts): `power_line` (`power=line|minor_line`, its `line` the
+supports in order and unsimplified, `sub` the `power` value, `voltageKv`, `cables`, `circuits`,
+`bundle`); `monorail` (`railway=monorail`, a guideway, `layer` and `bridge`); `weir`, `dam`,
+`lock_gate` (`waterway=*` ways across the water); `landform` (`natural=cliff|ridge|arete`, `sub`
+the value, `name`, `heightM`; a cliff's low side lies on the right of the way's direction). Areas:
+ground solar on the `landuse` class (`solar` for a `power=plant` + `plant:source=solar` park,
+`solar:array` for a `power=generator` + `generator:source=solar` area not on a roof, `solar:grounds`
+and `solar:floating`), a substation yard (`sub: 'substation'`, `voltageKv`) and a dam area
+(`sub: 'dam'`).
 
 Invariants (checked by compile, section 5):
 

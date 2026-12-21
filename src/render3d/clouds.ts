@@ -132,6 +132,8 @@ export function noiseTexture() {
   return { texture, slice };
 }
 let noise: ReturnType<typeof noiseTexture> | undefined;
+/** `noiseTexture`, made once and shared by the clouds and the plumes (plumes.ts). */
+export const sharedNoise = () => (noise ??= noiseTexture());
 
 /** The coverage field's range, 0 to 1 of the texture's values, mapped to no cloud and the thickest:
  * cumulus from the (1 − cover) quantile, so the layer covers its oktas; a deck over the field's
@@ -629,9 +631,7 @@ export class Clouds {
     const layer = this.layer;
     this.group.visible = on && !!layer;
     if (!this.group.visible || !layer) return false;
-    if (!noise) {
-      noise = noiseTexture();
-    }
+    const noise = sharedNoise();
     const u = this.march.uniforms;
     u.cloudNoise!.value = noise.texture;
     (u.cloudRange!.value as Vector2).set(...coverageRange(noise.slice, layer));

@@ -1,5 +1,9 @@
 import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
+import { buildStructures, type StructureMeshes } from './structures';
+import { plumeEmitters, Plumes, type Emitter } from './plumes';
+import { withoutStructureOutlines } from '../render/structures';
+import { buildLandforms, type LandformMeshes } from './landforms';
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
@@ -94,27 +98,30 @@ import { buildStreet } from './street';
 import { Vehicles3D } from './vehicles';
 import { vehicleRegion } from './vehicle-models';
 import { buildWalkSignals, Walkers3D } from './walkers';
-import { clipGround, groundMesh } from './terrain';
+import { clipGround, groundMesh, openGround } from './terrain';
 import { lotGeometry } from './stalls';
 import { stripGeometry } from './strips';
 import { VehicleDetailView, vehicleShadowLayer } from './vehicle-detail';
-import { buildTerrainGround } from './context';
+import { blendBands, buildTerrainGround } from './context';
 import { Parking3D } from './parking';
 import { ParkedCars3D } from './parked-cars';
 import { groundTier, setGroundTier } from './ground-depth';
 import { buildWalkParts } from './walk';
 import { buildFootbridges } from './footbridges';
+import { buildMonorail } from './monorail';
 import { buildRail, pickRail3D } from './rail';
 import { buildTunnels, markTrench, skipTrench } from './tunnels';
 import { fadePaint, TrackDetail3D } from './track-detail';
 import { trackRise } from './track-rise';
 import { buildCatenary } from './catenary';
+import { buildPower, type PowerMeshes } from './power';
 import { Trains3D } from './trains';
 import { Aircraft3D } from './aircraft';
 import { GroundVehicles3D } from './ground-vehicles';
 import { AircraftModels } from './aircraft-models';
 import { AirfieldLights3D, pixelScale } from './airfield-lights';
 import { Apron3D } from './apron';
+import { Turbines3D } from './turbines';
 import { Stations3D } from './stations';
 import { TramStops3D } from './tram-stops';
 import { BusStops3D } from './bus-stops';
@@ -177,6 +184,7 @@ import { fallsAt, weatherLight, weatherOf } from './weather';
 import { Clouds } from './clouds';
 import { Precipitation } from './precipitation';
 import { rooftopProps } from './rooftops';
+import { worksBuildings } from './water-barriers';
 import { buildingBase } from './footing';
 import { balconies, balconyRadiusM } from './balconies';
 import { garageDoorRadiusM, garageDoors, withUnlabelledGarages } from './garage-doors';
@@ -185,6 +193,8 @@ import { themeExtras, themeRadiusM } from './themes/extras';
 import { greeneryParts, type greenery } from './greenery';
 import { advance, type Steps } from './steps';
 import { CROP_FADE_M, cropPlantsSteps, cropReach, type Crops } from './crops';
+import { solarTables } from '../render/solar';
+import { SolarField, solarReach } from './solar';
 import { detailRanges, projector3D, sceneHeights } from './debug-scene';
 
 /** Whether `style` draws roof props and greenery near the camera (docs/decisions/2026-12-08-map-styles.md). */
@@ -264,6 +274,8 @@ export class Scene3D {
   private content = new Group();
   private city: CompiledCity | undefined;
   private rail: ReturnType<typeof buildRail> | undefined;
+  /** The rail's earthwork slopes, drawn as the ground they border (`paintEarthworks`). */
+  private earthworks: Mesh | undefined;
   /** Road trenches and portals, and every tunnel's mouth. */
   private tunnels: ReturnType<typeof buildTunnels> | undefined;
   private railVisible = true;
@@ -279,6 +291,8 @@ export class Scene3D {
     | { from: ReturnType<Scene3D['getView']>; to: ReturnType<Scene3D['getView']>; startMs: number }
     | undefined;
   private catenary: ReturnType<typeof buildCatenary> | undefined;
+  /** Power lines' supports and wires (power.ts); none where the map has no power line. */
+  private power: PowerMeshes | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
   /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
@@ -293,6 +307,8 @@ export class Scene3D {
   private airfieldLights: AirfieldLights3D | undefined;
   /** TASK-315: jet bridges, masts, stand boards and terminal glazing. */
   private apron: Apron3D | undefined;
+  /** Wind turbines (turbines.ts), shown with the surroundings. */
+  private turbines: Turbines3D | undefined;
   private followed: number | null = null;
   private followFrom: Vector3 | null = null;
   private aircraftFrameMs = performance.now();
@@ -314,6 +330,22 @@ export class Scene3D {
   private street: ReturnType<typeof buildStreet> | undefined;
   /** Allotment sheds and hedges (allotments.ts), shown with the buildings. */
   private allotments: AllotmentMeshes | undefined;
+  /** Ground solar's panel tables near the target (solar.ts), shown with the buildings: placed the
+   * first time a preset draws them; whether they are ready to draw in the style they were last
+   * built in. */
+  private solar:
+    | { place: () => SolarField | undefined; field?: SolarField; style?: string; ready: boolean }
+    | undefined;
+  /** Chimneys, masts, towers, tanks, cooling towers and cranes (structures.ts), shown with the
+   * buildings. */
+  private structures: StructureMeshes | undefined;
+  /** The chimneys and cooling towers giving off vapour (plumes.ts), and their plumes, made only
+   * while a style that draws them (looks' `extras.plumes`: the model city) shows them. */
+  private plumeEmitters: Emitter[] = [];
+  private plumes: Plumes | undefined;
+  private plumeMs = 0;
+  /** Cliff faces and boulders (landforms.ts), shown with the surroundings. */
+  private landforms: LandformMeshes | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -368,6 +400,8 @@ export class Scene3D {
   private stripSurface: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
   private walkVisibility = { sidewalks: true, footways: true };
   private footbridges: Group | undefined;
+  /** The people mover's guideways (monorail.ts). */
+  private monorail: Group | undefined;
   /** TASK-519: whether bank paths dipped under decks open the ground. */
   private bankCuts = false;
   /** TASK-519: whether a point lies in a bank path's cut, where the ground is opened. */
@@ -593,6 +627,10 @@ export class Scene3D {
     const terrain = geometry.heights.terrain;
     const platformPools: LightPoint[] = [];
     this.rail = buildRail(city, renderedSource, geometry.heights);
+    // On terrain the ground made below (and its tiles) leaves the rail cuttings open.
+    openGround(terrain, this.rail.openedGround);
+    this.earthworks = undefined;
+    this.paintEarthworks(renderedSource);
     yield;
     this.tunnels = buildTunnels(city, geometry.heights, this.rail.heights);
     yield;
@@ -685,11 +723,25 @@ export class Scene3D {
         )
       : undefined;
     if (this.airfieldLights) this.content.add(this.airfieldLights.group);
+    const contextFeatures = renderedSource.context?.features ?? [];
+    this.turbines = contextFeatures.some((f) => f.class === 'wind_turbine')
+      ? new Turbines3D(contextFeatures, (x, y) => terrain.groundAt(x, y))
+      : undefined;
+    if (this.turbines) {
+      this.turbines.setWind(this.weather);
+      this.content.add(this.turbines.group);
+    }
+    this.canvas.dataset.turbines = this.turbines ? JSON.stringify(this.turbines.counts()) : '';
     yield cityParts[4]!;
     this.content.add(this.rail.group);
     this.catenary = buildCatenary(city, geometry.heights, this.rail.heights, rise);
     this.catenary.setBelowGround(this.belowGround);
     this.content.add(this.catenary.group);
+    this.power = buildPower(renderedSource.context?.features ?? [], (x, y) =>
+      terrain.groundAt(x, y),
+    );
+    if (this.power) this.content.add(this.power.group);
+    this.canvas.dataset.power = this.power ? JSON.stringify(this.power.counts) : '';
     this.setRail(this.railVisible);
     this.parking = new Parking3D(city, (p) => terrain.groundAt(p.x, p.y));
     // Plan v2 step 7: the garages and lots the parking overlay counts, largest first.
@@ -776,6 +828,13 @@ export class Scene3D {
     this.inBankCut = footbridges.inCut;
     this.content.add(footbridges.group);
     this.canvas.dataset.footbridges = JSON.stringify(footbridges.counts);
+    const monorail = buildMonorail(city, renderedSource, geometry.heights, this.rail.heights);
+    this.monorail = monorail?.group;
+    if (monorail) {
+      monorail.group.visible = this.railVisible;
+      this.content.add(monorail.group);
+      this.canvas.dataset.monorail = JSON.stringify(monorail.counts);
+    } else delete this.canvas.dataset.monorail;
     this.setWalkLayers(this.walkVisibility.sidewalks, this.walkVisibility.footways);
     asphalt.material.map = surfaceTexture('asphalt');
     yield cityParts[6]!;
@@ -816,6 +875,40 @@ export class Scene3D {
     );
     this.canvas.dataset.allotments = JSON.stringify(this.allotments.counts);
     this.content.add(this.allotments.group);
+    // Ground solar's panel tables (render/solar.ts): placed once, when a preset first draws them
+    // (none on Low); built near the target.
+    const solarFeatures = asMapped(source).context?.features ?? [];
+    const south = (source.geo?.origin.lat ?? 1) < 0 ? -1 : 1;
+    this.solar = solarFeatures.some((f) => f.sub === 'solar' || f.sub === 'solar:array')
+      ? {
+          place: () => {
+            const tables = solarTables(solarFeatures, (p, radius) => clear(p, radius), south);
+            this.canvas.dataset.solarTables = String(tables.count);
+            return tables.count
+              ? new SolarField(tables, (x, y) => terrain.groundAt(x, y))
+              : undefined;
+          },
+          ready: false,
+        }
+      : undefined;
+    this.structures = buildStructures(renderedSource.context?.features ?? [], terrain);
+    this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
+    if (this.structures) this.content.add(this.structures.group);
+    this.plumeEmitters = this.structures
+      ? plumeEmitters(this.structures.instances, renderedSource.context?.features ?? [], (x, y) =>
+          terrain.groundAt(x, y),
+        )
+      : [];
+    this.canvas.dataset.plumes =
+      import.meta.env.MODE === 'test'
+        ? JSON.stringify(this.plumeEmitters.map((e) => [e.kind, e.x, e.z, e.top].map(String)))
+        : String(this.plumeEmitters.length);
+    this.landforms = buildLandforms(renderedSource.context?.features ?? [], terrain, this.palette);
+    if (this.landforms) {
+      this.landforms.group.visible = this.surroundingsVisible;
+      this.content.add(this.landforms.group);
+    }
+    this.canvas.dataset.landforms = JSON.stringify(this.landforms?.counts ?? {});
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1038,6 +1131,7 @@ export class Scene3D {
       surface.dispose();
       this.surroundings.geometry.dispose();
       this.surroundings.material.forceSinglePass = true;
+      blendBands(this.surroundings.material);
       this.updateTerrainBackdrop();
     }
     yield cityParts[11]!;
@@ -1172,6 +1266,7 @@ export class Scene3D {
     this.lightMinute = minute;
     this.lightOrigin = origin;
     this.weather = weatherOf[settings.weather];
+    this.turbines?.setWind(this.weather);
     this.light = this.litLight(settings, minute, this.palette.background, origin);
     if (settings !== previous) this.applyQuality(previous);
     this.buildTrees();
@@ -1235,6 +1330,9 @@ export class Scene3D {
     put(this.water?.body, 'surroundings');
     put(this.water?.body.getObjectByName('water falls'), 'marking');
     put(this.water?.body.getObjectByName('docks'), 'deck');
+    put(this.water?.body.getObjectByName('waterworks'), 'deck');
+    put(this.water?.body.getObjectByName('works gates'), 'furniture');
+    put(this.water?.body.getObjectByName('works foam'), 'marking');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.allotments?.sheds, 'furniture');
@@ -1244,6 +1342,9 @@ export class Scene3D {
     put(this.allotments?.rounds, 'furniture');
     put(this.allotments?.tunnels, 'furniture');
     put(this.allotments?.hedges, 'tree');
+    put(this.solar?.field?.group, 'furniture');
+    put(this.structures?.group, 'furniture');
+    put(this.landforms?.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -1260,6 +1361,7 @@ export class Scene3D {
     put(this.crops?.group, 'marking');
     put(this.cropBuild?.built?.group, 'marking');
     put(this.footbridges, 'deck');
+    put(this.monorail, 'deck');
     // Plan v2 step 7: the overlays draw as the buildings, roads and markings they colour.
     for (const [mesh, e] of this.overlays.styleRoots()) put(mesh, e);
     for (const o of Object.values(this.walk ?? {})) put(o, 'walk');
@@ -1272,10 +1374,12 @@ export class Scene3D {
     put(this.tunnels?.group, 'deck');
     put(this.tunnels?.mouths, 'other');
     put(this.catenary?.group, 'rail');
+    put(this.power?.group, 'furniture');
     put(this.trains?.group, 'vehicle');
     put(this.stations?.group, 'station');
     put(this.tramStops?.group, 'station');
     put(this.aircraft?.group, 'aircraft');
+    put(this.turbines?.group, 'other');
     put(this.groundVehicles?.group, 'vehicle');
     put(this.content.getObjectByName('places'), 'place');
     put(this.lotSurface, 'lot');
@@ -1354,11 +1458,14 @@ export class Scene3D {
       const start = performance.now();
       const style = this.styles.selected;
       const extras = style === 'standard' ? undefined : looks[style].extras;
+      // The buildings of weirs, dams and lock gates as buildContext draws them: works sheds,
+      // without shop awnings (water-barriers.ts).
+      const works = worksBuildings(features);
       const guessed =
         extras?.guessedRoofs && this.buildings
           ? guessedRoofs(
               this.geometry.context.roofs,
-              features,
+              works,
               centre,
               1500,
               this.buildings.material,
@@ -1367,7 +1474,7 @@ export class Scene3D {
             )
           : undefined;
       const roofs = rooftopProps(
-        guessed?.kept ?? features,
+        withoutStructureOutlines(guessed?.kept ?? works, features),
         (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
@@ -1649,6 +1756,52 @@ export class Scene3D {
     if (this.crops) this.crops.group.visible = visible && this.visual.weather !== 'snow';
   }
 
+  /** Ground solar's tables round the target (solar.ts), built again once it has moved a third of
+   * their reach; none on Low. As the camera draws back past 1.5 times the reach, the ring of
+   * tables shrinks to nothing by 2.5 times, in tenths. In a drawn style they show once its
+   * programs are compiled. Kept in snow: panels shed it. */
+  private updateSolar(visible: boolean) {
+    const solar = this.solar;
+    if (!solar) return;
+    const full = solarReach[currentPreset(this.visual)];
+    if (full && !solar.field) {
+      solar.field = solar.place();
+      if (!solar.field) {
+        this.solar = undefined;
+        return;
+      }
+    }
+    const field = solar.field;
+    if (!field) return;
+    const off = this.camera.position.distanceTo(this.controls.target) / Math.max(full, 1);
+    const reach = full * Math.min(1, Math.max(0, Math.round((2.5 - off) * 10) / 10));
+    const style = this.styles.selected;
+    const centre = { x: this.controls.target.x, y: this.controls.target.z };
+    // A cached light map (terrain without traffic) is drawn again for the tables' shadows.
+    const changed = () => {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.invalidate();
+    };
+    if (field.update(centre, reach) || solar.style !== style) {
+      if (!field.group.parent) this.scene.add(field.group);
+      this.canvas.dataset.solar = String(field.count);
+      changed();
+      if (solar.style !== style) {
+        solar.style = style;
+        solar.ready = style === 'standard';
+        if (style !== 'standard')
+          void this.styles.prepare(field.group, this.scene, style, this.styleParts()).then(() => {
+            if (solar.style === style) solar.ready = true;
+            changed();
+          });
+      }
+    }
+    if (field.group.visible !== (visible && solar.ready)) {
+      field.group.visible = visible && solar.ready;
+      changed();
+    }
+  }
+
   private disposeCrops() {
     this.cropBuild?.built?.dispose();
     this.cropBuild = undefined;
@@ -1740,6 +1893,33 @@ export class Scene3D {
     this.applyLight();
   }
 
+  /** The rail's earthwork slopes (rail.ts `earthworks`) in the colour and grain of the land cover
+   * they lie in, as the ground beside them is drawn (`buildTerrainGround`), in the palette. */
+  private paintEarthworks(source: CityGeometry) {
+    const slopes = this.rail?.earthworks;
+    if (!slopes) return;
+    const painted = buildTerrainGround(
+      slopes,
+      withAllotmentAreas(source.context?.features ?? [], source),
+      this.palette,
+      false,
+    );
+    painted.transparent.dispose();
+    if (this.earthworks) {
+      this.earthworks.geometry.dispose();
+      this.earthworks.geometry = painted.opaque;
+      return;
+    }
+    const material = groundMaterial();
+    material.transparent = false;
+    material.depthWrite = true;
+    material.side = DoubleSide;
+    this.earthworks = new Mesh(painted.opaque, material);
+    this.earthworks.name = 'rail-earthworks';
+    this.earthworks.receiveShadow = true;
+    this.rail!.group.add(this.earthworks);
+  }
+
   /** TASK-176: an appearance change recolours the built scene, the same scene a rebuild in the new
    * palette gives: the place tints and the context (buildings, land use) are built again, and the
    * paving, lot, ground and window colours set on their materials. Nothing else depends on it. */
@@ -1756,6 +1936,7 @@ export class Scene3D {
     this.shadowView = '';
     // As after a rebuild, the next frame draws the rail paint from its mesh.
     this.rail?.paintCache.reset();
+    this.paintEarthworks(rendered);
     this.builtPalette = palette;
     const places = this.content.getObjectByName('places') as Mesh;
     places.geometry.dispose();
@@ -1793,16 +1974,16 @@ export class Scene3D {
       this.surroundings!.geometry = context.ground;
     }
     if (this.water) {
-      for (const mesh of [
-        this.water.body,
-        this.water.footprint,
-        this.water.surface,
-        ...(this.water.body.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-        ...(this.water.surface.children as Mesh<BufferGeometry, MeshLambertMaterial>[]),
-      ]) {
+      // Every mesh under the body and the surface: the waterworks and the docks are groups.
+      const meshes: Mesh[] = [this.water.footprint];
+      for (const root of [this.water.body, this.water.surface])
+        root.traverse((o) => {
+          if (o instanceof Mesh) meshes.push(o);
+        });
+      for (const mesh of meshes) {
         mesh.removeFromParent();
         mesh.geometry.dispose();
-        mesh.material.dispose();
+        for (const m of [mesh.material].flat()) m.dispose();
       }
       this.water = this.addWater(rendered, palette);
     }
@@ -1812,6 +1993,7 @@ export class Scene3D {
     walk.steps.material.color.set(palette.walk.steps);
     this.lotSurface!.material.color.set(palette.context.parking);
     this.ground!.material.color.set(palette.background);
+    this.landforms?.setPalette(palette);
     this.lightKey = '';
     this.canvas.dataset.paletteMs = (performance.now() - start).toFixed(1);
   }
@@ -1855,6 +2037,7 @@ export class Scene3D {
     this.groundVehicles?.setLight(airfieldLights);
     this.apron?.setLight(airfieldLights);
     this.airfieldLights?.setLight(airfieldLights);
+    this.turbines?.setLight(airfieldLights);
     if (this.airfieldLights)
       this.canvas.dataset.airfieldLights = JSON.stringify(this.airfieldLights.counts());
     if (this.street) (this.street.heads.material as MeshLambertMaterial).emissiveIntensity = lamps;
@@ -2068,6 +2251,7 @@ export class Scene3D {
     if (this.belowGround !== enabled) this.trainTimeS = NaN;
     if (this.belowGround !== enabled) this.invalidate();
     this.belowGround = enabled;
+    if (this.turbines) this.turbines.group.visible = this.surroundingsVisible && !enabled;
     this.rail?.setBelowGround(enabled);
     this.catenary?.setBelowGround(enabled);
     this.tunnels?.setBelowGround(enabled);
@@ -2315,6 +2499,9 @@ export class Scene3D {
     if (this.surroundings) this.surroundings.visible = visible;
     if (this.buildings) this.buildings.visible = visible && buildings;
     if (this.allotments) this.allotments.group.visible = visible && buildings;
+    if (this.turbines) this.turbines.group.visible = visible && !this.belowGround;
+    if (this.structures) this.structures.group.visible = visible && buildings;
+    if (this.landforms) this.landforms.group.visible = visible;
     this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
@@ -2675,6 +2862,17 @@ export class Scene3D {
     );
     // TASK-512: the waves keep moving while reflective water is in view, at up to 30 frames a second.
     if (this.waterLook.moving && now - this.waterFrameMs >= 1000 / 30) this.invalidate();
+    // The wind turbines' rotors turn on the wall clock, as the water; their night lights flash.
+    if (
+      this.turbines?.update(
+        now,
+        this.camera,
+        this.canvas.clientHeight,
+        !this.reducedMotion?.matches && (import.meta.env.MODE !== 'test' || renderContinuously()),
+      )
+    )
+      this.invalidate();
+    if (this.updatePlumes(now, playing)) this.invalidate();
     // TASK-511: falling rain or snow draws every frame (held still under reduced motion); the
     // clouds drift with the simulation's clock.
     const weatherShown = this.asSeen();
@@ -2768,6 +2966,7 @@ export class Scene3D {
     shadow.updateProjectionMatrix();
     this.vegetation?.update(distance);
     this.styleExtras?.groves?.vegetation.update(distance);
+    this.power?.setCamera(this.camera.position, this.visual.allWhite);
     this.catenary?.setZoom(
       this.canvas.clientHeight / (2 * Math.tan((this.camera.fov * Math.PI) / 360) * distance),
     );
@@ -2795,13 +2994,18 @@ export class Scene3D {
     ]
       .map((n) => n.toFixed(4))
       .join(',')
-      .concat(this.lightKey, this.styles.style);
+      .concat(
+        this.lightKey,
+        this.styles.style,
+        this.turbines?.shadowKey(target, extent, this.sun.shadow.mapSize.x) ?? '',
+      );
     this.renderer.shadowMap.autoUpdate = !cacheShadows;
     if (shadowView !== this.shadowView) this.renderer.shadowMap.needsUpdate = true;
     this.shadowView = shadowView;
     if (styleExtras(this.styles.selected)) this.updateStyleExtras(styleExtras(this.styles.style));
     else if (this.styleExtras) this.disposeStyleExtras();
     this.updateCrops(this.surroundingsVisible);
+    this.updateSolar(this.surroundingsVisible && this.buildingsVisible);
     const look = this.styles.style === 'standard' ? undefined : looks[this.styles.style];
     this.crowns?.show(!!look?.extras?.crowns);
     if (this.crowns) {
@@ -3458,6 +3662,7 @@ export class Scene3D {
     this.railVisible = visible;
     this.applyLight();
     if (this.rail) this.rail.group.visible = visible;
+    if (this.monorail) this.monorail.visible = visible;
     if (this.trains) this.trains.group.visible = visible;
     if (this.stations) this.stations.group.visible = visible;
     if (this.tramStops) this.tramStops.group.visible = visible;
@@ -3490,6 +3695,55 @@ export class Scene3D {
       shown && this.catenary ? JSON.stringify(this.catenary.counts) : '';
   }
 
+  /** The plumes for this frame: made while the shown style draws them over a place with emitters
+   * and the structures show, gone otherwise. Their billows move on the wall clock while the
+   * simulation plays (held under reduced motion, and in tests unless the view draws
+   * continuously); true when a frame is wanted (Plumes.update). */
+  private updatePlumes(now: number, playing: boolean) {
+    const dtS = Math.min(0.1, Math.max(0, (now - this.plumeMs) / 1000));
+    this.plumeMs = now;
+    const style = this.styles.style;
+    const shown =
+      style !== 'standard' &&
+      !!looks[style].extras?.plumes &&
+      this.plumeEmitters.length > 0 &&
+      !!this.structures?.group.visible &&
+      !this.belowGround;
+    if (!shown) {
+      this.disposePlumes();
+      return false;
+    }
+    if (!this.plumes) {
+      const plumes = (this.plumes = new Plumes(this.plumeEmitters));
+      this.styles.plumes = (depth) => {
+        // Low: ribbons only.
+        const texture = plumes.draw(
+          this.renderer,
+          this.camera,
+          depth,
+          currentPreset(this.visual) === 'low',
+        );
+        if (import.meta.env.MODE === 'test')
+          this.canvas.dataset.plumesDrawn = JSON.stringify(plumes.drawn);
+        return texture && { texture, sun: plumes.sun, sky: plumes.sky };
+      };
+    }
+    this.plumes.setWeather(this.weather, foliageSeason(this.visual, this.lightOrigin), this.light);
+    const running =
+      playing &&
+      !this.reducedMotion?.matches &&
+      (import.meta.env.MODE !== 'test' || renderContinuously());
+    return this.plumes.update(now, dtS, running, this.camera, this.canvas.clientHeight);
+  }
+
+  private disposePlumes() {
+    if (!this.plumes) return;
+    this.plumes.dispose();
+    this.plumes = undefined;
+    delete this.canvas.dataset.plumesDrawn;
+    this.styles.plumes = null;
+  }
+
   private disposeContent() {
     this.disposeStyleExtras();
     this.disposeCrops();
@@ -3516,6 +3770,13 @@ export class Scene3D {
     this.parkedCars?.destroy();
     this.parkedCars = undefined;
     this.allotments = undefined;
+    this.turbines = undefined;
+    this.solar?.field?.dispose();
+    this.solar = undefined;
+    this.structures = undefined;
+    this.disposePlumes();
+    this.plumeEmitters = [];
+    this.landforms = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {

@@ -21,12 +21,15 @@ import type { placeTrees } from './vegetation';
 import { placeDetailsParts, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
+import { drawLandforms } from './layers/landforms';
 import { maskPlaceShape, maskRoundaboutIslands, roundaboutDiscs } from './islands';
 import { airsideAreas } from './airside-geometry';
 import { airsideMarkings } from './airside-markings';
 import { drawAirside, drawAirsidePaint } from './layers/airside';
 import { drawRail } from './layers/rail';
 import { catenaryZooms, drawCatenary } from './layers/catenary';
+import { drawMonorail } from './monorail';
+import { drawPower } from './layers/power';
 import { catenary } from '../network/catenary';
 import { drawTrains, pickTrain, trainLayers } from './layers/trains';
 import { Aircraft2D, pickAircraft } from './layers/aircraft';
@@ -327,8 +330,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       ).length,
     );
   };
+  // Power lines over every grade (their wires pass over bridges), under the labels.
+  const powerLayer = new Container();
+  let power: ReturnType<typeof drawPower>;
+  const updatePower = () => {
+    powerLayer.visible = layerVisibility.context;
+    power?.update(camera.zoom);
+  };
+  const redrawPower = () => {
+    for (const child of powerLayer.removeChildren()) child.destroy({ children: true });
+    power = drawPower(contextFeatures, palette);
+    if (power) powerLayer.addChild(power.container);
+    canvas.dataset.power = power ? JSON.stringify(power.counts) : '';
+    updatePower();
+  };
   world.addChild(
     map,
+    powerLayer,
     groundVehicles.container,
     aircraft.container,
     night.container,
@@ -350,6 +368,25 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   const vehicles = new Vehicles();
   const parkedCars = new ParkedCars();
   let surroundings: ReturnType<typeof drawContext> | undefined;
+  // Cliffs, summits and rocks (layers/landforms.ts): none where the place has none.
+  let landforms: ReturnType<typeof drawLandforms> | undefined;
+  const updateLandforms = () => landforms?.update(camera.zoom, layerVisibility.context);
+  /** Draws the landforms of `features` in `palette`: the ground part over the street grade's
+   * place tints, with the walls; the symbols above its places. */
+  const placeLandforms = (features: readonly ContextFeature[]) => {
+    landforms?.destroy();
+    landforms = drawLandforms(features, palette);
+    if (!landforms) return;
+    if (!surroundings) {
+      landforms.destroy();
+      return void (landforms = undefined);
+    }
+    const walls = surroundings.walls.parent!;
+    walls.addChildAt(landforms.ground, walls.getChildIndex(surroundings.walls) + 1);
+    const street = visibleGrades.find((grade) => grade.layer === 0)!;
+    street.group.addChildAt(landforms.markers, street.group.getChildIndex(street.places) + 1);
+    updateLandforms();
+  };
   let lots: ReturnType<typeof drawLots> | undefined;
   // TASK-166: the canvas, land use, buildings, lots, place tints and paving follow the appearance.
   let palette = mapPalettes.light;
@@ -374,6 +411,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let levelCrossings: ReturnType<typeof drawLevelCrossings> | undefined;
   let crossingStates: Uint8Array | undefined;
   let overhead: { grades: ReturnType<typeof drawCatenary>; counts: string } | undefined;
+  /** The guideways' bands (monorail.ts), shown with the rail layer. */
+  let guideways: Container[] = [];
   /** TASK-134: overhead lines with Rail and Overhead lines on; supports and wires by zoom. */
   const updateCatenary = () => {
     const visible = layerVisibility.rail && layerVisibility.overheadLines;
@@ -584,17 +623,20 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   }
 
   function applyVisibility() {
+    updateLandforms();
     if (trainsVisible !== layerVisibility.rail) {
       trainsVisible = layerVisibility.rail;
       if (trainsVisible) updateTrainPoses();
     }
     for (const grade of visibleGrades) grade.trains.visible = layerVisibility.rail;
+    for (const container of guideways) container.visible = layerVisibility.rail;
     canvas.dataset.trains = String(layerVisibility.rail ? trainPoses.length : 0);
     canvas.dataset.trams = String(
       layerVisibility.rail ? trainPoses.filter((p) => p.kind === 'tram').length : 0,
     );
     updateStations();
     updateCatenary();
+    updatePower();
     updateLabels();
     canvas.dataset.stationFurniture = JSON.stringify(
       layerVisibility.rail && stations ? stations.counts : noFurniture,
@@ -829,9 +871,12 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     vehicleRing.scale.set(1 / camera.zoom);
     vehicles.setZoom(camera.zoom);
     parkedCars.setStyle(camera.zoom, layerVisibility.vehicleClasses);
+    // Before the terrain's cache: the hachures it holds follow the zoom.
+    updateLandforms();
     updateTerrainCache();
     for (const layer of furniture) layer.container.visible = camera.zoom >= 1.5;
     updateCatenary();
+    updatePower();
     drawEditOverlay(editOverlay, editPreview, camera.zoom);
     updatePlaces?.(camera.zoom);
     updateStations();
@@ -1018,6 +1063,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       airsidePaint = undefined;
       canvas.dataset.airsideAreas = String(airside.length);
       surroundings = drawContext(contextFeatures, palette, !!airport);
+      redrawPower();
       contextCount = features.length;
       map.addChild(surroundings.container);
       if (import.meta.env.MODE === 'test')
@@ -1089,6 +1135,14 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           grade.group.addChildAt(container, grade.group.getChildIndex(grade.trains) + 1);
         }
       } else overhead = undefined;
+      // The guideways (monorail.ts) over the trains, a bridge's at its layer or the highest below.
+      guideways = [];
+      for (const [layer, container] of drawMonorail(features)) {
+        guideways.push(container);
+        container.visible = layerVisibility.rail;
+        const grade = visibleGrades.findLast((g) => g.layer <= layer)!;
+        grade.group.addChildAt(container, grade.group.getChildIndex(grade.trains) + 1);
+      }
       for (const shape of railGeometry(compiled, source)) {
         const grade = grades.get(shape.layer)!;
         const over = shape.tram === 'rail' || shape.tram === 'street' || shape.over;
@@ -1127,6 +1181,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         surroundings.walls,
         street.terrain.getChildIndex(street.placeFills) + 1,
       );
+      landforms = undefined;
+      placeLandforms(contextFeatures);
       lots = drawLots(compiled, source, palette.context.parking);
       visibleGrades[0]!.terrain.addChildAt(lots.container, 1);
       if (source?.terrain) {
@@ -1656,6 +1712,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       walls.addChildAt(context.walls, walls.getChildIndex(surroundings.walls));
       surroundings.container.destroy({ children: true, context: true });
       surroundings = context;
+      redrawPower();
+      placeLandforms(contextFeatures);
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));

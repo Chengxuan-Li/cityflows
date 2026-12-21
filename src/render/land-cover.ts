@@ -31,6 +31,9 @@ export const patterns = [
   'grain',
   // Forest floor: leaf litter and moss under the crowns.
   'litter',
+  // Ground solar: rows of panel tables `periodM` apart across the equator-facing axis
+  // (`coverAxisOf`), the accent the panels' own colour.
+  'panels',
 ] as const;
 export type Pattern = (typeof patterns)[number];
 
@@ -181,6 +184,7 @@ const weathers = {
   // Wet ground: a sheen, water in its pools, its pools and tussocks showing through the snow.
   wet: { wetDark: 0.74, sheen: 0.6, puddles: 1, snow: 0.6, snowSign: -1 },
   mud: { wetDark: 0.7, sheen: 0.8, puddles: 1, snow: 1, snowSign: 0 },
+  panels: { wetDark: 0.8, sheen: 0.3, puddles: 0, snow: 0.75, snowSign: -1 },
 } satisfies Record<string, CoverWeather>;
 
 type Entry = Omit<
@@ -683,6 +687,40 @@ export const landCoverTypes: Record<string, LandCoverType> = {
     periodM: 1.5,
     contrast: 0.7,
   }),
+  // Ground solar (src/importers/osm/solar.ts), last so the kinds above keep their numbers: a park's
+  // rows of panels over meadow, a mapped array of them, a park whose arrays are mapped (its fenced
+  // meadow between them), and a floating park's floats on a lake.
+  solar: entry({
+    light: 0xcdd5df,
+    model: 0x93a75c,
+    ground: 0xa9b97f,
+    grass: 'meadow',
+    pattern: 'panels',
+    accent: 0x2b3547,
+    periodM: 9,
+    contrast: 0.9,
+  }),
+  'solar:array': entry({
+    light: 0xcdd5df,
+    model: 0x93a75c,
+    ground: 0xa9b97f,
+    grass: 'meadow',
+    pattern: 'panels',
+    accent: 0x2b3547,
+    periodM: 9,
+    contrast: 0.9,
+    layer: 2,
+  }),
+  'solar:grounds': lawn(0xdfe4d0, 0x93a75c, { pattern: 'meadow' }),
+  'solar:floating': entry({
+    light: 0xc6d0dc,
+    model: 0x6f7f8a,
+    pattern: 'panels',
+    accent: 0x2b3547,
+    periodM: 3,
+    contrast: 0.9,
+    overWater: true,
+  }),
 };
 const kindsOf = (category: CoverCategory, keys: string[]) =>
   keys.map((key) => [key, category] as const);
@@ -718,6 +756,10 @@ const coverCategories = new Map<string, CoverCategory>([
     'brownfield',
     'landfill',
     'allotments:terrace',
+    'solar',
+    'solar:array',
+    'solar:grounds',
+    'solar:floating',
   ]),
   ...kindsOf('bare', ['golf:bunker', 'quarry', 'beach', 'sand', 'shingle', 'dune', 'mud', 'rock']),
 ]);
@@ -734,6 +776,11 @@ const kindWeathers: Record<string, CoverWeather> = {
   'wetland:reedbed': { ...weathers.clumps, sheen: 0.4 },
   'wetland:bog': { ...weathers.wet, snow: 0.55 },
   mud: weathers.mud,
+  // Panels shed the snow and show through it; the meadow under them is managed grass.
+  solar: weathers.panels,
+  'solar:array': weathers.panels,
+  'solar:floating': weathers.panels,
+  'solar:grounds': weathers.managed,
 };
 for (const [key, type] of Object.entries(landCoverTypes)) {
   type.category = coverCategories.get(key) ?? 'rural';
@@ -812,6 +859,67 @@ export function coverAxis(ring: readonly Vec2[]): number {
   }
   const angle = 0.5 * Math.atan2(2 * sxy, sxx - syy);
   return angle < 0 ? angle + Math.PI : angle;
+}
+
+/** The rows of ground solar face the equator: they run east-west (axis 0), or along the area's
+ * long axis where that lies within 30° of east-west (a park drawn square to a skewed field edge);
+ * a north-south strip takes rows across it. */
+export function equatorAxis(ring: readonly Vec2[]): number {
+  const axis = coverAxis(ring);
+  return Math.min(axis, Math.PI - axis) <= Math.PI / 6 + 1e-9 ? axis : 0;
+}
+
+const PHASE_STEP_M = 0.1;
+/** An axis on a grid of 2^-15 rad, so that it and `AXIS_STRIDE` times a whole number up to 127
+ * add exactly in a float32 (below 512, its step is 2^-15). */
+const AXIS_GRID = 2 ** 15;
+const AXIS_STRIDE = 4;
+
+/** Ground solar's rows: their axis (`equatorAxis`, on a grid of 2^-15 rad, which the 3D ground
+ * reads exactly) and where they start across it (m, within the pattern's period, a multiple of
+ * 0.1 m). The bands are centred across the outline, as many whole ones as fit, so a mapped array's
+ * one or two rows fall on its panels rather than a band cut by its outline with no table on it. */
+export function solarRows(feature: Pick<Area, 'sub' | 'rings'>): {
+  axis: number;
+  steps: number;
+} {
+  const ring = feature.rings[0]!;
+  const axis = Math.round(equatorAxis(ring) * AXIS_GRID) / AXIS_GRID;
+  const period = landCoverTypes[feature.sub ?? '']?.periodM ?? 9;
+  // The pattern's band: 40% of the period (render3d/land-cover.ts).
+  const band = 0.4 * period;
+  let vMin = Infinity,
+    vMax = -Infinity;
+  for (const p of ring) {
+    const v = -Math.sin(axis) * p.x + Math.cos(axis) * p.y;
+    vMin = Math.min(vMin, v);
+    vMax = Math.max(vMax, v);
+  }
+  const spare = vMax - vMin - band;
+  const start = vMin + (spare < 0 ? spare : spare % period) / 2;
+  const count = Math.round(period / PHASE_STEP_M);
+  const steps =
+    ((Math.round((((start % period) + period) % period) / PHASE_STEP_M) % count) + count) % count;
+  return { axis, steps };
+}
+
+/** Where a solar area's rows start (m), from `solarRows`' steps. */
+export const solarPhase = (steps: number) => steps * PHASE_STEP_M;
+
+/** The axis a land cover area's pattern and plants follow: `coverAxis` for most kinds, ground
+ * solar's rows' (`solarRows`). */
+export function coverAxisOf(feature: Pick<Area, 'sub' | 'rings'>): number {
+  return feature.sub?.startsWith('solar') ? solarRows(feature).axis : coverAxis(feature.rings[0]!);
+}
+
+/** The 3D ground's `coverAxis` attribute: `coverAxisOf`, and for ground solar `AXIS_STRIDE` times
+ * where its rows start (in 0.1 m steps), which render3d/land-cover.ts takes off with
+ * `floor(axis * 0.25)`. Exact in a float32: every axis lies in [0, π), a solar one on a grid of
+ * 2^-15 rad, and the sum below 512. */
+export function coverAxisAttribute(feature: Pick<Area, 'sub' | 'rings'>): number {
+  if (!feature.sub?.startsWith('solar')) return coverAxis(feature.rings[0]!);
+  const { axis, steps } = solarRows(feature);
+  return axis + AXIS_STRIDE * steps;
 }
 
 /** The colour of each kind for one appearance. */
@@ -938,7 +1046,7 @@ export function patternPixels(pattern: Pattern, contrast: number): Uint8Array {
       };
       const v = y % 16;
       const dark =
-        pattern === 'rows'
+        pattern === 'rows' || pattern === 'panels'
           ? v < 7
             ? 1
             : 0

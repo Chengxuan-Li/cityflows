@@ -1,5 +1,12 @@
 import type { Vec2 } from '../geo/vec2';
-import type { ContextFeature, MarkingThemeId, PlaceKind, RoadClass, VehicleClass } from '../schema';
+import type {
+  ContextFeature,
+  ContextLine,
+  MarkingThemeId,
+  PlaceKind,
+  RoadClass,
+  VehicleClass,
+} from '../schema';
 import { landCoverColours, landCoverOf, landCoverTypes } from './land-cover';
 
 export type MarkingRole =
@@ -332,6 +339,8 @@ export const style = {
       commercial: 0xf0ecea,
       retail: 0xf2ebe8,
       industrial: 0xebeae7,
+      // A substation yard (power.ts): a cool grey a step darker than industrial.
+      substation: 0xe1e2e3,
       railway: 0xe9e8e5,
       construction: 0xedeae3,
       // TASK-389: a compact roundabout's mountable apron (setts).
@@ -339,6 +348,8 @@ export const style = {
       // TASK-488: a pier's deck and a beach, drawn over the water.
       pier: 0xd8d3c8,
       beach: 0xefe3c0,
+      // A dam mapped as an area: a grassed embankment, as a grass bank (waterBank).
+      dam: 0xb9d6ad,
     } as Record<string, number>,
     /** Land cover by its key (land-cover.ts). */
     cover: landCoverColours('light'),
@@ -543,11 +554,13 @@ export function waterwayWidthM(feature: { widthM?: number; sub?: string }): numb
 }
 
 /** TASK-488: piers, beaches and the like (land-cover.ts) are drawn over the water they reach
- * into. */
+ * into; so is a dam mapped as an area. */
 export const overWater = (feature: { kind: string; class: string; sub?: string }) =>
   feature.kind === 'area' &&
   feature.class === 'landuse' &&
-  (feature.sub === 'pier' || !!landCoverTypes[feature.sub ?? '']?.overWater);
+  (feature.sub === 'pier' ||
+    feature.sub === 'dam' ||
+    !!landCoverTypes[feature.sub ?? '']?.overWater);
 
 /** The order the flat ground draws its layers in, later over earlier: built land use, land cover
  * (its broad kinds, then the details drawn over them: land-cover.ts `layer`), water, what lies over
@@ -567,7 +580,41 @@ const contextOrder = {
   tram: 7,
   city_wall: 4.6,
   city_gate: 4.7,
+  // Map objects (query version 17): points and object lines draw in their own modules.
+  wind_turbine: -1,
+  structure: -1,
+  power_tower: -1,
+  power_portal: -1,
+  power_pole: -1,
+  power_substation: -1,
+  power_transformer: -1,
+  power_line: -1,
+  monorail: -1,
+  landform: -1,
+  dam: 4.65,
+  weir: 5.1,
+  lock_gate: 5.2,
 };
+
+/** The line classes drawn as objects of their own (their group's module), never as a ground strip,
+ * a terrain ground cut or a 2D context stroke. */
+const objectLines = ['power_line', 'monorail', 'weir', 'dam', 'lock_gate', 'landform'] as const;
+export type ObjectLine = (typeof objectLines)[number];
+export const objectLineClasses: ReadonlySet<ContextLine> = new Set<ContextLine>(objectLines);
+/** A context feature the context ground paths draw: an area, or a line of a ground class. */
+export type GroundContextFeature =
+  | Extract<ContextFeature, { kind: 'area' }>
+  | (Extract<ContextFeature, { kind: 'line' }> & {
+      class: Exclude<ContextLine, 'tree_row' | ObjectLine>;
+    });
+/** Whether a context feature is drawn by the context ground paths (2D context layer, 3D ground
+ * strips, the terrain ground's cuts, trees' obstacles): areas and the ground lines, not points,
+ * tree rows or object lines. */
+export function groundFeature(f: ContextFeature): f is GroundContextFeature {
+  if (f.kind === 'point') return false;
+  if (f.kind === 'line') return f.class !== 'tree_row' && !objectLineClasses.has(f.class);
+  return true;
+}
 export function contextRank(f: ContextFeature): number {
   if (f.kind === 'area' && f.sub === 'path') return 3.5;
   if (overWater(f)) return 2.5;
@@ -694,11 +741,13 @@ export const mapPalettes: Record<'light' | 'dark', MapPalette> = {
         commercial: 0x2a2729,
         retail: 0x2c2728,
         industrial: 0x28292c,
+        substation: 0x2d2f33,
         railway: 0x29292b,
         construction: 0x2b2a27,
         apron: 0x3d3a35,
         pier: 0x3b3935,
         beach: 0x3a3527,
+        dam: 0x1d2f22,
       },
       cover: landCoverColours('dark'),
       ground: landCoverColours('dark'),

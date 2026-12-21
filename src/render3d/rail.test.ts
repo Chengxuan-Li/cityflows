@@ -2,9 +2,12 @@ import { expect, test } from 'vitest';
 import { Ray, Vector3, type Mesh } from 'three';
 import { buildCity } from '../fixtures/build-city';
 import { compile } from '../network';
-import { cityHeights } from './heights';
+import { cityHeights, railEnvelope, railPortalGroups, terrainCutting } from './heights';
+import { buildTunnels, tunnel } from './tunnels';
+import { groundMesh, openGround } from './terrain';
+import { pointInPolygon } from '../geo/polyline';
 import { buildRail, pickRail3D } from './rail';
-import { railHeightAt, railHeights, type RailGraph } from '../network/rail';
+import { railGrade, railHeightAt, railHeights, type RailGraph } from '../network/rail';
 import { headingAtDistance, nearestOnPolyline, pointAtDistance } from '../geo/polyline';
 import type { RailNode, RailTrack } from '../schema/rail';
 import { cityGrades } from '../render/grades';
@@ -420,7 +423,7 @@ test('TASK-260 raised track side by side is one embankment, closed by a wall whe
   expect(rail.structures).toMatchObject({ decks: 1, embankments: 2 });
 });
 
-test('TASK-509 a cutting slopes where it has room and stands on a retaining wall beside a building', () => {
+test('TASK-509 a shallow cutting slopes as the ground where it has room, a deep one and one beside a building stand on retaining walls', () => {
   // Track descends west to east into a tunnel at x = 0; a building stands north of the cutting
   // (y > 0), open ground lies south of it.
   const { city } = buildCity('Cutting', 1);
@@ -475,17 +478,34 @@ test('TASK-509 a cutting slopes where it has room and stands on a retaining wall
   const triangles = Array.from({ length: p.count / 3 }, (_, t) =>
     [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, t * 3 + k)),
   );
+  const e = rail.earthworks!.getAttribute('position');
+  const earth = Array.from({ length: e.count / 3 }, (_, t) =>
+    [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(e, t * 3 + k)),
+  );
   const t = compiled.rail!.tracks.find((t) => t.id === 'rt:1')!;
+  // The cutting's side stands 1.5 m beyond the 2.7 m bed.
+  const edge = 1.35 + 1.5;
   for (const x of [-70, -50, -30]) {
     const depth = -railHeightAt(rail.heights!, t, x + 300);
     expect(depth).toBeGreaterThan(2);
-    // The cutting's side stands 1.5 m beyond the 2.7 m bed: south, a slope rises from its floor to
-    // the ground at 1:1.5; north, beside the building, a wall, and nothing lies beyond it.
-    const edge = 1.35 + 1.5,
-      out = 1.5 * depth;
-    expect(solidTop(triangles, x, -edge - out / 2)).toBeCloseTo(-depth / 2, 0);
+    // Deeper than 2 m: a wall either side, and nothing beyond it.
     expect(solidTop(triangles, x, edge - 0.5)).toBeCloseTo(-depth, 1);
-    expect(solidTop(triangles, x, edge + out / 2)).toBe(-Infinity);
+    for (const y of [-edge - 1, edge + 1]) {
+      expect(solidTop(triangles, x, y)).toBe(-Infinity);
+      expect(solidTop(earth, x, y)).toBe(-Infinity);
+    }
+  }
+  for (const x of [-135, -125, -115]) {
+    const depth = -railHeightAt(rail.heights!, t, x + 300);
+    expect(depth).toBeGreaterThan(0.3);
+    expect(depth).toBeLessThan(2);
+    // Shallow, with room either side: a slope at 1:1.5 from the floor to the ground, in the
+    // earthworks (the ground's cover colours them), not the structures.
+    const out = 1.5 * depth;
+    for (const y of [-edge - out / 2, edge + out / 2]) {
+      expect(solidTop(earth, x, y)).toBeCloseTo(-depth / 2, 0);
+      expect(solidTop(triangles, x, y)).toBe(-Infinity);
+    }
   }
   expect(rail.structures).toMatchObject({
     cuttingSlopes: expect.any(Number),
@@ -495,7 +515,271 @@ test('TASK-509 a cutting slopes where it has room and stands on a retaining wall
   expect(rail.structures!.cuttingWalls).toBeGreaterThan(0);
   // The flat ground leaves the cutting and its slope open, so no tree stands in them.
   expect(rail.opensGround).toBe(true);
-  expect([0, -4, 2].map((y) => rail.inCutting({ x: -50, y }))).toEqual([true, true, true]);
-  expect(rail.inCutting({ x: -50, y: 4 })).toBe(false);
+  expect([0, -2, 2].map((y) => rail.inCutting({ x: -50, y }))).toEqual([true, true, true]);
+  expect([-4, 4].map((y) => rail.inCutting({ x: -50, y }))).toEqual([false, false]);
+  expect([-4, 4].map((y) => rail.inCutting({ x: -125, y }))).toEqual([true, true]);
   expect(rail.inCutting({ x: -50, y: -40 })).toBe(false);
+});
+
+/** Ground track from x = -400 descending east to a tunnel's portal at x = 0, the tunnel on to
+ * x = 300, on terrain `ground` (metres over a 10 m grid) or on flat ground. */
+function portalCity(ground?: (x: number, y: number) => number, offsets = [0]) {
+  const { city } = buildCity('Portal', 1);
+  if (ground) {
+    const cols = 101,
+      rows = 41,
+      bytes = Buffer.alloc(cols * rows * 2);
+    for (let r = 0; r < rows; r++)
+      for (let c = 0; c < cols; c++)
+        bytes.writeInt16LE(
+          Math.round(ground(-500 + c * 10, -200 + r * 10) * 10),
+          (r * cols + c) * 2,
+        );
+    city.terrain = {
+      source: 'Test elevations',
+      originM: { x: -500, y: -200 },
+      cellM: 10,
+      cols,
+      rows,
+      baseM: 100,
+      heights: bytes.toString('base64'),
+    };
+  }
+  const node = (id: string, x: number, y = 0): RailNode => ({
+    id,
+    pos: { x, y },
+    kind: 'plain',
+    layer: 0,
+  });
+  const track = (id: string, from: RailNode, to: RailNode, tunnel = false): RailTrack => ({
+    id,
+    from: from.id,
+    to: to.id,
+    line: [from.pos, to.pos],
+    kind: 'rail',
+    layer: tunnel ? -1 : 0,
+    ...(tunnel && { tunnel }),
+  });
+  city.rail = { nodes: {}, tracks: {}, platforms: {} };
+  offsets.forEach((y, i) => {
+    const [a, b, c] = [1, 2, 3].map((k, j) => node(`rn:${3 * i + k}`, [-400, 0, 300][j]!, y)) as [
+      RailNode,
+      RailNode,
+      RailNode,
+    ];
+    for (const n of [a, b, c]) city.rail!.nodes[n.id] = n;
+    city.rail!.tracks[`rt:${2 * i + 1}`] = track(`rt:${2 * i + 1}`, a, b);
+    city.rail!.tracks[`rt:${2 * i + 2}`] = track(`rt:${2 * i + 2}`, b, c, true);
+  });
+  const result = compile(city);
+  if (!result.ok) throw Error('compile');
+  const compiled = result.compiled;
+  const heights = cityHeights(compiled, city);
+  const { roadGrades, nodeGrades } = cityGrades(compiled);
+  return {
+    compiled,
+    heights,
+    rail: buildRail(compiled, city, heights),
+    network: railHeights(compiled, roadGrades, nodeGrades),
+    approach: compiled.rail!.tracks.find((t) => t.id === 'rt:1')!,
+  };
+}
+
+/** A hillside rising 6% east to a portal at x = 0, 12 m up, and 50% over the tunnel; `cut`, the
+ * terrain model holds the railway's cutting (floor 0 m, 10 m wide, sides 1:1) up to 10 m short. */
+const hill = (cut: boolean) => (x: number, y: number) => {
+  const natural = x > 0 ? Math.min(40, 12 + 0.5 * x) : Math.max(0, (x + 200) * 0.06);
+  return cut && x <= -10 ? Math.min(natural, Math.max(0, Math.abs(y) - 5)) : natural;
+};
+
+test('TASK-509 on terrain holding the cutting, the bed lies on its floor and the ground is open', () => {
+  const { heights, rail, network, approach } = portalCity(hill(true));
+  // Heights over the grid's base, 100 m.
+  const g = (x: number) => heights.terrain.groundAt(x, 0) - 100;
+  const z = (x: number) => g(x) + railHeightAt(rail.heights!, approach, x + 400);
+  // The network's ramp, 7 m under the model at the portal, would bury the bed under the model's
+  // floor 3 m deep at x = -100; it lies bedM under it.
+  expect(g(-100) + railHeightAt(network, approach, 300)).toBeLessThan(-2.5);
+  for (const x of [-150, -100, -50, -20]) expect(z(x)).toBeCloseTo(-terrainCutting.bedM, 1);
+  // The portal stands in the hillside 12 m up; the bed runs on into it at no more than 4%, with
+  // the mouth's full height under the hillside.
+  expect(z(0)).toBeLessThan(z(-20) + 0.04 * 20 + 0.01);
+  expect(g(0) - z(0)).toBeGreaterThan(7);
+  // On to where the ramp ends, the ground is cut open over the cutting, and the cutting's floor,
+  // slopes and walls fill it; the ground made after (terrain.ts `openGround`) leaves it out.
+  const inside = (p: { x: number; y: number }) =>
+    rail.openedGround.some((ring) => pointInPolygon(p, [...ring, ring[0]!]));
+  expect([-150, -50, -2].map((x) => inside({ x, y: 0 }))).toEqual([true, true, true]);
+  expect(inside({ x: -250, y: 0 })).toBe(false);
+  expect(rail.inCutting({ x: -50, y: 0 })).toBe(true);
+  // Each opened outline cuts the ground, wherever it comes in the list (this one across the
+  // hillside's grade break).
+  const far = [
+    { x: -20, y: 90 },
+    { x: 25, y: 90 },
+    { x: 25, y: 130 },
+  ];
+  openGround(heights.terrain, [far, ...rail.openedGround]);
+  const p = groundMesh(heights.terrain, { minX: -500, minY: -200, maxX: 500, maxY: 200 })
+    .toNonIndexed()
+    .getAttribute('position');
+  const covered = (x: number, y: number) =>
+    Array.from({ length: p.count / 3 }, (_, t) =>
+      [0, 1, 2].map((k) => ({ x: p.getX(t * 3 + k), y: p.getZ(t * 3 + k) })),
+    ).some((triangle) => pointInPolygon({ x, y }, [...triangle, triangle[0]!]));
+  expect([
+    covered(-50, 0),
+    covered(-2, 0),
+    covered(15, 100),
+    covered(-250, 0),
+    covered(-50, 30),
+  ]).toEqual([false, false, false, true, true]);
+});
+
+test('TASK-509 on terrain without the cutting, and on flat ground, the network depth stands', () => {
+  // A coarse model (GLO-30) holds no cutting: the ramp's depth is the network's, but where the
+  // bore's mouth needs the ground over the trains and the overhead line (`railEnvelope`).
+  const coarse = portalCity(hill(false));
+  const fitted = coarse.rail.heights!.profiles[coarse.approach.idx]!,
+    network = coarse.network.profiles[coarse.approach.idx]!;
+  const bore = -railEnvelope.topM - railEnvelope.coverM;
+  const clearM = (network.at(-1)! - bore) / railGrade.maxGrade('rail');
+  fitted.forEach((h, k) => {
+    const s = (k * coarse.approach.lengthM) / (fitted.length - 1);
+    if (s < coarse.approach.lengthM - clearM - 2) expect(h).toBeCloseTo(network[k]!, 9);
+    else expect(h).toBeLessThanOrEqual(network[k]! + 1e-9);
+  });
+  expect(fitted.at(-1)).toBeCloseTo(bore, 6);
+  expect(coarse.rail.openedGround.length).toBeGreaterThan(0);
+  // Without terrain the heights are the network's and the flat ground's stencil opens the cutting.
+  const flat = portalCity();
+  expect(flat.rail.heights!.profiles).toEqual(flat.network.profiles);
+  expect(flat.rail.openedGround).toEqual([]);
+  expect(flat.rail.opensGround).toBe(true);
+});
+
+test("a double track's portals are one mouth, clear of the trains and the overhead line", () => {
+  const { compiled, heights, rail } = portalCity(undefined, [0, 4.5]);
+  const groups = railPortalGroups(compiled.rail!, rail.heights!, tunnel.mouthM);
+  // One at either end of the bore, each across both tracks and their envelope beside them.
+  expect(groups.map((g) => g.members.length)).toEqual([2, 2]);
+  for (const g of groups) expect(g.half).toBeGreaterThanOrEqual(4.5 / 2 + railEnvelope.halfM);
+  const tunnels = buildTunnels(compiled, heights, rail.heights);
+  // One mouth, at x = 0: the bore's far end, with no track beyond it, has none.
+  expect(tunnels.counts.railMouths).toBe(1);
+  const p = (tunnels.group.getObjectByName('tunnel-mouths') as Mesh).geometry.getAttribute(
+    'position',
+  );
+  const near = Array.from({ length: p.count }, (_, i) =>
+    new Vector3().fromBufferAttribute(p, i),
+  ).filter((v) => v.x > 0 && v.x < 3);
+  // Across both tracks' envelope, and up to the ground's cover over the 7 m deep bore.
+  expect(Math.min(...near.map((v) => v.z))).toBeLessThanOrEqual(-railEnvelope.halfM);
+  expect(Math.max(...near.map((v) => v.z))).toBeGreaterThanOrEqual(4.5 + railEnvelope.halfM);
+  const rail0 =
+    heights.terrain.groundAt(1, 0) + railHeightAt(rail.heights!, compiled.rail!.tracks[1]!, 1);
+  expect(Math.max(...near.map((v) => v.y))).toBeCloseTo(
+    Math.min(rail0 + railEnvelope.topM, heights.terrain.groundAt(1, 0) - railEnvelope.coverM),
+    0,
+  );
+});
+
+/** Two ground tracks `gap` m apart (centre to centre), north one's portal `shift` m further
+ * west, each descending east into its tunnel, on flat ground; `building`, a building between
+ * them from x = -100 to -60. */
+function besideCuttings(gap: number, shift: number, building = false) {
+  const { city } = buildCity('Beside', 1);
+  if (building) {
+    const ring = [
+      { x: -100, y: gap / 2 - 2 },
+      { x: -60, y: gap / 2 - 2 },
+      { x: -60, y: gap / 2 + 2 },
+      { x: -100, y: gap / 2 + 2 },
+      { x: -100, y: gap / 2 - 2 },
+    ];
+    city.context = { features: [{ kind: 'area', class: 'building', rings: [ring] }] };
+  }
+  const node = (id: string, x: number, y: number): RailNode => ({
+    id,
+    pos: { x, y },
+    kind: 'plain',
+    layer: 0,
+  });
+  const track = (id: string, from: RailNode, to: RailNode, tunnel = false): RailTrack => ({
+    id,
+    from: from.id,
+    to: to.id,
+    line: [from.pos, to.pos],
+    kind: 'rail',
+    layer: tunnel ? -1 : 0,
+    ...(tunnel && { tunnel }),
+  });
+  const nodes = [
+    node('rn:1', -400, 0),
+    node('rn:2', 0, 0),
+    node('rn:3', 300, 0),
+    node('rn:4', -400, gap),
+    node('rn:5', -shift, gap),
+    node('rn:6', 300, gap),
+  ];
+  const [a, b, c, d, e, f] = nodes as [RailNode, RailNode, RailNode, RailNode, RailNode, RailNode];
+  city.rail = {
+    nodes: Object.fromEntries(nodes.map((n) => [n.id, n])),
+    tracks: Object.fromEntries(
+      [
+        track('rt:1', a, b),
+        track('rt:2', b, c, true),
+        track('rt:3', d, e),
+        track('rt:4', e, f, true),
+      ].map((t) => [t.id, t]),
+    ),
+    platforms: {},
+  };
+  const result = compile(city);
+  if (!result.ok) throw Error('compile');
+  const compiled = result.compiled;
+  const rail = buildRail(compiled, city, cityHeights(compiled, city));
+  const p = (rail.group.getObjectByName('rail-structures') as Mesh).geometry.getAttribute(
+    'position',
+  );
+  const triangles = Array.from({ length: p.count / 3 }, (_, t) =>
+    [0, 1, 2].map((k) => new Vector3().fromBufferAttribute(p, t * 3 + k)),
+  );
+  const at = (id: string, x: number) => {
+    const t = compiled.rail!.tracks.find((t) => t.id === id)!;
+    return railHeightAt(rail.heights!, t, x + 400);
+  };
+  return { rail, triangles, at };
+}
+
+test('close, nearly parallel cuttings at different depths share one floor, straight across the gap', () => {
+  // 14 m apart, 8.3 m between the cuttings' outlines: past the 8 m their closing joins, within
+  // the pair rule's 25 m between beds. The northern track runs 1.2 m deeper (30 m further at 4%).
+  const { rail, triangles, at } = besideCuttings(14, 30);
+  for (const x of [-120, -80, -60]) {
+    const south = at('rt:1', x),
+      north = at('rt:3', x);
+    expect(south - north).toBeGreaterThan(1);
+    // No ridge of ground between them: the floor at the middle lies midway between the beds.
+    expect(solidTop(triangles, x, 7)).toBeCloseTo((south + north) / 2 - 0.02, 1);
+    expect(solidTop(triangles, x, 3.5)).toBeCloseTo(south + (north - south) * 0.25, 0);
+    expect(rail.inCutting({ x, y: 7 })).toBe(true);
+  }
+  // 24 m apart (21.3 m between beds) one floor still; 30 m apart, the ground between stays.
+  const wide = besideCuttings(24, 30);
+  expect(wide.rail.inCutting({ x: -80, y: 12 })).toBe(true);
+  const apart = besideCuttings(30, 30);
+  for (const x of [-120, -80, -60]) {
+    expect(solidTop(apart.triangles, x, 15)).toBe(-Infinity);
+    expect(apart.rail.inCutting({ x, y: 15 })).toBe(false);
+  }
+  // 20 m apart (17.3 m between beds) at very different depths, steeper than 1:5 across, the
+  // ground stays.
+  const deep = besideCuttings(20, 100);
+  expect(deep.at('rt:1', -150) - deep.at('rt:3', -150)).toBeGreaterThan(17.3 / 5);
+  expect(deep.rail.inCutting({ x: -150, y: 10 })).toBe(false);
+  // And at a building between them, while beyond it the floor is shared.
+  const built = besideCuttings(20, 30, true);
+  expect(built.rail.inCutting({ x: -80, y: 10 })).toBe(false);
+  expect(built.rail.inCutting({ x: -140, y: 10 })).toBe(true);
 });

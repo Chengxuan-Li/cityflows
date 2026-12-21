@@ -1,4 +1,5 @@
 import {
+  ConstantAlphaFactor,
   ACESFilmicToneMapping,
   AdditiveBlending,
   AgXToneMapping,
@@ -56,6 +57,7 @@ import type { UseMap } from './overlays';
 import type { LightGrid } from './light-grid';
 import { styleReflectionLayer } from './reflection';
 import {
+  element,
   fragmentTail,
   head,
   looks,
@@ -146,6 +148,22 @@ const byColour = new Map<number, Element>([
 ]);
 
 /** The element `o` is drawn as in `style`: by the part it belongs to, else by its colour. */
+/**
+ * The blend of the ground's land cover bands (cover-edges.ts) in a drawn style, whose alpha names
+ * the element: its fragments write alpha 1 and its bands their coverage (style-looks.ts). The
+ * colour blends by that alpha; the alpha by the constant, the element, so a fragment of alpha 1
+ * writes the element and its colour as unblended, and a band over it, `a * element + (1 - a) *
+ * element`, keeps it.
+ */
+export const coverBlend = (alpha: number) => ({
+  blending: CustomBlending,
+  blendSrc: SrcAlphaFactor,
+  blendDst: OneMinusSrcAlphaFactor,
+  blendSrcAlpha: ConstantAlphaFactor,
+  blendDstAlpha: OneMinusSrcAlphaFactor,
+  blendAlpha: alpha,
+});
+
 export function elementOf(o: Object3D, style: DrawnStyle, parts: StyleParts): Element {
   const m = (o as Mesh).material as MeshLambertMaterial;
   if (m.color?.getHex() === KERB) return 'walk';
@@ -252,6 +270,10 @@ uniform vec3 nightSky;
 // The weather's clouds (clouds.ts): their opacity, at half resolution, and the layer's base, top
 // and whether it is drawn.
 uniform sampler2D tClouds;
+// The plumes (plumes.ts): their half-resolution march, whether it drew, and their colours.
+uniform sampler2D tPlumes;
+uniform float plumesOn;
+uniform vec3 plumeSun, plumeSky;
 uniform vec3 cloudSlab;
 varying vec2 vUv;
 // Where a ray from o along the unit d, len long, is below the height h: from x to y (none if y <= x).
@@ -272,6 +294,27 @@ vec3 normalAt(vec2 uv, vec3 p, vec2 o) {
   return normalize(cross(viewAt(uv + vec2(o.x, 0.0)) - p, viewAt(uv + vec2(0.0, o.y)) - p));
 }
 float idAt(vec2 uv) { return floor(texture2D(tColour, uv).a * 16.0 + 0.5); }
+// One half-resolution plume texel (its texel coordinates t) and its bilinear weight b, left out
+// where its vapour lies behind this pixel's surface (scene, m): the edge of a building in front.
+void plumeTap(vec2 t, vec2 size, float b, float scene, inout vec4 sum, inout float weight) {
+  vec4 p = texture2D(tPlumes, (t + 0.5) / size);
+  if (p.a > 0.003 && p.b / p.a * 1000.0 > scene * 1.01 + 1.0) return;
+  sum += p * b;
+  weight += b;
+}
+// The plumes at uv, upsampled to the frame by depth: the four nearest texels, as bilinear, but
+// none from behind the surface.
+vec4 plumesAt(vec2 uv, float scene) {
+  vec2 size = vec2(textureSize(tPlumes, 0));
+  vec2 f = uv * size - 0.5, i = floor(f), w = f - i;
+  vec4 sum = vec4(0.0);
+  float weight = 0.0;
+  plumeTap(i, size, (1.0 - w.x) * (1.0 - w.y), scene, sum, weight);
+  plumeTap(i + vec2(1.0, 0.0), size, w.x * (1.0 - w.y), scene, sum, weight);
+  plumeTap(i + vec2(0.0, 1.0), size, (1.0 - w.x) * w.y, scene, sum, weight);
+  plumeTap(i + vec2(1.0, 1.0), size, w.x * w.y, scene, sum, weight);
+  return weight > 1e-4 ? sum / weight : vec4(0.0);
+}
 // The heavy things: buildings, bridge decks, vehicles and aircraft.
 float heavy(float id) { return id == 8.0 || id == 7.0 || id == 10.0 || id == 12.0 ? 1.0 : 0.0; }
 // The soft things: ground, greens, footways and place tints.
@@ -426,6 +469,28 @@ void main() {
     if (max(ta, tb) > max(min(ta, tb), 0.0) && max(min(ta, tb), 0.0) < length(viewAt(vUv)))
       rgb = mix(rgb, c.rgb, texture2D(tClouds, vUv).a);
   }
+  if (plumesOn > 0.5) {
+    // The plumes over everything nearer than the surface they march to: the march's sunlight and
+    // skylight per unit of opacity in the clouds' colours, and the height fog at their own
+    // distance (the haze above).
+    vec4 pl = texture2D(tPlumes, vUv);
+    if (pl.a > 0.003) pl = plumesAt(vUv, sky ? 1e9 : length(viewAt(vUv)));
+    if (pl.a > 0.003) {
+      vec3 m = pl.rgb / pl.a;
+      vec3 vapour = plumeSun * m.x + plumeSky * m.y;
+      if (haze > 0.0 && fogOn > 0.5) {
+        float len = m.z * 1000.0, t0 = min(hazeNear, len);
+        float yc = cameraWorld[3].y, yp = yc + dir.y * len;
+        float a = max(0.0, mix(yc, yp, t0 / max(len, 1e-3)) - fogBase) / fogHeight;
+        float b = max(0.0, yp - fogBase) / fogHeight;
+        float meanDensity = abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
+        float x = (len - t0) * meanDensity / fogVisibility;
+        vec3 air = (cieSky > 0.5 ? mix(skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))), hazeColour, fogLit) : hazeColour) + nightSky + skyGlow;
+        vapour = mix(air, vapour, exp(-3.912 * x * x));
+      }
+      rgb = mix(rgb, vapour, pl.a);
+    }
+  }
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
@@ -480,6 +545,17 @@ export class StylePass {
   private readonly clouds = {
     tClouds: { value: null as Texture | null },
     cloudSlab: { value: new Vector3() },
+  };
+  /** The plumes (plumes.ts), marched after the styled scene from the frame's depth: their target
+   * and colours, or null when none drew. Set only while a place's plumes are shown. */
+  plumes:
+    ((depth: DepthTexture) => { texture: Texture; sun: Vector3; sky: Vector3 } | null) | null =
+    null;
+  private readonly plumeUniforms = {
+    tPlumes: { value: null as Texture | null },
+    plumesOn: { value: 0 },
+    plumeSun: { value: new Vector3() },
+    plumeSky: { value: new Vector3() },
   };
   /** The clouds' opacity and the layer's base and top, m, or none. */
   setClouds(clouds: { texture: Texture; base: number; top: number } | null) {
@@ -816,7 +892,11 @@ export class StylePass {
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
       `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
-    if (source.transparent) copy.blending = NoBlending;
+    // The ground's land cover bands blend over the ground under them, the element kept.
+    if (source.userData.coverBands) {
+      Object.assign(copy, coverBlend(element[e] / 16));
+      copy.userData.coverBlend = element[e] / 16;
+    } else if (source.transparent) copy.blending = NoBlending;
     return copy;
   }
 
@@ -1020,6 +1100,7 @@ export class StylePass {
         skyGlow: { value: new Vector3() },
         nightSky: { value: new Vector3() },
         ...this.clouds,
+        ...this.plumeUniforms,
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
@@ -1185,6 +1266,14 @@ export class StylePass {
       // The frame's settings first: the sky draws with the scene from them.
       this.finish(look, frame, filmic);
       this.drawStyled(scene, style, parts, sun, radius, frame, reflect);
+      const plumes = this.plumes?.(frame.depth) ?? null;
+      const p = this.plumeUniforms;
+      p.tPlumes.value = plumes?.texture ?? null;
+      p.plumesOn.value = plumes ? 1 : 0;
+      if (plumes) {
+        p.plumeSun.value.copy(plumes.sun);
+        p.plumeSky.value.copy(plumes.sky);
+      }
       this.frameEffects(look, frame);
       if (!blur) {
         renderer.render(frame.scene, frame.screen);
@@ -1248,6 +1337,11 @@ export class StylePass {
     u.styleCamera.value = camera.matrixWorld;
     u.styleSunView.value.copy(this.sunWorld).transformDirection(camera.matrixWorldInverse);
     u.styleCoverage.value = 1;
+    // Coverage in alpha: the ground's whole (its bands are dropped there).
+    const grounds = [...this.copies.values()].flatMap((copies) =>
+      [...copies.values()].filter((copy) => copy.userData.coverBlend),
+    );
+    for (const copy of grounds) copy.blendAlpha = 1;
     camera.layers.enable(styleReflectionLayer);
     try {
       this.renderer.render(scene, camera);
@@ -1256,6 +1350,7 @@ export class StylePass {
       u.styleCamera.value = view;
       u.styleSunView.value.copy(sunView);
       u.styleCoverage.value = 0;
+      for (const copy of grounds) copy.blendAlpha = copy.userData.coverBlend;
     }
   }
 

@@ -27,6 +27,7 @@ export const landCoverSamplerKeys = [
     'allotments:bed:beans',
     'allotments:flowers',
   ],
+  ...['solar', 'solar:array', 'solar:grounds', 'solar:floating'],
 ];
 /** Bare and hard kinds are land use; the rest green (src/importers/osm/land-cover.ts). */
 const bare = new Set([
@@ -42,6 +43,10 @@ const bare = new Set([
   'dune',
   'mud',
   'rock',
+  'solar',
+  'solar:array',
+  'solar:grounds',
+  'solar:floating',
 ]);
 
 export const samplerColumns = 8;

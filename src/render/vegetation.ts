@@ -15,8 +15,12 @@ import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
 import { bedWidthM } from './rail-geometry';
-import { waterwayWidthM } from './style';
+import { groundFeature, waterwayWidthM } from './style';
+import { isStructure, structureSize } from './structures';
 import { allotmentLayouts } from './allotments';
+import { towerBaseM } from './layers/turbines';
+import { monorailDeckM } from './monorail';
+import { cliffBackM, cliffBand, cliffWidthM, isCliff } from './landforms';
 import {
   coverAxis,
   landCoverOf,
@@ -130,11 +134,31 @@ export function vegetationClearance(
         landCoverOf(feature)?.type.open)
     )
       obstacles.push({ rings: feature.rings });
-    if (feature.kind === 'line' && feature.class !== 'tree_row')
+    // No tree in a chimney, mast or tank (structures.ts), nor in the two metres round its foot.
+    if (isStructure(feature)) {
+      const structure = structureSize(feature);
+      if (structure) obstacles.push({ pos: feature.pos, radius: structure.diameterM / 2 + 2 });
+    }
+    // A cliff's band of rock (landforms.ts) and its rock behind the edge, where its 3D face and
+    // lid stand; an untagged one as wide as its band can be, as its height comes from the terrain.
+    if (isCliff(feature))
+      obstacles.push({
+        rings: [cliffBand(feature, feature.heightM ? cliffWidthM(feature.heightM) : 8, cliffBackM)],
+      });
+    if (feature.kind === 'line' && groundFeature(feature))
       obstacles.push({
         line: feature.line,
         width: feature.class === 'waterway' ? waterwayWidthM(feature) : (feature.widthM ?? 2.5),
       });
+    // A wind turbine's tower and its crane pad, kept clear in a forest.
+    if (feature.kind === 'point' && feature.class === 'wind_turbine')
+      obstacles.push({
+        pos: feature.pos,
+        radius: towerBaseM(feature.heightM ?? 135, feature.crownM ?? 115) / 2 + 15,
+      });
+    // A guideway (render3d/monorail.ts): no tree through its deck or beside it.
+    if (feature.kind === 'line' && feature.class === 'monorail')
+      obstacles.push({ line: feature.line, width: (feature.widthM ?? monorailDeckM) + 2 });
   }
   // No tree, shrub or tuft on a track bed, with half a metre each side, or, beside heavy rail,
   // within the trains' clearance (a metre and a half past the ballast's shoulder); none on a

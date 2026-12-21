@@ -11,3 +11,9 @@ conditional-access ways and Leeman Road, with their nodes, unchanged from york-w
 Inside the city walls, with the station, York, North Yorkshire
 Source: https://overpass-api.de/api/interpreter, requested 2026-11-21T07:01:49Z
 OSM snapshot: 2026-11-21T07:01:36Z
+
+karben-power.osm — the power group's test excerpt: power lines, substations and transformers
+with their nodes, tags the power importer does not read removed
+Karben, Hesse, box 8.7965,50.1947,8.8245,50.2127 (the 380 kV Umspannwerk Karben)
+Source: https://maps.mail.ru/osm/tools/overpass/api/interpreter, requested 2026-12-21
+OSM snapshot: 2026-12-21T10:46:20Z

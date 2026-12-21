@@ -159,6 +159,8 @@ export interface Look {
     /** More trees on open ground, in groves and clearings by a noise map (groves.ts); with it,
      * shrubs in the style's seasonal colours, in thickets by the same map. */
     groves?: boolean;
+    /** Vapour plumes over working chimneys and cooling towers (plumes.ts). */
+    plumes?: boolean;
   };
 }
 
@@ -2339,13 +2341,21 @@ export const looks: Record<DrawnStyle, Look> = {
          // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
          // grassy kinds over the place's grass.
          if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
-           // A band over its neighbour (cover-edges.ts), stippled out.
-           if (cfCoverDrop(vCoverEdge, wp.xz)) discard;
            base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
            sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
          }
          #endif`,
       place: (p) => `base = mix(${vec(p.ground)}, diffuseColor.rgb, 0.55);`,
+      // Bare rock (render3d/landforms.ts): cooler and darker than the walks' stone dust, which the
+      // warm sun would otherwise wash it into; its scree, flat in the full sun, more so.
+      furniture: () => `
+#ifdef CF_ROCK
+         base = mix(vec3(dot(base, vec3(0.2126, 0.7152, 0.0722))), base, 0.2) * vec3(0.44, 0.49, 0.58);
+#endif
+#ifdef CF_SCREE
+         base *= vec3(0.74, 0.78, 0.86);
+#endif
+`,
       // Crop plants (crops.ts) keep their colour. Flowers in bloom stay the landscape's most vivid
       // yellow under the warm sun and the filmic curve, which wash a plain yellow out to beige and
       // its shaded side to olive: more colour, less value, and light that wraps round them.
@@ -2425,6 +2435,7 @@ export const looks: Record<DrawnStyle, Look> = {
       pitches: true,
       groundCover: true,
       groves: true,
+      plumes: true,
     },
     frame: {
       outline: 0.06,
@@ -2688,6 +2699,16 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     // and tilt-shift average square roots (effects.ts): a negative channel there was NaN, spread
     // over the gather, which drew vehicles near the camera black.
     gl_FragColor = vec4(max(col, 0.0), max(styleCoverage, ${(element[given.e] / 16).toFixed(4)}));
+    ${
+      given.e === 'surroundings'
+        ? `#ifdef CF_SURFACES
+    // A land cover band (cover-edges.ts) fades over the ground under it by its alpha, which the
+    // blend (style-pass.ts \`coverBlend\`) keeps out of the element; none in a reflection.
+    if (styleCoverage > 0.5) { if (vCoverEdge > 0.5) discard; }
+    else gl_FragColor.a = cfCoverFade(vCoverEdge, wp.xz);
+    #endif`
+        : ''
+    }
   }
 }`;
 }

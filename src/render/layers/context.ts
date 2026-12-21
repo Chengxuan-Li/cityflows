@@ -2,16 +2,21 @@ import { BufferImageSource, Container, FillPattern, Graphics, Matrix, Texture } 
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
-import { coverAxis, landCoverOf, patternPixels, type Pattern } from '../land-cover';
+import { coverAxisOf, landCoverOf, patternPixels, type Pattern } from '../land-cover';
 import {
   areaColour,
   contextDrawOrder,
   contextRank,
+  groundFeature,
   mapPalettes,
   style,
   waterwayWidthM,
   type MapPalette,
 } from '../style';
+import { drawTurbines } from './turbines';
+import { drawWaterwork, isWaterwork } from '../waterworks';
+import { drawStructures } from './structures';
+import { structureOutlines } from '../structures';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -75,8 +80,12 @@ export function drawContext(
   container.on('destroyed', () => walls.destroy());
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
+  // A round outline its structure's disc draws (render/structures.ts).
+  const drawnAsStructure = structureOutlines(features);
   for (const feature of contextDrawOrder(features)) {
-    if (feature.kind === 'point' || feature.class === 'tree_row') continue;
+    if (isWaterwork(feature)) drawWaterwork(walls, feature, palette);
+    if (!groundFeature(feature)) continue;
+    if (feature.kind === 'area' && drawnAsStructure.has(feature)) continue;
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;
       const color = areaColour(feature, palette);
@@ -88,7 +97,7 @@ export function drawContext(
               texture: coverTexture(cover.pattern, cover.contrast),
               matrix: new Matrix()
                 .scale(Math.max(cover.periodM, 2) / 16, Math.max(cover.periodM, 2) / 16)
-                .rotate(coverAxis(feature.rings[0]!)),
+                .rotate(coverAxisOf(feature)),
               textureSpace: 'global',
               color,
             }
@@ -151,7 +160,9 @@ export function drawContext(
       }
     }
   }
+  drawStructures(shapes, features, palette);
   ties.stroke({ color: style.context.rail, width: 0.35 });
+  drawTurbines(walls, features, palette);
   const bounds = (aerodrome ? container : shapes).getLocalBounds();
   return {
     container,

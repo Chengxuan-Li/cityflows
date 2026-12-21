@@ -7,7 +7,7 @@ import { distance, nearestOnPolyline, pointInPolygon } from '../../src/geo/polyl
 import { importOsm } from '../../src/importers/osm';
 import { compile, type CompiledCity } from '../../src/network';
 import { catenary, catenaryRule, type Catenary } from '../../src/network/catenary';
-import { railHeights } from '../../src/network/rail';
+import { railHeightAt, railHeights } from '../../src/network/rail';
 import { cityGrades } from '../../src/render/grades';
 import { drawCatenary } from '../../src/render/layers/catenary';
 import { buildCatenary } from '../../src/render3d/catenary';
@@ -421,3 +421,45 @@ test.each(tierCities(['munich-donnersberger', 'sindelfingen-a81']))(
     expectClear(compiled, lines);
   },
 );
+
+test('no support joins tracks at different levels; a slight difference shares it', () => {
+  // Three tracks 4.5 m apart; the northern one ramps down east into a tunnel at x = 30.
+  const { city } = buildCity('Levels', 1);
+  const { compiled, lines } = railway(
+    city,
+    {
+      a0: [-500, 0],
+      a1: [300, 0],
+      b0: [-500, 4.5],
+      b1: [300, 4.5],
+      c0: [-500, 9],
+      c1: [30, 9],
+      c2: [300, 9],
+    },
+    [
+      ['a0', 'a1'],
+      ['b0', 'b1'],
+      ['c0', 'c1'],
+      ['c1', 'c2', { tunnel: true, layer: -1 }],
+    ],
+  );
+  const { roadGrades, nodeGrades } = cityGrades(compiled);
+  const heights = railHeights(compiled, roadGrades, nodeGrades);
+  const ramp = compiled.rail!.tracks.find((t) => t.id === 'rt:3')!;
+  const hOf = (track: number, s: number) => railHeightAt(heights, compiled.rail!.tracks[track]!, s);
+  for (const s of lines.supports) {
+    const levels = s.drops.map((d) => hOf(d.track, d.s));
+    expect(Math.max(...levels) - Math.min(...levels)).toBeLessThanOrEqual(2);
+  }
+  const over = (x0: number, x1: number) =>
+    lines.supports.filter((s) => s.drops.some((d) => d.pos.x >= x0 && d.pos.x <= x1));
+  // Where the ramp is still level with its neighbours, one portal spans all three.
+  expect(over(-480, -300).some((s) => s.kind === 'portal' && s.drops.length === 3)).toBe(true);
+  // From 1.4 m down in its cutting, the ramp has supports of its own, at its own level.
+  const deep = over(-130, 20).filter((s) => s.drops.some((d) => d.track === ramp.idx));
+  expect(deep.length).toBeGreaterThan(0);
+  for (const s of deep) {
+    expect(s.drops.every((d) => d.track === ramp.idx)).toBe(true);
+    expect(s.masts.every((m) => m.h < -1)).toBe(true);
+  }
+});

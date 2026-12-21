@@ -266,6 +266,10 @@ it('draws no windows on garages, sheds and the other single-storey outbuildings'
     'pavilion',
     'toilets',
     'static_caravan',
+    'structure_chimney',
+    'structure_chimney_idle',
+    'structure_cooling_tower',
+    'structure_cooling_tower_idle',
   ])
     expect(hasWindows(building(sub), 3), sub).toBe(false);
   for (const sub of ['hut', 'cabin', 'allotment_house', 'kiosk', 'outbuilding', 'conservatory'])

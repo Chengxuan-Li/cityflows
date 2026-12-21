@@ -1,0 +1,909 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<osm version="0.6" generator="cityflows power excerpt">
+<note>© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright). Power lines, substations and transformers in the box 8.7965,50.1947,8.8245,50.2127 at Karben (Hesse) with their nodes, from Overpass (OSM base 2026-12-21T10:46:20Z); tags not read by the power importer removed.</note>
+  <node id="127770568" lat="50.2087258" lon="8.7827096">
+    <tag k="design" v="donau;zwo-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="127770689" lat="50.2064058" lon="8.7866714">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="127776700" lat="50.2048184" lon="8.7893512">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="127805622" lat="50.2034619" lon="8.8110214">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="127805623" lat="50.2052716" lon="8.8043585">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="127805624" lat="50.2051490" lon="8.8003018">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="127805625" lat="50.2049858" lon="8.7948960">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="260739416" lat="50.2029725" lon="8.8092930"/>
+  <node id="260739417" lat="50.2056507" lon="8.8109924">
+    <tag k="design" v="donau"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="260739419" lat="50.2092210" lon="8.8111719">
+    <tag k="design" v="donau"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="260739524" lat="50.2041757" lon="8.8071332">
+    <tag k="design" v="one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+  </node>
+  <node id="267903062" lat="50.2289438" lon="8.8121510">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="305640645" lat="50.2488359" lon="8.8131404">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="305640646" lat="50.2558691" lon="8.8134777">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208116" lat="50.3050866" lon="8.8262254">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208131" lat="50.2922047" lon="8.8233839">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208140" lat="50.2783994" lon="8.8194783">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208176" lat="50.2331989" lon="8.8123468">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208185" lat="50.2647981" lon="8.8147341">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208204" lat="50.3078288" lon="8.8225953">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208229" lat="50.2133046" lon="8.8113762">
+    <tag k="design" v="donau"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="1023208239" lat="50.2964351" lon="8.8242852">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208246" lat="50.2819751" lon="8.8207176">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208280" lat="50.3104270" lon="8.8191278">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208298" lat="50.2524547" lon="8.8132998">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208320" lat="50.2685348" lon="8.8160234">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208334" lat="50.2991138" lon="8.8249111">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208345" lat="50.2252228" lon="8.8119471">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208387" lat="50.2173256" lon="8.8115199">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208394" lat="50.2849906" lon="8.8217691">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208401" lat="50.2211929" lon="8.8117653">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208410" lat="50.2724873" lon="8.8174129">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208418" lat="50.3135491" lon="8.8150331">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208445" lat="50.2588923" lon="8.8135950">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208479" lat="50.3020883" lon="8.8256121">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208487" lat="50.2448827" lon="8.8129419">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208492" lat="50.2889977" lon="8.8226078">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208506" lat="50.2409363" lon="8.8127328">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208517" lat="50.2754234" lon="8.8184393">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208526" lat="50.2619690" lon="8.8138100">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208566" lat="50.3168098" lon="8.8107010">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1023208576" lat="50.2371055" lon="8.8125533">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="1429940471" lat="50.2045348" lon="8.8115615">
+    <tag k="design" v="donau"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="1429940472" lat="50.2043156" lon="8.8087546">
+    <tag k="design" v="donau;one-level"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="1429941057" lat="50.2042946" lon="8.8110054">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="1478318253" lat="50.1955508" lon="8.7980804"/>
+  <node id="1478318256" lat="50.1955610" lon="8.7980179"/>
+  <node id="1478318269" lat="50.1955888" lon="8.8005137"/>
+  <node id="1478318277" lat="50.1955920" lon="8.7980967"/>
+  <node id="1478318283" lat="50.1955934" lon="8.8004722"/>
+  <node id="1478318291" lat="50.1956022" lon="8.7980342"/>
+  <node id="1478318320" lat="50.1956604" lon="8.8005328"/>
+  <node id="1478318325" lat="50.1956654" lon="8.8004929"/>
+  <node id="1480232309" lat="50.1952925" lon="8.8062450"/>
+  <node id="1480232331" lat="50.1952935" lon="8.8061712"/>
+  <node id="1480232346" lat="50.1953081" lon="8.8061731"/>
+  <node id="1480232401" lat="50.1953327" lon="8.8062510"/>
+  <node id="1480232412" lat="50.1953406" lon="8.8062505"/>
+  <node id="1480232418" lat="50.1953416" lon="8.8061778"/>
+  <node id="1482725062" lat="50.1950488" lon="8.8206567"/>
+  <node id="1482725068" lat="50.1950622" lon="8.8207152"/>
+  <node id="1482725074" lat="50.1950842" lon="8.8206369"/>
+  <node id="1482725082" lat="50.1950976" lon="8.8206955"/>
+  <node id="1672412026" lat="50.2039503" lon="8.8089044">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="2069602910" lat="50.2042704" lon="8.8097428">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="2515672815" lat="50.2054276" lon="8.7710113">
+    <tag k="material" v="concrete"/>
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672816" lat="50.2064080" lon="8.7729755">
+    <tag k="material" v="concrete"/>
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672817" lat="50.2074968" lon="8.7751331">
+    <tag k="material" v="concrete"/>
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672818" lat="50.2085677" lon="8.7772876">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672819" lat="50.2088742" lon="8.7797547">
+    <tag k="material" v="concrete"/>
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672820" lat="50.2090467" lon="8.7825726">
+    <tag k="material" v="steel"/>
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672821" lat="50.2091211" lon="8.7853079">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672822" lat="50.2091949" lon="8.7880659">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672823" lat="50.2095845" lon="8.7961903">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672824" lat="50.2096872" lon="8.7902978">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672825" lat="50.2101773" lon="8.7925585">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672826" lat="50.2103113" lon="8.7968668">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672827" lat="50.2107434" lon="8.7951942">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672828" lat="50.2113070" lon="8.7978254">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672829" lat="50.2114450" lon="8.8000225">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672830" lat="50.2115788" lon="8.8021733">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672831" lat="50.2117011" lon="8.8042121">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672832" lat="50.2118351" lon="8.8064044">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="2515672833" lat="50.2119235" lon="8.8078573">
+    <tag k="power" v="pole"/>
+  </node>
+  <node id="6867728761" lat="50.2037948" lon="8.8113743">
+    <tag k="power" v="compensator"/>
+  </node>
+  <node id="6867728774" lat="50.2041316" lon="8.8110095">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="6867728776" lat="50.2037703" lon="8.8097636">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="6867728779" lat="50.2044849" lon="8.8111353"/>
+  <node id="6867728780" lat="50.2035340" lon="8.8111608"/>
+  <node id="6867728781" lat="50.2040449" lon="8.8111445"/>
+  <node id="6867728782" lat="50.2040518" lon="8.8118286"/>
+  <node id="6867728783" lat="50.2035373" lon="8.8118376"/>
+  <node id="6867728784" lat="50.2032801" lon="8.8111674"/>
+  <node id="6867759185" lat="50.2029798" lon="8.8111609"/>
+  <node id="6932775653" lat="50.2029769" lon="8.8103857"/>
+  <node id="6937934003" lat="50.1948893" lon="8.8024468"/>
+  <node id="6937934004" lat="50.1949332" lon="8.8024730"/>
+  <node id="6937934005" lat="50.1949246" lon="8.8025083"/>
+  <node id="6937934006" lat="50.1948807" lon="8.8024822"/>
+  <node id="10035828036" lat="50.2036272" lon="8.8110177">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="10035828040" lat="50.2038602" lon="8.8089010">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="10035828042" lat="50.2039528" lon="8.8100799"/>
+  <node id="10035828043" lat="50.2039387" lon="8.8100803"/>
+  <node id="11153244236" lat="50.2039712" lon="8.8089044">
+    <tag k="power" v="portal"/>
+  </node>
+  <node id="11153244237" lat="50.2039703" lon="8.8089588">
+    <tag k="power" v="terminal"/>
+  </node>
+  <node id="11153244238" lat="50.2038633" lon="8.8089612">
+    <tag k="power" v="terminal"/>
+  </node>
+  <node id="11153244239" lat="50.2039378" lon="8.8089595">
+    <tag k="power" v="terminal"/>
+  </node>
+  <node id="11153244240" lat="50.2041044" lon="8.8094892">
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="transformer"/>
+  </node>
+  <node id="11153244244" lat="50.2037870" lon="8.8101211"/>
+  <node id="13353354309" lat="50.2042300" lon="8.8092518"/>
+  <node id="13353354311" lat="50.2044702" lon="8.8092424"/>
+  <node id="13353982013" lat="50.2025235" lon="8.8057052"/>
+  <node id="13353982074" lat="50.2025174" lon="8.8087276"/>
+  <node id="13353982121" lat="50.2029735" lon="8.8095364"/>
+  <node id="13353982122" lat="50.2029668" lon="8.8087066"/>
+  <node id="13353982123" lat="50.2042235" lon="8.8088145"/>
+  <node id="13353982124" lat="50.2042090" lon="8.8072527"/>
+  <node id="13353982134" lat="50.2029728" lon="8.8093634"/>
+  <node id="13353982146" lat="50.2029721" lon="8.8092443"/>
+  <node id="13354120137" lat="50.1877310" lon="8.8233201">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120138" lat="50.2030937" lon="8.8125439">
+    <tag k="design" v="donau"/>
+    <tag k="material" v="steel"/>
+    <tag k="power" v="tower"/>
+    <tag k="structure" v="lattice"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13354120139" lat="50.1991793" lon="8.8149076">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120140" lat="50.1957779" lon="8.8169638">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120141" lat="50.1933021" lon="8.8189221">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120142" lat="50.1904544" lon="8.8211673">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120143" lat="50.1846735" lon="8.8224021">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120144" lat="50.1812555" lon="8.8213727">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120145" lat="50.1776228" lon="8.8202796">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120146" lat="50.1745509" lon="8.8193547">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120147" lat="50.1727926" lon="8.8235011">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120148" lat="50.1711094" lon="8.8274558">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120149" lat="50.1692445" lon="8.8318418">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120150" lat="50.1675570" lon="8.8358094">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120151" lat="50.1655936" lon="8.8404264">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13354120152" lat="50.1636188" lon="8.8450712">
+    <tag k="power" v="tower"/>
+  </node>
+  <node id="13355545640" lat="50.2033718" lon="8.8105791"/>
+  <node id="13355545641" lat="50.2033681" lon="8.8103790"/>
+  <node id="13355545642" lat="50.2033658" lon="8.8101715"/>
+  <node id="13355545643" lat="50.2034547" lon="8.8101275"/>
+  <node id="13355545644" lat="50.2036210" lon="8.8101267"/>
+  <node id="13355545645" lat="50.2036246" lon="8.8107208">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355545646" lat="50.2034594" lon="8.8107212">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355545647" lat="50.2037911" lon="8.8107131">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916167" lat="50.2041211" lon="8.8101120"/>
+  <node id="13355916168" lat="50.2041108" lon="8.8106560"/>
+  <node id="13355916169" lat="50.2039399" lon="8.8104190"/>
+  <node id="13355916170" lat="50.2039564" lon="8.8106522"/>
+  <node id="13355916171" lat="50.2039390" lon="8.8101215">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916172" lat="50.2037799" lon="8.8106673"/>
+  <node id="13355916173" lat="50.2042874" lon="8.8101086"/>
+  <node id="13355916174" lat="50.2043743" lon="8.8101529"/>
+  <node id="13355916175" lat="50.2043746" lon="8.8103567"/>
+  <node id="13355916176" lat="50.2042772" lon="8.8106418"/>
+  <node id="13355916177" lat="50.2043746" lon="8.8105607"/>
+  <node id="13355916178" lat="50.2037741" lon="8.8101257">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916179" lat="50.2041079" lon="8.8101181">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916180" lat="50.2042732" lon="8.8101172">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916181" lat="50.2041280" lon="8.8107006">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13355916182" lat="50.2042921" lon="8.8106952">
+    <tag k="cables" v="3"/>
+    <tag k="location" v="outdoor"/>
+    <tag k="power" v="switch"/>
+    <tag k="voltage" v="380000"/>
+  </node>
+  <node id="13434286385" lat="50.2035919" lon="8.8095466">
+    <tag k="power" v="transformer"/>
+  </node>
+  <node id="13434286386" lat="50.2036018" lon="8.8105749"/>
+  <node id="13434286399" lat="50.2037043" lon="8.8078465">
+    <tag k="power" v="transformer"/>
+  </node>
+  <node id="13434302901" lat="50.2033369" lon="8.8076874">
+    <tag k="power" v="transformer"/>
+  </node>
+  <node id="13434302911" lat="50.2035991" lon="8.8103739"/>
+  <node id="13434302912" lat="50.2035979" lon="8.8101672"/>
+  <node id="13434302913" lat="50.2046180" lon="8.8095284">
+    <tag k="power" v="transformer"/>
+  </node>
+  <node id="13434302914" lat="50.2049491" lon="8.8094981">
+    <tag k="power" v="transformer"/>
+  </node>
+  <way id="24042358">
+    <nd ref="13353354311"/>
+    <nd ref="13353354309"/>
+    <nd ref="260739416"/>
+    <nd ref="13353982134"/>
+    <nd ref="13353982121"/>
+    <nd ref="6932775653"/>
+    <nd ref="6867759185"/>
+    <nd ref="6867728784"/>
+    <nd ref="6867728780"/>
+    <nd ref="6867728783"/>
+    <nd ref="6867728782"/>
+    <nd ref="6867728781"/>
+    <nd ref="6867728779"/>
+    <nd ref="13353354311"/>
+    <tag k="name" v="Umspannwerk Karben"/>
+    <tag k="power" v="substation"/>
+    <tag k="substation" v="transmission"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="129640792">
+    <nd ref="1023208566"/>
+    <nd ref="1023208418"/>
+    <nd ref="1023208280"/>
+    <nd ref="1023208204"/>
+    <nd ref="1023208116"/>
+    <nd ref="1023208479"/>
+    <nd ref="1023208334"/>
+    <nd ref="1023208239"/>
+    <nd ref="1023208131"/>
+    <nd ref="1023208492"/>
+    <nd ref="1023208394"/>
+    <nd ref="1023208246"/>
+    <nd ref="1023208140"/>
+    <nd ref="1023208517"/>
+    <nd ref="1023208410"/>
+    <nd ref="1023208320"/>
+    <nd ref="1023208185"/>
+    <nd ref="1023208526"/>
+    <nd ref="1023208445"/>
+    <nd ref="305640646"/>
+    <nd ref="1023208298"/>
+    <nd ref="305640645"/>
+    <nd ref="1023208487"/>
+    <nd ref="1023208506"/>
+    <nd ref="1023208576"/>
+    <nd ref="1023208176"/>
+    <nd ref="267903062"/>
+    <nd ref="1023208345"/>
+    <nd ref="1023208401"/>
+    <nd ref="1023208387"/>
+    <nd ref="1023208229"/>
+    <nd ref="260739419"/>
+    <nd ref="260739417"/>
+    <nd ref="1429940471"/>
+    <tag k="cables" v="6"/>
+    <tag k="circuits" v="2"/>
+    <tag k="layer" v="3"/>
+    <tag k="name" v="Ltg 3023 Gießen Nord - Karben"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="134469133">
+    <nd ref="1478318291"/>
+    <nd ref="1478318256"/>
+    <nd ref="1478318253"/>
+    <nd ref="1478318277"/>
+    <nd ref="1478318291"/>
+    <tag k="building" v="service"/>
+    <tag k="name" v="Hinter dem Hain"/>
+    <tag k="power" v="substation"/>
+  </way>
+  <way id="134469157">
+    <nd ref="1478318325"/>
+    <nd ref="1478318283"/>
+    <nd ref="1478318269"/>
+    <nd ref="1478318320"/>
+    <nd ref="1478318325"/>
+    <tag k="building" v="service"/>
+    <tag k="name" v="Hainstr."/>
+    <tag k="power" v="substation"/>
+  </way>
+  <way id="134950275">
+    <nd ref="1482725074"/>
+    <nd ref="1482725062"/>
+    <nd ref="1482725068"/>
+    <nd ref="1482725082"/>
+    <nd ref="1482725074"/>
+    <tag k="building" v="service"/>
+    <tag k="name" v="Kinzigstr."/>
+    <tag k="power" v="substation"/>
+  </way>
+  <way id="196655212">
+    <nd ref="1429940472"/>
+    <nd ref="127805623"/>
+    <tag k="cables" v="6"/>
+    <tag k="circuits" v="2"/>
+    <tag k="layer" v="3"/>
+    <tag k="name" v="Ltg 3011"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="196655215">
+    <nd ref="13355916173"/>
+    <nd ref="13355916182"/>
+    <nd ref="1429941057"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="name" v="3023-1"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="196655219">
+    <nd ref="13355916167"/>
+    <nd ref="13355916181"/>
+    <nd ref="6867728774"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="name" v="3023-2"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="244230646">
+    <nd ref="2515672828"/>
+    <nd ref="2515672827"/>
+    <nd ref="2515672825"/>
+    <nd ref="2515672824"/>
+    <nd ref="2515672822"/>
+    <nd ref="2515672821"/>
+    <nd ref="2515672820"/>
+    <nd ref="2515672819"/>
+    <nd ref="2515672818"/>
+    <nd ref="2515672817"/>
+    <nd ref="2515672816"/>
+    <nd ref="2515672815"/>
+    <tag k="cables" v="3"/>
+    <tag k="power" v="minor_line"/>
+  </way>
+  <way id="244230657">
+    <nd ref="2515672833"/>
+    <nd ref="2515672832"/>
+    <nd ref="2515672831"/>
+    <nd ref="2515672830"/>
+    <nd ref="2515672829"/>
+    <nd ref="2515672828"/>
+    <nd ref="2515672826"/>
+    <nd ref="2515672823"/>
+    <tag k="cables" v="3"/>
+    <tag k="power" v="minor_line"/>
+  </way>
+  <way id="733349134">
+    <nd ref="6867728774"/>
+    <nd ref="1429940471"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3023-2 Gießen Nord"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="733349135">
+    <nd ref="2069602910"/>
+    <nd ref="1429940472"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3011-II Kriftel / Frankfurt Südwest"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="733349136">
+    <nd ref="127805623"/>
+    <nd ref="260739524"/>
+    <tag k="cables" v="6"/>
+    <tag k="circuits" v="2"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="110000"/>
+    <tag k="wires" v="double"/>
+  </way>
+  <way id="733349138">
+    <nd ref="6867728776"/>
+    <nd ref="1429940472"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3011-I Frankfurt Südwest"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="733349139">
+    <nd ref="13355916177"/>
+    <nd ref="13434286386"/>
+    <nd ref="13355545640"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="2"/>
+    <tag k="line" v="busbar"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="733349140">
+    <nd ref="13355916175"/>
+    <nd ref="13434302911"/>
+    <nd ref="13355545641"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="2"/>
+    <tag k="line" v="busbar"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="733349141">
+    <nd ref="13355916174"/>
+    <nd ref="13434302912"/>
+    <nd ref="13355545642"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="2"/>
+    <tag k="line" v="busbar"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="733349142">
+    <nd ref="13355916172"/>
+    <nd ref="13355916178"/>
+    <nd ref="6867728776"/>
+    <tag k="cables" v="3"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="733349143">
+    <nd ref="13355545643"/>
+    <nd ref="13355545646"/>
+    <nd ref="127805622"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="741058693">
+    <nd ref="6937934006"/>
+    <nd ref="6937934003"/>
+    <nd ref="6937934004"/>
+    <nd ref="6937934005"/>
+    <nd ref="6937934006"/>
+    <tag k="building" v="yes"/>
+    <tag k="name" v="Burgstr."/>
+    <tag k="power" v="substation"/>
+  </way>
+  <way id="985091548">
+    <nd ref="1429941057"/>
+    <nd ref="1429940471"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3023-1 Gießen Nord"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="1095840265">
+    <nd ref="13355545644"/>
+    <nd ref="13355545645"/>
+    <nd ref="10035828036"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1095840266">
+    <nd ref="11153244239"/>
+    <nd ref="1672412026"/>
+    <nd ref="260739524"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="2"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="110000"/>
+    <tag k="wires" v="double"/>
+  </way>
+  <way id="1095840267">
+    <nd ref="11153244237"/>
+    <nd ref="11153244236"/>
+    <nd ref="11153244240"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="1"/>
+    <tag k="name" v="1046"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="110000"/>
+    <tag k="wires" v="double"/>
+  </way>
+  <way id="1095840268">
+    <nd ref="11153244238"/>
+    <nd ref="10035828040"/>
+    <nd ref="260739524"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="1148"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="110000"/>
+    <tag k="wires" v="double"/>
+  </way>
+  <way id="1095840269">
+    <nd ref="13355916170"/>
+    <nd ref="10035828042"/>
+    <nd ref="10035828043"/>
+    <nd ref="13355916171"/>
+    <nd ref="13355916169"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1201646844">
+    <nd ref="1480232309"/>
+    <nd ref="1480232331"/>
+    <nd ref="1480232346"/>
+    <nd ref="1480232418"/>
+    <nd ref="1480232412"/>
+    <nd ref="1480232401"/>
+    <nd ref="1480232309"/>
+    <tag k="building" v="service"/>
+    <tag k="power" v="substation"/>
+  </way>
+  <way id="1203126686">
+    <nd ref="13355916168"/>
+    <nd ref="13355916179"/>
+    <nd ref="11153244240"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1203126687">
+    <nd ref="11153244244"/>
+    <nd ref="13355545647"/>
+    <nd ref="6867728761"/>
+    <tag k="cables" v="3"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1203126688">
+    <nd ref="13355916176"/>
+    <nd ref="13355916180"/>
+    <nd ref="2069602910"/>
+    <tag k="cables" v="3"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1246121057">
+    <nd ref="127805623"/>
+    <nd ref="127805624"/>
+    <nd ref="127805625"/>
+    <nd ref="127776700"/>
+    <nd ref="127770689"/>
+    <nd ref="127770568"/>
+    <tag k="cables" v="12"/>
+    <tag k="layer" v="3"/>
+    <tag k="name" v="Ltg 3011 und 1148"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000;110000"/>
+    <tag k="wires" v="quad;double"/>
+  </way>
+  <way id="1456079591">
+    <nd ref="13353354309"/>
+    <nd ref="13353982123"/>
+    <nd ref="13353982124"/>
+    <nd ref="13353982013"/>
+    <nd ref="13353982074"/>
+    <nd ref="13353982122"/>
+    <nd ref="13353982146"/>
+    <nd ref="260739416"/>
+    <nd ref="13353354309"/>
+    <tag k="name" v="Umspannwerk Karben"/>
+    <tag k="power" v="substation"/>
+    <tag k="substation" v="transmission"/>
+    <tag k="voltage" v="110000"/>
+  </way>
+  <way id="1456098558">
+    <nd ref="13354120138"/>
+    <nd ref="13354120139"/>
+    <nd ref="13354120140"/>
+    <nd ref="13354120141"/>
+    <nd ref="13354120142"/>
+    <nd ref="13354120137"/>
+    <nd ref="13354120143"/>
+    <nd ref="13354120144"/>
+    <nd ref="13354120145"/>
+    <nd ref="13354120146"/>
+    <nd ref="13354120147"/>
+    <nd ref="13354120148"/>
+    <nd ref="13354120149"/>
+    <nd ref="13354120150"/>
+    <nd ref="13354120151"/>
+    <nd ref="13354120152"/>
+    <tag k="cables" v="6"/>
+    <tag k="circuits" v="2"/>
+    <tag k="layer" v="3"/>
+    <tag k="name" v="Ltg 3024 Karben - Großkrotzenburg"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+    <tag k="wires" v="quad"/>
+  </way>
+  <way id="1456098559">
+    <nd ref="127805622"/>
+    <nd ref="13354120138"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3024 Großkrotzenburg"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1456098560">
+    <nd ref="10035828036"/>
+    <nd ref="13354120138"/>
+    <tag k="cables" v="3"/>
+    <tag k="layer" v="2"/>
+    <tag k="name" v="Ltg 3024 Großkrotzenburg"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+  <way id="1464570488">
+    <nd ref="13434286385"/>
+    <nd ref="13434302912"/>
+    <nd ref="13434302911"/>
+    <nd ref="13434286386"/>
+    <tag k="cables" v="3"/>
+    <tag k="circuits" v="1"/>
+    <tag k="line" v="bay"/>
+    <tag k="power" v="line"/>
+    <tag k="voltage" v="380000"/>
+  </way>
+</osm>

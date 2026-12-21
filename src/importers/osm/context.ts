@@ -24,9 +24,17 @@ import type { OsmData, OsmTags } from './parse';
 import { surfaceLot } from './lots';
 import { polygonCenter } from './places';
 import { landCover } from './land-cover';
+import { importTurbines, isWindTurbine } from './turbines';
+import { barrierClass, barrierDetails, barrierNodes, damArea } from './waterworks';
+import { settleSolar } from './solar';
+import { importPower } from './power';
+import { importStructures } from './structures';
+import { importLandforms } from './landforms';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
+  if (isWindTurbine(tag)) return;
   if (tag.building && tag.building !== 'no') return 'building';
+  if (tag.power === 'substation') return; // a yard: importPower (power.ts)
   if (
     tag.natural === 'water' ||
     tag.waterway === 'riverbank' ||
@@ -36,6 +44,7 @@ function areaClass(tag: OsmTags): ContextArea | undefined {
     return 'water';
   const cover = landCover(tag);
   if (cover) return cover.class;
+  if (damArea(tag)) return 'landuse';
   if (
     ['residential', 'commercial', 'retail', 'industrial', 'railway', 'construction'].includes(
       tag.landuse ?? '',
@@ -74,6 +83,8 @@ function navigation(tag: OsmTags) {
 }
 
 function lineClass(tag: OsmTags): ContextLine | undefined {
+  const barrier = barrierClass(tag);
+  if (barrier) return barrier;
   // A hedge is a row of shrubs (`sub: 'hedge'`), drawn as a tree row is.
   if (tag.natural === 'tree_row' || tag.barrier === 'hedge') return 'tree_row';
   if (cityWall(tag)) return 'city_wall';
@@ -81,6 +92,8 @@ function lineClass(tag: OsmTags): ContextLine | undefined {
   if (waterways.has(tag.waterway ?? ''))
     return tag.tunnel && tag.tunnel !== 'no' ? undefined : 'waterway';
   if (tag.tunnel === 'yes' && Number(tag.layer) < 0) return;
+  // railway=monorail: a guideway (render3d/monorail.ts); none in a tunnel or a building passage.
+  if (tag.railway === 'monorail') return tag.tunnel && tag.tunnel !== 'no' ? undefined : 'monorail';
   if (['rail', 'light_rail', 'subway', 'narrow_gauge'].includes(tag.railway ?? '')) return 'rail';
   if (tag.railway === 'tram') return 'tram';
 }
@@ -126,7 +139,7 @@ const area = (ring: Vec2[]) =>
     }, 0) / 2,
   );
 
-function measurement(value: string | undefined, allowZero = false): number | undefined {
+export function measurement(value: string | undefined, allowZero = false): number | undefined {
   if (!value) return;
   const match = /^\s*(\d+(?:\.\d+)?)\s*(m|ft|')?\s*$/.exec(value);
   if (!match) return;
@@ -312,9 +325,8 @@ export function importContext(
       .filter((p, i, a) => !i || p.x !== a[i - 1]!.x || p.y !== a[i - 1]!.y);
   const features: ContextFeature[] = [];
   const mappedShapes = new Map<string, { shape: RoofShape; count: number }>();
-  /** A node's position rounded to 0.1 m, when it lies in the bounds. */
-  const pointAt = (id: number) => {
-    const p = positions.get(id);
+  /** A position rounded to 0.1 m, when it lies in the bounds. */
+  const placeAt = (p: Vec2 | undefined) => {
     if (
       !p ||
       p.x < snapped.min.x ||
@@ -326,6 +338,7 @@ export function importContext(
       return;
     return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
   };
+  const pointAt = (id: number) => placeAt(positions.get(id));
   for (const node of data.node) {
     const lamp = node.tag.highway === 'street_lamp';
     if (!lamp && node.tag.natural !== 'tree') continue;
@@ -377,10 +390,15 @@ export function importContext(
         : [[outer, ...holes]];
     });
   };
+  const lots: Vec2[][] = [];
   for (const source of polygonSources(data, (tag) => areaClass(tag) !== undefined, {
     ownInners: true,
   })) {
-    if (omitLots && surfaceLot(source.tag)) continue;
+    if (omitLots && surfaceLot(source.tag)) {
+      // Ground solar: the arrays over a car park the lots importer draws are its carports.
+      lots.push(...areas(source).map((rings) => rings[0]!));
+      continue;
+    }
     for (const rings of areas(source)) {
       const tag = source.tag;
       const kind = areaClass(tag)!;
@@ -391,11 +409,20 @@ export function importContext(
           : kind === 'parking'
             ? tag.parking
             : kind === 'water'
-              ? (tag.water ?? tag.landuse ?? tag.natural ?? tag.waterway)
+              ? (tag.water ??
+                (tag.lock === 'yes' ? 'lock' : undefined) ??
+                tag.landuse ??
+                tag.natural ??
+                tag.waterway)
               : tag.man_made === 'pier'
                 ? 'pier'
-                : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
-      const heightM = kind === 'building' ? measurement(tag.height) : undefined;
+                : kind === 'landuse' && damArea(tag)
+                  ? 'dam'
+                  : (landCover(tag)?.key ?? tag.landuse ?? tag.natural ?? tag.leisure);
+      const heightM =
+        kind === 'building' || (kind === 'landuse' && damArea(tag))
+          ? measurement(tag.height)
+          : undefined;
       const levels = kind === 'building' ? measurement(tag['building:levels']) : undefined;
       features.push({
         kind: 'area',
@@ -446,6 +473,13 @@ export function importContext(
   // TASK-523: the outlines by box; the smallest around a centre is the first in that order whose
   // box holds it (Lübeck's region tested every outline for each part).
   const buildingBoxes = ringBoxIndex(buildings.map(({ feature }) => feature.rings[0]!));
+  const lotBoxes = ringBoxIndex(lots);
+  settleSolar(
+    features,
+    (p) => buildingBoxes(p, p).some((i) => pointInPolygon(p, buildings[i]!.feature.rings[0]!)),
+    diagnostics,
+    (p) => lotBoxes(p, p).some((i) => pointInPolygon(p, lots[i]!)),
+  );
   let orphans = 0;
   for (const source of polygonSources(data, buildingPart))
     for (const rings of areas(source)) {
@@ -480,8 +514,10 @@ export function importContext(
   const wooded = features.filter(
     (f): f is Extract<ContextFeature, { kind: 'area' }> =>
       f.kind === 'area' &&
-      f.class === 'green' &&
-      ['wood', 'forest', 'nature_reserve', 'scrub', 'park'].includes(f.sub?.split(':')[0] ?? ''),
+      (f.class === 'green' || !!f.sub?.startsWith('solar')) &&
+      ['wood', 'forest', 'nature_reserve', 'scrub', 'park', 'solar'].includes(
+        f.sub?.split(':')[0] ?? '',
+      ),
   );
   const woodedBoxes = ringBoxIndex(wooded.map((area) => area.rings[0]!));
   for (const way of data.way) {
@@ -495,6 +531,8 @@ export function importContext(
     // TASK-488: a pier mapped as a line is a deck of its `width`, else 2 m.
     const pier = way.tag.man_made === 'pier' && way.nd[0] !== way.nd.at(-1);
     if (!kind && !path && !pier) continue;
+    // A dam on a closed way is an area unless tagged `area=no`.
+    if (damArea(way.tag) && way.nd.length >= 4 && way.nd[0] === way.nd.at(-1)) continue;
     // Missing nodes break a line rather than drawing a fabricated bridge across the gap.
     let run: Vec2[] = [];
     const flush = () => {
@@ -578,7 +616,13 @@ export function importContext(
           ...(Number.isInteger(layer) && { layer }),
           ...(heightM !== undefined && { heightM }),
           ...(wall && walkways.has(way.tag.highway ?? '') && { walkway: true as const }),
-          ...(wall && way.tag.bridge && way.tag.bridge !== 'no' && { bridge: true as const }),
+          ...((wall || kind === 'monorail') &&
+            way.tag.bridge &&
+            way.tag.bridge !== 'no' && { bridge: true as const }),
+          ...(kind === 'weir' || kind === 'dam' || kind === 'lock_gate'
+            ? barrierDetails(way.tag)
+            : {}),
+          ...(kind === 'monorail' && way.tag.service && { sub: way.tag.service }),
         });
       }
       run = [];
@@ -591,6 +635,16 @@ export function importContext(
     flush();
   }
   features.push(...gateArches(data, positions, snapped, buildings, round));
+  features.push(...barrierNodes(data, positions, snapped, features, round));
+  features.push(
+    ...importPower(
+      data,
+      positions,
+      { snapped, pointAt, areas, buildings, buildingBoxes, measurement },
+      diagnostics,
+    ),
+  );
+  features.push(...importLandforms(data, positions, snapped, round));
   // TASK-274: an elevator mapped only as a node. One tagged `indoor=yes` is left out, and so is one
   // inside a building outline, indoors, unless the outline is its tower: at most `elevatorTowerM2`,
   // without parts and not itself valued `elevator` (that shaft is drawn by TASK-263).
@@ -616,6 +670,13 @@ export function importContext(
       ...(node.tag.level && { sub: node.tag.level }),
     });
   }
+  features.push(...importTurbines(data, positions, placeAt));
+  // Chimneys, towers, masts, tanks, silos, cooling towers and cranes (structures.ts).
+  importStructures(data, features, buildings, buildingBoxes, pointAt, (accepts) =>
+    polygonSources(data, accepts).flatMap((source) =>
+      areas(source).map((rings) => ({ tag: source.tag, rings })),
+    ),
+  );
   for (const [shape, mapped] of mappedShapes)
     diagnostics.push({
       severity: 'warning',

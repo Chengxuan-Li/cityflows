@@ -32,14 +32,18 @@ import {
   type RailGraph,
   type RailHeights,
 } from '../network/rail';
+import { catenaryRule } from '../network/catenary';
 import { STOP_BACK_M } from '../network/stops';
+import { bedWidthM } from '../render/rail-geometry';
 import type { ContextFeature } from '../schema';
 import { waterwayWidthM } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { MinHeap } from '../routing/heap';
 import { footbridgeSize, isFootbridge } from './footbridges';
+import { trainVariants } from './train-variants';
 import { createTerrain, terrainHeights, type Terrain } from './terrain';
 import { walkLevels } from './walk';
+import { barriersOf } from './water-barriers';
 import { terrainWater, waterLevels } from './water';
 
 const nearest = new WeakMap<readonly Vec2[], (p: Vec2) => number>();
@@ -155,7 +159,15 @@ export function cityHeights(city: CompiledCity, source: CityGeometry) {
     source.terrain ? gradedGround(city, createTerrain(source.terrain, [], raw), raw) : raw,
   );
   const water = waterUnder(features, !source.terrain, source.terrain ? terrain : undefined);
-  const spans = source.terrain ? bridgeSpans(city, terrain, roads, nodes) : undefined;
+  const spans = source.terrain
+    ? bridgeSpans(
+        city,
+        terrain,
+        roads,
+        nodes,
+        barriersOf(features).flatMap((b) => b.pieces),
+      )
+    : undefined;
   const clearance = profileBridges(city, features, water, roads, nodes, walks, spans);
   const bankPaths = profileBankPaths(city, source, water, roads, walks, spans);
   const dipped = new Set(bankPaths.dipped);
@@ -833,11 +845,50 @@ function spanLevels(
  * terrain grid under a bridge at grade with its approaches, which keeps its heights. */
 export const gorgeDepthM = 2;
 
+/** Owner 2026-12-21: a footbridge with most of its length within this of a weir, dam or lock
+ * gate line, running along it, is that barrier's walkway (`bridgeSpans`). */
+export const overBarrierM = 8;
+
+/** Whether most of footbridge `l` runs along one of `lines` (within `overBarrierM`, within 30
+ * degrees of it). */
+function alongBarrier(l: CWalkLink, lines: readonly (readonly Vec2[])[]) {
+  const box = boxOf(l.line);
+  const near = lines.filter((line) => {
+    const b = boxOf(line);
+    return (
+      b.minX - overBarrierM <= box.maxX &&
+      box.minX <= b.maxX + overBarrierM &&
+      b.minY - overBarrierM <= box.maxY &&
+      box.minY <= b.maxY + overBarrierM
+    );
+  });
+  if (!near.length || !(l.lengthM > 0)) return false;
+  const count = Math.max(1, Math.ceil(l.lengthM / liftStepM));
+  let on = 0;
+  for (let i = 0; i <= count; i++) {
+    const s = (i * l.lengthM) / count;
+    const p = pointAtDistance(l.line, l.cumulative, s),
+      heading = headingAtDistance(l.line, l.cumulative, s);
+    if (
+      near.some((line) => {
+        const n = nearestOnPolyline(line, p);
+        return (
+          n.away <= overBarrierM &&
+          Math.abs(Math.sin(heading - Math.atan2(n.direction.y, n.direction.x))) < 0.5
+        );
+      })
+    )
+      on++;
+  }
+  return on * 2 > count + 1;
+}
+
 export function bridgeSpans(
   city: CompiledCity,
   terrain: Terrain,
   roadHeights: RoadHeight[],
   nodeHeights: number[],
+  barrierLines: readonly (readonly Vec2[])[] = [],
 ): BridgeSpans {
   const ground = (p: Vec2) => terrain.groundAt(p.x, p.y);
   const lengthOf = (r: CRoad) => r.stations.at(-1)! - r.stations[0]!;
@@ -985,6 +1036,40 @@ export function bridgeSpans(
   // The footbridges, alike: abutments on the ground, or abreast of a road bridge.
   const links = city.walk.links.filter((l) => l.kind !== 'steps' && isFootbridge(city, l));
   const walkLevel = walkLevels(city);
+  const gradeOf = (l: CWalkLink): RoadProfile => ({
+    lengthM: l.lengthM,
+    fromM: walkLevel[l.from]! * 5,
+    toM: walkLevel[l.to]! * 5,
+    deckM: l.layer * 5,
+  });
+  // Owner 2026-12-21: a footbridge along a weir, dam or lock gate is one level deck over all its
+  // bays, as high as its grade profile reaches over the ground anywhere along it (a pier, a
+  // bank), not rising and sagging with the piers and the water under it. Its raised nodes are
+  // held there, its line runs level between them and it keeps its whole profile.
+  const along = barrierLines.length ? links.filter((l) => alongBarrier(l, barrierLines)) : [];
+  const levelNodes = new Map<number, number>();
+  if (along.length) {
+    const group = new UnionFind(city.walk.links.length);
+    const first = new Map<number, number>();
+    for (const l of along)
+      for (const n of [l.from, l.to]) {
+        const other = first.get(n);
+        if (other === undefined) first.set(n, l.idx);
+        else group.join(other, l.idx);
+      }
+    const top = new Map<number, number>();
+    for (const l of along) {
+      const g = group.find(l.idx);
+      for (const s of samples(l.lengthM)) {
+        const h = ground(pointAtDistance(l.line, l.cumulative, s)) + profileHeightAt(gradeOf(l), s);
+        top.set(g, Math.max(top.get(g) ?? -Infinity, h));
+      }
+    }
+    for (const l of along)
+      for (const n of [l.from, l.to])
+        if (walkLevel[n]! >= 1) levelNodes.set(n, top.get(group.find(l.idx))!);
+  }
+  const levelled = new Set(along.map((l) => l.idx));
   const widest = city.walk.nodes.map(() => 0);
   for (const l of links) for (const n of [l.from, l.to]) widest[n] = Math.max(widest[n]!, l.widthM);
   const walkPins = new Map<number, number>();
@@ -992,6 +1077,11 @@ export function bridgeSpans(
   for (const l of links)
     for (const n of [l.from, l.to]) {
       if (walkPins.has(n)) continue;
+      const held = levelNodes.get(n);
+      if (held !== undefined) {
+        walkPins.set(n, held - walkLevel[n]! * 5);
+        continue;
+      }
       const p = city.walk.nodes[n]!.pos;
       const b = beside(p, widest[n]!);
       if (b) {
@@ -1008,12 +1098,6 @@ export function bridgeSpans(
   const walks: BridgeSpans['walks'] = city.walk.links.map(() => undefined);
   // A footbridge's share of its profile: that of the road bridges it runs abreast of, or its own.
   const linkShare = new Map<number, number>();
-  const gradeOf = (l: CWalkLink): RoadProfile => ({
-    lengthM: l.lengthM,
-    fromM: walkLevel[l.from]! * 5,
-    toM: walkLevel[l.to]! * 5,
-    deckM: l.layer * 5,
-  });
   // A structure joins through its raised walk nodes; it spans where it runs abreast of a road
   // bridge that does, or over a gorge of its own.
   const walkGroup = new UnionFind(city.walk.links.length);
@@ -1054,7 +1138,9 @@ export function bridgeSpans(
     walks[l.idx] = span;
     linkShare.set(
       l.idx,
-      share ?? lacking(l.lengthM, (s) => profileHeightAt(gradeOf(l), s), span, at),
+      levelled.has(l.idx)
+        ? 1
+        : (share ?? lacking(l.lengthM, (s) => profileHeightAt(gradeOf(l), s), span, at)),
     );
     for (const n of [l.from, l.to]) {
       if (walkLevel[n]! < 1 && !onRoad.has(n)) continue;
@@ -1065,6 +1151,7 @@ export function bridgeSpans(
     walkSpans.set(
       l.idx,
       share !== undefined ||
+        levelled.has(l.idx) ||
         onRoad.has(l.from) ||
         onRoad.has(l.to) ||
         depthUnder(l.lengthM, span, at) >= gorgeDepthM,
@@ -1087,6 +1174,7 @@ export function bridgeSpans(
       nodeShare.set(n, Math.min(nodeShare.get(n) ?? 1, share));
     }
   }
+  for (const n of levelNodes.keys()) if (nodeShare.has(n)) nodeShare.set(n, 1);
   const walkProfiles: BridgeSpans['walkProfiles'] = city.walk.links.map(() => undefined);
   for (const [i, share] of linkShare) {
     const l = city.walk.links[i]!,
@@ -1129,29 +1217,17 @@ export interface RailClearanceFloor {
  * beds' halves) and the 1.5 m over which a track's weight fades. */
 export const railSheetReachM = 10;
 
-/** A render-only lower envelope, falling away from each clearance floor at the rail's grade
- * limit. It joins at rail nodes and follows nearby parallel beds on the same layer. The network
- * profile (including its pins and its copy used in 2D) is left intact. */
-export function raiseRailProfiles(
-  graph: RailGraph,
-  base: RailHeights,
-  floors: readonly RailClearanceFloor[],
-  sharedRoadDecks: ReadonlySet<number>,
-  atPavement: (t: RailGraph['tracks'][number], p: Vec2, h: number) => boolean,
-): RailHeights {
-  if (!floors.length) return base;
+/** Samples every `railGrade.stepM` along the tracks `usable` takes (none on the others, whose
+ * count is -1), and the edges between them: along a track at its grade limit's cost, and free
+ * across a rail node and to a nearby parallel bed on the same layer. */
+function profileGraph(graph: RailGraph, usable: (t: RailGraph['tracks'][number]) => boolean) {
   const samples: { track: number; p: Vec2; s: number; heading: number }[] = [];
   const starts: number[] = [],
     steps: number[] = [],
     counts: number[] = [];
   for (const t of graph.tracks) {
     starts[t.idx] = samples.length;
-    const usable =
-      !sharedRoadDecks.has(t.idx) &&
-      (base.grades[t.idx] === 'bridge' ||
-        (base.grades[t.idx] === 'ground' &&
-          !(t.kind === 'tram' && (t.form ?? 'embedded') === 'embedded')));
-    const n = usable ? Math.max(1, Math.ceil(t.lengthM / railGrade.stepM)) : -1;
+    const n = usable(t) ? Math.max(1, Math.ceil(t.lengthM / railGrade.stepM)) : -1;
     counts[t.idx] = n;
     const step = (steps[t.idx] = t.lengthM / n);
     for (let i = 0; i <= n; i++) {
@@ -1168,6 +1244,67 @@ export function raiseRailProfiles(
   for (const { p } of samples) spatial.add(p.x, p.y, p.x, p.y);
   spatial.finish();
   const near = (p: Vec2, r: number) => spatial.search(p.x - r, p.y - r, p.x + r, p.y + r);
+  const parallel = Math.cos(Math.PI / 6);
+  const ties = new Map<number, { i: number; d: number }>();
+  const neighbors = (i: number, visit: (j: number, cost: number) => void) => {
+    const a = samples[i]!,
+      t = graph.tracks[a.track]!,
+      start = starts[t.idx]!,
+      end = start + counts[t.idx]!,
+      cost = steps[t.idx]! * railGrade.maxGrade(t.kind);
+    if (i > start) visit(i - 1, cost);
+    if (i < end) visit(i + 1, cost);
+    if (i === start || i === end) {
+      const node = i === start ? t.fromNode : t.toNode;
+      for (const j of graph.nodes[node]!.tracks)
+        if (counts[j]! >= 0)
+          visit(starts[j]! + (graph.tracks[j]!.fromNode === node ? 0 : counts[j]!), 0);
+    }
+    ties.clear();
+    const shared = railGrade.sharedBedM;
+    for (const j of near(a.p, shared + railGrade.stepM / 2)) {
+      const b = samples[j]!;
+      if (b.track === a.track || graph.tracks[b.track]!.layer !== t.layer) continue;
+      const dx = a.p.x - b.p.x,
+        dy = a.p.y - b.p.y,
+        ux = Math.cos(b.heading),
+        uy = Math.sin(b.heading),
+        along = dx * ux + dy * uy,
+        d = dx * dx + dy * dy;
+      if (
+        d >= (ties.get(b.track)?.d ?? Infinity) ||
+        Math.abs(dx * uy - dy * ux) >= shared ||
+        b.s + along < 0 ||
+        b.s + along > graph.tracks[b.track]!.lengthM ||
+        Math.abs(Math.cos(a.heading - b.heading)) < parallel
+      )
+        continue;
+      ties.set(b.track, { i: j, d });
+    }
+    for (const { i: j } of ties.values()) visit(j, 0);
+  };
+  return { samples, starts, steps, counts, near, neighbors };
+}
+
+/** A render-only lower envelope, falling away from each clearance floor at the rail's grade
+ * limit. It joins at rail nodes and follows nearby parallel beds on the same layer. The network
+ * profile (including its pins and its copy used in 2D) is left intact. */
+export function raiseRailProfiles(
+  graph: RailGraph,
+  base: RailHeights,
+  floors: readonly RailClearanceFloor[],
+  sharedRoadDecks: ReadonlySet<number>,
+  atPavement: (t: RailGraph['tracks'][number], p: Vec2, h: number) => boolean,
+): RailHeights {
+  if (!floors.length) return base;
+  const { samples, starts, steps, counts, near, neighbors } = profileGraph(
+    graph,
+    (t) =>
+      !sharedRoadDecks.has(t.idx) &&
+      (base.grades[t.idx] === 'bridge' ||
+        (base.grades[t.idx] === 'ground' &&
+          !(t.kind === 'tram' && (t.form ?? 'embedded') === 'embedded'))),
+  );
   const pinned = (node: RailGraph['nodes'][number]) =>
     node.kind === 'level_crossing' ||
     node.tracks.some((i) => counts[i]! < 0) ||
@@ -1245,45 +1382,6 @@ export function raiseRailProfiles(
       )
         lift(i, height);
     }
-  const parallel = Math.cos(Math.PI / 6);
-  const ties = new Map<number, { i: number; d: number }>();
-  const neighbors = (i: number, visit: (j: number, cost: number) => void) => {
-    const a = samples[i]!,
-      t = graph.tracks[a.track]!,
-      start = starts[t.idx]!,
-      end = start + counts[t.idx]!,
-      cost = steps[t.idx]! * railGrade.maxGrade(t.kind);
-    if (i > start) visit(i - 1, cost);
-    if (i < end) visit(i + 1, cost);
-    if (i === start || i === end) {
-      const node = i === start ? t.fromNode : t.toNode;
-      for (const j of graph.nodes[node]!.tracks)
-        if (counts[j]! >= 0)
-          visit(starts[j]! + (graph.tracks[j]!.fromNode === node ? 0 : counts[j]!), 0);
-    }
-    ties.clear();
-    const shared = railGrade.sharedBedM;
-    for (const j of near(a.p, shared + railGrade.stepM / 2)) {
-      const b = samples[j]!;
-      if (b.track === a.track || graph.tracks[b.track]!.layer !== t.layer) continue;
-      const dx = a.p.x - b.p.x,
-        dy = a.p.y - b.p.y,
-        ux = Math.cos(b.heading),
-        uy = Math.sin(b.heading),
-        along = dx * ux + dy * uy,
-        d = dx * dx + dy * dy;
-      if (
-        d >= (ties.get(b.track)?.d ?? Infinity) ||
-        Math.abs(dx * uy - dy * ux) >= shared ||
-        b.s + along < 0 ||
-        b.s + along > graph.tracks[b.track]!.lengthM ||
-        Math.abs(Math.cos(a.heading - b.heading)) < parallel
-      )
-        continue;
-      ties.set(b.track, { i: j, d });
-    }
-    for (const { i: j } of ties.values()) visit(j, 0);
-  };
   for (let i = heap.pop(); i !== undefined; i = heap.pop()) {
     const h = -heap.cost;
     if (h === floor[i]) neighbors(i, (j, cost) => lift(j, h - cost));
@@ -1309,6 +1407,180 @@ export function raiseRailProfiles(
     return Float64Array.from(floor.subarray(start, start + count + 1), (h, i) =>
       Math.max(h, original[start + i]!),
     );
+  });
+  return { ...base, profiles };
+}
+
+/** A terrain model's cutting (`fitCuttingsToTerrain`): how far out either side of a track the
+ * ground it was cut from is looked for, and how far below the model's floor the bed is kept. */
+export const terrainCutting = { reachM: [10, 20, 30, 40], bedM: 0.5 };
+
+/** What a rail tunnel's bore and mouth clear, from the track's centre and the rail top: the widest
+ * rolling stock drawn (train-variants.ts) and the overhead line's messenger wire (the contact wire
+ * and the messenger above it), with `marginM` beside and above. */
+export const railEnvelope = (() => {
+  const marginM = 0.5;
+  const widest = Math.max(...Object.values(trainVariants).map((v) => v!.widthM));
+  return {
+    halfM: widest / 2 + marginM,
+    topM: catenaryRule.contactM + catenaryRule.messengerM + marginM,
+    /** Ground kept over a mouth's roof. */
+    coverM: 0.2,
+  };
+})();
+
+/** Tunnel portals side by side, the parallel tracks of one bore, as one mouth: heading within 20
+ * degrees, and within `acrossM` of a neighbour across the tracks and `alongM` along them. Each
+ * group's face lies at `c`, `u` the unit into the bore, `half` its half span: every member's bed
+ * and 1 m beside it (the tube's wall, rail.ts), and at least `railEnvelope.halfM` from its
+ * centre line. `through`: a short bore whose mouths, one at either end, meet (`mouthM` each). */
+export function railPortalGroups(graph: RailGraph, rail: RailHeights, mouthM: number) {
+  const acrossM = 12,
+    alongM = 6,
+    parallel = Math.cos((20 * Math.PI) / 180);
+  const tunnelPortals = rail.portals.filter((p) => p.kind === 'tunnel');
+  const ends = tunnelPortals.map((portal) => {
+    const track = graph.tracks[portal.track]!,
+      s0 = portal.atEnd ? track.lengthM : 0;
+    const heading =
+      headingAtDistance(track.line, track.cumulative, s0) + (portal.atEnd ? Math.PI : 0);
+    const other = tunnelPortals.some((p) => p.track === track.idx && p.atEnd !== portal.atEnd);
+    return {
+      portal,
+      track,
+      s0,
+      dir: portal.atEnd ? -1 : 1,
+      p: graph.nodes[portal.node]!.pos,
+      u: { x: Math.cos(heading), y: Math.sin(heading) },
+      half: Math.max(bedWidthM(track) / 2 + 1, railEnvelope.halfM),
+      through: other && track.lengthM <= 2 * mouthM,
+    };
+  });
+  const root = ends.map((_, i) => i);
+  const find = (i: number): number => (root[i] === i ? i : (root[i] = find(root[i]!)));
+  ends.forEach((a, i) =>
+    ends.forEach((b, j) => {
+      if (j <= i || a.u.x * b.u.x + a.u.y * b.u.y < parallel) return;
+      const dx = b.p.x - a.p.x,
+        dy = b.p.y - a.p.y;
+      if (Math.abs(dx * a.u.x + dy * a.u.y) < alongM && Math.abs(dx * a.u.y - dy * a.u.x) < acrossM)
+        root[find(j)] = find(i);
+    }),
+  );
+  const groups = new Map<number, typeof ends>();
+  ends.forEach((end, i) => groups.set(find(i), [...(groups.get(find(i)) ?? []), end]));
+  return [...groups.values()].map((members) => {
+    const sum = members.reduce((s, m) => ({ x: s.x + m.u.x, y: s.y + m.u.y }), { x: 0, y: 0 });
+    const length = Math.hypot(sum.x, sum.y) || 1;
+    const u = { x: sum.x / length, y: sum.y / length },
+      v = { x: -u.y, y: u.x };
+    const o = members[0]!.p;
+    let along = 0,
+      left = Infinity,
+      right = -Infinity;
+    for (const m of members) {
+      const dx = m.p.x - o.x,
+        dy = m.p.y - o.y,
+        across = dx * v.x + dy * v.y;
+      along += (dx * u.x + dy * u.y) / members.length;
+      left = Math.min(left, across - m.half);
+      right = Math.max(right, across + m.half);
+    }
+    const mid = (left + right) / 2;
+    return {
+      c: { x: o.x + u.x * along + v.x * mid, y: o.y + u.y * along + v.y * mid },
+      u,
+      half: (right - left) / 2,
+      members,
+      through: members.every((m) => m.through),
+    };
+  });
+}
+
+/**
+ * On terrain, the heights of track below grade (a ramp down to a tunnel, and the tunnel) for the
+ * 3D view, where the terrain model already holds its cutting. The network's heights lie below the
+ * ground under the track; a fine model (Hesse's DGM1, 10 m) holds the real cutting there, so they
+ * counted its depth twice and drew the bed up to 7 m under the model's floor. A coarse model
+ * (GLO-30) holds no cutting and still needs the network's depth.
+ *
+ * So the depth the model already holds is taken off: at each sample of ground track the cut is the
+ * ground either side (the lower of the two, at the highest of `terrainCutting.reachM`) above the
+ * model under the track. The bed keeps the network's depth less that cut, and at least
+ * `terrainCutting.bedM` while the network's is deeper, so the cutting stays open over the model's
+ * floor. A tunnel's portal keeps its depth below the model, which is the hillside at the mouth, and
+ * with the bore at least the depth that clears `railEnvelope` under the ground.
+ * Then a lower envelope at the rail's grade limit, over the same graph as `raiseRailProfiles`,
+ * carries the portal's depth out along the approach and into the bore. It lowers the bed at the
+ * portals, in the bores and where the model holds a cut deeper than `terrainCutting.bedM`; other
+ * ground track keeps at least the network's heights, which the model does not contradict. Without
+ * terrain, and on track never below grade, the heights are `base`.
+ */
+export function fitCuttingsToTerrain(
+  graph: RailGraph,
+  base: RailHeights,
+  terrain: Terrain,
+): RailHeights {
+  if (!terrain.grid) return base;
+  const below = (t: RailGraph['tracks'][number]) =>
+    base.grades[t.idx] === 'tunnel' ||
+    (base.grades[t.idx] === 'ground' && base.profiles[t.idx]!.some((h) => h < -0.2));
+  if (!graph.tracks.some(below)) return base;
+  const { samples, starts, counts, neighbors } = profileGraph(graph, below);
+  const portals = new Set(base.portals.filter((p) => p.kind === 'tunnel').map((p) => p.node));
+  const ground = (x: number, y: number) => terrain.groundAt(x, y);
+  const under = new Float64Array(samples.length),
+    lowest = new Float64Array(samples.length).fill(-Infinity),
+    envelope = new Float64Array(samples.length);
+  const heap = new MinHeap();
+  samples.forEach(({ track, s, p, heading }, i) => {
+    const t = graph.tracks[track]!;
+    const h = railHeightAt(base, t, s),
+      g = ground(p.x, p.y);
+    under[i] = g;
+    const tunnel = base.grades[track] === 'tunnel';
+    const node =
+      i === starts[track] ? t.fromNode : i === starts[track]! + counts[track]! ? t.toNode : -1;
+    // The bore and its mouths under the model, the envelope clear under the cover.
+    let fitted = Math.min(h, -railEnvelope.topM - railEnvelope.coverM);
+    if (!tunnel && !portals.has(node)) {
+      const nx = -Math.sin(heading),
+        ny = Math.cos(heading);
+      let cut = 0;
+      for (const w of terrainCutting.reachM)
+        cut = Math.max(
+          cut,
+          Math.min(ground(p.x + nx * w, p.y + ny * w), ground(p.x - nx * w, p.y - ny * w)) - g,
+        );
+      fitted = Math.min(h + cut, Math.max(h, -terrainCutting.bedM));
+      if (cut <= terrainCutting.bedM) lowest[i] = g + h;
+    }
+    envelope[i] = g + fitted;
+    heap.push(i, envelope[i]!);
+  });
+  for (let i = heap.pop(); i !== undefined; i = heap.pop()) {
+    const z = heap.cost;
+    if (z !== envelope[i]) continue;
+    neighbors(i, (j, cost) => {
+      if (z + cost >= envelope[j]!) return;
+      envelope[j] = z + cost;
+      heap.push(j, z + cost);
+    });
+  }
+  const profiles = graph.tracks.map((t) => {
+    const start = starts[t.idx]!,
+      count = counts[t.idx]!,
+      old = base.profiles[t.idx]!;
+    if (count < 0) return old;
+    const profile = Float64Array.from(
+      { length: count + 1 },
+      (_, k) => Math.max(lowest[start + k]!, envelope[start + k]!) - under[start + k]!,
+    );
+    return profile.every(
+      (h, k) => Math.abs(h - railHeightAt(base, t, (k * t.lengthM) / count)) < 1e-9,
+    )
+      ? old
+      : profile;
   });
   return { ...base, profiles };
 }
