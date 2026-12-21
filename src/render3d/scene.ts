@@ -1,5 +1,7 @@
 import { allotmentLayouts, withAllotmentAreas } from '../render/allotments';
 import { buildAllotments, type AllotmentMeshes } from './allotments';
+import { buildStructures, type StructureMeshes } from './structures';
+import { withoutStructureOutlines } from '../render/structures';
 import { withRoundaboutIslands } from '../render/islands';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
@@ -330,6 +332,9 @@ export class Scene3D {
   private solar:
     | { place: () => SolarField | undefined; field?: SolarField; style?: string; ready: boolean }
     | undefined;
+  /** Chimneys, masts, towers, tanks, cooling towers and cranes (structures.ts), shown with the
+   * buildings. */
+  private structures: StructureMeshes | undefined;
   private paint: Mesh[] = [];
   private treeCounts: ReturnType<typeof placeTrees>['counts'] | undefined;
   private ground: Mesh<BufferGeometry, MeshLambertMaterial> | undefined;
@@ -871,6 +876,9 @@ export class Scene3D {
           ready: false,
         }
       : undefined;
+    this.structures = buildStructures(renderedSource.context?.features ?? [], terrain);
+    this.canvas.dataset.structures = JSON.stringify(this.structures?.counts ?? {});
+    if (this.structures) this.content.add(this.structures.group);
     yield cityParts[7]!;
     const streetStart = performance.now();
     const furniture = details.street;
@@ -1304,6 +1312,7 @@ export class Scene3D {
     put(this.allotments?.tunnels, 'furniture');
     put(this.allotments?.hedges, 'tree');
     put(this.solar?.field?.group, 'furniture');
+    put(this.structures?.group, 'furniture');
     put(this.styleExtras?.pitches?.group, 'marking');
     // Tufts are drawn as the lawn they grow from (no outline round each), flowers as markings
     // (their own colour, lines only up close), shrubs as trees.
@@ -1433,7 +1442,7 @@ export class Scene3D {
             )
           : undefined;
       const roofs = rooftopProps(
-        guessed?.kept ?? works,
+        withoutStructureOutlines(guessed?.kept ?? works, features),
         (rings) => (terrain.grid ? buildingBase(rings, terrain) : 0),
         centre,
         1500,
@@ -2430,6 +2439,7 @@ export class Scene3D {
     if (this.buildings) this.buildings.visible = visible && buildings;
     if (this.allotments) this.allotments.group.visible = visible && buildings;
     if (this.turbines) this.turbines.group.visible = visible && !this.belowGround;
+    if (this.structures) this.structures.group.visible = visible && buildings;
     this.applyWater();
     this.labels.setBuildings(visible && buildings);
     this.updateTerrainBackdrop();
@@ -3651,6 +3661,7 @@ export class Scene3D {
     this.turbines = undefined;
     this.solar?.field?.dispose();
     this.solar = undefined;
+    this.structures = undefined;
     // TASK-548: lines too (the overhead wires): their geometry and material outlived every build.
     this.content.traverse((object) => {
       if (object instanceof Mesh || object instanceof Line) {

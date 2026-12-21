@@ -28,6 +28,7 @@ import { importTurbines, isWindTurbine } from './turbines';
 import { barrierClass, barrierDetails, barrierNodes, damArea } from './waterworks';
 import { settleSolar } from './solar';
 import { importPower } from './power';
+import { importStructures } from './structures';
 
 function areaClass(tag: OsmTags): ContextArea | undefined {
   if (isWindTurbine(tag)) return;
@@ -668,6 +669,12 @@ export function importContext(
     });
   }
   features.push(...importTurbines(data, positions, placeAt));
+  // Chimneys, towers, masts, tanks, silos, cooling towers and cranes (structures.ts).
+  importStructures(data, features, buildings, buildingBoxes, pointAt, (accepts) =>
+    polygonSources(data, accepts).flatMap((source) =>
+      areas(source).map((rings) => ({ tag: source.tag, rings })),
+    ),
+  );
   for (const [shape, mapped] of mappedShapes)
     diagnostics.push({
       severity: 'warning',

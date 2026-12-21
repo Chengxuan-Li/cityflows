@@ -85,6 +85,7 @@ import {
 } from './elevators';
 import { footbridgeSize } from './footbridges';
 import { buildingBase, plinthWalls } from './footing';
+import { structureOutlines } from '../render/structures';
 import type { WalkGraph } from '../network';
 import { groundTier, setGroundTier } from './ground-depth';
 import { slopeCover } from './slopes';
@@ -243,6 +244,12 @@ const windowless = new Set([
   'pavilion',
   'toilets',
   'static_caravan',
+  // A structure's building or part (importers/osm/structures.ts `plainSub`).
+  'structure_chimney',
+  'structure_tower',
+  'structure_water_tower',
+  'structure_cooling',
+  'structure_cooling_tower',
 ]);
 
 /** Whether a building's walls `wallM` tall have windows: not one of the kinds above, nor a hall
@@ -692,6 +699,7 @@ export function buildContext(
     detailed: BufferGeometry[] = [],
     ground: BufferGeometry[] = [];
   const roofs: RoofSource[] = [];
+  const drawnAsStructure = structureOutlines(features);
   const plinths = { positions: [] as number[], seeds: [] as number[] };
   const roofStats = {
     shapes: {} as Record<string, number>,
@@ -743,6 +751,8 @@ export function buildContext(
       continue;
     }
     if (feature.kind === 'area' && feature.class === 'building') {
+      // A round outline its structure's shape draws (render/structures.ts).
+      if (drawnAsStructure.has(feature)) continue;
       buildingCount++;
       // On terrain, the ground floor by the slope under the outline (footing.ts).
       const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;

@@ -15,6 +15,8 @@ import {
 } from '../style';
 import { drawTurbines } from './turbines';
 import { drawWaterwork, isWaterwork } from '../waterworks';
+import { drawStructures } from './structures';
+import { structureOutlines } from '../structures';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -78,9 +80,12 @@ export function drawContext(
   container.on('destroyed', () => walls.destroy());
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
+  // A round outline its structure's disc draws (render/structures.ts).
+  const drawnAsStructure = structureOutlines(features);
   for (const feature of contextDrawOrder(features)) {
     if (isWaterwork(feature)) drawWaterwork(walls, feature, palette);
     if (!groundFeature(feature)) continue;
+    if (feature.kind === 'area' && drawnAsStructure.has(feature)) continue;
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;
       const color = areaColour(feature, palette);
@@ -155,6 +160,7 @@ export function drawContext(
       }
     }
   }
+  drawStructures(shapes, features, palette);
   ties.stroke({ color: style.context.rail, width: 0.35 });
   drawTurbines(walls, features, palette);
   const bounds = (aerodrome ? container : shapes).getLocalBounds();
