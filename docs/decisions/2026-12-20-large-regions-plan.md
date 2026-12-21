@@ -169,14 +169,20 @@ parallel as far as memory allows. Estimate on a 64-core, 256 GB machine: about a
 These extrapolate from Lübeck and may be off by a factor of 2 either way; the gallery and the
 pilot replace them.
 
-## Open decisions (owner)
+## Decided on 2026-12-21
 
-1. Hosting and the licence: PMTiles on Cloudflare R2 is suggested; a public host publishes an
-   ODbL-derived database and the region work.
-2. A rented build machine; its account and payment are the owner's.
-3. The router: our own partition-based router, or an external tool (a new dependency).
-4. For Stage 0: which bodies of work go to main, the traffic cells' schema change, whether the
-   region keeps the full load as a developer option, and which controls the streamed mode needs.
+1. Hosting: public Cloudflare R2 under the ODbL when a release is made (attribution shown, the
+   derived data offered under the ODbL); nothing is uploaded until the owner says so. The
+   gallery and the owner's tests run locally.
+2. Build machine: the owner's lab server, for a one-time build (no monthly rebuilds for now).
+   The gallery builds on the laptop.
+3. Router: our own, in TypeScript, partition-based (CRP or customizable contraction
+   hierarchies) on our own network, with cells aligned to the shards.
+4. Stage 0 scope: all the code goes to main; the Lübeck region data stays out of git (a script
+   fetches and builds it, and tests that need it skip without it); the traffic cells' schema
+   change is approved; Lübeck's full load stays as a developer option; the streamed mode keeps
+   clock, speed, 2D and 3D, camera, Look, Show and a Develop panel, and turns editing, the flight
+   board, the inspector and the data panels off with the reason shown.
 
 ## After the merge, for the owner to decide
 
