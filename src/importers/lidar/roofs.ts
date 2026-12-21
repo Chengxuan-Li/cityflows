@@ -43,6 +43,9 @@ export const roofSettings = {
     mansard: 0.005,
     round: 0.01,
   } as Partial<Record<RoofShape, number>>,
+  /** TASK-584: the score's cost per crease a drawn roof has beyond its shape's box form (the
+   * straight skeleton's fans on notched outlines), tuned on the development areas only. */
+  creaseCost: 0.005,
   /** TASK-583: the shapes a part may take. */
   partShapes: ['flat', 'skillion', 'gabled', 'hipped'] as RoofShape[],
   /** At most this many points are fitted (a seeded sample). */
@@ -102,7 +105,8 @@ export function candidates(feature: Area, only?: RoofShape) {
         asked.push({ shape, directionDeg: Math.round(bearing(v) * 10) / 10 });
     else asked.push({ shape, orientation: 'along' }, { shape, orientation: 'across' });
   }
-  const built: (Candidate & { surface: Surface; slopePerRise: number })[] = [];
+  const built: (Candidate & { surface: Surface; slopePerRise: number; extraCreases: number })[] =
+    [];
   for (const c of asked) {
     const unit = buildRoof(roofed(feature, c, 100, 10));
     const rise = c.shape === 'flat' ? 0 : 10;
@@ -115,9 +119,70 @@ export function candidates(feature: Area, only?: RoofShape) {
     );
     const surface = surfaceOf(triangles);
     if (built.some((b) => b.shape === c.shape && sameSurface(b.surface, surface))) continue;
-    built.push({ ...c, surface, slopePerRise: slopeOf(triangles) });
+    const extraCreases = extraCreasesOf(feature, c, unit.roof.getAttribute('position').array);
+    built.push({ ...c, surface, slopePerRise: slopeOf(triangles), extraCreases });
   }
   return built;
+}
+
+/** TASK-584: the creases `buildRoof` draws for `c` on this outline beyond those it draws for `c`
+ * on the outline's oriented box (`drawn`: the outline's roof triangles, where already built). */
+export function extraCreasesOf(feature: Area, c: Candidate, drawn?: ArrayLike<number>) {
+  if (c.shape === 'flat' || c.shape === 'skillion') return 0;
+  const box = rectangle(feature.rings[0]!.slice(0, -1));
+  const corner = (a: number, b: number) => ({
+    x: a * box.u.x + b * box.v.x,
+    y: a * box.u.y + b * box.v.y,
+  });
+  const ring = [
+    corner(box.minU, box.minV),
+    corner(box.maxU, box.minV),
+    corner(box.maxU, box.maxV),
+    corner(box.minU, box.maxV),
+    corner(box.minU, box.minV),
+  ];
+  const on = (rings: Vec2[][]) =>
+    buildRoof(roofed({ ...feature, rings }, c, 100, 10)).roof.getAttribute('position').array;
+  return Math.max(0, creases(drawn ?? on(feature.rings)) - creases(on([ring])));
+}
+
+/** TASK-584: a drawn roof's creases: edges shared by two triangles whose normals differ by more
+ * than 10° (ridges, hips, valleys). A gable has one, a hipped box five; a straight skeleton on a
+ * notched outline can have twenty. */
+export function creases(v: ArrayLike<number>) {
+  const key = (k: number) =>
+    `${Math.round(v[k]! * 100)},${Math.round(v[k + 1]! * 100)},${Math.round(v[k + 2]! * 100)}`;
+  const normals = new Map<string, number[][]>();
+  for (let t = 0; t + 8 < v.length; t += 9) {
+    const ux = v[t + 3]! - v[t]!,
+      uy = v[t + 4]! - v[t + 1]!,
+      uz = v[t + 5]! - v[t + 2]!,
+      wx = v[t + 6]! - v[t]!,
+      wy = v[t + 7]! - v[t + 1]!,
+      wz = v[t + 8]! - v[t + 2]!;
+    let n = [uy * wz - uz * wy, uz * wx - ux * wz, ux * wy - uy * wx];
+    const length = Math.hypot(n[0]!, n[1]!, n[2]!);
+    if (length < 1e-9) continue;
+    n = n.map((c) => c / length);
+    if (n[1]! < 0) n = n.map((c) => -c);
+    for (const [i, j] of [
+      [0, 3],
+      [3, 6],
+      [6, 0],
+    ] as const) {
+      const a = key(t + i),
+        b = key(t + j);
+      const edge = a < b ? `${a}|${b}` : `${b}|${a}`;
+      const list = normals.get(edge);
+      if (list) list.push(n);
+      else normals.set(edge, [n]);
+    }
+  }
+  const cos = Math.cos((10 * Math.PI) / 180);
+  let count = 0;
+  for (const list of normals.values())
+    if (list.length >= 2 && list[0]!.reduce((s, c, k) => s + c * list[1]![k]!, 0) < cos) count++;
+  return count;
 }
 
 /** The sloping faces' mean gradient of s, weighted by their area in plan: a roof's pitch is its
@@ -360,6 +425,9 @@ export interface RoofFit extends Candidate {
   loss: number;
   /** The next best shape's score less this one's, where there was one. */
   gap?: number;
+  /** TASK-584: the part of `loss` that is a prior on the drawn roof (shape and crease costs),
+   * not the data's. */
+  prior?: number;
   medianResidualM: number;
   stepped: boolean;
 }
@@ -477,7 +545,7 @@ export function fitBuilding(
   const best = fits[0]!;
   const next = fits.find((f) => f.shape !== best.shape);
   // The gap is the data's: the shape costs choose between near ties, they do not settle them.
-  const prior = (f: RoofFit) => settings.shapeCost[f.shape] ?? 0;
+  const prior = (f: RoofFit) => f.prior ?? 0;
   if (next) best.gap = Math.max(0, next.loss - prior(next) - (best.loss - prior(best)));
   // TASK-583: parts, where OSM names no roof shape.
   if (!options.shape && settings.maxParts > 1) {
@@ -542,7 +610,9 @@ function fitShapes(
       loss:
         free.loss +
         settings.planeCost * ((planes[c.shape] ?? 1) - 1) +
-        (settings.shapeCost[c.shape] ?? 0),
+        (settings.shapeCost[c.shape] ?? 0) +
+        settings.creaseCost * c.extraCreases,
+      prior: (settings.shapeCost[c.shape] ?? 0) + settings.creaseCost * c.extraCreases,
       medianResidualM: residuals.sort((a, b) => a - b)[Math.floor((residuals.length - 1) / 2)]!,
       stepped: stepped(z, residuals),
     });
@@ -608,7 +678,7 @@ function splitParts(
     if (!fit) return undefined;
     // The data's loss weighs by the part's points; a shape's cost is a prior on each roof drawn,
     // in full whatever the part's size.
-    const prior = settings.shapeCost[fit.shape] ?? 0;
+    const prior = fit.prior ?? 0;
     return { lo, hi, idx, rings, fit, cost: ((fit.loss - prior) * idx.length) / N + prior };
   };
   /** The best cut of a region and what it saves. */

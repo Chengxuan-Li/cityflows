@@ -12,6 +12,7 @@ import {
   type Grid,
 } from '../../src/importers/lidar/classify';
 import {
+  extraCreasesOf,
   fitBuilding,
   hash01,
   plateau,
@@ -798,6 +799,28 @@ function runArea(area: Area) {
       buildings: owned.length,
       withParts: owned.filter((i) => (features[i] as ContextAreaFeature).parts?.length).length,
       unmapped,
+      // TASK-584: pitched roofs drawn with more creases than their shape's box form (the straight
+      // skeleton's fans on notched outlines), and those creases.
+      creases: (() => {
+        let roofs = 0,
+          extra = 0,
+          fans = 0;
+        for (const [i, f] of fits) {
+          if (!f.fit) continue;
+          const feature = features[i] as ContextAreaFeature;
+          const drawn = f.parts
+            ? f.parts.map((p) => ({ feature: { ...feature, rings: p.rings }, fit: p.fit }))
+            : [{ feature, fit: f.fit }];
+          for (const d of drawn) {
+            const n = extraCreasesOf(d.feature, d.fit);
+            if (n > 0) roofs++;
+            // Four or more: a fan of hips and stripes rather than an L's valleys.
+            if (n >= 4) fans++;
+            extra += n;
+          }
+        }
+        return { roofs, extra, fans };
+      })(),
       // TASK-583: buildings the fit splits, and their parts.
       split: [...fits.values()].filter((f) => f.parts).length,
       parts: [...fits.values()].reduce((n, f) => n + (f.parts?.length ?? 0), 0),
