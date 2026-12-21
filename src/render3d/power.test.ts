@@ -51,3 +51,41 @@ test('one wire mesh, an instance a wire; a wire under 1.2 px fades by the ratio'
   expect(wireAlpha(1.2)).toBe(1);
   expect(wireAlpha(0.3)).toBeCloseTo(0.25, 6);
 });
+
+test('a 380 kV line is a trunk line: every wire flagged to draw firmer from far', () => {
+  const power = buildPower(features, () => 0)!;
+  const wires = power.group.getObjectByName('power wires') as Mesh<InstancedBufferGeometry>;
+  const flags = wires.geometry.getAttribute('wk');
+  for (let i = 0; i < flags.count; i++) expect(flags.getW(i)).toBeGreaterThanOrEqual(16);
+});
+
+test("a yard's fence posts, phase posts and plinths show only near it", () => {
+  const square = [
+    { x: 0, y: 0 },
+    { x: 200, y: 0 },
+    { x: 200, y: 120 },
+    { x: 0, y: 120 },
+    { x: 0, y: 0 },
+  ];
+  const yard: ContextFeature = {
+    kind: 'area',
+    class: 'landuse',
+    sub: 'substation',
+    voltageKv: 380,
+    rings: [square],
+  };
+  const power = buildPower([yard], () => 0)!;
+  const part = (name: string) => power.group.getObjectByName(`power yard ${name}`) as InstancedMesh;
+  const [plinth, fence, steel] = ['plinth', 'fence', 'steel'].map(part);
+  const total = (m: InstancedMesh) => m.instanceMatrix.count;
+  power.setCamera(new Vector3(100, 150, 60));
+  expect(plinth!.count).toBe(total(plinth!));
+  expect(fence!.count).toBe(total(fence!));
+  power.setCamera(new Vector3(100, 600, 60));
+  expect(plinth!.count).toBe(0);
+  // The fence keeps its rail and the gantries stay; the posts go.
+  expect(fence!.count).toBeGreaterThan(0);
+  expect(fence!.count).toBeLessThan(total(fence!));
+  expect(steel!.count).toBeGreaterThan(0);
+  expect(steel!.count).toBeLessThan(total(steel!));
+});
