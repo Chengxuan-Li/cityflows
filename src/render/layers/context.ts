@@ -13,6 +13,7 @@ import {
   waterwayWidthM,
   type MapPalette,
 } from '../style';
+import { drawWaterwork, isWaterwork } from '../waterworks';
 
 export function drawContext(
   features: readonly ContextFeature[],
@@ -77,6 +78,7 @@ export function drawContext(
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
   for (const feature of contextDrawOrder(features)) {
+    if (isWaterwork(feature)) drawWaterwork(walls, feature, palette);
     if (!groundFeature(feature)) continue;
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;

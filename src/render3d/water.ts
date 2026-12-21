@@ -52,6 +52,7 @@ import {
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
 import type { Terrain } from './terrain';
+import { buildWaterworks } from './waterworks';
 
 /**
  * TASK-488: water lies below the land behind a bank inside the water polygon's edge, so roads,
@@ -592,7 +593,7 @@ export function buildWater(
       ),
     );
   const piers = areaEdges((f) => f.class === 'landuse' && f.sub === 'pier'),
-    beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier'),
+    beaches = areaEdges((f) => overWater(f) && f.sub !== 'pier' && f.sub !== 'dam'),
     harbours = areaEdges((f) => f.class === 'water' && HARBOUR.has(f.sub ?? '')),
     greens = areaEdges((f) => f.class === 'green');
   const canalLines = features.flatMap((f) =>
@@ -1134,6 +1135,9 @@ export function buildWater(
     stats.docks = docks.decks;
     stats.piles = docks.piles;
   }
+  // Weirs, dams and lock gates (waterworks.ts), on the drawn water's levels.
+  const works = buildWaterworks(features, (p) => waterLevelAt(levels, p.x, p.y), palette, terrain);
+  if (works) body.add(works.group);
   stats.triangles = (positions.length + surface.length) / 9;
   stats.buildMs = performance.now() - start;
   return {

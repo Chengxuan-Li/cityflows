@@ -1235,6 +1235,9 @@ export class Scene3D {
     put(this.water?.body, 'surroundings');
     put(this.water?.body.getObjectByName('water falls'), 'marking');
     put(this.water?.body.getObjectByName('docks'), 'deck');
+    put(this.water?.body.getObjectByName('waterworks'), 'deck');
+    put(this.water?.body.getObjectByName('works gates'), 'furniture');
+    put(this.water?.body.getObjectByName('works foam'), 'marking');
     put(this.buildings, 'building');
     put(this.styleExtras?.guessed?.group, 'building');
     put(this.allotments?.sheds, 'furniture');

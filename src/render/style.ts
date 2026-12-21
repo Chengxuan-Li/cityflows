@@ -550,11 +550,13 @@ export function waterwayWidthM(feature: { widthM?: number; sub?: string }): numb
 }
 
 /** TASK-488: piers, beaches and the like (land-cover.ts) are drawn over the water they reach
- * into. */
+ * into; so is a dam mapped as an area. */
 export const overWater = (feature: { kind: string; class: string; sub?: string }) =>
   feature.kind === 'area' &&
   feature.class === 'landuse' &&
-  (feature.sub === 'pier' || !!landCoverTypes[feature.sub ?? '']?.overWater);
+  (feature.sub === 'pier' ||
+    feature.sub === 'dam' ||
+    !!landCoverTypes[feature.sub ?? '']?.overWater);
 
 /** The order the flat ground draws its layers in, later over earlier: built land use, land cover
  * (its broad kinds, then the details drawn over them: land-cover.ts `layer`), water, what lies over
