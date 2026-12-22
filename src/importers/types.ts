@@ -17,6 +17,10 @@ export interface ImportOptions {
   /** OSM only, the builders' bulk path (Stage 1, 2026-12-21): the local frame's origin in place of
    * the box's centre, so that every shard of a region shares one frame. Absent: the centre. */
   origin?: { lon: number; lat: number };
+  /** OSM only, the builders' bulk path (Stage 1): a polygon import keeps the road network's
+   * pieces apart from its largest (a shard's, joined through its neighbours: the Ried east of the
+   * Rhine where no bridge lies in the shard). Absent: only the largest stays (TASK-198). */
+  keepPieces?: boolean;
   /** OSM only (TASK-523): a ring of [longitude, latitude]; building footprints and land use give
    * residents and jobs only inside it, and are drawn but house nobody outside it. Absent: all. */
   demandArea?: [number, number][];

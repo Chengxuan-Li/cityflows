@@ -326,7 +326,7 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   const removedWays = new Set<number>();
   const trimmedNodes = new Set<Node>();
   if (bounds.ring) {
-    const pruned = new Set(prunePolygonCuts(city, roads));
+    const pruned = new Set(prunePolygonCuts(city, roads, options.keepPieces));
     if (pruned.size) {
       // In place without spreading: a region's roads pass the call stack's argument limit.
       let kept = 0;

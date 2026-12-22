@@ -13,6 +13,7 @@ import {
 } from '../src/geo/polyline';
 import type { Vec2 } from '../src/geo/vec2';
 import { importOsm } from '../src/importers/osm';
+import { fetchTerrainFrom } from '../src/importers/terrain-sources';
 import { defaultScenario } from '../src/fixtures/scenarios';
 import { compileWithoutWalk } from '../src/network';
 import { openProject } from '../src/project/open';
@@ -22,6 +23,7 @@ import { globalGrid, tileAt, type TileKey } from '../src/tiled/grid';
 import { LUEBECK_REGION_PERSONS_PER_RESIDENT } from './bundled-cities';
 import { showcase } from './freiburg';
 import { DROPPED_WAYS, osmium, queryExpressions } from './osm-pbf';
+import { localTerrainFiles, terrainDataRoot } from './terrain-files';
 import {
   A2_ORIGIN,
   A2_SHARDS,
@@ -31,6 +33,7 @@ import {
   parseUnit,
   ringOf,
   square,
+  type LonLatBox,
   squareRing,
   tileBox,
   unitName,
@@ -80,12 +83,34 @@ const paths = (out: string, unit: string) => ({
 });
 
 /** The units of a run: the shards, the split ones as their z11 children. */
+/** Whether a lon/lat box meets Rhineland-Palatinate (its outline among the terrain inputs), on a
+ * lattice of about 500 m: such a unit waits for the state's DGM1 download. */
+function meetsRlp([w, s, e, n]: LonLatBox) {
+  const states = JSON.parse(
+    readFileSync(`${terrainDataRoot()}/osm/states-261215.geojson`, 'utf8'),
+  ) as {
+    features: { properties: { name?: string }; geometry: { coordinates: number[][][][] } }[];
+  };
+  const rlp = states.features.find((f) => f.properties.name === 'Rheinland-Pfalz')!;
+  const rings = rlp.geometry.coordinates.map((polygon) =>
+    polygon[0]!.map(([x, y]) => ({ x: x!, y: y! })),
+  );
+  for (let lon = w; lon <= e; lon += 0.007)
+    for (let lat = s; lat <= n; lat += 0.0045)
+      if (rings.some((ring) => pointInPolygon({ x: lon, y: lat }, ring))) return true;
+  return false;
+}
+
 function units(): TileKey[] {
   const listed = option('units')?.split(',').map(parseUnit);
   const split = new Set(option('z11')?.split(',') ?? []);
-  return (listed ?? A2_SHARDS).flatMap((s) =>
+  const all = (listed ?? A2_SHARDS).flatMap((s) =>
     s.z === 10 && split.has(`${s.x}-${s.y}`) ? children(s) : [s],
   );
+  const rlp = args.includes('--without-rlp') ? false : args.includes('--only-rlp') ? true : null;
+  return rlp === null
+    ? all
+    : all.filter((u) => meetsRlp(grow(tileBox(u), Number(option('margin') ?? 1000))) === rlp);
 }
 
 type Square = ReturnType<typeof square>;
@@ -381,6 +406,7 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
       polygon: ringOf(outer),
       origin: A2_ORIGIN,
       bulk: true,
+      keepPieces: true,
       terrain: false,
       busStops: true,
       demandArea: squareRing(frame, unit),
@@ -397,6 +423,14 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
   city.geo!.surroundings = 'plain';
   city.geo!.source.snapshotDate = SNAPSHOT.slice(0, 10);
   const sq = square(city.geo!, unit);
+  // The ground (2026-12-21): Hesse's and Rhineland-Palatinate's DGM1 read from the downloads, each
+  // cell from the state it lies in, GLO-30 in the gaps (src/importers/terrain-local.ts), on the
+  // frame's 10 m lattice over the import's box, so neighbours' grids share their cells.
+  if (args.includes('--terrain')) {
+    const local = localTerrainFiles();
+    city.terrain = await fetchTerrainFrom('dgm1-local', city.geo!, { files: local.files });
+    note('terrain');
+  }
   // The query's extract has no route relations: no mapped bus routes, as for the app's imports.
   const project = showcase(city, name, '', undefined, LUEBECK_REGION_PERSONS_PER_RESIDENT);
   note('showcase');
@@ -495,7 +529,7 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
     areaKm2: Math.round(km2(sq) * 10) / 10,
     cellKm2: km2({ minX: 0, minY: 0, maxX: cells.tileM, maxY: cells.tileM }),
     snapshot: SNAPSHOT.slice(0, 10),
-    terrain: 'flat (no DGM1 source yet)',
+    terrain: city.terrain?.source ?? 'flat',
     extract: { bytes: statSync(p.osm).size, chars: xmlChars },
     times: { ...times, total: Math.round(total * 10) / 10 },
     heapGB: heap,
@@ -652,6 +686,7 @@ async function runPool(jobs: Job[]) {
             console.info(`skip ${job.name}, claimed`);
             continue;
           }
+          mkdirSync(job.claim.slice(0, job.claim.lastIndexOf('/')), { recursive: true });
           writeFileSync(job.claim, String(process.pid));
         }
         running++;

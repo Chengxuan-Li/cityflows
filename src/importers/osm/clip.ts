@@ -321,9 +321,10 @@ export const entryClasses: ReadonlySet<RoadClass> = new Set([
  * TASK-198: a polygon import keeps a road cut by the ring only where it is an entry (tertiary
  * class or above, or a link). A minor road cut by the ring is removed back to the junction it
  * leaves, and what the cut leaves apart from the largest connected network is dropped, so the
- * cut adds no dead end and no disconnected fragment. Returns the roads removed.
+ * cut adds no dead end and no disconnected fragment. Returns the roads removed. Stage 1: with
+ * keepPieces (a region's unit, whose pieces may join through its neighbours) the pieces stay.
  */
-export function prunePolygonCuts(city: City, roads: OsmRoad[]): OsmRoad[] {
+export function prunePolygonCuts(city: City, roads: OsmRoad[], keepPieces = false): OsmRoad[] {
   const incident = new Map<string, Set<OsmRoad>>();
   for (const road of roads)
     for (const id of [road.road.from, road.road.to]) {
@@ -355,7 +356,7 @@ export function prunePolygonCuts(city: City, roads: OsmRoad[]): OsmRoad[] {
   }
   const seen = new Set<string>();
   const components: OsmRoad[][] = [];
-  for (const start of roads) {
+  for (const start of keepPieces ? [] : roads) {
     if (removed.has(start) || seen.has(start.road.from)) continue;
     const members = new Set<OsmRoad>();
     const queue = [start.road.from];
