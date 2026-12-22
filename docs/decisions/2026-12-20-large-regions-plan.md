@@ -279,20 +279,69 @@ work under its 100 GB. By stage: parse 77 s, geometry 692 s, signals and compile
 1,374 s, walk 374 s, strips and exits 1,613 s, rail, tram and portals 1,702 s, airport and car
 parks 835 s, final compile 1,479 s. Several stages grow faster than the area: geometry took 5.1 s
 on a z12 piece of it (69 km² imported) and 692 s on the z10 (10.6 times the area, 135 times the
-time); restrictions 0.5 s against 65 s. Its four z11 children together: about 2.4 CPU-hours, each
-at 5 to 13 GB (see the table below).
+time); restrictions 0.5 s against 65 s. Its four z11 children together: 7,298 s, each at 5.4 to
+14.5 GB (below).
 
 **The split decision** (the plan's rule, from the measurement): a shard whose query extract with
 its margin is over 120 MB is split into its four z11 children; the others stay whole. Twelve split
 (536/346, 537/346, 535/347, 536/347, 537/347, 536/348, 535/346, 534/347, 535/348, 538/346,
 537/345, 536/345), seven whole (534/348, 537/348, 533/346, 538/345, 534/346, 535/345, 533/347):
-55 units. A whole z10 of 100 MB takes 10 to 20 minutes at about 8 GB; a z10 of 381 MB would take
+55 units. A whole z10 of 61 to 107 MB takes 9 to 18 minutes at 6 to 8 GB; a z10 of 381 MB would take
 some 4 to 6 hours at 55 GB or more and is beyond V8's 512 MiB string for the denser shards of
 Germany (the extract is read as one string).
 
-A2_IMPORT_TABLE
+**All 55 units** (the server shared with other agents; 9.7 CPU-hours of import in all, the
+terrain pass about a minute a unit more; peak resident 14.5 GB, central Frankfurt's z11 1073/693):
 
-A2_SEAMS
+| | Units | Extract a unit | Time a unit | Peak a unit | Archive (with margins) |
+|---|---|---|---|---|---|
+| Whole z10 | 7 | 61 to 107 MB | 545 to 1,059 s (median 788) | 6.3 to 8.1 GB | 380 MB, 4,415 km² owned |
+| z11 | 48 | 20 to 191 MB | 78 to 3,739 s (median 454) | 1.8 to 14.5 GB | 1,123 MB, 7,574 km² owned |
+| All | 55 | | 34,768 s | 14.5 GB | 1,503 MB, 11,989 km² owned |
+
+536/346's four children took 7,298 s together (5.4 to 14.5 GB each) against the whole shard's 9,579
+s for the import step alone. Owned in all: 836,297 roads, 2,063,293 buildings, 88,981 places,
+16.9 million residents as the import counts them (untagged buildings as homes of four storeys:
+about three times the real figure, as in Lübeck), 3.6 million jobs.
+
+**The archive's MB per km² by land type** (project format, gzipped; each 2 km cell a unit owns
+classed by its ground: buildings' share of its area, else the land cover under a 50 m lattice of
+points; a cell carries its tile, its share of the core by the JSON of the roads, nodes, places and
+car parks in it, and the population by its residents; terrain and the core's other members are
+not counted here, so the sum, about 1,100 MB, is below the archives' 1,503 MB, which also carry
+the margins):
+
+| Land type | Cells | km² | MB/km² |
+|---|---|---|---|
+| City centre (buildings 20 % or more) | 24 | 96 | 0.51 |
+| Urban (8 to 20 %) | 258 | 1,036 | 0.30 |
+| Suburb or village (2 to 8 %) | 871 | 3,496 | 0.13 |
+| Farmland | 727 | 2,924 | 0.039 |
+| Forest | 1,120 | 4,484 | 0.031 |
+| Open | 123 | 490 | 0.051 |
+
+These are the import's archives (what the tile builders read), not the tiles: the gallery's tile
+budgets were 1.3 to 8.5 MB/km².
+
+**Seams** (`a2-import.ts seams`, 102 neighbouring pairs, roads and places within 400 m of each
+shared edge): 85,592 roads seen by both sides, 85,519 byte-identical, 4 more than 1 m apart (at
+most 2 m); 348 roads one unit sees as its neighbour's and the neighbour lacks (a street split for
+a car park's entrance in one import and not the other, or a minor way pruned at the other's margin
+cut); no place owned by both units, no resident or job in a margin. 4,580 of 4,889 edge nodes
+match pairwise (between a z10 and a z11 unit the pairing is approximate); in the joined place
+4,595 of 4,607 have roads of both units.
+
+**The joined place** (`a2-import.ts join`, for the traffic build only; the geometry builds read the
+units): every unit's owned entities with global ids (unit index x 10^7 plus its own), references to
+a neighbour's entities pointed at the neighbour's copy by OSM key and position, a node the owner
+lacks kept from the referring unit, road ends moved onto a neighbour's node where its copy sat a
+fraction of a millimetre off (6), invalid references dropped (2 turn rules, 3 place and 4 car park
+connectors, 2 car parks, a connector beyond a neighbour's compiled lane). 389,061 nodes, 847,696
+roads, 89,525 places, 611,137 car parks, 13,634 junction groups, 2.9 million context features;
+no walk graph, rail, transit or airside (they stay in the units). Its records are too large for
+one core string (V8's 512 MiB), so `manifest.shards.parts` holds them in members of 50,000 entries,
+read back by `openProject` before the tiles. Its compile (no walk graph) takes about 50 minutes on
+one thread.
 
 **Fixes found on the way** (each with unchanged results elsewhere): `compileWalkSteps` and the
 polygon prune spread a region's links and roads into one call (a call-stack overflow on central
