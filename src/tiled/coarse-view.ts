@@ -39,6 +39,9 @@ const REFINE = 2.5;
 const BUDGET_BYTES = 120e6;
 const IN_FLIGHT = 4;
 const ROAD_LIFT_M = 0.4;
+/** The raster's flat colours against the detailed ground's (its texture, trees and shade): darker
+ * and warmer, measured where the two meet (pictures of Lübeck from 10 km). */
+const SHADE = [0.84, 0.86, 0.7] as const;
 
 interface Loaded {
   tile: CoarseTile;
@@ -94,9 +97,9 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
         const i = 4 * (cr * CELLS + cc);
         if (!tile.colours[i + 3]) continue;
         colour.setRGB(
-          tile.colours[i]! / 255,
-          tile.colours[i + 1]! / 255,
-          tile.colours[i + 2]! / 255,
+          (tile.colours[i]! / 255) * SHADE[0],
+          (tile.colours[i + 1]! / 255) * SHADE[1],
+          (tile.colours[i + 2]! / 255) * SHADE[2],
           SRGBColorSpace,
         );
         red += colour.r;
@@ -122,8 +125,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     g.computeVertexNormals();
     const mesh = new Mesh(g, materials.ground);
     mesh.name = 'coarse ground';
-    mesh.receiveShadow = true;
-    mesh.userData.styleRole = 'surroundings' satisfies StyleRole;
+    // Not 'surroundings': the drawn style shades those by its own ground and grass colours, not the\n    // land cover's (the detailed ground's material draws them itself).\n    mesh.userData.styleRole = 'other' satisfies StyleRole;
     root.add(mesh);
     bytes += positions.byteLength * 3 + index.length * 4;
   }
@@ -147,7 +149,6 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     }
     mesh.instanceColor = new InstancedBufferAttribute(tint, 3);
     mesh.name = 'coarse buildings';
-    mesh.castShadow = mesh.receiveShadow = true;
     // Not 'building': the drawn style's building shader reads attributes a box has not.
     mesh.userData.styleRole = 'other' satisfies StyleRole;
     mesh.computeBoundingSphere();
@@ -205,11 +206,11 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     );
     const mesh = new Mesh(g, materials.road);
     mesh.name = 'coarse roads';
-    mesh.receiveShadow = true;
     mesh.userData.styleRole = 'road' satisfies StyleRole;
     root.add(mesh);
     bytes += out.length * 8;
   }
+  // Seen from far: no shadows (the shadow map covers the camera's target only, and drew its square).
   for (const o of root.children) o.raycast = () => {};
   return { root, bytes };
 }
@@ -246,6 +247,10 @@ export function createCoarseView(options: {
   prepare: (objects: Object3D[]) => Promise<unknown>;
 }): CoarseView {
   const { scene } = options;
+  // `&coarse=off`: the detailed levels everywhere (as without coarse tiles), to compare.
+  const off =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('coarse') === 'off';
   const materials = makeMaterials();
   let source: TileSource | null = null;
   void options.sourceReady.then((s) => (source = s));
@@ -294,12 +299,12 @@ export function createCoarseView(options: {
 
   return {
     get active() {
-      return !!source && source.coarseKeys().size > 0;
+      return !off && !!source && source.coarseKeys().size > 0;
     },
     frame(camera) {
       const grid = options.grid();
       const known = source?.coarseKeys();
-      if (!grid || !known?.size) return;
+      if (off || !grid || !known?.size) return;
       const distance = (z: number, x: number, y: number) => {
         const s = tileSquare(grid, z, x, y);
         const dx = Math.max(s.minX - camera.x, 0, camera.x - s.maxX),

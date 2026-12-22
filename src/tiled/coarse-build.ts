@@ -2,6 +2,7 @@ import Flatbush from 'flatbush';
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import { buildingHeightM } from '../render/building-height';
+import { landCoverOf } from '../render/land-cover';
 import { areaColour, contextDrawOrder, waterwayWidthM, type MapPalette } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { buildingColour } from '../render3d/context';
@@ -103,7 +104,12 @@ export function coarsePlace(
     )
     .map((feature) => ({
       feature,
-      colour: feature.kind === 'area' ? areaColour(feature, palette, true) : palette.context.water,
+      // A land cover's in the model city's colour (the drawn style's; the detailed ground gets its
+      // fields' colours from the cover's texture), else the ground's colour of the area.
+      colour:
+        feature.kind === 'area'
+          ? (landCoverOf(feature)?.type.model ?? areaColour(feature, palette, true))
+          : palette.context.water,
     }));
   let index: Flatbush | null = null;
   if (ground.length) {

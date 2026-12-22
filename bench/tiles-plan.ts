@@ -7,6 +7,7 @@ import {
   BLOCK_ZOOM,
   NEAR_ZOOM,
   parseKey,
+  SPLIT_ZOOM,
   shardsOf,
   sizeAt,
   tileRange,
@@ -77,13 +78,24 @@ export function placeKeys(
 }
 
 /** The global grid of a place, its z16 range and its shards, and those the build asks for
- * (`--shards z/x/y,...`, all by default). */
+ * (`--shards z/x/y,...`, all by default). A z11 shard asked for splits its z10 parent whatever
+ * the place's density: a shard import (one unit of a region, its square and a margin) is built
+ * as the unit the region's import split it into. */
 export function globalPlan(info: PlaceInfo, option: Option) {
   const grid = globalGrid(info.geo);
   const range = tileRange(grid, NEAR_ZOOM, info.box);
   const over = Number(option('split-over') ?? SPLIT_OVER);
-  const shards = shardsOf(range, (s) => (info.density[`${s.x}/${s.y}`] ?? 0) > over);
   const asked = option('shards')?.split(',');
+  const split = new Set(
+    (asked ?? [])
+      .map(parseKey)
+      .filter((t) => t.z === SPLIT_ZOOM)
+      .map((t) => `${t.x >> 1}/${t.y >> 1}`),
+  );
+  const shards = shardsOf(
+    range,
+    (s) => split.has(`${s.x}/${s.y}`) || (info.density[`${s.x}/${s.y}`] ?? 0) > over,
+  );
   const chosen = asked ? shards.filter((s) => asked.includes(keyOf(s))) : shards;
   if (asked)
     for (const a of asked)

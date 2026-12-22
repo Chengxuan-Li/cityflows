@@ -41,7 +41,7 @@ import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } fro
 // --global: the map tiles on the global grid's z14 tiles (src/tiled/grid.ts), keyed by their global
 // x and y, so the map tiles of regions built apart line up (the page reads either from the manifest).
 // --workers (large regions, Stage 1): the cells' detail packages written by n worker processes
-// (fewer while the machine has under 24 GB free past 6 GB each), each opening the place once and
+// (fewer while the machine has under 24 GB free past --worker-gb (6) GB each), each opening the place once and
 // taking batches of cells (default 8) from one queue; they read the run's signal timing from a
 // file. The files are those of a run in one process.
 
@@ -211,7 +211,7 @@ async function main() {
     }
   // The cells' packages: here, or on a pool of workers that open the place themselves.
   const asked = Number(option('workers') ?? 0);
-  const workers = asked ? workersFor(asked, 6) : 0;
+  const workers = asked ? workersFor(asked, Number(option('worker-gb') ?? 6)) : 0;
   const timingPath = `${outDir}/.signal-timing.json`;
   if (workers) writeFileSync(timingPath, JSON.stringify(engine.signalTiming()));
   const keys = Array.from({ length: layout.cellCount }, (_, c) => ({ i: c, j: 0, key: String(c) }));

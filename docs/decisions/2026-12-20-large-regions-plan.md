@@ -106,10 +106,22 @@ Choices where the plan left one open, each the simplest that serves A2 and then 
   import track's choice): its scale is about 1 % off at A2's north and south edges, fine for the
   pilot. **Open for Germany** (47 to 55 N, about 8 % at the ends): several frames (one a region,
   the view placing each) or a correction; to be decided before Germany.
-- **Levels used now:** the near tiles (3D near and every near layer) on L0 (z16); the far layer and
-  the ground-grid layers on L1 (z14, four by four L0 tiles, as the 2 km tiles were four by four
-  500 m tiles). L2 to L4 are defined but nothing is built there yet: coarser stand-ins and the
-  join's parent tiles over seams come with the pilot.
+- **Levels used now:** the near content (3D near and every near layer) is built and shipped in
+  blocks of two by two L0 tiles, z15 tiles (721 m at Lübeck, 784 m at Frankfurt): with one z16
+  tile a request and a set of draw calls the page was slower than phase D's 500 m tiles (frames 39
+  to 56 ms against 37, settling up to 82 s against 34, draw calls up to 45 % more). The far layer
+  and the ground-grid layers are on L1 (z14, two by two blocks). L0 (z16) stays the grid's unit
+  for ranges and shards.
+- **Coarse levels** (`src/tiled/coarse.ts`): L2 (z12), L3 (z10) and L4 (z8) stand-ins for views
+  from high up. A coarse tile holds the ground as a 64 by 64 raster (corner heights and each
+  cell's land cover colour, water included), the buildings as boxes along their footprints' long
+  axes, and the major roads as lines (L2: motorway to secondary; L3: to primary; L4: motorway and
+  trunk; buildings of at least 150, 2,500 and 25,000 m² or 20, 40 and 80 m tall). L2 tiles are
+  built from the place and shipped in the packs; the join makes each L3 tile from its sixteen L2
+  tiles and each L4 tile from its L3 tiles (the raster taken down four times, the rest thinned),
+  one archive in the release. The page picks the level by a quad tree from the camera: a tile
+  splits while the camera is within 2.5 times its side of it, and an L2 tile so near gives way to
+  the detailed levels, whose far and ground tiles then show only there.
 - **Shards:** z10 tiles; one whose things (roads, nodes and context features, each counted in the
   shard of its middle) pass 1.5 million splits into its four z11 children (`--split-over`; the
   pilot measures Frankfurt's centre against it). A tile belongs to the shard that holds it; a
@@ -146,8 +158,19 @@ Choices where the plan left one open, each the simplest that serves A2 and then 
   their own, so a tile is the same bytes either way (`tests/tiled/tiled-terrain.test.ts`).
 - **Pools** (continuous batching, one queue, each worker opening the place once): the 3D tiles and
   the far layer, the layers, and the traffic build's cell packages; at most the workers asked,
-  fewer while the machine has under 24 GB free past 12 GB a worker. Not pooled: the region
-  import (A2 imports by shard, in parallel, on its own track).
+  fewer while the machine has under 24 GB free past 6 GB a worker (`--worker-gb`; a worker with
+  Lübeck's region open holds about 3 GB). Not pooled: the region import (A2 imports by unit, in
+  parallel, on its own track).
+- **Traffic map tiles:** `bench/tiles-build.ts --global` lays them on the global grid's z14
+  tiles, keyed by their global x and y, so regions built apart line up; the page reads either
+  layout from the traffic's manifest. The release's traffic is copied as built.
+- **A region imported by unit** (A2: 55 units, 12 z10 shards split into z11 children and 7 whole,
+  each its square and a 1 km margin in the one frame): each unit is its own place and input,
+  built for its own shard alone (`--project <unit> --global --shards <its key>`; a z11 key splits
+  its parent whatever the unit's density) and packed as that shard. `bench/tiles-units.ts` runs
+  the units, one process a unit and step, several units at once while memory allows; the join
+  (`bench/tiles-pack.ts --release-only`) then makes the coarse L3 and L4 and the release with the
+  traffic. A unit built so gives the same tiles as the whole place's build (a Lübeck shard).
 
 **Lübeck on the global grid** (results in `2026-12-20-tiled-region.md`, "Large regions, Stage
 1"): 4 shards, 62 archives, 377 MB of tiles against the place grid's 362 MB (+4 %); the 3D tiles
