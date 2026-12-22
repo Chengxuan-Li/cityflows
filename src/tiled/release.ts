@@ -132,6 +132,8 @@ export interface TileSource {
   readonly lazy: boolean;
   /** A release's global grid in its frame (none for a place's folder). */
   readonly grid: GlobalGrid | null;
+  /** Whether it has traffic (a place's folder always has; a release may not). */
+  readonly traffic: boolean;
   /** Packs open, and wanted or opening. */
   stats(): {
     packs: number;
@@ -180,6 +182,7 @@ function folderSource(base: string): TileSource {
     },
     lazy: false,
     grid: null,
+    traffic: true,
     stats: () => ({ packs: 0, open: 0, opening: 0, archives: 0, error: null }),
   };
 }
@@ -430,6 +433,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     },
     lazy: true,
     grid,
+    traffic: !!release.join.traffic,
     stats: () => ({
       packs: packs.length,
       open: packs.filter((p) => p.state.detail === 'open').length,

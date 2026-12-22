@@ -177,7 +177,7 @@ export function TiledPage({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <strong style={{ fontSize: 15, fontVariantNumeric: 'tabular-nums' }}>
-            {s?.timeS != null ? clock(s.timeS) : 'Loading'}
+            {s?.timeS != null ? clock(s.timeS) : s?.traffic === false ? 'No traffic' : 'Loading'}
           </strong>
           <button
             type="button"
