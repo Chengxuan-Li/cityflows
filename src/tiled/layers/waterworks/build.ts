@@ -1,11 +1,12 @@
 import Flatbush from 'flatbush';
 import type { BufferGeometry, Material, Mesh } from 'three';
 import type { Vec2 } from '../../../geo/vec2';
-import { terrainWater, waterLevelAt, waterLevels, type WaterLevel } from '../../../render3d/water';
+import { waterLevelAt, waterLevels } from '../../../render3d/water';
 import { barriersOf, closedWeir } from '../../../render3d/water-barriers';
 import { buildWaterworks } from '../../../render3d/waterworks';
 import type { ContextFeature } from '../../../schema';
 import { openedTerrain } from '../ground/build';
+import { prepareAreaWater, terrainWaterLevels } from '../water/build';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { WATERWORKS, WORKS_MESHES, type WorksMesh } from './tile';
 
@@ -14,9 +15,10 @@ import { WATERWORKS, WORKS_MESHES, type WorksMesh } from './tile';
  * step in the water at a weir) on the near grid. Each barrier (its pieces joined over the whole
  * place, `barriersOf`), closed weir outline and (on flat ground) dam area belongs to the tile
  * holding the middle of its box and is built there whole, even where it runs on past the tile's
- * edge, on the whole place's water levels: on terrain the water model's (water.ts
- * `terrainWater`: each side of a barrier its own level, `levelAt`), on flat ground each body's
- * one level (`waterLevels`); with the waterways across it, which say which way it falls where
+ * edge, on the whole place's water levels: on terrain the water layers' (water.ts
+ * `terrainWater`: each side of a barrier its own level, `levelAt`; on the global grid the
+ * shard's, water/build.ts `prepareAreaWater`), on flat ground each body's one level
+ * (`waterLevels`); with the waterways across it, which say which way it falls where
  * both sides are one level. So the water data a barrier reads, its levels up and downstream and
  * its waterway, crosses the tiles' edges with it.
  *
@@ -102,24 +104,14 @@ function worksOf(ctx: LayerBuildContext): Works | null {
       }
       waterwayIndex.finish();
     }
-    // The drawn water's levels (water.ts `buildWater`'s `levels`, which it gives the waterworks).
-    let levels: WaterLevel[];
-    if (onTerrain) {
-      const model = terrainWater(features, openedTerrain(ctx));
-      levels = model.bodies.map((body, b) => ({
-        ...body.box,
-        y: body.level,
-        widthM: body.widthM,
-        ring: body.outer,
-        holes: body.holes,
-        levelAt: (x: number, y: number) => model.at(b, { x, y }).level,
-      }));
-    } else levels = waterLevels(features);
+    // The drawn water's levels (water.ts `buildWater`'s `levels`, which it gives the waterworks):
+    // on terrain the water layers' (on the global grid, the area's prepared last).
+    const levels = onTerrain ? null : waterLevels(features);
     works = {
       byTile,
       waterways,
       waterwayIndex,
-      levelAt: (p) => waterLevelAt(levels, p.x, p.y),
+      levelAt: (p) => waterLevelAt(levels ?? terrainWaterLevels(ctx), p.x, p.y),
     };
   }
   places.set(ctx, works);
@@ -162,6 +154,8 @@ export function waterworksTile(ctx: LayerBuildContext, i: number, j: number) {
 export const waterworksBuilder: LayerBuilder = {
   name: WATERWORKS,
   grid: 'near',
+  // On the global grid, the area's water (its levels) first.
+  prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),
   tile(ctx, i, j): LayerTileContent | null {
     const meshes = waterworksTile(ctx, i, j);
     return meshes && { meshes: meshes as Record<string, BufferGeometry> };

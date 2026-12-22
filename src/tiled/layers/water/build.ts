@@ -21,7 +21,8 @@ import {
   waterLevels,
   type WaterLevel,
 } from '../../../render3d/water';
-import type { Road, WalkLink } from '../../../schema';
+import { overWater, waterwayWidthM } from '../../../render/style';
+import type { ContextFeature, Road, WalkLink } from '../../../schema';
 import { openedTerrain } from '../ground/build';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { TriangleCut, type SoupAttributes, type Square } from './cut';
@@ -358,43 +359,159 @@ function soupOf(geometry: BufferGeometry, names: string[], count?: number): Soup
  * made once and cut by tile (cut.ts `TriangleCut`, walls and falls upright included), so the
  * tiles meet the whole on the same points. The waterworks and docks the body carries are left
  * out: the `waterworks` layer draws the former, and the near water on flat ground has no docks
- * either.
+ * either. On the global grid, the area's (`prepareAreaWater`).
  */
 function terrainPlace(ctx: LayerBuildContext): TerrainPlace {
-  let place = terrainPlaces.get(ctx);
-  if (!place) {
-    const water = finish(
-      buildWaterSteps(
-        ctx.source.roads ?? {},
-        ctx.source.context?.features ?? [],
-        ctx.palette,
-        Object.values(ctx.source.walk?.links ?? {}),
-        openedTerrain(ctx),
-      ),
-    );
-    const body = water.body.geometry;
-    const falls = water.body.getObjectByName('water falls') as Mesh | undefined;
-    const wet = water.surface.children[0] as Mesh | undefined;
-    const rings = water.rings.map((r) => [...r]);
-    place = {
-      banks: new TriangleCut(soupOf(body, ['position', 'normal', 'color'], water.wallVertices)),
-      surface: new TriangleCut(soupOf(water.surface.geometry, ['position', 'flow', 'fetch'])),
-      falls: falls
-        ? new TriangleCut(soupOf(falls.geometry, ['position', 'normal', 'color']))
-        : null,
-      wet: wet?.geometry.getAttribute('position')?.count
-        ? new TriangleCut(soupOf(wet.geometry, ['position', 'normal']))
-        : null,
-      levels: water.levels,
-      levelsNear: boxIndex(water.levels, (l) => [l.minX, l.minY, l.maxX, l.maxY]),
-      rings,
-      ringsNear: boxIndex(rings, lineBox),
-    };
-    water.body.traverse((o) => (o as Mesh).geometry?.dispose());
-    terrainPlaces.set(ctx, place);
+  if (ctx.byArea) {
+    const area = areaPlaces.get(ctx)?.at(-1);
+    if (!area) throw new Error('water on terrain: no area prepared');
+    return area.place;
   }
+  let place = terrainPlaces.get(ctx);
+  if (!place) terrainPlaces.set(ctx, (place = makeTerrainPlace(ctx)));
   return place;
 }
+
+/**
+ * Large regions, Stage 1: on the global grid the water on terrain is made for each shard
+ * (`prepareArea`), not for the whole place: from the water networks that come within
+ * `WATER_MARGIN_M` of its square, whole, and the other context features, roads and walks whose
+ * box comes that near (what the banks, beaches, piers and bank colours there look at). A body's
+ * mean width sets its depth and the size of its surface's grid cells, and a course's level is the
+ * running lowest of the ground along it from its source, starting no higher than the courses that
+ * flow into it (water.ts `modelWater`): so every water area, waterway, dam, weir, lock gate and
+ * area over the water joined to one near the square (their boxes touching, `waterNetworks`) comes
+ * too, and the bodies, levels and surfaces there are the whole place's. A network as large as the
+ * Rhine and Main's is then made for each shard it reaches. The tiles' triangles are sorted
+ * (`canonical`): made from another set of bodies, they come in another order.
+ */
+export const WATER_MARGIN_M = 1500;
+
+/** What the water's outline and model read (water.ts `waterOutline`, `modelWater`). */
+const watery = (f: ContextFeature) =>
+  (f.kind === 'area' && f.class === 'water') ||
+  (f.kind === 'line' &&
+    (f.class === 'waterway' ||
+      f.class === 'dam' ||
+      f.class === 'weir' ||
+      f.class === 'lock_gate')) ||
+  overWater(f);
+
+const featureBox = (f: ContextFeature) =>
+  lineBox(f.kind === 'area' ? f.rings[0]! : f.kind === 'line' ? f.line : [f.pos]);
+
+const networks = new WeakMap<LayerBuildContext, Int32Array>();
+/** Each context feature's water network (the least index of the water features whose boxes,
+ * grown by a waterway's half width and a metre, join it to them), -1 for the others. */
+function waterNetworks(ctx: LayerBuildContext): Int32Array {
+  let network = networks.get(ctx);
+  if (network) return network;
+  const features = ctx.source.context?.features ?? [];
+  network = new Int32Array(features.length).fill(-1);
+  const water = features.flatMap((f, i) => (watery(f) ? [i] : []));
+  if (water.length) {
+    const grow = (f: ContextFeature) =>
+      (f.kind === 'line' && f.class === 'waterway' ? waterwayWidthM(f) / 2 : 0) + 1;
+    const index = new Flatbush(water.length);
+    for (const i of water) {
+      const f = features[i]!;
+      const [x0, y0, x1, y1] = featureBox(f);
+      const g = grow(f);
+      index.add(x0 - g, y0 - g, x1 + g, y1 + g);
+    }
+    index.finish();
+    const root = water.map((_, k) => k);
+    const find = (k: number): number => (root[k] === k ? k : (root[k] = find(root[k]!)));
+    water.forEach((i, k) => {
+      const f = features[i]!;
+      const [x0, y0, x1, y1] = featureBox(f);
+      const g = grow(f);
+      for (const n of index.search(x0 - g, y0 - g, x1 + g, y1 + g)) {
+        const [a, b] = [find(k), find(n)];
+        if (a !== b) root[Math.max(a, b)] = Math.min(a, b);
+      }
+    });
+    water.forEach((i, k) => (network![i] = water[find(k)]!));
+  }
+  networks.set(ctx, network);
+  return network;
+}
+/** The areas' water made in a worker, the last two (a worker's next batch may be another
+ * layer's of the same shard, or the next shard's). */
+const areaPlaces = new WeakMap<LayerBuildContext, { key: string; place: TerrainPlace }[]>();
+
+/** Makes (or keeps) the water on terrain of `area` for the tiles that follow. */
+export function prepareAreaWater(
+  ctx: LayerBuildContext,
+  area: { minX: number; minY: number; maxX: number; maxY: number },
+  marginM = WATER_MARGIN_M,
+) {
+  const key = `${area.minX},${area.minY},${area.maxX},${area.maxY},${marginM}`;
+  let list = areaPlaces.get(ctx);
+  if (!list) areaPlaces.set(ctx, (list = []));
+  const at = list.findIndex((a) => a.key === key);
+  if (at >= 0) {
+    list.push(...list.splice(at, 1));
+    return;
+  }
+  const box = {
+    minX: area.minX - marginM,
+    minY: area.minY - marginM,
+    maxX: area.maxX + marginM,
+    maxY: area.maxY + marginM,
+  };
+  const meets = (b: [number, number, number, number]) =>
+    b[0] <= box.maxX && b[2] >= box.minX && b[1] <= box.maxY && b[3] >= box.minY;
+  const all = ctx.source.context?.features ?? [];
+  const network = waterNetworks(ctx);
+  const near = all.map((f) => meets(featureBox(f)));
+  const reached = new Set<number>();
+  near.forEach((m, i) => m && network[i]! >= 0 && reached.add(network[i]!));
+  const features = all.filter((_, i) => (network[i]! >= 0 ? reached.has(network[i]!) : near[i]));
+  const roads = Object.fromEntries(
+    Object.entries(ctx.source.roads ?? {}).filter(([, road]) => meets(lineBox(road.centerline))),
+  );
+  const walks = Object.values(ctx.source.walk?.links ?? {}).filter((link) =>
+    meets(lineBox(link.line)),
+  );
+  list.push({ key, place: makeTerrainPlace(ctx, { roads, features, walks }) });
+  if (list.length > 2) list.shift();
+}
+
+function makeTerrainPlace(
+  ctx: LayerBuildContext,
+  input = {
+    roads: ctx.source.roads ?? {},
+    features: ctx.source.context?.features ?? [],
+    walks: Object.values(ctx.source.walk?.links ?? {}),
+  },
+): TerrainPlace {
+  const water = finish(
+    buildWaterSteps(input.roads, input.features, ctx.palette, input.walks, openedTerrain(ctx)),
+  );
+  const body = water.body.geometry;
+  const falls = water.body.getObjectByName('water falls') as Mesh | undefined;
+  const wet = water.surface.children[0] as Mesh | undefined;
+  const rings = water.rings.map((r) => [...r]);
+  const place: TerrainPlace = {
+    banks: new TriangleCut(soupOf(body, ['position', 'normal', 'color'], water.wallVertices)),
+    surface: new TriangleCut(soupOf(water.surface.geometry, ['position', 'flow', 'fetch'])),
+    falls: falls ? new TriangleCut(soupOf(falls.geometry, ['position', 'normal', 'color'])) : null,
+    wet: wet?.geometry.getAttribute('position')?.count
+      ? new TriangleCut(soupOf(wet.geometry, ['position', 'normal']))
+      : null,
+    levels: water.levels,
+    levelsNear: boxIndex(water.levels, (l) => [l.minX, l.minY, l.maxX, l.maxY]),
+    rings,
+    ringsNear: boxIndex(rings, lineBox),
+  };
+  water.body.traverse((o) => (o as Mesh).geometry?.dispose());
+  return place;
+}
+
+/** The drawn water's levels on terrain (water.ts `buildWater`'s, which it gives its waterworks):
+ * the whole place's, or on the global grid the area's prepared last (`prepareAreaWater`). */
+export const terrainWaterLevels = (ctx: LayerBuildContext) => terrainPlace(ctx).levels;
 
 /** The levels of the water in a square on terrain, each body's part in it: its box cut to the
  * square, at the model's level in the middle of that part (a river falls along its length; the
@@ -413,12 +530,59 @@ function terrainLevels(
   });
 }
 
-const asMesh = (cut: Record<string, { array: Float32Array; itemSize: number }>) => ({
+type Cut = Record<string, { array: Float32Array; itemSize: number }>;
+
+const asMesh = (cut: Cut) => ({
   attributes: Object.fromEntries(
     Object.entries(cut).map(([name, a]) => [name, { ...a, normalized: false }]),
   ),
   index: null,
 });
+
+/** `cut`'s triangles (position first) in an order of their own: each from its least corner,
+ * wound as it was, then by their corners (z, x, y, then the other attributes). The same triangles
+ * cut from the whole place's water or a shard's then make the same bytes. */
+function canonical(cut: Cut): Cut {
+  const attributes = Object.entries(cut);
+  const p = cut.position!.array;
+  const count = p.length / 9;
+  const vertex = (u: number, v: number) => {
+    for (const k of [2, 0, 1]) {
+      const d = p[3 * u + k]! - p[3 * v + k]!;
+      if (d) return d;
+    }
+    for (const [, { array, itemSize }] of attributes)
+      for (let k = 0; k < itemSize; k++) {
+        const d = array[itemSize * u + k]! - array[itemSize * v + k]!;
+        if (d) return d;
+      }
+    return 0;
+  };
+  const first = new Uint8Array(count);
+  for (let t = 0; t < count; t++)
+    for (let k = 1; k < 3; k++) if (vertex(3 * t + k, 3 * t + first[t]!) < 0) first[t] = k;
+  const at = (t: number, k: number) => 3 * t + ((first[t]! + k) % 3);
+  const order = Array.from({ length: count }, (_, t) => t).sort((a, b) => {
+    for (let k = 0; k < 3; k++) {
+      const d = vertex(at(a, k), at(b, k));
+      if (d) return d;
+    }
+    return 0;
+  });
+  const out: Cut = {};
+  for (const [name, { array, itemSize }] of attributes) {
+    const values = new Float32Array(array.length);
+    order.forEach((t, n) => {
+      for (let k = 0; k < 3; k++)
+        values.set(
+          array.subarray(itemSize * at(t, k), itemSize * (at(t, k) + 1)),
+          (3 * n + k) * itemSize,
+        );
+    });
+    out[name] = { array: values, itemSize };
+  }
+  return out;
+}
 
 /** The parts of the water on terrain in a square: meshes `banks`, `surface`, `falls`, `wet`. */
 function terrainMeshes(place: TerrainPlace, square: Square) {
@@ -430,7 +594,7 @@ function terrainMeshes(place: TerrainPlace, square: Square) {
     ['wet', place.wet],
   ] as const) {
     const part = cut?.cut(square);
-    if (part) meshes[name] = asMesh(part);
+    if (part) meshes[name] = asMesh(canonical(part));
   }
   return meshes;
 }
@@ -500,14 +664,16 @@ export const builders: LayerBuilder[] = [
   {
     name: NEAR_WATER,
     grid: 'near',
-    prepare: (ctx) => void (ctx.source.terrain && terrainPlace(ctx)),
+    prepare: (ctx) => void (ctx.source.terrain && !ctx.byArea && terrainPlace(ctx)),
+    prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),
     tile: (ctx, i, j) =>
       ctx.source.terrain ? terrainNearTile(ctx, i, j) : nearWaterTile(ctx, i, j),
   },
   {
     name: FAR_WATER,
     grid: 'ground',
-    prepare: (ctx) => void (ctx.source.terrain ? terrainPlace(ctx) : farPlace(ctx)),
+    prepare: (ctx) => void (ctx.source.terrain ? ctx.byArea || terrainPlace(ctx) : farPlace(ctx)),
+    prepareArea: (ctx, area) => void (ctx.source.terrain && prepareAreaWater(ctx, area)),
     tile: (ctx, c, r) => (ctx.source.terrain ? terrainFarTile(ctx, c, r) : farWaterTile(ctx, c, r)),
   },
 ];
