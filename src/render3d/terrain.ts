@@ -14,7 +14,7 @@ import {
 } from './buffers';
 import { finish } from './steps';
 import Flatbush from 'flatbush';
-import { pointInPolygon, preparePolygon } from '../geo/polyline';
+import { cleanRing, pointInPolygon, preparePolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema/city';
 import type { Bounds } from '../render/camera';
@@ -526,6 +526,7 @@ export function cropRings(
     cut = clipRing(cut, (p) => x1 - p.x);
     cut = clipRing(cut, (p) => p.y - y0);
     cut = clipRing(cut, (p) => y1 - p.y);
+    cut = cleanRing(cut);
     return cut.length >= 3 ? [cut] : [];
   });
 }

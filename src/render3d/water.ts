@@ -1,3 +1,4 @@
+import { cleanRing } from '../geo/polyline';
 import {
   AlwaysStencilFunc,
   BoxGeometry,
@@ -2330,30 +2331,6 @@ function cropToBox(ring: readonly Vec2[], x0: number, y0: number, x1: number, y1
       if (da >= 0 !== db >= 0) {
         const t = da / (da - db);
         out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-      }
-    }
-  }
-  return out;
-}
-
-/** `ring` without repeated points and without points on a straight line between their
- * neighbours: `cropToBox` leaves runs along the box's sides that double back on themselves where
- * a ring leaves and re-enters it, and clipper2-ts's intersection never returned on such a run
- * (a cell by the Griesheim weir on the Main, 2026-12-21). The polygon is the same. */
-function cleanRing(ring: readonly Vec2[]) {
-  const out = ring.filter((p, i) => {
-    const q = ring[(i + ring.length - 1) % ring.length]!;
-    return p.x !== q.x || p.y !== q.y;
-  });
-  for (let changed = true; changed && out.length >= 3;) {
-    changed = false;
-    for (let i = 0; i < out.length && out.length >= 3; i++) {
-      const a = out[(i + out.length - 1) % out.length]!,
-        b = out[i]!,
-        c = out[(i + 1) % out.length]!;
-      if (Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-9) {
-        out.splice(i--, 1);
-        changed = true;
       }
     }
   }

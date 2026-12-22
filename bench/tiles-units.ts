@@ -51,7 +51,8 @@ async function main() {
   const parallel = Number(option('parallel') ?? 6);
   const workerGB = Number(option('worker-gb') ?? 30);
   const only = option('only')?.split(',');
-  const version = builderVersion();
+  // --builder: a label for units built later than the rest, as their packs must agree on it.
+  const version = option('builder') ?? builderVersion();
   const units = readdirSync(projects, { withFileTypes: true })
     // A unit's folder, or a link to one.
     .filter(

@@ -1028,3 +1028,28 @@ function deepBoundary(of: PreparedRing, within: PreparedRing, margin: number): b
   }
   return false;
 }
+
+/** `ring` without repeated points and without points on a straight line between their
+ * neighbours. A box cut of a ring (render3d/water.ts `cropToBox`, render3d/terrain.ts `cropRings`)
+ * leaves runs along the box's sides that double back on themselves where the ring leaves and
+ * re-enters it, and clipper2-ts never returned on such a run (a cell by the Griesheim weir on the
+ * Main; a terrain-ground tile in central Frankfurt, 2026-12-22). The polygon is the same. */
+export function cleanRing(ring: readonly Vec2[]) {
+  const out = ring.filter((p, i) => {
+    const q = ring[(i + ring.length - 1) % ring.length]!;
+    return p.x !== q.x || p.y !== q.y;
+  });
+  for (let changed = true; changed && out.length >= 3;) {
+    changed = false;
+    for (let i = 0; i < out.length && out.length >= 3; i++) {
+      const a = out[(i + out.length - 1) % out.length]!,
+        b = out[i]!,
+        c = out[(i + 1) % out.length]!;
+      if (Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) < 1e-9) {
+        out.splice(i--, 1);
+        changed = true;
+      }
+    }
+  }
+  return out;
+}
