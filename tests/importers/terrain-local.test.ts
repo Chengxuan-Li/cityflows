@@ -259,8 +259,8 @@ describe('local DGM1 and GLO-30', () => {
     },
   };
   const plane = (e: number, n: number) => 300 + 0.05 * (e - 460000) - 0.03 * (n - 5563000);
-  /** A state's 1 km tile of the plane, `blank` cells -9999. */
-  const tileOf = (key: string, blank: (e: number, n: number) => boolean = () => false) => {
+  /** A state's 1 km tile, each 1 m cell `height` at its centre. */
+  const tileFrom = (key: string, height: (e: number, n: number) => number) => {
     const [e, n] = key
       .split('/')[1]!
       .split('_')
@@ -268,8 +268,7 @@ describe('local DGM1 and GLO-30', () => {
     return geoTiff({
       width: 1000,
       height: 1000,
-      value: (c, r) =>
-        blank(e + c + 0.5, n + 999.5 - r) ? -9999 : plane(e + c + 0.5, n + 999.5 - r),
+      value: (c, r) => height(e + c + 0.5, n + 999.5 - r),
       compression: 1,
       predictor: 1,
       rowsPerStrip: 1000,
@@ -277,6 +276,10 @@ describe('local DGM1 and GLO-30', () => {
       tie: [e, n + 1000],
       noData: '-9999',
     });
+  };
+  /** A state's 1 km tile of the plane, `blank` cells -9999. */
+  const tileOf = (key: string, blank: (e: number, n: number) => boolean = () => false) => {
+    return tileFrom(key, (e, n) => (blank(e, n) ? -9999 : plane(e, n)));
   };
   /** The same plane as the WCS serves it (Surfer grid, rows south first). */
   const gsbg = (e0: number, n0: number) => {
@@ -299,7 +302,7 @@ describe('local DGM1 and GLO-30', () => {
     const local = await fetchDgmLocal(geo, {
       files: async (key) => {
         read.push(key);
-        return key.startsWith('dgm1-hessen/') ? tileOf(key) : undefined;
+        return /^dgm1-hessen\/\d+_\d+$/.test(key) ? tileOf(key) : undefined;
       },
     });
     const wcs = await fetchDgmHessen(geo, {
@@ -311,8 +314,83 @@ describe('local DGM1 and GLO-30', () => {
     expect({ ...local, source: '' }).toEqual({ ...wcs, source: '' });
     expect(local.source).toBe(dgmLocalSources['dgm1-hessen']);
     expect(wcs.source).toBe(dgmHessenSource);
-    // Only the kilometres under the grid (and one block round it) are asked for, Hesse first.
-    expect(read).toEqual(['dgm1-hessen/461_5564']);
+    // The outlines, then only the kilometres under the grid (and one block round it).
+    expect(read).toEqual([
+      'dgm1-hessen/outline',
+      'dgm1-rlp/outline',
+      'dgm1-hessen/461_5564',
+      'dgm1-rlp/461_5564',
+    ]);
+  });
+
+  test('with the outlines each cell comes from the state it lies in, neither from GLO-30', async () => {
+    const { lon, lat } = geo.origin;
+    const box = (w: number, e: number) =>
+      new TextEncoder().encode(
+        JSON.stringify({
+          type: 'Feature',
+          properties: {},
+          geometry: {
+            type: 'Polygon',
+            coordinates: [
+              [
+                [w, lat - 1],
+                [e, lat - 1],
+                [e, lat + 1],
+                [w, lat + 1],
+                [w, lat - 1],
+              ],
+            ],
+          },
+        }),
+      );
+    const glo = geoTiff({
+      width: 240,
+      height: 360,
+      value: () => 555,
+      compression: 1,
+      predictor: 1,
+      rowsPerStrip: 360,
+      scale: [1 / 240, 1 / 360],
+      tie: [8, 51],
+      pixelIsPoint: true,
+    });
+    // Hesse west of the origin, Rhineland-Palatinate east of it but for a strip in neither.
+    // Hesse's tile holds a fill (999 m) east of its border; the other's is the plane throughout.
+    const centre = lonLatToUtm(geo.origin, 32);
+    const files = async (key: string) =>
+      key === 'dgm1-hessen/outline'
+        ? box(lon - 1, lon)
+        : key === 'dgm1-rlp/outline'
+          ? box(lon, lon + 0.001)
+          : key.startsWith('dgm1-hessen/')
+            ? tileFrom(key, (e, n) => (e < centre.e ? plane(e, n) : 999))
+            : key.startsWith('dgm1-rlp/')
+              ? tileOf(key)
+              : key === 'glo30/N50_E008'
+                ? glo
+                : undefined;
+    const t = await fetchDgmLocal(geo, { files });
+    expect(t.source).toBe(
+      `${dgmLocalSources['dgm1-hessen']}; ${dgmLocalSources['dgm1-rlp']}; ${glo30Source}`,
+    );
+    const frame = terrainFrame(geo, 10);
+    const height = (col: number, row: number) =>
+      t.baseM + Buffer.from(t.heights, 'base64').readInt16LE((row * t.cols + col) * 2) / 10;
+    const row = Math.round(-frame.originM.y / 10);
+    const lon0 = frameLonLat(frame, 0, row).lon,
+      step = frameLonLat(frame, 1, row).lon - lon0;
+    const at = (lonAt: number) => {
+      const col = Math.round((lonAt - lon0) / step);
+      const p = lonLatToUtm(frameLonLat(frame, col, row), 32);
+      return { h: height(col, row), plane: plane(p.e, p.n) };
+    };
+    const west = at(lon - 0.0012),
+      east = at(lon + 0.0005),
+      beyond = at(lon + 0.0018);
+    expect(Math.abs(west.h - west.plane)).toBeLessThanOrEqual(0.051);
+    expect(Math.abs(east.h - east.plane)).toBeLessThanOrEqual(0.051);
+    expect(beyond.h).toBe(555);
   });
 
   test('Rhineland-Palatinate fills cells Hesse lacks, GLO-30 the rest, all named', async () => {
@@ -331,13 +409,15 @@ describe('local DGM1 and GLO-30', () => {
     });
     // Hesse covers the west half only; Rhineland-Palatinate nothing: GLO-30 takes the east.
     const files = (rlp: boolean) => async (key: string) =>
-      key.startsWith('dgm1-hessen/')
-        ? tileOf(key, (e) => !westOfCentre(e))
-        : key.startsWith('dgm1-rlp/') && rlp
-          ? tileOf(key)
-          : key === 'glo30/N50_E008'
-            ? glo
-            : undefined;
+      key.endsWith('/outline')
+        ? undefined
+        : key.startsWith('dgm1-hessen/')
+          ? tileOf(key, (e) => !westOfCentre(e))
+          : key.startsWith('dgm1-rlp/') && rlp
+            ? tileOf(key)
+            : key === 'glo30/N50_E008'
+              ? glo
+              : undefined;
     const withRlp = await fetchDgmLocal(geo, { files: files(true) });
     expect(withRlp.source).toBe(
       `${dgmLocalSources['dgm1-hessen']}; ${dgmLocalSources['dgm1-rlp']}`,

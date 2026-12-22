@@ -3,7 +3,7 @@ import { frameLonLat, terrainFrame } from '../src/importers/terrain';
 import { parseGsbg } from '../src/importers/terrain-raster';
 import { fetchTerrainFrom } from '../src/importers/terrain-sources';
 import { readGeoTiff } from '../src/importers/terrain-tiff';
-import { lonLatToUtm } from '../src/importers/terrain-utm';
+import { lonLatToUtm, utmToLonLat } from '../src/importers/terrain-utm';
 import type { City } from '../src/schema';
 import { fileTerrainCache, galleryFetch } from './terrain-cache';
 import { localTerrainFiles } from './terrain-files';
@@ -15,6 +15,9 @@ import { localTerrainFiles } from './terrain-files';
 // 2. Mainz across the Rhine, where Hesse meets Rhineland-Palatinate: `dgm1-local` (both states'
 //    tiles) on a line of grid points across the border, beside each state alone and GLO-30.
 // 3. Every kilometre both states deliver (so far downloaded): the two models cell by cell.
+// 4. Each kilometre only Rhineland-Palatinate delivers beside one of Hesse's: the step at the edge.
+// 5. A land border where the two surveys differ by metres (a pit flooded in Hesse's, dry in the
+//    other's), with and without the outlines.
 // The WCS chunks are cached under dist-tiles/gallery/terrain-cache/.
 //   node --experimental-strip-types --import ./bench/register.ts bench/terrain-local.ts
 
@@ -180,7 +183,7 @@ console.info(
 // 3. The kilometres both states deliver.
 {
   const both = local.keys
-    .filter((k) => k.startsWith('dgm1-rlp/'))
+    .filter((k) => /^dgm1-rlp\/\d+_\d+$/.test(k))
     .map((k) => k.slice('dgm1-rlp/'.length))
     .filter((k) => local.keys.includes(`dgm1-hessen/${k}`));
   const diffs: number[] = [];
@@ -214,6 +217,96 @@ console.info(
         medianAbsM: q(0.5),
         p99AbsM: q(0.99),
         maxAbsM: q(1),
+      },
+    }),
+  );
+}
+
+// 5. The border on land at Hesse's 427_5583 (west of Limburg), where the two surveys differ by
+// 9 to 20 m (a pit, flooded at 227.8 m in Hesse's): a line of 10 m grid points across the tile
+// edge, read with and without the states' outlines.
+{
+  const centre = utmToLonLat({ e: 427000, n: 5583500 }, 32);
+  const geo = geoAround(centre, 600);
+  const without = (key: string) =>
+    key.endsWith('/outline') ? Promise.resolve(undefined) : local.files(key);
+  const runs = {
+    outlines: await fetchTerrainFrom('dgm1-local', geo, { files: local.files }),
+    noOutlines: await fetchTerrainFrom('dgm1-local', geo, { files: without }),
+  };
+  const frame = terrainFrame(geo, 10);
+  const row = Math.round(-frame.originM.y / 10);
+  const report: Record<string, unknown> = {};
+  for (const [name, t] of Object.entries(runs)) {
+    const h = grid(t);
+    let worst = 0;
+    const line: number[] = [];
+    for (let col = 0; col < t.cols; col++) {
+      line.push(+h(col, row).toFixed(1));
+      if (col) worst = Math.max(worst, Math.abs(h(col, row) - h(col - 1, row)));
+    }
+    report[name] = {
+      source: short(t.source),
+      worstStepM: +worst.toFixed(1),
+      every50m: line.filter((_, i) => i % 5 === 0),
+    };
+  }
+  console.info(JSON.stringify({ border427_5583: report }));
+}
+
+// 4. Where the mosaic changes state: a kilometre only Rhineland-Palatinate delivers beside one
+// Hesse delivers, the step between their edge cells (1 m apart) against the steps between the
+// next two cells in from the edge on the same side (the ground's own slope).
+{
+  const has = (state: string, e: number, n: number) => local.keys.includes(`${state}/${e}_${n}`);
+  const pairs: { rlp: [number, number]; hesse: [number, number] }[] = [];
+  for (const key of local.keys.filter((k) => /^dgm1-rlp\/\d+_\d+$/.test(k))) {
+    const [e, n] = key.slice('dgm1-rlp/'.length).split('_').map(Number) as [number, number];
+    if (has('dgm1-hessen', e, n)) continue;
+    for (const [de, dn] of [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1],
+    ] as const)
+      if (has('dgm1-hessen', e + de, n + dn)) pairs.push({ rlp: [e, n], hesse: [e + de, n + dn] });
+  }
+  const across: number[] = [],
+    inside: number[] = [];
+  for (const { rlp, hesse } of pairs.slice(0, 60)) {
+    const r = readGeoTiff((await local.files(`dgm1-rlp/${rlp[0]}_${rlp[1]}`))!);
+    const h = readGeoTiff((await local.files(`dgm1-hessen/${hesse[0]}_${hesse[1]}`))!);
+    // Cell (c, k) of a tile, k from its top row; the shared edge's cells on each side.
+    const at = (t: typeof r, c: number, k: number) => t.values[k * 1000 + c]!;
+    for (let s = 0; s < 1000; s++) {
+      const [rEdge, rIn, hEdge] =
+        hesse[0] > rlp[0]
+          ? [at(r, 999, s), at(r, 998, s), at(h, 0, s)]
+          : hesse[0] < rlp[0]
+            ? [at(r, 0, s), at(r, 1, s), at(h, 999, s)]
+            : hesse[1] > rlp[1]
+              ? [at(r, s, 0), at(r, s, 1), at(h, s, 999)]
+              : [at(r, s, 999), at(r, s, 998), at(h, s, 0)];
+      if ([rEdge, rIn, hEdge].some((v) => !(v > -9999))) continue;
+      across.push(Math.abs(hEdge - rEdge));
+      inside.push(Math.abs(rEdge - rIn));
+    }
+  }
+  const stats = (v: number[]) => {
+    const s = [...v].sort((a, b) => a - b);
+    return {
+      meanM: +(s.reduce((a, b) => a + b, 0) / s.length).toFixed(3),
+      medianM: +s[s.length >> 1]!.toFixed(3),
+      p99M: +s[Math.floor(0.99 * (s.length - 1))]!.toFixed(3),
+    };
+  };
+  console.info(
+    JSON.stringify({
+      stateSeam: {
+        edges: Math.min(60, pairs.length),
+        cells: across.length,
+        acrossTheSeam: across.length ? stats(across) : null,
+        oneMetreInside: inside.length ? stats(inside) : null,
       },
     }),
   );
