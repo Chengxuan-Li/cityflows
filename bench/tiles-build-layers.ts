@@ -140,7 +140,7 @@ async function main() {
   // one process, which builds there).
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
   const input = inputHash(projectDir);
-  const infoPath = `${cacheDir}/places/${input}.json`;
+  const infoPath = `${cacheDir}/place-info/${input}.json`;
   let ctx: LayerBuildContext | null = null;
   let info: PlaceInfo;
   if (asked && existsSync(infoPath)) info = JSON.parse(readFileSync(infoPath, 'utf8')) as PlaceInfo;
@@ -148,7 +148,7 @@ async function main() {
     const opened = await context(place, project, option, global);
     info = opened.info;
     if (!asked) ctx = opened.ctx;
-    mkdirSync(`${cacheDir}/places`, { recursive: true });
+    mkdirSync(`${cacheDir}/place-info`, { recursive: true });
     writeFileSync(infoPath, JSON.stringify(info));
     console.info(`${place}: opened, compiled and heights in ${seconds(t0)} s`);
   }

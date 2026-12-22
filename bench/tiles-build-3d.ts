@@ -342,7 +342,7 @@ async function main() {
   // The place's facts: from the cache's record of this input, or by opening it here.
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
   const input = inputHash(projectDir);
-  const infoPath = `${cacheDir}/places/${input}.json`;
+  const infoPath = `${cacheDir}/place-info/${input}.json`;
   let opened: Awaited<ReturnType<typeof context>> | null = null;
   let info: PlaceInfo;
   try {
@@ -351,7 +351,7 @@ async function main() {
   } catch {
     opened = await context(place, project, option, global);
     info = opened.info;
-    mkdirSync(`${cacheDir}/places`, { recursive: true });
+    mkdirSync(`${cacheDir}/place-info`, { recursive: true });
     writeFileSync(infoPath, JSON.stringify(info));
     console.info(`${place}: opened, compiled and heights in ${seconds(t0)} s`);
   }

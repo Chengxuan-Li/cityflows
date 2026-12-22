@@ -304,7 +304,7 @@ async function main() {
   const cacheDir = option('cache') ?? `${out}/cache`;
   const root = option('root') ?? `${out}/${place}-release`;
   if (!args.includes('--release-only')) {
-    const infoPath = `${cacheDir}/places/${inputHash(project)}.json`;
+    const infoPath = `${cacheDir}/place-info/${inputHash(project)}.json`;
     if (!existsSync(infoPath)) throw new Error(`${infoPath}: build the place with --global first`);
     pack({
       place,
