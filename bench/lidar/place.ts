@@ -11,11 +11,20 @@
 //   roads    at-grade centrelines every 10 m against held-out ground returns within 1.5 m
 //   correction  today's surface minus the LiDAR ground on measured 2 m nodes, by OSM land cover
 //            and today's slope: what a surface-model correction would learn from (measured only)
+// TASK-587: ground, roofs, trees and roads for the box and, apart, for the margin out to the grown
+// box (TASK-586's fit extent, now the inset's LiDAR ground too); the seam outside the grown box;
+// roofs drawn in their parts, as apply.ts writes them.
 import { createHash } from 'node:crypto';
 import { cumulativeLengths, pointAtDistance, pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
 import { nodeSurfaceAt, type GroundGrid } from '../../src/importers/lidar/ground';
-import { surfaceAt, surfaceOf, roofed, type BuildingFit } from '../../src/importers/lidar/roofs';
+import {
+  surfaceAt,
+  surfaceOf,
+  roofed,
+  type BuildingFit,
+  type RoofFit,
+} from '../../src/importers/lidar/roofs';
 import { compile } from '../../src/network';
 import { buildingBase } from '../../src/render3d/footing';
 import { cityHeights, gradeAt, heightAt, raisedRoad } from '../../src/render3d/heights';
@@ -23,15 +32,24 @@ import { buildRoof } from '../../src/render3d/roofs';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import type { City, ContextAreaFeature } from '../../src/schema';
 
+type Placed = { feature: ContextAreaFeature; fit: BuildingFit; points: Vec2[]; zs: number[] };
+type Rooted = { pos: Vec2; ground: number };
+
 export interface PlaceInput {
   name: string;
+  /** The area's box. */
   ring: Vec2[];
-  /** Held-out ground returns in the area's box, x, y, z in the city's frame. */
+  /** The box grown by the fit's pad: the inset's LiDAR ground; its band lies outside. */
+  extent: Vec2[];
+  /** Held-out ground returns in the grown box, x, y, z in the city's frame. */
   heldGround: number[];
-  /** Held-out fits with their held-out roof returns, in the feature's frame. */
-  roofs: { feature: ContextAreaFeature; fit: BuildingFit; points: Vec2[]; zs: number[] }[];
-  /** Crowns with the LiDAR ground at each. */
-  crowns: { pos: Vec2; ground: number }[];
+  /** Held-out fits with their held-out roof returns, in the feature's frame: the box's buildings
+   * and the margin's. */
+  roofs: Placed[];
+  marginRoofs: Placed[];
+  /** Crowns with the LiDAR ground at each: the box's and the margin's. */
+  crowns: Rooted[];
+  marginCrowns: Rooted[];
   /** The area's LiDAR ground (not held out), over its inset. */
   lidar: GroundGrid;
 }
@@ -53,12 +71,76 @@ const hash = (value: unknown) =>
     .update(JSON.stringify(value, (_, v: unknown) => (v instanceof Map ? [...v] : v)))
     .digest('hex');
 
-function drawnRoof(feature: ContextAreaFeature, fit: BuildingFit) {
-  const f = fit.fit!;
+function drawnRoof(feature: ContextAreaFeature, f: RoofFit) {
   const top = Math.round(f.topM * 10) / 10,
     rise = Math.round((f.topM - f.eaveM) * 10) / 10;
   const drawn = buildRoof(roofed(feature, f, top, rise));
   return surfaceOf(drawn.roof.getAttribute('position').array as Float32Array);
+}
+
+/** TASK-587: the roof as apply.ts writes it and the 3D view draws it, the parts' roofs where the
+ * fit split the building, as the highest of them over a point (NaN off the roof). */
+function drawnRoofs(feature: ContextAreaFeature, fit: BuildingFit) {
+  const surfaces = fit.parts
+    ? fit.parts.map((p) => drawnRoof({ ...feature, rings: p.rings }, p.fit))
+    : [drawnRoof(feature, fit.fit!)];
+  return (x: number, y: number) => {
+    let h = NaN;
+    for (const surface of surfaces) {
+      const v = surfaceAt(surface, x, y);
+      if (v > h || Number.isNaN(h)) h = v;
+    }
+    return h;
+  };
+}
+
+/** Roofs in place: held-out roof returns against the drawn roof on the drawn base, per building
+ * the median, for buildings with 5 or more returns under the roof. `wholeRoof`: TASK-581's
+ * reading, the whole outline's roof even where the fit split it (TASK-583 to TASK-586 compare
+ * with it). */
+function roofsInPlace(placed: Placed[], today: Terrain, next: Terrain) {
+  const roofs = {
+    today: [] as number[],
+    next: [] as number[],
+    onFitGround: [] as number[],
+    wholeRoof: [] as number[],
+  };
+  const baseShift = { today: [] as number[], next: [] as number[] };
+  for (const { feature, fit, points, zs } of placed) {
+    const roofAt = drawnRoofs(feature, fit),
+      whole = drawnRoof(feature, fit.fit!);
+    const baseToday = buildingBase(feature.rings, today),
+      baseNext = buildingBase(feature.rings, next);
+    baseShift.today.push(baseToday - fit.ground);
+    baseShift.next.push(baseNext - fit.ground);
+    const per = {
+      today: [] as number[],
+      next: [] as number[],
+      fitGround: [] as number[],
+      whole: [] as number[],
+    };
+    points.forEach((p, k) => {
+      const w = surfaceAt(whole, p.x, p.y);
+      if (!Number.isNaN(w)) per.whole.push(baseNext + w - zs[k]!);
+      const h = roofAt(p.x, p.y);
+      if (Number.isNaN(h)) return;
+      per.today.push(baseToday + h - zs[k]!);
+      per.next.push(baseNext + h - zs[k]!);
+      per.fitGround.push(fit.ground + h - zs[k]!);
+    });
+    if (per.whole.length >= 5) roofs.wholeRoof.push(median(per.whole));
+    if (per.next.length < 5) continue;
+    roofs.today.push(median(per.today));
+    roofs.next.push(median(per.next));
+    roofs.onFitGround.push(median(per.fitGround));
+  }
+  return {
+    today: stats(roofs.today),
+    next: stats(roofs.next),
+    onFitGround: stats(roofs.onFitGround),
+    nextWholeRoof: stats(roofs.wholeRoof),
+    baseMinusFitGround: { today: stats(baseShift.today), next: stats(baseShift.next) },
+  };
 }
 
 /** Held-out ground returns by 2 m bucket. */
@@ -146,33 +228,44 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
 
   const areas = inputs.map((input) => {
     const inside = (p: Vec2) => pointInPolygon(p, input.ring);
-    // Ground.
-    const ground = {
+    const inMargin = (p: Vec2) => !inside(p) && pointInPolygon(p, input.extent);
+    // Ground, the box's and the margin's.
+    const groundSet = () => ({
       today: [] as number[],
       next: [] as number[],
       nextRaw: [] as number[],
       /** Where road grading moved the drawn ground more than 5 cm, and where it did not. */
       graded: [] as number[],
       ungraded: [] as number[],
-    };
+    });
+    const boxGround = groundSet(),
+      marginGround = groundSet();
     const xyz = input.heldGround;
     for (let k = 0; k < xyz.length; k += 3) {
       const x = xyz[k]!,
         y = xyz[k + 1]!,
         z = xyz[k + 2]!;
+      const ground = inside({ x, y }) ? boxGround : marginGround;
       ground.today.push(drawnToday.terrain.surfaceAt(x, y) - z);
       ground.next.push(drawnNext.terrain.surfaceAt(x, y) - z);
       ground.nextRaw.push(rawNext.surfaceAt(x, y) - z);
       const moved = Math.abs(drawnNext.terrain.surfaceAt(x, y) - rawNext.surfaceAt(x, y)) > 0.05;
       (moved ? ground.graded : ground.ungraded).push(drawnNext.terrain.surfaceAt(x, y) - z);
     }
+    const groundStats = (g: ReturnType<typeof groundSet>) => ({
+      today: stats(g.today),
+      next: stats(g.next),
+      nextUngraded: stats(g.nextRaw),
+      whereGraded: stats(g.graded),
+      whereNotGraded: stats(g.ungraded),
+    });
 
     // Seam: the band of this area's inset, on a 1 m lattice, slopes from 1 m differences.
+    // The area's own inset: its LiDAR grid spans the inset's box (run.ts builds both on `insetBox`).
     const inset = insets.find(
       (i) =>
-        input.lidar.x0 >= i.originM.x - 1e-6 &&
-        input.lidar.y0 >= i.originM.y - 1e-6 &&
-        input.lidar.x0 <= i.originM.x + (i.cols - 1) * i.cellM,
+        Math.abs(input.lidar.x0 - i.originM.x) < 1e-6 &&
+        Math.abs(input.lidar.y0 - i.originM.y) < 1e-6,
     );
     const excess: number[] = [];
     let steeper = 0,
@@ -196,14 +289,16 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
       for (let y = y0 + 1.25; y < y1 - 1; y += 1)
         for (let x = x0 + 1.25; x < x1 - 1; x += 1) {
           const p = { x, y };
-          if (inside(p)) continue;
+          if (pointInPolygon(p, input.extent)) continue;
           band++;
           const s = drawnSlope(rawNext, p),
             bound = Math.max(drawnSlope(rawToday, p), lidarSlope(p));
           excess.push(s - bound);
           if (s > bound + 0.05) steeper++;
         }
-      // The step at the inset's edge: the drawn surface just inside against just outside.
+      // The step at the inset's edge: the drawn surface just inside against just outside (10 µm
+      // apart, so that a slope reads as no step: TASK-587's Arts Quad edge, on a 25% slope, read
+      // 1 mm at 2 mm apart).
       for (let t = 0; t <= 1; t += 1 / 400) {
         for (const [p, n] of [
           [
@@ -223,45 +318,23 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
             { x: 1, y: 0 },
           ],
         ] as [Vec2, Vec2][]) {
-          const a = rawNext.surfaceAt(p.x - 0.001 * n.x, p.y - 0.001 * n.y),
-            b = rawNext.surfaceAt(p.x + 0.001 * n.x, p.y + 0.001 * n.y);
+          const a = rawNext.surfaceAt(p.x - 0.00001 * n.x, p.y - 0.00001 * n.y),
+            b = rawNext.surfaceAt(p.x + 0.00001 * n.x, p.y + 0.00001 * n.y);
           edgeStep = Math.max(edgeStep, Math.abs(a - b));
         }
       }
     }
 
-    // Roofs in place: held-out roof returns against the drawn roof on the drawn base.
-    const roofs = { today: [] as number[], next: [] as number[], fitGround: [] as number[] };
-    const baseShift = { today: [] as number[], next: [] as number[] };
-    for (const { feature, fit, points, zs } of input.roofs) {
-      const surface = drawnRoof(feature, fit);
-      const baseToday = buildingBase(feature.rings, drawnToday.terrain),
-        baseNext = buildingBase(feature.rings, drawnNext.terrain);
-      baseShift.today.push(baseToday - fit.ground);
-      baseShift.next.push(baseNext - fit.ground);
-      const per = { today: [] as number[], next: [] as number[], fitGround: [] as number[] };
-      points.forEach((p, k) => {
-        const h = surfaceAt(surface, p.x, p.y);
-        if (Number.isNaN(h)) return;
-        per.today.push(baseToday + h - zs[k]!);
-        per.next.push(baseNext + h - zs[k]!);
-        per.fitGround.push(fit.ground + h - zs[k]!);
-      });
-      if (per.next.length < 5) continue;
-      roofs.today.push(median(per.today));
-      roofs.next.push(median(per.next));
-      roofs.fitGround.push(median(per.fitGround));
-    }
-
     // Trees.
-    const trees = {
-      today: input.crowns.map((c) => drawnToday.terrain.groundAt(c.pos.x, c.pos.y) - c.ground),
-      next: input.crowns.map((c) => drawnNext.terrain.groundAt(c.pos.x, c.pos.y) - c.ground),
-    };
+    const trees = (crowns: Rooted[]) => ({
+      today: stats(crowns.map((c) => drawnToday.terrain.groundAt(c.pos.x, c.pos.y) - c.ground)),
+      next: stats(crowns.map((c) => drawnNext.terrain.groundAt(c.pos.x, c.pos.y) - c.ground)),
+    });
 
     // Roads: at-grade centrelines every 10 m.
     const near = buckets(xyz);
-    const roads = { today: [] as number[], next: [] as number[] };
+    const roads = { today: [] as number[], next: [] as number[] },
+      marginRoads = { today: [] as number[], next: [] as number[] };
     after.compiled.roads.forEach((road, k) => {
       const hToday = drawnToday.roads[k]!,
         hNext = drawnNext.roads[k]!;
@@ -270,12 +343,13 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
       for (let s = 5; s < hNext.lengthM; s += 10) {
         if (Math.abs(gradeAt(hNext, s)) > 0.05 || Math.abs(gradeAt(hToday, s)) > 0.05) continue;
         const p = pointAtDistance(road.reference, lengths, s + road.stations[0]!);
-        if (!inside(p)) continue;
+        const into = inside(p) ? roads : inMargin(p) ? marginRoads : undefined;
+        if (!into) continue;
         const zs = near(p, 1.5);
         if (zs.length < 3) continue;
         const z = median(zs);
-        roads.today.push(heightAt(hToday, s) - z);
-        roads.next.push(heightAt(hNext, s) - z);
+        into.today.push(heightAt(hToday, s) - z);
+        into.next.push(heightAt(hNext, s) - z);
       }
     });
 
@@ -295,28 +369,24 @@ export function placeScores(today: City, next: City, inputs: PlaceInput[]) {
 
     return {
       area: input.name,
-      ground: {
-        today: stats(ground.today),
-        next: stats(ground.next),
-        nextUngraded: stats(ground.nextRaw),
-        whereGraded: stats(ground.graded),
-        whereNotGraded: stats(ground.ungraded),
-      },
+      ground: groundStats(boxGround),
       seam: {
         bandSamples: band,
         steeperThanBothBy5pts: band ? +((100 * steeper) / band).toFixed(1) : null,
         excessP99: r3(quantile(excess, 0.99)),
-        excessMax: r3(Math.max(...excess)),
+        excessMax: r3(excess.reduce((a, b) => Math.max(a, b), -Infinity)),
         edgeStepM: r3(edgeStep),
       },
-      roofs: {
-        today: stats(roofs.today),
-        next: stats(roofs.next),
-        onFitGround: stats(roofs.fitGround),
-        baseMinusFitGround: { today: stats(baseShift.today), next: stats(baseShift.next) },
-      },
-      trees: { today: stats(trees.today), next: stats(trees.next) },
+      roofs: roofsInPlace(input.roofs, drawnToday.terrain, drawnNext.terrain),
+      trees: trees(input.crowns),
       roads: { today: stats(roads.today), next: stats(roads.next) },
+      // TASK-587: past the box, out to the grown box.
+      margin: {
+        ground: groundStats(marginGround),
+        roofs: roofsInPlace(input.marginRoofs, drawnToday.terrain, drawnNext.terrain),
+        trees: trees(input.marginCrowns),
+        roads: { today: stats(marginRoads.today), next: stats(marginRoads.next) },
+      },
       correction: Object.fromEntries(
         [...correction].sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, stats(v)]),
       ),

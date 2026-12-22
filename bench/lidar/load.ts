@@ -3,6 +3,7 @@ import Flatbush from 'flatbush';
 import { pointInPolygon } from '../../src/geo/polyline';
 import { localToLonLat, lonLatToLocal } from '../../src/geo/projection';
 import type { Vec2 } from '../../src/geo/vec2';
+import type { ClassMasks } from '../../src/importers/lidar/classes';
 import type { Cloud, Masks } from '../../src/importers/lidar/classify';
 import { readLas } from '../../src/importers/lidar/las';
 import { lonLatToUtm, utmToLonLat } from '../../src/importers/lidar/utm';
@@ -45,7 +46,10 @@ export function boxRing(city: City, [x0, y0, x1, y1]: Box): Vec2[] {
 }
 
 /** An area's points in the city's frame, with their UTM positions kept for the boxes. */
-export function readCloud(city: City, name: string): Cloud & { e: Float64Array; n: Float64Array } {
+export function readCloud(
+  city: City,
+  name: string,
+): Cloud & { e: Float64Array; n: Float64Array; intensity: Uint16Array } {
   const las = readLas(new Uint8Array(readFileSync(`lidar-data/${name}.las`)));
   const x = new Float64Array(las.count),
     y = new Float64Array(las.count);
@@ -62,6 +66,7 @@ export function readCloud(city: City, name: string): Cloud & { e: Float64Array; 
     numberOfReturns: las.numberOfReturns,
     returnNumber: las.returnNumber,
     survey: las.classification,
+    intensity: las.intensity,
     e: las.x,
     n: las.y,
   };
@@ -117,6 +122,97 @@ export function readMasks(city: City, extract: string): Masks & { osmTrees: numb
     bridges,
     power,
     osmTrees: osm.node.filter((n) => n.tag.natural === 'tree').length,
+  };
+}
+
+/** TASK-590: the surfaces the point classes need, from the extract: carriageways (road classes a
+ * vehicle drives, by `width`, else `lanes` at 3.2 m, else the class's width below), car parks
+ * (closed `amenity=parking` ways) and rail (`railway=rail`, `light_rail`, `tram`). */
+const carriageway: Record<string, number> = {
+  ...bridgeWidth,
+  motorway_link: 7,
+  trunk_link: 7,
+  primary_link: 7,
+  secondary_link: 7,
+  tertiary_link: 7,
+  living_street: 6,
+  busway: 7,
+};
+export function readClassMasks(city: City, extract: string): ClassMasks {
+  const osm = parseOsm(readFileSync(extract, 'utf8'));
+  if (typeof osm === 'string') throw new Error(osm);
+  const nodes = new Map(osm.node.map((n) => [n.id, n]));
+  const line = (refs: number[]) =>
+    refs.flatMap((ref) => {
+      const node = nodes.get(ref);
+      return node ? [lonLatToLocal(city.geo!, node)] : [];
+    });
+  const roads: ClassMasks['roads'] = [];
+  const parking: ClassMasks['parking'] = [];
+  const rail: ClassMasks['rail'] = [];
+  for (const way of osm.way) {
+    const t = way.tag;
+    const width = carriageway[t.highway ?? ''];
+    if (width !== undefined && t.area !== 'yes') {
+      const lanes = Number(t.lanes);
+      roads.push({
+        line: line(way.nd),
+        widthM: Number.parseFloat(t.width ?? '') || (lanes > 0 ? lanes * 3.2 : width),
+      });
+    }
+    if (t.amenity === 'parking' && way.nd.length > 3 && way.nd[0] === way.nd.at(-1))
+      parking.push(line(way.nd));
+    if (t.railway === 'rail' || t.railway === 'light_rail' || t.railway === 'tram')
+      rail.push(line(way.nd));
+  }
+  return { ...readMasks(city, extract), roads, parking, rail };
+}
+
+/** How far a point lies from the nearest footprint (0 inside, Infinity beyond 3 m), with a 20 m
+ * bucket index (TASK-582's crown test). */
+export function footprintTest(rings: Vec2[][]) {
+  const B = 20,
+    REACH = 3;
+  const buckets = new Map<string, Vec2[][]>();
+  for (const open of rings) {
+    const first = open[0]!,
+      last = open[open.length - 1]!;
+    const ring = first.x === last.x && first.y === last.y ? open : [...open, first];
+    const xs = ring.map((q) => q.x),
+      ys = ring.map((q) => q.y);
+    for (
+      let bx = Math.floor((Math.min(...xs) - REACH) / B);
+      bx <= Math.floor((Math.max(...xs) + REACH) / B);
+      bx++
+    )
+      for (
+        let by = Math.floor((Math.min(...ys) - REACH) / B);
+        by <= Math.floor((Math.max(...ys) + REACH) / B);
+        by++
+      ) {
+        const k = `${bx},${by}`;
+        const list = buckets.get(k);
+        if (list) list.push(ring);
+        else buckets.set(k, [ring]);
+      }
+  }
+  return (p: Vec2) => {
+    let best = Infinity;
+    for (const ring of buckets.get(`${Math.floor(p.x / B)},${Math.floor(p.y / B)}`) ?? []) {
+      if (pointInPolygon(p, ring)) return 0;
+      for (let i = 1; i < ring.length; i++) {
+        const a = ring[i - 1]!,
+          b = ring[i]!;
+        const dx = b.x - a.x,
+          dy = b.y - a.y;
+        const t = Math.max(
+          0,
+          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
+        );
+        best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+      }
+    }
+    return best <= REACH ? best : Infinity;
   };
 }
 

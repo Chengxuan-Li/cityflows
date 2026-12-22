@@ -85,7 +85,7 @@ async function naip(
 }
 
 /** A PNG's first two channels, decoded by the browser (no image library). */
-async function channels(file: string) {
+export async function channels(file: string) {
   const page = await browserPage();
   const b64 = readFileSync(file).toString('base64');
   const out = await page.evaluate(async (data) => {

@@ -11,6 +11,7 @@ import {
   type Grid,
 } from '../../src/importers/lidar/classify';
 import {
+  extraCreasesOf,
   fitBuilding,
   hash01,
   plateau,
@@ -34,6 +35,7 @@ import { buildingHeightM } from '../../src/render/building-height';
 import type { ContextAreaFeature, RoofShape } from '../../src/schema';
 import {
   boxRing,
+  footprintTest,
   localToUtm,
   osmRoofTags,
   readAreas,
@@ -66,60 +68,19 @@ const tuning = JSON.parse(process.env.CITYFLOWS_LIDAR ?? '{}') as {
   tree?: Partial<typeof treeSettings>;
   /** TASK-582: drop crowns centred inside a mapped footprint (default on). */
   footprint?: boolean;
+  /** TASK-586: how far past its box an area's roofs and crowns are fitted, metres (0: the box). */
+  fitPadM?: number;
 };
+// TASK-586: the surveys are fetched 110 m past their boxes (fetch_ept.py --pad); fitting to 90 m
+// leaves 20 m of survey as classification context beyond the farthest fitted centre.
+const fitPadM = tuning.fitPadM ?? 90;
+/** TASK-586: buildings already fitted by an earlier area, so that each is fitted once. */
+const claimed = new Set<number>();
 const settings = {
   classify: { ...classifySettings, ...tuning.classify },
   roof: { ...roofSettings, ...tuning.roof },
   tree: { ...treeSettings, ...tuning.tree },
 };
-
-/** How far a point lies from the nearest footprint (0 inside, Infinity beyond 3 m), with a 20 m
- * bucket index. */
-function footprintTest(rings: Vec2[][]) {
-  const B = 20,
-    REACH = 3;
-  const buckets = new Map<string, Vec2[][]>();
-  for (const open of rings) {
-    const first = open[0]!,
-      last = open[open.length - 1]!;
-    const ring = first.x === last.x && first.y === last.y ? open : [...open, first];
-    const xs = ring.map((q) => q.x),
-      ys = ring.map((q) => q.y);
-    for (
-      let bx = Math.floor((Math.min(...xs) - REACH) / B);
-      bx <= Math.floor((Math.max(...xs) + REACH) / B);
-      bx++
-    )
-      for (
-        let by = Math.floor((Math.min(...ys) - REACH) / B);
-        by <= Math.floor((Math.max(...ys) + REACH) / B);
-        by++
-      ) {
-        const k = `${bx},${by}`;
-        const list = buckets.get(k);
-        if (list) list.push(ring);
-        else buckets.set(k, [ring]);
-      }
-  }
-  return (p: Vec2) => {
-    let best = Infinity;
-    for (const ring of buckets.get(`${Math.floor(p.x / B)},${Math.floor(p.y / B)}`) ?? []) {
-      if (pointInPolygon(p, ring)) return 0;
-      for (let i = 1; i < ring.length; i++) {
-        const a = ring[i - 1]!,
-          b = ring[i]!;
-        const dx = b.x - a.x,
-          dy = b.y - a.y;
-        const t = Math.max(
-          0,
-          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
-        );
-        best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
-      }
-    }
-    return best <= REACH ? best : Infinity;
-  };
-}
 
 const { city } = readProject(projectFile);
 const masks = readMasks(city, extract);
@@ -172,63 +133,6 @@ features.forEach((f, i) => {
     if (t.height && f.heightM !== undefined) osmHeight.add(i);
   }
 });
-
-/** Classifies the cloud whole when it fits a tile and its margin, else in 320 m tiles with a
- * 108 m margin (Gheospatial's), each point labelled by the tile it lies in. */
-function classifyTiled(cloud: Cloud) {
-  let x0 = Infinity,
-    y0 = Infinity,
-    x1 = -Infinity,
-    y1 = -Infinity;
-  for (let i = 0; i < cloud.count; i++) {
-    x0 = Math.min(x0, cloud.x[i]!);
-    x1 = Math.max(x1, cloud.x[i]!);
-    y0 = Math.min(y0, cloud.y[i]!);
-    y1 = Math.max(y1, cloud.y[i]!);
-  }
-  if (Math.max(x1 - x0, y1 - y0) <= TILE_M + 2 * MARGIN_M)
-    return [classify(cloud, masks, settings.classify)];
-  const classes = new Uint8Array(cloud.count),
-    ourGround = new Uint8Array(cloud.count);
-  const parts = [];
-  for (let ty = y0; ty < y1; ty += TILE_M)
-    for (let tx = x0; tx < x1; tx += TILE_M) {
-      const pick: number[] = [];
-      for (let i = 0; i < cloud.count; i++)
-        if (
-          cloud.x[i]! >= tx - MARGIN_M &&
-          cloud.x[i]! < tx + TILE_M + MARGIN_M &&
-          cloud.y[i]! >= ty - MARGIN_M &&
-          cloud.y[i]! < ty + TILE_M + MARGIN_M
-        )
-          pick.push(i);
-      const sub: Cloud = {
-        count: pick.length,
-        x: Float64Array.from(pick, (i) => cloud.x[i]!),
-        y: Float64Array.from(pick, (i) => cloud.y[i]!),
-        z: Float64Array.from(pick, (i) => cloud.z[i]!),
-        numberOfReturns: Uint8Array.from(pick, (i) => cloud.numberOfReturns[i]!),
-        ...(cloud.returnNumber && {
-          returnNumber: Uint8Array.from(pick, (i) => cloud.returnNumber![i]!),
-        }),
-        survey: Uint8Array.from(pick, (i) => cloud.survey[i]!),
-      };
-      const part = classify(sub, masks, settings.classify);
-      pick.forEach((i, k) => {
-        if (
-          cloud.x[i]! < tx ||
-          cloud.x[i]! >= tx + TILE_M ||
-          cloud.y[i]! < ty ||
-          cloud.y[i]! >= ty + TILE_M
-        )
-          return;
-        classes[i] = part.classes[k]!;
-        ourGround[i] = part.ourGround[k]!;
-      });
-      parts.push(part);
-    }
-  return parts.map((p, k) => (k ? p : { ...p, classes, ourGround }));
-}
 
 /** Point indices in 8 m buckets, for the points near an outline. */
 function bucketIndex(cloud: Cloud) {
@@ -444,6 +348,29 @@ function gheospatial(
   };
 }
 
+/** TASK-584: pitched roofs drawn with more creases than their shape's box form (the straight
+ * skeleton's fans on notched outlines), and those creases. */
+function creasesOf(fits: [number, BuildingFit][]) {
+  let roofs = 0,
+    extra = 0,
+    fans = 0;
+  for (const [i, f] of fits) {
+    if (!f.fit) continue;
+    const feature = features[i] as ContextAreaFeature;
+    const drawn = f.parts
+      ? f.parts.map((p) => ({ feature: { ...feature, rings: p.rings }, fit: p.fit }))
+      : [{ feature, fit: f.fit }];
+    for (const d of drawn) {
+      const n = extraCreasesOf(d.feature, d.fit);
+      if (n > 0) roofs++;
+      // Four or more: a fan of hips and stripes rather than an L's valleys.
+      if (n >= 4) fans++;
+      extra += n;
+    }
+  }
+  return { roofs, extra, fans };
+}
+
 let peakRss = 0;
 const sampleMemory = () => (peakRss = Math.max(peakRss, process.memoryUsage().rss));
 
@@ -453,6 +380,10 @@ function runArea(area: Area) {
   const cloud = readCloud(city, area.name);
   const ring = boxRing(city, area.box);
   const owns = (p: Vec2) => pointInPolygon(p, ring);
+  // TASK-586: the box grown by fitPadM, where roofs and crowns are fitted.
+  const [bx0, by0, bx1, by1] = area.box;
+  const extent = boxRing(city, [bx0 - fitPadM, by0 - fitPadM, bx1 + fitPadM, by1 + fitPadM]);
+  const reaches = (p: Vec2) => pointInPolygon(p, extent);
   sampleMemory();
   const t1 = performance.now();
   const [{ classes, ourGround, terrain }] = classifyTiled(cloud, masks, settings.classify) as [
@@ -560,18 +491,34 @@ function runArea(area: Area) {
     registered.push(cellShare(moved, cloud, classes, near(moved, 3), Class.building));
   }
 
+  // TASK-586: the buildings fitted, the box's and those of its margin (centre within the grown box,
+  // not fitted by an earlier area), each with the box's shift.
+  const margin = features.flatMap((f, i) =>
+    f.kind === 'area' &&
+    f.class === 'building' &&
+    !claimed.has(i) &&
+    !owns(centreOf(f.rings[0]!)) &&
+    reaches(centreOf(f.rings[0]!))
+      ? [i]
+      : [],
+  );
+  const inMargin = new Set(margin);
+  for (const i of [...owned, ...margin]) claimed.add(i);
+
   // Fits: all points for the city; 80% for the roof surface score, the held 20% scored.
   const fits = new Map<number, BuildingFit>();
   const surfaceErrors: number[] = [],
     pointErrors: number[] = [];
+  const marginErrors = { surface: [] as number[], points: [] as number[] };
   const shapes: { osm: RoofShape; fitted?: RoofShape }[] = [];
   const held = (j: number) => hash01(j) < 0.2;
-  const placed: PlaceInput['roofs'] = [];
-  for (const i of owned) {
+  const placed: PlaceInput['roofs'] = [],
+    marginPlaced: PlaceInput['roofs'] = [];
+  for (const i of [...owned, ...margin]) {
     const feature = features[i] as ContextAreaFeature;
     if (feature.parts?.length) continue;
     const members = near(feature.rings[0]!, 3);
-    const shift = shiftOf(i);
+    const shift = inMargin.has(i) ? areaShift : shiftOf(i);
     const fit = fitBuilding(
       feature,
       cloud,
@@ -593,7 +540,8 @@ function runArea(area: Area) {
       { held },
       settings.roof,
     );
-    if (osmShape.has(i)) shapes.push({ osm: osmShape.get(i)!, fitted: test.fit?.shape });
+    if (osmShape.has(i) && !inMargin.has(i))
+      shapes.push({ osm: osmShape.get(i)!, fitted: test.fit?.shape });
     if (!test.fit) continue;
     const pts: Vec2[] = [],
       zs: number[] = [];
@@ -606,6 +554,12 @@ function runArea(area: Area) {
         }
       }
     const d = drawnDistances(feature, test, pts, zs);
+    if (inMargin.has(i)) {
+      marginPlaced.push({ feature, fit: test, points: pts, zs });
+      if (d.length >= 5) marginErrors.surface.push(median(d));
+      marginErrors.points.push(...d);
+      continue;
+    }
     placed.push({ feature, fit: test, points: pts, zs });
     if (d.length >= 5) surfaceErrors.push(median(d));
     if (process.env.CITYFLOWS_DEBUG)
@@ -666,30 +620,41 @@ function runArea(area: Area) {
     return { clusters: sizes.length, m2: sizes.reduce((a, b) => a + b, 0) };
   })();
 
-  // Trees: crowns whose peak is in the box.
+  // Trees: crowns whose peak is in the grown box (TASK-586; the box before).
   const crowns = findCrowns(
     cloud,
     classes,
     terrain,
-    owns,
+    reaches,
     settings.tree,
     tuning.footprint === false ? undefined : footprintTest(masks.footprints),
   );
   // TASK-581: the area's ground set into the city's terrain, from the ground points not withheld
-  // (bench/lidar/ground-score.ts scores the drawn terrain against the rest).
-  const box = insetBox(city.terrain!, ring);
+  // (place.ts scores the drawn terrain against the rest). TASK-587: over the grown box, so that the
+  // margin's buildings and crowns stand on the ground they were fitted on; the band eases into
+  // today's terrain outside it.
+  const box = insetBox(city.terrain!, extent);
   const lidar = groundGrid(cloud, (j) => classes[j] === Class.ground && !held(j), box);
-  const ground = terrainInset(city.terrain!, lidar, ring, SOURCE);
+  const ground = terrainInset(city.terrain!, lidar, extent, SOURCE);
+  const inGrown = (i: number) =>
+    cloud.e[i]! >= bx0 - fitPadM &&
+    cloud.e[i]! < bx1 + fitPadM &&
+    cloud.n[i]! >= by0 - fitPadM &&
+    cloud.n[i]! < by1 + fitPadM;
   const heldGround: number[] = [];
   for (let j = 0; j < cloud.count; j++)
-    if (held(j) && classes[j] === Class.ground && inArea(j))
+    if (held(j) && classes[j] === Class.ground && inGrown(j))
       heldGround.push(cloud.x[j]!, cloud.y[j]!, cloud.z[j]!);
+  const crownGround = (c: Crown) => ({ pos: c.pos, ground: gridAt(terrain, c.pos.x, c.pos.y) });
   const place: PlaceInput = {
     name: area.name,
     ring,
+    extent,
     heldGround,
     roofs: placed,
-    crowns: crowns.map((c) => ({ pos: c.pos, ground: gridAt(terrain, c.pos.x, c.pos.y) })),
+    marginRoofs: marginPlaced,
+    crowns: crowns.filter((c) => owns(c.pos)).map(crownGround),
+    marginCrowns: crowns.filter((c) => !owns(c.pos)).map(crownGround),
     lidar,
   };
   sampleMemory();
@@ -697,6 +662,7 @@ function runArea(area: Area) {
 
   // Scores.
   const valued = owned.filter((i) => fits.get(i)?.fit);
+  const boxFits = [...fits].filter(([i]) => !inMargin.has(i));
   const heightPairs = valued.flatMap((i) => {
     const truth = reference.get(i);
     if (truth === undefined) return [];
@@ -796,9 +762,12 @@ function runArea(area: Area) {
       buildings: owned.length,
       withParts: owned.filter((i) => (features[i] as ContextAreaFeature).parts?.length).length,
       unmapped,
+      // TASK-584: pitched roofs drawn with more creases than their shape's box form (the straight
+      // skeleton's fans on notched outlines), and those creases.
+      creases: creasesOf(boxFits),
       // TASK-583: buildings the fit splits, and their parts.
-      split: [...fits.values()].filter((f) => f.parts).length,
-      parts: [...fits.values()].reduce((n, f) => n + (f.parts?.length ?? 0), 0),
+      split: boxFits.filter(([, f]) => f.parts).length,
+      parts: boxFits.reduce((n, [, f]) => n + (f.parts?.length ?? 0), 0),
       lidarValue: valued.length,
       highConfidence: fitList.filter((f) => f.confidence!.roof >= 0.7).length,
       stepped: fitList.filter((f) => f.fit!.stepped).length,
@@ -815,10 +784,41 @@ function runArea(area: Area) {
         );
       })(),
     },
+    // TASK-586: the margin past the box, fitted with the box's settings and shift.
+    margin: (() => {
+      const fitted = margin.filter((i) => fits.get(i)?.fit);
+      const why = (u: string) => margin.filter((i) => fits.get(i)?.unsupported === u).length;
+      const own = crowns.filter((c) => !owns(c.pos)).length;
+      const ha =
+        ((bx1 - bx0 + 2 * fitPadM) * (by1 - by0 + 2 * fitPadM) - (bx1 - bx0) * (by1 - by0)) / 1e4;
+      return {
+        padM: fitPadM,
+        buildings: margin.length,
+        withParts: margin.filter((i) => (features[i] as ContextAreaFeature).parts?.length).length,
+        fitted: fitted.length,
+        canopy: why('canopy'),
+        missing: why('missing'),
+        split: margin.filter((i) => fits.get(i)?.parts).length,
+        creases: creasesOf([...fits].filter(([i]) => inMargin.has(i))),
+        roofSurface: {
+          buildings: marginErrors.surface.length,
+          median: r2(median(marginErrors.surface)),
+          p90: r2(quantile(marginErrors.surface, 0.9)),
+          points: marginErrors.points.length,
+          within05: pct(
+            marginErrors.points.filter((e) => e <= 0.5).length,
+            marginErrors.points.length,
+          ),
+        },
+        crowns: own,
+        crownsPerHectare: r2(own / ha),
+      };
+    })(),
     trees: {
-      crowns: crowns.length,
+      crowns: crowns.filter((c) => owns(c.pos)).length,
       perHectare: r2(
-        crowns.length / (((area.box[2] - area.box[0]) * (area.box[3] - area.box[1])) / 1e4),
+        crowns.filter((c) => owns(c.pos)).length /
+          (((area.box[2] - area.box[0]) * (area.box[3] - area.box[1])) / 1e4),
       ),
       osmTrees: trees.length,
       matchedWithin3m: matched,
@@ -845,7 +845,17 @@ function runArea(area: Area) {
     peakRssMB: Math.round(peakRss / 1e6),
   };
   writeFileSync(`lidar-data/out/${area.name}.json`, JSON.stringify(result, null, 1));
-  return { result, fits, crowns, ring, ground, place, lidar: { cloud, classes, terrain } };
+  // TASK-586: the trees inside the grown box are the survey's (context.surveyedTrees).
+  return {
+    result,
+    fits,
+    crowns,
+    ring,
+    extent,
+    ground,
+    place,
+    lidar: { cloud, classes, terrain },
+  };
 }
 
 // TASK-582: the crowns against the aerial photograph (bench/lidar/canopy.ts), per area, with the
@@ -889,7 +899,7 @@ await closeCanopy();
       buildings,
       keepHeight: osmHeight,
       crowns,
-      areas: all.map((a) => a.ring),
+      areas: all.map((a) => a.extent),
       ground: all.map((a): TerrainInset => a.ground),
     },
   );
