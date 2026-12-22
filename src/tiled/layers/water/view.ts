@@ -84,9 +84,9 @@ interface Shared {
   users: number;
 }
 
-/** The mask's cells a side (500 m each: 64 km). */
-const NEAR_GRID = 128;
-const NEAR_M = 500;
+/** The mask's cells a side, from the views' grid corner (a near tile each: 500 m on a place's own
+ * grid, 256 km; a release's z15 blocks, 370 to 400 km in Germany, an A2-sized region with room). */
+const NEAR_GRID = 512;
 
 const shared = new WeakMap<Scene, Shared>();
 
@@ -383,12 +383,13 @@ function nearView(ctx: LayerViewContext): LayerView {
       const [i, j] = cellOf(tile.key);
       const mask = s.mask;
       if (!mask.origin) {
-        mask.origin = { x: tile.origin.x - i * NEAR_M, z: tile.origin.z - j * NEAR_M };
+        const size = tile.tileM ?? 500;
+        mask.origin = { x: tile.origin.x - i * size, z: tile.origin.z - j * size };
         mask.box.value.set(
           mask.origin.x,
           mask.origin.z,
-          mask.origin.x + NEAR_GRID * NEAR_M,
-          mask.origin.z + NEAR_GRID * NEAR_M,
+          mask.origin.x + NEAR_GRID * size,
+          mask.origin.z + NEAR_GRID * size,
         );
       }
       const roots = nearObjects(s, tile);

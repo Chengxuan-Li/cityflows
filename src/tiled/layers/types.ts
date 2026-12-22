@@ -53,6 +53,9 @@ export interface LayerBuildContext {
   farM: number;
   /** The palette the tiles are built in (the Model style's, phase D). */
   palette: MapPalette;
+  /** Large regions, Stage 1: the run calls `prepareArea` with each shard's square before its
+   * tiles (the global grid), so whole-place work may wait for it. */
+  byArea?: boolean;
 }
 
 export interface LayerBuilder {
@@ -60,6 +63,14 @@ export interface LayerBuilder {
   grid: LayerGrid;
   /** Once a place, before its tiles (whole-place work to cut later). */
   prepare?(ctx: LayerBuildContext): void | Promise<void>;
+  /** Large regions, Stage 1 (optional): before the tiles of another area than the last (on the
+   * global grid, a shard's square, bench/tiles-build-layers.ts `--global`), for whole-place work
+   * that can be built for that area alone and cut (the terrain ground). Every tile it is called
+   * for lies in `area`. A builder without it does its whole-place work in `prepare`. */
+  prepareArea?(
+    ctx: LayerBuildContext,
+    area: { minX: number; minY: number; maxX: number; maxY: number },
+  ): void;
   /** Tile (i, j) of the layer's grid (500 m or 2 km), or null when it has nothing. */
   tile(ctx: LayerBuildContext, i: number, j: number): LayerTileContent | null;
 }
@@ -71,6 +82,9 @@ export interface LayerTile {
   key: string;
   /** Its corner, world x and z: add it to its meshes' positions (place the meshes there). */
   origin: { x: number; z: number };
+  /** Its side, metres, from its layer's manifest (set by the page; 500 or 2,000 on a place's own
+   * grid, the global grid's L0 or L1 side in a release, src/tiled/grid.ts). */
+  tileM?: number;
   meshes: Record<string, PlainMesh>;
   instances: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
   extra: unknown;

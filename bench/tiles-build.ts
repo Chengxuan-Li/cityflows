@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
 import { createEditor } from '../src/editor';
@@ -21,7 +22,9 @@ import {
 } from '../src/tiled/build';
 import { encodeCore } from '../src/tiled/core';
 import { TILED_FORMAT_VERSION } from '../src/tiled/format';
+import { globalGrid, sizeAt } from '../src/tiled/grid';
 import { withAirportDay } from '../src/ui/open-city';
+import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } from './tiles-pool';
 
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase A: the tiles of a sharded place,
 // built from a run of today's engine as the page runs `?city=<place>&cells&demo=camera`: the
@@ -33,6 +36,13 @@ import { withAirportDay } from '../src/ui/open-city';
 // Usage:
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/tiles-build.ts [--place luebeck-region] [--until 10] [--out dist-tiles]
+//     [--workers <n> [--batch <cells>]] [--global]
+// --global: the map tiles on the global grid's z14 tiles (src/tiled/grid.ts), keyed by their global
+// x and y, so the map tiles of regions built apart line up (the page reads either from the manifest).
+// --workers (large regions, Stage 1): the cells' detail packages written by n worker processes
+// (fewer while the machine has under 24 GB free past 6 GB each), each opening the place once and
+// taking batches of cells (default 8) from one queue; they read the run's signal timing from a
+// file. The files are those of a run in one process.
 
 /** The place as the page opens it with `?cells&demo=camera`: the compiled city, the engine's
  * load input, and the source archive's hash. */
@@ -72,23 +82,55 @@ export async function openAsApp(place: string) {
     compiled: editor.compiled,
     load: { compiled, trips, scenario, population, cellsCalibration: calibration },
     sourceHash: createHash('sha256').update(coreGz).digest('hex'),
+    geo: source.city.geo,
   };
 }
 
 const sha256 = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex');
+const script = fileURLToPath(import.meta.url);
+
+/** What a cell's package is built from: the compiled city, the cells and the run's signals. */
+interface CellsContext {
+  compiled: Awaited<ReturnType<typeof openAsApp>>['compiled'];
+  layout: ReturnType<typeof cellLayout>;
+  timed: ReturnType<typeof runSignals>;
+}
+
+/** The place's cells as the run lays them, and its signals as the run timed them (`timing`). */
+async function cellsContext(place: string, timing: Record<string, number[]>) {
+  const { compiled, load } = await openAsApp(place);
+  const cellParams = { ...DEFAULT_CELL_PARAMS, ...load.scenario.simParams.cells };
+  return {
+    compiled,
+    layout: cellLayout(load.compiled, cellParams),
+    timed: runSignals(compiled, timing),
+  } satisfies CellsContext;
+}
+
+/** A cell's detail package (its key the cell's index), for the pool. */
+const cellBuilder: PoolBuilder<CellsContext> = {
+  name: 'cells',
+  grid: 'near',
+  tile: (ctx, c) => ({ raw: buildCellDetail(ctx.compiled, ctx.layout, c, ctx.timed), summary: {} }),
+};
 
 async function main() {
   const args = process.argv.slice(2);
-  const option = (name: string) => {
-    const at = args.indexOf(`--${name}`);
-    return at < 0 ? undefined : args[at + 1];
-  };
+  const option = optionsOf(args);
   const place = option('place') ?? 'luebeck-region';
+  if (args.includes('--worker'))
+    return worker(async () => {
+      const timing = JSON.parse(readFileSync(option('timing')!, 'utf8')) as Record<
+        string,
+        number[]
+      >;
+      return { ctx: await cellsContext(place, timing), info: null };
+    }, [cellBuilder]);
   const untilH = Number(option('until') ?? 10);
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, load, sourceHash } = await openAsApp(place);
+  const { compiled, load, sourceHash, geo } = await openAsApp(place);
   console.info(
     `${place}: opened and compiled in ${seconds(t0)} s; ${compiled.roads.length} roads, ${load.trips.length} trips`,
   );
@@ -134,7 +176,11 @@ async function main() {
     files[name] = { bytes: gz.length, raw: raw.length, sha256: sha256(gz) };
   };
   write('core.bin.gz', encodeCore(input));
-  const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
+  // The map tiles on the place's own 2 km grid, or (--global) on the global grid's z14 tiles.
+  const grid = args.includes('--global') && geo ? globalGrid(geo) : null;
+  const map = grid
+    ? buildMapTiles(compiled, layout.cellOfRoad, sizeAt(grid, 14), 1.5, grid.origin)
+    : buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
   for (const [key, raw] of map.tiles) write(`map/${key}.bin.gz`, raw);
   const timed = runSignals(compiled, engine.signalTiming());
   let signals = 0;
@@ -146,9 +192,35 @@ async function main() {
       if (node.signal.actuated) actuated++;
       if (node.signal.demandSplit) demandSplit++;
     }
-  for (let c = 0; c < layout.cellCount; c++)
-    write(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed));
+  // The cells' packages: here, or on a pool of workers that open the place themselves.
+  const asked = Number(option('workers') ?? 0);
+  const workers = asked ? workersFor(asked, 6) : 0;
+  const timingPath = `${outDir}/.signal-timing.json`;
+  if (workers) writeFileSync(timingPath, JSON.stringify(engine.signalTiming()));
+  const keys = Array.from({ length: layout.cellCount }, (_, c) => ({ i: c, j: 0, key: String(c) }));
+  await runJobs({
+    script,
+    args: [...args, '--timing', timingPath],
+    builders: [cellBuilder],
+    jobs: batches('cells', keys, Number(option('batch') ?? 8), {
+      kind: 'folder',
+      dir: `${outDir}/cells`,
+    }),
+    ctx: workers ? null : { compiled, layout, timed },
+    workers,
+    done() {},
+  });
+  rmSync(timingPath, { force: true });
+  for (let c = 0; c < layout.cellCount; c++) {
+    const gz = readFileSync(`${outDir}/cells/${c}.bin.gz`);
+    files[`cells/${c}.bin.gz`] = {
+      bytes: gz.length,
+      raw: gunzipSync(gz).length,
+      sha256: sha256(gz),
+    };
+  }
   const writeS = seconds(t2);
+  if (workers) console.info(`cells written on ${workers} workers`);
   const routeRoads = captured.reduce((n, t) => n + t.roads.length, 0);
   const manifest = {
     format: TILED_FORMAT_VERSION,

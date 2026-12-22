@@ -217,7 +217,8 @@ function addChunks(
   const chunks: ChunkDesc[] = [];
   const matrix = new Matrix4(),
     color = new Color();
-  const cm = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v * 100)));
+  // In 2 cm steps: 655 m either way of the tile's middle (a release's near blocks are 721 to 784 m).
+  const cm = (v: number) => Math.max(-32767, Math.min(32767, Math.round(v * 50)));
   for (const chunk of list as {
     min: { x: number; y: number; z: number };
     max: { x: number; y: number; z: number };

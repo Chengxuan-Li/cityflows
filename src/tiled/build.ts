@@ -180,13 +180,16 @@ export interface MapTileMeta {
 /**
  * The map tiles: each road's line (its middle lane's polyline, simplified to `tolM`) in the
  * `tileM` square of the grid from `origin` that holds the point halfway along it, with its cell.
- * Tiles by `<col>-<row>`, encoded (before gzip); the grid's origin and extent.
+ * Tiles by `<col>-<row>`, encoded (before gzip); the grid's origin and extent. The grid is laid
+ * from the `tileM` multiple below the roads' lowest x and y, or from `gridOrigin` (large regions:
+ * the global grid's, grid.ts, its z14 tiles keyed by their global x and y).
  */
 export function buildMapTiles(
   compiled: CompiledCity,
   cellOfRoad: Int32Array,
   tileM = 2000,
   tolM = 1.5,
+  gridOrigin?: { x: number; y: number },
 ) {
   const lines = compiled.roads.map((road) => {
     const lane = compiled.lanes[road.lanes[Math.floor(road.lanes.length / 2)]!]!;
@@ -203,7 +206,10 @@ export function buildMapTiles(
       maxX = Math.max(maxX, x);
       maxY = Math.max(maxY, y);
     }
-  const origin = { x: Math.floor(minX / tileM) * tileM, y: Math.floor(minY / tileM) * tileM };
+  const origin = gridOrigin ?? {
+    x: Math.floor(minX / tileM) * tileM,
+    y: Math.floor(minY / tileM) * tileM,
+  };
   const byTile = new Map<string, number[]>();
   lines.forEach(({ lane }, r) => {
     const half = lane.lengthM / 2;

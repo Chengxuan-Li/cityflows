@@ -92,7 +92,7 @@ function withLines(source: CityGeometry, others: ContextFeature[], lines: Line[]
 export function monorailTile(ctx: LayerBuildContext, i: number, j: number) {
   const place = placeOf(ctx);
   if (!place) return null;
-  const box = tileBox(ctx.origin, i, j);
+  const box = tileBox(ctx.origin, i, j, ctx.tileM);
   const m = MONORAIL_MARGIN_M;
   const networks = new Set(
     place.index

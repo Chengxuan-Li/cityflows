@@ -60,7 +60,7 @@ export interface PartDesc {
 }
 
 /** A 100 m chunk of the close-up track (track-detail.ts): its mesh `d<n>`, its sleepers the set
- * `s<n>` (`p`: x, y, z in centimetres from the tile's middle, Int16; `a`: the yaw in 1/10,000 rad,
+ * `s<n>` (`p`: x, y, z in 2 cm steps from the tile's middle, Int16; `a`: the yaw in 1/10,000 rad,
  * Int16; `k`: the sleeper's look, an index into `sleepers`), and its box (world metres). */
 export interface ChunkDesc {
   n: number;

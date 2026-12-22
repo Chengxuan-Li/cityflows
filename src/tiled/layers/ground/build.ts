@@ -4,7 +4,7 @@ import { lonLatToLocal } from '../../../geo/projection';
 import type { Vec2 } from '../../../geo/vec2';
 import type { CWalkLink } from '../../../network';
 import { withAllotmentAreas } from '../../../render/allotments';
-import { ownsBox, tileBox, TILE_M } from '../../../render/focus';
+import { ownsBox, tileBox, type Box } from '../../../render/focus';
 import type { ContextFeature } from '../../../schema';
 import { buildContextSteps, buildTerrainGround } from '../../../render3d/context';
 import { buildPlaces } from '../../../render3d/geometry';
@@ -232,13 +232,14 @@ export function terrainGroundTile(
   if (minX >= whole.maxX || maxX <= whole.minX || minY >= whole.maxY || maxY <= whole.minY)
     return null;
   // On grid lines (or past the grid, or the whole's own edge), so the mesh is the grid's own
-  // triangles cut by the patches, as the whole's is, not draped to partial cells.
-  const line = (v: number, origin: number, up: boolean) =>
-    origin +
-    (up
+  // triangles cut by the patches, as the whole's is, not draped to partial cells; even ones (the
+  // cells' diagonals alternate from the mesh's first line, Stage 1's terrain ground by area).
+  const line = (v: number, origin: number, up: boolean) => {
+    const n = up
       ? Math.ceil((v - origin) / grid.cellM) + GROW_CELLS
-      : Math.floor((v - origin) / grid.cellM) - GROW_CELLS) *
-      grid.cellM;
+      : Math.floor((v - origin) / grid.cellM) - GROW_CELLS;
+    return origin + (up ? Math.ceil(n / 2) : Math.floor(n / 2)) * 2 * grid.cellM;
+  };
   const bounds = {
     minX: Math.max(whole.minX, line(minX, grid.originM.x, false)),
     minY: Math.max(whole.minY, line(minY, grid.originM.y, false)),
@@ -469,21 +470,29 @@ function cutAll(soups: [string, Soup][], minX: number, minZ: number, sizeM: numb
   return meshes;
 }
 
-/** A layer on the `ground` grid: `make`'s meshes, built once and cut into its tiles. */
+/** A layer on the `ground` grid: `make`'s meshes, built once and cut into its tiles; or, where
+ * `byArea` says so and the run goes by area (`ctx.byArea`), built for each area (a shard). */
 function wideLayer(
   name: string,
-  make: (ctx: LayerBuildContext) => Record<string, BufferGeometry>,
+  make: (ctx: LayerBuildContext, area?: Box) => Record<string, BufferGeometry>,
+  byArea: (ctx: LayerBuildContext) => boolean = () => false,
 ): LayerBuilder {
   let soups: [string, Soup][] = [];
+  const build = (ctx: LayerBuildContext, area?: Box) => {
+    soups = Object.entries(make(ctx, area)).map(([mesh, geometry]) => {
+      const s = soup(geometry);
+      geometry.dispose();
+      return [mesh, s];
+    });
+  };
   return {
     name,
     grid: 'ground',
     prepare(ctx) {
-      soups = Object.entries(make(ctx)).map(([mesh, geometry]) => {
-        const s = soup(geometry);
-        geometry.dispose();
-        return [mesh, s];
-      });
+      if (!(ctx.byArea && byArea(ctx))) build(ctx);
+    },
+    prepareArea(ctx, area) {
+      if (ctx.byArea && byArea(ctx)) build(ctx, area);
     },
     tile(ctx, c, r): LayerTileContent | null {
       const meshes = cutAll(
@@ -559,7 +568,7 @@ function nearGroundLayer(): LayerBuilder {
       ];
       for (const g of [lots.surface, lots.paint, strips.surface, strips.paint]) g.dispose();
       const key = (p: { x: number; y: number }) =>
-        `${Math.floor((p.x - ctx.origin.x) / TILE_M)}_${Math.floor((p.y - ctx.origin.y) / TILE_M)}`;
+        `${Math.floor((p.x - ctx.origin.x) / ctx.tileM)}_${Math.floor((p.y - ctx.origin.y) / ctx.tileM)}`;
       links = new Map();
       for (const link of city.walk.links) {
         const box = linkBox(link);
@@ -579,8 +588,8 @@ function nearGroundLayer(): LayerBuilder {
       }
     },
     tile(ctx, i, j): LayerTileContent | null {
-      const box = tileBox(ctx.origin, i, j);
-      const meshes: Record<string, BufferGeometry> = cutAll(soups, box.minX, box.minY, TILE_M);
+      const box = tileBox(ctx.origin, i, j, ctx.tileM);
+      const meshes: Record<string, BufferGeometry> = cutAll(soups, box.minX, box.minY, ctx.tileM);
       const own = (links.get(`${i}_${j}`) ?? []).filter((l) => {
         const b = linkBox(l);
         return ownsBox(box, b.minX, b.minY, b.maxX, b.maxY);

@@ -1,6 +1,6 @@
 # Large regions: plan and the Frankfurt Rhine-Main pilot (2026-12-20)
 
-Status: plan. Nothing here is built. It follows the tiled Lübeck test
+Status: plan; Stage 0 merged locally, Stage 1's foundations built (below). It follows the tiled Lübeck test
 (`2026-12-20-tiled-region.md`, phases A to D) and the owner's discussion of 2026-12-20.
 
 ## Decisions by the owner
@@ -88,6 +88,72 @@ whose snapshot, builder version or edge nodes disagree, and names the shards to 
 
 The grid, packs, cache, release files, PMTiles packing and a byte-range reader in the loader.
 Lübeck is rebuilt on the global grid (about an hour) as the regression check against phase D.
+
+### Built (2026-12-21, lab server, branch `claude/stage1-foundations`)
+
+Choices where the plan left one open, each the simplest that serves A2 and then Germany:
+
+- **The grid in a frame** (`src/tiled/grid.ts`, the one module the shard import and the builders
+  share). A place's local frame is Web Mercator scaled by cos(lat0), so a Mercator tile is a
+  square in it. The grid is laid on a lattice of 1/1024 m: the z16 side is the true one rounded to
+  it (360.57 m at Lübeck, 392.2 m at Frankfurt), anchored at the corner of the z16 tile that holds
+  the frame's origin. Every tile corner is then exact in Float64, the same whatever part of the
+  place a build covers, and on the lattice the layers snap to, so a seam point is the same Float32
+  in both tiles. The grid drifts from true Mercator by under 1/2048 m a tile from the anchor (2 cm
+  across Lübeck's region, under 10 cm across A2).
+- **One frame a release.** Tiles are in the release's frame; a pack records it and the release
+  refuses packs in another. A2's shards are imported in one frame, origin 8.68 E, 50.11 N (the
+  import track's choice): its scale is about 1 % off at A2's north and south edges, fine for the
+  pilot. **Open for Germany** (47 to 55 N, about 8 % at the ends): several frames (one a region,
+  the view placing each) or a correction; to be decided before Germany.
+- **Levels used now:** the near tiles (3D near and every near layer) on L0 (z16); the far layer and
+  the ground-grid layers on L1 (z14, four by four L0 tiles, as the 2 km tiles were four by four
+  500 m tiles). L2 to L4 are defined but nothing is built there yet: coarser stand-ins and the
+  join's parent tiles over seams come with the pilot.
+- **Shards:** z10 tiles; one whose things (roads, nodes and context features, each counted in the
+  shard of its middle) pass 1.5 million splits into its four z11 children (`--split-over`; the
+  pilot measures Frankfurt's centre against it). A tile belongs to the shard that holds it; a
+  thing to the tile that holds its box's middle, as before.
+- **The build cache** (`bench/tiles-pool.ts`): each tile under the hash of the builder version, the
+  place's input, the layer and its key; an empty tile is recorded too. The builder version is the
+  git trees of `src` and `bench` and the lock file with any uncommitted change; the input is the
+  place's project files (for A2, each shard import is its own input). A build skips what the cache
+  holds; a pack lists what it lacks.
+- **Packs:** one a shard, a folder `packs/<z>-<x>-<y>.<hash>/` named by the hash of its `pack.json`
+  (frame, grid, builder version, input, OSM snapshot, complete or not, and the shard import's
+  record of edge nodes when there is one), with one PMTiles archive a layer (`<layer>.pmtiles`).
+  "PMTiles per shard block and level": each layer has one level, so a shard's archive of a layer
+  is its block at that level; the coarser levels' blocks (L3 over split shards, L4) are the
+  join's. Each tile's manifest entry (bytes, box, triangles; no build times) is in its archive's
+  metadata, so a manifest is content too.
+- **The release:** `releases/<hash>.json` lists the packs by shard and hash, the layers, the
+  views' grid and the join's files; `current.json` names it. The join (`bench/tiles-pack.ts`)
+  refuses packs that disagree on frame, builder version, OSM snapshot or tile format, or that
+  overlap, and names the shards to rebuild. The traffic (core, map tiles, cells) is copied into
+  the release as it is built: its map tiles stay on the place's own 2 km grid until the pilot's
+  region packs.
+- **The loader** (`src/tiled/release.ts`): a host with `current.json` is a release, else a place's
+  folder as before. The page opens the packs within the far reach of the camera (12 km or 1.5
+  times its distance, plus 2 km), two at a time, each archive by its first 16 KiB (header, root
+  directory, metadata), and reads a tile by one byte range; the views see the same manifests and
+  keys as before, filled in as packs open.
+- **Serving** (`bench/tiles-serve.mjs`): byte ranges, the `Range` header allowed and
+  `Content-Range`, `Content-Length` and `ETag` exposed, packs, traffic and releases cached a year
+  as immutable, `current.json` not: what R2 is to be set up with.
+- **Build times** leave the manifests for `times/<layer>.json` beside the build.
+- **The terrain ground by shard:** the ground layer builds the terrain ground of a shard's square
+  grown by 100 m (to even grid lines) rather than the whole place's, its triangles in an order of
+  their own, so a tile is the same bytes either way (`tests/tiled/tiled-terrain.test.ts`).
+- **Pools** (continuous batching, one queue, each worker opening the place once): the 3D tiles and
+  the far layer, the layers, and the traffic build's cell packages; at most the workers asked,
+  fewer while the machine has under 24 GB free past 12 GB a worker. Not pooled: the region
+  import (A2 imports by shard, in parallel, on its own track).
+
+**Lübeck on the global grid** (results in `2026-12-20-tiled-region.md`, "Large regions, Stage
+1"): 4 shards, 62 archives, 377 MB of tiles against the place grid's 362 MB (+4 %); the 3D tiles
+in 400 s on 10 workers (1,350 s in one process), every layer in 1,188 s on 11; pooled and serial
+tiles, and tiles of split and unsplit shards, the same bytes; the traffic's hash the same in both
+pages and in node; the page on the release draws the same scene as phase D at five fixed poses.
 
 The features main added in PR #202 that a tile cannot draw from its own square are tiled before
 the pilot: ground blending, rail cuttings, plumes, weirs and the monorail are recorded in

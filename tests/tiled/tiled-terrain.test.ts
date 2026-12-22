@@ -222,6 +222,33 @@ describe('tiled region: terrain', () => {
     expect(off).toBeLessThan(0.01);
   });
 
+  it('builds the terrain ground by area (a shard) as the whole place builds it there', () => {
+    // Small ground tiles (400 m) so that an area of four of them sits inside the hill's grid.
+    const sizeM = 400;
+    const encoded = (ctx: LayerBuildContext, c: number, r: number) => {
+      const content = builder.tile(ctx, c, r);
+      const origin = { x: ctx.origin.x + c * sizeM, z: ctx.origin.y + r * sizeM };
+      return content && encodeLayerTile('ground', `${c}-${r}`, origin, content)!.bytes;
+    };
+    const builder = groundBuilders.find((b) => b.name === 'ground')!;
+    const whole = { ...context(), farM: sizeM };
+    builder.prepare?.(whole);
+    const tiles = [4, 5].flatMap((c) => [4, 5].map((r) => [c, r, encoded(whole, c, r)] as const));
+    const outside = encoded(whole, 2, 3);
+    // (The builder keeps one place's ground at a time: the whole's is let go here.)
+    const byArea = { ...context(), farM: sizeM, byArea: true };
+    builder.prepare?.(byArea);
+    builder.prepareArea?.(byArea, { minX: -400, minY: -400, maxX: 400, maxY: 400 });
+    for (const [c, r, bytes] of tiles) {
+      expect(bytes!.length).toBeGreaterThan(1000);
+      expect(encoded(byArea, c, r)).toEqual(bytes);
+    }
+    // A tile of the terrain ground is made from the tile alone (step 3): one outside the area
+    // is the whole's too.
+    expect(outside).not.toBeNull();
+    expect(encoded(byArea, 2, 3)).toEqual(outside);
+  });
+
   it('a place with terrain has its far water, without a footprint', () => {
     const ctx = context();
     // The pond (x -60 to 70, z -90 to 55) lies about the four far squares' corner.

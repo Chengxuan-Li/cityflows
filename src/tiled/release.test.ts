@@ -1,0 +1,206 @@
+import { gzipSync } from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createGeoReference } from '../geo/projection';
+import { globalGrid, keyOf, tileSquare } from './grid';
+import { writeArchive } from './pmtiles';
+import {
+  openSource,
+  PACK_KIND,
+  RELEASE_KIND,
+  RELEASE_VERSION,
+  type PackFile,
+  type ReleaseFile,
+} from './release';
+
+// Large regions, Stage 1: the tiled page reads a release (current.json, the release, packs of
+// PMTiles archives) as it reads a place's folder: the same paths, the manifests filled in as the
+// packs open round the camera, each tile read by byte ranges from its shard's archive.
+
+const gzip = (b: Uint8Array) => new Uint8Array(gzipSync(b));
+const geo = createGeoReference({ lon: 10.7, lat: 53.868 });
+const grid = globalGrid(geo);
+const BASE = 'http://tiles.test/region/';
+
+/** A host serving `files` (by path under BASE), with byte ranges; the requests it saw. */
+function host(files: Map<string, Uint8Array>) {
+  const seen: string[] = [];
+  vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
+    const path = String(input).slice(BASE.length);
+    const bytes = files.get(path);
+    const range = (init?.headers as Record<string, string> | undefined)?.Range;
+    seen.push(range ? `${path} ${range}` : path);
+    if (!bytes) return new Response('Not found', { status: 404 });
+    const m = range && /^bytes=(\d+)-(\d+)$/.exec(range);
+    if (!m) return new Response(bytes.slice());
+    const end = Math.min(Number(m[2]), bytes.length - 1);
+    return new Response(bytes.slice(Number(m[1]), end + 1), { status: 206 });
+  });
+  return seen;
+}
+
+afterEach(() => vi.unstubAllGlobals());
+
+const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+
+/** Two shards side by side, each a pack with a `3d` archive of two z16 tiles and a `ground`
+ * layer's of one z14 tile. */
+function release() {
+  const files = new Map<string, Uint8Array>();
+  const shards = [
+    { z: 10, x: 542, y: 329 },
+    { z: 10, x: 543, y: 329 },
+  ];
+  const packs: ReleaseFile['packs'] = [];
+  const tiles: Record<string, Uint8Array> = {};
+  for (const shard of shards) {
+    const x16 = shard.x * 64,
+      y16 = shard.y * 64;
+    const near = [
+      { z: 16, x: x16 + 10, y: y16 + 20 },
+      { z: 16, x: x16 + 11, y: y16 + 20 },
+    ].map((t) => ({ ...t, data: gzip(json({ t: keyOf(t) })) }));
+    const ground = [{ z: 14, x: x16 / 4 + 2, y: y16 / 4 + 5 }].map((t) => ({
+      ...t,
+      data: gzip(json({ t: keyOf(t) })),
+    }));
+    for (const t of [...near, ...ground]) tiles[keyOf(t)] = t.data;
+    const box = (z: number, x: number, y: number) => {
+      const s = tileSquare(grid, z, x, y);
+      return { min: [s.minX, 0, s.minY], max: [s.maxX, 12, s.maxY] };
+    };
+    const meta = (layer: string, kind: string, list: typeof near, sep: string) => ({
+      layer,
+      grid: kind,
+      zoom: list[0]!.z,
+      tiles: Object.fromEntries(
+        list.map((t) => [`${t.x}${sep}${t.y}`, { bytes: t.data.length, box: box(t.z, t.x, t.y) }]),
+      ),
+    });
+    const dir = `packs/${shard.z}-${shard.x}-${shard.y}.test/`;
+    files.set(
+      `${dir}3d.pmtiles`,
+      writeArchive(near, meta('3d', 'near', near, '_'), gzip, [0, 0, 1, 1]),
+    );
+    files.set(
+      `${dir}ground.pmtiles`,
+      writeArchive(ground, meta('ground', 'ground', ground, '-'), gzip, [0, 0, 1, 1]),
+    );
+    const archive = (file: string, zoom: number, kind: 'near' | 'ground') => ({
+      file,
+      grid: kind,
+      zoom,
+      level: zoom === 16 ? 0 : 1,
+      tiles: 1,
+      missing: 0,
+      bytes: 0,
+      tileBytes: 0,
+      sha256: '',
+    });
+    const pack: PackFile = {
+      kind: PACK_KIND,
+      version: RELEASE_VERSION,
+      format: 2,
+      shard: keyOf(shard),
+      place: 'test',
+      frame: geo,
+      grid,
+      range: { x0: x16, y0: y16, x1: x16 + 63, y1: y16 + 63 },
+      builder: 'b',
+      input: 'i',
+      osm: { snapshot: null },
+      terrain: false,
+      complete: true,
+      archives: {
+        '3d': archive('3d.pmtiles', 16, 'near'),
+        ground: archive('ground.pmtiles', 14, 'ground'),
+      },
+      interfaces: null,
+    };
+    files.set(`${dir}pack.json`, json(pack));
+    packs.push({ shard: keyOf(shard), path: dir, sha256: '', complete: true });
+  }
+  const first: [number, number] = [shards[0]!.x * 64, shards[0]!.y * 64];
+  const corner = tileSquare(grid, 16, first[0], first[1]);
+  const rel: ReleaseFile = {
+    kind: RELEASE_KIND,
+    version: RELEASE_VERSION,
+    format: 2,
+    place: 'test',
+    frame: geo,
+    grid,
+    builder: 'b',
+    osm: { snapshot: null },
+    terrain: false,
+    levels: [16, 14, 12, 10, 8],
+    layers: {
+      '3d': { grid: 'near', zoom: 16, level: 0 },
+      ground: { grid: 'ground', zoom: 14, level: 1 },
+    },
+    meshes: { kinds: { near: 'n', far: 'f' }, near: ['surfaces'], far: ['farRoads'] },
+    view: { zoom: 16, first, cols: 128, rows: 64, origin: { x: corner.minX, z: corner.minY } },
+    packs,
+    join: { traffic: { path: 'traffic/abc/', sha256: '', files: 2 } },
+  };
+  files.set('releases/r1.json', json(rel));
+  files.set('current.json', json({ release: 'releases/r1.json' }));
+  files.set('traffic/abc/manifest.json', json({ place: 'test' }));
+  files.set('traffic/abc/core.bin.gz', gzip(json({ core: 1 })));
+  return { files, tiles, shards, corner };
+}
+
+describe('tiled region: a release', () => {
+  it('opens its packs round the camera and reads their tiles by byte ranges', async () => {
+    const { files, tiles, shards, corner } = release();
+    const seen = host(files);
+    const source = await openSource(BASE);
+    expect(source.lazy).toBe(true);
+    // The traffic from the join's folder.
+    expect(await source.json('manifest.json')).toEqual({ place: 'test' });
+    expect(await source.bytes('core.bin.gz')).toEqual(files.get('traffic/abc/core.bin.gz'));
+    // The manifests are there at once, empty until a pack opens.
+    const m = (await source.json<{ near: Record<string, unknown>; tileM: number }>(
+      '3d-manifest.json',
+    ))!;
+    const ground = (await source.json<{ tiles: Record<string, unknown> }>(
+      'layers/ground/manifest.json',
+    ))!;
+    expect(m.tileM).toBe(grid.tileM);
+    expect(Object.keys(m.near)).toEqual([]);
+    expect(await source.json('layers/water/manifest.json')).toBeNull();
+    // The camera over the first shard: only its pack opens.
+    // (Its detailed archives and its coarse ones, of which it has none, open apart.)
+    const opened = new Promise<void>((resolve) =>
+      source.onChange(() => {
+        if (source.stats().open) resolve();
+      }),
+    );
+    source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+    await opened;
+    expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20']);
+    expect(Object.keys(ground.tiles)).toEqual(['2-5']);
+    expect(source.stats()).toMatchObject({ packs: 2, open: 1 });
+    // A tile by the view's key: its archive's bytes, by a byte range.
+    const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
+    expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
+    expect(seen.some((s) => s.startsWith('packs/10-542-329.test/3d.pmtiles bytes='))).toBe(true);
+    expect(seen.some((s) => s.endsWith('.pmtiles'))).toBe(false);
+    // A tile of the other shard opens its pack first; its keys follow the view's grid.
+    const g = { z: 14, x: shards[1]!.x * 16 + 2, y: shards[1]!.y * 16 + 5 };
+    expect(await source.bytes('layers/ground/18-5.bin.gz')).toEqual(tiles[keyOf(g)]);
+    expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20', '74_20', '75_20']);
+    await expect(source.bytes('3d/12_20.bin.gz')).rejects.toThrow(/404/);
+  });
+
+  it('reads a place folder as before where there is no current.json', async () => {
+    const files = new Map([
+      ['3d-manifest.json', json({ near: { '1_2': {} } })],
+      ['3d/1_2.bin.gz', gzip(json({ a: 1 }))],
+    ]);
+    host(files);
+    const source = await openSource(BASE);
+    expect(source.lazy).toBe(false);
+    expect(await source.json('3d-manifest.json')).toEqual({ near: { '1_2': {} } });
+    expect(await source.bytes('3d/1_2.bin.gz')).toEqual(files.get('3d/1_2.bin.gz'));
+    expect(await source.json('layers/water/manifest.json')).toBeNull();
+  });
+});
