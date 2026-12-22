@@ -1,0 +1,681 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import process from 'node:process';
+import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { scheduleTrips } from '../src/demand';
+import {
+  DEFAULT_REGIONAL,
+  regionalPopulation,
+  zonesOf,
+  type DemandZone,
+  type RegionalDemand,
+} from '../src/demand/regional';
+import { lonLatToLocal } from '../src/geo/projection';
+import type { Vec2 } from '../src/geo/vec2';
+import { compile, type CompiledCity } from '../src/network';
+import { openProject } from '../src/project/open';
+import type { City, Person, Scenario, TripRequest } from '../src/schema';
+import {
+  cellLayout,
+  DEFAULT_CELL_PARAMS,
+  GENERIC_G,
+  type CellLayout,
+  type CellsCalibration,
+} from '../src/sim/cells';
+import { DEFAULT_SIM_PARAMS } from '../src/sim/params';
+import {
+  averageCosts,
+  cellTimes,
+  createTreeRouter,
+  reroutes,
+  roadNet,
+  roadWeights,
+  routeBatch,
+  routedTrips,
+  transferCalibration,
+  tripEnds,
+  type CellsShape,
+  type RoadNet,
+} from '../src/tiled/assign';
+import {
+  buildCellDetail,
+  buildMapTiles,
+  coreInput,
+  ROAD_CLASSES,
+  runSignals,
+} from '../src/tiled/build';
+import { decodeCore, encodeCore, type CoreInput } from '../src/tiled/core';
+import { createCoreRunner } from '../src/tiled/core-run';
+import { decodeTiled, TILED_FORMAT_VERSION } from '../src/tiled/format';
+import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
+
+// Large regions (docs/decisions/2026-12-20-large-regions-plan.md, "The pilot's traffic"): a
+// region's morning traffic pack, built offline without today's engine. The place opened and
+// compiled (no walk graph); the hierarchical demand (src/demand/regional.ts: zones from a GeoJSON
+// of boundaries, or squares of --zone-grid metres) or the place's own population (--demand app);
+// the trips as `scheduleTrips` makes them, the car trips departing before --until kept; routes by
+// least-time trees from each origin road on a pool of --workers threads, then --passes - 1
+// congestion passes (src/tiled/assign.ts) with the core runner as the simulation; written as
+// bench/tiles-build.ts writes a pack (core.bin.gz, map/, cells/, manifest.json), the tiles
+// gzipped on the same pool, with the demand's summary and the build's timings in the manifest.
+// Usage:
+//   node --max-old-space-size=32000 --experimental-strip-types --import ./bench/register.ts \
+//     bench/region-traffic.ts --place luebeck-region [--project-dir fixtures/projects]
+//     [--zones boundaries.geojson | --zone-grid 5000] [--demand regional|app]
+//     [--persons-per-resident 0.054 | --real-population 4000000 --share 0.15]
+//     [--until 10] [--passes 4] [--workers 8] [--batch 1000] [--check-serial] [--out dist-tiles]
+//     [--calibration cells-calibration.json | --calibration-from <engine pack>/core.bin.gz]
+//     [--name <pack name>] [--no-write]
+
+type ToWorker =
+  | { type: 'route'; id: number; origins: Int32Array; destinations: Int32Array }
+  | { type: 'gzip'; id: number; raw: Uint8Array };
+type FromWorker =
+  | { type: 'route'; id: number; offsets: Uint32Array; roads: Int32Array }
+  | { type: 'gzip'; id: number; gz: Uint8Array };
+
+if (!isMainThread) {
+  const { net, weightS } = workerData as { net: RoadNet; weightS: Float64Array };
+  const router = createTreeRouter(net);
+  parentPort!.on('message', (m: ToWorker) => {
+    if (m.type === 'route') {
+      const { offsets, roads } = routeBatch(router, m.origins, m.destinations, weightS);
+      parentPort!.postMessage({ type: 'route', id: m.id, offsets, roads } satisfies FromWorker, [
+        offsets.buffer,
+        roads.buffer,
+      ]);
+    } else {
+      // A copy on its own buffer: Node's may share a pooled one, which cannot be transferred.
+      const gz = new Uint8Array(gzipSync(m.raw, { level: 9 }));
+      parentPort!.postMessage({ type: 'gzip', id: m.id, gz } satisfies FromWorker, [gz.buffer]);
+    }
+  });
+}
+
+const seconds = (from: number) => (performance.now() - from) / 1000;
+const gb = (bytes: number) => Number((bytes / 1e9).toFixed(2));
+let peakRss = 0;
+const sampleRss = () => (peakRss = Math.max(peakRss, process.memoryUsage().rss));
+
+/** A typed array's copy on shared memory. */
+function shared<T extends Int32Array | Float64Array | Uint8Array>(array: T): T {
+  const Type = array.constructor as new (buffer: SharedArrayBuffer) => T;
+  const out = new Type(new SharedArrayBuffer(array.byteLength));
+  out.set(array as never);
+  return out;
+}
+
+/** `n` worker threads over the road net and one shared weight array; jobs go to the first free
+ * worker in the order given (continuous batching), results by job. */
+function createPool(n: number, net: RoadNet) {
+  const weightS = shared(new Float64Array(net.roadCount));
+  const sharedNet: RoadNet = {
+    roadCount: net.roadCount,
+    edgeStart: shared(net.edgeStart),
+    edgeTo: shared(net.edgeTo),
+    edgePenaltyS: shared(net.edgePenaltyS),
+    open: shared(net.open),
+    zone: shared(net.zone),
+  };
+  const workers = Array.from(
+    { length: n },
+    () =>
+      new Worker(new URL(import.meta.url), {
+        workerData: { net: sharedNet, weightS },
+        // The heap limit is the coordinator's; a worker holds its search's arrays alone.
+        execArgv: process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')),
+      }),
+  );
+  function run<T extends ToWorker>(jobs: T[], take: (m: FromWorker) => void) {
+    return new Promise<void>((resolve, reject) => {
+      let next = 0;
+      let done = 0;
+      if (!jobs.length) return resolve();
+      const feed = (worker: Worker) => {
+        if (next < jobs.length) {
+          const job = jobs[next++]!;
+          worker.postMessage(job);
+        }
+      };
+      for (const worker of workers) {
+        worker.removeAllListeners('message');
+        worker.removeAllListeners('error');
+        worker.on('error', reject);
+        worker.on('message', (m: FromWorker) => {
+          take(m);
+          sampleRss();
+          if (++done === jobs.length) resolve();
+          else feed(worker);
+        });
+        feed(worker);
+      }
+    });
+  }
+  return {
+    weightS,
+    run,
+    close: () => Promise.all(workers.map((w) => w.terminate())),
+  };
+}
+
+type Pool = ReturnType<typeof createPool>;
+
+/** Routes trips `ks` (indices into `ends`) under `weightS`: sorted by origin road, then
+ * destination, cut into batches at origin boundaries, on the pool (or here with none). */
+async function routeTrips(
+  pool: Pool | null,
+  ends: ReturnType<typeof tripEnds>,
+  ks: number[],
+  weightS: Float64Array,
+  batch: number,
+  routes: (Int32Array | null)[],
+  serialRouter?: ReturnType<typeof createTreeRouter>,
+) {
+  const order = ks
+    .slice()
+    .sort(
+      (a, b) =>
+        ends.origin[a]! - ends.origin[b]! || ends.destination[a]! - ends.destination[b]! || a - b,
+    );
+  const jobs: { type: 'route'; id: number; origins: Int32Array; destinations: Int32Array }[] = [];
+  const slices: number[][] = [];
+  for (let a = 0; a < order.length;) {
+    let b = Math.min(order.length, a + batch);
+    while (b < order.length && ends.origin[order[b]!] === ends.origin[order[b - 1]!]) b++;
+    const slice = order.slice(a, b);
+    slices.push(slice);
+    jobs.push({
+      type: 'route',
+      id: jobs.length,
+      origins: Int32Array.from(slice, (k) => ends.origin[k]!),
+      destinations: Int32Array.from(slice, (k) => ends.destination[k]!),
+    });
+    a = b;
+  }
+  const take = (id: number, offsets: Uint32Array, roads: Int32Array) =>
+    slices[id]!.forEach((k, i) => {
+      routes[k] = offsets[i + 1]! > offsets[i]! ? roads.slice(offsets[i]!, offsets[i + 1]!) : null;
+    });
+  if (!pool) {
+    const router = serialRouter!;
+    for (const job of jobs) {
+      const { offsets, roads } = routeBatch(router, job.origins, job.destinations, weightS);
+      take(job.id, offsets, roads);
+    }
+  } else {
+    pool.weightS.set(weightS);
+    await pool.run(jobs, (m) => m.type === 'route' && take(m.id, m.offsets, m.roads));
+  }
+  return { searches: jobs.length };
+}
+
+/** Runs the core of `input` from its start to `untilS` as the page would (encoded and decoded),
+ * with the cells' times observed. */
+function runCore(input: CoreInput, untilS: number, cellCount: number) {
+  const core = decodeCore(decodeTiled(encodeCore(input)));
+  const times = cellTimes(cellCount, input.roads.from.length);
+  const runner = createCoreRunner(core, times.observer);
+  const t0 = performance.now();
+  const doneBy: number[] = [];
+  for (let s = input.meta.startS + 900; s <= untilS + 1e-9; s += 900) {
+    runner.warmUp(s);
+    doneBy.push(runner.metrics().done);
+    sampleRss();
+  }
+  const metrics = runner.metrics();
+  return {
+    times,
+    runS: seconds(t0),
+    doneBy,
+    metrics: {
+      trips: metrics.trips,
+      departed: metrics.departed,
+      done: metrics.done,
+      onRoad: metrics.onRoad,
+      meanTravelS: Math.round(metrics.meanTravelS),
+      p90TravelS: Math.round(metrics.p90TravelS),
+      waitingAtExits: metrics.waitingAtExits,
+      entering: metrics.entering,
+    },
+  };
+}
+
+/** Zones from a GeoJSON of (multi)polygons in longitude and latitude, in the city's frame; a
+ * feature's id is its `osm_relation` (or index) and its name its `name`. */
+function geojsonZones(path: string, city: City): DemandZone[] {
+  const geo = city.geo;
+  if (!geo) throw new Error('Zones from a GeoJSON need a place with a geo reference');
+  const json = JSON.parse(readFileSync(path, 'utf8')) as {
+    features: {
+      properties: Record<string, unknown>;
+      geometry: { type: string; coordinates: unknown };
+    }[];
+  };
+  return json.features.map((f, i) => {
+    const polygons = (
+      f.geometry.type === 'Polygon' ? [f.geometry.coordinates] : f.geometry.coordinates
+    ) as [number, number][][][];
+    return {
+      id: String(f.properties.osm_relation ?? i),
+      name: String(f.properties.name ?? i),
+      rings: polygons.flatMap((rings) =>
+        rings.map((ring) => ring.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }))),
+      ),
+    };
+  });
+}
+
+/** Squares of `sizeM` over the roads' extent, as zones (for a place without boundaries). */
+function gridZones(compiled: CompiledCity, sizeM: number): DemandZone[] {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const node of compiled.nodes) {
+    minX = Math.min(minX, node.pos.x);
+    minY = Math.min(minY, node.pos.y);
+    maxX = Math.max(maxX, node.pos.x);
+    maxY = Math.max(maxY, node.pos.y);
+  }
+  const zones: DemandZone[] = [];
+  for (let y = Math.floor(minY / sizeM) * sizeM; y <= maxY; y += sizeM)
+    for (let x = Math.floor(minX / sizeM) * sizeM; x <= maxX; x += sizeM) {
+      const ring: Vec2[] = [
+        { x, y },
+        { x: x + sizeM, y },
+        { x: x + sizeM, y: y + sizeM },
+        { x, y: y + sizeM },
+      ];
+      zones.push({
+        id: `${x / sizeM}:${y / sizeM}`,
+        name: `${x / 1000},${y / 1000} km`,
+        rings: [ring],
+      });
+    }
+  return zones;
+}
+
+/** The demand's summary for the manifest: by zone (persons, jobs, the car trips kept from and to
+ * it), the zone-to-zone car trips, the share staying in their zone, the mean straight distance,
+ * and the trips by origin and destination shard (z10, `grid.ts`). */
+function demandSummary(
+  city: City,
+  compiled: CompiledCity,
+  zones: readonly DemandZone[],
+  demand: RegionalDemand | null,
+  trips: readonly TripRequest[],
+  kept: Int32Array,
+) {
+  const centroid = new Map(compiled.places.map((p) => [p.id, p.centroid]));
+  const placeZone = demand
+    ? new Map(compiled.places.map((p, i) => [p.id, demand.zoneOfPlace[i]!]))
+    : (() => {
+        const of = zonesOf(
+          zones,
+          compiled.places.map((p) => p.centroid),
+        );
+        return new Map(compiled.places.map((p, i) => [p.id, of[i]!]));
+      })();
+  const n = zones.length + 1;
+  const od = new Array(n * n).fill(0);
+  let distanceM = 0;
+  const grid = city.geo && globalGrid(city.geo);
+  const shardOf = (p: Vec2) => {
+    const t = tileAt(grid!, SHARD_ZOOM, p.x, p.y);
+    return keyOf({ z: SHARD_ZOOM, ...t });
+  };
+  const shards: Record<string, { from: number; to: number }> = {};
+  for (const k of kept) {
+    const trip = trips[k]!;
+    const a = placeZone.get(trip.originPlaceId) ?? -1;
+    const b = placeZone.get(trip.destinationPlaceId) ?? -1;
+    const za = a < 0 ? n - 1 : a;
+    const zb = b < 0 ? n - 1 : b;
+    od[za * n + zb]++;
+    const pa = centroid.get(trip.originPlaceId)!;
+    const pb = centroid.get(trip.destinationPlaceId)!;
+    distanceM += Math.hypot(pa.x - pb.x, pa.y - pb.y);
+    if (grid) {
+      (shards[shardOf(pa)] ??= { from: 0, to: 0 }).from++;
+      (shards[shardOf(pb)] ??= { from: 0, to: 0 }).to++;
+    }
+  }
+  const names = [...zones.map((z) => z.name), 'outside'];
+  const same = names.reduce((s, _, z) => s + od[z * n + z], 0);
+  return {
+    zones: names.map((name, z) => ({
+      id: z < zones.length ? zones[z]!.id : 'outside',
+      name,
+      persons: demand ? Math.round(demand.persons[z]!) : null,
+      jobs: demand ? Math.round(demand.jobs[z]!) : null,
+      tripsFrom: od.slice(z * n, (z + 1) * n).reduce((s: number, v: number) => s + v, 0),
+      tripsTo: names.reduce((s, _, y) => s + od[y * n + z], 0),
+      stay: od[z * n + z],
+    })),
+    odTrips: od,
+    sameZoneShare: Number((same / Math.max(1, kept.length)).toFixed(4)),
+    meanStraightKm: Number((distanceM / Math.max(1, kept.length) / 1000).toFixed(2)),
+    shards,
+  };
+}
+
+function option(args: string[], name: string) {
+  const at = args.indexOf(`--${name}`);
+  return at < 0 ? undefined : args[at + 1];
+}
+
+async function main() {
+  const args = process.argv.slice(2);
+  const place = option(args, 'place') ?? 'luebeck-region';
+  const dir = `${option(args, 'project-dir') ?? 'fixtures/projects'}/${place}`;
+  const untilS = Number(option(args, 'until') ?? 10) * 3600;
+  const passes = Number(option(args, 'passes') ?? 4);
+  const workerCount = Math.min(8, Number(option(args, 'workers') ?? 8));
+  const batch = Number(option(args, 'batch') ?? 1000);
+  const demandKind = option(args, 'demand') ?? 'regional';
+  const name = option(args, 'name') ?? `${place}-traffic`;
+  const outDir = `${option(args, 'out') ?? 'dist-tiles'}/${name}`;
+  const timings: Record<string, number> = {};
+  const t0 = performance.now();
+  let t = t0;
+  const lap = (what: string) => {
+    timings[what] = Number(seconds(t).toFixed(2));
+    sampleRss();
+    console.info(
+      `${what}: ${timings[what]} s; rss ${gb(process.memoryUsage().rss)} GB, heap ${gb(process.memoryUsage().heapUsed)} GB`,
+    );
+    t = performance.now();
+  };
+
+  const coreGz = readFileSync(`${dir}/core.cityflows.json.gz`);
+  const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
+  const opened = await openProject(gunzipSync(coreGz).toString('utf8'), {
+    tile: async (f) => read(f),
+  });
+  if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
+  const { city } = opened.project;
+  lap('open');
+  const result = compile(city, () => {});
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+  const compiled = result.compiled;
+  lap('compile');
+  const cellParams = { ...DEFAULT_CELL_PARAMS, allCoarse: true };
+  const layout: CellLayout = cellLayout(compiled, cellParams);
+  const net = roadNet(compiled);
+  lap('cells');
+  console.info(
+    `${place}: ${compiled.roads.length} roads, ${compiled.lanes.length} lanes, ${compiled.places.length} places, ${layout.cellCount} cells`,
+  );
+
+  // The demand.
+  const first = opened.project.scenarios[0]!;
+  const counted = Object.values(city.places).reduce(
+    (s, p) => s + (p.kind === 'residential' ? p.population : 0),
+    0,
+  );
+  const real = option(args, 'real-population');
+  const personsPerResident = real
+    ? (Number(option(args, 'share') ?? 0.15) * Number(real)) / counted
+    : Number(option(args, 'persons-per-resident') ?? first.demand.personsPerResident);
+  const scenario: Scenario = {
+    ...first,
+    startS: 7 * 3600,
+    endS: untilS,
+    demand: { ...first.demand, personsPerResident },
+    // Brake anticipation (TASK-523) on, as the Lübeck region's pack was built (bench/tiles-build.ts).
+    // No lane is driven offline, so it changes nothing here; it is recorded with the pack and holds
+    // if the region's routes are ever taken from an engine run instead.
+    simParams: {
+      ...first.simParams,
+      farField: 'cells',
+      cells: { ...first.simParams.cells, allCoarse: true },
+      driver: { ...DEFAULT_SIM_PARAMS.driver, ...first.simParams.driver, anticipation: true },
+    },
+  };
+  const zonesPath = option(args, 'zones');
+  const zones = zonesPath
+    ? geojsonZones(zonesPath, city)
+    : gridZones(compiled, Number(option(args, 'zone-grid') ?? 5000));
+  let persons: Person[];
+  let demand: RegionalDemand | null = null;
+  if (demandKind === 'app') {
+    if (!opened.project.population) throw new Error(`${place} has no saved population`);
+    persons = opened.project.population;
+  } else {
+    const made = regionalPopulation(city, compiled, scenario.demand, zones, DEFAULT_REGIONAL);
+    persons = made.persons;
+    demand = made.demand;
+  }
+  lap('population');
+  const all = scheduleTrips(city, persons, scenario, compiled);
+  const trips = all.filter((trip) => trip.departS < untilS);
+  lap('schedule');
+  const ends = tripEnds(compiled, net, trips);
+  const summary = demandSummary(city, compiled, zones, demand, trips, ends.trip);
+  console.info(
+    `demand: ${counted} residents counted, ${personsPerResident.toFixed(4)} persons a resident, ${persons.length} persons, ${all.length} trips in the day, ${ends.trip.length} car trips before ${untilS / 3600} h with both ends; ${(summary.sameZoneShare * 100).toFixed(1)} % in their zone, ${summary.meanStraightKm} km straight on the mean`,
+  );
+
+  // The routes and the congestion passes.
+  const freeFlowS = Float64Array.from(compiled.roads, (r) => r.lengthM / r.speedLimitMps);
+  const pool = workerCount > 0 ? createPool(workerCount, net) : null;
+  const serialRouter = createTreeRouter(net);
+  const routes: (Int32Array | null)[] = new Array(ends.trip.length).fill(null);
+  const params = { ...DEFAULT_SIM_PARAMS, ...scenario.simParams };
+  // The cells' calibration: a place's own fit (bench/cells-fit.ts; the Lübeck region's, to compare
+  // with its engine-built pack), or one transferred from the core of an engine-built pack that
+  // carries a fit (`transferCalibration`); without either, the generic curves.
+  const calibrationPath = option(args, 'calibration');
+  const transferPath = option(args, 'calibration-from');
+  let calibration: CellsCalibration | undefined;
+  if (calibrationPath)
+    calibration = JSON.parse(readFileSync(calibrationPath, 'utf8')) as CellsCalibration;
+  else if (transferPath) {
+    const from = decodeCore(decodeTiled(gunzipSync(readFileSync(transferPath))));
+    if (!from.calibration) throw new Error(`${transferPath} carries no calibration`);
+    const target: CellsShape = {
+      laneM: layout.laneM,
+      roadClass: Uint8Array.from(compiled.roads, (r) => ROAD_CLASSES.indexOf(r.roadClass)),
+      roadLanes: Uint8Array.from(compiled.roads, (r) => r.lanes.length),
+      roadSignal: Uint8Array.from(compiled.roads, (r) =>
+        Number(compiled.nodes[r.to]!.control === 'signal'),
+      ),
+    };
+    calibration = transferCalibration(
+      from.calibration,
+      {
+        laneM: from.cellLaneM,
+        roadClass: from.roadClass,
+        roadLanes: from.roadLanes,
+        roadSignal: Uint8Array.from(from.roadTo, (n) => from.nodeSignal[n]!),
+      },
+      target,
+      cellParams.laneKm,
+    );
+  }
+  // The routes' first costs: each cell at its curve's lowest factor.
+  let factor = Float64Array.from({ length: layout.cellCount }, (_, c) =>
+    calibration?.g[c] ? calibration.g[c]![1][0]! : (calibration?.generic ?? GENERIC_G).g0,
+  );
+  let delayS = new Float64Array(compiled.roads.length);
+  const inputFor = (captured: ReturnType<typeof routedTrips>) =>
+    coreInput(
+      compiled,
+      layout,
+      cellParams,
+      calibration,
+      {
+        startS: scenario.startS,
+        endS: scenario.endS,
+        dtS: params.dtS,
+        respawnS: params.gridlock.respawnS,
+        source: {
+          place,
+          archiveSha256: createHash('sha256').update(coreGz).digest('hex'),
+          seed: scenario.seed,
+          routedUntilS: untilS,
+          routes: 'offline',
+          demand: demandKind,
+          personsPerResident,
+          passes,
+          anticipation: 1,
+        },
+      },
+      captured,
+    );
+  const passLog: Record<string, unknown>[] = [];
+  let input: CoreInput | undefined;
+  let last: ReturnType<typeof runCore> | undefined;
+  for (let pass = 0; pass < passes; pass++) {
+    const tp = performance.now();
+    if (pass > 0) ({ factor, delayS } = averageCosts(factor, delayS, last!.times, pass));
+    const weightS = roadWeights(freeFlowS, layout.cellOfRoad, layout.byAirside, factor, delayS);
+    const ks: number[] = [];
+    for (let k = 0; k < ends.trip.length; k++)
+      if (pass === 0 || reroutes(k, pass, 1 / (pass + 1))) ks.push(k);
+    const { searches } = await routeTrips(pool, ends, ks, weightS, batch, routes, serialRouter);
+    const routeS = seconds(tp);
+    if (pass === 0 && args.includes('--check-serial')) {
+      const serial: (Int32Array | null)[] = new Array(ends.trip.length).fill(null);
+      const ts = performance.now();
+      await routeTrips(null, ends, ks, weightS, batch, serial, serialRouter);
+      const same = serial.every(
+        (r, k) =>
+          (r === null && routes[k] === null) ||
+          (r !== null &&
+            routes[k] !== null &&
+            r.length === routes[k]!.length &&
+            r.every((v, i) => v === routes[k]![i])),
+      );
+      console.info(
+        `serial check: ${same ? 'identical' : 'DIFFERENT'} routes, serial ${seconds(ts).toFixed(1)} s against ${routeS.toFixed(1)} s on ${workerCount} workers`,
+      );
+      if (!same) throw new Error('Routes on the pool differ from the serial routes');
+    }
+    const captured = routedTrips(trips, ends, routes, scenario.startS);
+    input = inputFor(captured);
+    last = runCore(input, untilS, layout.cellCount);
+    const loaded = factor.reduce((s, f) => s + f, 0) / Math.max(1, factor.length);
+    const entry = {
+      pass,
+      routed: ks.length,
+      searches,
+      routeS: Number(routeS.toFixed(2)),
+      routesPerS: Math.round(ks.length / routeS),
+      unrouted: routes.filter((r) => !r).length,
+      meanFactor: Number(loaded.toFixed(3)),
+      runS: Number(last.runS.toFixed(2)),
+      ...last.metrics,
+      doneByQuarter: last.doneBy,
+    };
+    passLog.push(entry);
+    console.info(
+      `pass ${pass}: ${ks.length} routed in ${routeS.toFixed(1)} s (${entry.routesPerS}/s, ${searches} batches), run ${last.runS.toFixed(1)} s: ${last.metrics.done} of ${last.metrics.trips} done by ${untilS / 3600} h, travel mean ${last.metrics.meanTravelS} s, p90 ${last.metrics.p90TravelS} s, mean factor ${entry.meanFactor}`,
+    );
+    sampleRss();
+  }
+  lap('assign');
+
+  if (args.includes('--no-write')) {
+    await pool?.close();
+    console.info(JSON.stringify({ timings, peakRssGB: gb(peakRss), passes: passLog }, null, 1));
+    return;
+  }
+
+  // The pack, as bench/tiles-build.ts writes it; tiles gzipped on the pool.
+  rmSync(outDir, { recursive: true, force: true });
+  mkdirSync(`${outDir}/map`, { recursive: true });
+  mkdirSync(`${outDir}/cells`, { recursive: true });
+  const files: Record<string, { bytes: number; raw: number; sha256: string }> = {};
+  const pending: { name: string; raw: Uint8Array }[] = [];
+  const add = (fileName: string, raw: Uint8Array) => pending.push({ name: fileName, raw });
+  add('core.bin.gz', encodeCore(input!));
+  const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
+  for (const [key, raw] of map.tiles) add(`map/${key}.bin.gz`, raw);
+  // No engine ran: each signal's program is the compiled one (an actuated one's fixed fallback).
+  const timed = runSignals(compiled, {});
+  for (let c = 0; c < layout.cellCount; c++)
+    add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed));
+  lap('encode');
+  const store = (fileName: string, raw: Uint8Array, gz: Uint8Array) => {
+    writeFileSync(`${outDir}/${fileName}`, gz);
+    files[fileName] = {
+      bytes: gz.length,
+      raw: raw.length,
+      sha256: createHash('sha256').update(gz).digest('hex'),
+    };
+  };
+  if (pool)
+    await pool.run(
+      pending.map((p, id) => ({ type: 'gzip' as const, id, raw: p.raw })),
+      (m) => m.type === 'gzip' && store(pending[m.id]!.name, pending[m.id]!.raw, m.gz),
+    );
+  else for (const p of pending) store(p.name, p.raw, gzipSync(p.raw, { level: 9 }));
+  await pool?.close();
+  lap('gzip and write');
+  let signals = 0;
+  let actuated = 0;
+  for (const node of compiled.nodes)
+    if (node.signal && layout.cellOfNode[node.idx]! >= 0) {
+      signals++;
+      if (node.signal.actuated) actuated++;
+    }
+  const captured = input!.trips;
+  const manifest = {
+    format: TILED_FORMAT_VERSION,
+    place,
+    source: { archive: `${dir}/core.cityflows.json.gz`, sha256: input!.meta.source.archiveSha256 },
+    tileM: map.tileM,
+    origin: map.origin,
+    grid: { cols: map.cols, rows: map.rows },
+    bbox: map.bbox,
+    counts: {
+      roads: compiled.roads.length,
+      nodes: compiled.nodes.length,
+      lanes: compiled.lanes.length,
+      movements: compiled.movements.length,
+      cells: layout.cellCount,
+      trips: captured.length,
+      routeRoads: captured.reduce((s, c) => s + c.roads.length, 0),
+      mapTiles: map.tiles.size,
+      signals,
+      actuated,
+      demandSplit: 0,
+    },
+    run: { startS: scenario.startS, routedUntilS: untilS, seed: scenario.seed },
+    demand: {
+      kind: demandKind,
+      personsPerResident,
+      residentsCounted: counted,
+      persons: persons.length,
+      regional: demandKind === 'regional' ? DEFAULT_REGIONAL : null,
+      ...summary,
+    },
+    assignment: {
+      calibration: calibrationPath
+        ? { fitted: calibrationPath }
+        : transferPath
+          ? { transferredFrom: transferPath }
+          : 'generic',
+      passes: passLog,
+    },
+    build: {
+      timings,
+      totalS: Number(seconds(t0).toFixed(1)),
+      peakRssGB: gb(peakRss),
+      workers: workerCount,
+      cpus: os.cpus().length,
+    },
+    files,
+  };
+  writeFileSync(`${outDir}/manifest.json`, JSON.stringify(manifest, null, 1));
+  const total = Object.values(files).reduce((s, f) => s + f.bytes, 0);
+  console.info(
+    `${outDir}: ${Object.keys(files).length} files, ${(total / 1e6).toFixed(2)} MB gz (core ${(files['core.bin.gz']!.bytes / 1e6).toFixed(2)} MB, ${(files['core.bin.gz']!.bytes / captured.length).toFixed(1)} B a trip); ${seconds(t0).toFixed(1)} s in all, peak rss ${gb(peakRss)} GB`,
+  );
+}
+
+if (isMainThread && process.argv[1]?.replaceAll('\\', '/').endsWith('bench/region-traffic.ts'))
+  await main();

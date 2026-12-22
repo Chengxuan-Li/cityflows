@@ -300,6 +300,144 @@ parallel as far as memory allows. Estimate on a 64-core, 256 GB machine: about a
   with a fast router; the coarse simulation about 1.5 minutes a pass; about 0.5 GB per simulated
   day.
 
+### The A2 morning: demand and the offline traffic build (2026-12-21, `claude/stage1-a2-traffic`)
+
+Owner, 2026-12-21: the morning peak only (07:00 to 10:00), as the Lübeck test version; any coarse
+or synthetic demand will do, and no Bundesagentur für Arbeit data (its terms are unclear): a
+gravity model from the population and jobs the importer derives from OSM floor area. Built on the
+Lübeck region and on two clips of the A2 extract while the shards are imported.
+
+**The demand** (`src/demand/regional.ts`, unit tests on synthetic towns and the town fixture).
+
+1. Zones: the 31 units listed under Stage 3 (14 counties and county-level cities, 17 Main-Kinzig
+   municipalities), from `a2-boundary-parts-261215.geojson` (`--zones`). A place takes the first
+   zone whose boundary holds its centroid; a gateway is the outside, one zone more; any other
+   place outside every zone (the 2 km margin) has no residents or jobs.
+2. Zone to zone: a doubly constrained gravity model. A zone sends its persons (a home's
+   population times `personsPerResident`, as `generatePopulation` counts them) and attracts by
+   its jobs, scaled to the persons. The deterrence between two zones is `exp(-d / 10 km)`
+   averaged over their homes and jobs gathered in 1 km squares, so a zone's pull on itself follows
+   how its own homes and jobs lie (no made-up inner distance). 60 Furness iterations.
+3. Places: each person draws a destination zone from its home zone's row, then a work place: in
+   its own zone by the app's place gravity (jobs times `exp(-d / gravityScaleM)`), in another by
+   jobs alone; a work place no car from the home can serve is drawn again among those it can
+   (TASK-288's rule). Every draw is on the person's own stream (`person:<home>:<i>`, the app's
+   ids), so the persons, trip ids and seeds are a pure function of the places, zones and seed,
+   whatever batch (zone, shard) they are made in; `regionalPersons` takes a list of homes for that.
+   Households and trips as the app makes them (`withHouseholds`, `scheduleTrips`); the car trips
+   departing before 10:00 are kept.
+4. The pack's manifest keeps the summary: by zone the persons, jobs, trips from and to it and
+   those staying, the zone-to-zone car trips, the share staying in their zone, the mean straight
+   distance, and the trips by origin and destination shard (z10 keys of `src/tiled/grid.ts`).
+
+**Demand level.** The Lübeck region's rule: 15 % of the real residents (0.054 a resident the
+import counts there, which counts 2.8 times the real figure). For A2 the bench takes
+`--real-population 4000000 --share 0.15`: 600,000 persons, `personsPerResident` = 600,000 over
+the residents the joined import counts. The 312 km² clip (most of Frankfurt, Offenbach) counts
+1.73 million, about twice its real residents, so A2 should land near 0.05 to 0.075.
+
+**Routes without the engine** (`src/tiled/assign.ts`, `bench/region-traffic.ts`). The Lübeck pack
+took its routes from a run of today's engine (phase A, D6); at A2 that run would need the whole
+lane network in one engine (13 times the Lübeck region's roads). The offline build instead:
+
+- Ends: a connector of the origin's that lets cars out and one of the destination's that lets
+  them in, picked by the trip's id among the place's own, its parking facilities' and the public
+  facilities (no garages) within 400 m, as `sim/parking.ts` starts a home's cars (with the
+  place's own connectors alone, a block's cars all left by one road and jammed its cell).
+- Least-time trees, one per origin road to all its trips' destination roads (stopped when all are
+  settled), on the car graph with the movements' penalties; a zone's road (`destination`,
+  `private`) costs 120 s more to enter from outside it.
+- Congestion passes (4): the core runner (`core-run.ts`, the page's) runs the morning; each cell's
+  time against free flow and each exit road's FIFO wait, measured as records leave
+  (`CoreObserver`, absent on the page), move the road weights by successive averages
+  (1/(k+1)), and a share 1/(k+1) of the trips, picked by a hash of trip and pass, is routed
+  again.
+- The cells' calibration (`g` tables and exit discharge) is transferred from a place with a fit,
+  by kind rather than by cell (`transferCalibration`): every fitted table's points pooled by
+  accumulation as a share of the cell's storage, 8 groups, then the source's generic curve past
+  them; discharge the median veh/h a lane by road class and signal at the road's end. Source:
+  the core of the Lübeck region's engine-built pack (`--calibration-from
+  dist-tiles/luebeck-region/core.bin.gz`; local data, as the region is). Without a calibration
+  the generic curves jam: the Lübeck pack's own engine routes finish 30,828 of 41,682 trips by
+  10:00 (mean 2,231 s) without its fit, all but 13 with it.
+- No engine runs, so no lane is driven: no parking search, mode choice (every car trip stays a car
+  trip), route noise or rerouting en route.
+
+**Checked on the Lübeck region** (07:00 to 10:00, the core runner on each pack):
+
+| | Engine pack (phase A) | Offline, its fit | Offline, transferred | Offline, transferred, zones of 5 km |
+|---|---|---|---|---|
+| Car trips | 41,682 | 44,228 | 44,228 | 44,156 |
+| Done by 08:00 / 09:00 / 10:00 | 11,936 / 37,639 / 41,669 | 13,325 / 40,562 / 44,218 | 13,754 / 40,388 / 44,215 | 12,605 / 38,756 / 44,137 |
+| Travel time mean, p90 | 1,067 s, 1,862 s | 1,016 s, 1,746 s | 979 s, 1,704 s | 1,224 s, 2,182 s |
+| Route free-flow time, mean | 716 s | 699 s | 714 s | 810 s |
+| Core gz | 2.69 MB | 2.86 MB | 2.85 MB | 3.04 MB |
+| Build | 305 s (laptop; the engine's run 257 s) | 180 s | 180 s | 228 s |
+
+The offline routes give the engine pack's travel times within 5 to 8 %, with the transferred
+calibration as with the fitted one. 6 % more car trips than the engine's, which walks some by mode
+choice. The hierarchical demand (5 km squares here, no county boundaries offline) sends trips
+further (7.0 km straight on the mean, against 5.6 km) than the app's place gravity at 5 km. With
+the trees on 8 worker threads, routes are identical to one thread's (checked each run:
+`--check-serial`), 6.2 (the Lübeck region) and 7.4 (the 312 km² clip) times faster.
+
+A fault found on the way: a record taken into a cell at the first step, before the cell clock's
+first tick, started at NaN and stopped its cell's records from ever coming due (4,300 trips stuck
+in one cell). The runner now ticks the clock once at the start; the Lübeck pack runs to the same
+hashes at every quarter hour.
+
+**Brake anticipation: on**, as the Lübeck region's pack was built (`bench/tiles-build.ts` asks for
+it there). The offline build drives no lanes, so it changes nothing in the A2 pack; the scenario
+the build records carries it on (`source.anticipation`), so a later engine-built A2 pack would
+match.
+
+**Parallel.** The run is sequential in time, so the core runner's passes run one after another.
+In parallel: the route trees (8 worker threads over the road graph in shared memory, continuous
+batches of about 1,000 trips cut at origin roads; identical to serial), the tiles' gzip (the same
+pool). The persons can be made per zone or shard (a pure function per home), not needed so far
+(40 s for the 312 km² clip). Independent sub-areas with boundary flows (the west and east packs)
+are not built.
+
+**Measured** (the shared server, 64 cores, loaded by other agents; the bench lock was held by the
+A2 import, so these timings are indicative; 8 workers):
+
+| | Lübeck region | A2 clip s1 (48 km², Offenbach) | A2 clip s2 (312 km², Frankfurt to Maintal) | A2, projected |
+|---|---|---|---|---|
+| Roads / cells | 36,736 / 129 | 12,130 / 40 | 59,713 / 177 | about 425,000 / 1,300 |
+| Persons, car trips routed | 45,238, 44,228 | 22,015, 21,635 | 94,296, 92,607 | 600,000 at 15 % |
+| Compile (no walk graph) | 100 to 118 s | 21 s | 154 s, 5.5 GB | 18 to 25 min, about 40 GB, one thread |
+| Persons and trips | 13 s | 2 s | 43 s | 5 to 10 min |
+| Routes, first pass | 45,231 in 5.9 s | 21,992 in 2.2 s | 94,156 in 17.2 s (serial 127 s) | about 13 min; 4 passes about 27 min |
+| Core runner a pass | 3 to 6 s | 4 s | 21 to 27 s (jammed) | 3 to 5 min |
+| Pack written | 6 s | 1 s | 13 s | about 2 min |
+| Whole build | 180 s, 3.8 GB peak | 53 s, 1.8 GB | 526 s, 5.5 GB | about 75 to 90 min, about 45 GB |
+| Core gz, a trip | 2.85 MB, 64 B | 0.91 MB, 42 B | 10.1 MB, 109 B | about 70 MB, 120 B |
+
+The projection scales the s2 clip by A2's road ways (247,329 car-road ways against 34,745 in s2:
+7.1 times) and trips (6.4 times); the trees grow with both. The clips were imported without parking
+(roads, buildings, land use and turn restrictions only), so their ends gather on the blocks'
+connectors and their cells jam more than A2 will with the shards' parking.
+
+**What the A2 pack needs, and what is open.**
+
+- Input: the A2 network joined from the shard projects (`cityflows-scratch/a2/projects/z10-X-Y`,
+  the shared frame at 8.68, 50.11) as one place in the project format (`core.cityflows.json.gz`
+  and its tiles), read by `--project-dir <dir> --place <name>`; the zones as above. One command:
+  `bench/region-traffic.ts --project-dir <dir> --place a2 --zones a2-boundary-parts-261215.geojson
+  --real-population 4000000 --share 0.15 --calibration-from dist-tiles/luebeck-region/core.bin.gz`.
+- The compile is the build's longest single-threaded step (phase 4's per-cell compile could split
+  it but plans its cells from a whole compile).
+- **The core is too large for the page at 15 %:** about 600,000 trips of some 140 roads, 70 MB gz
+  and 400 MB of route arrays once decoded. Before the A2 pack is served, one of: a lower share
+  (5 % gives about 25 MB), routes coded as the index of the movement taken at each junction
+  (a format change; about a third of the bytes), or the core split by region pack and half hour.
+  The owner's call; the build takes the share as an option.
+- The corridor (motorways, trunk roads, ramps) runs at free flow in the core runner, as in the
+  Lübeck pack: the A3, A5, A66 and A661 never queue.
+- Not built: trips to and from the rest of Germany beyond the gateways' (the plan's boundary
+  zones), the west and east packs and their join, a fit of A2's own cells (it needs engine
+  reference runs).
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.

@@ -69,7 +69,22 @@ export interface CoreRecords {
   delayS: Float32Array;
 }
 
-export function createCoreRunner(core: Core) {
+/** What a run may report as it goes, for the offline assignment (`assign.ts`); none on the page. */
+export interface CoreObserver {
+  /** A record left cell `cell` by road `exit` at `outS`: it asked to enter at `sinceS` (its wait
+   * to enter included), was due at the exit at `dueS` (then waited in its FIFO), over roads of
+   * `freeFlowS` free-flow time. */
+  cellLeft(
+    cell: number,
+    exit: number,
+    sinceS: number,
+    dueS: number,
+    outS: number,
+    freeFlowS: number,
+  ): void;
+}
+
+export function createCoreRunner(core: Core, observer?: CoreObserver) {
   const { meta, roadFreeFlowS: ff, roadCell: cellOfRoad, trips } = core;
   const { startS, dtS, respawnS, cellParams } = meta;
   const roadCount = ff.length;
@@ -98,6 +113,11 @@ export function createCoreRunner(core: Core) {
     nodes: Array.from(core.nodeSignal, (s) => ({ control: s ? 'signal' : 'uncontrolled' })),
   } as unknown as CompiledCity;
   const model = createCellModel(standIn, n, tiers, cellParams, core.calibration);
+  // The cells' clock starts at the start: a record taken in at the first step, before its tick
+  // (a trip departing then whose first road takes no time), would otherwise start its progress at
+  // the clock's -Infinity (NaN) and stop its cell's records from ever coming due. With no record
+  // in yet the tick sets the rates the first step's tick sets again.
+  model.tick(startS);
 
   const phase = new Uint8Array(n);
   const step = new Int32Array(n);
@@ -162,6 +182,8 @@ export function createCoreRunner(core: Core) {
     }
     model.take(c, cellOfRoad[roadAt(id, s - 1)]!);
     model.enter(id, c, end, travelS, timeS);
+    // Read only in the ENTERING phase (and the hash only then): for the observer, when it asked.
+    if (phase[id] !== ENTERING) sinceS[id] = timeS;
     phase[id] = IN_CELL;
     step[id] = s;
   }
@@ -212,11 +234,27 @@ export function createCoreRunner(core: Core) {
     if (drivesCell(id, s)) {
       const forced = nowS - model.dueS[id]! >= respawnS;
       if (!forced && !model.accepts(cellOfRoad[roadAt(id, s)]!, cellOfRoad[road]!)) return false;
+      observer?.cellLeft(
+        model.cell[id]!,
+        road,
+        sinceS[id]!,
+        model.dueS[id]!,
+        nowS,
+        model.freeFlowS[id]!,
+      );
       model.leave(id);
       behindS[id]! += ff[road]!;
       enterCell(id, s, nowS);
       return true;
     }
+    observer?.cellLeft(
+      model.cell[id]!,
+      road,
+      sinceS[id]!,
+      model.dueS[id]!,
+      nowS,
+      model.freeFlowS[id]!,
+    );
     model.leave(id);
     behindS[id]! += ff[road]!;
     begin(id, s, nowS, nowS);
