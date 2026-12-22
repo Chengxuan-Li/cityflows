@@ -3,6 +3,7 @@ import {
   lidarBudgets,
   lidarClasses,
   lidarColours,
+  lidarColourShown,
   lidarSizes,
   only3D,
   overlayGroups,
@@ -42,7 +43,7 @@ function LidarGroup() {
     cloud && !ours
       ? lidarClasses.filter((_, g) => cloud.tiles.some((t) => t.runs[g + 1]! > t.runs[g]!))
       : [];
-  const colour = lidar.colour === 'ours' && !ours ? 'class' : lidar.colour;
+  const colour = lidarColourShown(lidar.colour, !!ours, !!cloud?.crown);
   return (
     <fieldset className="debug-group">
       <legend>LiDAR</legend>
@@ -143,7 +144,7 @@ function LidarGroup() {
               onChange={(event) => setLidar({ colour: event.currentTarget.value as LidarColour })}
             >
               {lidarColours
-                .filter(([key]) => ours || key !== 'ours')
+                .filter(([key]) => (ours || key !== 'ours') && (cloud.crown || key !== 'crowns'))
                 .map(([key, label]) => (
                   <option key={key} value={key}>
                     {ours && key === 'class' ? 'Survey class' : label}
@@ -154,6 +155,12 @@ function LidarGroup() {
           {colour === 'height' && <p className="muted">Ground blue to 20 m red</p>}
           {colour === 'return' && (
             <p className="muted">Single blue · first green · last amber · between purple</p>
+          )}
+          {colour === 'crowns' && cloud.crowns && (
+            <p className="muted" aria-label="Crowns">
+              {count(cloud.crowns.count)} crowns, {count(cloud.crowns.points)} points, each crown
+              its own colour · other points grey
+            </p>
           )}
           {present.map(([key, label]) => (
             <label key={key} className="check-row">

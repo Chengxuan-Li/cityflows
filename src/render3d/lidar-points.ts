@@ -23,7 +23,12 @@ import type { ClassEntry, Sidecar } from '../importers/lidar/sidecar';
 import { utmToLonLat } from '../importers/lidar/utm';
 import type { Bounds } from '../render/camera';
 import type { DebugPalette } from '../render/debug-geometry';
-import { lidarClassKeys, type LidarSettings } from '../render/debug-settings';
+import {
+  lidarClassKeys,
+  lidarColours,
+  lidarColourShown,
+  type LidarSettings,
+} from '../render/debug-settings';
 import type { City } from '../schema/city';
 
 // TASK-585: a survey's points as a 3D debug view, to set the drawn roofs, crowns and ground against
@@ -87,23 +92,28 @@ export interface PlacedPoints {
   code: Uint8Array;
   /** TASK-591: each point's class from the survey's sidecar. */
   cls?: Uint8Array;
+  /** TASK-592: each point's crown id (unique over the surveys opened together), −1 for none. */
+  crown?: Float32Array;
 }
 
 /** A survey (easting and northing in the UTM zone of the city's longitude) in the city's local
  * frame, its points outside `frame` dropped; `classes`, its sidecar's byte a point, stays with
- * each point kept. */
+ * each point kept, and so does (TASK-592) its crown id from `crowns`, raised by `crownBase`. */
 export function placeLas(
   las: LasPoints,
   geo: GeoReference,
   frame: Bounds,
   classes?: Uint8Array,
+  crowns?: Int32Array,
+  crownBase = 0,
 ): PlacedPoints {
   const zone = utmZone(geo.origin.lon);
   const x = new Float32Array(las.count),
     y = new Float32Array(las.count),
     z = new Float32Array(las.count),
     code = new Uint8Array(las.count),
-    cls = classes && new Uint8Array(las.count);
+    cls = classes && new Uint8Array(las.count),
+    crown = crowns && new Float32Array(las.count);
   let kept = 0;
   for (let i = 0; i < las.count; i++) {
     const p = lonLatToLocal(geo, utmToLonLat(zone, las.x[i]!, las.y[i]!));
@@ -115,6 +125,7 @@ export function placeLas(
       classGroup(las.classification[i]!) |
       (returnKind(las.returnNumber[i]!, las.numberOfReturns[i]!) << 3);
     if (cls) cls[kept] = classes![i]!;
+    if (crown) crown[kept] = crowns![i]! < 0 ? -1 : crowns![i]! + crownBase;
     kept++;
   }
   return {
@@ -124,6 +135,7 @@ export function placeLas(
     z: z.slice(0, kept),
     code: code.slice(0, kept),
     ...(cls && { cls: cls.slice(0, kept) }),
+    ...(crown && { crown: crown.slice(0, kept) }),
   };
 }
 
@@ -156,6 +168,10 @@ export interface LidarCloud {
    * without sidecars. */
   cls?: Uint8Array;
   table?: ClassEntry[];
+  /** TASK-592: each point's crown id when every survey has crowns, −1 for none; and the crowns
+   * and the points in them. */
+  crown?: Float32Array;
+  crowns?: { count: number; points: number };
 }
 
 const tileKey = (tx: number, ty: number) => (ty + 2 ** 20) * 2 ** 21 + (tx + 2 ** 20);
@@ -207,6 +223,9 @@ export function tileCloud(
   // TASK-591: the sidecar's classes go with their points, if every part has them.
   const cls = parts.length && parts.every((part) => part.cls) ? new Uint8Array(count) : undefined;
   if (cls) for (const tile of tiles) tile.classes = new Uint32Array(256);
+  // TASK-592: and their crowns.
+  const crown =
+    parts.length && parts.every((part) => part.crown) ? new Float32Array(count) : undefined;
   k = 0;
   for (const part of parts)
     for (let i = 0; i < part.count; i++, k++) {
@@ -218,6 +237,7 @@ export function tileCloud(
       position[at * 3 + 2] = part.y[i]!;
       code[at] = part.code[i]!;
       if (cls) tile.classes![(cls[at] = part.cls![i]!)]!++;
+      if (crown) crown[at] = part.crown![i]!;
       if (z < tile.zMin) tile.zMin = z;
       if (z > tile.zMax) tile.zMax = z;
     }
@@ -239,6 +259,11 @@ export function tileCloud(
           cls[i] = cls[j]!;
           cls[j] = c;
         }
+        if (crown) {
+          const c = crown[i]!;
+          crown[i] = crown[j]!;
+          crown[j] = c;
+        }
       }
   const above = aboveSurveyGround(position, code);
   return {
@@ -252,7 +277,23 @@ export function tileCloud(
     files,
     readMs,
     ...(cls && { cls }),
+    ...(crown && { crown, crowns: crownsIn(crown) }),
   };
+}
+
+/** TASK-592: the distinct crowns among the points, and the points in one. */
+function crownsIn(crown: Float32Array) {
+  let max = -1;
+  for (const id of crown) if (id > max) max = id;
+  const seen = new Uint8Array(max + 1);
+  let count = 0,
+    points = 0;
+  for (const id of crown)
+    if (id >= 0) {
+      points++;
+      if (!seen[id]) count += seen[id] = 1;
+    }
+  return { count, points };
 }
 
 /**
@@ -433,6 +474,23 @@ varying vec3 vColour;
 attribute float cls;
 uniform sampler2D classTable;
 #endif
+#ifdef CROWNS
+// TASK-592: each crown its own colour, from a hash of its id (a bright hue, a little lightness
+// varied); the points of no crown grey.
+attribute float crown;
+vec3 crownColour(float id) {
+  if (id < 0.0) return vec3(0.55);
+  uint h = uint(id);
+  h ^= h >> 16;
+  h *= 0x7feb352du;
+  h ^= h >> 15;
+  h *= 0x846ca68bu;
+  h ^= h >> 16;
+  float hue = float(h & 0xffffu) / 65536.0;
+  vec3 pure = clamp(abs(mod(hue * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  return (0.7 + 0.3 * float((h >> 16) & 0xffu) / 255.0) * mix(vec3(1.0), pure, 0.8);
+}
+#endif
 void main() {
 #ifdef CLASSES
   vec4 entry = texture2D(classTable, vec2((cls + 0.5) / 256.0, 0.5));
@@ -452,6 +510,9 @@ void main() {
   // close up into the surface they sample.
   gl_PointSize = max(size, spacing * projScale / max(1.0, -mv.z));
   float group = mod(code, 8.0);
+#ifdef CROWNS
+  if (mode > 3.5) vColour = crownColour(crown); else
+#endif
 #ifdef CLASSES
   if (mode > 2.5) vColour = entry.rgb; else
 #endif
@@ -561,7 +622,7 @@ export class LidarPoints {
         const hex = parseInt(colour.slice(1), 16);
         this.classTable.image.data!.set([hex >> 16, (hex >> 8) & 255, hex & 255], code * 4);
       }
-      this.material.defines = { CLASSES: '' };
+      this.material.defines = { CLASSES: '', ...(cloud.crown && { CROWNS: '' }) };
       this.material.uniforms.classTable = { value: this.classTable };
       const present = new Uint8Array(256);
       for (const t of tiles) t.classes!.forEach((n, c) => (present[c] ||= n ? 1 : 0));
@@ -575,6 +636,7 @@ export class LidarPoints {
       code: new BufferAttribute(code, 1),
       above: this.above,
       ...(cloud.cls && { cls: new BufferAttribute(cloud.cls, 1) }),
+      ...(cloud.crown && { crown: new BufferAttribute(cloud.crown, 1) }),
     };
     this.boxes = tiles.map(() => new Box3());
     this.placeBoxes();
@@ -698,11 +760,9 @@ export class LidarPoints {
     const u = this.material.uniforms;
     u.size!.value = settings.size;
     u.round!.value = settings.size >= 2 ? 1 : 0;
-    // "Our classes" falls back on the survey's without sidecars.
-    u.mode!.value = Math.max(
-      0,
-      ['class', 'height', 'return', this.classTable ? 'ours' : ''].indexOf(settings.colour),
-    );
+    // The shader's modes are lidarColours' order.
+    const colour = lidarColourShown(settings.colour, !!this.classTable, !!this.cloud.crown);
+    u.mode!.value = lidarColours.findIndex(([key]) => key === colour);
     const { ink, ramp } = palette;
     [ink.amber, ink.green, ink.red, ink.blue, ink.purple, ink.grey].forEach((hex, g) =>
       (u.classColours!.value as Vector3[])[g]!.copy(rgb(hex)),
@@ -803,8 +863,9 @@ export interface LidarRequest {
   files: readonly File[];
   geo: GeoReference;
   frame: Bounds;
-  /** TASK-591: each survey's sidecar (its `.bin` and parsed `.json`), and their table; or none. */
-  classes?: { points: File; sidecar: Sidecar }[];
+  /** TASK-591: each survey's sidecar (its `.bin` and parsed `.json`, TASK-592 its crown ids if
+   * it declares them), and their table; or none. */
+  classes?: { points: File; sidecar: Sidecar; crowns?: File | null }[];
   table?: ClassEntry[];
 }
 export type LidarMessage =

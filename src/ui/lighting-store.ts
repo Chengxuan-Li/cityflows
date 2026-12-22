@@ -186,22 +186,27 @@ export const useLidar = create<{
 /** TASK-585: reads LAS files in a worker, placed in the open city's frame; the Debug section's file
  * input and (TASK-589) the LiDAR link open them. TASK-591: each survey's class sidecars
  * (`<name>.classes.bin` and `.json`) among `files` come with it, coloured by "Our classes" for the
- * visit. */
+ * visit; TASK-592: and its crown ids (`<name>.crowns.bin`) where the `.json` declares them. */
 export async function openLidar(files: readonly File[], city: City | undefined) {
   if (!city || !files.length) return;
   useLidar.setState({ loading: 'Reading', error: null });
   try {
-    const { pairSidecars, parseSidecar, mergeTables } = await import('../importers/lidar/sidecar');
+    const { pairSidecars, parseSidecar, mergeTables, declaredCrowns } =
+      await import('../importers/lidar/sidecar');
     const { las, classes } = pairSidecars(files);
     if (!las.length) throw new Error('Choose the surveys (.las) with their class files');
     const sidecars =
       classes &&
       (await Promise.all(
-        classes.map(async ({ table, points }) => ({
-          points,
-          sidecar: parseSidecar(await table.text(), table.name),
-          file: table.name,
-        })),
+        classes.map(async ({ table, points, crowns }) => {
+          const sidecar = parseSidecar(await table.text(), table.name);
+          return {
+            points,
+            sidecar,
+            file: table.name,
+            crowns: declaredCrowns(sidecar, crowns, table.name),
+          };
+        }),
       ));
     const { loadLidar } = await import('../render3d/lidar-points');
     const cloud = await loadLidar(

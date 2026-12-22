@@ -4,23 +4,26 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { basename, join } from 'node:path';
 import process from 'node:process';
 import { classPoints, manifestPath, parseManifest } from '../../dev/lidar/link';
-import { lonLatToLocal } from '../../src/geo/projection';
-import { classifySettings, type Cloud } from '../../src/importers/lidar/classify';
-import { readLas } from '../../src/importers/lidar/las';
-import { asprsTable, sidecarOf, surveyFile } from '../../src/importers/lidar/sidecar';
-import { utmToLonLat } from '../../src/importers/lidar/utm';
+import { classSettings, lidarClasses } from '../../src/importers/lidar/classes';
+import { classifySettings } from '../../src/importers/lidar/classify';
+import { sidecarOf, surveyFile } from '../../src/importers/lidar/sidecar';
+import { closeCanopy } from './canopy';
 import { classifyTiled } from './classify-tiled';
-import { readMasks, readProject, ZONE } from './load';
+import { footprintTest, readAreas, readClassMasks, readCloud, readProject } from './load';
+import { ndviFiles, ourClasses, ourClassesSources } from './our-classes';
 
 // TASK-591: our classes beside each survey, for the LiDAR view (src/importers/lidar/sidecar.ts).
 //   node --experimental-strip-types --import ./bench/register.ts bench/lidar/sidecars.ts
 //     [a.las ...] [--project <file>] [--extract <file>] [--out <dir>]
-// classify() per survey exactly as bench/lidar/run.ts runs it: the same city and OSM extract for
-// the masks (run.ts's files by default), its settings (CITYFLOWS_LIDAR's "classify" too), whole
-// or in tiles (classify-tiled.ts). Writes <out>/<name>.classes.bin and .classes.json
-// (lidar-data/classes/ by default) for the surveys given, else every .las in lidar-data/ and
-// lidar-data/serve/ (one a name), and adds them to lidar-data/view.json where it lists those
-// surveys. lidar-data/ is git-ignored: nothing written here is committed.
+// TASK-592: TASK-590's classes (lidarClasses), as bench/lidar/classes.ts gives them: classify() per
+// survey as bench/lidar/run.ts runs it (the same city and OSM extract for the masks, run.ts's files
+// by default; its settings, CITYFLOWS_LIDAR's "classify" too; tiled by classify-tiled.ts), then
+// TASK-590's step (our-classes.ts; CITYFLOWS_CLASSES for its settings) with the NDVI of the area
+// of bench/lidar/areas.json the survey is named after. Writes <out>/<name>.classes.bin,
+// .classes.json and .crowns.bin (each point's crown, TASK-582's) (lidar-data/classes/ by default)
+// for the surveys given, else every .las in lidar-data/ and lidar-data/serve/ (one a name), and
+// adds them to lidar-data/view.json where it lists those surveys. lidar-data/ is git-ignored:
+// nothing written here is committed.
 
 const args = process.argv.slice(2);
 const option = (name: string) => {
@@ -35,6 +38,11 @@ const tuning = JSON.parse(process.env.CITYFLOWS_LIDAR ?? '{}') as {
   classify?: Partial<typeof classifySettings>;
 };
 const settings = { ...classifySettings, ...tuning.classify };
+const refine = {
+  ...classSettings,
+  ...(JSON.parse(process.env.CITYFLOWS_CLASSES ?? '{}') as Partial<typeof classSettings>),
+};
+const areas = new Map(readAreas().map((area) => [area.name, area]));
 
 const surveys = new Map<string, string>();
 for (const path of given.length
@@ -48,69 +56,77 @@ for (const path of given.length
     )) {
   const name = surveyFile(basename(path))?.survey;
   if (!name || surveyFile(basename(path))!.kind !== 'las') throw new Error(`${path} is not a .las`);
+  if (!areas.has(name))
+    throw new Error(
+      `${path}: TASK-590's classes need the NDVI of an area of bench/lidar/areas.json named ${name}`,
+    );
   if (!surveys.has(name)) surveys.set(name, path);
 }
 if (!surveys.size) throw new Error('No .las in lidar-data/ or lidar-data/serve/; name the files');
 
-const hash = createHash('sha256');
-for (const file of [
-  'src/importers/lidar/classify.ts',
-  'bench/lidar/classify-tiled.ts',
-  projectFile,
-  extract,
-])
-  hash.update(readFileSync(file));
-hash.update(JSON.stringify(settings));
-const source = {
-  classifier: 'classify (TASK-580), tiled as bench/lidar/run.ts',
-  version: execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim(),
-  sources: hash.digest('hex'),
+const common = createHash('sha256');
+for (const file of [...ourClassesSources, 'bench/lidar/classify-tiled.ts', projectFile, extract])
+  common.update(readFileSync(file));
+common.update(JSON.stringify({ settings, refine }));
+const version = execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim();
+/** What decided a survey's classes: the common sources and its area's NDVI inputs. */
+const sourceOf = (name: string) => {
+  const hash = common.copy();
+  for (const file of ndviFiles(name)) hash.update(readFileSync(file));
+  return {
+    classifier: 'classify (TASK-580) tiled as bench/lidar/run.ts, refineClasses (TASK-590)',
+    version,
+    sources: hash.digest('hex'),
+  };
 };
 
 const { city } = readProject(projectFile);
-const masks = readMasks(city, extract);
+const masks = readClassMasks(city, extract);
+const footprint = footprintTest(masks.footprints);
 mkdirSync(out, { recursive: true });
 const written = new Map<string, string>();
 let totalMs = 0,
   totalBytes = 0;
 for (const [name, path] of surveys) {
   const start = performance.now();
-  const las = readLas(new Uint8Array(readFileSync(path)));
-  const x = new Float64Array(las.count),
-    y = new Float64Array(las.count);
-  for (let i = 0; i < las.count; i++) {
-    const p = lonLatToLocal(city.geo!, utmToLonLat(ZONE, las.x[i]!, las.y[i]!));
-    x[i] = p.x;
-    y[i] = p.y;
-  }
-  const cloud: Cloud = {
-    count: las.count,
-    x,
-    y,
-    z: las.z,
-    numberOfReturns: las.numberOfReturns,
-    returnNumber: las.returnNumber,
-    survey: las.classification,
-  };
-  const { classes } = classifyTiled(cloud, masks, settings)[0]!;
-  const sidecar = sidecarOf(basename(path), classes, source, asprsTable);
+  const cloud = readCloud(city, name, path);
+  const parts = classifyTiled(cloud, masks, settings);
+  // TASK-590's step reads one terrain grid: a survey of several tiles would need it per tile.
+  if (parts.length > 1)
+    throw new Error(`${path} spans ${parts.length} tiles; TASK-590's classes need it in one`);
+  const { refined } = await ourClasses(
+    areas.get(name)!,
+    cloud,
+    parts[0]!,
+    masks,
+    footprint,
+    refine,
+  );
+  const { code, crown } = refined;
+  const sidecar = sidecarOf(basename(path), code, sourceOf(name), lidarClasses, crown);
   const table = join(out, `${name}.classes.json`).replaceAll('\\', '/');
-  writeFileSync(classPoints(table), classes);
+  writeFileSync(classPoints(table), code);
+  writeFileSync(
+    join(out, sidecar.crowns!.file),
+    new Uint8Array(crown.buffer, crown.byteOffset, crown.byteLength),
+  );
   writeFileSync(table, `${JSON.stringify(sidecar, null, 2)}\n`);
   written.set(path.replaceAll('\\', '/'), table);
   const ms = performance.now() - start;
   totalMs += ms;
-  totalBytes += classes.length;
+  totalBytes += code.length + crown.byteLength;
   console.info(
-    `${table}: ${las.count.toLocaleString('en')} points in ${(ms / 1000).toFixed(1)} s, ` +
+    `${table}: ${cloud.count.toLocaleString('en')} points, ${sidecar.crowns!.count} crowns in ` +
+      `${(ms / 1000).toFixed(1)} s, ` +
       Object.entries(sidecar.counts)
         .map(([code, n]) => `${code} ${n}`)
         .join(', '),
   );
 }
 console.info(
-  `${written.size} surveys in ${(totalMs / 1000).toFixed(1)} s, ${(totalBytes / 1e6).toFixed(1)} MB of classes`,
+  `${written.size} surveys in ${(totalMs / 1000).toFixed(1)} s, ${(totalBytes / 1e6).toFixed(1)} MB of classes and crowns`,
 );
+await closeCanopy();
 
 // The link's manifest names the sidecars of its surveys when it has them all.
 if (existsSync(manifestPath)) {

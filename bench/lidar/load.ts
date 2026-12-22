@@ -45,12 +45,14 @@ export function boxRing(city: City, [x0, y0, x1, y1]: Box): Vec2[] {
   return corners.map(([e, n]) => lonLatToLocal(city.geo!, utmToLonLat(ZONE, e, n)));
 }
 
-/** An area's points in the city's frame, with their UTM positions kept for the boxes. */
+/** An area's points in the city's frame, with their UTM positions kept for the boxes; `path` the
+ * survey (TASK-592: the sidecars' writer names it). */
 export function readCloud(
   city: City,
   name: string,
+  path = `lidar-data/${name}.las`,
 ): Cloud & { e: Float64Array; n: Float64Array; intensity: Uint16Array } {
-  const las = readLas(new Uint8Array(readFileSync(`lidar-data/${name}.las`)));
+  const las = readLas(new Uint8Array(readFileSync(path)));
   const x = new Float64Array(las.count),
     y = new Float64Array(las.count);
   for (let i = 0; i < las.count; i++) {

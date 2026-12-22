@@ -71,14 +71,24 @@ export const lidarClasses = [
 export type LidarClass = (typeof lidarClasses)[number][0];
 export const lidarClassKeys: readonly LidarClass[] = lidarClasses.map(([key]) => key);
 
-/** TASK-591: "ours", by the classes of the survey's sidecars (`importers/lidar/sidecar.ts`). */
+/** TASK-591: "ours", by the classes of the survey's sidecars (`importers/lidar/sidecar.ts`);
+ * TASK-592: "crowns", each crown of the sidecars' crown ids its own colour. */
 export const lidarColours = [
   ['class', 'Class'],
   ['height', 'Height above ground'],
   ['return', 'Return'],
   ['ours', 'Our classes'],
+  ['crowns', 'Crowns'],
 ] as const;
 export type LidarColour = (typeof lidarColours)[number][0];
+
+/** The colour drawn: "Crowns" falls back on "Our classes" without crown ids (TASK-592), and that
+ * on the survey's classes without sidecars (TASK-591). */
+export function lidarColourShown(colour: LidarColour, ours: boolean, crowns: boolean): LidarColour {
+  const shown = colour === 'crowns' && !crowns ? 'ours' : colour;
+  return shown === 'ours' && !ours ? 'class' : shown;
+}
+
 /** Points drawn at most (render speed) and their size in pixels (weight). */
 export const lidarBudgets = [250_000, 500_000, 1_000_000, 2_000_000, 4_000_000, 8_000_000];
 export const lidarSizes = [1, 2, 3, 4, 6];

@@ -1,3 +1,4 @@
+import { parseSidecar } from '../../src/importers/lidar/sidecar';
 import { openLidar, useDebug, useLidar } from '../../src/ui/lighting-store';
 import { useAppStore } from '../../src/ui/store';
 import {
@@ -30,7 +31,8 @@ const missing = (path: string) =>
   `${path} is not on the dev server (a path relative to the worktree, as in ${manifestPath})`;
 
 /** The surveys one after the other, each with its class files if the manifest names them
- * (TASK-591), the progress in the LiDAR group. */
+ * (TASK-591) and the crown ids its `.classes.json` declares beside it (TASK-592), the progress in
+ * the LiDAR group. */
 async function fetchSurveys(
   paths: readonly string[],
   classes: readonly string[] | undefined,
@@ -46,6 +48,12 @@ async function fetchSurveys(
       const file = await fetchFile(each, signal);
       if (!file) throw new Error(missing(each));
       files.push(file);
+      const crowns = each === classes?.[i] && parseSidecar(await file.text(), each).crowns?.file;
+      if (!crowns) continue;
+      const path = `${each.slice(0, each.lastIndexOf('/') + 1)}${crowns}`;
+      const ids = await fetchFile(path, signal);
+      if (!ids) throw new Error(missing(path));
+      files.push(ids);
     }
   }
   return files;

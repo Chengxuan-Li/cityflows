@@ -4,24 +4,12 @@ import { join } from 'node:path';
 import process from 'node:process';
 import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
-import {
-  classSettings,
-  Code,
-  lidarClasses,
-  refineClasses,
-} from '../../src/importers/lidar/classes';
-import {
-  Class,
-  classify,
-  classifySettings,
-  gridAt,
-  type Cloud,
-} from '../../src/importers/lidar/classify';
-import { findCrowns, treeSettings } from '../../src/importers/lidar/trees';
+import { classSettings, Code, lidarClasses } from '../../src/importers/lidar/classes';
+import { Class, classify, classifySettings, type Cloud } from '../../src/importers/lidar/classify';
 import { lonLatToLocal } from '../../src/geo/projection';
 import { parseOsm } from '../../src/importers/osm/parse';
 import type { ContextAreaFeature } from '../../src/schema';
-import { browserPage, channels, closeCanopy } from './canopy';
+import { browserPage, closeCanopy } from './canopy';
 import {
   boxRing,
   footprintTest,
@@ -32,6 +20,7 @@ import {
   referenceHeights,
   type Area,
 } from './load';
+import { ourClasses } from './our-classes';
 
 // TASK-590: the point classes beyond ASPRS's on the Ithaca areas (docs/tasks/TASK-590.md).
 //   node --experimental-transform-types --import ./bench/register.ts bench/lidar/classes.ts
@@ -137,35 +126,6 @@ function osmChecks() {
 }
 const osm = osmChecks();
 
-/** NAIP's NDVI at each point, with TASK-582's projection and threshold for the area (from
- * lidar-data/out-587/canopy-<area>.json), NaN past the photograph (the box plus 30 m). */
-async function ndviOf(
-  area: Area,
-  cloud: Cloud & { e: Float64Array; n: Float64Array },
-  h: Float32Array,
-) {
-  const fit = JSON.parse(readFileSync(`lidar-data/out-587/canopy-${area.name}.json`, 'utf8')) as {
-    projection: { shift: { e: number; n: number }; leanPerMetre: { e: number; n: number } };
-    vegetationThreshold: { ndvi: number };
-  };
-  const box = [area.box[0] - 30, area.box[1] - 30, area.box[2] + 30, area.box[3] + 30] as const;
-  const cir = await channels(`lidar-data/naip/${area.name}-nir-red-green.png`);
-  const W = cir.width,
-    H = cir.height;
-  const { shift, leanPerMetre } = fit.projection;
-  const ndvi = new Float32Array(cloud.count).fill(NaN);
-  for (let j = 0; j < cloud.count; j++) {
-    const hh = Math.max(0, h[j]!);
-    const c = Math.floor((cloud.e[j]! + shift.e + leanPerMetre.e * hh - box[0]) / 0.6),
-      r = Math.floor((box[3] - (cloud.n[j]! + shift.n + leanPerMetre.n * hh)) / 0.6);
-    if (c < 0 || r < 0 || c >= W || r >= H) continue;
-    const nir = cir.pairs[2 * (r * W + c)]!,
-      red = cir.pairs[2 * (r * W + c) + 1]!;
-    ndvi[j] = nir + red ? (nir - red) / (nir + red) : 0;
-  }
-  return { ndvi, threshold: fit.vegetationThreshold.ndvi };
-}
-
 /** The share of an outline's 1 m cells holding a point whose code passes `hit`. */
 function cellShare(ring: Vec2[], cloud: Cloud, near: number[], hit: (j: number) => boolean) {
   const xs = ring.map((p) => p.x),
@@ -206,25 +166,14 @@ async function runArea(area: Area) {
   const t0 = performance.now();
   const classified = classify(cloud, masks, classifySettings);
   const t1 = performance.now();
-  const crowns = findCrowns(
+  const { crowns, ndvi, threshold, refined, ms } = await ourClasses(
+    area,
     cloud,
-    classified.classes,
-    classified.terrain,
-    () => true,
-    treeSettings,
+    classified,
+    masks,
     footprintDistance,
-  );
-  const t2 = performance.now();
-  const height = new Float32Array(cloud.count);
-  for (let j = 0; j < cloud.count; j++)
-    height[j] = cloud.z[j]! - gridAt(classified.terrain, cloud.x[j]!, cloud.y[j]!);
-  const { ndvi, threshold } = await ndviOf(area, cloud, height);
-  const t3 = performance.now();
-  const refined = refineClasses(
-    { cloud, classified, masks, crowns, ndvi, ndviVegetation: threshold },
     settings,
   );
-  const t4 = performance.now();
   const { code, crown, ground } = refined;
 
   const ring = boxRing(city, area.box);
@@ -383,9 +332,9 @@ async function runArea(area: Area) {
     ndviThreshold: threshold,
     seconds: {
       classify: r2((t1 - t0) / 1000),
-      crowns: r2((t2 - t1) / 1000),
-      ndvi: r2((t3 - t2) / 1000),
-      refine: r2((t4 - t3) / 1000),
+      crowns: r2(ms.crowns / 1000),
+      ndvi: r2(ms.ndvi / 1000),
+      refine: r2(ms.refine / 1000),
     },
   };
   writeFileSync(join(out, `${area.name}.json`), JSON.stringify(result, null, 1));
