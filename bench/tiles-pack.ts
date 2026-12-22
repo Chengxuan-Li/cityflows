@@ -285,6 +285,21 @@ function filesOf(dir: string): string[] {
     .sort();
 }
 
+/** The release's frame: the packs' origin and scale (they agree), their boxes together, and no
+ * unit's own boundary or surroundings. */
+function releaseFrame(frames: PackFile['frame'][]): PackFile['frame'] {
+  const frame = { ...frames[0]! };
+  delete frame.boundary;
+  delete frame.surroundings;
+  frame.bbox = [
+    Math.min(...frames.map((f) => f.bbox[0])),
+    Math.min(...frames.map((f) => f.bbox[1])),
+    Math.max(...frames.map((f) => f.bbox[2])),
+    Math.max(...frames.map((f) => f.bbox[3])),
+  ];
+  return frame;
+}
+
 async function release(root: string, trafficDir: string | undefined) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
@@ -302,7 +317,8 @@ async function release(root: string, trafficDir: string | undefined) {
   // The join refuses packs that disagree, and names the shards to rebuild.
   const first = files[0]!;
   for (const [what, of] of [
-    ['frame', (f: PackFile) => JSON.stringify(f.frame)],
+    // The frame is its origin and scale; each unit's own box, boundary and counts differ.
+    ['frame', (f: PackFile) => JSON.stringify([f.frame.origin, f.frame.scale])],
     ['builder version', (f: PackFile) => f.builder],
     ['OSM snapshot', (f: PackFile) => String(f.osm.snapshot)],
     ['tile format', (f: PackFile) => String(f.format)],
@@ -358,7 +374,9 @@ async function release(root: string, trafficDir: string | undefined) {
     version: RELEASE_VERSION,
     format: first.format,
     place: first.place,
-    frame: first.frame,
+    // One frame for the release: its origin and scale, the packs' boxes together, no unit's own
+    // boundary or surroundings.
+    frame: releaseFrame(files.map((f) => f.frame)),
     grid: first.grid,
     builder: first.builder,
     osm: first.osm,
