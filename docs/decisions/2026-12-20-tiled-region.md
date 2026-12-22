@@ -737,6 +737,21 @@ gap and with the same normals, the earthworks' area), `tiled-monorail.test.ts`,
 app's meshes triangle for triangle), `tiled-plumes.test.ts`; the tiled and touched render3d
 tests pass; typecheck and lint clean.
 
+- G7. Found on the way: on terrain the monorail's clearance over a road was taken from sea
+  level (a road's surface height includes the terrain's), so FRA's SkyLine ran about 118 m over
+  the ground in the app too. render3d/monorail.ts now takes the road's height over the ground at
+  that point (median deck 12 m over the ground, highest 18.8 m); on flat ground nothing changes.
+
+**Pictures** (not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-tile-ground\`): the
+gallery's Niedernhausen, Höchst-Griesheim and FRA projects (OSM 2026-12-15, Hesse DGM1 at 10 m),
+their 3D tiles and every layer built with the pooled builder, the tiled page in the Model style
+on the GPU (no core: the 3D view draws without it). Niedernhausen: the 2 km ground seams at
+x = 0 and z = 0 across forest, fields and housing show no step in colour, band or light
+(`nied-seam-*`); its rail cuttings open with their walls and a tunnel mouth (`nied-cutting-*`).
+Höchst: the Griesheim weir across the tile edge at z = 0, built whole (`hoechst-weir-*`, but see
+below); the industry's chimney plumes, from three plumes tiles (`hoechst-plumes-*`). FRA: the
+SkyLine continuous across the near seams at x = -1,500 and -1,000 (`fra-monorail-*`).
+
 **Left open.** On terrain the near water layer still has no tiles (written before main's terrain
 water: the app now draws water surfaces, falls and foam on terrain), so a weir there stands in the
 ground's lowered water area without its water; that is the water bodies' layer (the other half).
