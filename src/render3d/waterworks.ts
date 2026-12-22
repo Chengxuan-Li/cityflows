@@ -87,7 +87,7 @@ const FOAM = 0xeaf4f6;
 const CALM = 0x0c3a38;
 const AERATED = 0xf2fff6;
 /** What the submerged parts fade toward with depth. */
-const DEEP = 0x0b2a40;
+export const DEEP = 0x0b2a40;
 /** The tints lie this far over the water, clear of its ripples (water.ts `FOAM_ABOVE_M`). */
 const TINT_ABOVE_M = 0.1;
 const FOAM_ABOVE_M = 0.03;
@@ -724,7 +724,7 @@ function waterBand(
  * shows wherever that surface does and nowhere a bank hides it, blending toward `deep` and fading
  * out by `SEE_M` below the surface. Over the camera's own water (a reflection's mirrored camera
  * below it) nothing is drawn. */
-const seeVertex = `
+export const seeVertex = `
 attribute float level;
 varying vec3 vWorld, vColour;
 varying float vLevel;
@@ -736,7 +736,7 @@ void main() {
   vLevel = (modelMatrix * vec4(position.x, level, position.z, 1.0)).y;
   gl_Position = projectionMatrix * viewMatrix * world;
 }`;
-const seeFragment = `
+export const seeFragment = `
 uniform mat4 projectionMatrix;
 uniform vec3 deep;
 uniform float seeM, strength;
