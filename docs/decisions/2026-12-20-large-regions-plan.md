@@ -834,4 +834,12 @@ pilot replace them.
 
 - Airports: one always-on airport tile for aircraft, ground vehicles on the usual traffic tiling.
 - Cheap stand-ins for details that disappear at distance.
+- The main app's building shader compiles slowly (open, found on the A2 page, 2026-12-22): the
+  Model style's near building program (context.ts `buildingMaterial` with the style's window grid
+  and facade styles, style-looks.ts) takes 8.6 to 9 s to compile under ANGLE's Direct3D 11 on the
+  lab server, measured alone; with its window grid held constant 1.2 s, with the window grid, wall
+  style and facade all constant 0.2 s (its far variant 0.2 to 0.3 s). The tiled page works round it
+  (its near buildings and guessed roofs draw without the window grid until the full program is
+  ready, `claude/a2-quick-buildings`); the main app still waits for it. Slimming that code (or
+  splitting it into variants by facade kind) would fix it for both.
 - Rhine-Ruhr as the scale and congestion test, then Germany.
