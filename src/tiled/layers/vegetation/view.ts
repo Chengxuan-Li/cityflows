@@ -106,7 +106,7 @@ function buildTrees(tile: LayerTile, set: Packed, style: Style, groves: boolean)
     vegetation,
     crowns,
     min: { x: tile.origin.x, y: tile.origin.z },
-    max: { x: tile.origin.x + 500, y: tile.origin.z + 500 },
+    max: { x: tile.origin.x + (tile.tileM ?? 500), y: tile.origin.z + (tile.tileM ?? 500) },
     groves,
     details,
   };
@@ -257,7 +257,7 @@ function coverView(ctx: LayerViewContext): LayerView {
     objects(tile) {
       const roots: Object3D[] = [];
       const min = { x: tile.origin.x, y: tile.origin.z },
-        max = { x: tile.origin.x + 500, y: tile.origin.z + 500 };
+        max = { x: tile.origin.x + (tile.tileM ?? 500), y: tile.origin.z + (tile.tileM ?? 500) };
       const cover: Cover = { min, max, near: [], fields: [] };
       const masks = tileTufts(tile);
       if (masks) {
