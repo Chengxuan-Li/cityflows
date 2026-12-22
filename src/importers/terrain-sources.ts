@@ -32,6 +32,10 @@ const TERRAIN_CREDITS: Credit[] = [
   { text: dgmHessenSource, url: 'https://www.govdata.de/dl-de/zero-2-0' },
   { text: dgmLocalSources['dgm1-rlp'], url: 'https://www.govdata.de/dl-de/by-2-0' },
   {
+    text: dgmLocalSources['dgm1-bayern'],
+    url: 'https://creativecommons.org/licenses/by/4.0/deed.de',
+  },
+  {
     text: glo30Source,
     url: 'https://documentation.dataspace.copernicus.eu/APIs/SentinelHub/Data/DEM/resources/license/License-COPDEM-30.pdf',
   },
