@@ -98,6 +98,7 @@ async function main() {
   const t0 = performance.now();
   let next = 0;
   const failed: string[] = [];
+  let packing: Promise<unknown> = Promise.resolve();
   const lane = async () => {
     for (;;) {
       const unit = units[next++];
@@ -107,26 +108,31 @@ async function main() {
       try {
         await run([...script('tiles-build-3d.ts'), ...common(unit)], `${unit.name} 3d`);
         await run([...script('tiles-build-layers.ts'), ...common(unit)], `${unit.name} layers`);
-        await run(
-          [
-            ...script('tiles-pack.ts'),
-            '--project',
-            unit.dir,
-            '--place',
-            place,
-            '--shards',
-            unit.shard,
-            '--out',
-            out,
-            '--root',
-            root,
-            '--builder',
-            version,
-            '--pack-only',
-            ...(option('osm-date') ? ['--osm-date', option('osm-date')!] : []),
-          ],
-          `${unit.name} pack`,
-        );
+        // One pack at a time: each adds its shard to the root's packs/latest.json.
+        const pack = () =>
+          run(
+            [
+              ...script('tiles-pack.ts'),
+              '--project',
+              unit.dir,
+              '--place',
+              place,
+              '--shards',
+              unit.shard,
+              '--out',
+              out,
+              '--root',
+              root,
+              '--builder',
+              version,
+              '--pack-only',
+              ...(option('osm-date') ? ['--osm-date', option('osm-date')!] : []),
+            ],
+            `${unit.name} pack`,
+          );
+        const packed = packing.then(pack);
+        packing = packed.catch(() => undefined);
+        await packed;
       } catch (e) {
         failed.push(unit.name);
         console.error(String(e));

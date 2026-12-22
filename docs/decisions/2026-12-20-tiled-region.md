@@ -749,7 +749,7 @@ settled), phase D's page and build against this branch's page and release:
 | Airport | 26.4 s, 27.7 / 42.3 ms | 12.6 s, 21.4 / 35.1 ms |
 | Region, 26 km | 14.2 s, 24.6 / 32.3 ms | 2.6 s, 10.1 / 12.9 ms (the L2 stand-ins) |
 
-Draw calls fall by 6 to 24 % at the low poses (39 near blocks against 64 tiles at the old town);
+A repeat with the final page (inal-*) gave 31.5, 38.2, 31.2, 24.1 and 12.3 ms, settled in 18, 3, 15, 14 and 3 s: still under phase D at every pose. Draw calls fall by 6 to 24 % at the low poses (39 near blocks against 64 tiles at the old town);
 more far tiles show (230 against 123: the detailed levels now reach where the coarse quad tree
 gives way, within 2.5 L2 sides of the camera), and still the frames are faster. Sizes: 356 MB of
 tiles in the packs (377 MB on z16 tiles, 362 MB in phase D), 25 L2 coarse tiles 1.7 MB, the
