@@ -397,8 +397,27 @@ async function main() {
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
   const { city } = opened.project;
   lap('open');
-  const result = compile(city, () => {});
-  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics.slice(0, 3)));
+  let result = compile(city, () => {});
+  if (!result.ok) {
+    // A joined region (bench/a2-import.ts join --skip-compile) is first compiled here: its
+    // errors are logged, and a connector the compile finds invalid (a unit's, beyond a lane a
+    // neighbour's road moved) is dropped and the city compiled again; any other error stops.
+    const errors = result.diagnostics.filter((d) => d.severity === 'error');
+    for (const d of errors) console.info(`error ${d.code}: ${d.message} (${d.refs.join(', ')})`);
+    const droppable = new Set(['connector_invalid', 'parking_invalid']);
+    const other = errors.filter((d) => !droppable.has(d.code));
+    const bad = new Set(errors.flatMap((d) => d.refs.filter((r) => r.startsWith('c:'))));
+    if (other.length || !bad.size)
+      throw new Error(`${errors.length} compile errors, ${other.length} not droppable`);
+    for (const holder of [...Object.values(city.places), ...Object.values(city.parking ?? {})])
+      holder.connectors = holder.connectors.filter((c) => !bad.has(c.id));
+    lap(`compile with ${errors.length} errors; dropping ${bad.size} connectors`);
+    result = compile(city, () => {});
+    if (!result.ok)
+      throw new Error(
+        JSON.stringify(result.diagnostics.filter((d) => d.severity === 'error').slice(0, 5)),
+      );
+  }
   const compiled = result.compiled;
   lap('compile');
   const cellParams = { ...DEFAULT_CELL_PARAMS, allCoarse: true };
