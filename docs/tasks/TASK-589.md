@@ -84,13 +84,13 @@ Done 2026-12-21 on `task/589-lidar-link`, not merged. On the dev server (`npm ru
   `fallcreek`) also frames that area from the close oblique camera;
 - `&project=<path>&las=<a.las,b.las>` opens other files, paths relative to the worktree.
 
-Measured headless (Playwright, 1280 × 800, High, D3D11, Model city, autumn foliage), four runs between 18:55 and
-19:20, times from navigation:
+Measured headless (Playwright, 1280 × 800, High, D3D11, Model city, autumn foliage), five runs, times from
+navigation:
 
 | What | Measure | Result | Target |
 | --- | --- | --- | --- |
 | One link | city, 3D, Debug LiDAR group and points with no other click | the project opens in 3D, the Develop panel shows the Debug section scrolled to the LiDAR group, points on, colour "Height above ground"; the group counts "Fetching file n of 5", then "Waiting for the city", then the reader's own phases | yes: met |
-| Points early | navigation to the first frame drawing points | 20.8, 20.5, 20.6, 20.6 s (surveys fetched by 1.0 to 1.2 s; the city in the store at 17.3 to 17.6 s; read, placed and tiled 2.6 to 3.0 s after) | ≤ 30 s: met |
+| Points early | navigation to the first frame drawing points | 20.8, 20.5, 20.6, 20.6, 21.2 s (surveys fetched by 1.0 to 1.2 s; the city in the store at 17.3 to 18.0 s; read, placed and tiled 2.6 to 3.2 s after) | ≤ 30 s: met |
 | Missing data | no manifest; a wrong project path; a wrong survey path; an unknown area | the error line: "No lidar-data/view.json on the dev server: it names the LiDAR project and surveys. Write it with node … bench/lidar/link.ts, or name both files in the link (&project=<path>&las=<a,b>)"; "<path> is not on the dev server (a path relative to the worktree, as in lidar-data/view.json)", nothing opened, the menus usable; a survey: the project opens and the LiDAR group's alert names the file; an area: "No view "ithaca" in lidar-data/view.json: downtown, cascadilla, artsquad, fallcreek, bellesherman" | met |
 | Production | the built bundle grepped for `lidar-data`, `openLidarLink`, `Fetching file`, `Waiting for the city`, `dev/lidar`, `bench/lidar`, `is not on the dev server`, `No view` | 0 files in `npm run build`'s `dist/` and in a production build elsewhere (the only `view.json` in either is a project file's own member, in the project reader) | none: met |
 | Unchanged | hashes: the link against the same file through "Open project" | simulation 987723809 both; the city's SHA-256 (its JSON) bbe2a025cb83… both | identical: met |
@@ -102,7 +102,7 @@ and scrolled to the LiDAR group. The surveys are fetched in about a second while
 reads "Fetching file 3 of 5: cascadilla.las…", then "Waiting for the city…"); when the city is in the store (17 s,
 the open worker's parse and compile) the surveys go to the loader the file input uses, and from then on it is
 TASK-588's view: the points alone over the background at 20.6 s while the opening panel counts its stages, the
-city's 3D build done at about 90 s, the points set on the drawn ground 0.7 s later. With `&area=` the camera moves
+city's 3D build done at 90 to 92 s, the points set on the drawn ground 0.7 s later. With `&area=` the camera moves
 to the area once the build has begun and the points are in, so neither the build's aim nor the points' first aim
 takes it back. The LiDAR settings are set for the visit (`useDebug` without storing): the viewer's stored debug
 choices are unchanged, which the e2e checks.
@@ -115,8 +115,8 @@ choices are unchanged, which the e2e checks.
 - The bundled-build tour ("1 / 3 Watch") shows after the build on a first visit, over the view; the screenshot
   probe seeds `cityflows.tour` as seen. Not changed: it belongs to every first visit.
 - A flake met while writing the e2e: a first version made its project through the page (`openOsm`, then Save);
-  run after T585's spec, that `openOsm` hung at "Drawing the map, stage 4 / 4" in 3 of 16 runs (never with
-  T589 alone, 16 of 16). The spec now writes the project file in Node (18 of 18 with T585 before it). The hang
+  run after T585's spec, that `openOsm` hung at "Drawing the map, stage 4 / 4" in 3 of 11 runs (0 of 8 with
+  T589's spec alone). The spec now writes the project file in Node: 6 of 6 after T585's, and the light tier. The hang
   itself, in the app's opening and not in this task's code, was not investigated further.
 
 **Deviations.** `openLidar` moved from `src/ui/debug-section.tsx` to `src/ui/lighting-store.ts` (beside
