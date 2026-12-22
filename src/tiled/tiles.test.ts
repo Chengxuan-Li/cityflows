@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { createLoader, tilesInView } from './tiles';
+import { createFetchQueue, createLoader, Skipped, tilesInView } from './tiles';
 
 const grid = { origin: { x: -2000, y: -2000 }, tileM: 1000, cols: 4, rows: 4 };
 const all = new Set(
@@ -70,4 +70,81 @@ test('past its cap the loader drops the least recently used tile, never a wanted
   expect(loader.stats().loaded).toBe(4);
   expect(evicted).toEqual(['a', 'c']);
   expect(loader.stats().bytes).toBe(40);
+});
+
+test('the fetch queue starts the best waiting request as a place frees, and drops the unwanted', async () => {
+  const queue = createFetchQueue(2);
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  const priority = new Map([
+    ['a', 5],
+    ['b', 4],
+    ['c', 3],
+    ['d', 1],
+    ['e', 2],
+  ]);
+  const run = (key: string) =>
+    queue.run(
+      () => priority.get(key)!,
+      () =>
+        new Promise<string>((resolve) => {
+          started.push(key);
+          release.set(key, () => resolve(key));
+        }),
+    );
+  const results = ['a', 'b', 'c', 'd', 'e'].map(run);
+  // Two at once, in the order asked while places were free.
+  expect(started).toEqual(['a', 'b']);
+  expect(queue.stats()).toEqual({ active: 2, waiting: 3, bytes: 0 });
+  // d is no longer wanted; c now comes first.
+  priority.set('d', Infinity);
+  priority.set('c', 0);
+  release.get('a')!();
+  await results[0];
+  await Promise.resolve();
+  expect(started).toEqual(['a', 'b', 'c']);
+  await expect(results[3]).rejects.toBeInstanceOf(Skipped);
+  release.get('b')!();
+  await results[1];
+  await Promise.resolve();
+  expect(started).toEqual(['a', 'b', 'c', 'e']);
+});
+
+test('the fetch queue keeps the link free for better requests to come', async () => {
+  // At most 3 at once; 3 MB in flight while the best waiting is better than 10, else 1 MB.
+  const queue = createFetchQueue(3, (p) => (p < 10 ? 3e6 : 1e6));
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  const run = (key: string, p: number, size = 1e6) =>
+    queue.run(
+      () => p,
+      () =>
+        new Promise<string>((resolve) => {
+          started.push(key);
+          release.set(key, () => resolve(key));
+        }),
+      size,
+    );
+  const low = [run('x', 20), run('y', 20)];
+  expect(started).toEqual(['x']);
+  const high = [run('a', 1), run('b', 2), run('c', 3)];
+  expect(started).toEqual(['x', 'a', 'b']);
+  expect(queue.stats()).toEqual({ active: 3, waiting: 2, bytes: 3e6 });
+  release.get('x')!();
+  await low[0];
+  await Promise.resolve();
+  expect(started).toEqual(['x', 'a', 'b', 'c']);
+  for (const k of ['a', 'b', 'c']) release.get(k)!();
+  await Promise.all(high);
+  await Promise.resolve();
+  expect(started).toEqual(['x', 'a', 'b', 'c', 'y']);
+  // A request larger than the cap starts once nothing else is in flight.
+  const big = run('big', 1, 10e6);
+  expect(started).toHaveLength(5);
+  release.get('y')!();
+  await low[1];
+  await Promise.resolve();
+  expect(started.at(-1)).toBe('big');
+  release.get('big')!();
+  await big;
 });

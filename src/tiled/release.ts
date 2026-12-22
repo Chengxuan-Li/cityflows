@@ -3,6 +3,7 @@ import { gunzip } from './format';
 import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
 import { COARSE_LAYER } from './coarse';
 import { openArchive, type Archive } from './pmtiles';
+import { createFetchQueue } from './tiles';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -115,15 +116,20 @@ interface ArchiveMeta {
 export interface TileSource {
   /** A JSON file of the folder layout, or null where there is none. */
   json<T>(path: string): Promise<T | null>;
-  /** A file of the folder layout (gzipped tiles as stored). */
-  bytes(path: string): Promise<Uint8Array>;
-  /** Large regions: opens the packs within `reachM` of (`x`, `z`), nearest first, and their coarse
-   * stand-ins within `coarseReachM`. */
-  want(x: number, z: number, reachM: number, coarseReachM?: number): void;
+  /** A file of the folder layout (gzipped tiles as stored), its request waiting in the source's one
+   * queue by `priority` (lower first, read again while it waits; Infinity: no longer wanted, and it
+   * is dropped with `Skipped`). */
+  bytes(path: string, priority?: () => number): Promise<Uint8Array>;
+  /** Reorders the waiting requests (once a frame, after the priorities changed). */
+  reorder(): void;
+  /** Large regions: opens the packs' archives within `reachM` of (`x`, `z`), nearest first, their
+   * near layers' (the near tiles') within `nearReachM` and their coarse stand-ins' within
+   * `coarseReachM`. */
+  want(x: number, z: number, reachM: number, coarseReachM?: number, nearReachM?: number): void;
   /** The coarse tiles known (`z/x/y`; coarse.ts), filled in as packs open (none in a folder). */
   coarseKeys(): ReadonlySet<string>;
   /** A coarse tile's file (gzipped, a layer tile: coarse.ts `coarseTile` reads it). */
-  coarseTile(z: number, x: number, y: number): Promise<Uint8Array>;
+  coarseTile(z: number, x: number, y: number, priority?: () => number): Promise<Uint8Array>;
   /** Tells `listener` whenever the manifests gained tiles. */
   onChange(listener: () => void): void;
   /** The notices the data ask for: a release's, or the place folder's traffic manifest's. */
@@ -136,13 +142,14 @@ export interface TileSource {
   readonly frame: GeoReference | null;
   /** Whether it has traffic (a place's folder always has; a release may not). */
   readonly traffic: boolean;
-  /** Packs open, and wanted or opening. */
+  /** Packs open, and wanted or opening; requests in flight and waiting. */
   stats(): {
     packs: number;
     open: number;
     opening: number;
     archives: number;
     error: string | null;
+    requests: { active: number; waiting: number; bytes: number };
   };
 }
 
@@ -165,15 +172,59 @@ export async function openSource(base: string): Promise<TileSource> {
   return releaseSource(base, release);
 }
 
+/** The page's tile requests in flight at most (a home link's round trips are what it waits on;
+ * more at once only share its bandwidth). */
+const REQUESTS = 8;
+/** The bytes in flight at most (beyond one request) while the best waiting request has a
+ * priority (`priorityOf`): about half a second of a home link for the ground under the camera,
+ * less for what comes later, so that what comes first arrives first and a better request finds the
+ * link free. */
+const bytesFor = (priority: number) => (priority < 1000 ? 4e6 : priority < 3000 ? 2.5e6 : 1.5e6);
+/** An archive's opening reads its header and root directory (pmtiles.ts), about this much. */
+const OPEN_BYTES = 16384;
+/** A tile's stored size from its archive's metadata (0 if unknown). */
+const sizeOf = (meta: ArchiveMeta, key: string) => Number(meta.tiles[key]?.bytes) || 0;
+
+/** Each class's handicap, metres (`layerClass`): the heights and the ground under the camera, the
+ * near tiles that make the city and its walks, the other near layers, the far and ground-grid
+ * layers; the coarse stand-ins (a few kB each, the view's first picture) before all. */
+const CLASS_M = [0, 0, 500, 1500, 3000, -1e8];
+/** The handicap of a tile out of the camera's view, metres. */
+const OUT_OF_VIEW_M = 2000;
+
+/**
+ * The order the page asks for things, lowest first (tiles.ts `createFetchQueue`): by distance from
+ * the camera's target, metres, with its class's handicap and one for a tile out of view: the
+ * ground under the camera first, then the city round it with the ground further out, the far
+ * layers last. (The packs' files and archive directories go before, negative.)
+ */
+export function priorityOf(layerClass: number, inView: boolean, distanceM: number) {
+  return CLASS_M[layerClass]! + (inView ? 0 : OUT_OF_VIEW_M) + distanceM;
+}
+export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coarse') {
+  if (layer === 'terrain-heights') return 0;
+  if (layer === 'ground') return 1;
+  if (layer === '3d' || layer === 'roofs' || layer === 'street' || layer === 'ground-near')
+    return 2;
+  if (grid === 'near') return 3;
+  if (grid === 'coarse' || layer === COARSE_LAYER) return 5;
+  return 4;
+}
+
 function folderSource(base: string): TileSource {
+  const queue = createFetchQueue(REQUESTS);
   return {
     async json<T>(path: string) {
       const r = await fetch(new URL(path, base));
       return r.ok ? ((await r.json()) as T) : null;
     },
-    async bytes(path) {
-      return new Uint8Array(await (await fetchOk(new URL(path, base))).arrayBuffer());
+    async bytes(path, priority = () => 0) {
+      return queue.run(
+        priority,
+        async () => new Uint8Array(await (await fetchOk(new URL(path, base))).arrayBuffer()),
+      );
     },
+    reorder: () => queue.pump(),
     want() {},
     coarseKeys: () => new Set<string>(),
     coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
@@ -186,7 +237,14 @@ function folderSource(base: string): TileSource {
     grid: null,
     frame: null,
     traffic: true,
-    stats: () => ({ packs: 0, open: 0, opening: 0, archives: 0, error: null }),
+    stats: () => ({
+      packs: 0,
+      open: 0,
+      opening: 0,
+      archives: 0,
+      error: null,
+      requests: queue.stats(),
+    }),
   };
 }
 
@@ -201,9 +259,11 @@ function rangeReader(url: URL) {
   };
 }
 
-/** A pack's archives open in two groups: the coarse stand-ins (seen from far) and the rest. */
-type Group = 'detail' | 'coarse';
-const groupOf = (layer: string): Group => (layer === COARSE_LAYER ? 'coarse' : 'detail');
+/** A pack's archives open in three groups, each within its own reach of the camera: the near
+ * layers' (the near tiles, wanted within 2 km), the coarse stand-ins' (seen from far) and the rest
+ * (the far and ground-grid layers). */
+type Group = 'near' | 'detail' | 'coarse';
+const GROUPS: Group[] = ['near', 'detail', 'coarse'];
 
 interface Pack {
   shard: TileKey;
@@ -211,15 +271,39 @@ interface Pack {
   square: { minX: number; minY: number; maxX: number; maxY: number };
   file: Promise<PackFile> | null;
   state: Record<Group, 'closed' | 'opening' | 'open'>;
+  /** Its distance from the camera's ground point at the last `want`. */
+  d: number;
   archives: Map<string, Promise<Archive>>;
 }
 
-const IN_FLIGHT = 2;
+/** Packs whose files are asked for at once (a few kB each, in the one queue). */
+const IN_FLIGHT = 8;
 
 function releaseSource(base: string, release: ReleaseFile): TileSource {
   const { grid, view } = release;
+  const queue = createFetchQueue(REQUESTS, bytesFor);
+  const groupOf = (layer: string): Group =>
+    layer === COARSE_LAYER ? 'coarse' : release.layers[layer]?.grid === 'near' ? 'near' : 'detail';
+  /** An archive's opening (its directory, a few kB) goes before its layer's tiles (and after a
+   * lower class's); the coarse levels' (where the detailed levels show), the heights' and the
+   * ground's go first of all, after the packs' files. */
+  const openPriority = (layer: string, pack: { d: number }) => {
+    const cls =
+      layer === COARSE_LAYER ? 0 : layerClass(layer, release.layers[layer]?.grid ?? 'ground');
+    return cls <= 1 ? -5e8 + cls * 1e7 + Math.min(pack.d, 9e6) : CLASS_M[cls]! - 1000 + pack.d;
+  };
   const [fx, fy] = view.first;
   const listeners: (() => void)[] = [];
+  /** Tells the listeners, at most every few tens of milliseconds (they index the manifests). */
+  let notifying = false;
+  const notify = () => {
+    if (notifying) return;
+    notifying = true;
+    setTimeout(() => {
+      notifying = false;
+      for (const listener of listeners) listener();
+    }, 30);
+  };
   const packs: Pack[] = release.packs.map((p) => {
     const shard = parseKey(p.shard);
     return {
@@ -227,7 +311,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       path: p.path,
       square: tileSquare(grid, shard.z, shard.x, shard.y),
       file: null,
-      state: { detail: 'closed', coarse: 'closed' },
+      state: { near: 'closed', detail: 'closed', coarse: 'closed' },
+      d: Infinity,
       archives: new Map(),
     };
   });
@@ -280,13 +365,18 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
   const coarse = new Set<string>();
   let joinCoarse: Promise<Archive | null> = Promise.resolve(null);
   if (release.join.coarse) {
-    joinCoarse = openArchive(rangeReader(new URL(release.join.coarse.path, base)), gunzip).then(
-      (archive) => {
+    const coarsePath = release.join.coarse.path;
+    joinCoarse = queue
+      .run(
+        () => -5e8,
+        () => openArchive(rangeReader(new URL(coarsePath, base)), gunzip),
+        OPEN_BYTES,
+      )
+      .then((archive) => {
         for (const key of Object.keys((archive.metadata as ArchiveMeta).tiles)) coarse.add(key);
         for (const listener of listeners) listener();
         return archive;
-      },
-    );
+      });
     joinCoarse.catch((e: unknown) => (error = `coarse: ${String(e)}`));
   }
 
@@ -321,18 +411,33 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
   async function openPack(pack: Pack, group: Group) {
     pack.state[group] = 'opening';
     try {
-      pack.file ??= fetchOk(new URL(`${pack.path}pack.json`, base)).then(
-        (r) => r.json() as Promise<PackFile>,
+      pack.file ??= queue.run(
+        () => -1e9 + Math.min(pack.d, 4e8),
+        () =>
+          fetchOk(new URL(`${pack.path}pack.json`, base)).then(
+            (r) => r.json() as Promise<PackFile>,
+          ),
+        4096,
       );
       const file = await pack.file;
-      await Promise.all(
-        Object.entries(file.archives).map(async ([name, a]) => {
-          if (groupOf(name) !== group) return;
-          const archive = openArchive(rangeReader(new URL(`${pack.path}${a.file}`, base)), gunzip);
-          pack.archives.set(name, archive);
-          merge(name, (await archive).metadata as ArchiveMeta);
-        }),
-      );
+      // Its archives open in the queue's order, each layer's tiles known as its own opens (the
+      // pack counts as open at once: its tiles wait for their archive).
+      for (const [name, a] of Object.entries(file.archives)) {
+        if (groupOf(name) !== group) continue;
+        const archive = queue.run(
+          () => openPriority(name, pack),
+          () => openArchive(rangeReader(new URL(`${pack.path}${a.file}`, base)), gunzip),
+          OPEN_BYTES,
+        );
+        pack.archives.set(name, archive);
+        archive.then(
+          (opened) => {
+            merge(name, opened.metadata as ArchiveMeta);
+            notify();
+          },
+          (e: unknown) => (error = `pack ${pack.path} ${name}: ${String(e)}`),
+        );
+      }
     } catch (e) {
       error = `pack ${pack.path}: ${String(e)}`;
     } finally {
@@ -345,9 +450,9 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
   let error: string | null = null;
   const waiters: (() => void)[] = [];
 
-  const wanted: Record<Group, Pack[]> = { detail: [], coarse: [] };
+  const wanted: Record<Group, Pack[]> = { near: [], detail: [], coarse: [] };
   function pump() {
-    for (const group of ['detail', 'coarse'] as const) {
+    for (const group of GROUPS) {
       let opening = packs.filter((p) => p.state[group] === 'opening').length;
       for (const pack of wanted[group]) {
         if (opening >= IN_FLIGHT) break;
@@ -388,7 +493,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const layer = /^layers\/([^/]+)\/manifest\.json$/.exec(path)?.[1];
       return ((layer && layerManifests.get(layer)) ?? null) as T | null;
     },
-    async bytes(path) {
+    async bytes(path, priority = () => 0) {
       if (isTraffic(path))
         return new Uint8Array(await (await fetchOk(trafficUrl(path))).arrayBuffer());
       const m = /^(?:(3d|far)|layers\/([^/]+))\/(\d+)[_-](\d+)\.bin\.gz$/.exec(path);
@@ -401,25 +506,32 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const [ox, oy] = firstAt(z);
       const t = { z, x: ox! + i, y: oy! + j };
       const archive = await archiveOf(layer, t);
-      const bytes = archive && (await archive.tile(t.z, t.x, t.y));
+      const meta = archive?.metadata as ArchiveMeta | undefined;
+      const size = meta ? sizeOf(meta, `${t.x}${meta.grid === 'near' ? '_' : '-'}${t.y}`) : 0;
+      const bytes = archive && (await queue.run(priority, () => archive.tile(t.z, t.x, t.y), size));
       if (!bytes) throw new Error(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`);
       return bytes;
     },
-    want(x, z, reachM, coarseReachM = reachM) {
+    reorder: () => queue.pump(),
+    want(x, z, reachM, coarseReachM = reachM, nearReachM = reachM) {
       const d = (p: Pack) =>
         Math.hypot(
           Math.max(p.square.minX - x, 0, x - p.square.maxX),
           Math.max(p.square.minY - z, 0, z - p.square.maxY),
         );
-      const by = (reach: number) => packs.filter((p) => d(p) <= reach).sort((a, b) => d(a) - d(b));
+      for (const p of packs) p.d = d(p);
+      const by = (reach: number) => packs.filter((p) => p.d <= reach).sort((a, b) => a.d - b.d);
+      wanted.near = by(nearReachM);
       wanted.detail = by(reachM);
       wanted.coarse = by(coarseReachM);
       pump();
     },
     coarseKeys: () => coarse,
-    async coarseTile(z, x, y) {
+    async coarseTile(z, x, y, priority = () => CLASS_M[5]!) {
       const archive = z === 12 ? await archiveOf(COARSE_LAYER, { z, x, y }) : await joinCoarse;
-      const bytes = archive && (await archive.tile(z, x, y));
+      const meta = archive?.metadata as ArchiveMeta | undefined;
+      const size = meta ? sizeOf(meta, z === 12 ? `${x}-${y}` : `${z}/${x}/${y}`) : 0;
+      const bytes = archive && (await queue.run(priority, () => archive.tile(z, x, y), size));
       if (!bytes) throw new Error(`coarse ${z}/${x}/${y}: 404`);
       return bytes;
     },
@@ -444,6 +556,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       opening: packs.filter((p) => p.state.detail === 'opening').length,
       archives: packs.reduce((n, p) => n + p.archives.size, 0),
       error,
+      requests: queue.stats(),
     }),
   };
 }

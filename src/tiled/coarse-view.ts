@@ -21,7 +21,7 @@ import { gunzip } from './format';
 import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { decodeLayerTile } from './layers/format';
 import type { StyleRole } from './layers/types';
-import type { TileSource } from './release';
+import { priorityOf, type TileSource } from './release';
 import { createLoader } from './tiles';
 
 /**
@@ -37,7 +37,7 @@ import { createLoader } from './tiles';
 /** A tile splits while the camera is within this many times its side of it. */
 const REFINE = 2.5;
 const BUDGET_BYTES = 120e6;
-const IN_FLIGHT = 4;
+const IN_FLIGHT = 8;
 const ROAD_LIFT_M = 0.4;
 /** A coarse tile's ground in this many pieces a side (an L2 tile's: one a z14 tile). */
 const CHUNKS = 4;
@@ -62,7 +62,14 @@ export interface CoarseView {
    * its ground still fills each of its z14 squares whose detailed ground does not show
    * (`detailedGround`: the detailed levels' ground tiles are kept within a budget, so they do not
    * reach as far as the far layer's). */
-  frame(camera: Vector3, detailedGround: (x: number, z: number) => boolean): void;
+  frame(
+    camera: Vector3,
+    detailedGround: (x: number, z: number) => boolean,
+    /** Whether a square on the ground is in the camera's view, and how far the view reaches: only
+     * the tiles it can see are fetched. */
+    visible: (square: { minX: number; minY: number; maxX: number; maxY: number }) => boolean,
+    reachM: number,
+  ): void;
   /** Whether the detailed levels show at a point (inside a refined L2 tile). */
   detailAt(x: number, z: number): boolean;
   /** How far the detailed and the coarse levels reach from the camera's ground point (for the
@@ -294,6 +301,7 @@ export function createCoarseView(options: {
   let source: TileSource | null = null;
   void options.sourceReady.then((s) => (source = s));
   let refined = new Set<string>();
+  const priority = new Map<string, number>();
   const inScene = new Map<string, Loaded>();
 
   const loader = createLoader<Loaded>({
@@ -302,7 +310,9 @@ export function createCoarseView(options: {
     maxInFlight: IN_FLIGHT,
     load: async (key) => {
       const [z, x, y] = key.split('/').map(Number) as [number, number, number];
-      const gz = await source!.coarseTile(z, x, y);
+      // First of the page's tile requests (release.ts priorityOf: a few kB each, the view's first
+      // picture), nearest first; dropped once unwanted.
+      const gz = await source!.coarseTile(z, x, y, () => priority.get(key) ?? Infinity);
       const tile = coarseTile(decodeLayerTile(await gunzip(gz)));
       const { root, bytes, chunks, extras } = objects(tile, materials);
       const loaded: Loaded = { tile, root, bytes, ready: false, chunks, extras };
@@ -357,7 +367,7 @@ export function createCoarseView(options: {
     get active() {
       return !off && !!source && source.coarseKeys().size > 0;
     },
-    frame(camera, ground) {
+    frame(camera, ground, visible, reachM) {
       detailedGround = ground;
       const grid = options.grid();
       const known = source?.coarseKeys();
@@ -374,9 +384,10 @@ export function createCoarseView(options: {
       const visit = (z: number, x: number, y: number) => {
         const d = distance(z, x, y);
         const split = d < REFINE * sizeAt(grid, z);
+        const seen = d <= reachM && visible(tileSquare(grid, z, x, y));
         if (split && z === 12) {
           nextRefined.add(keyOf(z, x, y));
-          want.push([keyOf(z, x, y), d, 'fill']);
+          if (seen) want.push([keyOf(z, x, y), d, 'fill']);
           return;
         }
         const children: [number, number][] = [];
@@ -386,7 +397,7 @@ export function createCoarseView(options: {
               if (known.has(keyOf(z + 2, 4 * x + i, 4 * y + j)))
                 children.push([4 * x + i, 4 * y + j]);
         if (!children.length) {
-          want.push([keyOf(z, x, y), d, 'whole']);
+          if (seen) want.push([keyOf(z, x, y), d, 'whole']);
           return;
         }
         for (const [cx, cy] of children) visit(z + 2, cx, cy);
@@ -398,7 +409,11 @@ export function createCoarseView(options: {
       refined = nextRefined;
       want.sort((a, b) => a[1] - b[1]);
       shown.clear();
-      for (const [key, , how] of want) shown.set(key, how);
+      priority.clear();
+      for (const [key, d, how] of want) {
+        shown.set(key, how);
+        priority.set(key, priorityOf(5, true, d));
+      }
       loader.want(want.map(([key]) => key));
       for (const [key, loaded] of inScene) show(key, loaded);
     },

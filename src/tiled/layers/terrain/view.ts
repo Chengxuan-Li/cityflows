@@ -17,7 +17,7 @@ import { GroundHeights, TERRAIN_HEIGHTS, type HeightsExtra, type HeightsTile } f
 
 /** The heights tiles kept at most, and fetched at once. */
 const KEPT = 64;
-const IN_FLIGHT = 2;
+const IN_FLIGHT = 4;
 
 export interface TiledGroundSource extends TiledGround {
   /** Whether the place has terrain: null until the layer's manifest is read. */
@@ -45,6 +45,7 @@ export function createGround(
   const waits = new Set<{ keys: string[]; resolve: () => void }>();
   const failed = new Set<string>();
   let around: string[] = [];
+  let at = { x: 0, z: 0 };
   let lastWanted = '';
 
   const settle = () => {
@@ -66,7 +67,13 @@ export function createGround(
     load: async (key) => {
       const path = `layers/${TERRAIN_HEIGHTS}/${key}.bin.gz`;
       const source = await sourceReady;
-      const tile = decodeLayerTile(await gunzip(await source.bytes(path)));
+      // First of all the page's requests: what a drawn tile waits for, then nearest the target.
+      const priority = () => {
+        if (pinned.has(key)) return -2e9;
+        const s = squares.find((q) => q.key === key);
+        return around.includes(key) && s ? distanceToSquare(s, at.x, at.z) : Infinity;
+      };
+      const tile = decodeLayerTile(await gunzip(await source.bytes(path, priority)));
       const extra = tile.extra as HeightsExtra;
       const h = tile.instances.heights?.h?.array;
       if (!(h instanceof Int16Array)) throw new Error(`${path}: no heights`);
@@ -153,6 +160,7 @@ export function createGround(
     at: (x, z) => sample(x, z).h,
     sample,
     want(x, z, reachM) {
+      at = { x, z };
       if (!terrain) return;
       around = squares
         .map((s) => ({ key: s.key, d: distanceToSquare(s, x, z) }))

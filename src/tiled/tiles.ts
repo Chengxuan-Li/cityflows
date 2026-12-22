@@ -42,6 +42,86 @@ export function tilesInView(grid: Grid, view: Bounds, exists: ReadonlySet<string
   return out.map((t) => t.key);
 }
 
+/** A request the fetch queue dropped: no longer wanted when its turn came. */
+export class Skipped extends Error {
+  constructor() {
+    super('skipped');
+  }
+}
+
+/**
+ * Large regions: one queue for the page's tile requests, at most `maxInFlight` at once. A request
+ * waits with its priority (lower first), read again whenever a place frees, so a camera that
+ * moves reorders what waits; one whose priority has become Infinity (no longer wanted) is dropped
+ * (`Skipped`). With its size (bytes, where known), it starts only while the bytes in flight stay
+ * within `bytesFor` its priority (no more for a worse one), or nothing else is in flight: a large
+ * tile wanted first is not slowed by others sharing the link, and a link is kept free for the
+ * better requests still to come.
+ */
+export function createFetchQueue(
+  maxInFlight: number,
+  bytesFor: (priority: number) => number = () => Infinity,
+) {
+  const waiting: {
+    priority: () => number;
+    size: number;
+    start: () => void;
+    skip: () => void;
+  }[] = [];
+  let active = 0,
+    activeBytes = 0;
+  function pump() {
+    while (active < maxInFlight && waiting.length) {
+      let best = -1,
+        bestP = Infinity;
+      for (let k = waiting.length - 1; k >= 0; k--) {
+        const p = waiting[k]!.priority();
+        if (p === Infinity) {
+          waiting.splice(k, 1)[0]!.skip();
+          if (best > k) best--;
+          continue;
+        }
+        if (p <= bestP) [best, bestP] = [k, p];
+      }
+      if (best < 0) return;
+      const { size } = waiting[best]!;
+      if (active > 0 && activeBytes + size > bytesFor(bestP)) return;
+      active++;
+      activeBytes += size;
+      waiting.splice(best, 1)[0]!.start();
+    }
+  }
+  return {
+    run<T>(priority: () => number, task: () => Promise<T>, size = 0): Promise<T> {
+      return new Promise<T>((resolve, reject) => {
+        waiting.push({
+          priority,
+          size,
+          skip: () => reject(new Skipped()),
+          start: () => {
+            let running: Promise<T>;
+            try {
+              running = task();
+            } catch (e) {
+              running = Promise.reject(e as Error);
+            }
+            void running.then(resolve, reject).finally(() => {
+              active--;
+              activeBytes -= size;
+              pump();
+            });
+          },
+        });
+        pump();
+      });
+    },
+    /** Reorders what waits (a frame's new priorities). */
+    pump,
+    stats: () => ({ active, waiting: waiting.length, bytes: activeBytes }),
+  };
+}
+export type FetchQueue = ReturnType<typeof createFetchQueue>;
+
 export interface Loaded<T> {
   value: T;
   bytes: number;
@@ -105,8 +185,11 @@ export function createLoader<T>(options: {
         },
         (error: unknown) => {
           inFlight.delete(key);
-          failed.add(key);
-          options.onError?.(key, error);
+          // Skipped (no longer wanted when its turn came): asked for again when wanted.
+          if (!(error instanceof Skipped)) {
+            failed.add(key);
+            options.onError?.(key, error);
+          }
           pump();
         },
       );
