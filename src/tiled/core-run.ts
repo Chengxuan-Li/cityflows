@@ -113,6 +113,11 @@ export function createCoreRunner(core: Core, observer?: CoreObserver) {
     nodes: Array.from(core.nodeSignal, (s) => ({ control: s ? 'signal' : 'uncontrolled' })),
   } as unknown as CompiledCity;
   const model = createCellModel(standIn, n, tiers, cellParams, core.calibration);
+  // The cells' clock starts at the start: a record taken in at the first step, before its tick
+  // (a trip departing then whose first road takes no time), would otherwise start its progress at
+  // the clock's -Infinity (NaN) and stop its cell's records from ever coming due. With no record
+  // in yet the tick sets the rates the first step's tick sets again.
+  model.tick(startS);
 
   const phase = new Uint8Array(n);
   const step = new Int32Array(n);
