@@ -5,6 +5,7 @@ import {
   type StructureInstance,
 } from '../../../render3d/structures';
 import type { ShapeName } from '../../../render3d/structure-shapes';
+import { featuresNear, groundSquare, owns } from '../area';
 import { packMatrix } from '../levels';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { STRUCTURES, type StructuresExtra } from './tile';
@@ -12,8 +13,9 @@ import { STRUCTURES, type StructuresExtra } from './tile';
 /**
  * Tiled region, step 3: the structures (render3d/structures.ts `buildStructures`: chimneys, masts,
  * towers, water towers, silos, tanks, cooling towers, cranes) as the `structures` layer on the
- * ground grid (2 km tiles: a 100 m chimney is seen from far). The place's instances are made once
- * (`structureInstances`, which stands masts on the roofs of the whole place's buildings), and each
+ * ground grid (2 km tiles, z14 on the global grid: a 100 m chimney is seen from far). The place's
+ * instances are made once (`structureInstances`, which stands masts on the roofs of the place's
+ * buildings; on the global grid once a shard, from the features near it), and each
  * tile builds those whose foot it holds as the app builds them all: one instance set a shape
  * (`<shape>`: packed matrices), the guys' and lattices' braces as line vertices from the tile's
  * corner (`guys`: `p`; `braces`: `p` and linear colour `c`).
@@ -21,23 +23,17 @@ import { STRUCTURES, type StructuresExtra } from './tile';
 
 const places = new WeakMap<LayerBuildContext, StructureInstance[]>();
 
-function instancesOf(ctx: LayerBuildContext) {
-  let list = places.get(ctx);
-  if (!list)
-    places.set(
-      ctx,
-      (list = structureInstances(ctx.source.context?.features ?? [], ctx.heights.terrain)),
-    );
-  return list;
-}
+const instancesOf = (ctx: LayerBuildContext, features = ctx.source.context?.features ?? []) =>
+  structureInstances(features, ctx.heights.terrain);
 
 /** Ground tile (c, r)'s structures as the app builds them, and the app's meshes (for tests). */
 export function structuresTile(ctx: LayerBuildContext, c: number, r: number) {
-  const x0 = ctx.origin.x + c * ctx.farM,
-    y0 = ctx.origin.y + r * ctx.farM;
-  const own = instancesOf(ctx).filter(
-    (i) => i.pos.x >= x0 && i.pos.x < x0 + ctx.farM && i.pos.y >= y0 && i.pos.y < y0 + ctx.farM,
-  );
+  let list = places.get(ctx);
+  if (!list) places.set(ctx, (list = instancesOf(ctx)));
+  const square = groundSquare(ctx, c, r);
+  const x0 = square.minX,
+    y0 = square.minY;
+  const own = list.filter((i) => owns(square, i.pos.x, i.pos.y));
   const built = buildStructures([], ctx.heights.terrain, own);
   if (!built) return null;
   const origin = { x: x0, z: y0 };
@@ -74,7 +70,12 @@ export const structures: LayerBuilder = {
   name: STRUCTURES,
   grid: 'ground',
   prepare(ctx) {
-    instancesOf(ctx);
+    if (!ctx.byArea) places.set(ctx, instancesOf(ctx));
+  },
+  // On the global grid, a shard's structures and the buildings within 200 m of it alone (a mast
+  // stands on the roof of the building that holds it; a structure's own outline is no roof).
+  prepareArea(ctx, area) {
+    places.set(ctx, instancesOf(ctx, featuresNear(ctx.source.context?.features ?? [], area, 200)));
   },
   tile(ctx, c, r) {
     const tile = structuresTile(ctx, c, r);

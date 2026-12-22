@@ -1,14 +1,18 @@
 import { turbineSites } from '../../../render3d/turbines';
-import type { LayerBuilder, LayerTileContent } from '../types';
+import type { ContextFeature } from '../../../schema';
+import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 import { SITE_FLOATS, TURBINES } from './tile';
 
 /**
  * Tiled region, step 3: the wind turbines (render3d/turbines.ts `Turbines3D`) as the `turbines`
- * layer on the ground grid (2 km tiles, loaded out to the horizon: they stand 100 to 200 m and
- * are seen from 20 km). A tile holds the sites (`turbineSites` on the build's ground) whose tower
+ * layer on the ground grid (2 km tiles, z14 on the global grid; loaded out to the horizon: they
+ * stand 100 to 200 m and are seen from 20 km). A tile holds the sites (`turbineSites` on the build's ground) whose tower
  * it holds, `SITE_FLOATS` floats each (`sites`: x and z from the tile's corner, the ground at the
  * axis and the lowest round the base, hub height, rotor diameter, phase, yaw jitter).
  */
+
+/** The place's turbines, found once. */
+const turbinesOf = new WeakMap<LayerBuildContext, ContextFeature[]>();
 
 export const turbines: LayerBuilder = {
   name: TURBINES,
@@ -16,10 +20,17 @@ export const turbines: LayerBuilder = {
   tile(ctx, c, r): LayerTileContent | null {
     const x0 = ctx.origin.x + c * ctx.farM,
       y0 = ctx.origin.y + r * ctx.farM;
-    const features = (ctx.source.context?.features ?? []).filter(
+    let all = turbinesOf.get(ctx);
+    if (!all)
+      turbinesOf.set(
+        ctx,
+        (all = (ctx.source.context?.features ?? []).filter(
+          (f) => f.kind === 'point' && f.class === 'wind_turbine',
+        )),
+      );
+    const features = all.filter(
       (f) =>
         f.kind === 'point' &&
-        f.class === 'wind_turbine' &&
         f.pos.x >= x0 &&
         f.pos.x < x0 + ctx.farM &&
         f.pos.y >= y0 &&
