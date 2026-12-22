@@ -737,10 +737,34 @@ gap and with the same normals, the earthworks' area), `tiled-monorail.test.ts`,
 app's meshes triangle for triangle), `tiled-plumes.test.ts`; the tiled and touched render3d
 tests pass; typecheck and lint clean.
 
-- G7. Found on the way: on terrain the monorail's clearance over a road was taken from sea
+- G7. Found on the way, a fix that changes the app's look on terrain (accepted by the coordinator
+  as a bug fix, 2026-12-21): on terrain the monorail's clearance over a road was taken from sea
   level (a road's surface height includes the terrain's), so FRA's SkyLine ran about 118 m over
   the ground in the app too. render3d/monorail.ts now takes the road's height over the ground at
-  that point (median deck 12 m over the ground, highest 18.8 m); on flat ground nothing changes.
+  that point (median deck 12 m over the ground, highest 18.8 m); on flat ground the profiles are
+  bit-identical.
+- G8. Water on terrain (`water` and `water-far` layers; given to this branch by the coordinator,
+  2026-12-21): the layers had no tiles on terrain (they predate main's terrain water), so rivers
+  and lakes were holes in the ground. Now the place's water is made once as the app's 3D view
+  makes it there (`buildWater` on the terrain with the cuttings open, the whole place's roads,
+  features and walks, no focus cut: the water model's levels falling along each river and
+  stepping at each weir, its banks, surface, falls and foam, and wet line) and cut into the near
+  (500 m) and far (2 km) tiles on the same points (`TriangleCut`, upright walls and falls kept,
+  each piece in one tile). Each near tile keeps its pier feet and shore grid as on flat ground;
+  its reflection levels are each body's part in the tile at the model's level in that part's
+  middle (the mirror plane is the nearest box's: a river falls along its length). No footprint
+  on terrain, near or far; the view draws the falls as markings. The body's waterworks are the
+  `waterworks` layer's, and its docks are left out as on flat ground. Building the whole water is
+  each worker's prepare: 5.5 s for Eltville (the Rhine and its islands), 4.5 s for
+  Höchst-Griesheim (the Main and the Griesheim weir) once G9 is in.
+- G9. Found on the way, a fix to the app: the whole water on terrain at Höchst-Griesheim never
+  finished (over an hour, 11 GB, in the app's 3D build as in the tiled one). The grid cut of a
+  flowing body (water.ts `gridTriangles`) crops the rings to each cell, which leaves runs along
+  the cell's sides that double back where a ring leaves and re-enters it, and clipper2-ts's
+  intersection never returned on such a run (a cell by the Griesheim weir). The cropped rings are
+  now cleaned of repeated and collinear points first (`cleanRing`: the same polygons); the
+  place's water builds in 2 s. Elsewhere the app's output is the same but where a cleaned cell
+  triangulates otherwise.
 
 **Pictures** (not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-tile-ground\`): the
 gallery's Niedernhausen, Höchst-Griesheim and FRA projects (OSM 2026-12-15, Hesse DGM1 at 10 m),
@@ -748,12 +772,17 @@ their 3D tiles and every layer built with the pooled builder, the tiled page in 
 on the GPU (no core: the 3D view draws without it). Niedernhausen: the 2 km ground seams at
 x = 0 and z = 0 across forest, fields and housing show no step in colour, band or light
 (`nied-seam-*`); its rail cuttings open with their walls and a tunnel mouth (`nied-cutting-*`).
-Höchst: the Griesheim weir across the tile edge at z = 0, built whole (`hoechst-weir-*`, but see
-below); the industry's chimney plumes, from three plumes tiles (`hoechst-plumes-*`). FRA: the
-SkyLine continuous across the near seams at x = -1,500 and -1,000 (`fra-monorail-*`).
+Höchst: the Griesheim weir across the tile edge at z = 0, built whole (`hoechst-weir-*`, taken
+before G8: the river is still a hole there); the industry's chimney plumes, from three plumes tiles (`hoechst-plumes-*`). FRA: the
+SkyLine continuous across the near seams at x = -1,500 and -1,000 (`fra-monorail-*`). Water on
+terrain (G8, G9): the Main at Höchst with the Griesheim weir's two pools, its falls and foam
+across the near seam at z = 0, and the river continuous across x = 2,000 (`hoechst-water-*`);
+the Rhine and its islands at Eltville, near and from 6 km off on the far tiles alone
+(`eltville-*`).
 
-**Left open.** On terrain the near water layer still has no tiles (written before main's terrain
-water: the app now draws water surfaces, falls and foam on terrain), so a weir there stands in the
-ground's lowered water area without its water; that is the water bodies' layer (the other half).
-Main's station and stop icon chips (782d0bed) are not in the tiled labels yet. The ground's
-per-tile normals inside a tile follow the tile's merged flat stretches, not the whole's (G2).
+**Left open.** Main's station and stop icon chips (782d0bed) are not in the tiled labels
+(deferred by the coordinator, 2026-12-21: `MapIcons` reads the compiled city, which the tiled
+page does not have, so they need a layer of their own). The ground's per-tile normals inside a
+tile follow the tile's merged flat stretches, not the whole's (G2). The docks on piles are in
+neither water layer, flat or terrain. The far water on terrain is the near's at 2 km, with no
+coarser stand-in.
