@@ -22,6 +22,7 @@ import {
 } from '../src/tiled/build';
 import { encodeCore } from '../src/tiled/core';
 import { TILED_FORMAT_VERSION } from '../src/tiled/format';
+import { globalGrid, sizeAt } from '../src/tiled/grid';
 import { withAirportDay } from '../src/ui/open-city';
 import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } from './tiles-pool';
 
@@ -35,7 +36,9 @@ import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } fro
 // Usage:
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/tiles-build.ts [--place luebeck-region] [--until 10] [--out dist-tiles]
-//     [--workers <n> [--batch <cells>]]
+//     [--workers <n> [--batch <cells>]] [--global]
+// --global: the map tiles on the global grid's z14 tiles (src/tiled/grid.ts), keyed by their global
+// x and y, so the map tiles of regions built apart line up (the page reads either from the manifest).
 // --workers (large regions, Stage 1): the cells' detail packages written by n worker processes
 // (fewer while the machine has under 24 GB free past 6 GB each), each opening the place once and
 // taking batches of cells (default 8) from one queue; they read the run's signal timing from a
@@ -79,6 +82,7 @@ export async function openAsApp(place: string) {
     compiled: editor.compiled,
     load: { compiled, trips, scenario, population, cellsCalibration: calibration },
     sourceHash: createHash('sha256').update(coreGz).digest('hex'),
+    geo: source.city.geo,
   };
 }
 
@@ -126,7 +130,7 @@ async function main() {
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, load, sourceHash } = await openAsApp(place);
+  const { compiled, load, sourceHash, geo } = await openAsApp(place);
   console.info(
     `${place}: opened and compiled in ${seconds(t0)} s; ${compiled.roads.length} roads, ${load.trips.length} trips`,
   );
@@ -172,7 +176,11 @@ async function main() {
     files[name] = { bytes: gz.length, raw: raw.length, sha256: sha256(gz) };
   };
   write('core.bin.gz', encodeCore(input));
-  const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
+  // The map tiles on the place's own 2 km grid, or (--global) on the global grid's z14 tiles.
+  const grid = args.includes('--global') && geo ? globalGrid(geo) : null;
+  const map = grid
+    ? buildMapTiles(compiled, layout.cellOfRoad, sizeAt(grid, 14), 1.5, grid.origin)
+    : buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
   for (const [key, raw] of map.tiles) write(`map/${key}.bin.gz`, raw);
   const timed = runSignals(compiled, engine.signalTiming());
   let signals = 0;
