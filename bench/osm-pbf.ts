@@ -1,6 +1,4 @@
-import { execFileSync } from 'node:child_process';
 import { landCoverValues } from '../src/importers/osm/land-cover';
-import type { LonLatBox } from './shard-grid';
 
 // Stage 1, the pilot's OSM (docs/decisions/2026-12-20-large-regions-plan.md): every region is read
 // from one dated Geofabrik extract through osmium-tool (a separate program, not an npm dependency;
@@ -55,35 +53,8 @@ export const queryExpressions = (): string[] => [
   'n/highway=street_lamp',
 ];
 
-/** The extract filtered to the query's objects, as PBF. */
-export function filterToQuery(input: string, output: string, expressionsFile: string) {
-  execFileSync(osmium(), [
-    'tags-filter',
-    input,
-    '--expressions',
-    expressionsFile,
-    '--overwrite',
-    '--no-progress',
-    '-o',
-    output,
-  ]);
-}
-
-/** `box` cut from `input` with osmium's smart strategy (whole ways, whole multipolygons, as the
- * query's `>>` gives them) and written as OSM XML without metadata. */
-export function clipXml(input: string, box: LonLatBox, output: string) {
-  execFileSync(osmium(), [
-    'extract',
-    '--bbox',
-    box.join(','),
-    '--strategy',
-    'smart',
-    input,
-    '--overwrite',
-    '--no-progress',
-    '--output-format',
-    'osm,add_metadata=false',
-    '-o',
-    output,
-  ]);
-}
+/** Ways the importer cannot take yet, left out of the pilot's extract (each a bug to fix in the
+ * compile, docs/decisions/2026-12-20-large-regions-plan.md, "The import"): w1339878632, a 15 m
+ * zig-zag private service way in Darmstadt whose setbacks leave its lane one point (z11
+ * 1073/696: `headingAtDistance` reads past the polyline in compileNetwork). */
+export const DROPPED_WAYS = ['w1339878632'];

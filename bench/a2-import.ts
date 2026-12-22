@@ -21,7 +21,7 @@ import { citySchema, type City, type ContextFeature } from '../src/schema';
 import { globalGrid, tileAt, type TileKey } from '../src/tiled/grid';
 import { LUEBECK_REGION_PERSONS_PER_RESIDENT } from './bundled-cities';
 import { showcase } from './freiburg';
-import { osmium, queryExpressions } from './osm-pbf';
+import { DROPPED_WAYS, osmium, queryExpressions } from './osm-pbf';
 import {
   A2_ORIGIN,
   A2_SHARDS,
@@ -533,7 +533,8 @@ async function clips(pbf: string, out: string, todo: TileKey[], marginM: number)
   mkdirSync(`${out}/osm`, { recursive: true });
   const expressions = `${out}/osm/query-v17.txt`;
   const filtered = `${out}/osm/a2-query-v17.osm.pbf`;
-  const text = queryExpressions().join('\n') + '\n';
+  // The dropped ways are named in the expressions file too (osmium skips its comments), so a change to them filters again.
+  const text = [...queryExpressions(), `# dropped ${DROPPED_WAYS.join(' ')}`].join('\n') + '\n';
   if (
     !existsSync(filtered) ||
     !existsSync(expressions) ||
@@ -548,8 +549,18 @@ async function clips(pbf: string, out: string, todo: TileKey[], marginM: number)
       '--overwrite',
       '--no-progress',
       '-o',
+      `${filtered}.all.pbf`,
+    ]);
+    await run(osmium(), [
+      'removeid',
+      `${filtered}.all.pbf`,
+      ...DROPPED_WAYS,
+      '--overwrite',
+      '--no-progress',
+      '-o',
       filtered,
     ]);
+    rmSync(`${filtered}.all.pbf`);
   }
   const queue = [...todo];
   const one = async () => {
@@ -589,13 +600,24 @@ async function pool(out: string, todo: TileKey[], marginM: number) {
         args: ['import', '--unit', name, '--out', out, '--margin', String(marginM)],
         log: paths(out, name).log,
         estimateGb: Math.max(4, (bytes / 1e6) * gbPerMb),
+        claim: `${paths(out, name).project}.claim`,
       };
     })
     .sort((a, b) => b.bytes - a.bytes);
+  // A second pool over the same units can work from the other end (`--smallest-first`); each
+  // claims a unit as it starts it and passes over those claimed (`--skip-claimed`).
+  if (args.includes('--smallest-first')) jobs.reverse();
   await runPool(jobs);
 }
 
-type Job = { name: string; bytes: number; args: string[]; log: string; estimateGb: number };
+type Job = {
+  name: string;
+  bytes: number;
+  args: string[];
+  log: string;
+  estimateGb: number;
+  claim?: string;
+};
 
 /** Runs this script's `args` per job in child processes, in the jobs' order, starting the next as
  * one ends while the machine keeps `--reserve-gb` free and the estimates stay under `--max-gb`. */
@@ -625,6 +647,13 @@ async function runPool(jobs: Job[]) {
           return;
         }
         jobs.shift();
+        if (job.claim) {
+          if (args.includes('--skip-claimed') && existsSync(job.claim)) {
+            console.info(`skip ${job.name}, claimed`);
+            continue;
+          }
+          writeFileSync(job.claim, String(process.pid));
+        }
         running++;
         inUse += job.estimateGb;
         const t = performance.now();
@@ -656,6 +685,7 @@ async function runPool(jobs: Job[]) {
         });
         child.on('error', reject);
       }
+      if (!running) resolve();
     };
     next();
   });
@@ -1450,7 +1480,7 @@ async function main() {
     if (!pbf) throw new Error('--pbf <extract> is needed');
     const todo = units();
     const t = performance.now();
-    await clips(pbf, out, todo, marginM);
+    if (!args.includes('--no-clip')) await clips(pbf, out, todo, marginM);
     console.info(`cut ${todo.length} units in ${((performance.now() - t) / 1000).toFixed(0)} s`);
     if (command === 'run') await pool(out, todo, marginM);
     return;
