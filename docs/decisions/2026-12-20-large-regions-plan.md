@@ -286,6 +286,18 @@ pictures, projects and tiles are under `E:\cl_github\cityflows-scratch\` (`pictu
   at first its tiles were still downloading and 11 % of its grid was GLO-30; on 2026-12-22 its
   16 RLP kilometres were in (the state's whole download not yet), and the sample was imported and
   built again: Hesse and RLP DGM1 only, no GLO-30.
+- **The delivered files' quirks** (bench/terrain-quirks.ts, 2026-12-22, every tile downloaded:
+  9,604 Hesse, 5,830 RLP, 1,253 Bavarian): every tile sits where its name says. Hesse's tiles
+  without GeoKeys (3,844) or without a NoData tag (5,084) read the same way (placement from the
+  file's tiepoint and scale, EPSG:25832 by the source, -9999 as no data); across an edge with a
+  tile that has the tags the step is the ground's own (median 0.03 to 0.16 m against the same
+  between the next cells in). Rhineland-Palatinate's nine 1001 × 1001 tiles on whole metres
+  (NoData -1e10) are taken onto the half-metre cells as means of four; their edge steps match
+  the slope and their lowest heights are 106 to 188 m (no -1e10 through).
+- **Bavaria** joins `dgm1-local` (its tiles `<e>_<n>.tif`, CC BY 4.0, "Bayerische
+  Vermessungsverwaltung – www.geodaten.bayern.de" as its terms ask, with "Daten bearbeitet"),
+  each cell by the states' outlines (Bayern, relation 2145268, added): Kahl and Alzenau on A2's
+  east margin now come from Hesse's and Bavaria's DGM1 with no GLO-30.
 - **Eltville's box** now reaches south over the river to the other bank and west to 8.085 E: the
   Königsklinger Aue and the Mariannenaue's east end are in (12.7 km²).
 - **Wetterau** stays the square round 1 took from the census (east of Nidda: 4 turbines, 2 ground
