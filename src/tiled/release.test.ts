@@ -137,7 +137,7 @@ function release() {
       ground: { grid: 'ground', zoom: 14, level: 1 },
     },
     meshes: { kinds: { near: 'n', far: 'f' }, near: ['surfaces'], far: ['farRoads'] },
-    view: { first, cols: 128, rows: 64, origin: { x: corner.minX, z: corner.minY } },
+    view: { zoom: 16, first, cols: 128, rows: 64, origin: { x: corner.minX, z: corner.minY } },
     packs,
     join: { traffic: { path: 'traffic/abc/', sha256: '', files: 2 } },
   };

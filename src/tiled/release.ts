@@ -1,6 +1,6 @@
 import type { GeoReference } from '../geo/projection';
 import { gunzip } from './format';
-import { parseKey, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
+import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
 import { openArchive, type Archive } from './pmtiles';
 
 /**
@@ -75,8 +75,15 @@ export interface ReleaseFile {
   layers: Record<string, { grid: GridKind; zoom: number; level: number }>;
   /** What the 3D tiles' manifest names (as bench/tiles-build-3d.ts writes it). */
   meshes: { kinds: { near: string; far: string }; near: string[]; far: string[] };
-  /** The views' grid: its first z16 tile (on the z14 grid), size and corner in the frame. */
-  view: { first: [number, number]; cols: number; rows: number; origin: { x: number; z: number } };
+  /** The views' grid: the near tiles' zoom (z15 blocks), its first tile (on the z14 grid), its size
+   * in near tiles and its corner in the frame. */
+  view: {
+    zoom: number;
+    first: [number, number];
+    cols: number;
+    rows: number;
+    origin: { x: number; z: number };
+  };
   packs: { shard: string; path: string; sha256: string; complete: boolean }[];
   join: { traffic: { path: string; sha256: string; files: number } | null };
 }
@@ -181,8 +188,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     };
   });
   const complete = release.packs.every((p) => p.complete);
-  const tileM = grid.tileM,
-    farM = 4 * grid.tileM;
+  const tileM = sizeAt(grid, view.zoom),
+    farM = sizeAt(grid, 14);
   const has = (layer: string) => layer in release.layers;
 
   // The manifests, filled as packs open (the views keep these objects and read them again).
@@ -216,10 +223,13 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
         tiles: {},
       });
 
-  /** A global key `x_y` (z16) or `x-y` (z14) as the view's grid keys it. */
-  const relative = (key: string, near: boolean) => {
+  /** The view's first tile at `zoom` (as coarse as the view's or coarser). */
+  const firstAt = (zoom: number) => [fx / 2 ** (view.zoom - zoom), fy / 2 ** (view.zoom - zoom)];
+  /** A layer's global key, `x_y` (near) or `x-y`, as the view's grid keys it. */
+  const relative = (key: string, near: boolean, zoom: number) => {
     const [x, y] = key.split(near ? '_' : '-').map(Number) as [number, number];
-    return near ? `${x - fx}_${y - fy}` : `${x - fx / 4}-${y - fy / 4}`;
+    const [ox, oy] = firstAt(zoom);
+    return `${x - ox!}${near ? '_' : '-'}${y - oy!}`;
   };
 
   function merge(name: string, meta: ArchiveMeta) {
@@ -231,7 +241,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
           ? manifest3d!.far
           : layerManifests.get(name)?.tiles;
     if (!into) return;
-    for (const [key, entry] of Object.entries(meta.tiles)) into[relative(key, near)] = entry;
+    for (const [key, entry] of Object.entries(meta.tiles))
+      into[relative(key, near, meta.zoom)] = entry;
     if (manifest3d && (name === '3d' || name === 'far')) {
       const which = name === '3d' ? 'near' : 'far';
       let [lo, hi] = manifest3d.heightRange[which] ?? [Infinity, -Infinity];
@@ -312,10 +323,12 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const m = /^(?:(3d|far)|layers\/([^/]+))\/(\d+)[_-](\d+)\.bin\.gz$/.exec(path);
       if (!m) throw new Error(`${path}: not in a release`);
       const layer = m[1] ?? m[2]!;
-      const near = layer === '3d' || release.layers[layer]?.grid === 'near';
       const i = Number(m[3]),
         j = Number(m[4]);
-      const t = near ? { z: 16, x: fx + i, y: fy + j } : { z: 14, x: fx / 4 + i, y: fy / 4 + j };
+      const z = release.layers[layer]?.zoom;
+      if (z === undefined) throw new Error(`${path}: no layer ${layer} in the release`);
+      const [ox, oy] = firstAt(z);
+      const t = { z, x: ox! + i, y: oy! + j };
       const archive = await archiveOf(layer, t);
       const bytes = archive && (await archive.tile(t.z, t.x, t.y));
       if (!bytes) throw new Error(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`);

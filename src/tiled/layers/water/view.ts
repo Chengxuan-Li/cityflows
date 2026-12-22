@@ -82,9 +82,9 @@ interface Shared {
   users: number;
 }
 
-/** The mask's cells a side (a near tile each: 500 m on a place's own grid, 64 km; the global
- * grid's L0 in a release, 46 to 50 km in Germany). */
-const NEAR_GRID = 128;
+/** The mask's cells a side, from the views' grid corner (a near tile each: 500 m on a place's own
+ * grid, 256 km; a release's z15 blocks, 370 to 400 km in Germany, an A2-sized region with room). */
+const NEAR_GRID = 512;
 
 const shared = new WeakMap<Scene, Shared>();
 

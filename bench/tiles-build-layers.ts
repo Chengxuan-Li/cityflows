@@ -6,6 +6,7 @@ import { TILE_M } from '../src/render/focus';
 import { paintedCity } from '../src/render/road-paint';
 import { mapPalettes } from '../src/render/style';
 import { cityHeights } from '../src/render3d/heights';
+import { BLOCK_ZOOM, sizeAt } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { encodeLayerTile, type LayerManifest } from '../src/tiled/layers/format';
 import type { LayerBuildContext, LayerBuilder } from '../src/tiled/layers/types';
@@ -71,10 +72,10 @@ async function context(
       ctx: {
         ...base,
         origin: grid.origin,
-        cols: range.x1 + 1,
-        rows: range.y1 + 1,
-        tileM: grid.tileM,
-        farM: 4 * grid.tileM,
+        cols: Math.floor(range.x1 / 2) + 1,
+        rows: Math.floor(range.y1 / 2) + 1,
+        tileM: sizeAt(grid, BLOCK_ZOOM),
+        farM: sizeAt(grid, 14),
         byArea: true,
       },
       info,

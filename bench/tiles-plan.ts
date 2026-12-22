@@ -3,6 +3,7 @@ import { TILE_M } from '../src/render/focus';
 import {
   globalGrid,
   keyOf,
+  BLOCK_ZOOM,
   NEAR_ZOOM,
   parseKey,
   shardsOf,
@@ -91,11 +92,12 @@ export function globalPlan(info: PlaceInfo, option: Option) {
 }
 export type GlobalPlan = ReturnType<typeof globalPlan>;
 
-/** The zoom of a grid kind's tiles: near on L0 (z16), far and ground on L1 (z14). */
-export const zoomOfGrid = (kind: GridKind) => (kind === 'near' ? 16 : 14);
+/** The zoom of a grid kind's tiles: near in blocks of L0 (z15, grid.ts `BLOCK_ZOOM`), far and
+ * ground on L1 (z14). */
+export const zoomOfGrid = (kind: GridKind) => (kind === 'near' ? BLOCK_ZOOM : 14);
 
 /** The tiles of `kind` in `shard` that meet the place's range, row by row, keyed by their global x
- * and y (`<x>_<y>` near, `<x>-<y>` else). */
+ * and y at their zoom (`<x>_<y>` near, `<x>-<y>` else). */
 export function shardKeys(
   plan: GlobalPlan,
   shard: TileKey,

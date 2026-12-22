@@ -13,7 +13,15 @@ import { gzipSync } from 'node:zlib';
 import { localToLonLat } from '../src/geo/projection';
 import { TILED_FORMAT_VERSION } from '../src/tiled/format';
 import { FAR3D_KIND, NEAR_MESHES, TILE3D_KIND } from '../src/tiled/geometry3d';
-import { keyOf, LEVEL_ZOOMS, parseKey, tileSquare, within, type TileKey } from '../src/tiled/grid';
+import {
+  BLOCK_ZOOM,
+  keyOf,
+  LEVEL_ZOOMS,
+  parseKey,
+  tileSquare,
+  within,
+  type TileKey,
+} from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
 import {
@@ -59,7 +67,9 @@ function layerKinds(): [string, 'near' | 'far' | 'ground'][] {
 }
 
 const gzip = (bytes: Uint8Array) => new Uint8Array(gzipSync(bytes, { level: 9 }));
-const levelOf = (zoom: number) => LEVEL_ZOOMS.indexOf(zoom as (typeof LEVEL_ZOOMS)[number]);
+/** A zoom's level; the near blocks (z15) are L0's. */
+const levelOf = (zoom: number) =>
+  zoom === BLOCK_ZOOM ? 0 : LEVEL_ZOOMS.indexOf(zoom as (typeof LEVEL_ZOOMS)[number]);
 
 function pack(options: {
   place: string;
@@ -246,12 +256,12 @@ function release(root: string, trafficDir: string | undefined) {
   for (const f of files)
     for (const [name, a] of Object.entries(f.archives))
       layers[name] = { grid: a.grid, zoom: a.zoom, level: a.level };
-  // The view's grid: the packs' z16 ranges, its corner on the z14 grid (four by four).
-  const x0 = Math.floor(Math.min(...files.map((f) => f.range.x0)) / 4) * 4,
-    y0 = Math.floor(Math.min(...files.map((f) => f.range.y0)) / 4) * 4,
-    x1 = Math.max(...files.map((f) => f.range.x1)),
-    y1 = Math.max(...files.map((f) => f.range.y1));
-  const corner = tileSquare(first.grid, 16, x0, y0);
+  // The view's grid: the packs' z16 ranges in near blocks (z15), its corner on the z14 grid.
+  const x0 = Math.floor(Math.min(...files.map((f) => f.range.x0)) / 4) * 2,
+    y0 = Math.floor(Math.min(...files.map((f) => f.range.y0)) / 4) * 2,
+    x1 = Math.floor(Math.max(...files.map((f) => f.range.x1)) / 2),
+    y1 = Math.floor(Math.max(...files.map((f) => f.range.y1)) / 2);
+  const corner = tileSquare(first.grid, BLOCK_ZOOM, x0, y0);
   const releaseFile: ReleaseFile = {
     kind: RELEASE_KIND,
     version: RELEASE_VERSION,
@@ -270,6 +280,7 @@ function release(root: string, trafficDir: string | undefined) {
       far: ['farBuildings', 'farRoads'],
     },
     view: {
+      zoom: BLOCK_ZOOM,
       first: [x0, y0],
       cols: x1 - x0 + 1,
       rows: y1 - y0 + 1,

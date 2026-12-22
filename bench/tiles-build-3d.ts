@@ -27,7 +27,7 @@ import {
   TILE3D_KIND,
   type Tile3dMeta,
 } from '../src/tiled/geometry3d';
-import { globalGrid, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
+import { BLOCK_ZOOM, globalGrid, SHARD_ZOOM, sizeAt, tileAt } from '../src/tiled/grid';
 import {
   batches,
   builderVersion,
@@ -293,8 +293,8 @@ async function context(
         source,
         heights,
         origin: plan.grid.origin,
-        tileM: plan.grid.tileM,
-        farM: 4 * plan.grid.tileM,
+        tileM: sizeAt(plan.grid, BLOCK_ZOOM),
+        farM: sizeAt(plan.grid, 14),
         plainBuildings,
       } satisfies Ctx3d,
       info,

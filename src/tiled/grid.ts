@@ -20,6 +20,11 @@ export const LEVEL_ZOOMS = [16, 14, 12, 10, 8] as const;
 export type Level = 0 | 1 | 2 | 3 | 4;
 export const zoomOf = (level: Level) => LEVEL_ZOOMS[level];
 export const NEAR_ZOOM = 16;
+/** The near content (the 3D near tiles and the near layers) is built and shipped in blocks of two
+ * by two L0 tiles, z15 tiles: a z16 tile a request and its own draw calls made the page slow (frames
+ * and settling slower than the 500 m tiles of the tiled test), a z15 block (721 to 784 m in
+ * Germany) is near those 500 m tiles. The far and ground layers stay on L1 (z14), two by two blocks. */
+export const BLOCK_ZOOM = 15;
 export const SHARD_ZOOM = 10;
 export const SPLIT_ZOOM = 11;
 /** The lattice the grid and the layers' positions are on, steps a metre. */
