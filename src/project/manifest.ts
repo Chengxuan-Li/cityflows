@@ -53,6 +53,19 @@ export const manifestSchema = z.object({
           features: z.int().nonnegative(),
         })
         .optional(),
+      /** Stage 1, a joined region (2026-12-21): the city's records too large for one string (a
+       * V8 string holds 512 MiB), in members of whole entries in their order, put back into the
+       * city's record of `key` before the tiles; absent for every other place. */
+      parts: z
+        .array(
+          z.object({
+            key: z.enum(['nodes', 'roads', 'places', 'parking', 'junctionGroups']),
+            file: z.string(),
+            sha256: z.string().regex(/^[0-9a-f]{64}$/),
+            entries: z.int().nonnegative(),
+          }),
+        )
+        .optional(),
     })
     .optional(),
 });

@@ -3,6 +3,11 @@ import type { City } from '../../schema';
 import type { ImportOptions } from '../types';
 import type { OsmData } from './parse';
 
+/** The bulk path's side cap (Stage 1, 2026-12-21): a z10 shard with its import margin, 25 to 27 km
+ * across in Germany, fits; the frame stays well inside the 50 km from its origin that
+ * docs/architecture.md section 3 allows. */
+export const BULK_SIDE_M = 40_000;
+
 export function project(
   data: OsmData,
   options: ImportOptions,
@@ -45,13 +50,21 @@ export function project(
   if (!(west >= -180 && west < east && east <= 180 && south > -90 && south < north && north < 90)) {
     return 'Expected an ordered bbox [west, south, east, north] in longitude and latitude';
   }
-  const ref = createGeoReference({ lon: (west + east) / 2, lat: (south + north) / 2 });
+  const ref = createGeoReference(
+    options.origin ?? { lon: (west + east) / 2, lat: (south + north) / 2 },
+  );
   const nw = lonLatToLocal(ref, { lon: west, lat: north });
   const se = lonLatToLocal(ref, { lon: east, lat: south });
   const width = se.x - nw.x;
   const height = se.y - nw.y;
-  if (width > 25000 || height > 25000 || (!options.bulk && width * height > 50_000_000)) {
-    return 'OSM bbox must fit within 25 km by 25 km and 50 square km';
+  if (
+    options.bulk
+      ? width > BULK_SIDE_M || height > BULK_SIDE_M
+      : width > 25000 || height > 25000 || width * height > 50_000_000
+  ) {
+    return options.bulk
+      ? `OSM bbox must fit within ${BULK_SIDE_M / 1000} km by ${BULK_SIDE_M / 1000} km`
+      : 'OSM bbox must fit within 25 km by 25 km and 50 square km';
   }
   return {
     ...ref,

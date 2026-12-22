@@ -250,3 +250,9 @@ src/importers/overpass.ts: queryVersion 16 without `leisure=nature_reserve`), fr
 https://overpass-api.de/api/interpreter, 2026-12-12T22:18Z; OSM snapshot 2026-12-12T22:17:17Z.
 21,207 nodes, 4,118 ways, 50 relations; 3,193,789 bytes, SHA-256
 01c1405c0bdb944e601016429e24d892fda95703f35de056c32020df94c52e83
+
+a2-bus-loop-area.osm - a school bus loop south of Darmstadt, Hesse (2026-12-21; the large regions plan's
+open items): OSM ways 964841497 and 1339878632 (a closed highway=service area=yes outline) and
+their nodes, cut from Geofabrik's germany-261215.osm.pbf (OSM snapshot 2026-12-15T21:21:14Z) with
+osmium getid. 3032 bytes, SHA-256
+2147433b6854adb5710266d847ff9f37e9cbd82722dbb8bee8340609769e7d87
