@@ -79,6 +79,29 @@ describe('a sharded place', () => {
     expect(await openProject(core)).toMatchObject({ ok: false, error: 'Missing tile loader' });
   });
 
+  it('round-trips a place whose records are in parts (a joined region)', async () => {
+    const project: Project = await opened(
+      readFileSync('fixtures/projects/luebeck.cityflows.json', 'utf8'),
+    );
+    const { core, tiles } = await shardProject(
+      project,
+      { savedAt: '2026-12-11T00:00:00.000Z' },
+      500,
+      200,
+    );
+    const { parts } = manifestSchema.parse(JSON.parse(core).manifest).shards!;
+    expect(parts!.filter((p) => p.key === 'roads').length).toBeGreaterThan(1);
+    expect(JSON.parse(core).city.roads).toEqual({});
+    const reopened = await openProject(core, { tile: async (file) => tiles[file]! });
+    if (!reopened.ok) throw new Error(reopened.error);
+    expect(hash(reopened.project.city)).toBe(hash(project.city));
+    const bad = await openProject(core, {
+      tile: async (file) =>
+        file === parts![0]!.file ? tiles[file]!.replace('{', '{ ') : tiles[file]!,
+    });
+    expect(bad).toMatchObject({ ok: false, file: parts![0]!.file, error: 'SHA-256 hash mismatch' });
+  });
+
   it.for(['luebeck', 'freiburg', 'munich', 'london-city-airport'])(
     'opens %s exactly as before',
     async (id) => {

@@ -75,6 +75,9 @@ export async function shardProject(
   project: Project,
   metadata: SaveMetadata,
   tileM = 2000,
+  /** Stage 1, a joined region: the city's records moved out of the core into parts of this many
+   * entries (`manifest.shards.parts`); absent, they stay in the core. */
+  partEntries?: number,
 ): Promise<{ core: string; tiles: Record<string, string> }> {
   const city = project.city;
   const features = city.context?.features ?? [];
@@ -157,18 +160,29 @@ export async function shardProject(
         features: cell.features.length,
       });
     }
+  const coreCity: Record<string, unknown> = {
+    ...city,
+    context: { ...city.context, features: [] },
+    ...(parking ? { parking } : {}),
+  };
+  const parts: NonNullable<NonNullable<Manifest['shards']>['parts']> = [];
+  if (partEntries)
+    for (const key of ['nodes', 'roads', 'places', 'parking', 'junctionGroups'] as const) {
+      const record = coreCity[key] as Record<string, unknown> | undefined;
+      if (!record) continue;
+      const entries = Object.entries(record);
+      coreCity[key] = {};
+      for (let at = 0; at < entries.length; at += partEntries) {
+        const file = `parts/${key}-${at / partEntries}.json`;
+        const slice = entries.slice(at, at + partEntries);
+        const json = JSON.stringify(Object.fromEntries(slice));
+        tiles[file] = json;
+        const hash = await sha256(new TextEncoder().encode(json));
+        parts.push({ key, file, sha256: hash, entries: slice.length });
+      }
+    }
   const core = JSON.parse(
-    await saveProjectJson(
-      {
-        ...project,
-        city: {
-          ...city,
-          context: { ...city.context, features: [] },
-          ...(parking ? { parking } : {}),
-        },
-      },
-      metadata,
-    ),
+    await saveProjectJson({ ...project, city: coreCity as unknown as City }, metadata),
   ) as { manifest: Record<string, unknown> };
   core.manifest.shards = {
     tileM,
@@ -178,6 +192,7 @@ export async function shardProject(
       sha256: await sha256(new TextEncoder().encode(baseJson)),
       features: base.features.length,
     },
+    ...(parts.length ? { parts } : {}),
   } satisfies NonNullable<Manifest['shards']>;
   return { core: JSON.stringify(core), tiles };
 }

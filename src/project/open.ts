@@ -97,7 +97,16 @@ export async function openProject(
       const raw = value as {
         context?: { features: unknown[] };
         parking?: Record<string, Record<string, unknown>>;
-      };
+      } & Record<string, Record<string, unknown> | undefined>;
+      // Stage 1: a joined region's records come back from their parts first, in their order.
+      for (const part of shards.parts ?? []) {
+        const json = await options.tile(part.file);
+        if ((await sha256(encoder.encode(json))) !== part.sha256) {
+          file = part.file;
+          throw new Error('SHA-256 hash mismatch');
+        }
+        Object.assign((raw[part.key] ??= {}), JSON.parse(json) as Record<string, unknown>);
+      }
       // With the base alone, its features in their order (`joinLater` puts each at its index).
       raw.context = {
         ...raw.context,

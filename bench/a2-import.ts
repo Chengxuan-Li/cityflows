@@ -4,7 +4,7 @@ import { freemem } from 'node:os';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   cumulativeLengths,
   pointAtDistance,
@@ -13,8 +13,11 @@ import {
 } from '../src/geo/polyline';
 import type { Vec2 } from '../src/geo/vec2';
 import { importOsm } from '../src/importers/osm';
+import { defaultScenario } from '../src/fixtures/scenarios';
+import { compileWithoutWalk } from '../src/network';
+import { openProject } from '../src/project/open';
 import { shardProject } from '../src/project/shards';
-import type { City } from '../src/schema';
+import { citySchema, type City, type ContextFeature } from '../src/schema';
 import { globalGrid, tileAt, type TileKey } from '../src/tiled/grid';
 import { LUEBECK_REGION_PERSONS_PER_RESIDENT } from './bundled-cities';
 import { showcase } from './freiburg';
@@ -249,7 +252,7 @@ const LAND = [
   'forest',
   'water',
 ] as const;
-function landOf(f: City['context'] extends infer C ? NonNullable<C>['features'][number] : never) {
+function landOf(f: ContextFeature) {
   if (f.kind !== 'area') return -1;
   const sub = f.sub ?? '';
   if (f.class === 'water') return LAND.indexOf('water');
@@ -574,19 +577,34 @@ async function clips(pbf: string, out: string, todo: TileKey[], marginM: number)
 
 /** Imports the units in child processes, largest extract first, as memory allows. */
 async function pool(out: string, todo: TileKey[], marginM: number) {
-  const heapMb = Number(option('heap') ?? 64000);
-  const maxGb = Number(option('max-gb') ?? 100);
-  const reserveGb = Number(option('reserve-gb') ?? 24);
   // Peak resident memory per MB of extract, from the densest shard's measurement, with room.
   const gbPerMb = Number(option('gb-per-mb') ?? 0.12);
-  mkdirSync(`${out}/logs`, { recursive: true });
   const jobs = todo
     .map((unit) => {
       const name = unitName(unit);
       const bytes = statSync(paths(out, name).osm).size;
-      return { unit, name, bytes, estimateGb: Math.max(4, (bytes / 1e6) * gbPerMb) };
+      return {
+        name,
+        bytes,
+        args: ['import', '--unit', name, '--out', out, '--margin', String(marginM)],
+        log: paths(out, name).log,
+        estimateGb: Math.max(4, (bytes / 1e6) * gbPerMb),
+      };
     })
     .sort((a, b) => b.bytes - a.bytes);
+  await runPool(jobs);
+}
+
+type Job = { name: string; bytes: number; args: string[]; log: string; estimateGb: number };
+
+/** Runs this script's `args` per job in child processes, in the jobs' order, starting the next as
+ * one ends while the machine keeps `--reserve-gb` free and the estimates stay under `--max-gb`. */
+async function runPool(jobs: Job[]) {
+  const heapMb = Number(option('heap') ?? 64000);
+  const maxGb = Number(option('max-gb') ?? 100);
+  const reserveGb = Number(option('reserve-gb') ?? 24);
+  for (const job of jobs)
+    mkdirSync(job.log.slice(0, job.log.lastIndexOf('/')), { recursive: true });
   const started = performance.now();
   const results: { name: string; ok: boolean; s: number }[] = [];
   let inUse = 0;
@@ -611,27 +629,23 @@ async function pool(out: string, todo: TileKey[], marginM: number) {
         inUse += job.estimateGb;
         const t = performance.now();
         console.info(
-          `start ${job.name} (${(job.bytes / 1e6).toFixed(0)} MB extract, about ${job.estimateGb.toFixed(0)} GB); ${running} running, ${freeGb.toFixed(0)} GB free`,
+          `start ${job.name} (${(job.bytes / 1e6).toFixed(0)} MB input, about ${job.estimateGb.toFixed(0)} GB); ${running} running, ${freeGb.toFixed(0)} GB free`,
         );
-        const child = fork(
-          script,
-          ['import', '--unit', job.name, '--out', out, '--margin', String(marginM)],
-          {
-            execArgv: [
-              `--max-old-space-size=${heapMb}`,
-              ...process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')),
-            ],
-            env: { ...process.env, CITYFLOWS_IMPORT_TRACE: '1' },
-            stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-          },
-        );
+        const child = fork(script, job.args, {
+          execArgv: [
+            `--max-old-space-size=${heapMb}`,
+            ...process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')),
+          ],
+          env: { ...process.env, CITYFLOWS_IMPORT_TRACE: '1' },
+          stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+        });
         let log = '';
         child.stdout!.on('data', (d: Buffer) => (log += d));
         child.stderr!.on('data', (d: Buffer) => (log += d));
         child.on('exit', (code) => {
           running--;
           inUse -= job.estimateGb;
-          writeFileSync(paths(out, job.name).log, log);
+          writeFileSync(job.log, log);
           const s = (performance.now() - t) / 1000;
           results.push({ name: job.name, ok: code === 0, s });
           console.info(
@@ -902,6 +916,525 @@ function report(out: string) {
   writeFileSync(`${out}/report.json`, JSON.stringify({ totals, rows, types }, null, 1));
 }
 
+// The joined place (2026-12-21, for the A2 morning's traffic build): one network over every unit,
+// in the shared frame, from the units' own entities. Each unit's ids become unit index x 10^7 plus
+// its own (one id counter per city, under 10^7 in a unit); a unit keeps what it owns (by the rule
+// above; what lies outside every unit to the nearest unit); a reference to an entity it does not
+// own goes to the owner's copy, found by OSM key and position in the owner's index of what it owns
+// near its edges; a node the owner lacks (its import pruned the piece) is kept from the referring
+// unit, so no road dangles; other references the owner lacks are dropped. The walk graph, rail,
+// transit and airside stay in the units' projects (the traffic build drives cars on roads).
+
+const UNIT_IDS = 10_000_000;
+const ID_TOKEN =
+  /(?<=["/>+])(n|r|p|c|pk|jg|wn|wl|rn|rt|rp|ts|an|ae|rw|hp|st|gt|tm|hl|sp|ln|pt|vt|dp):(\d+)(?!\d)/g;
+const JOINED = ['nodes', 'roads', 'places', 'parking', 'junctionGroups'] as const;
+type Joined = (typeof JOINED)[number];
+/** How far into its square a unit indexes what it owns: past the margin, with room. */
+const INDEX_M = 1600;
+const TOLERANCE_M = { nodes: 1, roads: 1, places: 5, parking: 5, junctionGroups: 5 };
+
+const joinPaths = (out: string, unit: string) => ({
+  index: `${out}/join/${unit}/index.json`,
+  part: (key: string) => `${out}/join/${unit}/${key}.json`,
+  log: `${out}/logs/join-${unit}.log`,
+});
+
+/** The unit owning a point: the one whose square holds it, else the nearest (by index on ties). */
+function ownerOf(list: TileKey[]) {
+  const geo = a2Frame();
+  const grid = globalGrid(geo);
+  const byKey = new Map(list.map((u, i) => [`${u.z}/${u.x}/${u.y}`, i]));
+  const squares = list.map((u) => square(geo, u));
+  return (p: Vec2): number => {
+    for (const z of [10, 11]) {
+      const t = tileAt(grid, z, p.x, p.y);
+      const i = byKey.get(`${z}/${t.x}/${t.y}`);
+      if (i !== undefined) return i;
+    }
+    let best = 0,
+      bestD = Infinity;
+    squares.forEach((s, i) => {
+      const d = Math.hypot(
+        Math.max(s.minX - p.x, 0, p.x - s.maxX),
+        Math.max(s.minY - p.y, 0, p.y - s.maxY),
+      );
+      if (d < bestD) [best, bestD] = [i, d];
+    });
+    return best;
+  };
+}
+
+/** A unit's project opened as the builders open it (with or without its context features). */
+async function openUnit(out: string, unit: string, features: boolean) {
+  const dir = paths(out, unit).project;
+  const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
+  const opened = await openProject(read('core.cityflows.json'), {
+    tile: async (f) => read(f),
+    ...(features ? {} : { later: () => {} }),
+  });
+  if (!opened.ok) throw new Error(`${unit} ${opened.file}: ${opened.error}`);
+  if (opened.project.city.nextId >= UNIT_IDS) throw new Error(`${unit}: ids past ${UNIT_IDS}`);
+  return opened.project.city;
+}
+
+/** Each joined entity's anchor (where its owner is decided) and key (how another unit finds it). */
+function anchors(city: City) {
+  const nodeKey = (id: string) => osmKey(city.nodes[id]?.provenance.osmIds);
+  const at = (key: Joined, entity: Record<string, unknown>): Vec2 | null => {
+    if (key === 'nodes') return (entity as unknown as City['nodes'][string]).pos;
+    if (key === 'roads') return midpoint((entity as unknown as City['roads'][string]).centerline);
+    if (key === 'places') {
+      const { shape } = entity as City['places'][string];
+      return shape.kind === 'point' ? shape.pos : centre(shape.ring);
+    }
+    if (key === 'parking') {
+      const f = entity as NonNullable<City['parking']>[string];
+      if (f.shape) return f.shape.kind === 'polygon' ? centre(f.shape.ring) : f.shape.pos;
+      const road = city.roads[f.strip?.roadId ?? f.connectors[0]?.roadId ?? ''];
+      return road ? midpoint(road.centerline) : null;
+    }
+    const nodes = (entity as unknown as NonNullable<City['junctionGroups']>[string]).nodes
+      .map((id) => city.nodes[id]?.pos)
+      .filter((p): p is Vec2 => !!p);
+    return nodes.length ? centre(nodes) : null;
+  };
+  const keyOf = (key: Joined, entity: Record<string, unknown>): string => {
+    const ids = (entity as { provenance?: { osmIds?: number[] } }).provenance?.osmIds;
+    if (key === 'roads') {
+      const road = entity as City['roads'][string];
+      return `${osmKey(ids)}:${nodeKey(road.from)}>${nodeKey(road.to)}`;
+    }
+    if (key === 'places')
+      return `${(entity as unknown as City['places'][string]).kind}:${osmKey(ids)}`;
+    if (key === 'parking') {
+      const f = entity as NonNullable<City['parking']>[string];
+      return `${f.kind}:${osmKey(ids)}:${f.name ?? ''}`;
+    }
+    return osmKey(ids);
+  };
+  return { at, keyOf };
+}
+
+type IndexEntry = { k: string; x: number; y: number; id: number };
+
+/** Pass 1, a unit: what it owns within `INDEX_M` of its square's edges or outside it, by key. */
+async function joinIndex(out: string, unit: TileKey, list: TileKey[]) {
+  const name = unitName(unit);
+  const city = await openUnit(out, name, false);
+  const owner = ownerOf(list);
+  const self = list.findIndex((u) => unitName(u) === name);
+  const sq = square(city.geo!, unit);
+  const { at, keyOf } = anchors(city);
+  const index: Record<string, IndexEntry[]> = {};
+  for (const key of JOINED) {
+    const entries: IndexEntry[] = (index[key] = []);
+    for (const entity of Object.values(city[key] ?? {}) as Record<string, unknown>[]) {
+      const p = at(key, entity);
+      if (!p || owner(p) !== self || edgeDistance(sq, p) > INDEX_M) continue;
+      entries.push({ k: keyOf(key, entity), x: p.x, y: p.y, id: idNumber(entity.id as string) });
+    }
+  }
+  mkdirSync(joinPaths(out, name).index.replace(/\/[^/]+$/, ''), { recursive: true });
+  writeFileSync(joinPaths(out, name).index, JSON.stringify(index));
+  console.info(
+    `${name}: index ${JOINED.map((k) => `${index[k]!.length} ${k}`).join(', ')}; peak RSS ${(process.resourceUsage().maxRSS / 1e6).toFixed(1)} GB`,
+  );
+}
+
+const idNumber = (id: string) => Number(id.slice(id.indexOf(':') + 1));
+
+/** Pass 2, a unit: what it owns, with every id made global and every reference to another unit's
+ * entity pointed at that unit's copy; written as records per collection, and its features. */
+async function joinPart(out: string, unit: TileKey, list: TileKey[]) {
+  const name = unitName(unit);
+  const city = await openUnit(out, name, true);
+  const owner = ownerOf(list);
+  const self = list.findIndex((u) => unitName(u) === name);
+  const { at, keyOf } = anchors(city);
+  const indices = list.map((u) => {
+    const file = joinPaths(out, unitName(u)).index;
+    const index = JSON.parse(readFileSync(file, 'utf8')) as Record<Joined, IndexEntry[]>;
+    return Object.fromEntries(
+      JOINED.map((key) => {
+        const byKey = new Map<string, IndexEntry[]>();
+        for (const e of index[key]) byKey.set(e.k, [...(byKey.get(e.k) ?? []), e]);
+        return [key, byKey];
+      }),
+    ) as Record<Joined, Map<string, IndexEntry[]>>;
+  });
+  // Every id of the unit's joined entities and their connectors: its collection and entity.
+  const info = new Map<number, { key: Joined; entity: Record<string, unknown>; parent?: number }>();
+  for (const key of JOINED)
+    for (const entity of Object.values(city[key] ?? {}) as Record<string, unknown>[]) {
+      const n = idNumber(entity.id as string);
+      info.set(n, { key, entity });
+      for (const c of (entity.connectors as { id: string }[] | undefined) ?? [])
+        info.set(idNumber(c.id), { key, entity, parent: n });
+    }
+  const taken = new Set<number>();
+  const queue: number[] = [];
+  for (const [n, i] of info) {
+    if (i.parent !== undefined) continue;
+    const p = at(i.key, i.entity);
+    if (p && owner(p) === self) {
+      taken.add(n);
+      queue.push(n);
+    }
+  }
+  const stats = { adopted: 0, unmapped: {} as Record<string, number>, foreign: 0 };
+  const resolved = new Map<number, number>();
+  const resolve = (prefix: string, n: number): number => {
+    const known = resolved.get(n);
+    if (known !== undefined) return known;
+    let global = 0;
+    const i = info.get(n);
+    const parent = i?.parent ?? n;
+    if (taken.has(parent)) global = self * UNIT_IDS + n;
+    else if (i && i.parent === undefined) {
+      const p = at(i.key, i.entity);
+      const o = p ? owner(p) : self;
+      const k = keyOf(i.key, i.entity);
+      const twins = (p && indices[o]![i.key].get(k)) || [];
+      let best: IndexEntry | undefined;
+      let bestD = TOLERANCE_M[i.key];
+      for (const t of twins) {
+        const d = Math.hypot(t.x - p!.x, t.y - p!.y);
+        if (d <= bestD) [best, bestD] = [t, d];
+      }
+      if (best && o !== self) {
+        global = o * UNIT_IDS + best.id;
+        stats.foreign++;
+      } else if (i.key === 'nodes') {
+        // The owner's import lacks it: kept from here, so the roads that end on it do not dangle.
+        taken.add(n);
+        queue.push(n);
+        stats.adopted++;
+        global = self * UNIT_IDS + n;
+      }
+    }
+    if (!global) stats.unmapped[prefix] = (stats.unmapped[prefix] ?? 0) + 1;
+    resolved.set(n, global);
+    return global;
+  };
+  const parts: Record<Joined, Record<string, unknown>> = {
+    nodes: {},
+    roads: {},
+    places: {},
+    parking: {},
+    junctionGroups: {},
+  };
+  for (let n = queue.shift(); n !== undefined; n = queue.shift()) {
+    const { key, entity } = info.get(n)!;
+    const text = JSON.stringify(entity).replace(
+      ID_TOKEN,
+      (_, prefix: string, digits: string) => `${prefix}:${resolve(prefix, Number(digits))}`,
+    );
+    const moved = JSON.parse(text) as { id: string };
+    parts[key][moved.id] = moved;
+  }
+  const features = (city.context?.features ?? []).filter(
+    (f) =>
+      owner(boxCentre(f.kind === 'area' ? f.rings[0]! : f.kind === 'line' ? f.line : [f.pos])) ===
+      self,
+  );
+  const paths2 = joinPaths(out, name);
+  for (const key of JOINED) writeFileSync(paths2.part(key), JSON.stringify(parts[key]));
+  writeFileSync(paths2.part('features'), JSON.stringify(features));
+  writeFileSync(
+    paths2.part('stats'),
+    JSON.stringify({
+      ...stats,
+      taken: Object.fromEntries(JOINED.map((k) => [k, Object.keys(parts[k]).length])),
+    }),
+  );
+  console.info(
+    `${name}: ${JOINED.map((k) => `${Object.keys(parts[k]).length} ${k}`).join(', ')}, ${features.length} features; ${stats.foreign} references to other units, ${stats.adopted} nodes kept for a missing twin, unmapped ${JSON.stringify(stats.unmapped)}; peak RSS ${(process.resourceUsage().maxRSS / 1e6).toFixed(1)} GB`,
+  );
+}
+
+/** Drops the references a joined city's entities make to what is not in it. */
+function dropDangling(city: City) {
+  const counts: Record<string, number> = {};
+  const count = (what: string, n = 1) => (counts[what] = (counts[what] ?? 0) + n);
+  const road = (id: string) => !!city.roads[id];
+  for (const [id, r] of Object.entries(city.roads))
+    if (!city.nodes[r.from] || !city.nodes[r.to]) {
+      delete city.roads[id];
+      count('roads without an end');
+    }
+  const keepGroups = <T extends { from: string; to: string }>(groups: T[]) => {
+    const kept = groups.filter((g) => road(g.from) && road(g.to));
+    count('signal turns', groups.length - kept.length);
+    return kept;
+  };
+  for (const node of Object.values(city.nodes)) {
+    const rules = node.turnRules.filter((t) => road(t.from) && road(t.to));
+    count('turn rules', node.turnRules.length - rules.length);
+    node.turnRules = rules;
+    node.minorRoads = node.minorRoads.filter(road);
+    for (const phase of node.signal?.phases ?? []) {
+      phase.groups = keepGroups(phase.groups);
+      if (phase.walk) phase.walk = phase.walk.filter((w) => road(w.roadId));
+    }
+  }
+  for (const [id, group] of Object.entries(city.junctionGroups ?? {})) {
+    group.nodes = group.nodes.filter((n) => city.nodes[n]);
+    group.innerRoads = group.innerRoads.filter(road);
+    for (const phase of group.signal?.phases ?? []) {
+      phase.groups = keepGroups(phase.groups);
+      if (phase.walk) phase.walk = phase.walk.filter((w) => road(w.roadId));
+    }
+    if (!group.nodes.length) {
+      delete city.junctionGroups![id];
+      count('junction groups');
+    }
+  }
+  for (const place of Object.values(city.places)) {
+    const kept = place.connectors.filter((c) => road(c.roadId));
+    count('place connectors', place.connectors.length - kept.length);
+    place.connectors = kept;
+    delete place.station;
+  }
+  for (const [id, f] of Object.entries(city.parking ?? {})) {
+    const connectors = f.connectors.filter((c) => road(c.roadId));
+    const ids = new Set(connectors.map((c) => c.id));
+    if (
+      (f.strip && !road(f.strip.roadId)) ||
+      f.aisles?.some((a) => !road(a)) ||
+      f.entries?.some((n) => !city.nodes[n]) ||
+      f.mappedPortals?.some(
+        (m) => !city.nodes[m.nodeId] || !road(m.aisleRoadId) || !ids.has(m.connectorId),
+      )
+    ) {
+      delete city.parking![id];
+      count('car parks');
+      continue;
+    }
+    count('car park connectors', f.connectors.length - connectors.length);
+    f.connectors = connectors;
+    if (f.placeId && !city.places[f.placeId]) f.placeId = null;
+  }
+  return counts;
+}
+
+/** The joined place: the two passes on the pool, then the city put together here, checked (the
+ * seams' edge nodes joined, the schema, a compile) and written as a project with its records in
+ * parts, to `<out>/projects/a2-joined`. */
+async function join(out: string) {
+  const list = units();
+  const names = list.map(unitName);
+  const passThrough = ['units', 'z11'].flatMap((o) => (option(o) ? [`--${o}`, option(o)!] : []));
+  const coreBytes = (n: string) => statSync(`${paths(out, n).project}/core.cityflows.json.gz`).size;
+  const jobs = (command: string) =>
+    names
+      .map((n) => ({
+        name: n,
+        bytes: coreBytes(n),
+        args: [command, '--unit', n, '--out', out, ...passThrough],
+        log: `${out}/logs/${command}-${n}.log`,
+        estimateGb: Math.max(4, (coreBytes(n) / 1e6) * 0.3),
+      }))
+      .sort((a, b) => b.bytes - a.bytes);
+  const t0 = performance.now();
+  const seconds = (from: number) => Math.round((performance.now() - from) / 1000);
+  if (!args.includes('--assemble-only')) {
+    await runPool(jobs('join-index'));
+    await runPool(jobs('join-part'));
+  }
+  const t1 = performance.now();
+  const first = JSON.parse(
+    gunzipSync(readFileSync(`${paths(out, names[0]!).project}/core.cityflows.json.gz`)).toString(),
+  ) as { city: City };
+  const boxes = list.map((u) => grow(tileBox(u), Number(option('margin') ?? 1000)));
+  const city: City = {
+    ...first.city,
+    name: 'Frankfurt Rhine-Main (A2)',
+    geo: {
+      ...first.city.geo!,
+      bbox: [
+        Math.min(...boxes.map((b) => b[0])),
+        Math.min(...boxes.map((b) => b[1])),
+        Math.max(...boxes.map((b) => b[2])),
+        Math.max(...boxes.map((b) => b[3])),
+      ],
+    },
+    nodes: {},
+    roads: {},
+    places: {},
+    parking: {},
+    junctionGroups: {},
+    context: { features: [] },
+    nextId: list.length * UNIT_IDS,
+  };
+  delete city.geo!.boundary;
+  delete city.rail;
+  delete city.transit;
+  delete city.airport;
+  delete city.walk;
+  const stats: Record<string, unknown> = {};
+  for (const n of names) {
+    const p = joinPaths(out, n);
+    for (const key of JOINED)
+      Object.assign(city[key]!, JSON.parse(readFileSync(p.part(key), 'utf8')) as object);
+    for (const f of JSON.parse(readFileSync(p.part('features'), 'utf8')) as ContextFeature[])
+      city.context!.features.push(f);
+    stats[n] = JSON.parse(readFileSync(p.part('stats'), 'utf8'));
+  }
+  const dropped = dropDangling(city);
+  console.info(
+    `joined in ${seconds(t1)} s: ${JOINED.map((k) => `${Object.keys(city[k] ?? {}).length} ${k}`).join(', ')}, ${city.context!.features.length} features; dropped ${JSON.stringify(dropped)}`,
+  );
+
+  // The seams: each unit's edge nodes, found in the joined city, must have roads of both units.
+  const unitOf = (id: string) => Math.floor(idNumber(id) / UNIT_IDS);
+  const incident = new Map<string, Set<number>>();
+  for (const road of Object.values(city.roads))
+    for (const n of [road.from, road.to])
+      incident.set(n, (incident.get(n) ?? new Set()).add(unitOf(road.id)));
+  const near = new Map<string, string[]>();
+  const cellOf = (p: Vec2) => `${Math.floor(p.x)},${Math.floor(p.y)}`;
+  for (const node of Object.values(city.nodes))
+    near.set(cellOf(node.pos), [...(near.get(cellOf(node.pos)) ?? []), node.id]);
+  const seam = { edgeNodes: 0, joined: 0, notFound: 0, oneSided: 0, examples: [] as string[] };
+  for (const [i, n] of names.entries()) {
+    const index = JSON.parse(readFileSync(`${paths(out, n).project}/shard.json`, 'utf8')) as Index;
+    for (const e of index.edgeNodes) {
+      const others = list
+        .map((u, j) => [u, j] as const)
+        .filter(([u, j]) => j !== i && e.units.some((name) => faces(name, unitName(u))))
+        .map(([, j]) => j);
+      // Facing the outside of the place, or itself outside every unit: no seam.
+      if (!others.length || !list.some((u) => edgeDistance(square(city.geo!, u), e.pos) >= 0))
+        continue;
+      seam.edgeNodes++;
+      const candidates: string[] = [];
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          candidates.push(...(near.get(cellOf({ x: e.pos.x + dx, y: e.pos.y + dy })) ?? []));
+      const node = candidates.find(
+        (id) =>
+          osmKey(city.nodes[id]!.provenance.osmIds) === osmKey(e.osm) &&
+          Math.hypot(city.nodes[id]!.pos.x - e.pos.x, city.nodes[id]!.pos.y - e.pos.y) < 1,
+      );
+      if (!node) {
+        seam.notFound++;
+        if (seam.examples.length < 10) seam.examples.push(`not found: ${n} ${osmKey(e.osm)}`);
+        continue;
+      }
+      const sides = incident.get(node) ?? new Set();
+      if (sides.has(i) && others.some((j) => sides.has(j))) seam.joined++;
+      else {
+        seam.oneSided++;
+        if (seam.examples.length < 10) seam.examples.push(`one-sided: ${n} ${osmKey(e.osm)}`);
+      }
+    }
+  }
+  console.info(`seam edge nodes: ${JSON.stringify(seam)}`);
+
+  const valid = citySchema.safeParse(city);
+  if (!valid.success)
+    throw new Error(
+      JSON.stringify(valid.error.issues.slice(0, 5).map((i) => [i.path.join('.'), i.message])),
+    );
+  const t2 = performance.now();
+  const compiled = compileWithoutWalk(city);
+  const compileS = seconds(t2);
+  const codes: Record<string, number> = {};
+  for (const d of compiled.diagnostics) codes[d.code] = (codes[d.code] ?? 0) + 1;
+  // Dead ends at the seams against elsewhere: the end node of each dead-end lane's road, within
+  // 50 m of an edge between two units, per 1,000 nodes there.
+  const geo = a2Frame();
+  const grid = globalGrid(geo);
+  const inUnit = new Map(list.map((u, j) => [`${u.z}/${u.x}/${u.y}`, j]));
+  const unitAt = (p: Vec2) => {
+    for (const z of [10, 11]) {
+      const t = tileAt(grid, z, p.x, p.y);
+      const j = inUnit.get(`${z}/${t.x}/${t.y}`);
+      if (j !== undefined) return j;
+    }
+    return -1;
+  };
+  const atSeam = (p: Vec2) => {
+    const here = unitAt(p);
+    return (
+      here >= 0 &&
+      [
+        [50, 0],
+        [-50, 0],
+        [0, 50],
+        [0, -50],
+      ].some(([dx, dy]) => {
+        const there = unitAt({ x: p.x + dx!, y: p.y + dy! });
+        return there >= 0 && there !== here;
+      })
+    );
+  };
+  let seamNodes = 0;
+  for (const node of Object.values(city.nodes)) if (atSeam(node.pos)) seamNodes++;
+  const deadEnds = new Set<string>();
+  for (const d of compiled.diagnostics)
+    if (d.code === 'dead_end') {
+      const road = city.roads[d.refs[0]!.split('#')[0]!];
+      if (road) deadEnds.add(road.to);
+    }
+  const seamDeadEnds = [...deadEnds].filter((n) => atSeam(city.nodes[n]!.pos)).length;
+  const nodes = Object.keys(city.nodes).length;
+  const check = {
+    compileOk: compiled.ok,
+    compileS,
+    nodes,
+    seamNodes,
+    seamDeadEnds,
+    deadEndsPer1000AtSeams: Math.round((seamDeadEnds / Math.max(1, seamNodes)) * 1e4) / 10,
+    deadEndsPer1000: Math.round((deadEnds.size / nodes) * 1e4) / 10,
+    diagnostics: codes,
+  };
+  console.info(`compile: ${JSON.stringify(check)}`);
+  if (!compiled.ok) throw new Error('the joined city does not compile');
+
+  const t3 = performance.now();
+  const scenario = defaultScenario('grid5x5');
+  scenario.id = 'a2-joined';
+  scenario.name = city.name;
+  scenario.demand.personsPerResident = LUEBECK_REGION_PERSONS_PER_RESIDENT;
+  const sharded = await shardProject(
+    { city, scenarios: [scenario] },
+    { projectId: 'a2-joined', savedAt: SNAPSHOT },
+    2000,
+    50_000,
+  );
+  const dir = `${out}/projects/a2-joined`;
+  rmSync(dir, { recursive: true, force: true });
+  let gz = 0;
+  for (const [file, text] of Object.entries({
+    'core.cityflows.json': sharded.core,
+    ...sharded.tiles,
+  })) {
+    const path = `${dir}/${file}.gz`;
+    mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+    const bytes = gzipSync(text, { level: 9 });
+    writeFileSync(path, bytes);
+    gz += bytes.length;
+  }
+  const summary = {
+    units: names,
+    entities: Object.fromEntries(JOINED.map((k) => [k, Object.keys(city[k] ?? {}).length])),
+    features: city.context!.features.length,
+    dropped,
+    seam,
+    check,
+    archiveMB: gz / 1e6,
+    times: { passesS: Math.round((t1 - t0) / 1000), joinS: seconds(t1), writeS: seconds(t3) },
+    peakRssGB: process.resourceUsage().maxRSS / 1e6,
+    perUnit: stats,
+  };
+  writeFileSync(`${dir}/joined.json`, JSON.stringify(summary, null, 1));
+  console.info(
+    `a2-joined: ${(gz / 1e6).toFixed(1)} MB gz in ${dir}; written in ${seconds(t3)} s; peak RSS ${summary.peakRssGB.toFixed(1)} GB`,
+  );
+}
+
 async function main() {
   const command = args[0];
   const out = (option('out') ?? 'dist-a2').replaceAll('\\', '/');
@@ -909,6 +1442,9 @@ async function main() {
   if (command === 'import') return importUnit(out, parseUnit(option('unit')!), marginM);
   if (command === 'seams') return seams(out);
   if (command === 'report') return report(out);
+  if (command === 'join') return join(out);
+  if (command === 'join-index') return joinIndex(out, parseUnit(option('unit')!), units());
+  if (command === 'join-part') return joinPart(out, parseUnit(option('unit')!), units());
   if (command === 'clip' || command === 'run') {
     const pbf = option('pbf');
     if (!pbf) throw new Error('--pbf <extract> is needed');
