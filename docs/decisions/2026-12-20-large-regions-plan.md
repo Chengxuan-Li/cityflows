@@ -869,6 +869,12 @@ placement alone ran over 80 minutes and to 130 GB.
 | fingerprint run | 6 | 338 s | 47 s | 389 s | not reached | 69 GB |
 | traffic5 (parked stalls) | 8 | 396 s | 51 s | 436 s | | |
 
+- traffic5 stalled after the join: with a run per cell, `planParking` allocated an array of
+  every cell's count for each of A2's 423,000 lot groups and strips, and on the 78 GB heap the
+  collector took 69 % of the main thread for over 20 minutes. One array is now reused
+  (`src/network/cell-parking.ts`, same picks); the plan on the joined place takes 11 s (lot groups
+  1.8 s, `planParking` 9.4 s; 21,202 lot groups, 401,743 strips). Serialising cells into shared
+  buffers on that heap ran at about 27 MB/s with no collections.
 - The 2 parking errors: a joined place's car park kept mapped portals whose connector the join
   dropped (`--drop-refs`). `dropDanglingPortals` (`bench/joined-place.ts`) now drops them on open.
 - Memory: a worker holds the city, about 5 GB on A2; the main thread about 26 GB of city plus the
