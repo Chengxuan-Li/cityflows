@@ -80,7 +80,7 @@ function propInstances(meshes: InstancedMesh[], origin: { x: number; z: number }
 /** Near tile (i, j)'s guessed roofs (`roofs`, a mesh) and roof props (instances by shape), and
  * their counts. */
 export function roofsTile(ctx: LayerBuildContext, i: number, j: number) {
-  const focus = tileFocus(ctx.origin, i, j);
+  const focus = tileFocus(ctx.origin, i, j, ctx.tileM);
   const source = focusSource(ctx.source, focus);
   const features = (source.context?.features ?? []).filter(
     (f) => f.kind === 'area' && f.class === 'building' && ownsFeature(focus, f),

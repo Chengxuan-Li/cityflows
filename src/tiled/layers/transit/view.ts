@@ -174,7 +174,8 @@ const nearView: LayerViewModule = {
           const root = new Group();
           root.name = 'track-detail';
           root.userData.styleRole = 'rail';
-          const mid = { x: tile.origin.x + TILE_M / 2, z: tile.origin.z + TILE_M / 2 };
+          const half = (tile.tileM ?? TILE_M) / 2;
+          const mid = { x: tile.origin.x + half, z: tile.origin.z + half };
           for (const c of extra.chunks) {
             const group = new Group();
             group.visible = false;

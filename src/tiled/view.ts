@@ -19,6 +19,7 @@ import {
 } from './detail';
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
+import { openSource } from './release';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
 import { createView3d, type View3d, type View3dStats } from './view3d';
 
@@ -164,18 +165,14 @@ export function createTiledView(
     onError: (key, e) => (error = `cells/${key}: ${String(e)}`),
   });
 
-  async function fetchBytes(path: string) {
-    const response = await fetch(new URL(path, base));
-    if (!response.ok) throw new Error(`${path}: ${response.status}`);
-    return new Uint8Array(await response.arrayBuffer());
-  }
+  // The tiles' files: a place's folder or a release (release.ts), the same paths either way.
+  const sourceReady = openSource(base);
+  const fetchBytes = async (path: string) => (await sourceReady).bytes(path);
 
-  void fetch(new URL('manifest.json', base))
-    .then((r) => {
-      if (!r.ok) throw new Error(`manifest.json: ${r.status}`);
-      return r.json() as Promise<Manifest>;
-    })
+  void sourceReady
+    .then((source) => source.json<Manifest>('manifest.json'))
     .then((m) => {
+      if (!m) throw new Error('manifest.json: none');
       manifest = m;
       grid = { origin: m.origin, tileM: m.tileM, cols: m.grid.cols, rows: m.grid.rows };
       exists = new Set(
@@ -691,7 +688,7 @@ export function createTiledView(
     if (next === mode) return;
     const following = !!demo?.followBounds();
     if (next === '3d') {
-      view3d ??= createView3d(canvas3d, base, { onOwnerInput: () => demo?.stopFollowing() });
+      view3d ??= createView3d(canvas3d, sourceReady, { onOwnerInput: () => demo?.stopFollowing() });
       if (!following) view3d.setView({ x: view.cx, y: view.cy }, view.scale, 55, 0);
     } else if (view3d && !following) {
       const { centre, zoom } = view3d.getView();

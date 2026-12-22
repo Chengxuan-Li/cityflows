@@ -1,8 +1,8 @@
-import type { BufferGeometry, Mesh } from 'three';
+import { BufferGeometry, Float32BufferAttribute, type Mesh } from 'three';
 import { lonLatToLocal } from '../../../geo/projection';
 import type { Vec2 } from '../../../geo/vec2';
 import type { CWalkLink } from '../../../network';
-import { ownsBox, tileBox, TILE_M } from '../../../render/focus';
+import { ownsBox, tileBox, type Box } from '../../../render/focus';
 import type { ContextFeature } from '../../../schema';
 import { buildContextSteps, buildTerrainGround } from '../../../render3d/context';
 import { buildPlaces } from '../../../render3d/geometry';
@@ -47,6 +47,10 @@ export const NEAR_GROUND_MESHES = [
   'pitchLines',
 ] as const;
 
+/** The terrain ground built for one area reaches this far past it (then out to the grid's lines):
+ * the cells next to its tiles are the whole build's, and so are the normals on its edges. */
+const AREA_MARGIN_M = 100;
+
 /** The context features the wide surroundings draw (scene.ts `wideGroundSteps`). */
 export function wideGroundFeatures(features: readonly ContextFeature[]) {
   return features.filter(
@@ -81,6 +85,7 @@ export function wideGround(ctx: Pick<LayerBuildContext, 'source' | 'palette'>) {
  * (`buildTerrainGround`'s opaque mesh: no tiles under it). */
 export function terrainGround(
   ctx: Pick<LayerBuildContext, 'compiled' | 'source' | 'heights' | 'palette'>,
+  area?: Box,
 ): BufferGeometry {
   const terrain = ctx.heights.terrain;
   const grid = terrain.grid;
@@ -104,6 +109,17 @@ export function terrainGround(
     maxX: Math.max(maxX + 250, grid.originM.x + (grid.cols - 1) * grid.cellM),
     maxY: Math.max(maxY + 250, grid.originM.y + (grid.rows - 1) * grid.cellM),
   };
+  // Large regions, Stage 1: for one area (a shard's square) only, grown by a margin and out to the
+  // grid's lines, so the mesh inside it is the whole one's (its cells, their normals and cuts).
+  if (area) {
+    // Out to even lines: the cells' diagonals alternate from the mesh's first line.
+    const out = (v: number, origin: number, up: boolean) =>
+      origin + (up ? Math.ceil : Math.floor)((v - origin) / (2 * grid.cellM)) * 2 * grid.cellM;
+    bounds.minX = Math.max(bounds.minX, out(area.minX - AREA_MARGIN_M, grid.originM.x, false));
+    bounds.minY = Math.max(bounds.minY, out(area.minY - AREA_MARGIN_M, grid.originM.y, false));
+    bounds.maxX = Math.min(bounds.maxX, out(area.maxX + AREA_MARGIN_M, grid.originM.x, true));
+    bounds.maxY = Math.min(bounds.maxY, out(area.maxY + AREA_MARGIN_M, grid.originM.y, true));
+  }
   const geo = ctx.source.geo;
   const ring = geo?.boundary?.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
   const ground = ring
@@ -114,7 +130,70 @@ export function terrainGround(
   const built = buildTerrainGround(surface, ctx.source.context?.features ?? [], ctx.palette);
   surface.dispose();
   built.transparent.dispose();
-  return built.opaque;
+  const sorted = byPlace(built.opaque);
+  built.opaque.dispose();
+  return sorted;
+}
+
+/** `geometry`'s triangles (each wound as it was) in an order of their own: by their corners'
+ * positions, then their other attributes, each from its least corner. The terrain ground built
+ * for an area holds the same triangles where it overlaps the whole place's, not in the same order
+ * nor from the same corner (which decides how a clipped piece is fanned); so ordered, the tiles cut
+ * from either are the same bytes. (The terrain ground's triangles never overlap, so their order draws
+ * nothing different.) */
+function byPlace(geometry: BufferGeometry): BufferGeometry {
+  const index = geometry.index?.array;
+  const position = geometry.getAttribute('position');
+  const count = Math.floor((index ? index.length : position.count) / 3);
+  const corner = (t: number, k: number) => (index ? index[3 * t + k]! : 3 * t + k);
+  const attributes = Object.entries(geometry.attributes).map(([name, a]) => ({
+    name,
+    array: a.array as Float32Array,
+    itemSize: a.itemSize,
+  }));
+  // Vertices compared by position (z, x, y), then their other attributes.
+  const p = position.array as Float32Array;
+  const vertex = (u: number, v: number) => {
+    for (const key of [2, 0, 1]) {
+      const d = p[3 * u + key]! - p[3 * v + key]!;
+      if (d) return d;
+    }
+    for (const { array, itemSize } of attributes)
+      for (let s = 0; s < itemSize; s++) {
+        const d = array[itemSize * u + s]! - array[itemSize * v + s]!;
+        if (d) return d;
+      }
+    return 0;
+  };
+  // Each triangle from its least corner on, wound as it was; then the triangles in order.
+  const first = new Uint8Array(count);
+  for (let t = 0; t < count; t++) {
+    let best = 0;
+    for (let k = 1; k < 3; k++) if (vertex(corner(t, k), corner(t, best)) < 0) best = k;
+    first[t] = best;
+  }
+  const at = (t: number, k: number) => corner(t, (first[t]! + k) % 3);
+  const order = Array.from({ length: count }, (_, t) => t);
+  order.sort((a, b) => {
+    for (let k = 0; k < 3; k++) {
+      const d = vertex(at(a, k), at(b, k));
+      if (d) return d;
+    }
+    return 0;
+  });
+  const out = new BufferGeometry();
+  for (const { name, array, itemSize } of attributes) {
+    const values = new Float32Array(count * 3 * itemSize);
+    order.forEach((t, n) => {
+      for (let k = 0; k < 3; k++)
+        values.set(
+          array.subarray(itemSize * at(t, k), itemSize * (at(t, k) + 1)),
+          (3 * n + k) * itemSize,
+        );
+    });
+    out.setAttribute(name, new Float32BufferAttribute(values, itemSize));
+  }
+  return out;
 }
 
 /** `meshes` with their x and z on a 1/1024 m grid (in place): exact in the tile's Float32 from its
@@ -141,21 +220,29 @@ function cutAll(soups: [string, Soup][], minX: number, minZ: number, sizeM: numb
   return meshes;
 }
 
-/** A layer on the `ground` grid: `make`'s meshes, built once and cut into its tiles. */
+/** A layer on the `ground` grid: `make`'s meshes, built once and cut into its tiles; or, where
+ * `byArea` says so and the run goes by area (`ctx.byArea`), built for each area (a shard). */
 function wideLayer(
   name: string,
-  make: (ctx: LayerBuildContext) => Record<string, BufferGeometry>,
+  make: (ctx: LayerBuildContext, area?: Box) => Record<string, BufferGeometry>,
+  byArea: (ctx: LayerBuildContext) => boolean = () => false,
 ): LayerBuilder {
   let soups: [string, Soup][] = [];
+  const build = (ctx: LayerBuildContext, area?: Box) => {
+    soups = Object.entries(make(ctx, area)).map(([mesh, geometry]) => {
+      const s = soup(geometry);
+      geometry.dispose();
+      return [mesh, s];
+    });
+  };
   return {
     name,
     grid: 'ground',
     prepare(ctx) {
-      soups = Object.entries(make(ctx)).map(([mesh, geometry]) => {
-        const s = soup(geometry);
-        geometry.dispose();
-        return [mesh, s];
-      });
+      if (!(ctx.byArea && byArea(ctx))) build(ctx);
+    },
+    prepareArea(ctx, area) {
+      if (ctx.byArea && byArea(ctx)) build(ctx, area);
     },
     tile(ctx, c, r): LayerTileContent | null {
       const meshes = cutAll(
@@ -207,7 +294,7 @@ function nearGroundLayer(): LayerBuilder {
       ];
       for (const g of [lots.surface, lots.paint, strips.surface, strips.paint]) g.dispose();
       const key = (p: { x: number; y: number }) =>
-        `${Math.floor((p.x - ctx.origin.x) / TILE_M)}_${Math.floor((p.y - ctx.origin.y) / TILE_M)}`;
+        `${Math.floor((p.x - ctx.origin.x) / ctx.tileM)}_${Math.floor((p.y - ctx.origin.y) / ctx.tileM)}`;
       links = new Map();
       for (const link of city.walk.links) {
         const box = linkBox(link);
@@ -227,8 +314,8 @@ function nearGroundLayer(): LayerBuilder {
       }
     },
     tile(ctx, i, j): LayerTileContent | null {
-      const box = tileBox(ctx.origin, i, j);
-      const meshes: Record<string, BufferGeometry> = cutAll(soups, box.minX, box.minY, TILE_M);
+      const box = tileBox(ctx.origin, i, j, ctx.tileM);
+      const meshes: Record<string, BufferGeometry> = cutAll(soups, box.minX, box.minY, ctx.tileM);
       const own = (links.get(`${i}_${j}`) ?? []).filter((l) => {
         const b = linkBox(l);
         return ownsBox(box, b.minX, b.minY, b.maxX, b.maxY);
@@ -255,8 +342,14 @@ function nearGroundLayer(): LayerBuilder {
 
 /** Tiled region, phase D: the ground layers' builders (bench/tiles-build-layers.ts runs them). */
 export const builders: LayerBuilder[] = [
-  wideLayer('ground', (ctx): Record<string, BufferGeometry> =>
-    ctx.source.terrain ? { terrain: terrainGround(ctx) } : { surroundings: wideGround(ctx) },
+  wideLayer(
+    'ground',
+    (ctx, area): Record<string, BufferGeometry> =>
+      ctx.source.terrain
+        ? { terrain: terrainGround(ctx, area) }
+        : { surroundings: wideGround(ctx) },
+    // The terrain ground by shard (Stage 1): a region's whole is too large to build at once.
+    (ctx) => Boolean(ctx.source.terrain),
   ),
   wideLayer('places', (ctx) => ({
     places: buildPlaces(ctx.painted, ctx.source, ctx.heights, ctx.palette),
