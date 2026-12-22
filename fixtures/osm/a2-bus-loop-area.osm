@@ -1,0 +1,78 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<osm version="0.6" generator="osmium/1.19.1">
+  <node id="8920419247" lat="49.7698509" lon="8.7368774"/>
+  <node id="8920419255" lat="49.7697728" lon="8.7371861"/>
+  <node id="8920419263" lat="49.7697615" lon="8.7372735"/>
+  <node id="12394198002" lat="49.7698271" lon="8.7369521"/>
+  <node id="12394198052" lat="49.7697248" lon="8.7373712"/>
+  <node id="12394198067" lat="49.7694801" lon="8.7375572"/>
+  <node id="12394198068" lat="49.7697982" lon="8.7368498"/>
+  <node id="12394198069" lat="49.7698027" lon="8.7368363"/>
+  <node id="12394198070" lat="49.7698059" lon="8.7368187"/>
+  <node id="12394198071" lat="49.7698058" lon="8.7367954"/>
+  <node id="12394198072" lat="49.7698959" lon="8.7369593"/>
+  <node id="12394198073" lat="49.7698628" lon="8.7369538"/>
+  <node id="12394198074" lat="49.7698419" lon="8.7369593"/>
+  <node id="12394198075" lat="49.7698113" lon="8.7369448"/>
+  <node id="12394198076" lat="49.7697444" lon="8.7372378"/>
+  <node id="12394198077" lat="49.7697784" lon="8.7373089"/>
+  <node id="12394198078" lat="49.7695348" lon="8.7376016"/>
+  <node id="12394198079" lat="49.769525" lon="8.737607"/>
+  <node id="12394198080" lat="49.7695143" lon="8.7376075"/>
+  <node id="12394198081" lat="49.7695047" lon="8.7376004"/>
+  <node id="12394198082" lat="49.7693829" lon="8.7373653"/>
+  <node id="12394198083" lat="49.7696886" lon="8.7369154"/>
+  <node id="12394198084" lat="49.7697149" lon="8.7369563"/>
+  <node id="12394198085" lat="49.7697921" lon="8.7368399"/>
+  <node id="12423104907" lat="49.7698185" lon="8.7369891">
+    <tag k="bus" v="yes"/>
+    <tag k="name" v="Schule"/>
+    <tag k="public_transport" v="stop_position"/>
+  </node>
+  <way id="964841497">
+    <nd ref="8920419255"/>
+    <nd ref="12423104907"/>
+    <nd ref="12394198002"/>
+    <nd ref="8920419247"/>
+    <tag k="access" v="yes"/>
+    <tag k="bus" v="yes"/>
+    <tag k="highway" v="service"/>
+    <tag k="motor_vehicle" v="private"/>
+    <tag k="oneway" v="yes"/>
+    <tag k="sidewalk" v="right"/>
+    <tag k="sidewalk:right:surface" v="paving_stones"/>
+    <tag k="surface" v="asphalt"/>
+  </way>
+  <way id="1339878632">
+    <nd ref="12394198085"/>
+    <nd ref="12394198084"/>
+    <nd ref="12394198083"/>
+    <nd ref="12394198082"/>
+    <nd ref="12394198067"/>
+    <nd ref="12394198081"/>
+    <nd ref="12394198080"/>
+    <nd ref="12394198079"/>
+    <nd ref="12394198078"/>
+    <nd ref="12394198052"/>
+    <nd ref="12394198077"/>
+    <nd ref="8920419263"/>
+    <nd ref="12394198076"/>
+    <nd ref="12394198075"/>
+    <nd ref="12394198002"/>
+    <nd ref="12394198074"/>
+    <nd ref="12394198073"/>
+    <nd ref="12394198072"/>
+    <nd ref="8920419247"/>
+    <nd ref="12394198071"/>
+    <nd ref="12394198070"/>
+    <nd ref="12394198069"/>
+    <nd ref="12394198068"/>
+    <nd ref="12394198085"/>
+    <tag k="access" v="yes"/>
+    <tag k="area" v="yes"/>
+    <tag k="bus" v="yes"/>
+    <tag k="highway" v="service"/>
+    <tag k="motor_vehicle" v="private"/>
+    <tag k="school_bus" v="yes"/>
+  </way>
+</osm>
