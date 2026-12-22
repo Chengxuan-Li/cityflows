@@ -39,6 +39,9 @@ const REFINE = 2.5;
 const BUDGET_BYTES = 120e6;
 const IN_FLIGHT = 4;
 const ROAD_LIFT_M = 0.4;
+/** The raster's flat colours against the detailed ground's (its texture, trees and shade): darker
+ * and warmer, measured where the two meet (pictures of Lübeck from 10 km). */
+const SHADE = [0.84, 0.86, 0.7] as const;
 
 interface Loaded {
   tile: CoarseTile;
@@ -94,9 +97,9 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
         const i = 4 * (cr * CELLS + cc);
         if (!tile.colours[i + 3]) continue;
         colour.setRGB(
-          tile.colours[i]! / 255,
-          tile.colours[i + 1]! / 255,
-          tile.colours[i + 2]! / 255,
+          (tile.colours[i]! / 255) * SHADE[0],
+          (tile.colours[i + 1]! / 255) * SHADE[1],
+          (tile.colours[i + 2]! / 255) * SHADE[2],
           SRGBColorSpace,
         );
         red += colour.r;
