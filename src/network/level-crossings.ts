@@ -124,11 +124,67 @@ export function compileLevelCrossings(
     if (list) list.push(road);
     else endingAt.set(road.to, [road]);
   }
+  // The tracks at grade, in their order: by their end nodes, and their segments by box. An
+  // approach's stop marking and posts keep 3 m off every such track, so only the tracks with a
+  // segment (or a lone point) within that of them are tested (A2's joined region measured every
+  // track's whole line for every half-metre sample of every approach).
+  const groundTracks = graph.tracks.filter(atGrade);
+  const tracksAt = new Map<string, RailTrack[]>();
+  const atNode = (id: string, track: RailTrack) => {
+    const list = tracksAt.get(id);
+    if (list) list.push(track);
+    else tracksAt.set(id, [track]);
+  };
+  for (const track of groundTracks) {
+    atNode(track.from, track);
+    if (track.to !== track.from) atNode(track.to, track);
+  }
+  const segmentTrack: number[] = [];
+  const segmentBoxes: number[] = [];
+  groundTracks.forEach(({ line }, k) => {
+    if (!line.length) return;
+    for (let i = Math.min(1, line.length - 1); i < line.length; i++) {
+      const c = line[Math.max(0, i - 1)]!,
+        d = line[i]!;
+      segmentTrack.push(k);
+      segmentBoxes.push(
+        Math.min(c.x, d.x),
+        Math.min(c.y, d.y),
+        Math.max(c.x, d.x),
+        Math.max(c.y, d.y),
+      );
+    }
+  });
+  const trackSegments = new Flatbush(Math.max(1, segmentTrack.length));
+  for (let i = 0; i < segmentTrack.length; i++)
+    trackSegments.add(
+      segmentBoxes[4 * i]!,
+      segmentBoxes[4 * i + 1]!,
+      segmentBoxes[4 * i + 2]!,
+      segmentBoxes[4 * i + 3]!,
+    );
+  if (!segmentTrack.length) trackSegments.add(Infinity, Infinity, Infinity, Infinity);
+  trackSegments.finish();
+  /** The tracks at grade with a segment within `reach` of the box round `points`, in order. */
+  const tracksNear = (points: readonly Vec2[], reach: number) => {
+    if (!segmentTrack.length) return [];
+    const xs = points.map((p) => p.x),
+      ys = points.map((p) => p.y);
+    const found = trackSegments
+      .search(
+        Math.min(...xs) - reach,
+        Math.min(...ys) - reach,
+        Math.max(...xs) + reach,
+        Math.max(...ys) + reach,
+      )
+      .map((i) => segmentTrack[i]!);
+    return [...new Set(found)].sort((a, b) => a - b).map((k) => groundTracks[k]!);
+  };
+  /** Within reach of every point a track at grade comes within 3 m of. */
+  const CLEAR_REACH_M = 4;
   const candidates = graph.nodes.flatMap((node) => {
     if (!node.crossing || node.crossing.kind === 'pedestrian') return [];
-    const tracks = graph.tracks.filter(
-      (t) => (t.from === node.id || t.to === node.id) && atGrade(t),
-    );
+    const tracks = tracksAt.get(node.id) ?? [];
     if (!tracks.length) return [];
     const arms: Arm[] = [];
     // A mapped road may instead cross a track within 20 m of the node.
@@ -263,7 +319,6 @@ export function compileLevelCrossings(
         Math.min(city.nodes[firstRoad.from]!.layer, city.nodes[firstRoad.to]!.layer),
       approaches: [],
     };
-    const tracks = graph.tracks.filter(atGrade);
     for (const options of arms) {
       options.sort(
         (a, b) =>
@@ -294,7 +349,8 @@ export function compileLevelCrossings(
           };
           const a = { x: pos.x - (normal.x * width) / 2, y: pos.y - (normal.y * width) / 2 },
             b = { x: pos.x + (normal.x * width) / 2, y: pos.y + (normal.y * width) / 2 };
-          if (!tracks.every((t) => crossingSegmentClear(a, b, t.line))) continue;
+          if (!tracksNear([a, b], CLEAR_REACH_M).every((t) => crossingSegmentClear(a, b, t.line)))
+            continue;
           // Posts stand outside the whole carriageway, including the opposite directed road.
           const across = carriageway.map((r) => {
             const h = nearestOnPolyline(r.centerline, p),
@@ -309,13 +365,11 @@ export function compileLevelCrossings(
             x: p.x + normal.x * side * (edge + 0.8),
             y: p.y + normal.y * side * (edge + 0.8),
           };
-          if (tracks.some((t) => nearestOnPolyline(t.line, post).away < 3) || onSurface(post))
-            continue;
+          const nearTrack = (p: Vec2) =>
+            tracksNear([p], CLEAR_REACH_M).some((t) => nearestOnPolyline(t.line, p).away < 3);
+          if (nearTrack(post) || onSurface(post)) continue;
           const gate = { x: post.x + Math.cos(heading) * 0.8, y: post.y + Math.sin(heading) * 0.8 };
-          if (
-            first.node.crossing!.kind === 'rail' &&
-            (onSurface(gate) || tracks.some((t) => nearestOnPolyline(t.line, gate).away < 3))
-          )
+          if (first.node.crossing!.kind === 'rail' && (onSurface(gate) || nearTrack(gate)))
             continue;
           if (inJunction(pos)) continue;
           const mapped = arm.node.crossing!;
