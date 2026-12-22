@@ -703,6 +703,8 @@ export function createTiledView(
 
   return {
     send,
+    /** The notices the tiles' data ask for, shown together in the page's corner. */
+    credits: sourceReady.then((source) => source.credits()).catch(() => []),
     stats(): TiledStats {
       const memory = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory;
       const pose = demo?.pose() ?? null;

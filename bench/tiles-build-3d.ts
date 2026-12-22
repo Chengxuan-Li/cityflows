@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createEditor } from '../src/editor';
 import { lonLatToLocal, type GeoReference } from '../src/geo/projection';
+import { placeCredits } from '../src/importers/terrain-sources';
 import { openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
@@ -27,7 +28,10 @@ import {
   TILE3D_KIND,
   type Tile3dMeta,
 } from '../src/tiled/geometry3d';
-import { globalGrid, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
+import { coarseContent, COARSE_LAYER } from '../src/tiled/coarse';
+import { buildCoarse, coarsePlace, type CoarsePlace } from '../src/tiled/coarse-build';
+import { BLOCK_ZOOM, globalGrid, SHARD_ZOOM, sizeAt, tileAt } from '../src/tiled/grid';
+import { encodeLayerTile } from '../src/tiled/layers/format';
 import {
   batches,
   builderVersion,
@@ -69,7 +73,7 @@ import { globalPlan, placeKeys, shardKeys, type PlaceInfo } from './tiles-plan';
 // fixtures/projects/<place>/, the place named after the directory unless --place is given.
 // The plain building set (`buildings`, drawn when the view's building details are off) is left
 // out unless --plain-buildings: the 3D view draws `detailedBuildings` by default.
-// --workers: n processes (fewer while the machine has under 24 GB free past 12 GB each) each open
+// --workers: n processes (fewer while the machine has under 24 GB free past 6 GB each) each open
 // the place once and take batches of tiles (default 2) from one queue, the far layer one job.
 
 const FAR_M = 2000;
@@ -154,7 +158,13 @@ export function placeInfo(city: CompiledCity, source: CityGeometry): PlaceInfo {
     const t = tileAt(grid, SHARD_ZOOM, (x0 + x1) / 2, (y0 + y1) / 2);
     density[`${t.x}/${t.y}`] = (density[`${t.x}/${t.y}`] ?? 0) + 1;
   });
-  return { box: extent(city, source), geo, density, terrain: Boolean(source.terrain) };
+  return {
+    box: extent(city, source),
+    geo,
+    density,
+    terrain: Boolean(source.terrain),
+    credits: placeCredits(source),
+  };
 }
 
 /** Tile (i, j)'s meshes, as the 3D view builds and pools it: its facades' normals smoothed. */
@@ -202,6 +212,10 @@ interface Ctx3d {
   farM: number;
   plainBuildings: boolean;
   far?: ReturnType<typeof cutFarLayer>;
+  /** Global grid only: the L2 (z12) side and the place's extent, for the coarse tiles. */
+  coarseM?: number;
+  box?: PlaceInfo['box'];
+  coarse?: CoarsePlace;
 }
 
 const summary = (meta: Tile3dMeta) => ({
@@ -272,7 +286,34 @@ const farBuilder: PoolBuilder<Ctx3d> = {
   },
 };
 
-const builders = [nearBuilder, farBuilder];
+/** Large regions, Stage 1: the L2 coarse tiles (coarse.ts), on the global grid only; L3 and L4
+ * are made from them by the join (bench/tiles-pack.ts). */
+const coarseBuilder: PoolBuilder<Ctx3d> = {
+  name: COARSE_LAYER,
+  grid: 'coarse',
+  prepare(ctx) {
+    ctx.coarse = coarsePlace(
+      ctx.compiled,
+      ctx.source,
+      ctx.heights.terrain,
+      mapPalettes.light,
+      ctx.box!,
+    );
+  },
+  tile(ctx, x, y) {
+    const size = ctx.coarseM!;
+    const corner = { x: ctx.origin.x + x * size, z: ctx.origin.y + y * size };
+    const tile = buildCoarse(ctx.coarse!, ctx.heights.terrain, 12, x, y, corner, size);
+    if (!tile) return null;
+    const encoded = encodeLayerTile(COARSE_LAYER, `${x}-${y}`, corner, coarseContent(tile))!;
+    return {
+      raw: encoded.bytes,
+      summary: { buildings: tile.buildings.turn.length, roads: tile.roads.cls.length },
+    };
+  },
+};
+
+const builders = [nearBuilder, farBuilder, coarseBuilder];
 
 /** The place opened, compiled and its heights made; on the global grid or the place's own. */
 async function context(
@@ -280,7 +321,7 @@ async function context(
   project: string | undefined,
   option: Option,
   global: boolean,
-) {
+): Promise<{ ctx: Ctx3d; info: PlaceInfo }> {
   const { compiled, source } = await open(place, project);
   const heights = cityHeights(paintedCity(compiled), source);
   const info = placeInfo(compiled, source);
@@ -293,9 +334,11 @@ async function context(
         source,
         heights,
         origin: plan.grid.origin,
-        tileM: plan.grid.tileM,
-        farM: 4 * plan.grid.tileM,
+        tileM: sizeAt(plan.grid, BLOCK_ZOOM),
+        farM: sizeAt(plan.grid, 14),
         plainBuildings,
+        coarseM: sizeAt(plan.grid, 12),
+        box: info.box,
       } satisfies Ctx3d,
       info,
     };
@@ -369,7 +412,7 @@ async function main() {
     ?.split(';')
     .map((t) => t.split(',').map(Number) as [number, number]);
   const whole = !only && !at;
-  const chosen = noFar ? [nearBuilder] : builders;
+  const chosen = noFar ? [nearBuilder] : global ? builders : [nearBuilder, farBuilder];
 
   type Out = { keys: Key[]; entries: Map<string, Entry | null>; times: Record<string, number> };
   const outs = new Map<string, Out>();
@@ -421,7 +464,7 @@ async function main() {
     }
   }
   const todo = jobs.reduce((n, j) => n + j.keys.length, 0);
-  const workers = asked && todo ? workersFor(asked, 12) : 0;
+  const workers = asked && todo ? workersFor(asked, 6) : 0;
   console.info(
     `${todo} tiles to build in ${jobs.length} jobs${workers ? ` on ${workers} workers` : ''}`,
   );

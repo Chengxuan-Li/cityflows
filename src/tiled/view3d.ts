@@ -63,6 +63,7 @@ import {
   tilesByPriority,
   type TileSquare,
 } from './stream3d';
+import { createCoarseView, type CoarseView } from './coarse-view';
 import type { TileSource } from './release';
 import { createLoader, type Bounds } from './tiles';
 
@@ -171,6 +172,9 @@ export interface View3dStats {
   layers: Record<string, { shown: number; kept: number; gzMB: number }>;
   /** Large regions: a release's packs (all zero for a place's folder). */
   packs: ReturnType<TileSource['stats']> | null;
+  /** Large regions: the coarse tiles shown by zoom, kept, their geometry and the L2 tiles that give
+   * way to the detailed levels. */
+  coarse: ReturnType<CoarseView['stats']>;
   /** The ground: whether the place has terrain (null: not known yet), the heights' version, and
    * the ground's height under the target and whether its own heights tile gave it. */
   ground: { terrain: boolean | null; version: number; targetM: number; exact: boolean };
@@ -429,6 +433,20 @@ export function createView3d(
     return range ? (range[0] + range[1]) / 2 : null;
   });
   const groundOf = (x: number, z: number) => ground.at(x, z);
+
+  // Large regions: a release's coarse levels (coarse-view.ts), and where the detailed ones show.
+  const coarse = createCoarseView({
+    scene,
+    sourceReady,
+    grid: () => source?.grid ?? null,
+    tag: (o) => look.tag(o),
+    untag: (o) => look.untag(o),
+    prepare: (objects) => look.prepare(objects),
+  });
+  /** With coarse levels, the far and ground tiles show only where the coarse quad tree gives way
+   * to them (and reach no further); without, as before. */
+  const detailIn = (s: TileSquare) =>
+    !coarse.active || coarse.detailAt((s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2);
 
   // Phase D: the layers (layers/views.ts), each from its own manifest; one that has none is off.
   const layerTime = { value: 0 };
@@ -840,6 +858,7 @@ export function createView3d(
     const m = manifest;
     const perFar = m.farM / m.tileM;
     const farOpen = farSquares.filter((t) => {
+      if (!detailIn(t)) return false;
       const [c, r] = t.key.slice(2).split('-').map(Number) as [number, number];
       return !farCovered(
         c,
@@ -849,7 +868,7 @@ export function createView3d(
         (k) => shown.has(k),
       );
     });
-    const reach = Math.max(FAR_REACH_M, distance * 1.5);
+    const reach = coarse.active ? Infinity : Math.max(FAR_REACH_M, distance * 1.5);
     const farKeys = tilesByPriority(farOpen, target, reach, inView);
     wantedFar = new Set(farKeys);
     // The layers' tiles: a near layer's within the near tiles' reach (from its own tiles: a wood
@@ -873,7 +892,7 @@ export function createView3d(
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
       else
-        for (const key of tilesByPriority(state.squares, target, reach, inView))
+        for (const key of tilesByPriority(state.squares.filter(detailIn), target, reach, inView))
           layerGround.push([key, inView(key)]);
     }
     for (const list of [layerNear, layerGround, layerFar])
@@ -1120,12 +1139,19 @@ export function createView3d(
       controls.update();
       const distance = camera.position.distanceTo(controls.target);
       ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
-      // A release's packs within the far tiles' reach (and a near tile's more).
-      source?.want(
-        controls.target.x,
-        controls.target.z,
-        Math.max(FAR_REACH_M, distance * 1.5) + NEAR_RADIUS_M,
-      );
+      // A release's packs within the far tiles' reach (and a near tile's more); with coarse
+      // levels, within the detailed and the coarse levels' reach of the camera.
+      coarse.frame(camera.position);
+      if (coarse.active) {
+        const r = coarse.reach();
+        controls.maxDistance = 200_000;
+        source?.want(camera.position.x, camera.position.z, r.detail, r.coarse);
+      } else
+        source?.want(
+          controls.target.x,
+          controls.target.z,
+          Math.max(FAR_REACH_M, distance * 1.5) + NEAR_RADIUS_M,
+        );
       camera.near = Math.max(0.2, distance / 10);
       camera.far = Math.max(20_000, distance * 10);
       camera.updateProjectionMatrix();
@@ -1215,6 +1241,7 @@ export function createView3d(
         },
         layers: byLayer,
         packs: source?.stats() ?? null,
+        coarse: coarse.stats(),
         ground: (() => {
           const s = ground.sample(controls.target.x, controls.target.z);
           return {

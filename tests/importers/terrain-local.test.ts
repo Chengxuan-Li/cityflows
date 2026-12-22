@@ -9,6 +9,7 @@ import {
   fetchGlo30Local,
   glo30Source,
 } from '../../src/importers/terrain-local';
+import { placeCredits } from '../../src/importers/terrain-sources';
 import { geoTiffHeader, lzwDecode, readGeoTiff } from '../../src/importers/terrain-tiff';
 import { lonLatToUtm } from '../../src/importers/terrain-utm';
 import type { City } from '../../src/schema/city';
@@ -181,6 +182,54 @@ function geoTiff(spec: TiffSpec): Uint8Array {
 
 const surface = (col: number, row: number) =>
   100 + Math.sin(col / 7) * 30 + row * 0.37 + (col % 3) / 8;
+
+test('a place credits OSM and each terrain model its source names, in order', () => {
+  const osm = '© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)';
+  const source = (terrain: string) =>
+    placeCredits({
+      geo: {
+        ...createGeoReference({ lon: 8, lat: 50 }),
+        bbox: [8, 50, 8.1, 50.1],
+        source: {
+          kind: 'file',
+          snapshotDate: null,
+          attribution: osm,
+          importerVersion: 't',
+          inferredCount: 0,
+        },
+      },
+      terrain: {
+        source: terrain,
+        originM: { x: 0, y: 0 },
+        cellM: 10,
+        cols: 1,
+        rows: 1,
+        baseM: 0,
+        heights: '',
+      },
+    });
+  const all = source(
+    [dgmLocalSources['dgm1-hessen'], dgmLocalSources['dgm1-rlp'], glo30Source].join('; '),
+  );
+  expect(all.map((c) => c.text)).toEqual([
+    osm,
+    dgmLocalSources['dgm1-hessen'],
+    dgmLocalSources['dgm1-rlp'],
+    glo30Source,
+  ]);
+  expect(all.map((c) => c.url)).toEqual([
+    'https://www.openstreetmap.org/copyright',
+    'https://www.govdata.de/dl-de/zero-2-0',
+    'https://www.govdata.de/dl-de/by-2-0',
+    expect.stringContaining('License-COPDEM-30.pdf'),
+  ]);
+  // The licences' own words (Copernicus WorldDEM-30 licence art. 6 b; the RLP terms).
+  expect(glo30Source).toMatch(/^produced using Copernicus WorldDEM-30 © DLR e\.V\. 2010-2014/);
+  expect(dgmLocalSources['dgm1-rlp']).toBe(
+    '©GeoBasis-DE / LVermGeoRP2026, dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]',
+  );
+  expect(source('Some survey').at(-1)).toEqual({ text: 'Some survey', url: '' });
+});
 
 describe('GeoTIFF reader', () => {
   test('LZW strips with horizontal differencing, as the states write their DGM1', () => {

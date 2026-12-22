@@ -75,8 +75,9 @@ export function unpackTrees(set: Packed, origin: Origin) {
 }
 
 const TURN = 256 / (Math.PI * 2);
-/** A placed thing's x or z from the tile's corner (a tile keeps those in its square). */
-const QUANTUM = 500 / 65535;
+/** A placed thing's x or z from the tile's corner (a tile keeps those in its square): up to
+ * 1,024 m (a release's near blocks are 721 to 784 m), in steps of 1.6 cm. */
+const QUANTUM = 1024 / 65535;
 const quantise = (v: number) => Math.min(65535, Math.max(0, Math.round(v / QUANTUM)));
 const colour = new Color();
 

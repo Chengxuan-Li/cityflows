@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Vec2 } from '../geo/vec2';
 import { DEMO_CUTOFF_M, type DemoCameraPose } from '../render/demo-camera';
+import type { Credit } from './release';
 import { createTiledView, type TiledStats, type TiledView, type ViewMode } from './view';
 
 /**
@@ -72,10 +73,14 @@ export function TiledPage({
   const canvas3dRef = useRef<HTMLCanvasElement>(null);
   const viewRef = useRef<TiledView | null>(null);
   const [stats, setStats] = useState<TiledStats | null>(null);
+  const [credits, setCredits] = useState<Credit[]>([]);
 
   useEffect(() => {
     const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode);
     viewRef.current = view;
+    void view.credits.then((list) => {
+      if (viewRef.current === view) setCredits(list);
+    });
     window.cityflowsTiled = {
       hash: view.hash,
       timeS: () => view.stats().timeS,
@@ -121,6 +126,38 @@ export function TiledPage({
         style={{ width: '100%', height: '100%', display: 'none', touchAction: 'none' }}
         aria-label="3D view"
       />
+      {credits.length > 0 && (
+        // The notices the data ask for, together (owner, 2026-12-21): OSM and each terrain model.
+        <footer
+          aria-label="Map data"
+          style={{
+            position: 'absolute',
+            right: 8,
+            bottom: 8,
+            maxWidth: 'min(500px, calc(100% - 16px))',
+            padding: '3px 8px',
+            background: '#ffffff',
+            border: '1px solid #c8c8c8',
+            borderRadius: 6,
+            font: '11px Arimo, Helvetica, Arial, sans-serif',
+            color: '#1d1d1f',
+            lineHeight: 1.4,
+            zIndex: 7,
+          }}
+        >
+          {credits.map((c) => (
+            <div key={c.text}>
+              {c.url ? (
+                <a href={c.url} target="_blank" rel="noreferrer" style={{ color: 'inherit' }}>
+                  {c.text}
+                </a>
+              ) : (
+                c.text
+              )}
+            </div>
+          ))}
+        </footer>
+      )}
       <section
         aria-label="Tiled traffic"
         style={{
