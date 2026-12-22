@@ -71,10 +71,11 @@ const manifest = {
 
 /** TASK-591: the survey's class sidecar: ground, then building, then a roof code of our own
  * (cyan), the 10 points outside the city ground. */
-function sidecar() {
-  const classes = Uint8Array.from({ length: 2010 }, (_, i) =>
+function sidecar(
+  classes = Uint8Array.from({ length: 2010 }, (_, i) =>
     i < 1500 || i >= 2000 ? 2 : i < 1800 ? 6 : 64,
-  );
+  ),
+) {
   const table = [
     ...asprsTable,
     { code: 64, key: 'roof', name: 'Building roof', colour: '#00e5ff', parent: 6 },
@@ -245,5 +246,20 @@ test('T591 LiDAR link: our classes colour the points, counted in the legend, eac
   await expect(
     debug.getByLabel('Point colour').getByRole('option', { name: 'Survey class' }),
   ).toBeAttached();
+
+  // "Open classes…" reads the open survey again with the classes chosen: every point a roof.
+  const roofs = sidecar(new Uint8Array(2010).fill(64));
+  await debug.getByLabel('LiDAR class files').setInputFiles([
+    { name: 't589.classes.json', mimeType: 'application/json', buffer: Buffer.from(roofs.json) },
+    {
+      name: 't589.classes.bin',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.from(roofs.bin),
+    },
+  ]);
+  await expect(box('Building roof 2,000')).toBeChecked();
+  await expect(debug.getByRole('group', { name: 'LiDAR' }).getByRole('checkbox')).toHaveCount(2);
+  await expect(debug.getByLabel('Point colour')).toHaveValue('ours');
+  await expect.poll(drawn).toBe(2000);
   expect(errors).toEqual([]);
 });
