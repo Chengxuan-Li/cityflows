@@ -222,12 +222,17 @@ describe('tiled region: terrain', () => {
     expect(off).toBeLessThan(0.01);
   });
 
-  it('a place with terrain has no flat water layers', () => {
+  it('a place with terrain has its far water, without a footprint', () => {
     const ctx = context();
-    for (const name of ['water-far'])
-      for (let r = 0; r < 2; r++)
-        for (let c = 0; c < 2; c++) expect(roundTrip(name, ctx, c, r)).toBeNull();
-    const near = waterBuilders.find((b) => b.name === 'water')!;
-    expect(near.tile(ctx, 3, 3)).toBeNull();
+    // The pond (x -60 to 70, z -90 to 55) lies about the four far squares' corner.
+    const tiles = [0, 1, 2, 3].flatMap((k) => roundTrip('water-far', ctx, k % 2, k >> 1) ?? []);
+    expect(tiles.length).toBeGreaterThan(0);
+    for (const tile of tiles) {
+      expect(tile.meshes.surface).toBeDefined();
+      expect(tile.meshes.footprint).toBeUndefined();
+      expect(tile.extra).toMatchObject({ terrain: true });
+    }
+    // The near tiles (with their bridge piers' feet, from the painted city this test has not):
+    // tests/tiled/tiled-terrain-water.test.ts.
   });
 });
