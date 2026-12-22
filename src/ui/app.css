@@ -1288,6 +1288,14 @@ input[type='file']::file-selector-button {
   font-size: var(--text-small);
 }
 
+/* TASK-591: a class's points in the LiDAR legend. */
+.lidar-count {
+  margin-left: auto;
+  color: var(--label-secondary);
+  font-size: var(--text-small);
+  font-variant-numeric: tabular-nums;
+}
+
 .map {
   display: block;
   width: 100%;

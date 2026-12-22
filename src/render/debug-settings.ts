@@ -71,10 +71,12 @@ export const lidarClasses = [
 export type LidarClass = (typeof lidarClasses)[number][0];
 export const lidarClassKeys: readonly LidarClass[] = lidarClasses.map(([key]) => key);
 
+/** TASK-591: "ours", by the classes of the survey's sidecars (`importers/lidar/sidecar.ts`). */
 export const lidarColours = [
   ['class', 'Class'],
   ['height', 'Height above ground'],
   ['return', 'Return'],
+  ['ours', 'Our classes'],
 ] as const;
 export type LidarColour = (typeof lidarColours)[number][0];
 /** Points drawn at most (render speed) and their size in pixels (weight). */
@@ -87,6 +89,8 @@ export interface LidarSettings {
   size: number;
   colour: LidarColour;
   classes: Record<LidarClass, boolean>;
+  /** TASK-591: the sidecar class codes hidden, ascending. */
+  hidden: number[];
 }
 
 export interface DebugSettings {
@@ -105,6 +109,7 @@ export const defaultLidar: LidarSettings = {
     LidarClass,
     boolean
   >,
+  hidden: [],
 };
 
 export const defaultDebug: DebugSettings = {
@@ -119,7 +124,7 @@ export const defaultDebug: DebugSettings = {
 
 function parseLidar(value: unknown): LidarSettings {
   if (typeof value !== 'object' || value === null) return defaultLidar;
-  const { shown, budget, size, colour, classes } = value as Record<string, unknown>;
+  const { shown, budget, size, colour, classes, hidden } = value as Record<string, unknown>;
   const checked = (typeof classes === 'object' && classes) as Record<string, unknown> | false;
   return {
     shown: typeof shown === 'boolean' ? shown : defaultLidar.shown,
@@ -131,6 +136,11 @@ function parseLidar(value: unknown): LidarSettings {
     classes: Object.fromEntries(
       lidarClassKeys.map((key) => [key, checked ? checked[key] !== false : true]),
     ) as Record<LidarClass, boolean>,
+    hidden: Array.isArray(hidden)
+      ? [
+          ...new Set(hidden.filter((c): c is number => Number.isInteger(c) && c >= 0 && c <= 255)),
+        ].sort((a, b) => a - b)
+      : [],
   };
 }
 

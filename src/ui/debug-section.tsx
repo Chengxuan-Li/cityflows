@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   lidarBudgets,
   lidarClasses,
@@ -10,22 +10,39 @@ import {
   type DebugOverlay,
   type LidarColour,
 } from '../render/debug-settings';
+import type { LidarCloud } from '../render3d/lidar-points';
 import { openLidar, useDebug, useLidar } from './lighting-store';
 import { useAppStore } from './store';
 
 const count = (n: number) => n.toLocaleString('en');
 const signed = (m: number) => `${m >= 0 ? '+' : '−'}${Math.abs(m).toFixed(2)} m`;
 
+/** TASK-591: the sidecar classes in the city, with their points: the legend. */
+function ourClasses(cloud: LidarCloud) {
+  const counts = new Float64Array(256);
+  for (const { classes } of cloud.tiles) classes!.forEach((n, c) => (counts[c]! += n));
+  return cloud.table!.flatMap((entry) =>
+    counts[entry.code] ? [{ ...entry, count: counts[entry.code]! }] : [],
+  );
+}
+
+const open = (files: readonly File[]) =>
+  void openLidar(files, useAppStore.getState().session?.project.city);
+
 /** TASK-585: survey points over the 3D scene, to compare roofs and canopy against them. */
 function LidarGroup() {
   const lidar = useDebug((state) => state.debug.lidar);
   const setLidar = useDebug((state) => state.setLidar);
-  const { cloud, loading, error, stats } = useLidar();
+  const { cloud, files, loading, error, stats } = useLidar();
   const placed = useAppStore((state) => Boolean(state.session?.project.city.geo));
   const input = useRef<HTMLInputElement>(null);
-  const present = cloud
-    ? lidarClasses.filter((_, g) => cloud.tiles.some((t) => t.runs[g + 1]! > t.runs[g]!))
-    : [];
+  const classInput = useRef<HTMLInputElement>(null);
+  const ours = useMemo(() => (cloud?.cls ? ourClasses(cloud) : null), [cloud]);
+  const present =
+    cloud && !ours
+      ? lidarClasses.filter((_, g) => cloud.tiles.some((t) => t.runs[g + 1]! > t.runs[g]!))
+      : [];
+  const colour = lidar.colour === 'ours' && !ours ? 'class' : lidar.colour;
   return (
     <fieldset className="debug-group">
       <legend>LiDAR</legend>
@@ -34,19 +51,39 @@ function LidarGroup() {
           Open LiDAR (.las)…
         </button>
         {cloud && (
-          <button onClick={() => useLidar.setState({ cloud: null, stats: null })}>Clear</button>
+          <button disabled={!!loading} onClick={() => classInput.current?.click()}>
+            Open classes…
+          </button>
+        )}
+        {cloud && (
+          <button onClick={() => useLidar.setState({ cloud: null, files: [], stats: null })}>
+            Clear
+          </button>
         )}
         <input
           ref={input}
           type="file"
-          accept=".las"
+          accept=".las,.bin,.json"
           multiple
           hidden
           aria-label="LiDAR files"
           onChange={(event) => {
-            const files = [...(event.currentTarget.files ?? [])];
+            const chosen = [...(event.currentTarget.files ?? [])];
             event.currentTarget.value = '';
-            void openLidar(files, useAppStore.getState().session?.project.city);
+            open(chosen);
+          }}
+        />
+        <input
+          ref={classInput}
+          type="file"
+          accept=".bin,.json"
+          multiple
+          hidden
+          aria-label="LiDAR class files"
+          onChange={(event) => {
+            const chosen = [...(event.currentTarget.files ?? [])];
+            event.currentTarget.value = '';
+            open([...files, ...chosen]);
           }}
         />
       </div>
@@ -102,18 +139,20 @@ function LidarGroup() {
             Colour
             <select
               aria-label="Point colour"
-              value={lidar.colour}
+              value={colour}
               onChange={(event) => setLidar({ colour: event.currentTarget.value as LidarColour })}
             >
-              {lidarColours.map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
+              {lidarColours
+                .filter(([key]) => ours || key !== 'ours')
+                .map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {ours && key === 'class' ? 'Survey class' : label}
+                  </option>
+                ))}
             </select>
           </div>
-          {lidar.colour === 'height' && <p className="muted">Ground blue to 20 m red</p>}
-          {lidar.colour === 'return' && (
+          {colour === 'height' && <p className="muted">Ground blue to 20 m red</p>}
+          {colour === 'return' && (
             <p className="muted">Single blue · first green · last amber · between purple</p>
           )}
           {present.map(([key, label]) => (
@@ -126,6 +165,23 @@ function LidarGroup() {
                 }
               />
               {label}
+            </label>
+          ))}
+          {ours?.map(({ code, name, colour, count: points }) => (
+            <label key={code} className="check-row">
+              <input
+                type="checkbox"
+                checked={!lidar.hidden.includes(code)}
+                onChange={(event) =>
+                  setLidar({
+                    hidden: event.currentTarget.checked
+                      ? lidar.hidden.filter((c) => c !== code)
+                      : [...lidar.hidden, code].sort((a, b) => a - b),
+                  })
+                }
+              />
+              <span className="overlay-swatch" style={{ background: colour }} />
+              {name} <span className="lidar-count">{count(points)}</span>
             </label>
           ))}
           {stats && (

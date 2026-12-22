@@ -22,7 +22,13 @@ export interface LidarManifest {
   project: string;
   las: string[];
   views: Record<string, LidarCamera>;
+  /** TASK-591: each survey's `.classes.json`, in the order of `las`, its `.classes.bin` beside
+   * it (bench/lidar/sidecars.ts). */
+  classes?: string[];
 }
+
+/** TASK-591: the `.classes.bin` beside a sidecar's `.classes.json`. */
+export const classPoints = (table: string) => table.replace(/\.json$/, '.bin');
 
 export interface LidarLink {
   project?: string;
@@ -68,16 +74,26 @@ export function parseManifest(text: string): LidarManifest {
   } catch (error) {
     throw new Error(`${manifestPath} is not JSON (${(error as Error).message})`, { cause: error });
   }
-  const { project, las, views } = (value ?? {}) as Record<string, unknown>;
+  const { project, las, views, classes } = (value ?? {}) as Record<string, unknown>;
   if (typeof project !== 'string' || !project)
     throw new Error(`${manifestPath}: "project" must name the project file`);
   if (!Array.isArray(las) || !las.every((path) => typeof path === 'string' && path))
     throw new Error(`${manifestPath}: "las" must list the survey files`);
   if (views !== undefined && (typeof views !== 'object' || views === null || Array.isArray(views)))
     throw new Error(`${manifestPath}: "views" must map names to cameras`);
+  if (
+    classes !== undefined &&
+    (!Array.isArray(classes) ||
+      classes.length !== las.length ||
+      !classes.every((path) => typeof path === 'string' && path.endsWith('.classes.json')))
+  )
+    throw new Error(
+      `${manifestPath}: "classes" must list a .classes.json for each survey of "las", in its order`,
+    );
   return {
     project,
     las: las as string[],
+    ...(classes && { classes: classes as string[] }),
     views: Object.fromEntries(
       Object.entries(views ?? {}).map(([name, camera]) => [name, parseCamera(name, camera)]),
     ),
@@ -102,6 +118,8 @@ export function resolveLink(link: LidarLink, manifest: LidarManifest | null) {
   return {
     project: link.project ?? manifest!.project,
     las: link.las ?? manifest!.las,
+    // The manifest's classes are its surveys': none for the link's own.
+    classes: link.las ? undefined : manifest!.classes,
     camera,
   };
 }

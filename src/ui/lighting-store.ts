@@ -172,6 +172,8 @@ export const useDebug = create<{
  * view last drew. */
 export const useLidar = create<{
   cloud: LidarCloud | null;
+  /** TASK-591: the surveys open, read again with the classes "Open classes" adds. */
+  files: readonly File[];
   /** What the reader is doing, while it reads. */
   loading: string | null;
   error: string | null;
@@ -179,18 +181,41 @@ export const useLidar = create<{
   /** TASK-588: the 3D canvas shows the points alone, before its city is drawn: shown over the
    * map an opening shows meanwhile. */
   alone: boolean;
-}>(() => ({ cloud: null, loading: null, error: null, stats: null, alone: false }));
+}>(() => ({ cloud: null, files: [], loading: null, error: null, stats: null, alone: false }));
 
 /** TASK-585: reads LAS files in a worker, placed in the open city's frame; the Debug section's file
- * input and (TASK-589) the LiDAR link open them. */
+ * input and (TASK-589) the LiDAR link open them. TASK-591: each survey's class sidecars
+ * (`<name>.classes.bin` and `.json`) among `files` come with it, coloured by "Our classes" for the
+ * visit. */
 export async function openLidar(files: readonly File[], city: City | undefined) {
   if (!city || !files.length) return;
   useLidar.setState({ loading: 'Reading', error: null });
   try {
+    const { pairSidecars, parseSidecar, mergeTables } = await import('../importers/lidar/sidecar');
+    const { las, classes } = pairSidecars(files);
+    if (!las.length) throw new Error('Choose the surveys (.las) with their class files');
+    const sidecars =
+      classes &&
+      (await Promise.all(
+        classes.map(async ({ table, points }) => ({
+          points,
+          sidecar: parseSidecar(await table.text(), table.name),
+          file: table.name,
+        })),
+      ));
     const { loadLidar } = await import('../render3d/lidar-points');
-    const cloud = await loadLidar(files, city, (loading) => useLidar.setState({ loading }));
+    const cloud = await loadLidar(
+      las,
+      city,
+      (loading) => useLidar.setState({ loading }),
+      sidecars ? { classes: sidecars, table: mergeTables(sidecars) } : undefined,
+    );
     if (!cloud.count) throw new Error('No point of these files lies in the city');
-    useLidar.setState({ cloud, loading: null });
+    if (cloud.cls) {
+      const { debug } = useDebug.getState();
+      useDebug.setState({ debug: { ...debug, lidar: { ...debug.lidar, colour: 'ours' } } });
+    }
+    useLidar.setState({ cloud, files: las, loading: null });
   } catch (error) {
     useLidar.setState({
       loading: null,

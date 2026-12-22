@@ -2,8 +2,10 @@ import {
   Box3,
   BufferAttribute,
   BufferGeometry,
+  DataTexture,
   Frustum,
   Matrix4,
+  NearestFilter,
   Points,
   Scene,
   ShaderMaterial,
@@ -17,6 +19,7 @@ import {
 import { lonLatToLocal, type GeoReference, type LonLat } from '../geo/projection';
 import { createRandom } from '../geo/random';
 import type { LasPoints } from '../importers/lidar/las';
+import type { ClassEntry, Sidecar } from '../importers/lidar/sidecar';
 import { utmToLonLat } from '../importers/lidar/utm';
 import type { Bounds } from '../render/camera';
 import type { DebugPalette } from '../render/debug-geometry';
@@ -82,16 +85,25 @@ export interface PlacedPoints {
   z: Float32Array;
   /** The class group, and the return kind times 8. */
   code: Uint8Array;
+  /** TASK-591: each point's class from the survey's sidecar. */
+  cls?: Uint8Array;
 }
 
 /** A survey (easting and northing in the UTM zone of the city's longitude) in the city's local
- * frame, its points outside `frame` dropped. */
-export function placeLas(las: LasPoints, geo: GeoReference, frame: Bounds): PlacedPoints {
+ * frame, its points outside `frame` dropped; `classes`, its sidecar's byte a point, stays with
+ * each point kept. */
+export function placeLas(
+  las: LasPoints,
+  geo: GeoReference,
+  frame: Bounds,
+  classes?: Uint8Array,
+): PlacedPoints {
   const zone = utmZone(geo.origin.lon);
   const x = new Float32Array(las.count),
     y = new Float32Array(las.count),
     z = new Float32Array(las.count),
-    code = new Uint8Array(las.count);
+    code = new Uint8Array(las.count),
+    cls = classes && new Uint8Array(las.count);
   let kept = 0;
   for (let i = 0; i < las.count; i++) {
     const p = lonLatToLocal(geo, utmToLonLat(zone, las.x[i]!, las.y[i]!));
@@ -102,6 +114,7 @@ export function placeLas(las: LasPoints, geo: GeoReference, frame: Bounds): Plac
     code[kept] =
       classGroup(las.classification[i]!) |
       (returnKind(las.returnNumber[i]!, las.numberOfReturns[i]!) << 3);
+    if (cls) cls[kept] = classes![i]!;
     kept++;
   }
   return {
@@ -110,6 +123,7 @@ export function placeLas(las: LasPoints, geo: GeoReference, frame: Bounds): Plac
     y: y.slice(0, kept),
     z: z.slice(0, kept),
     code: code.slice(0, kept),
+    ...(cls && { cls: cls.slice(0, kept) }),
   };
 }
 
@@ -120,6 +134,8 @@ export interface LidarTile {
   zMax: number;
   /** Where each class group's points start in the cloud, and where the last ends (GROUPS + 1). */
   runs: Uint32Array;
+  /** TASK-591: the tile's points by their sidecar class, with sidecars. */
+  classes?: Uint32Array;
 }
 
 export interface LidarCloud {
@@ -136,6 +152,10 @@ export interface LidarCloud {
   files: { name: string; points: number; kept: number }[];
   /** How long the reader took, ms. */
   readMs: number;
+  /** TASK-591: each point's class from the surveys' sidecars, and the classes' table; absent
+   * without sidecars. */
+  cls?: Uint8Array;
+  table?: ClassEntry[];
 }
 
 const tileKey = (tx: number, ty: number) => (ty + 2 ** 20) * 2 ** 21 + (tx + 2 ** 20);
@@ -184,6 +204,9 @@ export function tileCloud(
   });
   const position = new Float32Array(count * 3),
     code = new Uint8Array(count);
+  // TASK-591: the sidecar's classes go with their points, if every part has them.
+  const cls = parts.length && parts.every((part) => part.cls) ? new Uint8Array(count) : undefined;
+  if (cls) for (const tile of tiles) tile.classes = new Uint32Array(256);
   k = 0;
   for (const part of parts)
     for (let i = 0; i < part.count; i++, k++) {
@@ -194,6 +217,7 @@ export function tileCloud(
       position[at * 3 + 1] = z;
       position[at * 3 + 2] = part.y[i]!;
       code[at] = part.code[i]!;
+      if (cls) tile.classes![(cls[at] = part.cls![i]!)]!++;
       if (z < tile.zMin) tile.zMin = z;
       if (z > tile.zMax) tile.zMax = z;
     }
@@ -210,9 +234,25 @@ export function tileCloud(
         const v = code[i]!;
         code[i] = code[j]!;
         code[j] = v;
+        if (cls) {
+          const c = cls[i]!;
+          cls[i] = cls[j]!;
+          cls[j] = c;
+        }
       }
   const above = aboveSurveyGround(position, code);
-  return { origin, count, tileM, position, code, above, tiles, files, readMs };
+  return {
+    origin,
+    count,
+    tileM,
+    position,
+    code,
+    above,
+    tiles,
+    files,
+    readMs,
+    ...(cls && { cls }),
+  };
 }
 
 /**
@@ -296,6 +336,10 @@ export function aboveSurveyGround(position: Float32Array, code: Uint8Array) {
  * density on the screen is even where they are thinned and nearer tiles are drawn whole before
  * farther ones are thinned; k is the largest that keeps every tile together within `budget`.
  * Returns the points drawn.
+ *
+ * TASK-591: with `codes`, the sidecar classes shown, the groups are all drawn and the shader hides
+ * the other classes' points: a tile's share is set by its points of those classes alone, which
+ * the budget counts and the return gives.
  */
 export function lidarDetail(
   tiles: readonly LidarTile[],
@@ -303,13 +347,15 @@ export function lidarDetail(
   shown: readonly boolean[],
   budget: number,
   out: Uint32Array,
+  codes?: readonly number[],
 ) {
   const totals = new Float64Array(tiles.length);
   let total = 0,
     far = 0;
-  tiles.forEach(({ runs }, t) => {
+  tiles.forEach(({ runs, classes }, t) => {
     if (!Number.isFinite(distance2[t]!)) return;
-    for (let g = 0; g < GROUPS; g++) if (shown[g]) totals[t]! += runs[g + 1]! - runs[g]!;
+    if (codes) for (const c of codes) totals[t]! += classes![c]!;
+    else for (let g = 0; g < GROUPS; g++) if (shown[g]) totals[t]! += runs[g + 1]! - runs[g]!;
     total += totals[t]!;
     far = Math.max(far, distance2[t]!);
   });
@@ -334,10 +380,11 @@ export function lidarDetail(
   tiles.forEach(({ runs }, t) => {
     const share = totals[t] ? Math.min(1, k / distance2[t]!) : 0;
     for (let g = 0; g < GROUPS; g++) {
-      const n = shown[g] ? Math.floor(share * (runs[g + 1]! - runs[g]!)) : 0;
+      const n = codes || shown[g] ? Math.floor(share * (runs[g + 1]! - runs[g]!)) : 0;
       out[t * GROUPS + g] = n;
-      drawn += n;
+      if (!codes) drawn += n;
     }
+    if (codes) drawn += Math.floor(share * totals[t]!);
   });
   return drawn;
 }
@@ -381,7 +428,21 @@ uniform vec3 classColours[${GROUPS}];
 uniform vec3 returnColours[4];
 uniform vec3 ramp[5];
 varying vec3 vColour;
+#ifdef CLASSES
+// TASK-591: by the sidecar's class: its colour, and whether it is shown (alpha).
+attribute float cls;
+uniform sampler2D classTable;
+#endif
 void main() {
+#ifdef CLASSES
+  vec4 entry = texture2D(classTable, vec2((cls + 0.5) / 256.0, 0.5));
+  if (entry.a < 0.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    vColour = vec3(0.0);
+    return;
+  }
+#endif
   vec4 mv = modelViewMatrix * vec4(position.x, position.y + offset, position.z, 1.0);
   // A little toward the eye, so a point on a drawn surface is not lost in it.
   float d = length(mv.xyz);
@@ -391,6 +452,9 @@ void main() {
   // close up into the surface they sample.
   gl_PointSize = max(size, spacing * projScale / max(1.0, -mv.z));
   float group = mod(code, 8.0);
+#ifdef CLASSES
+  if (mode > 2.5) vColour = entry.rgb; else
+#endif
   if (mode < 0.5) vColour = classColours[int(group)];
   else if (mode < 1.5) {
     float t = clamp(above / rampTop, 0.0, 1.0) * 4.0;
@@ -450,6 +514,11 @@ export class LidarPoints {
   private readonly frustum = new Frustum();
   private readonly matrix = new Matrix4();
   private readonly closest = new Vector3();
+  /** TASK-591: with sidecars, the class table the shader reads (`classTable`), the codes
+   * present, and the hidden codes it was last filled with. */
+  private readonly classTable: DataTexture | undefined;
+  private readonly codes: number[] = [];
+  private hidden = '';
 
   constructor(readonly cloud: LidarCloud) {
     const { position, code, tiles } = cloud;
@@ -485,12 +554,27 @@ export class LidarPoints {
         viewport: { value: new Vector2(1, 1) },
       },
     });
+    if (cloud.cls) {
+      this.classTable = new DataTexture(new Uint8Array(1024), 256, 1);
+      this.classTable.magFilter = this.classTable.minFilter = NearestFilter;
+      for (const { code, colour } of cloud.table!) {
+        const hex = parseInt(colour.slice(1), 16);
+        this.classTable.image.data!.set([hex >> 16, (hex >> 8) & 255, hex & 255], code * 4);
+      }
+      this.material.defines = { CLASSES: '' };
+      this.material.uniforms.classTable = { value: this.classTable };
+      const present = new Uint8Array(256);
+      for (const t of tiles) t.classes!.forEach((n, c) => (present[c] ||= n ? 1 : 0));
+      this.codes = [...present.keys()].filter((c) => present[c]);
+      this.hidden = '-';
+    }
     // The view's own copy: the cloud keeps the survey's heights for a view built again.
     this.above = new BufferAttribute(cloud.above.slice(), 1);
     const attributes = {
       position: new BufferAttribute(position, 3),
       code: new BufferAttribute(code, 1),
       above: this.above,
+      ...(cloud.cls && { cls: new BufferAttribute(cloud.cls, 1) }),
     };
     this.boxes = tiles.map(() => new Box3());
     this.placeBoxes();
@@ -597,7 +681,15 @@ export class LidarPoints {
         this.distance2[t] = Math.max(1, box.clampPoint(eye, this.closest).distanceToSquared(eye));
     });
     const shown = lidarClassKeys.map((key) => settings.classes[key]);
-    this.drawn = lidarDetail(this.cloud.tiles, this.distance2, shown, settings.budget, this.counts);
+    const codes = this.classTable && this.showClasses(settings.hidden);
+    this.drawn = lidarDetail(
+      this.cloud.tiles,
+      this.distance2,
+      shown,
+      settings.budget,
+      this.counts,
+      codes,
+    );
     this.runs.forEach((points, r) => {
       if (!points) return;
       points.visible = this.counts[r]! > 0;
@@ -606,7 +698,11 @@ export class LidarPoints {
     const u = this.material.uniforms;
     u.size!.value = settings.size;
     u.round!.value = settings.size >= 2 ? 1 : 0;
-    u.mode!.value = ['class', 'height', 'return'].indexOf(settings.colour);
+    // "Our classes" falls back on the survey's without sidecars.
+    u.mode!.value = Math.max(
+      0,
+      ['class', 'height', 'return', this.classTable ? 'ours' : ''].indexOf(settings.colour),
+    );
     const { ink, ramp } = palette;
     [ink.amber, ink.green, ink.red, ink.blue, ink.purple, ink.grey].forEach((hex, g) =>
       (u.classColours!.value as Vector3[])[g]!.copy(rgb(hex)),
@@ -616,6 +712,19 @@ export class LidarPoints {
     );
     ramp.forEach((hex, k) => (u.ramp!.value as Vector3[])[k]!.copy(rgb(hex)));
     return this.drawn;
+  }
+
+  /** TASK-591: the class table's shown flags for `hidden`, uploaded only when they change (1 KB);
+   * the codes present and shown. */
+  private showClasses(hidden: readonly number[]) {
+    const key = hidden.join();
+    const data = this.classTable!.image.data!;
+    if (key !== this.hidden) {
+      this.hidden = key;
+      for (let c = 0; c < 256; c++) data[c * 4 + 3] = hidden.includes(c) ? 0 : 255;
+      this.classTable!.needsUpdate = true;
+    }
+    return this.codes.filter((c) => data[c * 4 + 3]);
   }
 
   /** Over the frame just drawn: `depth` is the scene's depth as a texture where the frame was
@@ -656,14 +765,17 @@ export class LidarPoints {
   dispose() {
     for (const geometry of this.geometries) geometry.dispose();
     this.material.dispose();
+    this.classTable?.dispose();
   }
 }
 
-/** Reads, places and tiles LAS files off the main thread; `progress` hears each step. */
+/** Reads, places and tiles LAS files off the main thread, with their class sidecars if any
+ * (`classes`, one a file); `progress` hears each step. */
 export function loadLidar(
   files: readonly File[],
   city: City,
   progress: (text: string) => void,
+  classes?: Pick<LidarRequest, 'classes' | 'table'>,
 ): Promise<LidarCloud> {
   const frame = cityFrame(city);
   const worker = new Worker(new URL('./lidar-worker.ts', import.meta.url), { type: 'module' });
@@ -682,6 +794,7 @@ export function loadLidar(
       files,
       geo: { origin: city.geo!.origin, scale: city.geo!.scale },
       frame,
+      ...classes,
     } satisfies LidarRequest);
   });
 }
@@ -690,6 +803,9 @@ export interface LidarRequest {
   files: readonly File[];
   geo: GeoReference;
   frame: Bounds;
+  /** TASK-591: each survey's sidecar (its `.bin` and parsed `.json`), and their table; or none. */
+  classes?: { points: File; sidecar: Sidecar }[];
+  table?: ClassEntry[];
 }
 export type LidarMessage =
   | { kind: 'progress'; text: string }

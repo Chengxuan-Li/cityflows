@@ -5,7 +5,6 @@ import type { Vec2 } from '../../src/geo/vec2';
 import { applyLidar } from '../../src/importers/lidar/apply';
 import {
   Class,
-  classify,
   classifySettings,
   gridAt,
   type Cloud,
@@ -25,6 +24,7 @@ import {
 import { groundGrid, insetBox, terrainInset } from '../../src/importers/lidar/ground';
 import { placeScores, type PlaceInput } from './place';
 import { canopyScores, closeCanopy } from './canopy';
+import { classifyTiled } from './classify-tiled';
 import { findCrowns, treeSettings, type Crown } from '../../src/importers/lidar/trees';
 import type { TerrainInset } from '../../src/schema';
 import { openProject } from '../../src/project/open';
@@ -59,8 +59,6 @@ const projectFile = 'lidar-data/ithaca/ithaca.cityflows.json';
 const extract = 'lidar-data/ithaca/ithaca-city.osm';
 const referenceFile =
   process.env.CITYFLOWS_REFERENCE ?? '../Gheospatial/Examples/IthacaFootprintData.geojson';
-const TILE_M = 320,
-  MARGIN_M = 108;
 // Settings for tuning on the development areas: CITYFLOWS_LIDAR='{"roof":{"planeCost":0.004}}'.
 const tuning = JSON.parse(process.env.CITYFLOWS_LIDAR ?? '{}') as {
   classify?: Partial<typeof classifySettings>;
@@ -457,7 +455,7 @@ function runArea(area: Area) {
   const owns = (p: Vec2) => pointInPolygon(p, ring);
   sampleMemory();
   const t1 = performance.now();
-  const [{ classes, ourGround, terrain }] = classifyTiled(cloud) as [
+  const [{ classes, ourGround, terrain }] = classifyTiled(cloud, masks, settings.classify) as [
     { classes: Uint8Array; ourGround: Uint8Array; terrain: Grid },
   ];
   sampleMemory();

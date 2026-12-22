@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test, type Page } from '@playwright/test';
 import { defaultScenario } from '../../src/fixtures/scenarios';
+import { asprsTable, sidecarOf } from '../../src/importers/lidar/sidecar';
 import { lonLatToUtm } from '../../src/importers/lidar/utm';
 import { importOsm } from '../../src/importers/osm';
 import { lasFile, type LasPoint } from '../render3d/las-file';
@@ -67,6 +68,25 @@ const manifest = {
   las: ['lidar-data/serve/t589.las'],
   views: { middle: { centre: { x: 10, y: -20 }, zoom: 4, pitch: 50, bearing: 30 } },
 };
+
+/** TASK-591: the survey's class sidecar: ground, then building, then a roof code of our own
+ * (cyan), the 10 points outside the city ground. */
+function sidecar() {
+  const classes = Uint8Array.from({ length: 2010 }, (_, i) =>
+    i < 1500 || i >= 2000 ? 2 : i < 1800 ? 6 : 64,
+  );
+  const table = [
+    ...asprsTable,
+    { code: 64, key: 'roof', name: 'Building roof', colour: '#00e5ff', parent: 6 },
+  ];
+  const json = sidecarOf(
+    't589.las',
+    classes,
+    { classifier: 'T591', version: '1', sources: '-' },
+    table,
+  );
+  return { bin: classes, json: JSON.stringify(json) };
+}
 
 async function serve(page: Page, files: Record<string, string | Uint8Array>) {
   await page.unrouteAll();
@@ -136,4 +156,94 @@ test('T589 LiDAR link: a missing manifest or survey is named', async ({ page }) 
     'data-frames',
     /[1-9]/,
   );
+});
+
+test('T591 LiDAR link: our classes colour the points, counted in the legend, each one hidden by its box', async ({
+  page,
+}) => {
+  test.setTimeout(120_000);
+  const errors = pageErrors(page);
+  const { bin, json } = sidecar();
+  await serve(page, {
+    'lidar-data/view.json': JSON.stringify({
+      ...manifest,
+      classes: ['lidar-data/classes/t589.classes.json'],
+    }),
+    [manifest.project]: project(),
+    [manifest.las[0]!]: survey(),
+    'lidar-data/classes/t589.classes.json': json,
+    'lidar-data/classes/t589.classes.bin': bin,
+  });
+  // No area: the camera the points aim shows them all.
+  await page.goto('/?city=lidar&debug');
+
+  const view = page.getByLabel('3D city view', { exact: true });
+  const drawn = async () =>
+    (
+      JSON.parse((await view.getAttribute('data-debug-lidar')) ?? 'null') as {
+        drawn: number;
+      } | null
+    )?.drawn;
+  await expect.poll(drawn, { timeout: 60_000 }).toBe(2000);
+  const debug = page.getByRole('region', { name: 'Debug views' });
+  await expect(debug.getByLabel('Point colour')).toHaveValue('ours');
+  // One box a class present in the city, with its points there (the 10 outside are not counted).
+  const box = (name: string) => debug.getByRole('checkbox', { name, exact: true });
+  for (const name of ['Ground 1,500', 'Building 300', 'Building roof 200'])
+    await expect(box(name)).toBeChecked();
+  await expect(debug.getByRole('group', { name: 'LiDAR' }).getByRole('checkbox')).toHaveCount(4);
+  // Settled on the drawn ground, all drawn: the roof's cyan is on screen.
+  await expect
+    .poll(
+      async () =>
+        (JSON.parse((await view.getAttribute('data-debug-lidar'))!) as { ground: string }).ground,
+      {
+        timeout: 60_000,
+      },
+    )
+    .toBe('drawn');
+  await expect.poll(drawn).toBe(2000);
+  const cyan = async () => {
+    const png = (await view.screenshot()).toString('base64');
+    return page.evaluate(async (src) => {
+      const image = new Image();
+      image.src = `data:image/png;base64,${src}`;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      [canvas.width, canvas.height] = [image.width, image.height];
+      const context = canvas.getContext('2d')!;
+      context.drawImage(image, 0, 0);
+      const data = context.getImageData(0, 0, canvas.width, canvas.height).data;
+      let n = 0;
+      // Left of the Develop panel, whose legend shows the cyan too.
+      for (let i = 0; i < data.length; i += 4)
+        if (
+          (i / 4) % canvas.width < canvas.width * 0.6 &&
+          data[i]! < 16 &&
+          Math.abs(data[i + 1]! - 0xe5) < 16 &&
+          data[i + 2]! > 0xef
+        )
+          n++;
+      return n;
+    }, png);
+  };
+  await expect.poll(cyan).toBeGreaterThan(20);
+
+  await box('Building roof 200').uncheck();
+  await expect.poll(drawn).toBe(1800);
+  await expect.poll(cyan).toBe(0);
+  await box('Ground 1,500').uncheck();
+  await expect.poll(drawn).toBe(300);
+  await box('Building roof 200').check();
+  await expect.poll(drawn).toBe(500);
+  await expect.poll(cyan).toBeGreaterThan(20);
+  expect(
+    JSON.parse((await page.evaluate(() => localStorage.getItem('cityflows.debug')))!).lidar.hidden,
+  ).toEqual([2]);
+  // The survey's own classes are still there to colour by.
+  await debug.getByLabel('Point colour').selectOption('class');
+  await expect(
+    debug.getByLabel('Point colour').getByRole('option', { name: 'Survey class' }),
+  ).toBeAttached();
+  expect(errors).toEqual([]);
 });

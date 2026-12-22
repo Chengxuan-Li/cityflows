@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  classPoints,
   manifestPath,
   needsManifest,
   parseManifest,
@@ -71,5 +72,21 @@ describe('T589 LiDAR link', () => {
         JSON.stringify({ ...manifest, views: { downtown: { centre: { x: 1 }, zoom: 9 } } }),
       ),
     ).toThrow('view "downtown" needs centre {x, y}, zoom > 0, pitch and bearing');
+  });
+
+  it('TASK-591: takes the surveys’ class sidecars the manifest names, not for the link’s own', () => {
+    const classes = [
+      'lidar-data/classes/artsquad.classes.json',
+      'lidar-data/classes/bellesherman.classes.json',
+    ];
+    const parsed = parseManifest(JSON.stringify({ ...manifest, classes }));
+    expect(resolveLink({}, parsed).classes).toEqual(classes);
+    expect(classPoints(classes[0]!)).toBe('lidar-data/classes/artsquad.classes.bin');
+    expect(resolveLink({ las: ['b.las'] }, parsed).classes).toBeUndefined();
+    expect(resolveLink({}, parseManifest(JSON.stringify(manifest))).classes).toBeUndefined();
+    for (const wrong of [classes.slice(1), ['a.classes.bin', 'b.classes.bin'], 'a.classes.json'])
+      expect(() => parseManifest(JSON.stringify({ ...manifest, classes: wrong }))).toThrow(
+        '"classes" must list a .classes.json for each survey of "las", in its order',
+      );
   });
 });

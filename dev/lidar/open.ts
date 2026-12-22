@@ -1,6 +1,13 @@
 import { openLidar, useDebug, useLidar } from '../../src/ui/lighting-store';
 import { useAppStore } from '../../src/ui/store';
-import { manifestPath, needsManifest, parseManifest, readLink, resolveLink } from './link';
+import {
+  classPoints,
+  manifestPath,
+  needsManifest,
+  parseManifest,
+  readLink,
+  resolveLink,
+} from './link';
 import type { LidarCamera } from './link';
 
 // TASK-589: `/?city=lidar&debug` in dev and test builds (src/main.tsx): the project and surveys the
@@ -22,17 +29,24 @@ async function fetchFile(path: string, signal?: AbortSignal): Promise<File | nul
 const missing = (path: string) =>
   `${path} is not on the dev server (a path relative to the worktree, as in ${manifestPath})`;
 
-/** The surveys one after the other, the progress in the LiDAR group. */
-async function fetchSurveys(paths: readonly string[], signal: AbortSignal) {
+/** The surveys one after the other, each with its class files if the manifest names them
+ * (TASK-591), the progress in the LiDAR group. */
+async function fetchSurveys(
+  paths: readonly string[],
+  classes: readonly string[] | undefined,
+  signal: AbortSignal,
+) {
   const files: File[] = [];
   for (const [i, path] of paths.entries()) {
     useLidar.setState({
       loading: `Fetching file ${i + 1} of ${paths.length}: ${path.split('/').at(-1)}`,
       error: null,
     });
-    const file = await fetchFile(path, signal);
-    if (!file) throw new Error(missing(path));
-    files.push(file);
+    for (const each of classes ? [path, classes[i]!, classPoints(classes[i]!)] : [path]) {
+      const file = await fetchFile(each, signal);
+      if (!file) throw new Error(missing(each));
+      files.push(file);
+    }
   }
   return files;
 }
@@ -88,7 +102,7 @@ export async function openLidarLink(search: string) {
   }
 
   const abort = new AbortController();
-  const surveys = fetchSurveys(target.las, abort.signal);
+  const surveys = fetchSurveys(target.las, target.classes, abort.signal);
   // Read once the city is in the store, while it opens and its 3D view builds (TASK-588).
   const city = new Promise<void>((resolve) => {
     if (useAppStore.getState().session) return resolve();
@@ -122,7 +136,8 @@ export async function openLidarLink(search: string) {
   }
 
   // The 3D view, the Develop panel (its Debug section opens with `?debug`) and the points on,
-  // coloured by height above ground, for this visit: the stored debug settings stay as they were.
+  // coloured by height above ground (by our classes once a survey's come, TASK-591), for this
+  // visit: the stored debug settings stay as they were.
   useAppStore.setState({ viewMode: '3d', panel: 'develop' });
   const { debug } = useDebug.getState();
   useDebug.setState({
