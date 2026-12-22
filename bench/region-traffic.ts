@@ -127,7 +127,10 @@ function createPool(n: number, net: RoadNet) {
       new Worker(new URL(import.meta.url), {
         workerData: { net: sharedNet, weightS },
         // The heap limit is the coordinator's; a worker holds its search's arrays alone.
-        execArgv: process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')),
+        // (Nor its young generation's size: a worker refuses --max-semi-space-size.)
+        execArgv: process.execArgv.filter(
+          (a) => !a.startsWith('--max-old-space-size') && !a.startsWith('--max-semi-space-size'),
+        ),
       }),
   );
   function run<T extends ToWorker>(jobs: T[], take: (m: FromWorker) => void) {
