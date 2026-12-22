@@ -87,6 +87,8 @@ export interface TiledStats {
   mode: ViewMode;
   view3d: View3dStats | null;
   error: string | null;
+  /** Whether the tiles carry traffic (null until known). */
+  traffic: boolean | null;
 }
 
 export function createTiledView(
@@ -99,7 +101,6 @@ export function createTiledView(
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const send = (message: ToWorker) => worker.postMessage(message);
-  send({ type: 'init', base, atS });
 
   let manifest: Manifest | null = null;
   let grid: Grid | null = null;
@@ -169,9 +170,21 @@ export function createTiledView(
   const sourceReady = openSource(base);
   const fetchBytes = async (path: string) => (await sourceReady).bytes(path);
 
+  // A release without traffic (a preview, a region's geometry alone) opens with the view free:
+  // no traffic worker, the 2D view over the frame's origin.
+  let traffic: boolean | null = null;
   void sourceReady
-    .then((source) => source.json<Manifest>('manifest.json'))
+    .then((source) => {
+      traffic = source.traffic;
+      if (!traffic) {
+        frame({ minX: -4000, minY: -4000, maxX: 4000, maxY: 4000 }, 1);
+        return null;
+      }
+      send({ type: 'init', base, atS });
+      return source.json<Manifest>('manifest.json');
+    })
     .then((m) => {
+      if (traffic === false) return;
       if (!m) throw new Error('manifest.json: none');
       manifest = m;
       grid = { origin: m.origin, tileM: m.tileM, cols: m.grid.cols, rows: m.grid.rows };
@@ -734,6 +747,7 @@ export function createTiledView(
         mode,
         view3d: v3,
         error: error ?? view3d?.error() ?? null,
+        traffic,
       };
     },
     requestOrder: () => ({ map: mapLoader.requestOrder(), cells: cellLoader.requestOrder() }),

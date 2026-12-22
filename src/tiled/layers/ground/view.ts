@@ -202,4 +202,10 @@ function nearGroundView(): LayerViewModule {
 }
 
 /** Tiled region, phase D: the ground layers' views (the tiled 3D view draws them). */
-export const views: LayerViewModule[] = [groundView(), placesView(), nearGroundView()];
+// The place tints only when shown: hidden, their tiles (as large as the ground's on terrain) would
+// be loaded for nothing.
+export const views: LayerViewModule[] = [
+  groundView(),
+  ...(PLACES_SHOWN ? [placesView()] : []),
+  nearGroundView(),
+];

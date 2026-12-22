@@ -56,6 +56,7 @@ import { createLook, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import {
   carMatrix,
+  distanceToSquare,
   farCovered,
   placeCars,
   quantiles,
@@ -128,6 +129,12 @@ const NEAR_RADIUS_M = 2000;
 const NEAR_DISTANCE_M = 5000;
 const FAR_REACH_M = 12_000;
 const BUDGET_BYTES = 150e6;
+/** Large regions: what each class of tiles may want at once, by the bytes their manifests give
+ * (about what they decode to), nearest the target first: the near tiles and near layers, the
+ * ground-grid layers, the far tiles and far layers. Lübeck's poses want under these (its old town
+ * about 360 MB in all); on terrain a z14 ground tile decodes to some 13 MB, so the detailed ground
+ * reaches a few kilometres and the coarse levels' ground fills beyond (coarse-view.ts). */
+const WANT_BYTES = { near: 300e6, ground: 160e6, far: 160e6 };
 const UPLOAD_BYTES = 6e6;
 const IN_FLIGHT = 4;
 const CAMERA = 0x1f4e9c;
@@ -169,7 +176,7 @@ export interface View3dStats {
    * it (one synchronous piece), ms. */
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
   /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
-  layers: Record<string, { shown: number; kept: number; gzMB: number }>;
+  layers: Record<string, { shown: number; kept: number; gzMB: number; geometryMB: number }>;
   /** Large regions: a release's packs (all zero for a place's folder). */
   packs: ReturnType<TileSource['stats']> | null;
   /** Large regions: the coarse tiles shown by zoom, kept, their geometry and the L2 tiles that give
@@ -360,6 +367,18 @@ export function createView3d(
   const pierMaterial = new MeshLambertMaterial({ color: 0x95a29c });
 
   let manifest: Manifest3d | null = null;
+  /** Each tile's square by its key, and the bytes its manifest gives (`raw`: about what it
+   * decodes to), for the budgets of `want`. */
+  let nearSquareOf = new Map<string, TileSquare>(),
+    farSquareOf = new Map<string, TileSquare>();
+  const layerSquareOf = new Map<string, TileSquare>();
+  const rawOf = (key: string): number => {
+    if (key.startsWith('n:')) return manifest?.near[key.slice(2)]?.raw ?? 0;
+    if (key.startsWith('f:')) return manifest?.far[key.slice(2)]?.raw ?? 0;
+    const at = key.indexOf(':', 2);
+    const m = layers.get(key.slice(2, at))?.manifest;
+    return m?.tiles[key.slice(at + 1)]?.raw ?? 0;
+  };
   let nearSquares: TileSquare[] = [];
   let farSquares: TileSquare[] = [];
   const boxOf = new Map<string, Box3>();
@@ -380,6 +399,8 @@ export function createView3d(
     };
     nearSquares = Object.keys(m.near).map((k) => square('n:', k, m.tileM, '_'));
     farSquares = Object.keys(m.far).map((k) => square('f:', k, m.farM, '-'));
+    nearSquareOf = new Map(nearSquares.map((s) => [s.key, s]));
+    farSquareOf = new Map(farSquares.map((s) => [s.key, s]));
     for (const [prefix, entries] of [
       ['n:', m.near],
       ['f:', m.far],
@@ -494,6 +515,7 @@ export function createView3d(
         minZ = m.origin.z + r * m.tileM;
       return { key: prefix + key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
     });
+    for (const s of state.squares) layerSquareOf.set(s.key, s);
     for (const [key, entry] of Object.entries(m.tiles))
       if (entry.box && !boxOf.has(prefix + key))
         boxOf.set(
@@ -785,6 +807,7 @@ export function createView3d(
     };
   }
   let viewSet = false;
+  let pendingView: [Vec2, number, number, number] | null = null;
 
   /** The owner's camera behind and above the demo camera, looking where it looks: its target where
    * the demo camera's axis meets the ground (at most 500 m ahead), eased there each frame. */
@@ -896,6 +919,42 @@ export function createView3d(
         for (const key of tilesByPriority(state.squares.filter(detailIn), target, reach, inView))
           layerGround.push([key, inView(key)]);
     }
+    // Within each class's budget, nearest first.
+    const squareOf = (key: string) =>
+      key.startsWith('n:')
+        ? nearSquareOf.get(key)
+        : key.startsWith('f:')
+          ? farSquareOf.get(key)
+          : layerSquareOf.get(key);
+    const budget = (keys: string[], bytes: number) => {
+      const ranked = keys
+        .map((key) => {
+          const s = squareOf(key);
+          return { key, d: s ? distanceToSquare(s, target.x, target.z) : Infinity };
+        })
+        .sort((a, b) => a.d - b.d);
+      const kept = new Set<string>();
+      let sum = 0;
+      for (const { key } of ranked) {
+        sum += rawOf(key);
+        if (sum > bytes) break;
+        kept.add(key);
+      }
+      return kept;
+    };
+    const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
+    const keptGround = budget(
+      layerGround.map(([k]) => k),
+      WANT_BYTES.ground,
+    );
+    const keptFar = budget([...farKeys, ...layerFar.map(([k]) => k)], WANT_BYTES.far);
+    const keep = (k: string) => keptNear.has(k) || keptGround.has(k) || keptFar.has(k);
+    near.splice(0, near.length, ...near.filter(keep));
+    farKeys.splice(0, farKeys.length, ...farKeys.filter(keep));
+    wantedNear = new Set(near.map((k) => k.slice(2)));
+    wantedFar = new Set(farKeys);
+    for (const list of [layerNear, layerGround, layerFar])
+      list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
     const seen = (keys: string[], yes: boolean) => keys.filter((k) => inView(k) === yes);
@@ -1119,6 +1178,11 @@ export function createView3d(
         camera.updateProjectionMatrix();
       }
       // Over the old town until told otherwise (or following the demo camera).
+      // A view asked for before the canvas had a size (its distance comes from the height).
+      if (pendingView) {
+        setView(...pendingView);
+        pendingView = null;
+      }
       if (!viewSet) setView({ x: -950, y: 35 }, 0.6, 50, 30);
       const bounds = input.demo?.followBounds();
       const pose = input.demo?.pose();
@@ -1142,7 +1206,13 @@ export function createView3d(
       ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
       // A release's packs within the far tiles' reach (and a near tile's more); with coarse
       // levels, within the detailed and the coarse levels' reach of the camera.
-      coarse.frame(camera.position);
+      coarse.frame(camera.position, (x, z) => {
+        // Whether the detailed ground's tile at (x, z) shows.
+        const m = layers.get('ground')?.manifest;
+        if (!m) return false;
+        const key = `L:ground:${Math.floor((x - m.origin.x) / m.tileM)}-${Math.floor((z - m.origin.z) / m.tileM)}`;
+        return !!inScene.get(key)?.meshes.some((o) => o.visible);
+      });
       if (coarse.active) {
         const r = coarse.reach();
         controls.maxDistance = 200_000;
@@ -1185,6 +1255,13 @@ export function createView3d(
     },
     setView(centre: Vec2, zoom: number, pitch = 55, bearing = 0) {
       followed = false;
+      // Not laid out yet (the 3D view made while hidden): a camera a few metres off the ground,
+      // which wanted every tile in reach; set once the canvas has its height.
+      if (!canvas.clientHeight) {
+        pendingView = [centre, zoom, pitch, bearing];
+        viewSet = true;
+        return;
+      }
       setView(centre, zoom, pitch, bearing);
     },
     getView,
@@ -1192,12 +1269,13 @@ export function createView3d(
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
       const byLayer: View3dStats['layers'] = {};
       for (const [name, state] of layers)
-        if (state.manifest) byLayer[name] = { shown: 0, kept: 0, gzMB: 0 };
+        if (state.manifest) byLayer[name] = { shown: 0, kept: 0, gzMB: 0, geometryMB: 0 };
       for (const [, { value }] of loader.entries()) {
         if (value.layer) {
           const l = byLayer[value.layer]!;
           l.kept++;
           l.gzMB += value.gz / 1e6;
+          l.geometryMB += value.bytes / 1e6;
           continue;
         }
         const k = value.far ? kinds.far : kinds.near;
@@ -1206,7 +1284,10 @@ export function createView3d(
       }
       for (const tile of inScene.values())
         if (tile.layer && tile.meshes[0]?.visible) byLayer[tile.layer]!.shown++;
-      for (const l of Object.values(byLayer)) l.gzMB = Math.round(l.gzMB * 100) / 100;
+      for (const l of Object.values(byLayer)) {
+        l.gzMB = Math.round(l.gzMB * 100) / 100;
+        l.geometryMB = Math.round(l.geometryMB * 10) / 10;
+      }
       for (const tile of inScene.values())
         if (tile.far && !tile.layer && tile.meshes[0]?.visible) kinds.far.shown++;
       kinds.near.shown = shown.size;
@@ -1230,7 +1311,7 @@ export function createView3d(
         inFlight: s.inFlight,
         evicted,
         geometryMB: round(s.bytes / 1e6),
-        budgetMB: BUDGET_BYTES / 1e6,
+        budgetMB: (WANT_BYTES.near + WANT_BYTES.ground + WANT_BYTES.far) / 1e6,
         triangles,
         calls,
         frameMs: { median: round(t.median), p95: round(t.p95), frames: frameTimes.length },
