@@ -25,7 +25,7 @@ export const COARSE_LEVELS: Record<
   { areaM2: number; heightM: number; roads: string[]; simplifyM: number; widthScale: number }
 > = {
   12: {
-    areaM2: 150,
+    areaM2: 60,
     heightM: 20,
     roads: ['motorway', 'trunk', 'primary', 'secondary'],
     simplifyM: 8,
