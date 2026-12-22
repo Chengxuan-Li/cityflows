@@ -734,6 +734,37 @@ near tiles' 2 km reach covers less with smaller squares), frames 39 to 56 ms aga
 the poses settle in 28 to 82 s against 14 to 34 s (more and smaller requests, four in flight).
 The page on a folder host asks for `current.json` first, so its console shows that 404.
 
-**Left open.** The near reach, requests in flight and the budget are as tuned for 500 m tiles.
-The map tiles of the traffic stay on the place's 2 km grid. The coarser levels (L2 to L4) are
-not built. Labels grow 23 % (each tile places its own).
+**Follow-up (2026-12-22): near blocks, coarse levels, traffic.** The z16 tiles were slower to
+draw and to settle than phase D, so the near content is built and shipped in z15 blocks (two by
+two z16 tiles, 721 m here); the coarse levels L2 to L4 were added for views from high up
+(large-regions plan, Stage 1); the traffic was built again on today's code, its map tiles on the
+global grid's z14 tiles. Measured on the GPU with vsync off (frames over 5 s after the tiles
+settled), phase D's page and build against this branch's page and release:
+
+| Pose | Phase D: settled, frame median / p95 | z15 blocks: settled, frame median / p95 |
+|---|---|---|
+| Marienkirche, street | 32.9 s, 37.1 / 54.6 ms | 16.7 s, 28.5 / 46.4 ms |
+| Old town | 6.0 s, 48.0 / 63.6 ms | 2.7 s, 32.5 / 48.9 ms |
+| Harbour | 28.9 s, 38.5 / 53.4 ms | 13.6 s, 27.9 / 42.6 ms |
+| Airport | 26.4 s, 27.7 / 42.3 ms | 12.6 s, 21.4 / 35.1 ms |
+| Region, 26 km | 14.2 s, 24.6 / 32.3 ms | 2.6 s, 10.1 / 12.9 ms (the L2 stand-ins) |
+
+Draw calls fall by 6 to 24 % at the low poses (39 near blocks against 64 tiles at the old town);
+more far tiles show (230 against 123: the detailed levels now reach where the coarse quad tree
+gives way, within 2.5 L2 sides of the camera), and still the frames are faster. Sizes: 356 MB of
+tiles in the packs (377 MB on z16 tiles, 362 MB in phase D), 25 L2 coarse tiles 1.7 MB, the
+join's L3 and L4 0.05 MB. Pictures in `...\pictures\stage1-foundations\z15\`: `phaseD-*`,
+`z15b-*` (the five poses), and the coarse levels from 10, 25, 70 and 150 km (`final-coarse-high-*`)
+against the detailed levels drawn everywhere (`&coarse=off`, `detailed-high-*`): at 10 km the two
+are the same but beyond the L2 tiles that give way, which show the raster's land cover, the
+building boxes and the major roads, a stand-in; from 25 km on, the detailed levels draw 6 M
+triangles in 27 ms, the coarse 0.9 to 2.9 M in 10 to 16 ms.
+
+The rebuilt traffic (41,681 trips) is the new reference: hash 1613211518 at 08:05, 9,204 on the
+road and 13,856 done, the same in both pages of `bench/tiled-identity.ts` (2D, and 3D wandering)
+and in node, with the map tiles on z14 (230 tiles).
+
+**Left open.** The coarse ground is a 64-cell raster in flat colours shaded to meet the detailed
+ground, not its textures; L3 and L4 keep few buildings. Labels grow 23 % (each tile places its
+own). The Lübeck release's builder label (eb2a9f79) predates the coarse colour fix it was built
+with.

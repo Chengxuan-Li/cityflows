@@ -14,7 +14,9 @@ import { builderVersion, optionsOf } from './tiles-pool';
 // Usage:
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-units.ts \
 //     --projects <dir of units> --out <dir> [--root <dir>] [--place a2] [--parallel 6]
-//     [--worker-gb 30] [--osm-date 2026-12-15] [--only z11-1077-692,...]
+//     [--worker-gb 30] [--workers <per unit>] [--osm-date 2026-12-15] [--only z11-1077-692,...]
+// --worker-gb: the memory a unit's process (or each of its workers) is counted at; --workers: a
+// pool for each unit's steps (its parent opens the unit too while the unit's facts are not cached).
 
 const node = process.execPath;
 
@@ -68,6 +70,7 @@ async function main() {
     })
     .sort((a, b) => b.size - a.size);
   mkdirSync(root, { recursive: true });
+  const perUnit = Number(option('workers') ?? 0);
   const heap = `--max-old-space-size=${Math.round(workerGB * 1024 * 1.2)}`;
   const common = (unit: (typeof units)[number]) => [
     '--project',
@@ -81,6 +84,8 @@ async function main() {
     out,
     '--builder',
     version,
+    // A unit's tiles on a pool of its own (each worker opens the unit) where --workers is given.
+    ...(perUnit ? ['--workers', String(perUnit), '--worker-gb', String(workerGB)] : []),
   ];
   const script = (name: string) => [
     heap,
@@ -97,7 +102,8 @@ async function main() {
     for (;;) {
       const unit = units[next++];
       if (!unit) return;
-      while (freemem() / 2 ** 30 < 24 + workerGB) await new Promise((r) => setTimeout(r, 10_000));
+      while (freemem() / 2 ** 30 < 24 + workerGB * Math.max(1, perUnit))
+        await new Promise((r) => setTimeout(r, 10_000));
       try {
         await run([...script('tiles-build-3d.ts'), ...common(unit)], `${unit.name} 3d`);
         await run([...script('tiles-build-layers.ts'), ...common(unit)], `${unit.name} layers`);
