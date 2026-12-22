@@ -14,7 +14,7 @@ import {
 } from '../../bench/bundled-cities';
 import type { Manifest } from '../../src/project/manifest';
 import { bundledRegionFocus, bundledRegionWindows, windowFor } from '../../src/project/windows';
-import { realPlaces } from '../../src/ui/bundled-projects';
+import { previewPlaces, realPlaces } from '../../src/ui/bundled-projects';
 import { expectShowcaseGate, showcaseMorning } from '../showcase-gate';
 import { limit } from '../timeouts';
 
@@ -27,9 +27,11 @@ const manifest = (json: string) => {
 };
 
 test('the panel lists every bundled real place not held out of it, and each has a build', () => {
-  expect(realPlaces.map((place) => place.id).sort()).toEqual(
+  // TASK-523: the preview build's panel lists the Lübeck region after the real places, where its
+  // local fixtures are present.
+  expect([...realPlaces, ...previewPlaces].map((place) => place.id).sort()).toEqual(
     Object.keys(realPlaceBuilds)
-      .filter((id) => !(id in heldOutOfPanel))
+      .filter((id) => !(id in heldOutOfPanel) && localPlace(id))
       .sort(),
   );
 });
