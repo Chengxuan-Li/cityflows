@@ -848,6 +848,10 @@ tests pass; typecheck and lint clean.
   Checked on the gallery's Eltville, Höchst-Griesheim and FRA (every layer of step 3): the tiles
   of z10 shards, of z11 shards (`--split-over 0`, 8 shards at Eltville and FRA) pooled on 6
   workers and of z11 shards in one process are the same bytes (173, 129 and 139 cache entries).
+  Releases of Eltville and FRA on z11 shards (`bench/tiles-pack.ts`, no traffic) drawn on the
+  GPU: the Rhine, its banks and fields go on across Eltville's shard edge at x = -1,721, and the
+  forest, the ground and a railway in a cutting across FRA's at x = 1,521; the SkyLine from the
+  release as before (`shard-*` in the pictures' folder).
 
 **Pictures** (not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-tile-ground\`): the
 gallery's Niedernhausen, Höchst-Griesheim and FRA projects (OSM 2026-12-15, Hesse DGM1 at 10 m),
