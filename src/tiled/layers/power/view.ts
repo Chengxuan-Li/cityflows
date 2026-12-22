@@ -144,7 +144,8 @@ export const powerView: LayerViewModule = {
           yards = buildYards(boxes);
           if (yards) root.add(yards.group);
         }
-        const size = 2000;
+        // Its square: the layer's tile side (2 km on a place's grid, z14 on the global one).
+        const size = tile.tileM ?? 2000;
         const box = new Box3(
           new Vector3(origin.x, -Infinity, origin.z),
           new Vector3(origin.x + size, Infinity, origin.z + size),

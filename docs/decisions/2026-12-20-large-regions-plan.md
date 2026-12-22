@@ -434,9 +434,19 @@ The four layers' tiles are 0.27 MB gz for the box (instances, not meshes). On th
 Staudinger sample (3.6 by 3.1 km, full build, headless Chromium, renderer counts with shadow
 passes) the layers add 194 k triangles and 57 draw calls at 500 m, 26 k and 58 at 7 km.
 
-Not done here: per-shard building (the power layout and the structures' roofs are made over the
-whole place in `prepare`; Stage 1's shards need a margin of a span, about 500 m, for lines that
-cross a seam); water bodies, whose tiles are cut geometry of their own with no shape to share.
+**On the global grid** (after Stage 1): the four layers take their tile square from the build
+context (z14, about 1,442 m at Lübeck, 1,569 m at Frankfurt) and the power view its tile's side
+from the manifest. Power and structures prepare each shard from the features near it alone
+(`prepareArea`): power lines whose box comes within 1 km of the shard's square, whole (a support
+or wire the shard owns depends on the lines through the supports at its spans' ends, each within
+half a span; spans rarely reach 2 km), structures and buildings within 200 m (a mast stands on the
+roof that holds it). A test builds by shard on z14-sized tiles with a shard edge through the
+Karben substation and gets the whole place's bytes; with no margin it fails. The 24 km Hanau box
+on 4 shards gives exactly the app's 742 supports, 10,464 wires, 7,570 yard boxes, 283 structures,
+58 boulders and 9 turbines; 8 workers and one process write the same bytes (1,300 cache files).
+Landforms and turbines need no shard work (each object is its own).
+
+Not done here: water bodies, whose tiles are cut geometry of their own with no shape to share.
 
 ## Stage 3: the pilot's geometry
 

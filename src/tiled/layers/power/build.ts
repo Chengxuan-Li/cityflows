@@ -7,15 +7,17 @@ import {
 import { supportMatrix } from '../../../render3d/power';
 import type { SupportModel } from '../../../render3d/power-towers';
 import { wireArrays } from '../../../render3d/power-wires';
+import { featuresNear, groundSquare, owns } from '../area';
 import { packMatrix } from '../levels';
 import { POWER, YARD_PARTS, type PowerExtra, type PowerTemplate } from './tile';
 import type { LayerBuildContext, LayerBuilder, LayerTileContent } from '../types';
 
 /**
  * Tiled region, step 3: the power lines (render3d/power.ts `buildPower`, every style) as the
- * `power` layer on the ground grid (2 km tiles, loaded out to the horizon): the place's layout
- * (render/power-layout.ts `powerLayout`, `yardLayout`) made once, each support, wire and yard box
- * in the one tile that owns it:
+ * `power` layer on the ground grid (2 km tiles, z14 on the global grid; loaded out to the
+ * horizon): the layout (render/power-layout.ts `powerLayout`, `yardLayout`) made once for the
+ * place, or on the global grid once a shard from the lines near it (`prepareArea`), each support,
+ * wire and yard box in the one tile that owns it:
  *
  * - supports by their foot, one instance set a model (`s<k>`, `extra.templates[k]`: the model's
  *   key and its parameters, those of the place's first support of that key, as `buildPower`
@@ -35,7 +37,15 @@ interface Place {
   models: Map<string, SupportModel>;
 }
 
+/** The place's (or on the global grid the shard's) layout, as last prepared. */
 const places = new WeakMap<LayerBuildContext, Place>();
+
+/**
+ * How far round a shard's square its build reads the lines: a support or wire it owns depends on
+ * the lines through the supports at its spans' ends, each within half a span of the square, and a
+ * span rarely reaches 2 km (a wide river's crossing).
+ */
+export const AREA_MARGIN_M = 1000;
 
 const modelOf = (s: SupportModel): SupportModel => ({
   kind: s.kind,
@@ -48,32 +58,28 @@ const modelOf = (s: SupportModel): SupportModel => ({
   ...(s.beamM !== undefined && { beamM: s.beamM }),
 });
 
-function placeOf(ctx: LayerBuildContext): Place {
-  let place = places.get(ctx);
-  if (!place) {
-    const features = ctx.source.context?.features ?? [];
-    const groundAt = (x: number, y: number) => ctx.heights.terrain.groundAt(x, y);
-    const layout = powerLayout(features, groundAt);
-    const models = new Map<string, SupportModel>();
-    for (const s of layout.supports)
-      if (!models.has(s.template)) models.set(s.template, modelOf(s));
-    place = { layout, yards: yardLayout(features, groundAt), models };
-    places.set(ctx, place);
-  }
-  return place;
+function placeOf(ctx: LayerBuildContext, features = ctx.source.context?.features ?? []): Place {
+  const groundAt = (x: number, y: number) => ctx.heights.terrain.groundAt(x, y);
+  const layout = powerLayout(features, groundAt);
+  const models = new Map<string, SupportModel>();
+  for (const s of layout.supports) if (!models.has(s.template)) models.set(s.template, modelOf(s));
+  return { layout, yards: yardLayout(features, groundAt), models };
 }
 
 /** Ground tile (c, r)'s power lines, or null. */
 export function powerTile(ctx: LayerBuildContext, c: number, r: number): LayerTileContent | null {
-  const { layout, yards, models } = placeOf(ctx);
-  const x0 = ctx.origin.x + c * ctx.farM,
-    y0 = ctx.origin.y + r * ctx.farM;
-  const owns = (x: number, y: number) =>
-    x >= x0 && x < x0 + ctx.farM && y >= y0 && y < y0 + ctx.farM;
+  let place = places.get(ctx);
+  if (!place) places.set(ctx, (place = placeOf(ctx)));
+  const { layout, yards, models } = place;
+  const square = groundSquare(ctx, c, r);
+  const x0 = square.minX,
+    y0 = square.minY;
   const origin = { x: x0, z: y0 };
-  const supports = layout.supports.filter((s) => owns(s.pos.x, s.pos.y));
-  const wires = layout.wires.filter((w) => owns((w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2));
-  const boxes = yards.filter((b) => owns(b.small?.x ?? b.x, b.small?.y ?? b.y));
+  const supports = layout.supports.filter((s) => owns(square, s.pos.x, s.pos.y));
+  const wires = layout.wires.filter((w) =>
+    owns(square, (w.a[0] + w.b[0]) / 2, (w.a[1] + w.b[1]) / 2),
+  );
+  const boxes = yards.filter((b) => owns(square, b.small?.x ?? b.x, b.small?.y ?? b.y));
   if (!supports.length && !wires.length && !boxes.length) return null;
   const instances: NonNullable<LayerTileContent['instances']> = {};
   const templates: PowerTemplate[] = [];
@@ -131,7 +137,14 @@ export const power: LayerBuilder = {
   name: POWER,
   grid: 'ground',
   prepare(ctx) {
-    placeOf(ctx);
+    if (!ctx.byArea) places.set(ctx, placeOf(ctx));
+  },
+  // On the global grid, a shard's lines alone: those within AREA_MARGIN_M of its square, whole.
+  prepareArea(ctx, area) {
+    places.set(
+      ctx,
+      placeOf(ctx, featuresNear(ctx.source.context?.features ?? [], area, AREA_MARGIN_M)),
+    );
   },
   tile: powerTile,
 };

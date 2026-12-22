@@ -288,6 +288,45 @@ describe('tiled region, step 3: map objects by ground tile', () => {
     expect(triangles(distantSupportGeometry(model)!)).toBeLessThan(80);
   });
 
+  it('TASK-S3-area-1 built by shard on z14-sized tiles, power and structures tiles are the same bytes', () => {
+    // As bench/tiles-build-layers.ts --global: tiles of the global grid's z14 side, each shard (here
+    // 2 by 2 tiles, one edge through the substation) prepared from the features near it alone,
+    // against the whole place's.
+    const side = 1442.3;
+    const run = (builder: LayerBuilder, features: ContextFeature[], byArea: boolean) => {
+      const ctx = { ...context(features, { x: -4 * side, y: -4 * side }), farM: side, byArea };
+      builder.prepare?.(ctx);
+      const out = new Map<string, string>();
+      for (let sr = 0; sr < 4; sr++)
+        for (let sc = 0; sc < 4; sc++) {
+          const area = {
+            minX: ctx.origin.x + sc * 2 * side,
+            minY: ctx.origin.y + sr * 2 * side,
+            maxX: ctx.origin.x + (sc + 1) * 2 * side,
+            maxY: ctx.origin.y + (sr + 1) * 2 * side,
+          };
+          if (byArea) builder.prepareArea!(ctx, area);
+          for (let r = sr * 2; r < sr * 2 + 2; r++)
+            for (let c = sc * 2; c < sc * 2 + 2; c++) {
+              const content = builder.tile(ctx, c, r);
+              const origin = { x: ctx.origin.x + c * side, z: ctx.origin.y + r * side };
+              const encoded =
+                content && encodeLayerTile(builder.name, `${c}-${r}`, origin, content);
+              if (encoded) out.set(`${c}-${r}`, Buffer.from(encoded.bytes).toString('base64'));
+            }
+        }
+      return out;
+    };
+    for (const [builder, features] of [
+      [power, powerFeatures],
+      [structures, structureFeatures],
+    ] as const) {
+      const whole = run(builder, features, false);
+      expect(whole.size, builder.name).toBeGreaterThan(1);
+      expect(run(builder, features, true), builder.name).toEqual(whole);
+    }
+  });
+
   // Structures: two of each kind either side of a tile edge, a mast on a building's roof.
   const kinds = [
     ['chimney', { heightM: 120, diameterM: 8 }],

@@ -19,12 +19,20 @@ import { LANDFORMS, type LandformsExtra } from './tile';
 const owner = (f: ContextFeature) =>
   f.kind === 'line' ? f.line[Math.floor(f.line.length / 2)]! : f.kind === 'point' ? f.pos : null;
 
+/** The place's cliffs and landform points, found once. */
+const landformsOf = new WeakMap<LayerBuildContext, ContextFeature[]>();
+
 /** Ground tile (c, r)'s landforms, and the app's build of them (for tests). */
 export function landformsTile(ctx: LayerBuildContext, c: number, r: number) {
   const x0 = ctx.origin.x + c * ctx.farM,
     y0 = ctx.origin.y + r * ctx.farM;
-  const own = (ctx.source.context?.features ?? []).filter((f) => {
-    if (!isCliff(f) && !isLandformPoint(f)) return false;
+  let all = landformsOf.get(ctx);
+  if (!all)
+    landformsOf.set(
+      ctx,
+      (all = (ctx.source.context?.features ?? []).filter((f) => isCliff(f) || isLandformPoint(f))),
+    );
+  const own = all.filter((f) => {
     const p = owner(f);
     return !!p && p.x >= x0 && p.x < x0 + ctx.farM && p.y >= y0 && p.y < y0 + ctx.farM;
   });
