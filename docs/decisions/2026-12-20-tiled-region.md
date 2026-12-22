@@ -704,9 +704,10 @@ far 237 (139); the pack of the shard with the city 358 MB, the other three 0.2 t
 place opens in 129 s): the 3D tiles and far layer in 400 s on 10 workers against 1,350 s in one
 process (the tiles 271 s against 1,221 s, each worker's own opening of the place included); every
 layer in 1,188 s on 11 workers, where one process took 191 s for the first five layers (as the
-pool: the workers' opening outweighs them) and over 40 minutes for the vegetation alone (the pool
-built it in 389 s). Tiles from the pool and from one process are the same bytes: the 3D tiles, the
-far layer and the five layers the one process finished, and every layer on the old town. The
+pool: the workers' opening outweighs them) and 3,209 s for the vegetation alone (the pool built it
+in 389 s, 8.2 times faster); the one-process run was stopped there. Tiles from the pool and from
+one process are the same bytes: the 3D tiles, the far layer and the six layers the one process
+finished (22,673 tiles, 6,182 of them empty), and every layer on the old town. The
 traffic build's cell packages on 6 workers are the same bytes as written in one process, but
 slower for this region (149 s against 6 s: each worker opens the place).
 
