@@ -238,6 +238,80 @@ Homburg), may need 30 to 60 GB and is measured first.
 parallel as far as memory allows. Estimate on a 64-core, 256 GB machine: about an hour, 17 to
 25 CPU-hours in all; on the laptop, about a day.
 
+### The import (2026-12-21, `claude/stage1-a2-import`)
+
+`bench/a2-import.ts` turns the pinned extract into one project per shard, laid out as the Lübeck
+region's (core and 2 km tiles, gzipped: what `tiles-build-3d.ts` and `tiles-build-layers.ts` open
+with `--project`), under `cityflows-scratch/a2/projects/<unit>/` on the lab server.
+
+- **Input.** `a2-shards-261215.osm.pbf` (the 19 shards cut from `germany-261215.osm.pbf`),
+  filtered once by osmium to the app's query of version 17 (`bench/osm-pbf.ts`; where the query
+  ANDs two tags the filter keeps the wider set and the importer's own tests decide), each unit cut
+  from that with osmium's smart strategy (whole ways and multipolygons) over its slippy-tile
+  square grown by 1 km, written as OSM XML without metadata. Never public Overpass.
+- **One frame.** Every unit is imported with the local frame's origin at lon 8.68, lat 50.11
+  (`ImportOptions.origin`, bulk path only), so all units' coordinates are one frame and a tile
+  square of `src/tiled/grid.ts` is the same numbers in every unit. The scale error depends on
+  latitude alone: at most about 1 % at A2's south and north edges (49.61 and 50.51 degrees). The
+  bulk path's side cap is 40 km (a z10 shard with its margin is about 27 km).
+- **The import** is the app's (`importOsm`, bus stops on, flat roads) over the unit's square plus
+  margin, with `demandArea` = the unit's square (the margin's buildings are drawn but house
+  nobody) and `keepPieces` (the road network's pieces apart from the largest stay: z11 1071/695's
+  Ried east of the Rhine has no bridge inside the unit and lost every road without it). Terrain:
+  `dgm1-local` (agent C's reader: Hesse's and Rhineland-Palatinate's DGM1 by the states' outlines,
+  GLO-30 in the gaps) on the frame's 10 m lattice over the import box, so neighbours' grids share
+  their cells. Then the showcase project as the Lübeck region's (population at 0.054 a counted
+  resident, generated bus and rail lines), sharded into 2 km tiles.
+- **Ownership** (one rule in every unit, so neighbours agree): a road belongs to the unit whose
+  square holds the middle of its centre line, a place, car park or context feature to the one
+  holding its centre. `shard.json` beside each project lists what the unit owns, its **edge
+  nodes** (where an owned road meets a neighbour's, by OSM ID, with the neighbour's key) and the
+  roads and places within 400 m of its edges for the seam check (`a2-import.ts seams`).
+- **The pool**: units in child processes, largest extract first, the next started as one ends
+  while the machine keeps 24 GB free and the run's estimate (0.1 GB a MB of extract) stays under
+  its cap; two pools can share a list from both ends by claiming units.
+
+**The densest shard measured first** (z10 536/346, Frankfurt, Offenbach, Bad Homburg; 381 MB of
+query extract with its margin, 25.1 km square, 734 km² imported; the bench lock held, the server
+shared): the import alone took 9,579 s (2.7 h) at 18.6 GB of heap; it had grown to 55 GB resident
+in the showcase step (the bus lines' compile with the walk graph) when it was stopped to keep this
+work under its 100 GB. By stage: parse 77 s, geometry 692 s, signals and compiles 1,113 s, lots
+1,374 s, walk 374 s, strips and exits 1,613 s, rail, tram and portals 1,702 s, airport and car
+parks 835 s, final compile 1,479 s. Several stages grow faster than the area: geometry took 5.1 s
+on a z12 piece of it (69 km² imported) and 692 s on the z10 (10.6 times the area, 135 times the
+time); restrictions 0.5 s against 65 s. Its four z11 children together: about 2.4 CPU-hours, each
+at 5 to 13 GB (see the table below).
+
+**The split decision** (the plan's rule, from the measurement): a shard whose query extract with
+its margin is over 120 MB is split into its four z11 children; the others stay whole. Twelve split
+(536/346, 537/346, 535/347, 536/347, 537/347, 536/348, 535/346, 534/347, 535/348, 538/346,
+537/345, 536/345), seven whole (534/348, 537/348, 533/346, 538/345, 534/346, 535/345, 533/347):
+55 units. A whole z10 of 100 MB takes 10 to 20 minutes at about 8 GB; a z10 of 381 MB would take
+some 4 to 6 hours at 55 GB or more and is beyond V8's 512 MiB string for the denser shards of
+Germany (the extract is read as one string).
+
+A2_IMPORT_TABLE
+
+A2_SEAMS
+
+**Fixes found on the way** (each with unchanged results elsewhere): `compileWalkSteps` and the
+polygon prune spread a region's links and roads into one call (a call-stack overflow on central
+Frankfurt); the import's node pass looked each node up in a new array of all nodes (quadratic).
+
+**Open:**
+
+- OSM way 1339878632 (a closed `highway=service` + `area=yes` outline, a school bus loop south of
+  Darmstadt) crashes the compile: a 15 m piece imported as a looped road is left one lane station
+  and `headingAtDistance` reads past it. Left out of the pilot's extract (`DROPPED_WAYS`); a
+  skipped test reproduces it (`tests/importers/bus-loop-area.test.ts`). Leaving `area=yes`
+  highways out would change Freiburg's, Munich's and Wulfsdorf's bundled imports (7 such ways),
+  so it is the owner's call.
+- The import is not purely local: a car park's entrance can split a street in one unit's import
+  and not in its neighbour's (the seam check counts such roads as lost; the join keeps the
+  owner's road and drops the reference).
+- Gateways (the import's places at the margin's cut) are not owned by any unit and leave the
+  joined place but at its outer edge.
+
 ## Stage 4: the pilot's traffic
 
 - National county-to-county flows first, then zones and trips inside the pilot; trips to the rest
