@@ -16,13 +16,16 @@ import type { TerrainFiles } from '../src/importers/terrain';
 // - <root>/dgm1-hesse/zips/*.zip: Hesse's DGM1 by municipality, 1 km tiles
 //   dgm1_32_<e km>_<n km>_1_he.tif inside; read from the zip in place (its central directory,
 //   then the one entry). A tile on a municipal boundary is in several zips, usually the same
-//   bytes; where the copies differ (210 of 3,023 shared tiles in the A2 download, 23 of them in
-//   their heights, by up to 2.8 m: a newer survey), the newest copy by its entry's timestamp is
-//   read, the first zip by name on a tie.
+//   bytes; where the copies differ (596 of 3,714 shared tiles in the A2 download, 56 of them in
+//   their heights, by up to 7.9 m: a newer survey), the newest copy by its entry's timestamp is
+//   read, the first zip by name on a tie. Entry names differ in case and some sit in a folder.
 // - <root>/dgm1-rlp/tiles/dgm1_32_<e km>_<n km>_1_rp_<year>.tif: Rhineland-Palatinate's, the
 //   newest year of a tile; a file whose size differs from the download list's
 //   (_index/selected_tiles.json) is still downloading and is left out.
 // - <root>/glo30/Copernicus_DSM_COG_10_N50_00_E008_00_DEM.tif: GLO-30 degree tiles.
+// - <root>/osm/states-261215.geojson: Hesse's and Rhineland-Palatinate's outlines, cut from the
+//   pinned extract by `osmium getid -r <germany pbf> r62650 r62341` and `osmium export -f geojson
+//   --geometry-types=polygon`.
 // The root is CITYFLOWS_DATA, or E:/cityflows-data (the lab server's).
 
 export const terrainDataRoot = () => process.env.CITYFLOWS_DATA ?? 'E:/cityflows-data';
@@ -117,7 +120,7 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
       .filter((f) => f.endsWith('.zip'))
       .sort())
       for (const [name, entry] of zipEntries(`${hesse}/${zip}`)) {
-        const m = /^dgm1_32_(\d+)_(\d+)_1_he\.tif$/.exec(name);
+        const m = /(?:^|\/)dgm1_32_(\d+)_(\d+)_1_he\.tif$/i.exec(name);
         if (!m) continue;
         const key = `dgm1-hessen/${m[1]}_${m[2]}`;
         const seen = zipped.get(key);
@@ -138,7 +141,7 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
     );
     const newest = new Map<string, { year: number; path: string }>();
     for (const name of readdirSync(rlp)) {
-      const m = /^dgm1_32_(\d+)_(\d+)_1_rp_(\d{4})\.tif$/.exec(name);
+      const m = /^dgm1_32_(\d+)_(\d+)_1_rp_(\d{4})\.tif$/i.exec(name);
       if (!m) continue;
       const path = `${rlp}/${name}`;
       const want = expected.get(name);
@@ -159,6 +162,25 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
       index.set(`glo30/${m[1]}_${m[2]}`, () => new Uint8Array(readFileSync(`${glo}/${name}`)));
       counts.glo30!++;
     }
+
+  // The states' outlines (OSM relations 62650 and 62341, admin level 4).
+  const outlines = `${root}/osm/states-261215.geojson`;
+  if (existsSync(outlines)) {
+    const features = (
+      JSON.parse(readFileSync(outlines, 'utf8')) as {
+        features: { properties: { name?: string; admin_level?: string } }[];
+      }
+    ).features.filter((f) => f.properties.admin_level === '4');
+    for (const [state, name] of [
+      ['dgm1-hessen', 'Hessen'],
+      ['dgm1-rlp', 'Rheinland-Pfalz'],
+    ] as const) {
+      const feature = features.find((f) => f.properties.name === name);
+      if (!feature) throw new Error(`${outlines} has no outline of ${name}`);
+      const bytes = new TextEncoder().encode(JSON.stringify(feature));
+      index.set(`${state}/outline`, () => bytes);
+    }
+  }
 
   const read: string[] = [];
   return {
