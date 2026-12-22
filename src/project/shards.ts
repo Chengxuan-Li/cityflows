@@ -82,7 +82,14 @@ export async function shardProject(
   const city = project.city;
   const features = city.context?.features ?? [];
   const boundary = city.geo?.boundary?.map(([lon, lat]) => lonLatToLocal(city.geo!, { lon, lat }));
-  const area = boxOf(boundary?.length ? boundary : features.flatMap(featurePoints)) ?? [0, 0, 0, 0];
+  // Without a boundary or features (a joined region without its context) the nodes span the grid.
+  const area = boxOf(
+    boundary?.length
+      ? boundary
+      : features.length
+        ? features.flatMap(featurePoints)
+        : Object.values(city.nodes).map((n) => n.pos),
+  ) ?? [0, 0, 0, 0];
   const [x0, y0] = area;
   // A 20 cm tolerance: the 22 km square is 22,000.05 m wide in the local frame.
   const cols = Math.max(1, Math.ceil((area[2] - x0) / tileM - 1e-4));
