@@ -35,6 +35,7 @@ import { buildingHeightM } from '../../src/render/building-height';
 import type { ContextAreaFeature, RoofShape } from '../../src/schema';
 import {
   boxRing,
+  footprintTest,
   localToUtm,
   osmRoofTags,
   readAreas,
@@ -82,54 +83,6 @@ const settings = {
   roof: { ...roofSettings, ...tuning.roof },
   tree: { ...treeSettings, ...tuning.tree },
 };
-
-/** How far a point lies from the nearest footprint (0 inside, Infinity beyond 3 m), with a 20 m
- * bucket index. */
-function footprintTest(rings: Vec2[][]) {
-  const B = 20,
-    REACH = 3;
-  const buckets = new Map<string, Vec2[][]>();
-  for (const open of rings) {
-    const first = open[0]!,
-      last = open[open.length - 1]!;
-    const ring = first.x === last.x && first.y === last.y ? open : [...open, first];
-    const xs = ring.map((q) => q.x),
-      ys = ring.map((q) => q.y);
-    for (
-      let bx = Math.floor((Math.min(...xs) - REACH) / B);
-      bx <= Math.floor((Math.max(...xs) + REACH) / B);
-      bx++
-    )
-      for (
-        let by = Math.floor((Math.min(...ys) - REACH) / B);
-        by <= Math.floor((Math.max(...ys) + REACH) / B);
-        by++
-      ) {
-        const k = `${bx},${by}`;
-        const list = buckets.get(k);
-        if (list) list.push(ring);
-        else buckets.set(k, [ring]);
-      }
-  }
-  return (p: Vec2) => {
-    let best = Infinity;
-    for (const ring of buckets.get(`${Math.floor(p.x / B)},${Math.floor(p.y / B)}`) ?? []) {
-      if (pointInPolygon(p, ring)) return 0;
-      for (let i = 1; i < ring.length; i++) {
-        const a = ring[i - 1]!,
-          b = ring[i]!;
-        const dx = b.x - a.x,
-          dy = b.y - a.y;
-        const t = Math.max(
-          0,
-          Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)),
-        );
-        best = Math.min(best, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
-      }
-    }
-    return best <= REACH ? best : Infinity;
-  };
-}
 
 const { city } = readProject(projectFile);
 const masks = readMasks(city, extract);
