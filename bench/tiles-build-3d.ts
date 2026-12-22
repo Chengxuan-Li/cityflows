@@ -337,6 +337,8 @@ async function main() {
   const noFar = args.includes('--no-far');
   const plainBuildings = args.includes('--plain-buildings');
 
+  // The builder version as the run starts (the tree may change while it runs).
+  const version = global ? builderVersion() : '';
   // The place's facts: from the cache's record of this input, or by opening it here.
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
   const input = inputHash(projectDir);
@@ -372,7 +374,6 @@ async function main() {
   type Out = { keys: Key[]; entries: Map<string, Entry | null>; times: Record<string, number> };
   const outs = new Map<string, Out>();
   const jobs: Job[] = [];
-  const version = global ? builderVersion() : '';
   if (global) {
     const plan = globalPlan(info, option);
     console.info(

@@ -134,6 +134,8 @@ async function main() {
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
 
+  // The builder version as the run starts (the tree may change while it runs).
+  const version = global ? builderVersion() : '';
   // The place's facts: from the cache's record of this input, or by opening it here (always in
   // one process, which builds there).
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
@@ -176,7 +178,6 @@ async function main() {
   const jobs: Job[] = [];
   if (global) {
     const plan = globalPlan(info, option);
-    const version = builderVersion();
     console.info(
       `${place}: global grid, z16 ${plan.grid.tileM} m; ${plan.chosen.length} of ${plan.shards.length} shards; builder ${version}, input ${input.slice(0, 16)}`,
     );
