@@ -118,6 +118,39 @@ export function supportGeometry(s: SupportModel, far: boolean): BufferGeometry {
   return parts.geometry();
 }
 
+/**
+ * The model of a support kilometres away (the tiled region's, beyond its wires' reach): a tower's
+ * body a square frustum to its waist and on to its top, a little slimmer than its legs' square
+ * (the lattice between them shows the sky), each arm one bar across; a tubular tower its shaft in
+ * four sides and its arms; a portal its far model. No strings or earth peaks. A pole, a fraction
+ * of a pixel wide from there, has none (null).
+ */
+export function distantSupportGeometry(s: SupportModel): BufferGeometry | null {
+  if (s.kind === 'pole') return null;
+  if (s.kind === 'portal') return supportGeometry(s, true);
+  const parts = new Parts();
+  const H = s.heightM;
+  const arms = s.arms;
+  const top = s.earth.length === 1 ? H : Math.max(...arms.map((a) => a.z)) * H + 0.04 * H;
+  // A square's corner radius from its half-width.
+  const r = (half: number) => half * Math.SQRT2;
+  if (s.structure === 'tubular' || s.structure === 'solid')
+    parts.shaft(-footM, top, 0.045 * H, 0.015 * H, 4, Math.PI / 4);
+  else {
+    const waist = Math.min(...arms.map((a) => a.z)) * H;
+    const slim = 0.7;
+    parts.shaft(-footM, waist, r(0.085 * H * slim), r(0.03 * H * slim), 4, Math.PI / 4);
+    parts.shaft(waist, top, r(0.03 * H * slim), r(0.02 * H * slim), 4, Math.PI / 4);
+  }
+  const bar = 0.012 * H;
+  for (const arm of arms) {
+    const y = arm.z * H + 0.02 * H;
+    const w = arm.halfWidth * H;
+    parts.member([arm.right ? 0 : -w, y, 0], [w, y, 0], bar);
+  }
+  return parts.geometry();
+}
+
 /** The insulator strings under each slot, and the earth wires' peaks' tips. */
 function strings(parts: Parts, s: SupportModel, w: number) {
   for (const slot of s.slots)

@@ -484,8 +484,11 @@ export function createView3d(
         const g = (child as Mesh).geometry as BufferGeometry | undefined;
         if (!g || seen.has(g)) return;
         seen.add(g);
-        for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
-        if (g.index) bytes += g.index.array.byteLength;
+        // A shape the layer's view keeps for every tile (layers/levels.ts shared) is not the tile's.
+        if (!g.userData.shared) {
+          for (const a of Object.values(g.attributes)) bytes += a.array.byteLength;
+          if (g.index) bytes += g.index.array.byteLength;
+        }
         const im = (child as InstancedMesh).instanceMatrix as BufferAttribute | undefined;
         if (im && !seen.has(im)) {
           seen.add(im);
@@ -636,7 +639,8 @@ export function createView3d(
         object.removeFromParent();
         look.untag(object);
         object.traverse((child) => {
-          (child as Mesh).geometry?.dispose();
+          const geometry = (child as Mesh).geometry as BufferGeometry | undefined;
+          if (!geometry?.userData.shared) geometry?.dispose();
           if (child instanceof InstancedMesh) child.dispose();
         });
       }

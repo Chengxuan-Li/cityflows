@@ -1,9 +1,13 @@
 import { views as decks } from './decks/view';
 import { views as ground } from './ground/view';
 import { views as labels } from './labels/view';
+import { views as landforms } from './landforms/view';
+import { views as power } from './power/view';
 import { views as roofs } from './roofs/view';
 import { views as street } from './street/view';
+import { views as structures } from './structures/view';
 import { views as transit } from './transit/view';
+import { views as turbines } from './turbines/view';
 import { views as vegetation } from './vegetation/view';
 import { views as water } from './water/view';
 import type { LayerViewModule } from './types';
@@ -18,4 +22,8 @@ export const layerViews: LayerViewModule[] = [
   ...roofs,
   ...labels,
   ...decks,
+  ...power,
+  ...structures,
+  ...landforms,
+  ...turbines,
 ];

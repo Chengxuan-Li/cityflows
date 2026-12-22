@@ -37,19 +37,30 @@ const kinds = { phase: 0, sub: 1, earth: 2 } as const;
 /** How opaque a wire `truePx` wide draws: wholly at `minPx` and over, else the ratio. */
 export const wireAlpha = (truePx: number) => Math.min(1, truePx / Math.max(truePx, minPx));
 
+/** Each wire's instance attributes: its ends `wa`, `wb` (three's x, y up, z), its catenary, the
+ * catenary's x0, its width and flags `wk`, its bundle offset `wo`. */
+export interface WireArrays {
+  wa: Float32Array;
+  wb: Float32Array;
+  wk: Float32Array;
+  wo: Float32Array;
+}
+
 export function buildWires(wires: readonly PowerWire[]) {
-  const base: number[] = [];
-  const index: number[] = [];
-  for (let i = 0; i <= wireSegments; i++) {
-    base.push(i / wireSegments, -1, 0, i / wireSegments, 1, 0);
-    if (i < wireSegments) {
-      const k = i * 2;
-      index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-    }
-  }
-  const geometry = new InstancedBufferGeometry();
-  geometry.setAttribute('position', new Float32BufferAttribute(base, 3));
-  geometry.setIndex(index);
+  const material = wireMaterial();
+  const mesh = wireMesh(wireArrays(wires), material);
+  return {
+    mesh,
+    setWhite(white: boolean) {
+      (material.uniforms.colour!.value as Color).set(
+        white ? wireColours.white : wireColours.standard,
+      );
+    },
+  };
+}
+
+/** The wires' instance attributes. */
+export function wireArrays(wires: readonly PowerWire[]): WireArrays {
   const a = new Float32Array(wires.length * 3),
     b = new Float32Array(wires.length * 3),
     k = new Float32Array(wires.length * 4),
@@ -65,12 +76,12 @@ export function buildWires(wires: readonly PowerWire[]) {
     k.set([w.catenary, catenaryX0(length, w.b[2] - w.a[2], w.catenary), w.widthM, flag], i * 4);
     o.set(w.offset, i * 2);
   });
-  geometry.setAttribute('wa', new InstancedBufferAttribute(a, 3));
-  geometry.setAttribute('wb', new InstancedBufferAttribute(b, 3));
-  geometry.setAttribute('wk', new InstancedBufferAttribute(k, 4));
-  geometry.setAttribute('wo', new InstancedBufferAttribute(o, 2));
-  geometry.instanceCount = wires.length;
-  const material = new ShaderMaterial({
+  return { wa: a, wb: b, wk: k, wo: o };
+}
+
+/** The wires' material (one may serve several meshes: each sets its viewport as it draws). */
+export function wireMaterial() {
+  return new ShaderMaterial({
     uniforms: UniformsUtils.merge([
       UniformsLib.fog,
       {
@@ -80,6 +91,8 @@ export function buildWires(wires: readonly PowerWire[]) {
         collapseM: { value: collapseM },
         highFloor: { value: highFloor },
         trunkFloor: { value: trunkFloor },
+        // The tiled region's: wires fade out over the last fifth of this distance (m).
+        reachM: { value: 1e9 },
       },
     ]),
     vertexShader: `
@@ -88,6 +101,7 @@ export function buildWires(wires: readonly PowerWire[]) {
       uniform float collapseM;
       uniform float highFloor;
       uniform float trunkFloor;
+      uniform float reachM;
       attribute vec3 wa;
       attribute vec3 wb;
       attribute vec4 wk;
@@ -130,6 +144,7 @@ export function buildWires(wires: readonly PowerWire[]) {
         float least = kind == 1.0 ? 0.0 : trunk ? trunkFloor : mod(wk.w, 8.0) >= 4.0 ? highFloor : 0.0;
         vFar = smoothstep(${farFromM.toFixed(1)}, ${farToneM.toFixed(1)}, dist) * ${farTone.toFixed(2)};
         vAlpha = max(min(1.0, truePx / drawn), least) * (kind == 1.0 ? open : 1.0);
+        vAlpha *= 1.0 - smoothstep(reachM * 0.8, reachM, dist);
         // A wire the import cut fades out along its span.
         if (mod(wk.w, 16.0) >= 8.0) vAlpha *= 1.0 - smoothstep(0.15, 0.95, t);
         // A closed bundle's other sub-conductors: nothing to draw, so no fragments either.
@@ -154,6 +169,27 @@ export function buildWires(wires: readonly PowerWire[]) {
     side: DoubleSide,
     fog: true,
   });
+}
+
+/** One instanced strip for the wires of `arrays`, in `material` (wireMaterial). */
+export function wireMesh(arrays: WireArrays, material: ShaderMaterial) {
+  const base: number[] = [];
+  const index: number[] = [];
+  for (let i = 0; i <= wireSegments; i++) {
+    base.push(i / wireSegments, -1, 0, i / wireSegments, 1, 0);
+    if (i < wireSegments) {
+      const k = i * 2;
+      index.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
+    }
+  }
+  const geometry = new InstancedBufferGeometry();
+  geometry.setAttribute('position', new Float32BufferAttribute(base, 3));
+  geometry.setIndex(index);
+  geometry.setAttribute('wa', new InstancedBufferAttribute(arrays.wa, 3));
+  geometry.setAttribute('wb', new InstancedBufferAttribute(arrays.wb, 3));
+  geometry.setAttribute('wk', new InstancedBufferAttribute(arrays.wk, 4));
+  geometry.setAttribute('wo', new InstancedBufferAttribute(arrays.wo, 2));
+  geometry.instanceCount = arrays.wa.length / 3;
   const mesh = new Mesh(geometry, material);
   mesh.name = 'power wires';
   mesh.frustumCulled = false;
@@ -163,12 +199,5 @@ export function buildWires(wires: readonly PowerWire[]) {
   mesh.onBeforeRender = (renderer) => {
     renderer.getCurrentViewport(material.uniforms.viewport!.value as Vector4);
   };
-  return {
-    mesh,
-    setWhite(white: boolean) {
-      (material.uniforms.colour!.value as Color).set(
-        white ? wireColours.white : wireColours.standard,
-      );
-    },
-  };
+  return mesh;
 }

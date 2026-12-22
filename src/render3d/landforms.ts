@@ -204,7 +204,7 @@ function strip(
 
 /** The rock's material. `CF_ROCK` tells a drawn style it is bare rock, `CF_SCREE` its scree
  * (style-looks.ts). */
-function rockMaterial(parameters: MeshLambertMaterialParameters, scree = false) {
+export function rockMaterial(parameters: MeshLambertMaterialParameters, scree = false) {
   const material = new MeshLambertMaterial(parameters);
   material.defines = scree ? { CF_ROCK: '', CF_SCREE: '' } : { CF_ROCK: '' };
   return material;
@@ -212,7 +212,7 @@ function rockMaterial(parameters: MeshLambertMaterialParameters, scree = false) 
 
 /** Three rock shapes: an icosphere, each vertex moved up to a quarter in or out along its radius,
  * flattened, then fitted to a unit box standing on y = 0. Flat shaded. */
-function rockShapes(): BufferGeometry[] {
+export function rockShapes(): BufferGeometry[] {
   return [0, 1, 2].map((variant) => {
     const geometry = new IcosahedronGeometry(1, 1);
     const position = geometry.getAttribute('position');

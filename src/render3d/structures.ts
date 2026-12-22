@@ -185,12 +185,12 @@ export function instanceMatrix(i: StructureInstance, m = new Matrix4()) {
 }
 
 /** The structures among `features` as instanced meshes and lines, or nothing where there are
- * none. */
+ * none; or those of `instances` (a tile's share of a place's, the tiled region's). */
 export function buildStructures(
   features: readonly ContextFeature[],
   terrain: Pick<Terrain, 'grid' | 'groundAt'> & Partial<Terrain>,
+  instances = structureInstances(features, terrain),
 ): StructureMeshes | undefined {
-  const instances = structureInstances(features, terrain);
   if (!instances.length) return;
   const group = new Group();
   group.name = 'structures';
