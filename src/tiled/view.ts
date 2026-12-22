@@ -1,3 +1,4 @@
+import { lonLatToLocal } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
 import { cellMapColours, colourCells, punctualityColours } from '../render/debug-geometry';
 import {
@@ -177,7 +178,16 @@ export function createTiledView(
     .then((source) => {
       traffic = source.traffic;
       if (!traffic) {
-        frame({ minX: -4000, minY: -4000, maxX: 4000, maxY: 4000 }, 1);
+        // `&look=<lon>,<lat>` opens a release's view there (a preview of a part of a region).
+        const look = new URLSearchParams(globalThis.location?.search ?? '').get('look')?.split(',');
+        const at =
+          look?.length === 2 && source.frame
+            ? lonLatToLocal(source.frame, { lon: Number(look[0]), lat: Number(look[1]) })
+            : { x: 0, y: 0 };
+        frame({ minX: at.x - 4000, minY: at.y - 4000, maxX: at.x + 4000, maxY: at.y + 4000 }, 1);
+        // The 3D view was made at the start, before the release said where to look: there at the
+        // free view's 0.6 px a metre (a hidden 2D canvas has no size to fit a box to).
+        if (look && mode === '3d') view3d?.setView(at, 0.6, 55, 0);
         return null;
       }
       send({ type: 'init', base, atS });

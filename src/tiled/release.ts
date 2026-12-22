@@ -132,6 +132,8 @@ export interface TileSource {
   readonly lazy: boolean;
   /** A release's global grid in its frame (none for a place's folder). */
   readonly grid: GlobalGrid | null;
+  /** A release's local frame (none for a place's folder). */
+  readonly frame: GeoReference | null;
   /** Whether it has traffic (a place's folder always has; a release may not). */
   readonly traffic: boolean;
   /** Packs open, and wanted or opening. */
@@ -182,6 +184,7 @@ function folderSource(base: string): TileSource {
     },
     lazy: false,
     grid: null,
+    frame: null,
     traffic: true,
     stats: () => ({ packs: 0, open: 0, opening: 0, archives: 0, error: null }),
   };
@@ -433,6 +436,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     },
     lazy: true,
     grid,
+    frame: release.frame,
     traffic: !!release.join.traffic,
     stats: () => ({
       packs: packs.length,

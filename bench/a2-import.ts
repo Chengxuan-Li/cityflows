@@ -1463,11 +1463,34 @@ async function join(out: string) {
   }
   console.info(`seam edge nodes: ${JSON.stringify(seam)}`);
 
+  // --drop-refs c:1,c:2: connectors a previous run's compile found invalid (connector_invalid,
+  // parking_invalid), dropped up front so that run's compile need not be repeated.
+  const known = new Set((option('drop-refs') ?? '').split(',').filter((r) => r.startsWith('c:')));
+  if (known.size) {
+    let n = 0;
+    for (const holder of [...Object.values(city.places), ...Object.values(city.parking ?? {})]) {
+      const before = holder.connectors.length;
+      holder.connectors = holder.connectors.filter((c) => !known.has(c.id));
+      n += before - holder.connectors.length;
+    }
+    console.info(`dropping ${n} of ${known.size} given connector refs`);
+    dropped['given connectors'] = n;
+  }
+  // --no-features: the joined place without its context features (buildings, land use, ...),
+  // which its user, the traffic (bench/region-traffic.ts), does not read; on A2 the shard base's
+  // features alone pass V8's longest string. The geometry is built from the units, not from this.
+  if (args.includes('--no-features') && city.context) {
+    dropped['context features'] = city.context.features.length;
+    city.context.features = [];
+  }
   const valid = citySchema.safeParse(city);
   if (!valid.success)
     throw new Error(
       JSON.stringify(valid.error.issues.slice(0, 5).map((i) => [i.path.join('.'), i.message])),
     );
+  // --skip-compile: the joined city is written without compiling it here (on A2 the compile is a
+  // single thread's 1.5 to 3 hours); its user (bench/region-traffic.ts) compiles it anyway.
+  if (args.includes('--skip-compile')) return writeJoined(null);
   const t2 = performance.now();
   let compiled = compileWithoutWalk(city);
   // A connector a unit placed on a neighbour's road beyond that road's compiled lane (its
@@ -1542,47 +1565,50 @@ async function join(out: string) {
   };
   console.info(`compile: ${JSON.stringify(check)}`);
   if (!compiled.ok) throw new Error('the joined city does not compile');
+  return writeJoined(check);
 
-  const t3 = performance.now();
-  const scenario = defaultScenario('grid5x5');
-  scenario.id = 'a2-joined';
-  scenario.name = city.name;
-  scenario.demand.personsPerResident = LUEBECK_REGION_PERSONS_PER_RESIDENT;
-  const sharded = await shardProject(
-    { city, scenarios: [scenario] },
-    { projectId: 'a2-joined', savedAt: SNAPSHOT },
-    2000,
-    50_000,
-  );
-  const dir = `${out}/projects/a2-joined`;
-  rmSync(dir, { recursive: true, force: true });
-  let gz = 0;
-  for (const [file, text] of Object.entries({
-    'core.cityflows.json': sharded.core,
-    ...sharded.tiles,
-  })) {
-    const path = `${dir}/${file}.gz`;
-    mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
-    const bytes = gzipSync(text, { level: 9 });
-    writeFileSync(path, bytes);
-    gz += bytes.length;
+  async function writeJoined(check: object | null) {
+    const t3 = performance.now();
+    const scenario = defaultScenario('grid5x5');
+    scenario.id = 'a2-joined';
+    scenario.name = city.name;
+    scenario.demand.personsPerResident = LUEBECK_REGION_PERSONS_PER_RESIDENT;
+    const sharded = await shardProject(
+      { city, scenarios: [scenario] },
+      { projectId: 'a2-joined', savedAt: SNAPSHOT },
+      2000,
+      50_000,
+    );
+    const dir = `${out}/projects/a2-joined`;
+    rmSync(dir, { recursive: true, force: true });
+    let gz = 0;
+    for (const [file, text] of Object.entries({
+      'core.cityflows.json': sharded.core,
+      ...sharded.tiles,
+    })) {
+      const path = `${dir}/${file}.gz`;
+      mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+      const bytes = gzipSync(text, { level: 9 });
+      writeFileSync(path, bytes);
+      gz += bytes.length;
+    }
+    const summary = {
+      units: names,
+      entities: Object.fromEntries(JOINED.map((k) => [k, Object.keys(city[k] ?? {}).length])),
+      features: city.context!.features.length,
+      dropped,
+      seam,
+      check,
+      archiveMB: gz / 1e6,
+      times: { passesS: Math.round((t1 - t0) / 1000), joinS: seconds(t1), writeS: seconds(t3) },
+      peakRssGB: process.resourceUsage().maxRSS / 1e6,
+      perUnit: stats,
+    };
+    writeFileSync(`${dir}/joined.json`, JSON.stringify(summary, null, 1));
+    console.info(
+      `a2-joined: ${(gz / 1e6).toFixed(1)} MB gz in ${dir}; written in ${seconds(t3)} s; peak RSS ${summary.peakRssGB.toFixed(1)} GB`,
+    );
   }
-  const summary = {
-    units: names,
-    entities: Object.fromEntries(JOINED.map((k) => [k, Object.keys(city[k] ?? {}).length])),
-    features: city.context!.features.length,
-    dropped,
-    seam,
-    check,
-    archiveMB: gz / 1e6,
-    times: { passesS: Math.round((t1 - t0) / 1000), joinS: seconds(t1), writeS: seconds(t3) },
-    peakRssGB: process.resourceUsage().maxRSS / 1e6,
-    perUnit: stats,
-  };
-  writeFileSync(`${dir}/joined.json`, JSON.stringify(summary, null, 1));
-  console.info(
-    `a2-joined: ${(gz / 1e6).toFixed(1)} MB gz in ${dir}; written in ${seconds(t3)} s; peak RSS ${summary.peakRssGB.toFixed(1)} GB`,
-  );
 }
 
 async function main() {

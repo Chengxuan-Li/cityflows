@@ -116,11 +116,13 @@ export async function shardProject(
     // (the buildings its strips kept clear of at import) are read by its edits alone.
     const inBase: ParkingGeometry = { id };
     const inTile: ParkingGeometry = { id };
-    if (facility.shape) {
+    // Stage 1, a joined region (`partEntries`): what the compile reads stays in the facility's
+    // record, which goes to a part; in one base member A2's car parks pass V8's longest string.
+    if (facility.shape && !partEntries) {
       inBase.shape = facility.shape;
       kept.shape = null;
     }
-    if (facility.exclusions) {
+    if (facility.exclusions && !(partEntries && facility.kind !== 'roadside')) {
       (facility.kind === 'roadside' ? inTile : inBase).exclusions = facility.exclusions;
       kept.exclusions = null;
     }
