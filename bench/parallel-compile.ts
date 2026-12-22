@@ -107,7 +107,7 @@ interface ParkRequest {
 type ToWorker = { type: 'batch'; cells: number[] } | ParkRequest;
 type FromWorker =
   | { type: 'ready' }
-  | { type: 'parts'; parts: CellPart[] }
+  | { type: 'parts'; parts: CellPart[]; seconds: number[] }
   | { type: 'parked'; result: ParkingResult; batches: number; seconds: number }
   | { type: 'error'; message: string };
 
@@ -391,8 +391,14 @@ if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'paralle
       try {
         if (m.type === 'park') parentPort!.postMessage(park(context, m) satisfies FromWorker);
         else {
-          const parts = m.cells.map((c) => compilePart(context, c));
-          parentPort!.postMessage({ type: 'parts', parts } satisfies FromWorker);
+          const seconds: number[] = [];
+          const parts = m.cells.map((c) => {
+            const started = performance.now();
+            const part = compilePart(context, c);
+            seconds.push((performance.now() - started) / 1000);
+            return part;
+          });
+          parentPort!.postMessage({ type: 'parts', parts, seconds } satisfies FromWorker);
         }
       } catch (error) {
         parentPort!.postMessage({
@@ -466,15 +472,21 @@ export async function compileParallel(
         m.type === 'error' ? fail(new Error(m.message)) : reply(worker, m),
       );
     }
+    let slowest = { cell: -1, seconds: 0 };
     await Promise.race([
       failed,
       new Promise<void>((resolve) => {
         let next = 0,
-          busy = 0;
+          busy = 0,
+          ready = 0;
         reply = (worker, m) => {
+          if (m.type === 'ready' && ++ready === pool.length) lap('cells: every worker ready');
           if (m.type === 'parts') {
             busy--;
             for (const part of m.parts) parts.push(part);
+            m.seconds.forEach((s, i) => {
+              if (s > slowest.seconds) slowest = { cell: m.parts[i]!.cell, seconds: s };
+            });
           }
           if (next >= order.length) {
             if (busy === 0) resolve();
@@ -487,7 +499,9 @@ export async function compileParallel(
         };
       }),
     ]);
-    lap(`cells: ${parts.length} compiled on ${pool.length} workers`);
+    lap(
+      `cells: ${parts.length} compiled on ${pool.length} workers; the slowest, cell ${slowest.cell} (${context.cellNodes[slowest.cell]?.length ?? 0} nodes), ${slowest.seconds.toFixed(1)} s`,
+    );
 
     const errors = parts.flatMap((part) => part.errors);
     if (errors.length) return { ok: false, diagnostics: errors };
