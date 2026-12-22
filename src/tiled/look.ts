@@ -196,6 +196,10 @@ export function createLook(
     setPlain(visible: boolean) {
       ground.visible = visible;
     },
+    /** What the drawn style marches for the plumes after the scene (plumes.ts), or none. */
+    setPlumes(draw: StylePass['plumes']) {
+      styles.plumes = draw;
+    },
     /** The model city's built density (built-density.ts), or none. */
     setDensity(texture: Texture | null, rect: [number, number, number, number]) {
       styles.setDensity(texture, rect);

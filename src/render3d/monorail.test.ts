@@ -93,6 +93,33 @@ test('a bridge rises to clear a road under it by 4.7 m under its girder, then ke
   expect(level.profiles[0]!.samples.every((q) => Math.abs(q.z - 6) < 1e-9)).toBe(true);
 });
 
+test('on terrain the clearance over a road is from the ground there, not from sea level', () => {
+  // Level ground 115 m up: the bridge clears the road as on flat ground, 115 m higher.
+  const cols = 81,
+    rows = 81,
+    bytes = Buffer.alloc(cols * rows * 2);
+  for (let i = 0; i < cols * rows; i++) bytes.writeInt16LE(150, 2 * i);
+  const { profiles } = guideways(
+    [{ line: straight(-300, 300), bridge: true, layer: 1 }],
+    ({ city, node, road }) => {
+      road(node(0, -200), node(0, 200), { roadClass: 'primary', lanes: 2 });
+      city.terrain = {
+        source: 'Test elevations',
+        originM: { x: -400, y: -400 },
+        cellM: 10,
+        cols,
+        rows,
+        baseM: 100,
+        heights: bytes.toString('base64'),
+      };
+    },
+  );
+  const at = (x: number) => profiles[0]!.samples.find((q) => Math.abs(q.p.x - x) < 1e-6)!;
+  expect(at(0).ground).toBeCloseTo(115, 6);
+  expect(at(0).z - at(0).ground - under).toBeCloseTo(g.clearanceM, 6);
+  expect(at(-300).z - at(-300).ground).toBeCloseTo(6, 6);
+});
+
 test('piers every 25 m, off the roads; parallel decks share them; none on a low deck', () => {
   const lines = [
     { line: straight(0, 500), bridge: true as const, layer: 2 },

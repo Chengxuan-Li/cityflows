@@ -181,11 +181,32 @@ describe('tiled region: terrain', () => {
       [tiles.get('0-0')!, tiles.get('0-1')!, 2],
       [tiles.get('1-0')!, tiles.get('1-1')!, 2],
     ] as const;
+    // Each side's points on the seam lie on the other side's: the same heights, no gap (a tile
+    // made alone may add a point where a flat stretch's merged triangles meet its edge).
+    const along = (key: string, axis: 0 | 2) => {
+      const [x, y, z] = key.split(',').map(Number) as [number, number, number];
+      return [axis === 0 ? z : x, y] as const;
+    };
     for (const [a, b, axis] of seams) {
-      const left = onLine(a, axis, 0),
-        right = onLine(b, axis, 0);
+      const left = onLine(a, axis, 0).map((k) => along(k, axis)),
+        right = onLine(b, axis, 0).map((k) => along(k, axis));
       expect(left.length).toBeGreaterThan(50);
-      expect(right).toEqual(left);
+      for (const [from, to] of [
+        [left, right],
+        [right, left],
+      ] as const)
+        for (const [u, h] of from) {
+          const sorted = [...to].sort((p, q) => p[0] - q[0]);
+          const k = sorted.findIndex(([v]) => v >= u - 1e-4);
+          expect(k).toBeGreaterThanOrEqual(0);
+          const [u1, h1] = sorted[k]!;
+          if (Math.abs(u1 - u) < 1e-4) {
+            expect(Math.abs(h1 - h)).toBeLessThan(1e-3);
+            continue;
+          }
+          const [u0, h0] = sorted[k - 1]!;
+          expect(Math.abs(h0 + ((h1 - h0) * (u - u0)) / (u1 - u0) - h)).toBeLessThan(1e-3);
+        }
     }
     // On the ground: its vertices 2.5 cm under the terrain's surface (the pond's lower).
     const terrain = ctx.heights.terrain;
@@ -217,22 +238,28 @@ describe('tiled region: terrain', () => {
     // (The builder keeps one place's ground at a time: the whole's is let go here.)
     const byArea = { ...context(), farM: sizeM, byArea: true };
     builder.prepare?.(byArea);
-    builder.prepareArea!(byArea, { minX: -400, minY: -400, maxX: 400, maxY: 400 });
+    builder.prepareArea?.(byArea, { minX: -400, minY: -400, maxX: 400, maxY: 400 });
     for (const [c, r, bytes] of tiles) {
       expect(bytes!.length).toBeGreaterThan(1000);
       expect(encoded(byArea, c, r)).toEqual(bytes);
     }
-    // Less was built: the tiles far outside the area are empty.
-    expect(encoded(byArea, 2, 3)).toBeNull();
+    // A tile of the terrain ground is made from the tile alone (step 3): one outside the area
+    // is the whole's too.
     expect(outside).not.toBeNull();
+    expect(encoded(byArea, 2, 3)).toEqual(outside);
   });
 
-  it('a place with terrain has no flat water layers', () => {
+  it('a place with terrain has its far water, without a footprint', () => {
     const ctx = context();
-    for (const name of ['water-far'])
-      for (let r = 0; r < 2; r++)
-        for (let c = 0; c < 2; c++) expect(roundTrip(name, ctx, c, r)).toBeNull();
-    const near = waterBuilders.find((b) => b.name === 'water')!;
-    expect(near.tile(ctx, 3, 3)).toBeNull();
+    // The pond (x -60 to 70, z -90 to 55) lies about the four far squares' corner.
+    const tiles = [0, 1, 2, 3].flatMap((k) => roundTrip('water-far', ctx, k % 2, k >> 1) ?? []);
+    expect(tiles.length).toBeGreaterThan(0);
+    for (const tile of tiles) {
+      expect(tile.meshes.surface).toBeDefined();
+      expect(tile.meshes.footprint).toBeUndefined();
+      expect(tile.extra).toMatchObject({ terrain: true });
+    }
+    // The near tiles (with their bridge piers' feet, from the painted city this test has not):
+    // tests/tiled/tiled-terrain-water.test.ts.
   });
 });

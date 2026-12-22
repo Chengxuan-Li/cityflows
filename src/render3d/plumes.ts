@@ -125,6 +125,9 @@ export interface Emitter {
   radiusM: number;
   /** The most the plume rises over its outlet, m (a cooling cell's fan plume). */
   riseCapM?: number;
+  /** Its stretch of the noise, 0 to 1: by default its place in the list `Plumes` is given (the
+   * tiled view gives each the one its place in the whole list gives it). */
+  seed?: number;
 }
 
 /** Chimneys at least this tall emit anywhere. */
@@ -700,7 +703,7 @@ export class Plumes {
         plumeLook: { value: new Vector4() },
         plumeWind: { value: 1 },
         // Each plume its own stretch of the noise.
-        plumeSeed: { value: (i * 0.618034) % 1 },
+        plumeSeed: { value: emitter.seed ?? (i * 0.618034) % 1 },
       };
       const march = new Mesh(
         this.box,

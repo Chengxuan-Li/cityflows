@@ -148,7 +148,8 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     mesh.instanceColor = new InstancedBufferAttribute(tint, 3);
     mesh.name = 'coarse buildings';
     mesh.castShadow = mesh.receiveShadow = true;
-    mesh.userData.styleRole = 'building' satisfies StyleRole;
+    // Not 'building': the drawn style's building shader reads attributes a box has not.
+    mesh.userData.styleRole = 'other' satisfies StyleRole;
     mesh.computeBoundingSphere();
     root.add(mesh);
     bytes += mesh.instanceMatrix.array.byteLength + tint.byteLength;

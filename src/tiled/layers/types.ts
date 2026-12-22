@@ -116,6 +116,9 @@ export interface LayerViewContext {
   look: TiledLook;
   time: { value: number };
   ground: TiledGround;
+  /** Sets what the drawn style marches for the plumes after the scene (style-pass.ts
+   * `StylePass.plumes`; null for none). */
+  setPlumes?(draw: import('../../render3d/style-pass').StylePass['plumes']): void;
 }
 
 /** Per frame: the camera's target on the ground and its distance to it, and the simulation's

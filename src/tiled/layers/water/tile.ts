@@ -21,4 +21,6 @@ export interface NearWaterExtra {
 
 export interface FarWaterExtra {
   levels: LevelBox[];
+  /** On terrain: no footprint (the terrain's ground has the water's hole). */
+  terrain?: boolean;
 }

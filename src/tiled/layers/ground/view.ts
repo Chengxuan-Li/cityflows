@@ -25,7 +25,8 @@ import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '..
  *   writes, drawn last of the ground (`renderOrder` 3), `surroundings`;
  * - on terrain, the terrain's ground in its place: the same material, opaque and writing depth
  *   (scene.ts `updateTerrainBackdrop` without map tiles: its triangles never overlap), one pass,
- *   `surroundings`;
+ *   `surroundings`; and the rail's earthwork slopes in a plain copy of it, opaque, both sides,
+ *   `rail` (scene.ts `paintEarthworks`);
  * - the place tints: vertex colours on the places' tier, `place`, hidden as the app's are by
  *   default;
  * - the walk: the palette's walk colours at `flatOrder.walk` and `walkSteps`, `walk`;
@@ -108,15 +109,22 @@ function groundView(): LayerViewModule {
       terrain.depthWrite = true;
       terrain.forceSinglePass = true;
       skipWater(terrain);
+      // The rail's earthwork slopes (scene.ts `paintEarthworks`): opaque, both sides, in the rail.
+      const earthworks = groundMaterial();
+      earthworks.transparent = false;
+      earthworks.depthWrite = true;
+      earthworks.side = DoubleSide;
       const looks: Record<string, Look> = {
         surroundings: { material: surroundings, order: 3, role: 'surroundings' },
         terrain: { material: terrain, order: 3, role: 'surroundings' },
+        earthworks: { material: earthworks, order: 0, role: 'rail' },
       };
       return {
         objects: (tile) => objectsOf(tile, looks),
         dispose() {
           surroundings.dispose();
           terrain.dispose();
+          earthworks.dispose();
         },
       };
     },

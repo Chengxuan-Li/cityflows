@@ -25,10 +25,21 @@ import type { LayerBuildContext } from '../types';
 /** Seconds since midnight the departure boards are drawn for: the tiled page's default start. */
 export const BOARD_TIME_S = 7 * 3600 + 50 * 60;
 
+const rails = new WeakMap<LayerBuildContext, ReturnType<typeof buildRail>>();
+const buildRail = (ctx: LayerBuildContext) =>
+  finish(buildRailSteps(ctx.compiled, ctx.source, ctx.heights));
+/** The place's rail as the app's 3D view builds it (render3d/rail.ts `buildRail`), built on first
+ * call for this context: the transit layers cut it, the ground layer opens its cuttings. */
+export function railOf(ctx: LayerBuildContext) {
+  let rail = rails.get(ctx);
+  if (!rail) rails.set(ctx, (rail = buildRail(ctx)));
+  return rail;
+}
+
 function build(ctx: LayerBuildContext) {
   const { compiled: city, source, heights } = ctx;
   const t0 = performance.now();
-  const rail = finish(buildRailSteps(city, source, heights));
+  const rail = railOf(ctx);
   const tunnels = finish(buildTunnelsSteps(city, heights, rail.heights));
   const rise = rail.heights ? trackRise(city, rail.heights) : undefined;
   const trackDetail = rise && new TrackDetail3D(city, heights, rail.heights!, rise);

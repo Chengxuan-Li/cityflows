@@ -3,6 +3,9 @@ import { builders as ground } from './ground/build';
 import { builders as labels } from './labels/build';
 import { builders as landforms } from './landforms/build';
 import { builders as power } from './power/build';
+import { builders as monorail } from './monorail/build';
+import { builders as plumes } from './plumes/build';
+import { builders as waterworks } from './waterworks/build';
 import { builders as roofs } from './roofs/build';
 import { builders as street } from './street/build';
 import { builders as structures } from './structures/build';
@@ -24,6 +27,9 @@ export const layerBuilders: LayerBuilder[] = [
   ...roofs,
   ...labels,
   ...decks,
+  ...monorail,
+  ...waterworks,
+  ...plumes,
   ...terrain,
   ...power,
   ...structures,

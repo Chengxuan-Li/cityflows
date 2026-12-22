@@ -155,6 +155,11 @@ in 400 s on 10 workers (1,350 s in one process), every layer in 1,188 s on 11; p
 tiles, and tiles of split and unsplit shards, the same bytes; the traffic's hash the same in both
 pages and in node; the page on the release draws the same scene as phase D at five fixed poses.
 
+The features main added in PR #202 that a tile cannot draw from its own square are tiled before
+the pilot: ground blending, rail cuttings, plumes, weirs and the monorail are recorded in
+`2026-12-20-tiled-region.md` ("Step 3, ground and edges"); power, structures, landforms,
+turbines and water bodies as shared meshes on their own branch.
+
 ## Stage 2: the condition gallery (the gate before the pilot's geometry build)
 
 Simplified on 2026-12-21: seven small samples (about 2 km squares, about 30 km² in all), OSM

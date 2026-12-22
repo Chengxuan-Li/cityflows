@@ -50,7 +50,8 @@ import { createReflection, reflectedRoles, type WaterReflector } from './reflect
  *   mark the ground skips, render order 1: `groundFootprint`), its reflective surface
  *   (`waterMaterial` in the palette's water colour, double-sided; `setWaterWind` for the clear
  *   day's light breeze, the waves by the page's clock, held still for a viewer who prefers
- *   reduced motion), the wet line on its quays and the bridge piers' feet;
+ *   reduced motion), the wet line on its quays and the bridge piers' feet; on terrain also the
+ *   falls and their foam at a weir's step (`marking`), near and far, and no far footprint;
  * - the far water (2 km, every square in reach) gives way where a near tile's water is shown: a
  *   mask of a texel a near tile (as `focus-tiles.ts` is for the far layer, but of this layer's own
  *   tiles shown, so neither a hole nor double water shows while a tile loads), in place of the
@@ -69,6 +70,7 @@ interface Shared {
   palette: LayerViewContext['look']['palette'];
   banks: MeshLambertMaterial;
   wet: MeshLambertMaterial;
+  falls: MeshLambertMaterial;
   feet: MeshLambertMaterial;
   feetBox: BoxGeometry;
   footprint: Material;
@@ -122,6 +124,8 @@ function sharedOf(ctx: LayerViewContext): Shared {
     palette,
     banks: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
     wet: new MeshLambertMaterial({ color: wall.multiplyScalar(0.35), side: DoubleSide }),
+    // water.ts: the falls and their foam on terrain, in their own colours, thinned by alpha hashing.
+    falls: new MeshLambertMaterial({ vertexColors: true, alphaHash: true }),
     feet: new MeshLambertMaterial({ color: PIER_COLOUR }),
     feetBox: new BoxGeometry(1.2, 1, 1.2),
     footprint,
@@ -280,6 +284,7 @@ function nearObjects(s: Shared, tile: LayerTile): Object3D[] {
     s.reflection.watch(surface);
     roots.push(surface);
   }
+  if (m.falls) roots.push(fallsOf(s, tile, m.falls));
   if (m.wet) {
     const wet = place(new Mesh(geometryOf(m.wet, tile), s.wet), tile, 'other');
     wet.name = 'water contact line';
@@ -309,17 +314,29 @@ function nearObjects(s: Shared, tile: LayerTile): Object3D[] {
   return roots;
 }
 
+/** On terrain, the falls and their foam: drawn as markings in the drawn styles (scene.ts
+ * `styleParts`). */
+function fallsOf(s: Shared, tile: LayerTile, plain: PlainMesh) {
+  const falls = place(new Mesh(geometryOf(plain, tile), s.falls), tile, 'marking');
+  falls.name = 'water falls';
+  falls.receiveShadow = true;
+  return falls;
+}
+
 function farObjects(s: Shared, tile: LayerTile): Object3D[] {
   const roots: Object3D[] = [];
   const m = tile.meshes;
+  const terrain = !!(tile.extra as FarWaterExtra).terrain;
   if (m.banks) {
     const banks = place(new Mesh(geometryOf(m.banks, tile), s.far.banks), tile, 'surroundings');
     banks.name = 'far water';
     banks.receiveShadow = true;
     roots.push(banks);
   }
-  if (m.surface) {
-    // The footprint: the surface's triangles at the ground's level (water.ts `buildFarWater`).
+  if (m.falls) roots.push(fallsOf(s, tile, m.falls));
+  if (m.surface && !terrain) {
+    // The footprint: the surface's triangles at the ground's level (water.ts `buildFarWater`); on
+    // terrain none (the terrain's ground has the water's hole).
     const p = m.surface.attributes.position!.array;
     const flat = new Float32Array(p.length);
     for (let k = 0; k < p.length; k += 3) {
@@ -344,6 +361,8 @@ function farObjects(s: Shared, tile: LayerTile): Object3D[] {
     footprint.renderOrder = 1;
     footprint.name = 'far water footprint';
     roots.push(footprint);
+  }
+  if (m.surface) {
     const surface = place(new Mesh(surfaceGeometry(m.surface, tile), s.far.surface), tile, 'water');
     surface.name = 'far water surface';
     surface.receiveShadow = true;
@@ -450,7 +469,7 @@ function farView(ctx: LayerViewContext): LayerView {
 function release2(s: Shared, ctx: LayerViewContext) {
   if (--s.users > 0) return;
   shared.delete(ctx.scene);
-  for (const material of [s.banks, s.wet, s.feet, s.footprint, ...Object.values(s.far)])
+  for (const material of [s.banks, s.wet, s.falls, s.feet, s.footprint, ...Object.values(s.far)])
     material.dispose();
   s.feetBox.dispose();
   s.mask.texture.dispose();

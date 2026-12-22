@@ -742,3 +742,139 @@ The page on a folder host asks for `current.json` first, so its console shows th
 **Left open.** The near reach, requests in flight and the budget are as tuned for 500 m tiles.
 The map tiles of the traffic stay on the place's 2 km grid. The coarser levels (L2 to L4) are
 not built. Labels grow 23 % (each tile places its own).
+
+### Step 3, ground and edges: the new main features by tile (2026-12-21)
+
+Half of the large-regions plan's step 3 (the other half, power, structures, landforms, turbines
+and water bodies as shared meshes, is another branch's): what PR #202 added to main that a tile
+cannot draw from its own square alone. Each is built in the tiled build so that a tile reproduces
+what the app draws for the whole place at its seams, tested tile against whole in `tests/tiled`.
+
+- G1. Ground blending (`ground` layer on terrain, `terrainGroundTile`): each 2 km tile is made
+  from the tile alone, no longer cut from one mesh of the whole place: the terrain's mesh
+  (`groundMesh`) over the tile grown to the grid's lines and two cells more, cut to the tile, then
+  `buildTerrainGround(tileGround, features)` with the ground areas whose box comes within 22 m of
+  the tile (`BLEND_MARGIN_M`: a band reaches 8 m out, an edge is banded in 25 m pieces whose
+  neighbour is looked for 1.5 m from the piece's middle), each area whole and in the place's order,
+  with the allotments' plots and beds as the scene adds them (`withAllotmentAreas`, which the
+  whole build before this left out).
+- G2. A mesh's vertex normals depend on how its flat stretches are merged into triangles
+  (terrain.ts `mergeGroundPlanes`), which a tile does over its own extent: two tiles' normals at a
+  seam differed by up to 24 degrees beside a merged flat stretch (a light step along the seam).
+  So each tile's triangles on its edges are fanned at the grid's line and fold crossings along
+  the edge, and the vertices there on the terrain's surface take the terrain's own normal (the
+  grid nodes' normals interpolated in the grid triangle); the two sides of a seam now agree to
+  1e-6. Inside a tile the normals stay the mesh's: against the whole place's they lean under a
+  degree at most points and up to 18 degrees beside the sharpest crease of the test's hill (a
+  6% slope meeting a 50% one next to a flat stretch); the slope cover's tint follows them (3% of
+  points). The band fades, interpolated over the triangles, differ by up to 0.3 of their width
+  beside such stretches. Heights, surfaces and colours elsewhere are the whole's.
+- G3. Rail cuttings: the rail is built once a run (`railOf`, transit/prepare.ts, shared with the
+  transit layers) and `openGround(terrain, rail.openedGround)` applied once to a copy of the
+  place's terrain (`openedTerrain`), so the ground tiles cut the holes and the layers prepared
+  before or after it read the terrain as the app's builds before that point do, whatever order a
+  worker prepares them in. The rail's earthwork slopes are painted per tile by the same areas
+  (mesh `earthworks` in the `ground` layer, scene.ts `paintEarthworks`: opaque, both sides, drawn
+  as rail).
+- G4. Plumes (`plumes` layer, ground grid): the emitters are found once as scene.ts
+  `addPlaceObjects` finds them and each goes to the 2 km tile holding its outlet, with its place
+  in the whole list as its noise seed (`Emitter.seed`, new, optional; the app's default is
+  unchanged). The view makes one `Plumes` of every plumes tile shown, again when that set changes,
+  so the nearest four large enough on screen are marched across all the tiles loaded; its march
+  goes to the look's drawn pass through `look.setPlumes` (`LayerViewContext.setPlumes`). Drawn in
+  the Model style only, in the first visual's clear day and the trees' season; the billows move
+  while the simulation's clock does.
+- G5. Weirs, dams and lock gates (`waterworks` layer, near grid): each barrier, joined over the
+  whole place (`barriersOf`), closed weir and flat-ground dam area belongs to the tile holding the
+  middle of its box and is built whole there, even past the tile's edge, on the whole place's
+  water levels (on terrain the water model's, `terrainWater`, each side of the step its own; on
+  flat ground each body's) with the waterways across it. On flat ground the levels' outlines are
+  the bodies' before the drawn water's rounding, so a barrier lengthened into a bank the rounding
+  moved may end up to 2.5 m off the app's. render3d/waterworks.ts: the `export` keyword on the
+  see-through shader and its colour.
+- G6. Monorail (`monorail` layer, near grid): a tile is built by `buildMonorail` from the
+  guideways within 200 m of it, and with them every line joined to them (end on line), each
+  network whole: a deck's level reaches 200 m at most (6% over 12 m), but the piers are spread
+  evenly over each elevated run, whose far end a ramp anywhere along the network sets. A tile's
+  triangles are those whose middle lies in it; the tiles hold the whole's triangles exactly.
+
+**Checks.** `tests/tiled/tiled-terrain-ground.test.ts` (a railway descending in a cutting into
+a hill under fields, a meadow and a wood, 200 m tiles: the open cutting, every seam without a
+gap and with the same normals, the earthworks' area), `tiled-monorail.test.ts`,
+`tiled-waterworks.test.ts` (a weir with a 3.5 m step on a tile's edge, on terrain and flat: the
+app's meshes triangle for triangle), `tiled-plumes.test.ts`; the tiled and touched render3d
+tests pass; typecheck and lint clean.
+
+- G7. Found on the way, a fix that changes the app's look on terrain (accepted by the coordinator
+  as a bug fix, 2026-12-21): on terrain the monorail's clearance over a road was taken from sea
+  level (a road's surface height includes the terrain's), so FRA's SkyLine ran about 118 m over
+  the ground in the app too. render3d/monorail.ts now takes the road's height over the ground at
+  that point (median deck 12 m over the ground, highest 18.8 m); on flat ground the profiles are
+  bit-identical.
+- G8. Water on terrain (`water` and `water-far` layers; given to this branch by the coordinator,
+  2026-12-21): the layers had no tiles on terrain (they predate main's terrain water), so rivers
+  and lakes were holes in the ground. Now the place's water is made once as the app's 3D view
+  makes it there (`buildWater` on the terrain with the cuttings open, the whole place's roads,
+  features and walks, no focus cut: the water model's levels falling along each river and
+  stepping at each weir, its banks, surface, falls and foam, and wet line) and cut into the near
+  (500 m) and far (2 km) tiles on the same points (`TriangleCut`, upright walls and falls kept,
+  each piece in one tile). Each near tile keeps its pier feet and shore grid as on flat ground;
+  its reflection levels are each body's part in the tile at the model's level in that part's
+  middle (the mirror plane is the nearest box's: a river falls along its length). No footprint
+  on terrain, near or far; the view draws the falls as markings. The body's waterworks are the
+  `waterworks` layer's, and its docks are left out as on flat ground. Building the whole water is
+  each worker's prepare: 5.5 s for Eltville (the Rhine and its islands), 4.5 s for
+  Höchst-Griesheim (the Main and the Griesheim weir) once G9 is in.
+- G9. Found on the way, a fix to the app: the whole water on terrain at Höchst-Griesheim never
+  finished (over an hour, 11 GB, in the app's 3D build as in the tiled one). The grid cut of a
+  flowing body (water.ts `gridTriangles`) crops the rings to each cell, which leaves runs along
+  the cell's sides that double back where a ring leaves and re-enters it, and clipper2-ts's
+  intersection never returned on such a run (a cell by the Griesheim weir). The cropped rings are
+  now cleaned of repeated and collinear points first (`cleanRing`: the same polygons); the
+  place's water builds in 2 s. Elsewhere the app's output is the same but where a cleaned cell
+  triangulates otherwise.
+- G10. On the global grid (Stage 1, merged 2026-12-21): every step-3 layer takes its tile size
+  from the context (near z15 blocks, ground and far z14). Each tile is a function of its key and
+  what the run reads near it, so a shard's build gives the whole place's tiles:
+  - the terrain ground is made a tile at a time (G1), its mesh's bounds on even grid lines (the
+    cells' diagonals alternate from the mesh's first line, as Stage 1's per-shard ground found);
+    no `prepareArea`, and Stage 1's ground by area and its triangle sort are dropped;
+  - the water on terrain is made for each shard (`prepareAreaWater`): the water networks that
+    come within 1.5 km of the shard's square whole (every water area, waterway, dam, weir, lock
+    gate and area over the water whose boxes touch: a body's mean width sets its depth and its
+    surface's cells, a course's level runs from its source), the other features, roads and walks
+    within the margin; each tile's triangles sorted into an order of their own. A network as
+    large as the Rhine and Main's is made for each shard it reaches; the waterworks read the
+    shard's levels;
+  - the rail (cuttings, earthworks) stays built once a worker, shared with the transit layers,
+    which Stage 1 left so: a shard's rail would need the compiled rail graph cut;
+  - the monorail's networks, the plumes' emitters and the waterworks' barriers are found once a
+    worker (cheap) and each tile built from its own.
+  Checked on the gallery's Eltville, Höchst-Griesheim and FRA (every layer of step 3): the tiles
+  of z10 shards, of z11 shards (`--split-over 0`, 8 shards at Eltville and FRA) pooled on 6
+  workers and of z11 shards in one process are the same bytes (173, 129 and 139 cache entries).
+  Releases of Eltville and FRA on z11 shards (`bench/tiles-pack.ts`, no traffic) drawn on the
+  GPU: the Rhine, its banks and fields go on across Eltville's shard edge at x = -1,721, and the
+  forest, the ground and a railway in a cutting across FRA's at x = 1,521; the SkyLine from the
+  release as before (`shard-*` in the pictures' folder).
+
+**Pictures** (not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-tile-ground\`): the
+gallery's Niedernhausen, Höchst-Griesheim and FRA projects (OSM 2026-12-15, Hesse DGM1 at 10 m),
+their 3D tiles and every layer built with the pooled builder, the tiled page in the Model style
+on the GPU (no core: the 3D view draws without it). Niedernhausen: the 2 km ground seams at
+x = 0 and z = 0 across forest, fields and housing show no step in colour, band or light
+(`nied-seam-*`); its rail cuttings open with their walls and a tunnel mouth (`nied-cutting-*`).
+Höchst: the Griesheim weir across the tile edge at z = 0, built whole (`hoechst-weir-*`, taken
+before G8: the river is still a hole there); the industry's chimney plumes, from three plumes tiles (`hoechst-plumes-*`). FRA: the
+SkyLine continuous across the near seams at x = -1,500 and -1,000 (`fra-monorail-*`). Water on
+terrain (G8, G9): the Main at Höchst with the Griesheim weir's two pools, its falls and foam
+across the near seam at z = 0, and the river continuous across x = 2,000 (`hoechst-water-*`);
+the Rhine and its islands at Eltville, near and from 6 km off on the far tiles alone
+(`eltville-*`).
+
+**Left open.** Main's station and stop icon chips (782d0bed) are not in the tiled labels
+(deferred by the coordinator, 2026-12-21: `MapIcons` reads the compiled city, which the tiled
+page does not have, so they need a layer of their own). The ground's per-tile normals inside a
+tile follow the tile's merged flat stretches, not the whole's (G2). The docks on piles are in
+neither water layer, flat or terrain. The far water on terrain is the near's at 2 km, with no
+coarser stand-in.
