@@ -138,12 +138,17 @@ export function levelled(
     }
     for (const [mesh, count] of counts) {
       mesh.count = count;
+      // An empty level is not drawn, so its shape goes to the GPU only once some tile needs it.
+      mesh.visible = count > 0;
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
   };
   // Before the first frame: every instance at the first level, so its programs compile with it.
-  for (const mesh of meshes.values()) mesh.count = 0;
+  for (const mesh of meshes.values()) {
+    mesh.count = 0;
+    mesh.visible = false;
+  }
   const first = meshes.values().next().value;
   if (first) {
     for (let i = 0; i < n; i++) {
@@ -151,6 +156,7 @@ export function levelled(
       colour?.(first, i, i);
     }
     first.count = n;
+    first.visible = n > 0;
   }
   return { meshes: [...meshes.values()], place };
 }

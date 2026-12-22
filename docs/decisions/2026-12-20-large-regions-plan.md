@@ -212,6 +212,57 @@ pictures in the app and tiled, as in round 1, for the owner to mark.
 
 **Effort.** About two days of agent work, the turbine model and the panel tables most of it.
 
+## Lab step 3, first half: power lines, structures, landforms and turbines by tile (2026-12-21)
+
+The cost census put A2 at about 18M triangles at near detail, 16M of them power lines: every
+lattice tower drawn at its near model (about 2,600 triangles) and every wire (32). Four layers on
+the 2 km ground grid (loaded out to 12 km, or 1.5 times the camera's distance), each built from
+the app's render3d code with each object in the one tile that owns it
+(`src/tiled/layers/{power,structures,landforms,turbines}`, tests `tests/tiled/tiled-objects.test.ts`):
+
+- **power**: the place's `powerLayout` and `yardLayout` made once; supports by their foot, one
+  instance set a model (the model's key and parameters in the tile, as the app draws a key with
+  its first support's model), wires by their middle (the app's instance attributes), yard boxes
+  by their yard. The view keeps one geometry a model at each level for every tile: the app's near
+  model within 1.2 km of the camera, its far model to 3 km, beyond that a new distant model
+  (`distantSupportGeometry`: a square frustum body and one bar an arm, 40 to 60 triangles; a pole
+  none). Wires fade out over 2.4 to 3 km (a `reachM` uniform, 1e9 in the app: unchanged), and a
+  tile wholly beyond 3 km draws none.
+- **structures**: the place's `structureInstances` made once (masts stand on the whole place's
+  roofs), each tile building its own with `buildStructures`; one geometry a shape for every tile,
+  the app's within 1.5 km and a far shape beyond (`farShapeGeometry`: the round shapes in 6 to 10
+  sides without rings, collars and flues, a tenth of the triangles or less; plain shapes as they
+  are). Guys and braces as the app's 1 px lines.
+- **landforms**: a cliff whole to the tile of its middle vertex, rocks by their point, each tile
+  building its own with `buildLandforms`; boulders as instances of the three shared rock shapes.
+- **turbines**: the sites by their tower; each tile a `Turbines3D` of its sites, the parts and
+  material shared by every tile (`turbineParts`).
+
+The host leaves a geometry marked `userData.shared` undisposed when a tile goes, and does not
+count it in the tile's bytes. An empty level is hidden, so its shape reaches the GPU only when a
+tile needs it.
+
+**Measured** (node, the views' own instance counts per pass, no shadow passes), on a 24 by 23 km
+objects-only box round Hanau and Staudinger (742 supports, 10,464 wires, 283 structures, 58
+rocks, 9 turbines; flat; `osmium` from the pinned extract):
+
+| | Triangles | Geometry MB on the GPU |
+|---|---|---|
+| App, everything at near detail | 2.03 M | 6.5 |
+| App with its own far switch, camera over Staudinger | 0.65 to 0.75 M | 2.3 to 4.1 |
+| Tiled, 400 m over Staudinger | 0.26 M | 3.1 |
+| Tiled, 1.5 km | 0.19 M | 2.5 |
+| Tiled, 6 km | 0.07 M | 0.8 |
+| Tiled, 12 km over the box's middle | 0.08 M | 1.0 |
+
+The four layers' tiles are 0.27 MB gz for the box (instances, not meshes). On the GPU at the
+Staudinger sample (3.6 by 3.1 km, full build, headless Chromium, renderer counts with shadow
+passes) the layers add 194 k triangles and 57 draw calls at 500 m, 26 k and 58 at 7 km.
+
+Not done here: per-shard building (the power layout and the structures' roofs are made over the
+whole place in `prepare`; Stage 1's shards need a margin of a span, about 500 m, for lines that
+cross a seam); water bodies, whose tiles are cut geometry of their own with no shape to share.
+
 ## Stage 3: the pilot's geometry
 
 **Area A2**: 5,909 km², about 4.0 million people, from OSM administrative boundaries.
