@@ -122,7 +122,6 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     g.computeVertexNormals();
     const mesh = new Mesh(g, materials.ground);
     mesh.name = 'coarse ground';
-    mesh.receiveShadow = true;
     // Not 'surroundings': the drawn style shades those by its own ground and grass colours, not the\n    // land cover's (the detailed ground's material draws them itself).\n    mesh.userData.styleRole = 'other' satisfies StyleRole;
     root.add(mesh);
     bytes += positions.byteLength * 3 + index.length * 4;
@@ -147,7 +146,6 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     }
     mesh.instanceColor = new InstancedBufferAttribute(tint, 3);
     mesh.name = 'coarse buildings';
-    mesh.castShadow = mesh.receiveShadow = true;
     // Not 'building': the drawn style's building shader reads attributes a box has not.
     mesh.userData.styleRole = 'other' satisfies StyleRole;
     mesh.computeBoundingSphere();
@@ -205,11 +203,11 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     );
     const mesh = new Mesh(g, materials.road);
     mesh.name = 'coarse roads';
-    mesh.receiveShadow = true;
     mesh.userData.styleRole = 'road' satisfies StyleRole;
     root.add(mesh);
     bytes += out.length * 8;
   }
+  // Seen from far: no shadows (the shadow map covers the camera's target only, and drew its square).
   for (const o of root.children) o.raycast = () => {};
   return { root, bytes };
 }
