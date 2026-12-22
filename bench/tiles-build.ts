@@ -5,7 +5,7 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
 import { createEditor } from '../src/editor';
 import { simView } from '../src/host/sim-view';
-import { openingDetail } from '../src/network/detail';
+import { detailAround, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
 import type { Scenario } from '../src/schema';
@@ -44,8 +44,10 @@ export async function openAsApp(place: string, dir = `fixtures/projects/${place}
   });
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
   const source = withAirportDay(opened.project);
-  const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
-  if (!detail) throw new Error(`${place} has no walk detail: ?cells does nothing there`);
+  const points = Object.values(source.city.nodes).map(({ pos }) => pos);
+  // A place small enough to open in full (the gallery's samples) gets the detail round its middle,
+  // which covers all of it, so its traffic runs on the cells as a region's does.
+  const detail = openingDetail(points) ?? detailAround(middleOf(points));
   const { city, validation } = compileOpened(source.city, undefined, { detail });
   if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
   const editor = createEditor(city, validation);
@@ -74,6 +76,15 @@ export async function openAsApp(place: string, dir = `fixtures/projects/${place}
     compiled: editor.compiled,
     load: { compiled, trips, scenario, population, cellsCalibration: calibration },
     sourceHash: createHash('sha256').update(coreGz).digest('hex'),
+  };
+}
+
+function middleOf(points: { x: number; y: number }[]) {
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  return {
+    x: (Math.min(...xs) + Math.max(...xs)) / 2,
+    y: (Math.min(...ys) + Math.max(...ys)) / 2,
   };
 }
 
