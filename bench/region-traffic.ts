@@ -15,6 +15,7 @@ import {
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import { compile, type CompiledCity } from '../src/network';
+import { compileParallel } from './parallel-compile';
 import { openProject } from '../src/project/open';
 import type { City, Person, Scenario, TripRequest } from '../src/schema';
 import {
@@ -67,7 +68,7 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 //     [--persons-per-resident 0.054 | --real-population 4000000 --share 0.15]
 //     [--until 10] [--passes 4] [--workers 8] [--batch 1000] [--check-serial] [--out dist-tiles]
 //     [--calibration cells-calibration.json | --calibration-from <engine pack>/core.bin.gz]
-//     [--name <pack name>] [--no-write]
+//     [--name <pack name>] [--no-write] [--parallel-compile [workers]]
 
 type ToWorker =
   | { type: 'route'; id: number; origins: Int32Array; destinations: Int32Array }
@@ -397,7 +398,17 @@ async function main() {
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
   const { city } = opened.project;
   lap('open');
-  let result = compile(city, () => {});
+  // --parallel-compile [workers]: the lane network by cells on a pool (bench/parallel-compile.ts).
+  const at = args.indexOf('--parallel-compile');
+  const parallel = at < 0 ? 0 : Number(args[at + 1]) || 16;
+  const compileCity = () =>
+    parallel
+      ? compileParallel(city, () => {}, undefined, {
+          workers: parallel,
+          lap: (what) => console.info(`  compile ${what}: ${seconds(t)} s`),
+        })
+      : Promise.resolve(compile(city, () => {}));
+  let result = await compileCity();
   if (!result.ok) {
     // A joined region (bench/a2-import.ts join --skip-compile) is first compiled here: its
     // errors are logged, and a connector the compile finds invalid (a unit's, beyond a lane a
@@ -412,7 +423,7 @@ async function main() {
     for (const holder of [...Object.values(city.places), ...Object.values(city.parking ?? {})])
       holder.connectors = holder.connectors.filter((c) => !bad.has(c.id));
     lap(`compile with ${errors.length} errors; dropping ${bad.size} connectors`);
-    result = compile(city, () => {});
+    result = await compileCity();
     if (!result.ok)
       throw new Error(
         JSON.stringify(result.diagnostics.filter((d) => d.severity === 'error').slice(0, 5)),

@@ -59,6 +59,14 @@ export function groupAngle(from: Road, to: Road): number {
  * `CRoad.group`.
  */
 export function compileGroups(city: City, compiled: CompiledCity): CGroup[] {
+  // The roads into and out of each node, in road order, read once (each group scanned every road:
+  // A2's 13.6k groups over 848k roads).
+  const into: number[][] = Array.from({ length: compiled.nodes.length }, () => []);
+  const outOf: number[][] = Array.from({ length: compiled.nodes.length }, () => []);
+  for (const road of compiled.roads) {
+    into[road.to]!.push(road.idx);
+    outOf[road.from]!.push(road.idx);
+  }
   const groups = Object.keys(city.junctionGroups ?? {})
     .sort()
     .map((id, idx): CGroup => {
@@ -67,15 +75,16 @@ export function compileGroups(city: City, compiled: CompiledCity): CGroup[] {
       const innerRoads = source.innerRoads
         .map((r) => compiled.index.road.get(r)!)
         .sort((a, b) => a - b);
-      const members = new Set(nodes);
       const inner = new Set(innerRoads);
-      const entries: number[] = [];
-      const exits: number[] = [];
-      for (const road of compiled.roads) {
-        if (inner.has(road.idx)) continue;
-        if (members.has(road.to)) entries.push(road.idx);
-        if (members.has(road.from)) exits.push(road.idx);
-      }
+      // In road order, as a scan of every road gives them.
+      const entries = nodes
+        .flatMap((n) => into[n]!)
+        .filter((r) => !inner.has(r))
+        .sort((a, b) => a - b);
+      const exits = nodes
+        .flatMap((n) => outOf[n]!)
+        .filter((r) => !inner.has(r))
+        .sort((a, b) => a - b);
       const exitSet = new Set(exits);
       const chains: CChain[] = [];
       const follow = (from: number, lane: number, path: number[], visited: Set<number>) => {
