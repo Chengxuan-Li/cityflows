@@ -19,7 +19,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   driver: {
     stopLineBraking: true,
     signalLineBraking: true,
-    anticipation: true,
+    anticipation: false,
     waitingHeadKeepsClaim: false,
     letWaitingHeadIn: true,
   },

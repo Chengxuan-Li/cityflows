@@ -59,6 +59,9 @@ export async function openAsApp(place: string) {
       ...first.simParams,
       farField: 'cells',
       cells: { ...first.simParams.cells, allCoarse: true },
+      // The tiles were built with brake anticipation (TASK-523), on by default on the tiled branch;
+      // off by default since the merge with main (owner, 2026-12-21), so the region asks for it.
+      driver: { ...first.simParams.driver, anticipation: true },
     },
   };
   const calibration = JSON.parse(

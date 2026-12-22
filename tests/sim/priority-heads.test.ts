@@ -7,9 +7,9 @@ import { limit } from '../timeouts';
 
 // TASK-445: with `driver.waitingHeadKeepsClaim` a car that outranks a stream is not passed by it
 // without end. Off, the cases are the run before the option to the bit (hashes of 62c41234), with
-// TASK-490's `letWaitingHeadIn` (on by default since 2026-12-03) and TASK-523's `anticipation` (on
-// by default since 2026-12-15) off too, as they were then. Re-pinned for TASK-540 (smooth stops at
-// junctions), which the option does not touch.
+// TASK-490's `letWaitingHeadIn` (on by default since 2026-12-03) off too, as it was then, and
+// TASK-523's `anticipation` (off by default). Re-pinned for TASK-540 (smooth stops at junctions),
+// which the option does not touch.
 const run = (cases: CapacityCase[], id: string, waitingHeadKeepsClaim = true) =>
   runOnce(
     cases.find((c) => c.id === id)!,
@@ -17,10 +17,7 @@ const run = (cases: CapacityCase[], id: string, waitingHeadKeepsClaim = true) =>
     {
       warmupS: 300,
       windowS: 300,
-      driver: {
-        waitingHeadKeepsClaim,
-        ...(!waitingHeadKeepsClaim && { letWaitingHeadIn: false, anticipation: false }),
-      },
+      driver: { waitingHeadKeepsClaim, ...(!waitingHeadKeepsClaim && { letWaitingHeadIn: false }) },
     },
   );
 
