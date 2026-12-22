@@ -255,9 +255,9 @@ pictures, projects and tiles are under `E:\cl_github\cityflows-scratch\` (`pictu
   neighbouring cells inside one (51 edges); in places the surveys differ by metres (a pit flooded
   in Hesse's, dry in the other's, at 427_5583, 9 to 20 m), and there each side keeps its own.
   Every sample but Eltville is wholly Hessian DGM1. Eltville's south bank is Rhineland-Palatinate:
-  its tiles were still downloading, so 11 % of its grid (the bank's fields and houses)
-  is GLO-30 for now, a surface model (tree and roof tops), until the download ends and the sample
-  is imported again (one command, about 3 minutes with its build).
+  at first its tiles were still downloading and 11 % of its grid was GLO-30; on 2026-12-22 its
+  16 RLP kilometres were in (the state's whole download not yet), and the sample was imported and
+  built again: Hesse and RLP DGM1 only, no GLO-30.
 - **Eltville's box** now reaches south over the river to the other bank and west to 8.085 E: the
   Königsklinger Aue and the Mariannenaue's east end are in (12.7 km²).
 - **Wetterau** stays the square round 1 took from the census (east of Nidda: 4 turbines, 2 ground
@@ -293,12 +293,25 @@ Frankfurt 7.6 of 44.8): worth dropping from the pilot's build unless the owner w
 
 **Pictures** (bench/gallery-shots.ts, GPU, 1600 × 900; `pictures\gallery-r2\<sample>\`
 `<view>-tiled.png` and `<view>-app.png`, views `street`, `300m`, `3km` round the sample's subject
-and `anchor1` to `anchor5` at its named places: 49 tiled, 42 app). The tiled page waits at each
-pose until its wanted tiles are in and shown; the app until its canvas is complete. The app gave
-no Höchst pictures: after the switch to 3D its page stayed busy past 8 minutes (twice, with
-other jobs on the machine), where round 1 had them on the laptop; worth a look at the app's 3D
-opening of Höchst with main's new objects (the cost census put 16M of A2's 18M near triangles in
-power lines). The tiled build of Höchst shows each view in under 20 s.
+and `anchor1` to `anchor5` at its named places: 49 tiled, 49 app). The tiled page waits at each
+pose until its wanted tiles are in and shown; the app until its canvas is complete. At first the
+app gave no Höchst pictures: after the switch to 3D its page stayed busy past 8 minutes, twice.
+The cause (found on `claude/stage1-tile-ground`, be8224cb, picked here): the app's terrain water
+cut the Main's outline to grid cells, leaving edges that double back along a cell's side, on
+which the polygon clipper never returns; the ring is now cleaned of repeated and collinear points
+first. With it the app's Model view opens Höchst and gave its 7 pictures in 162 s, the weir, both
+water levels and the lock channels drawn.
+
+**Attribution on the tiled page.** The page lists the data's notices together in its lower right
+corner, each a link to its licence: the OSM notice, then each terrain model the place's grid was
+made from. The texts are the licences' own: Hesse's dl-de/zero-2-0 asks for none, so its line
+names HVBG and the licence; Rhineland-Palatinate's terms ask for "©GeoBasis-DE /
+LVermGeoRP<year of retrieval>, dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]" (2026, and
+"bearbeitet" since the grid is resampled); the Copernicus WorldDEM-30 licence (art. 6 b) asks
+adapted data for its "produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus
+Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all
+rights reserved". The traffic manifest, each pack and the release carry them (`credits`);
+Eltville's pictures show OSM, Hesse and RLP.
 
 **Key check: lawns where open on terrain.** Confirmed. Between the houses of Eltville,
 Niedernhausen and Frankfurt the terrain ground is lawn green with yard trees, not round 1's one
@@ -326,16 +339,14 @@ terrain right, no seams, identical bytes):
 |---|---|---|
 | Frankfurt centre | fail until the water merge | towers, station hall, Taunusanlage, lawns and the 3 km view match the app; the Main is a hole |
 | FRA and the Kreuz | pass | terminals, aprons, the interchange's ramps and the forest match; power lines come with their branch |
-| Höchst and Griesheim | fail until the water merge | no app reference this round; in the tiled pictures the industrial park with its tanks, Griesheim, the footbridge and the barrage's piers are there; the Main and the lock channel are holes, so the two water levels cannot be judged |
-| Eltville | fail until the water merge; then accepted with a known issue | the town on its slope, vineyards, lawns and both islands (forest) match; the Rhine is a hole; the south bank is 11 % GLO-30 until Rhineland-Palatinate's download ends |
+| Höchst and Griesheim | fail until the water merge | the industrial park with its tanks, Griesheim, the footbridge and the barrage's piers match the app; the Main and the lock channel are holes, so the two water levels (drawn in the app) cannot be judged in the tiled build; the app's allotments have sheds the tiled ground lacks |
+| Eltville | fail until the water merge | the town on its slope, vineyards, lawns and both islands (forest) match; the Rhine is a hole; the terrain is now all DGM1 (Hesse and Rhineland-Palatinate) |
 | Niedernhausen | pass | the town on its slope with lawns, the Theißtalbrücke over the valley, the A 3 and the tunnel portals match; the app's forest thins away from where it opened (round 1's known difference) |
 | Großer Feldberg | pass | summit, towers, buildings, rock and forest match; the 116 m mast comes with the structures branch |
 | Wetterau | pass | fields in their colours, tree rows, woods and the farm match; turbines and solar come with their branch |
 
 **For the owner's later look:** the three river samples after the water merge (the main session
-re-pictures them); Eltville again once Rhineland-Palatinate's tiles are all in (`bench/gallery.ts
-import eltville`, then its build); the app's slow 3D opening of Höchst; whether the pilot keeps
-the `places` layer; the street views, where the tiled build matches the app but for the app's
+re-pictures them); whether the pilot keeps the `places` layer; the street views, where the tiled build matches the app but for the app's
 parked cars and new objects.
 
 ## Wind turbines and ground solar (planned 2026-12-21, before the pilot)
