@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
@@ -36,8 +36,7 @@ import { withAirportDay } from '../src/ui/open-city';
 
 /** The place as the page opens it with `?cells&demo=camera`: the compiled city, the engine's
  * load input, and the source archive's hash. */
-export async function openAsApp(place: string) {
-  const dir = `fixtures/projects/${place}`;
+export async function openAsApp(place: string, dir = `fixtures/projects/${place}`) {
   const coreGz = readFileSync(`${dir}/core.cityflows.json.gz`);
   const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
   const opened = await openProject(gunzipSync(coreGz).toString('utf8'), {
@@ -64,9 +63,12 @@ export async function openAsApp(place: string) {
       driver: { ...first.simParams.driver, anticipation: true },
     },
   };
-  const calibration = JSON.parse(
-    readFileSync(`${dir}/cells-calibration.json`, 'utf8'),
-  ) as CellsCalibration;
+  // A place without its own fit of g (the gallery's samples) runs on the generic curve, as the app
+  // does (`openingSwitches`).
+  const calibrationFile = `${dir}/cells-calibration.json`;
+  const calibration = existsSync(calibrationFile)
+    ? (JSON.parse(readFileSync(calibrationFile, 'utf8')) as CellsCalibration)
+    : undefined;
   const compiled = simView(editor.compiled);
   return {
     compiled: editor.compiled,
@@ -83,12 +85,14 @@ async function main() {
     const at = args.indexOf(`--${name}`);
     return at < 0 ? undefined : args[at + 1];
   };
-  const place = option('place') ?? 'luebeck-region';
+  const project = option('project')?.replace(/[\\/]+$/, '');
+  const place = option('place') ?? project?.split(/[\\/]/).at(-1) ?? 'luebeck-region';
+  const dir = project ?? `fixtures/projects/${place}`;
   const untilH = Number(option('until') ?? 10);
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, load, sourceHash } = await openAsApp(place);
+  const { compiled, load, sourceHash } = await openAsApp(place, dir);
   console.info(
     `${place}: opened and compiled in ${seconds(t0)} s; ${compiled.roads.length} roads, ${load.trips.length} trips`,
   );
@@ -153,7 +157,7 @@ async function main() {
   const manifest = {
     format: TILED_FORMAT_VERSION,
     place,
-    source: { archive: `fixtures/projects/${place}/core.cityflows.json.gz`, sha256: sourceHash },
+    source: { archive: `${dir}/core.cityflows.json.gz`, sha256: sourceHash },
     tileM: map.tileM,
     origin: map.origin,
     grid: { cols: map.cols, rows: map.rows },
