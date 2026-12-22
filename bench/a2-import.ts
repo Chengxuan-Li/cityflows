@@ -1,0 +1,791 @@
+import { execFile, fork } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { freemem } from 'node:os';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gzipSync } from 'node:zlib';
+import {
+  cumulativeLengths,
+  pointAtDistance,
+  pointInPolygon,
+  polylineLength,
+} from '../src/geo/polyline';
+import type { Vec2 } from '../src/geo/vec2';
+import { importOsm } from '../src/importers/osm';
+import { shardProject } from '../src/project/shards';
+import type { City } from '../src/schema';
+import { globalGrid, tileAt, type TileKey } from '../src/tiled/grid';
+import { LUEBECK_REGION_PERSONS_PER_RESIDENT } from './bundled-cities';
+import { showcase } from './freiburg';
+import { osmium, queryExpressions } from './osm-pbf';
+import {
+  A2_ORIGIN,
+  A2_SHARDS,
+  a2Frame,
+  children,
+  grow,
+  parseUnit,
+  ringOf,
+  square,
+  squareRing,
+  tileBox,
+  unitName,
+} from './shard-grid';
+
+// Stage 1, the pilot's import (docs/decisions/2026-12-20-large-regions-plan.md, "Stage 3: the
+// pilot's geometry"): area A2's shards, each cut from the dated extract with a margin and imported
+// alone at full detail, all in A2's one frame (`A2_ORIGIN`), into a project laid out as the Lübeck
+// region's (core and 2 km tiles, gzipped: what bench/tiles-build-3d.ts and tiles-build-layers.ts
+// open with --project), with a shard.json that says what the shard owns and where its network
+// meets its neighbours'.
+//
+//   node --experimental-strip-types --import ./bench/register.ts bench/a2-import.ts run \
+//     --pbf <a2 extract .osm.pbf> --out <dir> [--units z10-536-346,...] [--z11 536-346,...]
+//     [--margin 1000] [--heap 64000] [--max-gb 100] [--reserve-gb 24] [--clips 8]
+//   ... bench/a2-import.ts import --unit z10-536-346 --out <dir> [--margin 1000]   (one unit, here)
+//   ... bench/a2-import.ts seams --out <dir> [--units ...] [--z11 ...]   (neighbours compared)
+//
+// A unit is a z10 shard, or one of its four z11 children where --z11 splits it; its square is the
+// global grid's (src/tiled/grid.ts) in A2's frame. Ownership, one rule in every unit so that
+// neighbours agree: a road belongs to the unit whose square holds the middle of its centre line, a
+// place, car park or context feature to the one holding its centre; the margin's copies are there
+// so that what the unit owns is imported whole, and house nobody (`demandArea` is the square).
+// Edge nodes are the nodes where an owned road meets a neighbour's, by OSM ID. The pool runs the
+// imports in child processes, largest extract first, starting the next as one ends while the
+// machine keeps `--reserve-gb` free and this run's estimate stays under `--max-gb`.
+
+const script = fileURLToPath(import.meta.url);
+const run = promisify(execFile);
+const args = process.argv.slice(2);
+const option = (name: string) => {
+  const at = args.indexOf(`--${name}`);
+  return at < 0 ? undefined : args[at + 1];
+};
+const GB = 1e9;
+/** The date the pilot's OSM is pinned to (germany-261215.osm.pbf). */
+const SNAPSHOT = '2026-12-15T00:00:00.000Z';
+/** Within this distance of a unit's edge, roads and places are kept in shard.json for the seam
+ * checks. */
+const SEAM_M = 400;
+
+const paths = (out: string, unit: string) => ({
+  osm: `${out}/osm/${unit}.osm`,
+  project: `${out}/projects/${unit}`,
+  log: `${out}/logs/${unit}.log`,
+});
+
+/** The units of a run: the shards, the split ones as their z11 children. */
+function units(): TileKey[] {
+  const listed = option('units')?.split(',').map(parseUnit);
+  const split = new Set(option('z11')?.split(',') ?? []);
+  return (listed ?? A2_SHARDS).flatMap((s) =>
+    s.z === 10 && split.has(`${s.x}-${s.y}`) ? children(s) : [s],
+  );
+}
+
+type Square = ReturnType<typeof square>;
+const inside = (s: Square, p: Vec2) =>
+  p.x >= s.minX && p.x < s.maxX && p.y >= s.minY && p.y < s.maxY;
+/** Metres from a point to the square's nearest edge, inside or out (negative outside). */
+const edgeDistance = (s: Square, p: Vec2) =>
+  Math.min(p.x - s.minX, s.maxX - p.x, p.y - s.minY, s.maxY - p.y);
+const centre = (points: readonly Vec2[]): Vec2 => {
+  let x = 0,
+    y = 0;
+  for (const p of points) {
+    x += p.x;
+    y += p.y;
+  }
+  return { x: x / points.length, y: y / points.length };
+};
+const boxOf = (points: readonly Vec2[]) => {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const p of points) {
+    minX = Math.min(minX, p.x);
+    minY = Math.min(minY, p.y);
+    maxX = Math.max(maxX, p.x);
+    maxY = Math.max(maxY, p.y);
+  }
+  return { minX, minY, maxX, maxY };
+};
+const boxCentre = (points: readonly Vec2[]): Vec2 => {
+  const b = boxOf(points);
+  return { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 };
+};
+const midpoint = (line: readonly Vec2[]) =>
+  pointAtDistance(line, cumulativeLengths(line), polylineLength(line) / 2);
+const ringArea = (ring: readonly Vec2[]) => {
+  let a = 0;
+  for (let i = 1; i < ring.length; i++)
+    a += ring[i - 1]!.x * ring[i]!.y - ring[i]!.x * ring[i - 1]!.y;
+  return Math.abs(a) / 2;
+};
+const osmKey = (ids: readonly number[] | undefined) => (ids?.length ? ids.join('+') : '-');
+
+/** What a unit owns, its edge nodes and the near-edge records the seam check compares. */
+function shardIndex(city: City, unit: TileKey, sq: Square) {
+  const nodeKey = (id: string) => osmKey(city.nodes[id]!.provenance.osmIds);
+  const grid = globalGrid(city.geo!);
+  const self = unitName(unit);
+  const mine = (p: Vec2) => {
+    const t = tileAt(grid, unit.z, p.x, p.y);
+    return t.x === unit.x && t.y === unit.y;
+  };
+  /** Each road's owning unit, at this unit's zoom (a split neighbour's children are named at
+   * z11 from a z10 unit's view as their parent: the join resolves that by OSM ID). */
+  const roadOwner = new Map<string, string>();
+  const nearRoads: Record<string, unknown>[] = [];
+  const roads = { owned: 0, margin: 0, ownedKm: 0 };
+  for (const road of Object.values(city.roads)) {
+    const mid = midpoint(road.centerline);
+    const at = tileAt(grid, unit.z, mid.x, mid.y);
+    const owned = at.x === unit.x && at.y === unit.y;
+    roadOwner.set(road.id, owned ? self : unitName({ z: unit.z, ...at }));
+    roads[owned ? 'owned' : 'margin']++;
+    if (owned) roads.ownedKm += polylineLength(road.centerline) / 1000;
+    if (Math.abs(edgeDistance(sq, mid)) <= SEAM_M)
+      nearRoads.push({
+        key: `${osmKey(road.provenance.osmIds)}:${nodeKey(road.from)}>${nodeKey(road.to)}`,
+        owned,
+        owner: roadOwner.get(road.id),
+        roadClass: road.roadClass,
+        lanes: road.lanes.map((l) => l.widthM),
+        line: road.centerline,
+      });
+  }
+  roads.ownedKm = Math.round(roads.ownedKm);
+  const touching = new Map<string, Set<string>>();
+  for (const road of Object.values(city.roads))
+    for (const node of [road.from, road.to])
+      touching.set(node, (touching.get(node) ?? new Set()).add(roadOwner.get(road.id)!));
+  const edgeNodes = [...touching]
+    .filter(([, owners]) => owners.has(self) && owners.size > 1)
+    .map(([id, owners]) => ({
+      osm: city.nodes[id]!.provenance.osmIds ?? [],
+      pos: city.nodes[id]!.pos,
+      units: [...owners].filter((u) => u !== self).sort(),
+    }))
+    .sort((a, b) => a.pos.x - b.pos.x || a.pos.y - b.pos.y);
+
+  const places = {
+    owned: 0,
+    margin: 0,
+    gateways: 0,
+    residents: 0,
+    jobs: 0,
+    marginResidents: 0,
+    marginJobs: 0,
+    byKind: {} as Record<string, number>,
+  };
+  const nearPlaces: Record<string, unknown>[] = [];
+  for (const place of Object.values(city.places)) {
+    if (place.kind === 'gateway') {
+      places.gateways++;
+      continue;
+    }
+    const at = place.shape.kind === 'point' ? place.shape.pos : centre(place.shape.ring);
+    const owned = mine(at);
+    if (owned) {
+      places.owned++;
+      places.residents += place.population;
+      places.jobs += place.jobs;
+      places.byKind[place.kind] = (places.byKind[place.kind] ?? 0) + 1;
+    } else {
+      places.margin++;
+      places.marginResidents += place.population;
+      places.marginJobs += place.jobs;
+    }
+    if (Math.abs(edgeDistance(sq, at)) <= SEAM_M && place.provenance.osmIds?.length)
+      nearPlaces.push({
+        key: `${place.kind}:${osmKey(place.provenance.osmIds)}`,
+        owned,
+        population: place.population,
+        jobs: place.jobs,
+        at,
+      });
+  }
+  const parking = { owned: 0, margin: 0 };
+  for (const facility of Object.values(city.parking ?? {})) {
+    const points = facility.shape
+      ? facility.shape.kind === 'polygon'
+        ? facility.shape.ring
+        : [facility.shape.pos]
+      : null;
+    const owned = points
+      ? mine(centre(points))
+      : facility.strip
+        ? roadOwner.get(facility.strip.roadId) === self
+        : false;
+    parking[owned ? 'owned' : 'margin']++;
+  }
+  const features = { owned: 0, margin: 0, buildings: 0 };
+  for (const f of city.context?.features ?? []) {
+    const points = f.kind === 'area' ? f.rings[0]! : f.kind === 'line' ? f.line : [f.pos];
+    const owned = mine(boxCentre(points));
+    features[owned ? 'owned' : 'margin']++;
+    if (owned && f.kind === 'area' && f.class === 'building') features.buildings++;
+  }
+  return {
+    counts: { roads, places, parking, features, edgeNodes: edgeNodes.length },
+    edgeNodes,
+    nearRoads,
+    nearPlaces,
+  };
+}
+
+/** The land a sample point lies on, by the context's areas (water first, then forest, built land,
+ * farmland, other green). */
+const LAND = [
+  'other',
+  'green',
+  'farmland',
+  'residential',
+  'industrial',
+  'forest',
+  'water',
+] as const;
+function landOf(f: City['context'] extends infer C ? NonNullable<C>['features'][number] : never) {
+  if (f.kind !== 'area') return -1;
+  const sub = f.sub ?? '';
+  if (f.class === 'water') return LAND.indexOf('water');
+  if (/^(forest|wood)/.test(sub)) return LAND.indexOf('forest');
+  if (
+    f.class === 'landuse' &&
+    /^(industrial|commercial|retail|railway|construction|quarry|landfill|brownfield|farmyard|greenhouse)/.test(
+      sub,
+    )
+  )
+    return LAND.indexOf('industrial');
+  if (f.class === 'landuse' && sub === 'residential') return LAND.indexOf('residential');
+  if (
+    /^(farmland|meadow|orchard|vineyard|grassland|heath|scrub|animal_keeping|plant_nursery)/.test(
+      sub,
+    )
+  )
+    return LAND.indexOf('farmland');
+  if (f.class === 'green') return LAND.indexOf('green');
+  return -1;
+}
+
+/**
+ * Each 2 km archive cell's land type: the share of its ground under buildings (each building's
+ * area in the cell of its centre) and the land under a 50 m lattice of points. A cell is a city
+ * centre at 20% buildings, urban at 8%, a suburb or village at 2%, else forest, farmland, water or
+ * open by the most of its points.
+ */
+function landTypes(city: City, cells: { file: string; bounds: number[] }[], tileM: number) {
+  if (!cells.length)
+    return new Map<string, { type: string; buildings: number; land: Record<string, number> }>();
+  const x0 = Math.min(...cells.map((c) => c.bounds[0]!));
+  const y0 = Math.min(...cells.map((c) => c.bounds[1]!));
+  const STEP = 50;
+  const cols = Math.round((Math.max(...cells.map((c) => c.bounds[2]!)) - x0) / STEP);
+  const rows = Math.round((Math.max(...cells.map((c) => c.bounds[3]!)) - y0) / STEP);
+  const land = new Int8Array(cols * rows).fill(0);
+  const per = tileM / STEP;
+  const cellCols = Math.round(cols / per);
+  const built = new Float64Array(cellCols * Math.round(rows / per));
+  for (const f of city.context?.features ?? []) {
+    if (f.kind !== 'area') continue;
+    if (f.class === 'building') {
+      const c = centre(f.rings[0]!);
+      const i = Math.floor((c.x - x0) / tileM),
+        j = Math.floor((c.y - y0) / tileM);
+      if (i >= 0 && j >= 0 && i < cellCols)
+        built[j * cellCols + i] = (built[j * cellCols + i] ?? 0) + ringArea(f.rings[0]!);
+      continue;
+    }
+    const kind = landOf(f);
+    if (kind < 0) continue;
+    const b = boxOf(f.rings[0]!);
+    const i0 = Math.max(0, Math.ceil((b.minX - x0) / STEP - 0.5)),
+      i1 = Math.min(cols - 1, Math.floor((b.maxX - x0) / STEP - 0.5));
+    const j0 = Math.max(0, Math.ceil((b.minY - y0) / STEP - 0.5)),
+      j1 = Math.min(rows - 1, Math.floor((b.maxY - y0) / STEP - 0.5));
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        if (land[j * cols + i]! >= kind) continue;
+        const p = { x: x0 + (i + 0.5) * STEP, y: y0 + (j + 0.5) * STEP };
+        if (pointInPolygon(p, f.rings[0]!) && !f.rings.slice(1).some((h) => pointInPolygon(p, h)))
+          land[j * cols + i] = kind;
+      }
+  }
+  const out = new Map<string, { type: string; buildings: number; land: Record<string, number> }>();
+  for (const cell of cells) {
+    const ci = Math.round((cell.bounds[0]! - x0) / tileM),
+      cj = Math.round((cell.bounds[1]! - y0) / tileM);
+    const counts = new Array<number>(LAND.length).fill(0);
+    for (let j = cj * per; j < (cj + 1) * per; j++)
+      for (let i = ci * per; i < (ci + 1) * per; i++) counts[land[j * cols + i]!]!++;
+    const share = (built[cj * cellCols + ci] ?? 0) / (tileM * tileM);
+    const n = per * per;
+    const byLand = Object.fromEntries(
+      LAND.map((k, i) => [k, Math.round((counts[i]! / n) * 1000) / 1000]),
+    );
+    const most = (['forest', 'farmland', 'water'] as const).reduce((a, b) =>
+      byLand[b]! > byLand[a]! ? b : a,
+    );
+    const type =
+      share >= 0.2
+        ? 'city centre'
+        : share >= 0.08
+          ? 'urban'
+          : share >= 0.02
+            ? 'suburb or village'
+            : byLand[most]! >= 0.4
+              ? most
+              : 'open';
+    out.set(cell.file, { type, buildings: Math.round(share * 1000) / 1000, land: byLand });
+  }
+  return out;
+}
+
+/** Imports one unit, here: the extract cut for it read, imported, its project and shard.json
+ * written, with times, memory and counts. */
+async function importUnit(out: string, unit: TileKey, marginM: number) {
+  const name = unitName(unit);
+  const p = paths(out, name);
+  const frame = a2Frame();
+  const box = tileBox(unit);
+  const outer = grow(box, marginM);
+  const lap = (() => {
+    let last = performance.now();
+    return () => {
+      const now = performance.now();
+      const s = (now - last) / 1000;
+      last = now;
+      return Math.round(s * 10) / 10;
+    };
+  })();
+  const times: Record<string, number> = {};
+  const heap: Record<string, number> = {};
+  const note = (stage: string) => {
+    times[stage] = lap();
+    heap[stage] = Math.round((process.memoryUsage().heapUsed / GB) * 100) / 100;
+    console.info(`${name} ${stage}: ${times[stage]} s, heap ${heap[stage]} GB`);
+  };
+  // The extract's text goes out of scope with the import, before the project is made.
+  const { result, xmlChars } = (() => {
+    const xml = readFileSync(p.osm, 'utf8');
+    note('read');
+    const options = {
+      importerVersion: '1',
+      polygon: ringOf(outer),
+      origin: A2_ORIGIN,
+      bulk: true,
+      terrain: false,
+      busStops: true,
+      demandArea: squareRing(frame, unit),
+    };
+    return { result: importOsm(xml, options), xmlChars: xml.length };
+  })();
+  note('import');
+  if (!result.ok)
+    throw new Error(
+      `${name}: ${JSON.stringify(result.diagnostics.filter((d) => d.severity === 'error'))}`,
+    );
+  const { city } = result;
+  city.name = `Frankfurt Rhine-Main ${name}`;
+  city.geo!.surroundings = 'plain';
+  city.geo!.source.snapshotDate = SNAPSHOT.slice(0, 10);
+  const sq = square(city.geo!, unit);
+  // The query's extract has no route relations: no mapped bus routes, as for the app's imports.
+  const project = showcase(city, name, '', undefined, LUEBECK_REGION_PERSONS_PER_RESIDENT);
+  note('showcase');
+  const sharded = await shardProject(project, { projectId: name, savedAt: SNAPSHOT });
+  note('shard');
+  rmSync(p.project, { recursive: true, force: true });
+  const cells = (
+    JSON.parse(sharded.core) as {
+      manifest: { shards: { tileM: number; tiles: { file: string; bounds: number[] }[] } };
+    }
+  ).manifest.shards;
+  const types = landTypes(city, cells.tiles, cells.tileM);
+  note('land types');
+  let gzBytes = 0,
+    rawBytes = 0;
+  const tiles: Record<string, unknown>[] = [];
+  const bounds = new Map(cells.tiles.map((t) => [t.file, t.bounds]));
+  for (const [file, text] of Object.entries({
+    'core.cityflows.json': sharded.core,
+    ...sharded.tiles,
+  })) {
+    const path = `${p.project}/${file}.gz`;
+    mkdirSync(path.slice(0, path.lastIndexOf('/')), { recursive: true });
+    const gz = gzipSync(text, { level: 9 });
+    writeFileSync(path, gz);
+    gzBytes += gz.length;
+    rawBytes += text.length;
+    const b = bounds.get(file);
+    if (b) {
+      const c = { x: (b[0]! + b[2]!) / 2, y: (b[1]! + b[3]!) / 2 };
+      tiles.push({ file, gz: gz.length, bounds: b, owned: inside(sq, c), ...types.get(file) });
+    }
+  }
+  const parts = {
+    populationGz: gzipSync(JSON.stringify(project.population)).length,
+    coreGz: statSync(`${p.project}/core.cityflows.json.gz`).size,
+  };
+  note('write');
+  const index = shardIndex(city, unit, sq);
+  note('index');
+  const total = Object.values(times).reduce((a, b) => a + b, 0);
+  const km2 = (b: { minX: number; minY: number; maxX: number; maxY: number }) =>
+    // Local square metres to true ones at the square's latitude (the frame is Mercator scaled).
+    ((b.maxX - b.minX) *
+      (b.maxY - b.minY) *
+      (Math.cos(((box[1] + box[3]) / 2) * (Math.PI / 180)) / frame.scale) ** 2) /
+    1e6;
+  const summary = {
+    unit: name,
+    key: unit,
+    frame: { origin: A2_ORIGIN, scale: frame.scale },
+    box,
+    square: sq,
+    marginM,
+    importBox: outer,
+    areaKm2: Math.round(km2(sq) * 10) / 10,
+    snapshot: SNAPSHOT.slice(0, 10),
+    terrain: 'flat (no DGM1 source yet)',
+    extract: { bytes: statSync(p.osm).size, chars: xmlChars },
+    times: { ...times, total: Math.round(total * 10) / 10 },
+    heapGB: heap,
+    peakRssGB: Math.round((process.resourceUsage().maxRSS / 1e6) * 100) / 100,
+    city: {
+      roads: Object.keys(city.roads).length,
+      nodes: Object.keys(city.nodes).length,
+      places: Object.keys(city.places).length,
+      parking: Object.keys(city.parking ?? {}).length,
+      features: city.context?.features.length ?? 0,
+      persons: project.population?.length ?? 0,
+      transitLines: Object.keys(city.transit?.lines ?? {}).length,
+    },
+    archive: { gzMB: gzBytes / 1e6, rawMB: rawBytes / 1e6, ...parts, files: tiles.length + 1 },
+    owned: index.counts,
+    tiles,
+  };
+  writeFileSync(
+    `${p.project}/shard.json`,
+    JSON.stringify({
+      ...summary,
+      edgeNodes: index.edgeNodes,
+      nearRoads: index.nearRoads,
+      nearPlaces: index.nearPlaces,
+    }),
+  );
+  console.info(
+    `${name}: ${summary.city.roads} roads, ${summary.city.places} places, ${index.counts.features.buildings} buildings owned; ` +
+      `archive ${summary.archive.gzMB.toFixed(1)} MB gz; ${summary.times.total} s, peak RSS ${summary.peakRssGB} GB`,
+  );
+}
+
+/** The extract filtered to the query once, then every unit's cut, `--clips` at a time. */
+async function clips(pbf: string, out: string, todo: TileKey[], marginM: number) {
+  mkdirSync(`${out}/osm`, { recursive: true });
+  const expressions = `${out}/osm/query-v17.txt`;
+  const filtered = `${out}/osm/a2-query-v17.osm.pbf`;
+  const text = queryExpressions().join('\n') + '\n';
+  if (
+    !existsSync(filtered) ||
+    !existsSync(expressions) ||
+    readFileSync(expressions, 'utf8') !== text
+  ) {
+    writeFileSync(expressions, text);
+    await run(osmium(), [
+      'tags-filter',
+      pbf,
+      '--expressions',
+      expressions,
+      '--overwrite',
+      '--no-progress',
+      '-o',
+      filtered,
+    ]);
+  }
+  const queue = [...todo];
+  const one = async () => {
+    for (let unit = queue.shift(); unit; unit = queue.shift()) {
+      const target = paths(out, unitName(unit)).osm;
+      const box = grow(tileBox(unit), marginM);
+      await run(osmium(), [
+        'extract',
+        '--bbox',
+        box.join(','),
+        '--strategy',
+        'smart',
+        filtered,
+        '--overwrite',
+        '--no-progress',
+        '--output-format',
+        'osm,add_metadata=false',
+        '-o',
+        target,
+      ]);
+    }
+  };
+  await Promise.all(Array.from({ length: Number(option('clips') ?? 8) }, one));
+}
+
+/** Imports the units in child processes, largest extract first, as memory allows. */
+async function pool(out: string, todo: TileKey[], marginM: number) {
+  const heapMb = Number(option('heap') ?? 64000);
+  const maxGb = Number(option('max-gb') ?? 100);
+  const reserveGb = Number(option('reserve-gb') ?? 24);
+  // Peak resident memory per MB of extract, from the densest shard's measurement, with room.
+  const gbPerMb = Number(option('gb-per-mb') ?? 0.12);
+  mkdirSync(`${out}/logs`, { recursive: true });
+  const jobs = todo
+    .map((unit) => {
+      const name = unitName(unit);
+      const bytes = statSync(paths(out, name).osm).size;
+      return { unit, name, bytes, estimateGb: Math.max(4, (bytes / 1e6) * gbPerMb) };
+    })
+    .sort((a, b) => b.bytes - a.bytes);
+  const started = performance.now();
+  const results: { name: string; ok: boolean; s: number }[] = [];
+  let inUse = 0;
+  await new Promise<void>((resolve, reject) => {
+    let running = 0;
+    let waiting = false;
+    const next = () => {
+      waiting = false;
+      while (jobs.length) {
+        const job = jobs[0]!;
+        const freeGb = freemem() / GB;
+        if ((running && inUse + job.estimateGb > maxGb) || freeGb - job.estimateGb < reserveGb) {
+          // Other jobs on the machine may free memory: look again in a while.
+          if (!waiting) {
+            waiting = true;
+            setTimeout(next, 15_000);
+          }
+          return;
+        }
+        jobs.shift();
+        running++;
+        inUse += job.estimateGb;
+        const t = performance.now();
+        console.info(
+          `start ${job.name} (${(job.bytes / 1e6).toFixed(0)} MB extract, about ${job.estimateGb.toFixed(0)} GB); ${running} running, ${freeGb.toFixed(0)} GB free`,
+        );
+        const child = fork(
+          script,
+          ['import', '--unit', job.name, '--out', out, '--margin', String(marginM)],
+          {
+            execArgv: [
+              `--max-old-space-size=${heapMb}`,
+              ...process.execArgv.filter((a) => !a.startsWith('--max-old-space-size')),
+            ],
+            env: { ...process.env, CITYFLOWS_IMPORT_TRACE: '1' },
+            stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+          },
+        );
+        let log = '';
+        child.stdout!.on('data', (d: Buffer) => (log += d));
+        child.stderr!.on('data', (d: Buffer) => (log += d));
+        child.on('exit', (code) => {
+          running--;
+          inUse -= job.estimateGb;
+          writeFileSync(paths(out, job.name).log, log);
+          const s = (performance.now() - t) / 1000;
+          results.push({ name: job.name, ok: code === 0, s });
+          console.info(
+            `${code === 0 ? 'done' : `FAILED (${code})`} ${job.name} in ${s.toFixed(0)} s`,
+          );
+          if (!jobs.length && !running) return resolve();
+          next();
+        });
+        child.on('error', reject);
+      }
+    };
+    next();
+  });
+  console.info(
+    `all ${results.length} units in ${((performance.now() - started) / 1000).toFixed(0)} s; failed: ${
+      results
+        .filter((r) => !r.ok)
+        .map((r) => r.name)
+        .join(', ') || 'none'
+    }`,
+  );
+}
+
+type Index = {
+  unit: string;
+  square: Square;
+  edgeNodes: { osm: number[]; pos: Vec2; units: string[] }[];
+  nearRoads: {
+    key: string;
+    owned: boolean;
+    owner: string;
+    lanes: number[];
+    roadClass: string;
+    line: Vec2[];
+  }[];
+  nearPlaces: { key: string; owned: boolean; population: number; jobs: number; at: Vec2 }[];
+};
+
+/** Whether unit `a` is `b` or one of its ancestors or descendants (a z10 unit names its split
+ * neighbour's children by their parent). */
+const faces = (a: string, b: string) => {
+  const p = parseUnit(a),
+    q = parseUnit(b);
+  const z = Math.min(p.z, q.z);
+  const s = (t: TileKey) => [t.x >> (t.z - z), t.y >> (t.z - z)].join();
+  return s(p) === s(q);
+};
+/** Largest distance, m, from a point of `a` to the polyline `b`. */
+function lineGap(a: readonly Vec2[], b: readonly Vec2[]) {
+  let worst = 0;
+  for (const p of a) {
+    let best = Infinity;
+    for (let i = 1; i < b.length; i++) {
+      const s = b[i - 1]!,
+        e = b[i]!;
+      const dx = e.x - s.x,
+        dy = e.y - s.y;
+      const t = Math.max(
+        0,
+        Math.min(1, ((p.x - s.x) * dx + (p.y - s.y) * dy) / (dx * dx + dy * dy || 1)),
+      );
+      best = Math.min(best, Math.hypot(s.x + t * dx - p.x, s.y + t * dy - p.y));
+    }
+    worst = Math.max(worst, best);
+  }
+  return worst;
+}
+
+/** Each pair of neighbouring units compared, all in the one frame. A road one sees in its margin
+ * as the other's must be there, owned, with the same lanes and line (identical, or how far apart:
+ * `lost` counts those it lacks); a road one owns near the edge may be absent from the other's
+ * margin (the polygon import prunes minor roads cut at the margin), which is no loss. Each
+ * near-edge place is owned by exactly one and houses people only there; the edge nodes facing each
+ * other agree by OSM ID. */
+function seams(out: string) {
+  const list = units()
+    .map((u) => `${out}/projects/${unitName(u)}/shard.json`)
+    .filter((f) => existsSync(f))
+    .map((f) => JSON.parse(readFileSync(f, 'utf8')) as Index);
+  const touches = (a: Square, b: Square) => {
+    const x = Math.min(a.maxX, b.maxX) - Math.max(a.minX, b.minX);
+    const y = Math.min(a.maxY, b.maxY) - Math.max(a.minY, b.minY);
+    return (x > 0 && y === 0) || (y > 0 && x === 0);
+  };
+  const report: Record<string, unknown>[] = [];
+  for (let i = 0; i < list.length; i++)
+    for (let j = i + 1; j < list.length; j++) {
+      const A = list[i]!,
+        B = list[j]!;
+      if (!touches(A.square, B.square)) continue;
+      const r = {
+        pair: `${A.unit} | ${B.unit}`,
+        roads: 0,
+        identical: 0,
+        lost: 0,
+        ownerDisagrees: 0,
+        notInOtherMargin: 0,
+        lanesDiffer: 0,
+        over10cm: 0,
+        over1m: 0,
+        maxGapM: 0,
+        places: 0,
+        placesBothOwn: 0,
+        placesNeitherOwns: 0,
+        peopleInMargins: 0,
+        edgeNodes: 0,
+        edgeNodesMatched: 0,
+        examples: [] as string[],
+      };
+      const example = (text: string) => r.examples.length < 10 && r.examples.push(text);
+      for (const [X, Y] of [
+        [A, B],
+        [B, A],
+      ] as const) {
+        const other = new Map<string, Index['nearRoads']>();
+        for (const road of Y.nearRoads) other.set(road.key, [...(other.get(road.key) ?? []), road]);
+        for (const road of X.nearRoads) {
+          // A key may name two roads (a loop way between the same two nodes): the nearer one.
+          const twins = other.get(road.key) ?? [];
+          const gapTo = (t: Index['nearRoads'][number]) =>
+            Math.max(lineGap(road.line, t.line), lineGap(t.line, road.line));
+          const twin =
+            twins.length > 1 ? twins.toSorted((a, b) => gapTo(a) - gapTo(b))[0] : twins[0];
+          if (road.owned) {
+            const mid = road.line[Math.floor(road.line.length / 2)]!;
+            if (!twin && edgeDistance(Y.square, mid) >= -SEAM_M) r.notInOtherMargin++;
+            continue;
+          }
+          if (!faces(road.owner, Y.unit)) continue;
+          if (!twin) {
+            r.lost++;
+            example(`${X.unit} sees ${road.key} as ${Y.unit}'s, which lacks it`);
+            continue;
+          }
+          r.roads++;
+          if (!twin.owned) {
+            r.ownerDisagrees++;
+            example(`${road.key}: owned by neither`);
+          }
+          if (JSON.stringify(twin.lanes) !== JSON.stringify(road.lanes)) r.lanesDiffer++;
+          if (JSON.stringify(twin.line) === JSON.stringify(road.line)) {
+            r.identical++;
+            continue;
+          }
+          const gap = Math.max(lineGap(road.line, twin.line), lineGap(twin.line, road.line));
+          if (gap > 0.1) r.over10cm++;
+          if (gap > 1) {
+            r.over1m++;
+            example(`${road.key} ${gap.toFixed(1)} m apart`);
+          }
+          r.maxGapM = Math.max(r.maxGapM, Math.round(gap * 1000) / 1000);
+        }
+        const nodes = new Set(
+          Y.edgeNodes
+            .filter((n) => n.units.some((u) => faces(u, X.unit)))
+            .map((n) => n.osm.join('+')),
+        );
+        for (const n of X.edgeNodes) {
+          if (!n.units.some((u) => faces(u, Y.unit))) continue;
+          r.edgeNodes++;
+          if (nodes.has(n.osm.join('+'))) r.edgeNodesMatched++;
+          else example(`edge node ${n.osm.join('+')} of ${X.unit} not in ${Y.unit}`);
+        }
+      }
+      const placesB = new Map(B.nearPlaces.map((p) => [p.key, p]));
+      for (const p of A.nearPlaces) {
+        const q = placesB.get(p.key);
+        if (!q) continue;
+        r.places++;
+        if (p.owned && q.owned) r.placesBothOwn++;
+        if (!p.owned && !q.owned) r.placesNeitherOwns++;
+        if (!p.owned) r.peopleInMargins += p.population + p.jobs;
+        if (!q.owned) r.peopleInMargins += q.population + q.jobs;
+      }
+      report.push(r);
+      console.info(JSON.stringify(r));
+    }
+  writeFileSync(`${out}/seams.json`, JSON.stringify(report, null, 1));
+}
+async function main() {
+  const command = args[0];
+  const out = (option('out') ?? 'dist-a2').replaceAll('\\', '/');
+  const marginM = Number(option('margin') ?? 1000);
+  if (command === 'import') return importUnit(out, parseUnit(option('unit')!), marginM);
+  if (command === 'seams') return seams(out);
+  if (command === 'clip' || command === 'run') {
+    const pbf = option('pbf');
+    if (!pbf) throw new Error('--pbf <extract> is needed');
+    const todo = units();
+    const t = performance.now();
+    await clips(pbf, out, todo, marginM);
+    console.info(`cut ${todo.length} units in ${((performance.now() - t) / 1000).toFixed(0)} s`);
+    if (command === 'run') await pool(out, todo, marginM);
+    return;
+  }
+  throw new Error('Usage: a2-import.ts run|clip|import|seams (see the header)');
+}
+
+if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/a2-import.ts')) await main();

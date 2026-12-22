@@ -79,8 +79,13 @@ clockwise turn as seen on screen, which is a right turn for the driver.
   frame is valid for cities up to 50 km from the origin at latitudes up to 60 degrees (error
   under 1.4 percent). The browser importer caps a bounding box at 25 km by 25 km and 50 km
   squared of area; larger areas need the bulk path, which is not in release 1. The bundled-place
-  builders' `ImportOptions.bulk` (2026-12-11, Lübeck and surroundings) lifts the area cap only;
-  the 25 km side cap stays.
+  builders' `ImportOptions.bulk` (2026-12-11, Lübeck and surroundings) lifts the area cap, and
+  since 2026-12-21 (Stage 1, a z10 shard of about 25 km with its import margin) raises the side
+  cap to 40 km, well inside the frame's 50 km from its origin. The browser importer is unchanged.
+  `ImportOptions.origin` (bulk path only, 2026-12-21) puts the frame's origin at a given point in
+  place of the box's centre, so that every shard of a tiled region shares one frame (the large
+  regions plan's pilot A2: lon 8.68, lat 50.11). The scale error depends on latitude alone: A2's
+  49.61 to 50.51 degrees gives at most about 1 percent at its south and north edges.
 - Raster tiles (Gate 2) are placed with the affine `local = (merc - merc0) * scale`.
 - TASK-105 terrain uses the same local frame: `originM` is the north-west cell centre,
   rows grow south and columns east. Elevations are metres above the source datum, stored

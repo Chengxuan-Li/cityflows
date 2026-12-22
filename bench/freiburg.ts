@@ -203,6 +203,19 @@ export async function showcaseProject(
    * is calibrated to its real population). */
   personsPerResident = 0.15,
 ): Promise<string> {
+  const project = showcase(city, id, xml, view, personsPerResident);
+  return saveProjectJson(project, { projectId: id, savedAt });
+}
+
+/** `showcaseProject`'s project before it is saved (Stage 1: a shard's is sharded straight from it,
+ * its whole JSON being too long for one string). */
+export function showcase(
+  city: City,
+  id: string,
+  xml: string,
+  view?: Project['view'],
+  personsPerResident = 0.15,
+): Project {
   const scenario = defaultScenario('grid5x5');
   scenario.id = id;
   scenario.name = city.name;
@@ -219,8 +232,7 @@ export async function showcaseProject(
     const { transit: rail, nextId: next } = generateRailLines(city);
     city = applyPatch(city, { set: {}, remove: {}, transit: rail, nextId: next });
   }
-  const project: Project = { city, population, scenarios: [scenario], ...(view && { view }) };
-  return saveProjectJson(project, { projectId: id, savedAt });
+  return { city, population, scenarios: [scenario], ...(view && { view }) };
 }
 
 /** The bundled project: the curated city with the showcase 3D camera. */
