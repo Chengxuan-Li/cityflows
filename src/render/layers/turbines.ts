@@ -1,4 +1,4 @@
-import type { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { ContextFeature } from '../../schema';
 import type { MapPalette } from '../style';
 
@@ -14,11 +14,7 @@ export const rotorOverhangM = (rotorM: number) => 0.05 * rotorM + 1;
 
 /** The wind turbines on the map, in metres: the tower's base, the nacelle reaching upwind to the
  * rotor, and the rotor a bar of its diameter across the prevailing wind. */
-export function drawTurbines(
-  g: Graphics,
-  features: readonly ContextFeature[],
-  palette: MapPalette,
-) {
+export function drawTurbines(g: Pen, features: readonly ContextFeature[], palette: MapPalette) {
   const f = (windFromDeg * Math.PI) / 180;
   // Upwind in the map's frame (x east, y south), and the rotor's plane across it.
   const ux = Math.sin(f),

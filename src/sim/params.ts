@@ -19,6 +19,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   driver: {
     stopLineBraking: true,
     signalLineBraking: true,
+    anticipation: true,
     waitingHeadKeepsClaim: false,
     letWaitingHeadIn: true,
   },
@@ -43,4 +44,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   walkClearanceS: 2,
   crossingClearM: 1,
   trains: 'timetable',
+  farField: 'micro',
+  multiRate: 'off',
+  router: 'search',
 };

@@ -124,6 +124,7 @@ export const simParamsSchema = z
     driver: z.object({
       stopLineBraking: z.boolean().default(true),
       signalLineBraking: z.boolean().default(true),
+      anticipation: z.boolean().default(true),
       waitingHeadKeepsClaim: z.boolean().default(false),
       letWaitingHeadIn: z.boolean().default(true),
     }),
@@ -162,6 +163,9 @@ export const simParamsSchema = z
     walkClearanceS: z.number().nonnegative(),
     crossingClearM: z.number().nonnegative(),
     trains: z.enum(['timetable', 'stateful']),
+    farField: z.enum(['micro', 'meso', 'cells']),
+    multiRate: z.enum(['off', 'core']),
+    router: z.enum(['search', 'overlay']),
   })
   .partial() satisfies z.ZodType<Partial<SimParams>>;
 

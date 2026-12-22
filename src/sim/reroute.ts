@@ -37,8 +37,16 @@ export function createRerouter(
   provider: RouteProvider,
   costs: LinkCosts,
   debugSkips = false,
+  /** Traffic cells (phase 2): whether a car's due check runs (a share of the cars at each
+   * update); every due check runs without it. */
+  sample?: (id: number, timeS: number) => boolean,
 ) {
+  // Traffic cells (phase 1): the overlay router weighs a route as its own routes are weighed.
+  const remaining = provider.remainingCost ?? remainingRouteCost;
   const replans = new Uint32Array(vehicles.count);
+  // Traffic cells (phase 2c): a car off the lanes (a record of its cell, a queued car) whose check
+  // falls due is marked here and takes it where its route can change (`takeDue`).
+  const pending = sample ? new Uint8Array(vehicles.count) : undefined;
   const nextCheck = new Float64Array(vehicles.count).fill(Infinity);
   // Min-heap of pending checks keyed by (nextCheck, id). A vehicle holds at most one entry
   // from `start` until it is popped; it is re-queued after each check while it may still
@@ -138,8 +146,7 @@ export function createRerouter(
           !edit.invalid &&
           (sameRoads(result.route.roads, route, step) ||
             result.route.costS >=
-              (1 - params.rerouteHysteresis) *
-                remainingRouteCost(compiled, costs, request, route, step))
+              (1 - params.rerouteHysteresis) * remaining(compiled, costs, request, route, step))
         )
           continue;
         vehicles.route[id] = result.route;
@@ -152,6 +159,16 @@ export function createRerouter(
       const phase = ((id + 1) * 0.6180339887498949) % 1;
       nextCheck[id] = timeS + params.rerouteIntervalS * phase;
       push(id);
+    },
+    /** Traffic cells: whether the car off the lanes has a check due (it is then taken). */
+    takeDue(id: number) {
+      if (!pending?.[id]) return false;
+      pending[id] = 0;
+      return replans[id]! < params.maxReplans && !edits.has(id);
+    },
+    /** Traffic cells: a car off the lanes switched routes at its check. */
+    replanned(id: number) {
+      replans[id] = replans[id]! + 1;
     },
     update(timeS: number, switched: (id: number) => void) {
       due.length = 0;
@@ -175,8 +192,12 @@ export function createRerouter(
         if (replans[id]! >= params.maxReplans) continue;
         nextCheck[id] = nextCheck[id]! + params.rerouteIntervalS;
         push(id);
-        if (edits.has(id)) continue;
+        if (edits.has(id) || (sample && !sample(id, timeS))) continue;
         const lane = compiled.lanes[vehicles.lane[id]!];
+        if (!lane && pending) {
+          pending[id] = 1;
+          continue;
+        }
         if (
           !lane ||
           compiled.roads[lane.road]!.group !== undefined ||
@@ -189,8 +210,7 @@ export function createRerouter(
         // TASK-251: a route switches only below this cost, so the provider may stop after its
         // road search when that already costs as much.
         const boundS =
-          (1 - params.rerouteHysteresis) *
-          remainingRouteCost(compiled, costs, request, route, step);
+          (1 - params.rerouteHysteresis) * remaining(compiled, costs, request, route, step);
         const result = provider.route(compiled, costs, request, boundS);
         if (!result.ok) {
           if (debugSkips && result.reason === 'above_bound') {

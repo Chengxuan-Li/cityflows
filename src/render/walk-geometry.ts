@@ -61,66 +61,199 @@ const walkShapes = new WeakMap<
 
 /** TASK-198: computed once per city for both views (the 3D build would repeat the 2D one). */
 export function walkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
+  const steps = walkGeometrySteps(city, source);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `walkGeometry` a piece at a time (render3d/steps.ts): on a large place the shapes took 2.7 s
+ * of the 3D build in one task (TASK-523). */
+export function* walkGeometrySteps(
+  city: CompiledCity,
+  source?: CityGeometry,
+): Generator<undefined, WalkShape[], unknown> {
   const features = source?.context?.features;
   const cached = walkShapes.get(city);
   if (cached && cached.features === features && cached.links === city.walk.links)
     return cached.shapes;
-  const shapes = buildWalkGeometry(city, source);
+  const shapes = yield* buildWalkGeometry(city, source);
   walkShapes.set(city, { features, links: city.walk.links, shapes });
+  walkObstacles.delete(city);
   return shapes;
 }
 
-function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape[] {
-  const { roadGrades, nodeGrades } = cityGrades(city);
-  const obstacles = [
-    ...city.roads.map((r) => ({
-      rings: [positive(r.surface)],
-      layer: roadGrades[r.idx]!,
-      building: false,
-    })),
-    ...city.nodes
-      .filter((n) => n.outline.length)
-      .map((n) => ({ rings: [positive(n.outline)], layer: nodeGrades[n.idx]!, building: false })),
-    ...(source?.context?.features ?? []).flatMap((f) =>
-      f.kind === 'area' && f.class === 'building'
-        ? [
-            {
-              rings: [
-                positive(f.rings[0]!),
-                ...f.rings.slice(1).map((r) => [...positive(r)].reverse()),
-              ],
-              layer: 0,
-              building: true,
-            },
-          ]
-        : [],
-    ),
-  ];
-  const tree = new Flatbush(Math.max(1, obstacles.length));
-  const box = (points: Vec2[]) => {
-    let x0 = Infinity,
-      y0 = Infinity,
-      x1 = -Infinity,
-      y1 = -Infinity;
-    for (const p of points) {
-      x0 = Math.min(x0, p.x);
-      y0 = Math.min(y0, p.y);
-      x1 = Math.max(x1, p.x);
-      y1 = Math.max(y1, p.y);
+/** TASK-523: the whole walk's shapes if they are made already (`walkGeometrySteps`). */
+export function cachedWalkGeometry(
+  city: CompiledCity,
+  source?: CityGeometry,
+): WalkShape[] | undefined {
+  const cached = walkShapes.get(city);
+  return cached && cached.features === source?.context?.features && cached.links === city.walk.links
+    ? cached.shapes
+    : undefined;
+}
+
+/** TASK-523: the shapes of `links` alone (a few footbridge decks), as `walkGeometrySteps` makes
+ * them but clipped only by the obstacles near them, so in another order (the same paving); not
+ * cached. A link the walk does not draw, or whose shape clips away, has none. */
+export function* walkShapesOfSteps(
+  city: CompiledCity,
+  source: CityGeometry | undefined,
+  links: readonly CWalkLink[],
+): Generator<undefined, WalkShape[], unknown> {
+  if (!links.length) return [];
+  return yield* buildWalkGeometry(city, source, new Set(links));
+}
+
+/** TASK-523 (Phase E): the whole walk's shapes, each to `visit` as it is made and none kept, in
+ * `walkGeometrySteps`' order (the cached ones when they are made already): the 3D's whole walk,
+ * built beside a finished scene, holds one link's shape at a time instead of all of them. */
+export function* walkShapesEachSteps(
+  city: CompiledCity,
+  source: CityGeometry | undefined,
+  visit: (shape: WalkShape) => void,
+): Generator<undefined, void, unknown> {
+  const cached = cachedWalkGeometry(city, source);
+  if (cached) {
+    for (const [i, shape] of cached.entries()) {
+      if (i % 64 === 63) yield;
+      visit(shape);
     }
-    return [x0, y0, x1, y1] as const;
+    return;
+  }
+  yield* buildWalkGeometry(city, source, undefined, visit);
+}
+
+/** TASK-523: drops a city's cached walk shapes (a large map's 2D keeps them only as drawn). */
+export function forgetWalkGeometry(city: CompiledCity): void {
+  walkShapes.delete(city);
+  walkObstacles.delete(city);
+}
+
+/** TASK-523: a walk link's paving stays within this of its line: its widest half (1.5 m) and a
+ * metre to spare (`walkReach`). */
+export const WALK_PAVING_REACH_M = 2.5;
+
+/** Whether a ring's box meets the box round the walk's links, grown by a walk's widest half
+ * (and a metre to spare). */
+function walkReach(city: CompiledCity): (ring: readonly Vec2[]) => boolean {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const link of city.walk.links)
+    for (const p of link.line) {
+      if (p.x < x0) x0 = p.x;
+      if (p.y < y0) y0 = p.y;
+      if (p.x > x1) x1 = p.x;
+      if (p.y > y1) y1 = p.y;
+    }
+  const m = WALK_PAVING_REACH_M;
+  return (ring) => {
+    let a = Infinity,
+      b = Infinity,
+      c = -Infinity,
+      d = -Infinity;
+    for (const p of ring) {
+      if (p.x < a) a = p.x;
+      if (p.y < b) b = p.y;
+      if (p.x > c) c = p.x;
+      if (p.y > d) d = p.y;
+    }
+    return a <= x1 + m && c >= x0 - m && b <= y1 + m && d >= y0 - m;
   };
+}
+
+/** TASK-523: what clips the walk's paving (roads, junctions, buildings), indexed; kept while only
+ * some links' shapes are made (`walkShapesOfSteps`), so each is clipped as in the whole walk, by
+ * the same obstacles in the same order, until the whole walk's shapes are made. */
+const walkObstacles = new WeakMap<
+  CompiledCity,
+  {
+    features: unknown;
+    links: CompiledCity['walk']['links'];
+    obstacles: { rings: Vec2[][]; layer: number; building: boolean }[];
+    tree: Flatbush;
+    clipData: (ReuseableDataContainer64 | undefined)[];
+  }
+>();
+
+/** The box of `points`, as Flatbush takes it. */
+function box(points: readonly Vec2[]) {
+  let x0 = Infinity,
+    y0 = Infinity,
+    x1 = -Infinity,
+    y1 = -Infinity;
+  for (const p of points) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  return [x0, y0, x1, y1] as const;
+}
+
+function* walkObstaclesSteps(city: CompiledCity, source?: CityGeometry) {
+  const features = source?.context?.features;
+  const cached = walkObstacles.get(city);
+  if (cached && cached.features === features && cached.links === city.walk.links) return cached;
+  const { roadGrades, nodeGrades } = cityGrades(city);
+  yield;
+  // TASK-523: a place compiled by detail has its walk only in the detail area; an obstacle beyond
+  // the walk's extent clips nothing, so only those near it are copied and indexed.
+  const near = city.detail ? walkReach(city) : () => true;
+  const obstacles: { rings: Vec2[][]; layer: number; building: boolean }[] = [];
+  let done = 0;
+  for (const r of city.roads) {
+    if (++done % 2048 === 0) yield;
+    if (near(r.surface))
+      obstacles.push({ rings: [positive(r.surface)], layer: roadGrades[r.idx]!, building: false });
+  }
+  for (const n of city.nodes) {
+    if (++done % 2048 === 0) yield;
+    if (n.outline.length && near(n.outline))
+      obstacles.push({ rings: [positive(n.outline)], layer: nodeGrades[n.idx]!, building: false });
+  }
+  for (const f of source?.context?.features ?? []) {
+    if (++done % 2048 === 0) yield;
+    if (f.kind === 'area' && f.class === 'building' && near(f.rings[0]!))
+      obstacles.push({
+        rings: [positive(f.rings[0]!), ...f.rings.slice(1).map((r) => [...positive(r)].reverse())],
+        layer: 0,
+        building: true,
+      });
+  }
+  yield;
+  const tree = new Flatbush(Math.max(1, obstacles.length));
   for (const o of obstacles) tree.add(...box(o.rings[0]!));
   if (!obstacles.length) tree.add(0, 0, 0, 0);
   tree.finish();
   const clipData: (ReuseableDataContainer64 | undefined)[] = [];
+  const built = { features, links: city.walk.links, obstacles, tree, clipData };
+  walkObstacles.set(city, built);
+  return built;
+}
+
+function* buildWalkGeometry(
+  city: CompiledCity,
+  source?: CityGeometry,
+  /** TASK-523: only these links (`walkShapesOfSteps`). */
+  only?: ReadonlySet<CWalkLink>,
+  /** TASK-523: each shape as it is made, instead of in the list returned (`walkShapesEachSteps`). */
+  visit?: (shape: WalkShape) => void,
+): Generator<undefined, WalkShape[], unknown> {
+  const { obstacles, tree, clipData } = yield* walkObstaclesSteps(city, source);
+  let done = 0;
   const scale = 1000;
   const invScale = 1 / scale;
   const shapes: WalkShape[] = [];
   const drawn = (link: CWalkLink) =>
     link.kind !== 'access' && link.kind !== 'crossing' && link.kind !== 'living_street';
   for (const link of city.walk.links) {
-    if (!drawn(link)) continue;
+    if (!drawn(link) || (only && !only.has(link))) continue;
+    if (++done % 16 === 0) yield;
     const sidewalk = link.kind === 'sidewalk' || link.kind === 'corner';
     const width = sidewalk ? 2 : Math.min(link.widthM, 3);
     let rings = inflatePathsD([link.line], width / 2, JoinType.Round, EndType.Butt, 2, 3);
@@ -232,7 +365,9 @@ function buildWalkGeometry(city: CompiledCity, source?: CityGeometry): WalkShape
         }
       }
     }
-    shapes.push({ link, layer: link.layer, sidewalk, polygons, hatches });
+    const shape = { link, layer: link.layer, sidewalk, polygons, hatches };
+    if (visit) visit(shape);
+    else shapes.push(shape);
   }
   return shapes;
 }

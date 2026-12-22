@@ -31,14 +31,14 @@ function trips(city: City, origin: number, departs: number[], id = 'car'): TripR
 const every = (headwayS: number, count: number, fromS = 125) =>
   Array.from({ length: count }, (_, i) => fromS + headwayS * i);
 
-function load(city: City, cars: TripRequest[], busService = true) {
+function load(city: City, cars: TripRequest[], busService = true, params: object = {}) {
   const compiled = setup(city);
   const engine = onLanes(createEngine(), compiled);
   engine.load({
     compiled,
     scenario: scenario(),
     trips: cars,
-    params: { idm: { ...idm, desiredSpeedSd: 0 } },
+    params: { idm: { ...idm, desiredSpeedSd: 0 }, ...params },
     busService,
     debugLaneOrder: true,
     debugSkips: true,
@@ -228,6 +228,27 @@ test.each([0, 14])(
     }
     finish(engine, 121);
     expect(waitS(before)).toBeGreaterThan(40);
+    expect(waitS(engine)).toBeLessThan(20);
+  },
+);
+
+// TASK-523: a bus that asks after 1 s instead of 3 s meets the queue that stands for it: the car at
+// the line, whose grant commit dropped for the bus's blocked lane, yields, and the cars behind it
+// hold their grants standing. Those do not keep the bus in its bay (the bus waited 38 s before).
+test.each([0, 14])(
+  'T452 a bus that asks early is let out past grants standing behind the yielder (last lane %s m)',
+  (lastM) => {
+    const { city, run, cars } = junction(lastM);
+    const params = {
+      cooperativeYieldS: 1,
+      driver: { ...DEFAULT_SIM_PARAMS.driver, anticipation: false },
+    };
+    const { engine, compiled } = load(withBusPlan(city, [run()]), cars, true, params);
+    while (finished(engine) < 121 && engine.timeS < 3000) {
+      engine.step();
+      sampleConflictZones(engine, compiled);
+    }
+    finish(engine, 121);
     expect(waitS(engine)).toBeLessThan(20);
   },
 );

@@ -171,6 +171,76 @@ d04224e1001d79f95eaa3bdd296fc5146b786b8227c70bc4360e55975d30b72c
 london-city-airport.osm: OSM snapshot 2026-12-03T06:34:04Z; 101 nodes, 16 ways (piers) appended;
 3,107,956 bytes, SHA-256 a0c832f51716171d127517b56a376ba35043c242f023d52a6e213f5162773df8
 
+luebeck-region/ — Lübeck and surroundings at full detail: the 16 tiles below, gzipped (level 9), each
+the unchanged response of the query for its tile (TASK-523, 2026-12-11). bench/osm-tiles.ts merges
+them (each element once by type and id, sorted by id; the earliest osm_base) into the extract the
+builder reads, 124,648,602 bytes, SHA-256 fa3518319af2418a5a8239ea457330322b48453238e6abbd246376660363330d.
+Tiles t<row><column>, row 0 to 3 south to north, column 0 to 3 west to east, each 1/4 of the
+square in latitude and longitude; bytes and SHA-256 prefix:
+  t00.osm.gz 344,973 bytes 5dc466d540bbece2...
+  t01.osm.gz 591,618 bytes b624c74abd903527...
+  t02.osm.gz 519,604 bytes 080c8e6282ea7093...
+  t03.osm.gz 281,986 bytes 6dcc0cddfd49dfbc...
+  t10.osm.gz 539,063 bytes 694b08df8a0b4106...
+  t11.osm.gz 2,799,246 bytes 99e0349f73536665...
+  t12.osm.gz 2,100,592 bytes fe6ac72135fd3760...
+  t13.osm.gz 388,433 bytes bfea53c18e17d3ee...
+  t20.osm.gz 403,354 bytes 6b68b8bc977d177d...
+  t21.osm.gz 2,823,080 bytes 71e57a76c93a8209...
+  t22.osm.gz 1,470,456 bytes 78ba25c20ea37231...
+  t23.osm.gz 1,366,601 bytes 5e2d6fa993174e42...
+  t30.osm.gz 217,678 bytes 0513e3f4e1f55fbf...
+  t31.osm.gz 561,799 bytes 0812b006892d4c7e...
+  t32.osm.gz 835,371 bytes f159f0cf60b7983d...
+  t33.osm.gz 949,544 bytes 552148ee041e4390...
+Square, query, servers and snapshots: as for luebeck-region-coarse.osm below.
+
+luebeck-region-coarse.osm — Lübeck and surroundings, the coarse reading (TASK-523, kept as a far level-of-detail
+source; no place builds from it): a 22 km square around the Altstadt, Schleswig-Holstein
+(TASK-523, 2026-12-11)
+Square (west, south, east, north): 10.532417, 53.769186, 10.867583, 53.966814; axis-aligned, 22 km a
+side in the importer's local frame.
+Query: the app's Overpass query (buildQuery in src/importers/overpass.ts, queryVersion 14) per tile,
+[timeout:300], the square split into 4 x 4 tiles of equal degrees, fetched one at a time 10 s
+apart, 2026-12-11T08:48Z to 09:13Z, from https://maps.mail.ru/osm/tools/overpass/api/interpreter
+(t01, t02, t03, t10, t11, t12, t21, t22, t30, t32), https://overpass-api.de/api/interpreter (t00,
+t13, t23, t31) and https://lz4.overpass-api.de/api/interpreter (t20, t33). OSM snapshots
+2026-12-11T08:47:13Z to 09:11:49Z; the file's osm_base is the earliest. The 16 tiles merged and
+deduplicated by id are 124,648,602 bytes (SHA-256
+fa3518319af2418a5a8239ea457330322b48453238e6abbd246376660363330d); this file keeps, unchanged:
+every element that touches the core below (a node in it, a way with a node in it, a relation with
+such a member), and elsewhere only highway motorway, trunk, primary, secondary and tertiary (and
+their links); railway rail, light_rail, subway, narrow_gauge and tram, platforms and stations
+(railway=platform or station, public_transport=platform or stop_area); natural water, wood,
+coastline, beach, sand and shingle; man_made=pier; waterway riverbank, river, stream and canal;
+landuse reservoir, basin, forest, recreation_ground, village_green, allotments, cemetery,
+residential, commercial, retail, industrial, railway and construction; leisure park and garden;
+with the nodes and relation members they need, and restriction relations whose ways are all kept.
+Core (lat lon), the Altstadt polygon of luebeck-altstadt.osm: 53.876 10.6895 53.8738 10.682 53.8725
+10.6775 53.8708 10.673 53.868 10.666 53.865 10.669 53.864 10.6745 53.8618 10.679 53.856 10.687
+53.8612 10.695 53.8655 10.6982 53.871 10.6985 53.8752 10.695
+172,132 nodes, 20,865 ways, 1,211 relations; 24,424,236 bytes, SHA-256
+ad89017bbb22c6fb655ea228c693c9ab12ab84b013852be6b72f4d4edaa9717a
+
+luebeck-region-landcover.osm.gz — Lübeck and surroundings, land cover only (2026-12-12;
+docs/findings/2026-12-12-land-cover): the fields, orchards, heath, wetland, golf, hedges and other
+land cover the app's query of version 14 (the luebeck-region/ tiles) did not ask for. The square of
+luebeck-region/ split the same way into 4 x 4 tiles, each fetched with
+  [out:xml][timeout:300];(way and rel[type=multipolygon] with landuse~"^(grass|meadow|forest|
+  recreation_ground|village_green|allotments|cemetery|farmland|farmyard|orchard|vineyard|
+  plant_nursery|greenhouse_horticulture|flowerbed|greenfield|brownfield|quarry|landfill|
+  animal_keeping)$", natural~"^(wood|scrub|grassland|heath|wetland|fell|moor|beach|sand|shingle|
+  dune|bare_rock|scree|mud)$", leisure~"^(park|garden|pitch|playground|golf_course|dog_park|
+  common)$", golf or amenity=grave_yard; way[barrier=hedge]);(._;>>;);out body;
+one at a time at least 12 s apart (more after a refusal), 2026-12-12T22:22Z to 22:41Z, from
+https://maps.mail.ru/osm/tools/overpass/api/interpreter (t00, t21, t23, t30, t32) and
+https://overpass-api.de/api/interpreter (the others). OSM snapshots 2026-12-12T22:21:19Z to
+22:39:51Z; the file's osm_base is the earliest. The 16 responses merged and deduplicated by id
+(bench/osm-tiles.ts), unchanged: 170,335 nodes, 13,496 ways, 656 relations; 18,497,657 bytes,
+SHA-256 e00b285936e9b3e68d64c4496b286095962242848f6c33f3c33bc40f0da0a607; gzipped (level 9)
+2,739,434 bytes. bench/bundled-cities.ts merges it after the tiles, which win where both hold an
+element.
+
 luebeck-wulfsdorf.osm — Wulfsdorf and Beidendorf, south of Lübeck, Schleswig-Holstein (2026-12-12;
 docs/findings/2026-12-12-land-cover): a land cover test place of fields and hedges (Knicks),
 meadows, scrub, woods, allotments, a reedbed and a nursery.

@@ -1,5 +1,8 @@
+import type { CellsCalibration } from './cells';
 import type { TrainStatus } from '../network/trains';
 import type { CompiledCity } from '../network';
+import type { DetailArea } from '../network/detail';
+import type { Bounds } from './focus';
 import type { DebugRequest, DebugSnapshot } from './debug-snapshot';
 import type { Route } from '../routing';
 import type {
@@ -55,6 +58,17 @@ export interface TrafficEngine {
     population?: Person[];
     /** TASK-452: drive the bus lines of the city's operations plan. Off by default. */
     busService?: boolean;
+    /** TASK-523 (sim speed): with `farField: 'meso'`, the area the far field is measured from,
+     * kept through patches; by default the city's walk detail, which follows the camera. A
+     * headless run keeps the place's opening detail, so its results do not depend on the view. */
+    farFieldFocus?: DetailArea;
+    /** TASK-523 (plan Task 8): with `farField: 'meso'`, a far road's own discharge, vehicles a
+     * second per lane, by road id (its busiest sustained flow in a micro run); a road's exit then
+     * discharges at this or its movement class's rate, whichever is higher. */
+    farFieldCapacity?: Record<string, number>;
+    /** Traffic cells (phase 2): with `farField: 'cells'`, the place's fit of each cell's
+     * travel-time factor (`cells.ts`); the generic curve without it. */
+    cellsCalibration?: CellsCalibration;
   }): void;
   patch(compiled: CompiledCity): PatchResult;
   step(n?: number): void;
@@ -63,6 +77,8 @@ export interface TrafficEngine {
   snapshot(debug?: DebugRequest, options?: SnapshotOptions): VehicleSnapshot;
   metrics(): Metrics;
   inspect(vehicleId: number): VehicleDetail | null;
+  /** TASK-523: `inspect(vehicleId)?.waitingS ?? null`, without building the detail. */
+  waitingS(vehicleId: number): number | null;
   /** TASK-111: a test pedestrian, by its snapshot id. */
   inspectWalker(walkerId: number): WalkerDetail | null;
   inspectPerson(personId: string): PersonDetail | null;
@@ -78,6 +94,9 @@ export interface SnapshotOptions {
   vehiclesOnly?: boolean;
   /** The parked cars' revision the caller already holds: they are left out while unchanged. */
   parkedRevision?: number;
+  /** Traffic cells, Track 3: the view whose cell-tier records are drawn too, each at its progress
+   * along its route (read only; none without it). */
+  coarseView?: Bounds;
 }
 
 export interface PatchResult {
@@ -206,6 +225,19 @@ export interface Metrics {
   meanDelayS: number;
   roadSpeedRatio: Float32Array;
   stepsPerSecond: number;
+  /** TASK-523 (sim speed): the far field's queued cars and hand-overs (the worker's metrics
+   * only); null without one. */
+  farField?: {
+    queued: number;
+    handovers: number;
+    farRoads: number;
+    focusCells: number | null;
+    drawnOverlaps: number;
+    drawnTooClose: number;
+    fullLanes: number;
+    joinedFull: { forced: number; late: number };
+    busiest: { x: number; y: number; queued: number } | null;
+  } | null;
   /** Committed displacements clamped at occupied conflict-zone starts. */
   zoneStops: number;
   /** TASK-454: the stateful trains that have stood 1,800 s or more, outside the map included. */
@@ -288,4 +320,40 @@ export interface VehicleDetail {
   arrivedS: number | null;
   failReason: FailReason | null;
   respawns: number;
+  /** Traffic cells (the debug overlay): its tier and cell and its trip against its schedule;
+   * only with cells on, not for a bus. */
+  cells?: VehicleCellDetail;
+}
+
+/** Traffic cells, debug overlay: what the Details panel shows of a car with cells on. Times are
+ * simulated seconds. */
+export interface VehicleCellDetail {
+  /** 0 the lanes, 1 a queue, 2 a record of its cell. */
+  tier: number;
+  /** The cell it is in (its road's; -1 the corridor or none). */
+  cell: number;
+  /** As a record: when it came into the cell, its roads' free-flow time there and how much of it
+   * it has gone, when it is due out (`due`: set by the cell's clock; else estimated at the cell's
+   * g now), whether it waits at its exit, and its delay in the cell so far (time in it less the
+   * free-flow time gone). */
+  record: {
+    enteredS: number;
+    freeFlowS: number;
+    goneS: number;
+    dueS: number;
+    due: boolean;
+    waiting: boolean;
+    delayS: number;
+  } | null;
+  /** Its trip: the scheduled departure and the actual one, the time since (to its arrival), the
+   * free-flow time of its trip (the roads behind it and its route ahead) and its delay against
+   * its schedule (the time since the scheduled departure less the free-flow time of the roads
+   * behind it). Null before it departs. */
+  schedule: {
+    scheduledS: number;
+    departedS: number;
+    elapsedS: number;
+    freeFlowS: number;
+    delayS: number;
+  } | null;
 }

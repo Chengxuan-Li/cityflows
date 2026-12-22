@@ -31,8 +31,15 @@ export function pathPose(path: MotionPath, positionM: number): ParkingPose {
   let heading =
     path.points.length > 1 ? headingAtDistance(path.points, path.cumulative, positionM) : 0;
   if (path.headings) {
+    // The first segment whose end reaches `positionM` (the last if none): a binary search, the
+    // same segment as a scan from the start (Track 2: a sweep asked this every 0.25 m).
     let i = 0;
-    while (i < path.points.length - 2 && path.cumulative[i + 1]! < positionM) i++;
+    let high = path.points.length - 2;
+    while (i < high) {
+      const mid = (i + high) >> 1;
+      if (path.cumulative[mid + 1]! < positionM) i = mid + 1;
+      else high = mid;
+    }
     const t = Math.max(
       0,
       Math.min(
@@ -107,17 +114,28 @@ const join = (legs: MotionPath[]) =>
 
 /** TASK-503: whether the body of a car driving `path` meets an outline, deeper than rounding. */
 export function sweepMeets(path: MotionPath, lengthM: number, widthM: number, outline: Vec2[]) {
+  // Track 2: a body whose circle stays clear of the outline's cannot meet it (`overlapDepth` is
+  // at most 0 for outlines apart), so only the poses within reach are tested.
+  let cx = 0;
+  let cy = 0;
+  for (const v of outline) {
+    cx += v.x / outline.length;
+    cy += v.y / outline.length;
+  }
+  let reach = Math.hypot(lengthM, widthM) / 2 + 1e-6;
+  for (const v of outline)
+    reach = Math.max(
+      reach,
+      Math.hypot(lengthM, widthM) / 2 + 1e-6 + Math.hypot(v.x - cx, v.y - cy),
+    );
   for (let at = 0; ; at = Math.min(path.lengthM, at + 0.25)) {
     const pose = pathPose(path, at);
-    const body = bodyQuad(
-      {
-        x: pose.x - (Math.cos(pose.heading) * lengthM) / 2,
-        y: pose.y - (Math.sin(pose.heading) * lengthM) / 2,
-        heading: pose.heading,
-      },
-      { lengthM, widthM },
-    );
-    if (overlapDepth(body, outline) > BODY_TOUCH_M) return true;
+    const x = pose.x - (Math.cos(pose.heading) * lengthM) / 2;
+    const y = pose.y - (Math.sin(pose.heading) * lengthM) / 2;
+    if (Math.hypot(x - cx, y - cy) <= reach) {
+      const body = bodyQuad({ x, y, heading: pose.heading }, { lengthM, widthM });
+      if (overlapDepth(body, outline) > BODY_TOUCH_M) return true;
+    }
     if (at >= path.lengthM) return false;
   }
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { openBundled } from '../../bench/bundled-cities';
+import { localPlace, openBundled } from '../../bench/bundled-cities';
 import { generatePopulation, scheduleTrips } from '../../src/demand';
 import { simView } from '../../src/host/sim-view';
 import { compile } from '../../src/network';
@@ -8,7 +8,7 @@ import { limit } from '../timeouts';
 
 // TASK-523: the worker gets the compiled city without the geometry only the map draws; the
 // engine runs the same on it as on the whole city.
-test.each(['sindelfingen'])(
+test.each(['sindelfingen', 'luebeck-region-w3-3'].filter(localPlace))(
   '%s: the engine runs the same on the simulation view',
   async (id) => {
     const project = await openBundled(id);

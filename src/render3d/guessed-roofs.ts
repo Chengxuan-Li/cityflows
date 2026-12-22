@@ -25,6 +25,7 @@ import {
 } from './roof-finish';
 import { roofPlanKey, type ModelRoofInfo } from './rooftops';
 import { buildRoof, tagTopM } from './roofs';
+import { finish as finishSteps } from './steps';
 import { themes } from './themes';
 
 // The model city's guessed roofs (docs/decisions/2026-12-09-model-city-style.md). Most small
@@ -683,7 +684,12 @@ function partsGeometry(parts: Parts) {
  * with the accessories on them and on the mapped pitched roofs there, drawn with `material` (the
  * scene's building material, so every style's building code reaches them). `kept`: the buildings
  * among `features` that got none, for the roof props. */
-export function guessedRoofs(
+export function guessedRoofs(...args: Parameters<typeof guessedRoofsSteps>) {
+  return finishSteps(guessedRoofsSteps(...args));
+}
+
+/** `guessedRoofs` a building at a time (steps.ts). */
+export function* guessedRoofsSteps(
   sources: readonly RoofSource[],
   features: Features,
   focus: { x: number; y: number },
@@ -700,6 +706,7 @@ export function guessedRoofs(
   for (const source of sources) {
     const c = source.outline.rings[0]![0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    yield;
     // TASK-544: what the roof props need to know of a flat roof (rooftops.ts).
     const flat = !source.piece.roof?.shape || source.piece.roof.shape === 'flat';
     // TASK-544: a penthouse on a new block's flat roof; the roof props keep clear of it. TASK-546:

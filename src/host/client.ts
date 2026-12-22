@@ -2,12 +2,13 @@ import type { Metrics, PersonDetail, VehicleDetail, WalkerDetail } from '../sim/
 import type { FlightBoard } from '../sim/flight-operations';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
+import type { Bounds } from '../sim/focus';
 import type { CompiledCity } from '../network';
-import { disruptionsOnly } from '../sim/patch';
+import { disruptionsOnly, walkDetailOnly } from '../sim/patch';
 import type { City, Scenario } from '../schema';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadStats, TrajectoryRecord, TripRecord } from '../project/export-csv';
-import { simView } from './sim-view';
+import { simView, simWalk } from './sim-view';
 import type {
   HostEvent,
   HostReply,
@@ -26,6 +27,10 @@ type WithoutId<T> = T extends HostWireRequest ? Omit<T, 'id'> : never;
 export interface EngineClient {
   load(input: LoadInput): Promise<void>;
   patch(compiled: CompiledCity): Promise<HostPatchResult>;
+  /** Traffic cells, Track 4: the channel an edit worker sends compiled cities over... */
+  attachEditPort(port: MessagePort): Promise<void>;
+  /** ...and `patch` with `compiled` as that worker sent it under `key`. */
+  patchFrom(key: number, compiled: CompiledCity): Promise<HostPatchResult>;
   /** TASK-453: bus lines for the city, without a run. */
   generateLines(input: {
     city: City;
@@ -35,11 +40,20 @@ export interface EngineClient {
   }): Promise<GeneratedLines>;
   play(): Promise<void>;
   pause(): Promise<void>;
+  /** TASK-523: the engine's rebuildable caches dropped (paused, before a 3D build). */
+  releaseCaches(): Promise<void>;
   setSpeed(multiplier: number): Promise<void>;
+  /** TASK-523 (plan Task 8): the camera's focus on the ground (`sim/focus.ts`); null: none. */
+  setFocus(bounds: Bounds | null): Promise<void>;
+  /** Traffic cells, phase 3: runs to `untilS` with no cell micro, then the focus's cells micro
+   * (opening at a later time); progress comes as `warmProgress` events. */
+  warmUp(untilS: number): Promise<void>;
   step(steps: number): Promise<void>;
   restart(): Promise<void>;
-  /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run. */
-  snapshot(debug?: DebugRequest): Promise<HostSnapshot>;
+  /** `debug` (TASK-400): also the debug views' sim state; it changes nothing in the run.
+   * `view` (traffic cells, Track 3): the cell tier's records in it are drawn too, along their
+   * routes; read only. */
+  snapshot(debug?: DebugRequest, view?: Bounds): Promise<HostSnapshot>;
   metrics(): Promise<Metrics>;
   flightBoard(): Promise<FlightBoard | null>;
   /** TASK-300: sets the airport's wind; a change past the runway limits reconfigures. */
@@ -113,7 +127,7 @@ export function createEngineClient(worker: Worker): EngineClient {
   worker.addEventListener('message', onMessage);
   worker.addEventListener('error', onError);
 
-  function send<T>(request: WithoutId<HostWireRequest>): Promise<T> {
+  function send<T>(request: WithoutId<HostWireRequest>, transfer: Transferable[] = []): Promise<T> {
     if (closed || retired) return Promise.reject(new Error(closed ?? 'Traffic worker retired'));
     const id = nextId++;
     return new Promise((resolve, reject) => {
@@ -122,7 +136,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         else reject(new Error(reply.error));
       });
       try {
-        worker.postMessage({ id, ...request } satisfies HostWireRequest);
+        worker.postMessage({ id, ...request } satisfies HostWireRequest, transfer);
       } catch (error) {
         pending.delete(id);
         reject(error);
@@ -130,10 +144,13 @@ export function createEngineClient(worker: Worker): EngineClient {
     });
   }
 
-  return {
+  const client: EngineClient = {
     patch(compiled) {
       const before = sent;
       sent = compiled;
+      // TASK-523: a snapshot asked for before this patch is answered on the city before it; one
+      // asked for after must not share that reply.
+      snapshotsInFlight.clear();
       // TASK-489: the worker's copy keeps its parts, so the engine leaves the roads as they are.
       if (before && disruptionsOnly(before, compiled))
         return send({
@@ -142,11 +159,32 @@ export function createEngineClient(worker: Worker): EngineClient {
           version: compiled.version,
           disruptions: compiled.transit!.disruptions,
         });
+      if (before && walkDetailOnly(before, compiled))
+        return send({
+          type: 'walkDetail',
+          from: before.version,
+          walk: simWalk(compiled.walk),
+          detail: compiled.detail!,
+          phases: compiled.nodes.flatMap((node) =>
+            node.signal
+              ? [[node.idx, node.signal.phases.map((phase) => phase.walk)] as [number, number[][]]]
+              : [],
+          ),
+        });
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
         type: 'patch',
         compiled: { ...simView(compiled), laneSpatial: { data, byteOffset } },
       });
+    },
+    attachEditPort: (port) => send({ type: 'editPort', port }, [port]),
+    patchFrom(key, compiled) {
+      // A patch the engine takes in short (none an edit compiles) goes as before.
+      if (sent && (disruptionsOnly(sent, compiled) || walkDetailOnly(sent, compiled)))
+        return client.patch(compiled);
+      sent = compiled;
+      snapshotsInFlight.clear();
+      return send({ type: 'patchFrom', key });
     },
     generateLines({ compiled, ...input }) {
       const { data, byteOffset } = compiled.laneSpatial;
@@ -156,7 +194,7 @@ export function createEngineClient(worker: Worker): EngineClient {
         compiled: { ...compiled, laneSpatial: { data, byteOffset } },
       });
     },
-    load({ compiled, trips, scenario, population, busService }) {
+    load({ compiled, trips, scenario, population, busService, cellsCalibration }) {
       sent = compiled;
       const { data, byteOffset } = compiled.laneSpatial;
       return send({
@@ -166,21 +204,29 @@ export function createEngineClient(worker: Worker): EngineClient {
         scenario,
         population,
         ...(busService && { busService }),
+        ...(cellsCalibration && { cellsCalibration }),
       });
     },
     play: () => send({ type: 'play' }),
     pause: () => send({ type: 'pause' }),
+    releaseCaches: () => send({ type: 'releaseCaches' }),
     setSpeed: (multiplier) => send({ type: 'setSpeed', multiplier }),
+    setFocus: (bounds) => send({ type: 'setFocus', bounds }),
+    warmUp: (untilS) => send({ type: 'warmUp', untilS }),
     step: (steps) => send({ type: 'step', steps }),
     restart: () => send({ type: 'restart' }),
-    snapshot(debug) {
-      const wanted = debug && (debug.vehicles || debug.aircraft || debug.gridlock) ? debug : null;
-      const key = wanted ? JSON.stringify(wanted) : '';
+    snapshot(debug, view) {
+      const wanted =
+        debug && (debug.vehicles || debug.aircraft || debug.gridlock || debug.cells) ? debug : null;
+      // A request shares the reply of one in flight for the same debug views and view.
+      const key = (wanted ? JSON.stringify(wanted) : '') + (view ? JSON.stringify(view) : '');
       let reply = snapshotsInFlight.get(key);
       if (!reply) {
-        reply = send<HostSnapshot>({ type: 'snapshot', ...(wanted && { debug: wanted }) }).finally(
-          () => snapshotsInFlight.delete(key),
-        );
+        reply = send<HostSnapshot>({
+          type: 'snapshot',
+          ...(wanted && { debug: wanted }),
+          ...(view && { view }),
+        }).finally(() => snapshotsInFlight.delete(key));
         snapshotsInFlight.set(key, reply);
       }
       return reply;
@@ -211,4 +257,5 @@ export function createEngineClient(worker: Worker): EngineClient {
       if (!pending.size) close('Traffic worker terminated');
     },
   };
+  return client;
 }

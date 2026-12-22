@@ -157,6 +157,7 @@ export function weatherLight(light: SceneLight, weather: Weather): SceneLight {
     shadows: light.shadows && direct >= shadowDirect,
     sky: greyed(light.sky, grey, 1),
     skyIntensity: (light.skyIntensity + (sunHorizontal * (1 - direct)) / skyLuminance) * level,
+    skyFromSun: ((sunHorizontal * (1 - direct)) / skyLuminance) * level,
     background: greyed(light.background, grey, level),
     ambient: light.ambient.map((v) => v * level) as unknown as SceneLight['ambient'],
   };

@@ -5,13 +5,32 @@ import type { Route } from '../routing';
 import { vehicleClasses, type VehicleClass } from '../schema';
 import { zoneReach } from '../network/zones';
 
-export function patchChanges(before: CompiledCity, after: CompiledCity) {
+/**
+ * What a patch changes. `sameRoads`: `after` keeps `before`'s roads (`keepRoads`, a moved walk
+ * detail), its lanes, movements, roads, connectors and nodes but their signals' walk phases the
+ * same objects: nothing compared here changes, and every part keeps its index (TASK-523: worked
+ * out anyway, the comparison cost the Lübeck region's worker 0.1 GB a move).
+ */
+export function patchChanges(before: CompiledCity, after: CompiledCity, sameRoads = false) {
   const map = (items: { id: string }[], index: Map<string, number>) =>
     items.map(({ id }) => index.get(id) ?? -1);
   const lanes = map(before.lanes, after.index.lane);
   const movements = map(before.movements, after.index.movement);
   const roads = map(before.roads, after.index.road);
   const connectors = map(before.connectors, after.index.connector);
+  if (sameRoads) {
+    const kept = (mapped: number[]) => mapped.every((idx, i) => idx === i);
+    return {
+      lanes,
+      movements,
+      roads,
+      connectors,
+      changedNodes: new Set<number>(),
+      changedRoads: new Set<number>(),
+      accessChangedRoads: new Set<number>(),
+      identity: kept(lanes) && kept(movements) && kept(roads) && kept(connectors),
+    };
+  }
   const sameMovements = (old: number[], next: number[]) =>
     old.length === next.length && old.every((idx, i) => movements[idx] === next[i]);
   const changedNodes = new Set<number>();
@@ -85,13 +104,34 @@ export function patchChanges(before: CompiledCity, after: CompiledCity) {
     )
       changedRoads.add(road.idx);
   }
-  return { lanes, movements, roads, connectors, changedNodes, changedRoads, accessChangedRoads };
+  return {
+    lanes,
+    movements,
+    roads,
+    connectors,
+    changedNodes,
+    changedRoads,
+    accessChangedRoads,
+    /** Every part keeps its index (known only for `sameRoads`). */
+    identity: false,
+  };
 }
 
 export type PatchChanges = ReturnType<typeof patchChanges>;
 
 /** TASK-489: whether `next` is `before` with other disruptions of the plan and nothing else: every
  * other part the same object, as the editor keeps them for such an edit (`editor/editor.ts`). */
+/** TASK-523: whether `next` is `before` with its walk detail moved (`withWalkDetail`). */
+export function walkDetailOnly(before: CompiledCity, next: CompiledCity): boolean {
+  return (
+    !!next.detail &&
+    before.version === next.version &&
+    before.lanes === next.lanes &&
+    before.roads === next.roads &&
+    before.walk !== next.walk
+  );
+}
+
 export function disruptionsOnly(before: CompiledCity, next: CompiledCity): boolean {
   const same = <T extends object>(a: T, b: T, ...except: (keyof T)[]) => {
     const keys = Object.keys(b) as (keyof T)[];
@@ -109,6 +149,8 @@ export function disruptionsOnly(before: CompiledCity, next: CompiledCity): boole
 }
 
 export function remapRoute(route: Route, changes: PatchChanges): Route {
+  // TASK-523: every index kept maps a route to the same indices (a route holds no -1 lane).
+  if (changes.identity && route.targetLanes.every((lanes) => !lanes.includes(-1))) return route;
   return {
     ...route,
     roads: route.roads.map((i) => changes.roads[i] ?? -1),
@@ -121,8 +163,12 @@ export function remapRoute(route: Route, changes: PatchChanges): Route {
 
 // The index stores polyline segment ordinals, not lane indices.
 export function createProjector(city: CompiledCity) {
-  const segmentLanes = city.lanes.flatMap((lane) => lane.polyline.slice(1).map(() => lane.idx));
+  // TASK-523: made at the first projection (a patch that keeps the roads relocates no car).
+  let segmentLanes: number[] | undefined;
   return (source: CLane | CMovement, positionM: number, vehicleClass: VehicleClass = 'car') => {
+    const segments = (segmentLanes ??= city.lanes.flatMap((lane) =>
+      lane.polyline.slice(1).map(() => lane.idx),
+    ));
     const point = pointAtDistance(source.polyline, source.cumulative, positionM);
     const heading = headingAtDistance(source.polyline, source.cumulative, positionM);
     let best: { field: number; positionM: number; distance: number } | null = null;
@@ -148,7 +194,7 @@ export function createProjector(city: CompiledCity) {
       ...new Set(
         city.laneSpatial
           .search(point.x - 4, point.y - 4, point.x + 4, point.y + 4)
-          .map((i) => segmentLanes[i])
+          .map((i) => segments[i])
           .filter((i): i is number => i !== undefined),
       ),
     ].sort((a, b) => a - b);

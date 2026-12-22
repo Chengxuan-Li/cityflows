@@ -1,5 +1,6 @@
 import { vehicleClasses } from '../schema';
 import type { CompiledCity, CRoad } from './types';
+import { roadBasis } from './road-basis';
 
 // TASK-294: "Anlieger frei" pockets. A pocket is a component of a class's open roads (access
 // `yes`, a lane the class may use) other than the largest, the outside, that a car reaches only
@@ -117,7 +118,9 @@ const cache = new WeakMap<CompiledCity, { version: number; reach: number[][][] }
 
 /** Per class and zone, the zones (itself included, ascending) a trip starting or ending in that
  * zone may use. Every open road outside a pocket counts as the outside here. */
-export function zoneReach(city: CompiledCity, kind: number): number[][] {
+export function zoneReach(given: CompiledCity, kind: number): number[][] {
+  // TASK-523: by the road basis, kept when the walk detail moves.
+  const city = roadBasis(given);
   let entry = cache.get(city);
   if (entry?.version !== city.version) {
     entry = { version: city.version, reach: [] };

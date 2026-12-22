@@ -49,8 +49,43 @@ export function uncoveredCurb(line: Vec2[], covered: (p: Vec2, heading: number) 
   return runs;
 }
 
-/** Connectivity before access attachment, without allocating split link geometry. */
-export function walkRoots(
+/** TASK-523: by record, its values in id order, and how many it had (one added since sorts again). */
+const sorted = new WeakMap<object, { count: number; values: unknown[] }>();
+function byId<T extends { id: string }>(record: Record<string, T>, keep: (value: T) => boolean) {
+  const count = Object.keys(record).length;
+  let entry = sorted.get(record);
+  if (entry?.count !== count) {
+    const values = Object.values(record)
+      .filter(keep)
+      .sort((a, b) => a.id.localeCompare(b.id));
+    sorted.set(record, (entry = { count, values }));
+  }
+  return entry.values as T[];
+}
+
+/** TASK-523: a city's mapped walk nodes in id order, sorted once a source (each move of the walk
+ * detail allocates them in this order, twice for its roots and once for its graph). */
+export function sourceWalkNodes(source: City) {
+  return source.walk ? byId(source.walk.nodes, () => true) : [];
+}
+
+/** TASK-523: a city's mapped walk links of 1 cm or more in id order, sorted once a source. */
+export function sourceWalkLinks(source: City) {
+  return source.walk ? byId(source.walk.links, (l) => polylineLength(l.line) >= 0.01) : [];
+}
+
+/** `walkRootsSteps` at once. */
+export function walkRoots(...args: Parameters<typeof walkRootsSteps>) {
+  const steps = walkRootsSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Connectivity before access attachment, without allocating split link geometry. TASK-523: in
+ * steps (`compileWalkSteps`), a few hundred links each. */
+export function* walkRootsSteps(
   source: City,
   links: readonly {
     id: string;
@@ -60,7 +95,11 @@ export function walkRoots(
     sourceEnds?: [string, string];
     endpointLayers?: [number, number];
   }[],
-) {
+): Generator<
+  'roots',
+  { root: (id: string) => number; unite: (a: string, b: string) => void },
+  void
+> {
   const indices = new Map(links.map((l, i) => [l.id, i]));
   const parent = links.map((_, i) => i);
   const find = (i: number): number => {
@@ -87,12 +126,13 @@ export function walkRoots(
     return node;
   };
   // Match materializeWalk: mapped nodes are allocated first, in source ID order.
-  const sourceNodes = new Map(
-    Object.values(source.walk?.nodes ?? {})
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .map((n) => [n.id, nodeAt(n.pos, n.layer)]),
-  );
-  links.forEach((l, i) => {
+  const sourceNodes = new Map<string, Representative>();
+  for (const [i, n] of sourceWalkNodes(source).entries()) {
+    if ((i & 4095) === 0) yield 'roots';
+    sourceNodes.set(n.id, nodeAt(n.pos, n.layer));
+  }
+  for (const [i, l] of links.entries()) {
+    if ((i & 255) === 0) yield 'roots';
     const lengths = cumulativeLengths(l.line),
       length = lengths.at(-1)!;
     const cuts = l.cuts
@@ -110,7 +150,7 @@ export function walkRoots(
       if (node.link === undefined) node.link = i;
       else parent[find(i)] = find(node.link);
     }
-  });
+  }
   const root = (id: string) => find(indices.get(id)!);
   return {
     root,

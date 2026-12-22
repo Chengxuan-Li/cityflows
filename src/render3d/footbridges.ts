@@ -20,7 +20,13 @@ import {
 import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity, CWalkLink } from '../network';
 import type { CityGeometry } from '../render/types';
-import { walkGeometry, type WalkShape } from '../render/walk-geometry';
+import {
+  cachedWalkGeometry,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+  type WalkShape,
+} from '../render/walk-geometry';
+import { finish, type Steps } from './steps';
 import type { ContextAreaFeature, ContextFeature, HandrailSide } from '../schema';
 import { roadSurfaceAt, type cityHeights } from './heights';
 import { asMapped } from './mapped-source';
@@ -152,13 +158,69 @@ interface Model {
   roofs: ContextAreaFeature[];
 }
 
-const models = new WeakMap<Heights, { source: CityGeometry; model: Model }>();
+/** TASK-523: the model of a build's heights, kept until its footbridges are built; then only its
+ * canopies, which each refocus lifts its roofs by (on the full Lübeck square the whole model held
+ * about 65 MB of the page's heap, its walk shapes 100 MB more, in 3D and in 2D after it). */
+const models = new WeakMap<
+  Heights,
+  { source: CityGeometry; model?: Model; canopies: Model['canopies'] }
+>();
 
-function model(city: CompiledCity, source: CityGeometry, heights: Heights): Model {
+/** What the footbridges keep of `heights`' build: the whole model, its canopies only, or nothing
+ * (tests). */
+export function footbridgeModelKept(heights: Heights): 'model' | 'canopies' | undefined {
+  const kept = models.get(heights);
+  return kept?.model ? 'model' : kept && 'canopies';
+}
+
+/** TASK-523: the walk links the model needs (`modelSteps`): the ways it may draw (decks, stair
+ * flights with handrails, bank cuts, ramps and covered ways) and those whose paving may lie under
+ * a query about them. Its walk queries are at points on those ways' paving or at most 0.3 m
+ * beyond its edge, and a link's paving stays within `WALK_PAVING_REACH_M` of its line. */
+function* modelWalkLinksSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
+  const mapped = (l: CWalkLink) =>
+    l.generated ? undefined : source.walk?.links[l.id.split('/')[0]!];
+  const ways = city.walk.links.filter((l) => {
+    const way = mapped(l);
+    return (
+      isFootbridge(city, l) ||
+      heights.bankDips.has(l.idx) ||
+      heights.rampLinks.has(l.idx) ||
+      way?.covered === true ||
+      (l.kind === 'steps' && !!way?.handrail)
+    );
+  });
+  yield;
+  if (!ways.length) return [];
+  const paving = WALK_PAVING_REACH_M;
+  const index = new Flatbush(ways.length);
+  for (const l of ways) index.add(...bounds(l.line, paving + 0.3 + 1));
+  index.finish();
+  const links: CWalkLink[] = [];
+  let done = 0;
+  for (const l of city.walk.links) {
+    if (++done % 2048 === 0) yield;
+    if (index.search(...bounds(l.line, paving)).length) links.push(l);
+  }
+  return links;
+}
+
+/** The footbridge model (walk shapes, floors, canopies), a piece at a time (steps.ts): on a
+ * large place the walk shapes under it held the 3D build's longest task, 3.4 s (TASK-523). */
+function* modelSteps(city: CompiledCity, source: CityGeometry, heights: Heights): Steps<Model> {
   const cached = models.get(heights);
-  if (cached?.source === source) return cached.model;
+  if (cached?.source === source && cached.model) return cached.model;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
-  const shapes = walkGeometry(city, asMapped(source));
+  // TASK-523: the model draws and asks about the walk only on and beside its ways; the whole
+  // walk's shapes come after the first frame.
+  const shapes =
+    cachedWalkGeometry(city, asMapped(source)) ??
+    (yield* walkShapesOfSteps(
+      city,
+      asMapped(source),
+      yield* modelWalkLinksSteps(city, source, heights),
+    ));
+  let done = 0;
   const floors: Floor[] = [];
   const bridges: Way[] = [],
     cuts: Way[] = [],
@@ -166,6 +228,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     flights: Way[] = [],
     coveredGround: Way[] = [];
   for (const shape of shapes) {
+    if (++done % 512 === 0) yield;
     const l = shape.link;
     const z = walkHeight(city, heights, l);
     const bridge = isFootbridge(city, l);
@@ -197,6 +260,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       coveredGround.push(way);
   }
   for (const road of city.roads) {
+    if (++done % 1024 === 0) yield;
     const ring = closed(road.surface);
     floors.push({
       box: bounds(ring),
@@ -206,6 +270,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     });
   }
   for (const node of city.nodes) {
+    if (++done % 1024 === 0) yield;
     if (node.outline.length < 3) continue;
     const ring = closed(node.outline);
     floors.push({
@@ -229,6 +294,7 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
   }
   const roofs: ContextAreaFeature[] = [];
   for (const f of source.context?.features ?? []) {
+    if (++done % 2048 === 0) yield;
     if (f.kind !== 'area' || f.class !== 'building') continue;
     if (f.sub === 'roof') {
       roofs.push(f);
@@ -243,10 +309,12 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
       building: true,
     });
   }
+  yield;
   const floorIndex = new Flatbush(Math.max(1, floors.length));
   for (const floor of floors) floorIndex.add(...floor.box);
   if (!floors.length) floorIndex.add(0, 0, 0, 0);
   floorIndex.finish();
+  yield;
   const open = (city.rail?.tracks ?? []).filter((t) => !t.tunnel);
   const tracks = open.flatMap((t) => t.line.slice(1).map((b, i) => [t.line[i]!, b]));
   const trackDecks = open.flatMap((t) =>
@@ -272,52 +340,124 @@ function model(city: CompiledCity, source: CityGeometry, heights: Heights): Mode
     trackIndex,
     canopies: new Map(),
   };
-  // A roof on posts (`building=roof`) mostly over a footbridge deck is the deck's canopy: it
-  // stands `canopyM` above the deck instead of the importer's default 3 m above the ground.
   const reach = footbridgeSize.canopyReachM;
   for (const roof of roofs) {
-    const ring = closed(roof.rings[0]!);
-    const [x0, y0, x1, y1] = bounds(ring);
-    const decks = floorIndex.search(x0 - reach, y0 - reach, x1 + reach, y1 + reach).filter((i) => {
-      const link = floors[i]!.shape?.link;
-      return link && link.kind !== 'steps' && isFootbridge(city, link);
-    });
-    if (!decks.length) continue;
-    let samples = 0,
-      top = -Infinity,
-      hits = 0;
-    for (let x = x0 + 0.75; x < x1; x += 1.5)
-      for (let y = y0 + 0.75; y < y1; y += 1.5) {
-        const p = { x, y };
-        if (!pointInPolygon(p, ring)) continue;
-        samples++;
-        let deck = -Infinity;
-        for (const i of decks) {
-          const nearest = nearestOnPolyline(floors[i]!.shape!.link.line, p);
-          if (nearest.away <= reach)
-            deck = Math.max(deck, floors[i]!.z(nearest.point) - ground(nearest.point));
-        }
-        if (deck > 0.3) {
-          hits++;
-          top = Math.max(top, deck);
-        }
-      }
-    const lifted = top + footbridgeSize.canopyM;
-    if (samples && hits >= samples / 2 && (roof.minHeightM ?? 3) < lifted)
-      result.canopies.set(roof, lifted);
+    if (++done % 64 === 0) yield;
+    const [x0, y0, x1, y1] = bounds(closed(roof.rings[0]!));
+    const decks = floorIndex
+      .search(x0 - reach, y0 - reach, x1 + reach, y1 + reach)
+      .filter((i) => {
+        const link = floors[i]!.shape?.link;
+        return link && link.kind !== 'steps' && isFootbridge(city, link);
+      })
+      .map((i) => ({ line: floors[i]!.shape!.link.line, z: floors[i]!.z }));
+    const lifted = canopyLift(roof, decks, ground);
+    if (lifted !== undefined) result.canopies.set(roof, lifted);
   }
-  models.set(heights, { source, model: result });
+  models.set(heights, { source, model: result, canopies: result.canopies });
   return result;
 }
 
+/** A roof on posts (`building=roof`) mostly over a footbridge deck is the deck's canopy: it stands
+ * `canopyM` above the deck instead of the importer's default 3 m above the ground. Its height, or
+ * none, from the decks near it (the model's, or `canopiesSteps`'). */
+function canopyLift(
+  roof: ContextAreaFeature,
+  decks: readonly { line: Vec2[]; z: (p: Vec2) => number }[],
+  ground: (p: Vec2) => number,
+) {
+  if (!decks.length) return undefined;
+  const reach = footbridgeSize.canopyReachM;
+  const ring = closed(roof.rings[0]!);
+  const [x0, y0, x1, y1] = bounds(ring);
+  let samples = 0,
+    top = -Infinity,
+    hits = 0;
+  for (let x = x0 + 0.75; x < x1; x += 1.5)
+    for (let y = y0 + 0.75; y < y1; y += 1.5) {
+      const p = { x, y };
+      if (!pointInPolygon(p, ring)) continue;
+      samples++;
+      let deck = -Infinity;
+      for (const d of decks) {
+        const nearest = nearestOnPolyline(d.line, p);
+        if (nearest.away <= reach)
+          deck = Math.max(deck, d.z(nearest.point) - ground(nearest.point));
+      }
+      if (deck > 0.3) {
+        hits++;
+        top = Math.max(top, deck);
+      }
+    }
+  const lifted = top + footbridgeSize.canopyM;
+  return samples && hits >= samples / 2 && (roof.minHeightM ?? 3) < lifted ? lifted : undefined;
+}
+
+/** TASK-523: the model's canopies (`modelSteps`) without the model: a roof's decks are the drawn
+ * footbridge ways near it, so this shapes only those (`walkShapesOfSteps`), not the whole walk, and
+ * makes no floors. On the Lübeck region the model held the 3D build's first frame 2.7 s. A deck's
+ * shape lies within 1.5 m of its line (its widest half), so the roofs' boxes find every deck the
+ * model's floors would, and some it would not, which `canopyLift`'s reach test leaves out. */
+function* canopiesSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  heights: Heights,
+): Steps<Model['canopies']> {
+  const canopies: Model['canopies'] = new Map();
+  const roofs: ContextAreaFeature[] = [];
+  for (const f of source.context?.features ?? [])
+    if (f.kind === 'area' && f.class === 'building' && f.sub === 'roof') roofs.push(f);
+  const decks = city.walk.links.filter((l) => l.kind !== 'steps' && isFootbridge(city, l));
+  if (!roofs.length || !decks.length) return canopies;
+  const index = new Flatbush(decks.length);
+  for (const link of decks) index.add(...bounds(link.line, 2));
+  index.finish();
+  const reach = footbridgeSize.canopyReachM;
+  const near = roofs.map((roof) => {
+    const [x0, y0, x1, y1] = bounds(closed(roof.rings[0]!));
+    return index.search(x0 - reach, y0 - reach, x1 + reach, y1 + reach).map((i) => decks[i]!);
+  });
+  yield;
+  const shaped = new Set(
+    (yield* walkShapesOfSteps(city, source, [...new Set(near.flat())])).map((s) => s.link),
+  );
+  const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+  const z = new Map<CWalkLink, (p: Vec2) => number>();
+  for (let r = 0; r < roofs.length; r++) {
+    if (r % 64 === 63) yield;
+    const found = near[r]!.filter((link) => shaped.has(link));
+    const lifted = canopyLift(
+      roofs[r]!,
+      found.map((link) => {
+        let height = z.get(link);
+        if (!height) z.set(link, (height = walkHeight(city, heights, link)));
+        return { line: link.line, z: height };
+      }),
+      ground,
+    );
+    if (lifted !== undefined) canopies.set(roofs[r]!, lifted);
+  }
+  return canopies;
+}
+
 /** The context features with each footbridge canopy raised over its deck (TASK-262). */
-export function liftCanopies(
+export function liftCanopies(...args: Parameters<typeof liftCanopiesSteps>): ContextFeature[] {
+  return finish(liftCanopiesSteps(...args));
+}
+
+/** `liftCanopies` a piece at a time (steps.ts, TASK-523). */
+export function* liftCanopiesSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: Heights,
   features: ContextFeature[],
-): ContextFeature[] {
-  const { canopies } = model(city, source, heights);
+): Steps<ContextFeature[]> {
+  const cached = models.get(heights);
+  let canopies = cached?.source === source ? cached.canopies : undefined;
+  if (!canopies) {
+    canopies = yield* canopiesSteps(city, source, heights);
+    models.set(heights, { source, canopies });
+  }
   if (!canopies.size) return features;
   return features.map((f) =>
     f.kind === 'area' && canopies.has(f) ? { ...f, minHeightM: canopies.get(f)! } : f,
@@ -359,8 +499,17 @@ export interface FootbridgeCounts {
 
 /** Decks with depth and fascias, railings along open edges, piers and canopy posts; TASK-275:
  * railings by the mapped `handrail`, and a light canopy over covered ways with nothing over them. */
-export function buildFootbridges(city: CompiledCity, source: CityGeometry, heights: Heights) {
-  const m = model(city, source, heights);
+export function buildFootbridges(...args: Parameters<typeof buildFootbridgesSteps>) {
+  return finish(buildFootbridgesSteps(...args));
+}
+
+/** `buildFootbridges` a part at a time (steps.ts): 0.3 s of the 3D build in one task on a large
+ * place (TASK-523). */
+export function* buildFootbridgesSteps(city: CompiledCity, source: CityGeometry, heights: Heights) {
+  const m = yield* modelSteps(city, source, heights);
+  // TASK-523 (Phase E): the parts named, for test builds' stage log.
+  yield 'model';
+  let done = 0;
   const size = footbridgeSize;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   /** TASK-518: what a deck's edge drops to, the drawn water surface where it is below the ground. */
@@ -596,6 +745,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   };
   for (const way of m.bridges) {
+    if (++done % 32 === 0) yield;
     const { shape, z, handrail } = way;
     // Over the drawn water a deck at the bank's level still stands above it (owner 2026-12-19).
     const raised = (p: Vec2) => z(p) - below(p);
@@ -658,8 +808,10 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     });
     if (handrail?.includes('center')) centreRail(way);
   }
+  yield 'bridges';
   // TASK-275: stair flights off the decks carry their mapped handrails on the sides it names.
   for (const way of m.flights) {
+    if (++done % 32 === 0) yield;
     const { shape, z, handrail } = way;
     counts.handrailLinks++;
     let run = false;
@@ -682,7 +834,9 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // link in 1 m steps, a step is open when its centre line and both edges (0.1 m in) are; the
   // paving is cut square to the link where open runs begin and end.
   const top = size.canopyM + size.lightCanopyDepthM;
+  yield 'flights';
   for (const way of [...m.bridges.filter((w) => w.covered), ...m.coveredGround]) {
+    if (++done % 32 === 0) yield;
     const { shape, z } = way;
     const l = shape.link;
     counts.coveredLinks++;
@@ -798,6 +952,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // the river wall seldom leave, and a dip of at most 1.4 m reads as a wall.
   const open: number[] = [];
   for (const { shape, z } of m.cuts) {
+    if (++done % 32 === 0) yield;
     // The ground opens only over paving below it (within 2 cm), split to 0.5 m so the opening
     // follows the dip: where the paving is still above the ground the ground stays, so no gap shows
     // under the paving's edge at the cut's ends.
@@ -870,6 +1025,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     railToM = 0.5;
   const pointKey = (p: Vec2) => `${Math.round(p.x * 1000)},${Math.round(p.y * 1000)}`;
   for (const { shape, z } of m.ramps) {
+    if (++done % 32 === 0) yield;
     const pieces: WallPiece[] = [];
     boundary(
       shape,
@@ -974,6 +1130,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
       }
   }
   // Bridges: groups of raised ways joined at a raised walk node (not through the ground).
+  yield;
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     const up = parent.get(key);
@@ -985,6 +1142,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   const nodeKey = (l: CWalkLink, node: number) =>
     city.walk.nodes[node]!.layer > 0 ? `${node}` : `${node}@${l.idx}`;
   for (const { shape } of m.bridges) {
+    if (++done % 32 === 0) yield;
     const a = find(nodeKey(shape.link, shape.link.from)),
       b = find(nodeKey(shape.link, shape.link.to));
     if (a !== b) parent.set(a, b);
@@ -997,6 +1155,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // deck spans them; none inside a building (it carries the deck), on a stair flight or along
   // stairs.
   const piers: { p: Vec2; base: number; top: number; heading: number; widthM: number }[] = [];
+  yield;
   const pierGrid = new Map<string, Vec2[]>();
   const near = (p: Vec2) => {
     const cell = size.pierMergeM;
@@ -1032,6 +1191,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     end: boolean;
   }[] = [];
   for (const { shape, z } of m.bridges) {
+    if (++done % 32 === 0) yield;
     const l = shape.link;
     if (l.kind === 'steps') continue;
     const at = (s: number) => pointOn(l, s);
@@ -1061,6 +1221,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   candidates.sort((a, b) => Number(b.end) - Number(a.end));
   for (const c of candidates) {
+    if (++done % 32 === 0) yield;
     for (let offset = 0; offset <= size.pierSlideM; offset += 0.5) {
       const options = offset ? [c.s - offset, c.s + offset] : [c.s];
       const s = options.find((s) => {
@@ -1090,6 +1251,7 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
     }
   }
   counts.piers = piers.length;
+  yield;
   const group = new Group();
   group.name = 'footbridges';
   const mesh = (positions: Floats, color: number, shadow: boolean) => {
@@ -1153,12 +1315,14 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   // Whether a point lies in the opening, where the ground is not drawn: TASK-524's snow banks keep
   // off it (their skirt below the ground would show over the paving).
   const openTriangles = open.length / 9;
+  yield;
   const openIndex = new Flatbush(Math.max(1, openTriangles));
   const corner = (t: number, k: number) => ({
     x: open[t * 9 + k * 3]!,
     y: open[t * 9 + k * 3 + 2]!,
   });
   for (let t = 0; t < openTriangles; t++) {
+    if (++done % 32 === 0) yield;
     const [a, b, c] = [corner(t, 0), corner(t, 1), corner(t, 2)];
     openIndex.add(
       Math.min(a.x, b.x, c.x),
@@ -1169,18 +1333,32 @@ export function buildFootbridges(city: CompiledCity, source: CityGeometry, heigh
   }
   if (!openTriangles) openIndex.add(0, 0, 0, 0);
   openIndex.finish();
-  const inCut = (p: Vec2) =>
-    openTriangles > 0 &&
-    openIndex
-      .search(p.x, p.y, p.x, p.y)
-      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
+  const inCut = openingTest(open, openIndex);
   counts.bankWallM = Math.round(counts.bankWallM);
   counts.rampWallM = Math.round(counts.rampWallM);
   counts.rampRailM = Math.round(counts.rampRailM);
   counts.railingM = Math.round(counts.railingM);
   counts.centerRailM = Math.round(counts.centerRailM);
   counts.lightCanopyM2 = Math.round(counts.lightCanopyM2);
+  // Built: later builds of these heights (a refocus) need only the canopies (`models`).
+  models.set(heights, { source, canopies: m.canopies });
   return { group, counts, piers, opensGround: !!footprint, inCut };
+}
+
+/** TASK-523: whether a point lies in the bank cut's opening (its triangles, `open`, three corners
+ * of x, y, z each). Made here, not in `buildFootbridgesSteps`: a closure made there shares that
+ * generator's scope, which keeps the footbridge model and its walk shapes (about 150 MB on the
+ * region) for as long as the 3D view keeps the test. */
+function openingTest(open: readonly number[], openIndex: Flatbush) {
+  const corner = (t: number, k: number) => ({
+    x: open[t * 9 + k * 3]!,
+    y: open[t * 9 + k * 3 + 2]!,
+  });
+  return (p: Vec2) =>
+    open.length > 0 &&
+    openIndex
+      .search(p.x, p.y, p.x, p.y)
+      .some((t) => pointInPolygon(p, [corner(t, 0), corner(t, 1), corner(t, 2), corner(t, 0)]));
 }
 
 function pointOn(link: CWalkLink, s: number): Vec2 {

@@ -1,6 +1,7 @@
 import { nearestOnPolyline } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { CLane, CompiledCity, CRoad } from './types';
+import { roadBasis } from './road-basis';
 
 /** TASK-175: road surface heights from compiled grades, the terrain-free part of TASK-132's 3D
  * height model (architecture section 5). A grade is 5 m; a road's ends sit at its nodes' grades
@@ -106,9 +107,41 @@ function buildProfiles(city: CompiledCity) {
 const cache = new WeakMap<CompiledCity, ReturnType<typeof buildProfiles>>();
 /** Node and road surface heights above ground, by compiled index. Shared: copy before changing. */
 export function gradeProfiles(city: CompiledCity) {
-  let profiles = cache.get(city);
-  if (!profiles) cache.set(city, (profiles = buildProfiles(city)));
+  // TASK-523: by the road basis, kept when the walk detail moves.
+  const basis = roadBasis(city);
+  let profiles = cache.get(basis);
+  if (!profiles) cache.set(basis, (profiles = buildProfiles(basis)));
   return profiles;
+}
+
+/** Traffic cells, phase 4: `city`'s profiles as numbers, for a part of it that cannot work them
+ * out (`givenProfiles`): the node heights, then six numbers per road. */
+export function packedProfiles(city: CompiledCity): Float64Array {
+  const { nodes, roads } = gradeProfiles(city);
+  const packed = new Float64Array(nodes.length + roads.length * 6);
+  packed.set(nodes);
+  roads.forEach((road, r) =>
+    packed.set(
+      [road.lengthM, road.deckM, road.fromM, road.toM, road.fromSlope!, road.toSlope!],
+      nodes.length + r * 6,
+    ),
+  );
+  return packed;
+}
+
+/** Gives `city` (a part of a whole city, by the whole's indices) the whole's `packedProfiles`. */
+export function givenProfiles(city: CompiledCity, packed: Float64Array, nodes: number): void {
+  const roads: RoadProfile[] = [];
+  for (let at = nodes; at < packed.length; at += 6)
+    roads.push({
+      lengthM: packed[at]!,
+      deckM: packed[at + 1]!,
+      fromM: packed[at + 2]!,
+      toM: packed[at + 3]!,
+      fromSlope: packed[at + 4]!,
+      toSlope: packed[at + 5]!,
+    });
+  cache.set(roadBasis(city), { nodes: Array.from(packed.subarray(0, nodes)), roads });
 }
 
 /** Station zero is the compiled surface cut, where the flat junction meets the ramp. */

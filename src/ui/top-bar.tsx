@@ -15,7 +15,7 @@ import { Icon, type IconName } from './icons';
 import { ShowTourItem } from './onboarding';
 import { usePhone } from './phone';
 import { withShortcut } from './shortcuts';
-import { realPlaces } from './bundled-projects';
+import { previewPlaces, realPlaces } from './bundled-projects';
 import { byId, closeSheet, pageTitles, useEnabled } from './commands';
 import { ExportMenu } from './export-menu';
 import { featureEnabled, hasDevelop, isPreview } from './features';
@@ -353,7 +353,11 @@ export function TopBar() {
           </section>
         )}
         {[
-          { key: 'real', title: 'Real places', entries: realPlaces },
+          {
+            key: 'real',
+            title: 'Real places',
+            entries: isPreview ? [...realPlaces, ...previewPlaces] : realPlaces,
+          },
           ...(featureEnabled('testLayouts')
             ? [{ key: 'test', title: 'Test layouts', entries: scenarios }]
             : []),

@@ -1,6 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, test } from 'vitest';
-import { extractFile, openBundled, realPlaceBuilds } from '../../bench/bundled-cities';
+import {
+  extractOf,
+  hasRegionData,
+  localPlace,
+  openBundled,
+  realPlaceBuilds,
+} from '../../bench/bundled-cities';
 import { applyPatch } from '../../src/editor/patch';
 import { nearestOnPolyline } from '../../src/geo/polyline';
 import { lonLatToLocal } from '../../src/geo/projection';
@@ -33,7 +38,7 @@ import { limit } from '../timeouts';
  *   of its public way in, the tunnel from the north, but for gateways.
  * - Boston 6, not 4: hub floor, MBTA Airport station (a bus gets there only by a gateway) and
  *   Maverick Street (a dead end, where it turns round).
- * The other cities are as they were. */
+ * The other cities are as they were. TASK-523 adds Lübeck and surroundings, 8 lines (40 in all). */
 const expected: Record<string, [lines: number, hubsWithout: Record<string, string>]> = {
   freiburg: [1, { 'Freiburg ZOB': 'no_way_out' }],
   munich: [1, {}],
@@ -59,6 +64,7 @@ const expected: Record<string, [lines: number, hubsWithout: Record<string, strin
   'boston-logan': [6, {}],
   // Land cover's test place (2026-12-12), held out of the panel: two lines through Wulfsdorf.
   'luebeck-wulfsdorf': [2, {}],
+  'luebeck-region': [8, {}],
 };
 const bus = vehicleClasses.indexOf('bus');
 const leftHand = ['york', 'london-city-airport', 'heathrow'];
@@ -71,7 +77,7 @@ function compiledOf(city: City) {
 
 const counts: Record<string, number> = {};
 
-describe.for(Object.keys(expected))('%s', (id) => {
+describe.for(Object.keys(expected).filter(localPlace))('%s', (id) => {
   let data: OsmData;
   let city: City;
   let compiled: CompiledCity;
@@ -88,7 +94,7 @@ describe.for(Object.keys(expected))('%s', (id) => {
     project = await openBundled(id);
     ({ city } = project);
     demand = project.scenarios[0]!.demand;
-    const parsed = parseOsm(readFileSync(extractFile(id), 'utf8'));
+    const parsed = parseOsm(extractOf(id));
     if (typeof parsed === 'string') throw new Error(parsed);
     data = parsed;
     const mapped = Object.entries(city.transit!.stops).filter(
@@ -136,94 +142,109 @@ describe.for(Object.keys(expected))('%s', (id) => {
     expect(Object.fromEntries(alone.map(({ name, reason }) => [name, reason]))).toEqual(without);
   });
 
-  test('the archive holds what its seed gives, and a second generation changes nothing', () => {
-    // In the order a saved project has (the rail vehicle types are written in another).
-    const saved = operationsPlanSchema.parse(again.transit);
-    expect(JSON.stringify(saved)).toBe(JSON.stringify(city.transit));
-    expect(again.nextId).toBe(city.nextId);
-    expect(generate(city, 1, { compiled, demand })).toMatchObject({
-      transit: { set: {}, remove: {} },
-      nextId: city.nextId,
-    });
-    for (const { provenance } of Object.values(city.transit!.vehicleTypes))
-      expect(provenance?.inferred).toEqual(expect.arrayContaining(['seats', 'places']));
-  });
+  test(
+    'the archive holds what its seed gives, and a second generation changes nothing',
+    () => {
+      // In the order a saved project has (the rail vehicle types are written in another).
+      const saved = operationsPlanSchema.parse(again.transit);
+      expect(JSON.stringify(saved)).toBe(JSON.stringify(city.transit));
+      expect(again.nextId).toBe(city.nextId);
+      expect(generate(city, 1, { compiled, demand })).toMatchObject({
+        transit: { set: {}, remove: {} },
+        nextId: city.nextId,
+      });
+      for (const { provenance } of Object.values(city.transit!.vehicleTypes))
+        expect(provenance?.inferred).toEqual(expect.arrayContaining(['seats', 'places']));
+    },
+    limit(600_000),
+  );
 
   test('its extract maps no bus route', () => {
     expect(readBusRoutes(data, city)).toEqual([]);
     expect(data.relation.filter(({ tag }) => tag.type === 'route')).toEqual([]);
   });
 
-  test('saved and opened again, the plan has the same bytes', async () => {
-    const opened = await openProject(await saveProject(project));
-    if (!opened.ok) throw new Error(opened.error);
-    expect(JSON.stringify(opened.project.city.transit)).toBe(JSON.stringify(city.transit));
-  });
+  test(
+    'saved and opened again, the plan has the same bytes',
+    async () => {
+      const opened = await openProject(await saveProject(project));
+      if (!opened.ok) throw new Error(opened.error);
+      expect(JSON.stringify(opened.project.city.transit)).toBe(JSON.stringify(city.transit));
+    },
+    limit(600_000),
+  );
 
-  test('every leg is a legal bus route without a U-turn', () => {
-    expect(warnings).toEqual([]);
-    const transit = compiled.transit!;
-    expect(transit.linesOff).toBe(0);
-    const { roads, lanes, movements } = compiled;
-    const ways = createWays(compiled);
-    const first = compiled.connectors.length;
-    const stopped: CompiledCity = {
-      ...compiled,
-      connectors: [
-        ...compiled.connectors,
-        ...transit.stops.map((stop, i) => ({
-          idx: first + i,
-          id: stop.id,
-          place: -1,
-          lane: Math.max(0, stop.lane),
-          positionM: stop.positionM,
-          direction: 'both' as const,
-          throughputPerMin: 0,
-        })),
-      ],
-    };
-    const provider = createRouteProvider();
-    const costs = freeFlowLinkCosts(compiled);
-    const join = (way: number[]) =>
-      way.slice(1).map((road, i) => movements[ways.next(way[i]!).get(road)!]!);
-    const inGroup = (road: number) => roads[road]!.group !== undefined;
-    for (const line of busLines())
-      for (const spec of line.patterns) {
-        const pattern = transit.patterns[transit.index.pattern.get(spec.id)!]!;
-        const driven = pattern.legs.flatMap((leg, i) => leg.roads.slice(i ? 1 : 0));
-        expect(spec.path).toEqual({ kind: 'roads', roads: driven.map((road) => roads[road]!.id) });
-        pattern.legs.forEach((leg, i) => {
-          const [from, to] = [pattern.stops[i]!.stop, pattern.stops[i + 1]!.stop];
-          const { lane, positionM } = transit.stops[from]!;
-          const route = provider.route(stopped, costs, {
-            fromLane: lane,
-            fromPosM: positionM,
-            toConnector: first + to,
-            vehicleClass: 'bus',
-            desiredSpeedFactor: 1,
-            noise: 0,
-            seed: 0,
+  test(
+    'every leg is a legal bus route without a U-turn',
+    () => {
+      expect(warnings).toEqual([]);
+      const transit = compiled.transit!;
+      expect(transit.linesOff).toBe(0);
+      const { roads, lanes, movements } = compiled;
+      const ways = createWays(compiled);
+      const first = compiled.connectors.length;
+      const stopped: CompiledCity = {
+        ...compiled,
+        connectors: [
+          ...compiled.connectors,
+          ...transit.stops.map((stop, i) => ({
+            idx: first + i,
+            id: stop.id,
+            place: -1,
+            lane: Math.max(0, stop.lane),
+            positionM: stop.positionM,
+            direction: 'both' as const,
+            throughputPerMin: 0,
+          })),
+        ],
+      };
+      const provider = createRouteProvider();
+      const costs = freeFlowLinkCosts(compiled);
+      const join = (way: number[]) =>
+        way.slice(1).map((road, i) => movements[ways.next(way[i]!).get(road)!]!);
+      const inGroup = (road: number) => roads[road]!.group !== undefined;
+      for (const line of busLines())
+        for (const spec of line.patterns) {
+          const pattern = transit.patterns[transit.index.pattern.get(spec.id)!]!;
+          const driven = pattern.legs.flatMap((leg, i) => leg.roads.slice(i ? 1 : 0));
+          expect(spec.path).toEqual({
+            kind: 'roads',
+            roads: driven.map((road) => roads[road]!.id),
           });
-          expect(route.ok, `${line.name}: ${transit.stops[from]!.name}`).toBe(true);
-          for (const movement of join(leg.roads)) expect(movement.turn).not.toBe('uturn');
-          expect([leg.roads[0], leg.roads.at(-1)]).toEqual(
-            [from, to].map((stop) => lanes[transit.stops[stop]!.lane]!.road),
-          );
-        });
-        expect(pattern.turn).toBeDefined();
-        for (const { roads: way } of pattern.turn!.legs)
-          for (const movement of join(way))
-            if (movement.turn === 'uturn')
-              expect(compiled.nodes[movement.node]!.group).toBeUndefined();
-        // No private road but a stop's own, and none of the ten has a stop on one.
-        for (const road of [...driven, ...pattern.turn!.legs.flatMap((leg) => leg.roads)])
-          expect(['yes', 'destination'], `${line.name}: ${roads[road]!.id}`).toContain(
-            roads[road]!.access[bus],
-          );
-        for (const { stop } of pattern.stops)
-          expect(inGroup(lanes[transit.stops[stop]!.lane]!.road)).toBe(false);
-      }
-  });
+          pattern.legs.forEach((leg, i) => {
+            const [from, to] = [pattern.stops[i]!.stop, pattern.stops[i + 1]!.stop];
+            const { lane, positionM } = transit.stops[from]!;
+            const route = provider.route(stopped, costs, {
+              fromLane: lane,
+              fromPosM: positionM,
+              toConnector: first + to,
+              vehicleClass: 'bus',
+              desiredSpeedFactor: 1,
+              noise: 0,
+              seed: 0,
+            });
+            expect(route.ok, `${line.name}: ${transit.stops[from]!.name}`).toBe(true);
+            for (const movement of join(leg.roads)) expect(movement.turn).not.toBe('uturn');
+            expect([leg.roads[0], leg.roads.at(-1)]).toEqual(
+              [from, to].map((stop) => lanes[transit.stops[stop]!.lane]!.road),
+            );
+          });
+          expect(pattern.turn).toBeDefined();
+          for (const { roads: way } of pattern.turn!.legs)
+            for (const movement of join(way))
+              if (movement.turn === 'uturn')
+                expect(compiled.nodes[movement.node]!.group).toBeUndefined();
+          // No private road but a stop's own, and none of the ten has a stop on one.
+          for (const road of [...driven, ...pattern.turn!.legs.flatMap((leg) => leg.roads)])
+            expect(['yes', 'destination'], `${line.name}: ${roads[road]!.id}`).toContain(
+              roads[road]!.access[bus],
+            );
+          for (const { stop } of pattern.stops)
+            expect(inGroup(lanes[transit.stops[stop]!.lane]!.road)).toBe(false);
+        }
+    },
+    limit(600_000),
+  );
 
   test.runIf(leftHand.includes(id))('its stops are on the left kerb of their path', () => {
     const transit = compiled.transit!;
@@ -260,8 +281,12 @@ describe.for(Object.keys(expected))('%s', (id) => {
   });
 });
 
-test('the ten cities and the land cover test place give 34 lines, none in Sindelfingen', () => {
-  expect(Object.keys(counts).sort()).toEqual(Object.keys(realPlaceBuilds).sort());
-  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(34);
+test('the ten cities, the land cover test place and Lübeck and surroundings give 42 lines, none in Sindelfingen', () => {
+  expect(Object.keys(counts).sort()).toEqual(
+    Object.keys(realPlaceBuilds).filter(localPlace).sort(),
+  );
+  expect(Object.values(counts).reduce((sum, lines) => sum + lines, 0)).toBe(
+    hasRegionData ? 42 : 34,
+  );
   expect(counts.sindelfingen).toBe(0);
 });

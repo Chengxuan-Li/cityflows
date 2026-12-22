@@ -1,5 +1,5 @@
 import { nearestOnPolyline } from '../geo/polyline';
-import { compile, type CompileResult, type Diagnostic } from '../network';
+import { compile, type CompileOptions, type CompileResult, type Diagnostic } from '../network';
 import { railPlatformWarnings } from '../network/trains';
 import type { City, Connector, Node } from '../schema';
 
@@ -72,9 +72,10 @@ export function fitConnectors(city: City): { city: City; moved: Diagnostic[] } {
 export function compileOpened(
   city: City,
   deferWalk?: (finish: () => void) => void,
+  options?: CompileOptions,
 ): { city: City; validation: CompileResult; moved: Diagnostic[] } {
   const validate = (city: City) => {
-    const result = compile(city, deferWalk);
+    const result = compile(city, deferWalk, options);
     if (result.ok && result.compiled.rail)
       result.diagnostics.push(...railPlatformWarnings(result.compiled.rail));
     return result;

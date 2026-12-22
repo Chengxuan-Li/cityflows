@@ -573,6 +573,12 @@ export function createLaneChanges(
       heldS[id] = params.cooperativeYieldS;
     },
     yieldingTo,
+    /** TASK-523 (sim speed): a car that leaves a far road's queue still drawn `offsetM` across
+     * from its lane slides the rest of the way over, as after a change. */
+    slide: (id: number, lateralM: number, tick: number) => {
+      offsetM[id] = lateralM;
+      startTick[id] = tick;
+    },
     /** The vehicle leaves its lane for a movement. */
     leaveLane: (id: number) => {
       offsetM[id] = 0;

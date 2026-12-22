@@ -37,8 +37,10 @@ import { markingThemes } from '../render/style';
 import type { CityGeometry } from '../render/types';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { heightAt, levelRoad, once, roadStation, roadSurfaceAt, type cityHeights } from './heights';
-import { drape } from './terrain';
-import { computeVertexNormals, Floats, mergeVertices } from './buffers';
+import { drapeSteps } from './terrain';
+import { finish, type Steps } from './steps';
+import { inFocus, nodesNear, roadsNear, type Focus } from '../render/focus';
+import { computeVertexNormals, Floats, mergeVerticesSteps } from './buffers';
 
 export function goreHeight(
   city: CompiledCity,
@@ -173,11 +175,18 @@ export function thinPaint(material: Material) {
 }
 
 /** All paint uses the same shapes as Pixi; only triangulation and height sampling belong here. */
-export function buildMarkings(
+export function buildMarkings(...args: Parameters<typeof buildMarkingsSteps>): BufferGeometry {
+  return finish(buildMarkingsSteps(...args));
+}
+
+/** `buildMarkings` a few roads or junctions at a time (steps.ts, TASK-523). */
+export function* buildMarkingsSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
-): BufferGeometry {
+  focus?: Focus,
+): Steps<BufferGeometry> {
+  let done = 0;
   const markingTheme = markingThemes[cityMarkingTheme(source)];
   // TASK-105: paint on roads and junctions that follow the terrain is draped over the ground
   // grid (relative heights kept), as their surfaces are; decks, tunnels and gores stay absolute.
@@ -277,7 +286,12 @@ export function buildMarkings(
       }
     }
   };
-  for (const road of city.roads) {
+  // TASK-523: on a large place most lie outside the focus; looking them over takes time too.
+  let seen = 0;
+  for (const road of roadsNear(city, focus)) {
+    if (++seen % 1024 === 0) yield 'markings';
+    if (!inFocus(focus, road.surface)) continue;
+    if (++done % 2 === 0) yield 'markings';
     const geometry = roadMarkingGeometry(city, road, source, markingTheme);
     const profile = heights.roads[road.idx]!;
     target = terrain && profile.crossfall ? land : raised;
@@ -297,7 +311,10 @@ export function buildMarkings(
         : profile.fromM === profile.toM && profile.fromM === profile.deckM,
     );
   }
-  for (const node of city.nodes) {
+  for (const node of nodesNear(city, focus)) {
+    if (++seen % 1024 === 0) yield 'markings';
+    if (!inFocus(focus, [node.pos])) continue;
+    if (++done % 2 === 0) yield 'markings';
     const z = heights.nodes[node.idx]!;
     const followsGround = terrain && source.nodes[node.id]?.layer === 0;
     const ground = followsGround ? terrain.groundAt(node.pos.x, node.pos.y) : 0;
@@ -316,7 +333,13 @@ export function buildMarkings(
     // Between TASK-295's runway surface (-10 mm) and ground-level service roads.
     airside = true;
     target = terrain ? land : raised;
-    add(airsideMarkings(source.airport), () => -0.027, true);
+    // TASK-523 (Phase E): some shapes a step (an airport's paint held a whole focus's step).
+    const shapes = airsideMarkings(source.airport);
+    yield 'airside';
+    for (let i = 0; i < shapes.length; i += 64) {
+      add(shapes.slice(i, i + 64), () => -0.027, true);
+      yield 'airside';
+    }
   }
   const buffer = ({ positions, colors, lines }: typeof raised) => {
     const geometry = new BufferGeometry();
@@ -325,10 +348,12 @@ export function buildMarkings(
     geometry.setAttribute('paintLine', new Float32BufferAttribute(lines.array(), 3));
     return geometry;
   };
+  yield 'markings';
   let geometry = buffer(raised);
   if (terrain && land.positions.length) {
     const flat = geometry,
-      draped = drape(buffer(land), terrain, 0, true);
+      draped = yield* drapeSteps(buffer(land), terrain, 0, true);
+    yield 'draped';
     draped.deleteAttribute('normal');
     const lines = draped.index ? draped.toNonIndexed() : draped;
     // Draped paint keeps its width (`paintLine` none).
@@ -341,9 +366,10 @@ export function buildMarkings(
     draped.dispose();
     // The drape cuts paint into fans that repeat their corners: shared, the City of Ithaca's
     // paint keeps 2 of its 6.4 million vertices (305 MB to 122 MB, and as much on the GPU).
-    geometry = mergeVertices(soup);
+    geometry = yield* mergeVerticesSteps(soup);
     soup.dispose();
   }
+  yield 'merged';
   geometry.userData.markingCounts = counts;
   computeVertexNormals(geometry);
   return geometry;

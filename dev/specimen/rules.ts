@@ -1,5 +1,11 @@
 import { buildingSeed } from '../../src/render/lighting';
-import { facadeKinds, footprint, outlineFacts, type FacadeKind } from '../../src/render3d/context';
+import {
+  commercialLand,
+  facadeKinds,
+  footprint,
+  outlineFacts,
+  type FacadeKind,
+} from '../../src/render3d/context';
 import { balconyStyleOf, type BalconyStyle } from '../../src/render3d/balconies';
 import {
   ages,
@@ -53,7 +59,13 @@ export interface Facts {
   bigBox: boolean;
 }
 
-const contexts = new WeakMap<City, { commercial: Area[]; built: ReturnType<typeof builtShare> }>();
+const contexts = new WeakMap<
+  City,
+  {
+    commercial: ReturnType<typeof commercialLand>;
+    built: ReturnType<typeof builtShare>;
+  }
+>();
 
 /** As context.ts reads a city's buildings: the commercial land and the built share. */
 function cityContext(city: City) {
@@ -62,9 +74,7 @@ function cityContext(city: City) {
   const features = city.context?.features ?? [];
   const areas = features.filter((f): f is Area => f.kind === 'area');
   found = {
-    commercial: areas.filter(
-      (f) => f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
-    ),
+    commercial: commercialLand(features),
     built: builtShare(
       areas.flatMap((f) => (f.class === 'building' && f.rings[0] ? [footprint(f.rings[0])] : [])),
     ),

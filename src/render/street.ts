@@ -20,9 +20,11 @@ import { boundsOf } from './camera';
 import { cityGrades } from './grades';
 import { busLabels } from './marking-geometry';
 import type { CityGeometry } from './types';
-import { placeTreesParts, type placeTrees, type Tree } from './vegetation';
+import { hedgeStepOf, placeTrees, placeTreesSteps, type Tree } from './vegetation';
+import { builtUpTest } from './built-up';
 import { paintedCity } from './road-paint';
 import { stripsOn } from '../network/strips';
+import { focusSource, focusSourceNear, inFocus, nodesNear, roadsNear, type Focus } from './focus';
 
 export interface StreetLamp {
   road?: number;
@@ -176,49 +178,147 @@ const placements = new WeakMap<
   CompiledCity,
   WeakMap<
     CityGeometry,
-    { trees: ReturnType<typeof placeTrees>; street: ReturnType<typeof placeStreet> }
+    { key: string; trees: ReturnType<typeof placeTrees>; street: ReturnType<typeof placeStreet> }
   >
 >();
 
 /** TASK-198: a city's trees and street furniture, placed once for both views (the landing
  *  city's 3D view would otherwise place them again after the 2D view did). */
-export function placeDetails(city: CompiledCity, source: CityGeometry) {
-  const parts = placeDetailsParts(city, source);
+export function placeDetails(...args: Parameters<typeof placeDetailsSteps>) {
+  const steps = placeDetailsSteps(...args);
   for (;;) {
-    const next = parts.next();
-    if (next.done) return next.value;
+    const step = steps.next();
+    if (step.done) return step.value;
   }
 }
 
-/** TASK-529: `placeDetails` in parts, for a caller that spreads it over frames. */
-export function* placeDetailsParts(city: CompiledCity, source: CityGeometry) {
+/** `placeDetails` a piece at a time, so a view can place over several frames (TASK-523; TASK-529's
+ * open spreads a city's build over frames with it, as `placeDetailsParts`). */
+export function* placeDetailsSteps(city: CompiledCity, source: CityGeometry, focus?: Focus) {
   city = paintedCity(city);
   let bySource = placements.get(city);
   if (!bySource) placements.set(city, (bySource = new WeakMap()));
+  // TASK-523: one placement a city and source, for one focus (the last placed).
+  const key = focus ? `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}` : '';
   let placed = bySource.get(source);
-  if (!placed) {
-    const trees = yield* placeTreesParts(city, treeContext(source));
-    placed = { trees, street: yield* placeStreetParts(city, source, trees.trees) };
+  if (!placed || placed.key !== key) {
+    placed = { key, ...(yield* placeDetailsInSteps(city, source, focus)) };
     bySource.set(source, placed);
   }
   return placed;
 }
 
-/** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */
-export function treeContext(source: CityGeometry): CityGeometry {
-  const other = (f: ContextFeature) => f.kind === 'point' && f.class !== 'tree';
-  if (!source.context?.features.some(other)) return source;
+/** TASK-529's name for `placeDetailsSteps` over the whole city. */
+export const placeDetailsParts = (city: CompiledCity, source: CityGeometry) =>
+  placeDetailsSteps(city, source);
+
+/** `placeDetails` without its cache: the 3D view's focus beyond the 2D view's detail area
+ * (TASK-523) places its own, and leaves the 2D view's placement in the cache. */
+export function placeDetailsIn(...args: Parameters<typeof placeDetailsInSteps>) {
+  const steps = placeDetailsInSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `placeDetailsIn` a piece at a time (render3d/steps.ts). */
+export function* placeDetailsInSteps(city: CompiledCity, source: CityGeometry, focus?: Focus) {
+  city = paintedCity(city);
+  const focused = focusSource(source, focus);
+  yield;
+  const trees = yield* placeTreesSteps(city, treeContext(focused), focus);
+  return { trees, street: yield* placeStreetSteps(city, focused, trees.trees, focus) };
+}
+
+/** TASK-523 (close-up first): how far beyond the square kept a placement round it alone places
+ * (`placeDetailsNearSteps`): a plant's neighbours and what it keeps clear of lie within it. */
+const NEAR_MARGIN_M = 100;
+
+/** The tree features' index and hedge spacing of a whole focus's placement (`treeContext` of its
+ * features), kept for the next near placement in it. */
+const wholeTrees = new WeakMap<
+  CityGeometry,
+  { key: string; rank: Int32Array; others: boolean; hedgeStep: number }
+>();
+
+/** TASK-523 (close-up first): the trees and street furniture `placeDetailsInSteps(city, source,
+ * focus)` places in the square `near`, placed round it alone, so the view near the camera has
+ * them long before the whole focus is placed. Each feature's plants draw as there (by its index in
+ * the whole focus's list; the hedges spaced by all of the focus's), only those within
+ * `NEAR_MARGIN_M` of `near` are placed, and they keep clear of what stands there. They are the
+ * same in `near` but for a plant whose neighbour beyond the margin kept it out, the plants of an
+ * area beyond the whole focus's count or cap, and a lamp the built-up test places by what lies
+ * beyond the margin; the whole focus's placement replaces them (render3d/scene.ts). */
+export function* placeDetailsNearSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  focus: Focus,
+  near: Box,
+) {
+  city = paintedCity(city);
+  const within = {
+    minX: near.minX - NEAR_MARGIN_M,
+    minY: near.minY - NEAR_MARGIN_M,
+    maxX: near.maxX + NEAR_MARGIN_M,
+    maxY: near.maxY + NEAR_MARGIN_M,
+  };
+  const picked = focusSourceNear(source, focus, within);
+  yield;
+  const key = `${focus.minX},${focus.minY},${focus.maxX},${focus.maxY}`;
+  let whole = wholeTrees.get(source);
+  if (whole?.key !== key) {
+    // As `treeContext` of the whole focus's: its points that are not trees left out, if any.
+    const features = picked.whole();
+    const others = features.some(notTree);
+    const rank = new Int32Array(features.length);
+    const kept: ContextFeature[] = [];
+    for (const [i, f] of features.entries()) {
+      rank[i] = kept.length;
+      if (!others || !notTree(f)) kept.push(f);
+    }
+    wholeTrees.set(source, (whole = { key, rank, others, hedgeStep: hedgeStepOf(kept) }));
+    yield;
+  }
+  const treeFeatures: ContextFeature[] = [],
+    index: number[] = [];
+  for (const [k, f] of (picked.source.context?.features ?? []).entries()) {
+    if (whole.others && notTree(f)) continue;
+    treeFeatures.push(f);
+    index.push(whole.rank[picked.wholeIndex[k]!]!);
+  }
+  const trees = yield* placeTreesSteps(
+    city,
+    { ...picked.source, context: { ...picked.source.context, features: treeFeatures } },
+    focus,
+    { index, hedgeStep: whole.hedgeStep, within },
+  );
   return {
-    ...source,
-    context: { ...source.context, features: source.context.features.filter((f) => !other(f)) },
+    trees,
+    street: yield* placeStreetSteps(city, picked.source, trees.trees, focus, within),
   };
 }
+
+/** The context trees are placed from: no lamps or (TASK-274) elevators among the tree points. */
+export function treeContext(source: CityGeometry): CityGeometry {
+  if (!source.context?.features.some(notTree)) return source;
+  return {
+    ...source,
+    context: { ...source.context, features: source.context.features.filter((f) => !notTree(f)) },
+  };
+}
+const notTree = (f: ContextFeature) => f.kind === 'point' && f.class !== 'tree';
 
 type Obstacle = { rings: Vec2[][]; road?: number; grade?: number };
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 /** `nearestOnPolyline(ring, p).away < margin`, with its arithmetic, stopping at the first hit and
  * skipping segments whose box is beyond the margin (lead, TASK-107 merge: placement time). */
-function nearRing(ring: readonly Vec2[], p: Vec2, margin: number) {
+function nearRing(
+  ringRuns: Map<readonly Vec2[], { from: number; to: number; box: Box }[]>,
+  ring: readonly Vec2[],
+  p: Vec2,
+  margin: number,
+) {
   // TASK-287: by runs of 16 edges under their box, so a long ring (a road surface, a river)
   // tests only the edges near the point; a run's box test rejects exactly the edges each
   // edge's own test would.
@@ -245,7 +345,6 @@ function nearRing(ring: readonly Vec2[], p: Vec2, margin: number) {
   }
   return false;
 }
-const ringRuns = new WeakMap<readonly Vec2[], { from: number; to: number; box: Box }[]>();
 function nearEdges(ring: readonly Vec2[], from: number, to: number, p: Vec2, margin: number) {
   for (let i = from; i < to; i++) {
     const a = ring[i - 1]!,
@@ -307,23 +406,38 @@ export function parkingBandEdge(
 }
 
 /** Immutable render data only: neither canonical entities nor compiled arrays are written. */
-export function placeStreet(...args: Parameters<typeof placeStreetParts>) {
-  const parts = placeStreetParts(...args);
+export function placeStreet(...args: Parameters<typeof placeStreetSteps>) {
+  const steps = placeStreetSteps(...args);
   for (;;) {
-    const next = parts.next();
-    if (next.done) return next.value;
+    const step = steps.next();
+    if (step.done) return step.value;
   }
 }
 
-/** TASK-529: `placeStreet`, yielding every 50 lamps and every 20 roads. */
-export function* placeStreetParts(
+/** `placeStreet` a piece at a time (render3d/steps.ts, TASK-523): the same furniture, yielding every
+ * 50 lamps and every 20 roads (TASK-529). */
+export function* placeStreetSteps(
   city: CompiledCity,
   source: CityGeometry,
   trees: readonly Tree[],
+  focus?: Focus,
+  /** TASK-523 (close-up first): placed round this box alone (`placeDetailsNearSteps`): the roads
+   * that meet it, against the roads and junctions near it. */
+  area?: Box,
 ) {
   city = paintedCity(city);
   const features = source.context?.features ?? [];
   const { roadGrades, nodeGrades } = cityGrades(city);
+  const grown = (margin: number) =>
+    area && {
+      minX: area.minX - margin,
+      minY: area.minY - margin,
+      maxX: area.maxX + margin,
+      maxY: area.maxY + margin,
+      centre: { x: 0, y: 0 },
+    };
+  const roads = area ? roadsNear(city, grown(30)) : city.roads;
+  const nodes = area ? nodesNear(city, grown(100)) : city.nodes;
   const lamps: StreetLamp[] = features.flatMap((f) =>
     f.kind === 'point' && f.class === 'street_lamp'
       ? [
@@ -341,8 +455,9 @@ export function* placeStreetParts(
   // TASK-206: a road whose surface box is beyond the best distance so far cannot be nearer.
   // TASK-523: the roads near a lamp come from an index of their boxes (the same roads, in index
   // order, that the box test below keeps), not from a scan of every road per lamp.
-  const surfaceBoxes = city.roads.map((road) => boundsOf(road.surface));
-  const boxed = city.roads.filter((road) => roadGrades[road.idx]! >= 0 && road.surface.length > 0);
+  const surfaceBoxes: ReturnType<typeof boundsOf>[] = [];
+  for (const road of roads) surfaceBoxes[road.idx] = boundsOf(road.surface);
+  const boxed = roads.filter((road) => roadGrades[road.idx]! >= 0 && road.surface.length > 0);
   const roadIndex = new Flatbush(Math.max(1, boxed.length));
   for (const road of boxed) {
     const box = surfaceBoxes[road.idx]!;
@@ -350,8 +465,9 @@ export function* placeStreetParts(
   }
   if (!boxed.length) roadIndex.add(Infinity, Infinity, Infinity, Infinity);
   roadIndex.finish();
-  for (const [i, lamp] of lamps.entries()) {
-    if (i % 50 === 49) yield;
+  let done = 0;
+  for (const lamp of lamps) {
+    if (++done % 50 === 0) yield;
     let best = 2.5;
     const reach = 2.6;
     const near = roadIndex
@@ -410,19 +526,21 @@ export function* placeStreetParts(
   const signs: AccessSign[] = [],
     curbs: Curb[] = [];
   const obstacles: Obstacle[] = [];
-  for (const road of city.roads)
+  for (const road of roads)
     if (road.surface.length)
       obstacles.push({
         rings: [closed(road.surface)],
         road: road.idx,
         grade: roadGrades[road.idx]!,
       });
-  for (const node of city.nodes)
+  for (const node of nodes)
     if (node.outline.length)
       obstacles.push({ rings: [closed(node.outline)], grade: nodeGrades[node.idx]! });
   for (const f of features)
     if (f.kind === 'area' && ['building', 'water'].includes(f.class))
       obstacles.push({ rings: f.rings });
+  // TASK-523: by call, not kept by ring for good (162 MB on Lübeck and surroundings).
+  const ringRuns = new Map<readonly Vec2[], { from: number; to: number; box: Box }[]>();
   const index = new Flatbush(Math.max(1, obstacles.length));
   for (const obstacle of obstacles) {
     const ring = obstacle.rings[0]!;
@@ -449,7 +567,7 @@ export function* placeStreetParts(
       const o = obstacles[i];
       if (!o || ('road' in o && o.road === ownRoad)) return false;
       if (ownRoad !== -1 && o.grade !== undefined && o.grade !== roadGrades[ownRoad]) return false;
-      return o.rings.some((ring) => nearRing(ring, p, margin)) || inside(p, o.rings);
+      return o.rings.some((ring) => nearRing(ringRuns, ring, p, margin)) || inside(p, o.rings);
     });
   const treeIndex = new Flatbush(Math.max(1, trees.length));
   for (const tree of trees) treeIndex.add(tree.pos.x, tree.pos.y, tree.pos.x, tree.pos.y);
@@ -475,12 +593,12 @@ export function* placeStreetParts(
       else groups.set(road.streetGroupId, [road]);
     }
   }
-  const nodeIndex = new Flatbush(Math.max(1, city.nodes.length));
+  const nodeIndex = new Flatbush(Math.max(1, nodes.length));
   for (const {
     pos: { x, y },
-  } of city.nodes)
+  } of nodes)
     nodeIndex.add(x, y, x, y);
-  if (!city.nodes.length) nodeIndex.add(Infinity, Infinity, Infinity, Infinity);
+  if (!nodes.length) nodeIndex.add(Infinity, Infinity, Infinity, Infinity);
   nodeIndex.finish();
 
   // The access points on a road or its street group, in order (TASK-287: grouped once, not
@@ -494,10 +612,15 @@ export function* placeStreetParts(
     list.push(c);
     accessByStreet.set(key, list);
   }
+  // TASK-523: a place compiled by detail reaches into the country, whose roads are unlit: lamps
+  // the map does not have are generated where it is built up only (render/built-up.ts).
+  const builtUp = city.detail ? builtUpTest(features) : undefined;
+  yield;
   const signCounts = { no: 0, destination: 0, delivery: 0, private: 0 };
   let labels = 0;
-  for (const road of city.roads) {
+  for (const road of area ? roadsNear(city, grown(0)) : city.roads) {
     if (road.idx % 20 === 19) yield;
+    if (!inFocus(focus, road.surface)) continue;
     labels += busLabels(city, road, source).length;
     const rules: SignRule[] = [];
     // TASK-432: a lot's own junction (inside the lot, reached only by service roads: its aisles
@@ -632,10 +755,11 @@ export function* placeStreetParts(
       for (const s of lampStations) {
         const p = pointAtDistance(verge, vergeLengths, s);
         if (
+          (builtUp && !builtUp(p)) ||
           !clear(p, 0.15) ||
           nodeIndex
             .search(p.x - 12, p.y - 12, p.x + 12, p.y + 12)
-            .some((i) => distance(city.nodes[i]!.pos, p) < 12) ||
+            .some((i) => !!nodes[i] && distance(nodes[i]!.pos, p) < 12) ||
           inGap(nearestOnPolyline(edge, p).along, 3) ||
           connectors.some((q) => distance(p, q) < width + 4)
         )

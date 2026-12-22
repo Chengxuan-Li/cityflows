@@ -25,7 +25,11 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, railHeights, type RailGraph, type RailHeights } from '../network/rail';
 import { cityGrades } from '../render/grades';
 import { bedWidthM, railGeometry, type RailShape } from '../render/rail-geometry';
-import { walkGeometry } from '../render/walk-geometry';
+import {
+  cachedWalkGeometry,
+  walkShapesOfSteps,
+  WALK_PAVING_REACH_M,
+} from '../render/walk-geometry';
 import type { CityGeometry, Pick } from '../render/types';
 import { style, waterwayWidthM } from '../render/style';
 import { Floats } from './buffers';
@@ -59,7 +63,9 @@ import {
 import { walkHeight } from './walk';
 import { gridCrossings } from './terrain';
 import { tunnel } from './tunnels';
+import { flatOrder } from './ground-depth';
 import { groundFootprint } from './water';
+import { finish } from './steps';
 
 type Track = RailGraph['tracks'][number];
 
@@ -832,12 +838,56 @@ function preparePassage(ring: Vec2[]) {
   };
 }
 
+/** TASK-523: the walk links whose paving may meet a passage query (`railPassagesSteps`): those
+ * within a track's reach. The queries are at track samples, on deck cells (a bed's half width,
+ * the deck and the closing of neighbouring decks out from a track: closing stays within its
+ * radius of the band it closes), at pier feet and across embedded tram beds; a link's paving
+ * stays within `WALK_PAVING_REACH_M` of its line. */
+function* trackWalkLinksSteps(city: CompiledCity) {
+  const tracks = city.rail?.tracks ?? [];
+  let n = 0;
+  for (const t of tracks) n += Math.max(0, t.line.length - 1);
+  if (!n) return [];
+  const index = new Flatbush(n);
+  for (const t of tracks) {
+    const m = bedWidthM(t) / 2 + structure.deckM + structure.closeM + 2;
+    for (let i = 1; i < t.line.length; i++) {
+      const a = t.line[i - 1]!,
+        b = t.line[i]!;
+      index.add(
+        Math.min(a.x, b.x) - m,
+        Math.min(a.y, b.y) - m,
+        Math.max(a.x, b.x) + m,
+        Math.max(a.y, b.y) + m,
+      );
+    }
+  }
+  index.finish();
+  yield;
+  const reach = WALK_PAVING_REACH_M;
+  const links: CompiledCity['walk']['links'] = [];
+  let done = 0;
+  for (const link of city.walk.links) {
+    if (++done % 2048 === 0) yield;
+    const box = boxOf(link.line);
+    if (index.search(box.minX - reach, box.minY - reach, box.maxX + reach, box.maxY + reach).length)
+      links.push(link);
+  }
+  return links;
+}
+
 /** Paved footprints and surface heights, indexed once for the deck cells and pier feet. */
-export function railPassages(
+export function railPassages(...args: Parameters<typeof railPassagesSteps>) {
+  return finish(railPassagesSteps(...args));
+}
+
+/** `railPassages` a piece at a time (steps.ts, TASK-523). */
+export function* railPassagesSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
 ) {
+  let done = 0;
   const surfaces: {
     id: string;
     layer: number;
@@ -871,7 +921,15 @@ export function railPassages(
             ? heights.terrain.surfaceAt(p.x, p.y) - heights.terrain.groundAt(n.pos.x, n.pos.y)
             : 0),
       });
-  for (const { link, layer, polygons } of walkGeometry(city, asMapped(source))) {
+  // TASK-523: every query below lies within a track's deck reach, so only the walk near the
+  // tracks counts; the whole walk's shapes come after the first frame.
+  const walkSource = asMapped(source);
+  const shapes =
+    cachedWalkGeometry(city, walkSource) ??
+    (yield* walkShapesOfSteps(city, walkSource, yield* trackWalkLinksSteps(city)));
+  yield;
+  for (const { link, layer, polygons } of shapes) {
+    if (++done % 32 === 0) yield;
     const pitch = walkHeight(city, heights, link);
     const rise =
       link.kind === 'steps' ? Math.abs(pitch(link.line[0]!) - pitch(link.line.at(-1)!)) : 0;
@@ -887,8 +945,10 @@ export function railPassages(
         height,
       });
   }
+  yield;
   const index = new Flatbush(Math.max(1, surfaces.length));
   for (const { ring } of surfaces) index.add(...bounds(ring));
+  yield;
   if (!surfaces.length) index.add(0, 0, 0, 0);
   index.finish();
   const contains = (s: (typeof surfaces)[number], p: Vec2) =>
@@ -1020,9 +1080,10 @@ function cuttingTest(open: boolean, mask: Float64Array) {
 /**
  * TASK-132: tunnel tubes, portals and cutting walls, bridge decks with parapets and piers, and
  * embankments under raised ground track. The translucent tube shows, with the tunnel's track and
- * trains, only when "See below ground" is on; the portals and cutting walls always do.
+ * trains, only when "See below ground" is on; the portals and cutting walls always do. A piece
+ * at a time (steps.ts, TASK-523).
  */
-function buildStructures(
+function* buildStructuresSteps(
   city: CompiledCity,
   source: CityGeometry,
   rail: RailHeights,
@@ -1032,6 +1093,7 @@ function buildStructures(
   deckRaised: Sample[],
   lifted: boolean,
 ) {
+  let done = 0;
   const graph = city.rail!;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   const solid = new Builder(),
@@ -1041,9 +1103,11 @@ function buildStructures(
   const { concrete, deck, pier, bank, tube: tubeColor } = structure.colors;
   // Tunnel tubes, their roof clear of the envelope but under the ground.
   const tunnels = samples(graph, rail, (t) => rail.grades[t.idx] === 'tunnel');
+  yield 'tunnel samples';
   const tubes = band(tunnels, structure.tubeM);
   const roof = (p: Vec2, z: number) =>
     Math.max(z + 2, Math.min(z + railEnvelope.topM, ground(p) - railEnvelope.coverM));
+  yield 'tubes band';
   for (const ring of tubes.rings)
     for (let i = 0; i < ring.length; i++) {
       const a = ring[i]!,
@@ -1054,10 +1118,12 @@ function buildStructures(
       tube.wall(a, b, za - 0.3, roof(a, za), zb - 0.3, roof(b, zb), tubeColor);
     }
   for (const triangle of fill(tubes.rings)) {
+    if (++done % 16 === 0) yield;
     const [a, b, c] = triangle.map((p) => [p.x, roof(p, ground(p) + tubes.nearest(p).h), p.y]);
     tube.triangle(a!, b!, c!, tubeColor);
   }
   // TASK-280: track at grade beside an embankment, which its slope would bury.
+  yield 'tubes';
   const flat = samples(graph, rail, (t, h) => rail.grades[t.idx] !== 'tunnel' && h <= 0.2);
   let roomOf: ReturnType<typeof slopeRoom> | undefined;
   const room = (...edge: Parameters<ReturnType<typeof slopeRoom>>) =>
@@ -1066,6 +1132,7 @@ function buildStructures(
   // is shallow (`structure.wallFromM`) and has room (`slopeRoom`), else a retaining wall ending
   // above the ground as a parapet.
   const cuttings = samples(graph, rail, (t, h) => rail.grades[t.idx] === 'ground' && h < -0.2);
+  yield 'cutting samples';
   const raised = samples(graph, rail, (t, h) => rail.grades[t.idx] === 'ground' && h > 0.2);
   // Close, nearly parallel tracks share the ground between them (`pairBridges`).
   const others = [...flat, ...cuttings, ...raised, ...bridge.bridges];
@@ -1080,6 +1147,7 @@ function buildStructures(
     if (h === undefined) floorMemo.set(p, (h = cutField(p)));
     return h;
   };
+  yield 'cutting band';
   const cutSign = cutting.rings.length ? Math.sign(signedArea(largest(cutting.rings))) : 1;
   // On terrain the ground is cut open over the cutting (`openGround`), and its sides rise to the
   // cut ground's edge: the terrain's surface, not the smoother `groundAt` the tracks follow.
@@ -1098,13 +1166,18 @@ function buildStructures(
   const open = (...points: number[][]) => {
     for (const [x, , y] of points) mask.push(x!, 0, y!);
   };
-  for (const [a, b, c] of cellTriangles(
+  const cuttingInner = band(cuttings, 0).rings;
+  yield 'cutting inner';
+  const cuttingCells = cellTriangles(
     cutting.rings,
-    band(cuttings, 0).rings,
+    cuttingInner,
     cuttings,
     (q) => 1.5 + (cutPairs.partners.has(q) ? structure.pairGapM / 2 : structure.cutCloseM),
     4,
-  )) {
+  );
+  yield 'cutting cells';
+  for (const [a, b, c] of cuttingCells) {
+    if (++done % 16 === 0) yield;
     const [pa, pb, pc] = [a!, b!, c!].map((p) => [p.x, formation(p), p.y]);
     solid.triangle(pa!, pb!, pc!, bank);
     open(pa!, pb!, pc!);
@@ -1139,6 +1212,7 @@ function buildStructures(
     }
   };
   for (const ring of cutting.rings) {
+    if (++done % 16 === 0) yield;
     const n = ring.length;
     const normal = (a: Vec2, b: Vec2) => {
       const d = distance(a, b) || 1;
@@ -1235,6 +1309,7 @@ function buildStructures(
         Math.min(Math.max(...rails) + railEnvelope.topM, g - railEnvelope.coverM),
       ),
       top = Math.max(lintel + 1, g + structure.parapetM);
+    if (++done % 16 === 0) yield;
     for (const side of [-1, 1])
       solid.box(
         { x: c.x + v.x * side * (half + 0.45), y: c.y + v.y * side * (half + 0.45) },
@@ -1252,13 +1327,17 @@ function buildStructures(
   // tracks closed; one height sheet through every track on either, so the deck surface, the
   // embankment top and the walls between them meet. Parapets and slopes stand on outer edges
   // only; where an embankment meets a deck or ends, a wall stands from the ground to its top.
+  yield 'cuttings';
   const { triangles: deckTriangles, outline: decks } = bridge;
   const { bridges } = bridge;
   const bankPairs = pairBridges(raised, others, blocked);
+  yield 'raised samples';
   const banks = band(raised, structure.deckM, structure.closeM, decks.rings, bankPairs.quads);
+  yield 'banks band';
   const field = heightField(rail, [...bridges, ...raised], bankPairs.partners);
   // Ground track that joins an embankment after the lift can be lower than the neighbouring
   // deck. Keep the deck's original contributors so raising a profile cannot lower its sheet.
+  yield 'field';
   const deckField = lifted ? heightField(rail, [...bridges, ...deckRaised]) : field;
   // Triangles share their corner objects: each corner's height once.
   const memo = new Map<Vec2, number>();
@@ -1277,6 +1356,7 @@ function buildStructures(
   const onDeck = alongRings(decks.rings),
     onBank = alongRings(banks.rings);
   for (const [a, b, c] of deckTriangles) {
+    if (++done % 16 === 0) yield;
     const [za, zb, zc] = [deckTop(a!), deckTop(b!), deckTop(c!)],
       depth = structure.deckDepthM;
     solid.triangle([a!.x, za, a!.y], [b!.x, zb, b!.y], [c!.x, zc, c!.y], deck);
@@ -1287,6 +1367,7 @@ function buildStructures(
       deck,
     );
   }
+  yield 'decks';
   let parapets = 0;
   for (const ring of decks.rings)
     for (let i = 0; i < ring.length; i++) {
@@ -1329,6 +1410,7 @@ function buildStructures(
       if (h > 0.5 && !obstructs)
         solid.box(p, u, half, half, heights.foundationAt(p.x, p.y), base + h, pier);
     }
+  yield 'parapets';
   const bankTriangles = cellTriangles(
     banks.rings,
     band(raised, 0).rings,
@@ -1339,8 +1421,12 @@ function buildStructures(
     // embankment tops at the deck's resolution so a chord does not cut across a rail bed.
     lifted ? 2 : 4,
   );
-  for (const [a, b, c] of bankTriangles)
+  yield 'bank cells';
+  for (const [i, [a, b, c]] of bankTriangles.entries()) {
+    if (i % 2048 === 2047) yield 'banks';
     solid.triangle([a!.x, top(a!), a!.y], [b!.x, top(b!), b!.y], [c!.x, top(c!), c!.y], bank);
+  }
+  yield 'banks';
   let walls = 0;
   // Outward normals: the band lies on one side of every ring's direction (holes run the other
   // way round), the side the outer rings' signed area gives.
@@ -1351,6 +1437,7 @@ function buildStructures(
   flatIndex.finish();
   const bankReach = (p: Vec2) => structure.slope * Math.max(0, sheet(p));
   for (const ring of banks.rings) {
+    if (++done % 16 === 0) yield;
     const n = ring.length;
     const normal = (a: Vec2, b: Vec2) => {
       const d = distance(a, b) || 1;
@@ -1401,6 +1488,7 @@ function buildStructures(
         solid.triangle([b.x, top(b), b.y], foot[j]!, [b.x, ground(b), b.y], concrete);
     }
   }
+  yield 'bank walls';
   const solidMesh = solid.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   const tubeMesh = tube.mesh(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }));
   solidMesh.name = 'rail-structures';
@@ -1466,7 +1554,13 @@ function upNormals(count: number) {
   return normals;
 }
 
-export function buildRail(
+export function buildRail(...args: Parameters<typeof buildRailSteps>) {
+  return finish(buildRailSteps(...args));
+}
+
+/** `buildRail` a part at a time (steps.ts): 1.6 s of the 3D build in one task on a large place
+ * (TASK-523). */
+export function* buildRailSteps(
   city: CompiledCity,
   source: CityGeometry,
   heights: ReturnType<typeof cityHeights>,
@@ -1477,27 +1571,31 @@ export function buildRail(
   const base =
     city.rail &&
     fitCuttingsToTerrain(city.rail, railHeights(city, roadGrades, nodeGrades), heights.terrain);
+  yield 'rail heights';
   let rail = base;
   const bridge = rail && bridgeDeck(city.rail!, rail);
-  const passages = bridge?.triangles.length ? railPassages(city, source, heights) : undefined;
+  yield 'bridge deck';
+  const passages = bridge?.triangles.length
+    ? yield* railPassagesSteps(city, source, heights)
+    : undefined;
+  yield 'passages';
   const deckRaised =
     base && passages
       ? samples(city.rail!, base, (t, h) => base.grades[t.idx] === 'ground' && h > 0.2)
       : [];
   if (rail && bridge && passages) {
+    yield;
     const sharedRoadDecks = new Set(
       city
         .rail!.tracks.filter((t) => rail!.grades[t.idx] === 'bridge' && passages.sharedRoadDeck(t))
         .map((t) => t.idx),
     );
-    rail = raiseRailProfiles(
-      city.rail!,
-      rail,
-      clearanceFloors(rail, heights, bridge, passages, deckRaised),
-      sharedRoadDecks,
-      passages.atPavement,
-    );
+    yield;
+    const floors = clearanceFloors(rail, heights, bridge, passages, deckRaised);
+    yield;
+    rail = raiseRailProfiles(city.rail!, rail, floors, sharedRoadDecks, passages.atPavement);
   }
+  yield 'raised';
   // Tracks above ground in one batch; tunnel track in another shown with "See below ground";
   // tram grass beds above ground in a third, lit, that a style can recolor on its own.
   // TASK-523: typed arrays, outside the JS heap (`Floats`).
@@ -1512,7 +1610,9 @@ export function buildRail(
   const paving = { positions: new Floats(), colors: new Floats(), uvs: new Floats() };
   const color = new Color();
   const side = new Color();
+  let done = 0;
   for (const shape of railGeometry(city, source)) {
+    if (++done % 32 === 0) yield 'paint';
     if (shape.only2d) continue;
     const track = shape.pick?.kind === 'track' ? city.rail!.tracks[shape.pick.track] : undefined;
     const batch = batches[track && rail!.grades[track.idx] === 'tunnel' ? 1 : shape.grass ? 2 : 0]!;
@@ -1608,6 +1708,8 @@ export function buildRail(
         ? new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })
         : new MeshBasicMaterial({ vertexColors: true, side: DoubleSide }),
     );
+    // TASK-523: the paint over the road paint where they meet at one depth (ground-depth.ts).
+    mesh.renderOrder = i === 2 ? flatOrder.grassBed : flatOrder.railPaint;
     group.add(mesh);
     return mesh;
   });
@@ -1618,10 +1720,21 @@ export function buildRail(
   const below = meshes[1]!;
   below.name = 'rail-below';
   below.visible = false;
+  yield 'meshes';
   const structures =
     rail &&
     bridge &&
-    buildStructures(city, source, rail, heights, bridge, passages, deckRaised, rail !== base);
+    (yield* buildStructuresSteps(
+      city,
+      source,
+      rail,
+      heights,
+      bridge,
+      passages,
+      deckRaised,
+      rail !== base,
+    ));
+  yield 'structures';
   if (structures) group.add(structures.solidMesh, structures.tubeMesh);
   if (structures?.footprint) group.add(structures.footprint);
   const paintCache = new RailPaintCache(meshes[0] as Mesh<BufferGeometry, MeshBasicMaterial>);
@@ -1643,6 +1756,7 @@ export function buildRail(
       }),
     );
     mesh.name = 'tram-paving';
+    mesh.renderOrder = flatOrder.tramPaving;
     mesh.receiveShadow = true;
     group.add(mesh);
   }
@@ -1677,12 +1791,18 @@ export function buildRail(
     openedGround: structures?.opened ?? [],
     /** Earthwork slopes, to draw as the ground they border (scene.ts, `buildTerrainGround`). */
     earthworks: structures?.earthworks,
-    inCutting: (p: Vec2) => !!inCutting?.(p),
+    inCutting: cuttingOrNone(inCutting),
   };
 }
 
 // TASK-523: what `buildRail` returns holds no closure made in it, which would keep its working
 // arrays (the batches' plain arrays, the passages) alive with the scene: these are made here.
+/** TASK-523: made out here, the test keeps none of the build's scope; made in `buildRailSteps`, it
+ * kept the passages (55 MB on the full Lübeck square) alive with the scene. */
+function cuttingOrNone(inCutting: ((p: Vec2) => boolean) | undefined) {
+  return (p: Vec2) => !!inCutting?.(p);
+}
+
 function belowGroundToggle(below: Mesh, tubes: Mesh | undefined) {
   return (enabled: boolean) => {
     below.visible = enabled;

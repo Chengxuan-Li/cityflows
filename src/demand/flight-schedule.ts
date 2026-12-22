@@ -182,6 +182,31 @@ export const heathrowSchedule = {
   overnightShare: 0.06,
 } satisfies ScheduleProfile;
 
+/** TASK-523: Lübeck-Blankensee (EDHL), a regional airport (some 127,000 passengers a year in
+ * OSM's `passengers` tag): a few scheduled narrowbody and regional flights, turboprops, business
+ * jets; 30 movements a day, a morning and an evening wave, closed from 22:00 to 06:00 (stated
+ * approximations, not the airport's timetable). */
+export const regionalAirportSchedule = {
+  dailyMovements: 30,
+  hourlyProfile: [0, 0, 0, 0, 0, 0, 6, 9, 8, 5, 4, 4, 4, 4, 4, 5, 7, 8, 7, 5, 4, 3, 0, 0],
+  curfew: { startS: 22 * hourS, endS: 6 * hourS },
+  typeMix: [
+    { typeId: 'A20N', weight: 6 },
+    { typeId: 'B738', weight: 4 },
+    { typeId: 'E190', weight: 4 },
+    { typeId: 'E175', weight: 2 },
+    { typeId: 'CRJ9', weight: 2 },
+    { typeId: 'AT76', weight: 4 },
+    { typeId: 'DH8D', weight: 4 },
+    { typeId: 'SF34', weight: 3 },
+    { typeId: 'C25C', weight: 4 },
+    { typeId: 'PC24', weight: 3 },
+  ],
+  overnightShare: 0.2,
+  maintenanceRate: 0.02,
+  irregularTowRate: 0.02,
+} satisfies ScheduleProfile;
+
 /** The schedule profiles of airports with their own, by ICAO code; others take the large
  * airport default. */
 export const airportSchedules: Readonly<Record<string, ScheduleProfile>> = {
@@ -189,6 +214,7 @@ export const airportSchedules: Readonly<Record<string, ScheduleProfile>> = {
   LSZH: zurichSchedule,
   KBOS: bostonLoganSchedule,
   EGLL: heathrowSchedule,
+  EDHL: regionalAirportSchedule,
 };
 
 function openHours({ hourlyProfile, curfew }: FlightScheduleInput) {
@@ -322,9 +348,9 @@ function scheduleTurns(
   input: FlightScheduleInput,
   random: Random,
 ): Flight[] {
-  if (!count) return [];
-  if (!hours.length || !turns.length)
-    throw new Error('No operating hours or compatible aircraft for the requested flight movements');
+  // TASK-523: no aircraft of the mix fits (helipads but no helicopter, say): no such flights.
+  if (!count || !turns.length) return [];
+  if (!hours.length) throw new Error('No operating hours for the requested flight movements');
   const pairs = Math.floor(count / 2);
   const overnightPairs = Math.round(pairs * overnightShare);
   const regular = turns

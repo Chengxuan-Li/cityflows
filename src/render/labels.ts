@@ -151,6 +151,8 @@ export interface PlacedLabel {
   scale: number;
   /** World bounds of the label, for culling. */
   bounds: { minX: number; minY: number; maxX: number; maxY: number };
+  /** The boxes it took in the layout's coordinates (`placeLabels`'s `reserved`). */
+  boxes?: number[][];
 }
 
 export const labelRules = {
@@ -375,6 +377,18 @@ const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 
 /** Every label the city can show, in placement order. */
 export function labelCandidates(city: CompiledCity, source: CityGeometry): LabelCandidate[] {
+  // TASK-523: the 2D map's and the 3D view's are the same list, made once (a large place's took a
+  // long task in the 3D build). Neither changes it.
+  let bySource = candidateCache.get(city);
+  if (!bySource) candidateCache.set(city, (bySource = new WeakMap()));
+  let cached = bySource.get(source);
+  if (!cached) bySource.set(source, (cached = makeLabelCandidates(city, source)));
+  return cached;
+}
+
+const candidateCache = new WeakMap<CompiledCity, WeakMap<CityGeometry, LabelCandidate[]>>();
+
+function makeLabelCandidates(city: CompiledCity, source: CityGeometry): LabelCandidate[] {
   const result: LabelCandidate[] = streetCandidates(city, source);
   for (const place of city.places) {
     const sourcePlace = source.places[place.id];
@@ -557,8 +571,17 @@ export function placeLabels(
   frame?: LabelFrame,
   /** Boxes already taken, by labels or icons placed before these. */
   occupied = new Occupancy(),
+  /** TASK-523: labels already placed that stay as they are; the others are laid out round them
+   * (a 3D focus swap keeps the labels near the camera where they were). Not returned. */
+  reserved: readonly PlacedLabel[] = [],
 ): PlacedLabel[] {
   const seen = new Map<string, Vec2[]>();
+  for (const r of reserved) {
+    for (const box of r.boxes ?? []) occupied.add(box);
+    const centre = r.glyphs[Math.floor(r.glyphs.length / 2)]!;
+    const key = `${r.candidate.kind}/${r.candidate.text}`;
+    seen.set(key, [...(seen.get(key) ?? []), { x: centre.x, y: centre.y }]);
+  }
   const pad = labelRules.paddingPx;
   const placed: PlacedLabel[] = [];
   // `g` scales the layout's coordinates to screen pixels; `z` is the zoom the rules read. On the
@@ -642,7 +665,7 @@ export function placeLabels(
       }),
       { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity },
     );
-    placed.push({ candidate: c, glyphs, alpha, scale, bounds });
+    placed.push({ candidate: c, glyphs, alpha, scale, bounds, boxes });
   }
   return placed;
 }

@@ -11,6 +11,7 @@ import {
 import {
   activeDebug,
   debugFromUrl,
+  debugOverlaysFromUrl,
   defaultDebug,
   parseDebug,
 } from '../../src/render/debug-settings';
@@ -32,7 +33,7 @@ describe('debug settings', () => {
     expect(parsed.shading).toBe('overdraw');
     expect(parsed.overlays.roadGraph).toBe(true);
     expect(parsed.overlays.wireframe).toBe(false);
-    expect(Object.keys(parsed.overlays)).toHaveLength(13);
+    expect(Object.keys(parsed.overlays)).toHaveLength(16); // with Cells, Cells map and Demo camera (traffic cells)
     expect(parseDebug({ shading: 'contactShadows' }).shading).toBe('normal');
     expect(parseDebug({ rendered: 'no' }).rendered).toBe(true);
   });
@@ -61,6 +62,30 @@ describe('debug settings', () => {
     expect(activeDebug({ ...settings, shading: 'heights' }, true, false)!.shading).toBe('heights');
     // Rendered view off: no shading applies.
     expect(activeDebug({ ...settings, rendered: false }, true, true)!.shading).toBe('normal');
+  });
+
+  test('the cells map: 2D only, without the scene or the Cells overlay; ?debug=cellsmap', () => {
+    const settings = parseDebug({ overlays: { cellsMap: true, cells: true, stats: true } });
+    const flat = activeDebug(settings, true, false)!;
+    expect(flat.rendered).toBe(false);
+    expect(flat.overlays).toMatchObject({ cellsMap: true, cells: false, stats: true });
+    const solid = activeDebug(settings, true, true)!;
+    expect(solid.rendered).toBe(true);
+    expect(solid.overlays).toMatchObject({ cellsMap: false, cells: true });
+    expect(debugOverlaysFromUrl('?cells&debug=cellsmap')).toEqual(['cellsMap']);
+    // The demo camera (traffic cells, note section 20): over the cells map, in 2D only.
+    expect(debugOverlaysFromUrl('?cells&debug=cellsmap&demo=camera')).toEqual([
+      'cellsMap',
+      'demoCamera',
+    ]);
+    const demo = parseDebug({ overlays: { cellsMap: true, demoCamera: true } });
+    expect(activeDebug(demo, true, false)!.overlays.demoCamera).toBe(true);
+    expect(activeDebug(demo, true, true)!.overlays.demoCamera).toBe(false);
+    const alone = parseDebug({ overlays: { demoCamera: true } });
+    expect(activeDebug(alone, true, false)!.overlays.demoCamera).toBe(false);
+    expect(debugOverlaysFromUrl('?debug=Stats,CELLSMAP')).toEqual(['cellsMap', 'stats']);
+    expect(debugOverlaysFromUrl('?debug')).toEqual([]);
+    expect(debugFromUrl('?cells&debug=cellsmap')).toBe(true);
   });
 });
 

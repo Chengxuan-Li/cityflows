@@ -21,6 +21,7 @@ import type { CompiledCity, CRoad } from '../network';
 import { railHeightAt, type RailHeights } from '../network/rail';
 import { gradeAt, heightAt, railEnvelope, railPortalGroups, type cityHeights } from './heights';
 import { GROUND_STENCIL } from './water';
+import { finish } from './steps';
 
 /**
  * Tunnels seen from above: the open approach of a road tunnel (the ramp cut, a trench between
@@ -541,12 +542,24 @@ function railPortals(
   return mouths;
 }
 
-export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHeights | undefined) {
+export function buildTunnels(...args: Parameters<typeof buildTunnelsSteps>) {
+  return finish(buildTunnelsSteps(...args));
+}
+
+/** `buildTunnels` a piece at a time (steps.ts, TASK-523). */
+export function* buildTunnelsSteps(
+  city: CompiledCity,
+  heights: Heights,
+  rail: RailHeights | undefined,
+) {
+  let done = 0;
   const start = performance.now();
   const solid = new Builder(),
     dark = new Builder();
   const roads = roadTunnels(city, heights, dark);
+  yield;
   const railMouthCount = rail && city.rail ? railPortals(city, rail, heights, solid, dark) : 0;
+  yield;
   const ground = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
   let rings: Vec2[][] = [];
   if (roads.strips.length) {
@@ -571,6 +584,7 @@ export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHei
       return out;
     });
   }
+  yield;
   const spatial = new Flatbush(Math.max(1, roads.samples.length));
   for (const { p } of roads.samples) spatial.add(p.x, p.y, p.x, p.y);
   if (!roads.samples.length) spatial.add(0, 0, 0, 0);
@@ -604,6 +618,7 @@ export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHei
     : 1;
   const { wall, coping, floor } = tunnel.colors;
   for (const ring of rings) {
+    if (++done % 16 === 0) yield;
     const n = ring.length;
     const normals = ring.map((a, i) => {
       const b = ring[(i + 1) % n]!,
@@ -663,6 +678,7 @@ export function buildTunnels(city: CompiledCity, heights: Heights, rail: RailHei
     }
   }
   for (const triangle of cells(rings)) {
+    if (++done % 16 === 0) yield;
     const [a, b, c] = triangle.map((p) => [p.x, floorAt(p) - 0.06, p.y]);
     solid.triangle(a!, b!, c!, floor);
   }

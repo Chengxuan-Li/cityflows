@@ -3,6 +3,8 @@ import {
   headingAtDistance,
   awayOnPolyline,
   nearestOnPolyline,
+  nearestOnPolylineInto,
+  type Nearest,
   pointAtDistance,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
@@ -12,6 +14,7 @@ import { laneHeightAt } from '../network/heights';
 import { keepClearZones } from '../network/keep-clear';
 import { lotPath } from '../network/lot-paths';
 import { carService } from '../network/car-service';
+import { roadBasis } from '../network/road-basis';
 import { createRouteProvider, freeFlowLinkCosts } from '../routing';
 import { departureMisses, parkingConnectorPermitted } from '../network/parking';
 import { lanesNear } from '../network/walk';
@@ -72,6 +75,9 @@ interface ParkingMotion {
 
 /** How far an ownerless lot's car park reaches: the buildings beside it. */
 const LOT_SERVES_M = 200;
+
+/** Test builds (and tests) check what a kept parking geometry holds (`sameParkingGeometry`). */
+const checkGeometry = import.meta.env?.MODE === 'test';
 
 export function createParking(
   compiled: CompiledCity,
@@ -622,7 +628,7 @@ export function createParking(
         .sort((a, b) => a.key - b.key || a.id - b.id)
         .map(({ id }) => id)
     : chronology.filter((id) => trips[id]!.mode === 'car' && previous[id] === -1);
-  const service = carService(compiled);
+  let service = carService(compiled);
   // TASK-351: a car bound for a map exit starts only where the router finds it a way there:
   // Zurich's terminal loop on Flughafenstrasse reaches the rest of the landside only by lane
   // changes no route makes, which `carService` does not judge.
@@ -746,39 +752,77 @@ export function createParking(
       b = compiled.parking[facility]!.centroid;
     return Math.hypot(a.x - b.x, a.y - b.y);
   };
-  const candidates = new Map<string, CompiledCity['parking']>();
-  const facilitiesFor = (id: number) => {
+  type Facility = CompiledCity['parking'][number];
+  // Track 2 (note 17): each destination's facilities in choice order (rank, then distance, then
+  // index), those within reach (ranks -1 to 2) sorted when first asked, those beyond the search
+  // radius (rank 3, by far the most) only when a search goes past the near ones: the same order as
+  // one sort of all, without sorting the region's parking for every destination.
+  const candidates = new Map<string, { near: Facility[]; far: Facility[]; farSorted: boolean }>();
+  /** Sorts `list` by its keys, then distance, then index (ranks and distances computed once). */
+  const sortedBy = (list: Facility[], rankOf: Int8Array, distanceOf: Float64Array) =>
+    Array.from(list.keys())
+      .sort(
+        (a, b) =>
+          rankOf[a]! - rankOf[b]! || distanceOf[a]! - distanceOf[b]! || list[a]!.idx - list[b]!.idx,
+      )
+      .map((i) => list[i]!);
+  function* facilitiesFor(id: number): Generator<Facility> {
     const destination = destinationPlace(id);
-    if (destination.kind === 'gateway') return [];
+    if (destination.kind === 'gateway') return;
     const streetFirst = destination.kind === 'residential' && small(id) && prefersStreet(id);
     const key = `${destination.idx}:${small(id)}:${streetFirst}`;
-    const cached = candidates.get(key);
-    if (cached) return cached;
-    const visit = !['residential', 'work', 'school'].includes(destination.kind);
-    const rank = (f: CompiledCity['parking'][number]) => {
-      // A lot serving the destination as its own car park comes first (lead, TASK-103 follow-up).
-      if (f.access !== 'public' && served[f.idx]?.has(destination.idx)) return -1;
-      const beyond = distance(id, f.idx) > params.parkingSearchRadiusM;
-      const visible = f.kind !== 'garage';
-      const ownGarage = f.kind === 'garage' && f.place === destination.idx;
-      if ((visit || streetFirst) && visible && !beyond) return 0;
-      if (ownGarage) return visit || streetFirst ? 1 : 0;
-      if (visible && !beyond) return 1;
-      return beyond ? 3 : 2;
-    };
-    const result = compiled.parking
-      .filter(
-        (f) =>
-          f.connectorsIn.length &&
-          (small(id) || f.kind === 'garage') &&
-          (serves(f, destination.idx) || f.access === 'public'),
-      )
-      .sort(
-        (a, b) => rank(a) - rank(b) || distance(id, a.idx) - distance(id, b.idx) || a.idx - b.idx,
+    let entry = candidates.get(key);
+    if (!entry) {
+      const visit = !['residential', 'work', 'school'].includes(destination.kind);
+      const rank = (f: Facility, distanceM: number) => {
+        // A lot serving the destination as its own car park comes first (lead, TASK-103 follow-up).
+        if (f.access !== 'public' && served[f.idx]?.has(destination.idx)) return -1;
+        const beyond = distanceM > params.parkingSearchRadiusM;
+        const visible = f.kind !== 'garage';
+        const ownGarage = f.kind === 'garage' && f.place === destination.idx;
+        if ((visit || streetFirst) && visible && !beyond) return 0;
+        if (ownGarage) return visit || streetFirst ? 1 : 0;
+        if (visible && !beyond) return 1;
+        return beyond ? 3 : 2;
+      };
+      const near: Facility[] = [];
+      const nearRank: number[] = [];
+      const nearDistance: number[] = [];
+      const far: Facility[] = [];
+      for (const f of compiled.parking) {
+        if (
+          !f.connectorsIn.length ||
+          !(small(id) || f.kind === 'garage') ||
+          !(serves(f, destination.idx) || f.access === 'public')
+        )
+          continue;
+        const distanceM = distance(id, f.idx);
+        const r = rank(f, distanceM);
+        if (r === 3) far.push(f);
+        else {
+          near.push(f);
+          nearRank.push(r);
+          nearDistance.push(distanceM);
+        }
+      }
+      entry = {
+        near: sortedBy(near, Int8Array.from(nearRank), Float64Array.from(nearDistance)),
+        far,
+        farSorted: false,
+      };
+      candidates.set(key, entry);
+    }
+    yield* entry.near;
+    if (!entry.farSorted) {
+      entry.far = sortedBy(
+        entry.far,
+        new Int8Array(entry.far.length),
+        Float64Array.from(entry.far, (f) => distance(id, f.idx)),
       );
-    candidates.set(key, result);
-    return result;
-  };
+      entry.farSorted = true;
+    }
+    yield* entry.far;
+  }
   function required(id: number) {
     const destination = destinationPlace(id);
     // Zero-demand legacy portals (including event gates) retain their admission semantics.
@@ -790,12 +834,14 @@ export function createParking(
   /** `atDeparture`: room now is only a forecast. When every admissible facility is full, the car
    * still heads for the first one in choice order that has slots at all; the entry check
    * rejects it if that one is still full on arrival (a home garage empties as its residents
-   * leave). */
+   * leave). `maxFacilities` (Track 2, `CellParams.departureFacilities`): a pass that needs room
+   * looks at most this many facilities with room. */
   function choose(
     id: number,
     timeS: number,
     accept: (connector: number) => boolean | number,
     atDeparture = false,
+    maxFacilities = Infinity,
   ) {
     clockS = timeS;
     release(id, timeS);
@@ -812,7 +858,8 @@ export function createParking(
       // legacy choice, rather than forecasting an occupied safe strip and cruising until it
       // empties. TASK-125: a choice with room claims its space (strip) or one place (garage, lot).
       for (const checkExit of requiresExit(id) ? [true, false] : [false])
-        for (const needRoom of checkExit || !(atDeparture || within) ? [true] : [true, false])
+        for (const needRoom of checkExit || !(atDeparture || within) ? [true] : [true, false]) {
+          let looked = 0;
           for (const f of facilitiesFor(id)) {
             if (within !== null && withinHome(f) !== within) continue;
             if (checkExit && distance(id, f.idx) > params.parkingSearchRadiusM) continue;
@@ -828,6 +875,7 @@ export function createParking(
             )
               continue;
             if (checkExit && !departure(nextTrip[id]!).facilities[f.idx]) continue;
+            if (needRoom && ++looked > maxFacilities) break;
             let selected = -1;
             let bestCostS = Infinity;
             for (const connector of f.kind === 'roadside'
@@ -897,6 +945,7 @@ export function createParking(
             if (!serves(f, destinationPlace(id).idx)) searching[id] = 1;
             return true;
           }
+        }
     }
     if (searching[id] && !Number.isNaN(searchStart[id])) searchTime[id] = timeS - searchStart[id]!;
     return false;
@@ -904,7 +953,7 @@ export function createParking(
   /** Why a car going home looks beyond the radius: nothing there admits it at all, or each
    * facility there is full or claimed, or has room the car cannot reach. */
   function beyondReason(id: number, within: (f: CompiledCity['parking'][number]) => boolean) {
-    const near = facilitiesFor(id).filter(within);
+    const near = [...facilitiesFor(id)].filter(within);
     if (!near.length) return 'no facility within the radius';
     const room = near.some(
       (f) =>
@@ -1064,6 +1113,15 @@ export function createParking(
   /** TASK-503: the lane reach of each bay's leave, by class (its pull-in's may differ). */
   let leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
   const clearHolds = new Map<number, boolean>();
+  /** `clearExit`'s nearest band point, written over corner by corner. */
+  const nearestHold: Nearest = {
+    point: { x: 0, y: 0 },
+    along: 0,
+    away: 0,
+    direction: { x: 1, y: 0 },
+  };
+  /** TASK-523: the parking geometry's content as last taken, in test builds (`patch`). */
+  let geometryKey = checkGeometry ? parkingGeometryKey(compiled) : undefined;
   /** TASK-164: by bay, the exits its departure does not drive past. */
   const missed = new Map<number, number[]>();
   const departureMissed = (slot: number) => {
@@ -1227,8 +1285,16 @@ export function createParking(
         aisleSegments[spaces[slot]!.parking]!.stands.every(({ lane, band, fromM, toM }) => {
           if (lane === exit || bodyClearOf(pose, band, length(id), width(id), out.level))
             return true;
-          const at = body.map((p) => nearestOnPolyline(band.polyline, p).along);
-          return Math.max(...at) <= fromM - length(id) + 1e-6 || Math.min(...at) >= toM - 1e-6;
+          // TASK-523: written out, no objects a corner (a walk-detail move asks this for every
+          // queued car's bay and exit not asked before).
+          let low = Infinity,
+            high = -Infinity;
+          for (const p of body) {
+            const along = nearestOnPolylineInto(band.polyline, p, nearestHold).along;
+            if (along < low) low = along;
+            if (along > high) high = along;
+          }
+          return high <= fromM - length(id) + 1e-6 || low >= toM - 1e-6;
         });
       clearHolds.set(key, clear);
     }
@@ -2015,6 +2081,18 @@ export function createParking(
           if (m.progressM < c.untilM) crossing.set(c.lane, [...(crossing.get(c.lane) ?? []), c]);
   }
   return {
+    /** TASK-523: drops the caches worked out from the city alone (they fill again as asked, with
+     * the same values): the worker drops them while the clock is paused, as the 3D view is built
+     * beside it in the tab's one heap. */
+    releaseCaches() {
+      candidates.clear();
+      nearHomeCache.clear();
+      routable.clear();
+      arrivalSweeps.clear();
+      bayPathCache.clear();
+      bayHits.clear();
+      pullIns.clear();
+    },
     location(id: number, atOrigin = false) {
       const facility = atOrigin ? originFacility(id) : parked[id]!;
       const space = atOrigin ? originSpace(id) : parkedSpaces[id]!;
@@ -2540,6 +2618,11 @@ export function createParking(
       };
     },
     patch(next: CompiledCity) {
+      // TASK-523: a patch that keeps the lots, their bays, the lanes and the connectors (the walk
+      // detail moving: the same arrays, by construction) keeps what was worked out from them.
+      // Worked out again, the region's drive-outs cost 10 s and 9.5 GB in the worker per move.
+      const sameGeometry = sameParkingGeometry(compiled, next, geometryKey);
+      const before = compiled;
       const topology = (city: CompiledCity, id: string) => {
         const graph = city.lots?.find((l) => l.id === id)?.circulation;
         return (
@@ -2615,7 +2698,9 @@ export function createParking(
       );
       rejected.clear();
       candidates.clear();
-      served = servedPlaces(next);
+      // TASK-523: the same lots and places serve the same places (a moved walk detail).
+      if (next.parking !== compiled.parking || next.places !== compiled.places)
+        served = servedPlaces(next);
       const oldSpaces = spaces,
         oldStock = stock,
         oldClasses = classes,
@@ -2698,20 +2783,75 @@ export function createParking(
       usable = eligibleSpaces();
       aisleSegments = aisleSegmentsOf(compiled);
       prepareDepartures();
-      approachReach = new Float64Array(spaces.length * 2).fill(NaN);
-      leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
-      leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
-      clearHolds.clear();
-      missed.clear();
-      drives.clear();
-      arrivalSweeps.clear();
-      bayPathCache.clear();
-      bayHits.clear();
-      pullIns.clear();
+      if (!sameGeometry) {
+        approachReach = new Float64Array(spaces.length * 2).fill(NaN);
+        leaveRear = new Float64Array(spaces.length * 2).fill(NaN);
+        leaveReach = new Float64Array(spaces.length * 2).fill(NaN);
+        clearHolds.clear();
+        missed.clear();
+        drives.clear();
+        arrivalSweeps.clear();
+        bayPathCache.clear();
+        bayHits.clear();
+        pullIns.clear();
+      } else {
+        // TASK-523: a kept drive-out's level reads the heights of the roads' basis, which keeps
+        // no walk graph (a moved walk detail; the same heights).
+        for (const out of drives.values()) out.level.city = roadBasis(next);
+      }
+      // Where a car stops short of a crosswalk changes with the walk.
       crosswalkStops.clear();
+      if (checkGeometry) geometryKey = parkingGeometryKey(compiled);
+      // TASK-523: across a moved walk detail, the service of the roads' basis: the same answers,
+      // and the loaded city (its walk graph) no longer kept for them.
+      if (roadBasis(compiled) !== compiled && roadBasis(compiled) === roadBasis(before))
+        service = carService(roadBasis(compiled));
       markCrossings();
     },
   };
+}
+
+/** TASK-523: whether `next` keeps the parking geometry of `before`: its facilities, bays, lot
+ * circulation, lanes, roads (a lot's aisles, by road) and connectors are the same arrays. Given
+ * `beforeKey`, the content `before` had when it was taken (`parkingGeometryKey`, test builds), the
+ * same arrays must still hold it: arrays changed in place since are an error, not the same
+ * geometry. What is kept is worked out from these alone, never from occupancy or the time. */
+export function sameParkingGeometry(
+  before: CompiledCity,
+  next: CompiledCity,
+  beforeKey?: string,
+): boolean {
+  const same =
+    next.parking === before.parking &&
+    next.parkingSpaces === before.parkingSpaces &&
+    next.lots === before.lots &&
+    next.lanes === before.lanes &&
+    next.roads === before.roads &&
+    next.connectors === before.connectors;
+  if (same && beforeKey !== undefined && parkingGeometryKey(next) !== beforeKey)
+    throw new Error('Parking geometry: the same arrays with other content');
+  return same;
+}
+
+/** Counts and a hash of the ids of the parking geometry's parts (`sameParkingGeometry`). */
+export function parkingGeometryKey(city: CompiledCity): string {
+  let hash = 2166136261;
+  const add = (id: string) => {
+    for (let i = 0; i < id.length; i++) hash = Math.imul(hash ^ id.charCodeAt(i), 16777619);
+  };
+  const parts: [string, readonly string[]][] = [
+    ['parking', city.parking.map((f) => f.id)],
+    ['spaces', (city.parkingSpaces ?? []).map((b) => `${b.parking}:${b.connector}:${b.positionM}`)],
+    ['lots', (city.lots ?? []).map((l) => l.id)],
+    ['lanes', city.lanes.map((l) => l.id)],
+    ['roads', city.roads.map((r) => r.id)],
+    ['connectors', city.connectors.map((c) => c.id)],
+  ];
+  const counts = parts.map(([name, ids]) => {
+    for (const id of ids) add(id);
+    return `${name} ${ids.length}`;
+  });
+  return `${counts.join(', ')}: ${(hash >>> 0).toString(16)}`;
 }
 
 /** Inserts `value` into the ascending `values` (TASK-523: the same order a numeric sort gives). */

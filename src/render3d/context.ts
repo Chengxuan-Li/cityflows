@@ -21,19 +21,22 @@ import {
   ShapeGeometry,
   ShapeUtils,
   Vector2,
+  Vector4,
 } from 'three';
+import { finish } from './steps';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computeVertexNormals, Floats, mergeVertices } from './buffers';
 import { areaD, booleanOpD, ClipType, FillRule } from 'clipper2-ts';
-import { parallelOffset, pointInPolygon } from '../geo/polyline';
+import { parallelOffset } from '../geo/polyline';
+import { BoxGrid, insideRing } from '../geo/box-grid';
 import type { Vec2 } from '../geo/vec2';
+import { focusTilesGlsl } from './focus-tiles';
 import type { BuildingTheme, ContextFeature } from '../schema';
 import { themedVerdict, themeOf, themeRow } from './themes';
 import { groundSurface, surfaceGrain, type Surface } from '../render/vegetation';
 import { grassGlsl, grassUniforms } from './grass';
 import { COVER_SURFACE, coverGlsl, coverUniforms } from './land-cover';
 import { coverEdgesSteps, MOST_GROUND_POINTS, terrainBands } from './cover-edges';
-import { finish } from './steps';
 import { coverAxisAttribute, landCoverOf } from '../render/land-cover';
 import {
   areaColour,
@@ -316,6 +319,48 @@ function facade(
   return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls, style);
 }
 
+/** Commercial and retail land, for the facade kinds: its outlines and a grid of their bounds, so
+ * a building tests only the land round it, without allocating (TASK-523). */
+export function commercialLand(features: readonly ContextFeature[]) {
+  const areas = features.filter(
+    (f): f is Building =>
+      f.kind === 'area' && f.class === 'landuse' && (f.sub === 'commercial' || f.sub === 'retail'),
+  );
+  const bounds = new Float64Array(areas.length * 4);
+  areas.forEach((f, i) => {
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (const p of f.rings[0]!) {
+      x0 = Math.min(x0, p.x);
+      y0 = Math.min(y0, p.y);
+      x1 = Math.max(x1, p.x);
+      y1 = Math.max(y1, p.y);
+    }
+    bounds[4 * i] = x0;
+    bounds[4 * i + 1] = y0;
+    bounds[4 * i + 2] = x1;
+    bounds[4 * i + 3] = y1;
+  });
+  const grid = new BoxGrid(bounds, 128);
+  // The query's point, in a typed array (a closure's numbers would be boxed), and whether found.
+  const at = new Float64Array(2),
+    found = new Uint8Array(1);
+  const holds = (i: number) => {
+    found[0] = +insideRing(at[0]!, at[1]!, areas[i]!.rings[0]!, 1e-6);
+    return found[0] === 1;
+  };
+  /** Whether (x, y) is on commercial or retail land, its outline included. */
+  return (x: number, y: number) => {
+    at[0] = x;
+    at[1] = y;
+    found[0] = 0;
+    grid.forEach(x, y, x, y, holds);
+    return found[0] === 1;
+  };
+}
+
 /** A building outline's centre (the mean of its corners) and area. */
 export function footprint(ring: readonly Vec2[]) {
   let area = 0,
@@ -332,17 +377,19 @@ export function footprint(ring: readonly Vec2[]) {
 }
 
 /** The building's facade kind and variant as `facade.x` carries them (`windowInfo`), and what
- * TASK-543's facade style reads about it (facade-style.ts). */
+ * TASK-543's facade style reads about it (facade-style.ts). `onCommercialLand` is
+ * `commercialLand`'s test (TASK-523: by a grid, not every area for every building). */
 export function outlineFacts(
   feature: Building,
   pieces: Building[],
-  commercial: Building[],
+  onCommercialLand: (x: number, y: number) => boolean,
   built: (p: Vec2) => number,
 ): { kind: number; outline: Outline } {
   const ring = feature.rings[0]!;
   const { centre, areaM2 } = footprint(ring);
-  const heightM = Math.max(...pieces.map(tagTopM));
-  const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
+  let heightM = -Infinity;
+  for (const p of pieces) heightM = Math.max(heightM, tagTopM(p));
+  const land = onCommercialLand(centre.x, centre.y);
   const seed = buildingSeed(ring);
   const variant = variantOf(seed);
   const kind = facadeKind(feature.sub, heightM, areaM2, land, variant);
@@ -365,7 +412,17 @@ export function outlineFacts(
   };
 }
 
-function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
+/** The building's facade kind and variant as `facade.x` carries them (`windowInfo`); the far
+ * layer's (far.ts), as `outlineFacts` gives the near building's. */
+export function packedFacadeKind(
+  feature: Building,
+  pieces: Building[],
+  onCommercialLand: (x: number, y: number) => boolean,
+) {
+  return outlineFacts(feature, pieces, onCommercialLand, () => 0).kind;
+}
+
+export function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
   if (feature.colour) return mutedColour(feature.colour, palette.context.building);
   const material = Object.hasOwn(palette.buildings.walls, feature.material ?? '')
     ? palette.buildings.walls[feature.material!]
@@ -390,6 +447,42 @@ function mutedColour(colour: string, base: number) {
   return new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
 }
 
+/** TASK-523: a far building's vertex (far.ts): a ridge's rise (a guessed one's only where the style
+ * guesses roofs), then the building sinks as a whole, by its middle, where the focus draws it. */
+export const farHeadGlsl =
+  'uniform vec4 farFocus; uniform float farFadeM, farGuess; attribute vec4 farCentre;\n' +
+  focusTilesGlsl;
+export const farStandsGlsl = `{
+  transformed.y += farCentre.z > 0.0 ? farCentre.z : -farCentre.z * farGuess;
+  float edge = min(min(farCentre.x - farFocus.x, farFocus.z - farCentre.x),
+    min(farCentre.y - farFocus.y, farFocus.w - farCentre.y));
+  // TASK-523 (tiles): only where its tile is built (focus-tiles.ts).
+  float stands = 1.0 - cfTileIn(farCentre.xy) * smoothstep(0.0, farFadeM, edge);
+  if (stands < 0.001) transformed.y -= 1000.0;
+  else transformed.y *= stands;
+  // TASK-523: in the fade a sinking building's points near its ground (\`farCentre.w\`, far.ts) go
+  // well under it, so no roof or wall lies within a depth step of the focus's roads and lots there
+  // (a fight between them decided by fractions of a metre).
+  float farBase = farCentre.w > 5.0e4 ? farCentre.w - 1.0e5 : farCentre.w;
+  if (stands < 1.0 && transformed.y < farBase + 0.5) transformed.y = min(transformed.y, farBase - 5.0);
+}`;
+
+/** TASK-523: on a place built round the camera (render/focus.ts), its buildings sink into flat
+ * ground over the last `fadeM` to the focus's edge, so the built area thins out there rather
+ * than stopping at a wall. (Their shadows keep full height: the fade is far from the camera.) */
+export function fadeToFocus(
+  material: MeshLambertMaterial,
+  focus: { minX: number; minY: number; maxX: number; maxY: number },
+  fadeM: number,
+) {
+  material.defines = { ...material.defines, CF_FOCUS_FADE: '' };
+  material.userData.focusFade = {
+    focusBox: { value: new Vector4(focus.minX, focus.minY, focus.maxX, focus.maxY) },
+    focusFadeM: { value: fadeM },
+  };
+  material.needsUpdate = true;
+}
+
 /** One facade shader for the whole batch; roof and canopy vertices carry a zero pitch. After
  * dark (`setBuildingLights`) the same window grid lights up cell by cell from each building's
  * seed, by the pattern of `windowLit` in `render/lighting.ts`. */
@@ -405,24 +498,66 @@ export function buildingMaterial(windowColour = style.buildings.window as number
   material.onBeforeCompile = (shader) => {
     shader.uniforms.windowColour = { value: new Color(windowColour) };
     Object.assign(shader.uniforms, material.userData.lights);
+    if (material.userData.focusFade) Object.assign(shader.uniforms, material.userData.focusFade);
+    if (material.userData.far) Object.assign(shader.uniforms, material.userData.far);
+    shader.vertexShader = shader.vertexShader.replace(
+      '#include <begin_vertex>',
+      `#include <begin_vertex>
+      #ifdef CF_FOCUS_FADE
+      {
+        vec2 ground = (modelMatrix * vec4(transformed, 1.0)).xz;
+        float edge = min(min(ground.x - focusBox.x, focusBox.z - ground.x),
+          min(ground.y - focusBox.y, focusBox.w - ground.y));
+        transformed.y *= smoothstep(0.0, focusFadeM, edge);
+      }
+      #endif
+      #ifdef CF_FAR
+      ${farStandsGlsl}
+      vFarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vFarWindows = farCentre.w > 5.0e4 ? 1.0 : 0.0;
+      #endif`,
+    );
     shader.vertexShader =
+      '#ifdef CF_FOCUS_FADE\nuniform vec4 focusBox; uniform float focusFadeM;\n#endif\n' +
+      '#ifdef CF_FAR\n' +
+      farHeadGlsl +
+      'varying vec3 vFarWorld; varying float vFarWindows;\n#endif\n' +
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
-      '#ifdef LIT_WINDOWS\nattribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
+      // TASK-523: not on a far building (no window grid): a flat varying is a geometry shader's
+      // work under ANGLE's Direct3D 11, which measured 0.6 ms a frame on the far layer at night.
+      '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\n' +
+      'attribute float windowSeed; flat varying float vWindowSeed;\n#endif\n' +
       floodVertexHead +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         '#include <begin_vertex>\nvWindowInfo = windowInfo;\n' +
-          '#ifdef LIT_WINDOWS\nvWindowSeed = windowSeed;\n#endif\n' +
+          '#if defined(LIT_WINDOWS) && !defined(CF_FAR)\nvWindowSeed = windowSeed;\n#endif\n' +
           floodVertex,
       );
+    // TASK-523: a far building (far.ts) has no window attributes: its walls' window grid is laid
+    // from where the fragment is, along the wall its flat normal gives, a storey every 3 m.
     shader.fragmentShader =
       'uniform vec3 windowColour; varying vec3 vWindowInfo;\n' +
-      '#ifdef LIT_WINDOWS\nflat varying float vWindowSeed;\n' +
+      '#ifdef CF_FAR\nvarying vec3 vFarWorld; varying float vFarWindows;\n' +
+      'uniform vec3 farFlatRoof, farPitchedRoof;\n' +
+      'vec3 cfFarN; float cfFarAverage;\n#define vWindowInfo vec3(0.0)\n#endif\n' +
+      '#ifdef LIT_WINDOWS\n#ifdef CF_FAR\n#define vWindowSeed 0.0\n#else\nflat varying float vWindowSeed;\n#endif\n' +
       'uniform float windowShare; uniform float windowGlow; uniform vec3 litColour;\n' +
       windowLitGlsl +
       '\n#endif\n' +
       floodFragmentHead +
       shader.fragmentShader
+        .replace(
+          'void main() {',
+          `void main() {
+        #ifdef CF_FAR
+        cfFarN = normalize(cross(dFdx(vFarWorld), dFdy(vFarWorld)));
+        // A far wall's windows are a pixel or less (a focus's edge is a kilometre off or more):
+        // no window grid, which the compiler drops (its blocks test vWindowInfo, a constant
+        // here); its lit windows at their average glow (litWindowFadeM), added flat.
+        cfFarAverage = abs(cfFarN.y) < 0.12 && vFarWindows > 0.5 ? 1.0 : 0.0;
+        #endif`,
+        )
         .replace(
           '#include <emissivemap_fragment>',
           `#include <emissivemap_fragment>
@@ -460,6 +595,11 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           totalEmissiveRadiance += windowGlow * ${CHURCH_GLASS} * (0.75 + 0.5 * tone) * win;
         }
         #endif
+        #ifdef CF_FAR
+        // The far walls' average: the cells' tones averaged (above), at the far mix.
+        totalEmissiveRadiance += cfFarAverage * windowGlow * 0.27 * windowShare * 0.825
+          * mix(litColour, vec3(0.62, 0.72, 1.0), 0.18);
+        #endif
         #endif
         #if defined(CHURCH_LIGHTS) && !defined(CF_DRAWN)
         // TASK-521: the floodlight, on the albedo (the glass is dark: little of it).
@@ -470,6 +610,10 @@ export function buildingMaterial(windowColour = style.buildings.window as number
         .replace(
           '#include <color_fragment>',
           `#include <color_fragment>
+        #ifdef CF_FAR
+        // The near roofs' colours (context.ts): flat and pitched, by the face's slope.
+        if (abs(cfFarN.y) >= 0.12) diffuseColor.rgb = cfFarN.y > 0.97 ? farFlatRoof : farPitchedRoof;
+        #endif
         if (vWindowInfo.z > 0.0
         #ifdef CHURCH_LIGHTS
           && vChurch.x < ${CHURCH_FROM}
@@ -687,9 +831,28 @@ function merged(geometries: BufferGeometry[]) {
   return geometry;
 }
 
+/** `merged`, a batch of pieces at a time, then the batches: the same arrays (a merge copies its
+ * pieces' arrays end to end), without one long task over a large place's thousands of pieces
+ * (TASK-523). */
+function* mergedSteps(geometries: BufferGeometry[]) {
+  const batch = 512;
+  if (geometries.length <= batch) return merged(geometries);
+  const batches: BufferGeometry[] = [];
+  for (let i = 0; i < geometries.length; i += batch) {
+    batches.push(merged(geometries.slice(i, i + batch)));
+    yield;
+  }
+  return merged(batches);
+}
+
 /** Display-only surroundings. Metric x/east, z/south, y/up; roofs retain courtyard holes. The
  * walk network gives the levels an elevator serves (TASK-263). */
-export function buildContext(
+export function buildContext(...args: Parameters<typeof buildContextSteps>) {
+  return finish(buildContextSteps(...args));
+}
+
+/** `buildContext` a few features at a time (steps.ts, TASK-523). */
+export function* buildContextSteps(
   features: readonly ContextFeature[],
   terrain?: Terrain,
   groundMeshes = true,
@@ -698,8 +861,16 @@ export function buildContext(
   aerodrome = false,
   region: RoofRegion = 'neutral',
   themed = false,
+  /** The land cover's soft edges (cover-edges.ts); a place's far ground, where they would be
+   * finer than a pixel, goes without. */
+  coverBands = true,
+  /** TASK-523 (tiles): whether the build draws the building, wall or shaft round these points
+   * (a tile's own, render/focus.ts `ownsFeature`); the rest of `features` is what they are built
+   * beside. All, without it. */
+  owns: (points: readonly Vec2[]) => boolean = () => true,
 ) {
   const start = performance.now();
+  let stepped = 0;
   // The buildings of weirs, dams and lock gates take the works look (water-barriers.ts).
   features = worksBuildings(features);
   const buildings: BufferGeometry[] = [],
@@ -717,10 +888,7 @@ export function buildContext(
   const surfaces = groundSurfaces();
   // TASK-274: elevators mapped only as nodes, a small shaft from the ground or their tower's.
   const { towers, shafts } = elevatorPoints(features, walk);
-  const commercial = features.filter(
-    (f): f is Building =>
-      f.kind === 'area' && f.class === 'landuse' && ['commercial', 'retail'].includes(f.sub ?? ''),
-  );
+  const commercial = commercialLand(features);
   // TASK-543: how built up each building's neighbourhood is, for its street storey.
   const built = builtShare(
     features.flatMap((f) =>
@@ -728,6 +896,7 @@ export function buildContext(
     ),
   );
   for (const shaft of shafts) {
+    if (!owns(shaft.rings[0]!)) continue;
     const base = terrain?.grid ? lowestGround(shaft.rings, terrain, true) : 0;
     const block = new ExtrudeGeometry(shape(shaft.rings), {
       depth: shaft.topM,
@@ -744,10 +913,15 @@ export function buildContext(
   }
   const ordered = contextDrawOrder(features);
   // The land cover's edges (cover-edges.ts): each soft-edged area's band over its neighbours.
-  const edges = groundMeshes && !terrain?.grid ? finish(coverEdgesSteps(ordered)) : undefined;
+  const edges =
+    groundMeshes && coverBands && !terrain?.grid ? yield* coverEdgesSteps(ordered) : undefined;
+  yield 'cover edges';
   for (const feature of ordered) {
+    // TASK-523 (Phase E): a few at a time, as the whole focus is built while the view draws.
+    if (++stepped % 3 === 0) yield 'context';
     if (!groundFeature(feature)) continue;
     if (feature.class === 'city_wall' || feature.class === 'city_gate') {
+      if (!owns(feature.line)) continue;
       const ring = strip(feature.line, -1, 1);
       const base = terrain?.grid ? lowestGround([ring], terrain, true) : 0;
       for (const piece of wallPieces(feature, palette)) {
@@ -760,6 +934,7 @@ export function buildContext(
     if (feature.kind === 'area' && feature.class === 'building') {
       // A round outline its structure's shape draws (render/structures.ts).
       if (drawnAsStructure.has(feature)) continue;
+      if (!owns(feature.rings[0]!)) continue;
       buildingCount++;
       // On terrain, the ground floor by the slope under the outline (footing.ts).
       const base = terrain?.grid ? buildingBase(feature.rings, terrain) : 0;
@@ -982,8 +1157,12 @@ export function buildContext(
     plinth.setAttribute('windowSeed', new Float32BufferAttribute(plinths.seeds, 1));
     detailed.push(plinth);
   }
-  const legacy = windowInfo(merged(buildings)),
-    details = merged(detailed);
+  yield 'context';
+  const legacy = windowInfo(yield* mergedSteps(buildings));
+  yield 'merge buildings';
+  const details = yield* mergedSteps(detailed);
+  yield 'merge details';
+  const groundGeometry = surfaces.onto(yield* mergedSteps(ground));
   return {
     buildings: legacy,
     detailedBuildings: details,
@@ -994,7 +1173,7 @@ export function buildContext(
       plain: legacy.getAttribute('position').count / 3,
       detailed: details.getAttribute('position').count / 3,
     },
-    ground: surfaces.onto(merged(ground)),
+    ground: groundGeometry,
     buildingCount,
     groundCount,
   };
@@ -1103,8 +1282,10 @@ function groundGrains() {
   return grains;
 }
 
-/** One ordered context mesh, with five repeatable grains (`groundGrains`) and one draw call. */
-export function groundMaterial() {
+/** One ordered context mesh, with five repeatable grains (`groundGrains`) and one draw call.
+ * `farGreen` (TASK-523, a place built round the camera): grass seen from kilometres away gives
+ * way to the palette's own green, as on the 2D map; its lush green reads as lime there. */
+export function groundMaterial(farGreen = false) {
   const material = new MeshLambertMaterial({
     vertexColors: true,
     transparent: true,
@@ -1142,14 +1323,20 @@ export function groundMaterial() {
         // Land cover (land-cover.ts): its colour, over the place's grass for a grassy kind, and its
         // pattern; a lawn or meadow of no kind, the grass in its colour.
         if (vSurfaceIndex > ${COVER_SURFACE - 0.5} || (vSurfaceIndex > 0.5 && vSurfaceIndex < 2.5)) {
-          diffuseColor.rgb = vSurfaceIndex > ${COVER_SURFACE - 0.5}
+          vec3 g = vSurfaceIndex > ${COVER_SURFACE - 0.5}
             ? cfCoverGround(diffuseColor.rgb, vSurfaceIndex, vGroundXZ, vCoverAxis)
             : grassTinted(diffuseColor.rgb, vGroundXZ, step(1.5, vSurfaceIndex));
+          diffuseColor.rgb = ${
+            farGreen
+              ? 'mix(g, diffuseColor.rgb, smoothstep(3.0, 12.0, length(fwidth(vGroundXZ))))'
+              : 'g'
+          };
         } else
           // Across, 63 of the 64 texels as the atlas before (the same texels close up).
           diffuseColor *= textureGrad(groundGrains, vec3((fract(grainUv.x) * 63.0 + 0.5) / 64.0, fract(grainUv.y), vSurfaceIndex > ${GRAIN_LAYERS - 0.5} ? 0.0 : vSurfaceIndex), grainDx * vec2(63.0 / 64.0, 1.0), grainDy * vec2(63.0 / 64.0, 1.0));`,
       );
   };
+  if (farGreen) material.customProgramCacheKey = () => 'far-green';
   return material;
 }
 

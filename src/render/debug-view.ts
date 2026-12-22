@@ -1,8 +1,13 @@
 import type { CompiledCity } from '../network';
-import type { DebugSnapshot } from '../sim/debug-snapshot';
-import { DebugCanvas, type DebugProjector } from './debug-canvas';
+import type { DebugRequest, DebugSnapshot } from '../sim/debug-snapshot';
+import { DebugCanvas, type DebugPanel, type DebugProjector } from './debug-canvas';
 import {
+  cellsExtentKey,
+  cellsExtentLayer,
+  cellsNetworkKey,
+  cellsNetworkLayer,
   glidePaths,
+  heldCellsLayout,
   heightsLayer,
   networkLayer,
   networkOverlays,
@@ -37,8 +42,12 @@ export interface DebugFrame {
   selection: Pick | null;
   /** Items the view adds itself (3D detail ranges), with a key that changes with them. */
   extra?: { items: DebugItem[]; key: string };
+  /** Traffic cells, the demo camera's layer on the cells map (note section 20). */
+  demo?: { items: DebugItem[]; key: string } | null;
   /** The stats readout's rows, when it is on. */
   readout: string[] | null;
+  /** The cells map's summary and legend, when it is on. */
+  panel?: DebugPanel | null;
 }
 
 let nextId = 1;
@@ -80,6 +89,20 @@ export class DebugOverlays {
     const layers: DebugLayer[] = [];
     const names: string[] = [];
     const base = `${idOf(city)}:${idOf(heights)}`;
+    if (settings.overlays.cellsMap && snapshot?.debug?.cells) {
+      // Traffic cells, the cells map: the network by cell, drawn again only with the layout, a
+      // tier or the view (a cached layer, so first).
+      const cells = snapshot.debug.cells;
+      names.push('cellsNetwork');
+      const layer = this.layer(
+        'cellsNetwork',
+        `${idOf(frame.simCity)}:${idOf(frame.simHeights)}:${cellsNetworkKey(cells)}`,
+        true,
+        () => cellsNetworkLayer(frame.simCity, cells, frame.simHeights),
+      );
+      layer.cached = true;
+      layers.push(layer);
+    }
     if (settings.rendered && settings.shading === 'heights') {
       // In 2D the roads fill their width over the plain canvas; in 3D the scene is shaded by
       // height, and the lines and grades go over it.
@@ -107,10 +130,28 @@ export class DebugOverlays {
         ),
       );
     }
+    const { demo } = frame;
+    if (demo) {
+      names.push('demoCamera');
+      layers.push(this.layer('demoCamera', demo.key, true, () => demo.items));
+    }
     const { extra } = frame;
     if (extra) {
       names.push('detailRanges');
       layers.push(this.layer('detailRanges', extra.key, false, () => extra.items));
+    }
+    if (settings.overlays.cells && snapshot?.debug?.cells) {
+      // Traffic cells: the outlines and entry roads change only with a cell's tier or load band.
+      const cells = snapshot.debug.cells;
+      names.push('cellsExtent');
+      layers.push(
+        this.layer(
+          'cellsExtent',
+          `${idOf(frame.simCity)}:${idOf(frame.simHeights)}:${cellsExtentKey(cells)}`,
+          true,
+          () => cellsExtentLayer(frame.simCity, cells, frame.simHeights),
+        ),
+      );
     }
     for (const overlay of simOverlays) {
       if (!settings.overlays[overlay] || !snapshot) continue;
@@ -124,7 +165,16 @@ export class DebugOverlays {
     }
     for (const name of this.built.keys()) if (!names.includes(name)) this.built.delete(name);
     const key = names.map((name) => `${name}:${this.built.get(name)!.key}`).join('|');
-    if (this.canvas.draw(layers, view, palette, `${key}|${idOf(palette)}`, frame.readout)) {
+    if (
+      this.canvas.draw(
+        layers,
+        view,
+        palette,
+        `${key}|${idOf(palette)}`,
+        frame.readout,
+        frame.panel ?? null,
+      )
+    ) {
       this.drawnLayers = names;
       this.report({
         debugLayers: names.join(','),
@@ -164,6 +214,13 @@ export function debugDataset(settings: DebugSettings | null) {
 /** The sim state a snapshot request asks for, from the checked overlays. */
 export function debugRequest(settings: DebugSettings | null) {
   if (!settings) return undefined;
-  const { vehicles, aircraft, gridlock } = settings.overlays;
-  return vehicles || aircraft || gridlock ? { vehicles, aircraft, gridlock } : undefined;
+  const { vehicles, aircraft, gridlock, cells, cellsMap } = settings.overlays;
+  if (!vehicles && !aircraft && !gridlock && !cells && !cellsMap) return undefined;
+  const request: DebugRequest = { vehicles, aircraft, gridlock };
+  if (cells || cellsMap) {
+    request.cells = true;
+    const held = heldCellsLayout();
+    if (held) request.cellsLayout = held.id;
+  }
+  return request;
 }

@@ -20,6 +20,7 @@
     "test:watch": "vitest --project unit",
     "test:city": "vitest run --project city",
     "test:traffic": "vitest run --project traffic",
+    "test:traffic:region": "vitest run --project traffic-region",
     "test:traffic:light": "vitest run --project traffic tests/traffic/munich-morning.test.ts tests/traffic/T53-munich-pedestrians.test.ts",
     "test:e2e": "playwright test",
     "test:e2e:smoke": "playwright test --grep @smoke",

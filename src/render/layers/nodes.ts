@@ -7,7 +7,7 @@ import {
   inflatePathsD,
   JoinType,
 } from 'clipper2-ts';
-import type { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import {
   cumulativeLengths,
   distance as distanceOf,
@@ -263,8 +263,8 @@ export function drawnRings(city: CompiledCity, node: CNode): Vec2[][] {
  * one surface (its medians cut out), which fills between its members and inner roads. Over them,
  * as before: the outline of a node not drawn as road, a group member's too. */
 export function drawJunction(
-  surfaces: Graphics,
-  nodes: Graphics,
+  surfaces: Pen,
+  nodes: Pen,
   city: CompiledCity,
   node: CNode,
   roadClasses = false,
@@ -334,13 +334,13 @@ export function roadFill(city: CompiledCity, road: CRoad, roadClasses = false): 
 }
 
 /** The junction polygon, curbs included (TASK-083). */
-export function drawNode(graphics: Graphics, node: CNode, color: number = style.asphalt): void {
+export function drawNode(graphics: Pen, node: CNode, color: number = style.asphalt): void {
   if (!node.outline.length) return;
   graphics.poly(node.outline).fill(color);
 }
 
 export function drawRoadJoins(
-  graphics: Graphics,
+  graphics: Pen,
   city: CompiledCity,
   road: CRoad,
   roadClasses = false,
@@ -543,7 +543,7 @@ export function curbBands(
 }
 
 export function drawMovementSurface(
-  graphics: Graphics,
+  graphics: Pen,
   city: CompiledCity,
   movement: CMovement,
   roadClasses = false,

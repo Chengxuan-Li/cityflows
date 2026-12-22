@@ -27,6 +27,7 @@ import { accessoryRadiusM } from './guessed-roofs';
 import { buildingSeed } from '../render/lighting';
 import { solarShare, type FinishName, type RoofRegion } from './roof-finish';
 import { buildingPieces, tagTopM } from './roofs';
+import { finish } from './steps';
 import type { City } from '../schema';
 
 // The diorama style's scene extras (docs/decisions/2026-12-08-map-styles.md): what a flat roof
@@ -347,7 +348,12 @@ export const penthousePlanKey = (
  * `baseAt`: a building's base from its outline's rings, as the buildings are drawn (footing.ts).
  * TASK-541: `model`, the model city's kit: skylights and the odd solar array as well, and water
  * tanks only in North America (its roofing region; the panels face the sun at noon). */
-export function rooftopProps(
+export function rooftopProps(...args: Parameters<typeof rooftopPropsSteps>) {
+  return finish(rooftopPropsSteps(...args));
+}
+
+/** `rooftopProps` a building at a time (steps.ts). */
+export function* rooftopPropsSteps(
   features: Features,
   baseAt: (rings: readonly (readonly P[])[]) => number,
   focus: P,
@@ -549,6 +555,7 @@ export function rooftopProps(
     const outline = feature.rings[0];
     const c = outline[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
+    yield;
     const base = baseAt(feature.rings);
     const seed = seedOf(outline);
     for (const piece of buildingPieces(feature as Area)) {

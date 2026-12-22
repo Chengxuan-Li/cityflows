@@ -663,6 +663,8 @@ export class StylePass {
     styleSunView: { value: new Vector3(0, 1, 0) },
     styleCamera: { value: null as unknown },
     styleCoverage: { value: 0 },
+    /** The weather's cloud cover, 0 clear to 1 overcast (TASK-511): the water's mirror. */
+    styleCloud: { value: 0 },
     /** The frame pass's sky, for the water's reflection: its horizon (also the CIE sky's, in
      * place of the scene's), its zenith, and whether the style takes the CIE sky. */
     styleHorizon: { value: new Vector3() },
@@ -854,16 +856,28 @@ export class StylePass {
         // The building's seed, for its finish and its lit-window pattern by day as by night; its
         // facade kind (context.ts `windowInfo`), for the model city's offices and churches; and
         // (TASK-543) its walls' style in their uv (facade-style.ts).
+        // TASK-523: a far building's (CF_FAR) without flat varyings, which cost a geometry shader
+        // under ANGLE's Direct3D 11: the 24-bit seed in two halves that interpolate exactly enough
+        // to round back, the facade value as it is (its kind rounds; far.ts has no other parts),
+        // and no wall style.
         shader.vertexShader =
-          '#ifndef LIT_WINDOWS\nattribute float windowSeed;\n#endif\nflat varying float vDioramaSeed;\n' +
+          '#if !defined(LIT_WINDOWS) || defined(CF_FAR)\nattribute float windowSeed;\n#endif\n' +
           // (TASK-521: the churches' night shader declares `facade` itself.)
-          '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
+          '#ifndef CHURCH_LIGHTS\nattribute vec4 facade;\n#endif\n' +
+          '#ifdef CF_FAR\nvarying vec3 vFarSeed;\n#else\n' +
+          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n#endif\n' +
           shader.vertexShader.replace(
             '#include <begin_vertex>',
-            '#include <begin_vertex>\nvDioramaSeed = windowSeed;\nvFacade = facade;\nvStyle = uv;',
+            '#include <begin_vertex>\n#ifdef CF_FAR\n' +
+              'vFarSeed = vec3(floor(windowSeed / 4096.0), mod(windowSeed, 4096.0), facade.x);\n' +
+              '#else\nvDioramaSeed = windowSeed;\nvFacade = facade;\nvStyle = uv;\n#endif',
           );
         shader.fragmentShader =
-          'flat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n' +
+          '#ifdef CF_FAR\nvarying vec3 vFarSeed;\n' +
+          '#define vDioramaSeed (floor(vFarSeed.x + 0.5) * 4096.0 + floor(vFarSeed.y + 0.5))\n' +
+          '#define vFacade vec4(vFarSeed.z, 0.0, 0.0, 0.0)\n' +
+          '#define vStyle vec2(0.0)\n' +
+          '#else\nflat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n#endif\n' +
           shader.fragmentShader;
       }
       if (windowed && look.smoothFacades)
@@ -956,6 +970,8 @@ export class StylePass {
     to.polygonOffset = from.polygonOffset;
     to.polygonOffsetFactor = from.polygonOffsetFactor;
     to.polygonOffsetUnits = from.polygonOffsetUnits;
+    // TASK-523 (tiles): drawn where the scene's material draws (draw-order.ts `redrawLater`).
+    if (source.userData.drawId !== undefined) copy.userData.drawId = source.userData.drawId;
     const defines = from.defines ?? {};
     if (!sameKeys(defines, to.defines ?? {})) {
       to.defines = { ...defines };
@@ -1241,15 +1257,23 @@ export class StylePass {
     uniforms.styleLow.value = Math.max(night, 1 - Math.min(1, Math.max(0, (height - 0.04) / 0.06)));
     uniforms.styleSunUp.value = height;
     // The scene's sun and sky, relative to the Day light (sun 0.95, sky 2 of white).
-    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
-    const skyColour = new Color(light.sky).multiplyScalar(light.skyIntensity / 2);
-    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
-    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
     const filmic =
       !!look.frame.effects &&
       (renderer.toneMapping === AgXToneMapping ||
         renderer.toneMapping === ACESFilmicToneMapping ||
         renderer.toneMapping === NeutralToneMapping);
+    // Under cloud (TASK-511) the sun's light the cloud scatters lights the ground as the sky does,
+    // but the styles weigh the sky's light less than the sun's (style-looks.ts's modelShade: 0.42
+    // against 2.8 in high dynamic range): that share keeps the sun's weight, so an overcast or
+    // rainy day is about as bright as the light model says, not a sixth of it.
+    const hdr = filmic ? 1 : 0;
+    const lift = (1.12 + (2.8 - 1.12) * hdr) / (0.95 + (0.42 - 0.95) * hdr);
+    const sunColour = new Color(light.sunColor).multiplyScalar(light.sunIntensity / 0.95);
+    const skyColour = new Color(light.sky).multiplyScalar(
+      (light.skyIntensity + (light.skyFromSun ?? 0) * (lift - 1)) / 2,
+    );
+    uniforms.styleSunColour.value.set(sunColour.r, sunColour.g, sunColour.b);
+    uniforms.styleSkyFill.value.set(skyColour.r, skyColour.g, skyColour.b);
     uniforms.styleHdr.value = filmic ? 1 : 0;
     uniforms.styleCityLight.value.set(light.lamps, (light.windows / 0.4) * light.windowGlow);
     const shadowCamera = sun.shadow.camera;
@@ -1382,6 +1406,7 @@ export class StylePass {
       }
     }
     // Under cloud the sky greys toward its own brightness: overcast, nearly all of it.
+    this.uniforms.styleCloud.value = this.fog.cover;
     const grey = 0.75 * this.fog.cover;
     if (grey > 0)
       for (const c of [horizon, zenith]) {

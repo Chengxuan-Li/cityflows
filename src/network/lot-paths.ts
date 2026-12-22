@@ -43,11 +43,39 @@ function cuts(a: Vec2, b: Vec2, rings: Vec2[][], index: Flatbush) {
   return ts.length === 2 ? ts : [...new Set(ts)].sort((a, b) => a - b);
 }
 
-export function compileLotPaths(city: City, compiled: CompiledCity, diagnostics: Diagnostic[]) {
+/** Traffic cells, phase 4: a lot's circulation worked out apart (`network/cell-parking.ts`): the
+ * graph with its entries' connectors numbered in the order the lot's are made (`lotEntrances`),
+ * and each bay's access point after it. */
+export interface GivenCirculation {
+  graph?: LotCirculation;
+  access: (Vec2 | undefined)[];
+}
+
+/** Traffic cells, phase 4: `given` holds lots' circulations worked out apart, taken in place of
+ * `lotCirculation`'s. */
+export function compileLotPaths(
+  city: City,
+  compiled: CompiledCity,
+  diagnostics: Diagnostic[],
+  given?: ReadonlyMap<string, GivenCirculation>,
+) {
   const queue = new MinHeap();
   for (const lot of compiled.lots ?? []) {
     const facility = compiled.parking[compiled.index.parking.get(lot.id)!];
-    const graph = lotCirculation(city, compiled, lot, lot.stalls, queue);
+    const known = given?.get(lot.id);
+    let graph: LotCirculation | undefined;
+    if (known) {
+      known.access.forEach((access, i) => {
+        if (access) lot.stalls[i]!.access = access;
+        else delete lot.stalls[i]!.access;
+      });
+      // The connectors in the order they were made, which is their numbers' order.
+      const made = [
+        ...new Set([...(facility?.connectorsIn ?? []), ...(facility?.connectorsOut ?? [])]),
+      ].sort((a, b) => a - b);
+      graph = known.graph;
+      for (const entry of graph?.entries ?? []) entry.connector = made[entry.connector]!;
+    } else graph = lotCirculation(city, compiled, lot, lot.stalls, queue);
     if (!graph) continue;
     lot.circulation = graph;
     if (facility)
@@ -68,7 +96,7 @@ export function compileLotPaths(city: City, compiled: CompiledCity, diagnostics:
  * A lot's circulation over the given bays: entries, aisle segments, bridges and bay links. With a
  * queue, also the entries' distances and the bays no entry reaches.
  */
-function lotCirculation(
+export function lotCirculation(
   city: City,
   compiled: CompiledCity,
   lot: CLot,

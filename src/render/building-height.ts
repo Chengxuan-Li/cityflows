@@ -1,5 +1,5 @@
-// TASK-523: how tall a building is drawn, in one place, so the buildings, the roofs, the guessed
-// roofs, the rooftop items, the labels and the footbridges all agree.
+// TASK-523: how tall a building is drawn, in one place, so the buildings (near and far layers), the
+// roofs, the guessed roofs, the rooftop items, the labels and the footbridges all agree.
 
 /** Single-storey outbuildings (OSM `building=*`): with neither height nor levels mapped they stand
  * one storey, 3 m to the eaves, rather than the 10 m any other building takes. */

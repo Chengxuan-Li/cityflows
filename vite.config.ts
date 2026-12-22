@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { globSync, readFileSync } from 'node:fs';
+import { existsSync, globSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import react from '@vitejs/plugin-react';
 import type { Plugin } from 'vite';
@@ -13,6 +13,20 @@ import { cards, siteName } from './src/site/pages';
 const tiered = globSync('tests/**/*.test.ts')
   .map((file) => file.replaceAll('\\', '/'))
   .filter((file) => /from '\.\.\/tier'/.test(readFileSync(file, 'utf8')));
+
+// TASK-523: the long tier of Lübeck and surroundings' showcase gate, outside `test:traffic`.
+const regionMorning = 'tests/traffic/luebeck-region-showcase.test.ts';
+// Its fixtures stay on the machines that build it, never in git (owner, 2026-12-21): the city
+// tests that read only the region run where they are present (`localPlace` for the others).
+const regionOnly = existsSync('fixtures/projects/luebeck-region/core.cityflows.json.gz')
+  ? []
+  : [
+      'tests/city/luebeck-region.city.test.ts',
+      'tests/city/T523-detail.city.test.ts',
+      'tests/city/T523-edhl-airside.city.test.ts',
+      'tests/city/T523-map-detail.city.test.ts',
+      'tests/city/T523-walk-patch.city.test.ts',
+    ];
 
 // The per-test limit; tests/timeouts.ts scales every limit written in a test file by the same ratio.
 const timeoutMs = Number(process.env.CITYFLOWS_TEST_TIMEOUT_MS ?? 60_000);
@@ -89,8 +103,11 @@ export default defineConfig({
         test: {
           name: 'city',
           maxWorkers: Math.min(workers, 4),
+          // TASK-523: importing Lübeck and surroundings whole takes about 8 GB of heap.
+          execArgv: ['--max-old-space-size=16384'],
           globalSetup: 'tests/warm-cache.ts',
           include: [...tiered, 'tests/**/*.city.test.ts'],
+          exclude: regionOnly,
           provide: { munich: true },
         },
       },
@@ -100,6 +117,18 @@ export default defineConfig({
           name: 'traffic',
           globalSetup: 'tests/warm-cache.ts',
           include: ['tests/traffic/**/*.test.ts'],
+          exclude: [regionMorning],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          // TASK-523: Lübeck and surroundings' whole morning, about 8 GB of heap: on its own, so
+          // it never runs beside Munich's full demand on a 16 GB runner (test:traffic:region).
+          name: 'traffic-region',
+          execArgv: ['--max-old-space-size=16384'],
+          globalSetup: 'tests/warm-cache.ts',
+          include: [regionMorning],
         },
       },
     ],

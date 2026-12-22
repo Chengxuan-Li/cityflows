@@ -1,10 +1,9 @@
-import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { headingAtDistance, pointAtDistance, pointInPolygon } from '../src/geo/polyline';
 import { inJunctionGroup, readBusStops } from '../src/importers/osm/bus-stops';
 import { parseOsm } from '../src/importers/osm/parse';
 import { compile } from '../src/network';
-import { extractFile, openBundled, realPlaceBuilds } from './bundled-cities';
+import { extractOf, openBundled, realPlaceBuilds } from './bundled-cities';
 
 // TASK-451 phase 4: where the stops of the ten bundled cities stand, one table, nothing changed.
 // Usage:
@@ -42,7 +41,7 @@ for (const id of process.argv.slice(2).length
   const result = compile(city);
   if (!result.ok) throw new Error(`${id} does not compile`);
   const { compiled } = result;
-  const data = parseOsm(readFileSync(extractFile(id), 'utf8'));
+  const data = parseOsm(extractOf(id));
   if (typeof data === 'string') throw new Error(data);
   const { stops } = readBusStops(data, city, compiled);
   const side = compiled.drivingSide === 'right' ? 1 : -1;

@@ -1,8 +1,10 @@
-import type { CompiledCity } from '../network';
+import type { CompiledCity, DetailArea, WalkGraph } from '../network';
 import type { City, Disruption, Person, Scenario, TripRequest } from '../schema';
 import type { Metrics, PatchResult, VehicleSnapshot } from '../sim/types';
 import type { AirportWind } from '../sim/runway-configuration';
 import type { DebugRequest } from '../sim/debug-snapshot';
+import type { Bounds } from '../sim/focus';
+import type { CellsCalibration } from '../sim/cells';
 
 export interface HostPatchResult extends PatchResult {
   timeS: number;
@@ -52,11 +54,28 @@ export type HostRequest =
       scenario: Scenario;
       population?: Person[];
       busService?: boolean;
+      /** Traffic cells (phase 3, `farField: 'cells'` on the page): the place's fit of g. */
+      cellsCalibration?: CellsCalibration;
     }
   | { id: number; type: 'patch'; compiled: CompiledCity }
+  /** Traffic cells, Track 4: the channel an edit worker sends compiled cities over
+   * (`src/ui/edit-worker.ts`), and a patch with the one it sent under `key` (as `patch`'s). The
+   * worker answers requests after a `patchFrom` once that city is in. */
+  | { id: number; type: 'editPort'; port: MessagePort }
+  | { id: number; type: 'patchFrom'; key: number }
   /** TASK-489: a patch of the plan's disruptions alone, on the city of version `from`, the last
    * loaded or patched. */
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] }
+  /** TASK-523: the walk graph on another detail area (`withWalkDetail`), on the city of version
+   * `from`, with each signal's walk phases (by node index). */
+  | {
+      id: number;
+      type: 'walkDetail';
+      from: number;
+      walk: WalkGraph;
+      detail: DetailArea;
+      phases: [number, number[][]][];
+    }
   /** TASK-453: bus lines for the city; no run is needed and none is touched. */
   | {
       id: number;
@@ -68,10 +87,17 @@ export type HostRequest =
     }
   | { id: number; type: 'play' }
   | { id: number; type: 'pause' }
+  | { id: number; type: 'releaseCaches' }
   | { id: number; type: 'setSpeed'; multiplier: number }
+  /** TASK-523 (plan Task 8): the simulation's focus from the camera (`sim/focus.ts`). */
+  | { id: number; type: 'setFocus'; bounds: Bounds | null }
+  /** Traffic cells, phase 3: runs to `untilS` with no cell micro, then the focus's cells micro
+   * (`engine.warmUp`; opening at a later time). */
+  | { id: number; type: 'warmUp'; untilS: number }
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }
-  | { id: number; type: 'snapshot'; debug?: DebugRequest }
+  /** `view` (traffic cells, Track 3): the cell tier's records there are drawn too. */
+  | { id: number; type: 'snapshot'; debug?: DebugRequest; view?: Bounds }
   | { id: number; type: 'metrics' }
   | { id: number; type: 'flightBoard' }
   | { id: number; type: 'setWind'; wind: AirportWind }
@@ -92,6 +118,7 @@ export type HostReply =
 
 export type HostEvent =
   | { type: 'headlessProgress'; timeS: number }
+  | { type: 'warmProgress'; timeS: number }
   | { type: 'tick'; timeS: number; achievedMultiplier: number; counts: Metrics['trips'] }
   | { type: 'finished'; timeS: number }
   | { type: 'error'; message: string };

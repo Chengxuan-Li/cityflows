@@ -102,8 +102,13 @@ export function buildWalkSignals(city: CompiledCity, heights: ReturnType<typeof 
   // TASK-163: signal lamps are light sources; they keep their colour after dark.
   heads.material.userData.lit = true;
   const transform = new Object3D();
+  // Each node's first crossing link, as a search of the links from the start finds it (a search
+  // per mark took half a second on the Lübeck region, TASK-523).
+  const crossingAt = new Map<number, (typeof city.walk.links)[number]>();
+  for (const l of city.walk.links)
+    if (l.crossing && !crossingAt.has(l.crossing.node)) crossingAt.set(l.crossing.node, l);
   marks.forEach(({ pos, node }, i) => {
-    const layer = city.walk.links.find((l) => l.crossing?.node === node)?.layer ?? 0;
+    const layer = crossingAt.get(node)?.layer ?? 0;
     transform.position.set(pos.x, groundZ(heights, pos.x, pos.y, layer), pos.y);
     transform.updateMatrix();
     posts.setMatrixAt(i, transform.matrix);

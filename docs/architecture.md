@@ -78,7 +78,9 @@ clockwise turn as seen on screen, which is a right turn for the driver.
 - Scale error grows with distance from the origin latitude: roughly `d * tan(lat0) / R`. The
   frame is valid for cities up to 50 km from the origin at latitudes up to 60 degrees (error
   under 1.4 percent). The browser importer caps a bounding box at 25 km by 25 km and 50 km
-  squared of area; larger areas need the bulk path, which is not in release 1.
+  squared of area; larger areas need the bulk path, which is not in release 1. The bundled-place
+  builders' `ImportOptions.bulk` (2026-12-11, Lübeck and surroundings) lifts the area cap only;
+  the 25 km side cap stays.
 - Raster tiles (Gate 2) are placed with the affine `local = (merc - merc0) * scale`.
 - TASK-105 terrain uses the same local frame: `originM` is the north-west cell centre,
   rows grow south and columns east. Elevations are metres above the source datum, stored
@@ -258,6 +260,7 @@ interface City {
   geo: (GeoReference & {
     bbox: [number, number, number, number];
     boundary?: [number, number][]; // TASK-198: a polygon import's ring, [lon, lat], open
+    surroundings?: 'plain';  // display only (2026-12-11): the ground goes on past the boundary as a plain
     source: GeoSource;
   }) | null;
   nodes: Record<NodeId, Node>;
@@ -2086,9 +2089,19 @@ interface Editor {
   apply(command: Command): CommitResult;
   undo(): CommitResult | null;
   redo(): CommitResult | null;
+  // Traffic cells, Track 4: the same, the patch and the compile made by `work`.
+  applyWith(command: Command, work: EditorWork): Promise<CommitResult>;
+  undoWith(work: EditorWork): Promise<CommitResult | null>;
+  redoWith(work: EditorWork): Promise<CommitResult | null>;
+  onChange(listener: (patch: Patch, version: number) => void): () => void;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
   readonly history: readonly HistoryEntry[];
+}
+
+interface EditorWork {
+  patch(command: Command): Promise<CommandPatch>; // dispatch(city, command)
+  compile(patch: Patch, candidate: City, options: CompileOptions): Promise<CompileResult>;
 }
 ```
 
@@ -3789,6 +3802,109 @@ The engine never applies a patch mid-step; the host handles the request between 
 and pauses nothing. `restart` after a patch reloads the latest patched compiled city with the
 original trips and seed.
 
+Traffic cells (docs/decisions/2026-12-17-traffic-cells.md; `SimParams.farField: 'cells'`, off by
+default, `SimParams.cells?: Partial<CellParams>` in code only; the load input's optional
+`cellsCalibration`). Phase 2 put the roads round the focus in tiers: micro (lanes), queue (point
+queues) and cell (records of a cell, `src/sim/cells.ts`). Phase 3 lets the tiers follow the focus:
+- `setFocus(bounds)` re-runs the tiers (`cellTiers` on the run's `cellLayout`) for the union of the
+  new focus and the focuses set in the last `CellParams.dwellS` (default 60 simulated seconds), so a
+  cell the focus leaves keeps its finer tier that long; null puts every cell in the focus. A record
+  of a cell leaving the cell tier goes back to its road at once, at its route step and as far along
+  as the free-flow time it has gone there (at the road's end, standing, when in its exit's FIFO or
+  past its due time, those in FIFO order): into the road's queue where the car drives it queued,
+  else onto a lane of it with room (none: it stays a record and is tried again each step). A car on
+  the lanes or in a queue keeps its road and takes the next road's tier at its end. With
+  `CellParams.lookahead` k > 0 (default 0) a move no longer than the focus is wide (a pan) also
+  puts the focus moved on by k times that move in the union for `dwellS`. No car, trip,
+  person or parking space changes across a change of tier.
+- `warmUp(untilS, progress?)` runs to `untilS` with no cell micro (the corridor as queues, every
+  cell at the cell tier, a trip's first and last roads in the lanes), then turns the focus's cells
+  micro: opening at a later time. Without cells it simply runs. The page opens a place so with
+  `?cells` (cells on, with the place's calibration file) and `?at=H:MM`. The host takes it as `{ type:
+  'warmUp'; untilS }` (its play loop starts again from the time reached) and reports
+  `{ type: 'warmProgress'; timeS }` events every simulated minute.
+- `probe()` (benches and tests, read only) also gives each car's queue road and record cell and how
+  many lane or movement lists hold it; `cellCounts()` the tier changes and hand-backs.
+- Phase 5: `patch` works with cells. The run's cells carry over: a node keeps its cell by id, a new
+  node takes the cell of the nearest kept node (`extendLayout`; `CellLayout.cellOfNode`), roads
+  take their downstream node's cell as at load, the corridor is worked out again; the overlay router
+  takes that partition for the new city (`RouteProvider.adoptCells`; its tables are built once for
+  it); the tiers are worked out again for the focus; the cell model keeps its records, exits,
+  FIFOs and fitted discharges by road id (`CellModel.patch`), a new road's exit starting generic.
+  A record whose way ahead the edit touches (a road removed, changed or its access changed, a
+  movement or its target lane removed, its destination connector removed or moved) goes back to
+  its road at once, onto a lane with room or, with none, at its place on the lane regardless
+  (`cellCounts().editHandBacks`, `editForced`), and then reroutes or is stranded as a car on
+  the lanes is; a record of a cell that leaves the cell tier goes back as on a focus change. Cars,
+  trips, persons and parking are conserved across a patch as across a change of tier. Edits
+  that add or remove places still need a restart. `createCellRecompiler(city, plan, options)`
+  (`src/network/cell-compile.ts`, benches and tests) compiles an edit by recompiling only the cells
+  whose halo holds a changed node and joining them with the kept ones (deep-equal to the whole
+  compile), or whole where the edit adds or removes nodes or roads or changes what every cell reads;
+  the editor still compiles whole.
+  `CellParams.parkingGuard` (default false) puts the cells' guard on a car re-choosing parking en
+  route (it gives up after 8 facilities without a route and keeps its target) on without cells too.
+- Track 3 (the camera rule): `CellParams.followCamera` (default false). Off, `setFocus` changes
+  nothing with cells: the tiers stand on the run's fixed focus (the load input's `farFieldFocus`,
+  else the place's opening walk detail, else none) and `CellParams.pinned`, so two camera paths give
+  the same run. On, the tiers follow the focus as above. `snapshot(debug, { coarseView })`
+  (`SnapshotOptions.coarseView?: Bounds`) also draws, after the cars on lanes, the records of the
+  cell-tier cells whose box meets the view, each at its progress along its stored route (the
+  free-flow time its cell's clock has taken it, over its roads' free-flow times; a road with its
+  movement on, the exit road without), on the lane it turns from, and on a lane in order of arrival
+  at least `MESO_SPACING_M` apart, so an exit's FIFO stands back along its road. It is read only and
+  apart from the hand-overs; a car is drawn at the same place whatever the view, only those whose
+  point lies in it are sent, and a change of `g` changes a car's speed, not its place. The host's
+  `{ type: 'snapshot'; view?: Bounds }` passes the view; the page sends its view on the ground
+  widened by `vehicleCullMarginM`. `cellCounts().coarseScanned` counts the records looked at (none
+  while no coarse cell with records is in view).
+- The debug overlay (developer tools, `?debug`: Sim state, Cells; drawn only while cells are on).
+  `DebugRequest.cells` asks a snapshot for `DebugSnapshot.cells: CellsDebug`
+  (`src/sim/debug-snapshot.ts`): each cell's tier, records, records waiting at its exits, storage,
+  `g`, and rates an hour over the last 5 simulated minutes and the current one (records in from
+  another cell or the corridor, those whose trip began on the cell's road before, records out by an
+  exit road, those onto their trip's last road in the cell), the model's exit rate (records / (g x
+  their mean free-flow time in the cell)), its exit roads' rates summed and with spillback its
+  supply; the exit roads with records waiting; and, by the snapshot's cars, the tier each drives in
+  and its delay against its schedule. `layout` is a hash of the layout's cells; `cellOfRoad` and
+  `cellOfNode` come only when the request's `cellsLayout` names another. With cells on and a car
+  not a bus, `VehicleDetail.cells: VehicleCellDetail` gives its tier and cell, as a record when it
+  came in, its free-flow time there and how much it has gone, when it is due out and its delay in
+  the cell, and its trip's scheduled and actual departure, time since, free-flow time and delay.
+  A car's schedule is its trip's `departS` with every road at free flow
+  (`freeFlowLinkCosts`): its delay is the time since `departS` less the free-flow time of the
+  roads behind it and its share of the one it is on. The counters and the roads' free-flow time
+  behind each car are written as cars move and read only by the debug snapshot and `inspect`: not
+  in `stateHash`, read by no decision. The page draws each cell's convex hull of its nodes, its
+  entry roads (roads of the cell a movement reaches from a road of another cell or the
+  corridor, or whose upstream node is not the cell's; an arrow from the road's start, inward), the exits'
+  FIFOs, a label at each cell's centre from 0.08 px/m (rates from 0.5), the cars by delay (at most
+  2,500 marks, records first; the outlines and entries are built again only when a cell changes
+  tier or load band) and the five cells with most records in the stats readout.
+- The cells map (developer tools, Sim state, Cells map, or `?debug=cellsmap`; 2D only, a city
+  opened so starts in 2D and turning it on leaves 3D): the scene hidden (`setDebugScene(false)`)
+  and in its place every road as a line in its cell's colour (greedy colouring of
+  `CellsDebug.neighbours`, sent with the layout, so neighbouring cells differ), with every car of
+  the snapshot as a dot by punctuality (`punctualityBand`: under 1, 3, 10 min, over, none) and a
+  summary from `CellsDebug.summary: CellsSummary`: every car on the road (driving or queued at its
+  destination) by tier, which sum to `onRoad`, by punctuality band, and the median and 90th
+  percentile delay; read only, as the rest of `CellsDebug`. The cells simulated in detail (the
+  micro tier) stand out: their roads on a sand band, each such cell outlined dashed; labels name
+  each cell's tier (detail, queue, coarse) and the summary counts the cells by tier.
+- The demo camera (`?cells&debug=cellsmap&demo=camera`, or Sim state, Demo camera; over the cells
+  map, 2D only). `CellParams.allCoarse` (default off; `?demo=camera` with `?cells` sets it): no cell
+  is micro from the load on, whatever the run's fixed focus or the place's walk detail, and
+  `setFocus` changes nothing. A virtual camera on the page (`src/render/demo-camera.ts`: ground
+  point, heading, height, pitch; a scripted tour, or a pose set by hand with its handles) activates
+  the cells whose hull meets its near zone (its footprint up to `DEMO_NEAR_M` ahead) while under
+  `DEMO_CUTOFF_M`, each held `DEMO_HOLD_MS` after it leaves. The snapshots' view (`coarseView`) is
+  the camera's footprint, and `DebugRequest.puppetCells` its activated cells, whose records come
+  as `CellsDebug.puppets: CellPuppets` (`src/sim/puppets.ts`, at most `PUPPET_CAP`): each on the
+  lane its next movement leaves from, at its free-flow place by the cell clock, packed a car length
+  and 2 m apart, an exit FIFO's records queued back from the stop line, the lead held at a stop
+  line whose signal is not green. Read only, as the rest of `CellsDebug`. While it runs the owner's
+  view reaches nothing of the run: not the snapshots' view, not the walk detail, not the focus.
+
 ## 9. Demand
 
 Lives in `src/demand`. Population is persistent and saved with the project; trips are
@@ -4176,6 +4292,8 @@ type HostRequest =
   | { id: number; type: 'step'; steps: number }
   | { id: number; type: 'restart' }                              // same inputs, same seed
   | { id: number; type: 'patch'; compiled: CompiledCity }        // TASK-051: live edit, replies PatchResult
+  | { id: number; type: 'editPort'; port: MessagePort }         // Track 4: an edit worker's channel
+  | { id: number; type: 'patchFrom'; key: number }              // Track 4: 'patch' with the city sent on it
   | { id: number; type: 'disrupt'; from: number; version: number; disruptions: Disruption[] } // TASK-489
   | { id: number; type: 'generateLines'; city: City; compiled: CompiledCity; seed: number; demand: Scenario['demand'] } // TASK-453
   | { id: number; type: 'snapshot' } | { id: number; type: 'metrics' }
@@ -5188,6 +5306,89 @@ baseline.json     { city: City, scenario: Scenario, population?: Person[] } opti
   end moved to the end, and a lot's mapped portal to the station beside its mouth, each with a
   `connector_moved` warning (`src/project/fit-connectors.ts`, at the session's first compile). Other
   errors still refuse the project. A saved baseline is fitted on its own, when restored or compared.
+- Traffic cells, phase 4 (docs/decisions/2026-12-17-traffic-cells.md): a bundled sharded place
+  may carry a cell plan beside its core and tiles, `cells/index.json.gz` (`src/network/cell-archive.ts`,
+  written by `bench/bundled-cities.ts --cells <id>`). It is not a project member and not in the
+  manifest: it names the `city.json` hash it was made for (`openProject`'s `manifest` option reports
+  it), and the app uses it only where that matches. It holds the plan (phase 0's cell per node at 25
+  lane-km, the junction units, each road's first lane and each node's first movement in the whole
+  compile, each cell's rings of halo), each cell's box and the road-level graph
+  (`routing/graph.ts` `roadLevelGraph`: ends, length, free-flow time, lanes, saturation flow, road
+  edges with their cheapest movement penalty). JSON with -0, infinities and NaN as `{ $n }`,
+  `Float64Array` and `Int32Array` as `{ $f64 }` and `{ $i32 }`, maps as `{ $map }`; `format` is 2.
+  With it the page compiles the city a cell at a time in workers (`src/ui/cell-worker.ts`: a
+  cell's nodes and a halo of road rings, whole junction units, compiled as a city of their own, its
+  own nodes, roads, lanes and movements renumbered to the whole city's), the cells round the view
+  first, and joins them (`joinCells`, then the global steps). Each worker takes a run of cells by
+  number and only the part of the city they read (`cellShare`: their halos' nodes, the roads
+  between them, the walk links near each halo, the junction groups and lots; `cellContext`'s `at`
+  places it in the whole), as `encodeJson` writes it (read back by `JSON.parse` where nothing was
+  tagged), and posts each cell's network by structured clone with its nodes' `nodeExtras`. The writer refuses a plan unless the cells joined
+  deep-equal the whole compile. `compile` is `compileNetwork` (the lane network: local but for the
+  halo) then `finishCompile` (zones, corridor surfaces, parking, places, transit, rail, airside,
+  walk: global). `finishCompile` is `startFinish` (zones, places, groups, signals, stop lines and
+  the rail, which read none of the parking steps; the stop lines read the lots' aisles alone,
+  `lotAisles`) then `endFinish` (parking, airside, transit, walk); its `parked` argument takes
+  parking worked out apart in place of its own (`ParkedWork`: lots' bays by id, `placeStalls` on
+  whole `lotGroups`; roadside layouts by id, `stripLayout`; lots' circulations, `compileLotPaths`'
+  `GivenCirculation`). After the cells the page's workers work out that parking
+  (`src/network/cell-parking.ts`): each the facilities round its cells, on its cells and those it
+  takes from the others over a channel between the two, joined by the whole city's numbering with
+  gaps (a read in a gap throws, and the facility is left to the page), with the grade profiles the
+  page packs for them; the page runs `startFinish` meanwhile. The result equals the whole compile.
+- Traffic cells, phase 4: a sharded place's `manifest.shards.base` (optional; archives written
+  before it have none) names one more member, `tiles/base.json`, a tile document (`indices`,
+  `features`, `parking`) with what the compile reads of the tiles' content: the waterway lines (a
+  rail bridge's clearance) and every car park's shape and lot's exclusions; the 2 km tiles keep the
+  other context features and the roadside facilities' exclusions. `city.json` and its hash do not
+  change. `openProject`'s `later` option opens such a place with the core and the base alone (the
+  features the base holds, in their order; a roadside facility without its exclusions) and hands
+  over the reading of the tiles, which puts their content in the opened city in place, as the
+  schema reads it (`joinLater`): the city is then the one opened with every member at once. The
+  app reads the tiles while the roads compile, in a worker that fetches and unzips them
+  (`src/ui/tile-reader.ts`). Opening in 2D, it waits for them before the roads
+  stage ends; a large place opening in 3D goes on to its walk graph, trips and engine without them
+  (none of these reads what they bring), its `preview` marked `tilesPending` until they are in,
+  neither view built of it before, and its session set once they are in.
+- Traffic cells, Track 4: a place opened with a walk detail compiles its walk graph in a worker
+  (`src/ui/walk-worker.ts`, started as the open starts so its script is in when the roads are
+  compiled). `src/network/walk-wire.ts` `walkInput` posts what `compileWalk` reads, from the source
+  city the compile's deferred step reads (`deferredWalkSource`): of the compiled city its nodes,
+  roads, lanes, places, connectors, groups and detail with fields the walk does not read left out,
+  the movements as whether each is ever green, the lots' aisles and entries, the strips without
+  polygons, the index maps of nodes, roads, places, connectors and parking, the lane index's buffer
+  and the nodes' `nodeExtras`; of the source city its nodes, walk, airport and country whole and
+  named fields of its roads, places and parking (no context, rail or transit). The lines with most
+  points travel packed in one transferred buffer, each line once. The crossing placements and
+  styles the compile worked out before it simplified the junction outlines go with it
+  (`crossings.ts` `crossingCacheOf`, `adoptCrossingCache`): the walk graph reads them. The worker
+  posts the graph with its links' lines packed; the page fills the compiled city's empty graph with
+  it and the signals' walk phases (`compile.ts` `adoptWalk`). The graph equals the page's
+  (`tests/network/walk-wire.test.ts`; the region checked in node, note section 18). Meanwhile the
+  page schedules the trips and, its `preview` marked `walkPending`, the map places the trees and
+  street furniture (`placeDetails`, which reads no walk graph; the 3D build takes them from its
+  cache). A place without a walk detail compiles its walk graph on the page as before.
+- Traffic cells, Track 4: an edit runs in a worker where the page's heap has room for it. The editor's
+  `apply`, `undo` and `redo` are step generators; `applyWith`, `undoWith` and `redoWith` hand
+  the command's patch (`dispatch`) and the compile to an `EditorWork`, and `onChange` reports each
+  new city as the patch it took. The session's edit worker (`src/ui/edit-worker.ts`,
+  `edit-wire.ts`, page side `edit-client.ts`) holds a copy of the editor's city, sent in pieces
+  (`chunks.ts`: arrays and records cut into runs of 1000, the page yielding every 30 ms) and then
+  followed patch by patch. It answers `patch` with `dispatch` on the copy; for `compile` it applies
+  the patch to the copy and compiles. The compiled city goes back in pieces, with the nodes'
+  `nodeExtras`, the lane index's buffer, the signal programs (`signalProgramsOf`) and the crossing
+  cache (`crossingCacheOf`), which the page restores for its own candidate city. Each facility's
+  `source` is the page's own object. The engine's view of the city (`simView`) goes straight from
+  the edit worker to the engine worker over a `MessageChannel` (`editPort`). The page then asks
+  for the patch by key (`patchFrom`); the engine worker answers requests after it in order, once
+  that city is in, and keeps only the latest city it was sent. While the edit runs the store is busy
+  (`editInWorker`): the map keeps drawing and pulling snapshots, and a walk detail move under way
+  is dropped. The 2D map is then drawn again a slice a frame. The result equals the page's
+  (`src/ui/edit-wire.test.ts`, `src/ui/store.test.ts`). In Chrome a page and its workers share one
+  JS heap (`jsHeapSizeLimit`, 3,760 MB), and a renderer that runs out dies whole; the session starts
+  its edit worker only while the page uses under half of it (`edit-client.ts` `editWorkerFits`), and
+  only where the heap can be read. Otherwise, the region included (3.3 to 3.7 GB), edits run on the
+  page as before.
 - Round-trip test (T14): save, open in a fresh process, compare city and scenario hashes, run
   N steps on both and compare `stateHash()`.
 - Exports (Gate 4): GeoJSON of roads and places (lossy, documented), CSV trip list, CSV of

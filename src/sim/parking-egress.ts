@@ -3,18 +3,21 @@ import { createGraphCache } from '../routing/graph';
 import { vehicleClasses, type VehicleClass } from '../schema';
 import { parkingConnectorPermitted } from '../network/parking';
 import { zoneThresholds } from '../network/parking-egress';
+import { roadBasis } from '../network/road-basis';
 
 const graphFor = createGraphCache();
 const cache = new WeakMap<CompiledCity, Map<string, ReturnType<typeof derive>>>();
 const reachability = new WeakMap<CompiledCity, Map<string, Float64Array>>();
 
-/** Derived once per compile/class: reach the circulation core legal from the origin's access zone. */
+/** Derived once per compile/class: reach the circulation core legal from the origin's access zone.
+ * TASK-523: by the road basis, kept when the walk detail moves. */
 export function parkingEgress(
-  city: CompiledCity,
+  given: CompiledCity,
   changeDistanceM: number,
   vehicleClass: VehicleClass = 'car',
   delivery = false,
 ) {
+  const city = roadBasis(given);
   let entries = cache.get(city);
   if (!entries) cache.set(city, (entries = new Map()));
   const key = `${vehicleClass}:${delivery}:${changeDistanceM}`;

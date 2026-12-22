@@ -5,7 +5,9 @@ import {
   nearestOnPolyline,
   pointAtDistance,
   pointInPolygon,
+  polylineNearest,
   preparePolygon,
+  type NearestOnPolyline,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
 import { crossingEnabled, crossingPlacement } from '../network/crossings';
@@ -14,6 +16,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { CompiledCity } from '../network';
 import type { CityGeometry } from './types';
 import { cityGrades } from './grades';
+import { inFocus, nodesNear, roadsNear, type Box, type Focus } from './focus';
 import { bedWidthM } from './rail-geometry';
 import { groundFeature, waterwayWidthM } from './style';
 import { isStructure, structureSize } from './structures';
@@ -43,8 +46,29 @@ type Obstacle =
   | { rings: Vec2[][]; parkingBand?: boolean }
   | { pos: Vec2; radius: number }
   | { line: Vec2[]; width: number };
-const inside = (p: Vec2, rings: Vec2[][]) =>
-  pointInPolygon(p, rings[0]!) && !rings.slice(1).some((r) => pointInPolygon(p, r));
+/** TASK-523: point-in-rings and distance-to-ring tests for many points, with a ring of 16 points
+ * or more prepared on its first test (`preparePolygon`, `polylineNearest`: the same answers to
+ * the bit), and kept for one placement only. */
+function ringTests() {
+  const polygons = new Map<readonly Vec2[], (p: Vec2) => boolean>();
+  const nearest = new Map<readonly Vec2[], (p: Vec2) => NearestOnPolyline>();
+  const within = (p: Vec2, ring: readonly Vec2[]) => {
+    if (ring.length < 16) return pointInPolygon(p, ring);
+    let test = polygons.get(ring);
+    if (!test) polygons.set(ring, (test = preparePolygon(ring)));
+    return test(p);
+  };
+  return {
+    inside: (p: Vec2, rings: readonly (readonly Vec2[])[]) =>
+      within(p, rings[0]!) && !rings.slice(1).some((r) => within(p, r)),
+    away: (line: readonly Vec2[], p: Vec2) => {
+      if (line.length < 16) return nearestOnPolyline(line, p).away;
+      let near = nearest.get(line);
+      if (!near) nearest.set(line, (near = polylineNearest(line)));
+      return near(p).away;
+    },
+  };
+}
 const closed = (ring: Vec2[]) => [...ring, ring[0]!];
 /** `nearestOnPolyline(points, p).away < reach`, to the bit, measuring only the segments whose box
  * `p` lies within `reach` of (with a millimetre against rounding): a road surface's or a water
@@ -89,35 +113,88 @@ export const ENTRANCE_CLEAR_M = 4;
  * where a plant of `radius` at `p` would reach one; a mapped plant may stand in a parking band.
  * Every junction also keeps `junctionM` round its node clear (TASK-524's snow piles keep only its
  * surface). */
-export function vegetationClearance(
+export function vegetationClearance(...args: Parameters<typeof vegetationClearanceSteps>) {
+  const steps = vegetationClearanceSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** `vegetationClearance` a piece at a time (render3d/steps.ts): a quarter of a second of the 3D
+ * build in one task on a large place (TASK-523). */
+export function* vegetationClearanceSteps(
   city: CompiledCity,
   source: CityGeometry,
   tracks = false,
   junctionM = 15,
-) {
+  /** TASK-523 (close-up first): asked area this box alone (by plants of a crown of a few
+   * metres): the city's roads, junctions, crossings, stops and parking near it are its obstacles,
+   * not all of them. */
+  area?: Box,
+): Generator<undefined, (p: Vec2, radius: number, mapped: boolean) => boolean, unknown> {
   const features = source.context?.features ?? [];
   const obstacles: Obstacle[] = [];
+  let done = 0;
+  /** Whether the box of `points` meets `area`, 30 m round it. */
+  const meets = (points: readonly Vec2[]) => {
+    if (!area) return true;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of points) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
+    }
+    return (
+      minX <= area.maxX + 30 &&
+      maxX >= area.minX - 30 &&
+      minY <= area.maxY + 30 &&
+      maxY >= area.minY - 30
+    );
+  };
+  const grown = (margin: number) =>
+    area && {
+      minX: area.minX - margin,
+      minY: area.minY - margin,
+      maxX: area.maxX + margin,
+      maxY: area.maxY + margin,
+      centre: { x: 0, y: 0 },
+    };
+  const roads = area ? roadsNear(city, grown(30)) : city.roads;
+  const nodes = area ? nodesNear(city, grown(100)) : city.nodes;
+  const roadsHere = area && new Set(roads.map((r) => r.idx));
   for (const strip of city.strips ?? [])
-    obstacles.push({ rings: [closed(strip.polygon)], parkingBand: true });
+    if (meets(strip.polygon)) obstacles.push({ rings: [closed(strip.polygon)], parkingBand: true });
   for (const lot of Object.values(source.parking ?? {}))
-    if (lot.kind === 'lot' && lot.shape?.kind === 'polygon')
+    if (lot.kind === 'lot' && lot.shape?.kind === 'polygon' && meets(lot.shape.ring))
       obstacles.push({ rings: [closed(lot.shape.ring)] });
-  for (const road of city.roads)
+  for (const road of roads) {
+    if (++done % 2048 === 0) yield;
     if (road.surface.length) obstacles.push({ rings: [closed(road.surface)] });
-  for (const node of city.nodes) {
+  }
+  for (const node of nodes) {
+    if (++done % 2048 === 0) yield;
     if (junctionM > 0) obstacles.push({ pos: node.pos, radius: junctionM });
     if (node.outline.length) obstacles.push({ rings: [closed(node.outline)] });
   }
-  for (const road of city.roads)
+  for (const road of roads) {
+    if (++done % 512 === 0) yield;
     for (const end of [false, true]) {
       if (crossingEnabled(city, road, end, source))
         for (const stripe of crossingPlacement(city, road, end, source).stripes)
           obstacles.push({ rings: [closed(stripe)] });
     }
+  }
   for (const connector of city.connectors) {
+    if (++done % 2048 === 0) yield;
     if (connector.parking !== undefined && city.parking[connector.parking]!.kind === 'roadside')
       continue;
     const lane = city.lanes[connector.lane]!;
+    if (roadsHere && !roadsHere.has(lane.road)) continue;
     const road = city.roads[lane.road]!;
     const width = road.lanes.reduce((sum, i) => sum + city.lanes[i]!.widthM, 0);
     obstacles.push({
@@ -126,6 +203,7 @@ export function vegetationClearance(
     });
   }
   for (const feature of features) {
+    if (++done % 2048 === 0) yield;
     if (
       feature.kind === 'area' &&
       (['building', 'water', 'parking'].includes(feature.class) ||
@@ -176,11 +254,13 @@ export function vegetationClearance(
       else if (platform.layer >= 0 && platform.shape.kind === 'line')
         obstacles.push({ line: platform.shape.line, width: 4 });
   }
+  yield;
   const index = new Flatbush(Math.max(1, obstacles.length));
   // Each obstacle's outer box without padding: off an area's box (by more than `pointInPolygon`'s
-  // 1 µm) a plant is not inside it.
+  // 1 µm) a plant is not inside it (TASK-532).
   const boxes = new Float64Array(obstacles.length * 4);
   for (const [k, obstacle] of obstacles.entries()) {
+    if (++done % 4096 === 0) yield;
     const points =
       'rings' in obstacle
         ? obstacle.rings[0]!
@@ -204,23 +284,20 @@ export function vegetationClearance(
   }
   if (!obstacles.length) index.add(0, 0, 0, 0);
   index.finish();
-  // An area's rings, prepared for many points (`preparePolygon`) once a plant first comes into
-  // its box.
-  const prepared: ((p: Vec2) => boolean)[] = [];
-  const inArea = (p: Vec2, i: number, rings: Vec2[][]) => {
-    if (
+  yield;
+  const { inside, away } = ringTests();
+  // TASK-532: an area's rings are tested only once a plant comes into its box; TASK-523: a ring of
+  // 16 points or more prepared on its first test (`ringTests`). The same answers either way.
+  const inArea = (p: Vec2, i: number, rings: Vec2[][]) =>
+    !(
       p.x < boxes[i * 4]! ||
       p.y < boxes[i * 4 + 1]! ||
       p.x > boxes[i * 4 + 2]! ||
       p.y > boxes[i * 4 + 3]!
-    )
-      return false;
-    if (!prepared[i]) {
-      const [outer, ...holes] = rings.map((ring) => preparePolygon(ring));
-      prepared[i] = (q) => outer!(q) && !holes.some((hole) => hole(q));
-    }
-    return prepared[i](p);
-  };
+    ) && inside(p, rings);
+  // TASK-532: a short line's segments measured only near `p`; TASK-523: a long one by its index.
+  const within = (line: readonly Vec2[], p: Vec2, reach: number) =>
+    line.length < 16 ? near(line, p, reach) : away(line, p) < reach;
   const clear = (p: Vec2, radius: number, mapped: boolean) => {
     for (const i of index.search(p.x - radius, p.y - radius, p.x + radius, p.y + radius)) {
       const obstacle = obstacles[i];
@@ -232,10 +309,10 @@ export function vegetationClearance(
       if ('pos' in obstacle) {
         if (distance(p, obstacle.pos) < obstacle.radius + radius) return false;
       } else if ('line' in obstacle) {
-        if (near(obstacle.line, p, obstacle.width / 2 + radius)) return false;
+        if (within(obstacle.line, p, obstacle.width / 2 + radius)) return false;
       } else if (
         inArea(p, i, obstacle.rings) ||
-        (radius > 0 && obstacle.rings.some((r) => near(r, p, radius)))
+        (radius > 0 && obstacle.rings.some((r) => within(r, p, radius)))
       )
         return false;
     }
@@ -249,17 +326,24 @@ export function vegetationClearance(
 export const treeCap = 60000;
 
 /** Pure display geometry. Exclusions test the whole canopy, including imported trees. */
-export function placeTrees(...args: Parameters<typeof placeTreesParts>) {
-  const parts = placeTreesParts(...args);
+export function placeTrees(...args: Parameters<typeof placeTreesSteps>) {
+  const steps = placeTreesSteps(...args);
   for (;;) {
-    const next = parts.next();
-    if (next.done) return next.value;
+    const step = steps.next();
+    if (step.done) return step.value;
   }
 }
 
-/** TASK-529: `placeTrees`, yielding every 200 points, 20 roads and 500 tries in a green area, so a caller can spread
- * it over frames (`placeDetailsParts`). */
-export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
+/** `placeTrees` a piece at a time (render3d/steps.ts): the 3D view's focus beyond the 2D view's
+ * detail area places its own while the last focus draws (TASK-523), and a city's build is spread
+ * over frames while it opens (TASK-529: every 200 points, every row, every 20 roads and every area).
+ * The same trees in the same order. */
+export function* placeTreesSteps(
+  city: CompiledCity,
+  source: CityGeometry,
+  focus?: Focus,
+  near?: NearPlacement,
+): Generator<undefined, { trees: Tree[]; counts: Record<TreeSource, number>; capped: boolean }> {
   const trees: Tree[] = [];
   const counts: Record<TreeSource, number> = {
     osm: 0,
@@ -276,7 +360,13 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     capped = false;
   const root = createRandom(106);
   const features = source.context?.features ?? [];
-  const clear = vegetationClearance(city, source);
+  // TASK-523 (close-up first): a feature's plants draw as the whole focus's placement draws them.
+  const key = near ? (i: number) => near.index[i]! : (i: number) => i;
+  const within = near?.within;
+  const placedHere = (p: Vec2) =>
+    !within ||
+    (p.x >= within.minX && p.x <= within.maxX && p.y >= within.minY && p.y <= within.maxY);
+  const clear = yield* vegetationClearanceSteps(city, source, false, 15, within);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
   const neighbours = (p: Vec2, radius: number, reject: (t: Tree) => boolean) => {
@@ -287,6 +377,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   };
   /** `spacing`: the least distance to any other tree; `floor`, to any, without it (2 m). */
   const add = (tree: Tree, spacing = 0, floor = 2) => {
+    if (!placedHere(tree.pos)) return false;
     if (!clear(tree.pos, tree.crownM / 2, tree.source === 'osm' || tree.source === 'row'))
       return false;
     if (
@@ -337,26 +428,22 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
         ? 'needleleaved'
         : 'broadleaved',
   });
-  for (const [i, feature] of features.entries()) {
+  for (let i = 0; i < features.length; i++) {
     if (i % 200 === 199) yield;
-    if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
+    const feature = features[i]!;
+    if (feature.kind === 'point')
+      add(make(feature.pos, 'osm', root.derive(`point:${key(i)}`), feature));
   }
-  yield;
   // Hedges (Knicks): shrubs close along the line, an oak standing over them now and then. Their
   // shrubs share `hedgeBudget`, spaced wider where there are more metres of hedge.
-  const hedgeM = features.reduce(
-    (sum, f) =>
-      f.kind === 'line' && f.class === 'tree_row' && f.sub === 'hedge'
-        ? sum + cumulativeLengths(f.line).at(-1)!
-        : sum,
-    0,
-  );
-  const hedgeStep = Math.max(2, hedgeM / hedgeBudget);
-  for (const [i, feature] of features.entries()) {
+  const hedgeStep = near?.hedgeStep ?? hedgeStepOf(features);
+  yield;
+  for (let i = 0; i < features.length; i++) {
+    const feature = features[i]!;
     if (feature.kind !== 'line' || feature.class !== 'tree_row') continue;
     yield;
     const lengths = cumulativeLengths(feature.line),
-      rng = root.derive(`row:${i}`);
+      rng = root.derive(`row:${key(i)}`);
     const hedge = feature.sub === 'hedge';
     let oak = hedge ? rng.uniform(5, 30) : Infinity;
     for (let s = 0; s <= lengths.at(-1)!; s += hedge ? hedgeStep : (feature.spacingM ?? 8)) {
@@ -381,12 +468,18 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   // Street trees stand on the ground: none along bridges, tunnels or the ramps onto them, where
   // a ground-level tree would grow through a deck (seen in 3D at the TASK-105 merge).
   const { nodeGrades, roadGrades } = cityGrades(city);
-  let visited = 0;
+  let roads = 0;
   // TASK-565: a city whose street trees are all mapped (a generated town) gets none of ours.
-  const streets = source.context?.streetTrees === 'mapped' ? [] : city.roads;
+  const streets =
+    source.context?.streetTrees === 'mapped'
+      ? []
+      : within
+        ? roadsNear(city, { ...within, centre: { x: 0, y: 0 } })
+        : city.roads;
   for (const road of [...streets].sort((a, b) => a.id.localeCompare(b.id))) {
-    if (++visited % 20 === 0) yield;
+    if (++roads % 20 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
+    if (!inFocus(focus, road.surface)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;
     const half = road.surface.length / 2;
     const edges = [road.surface.slice(0, half), road.surface.slice(half).reverse()];
@@ -437,10 +530,10 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     const away = Math.hypot(Math.max(x0, 0, -x1), Math.max(y0, 0, -y1));
     return [{ i, feature, type, away }];
   });
-  planted.sort((a, b) => a.away - b.away || a.i - b.i);
+  planted.sort((a, b) => a.away - b.away || key(a.i) - key(b.i));
   for (const { i, feature, type } of planted) {
     yield;
-    const rng = root.derive(`area:${i}`);
+    const rng = root.derive(`area:${key(i)}`);
     // An allotment site's fruit trees and berry bushes stand in its plots (allotments.ts).
     const plots = feature.sub === 'allotments' ? allotmentLayouts(source).get(feature) : undefined;
     for (const plot of plots?.plots ?? []) {
@@ -457,13 +550,16 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
       for (const pos of plots.trees) add(plantAt(pos, edgeTree, rng), 0, 2);
       for (const pos of plots.shrubs) add(plantAt(pos, edgeShrub, rng), 0, 1);
     }
+    const rings = ringTests();
     // A plant stands inside the area, its crown too.
     const fits = (tree: Tree) =>
-      inside(tree.pos, feature.rings) &&
-      !feature.rings.some((r) => nearestOnPolyline(r, tree.pos).away < tree.crownM / 2);
+      rings.inside(tree.pos, feature.rings) &&
+      !feature.rings.some((r) => rings.away(r, tree.pos) < tree.crownM / 2);
     if (type.cover) {
       const before = generated;
-      yield* placeCover(feature.rings, type.cover, rng, fits, (tree, spacing, floor) => {
+      // Near: a candidate beyond `within` is not placed either way, so it is not tested.
+      const coverFits = within ? (tree: Tree) => placedHere(tree.pos) && fits(tree) : fits;
+      yield* placeCover(feature.rings, type.cover, rng, coverFits, (tree, spacing, floor) => {
         if (generated >= treeCap) {
           capped = true;
           return 'stop';
@@ -505,6 +601,27 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   return { trees, counts, capped };
 }
 
+/** TASK-523 (close-up first): a placement round `within` alone, as a whole focus places its
+ * plants there (render/street.ts `placeDetailsNearSteps`): `index[i]` is the index the feature
+ * at `i` has in the whole focus's list, `hedgeStep` the spacing all of its hedges share. */
+export interface NearPlacement {
+  index: readonly number[];
+  hedgeStep: number;
+  within: Box;
+}
+
+/** How far apart the shrubs of `features`'s hedges stand: they share `hedgeBudget`. */
+export function hedgeStepOf(features: readonly ContextFeature[]) {
+  const hedgeM = features.reduce(
+    (sum, f) =>
+      f.kind === 'line' && f.class === 'tree_row' && f.sub === 'hedge'
+        ? sum + cumulativeLengths(f.line).at(-1)!
+        : sum,
+    0,
+  );
+  return Math.max(2, hedgeM / hedgeBudget);
+}
+
 /** At most this many shrubs along a place's hedges, and plants in rows on one area (a vineyard's
  * hectare has some 4,000 vines). */
 const hedgeBudget = 20000,
@@ -532,15 +649,15 @@ export function plantAt(pos: Vec2, plant: Plant, rng: ReturnType<typeof createRa
 }
 
 /** Plants of `cover` over `rings` (land-cover.ts `Cover`): candidates are drawn by `rng`, kept where
- * `fits`, and handed to `add` with their spacing until it says `stop`. Yields every 500 tries
- * (TASK-529). */
+ * `fits`, and handed to `add` with their spacing until it says `stop`. Yields every `coverStep`
+ * tries (TASK-529): the same plants in the same order. */
 export function* placeCover(
   rings: Vec2[][],
   cover: Cover,
   rng: ReturnType<typeof createRandom>,
   fits: (tree: Tree) => boolean,
   add: (tree: Tree, spacing: number, floor: number) => boolean | 'stop',
-) {
+): Generator<undefined, void> {
   const outer = rings[0]!;
   const area = ringArea(outer) - rings.slice(1).reduce((sum, r) => sum + ringArea(r), 0);
   if (cover.kind === 'rows') {
@@ -561,10 +678,10 @@ export function* placeCover(
       v1 = Math.max(v1, b);
     }
     const spacing = Math.min(cover.rowM, cover.alongM) * 0.6;
-    let tries = 0;
+    let cells = 0;
     for (let b = v0 + cover.rowM / 2; b < v1; b += cover.rowM)
       for (let a = u0 + cover.alongM / 2; a < u1; a += cover.alongM) {
-        if (++tries % 500 === 0) yield;
+        if (++cells % coverStep === 0) yield;
         // Gaps: a plant missing now and then, a few in a run where the noise is low.
         const missing = rng.next() < cover.gaps;
         const ja = rng.uniform(-cover.jitterM, cover.jitterM),
@@ -591,7 +708,7 @@ export function* placeCover(
   const spacing = cover.kind === 'scatter' ? Math.sqrt(cover.m2) * 0.7 : cover.spacingM;
   let placed = 0;
   for (let attempt = 0; placed < target && attempt < Math.min(target, treeCap) * 40; attempt++) {
-    if (attempt % 500 === 499) yield;
+    if (attempt % coverStep === coverStep - 1) yield;
     const pos = { x: rng.uniform(x0, x1), y: rng.uniform(y0, y1) };
     // Clusters: kept where two octaves of noise are high, so thickets with clearings between.
     if (cover.kind === 'clusters') {
@@ -608,6 +725,9 @@ export function* placeCover(
     if (added) placed++;
   }
 }
+
+/** How many candidates `placeCover` tries between its yields. */
+const coverStep = 2000;
 
 export type Surface = 'grass' | 'meadow' | 'forest' | 'pavement' | 'asphalt';
 export function groundSurface(feature: Area): Surface | undefined {

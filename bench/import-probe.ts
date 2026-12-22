@@ -6,7 +6,7 @@ import { riderOf, stationRiders } from '../src/demand/stations';
 import { defaultScenario } from '../src/fixtures/scenarios';
 import { importOsmCached } from './city-cache';
 import { compile, type CompiledCity } from '../src/network';
-import type { City, Scenario, SimParams, TripRequest } from '../src/schema';
+import type { City, Person, Scenario, SimParams, TripRequest } from '../src/schema';
 import { createRouteProvider, freeFlowLinkCosts, type RouteProvider } from '../src/routing';
 import { createWalkRouter, type WalkRequest, type WalkRoute } from '../src/routing/walk';
 import { distance, pointAtDistance } from '../src/geo/polyline';
@@ -371,7 +371,12 @@ export function probeMorning(
     busService = false,
     trains = 'timetable',
     driver,
+    demand,
   }: {
+    /** TASK-523: the place's own scenario and population (`project.scenarios[0]` and
+     * `project.population`, as the app loads them) instead of `scale` persons a resident of the
+     * default demand; `startS`, `endS` and the switches below still apply. */
+    demand?: { scenario: Scenario; population: Person[] };
     /** TASK-452: drive the bus lines of the city's plan. */
     busService?: boolean;
     /** TASK-454: what moves the trains. */
@@ -395,8 +400,10 @@ export function probeMorning(
     >[0]['headDetourObserver'];
   } = {},
 ) {
-  const scenario = defaultScenario('grid5x5', demandSeed);
-  scenario.demand.personsPerResident = scale;
+  const scenario = demand
+    ? { ...demand.scenario, demand: { ...demand.scenario.demand } }
+    : defaultScenario('grid5x5', demandSeed);
+  if (!demand) scenario.demand.personsPerResident = scale;
   scenario.startS = startS;
   scenario.endS = endS;
   if (trains !== 'timetable') scenario.simParams = { ...scenario.simParams, trains };
@@ -409,7 +416,7 @@ export function probeMorning(
       },
     };
   if (!modeChoice) scenario.demand.modeChoice = { enabled: false };
-  const population = generatePopulation(city, scenario.demand);
+  const population = demand?.population ?? generatePopulation(city, scenario.demand);
   const trips = scheduleTrips(city, population, scenario, compiled);
   const provider = routeProvider ?? createRouteProvider();
   const walkRouter = createWalkRouter(compiled.walk);

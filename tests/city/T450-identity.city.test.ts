@@ -1,7 +1,6 @@
-import { readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { describe, expect, test } from 'vitest';
-import { openBundled, projectFile, realPlaceBuilds } from '../../bench/bundled-cities';
+import { archiveDocument, openBundled, realPlaceBuilds } from '../../bench/bundled-cities';
 import { compile } from '../../src/network';
 import { openProject } from '../../src/project/open';
 import { saveProjectJson } from '../../src/project/save';
@@ -20,7 +19,7 @@ const compiled = (city: City) => {
 // builder's key order, a save in the schema's, so the first save moves keys, as it always has.)
 describe('ten archives without their plan compile and serialize as before', () => {
   test.for(Object.keys(realPlaceBuilds))('%s', { timeout: limit(300_000) }, async (id) => {
-    const archive = JSON.parse(readFileSync(projectFile(id), 'utf8'));
+    const archive = await archiveDocument(id);
     const project = await openBundled(id);
     const { projectId, savedAt, licenses } = archive.manifest;
     const saved = await saveProjectJson(project, { projectId, savedAt, licenses });

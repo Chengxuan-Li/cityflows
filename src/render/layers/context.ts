@@ -1,4 +1,5 @@
 import { BufferImageSource, Container, FillPattern, Graphics, Matrix, Texture } from 'pixi.js';
+import { drawnSize, TiledGraphics } from '../tiled-graphics';
 import { parallelOffset } from '../../geo/polyline';
 import type { ContextFeature } from '../../schema';
 import { groundSurface, surfaceGrain, type Surface } from '../vegetation';
@@ -67,25 +68,32 @@ export function drawContext(
     for (const fill of patterns.values()) fill.destroy();
     for (const texture of covers.values()) texture.destroy(true);
   });
-  const shapes = new Graphics();
-  const ties = new Graphics();
-  const land = aerodrome ? new Graphics() : shapes;
+  // TASK-523: drawn by tile, built near the view (`TiledGraphics`).
+  const shapes = new TiledGraphics();
+  const ties = new TiledGraphics();
+  const land = aerodrome ? new TiledGraphics() : shapes;
   const aerodromeTint = aerodrome ? new Graphics() : undefined;
   if (aerodromeTint) container.addChild(land, aerodromeTint);
   container.addChild(shapes, ties);
   // TASK-273: walls are drawn above the place tints (the scene puts this layer there), so a wall
   // through a tinted place still reads; it stays under the roads and the walk on the wall.
-  const walls = new Graphics();
-  walls.eventMode = 'none';
+  const walls = new TiledGraphics();
   container.on('destroyed', () => walls.destroy());
   // Broad terrain first, then land cover and water, then footprints and lines.
   const rank = contextRank;
   // A round outline its structure's disc draws (render/structures.ts).
   const drawnAsStructure = structureOutlines(features);
+  let drawnRank = NaN;
   for (const feature of contextDrawOrder(features)) {
     if (isWaterwork(feature)) drawWaterwork(walls, feature, palette);
     if (!groundFeature(feature)) continue;
     if (feature.kind === 'area' && drawnAsStructure.has(feature)) continue;
+    // Each rank draws over the ranks before it, in every tile.
+    if (rank(feature) !== drawnRank) {
+      drawnRank = rank(feature);
+      land.phase();
+      shapes.phase();
+    }
     if (feature.kind === 'area') {
       const target = rank(feature) < 2 ? land : shapes;
       const color = areaColour(feature, palette);
@@ -163,13 +171,13 @@ export function drawContext(
   drawStructures(shapes, features, palette);
   ties.stroke({ color: style.context.rail, width: 0.35 });
   drawTurbines(walls, features, palette);
-  const bounds = (aerodrome ? container : shapes).getLocalBounds();
+
   return {
     container,
     ties,
     walls,
     aerodromeTint,
-    size: Math.max(bounds.width, bounds.height),
+    size: drawnSize(aerodrome ? container : shapes),
     setVisible(visible: boolean) {
       if (aerodromeTint) land.visible = shapes.visible = visible;
       else container.visible = visible;

@@ -1,4 +1,5 @@
 import { withAllotmentAreas } from './allotments';
+import { detailFocus } from './focus';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import { markingThemes } from './style';
 import {
@@ -18,7 +19,7 @@ import { FrameDemand, renderContinuously } from './frame-demand';
 import type { DebugProjector } from './debug-canvas';
 import { drawVegetation } from './layers/vegetation';
 import type { placeTrees } from './vegetation';
-import { placeDetailsParts, type placeStreet } from './street';
+import { placeDetailsSteps, type placeStreet } from './street';
 import { drawStreet } from './layers/street';
 import { drawContext } from './layers/context';
 import { drawLandforms } from './layers/landforms';
@@ -61,7 +62,9 @@ import { trainTimetable, type TrainPose } from '../network/trains';
 import { plannedTrains } from '../network/trams';
 import { railGeometry, pickRail } from './rail-geometry';
 import { drawLots } from './layers/stalls';
-import { walkGeometry } from './walk-geometry';
+import { forgetWalkGeometry, walkGeometry, walkGeometrySteps } from './walk-geometry';
+import { advance } from '../render3d/steps';
+import { walkStatesOn } from './walk-states';
 import { SIDE_BY_SIDE_EDGE_M, sideBySideEdges } from './side-by-side';
 import { drawWalk } from './layers/walk';
 import { drawHillshade } from './layers/hillshade';
@@ -112,6 +115,42 @@ import type {
   WalkerSnapshot,
 } from './types';
 import { defaultLayers, type LayerVisibility } from './types';
+import { slimGraphics } from './slim-graphics';
+import { rasterStamp as stampOf, rasterStep, TerrainRaster, tiledLayersOf } from './terrain-raster';
+import { drawnSize, TiledGraphics, type ViewBox } from './tiled-graphics';
+
+/** TASK-523: maps larger than this build their tiled layers near the view only. */
+const STREAM_TILES_M = 3000;
+/** TASK-523: the time a frame spends building tiles, at most (one tile a layer at least). */
+const TILE_BUDGET_MS = 8;
+/** TASK-523: the milliseconds a frame a moved walk detail's drawing is worked out. */
+const WALK_MOVE_MS = 6;
+/** TASK-523: streamed tiles join the stage at most this often (the first at once); see
+ * `TiledGraphics.update`. */
+const TILE_ATTACH_MS = 250;
+/** TASK-523: the zooms (pixels a metre) below which a streamed map draws, builds and tessellates
+ * none of a layer whose parts are under a pixel across there: the place connectors' dots (1.4 m),
+ * and the sidewalk and footway paving (about 2.5 m). Smaller maps draw them at every zoom. */
+const CONNECTOR_ZOOM = 0.7,
+  PAVING_ZOOM = 0.4;
+/** TASK-523: the screen pixels a metre (device pixels) up to which a streamed map's terrain draws
+ * from rasters (`TerrainRaster`), at the power of two at or above the zoom's: on the Lübeck
+ * region's 2 km cells at most 500 texture pixels a side. */
+const RASTER_MAX_DEVICE_ZOOM = 0.25;
+/** TASK-523: the GPU bytes the terrain rasters hold at most (all grades): past it, detail cells
+ * away from the view go, the longest unseen first, and the cells beyond the view are not
+ * prefetched. The view's own cells are always drawn. */
+const RASTER_BUDGET_BYTES = 96e6;
+/** TASK-523: how long the zoom rests before the rasters' detail is drawn at its step (a wheel
+ * gesture's steps come up to some 1.5 s apart). */
+const RASTER_SETTLE_MS = 2000;
+const everywhere: ViewBox = { minX: -Infinity, minY: -Infinity, maxX: Infinity, maxY: Infinity };
+const grown = (box: ViewBox, by: number): ViewBox => ({
+  minX: box.minX - by,
+  minY: box.minY - by,
+  maxX: box.maxX + by,
+  maxY: box.maxY + by,
+});
 
 export function orderedLayers(layers: readonly number[]): number[] {
   return [...new Set([0, ...layers])].sort((a, b) => a - b);
@@ -140,30 +179,30 @@ export function pickThroughNode(
 export function createGrade(layer: number) {
   const group = new Container();
   const terrain = new Container();
-  const surfaces = new Graphics();
-  const rail = new Graphics();
-  const railDetail = new Graphics();
+  const surfaces = new TiledGraphics();
+  const rail = new TiledGraphics();
+  const railDetail = new TiledGraphics();
   const trains = new Graphics();
-  const tram = new Graphics();
-  const sidewalks = new Graphics();
-  const footways = new Graphics();
-  const markings = new Graphics();
-  const nodes = new Graphics();
-  const guides = new Graphics();
-  const arrows = new Graphics();
-  const crossings = new Graphics();
+  const tram = new TiledGraphics();
+  const sidewalks = new TiledGraphics();
+  const footways = new TiledGraphics();
+  const markings = new TiledGraphics();
+  const nodes = new TiledGraphics();
+  const guides = new TiledGraphics();
+  const arrows = new TiledGraphics();
+  const crossings = new TiledGraphics();
   const places = new Graphics();
   // TASK-167: place tints sit under the road surfaces at every zoom; outlines of lots and point
   // markers stay in `places` above.
-  const placeFills = new Graphics();
-  const connectors = new Graphics();
+  const placeFills = new TiledGraphics();
+  const connectors = new TiledGraphics();
   const signals = new Container();
   signals.isRenderGroup = true;
   const vehicles = createVehicleLayer();
   const walkers = createWalkerLayer();
   const parkedCars = createVehicleLayer();
-  const bands = new Graphics();
-  const slotTicks = new Graphics();
+  const bands = new TiledGraphics();
+  const slotTicks = new TiledGraphics();
   terrain.addChild(
     placeFills,
     rail,
@@ -520,7 +559,16 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let updatePlaces: ((zoom: number) => void) | undefined;
   let redrawPlaces = () => {};
   let redrawWalk = () => {};
+  /** TASK-523: draws the walk of a moved walk detail (`withWalkDetail`). */
+  let moveWalkDetail: (next: CompiledCity) => void = () => {};
+  /** TASK-523: a moved walk detail's drawing, worked out a few milliseconds a frame (the old one
+   * stays up meanwhile); it ends in the step that puts the new one up, in one frame. */
+  let walkMove: Generator<unknown, () => void, unknown> | undefined;
+  let drawnWalk: CompiledCity['walk'] | undefined;
+  /** A walk detail moved while the map was hidden (3D shown): drawn when it is shown again. */
+  let hiddenWalkMove: CompiledCity | undefined;
   let pendingDetails: (() => Generator) | undefined;
+  /** TASK-529: the details (trees, street furniture, the walk) drawn in parts. */
   function* buildDetails() {
     const details = pendingDetails;
     pendingDetails = undefined;
@@ -547,6 +595,219 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
 
   let redrawTerrain = () => {};
 
+  // TASK-523: the map's tiled layers. A map larger than STREAM_TILES_M builds only the tiles near
+  // the view, a few milliseconds' worth a frame, and destroys those far from it; a smaller one
+  // builds them all at its first frame.
+  let tiledLayers: TiledGraphics[] = [];
+  let streamTiles = false;
+  let tilesWaiting = false;
+  let firstTiled = 0;
+  let tilesAttachedAt = -Infinity;
+  /** TASK-523: by grade, its terrain's overview rasters (streamed maps only). */
+  const rasters = new Map<ReturnType<typeof createGrade>, TerrainRaster>();
+  /** TASK-523: the rasters' resolutions for this frame. `resolution` is the zoom's quarter-octave
+   * step (0 past the raster zooms: the rasters hide at once, the vector tiles take over), counted
+   * from the first zoom the rasters were wanted at (the fitted view's: `rasterStep`), the base's
+   * resolution. `detail` is the zoom itself once it has rested RASTER_SETTLE_MS, drawn for the
+   * cells in view texel for pixel (coordinator, 15 Dec: only 1:1 is as sharp as the vector map); a
+   * zoom gesture draws nothing for the zooms it passes through, and shows the cells drawn already. */
+  let rasterZoom = NaN;
+  let rasterZoomAt = -Infinity;
+  let settledZoom = 0;
+  let rasterAnchor = 0;
+  function rasterResolution(now: number): {
+    resolution: number;
+    detail: number;
+    rested: boolean;
+  } {
+    const device = camera.zoom * window.devicePixelRatio;
+    const inRange = device > 0 && device <= RASTER_MAX_DEVICE_ZOOM;
+    if (inRange && !rasterAnchor) rasterAnchor = device;
+    const resolution = inRange ? rasterStep(device, rasterAnchor) : 0;
+    if (camera.zoom !== rasterZoom) {
+      rasterZoom = camera.zoom;
+      rasterZoomAt = now;
+    }
+    const rested = now - rasterZoomAt >= RASTER_SETTLE_MS;
+    if (!resolution) settledZoom = 0;
+    else if (rested) settledZoom = device;
+    return { resolution, detail: settledZoom, rested };
+  }
+  /** The visual inputs of the rasters beyond the terrain's drawing: the map's palette (its
+   * theme) and the screen's pixel ratio. The night tint is the map's, applied over the rasters
+   * as over the tiles, so a raster holds none. */
+  let paletteStamp = 0;
+  const rasterStamp = () => stampOf(paletteStamp, window.devicePixelRatio);
+  /** Test builds: whether rasters were being drawn at the last frame (a burst's end is logged). */
+  let wasRastering = false;
+  /** Every tiled layer of the map, those of a terrain waiting off the stage behind its raster
+   * (`TerrainRaster.show`) too. */
+  const mapTiled = () => tiledLayersOf(map, rasters.values());
+  /** The overview's resolution: the lowest step the rasters were asked for (the fitted view's).
+   * Every cell is kept at it through the zooms above. */
+  let floorResolution = Infinity;
+  function dropRasters() {
+    for (const raster of rasters.values()) raster.destroy();
+    rasters.clear();
+    floorResolution = Infinity;
+    rasterAnchor = 0;
+  }
+  function updateTiledLayers(): boolean {
+    let near: ViewBox | null = null;
+    let keep: ViewBox | null = null;
+    let view: ViewBox | null = null;
+    if (streamTiles) {
+      const a = camera.screenToWorld({ x: 0, y: 0 }),
+        b = camera.screenToWorld({ x: app.screen.width, y: app.screen.height });
+      view = {
+        minX: Math.min(a.x, b.x),
+        minY: Math.min(a.y, b.y),
+        maxX: Math.max(a.x, b.x),
+        maxY: Math.max(a.y, b.y),
+      };
+      const side = Math.max(view.maxX - view.minX, view.maxY - view.minY);
+      near = grown(view, side * 0.25);
+      keep = grown(view, side);
+    }
+    const start = performance.now();
+    let changed = false;
+    // A streamed map's terrain at overview zoom: its rasters, built a few cells a frame, stand in
+    // for its tiles, which are left to them.
+    const rastered = new Set<TiledGraphics>();
+    let rastering = false;
+    const { resolution, detail, rested } =
+      streamTiles && near ? rasterResolution(start) : { resolution: 0, detail: 0, rested: true };
+    // The base follows a zoom out past it once the zoom rests (the first at once: the overview).
+    if (resolution && (rested || floorResolution === Infinity))
+      floorResolution = Math.min(floorResolution, resolution);
+    const base = Math.min(floorResolution, resolution || Infinity);
+    for (const grade of visibleGrades) {
+      let raster = rasters.get(grade);
+      if (!resolution) {
+        if (raster?.active) {
+          raster.hide();
+          changed = true;
+        }
+        continue;
+      }
+      if (!raster) rasters.set(grade, (raster = new TerrainRaster(grade.terrain)));
+      if (!raster.active) {
+        raster.show();
+        changed = true;
+      }
+      const spent = performance.now() - start;
+      // The textures stay within RASTER_BUDGET_BYTES, all grades' together.
+      let others = 0;
+      for (const other of rasters.values()) if (other !== raster) others += other.bytes;
+      const step = raster.step(
+        app.renderer,
+        {
+          view: view!,
+          near: near!,
+          base: floorResolution,
+          detail: Math.max(detail, floorResolution),
+          drawDetail: rested,
+          budgetBytes: RASTER_BUDGET_BYTES - others,
+          device: camera.zoom * window.devicePixelRatio,
+        },
+        Math.max(0, TILE_BUDGET_MS - spent),
+        rasterStamp(),
+      );
+      if (step.changed) changed = true;
+      if (step.pending) rastering = true;
+      for (const layer of raster.layers) rastered.add(layer);
+    }
+    // A zoom above the base still resting keeps frames coming, so its detail is drawn once it
+    // has rested.
+    if (resolution && !rested && camera.zoom * window.devicePixelRatio > base) rastering = true;
+    if (import.meta.env.MODE === 'test' && wasRastering !== rastering) {
+      wasRastering = rastering;
+      const all = [...rasters.values()];
+      const sum = (key: keyof TerrainRaster['stats']) =>
+        all.reduce((n, raster) => n + raster.stats[key], 0);
+      const checks = sum('checks');
+      console.debug(
+        '[raster]',
+        rastering ? 'drawing' : 'drawn',
+        JSON.stringify({
+          cells: sum('drawn'),
+          base: sum('drawnBase'),
+          detail: sum('drawnDetail'),
+          stale: sum('stale'),
+          staleCells: sum('staleCells'),
+          shed: sum('shed'),
+          mb: Math.round(all.reduce((n, raster) => n + raster.bytes, 0) / 1e6),
+          resolution,
+          detailStep: detail,
+          checks,
+          checkMs: checks ? +(sum('checkMs') / checks).toFixed(2) : 0,
+          checkMaxMs: +Math.max(0, ...all.map((raster) => raster.stats.checkMaxMs)).toFixed(2),
+        }),
+      );
+    }
+    // Round the layers, so no layer waits behind another's tiles every frame.
+    firstTiled = (firstTiled + 1) % Math.max(1, tiledLayers.length);
+    for (let i = 0; i < tiledLayers.length; i++) {
+      const layer = tiledLayers[(firstTiled + i) % tiledLayers.length]!;
+      if (rastered.has(layer)) continue;
+      const spent = performance.now() - start;
+      const building = !streamTiles || spent < TILE_BUDGET_MS;
+      // Not streaming, every tile stays: a null `keep` would release them all each frame.
+      if (
+        layer.update(
+          building ? (near ?? everywhere) : null,
+          keep ?? everywhere,
+          TILE_BUDGET_MS - spent,
+          !streamTiles,
+        )
+      )
+        changed = true;
+    }
+    const building =
+      rastering ||
+      (streamTiles &&
+        tiledLayers.some((layer) => !rastered.has(layer) && layer.pendingNear(near!)));
+    // Streamed tiles join in batches: the first after a pause at once (the view's center, built
+    // first), then every TILE_ATTACH_MS, and the last when none is left to build.
+    if (streamTiles && (!building || start - tilesAttachedAt >= TILE_ATTACH_MS)) {
+      let attached = false;
+      for (const layer of tiledLayers) if (layer.attach()) attached = true;
+      if (attached) {
+        changed = true;
+        tilesAttachedAt = start;
+      }
+    }
+    tilesWaiting = building || tiledLayers.some((layer) => layer.waiting);
+    if (changed)
+      for (const grade of visibleGrades)
+        if (grade.cacheResolution) grade.terrain.updateCacheTexture();
+    if (import.meta.env.MODE === 'test') {
+      const counts = tiledLayers.map((layer) => layer.counts);
+      canvas.dataset.tiles = JSON.stringify({
+        tiles: counts.reduce((n, c) => n + c.tiles, 0),
+        built: counts.reduce((n, c) => n + c.built, 0),
+        recordedMB: Math.round(tiledLayers.reduce((n, layer) => n + layer.recordedBytes, 0) / 1e6),
+        rasterMB: Math.round([...rasters.values()].reduce((n, r) => n + r.bytes, 0) / 1e6),
+        rasterDrawn: [...rasters.values()].reduce((n, r) => n + r.stats.drawn, 0),
+        rastered: resolution,
+        waiting: tilesWaiting,
+      });
+    }
+    return changed;
+  }
+
+  /** Whether a streamed map's layer of parts drawn at `zoom` and above is under a pixel here. */
+  const subPixel = (zoom: number) => streamTiles && camera.zoom < zoom;
+  function showPaving(grade: (typeof visibleGrades)[number]) {
+    const paving = !subPixel(PAVING_ZOOM);
+    const sidewalks = layerVisibility.sidewalks && paving,
+      footways = layerVisibility.footways && paving;
+    if (grade.sidewalks.visible !== sidewalks || grade.footways.visible !== footways) {
+      grade.sidewalks.visible = sidewalks;
+      grade.footways.visible = footways;
+      grade.terrain.updateCacheTexture();
+    }
+  }
   function updateTerrainCache() {
     for (const grade of visibleGrades) grade.slotTicks.alpha = Math.min(1, camera.zoom / 1.5);
     if (lots) lots.stalls.alpha = Math.min(1, camera.zoom / 1.5);
@@ -569,6 +830,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         updateZoomFade(graphics, camera.zoom);
       for (const child of grade.signals.children)
         if (child instanceof Graphics) updateZoomFade(child, camera.zoom);
+      showPaving(grade);
+      grade.connectors.visible = layerVisibility.connectors && !subPixel(CONNECTOR_ZOOM);
       grade.markings.visible = !overview && layerVisibility.markings;
       grade.guides.visible = !overview && layerVisibility.markings;
       grade.arrows.visible = !overview && layerVisibility.markings;
@@ -577,7 +840,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         airsidePaint.visible = layerVisibility.markings;
         grade.terrain.updateCacheTexture();
       }
-      const next = overview && grade.terrainSize * resolution <= 2048 ? resolution : 0;
+      const next =
+        !streamTiles && overview && grade.terrainSize * resolution <= 2048 ? resolution : 0;
       if (next === grade.cacheResolution) continue;
       grade.terrain.cacheAsTexture(false);
       if (next) grade.terrain.cacheAsTexture({ resolution: next, antialias: true });
@@ -668,16 +932,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         ? (city?.lots?.reduce((s, lot) => s + lot.stallCount, 0) ?? 0)
         : 0,
     );
-    for (const grade of visibleGrades) {
-      if (
-        grade.sidewalks.visible !== layerVisibility.sidewalks ||
-        grade.footways.visible !== layerVisibility.footways
-      ) {
-        grade.sidewalks.visible = layerVisibility.sidewalks;
-        grade.footways.visible = layerVisibility.footways;
-        grade.terrain.updateCacheTexture();
-      }
-    }
+    for (const grade of visibleGrades) showPaving(grade);
     canvas.dataset.sidewalks = String(layerVisibility.sidewalks);
     canvas.dataset.railTracks = String(layerVisibility.rail ? (city?.rail?.tracks.length ?? 0) : 0);
     selectionOverlay.visible =
@@ -692,8 +947,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (hillshade && hillshade.visible !== layerVisibility.terrain) {
       hillshade.visible = layerVisibility.terrain;
       const grade = visibleGrades[0]!;
-      const bounds = grade.terrain.getLocalBounds();
-      grade.terrainSize = Math.max(bounds.width, bounds.height);
+      grade.terrainSize = drawnSize(grade.terrain);
       updateTerrainCache();
       grade.terrain.updateCacheTexture();
     }
@@ -717,8 +971,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     if (surroundings && surroundings.walls.visible !== layerVisibility.context) {
       surroundings.setVisible(layerVisibility.context);
       const grade = visibleGrades[0]!;
-      const bounds = grade.terrain.getLocalBounds();
-      grade.terrainSize = Math.max(bounds.width, bounds.height);
+      grade.terrainSize = drawnSize(grade.terrain);
       updateTerrainCache();
       grade.terrain.updateCacheTexture();
     }
@@ -762,7 +1015,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         grade.terrain.updateCacheTexture();
       }
       grade.places.visible = layerVisibility.places;
-      grade.connectors.visible = layerVisibility.connectors;
+      grade.connectors.visible = layerVisibility.connectors && !subPixel(CONNECTOR_ZOOM);
       grade.signals.visible = layerVisibility.signals;
     }
     const tint = surroundings?.aerodromeTint;
@@ -805,6 +1058,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         app.destroy(false, { children: true });
         return;
       }
+      slimGraphics(app.renderer);
       resizeObserver = new ResizeObserver(() => {
         app.renderer.resize(Math.max(1, canvas.clientWidth), Math.max(1, canvas.clientHeight));
         vehicleViewMoved = true;
@@ -835,6 +1089,15 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           if (app.stage.renderGroup) settleHidden(app.stage.renderGroup);
           return;
         }
+        if (walkMove) {
+          const done = advance(walkMove, WALK_MOVE_MS);
+          if (done) {
+            walkMove = undefined;
+            done.value();
+          }
+        }
+        if (tiledLayers.length && (demand.pending || tilesWaiting) && updateTiledLayers())
+          invalidate();
         if (tilesEnabled && tiles && (demand.pending || tiles.needsUpdate)) {
           const { width, height } = app.screen;
           if (tiles.update(camera, width, height, deltaMS)) invalidate();
@@ -962,8 +1225,17 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       };
     },
     setActive(next) {
+      // TASK-523: while the 3D view shows a large map, its built 2D tiles go (Pixi's and the GPU's
+      // copies, gigabytes on the full region); they are built again from their records, near the
+      // view first, when the map shows again.
+      if (!next && active && streamTiles) for (const layer of tiledLayers) layer.update(null, null);
       active = next;
       if (import.meta.env.MODE === 'test') canvas.dataset.active = String(active);
+      if (active && hiddenWalkMove) {
+        const moved = hiddenWalkMove;
+        hiddenWalkMove = undefined;
+        moveWalkDetail(moved);
+      }
       if (active && parkingStale) redrawParking();
       if (active) invalidate();
     },
@@ -971,12 +1243,28 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       for (const part of this.buildCity(compiled, source, deferDetails)) void part;
     },
     *buildCity(compiled, source, deferDetails = false) {
+      // TASK-523: the same city with its walk detail moved draws its walk again, and only that.
+      if (
+        city?.version === compiled.version &&
+        sourceGeometry === source &&
+        compiled.detail &&
+        drawnWalk !== compiled.walk
+      ) {
+        drawnWalk = compiled.walk;
+        // TASK-523: on top of the 3D view's own build, the hidden map's would double the peak.
+        if (active) moveWalkDetail(compiled);
+        else hiddenWalkMove = compiled;
+        return;
+      }
+      hiddenWalkMove = undefined;
+      walkMove = undefined;
       compiled = paintedCity(compiled);
       const markingTheme = markingThemes[cityMarkingTheme(source)];
       // Versions identify edits within a city. Different source cities can share a version.
       if (city?.version === compiled.version && sourceGeometry === source) return;
       invalidate();
       previewLoaded = undefined;
+      drawnWalk = compiled.walk;
       const rebuildStart = import.meta.env.MODE === 'test' ? performance.now() : 0;
       city = compiled;
       // The map's edge: its nodes' extent (aircraft beyond it are not drawn in 2D).
@@ -1036,6 +1324,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       gradeShadows = [];
       hillshade?.destroy({ texture: true, textureSource: true });
       hillshade = undefined;
+      dropRasters();
       for (const child of map.removeChildren()) child.destroy({ children: true, context: true });
       updateSignals = [];
 
@@ -1151,16 +1440,70 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       yield;
       walkerLayers = new Map(visibleGrades.map((grade) => [grade.layer, grade.walkers]));
       drawnWalkers = false;
-      let walkShapes: ReturnType<typeof walkGeometry> = [];
+      let walkDrawn = false;
+      // TASK-523: the painted city with the walk detail drawn, which moves with the camera.
+      let walkCity = compiled;
       redrawWalk = () => {
         for (const grade of visibleGrades) {
           grade.sidewalks.clear();
           grade.footways.clear();
         }
-        for (const shape of walkShapes) {
+        if (!walkDrawn) return;
+        for (const shape of walkGeometry(walkCity, source)) {
           const grade = grades.get(shape.layer)!;
           drawWalk(shape.sidewalk ? grade.sidewalks : grade.footways, shape, palette.walk);
         }
+        // TASK-523: a large map keeps its walk only as the tiles' record; a redraw (or the 3D
+        // view) works the shapes out again.
+        if (streamTiles) forgetWalkGeometry(walkCity);
+      };
+      const walkLights: Graphics[] = [];
+      const walkLightUpdates = new Set<(timeS: number, states?: SignalStates) => void>();
+      const drawWalkLights = () => {
+        const lit = walkCity.walk;
+        for (const node of walkCity.nodes)
+          if (node.signal) {
+            const light = drawWalkSignals(
+              walkCity,
+              node,
+              grades.get(nodeGrades[node.idx]!)!.signals,
+              walkLights,
+            );
+            // TASK-523: the states come for the session's walk (`drawnWalk`), which a moved
+            // detail changes a few frames before these lights do.
+            const update = (timeS: number, states?: SignalStates) =>
+              light(timeS, states && drawnWalk && walkStatesOn(drawnWalk, lit, states));
+            walkLightUpdates.add(update);
+            updateSignals.push(update);
+          }
+      };
+      moveWalkDetail = (next) => {
+        const moved = { ...compiled, walk: next.walk, nodes: next.nodes, detail: next.detail };
+        walkMove = (function* () {
+          // The moved walk's shapes, cached for the redraw below (`walkGeometry`), and the trees
+          // and street furniture round the moved detail, cached for `placeAndDraw`.
+          if (walkDrawn) yield* walkGeometrySteps(moved, source);
+          if (walkDrawn && source) yield* placeDetailsSteps(compiled, source, detailFocus(moved));
+          return () => putUpWalk(moved);
+        })();
+        invalidate();
+      };
+      const putUpWalk = (moved: CompiledCity) => {
+        walkCity = moved;
+        redrawWalk();
+        if (!walkDrawn) return;
+        // TASK-523: the trees and street furniture follow the detail.
+        const street = placeAndDraw(walkCity);
+        for (const layer of furniture) layer.container.destroy({ children: true });
+        furniture = drawStreet(street, roadGrades);
+        for (const layer of furniture) grades.get(layer.grade)!.group.addChild(layer.container);
+        applyVisibility();
+        for (const light of walkLights.splice(0)) light.destroy();
+        updateSignals = updateSignals.filter((update) => !walkLightUpdates.has(update));
+        walkLightUpdates.clear();
+        drawWalkLights();
+        for (const update of walkLightUpdates) update(0);
+        invalidate();
       };
       redrawWalk();
       for (const { group } of visibleGrades) map.addChild(group);
@@ -1194,6 +1537,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       base.group.addChildAt(heat.roads, base.group.getChildIndex(base.connectors));
       base.group.addChildAt(difference, base.group.getChildIndex(base.connectors));
       applyVisibility();
+      tiledLayers = mapTiled();
+      streamTiles =
+        !!mapBounds &&
+        Math.max(mapBounds.maxX - mapBounds.minX, mapBounds.maxY - mapBounds.minY) > STREAM_TILES_M;
       // TASK-389: place tints stop at a roundabout's ring and island.
       const discs = source ? roundaboutDiscs(source) : [];
       shapes = city.places.map(({ id, centroid }) => {
@@ -1261,6 +1608,11 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           drawRoadJoins(grade.surfaces, compiled, road, layerVisibility.roadClasses);
           drawCrossings(grade.crossings, compiled, road, sourceGeometry, markingTheme);
         }
+        // Junctions draw over every road, in whichever tile each lies.
+        for (const grade of visibleGrades) {
+          grade.surfaces.phase();
+          grade.nodes.phase();
+        }
         for (const node of compiled.nodes) {
           if (node.idx % 10 === 9) yield;
           const grade = grades.get(nodeGrades[node.idx]!)!;
@@ -1317,8 +1669,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       };
       redrawPlaces();
       for (const grade of visibleGrades) {
-        const bounds = grade.terrain.getLocalBounds();
-        grade.terrainSize = Math.max(bounds.width, bounds.height);
+        grade.terrainSize = drawnSize(grade.terrain);
       }
       updateTerrainCache();
       for (const update of updateSignals) update(0);
@@ -1387,8 +1738,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           }
         }
         for (const grade of visibleGrades) {
-          const bounds = grade.terrain.getLocalBounds();
-          grade.terrainSize = Math.max(bounds.width, bounds.height);
+          grade.terrainSize = drawnSize(grade.terrain);
         }
         updateTerrainCache();
         applyVisibility();
@@ -1398,11 +1748,13 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         performance.measure('cityflows:rebuild', { start: rebuildStart, end: performance.now() });
         performance.clearMeasures('cityflows:rebuild');
       }
-      const details = function* () {
-        if (destroyed || city !== compiled) return;
+      /** Places trees and street furniture (in the detail area of a place compiled by detail) and
+       * draws the trees and lamp light; the furniture is drawn by the caller. In parts (TASK-529);
+       * `placeAndDraw` at once. */
+      const placeAndDrawSteps = function* (focusOf: CompiledCity) {
         const context = source ?? { nodes: {}, places: {} };
         const placementStart = performance.now();
-        const details = yield* placeDetailsParts(compiled, context);
+        const details = yield* placeDetailsSteps(compiled, context, detailFocus(focusOf));
         const placed = details.trees;
         treeCounts = placed.counts;
         canvas.dataset.treePlacementMs = String(performance.now() - placementStart);
@@ -1432,9 +1784,23 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         terrain.addChildAt(fresh.container, terrain.getChildIndex(vegetation!.container));
         vegetation!.container.destroy({ children: true });
         vegetation = fresh;
+        tiledLayers = mapTiled();
         canvas.dataset.vegetationRebuildMs = String(performance.now() - vegetationStart);
+        return street;
+      };
+      const placeAndDraw = (focusOf: CompiledCity) => {
+        const steps = placeAndDrawSteps(focusOf);
+        for (;;) {
+          const step = steps.next();
+          if (step.done) return step.value;
+        }
+      };
+      const details = function* () {
+        if (destroyed || city !== compiled) return;
+        const context = source ?? { nodes: {}, places: {} };
+        const street = yield* placeAndDrawSteps(compiled);
+        walkDrawn = true;
         yield;
-        walkShapes = walkGeometry(compiled, source);
         redrawWalk();
         yield;
         // Guide lines do not depend on road-class tones; like the markings, they are hidden at
@@ -1458,11 +1824,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
         }
         updateStations();
         yield;
-        for (const node of compiled.nodes)
-          if (node.signal)
-            updateSignals.push(
-              drawWalkSignals(compiled, node, grades.get(nodeGrades[node.idx]!)!.signals),
-            );
+        drawWalkLights();
         for (const node of compiled.nodes)
           drawJunctionMarkings(
             grades.get(nodeGrades[node.idx]!)!.guides,
@@ -1699,6 +2061,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
     setMapPalette(next) {
       if (next === palette) return;
       palette = next;
+      paletteStamp++;
       invalidate();
       canvas.dataset.mapPalette = palette === mapPalettes.dark ? 'dark' : 'light';
       labels.setColours(palette.label);
@@ -1714,6 +2077,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       surroundings = context;
       redrawPower();
       placeLandforms(contextFeatures);
+      tiledLayers = mapTiled();
       const fresh = drawLots(city!, sourceGeometry, palette.context.parking);
       fresh.stalls.visible = lots.stalls.visible;
       terrain.addChildAt(fresh.container, terrain.getChildIndex(lots.container));

@@ -36,7 +36,8 @@ const before = {
     // TASK-165: exit storage beyond the exit crosswalk costs 0.06 s per trip on the town.
     // TASK-204: changes off the planned lane that prepare for a later turn add 0.008 s per trip.
     // TASK-540: a car granted in a step drives on in it, walk calls hold, red past the line clears,
-    // and improved IDM's free-road term: 0.56 s less per trip.
+    // and improved IDM's free-road term: 0.56 s less per trip. TASK-523's anticipation (on by
+    // default) changes nothing here once TASK-540's same-step grant is in.
     completed: 207,
     meanTravelTimeS: 137.80338164251222,
     meanDelayS: 44.7831311134464,

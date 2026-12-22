@@ -29,7 +29,7 @@ import { Tour } from './onboarding';
 import { MapCorners } from './run-bar';
 import { SidePanel } from './side-panel';
 import { ToolOptions } from './tool-options';
-import { useAppStore } from './store';
+import { focusTrace, useAppStore } from './store';
 import { TopBar } from './top-bar';
 import { useVisual } from './lighting-store';
 import { NodeTopologyActions } from './tools/topology-actions';
@@ -201,16 +201,37 @@ function AppContent() {
     if (window.cityflows) {
       window.cityflows.city = () => useAppStore.getState().session!.project.city;
       window.cityflows.commit = (command) => useAppStore.getState().commit(command);
-      window.cityflows.snapshot = () => useAppStore.getState().session!.engine.snapshot();
+      window.cityflows.snapshot = (debug, view) =>
+        useAppStore.getState().session!.engine.snapshot(debug, view);
       window.cityflows.inspectWalker = (id) =>
         useAppStore.getState().session!.engine.inspectWalker(id);
       window.cityflows.inspectPerson = (id) =>
         useAppStore.getState().session!.engine.inspectPerson(id);
       window.cityflows.setVisual = (next) => useVisual.getState().setVisual(next);
+      window.cityflows.focusTrace = () => focusTrace.slice();
       window.cityflows.setWalkers = async (walkers) => {
         const { setTestWalkers, control } = useAppStore.getState();
         await setTestWalkers(walkers);
         await control('restart');
+      };
+      window.cityflows.setSimParams = async (change) => {
+        // A store that is busy drops the change (`perform`): wait till it is free, each time.
+        const free = async () => {
+          while (useAppStore.getState().busy) await new Promise((done) => setTimeout(done, 50));
+        };
+        const busyAtCall = useAppStore.getState().busy;
+        await free();
+        await useAppStore.getState().setSimParams(change);
+        await free();
+        await useAppStore.getState().control('restart');
+        const { session, run } = useAppStore.getState();
+        const simParams = session!.project.scenarios[0]!.simParams;
+        const missed = Object.entries(change).filter(
+          ([key, value]) => simParams[key as keyof typeof simParams] !== value,
+        );
+        if (missed.length || run!.stale)
+          throw new Error(`Simulation parameters not applied: ${JSON.stringify(missed)}`);
+        return { busyAtCall, simParams, stale: run!.stale };
       };
     }
   }, []);

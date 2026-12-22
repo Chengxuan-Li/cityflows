@@ -31,7 +31,16 @@ import {
   type CrossedEnd,
 } from './crossings';
 import { junctionCorners } from './junctions';
-import { bucketKey, curbJoin, walkComponents, walkRoots, uncoveredCurb } from './walk-joins';
+import {
+  bucketKey,
+  curbJoin,
+  sourceWalkLinks,
+  sourceWalkNodes,
+  walkComponents,
+  walkRootsSteps,
+  uncoveredCurb,
+} from './walk-joins';
+import { detailTest, type DetailArea } from './detail';
 import type { CompiledCity, CRoad } from './types';
 import type { PackedLines } from './walk-lines';
 import { stripsOn } from './strips';
@@ -248,7 +257,26 @@ function prepareNearest(line: Vec2[]): (p: Vec2, out?: Nearest) => Nearest {
 }
 
 /** Derived after the vehicle compile; never mutates City or vehicle geometry. */
-export function compileWalk(source: City, city: CompiledCity): WalkGraph {
+export function compileWalk(source: City, city: CompiledCity, detail?: DetailArea): WalkGraph {
+  const steps = compileWalkSteps(source, city, detail);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** TASK-523: `compileWalk` a piece at a time: each `next()` does a road, a node, a shape's access
+ * or one of the passes between, so a moved walk detail compiles across frames (the page's
+ * withWalkDetail took 8 s in one task on Lübeck's region). Run to the end, the same graph. */
+export function* compileWalkSteps(
+  source: City,
+  city: CompiledCity,
+  detail?: DetailArea,
+): Generator<string, WalkGraph, void> {
+  // TASK-523: with a detail area, only the walk on its cells (roads by their middle, junctions,
+  // mapped links by their middle, anchors by their first point).
+  const keep = detail ? detailTest(detail) : () => true;
+  const middle = (line: readonly Vec2[]) => line[line.length >> 1]!;
   const raw: Raw[] = [];
   const sidewalks = new Map<string, Raw[]>();
   const joins: { a: Raw; b: Raw; link: Omit<Raw, 'cuts'> }[] = [];
@@ -337,6 +365,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     }
     return prepared;
   };
+  yield 'road tree';
   const roadTree = spatial(city.roads.map((r) => r.reference));
   // TASK-523: a loop over the hits, not a closure each call (a walk-detail move asks millions).
   // Its hits go to one array (`searchInto`); the answer does not depend on their order.
@@ -376,9 +405,9 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     return true;
   };
 
-  const mappedLinks = Object.values(source.walk?.links ?? {})
-    .filter((l) => polylineLength(l.line) >= 0.01)
-    .sort((a, b) => a.id.localeCompare(b.id));
+  yield 'mapped tree';
+  const mappedLinks = sourceWalkLinks(source).filter((l) => keep(middle(l.line)));
+  yield 'mapped tree';
   const mappedTree = spatial(mappedLinks.map((l) => l.line));
   const mappedIncident = new Map<string, typeof mappedLinks>();
   for (const link of mappedLinks) {
@@ -389,6 +418,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       mappedIncident.set(id, list);
     }
   }
+  yield 'groups';
   const mappedRaw = new Map<string, Raw>();
   const groups = new Map<string, CRoad[]>();
   for (const r of city.roads) {
@@ -399,6 +429,8 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
   }
   for (const r of city.roads)
     for (const side of SIDES) {
+      yield 'sidewalks';
+      if (!keep(middle(r.reference))) continue;
       const original = source.roads[r.id]!,
         tag = original.sidewalk?.[side];
       if (
@@ -518,6 +550,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       sidewalks.set(`${r.idx}:${side}`, parts);
     }
   for (const link of mappedLinks) {
+    yield 'mapped links';
     const layer = link.layer ?? source.walk!.nodes[link.from]!.layer;
     let crossing: CWalkLink['crossing'];
     if (link.kind === 'crossing') {
@@ -609,6 +642,8 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     (link.side !== undefined &&
       source.roads[city.roads[link.road!]!.id]!.sidewalk?.[link.side] === 'separate');
   for (const node of city.nodes) {
+    yield 'junctions';
+    if (!keep(node.pos)) continue;
     const joined = new Set<string>();
     const ends = incident[node.idx]!.flatMap((r) =>
       SIDES.flatMap((side) => {
@@ -794,7 +829,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       else add(link);
     }
   }
-  if (!raw.length) return materializeWalk(source, raw).graph;
+  if (!raw.length) return (yield* materializeWalkSteps(source, raw)).graph;
 
   // Segment boxes keep local joins cheap even for long, curved OSM ways.
   const segments = raw.flatMap((link, r) => {
@@ -802,7 +837,10 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     return link.line.slice(1).map((b, i) => ({ r, a: link.line[i]!, b, start: lengths[i]! }));
   });
   const tree = spatial(segments.map((s) => [s.a, s.b]));
-  for (const [i, s] of segments.entries())
+  // TASK-523: a step every 32 segments, or 4096 segment pairs (a long way's box holds many).
+  let pairs = 0;
+  for (const [i, s] of segments.entries()) {
+    if ((i & 31) === 0) yield 'cuts';
     for (const j of tree
       .search(
         Math.min(s.a.x, s.b.x),
@@ -812,6 +850,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       )
       .sort((a, b) => a - b)) {
       if (j <= i) continue;
+      if ((++pairs & 4095) === 0) yield 'cuts';
       const t = segments[j]!,
         a = raw[s.r]!,
         b = raw[t.r]!;
@@ -823,10 +862,14 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
         b.cuts.push(t.start + distance(t.a, hit));
       }
     }
+  }
+  yield 'cuts';
   const pathTree = spatial(raw.map((l) => l.line)),
     baseCount = raw.length;
-  const { root, unite } = walkRoots(source, raw);
-  const originalRoots = walkRoots(
+  yield 'roots';
+  const { root, unite } = yield* walkRootsSteps(source, raw);
+  yield 'roots';
+  const originalRoots = yield* walkRootsSteps(
     source,
     raw.filter((l) => !l.infill),
   );
@@ -841,6 +884,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
   for (const generated of [false, true]) {
     if (generated) {
       for (const { a, b, link } of repairs) {
+        yield 'repairs';
         if (connected(a, b)) continue;
         on(a, link.line[0]!);
         on(b, link.line.at(-1)!);
@@ -850,6 +894,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       for (const { a, b, link } of joins.sort(
         (a, b) => polylineLength(a.link.line) - polylineLength(b.link.line),
       )) {
+        yield 'curb joins';
         if (connected(a, b)) continue;
         const line = curbJoin(
           city.nodes[link.node!]!.outline,
@@ -865,6 +910,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       }
     }
     for (let i = 0; i < baseCount; i++) {
+      yield 'joins';
       const link = raw[i]!;
       if (link.generated !== generated || (generated && link.kind !== 'sidewalk')) continue;
       const handoff =
@@ -931,13 +977,19 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
   // Prefer the connected public network for access, as the importer already does for car
   // connectors. Retain isolated mapped paths, but do not strand a door on a courtyard stub
   // when a reachable path is also within the short access radius.
-  const preliminary = materializeWalk(source, raw).graph;
+  yield 'preliminary';
+  const preliminary = (yield* materializeWalkSteps(source, raw)).graph;
+  yield 'components';
   const { labels, core } = walkComponents(preliminary);
+  yield 'infill';
   const rawId = (id: string) => id.slice(0, id.lastIndexOf('/'));
   const infillIds = new Set(raw.filter((l) => l.infill).map((l) => l.id));
   const infill = preliminary.links.map((l) => infillIds.has(rawId(l.id)));
+  yield 'infill';
   const baseComponents = walkComponents(preliminary, (l) => !infill[l.idx]);
+  yield 'infill';
   const infillComponents = walkComponents(preliminary, (l) => infill[l.idx]!);
+  yield 'infill';
   const baseNodes = preliminary.nodes.map((n) => n.links.some((i) => !infill[i]));
   const infillGroups = new Map<string, number>();
   const connections = new Map<number, Set<number>>();
@@ -986,6 +1038,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     // of a raised sidewalk on another level and mask the parking lot's pedestrian entrance.
     const checkEndpointLayer = type === 'connectors' && Boolean(source.airport?.jetBridges?.length);
     const points = shape.kind === 'point' ? [shape.pos] : [...shape.ring, shape.ring[0]!];
+    if (!keep(points[0]!)) return;
     const nearShape = shape.kind === 'polygon' ? prepareNearest(points) : undefined;
     // TASK-523: the probes' and projections' results, written in place (`prepareNearest`).
     const probed: Nearest = { point: { x: 0, y: 0 }, along: 0, away: 0, direction: { x: 1, y: 0 } };
@@ -1139,7 +1192,9 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       if (doors) doors.push(n);
       else entrances.set(n.entrance.placeId, [n]);
     }
+  yield 'places';
   for (const p of Object.values(source.places).sort((a, b) => a.id.localeCompare(b.id))) {
+    yield 'places';
     const road =
       p.kind === 'gateway'
         ? city.roads[city.index.road.get(p.connectors[0]?.roadId ?? '')!]
@@ -1150,6 +1205,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     if (anchors.length === before) attach(p.id, 'places', p.shape, road ? layerOf(road) : 0);
   }
   for (const p of Object.values(source.parking ?? {}).sort((a, b) => a.id.localeCompare(b.id))) {
+    yield 'parking';
     if (p.shape) attach(p.id, 'parking', p.shape);
     else if (p.strip) {
       const road = city.roads[city.index.road.get(p.strip.roadId)!]!;
@@ -1197,6 +1253,7 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
     }
   }
   for (const c of city.connectors) {
+    yield 'connectors';
     if (c.parking !== undefined && city.parking[c.parking]!.kind !== 'garage') continue;
     const facility = c.parking === undefined ? undefined : city.parking[c.parking]!;
     const preferred =
@@ -1213,14 +1270,18 @@ export function compileWalk(source: City, city: CompiledCity): WalkGraph {
       owningCurb(preferred, r),
     );
   }
-  const { graph, nodeAt } = materializeWalk(
+  yield 'materialize';
+  const { graph, nodeAt } = yield* materializeWalkSteps(
     source,
     raw.filter((link) => {
       const group = infillGroups.get(link.id);
       return group === undefined || neededInfill.has(group);
     }),
+    detail && keep,
   );
+  yield 'crossing spans';
   addCrossingSpans(city, graph, layerOf);
+  yield 'anchors';
   for (const a of anchors) {
     const idx = nodeAt(a.pos, a.layer);
     if (a.type === 'connectors') graph.connectors.set(a.id, idx);
@@ -1521,7 +1582,9 @@ function addCrossingSpans(city: CompiledCity, graph: WalkGraph, layerOf: (r: CRo
   }
 }
 
-function materializeWalk(source: City, raw: Raw[]) {
+/** The walk graph of the raw links, cut at their cuts, a piece at a time (TASK-523:
+ * `compileWalkSteps`). */
+function* materializeWalkSteps(source: City, raw: Raw[], keep?: (p: Vec2) => boolean) {
   const graph = emptyWalkGraph();
   const buckets = new Map<number | string, number[]>();
   const nodeAt = (pos: Vec2, layer: number) => {
@@ -1539,14 +1602,20 @@ function materializeWalk(source: City, raw: Raw[]) {
     buckets.set(key, ids);
     return idx;
   };
-  for (const n of Object.values(source.walk?.nodes ?? {}).sort((a, b) =>
-    a.id.localeCompare(b.id),
-  )) {
+  // TASK-523: with a detail area, the mapped nodes on it and those its links end at.
+  const ends = keep && new Set(raw.flatMap((link) => link.sourceEnds ?? []));
+  yield 'mapped nodes';
+  // In id order (`sourceWalkNodes`: sorted once a source).
+  const mapped = sourceWalkNodes(source).filter((n) => !keep || keep(n.pos) || ends!.has(n.id));
+  yield 'mapped nodes';
+  for (const [i, n] of mapped.entries()) {
+    if ((i & 1023) === 0) yield 'mapped nodes';
     const idx = nodeAt(n.pos, n.layer);
     graph.sourceNodes.set(n.id, idx);
     graph.nodes[idx]!.sourceIds.push(n.id);
   }
-  for (const link of raw) {
+  for (const [i, link] of raw.entries()) {
+    if ((i & 127) === 0) yield 'links';
     const length = polylineLength(link.line),
       cuts = link.cuts
         .sort((a, b) => a - b)

@@ -1,4 +1,4 @@
-import { compileRail } from './rail';
+import { compileRail, type RailGraph } from './rail';
 import { compileAirside } from './airside';
 import { compileTransit } from './transit';
 import {
@@ -8,7 +8,7 @@ import {
   pointInPolygon,
 } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { City, Place, RoadClass, SignalProgram } from '../schema';
+import type { City, Node, Place, Road, RoadClass, SignalProgram } from '../schema';
 import { vehicleClasses } from '../schema';
 import { populateConflicts } from './conflicts';
 import { validateCity, warnAboutConnectivity, warnAboutProvenance } from './diagnostics';
@@ -41,16 +41,19 @@ import { generateMovements, miniRoundaboutPaths, partPaths } from './movements';
 import { compileSignal, compileSignalWalk } from './signals';
 import { compileGroups, memberProgram } from './groups';
 import { buildLaneSpatial } from './spatial';
-import { compileWalk, emptyWalkGraph } from './walk';
+import type { DetailArea } from './detail';
+import { simplifyLine, simplifyStations, SIMPLIFY_M } from './simplify';
+import { compileWalk, compileWalkSteps, emptyWalkGraph, type WalkGraph } from './walk';
 import { populateStops } from './stops';
 import { compileBayDepartures, compileParking, compileVisibleParking } from './parking';
 import { forgetParkingEgress } from './parking-egress';
-import { forgetDrivenSegments } from './strips';
-import { generateStalls } from './stalls';
-import { compileLotPaths } from './lot-paths';
+import { forgetDrivenSegments, type StripLayout } from './strips';
+import { generateStalls, lotAisles } from './stalls';
+import { compileLotPaths, type GivenCirculation } from './lot-paths';
 import { assignPocketZones } from './zones';
 import type {
   CConnector,
+  CLot,
   CLane,
   CMovement,
   CNode,
@@ -113,19 +116,150 @@ export function centroid(shape: Place['shape']): Vec2 | null {
  * quarter of its import building walk graphs nobody read). */
 export const compileWithoutWalk = (city: City) => compile(city, () => {});
 
+export interface CompileOptions {
+  /** TASK-523: compile the pedestrian detail only on these cells (`./detail`). */
+  detail?: DetailArea;
+}
+
+/** The signal programs a compiled city's walk phases come from, for `withWalkDetail`. */
+const signalPrograms = new WeakMap<
+  CompiledCity,
+  Map<number, { program: SignalProgram; vehicles: boolean[] }>
+>();
+
+/** Traffic cells, phase 4: the signal programs a compiled city's walk phases come from, by node
+ * index, for an archive of the compiled city (`./cell-archive`)... */
+export const signalProgramsOf = (compiled: CompiledCity) => [...signalPrograms.get(compiled)!];
+
+/** ...and a compiled city read back from one: it takes them, and its walk graph is compiled
+ * (`compileWalkOf`) as `compile`'s deferred step does it. */
+export function adoptSignalPrograms(
+  compiled: CompiledCity,
+  programs: [number, { program: SignalProgram; vehicles: boolean[] }][],
+) {
+  signalPrograms.set(compiled, new Map(programs));
+}
+
+/** The pedestrian graph and the signals' walk phases of a compiled city whose walk graph is still
+ * empty, filled in place (`compile`'s `deferWalk` step). */
+export function compileWalkOf(city: City, compiled: CompiledCity) {
+  Object.assign(compiled.walk, compileWalk(city, compiled, compiled.detail));
+  compileSignalWalk(compiled, signalPrograms.get(compiled)!);
+}
+
+/** Traffic cells, Track 4: the source city a compiled city's deferred walk step compiles its walk
+ * graph from (`endFinish`), for one compiled elsewhere (`./walk-wire`). */
+const deferredSources = new WeakMap<CompiledCity, City>();
+export const deferredWalkSource = (compiled: CompiledCity) => deferredSources.get(compiled);
+
+/** ...and a compiled city whose walk graph is still empty takes one so compiled, filled in place,
+ * and its signals' walk phases, as `compile`'s deferred step does it. */
+export function adoptWalk(compiled: CompiledCity, walk: WalkGraph) {
+  Object.assign(compiled.walk, walk);
+  compileSignalWalk(compiled, signalPrograms.get(compiled)!);
+}
+
+/** TASK-523: the compiled city with its walk detail on other cells: a new walk graph and signal
+ * walk phases; the rest is shared (the signals are copied, as their walk phases change). */
+export function withWalkDetail(
+  source: City,
+  compiled: CompiledCity,
+  detail: DetailArea,
+): CompiledCity {
+  const steps = withWalkDetailSteps(source, compiled, detail);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** TASK-523: `withWalkDetail` a piece at a time (`compileWalkSteps`), for the page to spread a
+ * detail move over frames. Each step yields the pass it is in. */
+export function* withWalkDetailSteps(
+  source: City,
+  compiled: CompiledCity,
+  detail: DetailArea,
+): Generator<string, CompiledCity, void> {
+  const programs = signalPrograms.get(compiled)!;
+  const nodes = compiled.nodes.map((node) =>
+    node.signal
+      ? {
+          ...node,
+          signal: { ...node.signal, phases: node.signal.phases.map((p) => ({ ...p, walk: [] })) },
+        }
+      : node,
+  );
+  const next: CompiledCity = { ...compiled, nodes, detail, walk: emptyWalkGraph() };
+  next.walk = yield* compileWalkSteps(source, next, detail);
+  yield 'signal walk';
+  compileSignalWalk(next, programs);
+  signalPrograms.set(next, programs);
+  return next;
+}
+
 /** `deferWalk`, when given, receives the step that compiles the pedestrian graph (and the
  * signals' walk phases) instead of compile running it: the caller runs it before using the walk
  * graph, which is empty until then (TASK-198: the landing city draws its first frame first). */
-export function compile(city: City, deferWalk?: (finish: () => void) => void): CompileResult {
-  const diagnostics: Diagnostic[] = [];
-  const sourceNodes = sortedValues(city.nodes);
-  const sourceRoads = sortedValues(city.roads);
+export function compile(
+  city: City,
+  deferWalk?: (finish: () => void) => void,
+  options: CompileOptions = {},
+): CompileResult {
+  const network = compileNetwork(city, options);
+  return network.ok ? finishCompile(city, network, deferWalk, options) : network;
+}
+
+/** Traffic cells, phase 4: what `compileNetwork` gives `finishCompile`. Each node, road, lane and
+ * movement here is worked out from the node's or the road's neighbourhood alone, so a cell's
+ * compile with a halo round it gives its own the same (`./cell-compile`). */
+export interface CompiledNetwork {
+  ok: true;
+  diagnostics: Diagnostic[];
+  sourceNodes: Node[];
+  sourceRoads: Road[];
+  sourcePlaces: Place[];
+  nodes: CNode[];
+  roads: CRoad[];
+  lanes: CLane[];
+  movements: CMovement[];
+}
+
+/** Traffic cells, phase 4: parking worked out apart from `finishCompile` (`./cell-parking`), which
+ * takes it in place of its own: lots by id (`placeStalls`, whole `lotGroups`), roadside
+ * facilities' layouts by id (`stripLayout`; null where the road has no curb lane for one) and
+ * lots' circulations. */
+export interface ParkedWork {
+  lots: ReadonlyMap<string, CLot>;
+  strips: ReadonlyMap<string, StripLayout | null>;
+  /** Lots' circulations, by id (`compileLotPaths`). */
+  circulations: ReadonlyMap<string, GivenCirculation>;
+  /** A place compiled by detail: its roads' references and its junctions' outlines simplified, by
+   * index (`simplifyLine`, as `endFinish` simplifies them). */
+  references?: ReadonlyMap<number, Vec2[]>;
+  outlines?: ReadonlyMap<number, Vec2[]>;
+}
+
+/** The city's nodes and roads in compiled order: their dense indices. */
+export function compileOrder(city: City): { nodes: Node[]; roads: Road[] } {
+  const roads = sortedValues(city.roads);
   // Late imported split halves preserve the original dense indices and seeded road noise.
-  sourceRoads.sort(
+  roads.sort(
     (a, b) =>
       Number(a.provenance.inferred?.includes('lotJunction') ?? false) -
       Number(b.provenance.inferred?.includes('lotJunction') ?? false),
   );
+  return { nodes: sortedValues(city.nodes), roads };
+}
+
+/** Traffic cells, phase 4: the lane network: nodes, roads, lanes and movements with their
+ * junction shapes and conflicts, without what reads the city as a whole (zones, places, parking,
+ * groups, signals, stops, rail, airside, transit and the walk graph: `finishCompile`). */
+export function compileNetwork(
+  city: City,
+  options: CompileOptions = {},
+): CompiledNetwork | { ok: false; diagnostics: Diagnostic[] } {
+  const diagnostics: Diagnostic[] = [];
+  const { nodes: sourceNodes, roads: sourceRoads } = compileOrder(city);
   const sourcePlaces = sortedValues(city.places);
   validateCity(city, sourceNodes, sourceRoads, sourcePlaces, diagnostics);
   if (diagnostics.length) return { ok: false, diagnostics };
@@ -216,7 +350,6 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     outgoing[from]!.push(compiled);
     return compiled;
   });
-  const roadIndex = indices(roads);
   // TASK-348: a signalised crossing between junctions is laid out as a stop position is. A junction
   // group's member keeps its junction layout (lead, 2026-11-26: London City's n:1093 and Freiburg's
   // n:492 as plain members cost the showcase gate and the arrows through the Siegesdenkmal group).
@@ -236,35 +369,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       markSignalCrossing(node);
       stopPositions.add(node.idx);
     }
-  const incident = nodes.map((node) =>
-    [...incoming[node.idx]!, ...outgoing[node.idx]!].sort((a, b) => a.idx - b.idx),
-  );
-  // A lot grants local access only to its own endpoints, never to neighbouring private streets.
-  const lotByRoad = new Map<string, string>();
-  for (const lot of sortedValues(city.parking ?? {}))
-    if (lot.kind === 'lot')
-      for (const id of lot.aisles ?? []) if (!lotByRoad.has(id)) lotByRoad.set(id, lot.id);
-  for (let kind = 0; kind < vehicleClasses.length; kind++) {
-    let zone = 0;
-    const restricted = (road: CRoad) =>
-      road.access[kind] === 'destination' || road.access[kind] === 'private';
-    for (const road of roads) {
-      if (!restricted(road) || road.zone[kind] !== -1) continue;
-      const pending = [road];
-      road.zone[kind] = zone;
-      for (let i = 0; i < pending.length; i++) {
-        const current = pending[i]!;
-        for (const node of [current.from, current.to])
-          for (const next of incident[node]!) {
-            if (!restricted(next) || next.zone[kind] !== -1) continue;
-            if (lotByRoad.get(current.id) !== lotByRoad.get(next.id)) continue;
-            next.zone[kind] = zone;
-            pending.push(next);
-          }
-      }
-      zone++;
-    }
-  }
+  const incident = incidentRoads(nodes, roads);
   // A ramp ranks one below the road it joins: the roads leaving its end node, or, when it only
   // leads into another ramp, the roads entering its start node. Other ramps do not count.
   const joinedRank = (neighbors: CRoad[]) =>
@@ -594,6 +699,8 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       }
     });
   }
+  // TASK-523: a place compiled by detail leaves out the stations its lines do not bend at.
+  if (options.detail) for (const road of roads) simplifyStations(road, lanes);
   for (const lane of lanes) {
     lane.in = [];
     lane.out = [];
@@ -643,7 +750,8 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     partPaths(node, movements, lanes);
     populateConflicts(node, movements, lanes);
   }
-  corridorSurfaces(roads);
+  // The corridors' surfaces a mini-roundabout reads (`finishCompile` makes the rest).
+  corridorSurfaces(atMiniRoundabouts(nodes, roads));
   // TASK-397: a mini-roundabout's movements go round its island, and their conflicts follow. The
   // junction polygon stays the one the straight paths gave, so the island it holds stays too.
   for (const node of nodes) {
@@ -669,6 +777,109 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
         refs: [road.id],
         message: `${road.id} is eased up to ${jointDeviations[road.idx]!.toFixed(2)} m off its centerline where it joins the next road, so their lanes meet without a kink`,
       });
+  return {
+    ok: true,
+    diagnostics,
+    sourceNodes,
+    sourceRoads,
+    sourcePlaces,
+    nodes,
+    roads,
+    lanes,
+    movements,
+  };
+}
+
+/** The roads of the corridors that reach a mini-roundabout (`corridorSurfaces`' groups). */
+function atMiniRoundabouts(nodes: CNode[], roads: CRoad[]): CRoad[] {
+  const key = (road: CRoad) => road.corridorId ?? `#${road.idx}`;
+  const keys = new Set(
+    roads
+      .filter((road) => nodes[road.from]!.miniRoundabout || nodes[road.to]!.miniRoundabout)
+      .map(key),
+  );
+  return keys.size ? roads.filter((road) => keys.has(key(road))) : [];
+}
+
+/** Each node's roads, in and out, in compiled order. */
+export const incidentRoads = (nodes: CNode[], roads: CRoad[]): CRoad[][] => {
+  const incident = nodes.map((): CRoad[] => []);
+  for (const road of roads) {
+    incident[road.from]!.push(road);
+    incident[road.to]!.push(road);
+  }
+  return incident;
+};
+
+/** The rest of `compile` on a compiled lane network (`compileNetwork`, or the cells' compiles
+ * joined: `./cell-compile`): zones, places and connectors, parking, groups, signals, stops,
+ * rail, airside, transit and the walk graph. */
+export function finishCompile(
+  city: City,
+  network: CompiledNetwork,
+  deferWalk?: (finish: () => void) => void,
+  options: CompileOptions = {},
+  parked?: ParkedWork,
+): CompileResult {
+  const started = startFinish(city, network, options);
+  return 'ok' in started ? started : endFinish(started, deferWalk, parked);
+}
+
+/** Traffic cells, phase 4: `finishCompile` halfway, before its parking steps. */
+export interface Finishing {
+  city: City;
+  options: CompileOptions;
+  compiled: CompiledCity;
+  diagnostics: Diagnostic[];
+  programs: Map<number, { program: SignalProgram; vehicles: boolean[] }>;
+  rail?: RailGraph;
+}
+
+/** Traffic cells, phase 4: the half of `finishCompile` that reads none of its parking steps (the
+ * zones, places, groups, signals, stops and rail), so a page runs it while workers place the
+ * parking (`./cell-parking`); the stops and the rail ahead of the parking, which reads neither
+ * of them nor writes what they read, and the rail kept aside until its place. */
+export function startFinish(
+  city: City,
+  network: CompiledNetwork,
+  options: CompileOptions = {},
+): Finishing | Extract<CompileResult, { ok: false }> {
+  const { diagnostics, sourceNodes, sourceRoads, sourcePlaces, nodes, roads, lanes, movements } =
+    network;
+  // TASK-523: a large place keeps a corridor's surface only where a mini-roundabout reads it.
+  corridorSurfaces(options.detail ? atMiniRoundabouts(nodes, roads) : roads);
+  const nodeIndex = indices(nodes);
+  const roadIndex = indices(roads);
+  const innerRoads = new Set<string>(
+    Object.values(city.junctionGroups ?? {}).flatMap((g) => g.innerRoads),
+  );
+  const incident = incidentRoads(nodes, roads);
+  // A lot grants local access only to its own endpoints, never to neighbouring private streets.
+  const lotByRoad = new Map<string, string>();
+  for (const lot of sortedValues(city.parking ?? {}))
+    if (lot.kind === 'lot')
+      for (const id of lot.aisles ?? []) if (!lotByRoad.has(id)) lotByRoad.set(id, lot.id);
+  for (let kind = 0; kind < vehicleClasses.length; kind++) {
+    let zone = 0;
+    const restricted = (road: CRoad) =>
+      road.access[kind] === 'destination' || road.access[kind] === 'private';
+    for (const road of roads) {
+      if (!restricted(road) || road.zone[kind] !== -1) continue;
+      const pending = [road];
+      road.zone[kind] = zone;
+      for (let i = 0; i < pending.length; i++) {
+        const current = pending[i]!;
+        for (const node of [current.from, current.to])
+          for (const next of incident[node]!) {
+            if (!restricted(next) || next.zone[kind] !== -1) continue;
+            if (lotByRoad.get(current.id) !== lotByRoad.get(next.id)) continue;
+            next.zone[kind] = zone;
+            pending.push(next);
+          }
+      }
+      zone++;
+    }
+  }
 
   const places: CPlace[] = [];
   const connectors: CConnector[] = [];
@@ -706,12 +917,17 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       id,
       roadId,
       lane: laneNumber,
-      positionM,
+      positionM: given,
       direction,
       throughputPerMin,
     } of source.connectors) {
       const road = roads[roadIndex.get(roadId)!]!;
       const lane = lanes[road.lanes[laneNumber]!]!;
+      // TASK-523: a simplified lane is up to a centimetre shorter.
+      const positionM =
+        options.detail && given > lane.lengthM && given - lane.lengthM < 1e-3
+          ? lane.lengthM
+          : given;
       if (positionM > lane.lengthM) {
         diagnostics.push({
           severity: 'error',
@@ -762,6 +978,7 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
       parking: new Map(),
     },
     laneSpatial: buildLaneSpatial(lanes),
+    ...(options.detail && { detail: options.detail }),
   };
   assignPocketZones(compiled);
   compileParking(city, compiled, diagnostics, centroid);
@@ -802,33 +1019,71 @@ export function compile(city: City, deferWalk?: (finish: () => void) => void): C
     });
   }
   warnAboutProvenance([...sourceNodes, ...sourceRoads, ...sourcePlaces], diagnostics);
+  // The stops read the lots' aisles (`./crossings`): the lots ahead of their bays, in their
+  // place, which `endFinish` fills.
+  if (Object.values(city.parking ?? {}).some((lot) => lot.kind === 'lot'))
+    compiled.lots = lotAisles(city);
+  populateStops(compiled, city);
+  const rail = city.rail ? compileRail(city, compiled) : undefined;
+  return { city, options, compiled, diagnostics, programs, ...(rail && { rail }) };
+}
+
+/** Traffic cells, phase 4: the rest of `finishCompile` after `startFinish`: the parking, airside,
+ * transit and the walk graph. */
+export function endFinish(
+  { city, options, compiled, diagnostics, programs, rail }: Finishing,
+  deferWalk?: (finish: () => void) => void,
+  parked?: ParkedWork,
+): CompileResult {
+  const { lanes, connectors, nodes, roads } = compiled;
   // Before the stops: a stop keeps clear of crossings, and lot aisles add none (`crossingDefault`).
   if (Object.values(city.parking ?? {}).some((lot) => lot.kind === 'lot'))
-    compiled.lots = generateStalls(city, compiled);
-  populateStops(compiled, city);
-  compileVisibleParking(city, compiled, centroid);
-  compileLotPaths(city, compiled, diagnostics);
+    compiled.lots = generateStalls(city, compiled, parked?.lots);
+  compileVisibleParking(city, compiled, centroid, parked?.strips);
+  compileLotPaths(city, compiled, diagnostics, parked?.circulations);
   compileBayDepartures(compiled);
   for (const lane of lanes)
     lane.connectors.sort((a, b) => connectors[a]!.positionM - connectors[b]!.positionM || a - b);
   warnAboutConnectivity(compiled, diagnostics);
-  if (city.rail) compiled.rail = compileRail(city, compiled);
+  if (rail) compiled.rail = rail;
   if (city.airport) compiled.airside = compileAirside(city.airport, city, compiled);
   if (city.transit) {
     const transit = compileTransit(city, city.transit, compiled, diagnostics);
     if (transit) compiled.transit = transit;
   }
+  if (options.detail) {
+    // TASK-523: references (shared by a corridor's roads), junction outlines and strip polygons
+    // without the vertices they do not bend at.
+    const references = new Map<Vec2[], Vec2[]>();
+    for (const road of roads) {
+      let reference = parked?.references?.get(road.idx) ?? references.get(road.reference);
+      if (!reference) references.set(road.reference, (reference = simplifyLine(road.reference)));
+      road.reference = reference;
+    }
+    for (const node of nodes)
+      node.outline =
+        parked?.outlines?.get(node.idx) ?? simplifyLine(node.outline, SIMPLIFY_M, true);
+    for (const strip of compiled.strips ?? [])
+      strip.polygon = simplifyLine(strip.polygon, SIMPLIFY_M, true);
+    // TASK-523: a corridor's surface is read again only for a mini-roundabout's circle; a large
+    // place keeps it there alone.
+    for (const road of roads)
+      if (!nodes[road.from]!.miniRoundabout && !nodes[road.to]!.miniRoundabout)
+        road.corridorSurface = [];
+  }
+  signalPrograms.set(compiled, programs);
   // TASK-523: what the parking steps derived is not read again for this city.
   forgetParkingEgress(compiled);
   forgetDrivenSegments(compiled);
-  if (deferWalk)
+  if (deferWalk) {
+    deferredSources.set(compiled, city);
     // Filled in place: views made of the compiled city before (paintedCity) share the graph.
     deferWalk(() => {
-      Object.assign(compiled.walk, compileWalk(city, compiled));
+      Object.assign(compiled.walk, compileWalk(city, compiled, options.detail));
       compileSignalWalk(compiled, programs);
     });
-  else {
-    compiled.walk = compileWalk(city, compiled);
+  } else {
+    compiled.walk = compileWalk(city, compiled, options.detail);
     compileSignalWalk(compiled, programs);
   }
   return { ok: true, compiled, diagnostics };

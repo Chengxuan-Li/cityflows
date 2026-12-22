@@ -1,4 +1,5 @@
 import { BufferAttribute, BufferGeometry } from 'three';
+import { finish } from './steps';
 
 // TASK-357: three's `mergeVertices` (BufferGeometryUtils) without its string keys, which were
 // about a tenth of Heathrow's 3D build, and `computeVertexNormals` on the arrays directly. Vertices merge exactly as there: each attribute
@@ -8,6 +9,12 @@ import { BufferAttribute, BufferGeometry } from 'three';
 const same = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
 
 export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
+  return finish(mergeVerticesSteps(geometry, tolerance));
+}
+
+/** `mergeVertices` a run of vertices at a time (steps.ts): a large place's curbs and ground held
+ * the page for a tenth of a second (TASK-523). */
+export function* mergeVerticesSteps(geometry: BufferGeometry, tolerance = 1e-4) {
   if (Object.keys(geometry.morphAttributes).length)
     throw new Error('mergeVertices: morph attributes are not supported');
   tolerance = Math.max(tolerance, Number.EPSILON);
@@ -45,6 +52,7 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
     return h >>> 0;
   };
   for (let i = 0; i < vertexCount; i++) {
+    if (i % 65536 === 65535) yield;
     const index = indices ? indices.getX(i) : i;
     let c = 0;
     for (const attribute of attributes) {
@@ -107,6 +115,7 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
     const remapped = new (array.constructor as new (length: number) => typeof array)(
       unique * itemSize,
     );
+    yield;
     for (let i = 0; i < unique; i++)
       for (let j = 0; j < itemSize; j++)
         remapped[i * itemSize + j] = array[sourceIndices[i]! * itemSize + j]!;
@@ -126,6 +135,12 @@ export function mergeVertices(geometry: BufferGeometry, tolerance = 1e-4) {
 /** `geometry.computeVertexNormals()` as three computes it (the same arithmetic, read and written
  * through float32 arrays in the same order), on the arrays rather than through Vector3. */
 export function computeVertexNormals(geometry: BufferGeometry) {
+  finish(computeVertexNormalsSteps(geometry));
+}
+
+/** `computeVertexNormals` some hundred thousand corners a step (TASK-523, Phase E: a whole
+ * focus's road surfaces). */
+export function* computeVertexNormalsSteps(geometry: BufferGeometry) {
   const position = geometry.getAttribute('position');
   if (!(position instanceof BufferAttribute) || position.normalized || position.itemSize !== 3)
     throw new Error('computeVertexNormals: plain float positions only');
@@ -141,6 +156,7 @@ export function computeVertexNormals(geometry: BufferGeometry) {
   const index = geometry.getIndex();
   const count = index ? index.count : position.count;
   for (let i = 0; i < count; i += 3) {
+    if (i % 196608 === 196605) yield;
     const a = (index ? index.getX(i) : i) * 3,
       b = (index ? index.getX(i + 1) : i + 1) * 3,
       c = (index ? index.getX(i + 2) : i + 2) * 3;
@@ -186,6 +202,7 @@ export function computeVertexNormals(geometry: BufferGeometry) {
   }
   // normalizeNormals: Vector3.normalize divides by the length (or 1) as a multiply by 1 / length.
   for (let i = 0; i < n.length; i += 3) {
+    if (i % 393216 === 393213) yield;
     const x = n[i]!,
       y = n[i + 1]!,
       z = n[i + 2]!;

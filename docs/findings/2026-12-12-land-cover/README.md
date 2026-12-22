@@ -5,7 +5,8 @@ without the region's parts (its tiles, land cover supplement, far ground and foc
 owner asked for the rural land around Lübeck (fields, orchards, meadows, heath, scrub, woods,
 wetland, golf, hedgerows) to read as such: each kind with its colour, a procedural texture and its
 vegetation, on the 2D map and in 3D, tested on a small place first. The measurements below were
-taken on the branch; those of the region alone are left out.
+taken on the branch; those of the region alone came with the tiled mode's merge (2026-12-21) and
+are in the last section.
 
 ## 1. Inventory
 
@@ -604,3 +605,274 @@ Across the test place's five sites there are 179 plots and 156 sheds, garden hou
 greenhouses. The first, fixed grid had 89 plots, and fitting the rows to each strip made 190;
 the perimeter band takes the difference. Heathrow's three sites had 298 plots and Zürich airport's
 four 108 before the band. Laying a place out takes about 0.1 s.
+
+## The Lübeck region (from the tiled branch, merged 2026-12-21)
+
+The region's parts that the port to main left out, as measured on the branch: the extract's
+inventory, the land cover supplement, the region's rebuild and budget, the flyover fix and the
+region's inventory table. The region's files stay local (`fixtures/osm/luebeck-region*`).
+
+**The region's extract lacked the countryside.** Its 16 tiles were fetched with the app's query
+of version 14, which asked for no farmland, orchards, heath, wetland, golf or hedges:
+
+| In the 22 km square | Tiles (query 14) | With the supplement |
+| --- | ---: | ---: |
+| farmland, ha | 11 | 18,060 (37 % of the square) |
+| meadow, ha | 5,644 | 5,643 |
+| scrub, ha | 1,977 | 1,944 |
+| wetland, ha | 0 | 610 (reedbed 117, bog 168, marsh 46, swamp 13, wet meadow 17) |
+| heath, ha | 0.1 | 136 |
+| farmyard, ha | 0 | 255 |
+| orchards, ha | 0 | 24 (4 meadow orchards) |
+| golf course and parts, ha | 3 | 107 (25 fairways, 39 greens, 41 tees, 96 bunkers) |
+| plant nurseries, landfill, quarries, ha | 0 | 55, 107, 12 |
+| hedges (barrier=hedge), km | 11 ways | 432 |
+| tree rows, km | 74 | 74 |
+
+(Meadow and scrub dip a little because with their multipolygon relations present a member way
+is no longer counted as an area of its own.) Refinements are rare: 128 forests and woods carry
+
+- **The supplement** (`fixtures/osm/luebeck-region-landcover.osm.gz`, 2.7 MB): the square's 16
+  tiles again, land cover only (landuse, natural, leisure, golf, `amenity=grave_yard` ways and
+  multipolygons, `barrier=hedge` ways), fetched one at a time at least 12 s apart with a generic
+  client name, refusals (502, 504) retried on a mirror. `bench/bundled-cities.ts`'s `extractOf`
+  merges it after the tiles (`readOsmTiles`); the tiles' element wins where both hold one (a node
+  a field shares with a road keeps the tiles' version). Fetch details and hashes:
+  `fixtures/osm/ATTRIBUTION.txt`.
+
+### The region's rebuild and budget
+
+The region was rebuilt locally only (`bench/bundled-cities.ts luebeck-region`'s build, about
+14 min, 10.5 GB peak); its archive is not committed on this branch. Two builds of the final code,
+without the supplement (`CF_NO_SUPPLEMENT`, a local switch, not committed) and with it, each
+against the committed archive, the document compared key by key outside the context features:
+
+| | Without supplement | With supplement |
+| --- | --- | --- |
+| `city.*` (nodes, roads, places, parking, walk, rail, airport, transit, junction groups, geo, `nextId`) | byte-identical | byte-identical |
+| population, scenarios, view | identical | identical |
+| context features other than land cover and hedges | +349 water, +38 buildings | +349 water, +38 buildings |
+| land cover areas (green + landuse) | 13,555 → 13,968 | 13,555 → 15,835 |
+| hedges | 0 → 11 | 0 → 2,949 |
+| context kinds (`sub`) | 146 → 165 | 146 → 179 |
+
+So the city, its roads, places and ids are byte-identical to the committed archive, with and
+without the supplement; the supplement adds land cover and hedges only (with and without it, the
+non-land-cover context is the same feature for feature). The water areas and buildings added are
+the tagged inner ways of multipolygons (section 2), ponds and sheds within woods, wetlands and
+fields that were not drawn before. The first rebuild was not identical: before the two importer
+rules of section 2, the supplement lost 68 water areas, a work place and a parking facility and
+shifted ids from there on.
+
+**The other bundled places** were rebuilt from their committed version-14 extracts, and each
+compared the same way against its committed archive: Freiburg, Munich, Sindelfingen, Lübeck, York,
+London City, Boston Logan, Heathrow, Zurich and the test place change in context features only
+(refined kinds such as `forest:broadleaved`, kinds such as `farmland` or `heath` where a v14
+extract happens to hold them, and tagged inner ways). Their city, places and ids are unchanged;
+the four airports' pinned hashes (tests/city/bundled-cities.city.test.ts) are updated.
+
+The local archive with the supplement: 52.11 MB against 51.73 MB committed (+0.38 MB, +0.7 %).
+
+The budget (`bench/region-perf.ts --place luebeck-region --no-sim --headed`, Chromium on ANGLE
+Direct3D 11, under the bench lock, before = `7e0f58ad` with the committed archive, after = this
+branch with the local archive):
+
+| | Before, run 1 | After, run 1 | Before, run 2 | After, run 2 |
+| --- | --- | --- | --- | --- |
+| load to first frame | 57 s | 57 s | 55 s | 55 s |
+| load to ready | 118 s | 107 s | 106 s | 104 s |
+| 3D build | 20.2 s | 20.4 s | 19.0 s | 18.9 s |
+| JS heap at ready | 2,521 MB | 2,545 MB | 2,521 MB | 2,545 MB |
+| peak JS heap (sampled) | 2,764 MB | 2,848 MB | 2,869 MB | 2,654 MB |
+| GPU geometry | 344.5 MB | 358.0 MB | 344.5 MB | 358.0 MB |
+| flyover: frame median, refocus work | 12.2 ms, 15.8 s | 16.6 ms, 16.0 s | 12.5 ms, 14.9 s | 14.8 ms, 15.2 s |
+| street (old town): frame, GPU median | 2.5, 2.9 ms | 1.8, 3.0 ms | 1.8, 2.6 ms | 2.0, 2.2 ms |
+| errors | 0 | 0 | 0 | 0 |
+
+The land cover adds 13.5 MB of geometry (+3.9 %: the supplement's land cover areas and hedges,
+and the focus ground's edge bands) and 24 MB of JS heap at ready (+1 %). The heap read just after the 3D build is noisy (2.9 and 3.0 GB
+before, 4.2 and 5.1 GB after) and the sampled peak is not higher, so the difference there is
+uncollected garbage from the focus build, not held memory; the next section checks it with a
+forced collection. The flyover's frame median is 2 to 4 ms higher, its refocus work about the same;
+the next section finds the cause and fixes it.
+
+### The fix: the flyover, the build's garbage
+
+**The flyover's cause** was the crops. The flyover path moves the camera's target about 25 m a
+frame, 1.5 km out; each move past a third of the crop reach restarted the crop build, nearly every
+frame, for plants that show only within 50 m of the camera. The crop layer now builds nothing
+while the camera is farther from its target than the reach plus the fade (`scene.ts`,
+`updateCrops`).
+
+**Flyover ablation, before the fix** (`bench/region-perf.ts --place luebeck-region --no-sim
+--headed`, under the bench lock, two rounds; base = `7e0f58ad`; head = `90ef6a4e`, with crops,
+edge bands or the land cover ground textures switched off in a scratch build; frame and GPU
+medians, the longest refocus slice):
+
+| Build | Frame median | Frame p95 | GPU median | Refocus work | Longest slice |
+| --- | --- | --- | --- | --- | --- |
+| base | 12.4, 12.6 ms | 50, 48 ms | 1.62, 1.65 ms | 14.5, 15.2 s | 205, 225 ms |
+| head | 15.2, 14.2 ms | 79, 82 ms | 1.73, 1.72 ms | 14.3, 14.9 s | 121, 206 ms |
+| head, no crops | 12.2, 12.9 ms | 46, 48 ms | 1.68, 1.52 ms | 14.9, 14.8 s | 392, 560 ms |
+| head, no edge bands | 14.8, 14.7 ms | 75, 81 ms | 1.73, 1.72 ms | 14.6, 15.4 s | 283, 506 ms |
+| head, no cover textures | 14.6, 14.4 ms | 81, 82 ms | 1.68, 1.69 ms | 14.6, 14.7 s | 279, 263 ms |
+
+Only switching the crops off brings the frame back to the base; the bands and textures cost the
+flyover nothing measurable.
+
+**After the fix** (the same bench, final = `57d50b9f`, and the final code with edge bands or cover
+textures switched off; all four builds made in one sitting; the heap read again after a forced
+collection, `HeapProfiler.collectGarbage`, just after the 3D build):
+
+| Build | Frame median | Frame p95 | GPU median | Refocus work | Longest slice | Heap after 3D, collected | Geometry |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| base | 12.2, 12.6 ms | 51, 53 ms | 1.59, 1.65 ms | 15.1, 15.0 s | 201, 203 ms | 1,765, 1,764 MB | 348.9, 344.6 MB |
+| final | 12.6, 12.6 ms | 49, 55 ms | 1.68, 1.72 ms | 15.5, 15.0 s | 405, 234 ms | 1,784, 1,773 MB | 358.2, 362.8 MB |
+| final, no edge bands | 12.3, 12.6 ms | 48, 48 ms | 1.67, 1.71 ms | 15.3, 15.0 s | 213, 366 ms | 1,772, 1,770 MB | 355.1, 351.5 MB |
+| final, no cover textures | 12.4, 12.5 ms | 51, 49 ms | 1.66, 1.67 ms | 15.3, 15.4 s | 134, 183 ms | 1,771, 1,772 MB | 356.9, 355.6 MB |
+
+The flyover's frame median is now the base's (+0 to 3 %), its p95 too. The heap after the 3D build
+read without a collection was 4.1 and 3.1 GB for the base itself in these runs (3.9 and 3.3 GB
+final): garbage waiting for the collector. Collected, the final build holds 1.8 GB against the
+base's 1.8 GB (+1 %). The longest refocus slice varies between runs of the same build (134 to
+405 ms across the ablations, which share all refocus code but the bands), so its 405 ms in one
+final round is not read as a change; the refocus work in all is 15.0 to 15.5 s.
+
+**Allocations** (scratch harness: Node's sampling heap profiler, collected objects included,
+around the context build of the supplemented region document; MB allocated per build; base =
+`7e0f58ad`, head = `90ef6a4e`, final = `57d50b9f`):
+
+| Build | Base | Head | Final |
+| --- | --- | --- | --- |
+| whole region (the 2D context) | 31,002 MB, 21.7 s | 32,096 MB, 21.7 s | 11,544 MB, 9.9 s |
+| focus, old town | 1,362 | 1,395 | 1,253 |
+| focus, airport | 639 | 714 | 645 |
+| focus, Wulfsdorf | 958 | 1,059 | 900 |
+| focus, west | 857 | 932 | 748 |
+| focus, south | 622 | 672 | 583 |
+
+The whole region's facade kinds took 19.8 GB of it before (`pointInPolygon` against every
+commercial area for each building, 18.4 GB) and 38 MB now (a box grid of the commercial areas and
+an allocation-free point-in-ring test, `src/geo/box-grid.ts`). In a focus build, the cover edges
+went from 52–103 MB to 14–37 MB, the crops' first build from 42–118 MB to 14–42 MB, and a crop
+rebuild 30 m on from 52–125 MB to 6–18 MB. The outputs are the same: buildings and facade
+attributes identical at three centres, crop matrices and colours identical (27,228 plants), and
+the ground's edge bands differ in 12 of 15,494 areas, all of them ties between coincident outlines
+of two areas (now given to the upper area).
+
+
+### Lübeck and surroundings, the 22 km square, with the supplement
+
+| Tag | Areas | Hectares | Share of box | Refinements (count) |
+| --- | ---: | ---: | ---: | --- |
+| landuse=farmland | 1111 | 18060.1 | 37.3% | crop=market_gardening (1), produce=flowers (1) |
+| landuse=forest | 650 | 6878.8 | 14.2% | leaf_type=broadleaved (57), leaf_type=mixed (18), leaf_cycle=deciduous (13), leaf_type=needleleaved (4) |
+| landuse=residential | 623 | 5962.1 | 12.3% |  |
+| landuse=meadow | 1749 | 5642.7 | 11.7% | meadow=agricultural (8), wetland=marsh (1), meadow=transitional (1), meadow=meadow_orchard (1) |
+| natural=scrub | 2053 | 1944.4 | 4.0% | leaf_type=broadleaved (5), leaf_type=mixed (3), wetland=reedbed (1), leaf_type=needleleaved (1), leaf_cycle=evergreen (1), surface=cobblestone (1) |
+| natural=wood | 237 | 1391.7 | 2.9% | leaf_type=broadleaved (63), leaf_cycle=semi_deciduous (31), leaf_type=mixed (24), leaf_cycle=deciduous (15), leaf_type=needleleaved (5), leaf_cycle=semi_evergreen (2) |
+| natural=grassland | 548 | 961.9 | 2.0% |  |
+| landuse=industrial | 101 | 836.0 | 1.7% | surface=asphalt (1) |
+| landuse=commercial | 150 | 702.4 | 1.5% |  |
+| natural=wetland | 229 | 610.4 | 1.3% | wetland=reedbed (90), wetland=bog (14), wetland=swamp (14), wetland=marsh (13), wetland=wet_meadow (12) |
+| landuse=allotments | 157 | 436.2 | 0.9% |  |
+| landuse=grass | 647 | 383.1 | 0.8% | surface=grass (1), surface=sand (1), surface=tartan (1) |
+| landuse=farmyard | 152 | 254.8 | 0.5% |  |
+| leisure=park | 147 | 228.4 | 0.5% | surface=grass (1) |
+| natural=heath | 18 | 136.1 | 0.3% | surface=sand (3) |
+| landuse=retail | 47 | 121.5 | 0.3% |  |
+| landuse=railway | 58 | 112.5 | 0.2% |  |
+| landuse=cemetery | 22 | 112.1 | 0.2% |  |
+| leisure=pitch | 472 | 109.3 | 0.2% | surface=grass (88), surface=clay (51), surface=artificial_turf (37), surface=sand (35), surface=tartan (20), surface=tennis_force_ii_belag (6) |
+| leisure=golf_course | 2 | 106.9 | 0.2% |  |
+| landuse=landfill | 8 | 106.9 | 0.2% | surface=stone (4) |
+| landuse=construction | 71 | 90.7 | 0.2% |  |
+| landuse=plant_nursery | 21 | 54.8 | 0.1% |  |
+| leisure=garden | 150 | 43.7 | 0.1% | surface=gravel (2), surface=ground (1) |
+| leisure=playground | 364 | 35.6 | 0.1% | surface=sand (12), surface=grass (8), surface=fine_gravel (1), surface=paved (1), surface=ground (1), surface=paving_stones (1) |
+| golf=fairway | 25 | 25.8 | 0.1% |  |
+| landuse=orchard | 21 | 21.0 | 0.0% | orchard=meadow_orchard (3), trees=apple_trees (2), produce=cherry (1), produce=apple (1) |
+| landuse=recreation_ground | 17 | 18.2 | 0.0% |  |
+| landuse=brownfield | 9 | 17.5 | 0.0% |  |
+| landuse=spoil_area | 1 | 17.4 | 0.0% | wetland=reedbed (1) |
+| landuse=quarry | 2 | 12.2 | 0.0% |  |
+| leisure=dog_park | 10 | 10.5 | 0.0% | surface=scrub (1) |
+| leisure=common | 12 | 7.3 | 0.0% |  |
+| landuse=animal_keeping | 35 | 5.0 | 0.0% |  |
+| landuse=greenfield | 5 | 4.3 | 0.0% |  |
+| natural=sand | 37 | 4.2 | 0.0% |  |
+| landuse=village_green | 18 | 3.6 | 0.0% |  |
+| golf=driving_range | 1 | 3.0 | 0.0% |  |
+| landuse=greenhouse_horticulture | 3 | 2.8 | 0.0% |  |
+| landuse=basin | 32 | 2.1 | 0.0% |  |
+| natural=shingle | 6 | 1.7 | 0.0% |  |
+| golf=green | 39 | 1.7 | 0.0% |  |
+| landuse=reservoir | 15 | 1.4 | 0.0% |  |
+| natural=beach | 10 | 1.4 | 0.0% | surface=sand (4) |
+| amenity=grave_yard | 5 | 1.3 | 0.0% |  |
+| golf=bunker | 96 | 1.1 | 0.0% |  |
+| golf=water_hazard | 7 | 0.8 | 0.0% |  |
+| natural=scree | 4 | 0.4 | 0.0% | surface=sand (1) |
+| leisure=schoolyard | 2 | 0.3 | 0.0% |  |
+| golf=tee | 41 | 0.3 | 0.0% |  |
+| landuse=flowerbed | 4 | 0.1 | 0.0% |  |
+| golf=lateral_water_hazard | 1 | 0.1 | 0.0% |  |
+| natural=bare_rock | 4 | 0.0 | 0.0% |  |
+
+| Land cover key | Areas | Hectares |
+| --- | ---: | ---: |
+| farmland | 1110 | 18059.3 |
+| (none) | 1105 | 7829.7 |
+| forest | 571 | 6048.6 |
+| meadow | 1748 | 5640.0 |
+| scrub | 2054 | 1944.5 |
+| wood | 145 | 1261.6 |
+| grassland | 548 | 961.9 |
+| forest:needleleaved | 4 | 625.9 |
+| allotments | 157 | 436.2 |
+| grass | 669 | 400.8 |
+| wetland | 86 | 266.5 |
+| farmyard | 152 | 254.8 |
+| park | 148 | 228.5 |
+| forest:broadleaved | 57 | 194.6 |
+| wetland:bog | 14 | 168.1 |
+| heath | 18 | 136.1 |
+| wetland:reedbed | 91 | 117.2 |
+| cemetery | 27 | 113.4 |
+| pitch | 472 | 109.3 |
+| golf_course | 2 | 106.9 |
+| landfill | 8 | 106.9 |
+| wood:mixed | 24 | 81.0 |
+| plant_nursery | 21 | 54.8 |
+| wetland:marsh | 13 | 46.2 |
+| garden | 150 | 43.7 |
+| wood:broadleaved | 63 | 42.1 |
+| playground | 364 | 35.6 |
+| golf:fairway | 26 | 28.8 |
+| orchard | 18 | 19.3 |
+| recreation_ground | 17 | 18.2 |
+| brownfield | 9 | 17.5 |
+| wetland:wet_meadow | 12 | 16.6 |
+| wetland:swamp | 14 | 13.3 |
+| quarry | 2 | 12.2 |
+| forest:mixed | 18 | 9.8 |
+| wood:needleleaved | 5 | 6.9 |
+| animal_keeping | 35 | 5.0 |
+| orchard:meadow | 4 | 4.4 |
+| greenfield | 5 | 4.3 |
+| sand | 37 | 4.2 |
+| village_green | 18 | 3.6 |
+| greenhouse_horticulture | 3 | 2.8 |
+| shingle | 6 | 1.7 |
+| golf:green | 39 | 1.7 |
+| beach | 10 | 1.4 |
+| golf:bunker | 96 | 1.1 |
+| farmland:flowers | 1 | 0.9 |
+| rock | 8 | 0.5 |
+| golf:tee | 41 | 0.3 |
+| flowerbed | 4 | 0.1 |
+
+| Line | Ways | Kilometres |
+| --- | ---: | ---: |
+| barrier=hedge | 2943 | 432.0 |
+| natural=tree_row | 377 | 74.4 |

@@ -1,4 +1,4 @@
-import type { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { ContextFeature } from '../../schema';
 import type { MapPalette } from '../style';
 import { guyAnchors, isStructure, structureSize } from '../structures';
@@ -6,11 +6,7 @@ import { guyAnchors, isStructure, structureSize } from '../structures';
 /** Structures in plan: a disc of each one's diameter (at least a metre), dark with a pale edge; a
  * tank, silo or cooling tower is a pale disc edged dark, as a roof seen from above. A guyed mast
  * shows its three anchors. */
-export function drawStructures(
-  g: Graphics,
-  features: readonly ContextFeature[],
-  palette: MapPalette,
-) {
+export function drawStructures(g: Pen, features: readonly ContextFeature[], palette: MapPalette) {
   const { building, buildingEdge } = palette.context;
   for (const f of features) {
     if (!isStructure(f)) continue;

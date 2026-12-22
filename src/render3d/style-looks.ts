@@ -181,6 +181,8 @@ uniform float styleOvercast;
 uniform float styleFog;
 // 1 while the water's reflection draws: alpha is coverage there, not the element.
 uniform float styleCoverage;
+// The weather's cloud cover, 0 clear to 1 overcast.
+uniform float styleCloud;
 // The style's sky (the frame pass's): its horizon and zenith, and whether it takes TASK-510's CIE
 // sky (skyColour, with the style's horizon) rather than a gradient between them.
 uniform vec3 styleHorizon, styleZenith;
@@ -350,11 +352,14 @@ const sharedBase: Partial<Record<Element, Code>> = {
 
 /** TASK-523: a glass-clad shade (the model city's last, the diorama's dark glass) is its window
  * grid: on a wall without windows (a garage's, a shed's) it drew a dark slab. Such a wall takes
- * the style's grey concrete `hex` instead. A wall without windows has no pitch
- * (`vWindowInfo.z`) and a run length (`vFacade.w`), which gables and roofs lack. */
-export const bareWall = (
-  hex: number,
-) => `bool bareWall = abs(sw.y) < 0.12 && vWindowInfo.z == 0.0 && vFacade.w > 0.0;
+ * the style's grey concrete `hex` instead. Near, a wall without windows has no pitch
+ * (`vWindowInfo.z`) and a run length (`vFacade.w`), which gables and roofs lack; far, its
+ * building has no windows (`vFarWindows`). */
+export const bareWall = (hex: number) => `#ifdef CF_FAR
+  bool bareWall = abs(sw.y) < 0.12 && vFarWindows < 0.5;
+  #else
+  bool bareWall = abs(sw.y) < 0.12 && vWindowInfo.z == 0.0 && vFacade.w > 0.0;
+  #endif
   if (glassy > 0.5 && bareWall) {
     glassy = 0.0;
     base = ${vec(hex)};
@@ -385,7 +390,18 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   ${
     windowed
-      ? `if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
+      ? `#ifdef CF_FAR
+  // TASK-523: a far wall (far.ts): the window grid's average and its lit share, as below at a
+  // distance; no cladding, rooms or shopfronts.
+  if (abs(sw.y) < 0.12 && vFarWindows > 0.5) {
+    bool g = glassy > 0.5;
+    pane = g ? 0.71 : 0.24;
+    litw = mix(g ? 0.06 : 0.05, g ? 0.16 : 0.15, smoothstep(0.0, 0.5, styleNight));
+    litCol = mix(${vec(0xeab66e)}, ${vec(0xdfe3e4)}, 0.05) * 0.85 * mix(0.85, 1.0, glassy);
+    winCol = g ? mix(${vec(0x111418)}, ${vec(0x2b333c)}, 0.33) : mix(${vec(0x2a2e35)}, base * 0.42, 0.25);
+  }
+  #else
+  if (vWindowInfo.z > 0.0 && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
     float sh2 = fract(sh * 7.31);
     // Some stone and render facades read as piers: tall window strips between light columns.
@@ -452,7 +468,8 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       litCol = mix(${vec(0xf0c07a)}, ${vec(0xf3e6cf)}, step(0.7, shop));
       winCol = ${vec(0x2a2f36)};
     }
-  }`
+  }
+  #endif`
       : ''
   }`;
 
@@ -1541,7 +1558,7 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   // The facade kind (context.ts facadeKind): 0 the finishes above, 1 ribbon windows, 2 curtain
   // wall, 3 stone office, 4 church, 5 chapel; and the building's variant, 0 to 1.
   float fk = 0.0, fv = 0.0;
-  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;' : ''}
+  ${windowed ? 'fk = floor(vFacade.x + 0.01); fv = (vFacade.x - fk) / 0.9;\n  #ifdef CF_FAR\n  fv = floor(fv * 256.0 + 0.5) / 256.0; // interpolated: rounded, so its hash holds still\n  #endif' : ''}
   float fh = cfHash2(vec2(fv * 17.0, 2.3));
   if (fk > 0.5) {
     brick = step(3.5, fk);
@@ -1590,7 +1607,18 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   }
   ${
     windowed
-      ? `if ((vWindowInfo.z > 0.0 || sCode > 0.5) && abs(sw.y) < 0.12) {
+      ? `#ifdef CF_FAR
+  // TASK-523: a far wall (far.ts) is a few pixels: no bricks, frames or shopfronts, only their
+  // average, the panes' share and the lit share of them as below at a distance.
+  if (abs(sw.y) < 0.12 && vFarWindows > 0.5) {
+    bool g = glassy > 0.5 || (fk > 1.5 && fk < 2.5);
+    pane = fk > 3.5 ? 0.08 : g ? 0.72 : 0.22;
+    litw = 1.1 * mix(0.06, 0.42, smoothstep(0.0, 0.6, styleNight));
+    litCol = mix(${vec(0xffc27a)}, ${vec(0xe4ecf2)}, 0.14) * 0.93;
+    winCol = mix(${vec(0x232b35)}, ${vec(0x6f8496)}, g ? 0.42 : 0.25);
+  }
+  #else
+  if ((vWindowInfo.z > 0.0 || sCode > 0.5) && abs(sw.y) < 0.12) {
     bool g = glassy > 0.5;
     // Where along and up the wall (a gable, which carries no facade, by its own position).
     vec2 wq = vFacade.y > 0.0 ? vWindowInfo.xy : vec2(q.x, wp.y);
@@ -1693,7 +1721,8 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
       ${modelFacadeKinds}
     }
     }
-  }`
+  }
+  #endif`
       : ''
   }
   base = cfHueSat(base, styleBuildingSat, styleBuildingHue);`;
@@ -1753,7 +1782,11 @@ const modelShade: Code = (_p, { e, windowed }) => `float s = shade * clamp(ndl, 
         e === 'building' && windowed
           ? `// The street canyon hides the sky from a wall's foot: its sky light falls to half at the
       // ground, full by the third storey. Sunlight is not touched.
-      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));`
+      #ifdef CF_FAR
+      if (sw.y < 0.6) amb *= 0.85;
+      #else
+      if (sw.y < 0.6) amb *= mix(0.52, 1.0, smoothstep(-1.0, 9.0, vWindowInfo.y));
+      #endif`
           : ''
       }
       // A low sun lights little but the sky is still bright: the shade at dusk is lit, not black.
@@ -1895,10 +1928,13 @@ const plainNight = (artificial: number) => artificial;
 export const waterHead = `
 uniform sampler2D waterShore;
 uniform vec4 waterShoreRect;
-// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid.
+// Metres to the nearest bank (water.ts shoreDistance); far where there is no grid, and beyond it
+// (TASK-523: the far water of a place built round the camera).
 float cfShore(vec2 xz) {
   if (waterShoreRect.z <= 0.0) return 48.0;
-  return texture2D(waterShore, (xz - waterShoreRect.xy) * waterShoreRect.zw).r * 48.0;
+  vec2 uv = (xz - waterShoreRect.xy) * waterShoreRect.zw;
+  if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0)))) return 48.0;
+  return texture2D(waterShore, uv).r * 48.0;
 }
 `;
 
@@ -1974,7 +2010,9 @@ const modelWater: Code = () => `${waterFrame}
     body = mix(body, vec3(0.012, 0.02, 0.04) * pow(dot(styleSkyFill, vec3(0.2126, 0.7152, 0.0722)), 0.8) * ${NIGHT_SKY} * 6.0, styleDark);
     // Fresnel's law, raised toward a mirror on calm water (as water-shader.ts's WATER_MIRROR), more
     // where the scene stands over it and on a slick.
-    float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.88, 1.04, wSmoke), 0.85));
+    // Under an overcast sky, as bright as the light it gives, a mirror would draw the water as a
+    // sheet of white: there it keeps its dark body, the reflection at Fresnel's share and a little.
+    float k = max(fresnel, min(mix(0.45, 0.75, wCalm) * mix(0.85, 1.0, sc.a) * mix(0.88, 1.04, wSmoke) * mix(1.0, 0.25, styleCloud), 0.85));
     col = mix(body, env, k);
     // Painted wavelets, as a diorama's water is painted: short crests across the wind in broken
     // strokes, lighter on the crest and a little darker between, drifting downwind; faint, under

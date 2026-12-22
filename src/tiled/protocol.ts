@@ -1,0 +1,47 @@
+import type { CoreRecords } from './core-run';
+
+/** Tiled region, phase B: the messages between the page and the traffic's worker. */
+
+export type ToWorker =
+  | { type: 'init'; base: string; atS: number }
+  | { type: 'play' }
+  | { type: 'pause' }
+  | { type: 'speed'; speed: number }
+  | { type: 'pauseAt'; timeS: number }
+  | { type: 'hash'; id: number };
+
+export interface CoreLayoutMessage {
+  type: 'core';
+  /** The core's gzipped bytes, and how long it took to fetch and to gunzip and decode. */
+  bytes: number;
+  fetchMs: number;
+  decodeMs: number;
+  startS: number;
+  endS: number;
+  roadCount: number;
+  cellCount: number;
+  trips: number;
+  neighbourOffsets: Uint32Array;
+  neighbours: Int32Array;
+  hullOffsets: Uint32Array;
+  hullXy: Float32Array;
+}
+
+export interface SnapshotMessage {
+  type: 'snapshot';
+  timeS: number;
+  playing: boolean;
+  speed: number;
+  trips: number;
+  departed: number;
+  onRoad: number;
+  done: number;
+  records: CoreRecords;
+}
+
+export type ToPage =
+  | CoreLayoutMessage
+  | SnapshotMessage
+  | { type: 'ready'; warmUpMs: number; timeS: number }
+  | { type: 'hash'; id: number; hash: number; timeS: number }
+  | { type: 'error'; message: string };

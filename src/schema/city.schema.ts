@@ -229,6 +229,7 @@ const geo = z.object({
     .array(z.tuple([z.number().min(-180).max(180), z.number().gt(-90).lt(90)]))
     .min(3)
     .optional(),
+  surroundings: z.literal('plain').optional(),
   source: z.object({
     kind: z.enum(['osm', 'file', 'generated']),
     snapshotDate: z.string().nullable(),
@@ -302,7 +303,7 @@ const buildingPart = z.object({
   material: z.string().optional(),
   minHeightM: nonnegative.optional(),
 });
-const contextFeature = z.discriminatedUnion('kind', [
+export const contextFeatureSchema = z.discriminatedUnion('kind', [
   z.object({
     kind: z.literal('area'),
     class: z.enum(['building', 'water', 'green', 'landuse', 'parking']),
@@ -370,7 +371,7 @@ const contextFeature = z.discriminatedUnion('kind', [
   }),
 ]);
 
-const parkingFacility = z.object({
+export const parkingFacilitySchema = z.object({
   id: parkingId,
   kind: z.enum(['garage', 'roadside', 'lot']),
   name: z.string().nullable(),
@@ -459,12 +460,12 @@ const cityFields = {
   places: z.record(placeId, placeSchema),
   context: z
     .object({
-      features: z.array(contextFeature),
+      features: z.array(contextFeatureSchema),
       streetTrees: z.literal('mapped').optional(),
       themes: z.literal('tagged').optional(),
     })
     .optional(),
-  parking: z.record(parkingId, parkingFacility).optional(),
+  parking: z.record(parkingId, parkingFacilitySchema).optional(),
   walk: walkNetwork.optional(),
   junctionGroups: z.record(junctionGroupId, junctionGroupSchema).optional(),
   terrain: z

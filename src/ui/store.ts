@@ -4,13 +4,22 @@ import { exportGeoJson } from '../project/geojson';
 import { exportTripsCsv, exportRoadMetricsCsv, exportTrajectoriesCsv } from '../project/export-csv';
 import { DEFAULT_SIM_PARAMS } from '../sim/params';
 import { patchSignals } from '../sim/signals';
+import { nextFocus, sameBounds, type Bounds } from '../sim/focus';
 import type { Vec2 } from '../geo/vec2';
 import { demandSummary, generatePopulation, scheduleTrips, type DemandSummary } from '../demand';
-import { createEditor, type CommitResult, type Editor } from '../editor';
+import { createEditor, type CommitResult, type Editor, type EditorWork } from '../editor';
+import { editWorkerFits, startEditWorker, type EditWorker } from './edit-client';
 import { createEngineClient, type EngineClient } from '../host/client';
 import type { HostEvent } from '../host/protocol';
-import type { CompiledCity, Diagnostic } from '../network';
+import {
+  detailAround,
+  detailCentre,
+  openingDetail,
+  type CompiledCity,
+  type Diagnostic,
+} from '../network';
 import { railPlatformWarnings } from '../network/trains';
+import { adoptWalk, deferredWalkSource } from '../network/compile';
 import { compileOpened } from '../project/fit-connectors';
 import { saveProject } from '../project/save';
 import type { Project } from '../project/types';
@@ -39,12 +48,34 @@ import type {
   VehicleDetail,
   WalkerDetail,
 } from '../sim/types';
-import { archiveUrl, generatedBundle, realPlaces } from './bundled-projects';
+import {
+  archiveUrl,
+  generatedBundle,
+  previewPlaces,
+  realPlaces,
+  cellArchive,
+  tiledPlace,
+  shardedBundle,
+  openingSwitches,
+  type CellArchiveReader,
+  type OpeningSwitches,
+} from './bundled-projects';
 import { dayFact, largeCities, type Opening, type StageId, type StageState } from './loading';
-import { openInWorker, receiveCompiled, receiveWalk, type OpenRequest } from './open-city';
+import {
+  openInWorker,
+  compileByCellPlan,
+  startWalkWorker,
+  receiveCompiled,
+  receiveWalk,
+  withAirportDay,
+  type OpenRequest,
+} from './open-city';
 import { selectionAfterEdit } from './edit-selection';
+import { featureEnabled } from './features';
+import { debugOverlaysFromUrl } from '../render/debug-settings';
 import { restoreBaseline, saveBaseline, type Variant } from '../project/scenarios';
 import type { HeadlessResult } from '../host/protocol';
+import type { DemoCameraPose } from '../render/demo-camera';
 import type { GeneratedLines } from '../transit/generate';
 import type { RoadDifference } from '../render/types';
 
@@ -99,6 +130,9 @@ export interface Session {
   demandSummary: DemandSummary;
   /** TASK-170: the loaded run's demand-split phase greens, by junction group or node id. */
   signalTiming: Record<string, number[]>;
+  /** Traffic cells, Track 4: where the heap has room for a copy of the city, edits make their
+   * patch and compile in a worker (`edit-client.ts`); without it they run on the page. */
+  editWorker?: EditWorker;
   /** TASK-548: opened by `replaceProject`: the map keeps its camera. */
   keepView?: true;
 }
@@ -135,6 +169,13 @@ interface AppState {
   belowGround: boolean;
   buildings: boolean;
   toggleView: () => void;
+  /** TASK-523: a place compiled by detail moves its walk detail to the cells round `centre` once
+   * the view's centre leaves the middle of the cells it has. */
+  moveDetail: (centre: Vec2) => void;
+  /** TASK-523 (plan Task 8): a place compiled by detail takes the simulation's focus to the
+   * camera's view on the ground (`sim/focus.ts`: the view plus 2 km, held while the view stays
+   * inside it); the engine is told only when the focus moves. */
+  setSimFocus: (view: Bounds) => void;
   toggleBelowGround: () => void;
   toggleBuildings: () => void;
   compareOpen: boolean;
@@ -198,7 +239,20 @@ interface AppState {
   session: Session | null;
   /** TASK-198: a city being opened, drawn before its demand and engine are ready (the landing
    *  view's first frame); null once its session is set or the open failed. */
-  preview: (Pick<Session, 'project' | 'compiled' | 'editor'> & { complete?: boolean }) | null;
+  preview:
+    | (Pick<Session, 'project' | 'compiled' | 'editor'> & {
+        complete?: boolean;
+        /** Traffic cells, phase 4: no map is drawn of it (a large place opening in 3D; the map
+         * is built when 2D is asked for). */
+        unmapped?: boolean;
+        /** Traffic cells, phase 4: its tiles are still being read; neither view is built of it
+         * until they are in (an open in 3D goes on to its walk graph, trips and engine meanwhile). */
+        tilesPending?: boolean;
+        /** Traffic cells, Track 4: its walk graph compiles in a worker; the map places its trees
+         * and street furniture meanwhile. */
+        walkPending?: boolean;
+      })
+    | null;
   /** Called by the map once it has drawn `preview` and, its walk graph compiled, its details. */
   previewShown: () => void;
   /** TASK-529: the city being opened and its stages (the loading screen); null once it plays,
@@ -237,6 +291,9 @@ interface AppState {
   diagnosticsOpen: boolean;
   rejectedEdit: Diagnostic[];
   busy: boolean;
+  /** Traffic cells, Track 4: busy with an edit whose patch and compile run in a worker; the map
+   * keeps drawing the session as it is until the edit ends. */
+  editInWorker: boolean;
   error: string | null;
   select: (selection: MapPick | null) => void;
   toggleDiagnostics: () => void;
@@ -254,7 +311,9 @@ interface AppState {
   replaceProject: (project: Project) => Promise<void>;
   save: () => Promise<void>;
   exportData: (format: ExportFormat) => Promise<void>;
-  control: (command: RunCommand, steps?: number) => Promise<void>;
+  /** `wait`: run once the store's action under way has ended, not dropped while it runs (the 3D
+   * switch's heap guard, TASK-523). */
+  control: (command: RunCommand, steps?: number, wait?: boolean) => Promise<void>;
   commit: (command: Command) => Promise<void>;
   undo: () => Promise<void>;
   redo: () => Promise<void>;
@@ -264,6 +323,42 @@ interface AppState {
   setModeChoice: (change: Partial<ModeChoiceConfig>) => Promise<void>;
   /** TASK-111: replace the scenario's test pedestrians (undoable; restart to apply). */
   setTestWalkers: (walkers: TestWalkers) => Promise<void>;
+  /** TASK-523 (sim speed): change the scenario's simulation parameters (restart to apply). */
+  setSimParams: (change: Partial<Scenario['simParams']>) => Promise<void>;
+}
+
+/** What a session opens: the open worker's requests (TASK-529), or (TASK-523) a sharded place read
+ * on the page, its tiles as they are asked for, and opened there. */
+type SessionRequest =
+  | OpenRequest
+  | {
+      kind: 'page';
+      /** Traffic cells, phase 4: `later` gets the reading of the tiles where the place has a base
+       * member (`openProject`). */
+      read: (later?: (tiles: () => Promise<void>) => void) => Promise<Project>;
+      airportDay?: boolean;
+      /** Traffic cells, phase 4: the place's cell plan, by which it compiles when the plan was
+       * made for the `city.json` the read gave (`cityHash`). */
+      cells?: CellArchiveReader & { cityHash: () => string | undefined };
+      /** Traffic cells, phase 4: a place with a walk detail (`openingDetail`), told before it is
+       * read: in 3D it opens with no 2D map, and its stages are known from the start. */
+      large?: boolean;
+      /** Traffic cells, phase 3: `?cells` and `?at` (`openingSwitches`). */
+      switches?: OpeningSwitches;
+    };
+
+/** TASK-523 (Phase E): the last calls of `setSimFocus` and what came of each, for the bench
+ * (`window.cityflows.focusTrace`). */
+export interface FocusTraceEntry {
+  atMs: number;
+  view: Bounds;
+  outcome: 'no detail or run' | 'unchanged' | 'sent';
+  bounds?: Bounds;
+}
+export const focusTrace: FocusTraceEntry[] = [];
+function traceFocus(entry: FocusTraceEntry) {
+  focusTrace.push(entry);
+  if (focusTrace.length > 20) focusTrace.shift();
 }
 
 /** TASK-529: a city opens in 3D on a computer and in 2D on a phone or tablet, told by a coarse
@@ -271,10 +366,17 @@ interface AppState {
  *  specs were written for it, opens in 2D. */
 function initialView(): AppState['viewMode'] {
   if (import.meta.env.MODE === 'test' || typeof matchMedia === 'undefined') return '2d';
+  // Traffic cells: `?debug=cellsmap` opens on the flat cells map.
+  if (
+    featureEnabled('debug') &&
+    typeof location !== 'undefined' &&
+    debugOverlaysFromUrl(location.search).includes('cellsMap')
+  )
+    return '2d';
   return matchMedia('(pointer: coarse), (max-width: 600px)').matches ? '2d' : '3d';
 }
 
-export const useAppStore = create<AppState>((set, get) => {
+export const useAppStore = create<AppState>((set, get, store) => {
   const signalEpochs = new Map<string, number>();
   let comparisonWorker: EngineClient | null = null;
   function cancelComparison() {
@@ -282,8 +384,23 @@ export const useAppStore = create<AppState>((set, get) => {
     comparisonWorker = null;
     set({ comparisonProgress: null });
   }
-  async function perform(action: () => Promise<void>) {
-    if (get().busy) return;
+  /** Resolves once no action is under way. */
+  function idle() {
+    return new Promise<void>((resolve) => {
+      const stop = store.subscribe(({ busy }) => {
+        if (busy) return;
+        stop();
+        resolve();
+      });
+    });
+  }
+  /** Runs `action` as the store's one action at a time: dropped while another runs, or with
+   * `wait` run after it (and after any others waiting first). */
+  async function perform(action: () => Promise<void>, wait = false) {
+    while (get().busy) {
+      if (!wait) return;
+      await idle();
+    }
     set({ busy: true, error: null });
     try {
       await action();
@@ -295,7 +412,7 @@ export const useAppStore = create<AppState>((set, get) => {
   }
 
   function onEvent(engine: EngineClient, event: HostEvent) {
-    if (event.type === 'headlessProgress') return;
+    if (event.type === 'headlessProgress' || event.type === 'warmProgress') return;
     const { session, run } = get();
     if (session?.engine !== engine || !run) return;
     if (event.type === 'tick') {
@@ -319,17 +436,38 @@ export const useAppStore = create<AppState>((set, get) => {
   const cityEdit: EditEntry = { kind: 'city' };
 
   function edit(
-    apply: (editor: Editor) => CommitResult | null,
+    apply: (
+      editor: Editor,
+      work: EditorWork | undefined,
+    ) => CommitResult | null | Promise<CommitResult | null>,
     displayOnly = false,
     mode: 'commit' | 'undo' | 'redo' = 'commit',
   ) {
     return perform(async () => {
-      const { session, run, selection } = get();
-      if (!session || !run || (get().viewMode === '3d' && !displayOnly)) return;
-      const { editor, engine, project } = session;
+      const started = get();
+      if (!started.session || !started.run || (get().viewMode === '3d' && !displayOnly)) return;
+      const { editor } = started.session;
       const before = editor.history.at(-1);
-      const result = apply(editor);
-      if (!result) return;
+      const editStarted = performance.now();
+      // Traffic cells, Track 4: in a large place the patch and the compile run in a worker; the
+      // page answers meanwhile (the run plays on, one edit at a time: `perform`).
+      const work = started.session.editWorker?.work;
+      if (work) set({ editInWorker: true });
+      let result: CommitResult | null;
+      try {
+        result = await Promise.resolve(apply(editor, work)).finally(
+          () => work && set({ editInWorker: false }),
+        );
+      } catch (error) {
+        // A city opened meanwhile closed the worker: the edit went with its session.
+        if (get().session?.editor !== editor) return;
+        throw error;
+      }
+      performance.measure('cityflows:edit-apply', { start: editStarted, end: performance.now() });
+      // The session the edit ends in: another city opened meanwhile drops it.
+      const { session, run, selection } = get();
+      if (!result || !session || !run || session.editor !== editor) return;
+      const { engine, project } = session;
       const entry = mode === 'undo' ? before : editor.history.at(-1);
       if (!result.ok) {
         set({ rejectedEdit: result.diagnostics });
@@ -381,7 +519,7 @@ export const useAppStore = create<AppState>((set, get) => {
       });
       if (!stale) {
         try {
-          const patch = await engine.patch(compiled);
+          const patch = await (session.editWorker?.patchEngine(compiled) ?? engine.patch(compiled));
           const loadedCompiled = patchSignals(
             session.compiled,
             compiled,
@@ -444,6 +582,14 @@ export const useAppStore = create<AppState>((set, get) => {
     });
   }
 
+  let previewDrawn: (() => void) | undefined;
+  let movingDetail = false;
+  /** TASK-523 (plan Task 8): the simulation focus last sent, and to which engine. */
+  let simFocus: { engine: EngineClient; bounds: Bounds } | null = null;
+  /** TASK-523: how far the view's centre goes from the walk detail's middle before it moves. */
+  const DETAIL_MOVE_M = 1500;
+  /** TASK-523: the milliseconds a frame the moved walk detail's compile takes. */
+  const DETAIL_STEP_MS = 8;
   /** TASK-529: the stages of `opening`, timed (also as `cityflows:open:<stage>` measures). */
   function updateStage(id: StageId, change: StageState) {
     const { opening } = get();
@@ -480,69 +626,313 @@ export const useAppStore = create<AppState>((set, get) => {
     autoplay = false;
   }
 
-  async function loadSession(request: OpenRequest, transfer?: Transferable[], quiet = false) {
+  async function loadSession(request: SessionRequest, transfer?: Transferable[], quiet = false) {
     // The engine's worker loads its code while the city compiles (TASK-198).
     const engine = createEngineClient(
       new Worker(new URL('../host/worker.ts', import.meta.url), { type: 'module' }),
     );
     let current: StageId = get().opening?.download ? 'download' : 'roads';
     startStage(current);
+    let walkWorker: ReturnType<typeof startWalkWorker> | undefined;
     try {
       // TASK-529: the open worker parses and compiles the city, its walk graph and its trips; the
-      // page draws the city (2D) while the walk graph and the trips are worked out.
+      // page draws the city (2D) while the walk graph and the trips are worked out. TASK-523: a
+      // large place (a sharded archive, or a project wider than the walk detail) opens on the page
+      // instead, compiling its walk graph by detail round its middle (`openingDetail`): the walk
+      // detail moves with the view later, which needs the compile's signal programs on the page.
       let editor: Editor | undefined;
       let project: (Project & { population: Person[] }) | undefined;
       let diagnostics: Diagnostic[] = [];
       let trips: TripRequest[] = [];
-      for await (const message of openInWorker(request, transfer)) {
-        if (message.type === 'download') {
-          updateStage('download', { done: message.loaded, total: message.total || undefined });
-        } else if (message.type === 'stage') {
-          if (message.stage !== current) {
-            endStage(current);
-            current = message.stage;
-            startStage(current);
-          }
-          if (message.detail) updateStage(current, { detail: message.detail });
-        } else if (message.type === 'compiled') {
-          diagnostics = message.diagnostics;
-          const compiled = receiveCompiled(message.compiled);
-          editor = createEditor(message.project.city, { ok: true, compiled, diagnostics });
-          project = { ...message.project, city: editor.city };
-          const scenario = project.scenarios[0]!;
-          const opening = get().opening;
-          if (opening)
-            set({
-              opening: {
-                ...opening,
-                ...(request.kind === 'bytes' && { name: project.city.name }),
-                airport: Boolean(compiled.airside),
-                fact: dayFact(scenario.startS, scenario.endS, 0),
-              },
-            });
-          // Draw the city before the walk graph, the trips and the engine: the map shows it while
-          // they load (behind the loading screen; a city opening in 3D builds its 3D view after).
-          endStage('roads');
-          startStage('map');
-          if (!quiet) set({ preview: { project, compiled: editor.compiled, editor } });
-        } else if (message.type === 'walk') {
-          receiveWalk(editor!.compiled, message);
+      const moveTo = (stage: StageId) => {
+        if (stage === current) return;
+        endStage(current);
+        current = stage;
+        startStage(current);
+      };
+      /** Sets the opening's name, airport and day once the city is compiled. */
+      const opened = (compiled: CompiledCity) => {
+        const scenario = project!.scenarios[0]!;
+        const opening = get().opening;
+        if (opening)
+          set({
+            opening: {
+              ...opening,
+              ...(request.kind === 'bytes' && { name: project!.city.name }),
+              airport: Boolean(compiled.airside),
+              fact: dayFact(scenario.startS, scenario.endS, 0),
+            },
+          });
+      };
+      // Traffic cells, phase 4: a place's cell plan downloads beside its core.
+      if (request.kind === 'page') request.cells?.prefetch();
+      // Traffic cells, phase 4: a place whose archive has a base member opens with it, and its
+      // tiles (buildings, land cover, the roadside car parks' exclusions) are read while its roads
+      // compile; the city is drawn once they are in. A place compiled by cell reads them once its
+      // workers run: their scripts came after the 121 tiles' requests on a slow network (10 Mbit/s:
+      // the cells 17.5 s, not 5).
+      let tiles: Promise<void> | undefined;
+      let readTiles = () => {};
+      const onPage =
+        request.kind === 'page'
+          ? await request.read((join) => {
+              readTiles = () => {
+                readTiles = () => {};
+                const started = performance.now();
+                tiles = join()
+                  .then(() =>
+                    performance.measure('cityflows:load-tiles', {
+                      start: started,
+                      end: performance.now(),
+                    }),
+                  )
+                  .then(() => {});
+                // Its failure surfaces where it is awaited.
+                tiles.catch(() => {});
+              };
+              if (!request.cells) readTiles();
+            })
+          : request.kind === 'project' &&
+              openingDetail(Object.values(request.project.city.nodes).map(({ pos }) => pos))
+            ? request.project
+            : undefined;
+      if (onPage) {
+        const source = request.airportDay ? withAirportDay(onPage) : onPage;
+        moveTo('roads');
+        // The editor exposes the compiled city but does not retain the initial diagnostics. The
+        // pedestrian graph compiles once the city is on screen (TASK-198).
+        let compileWalk = () => {};
+        const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
+        // Traffic cells, Track 4: a large place's walk graph compiles in a worker (below).
+        if (detail && typeof Worker !== 'undefined') walkWorker = startWalkWorker();
+        const compileStarted = performance.now();
+        const deferWalk = (finish: () => void) => (compileWalk = finish);
+        // Traffic cells, phase 4: a place with a cell plan compiles a cell at a time, a task each.
+        const byCells =
+          request.kind === 'page' && request.cells
+            ? await compileByCellPlan(
+                source.city,
+                request.cells,
+                request.cells.cityHash(),
+                detail ? { detail } : {},
+                deferWalk,
+                (done, total) =>
+                  updateStage('roads', { detail: `${done} of ${total} cells`, done, total }),
+                () => readTiles(),
+              )
+            : undefined;
+        readTiles();
+        const { city, validation } = byCells
+          ? { city: source.city, validation: byCells }
+          : compileOpened(source.city, deferWalk, detail && { detail });
+        if (!validation.ok) {
+          throw new Error(validation.diagnostics.map(({ message }) => message).join('\n'));
+        }
+        diagnostics = validation.diagnostics;
+        editor = createEditor(city, validation);
+        performance.measure('cityflows:load-compile', {
+          start: compileStarted,
+          end: performance.now(),
+        });
+        const scenario = source.scenarios[0]!;
+        const populationStarted = performance.now();
+        const population = source.population ?? generatePopulation(editor.city, scenario.demand);
+        performance.measure('cityflows:load-population', {
+          start: populationStarted,
+          end: performance.now(),
+        });
+        project = { ...source, city: editor.city, population };
+        opened(editor.compiled);
+        // Draw the city before the trips and the engine: the map shows it while they load.
+        // Traffic cells, phase 4: a large place opening in 3D draws none (the region's took 42 s
+        // of its 89 s); its map is built when 2D is asked for (`MapView`).
+        const unmapped = get().viewMode === '3d' && !!detail;
+        // Traffic cells, phase 4: only the views read the tiles (the walk graph, the trips and the
+        // engine read none of what they bring), so an open in 3D goes on without them; its views
+        // are built once they are in, and its session waits for them (below).
+        let tilesPending = false;
+        if (tiles && unmapped) {
+          const shown = editor;
+          tilesPending = true;
+          void tiles.then(
+            () => {
+              tilesPending = false;
+              const { preview } = get();
+              if (preview?.editor === shown) set({ preview: { ...preview, tilesPending: false } });
+            },
+            () => {},
+          );
+        } else if (tiles) {
+          const waited = performance.now();
+          await tiles;
+          performance.measure('cityflows:load-tiles-wait', {
+            start: waited,
+            end: performance.now(),
+          });
+          tiles = undefined;
+        }
+        endStage('roads');
+        if (!unmapped) startStage('map');
+        if (!quiet)
+          set({
+            preview: {
+              project,
+              compiled: editor.compiled,
+              editor,
+              unmapped,
+              ...(tilesPending && { tilesPending }),
+            },
+          });
+        await new Promise<void>((resolve) => {
+          // The 3D view draws no preview; a map that never draws it holds the load 2 s at most.
+          if (quiet || get().viewMode !== '2d') return resolve();
+          const timer = setTimeout(resolve, 2000);
+          previewDrawn = () => {
+            clearTimeout(timer);
+            resolve();
+          };
+        });
+        previewDrawn = undefined;
+        // Let the frame reach the screen before the walk graph, the trips and the engine.
+        await new Promise((resolve) => setTimeout(resolve));
+        // TASK-523: the load's stages, measured (bench/region-perf.ts reads them).
+        const stage = (name: string, start: number) =>
+          performance.measure(`cityflows:load-${name}`, { start, end: performance.now() });
+        moveTo('walk');
+        let started = performance.now();
+        if (walkWorker) {
+          // Traffic cells, Track 4: a large place's walk graph compiles in a worker while the page
+          // schedules the trips (which read no walk graph) and the map places the trees and street
+          // furniture (`MapView`); the page then adopts it, as compile's deferred step fills it.
+          const walk = walkWorker.compile(
+            deferredWalkSource(editor.compiled) ?? editor.city,
+            editor.compiled,
+          );
+          stage('walk-post', started);
+          const posted = get().preview;
+          if (posted) set({ preview: { ...posted, walkPending: true } });
+          const scheduled = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', scheduled);
+          const waited = performance.now();
+          const graph = await walk;
+          stage('walk-wait', waited);
+          adoptWalk(editor.compiled, graph);
+          stage('walk', started);
+          const { preview } = get();
+          if (preview) set({ preview: { ...preview, complete: true, walkPending: false } });
+          moveTo('trips');
+        } else {
+          compileWalk();
+          stage('walk', started);
           // The walk graph is compiled: the map draws the city's details while the engine loads.
           const { preview } = get();
           if (preview) set({ preview: { ...preview, complete: true } });
-        } else {
-          trips = message.trips;
-          project = { ...project!, population: message.population };
+          moveTo('trips');
+          started = performance.now();
+          trips = scheduleTrips(editor.city, population, scenario, editor.compiled);
+          stage('trips', started);
+        }
+      } else {
+        for await (const message of openInWorker(request as OpenRequest, transfer)) {
+          if (message.type === 'download') {
+            updateStage('download', { done: message.loaded, total: message.total || undefined });
+          } else if (message.type === 'stage') {
+            moveTo(message.stage);
+            if (message.detail) updateStage(current, { detail: message.detail });
+          } else if (message.type === 'compiled') {
+            diagnostics = message.diagnostics;
+            const compiled = receiveCompiled(message.compiled);
+            editor = createEditor(message.project.city, { ok: true, compiled, diagnostics });
+            project = { ...message.project, city: editor.city };
+            opened(compiled);
+            // Draw the city before the walk graph, the trips and the engine: the map shows it
+            // while they load (behind the loading screen; a city opening in 3D builds its 3D view
+            // after).
+            endStage('roads');
+            startStage('map');
+            if (!quiet) set({ preview: { project, compiled: editor.compiled, editor } });
+          } else if (message.type === 'walk') {
+            receiveWalk(editor!.compiled, message);
+            // The walk graph is compiled: the map draws the city's details while the engine loads.
+            const { preview } = get();
+            if (preview) set({ preview: { ...preview, complete: true } });
+          } else {
+            trips = message.trips;
+            project = { ...project!, population: message.population };
+          }
         }
       }
+      // Traffic cells, phase 3: `?cells` runs a place with a walk detail on the cells.
+      const switches = request.kind === 'page' ? request.switches : undefined;
+      if (switches?.cells && editor!.compiled.detail) {
+        const [first, ...rest] = project!.scenarios;
+        project = {
+          ...project!,
+          scenarios: [
+            {
+              ...first!,
+              simParams: {
+                ...first!.simParams,
+                farField: 'cells',
+                // The demo camera: the run all coarse (note section 20).
+                ...(switches.demo && {
+                  cells: { ...first!.simParams.cells, allCoarse: true },
+                }),
+              },
+            },
+            ...rest,
+          ],
+        };
+      }
+      const cellsCalibration =
+        project!.scenarios[0]!.simParams.farField === 'cells'
+          ? await switches?.calibration?.()
+          : undefined;
       const scenario = project!.scenarios[0]!;
       const { population } = project!;
-      await engine.load({ compiled: editor!.compiled, trips, scenario, population });
+      // TASK-523: the load's last stages, measured apart: posting the compiled city to the worker
+      // (its structured clone, on the page) and the worker's load.
+      const postStarted = performance.now();
+      const loading = engine.load({
+        compiled: editor!.compiled,
+        trips,
+        scenario,
+        population,
+        ...(cellsCalibration && { cellsCalibration }),
+      });
+      performance.measure('cityflows:load-post', { start: postStarted, end: performance.now() });
+      const engineStarted = performance.now();
+      await loading;
+      performance.measure('cityflows:load-engine', {
+        start: engineStarted,
+        end: performance.now(),
+      });
+      // Traffic cells, phase 3: `?at` opens the run at a later time, warmed up to it with no cell
+      // micro (without cells, all micro).
+      if (switches?.atS !== undefined && switches.atS > scenario.startS) {
+        const warmed = performance.now();
+        const stop = engine.onEvent((event) => {
+          if (event.type !== 'warmProgress') return;
+          const minutes = Math.round(event.timeS / 60);
+          const clock = `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`;
+          updateStage(current, { detail: `running to ${clock}` });
+        });
+        await engine.warmUp(switches.atS).finally(stop);
+        performance.measure('cityflows:load-warm-up', { start: warmed, end: performance.now() });
+      }
+      // Traffic cells, phase 4: the session's views read the tiles.
+      if (tiles) {
+        const waited = performance.now();
+        await tiles;
+        performance.measure('cityflows:load-tiles-wait', { start: waited, end: performance.now() });
+      }
       const { timeS, trips: counts } = await engine.metrics();
       const signalTiming = await engine.signalTiming();
       engine.onEvent((event) => onEvent(engine, event));
       const flights = editor!.compiled.airside ? ((await engine.flightBoard())?.scheduled ?? 0) : 0;
       const replaced = get().session?.engine;
+      get().session?.editWorker?.terminate();
       signalEpochs.clear();
       cancelComparison();
       endStage('trips');
@@ -576,6 +966,8 @@ export const useAppStore = create<AppState>((set, get) => {
           ),
           vehicleCars: trips.map(({ carId }) => carId ?? null),
           ...(quiet && { keepView: true as const }),
+          ...(typeof Worker !== 'undefined' &&
+            editWorkerFits() && { editWorker: startEditWorker(editor!, engine) }),
         },
         run: {
           status: 'paused',
@@ -603,6 +995,7 @@ export const useAppStore = create<AppState>((set, get) => {
       loaded = true;
     } catch (error) {
       engine.terminate();
+      walkWorker?.terminate();
       const opening = get().opening;
       if (!opening) throw error;
       const message = error instanceof Error ? error.message : String(error);
@@ -614,12 +1007,18 @@ export const useAppStore = create<AppState>((set, get) => {
 
   /** Opens a city behind the loading screen; `name` and `note` head it. */
   async function openCity(
-    request: OpenRequest,
+    request: SessionRequest,
     { name, note, id, play }: { name: string; note?: string; id?: string; play: boolean },
     transfer?: Transferable[],
   ) {
     retry = () => openCity(request, { name, note, id, play });
     loaded = false;
+    // Traffic cells, phase 4: a large place opening in 3D lists no map stage, from the start.
+    const large =
+      request.kind === 'page'
+        ? !!request.large
+        : request.kind === 'project' &&
+          !!openingDetail(Object.values(request.project.city.nodes).map(({ pos }) => pos));
     // TASK-529: a bundled city opens playing, except in the test build, whose specs start paused.
     autoplay = play && import.meta.env.MODE !== 'test';
     set({
@@ -628,7 +1027,8 @@ export const useAppStore = create<AppState>((set, get) => {
         note,
         largeS: id ? largeCities[id] : undefined,
         view: get().viewMode,
-        download: request.kind === 'url',
+        download: request.kind === 'url' || request.kind === 'page',
+        unmapped: get().viewMode === '3d' && large,
         startMs: performance.now(),
         stages: {},
       },
@@ -643,6 +1043,71 @@ export const useAppStore = create<AppState>((set, get) => {
     viewMode: initialView(),
     belowGround: false,
     buildings: true,
+    setSimFocus: (view) => {
+      const { session, run } = get();
+      const atMs = performance.now();
+      if (!session?.compiled.detail || !run) {
+        traceFocus({ atMs, view, outcome: 'no detail or run' });
+        return;
+      }
+      const current = simFocus?.engine === session.engine ? simFocus.bounds : null;
+      const bounds = nextFocus(view, current);
+      if (sameBounds(bounds, current)) {
+        traceFocus({ atMs, view, outcome: 'unchanged', bounds });
+        return;
+      }
+      traceFocus({ atMs, view, outcome: 'sent', bounds });
+      simFocus = { engine: session.engine, bounds };
+      void session.engine.setFocus(bounds).catch((error) => get().reportError(error));
+    },
+    moveDetail: (centre) => {
+      const { session, run, busy } = get();
+      const detail = session?.compiled.detail;
+      if (!session || !run || !detail || busy || movingDetail) return;
+      const middle = detailCentre(detail);
+      if (Math.hypot(centre.x - middle.x, centre.y - middle.y) < DETAIL_MOVE_M) return;
+      // A run on an edited city with retimed signals keeps its detail.
+      if (!run.stale && session.loadedCompiled !== session.compiled) return;
+      // Traffic cells, Track 3: unless the tiers follow the camera, the walk detail stays where
+      // the run opened it, as the tiers do: its walkers meet cars at crossings, and the camera
+      // never changes traffic.
+      const { simParams } = session.project.scenarios[0]!;
+      if (simParams.farField === 'cells' && !simParams.cells?.followCamera) return;
+      movingDetail = true;
+      const started = performance.now();
+      // TASK-523: the new walk compiles a few milliseconds a frame; until it is done the page and
+      // the worker both keep the old one. Then, in one step, the worker is sent the new walk and
+      // the session takes it: snapshots asked for after that are answered behind the patch.
+      const steps = session.editor.moveDetailSteps(detailAround(centre));
+      // Track 4: an edit in a worker drops it, as an edit on the page does (`moveDetailSteps`).
+      void inFrames(
+        steps,
+        DETAIL_STEP_MS,
+        () => get().session?.editor !== session.editor || get().editInWorker,
+      )
+        .then((compiled) => {
+          const now = get().session;
+          const nowRun = get().run;
+          if (!compiled || !now || !nowRun || now.compiled !== session.compiled) return;
+          const moved = nowRun.stale ? Promise.resolve() : now.engine.patch(compiled);
+          set({
+            session: {
+              ...now,
+              compiled,
+              loadedCompiled: nowRun.stale ? now.loadedCompiled : compiled,
+            },
+          });
+          return moved.then(() => {
+            performance.clearMeasures('cityflows:detail-move');
+            performance.measure('cityflows:detail-move', {
+              start: started,
+              end: performance.now(),
+            });
+          });
+        })
+        .catch((error) => get().reportError(error))
+        .finally(() => (movingDetail = false));
+    },
     toggleView: () => {
       const { viewMode, selection, session, busy } = get();
       if (!session || busy) return;
@@ -926,8 +1391,10 @@ export const useAppStore = create<AppState>((set, get) => {
     diagnosticsOpen: false,
     rejectedEdit: [],
     busy: false,
+    editInWorker: false,
     preview: null,
     previewShown: () => {
+      previewDrawn?.();
       endStage('map');
       finishOpening();
     },
@@ -990,16 +1457,27 @@ export const useAppStore = create<AppState>((set, get) => {
       }),
     toggleDiagnostics: () => set(({ diagnosticsOpen }) => ({ diagnosticsOpen: !diagnosticsOpen })),
     commit: (command) =>
-      edit((editor) => editor.apply(command), command.kind === 'setMarkingTheme'),
+      edit(
+        (editor, work) => (work ? editor.applyWith(command, work) : editor.apply(command)),
+        command.kind === 'setMarkingTheme',
+      ),
     undo: () => {
       const last = get().session?.undoStack.at(-1);
       if (last?.kind === 'walkers') return changeWalkers(last, 'undo');
-      return edit((editor) => editor.undo(), get().session?.editor.canUndoDisplayOnly, 'undo');
+      return edit(
+        (editor, work) => (work ? editor.undoWith(work) : editor.undo()),
+        get().session?.editor.canUndoDisplayOnly,
+        'undo',
+      );
     },
     redo: () => {
       const next = get().session?.redoStack.at(-1);
       if (next?.kind === 'walkers') return changeWalkers(next, 'redo');
-      return edit((editor) => editor.redo(), get().session?.editor.canRedoDisplayOnly, 'redo');
+      return edit(
+        (editor, work) => (work ? editor.redoWith(work) : editor.redo()),
+        get().session?.editor.canRedoDisplayOnly,
+        'redo',
+      );
     },
     setTestWalkers: (walkers) => {
       const before = get().session?.project.scenarios[0]!.walkers ?? [];
@@ -1013,11 +1491,25 @@ export const useAppStore = create<AppState>((set, get) => {
         const name = source.name.replace(/\.cityflows$/, '');
         return openCity({ kind: 'bytes', bytes }, { name, play: false });
       }
-      const place = realPlaces.find(({ id }) => id === source);
+      const place = [...realPlaces, ...previewPlaces].find(({ id }) => id === source);
       const url = archiveUrl(source);
-      const request: OpenRequest = url
+      let cityHash: string | undefined;
+      const sharded = url
+        ? undefined
+        : shardedBundle(source, (manifest) => (cityHash = manifest.files['city.json']));
+      const cells = sharded && cellArchive(source);
+      const request: SessionRequest = url
         ? { kind: 'url', url: new URL(url, location.href).href, airportDay: true }
-        : { kind: 'project', project: generatedBundle(source), airportDay: true };
+        : sharded
+          ? {
+              kind: 'page',
+              read: sharded,
+              airportDay: true,
+              large: tiledPlace(source),
+              switches: openingSwitches(source),
+              ...(cells && { cells: { ...cells, cityHash: () => cityHash } }),
+            }
+          : { kind: 'project', project: generatedBundle(source), airportDay: true };
       const name = place?.name ?? (request.kind === 'project' ? request.project.city.name : source);
       return openCity(request, { name, note: place?.note, id: source, play: true });
     },
@@ -1100,6 +1592,23 @@ export const useAppStore = create<AppState>((set, get) => {
           run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
         });
       }),
+    setSimParams: (change) =>
+      perform(async () => {
+        const { session, run } = get();
+        if (!session || !run) return;
+        const { project, engine } = session;
+        const current = project.scenarios[0]!;
+        const scenario: Scenario = { ...current, simParams: { ...current.simParams, ...change } };
+        await engine.pause();
+        const { timeS, trips: counts } = await engine.metrics();
+        set({
+          session: {
+            ...session,
+            project: { ...project, scenarios: [scenario, ...project.scenarios.slice(1)] },
+          },
+          run: { ...run, status: 'paused', stale: true, achieved: 0, timeS, counts },
+        });
+      }),
     exportData: (format) =>
       perform(async () => {
         const { session, run } = get();
@@ -1153,7 +1662,7 @@ export const useAppStore = create<AppState>((set, get) => {
         link.click();
         setTimeout(() => URL.revokeObjectURL(url), 0);
       }),
-    control: (command, steps = 1) =>
+    control: (command, steps = 1, wait = false) =>
       perform(async () => {
         const { session, run } = get();
         if (!session || !run) return;
@@ -1186,6 +1695,8 @@ export const useAppStore = create<AppState>((set, get) => {
               : generatePopulation(editor.city, scenario.demand);
           const trips = scheduleTrips(editor.city, population, scenario, compiled);
           await engine.load({ compiled, trips, scenario, population });
+          // TASK-523: the worker forgets the camera's focus on a load; the next frame sends it.
+          simFocus = null;
           signalEpochs.clear();
           const { timeS, trips: counts } = await engine.metrics();
           const signalTiming = await engine.signalTiming();
@@ -1234,7 +1745,7 @@ export const useAppStore = create<AppState>((set, get) => {
         const { timeS, trips: counts } = await engine.metrics();
         const status = get().run?.status === 'finished' ? 'finished' : 'paused';
         set({ run: { ...run, status, timeS, counts, achieved: 0 } });
-      }),
+      }, wait),
     setSpeed: (speed) =>
       perform(async () => {
         const { session, run } = get();
@@ -1257,10 +1768,18 @@ declare global {
       capture3D?: () => Promise<string[]>;
       view3D?: () => { centre: Vec2; zoom: number; pitch: number; bearing: number } | null;
       setView3D?: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
-      /** TASK-562: the 2D map at `zoom` pixels a metre, centred on `centre`. */
-      setView2D?: (centre: Vec2, zoom: number) => void;
+      /** TASK-562: the 2D map's view: `centre` in the middle of the map, at `zoom` pixels a metre
+       *  (null: the zoom in force). */
+      setView2D?: (centre: Vec2, zoom: number | null) => void;
       /** TASK-562: the 3D view from `eye`, `eyeHeightM` above the ground, at `target`. */
       lookFrom3D?: (eye: Vec2, eyeHeightM: number, target: Vec2, targetHeightM: number) => void;
+      /** TASK-523: the 3D scene's geometry bytes and the GPU's resident counts. */
+      memory3D?: () => {
+        geometryMB: number;
+        sceneGeometries: number;
+        geometries: number;
+        textures: number;
+      } | null;
       worldToScreen?: (point: Vec2) => Vec2;
       selectionAnchor?: () => Vec2 | null;
       city?: () => Project['city'];
@@ -1269,8 +1788,20 @@ declare global {
       setVisual?: (next: Partial<VisualSettings>) => void;
       /** TASK-111: set the test pedestrians and restart the run with them. */
       setWalkers?: (walkers: TestWalkers) => Promise<void>;
+      /** TASK-523 (sim speed): set simulation parameters and restart the run with them; what was
+       * busy when it was called (a busy store drops a change), and the run's parameters after. */
+      setSimParams?: (change: Partial<Scenario['simParams']>) => Promise<{
+        busyAtCall: boolean;
+        simParams: Scenario['simParams'];
+        stale: boolean;
+      }>;
       inspectWalker?: EngineClient['inspectWalker'];
       inspectPerson?: EngineClient['inspectPerson'];
+      /** TASK-523 (Phase E): the last calls of the simulation focus (`focusTrace`). */
+      focusTrace?: () => FocusTraceEntry[];
+      /** Traffic cells, the demo camera (note section 20), for the browser checks: put it at a
+       *  pose by hand (as its handles do), or back on its tour (null). */
+      setDemoCamera?: (pose: DemoCameraPose | null) => void;
       movementId(index: number): string;
       resetTour?: () => void;
       /** TASK-461: SHA-256 of a generated plan's XML, of its imported `City`, and of the `City`
@@ -1293,4 +1824,34 @@ declare global {
       setModelStyle(fields: Partial<VisualSettings>): Promise<void>;
     };
   }
+}
+
+/** TASK-523: runs `steps` for up to `budgetMs` an animation frame (a task each, without one),
+ * resolving with their result, or with undefined once `dropped()` says it is no longer wanted. */
+export function inFrames<T>(
+  steps: Generator<unknown, T, void>,
+  budgetMs: number,
+  dropped: () => boolean,
+): Promise<T | undefined> {
+  const frame =
+    typeof requestAnimationFrame === 'function'
+      ? (run: () => void) => requestAnimationFrame(run)
+      : (run: () => void) => setTimeout(run, 0);
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      if (dropped()) return resolve(undefined);
+      try {
+        const start = performance.now();
+        for (;;) {
+          const step = steps.next();
+          if (step.done) return resolve(step.value);
+          if (performance.now() - start >= budgetMs) break;
+        }
+        frame(tick);
+      } catch (error) {
+        reject(error);
+      }
+    };
+    frame(tick);
+  });
 }

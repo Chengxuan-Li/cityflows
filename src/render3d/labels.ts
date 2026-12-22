@@ -1,3 +1,5 @@
+import { focusSource, inFocus, type Focus } from '../render/focus';
+import { finish, type Steps } from './steps';
 import {
   CanvasTexture,
   DoubleSide,
@@ -303,9 +305,20 @@ export function buildingPrisms(
   terrain: ReturnType<typeof cityHeights>['terrain'],
   walk?: WalkGraph,
 ): Prism[] {
+  return finish(buildingPrismsSteps(features, terrain, walk));
+}
+
+/** `buildingPrisms` a share at a time (TASK-523, Phase E). */
+function* buildingPrismsSteps(
+  features: readonly ContextFeature[],
+  terrain: ReturnType<typeof cityHeights>['terrain'],
+  walk?: WalkGraph,
+): Steps<Prism[]> {
   const prisms: Prism[] = [];
   const { towers } = elevatorPoints(features, walk);
-  for (const f of features) {
+  yield;
+  for (const [i, f] of features.entries()) {
+    if (i % 1024 === 1023) yield;
     if (f.kind !== 'area' || f.class !== 'building') continue;
     const base = terrain.grid ? buildingBase(f.rings, terrain) : 0;
     for (const piece of buildingPieces(f)) {
@@ -695,15 +708,22 @@ export function visibleSpot(
 
 /** TASK-195: the area of each station, stop and place label that has one (its place's outline,
  * its platform's or island's ring), closed. A candidate's key ends in its place's or stop's id. */
-export function pointAreas(
+export function pointAreas(...args: Parameters<typeof pointAreasSteps>) {
+  return finish(pointAreasSteps(...args));
+}
+
+/** `pointAreas` a share of the candidates at a time (steps.ts, TASK-523). */
+function* pointAreasSteps(
   city: CompiledCity,
   source: CityGeometry,
   candidates: readonly LabelCandidate[],
-): Map<LabelCandidate, readonly Vec2[]> {
+): Steps<Map<LabelCandidate, readonly Vec2[]>> {
   const result = new Map<LabelCandidate, readonly Vec2[]>();
   const stops = new Map((city.rail?.tramStops ?? []).map((s) => [s.id, s]));
   const platforms = new Map((city.rail?.platforms ?? []).map((p) => [p.id, p]));
+  let seen = 0;
   for (const c of candidates) {
+    if (++seen % 2048 === 0) yield 'areas';
     if (c.kind === 'street') continue;
     const id = c.key.slice(c.key.lastIndexOf('/') + 1);
     let ring: readonly Vec2[] | undefined;
@@ -744,6 +764,8 @@ export function placeLabels3D(
   areas: ReadonlyMap<LabelCandidate, readonly Vec2[]> = new Map(),
   /** Screen boxes already taken, by icons placed before the labels. */
   occupied?: Occupancy,
+  /** TASK-523: labels placed for this camera that stay; the rest are placed round them. */
+  kept: readonly Placed3D[] = [],
 ): Placed3D[] {
   const p = new Projector(view);
   const runs = new Map<readonly Vec2[], Run[]>();
@@ -901,7 +923,8 @@ export function placeLabels3D(
     1,
     measure,
     (c) => {
-      if (framed.has(c)) return framed.get(c)!;
+      const ready = framed.get(c);
+      if (ready) return ready;
       if (c.kind !== 'street') {
         let pos = c.pos;
         let h = pointHeight(pos);
@@ -934,6 +957,7 @@ export function placeLabels3D(
       return onRun(c, run, anchor.along, anchor.zoom);
     },
     occupied,
+    kept.map((k) => k.label),
   );
   const result = placed.map((label): Placed3D => {
     const c = label.candidate;
@@ -983,12 +1007,15 @@ export function placeLabels3D(
   });
   // Between tested samples a sliver of a stretch may be hidden: a glyph on one is dropped with its
   // label, so no placed glyph is hidden.
-  return result.filter(
-    ({ along }) =>
-      !along?.placed.some(({ at }) =>
-        hidden.some((o) => o.blocked(p.eye, at.x, at.y, at.h + clearM)),
-      ),
-  );
+  return [
+    ...kept,
+    ...result.filter(
+      ({ along }) =>
+        !along?.placed.some(({ at }) =>
+          hidden.some((o) => o.blocked(p.eye, at.x, at.y, at.h + clearM)),
+        ),
+    ),
+  ];
 }
 
 /** A glyph for a camera: its world point, screen position, rotation and size factor (0 where it
@@ -1356,8 +1383,14 @@ const allLabelLayers: LabelLayers = {
 };
 
 /** The names drawn as text in 3D: stations and stops are icons there (`MapIcons`). */
-const textKinds = (candidates: readonly LabelCandidate[]) =>
+/** The candidates 3D draws as text: stations and stops are icon chips there (782d0bed); the tiled
+ * region's label tiles carry the same (src/tiled/layers/labels/build.ts). */
+export const textKinds = (candidates: readonly LabelCandidate[]) =>
   candidates.filter((c) => c.kind === 'street' || c.kind === 'place' || c.kind === 'landform');
+
+/** `Labels3D.prepare`'s result. */
+export type PreparedLabels =
+  ReturnType<Labels3D['prepare']> extends Generator<unknown, infer R, unknown> ? R : never;
 
 /** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
  * fills), and the station and stop icons, placed first. */
@@ -1366,6 +1399,9 @@ export class Labels3D {
   private atlas: LabelAtlas | undefined;
   private city: CompiledCity | undefined;
   private source: CityGeometry | undefined;
+  private focus: Focus | undefined;
+  /** The city's label candidates; `candidates` those in the focus. */
+  private all: LabelCandidate[] = [];
   private candidates: readonly LabelCandidate[] = [];
   private lines: LabelLines = new Map();
   private pointHeight: (p: Vec2) => number = () => 0;
@@ -1380,6 +1416,9 @@ export class Labels3D {
   private movedAt = 0;
   private stillFrames = 0;
   private placed: Placed3D[] = [];
+  /** TASK-523 (Phase E): labels kept where they were across a focus swap (`apply`), until the
+   * next placement for the same camera places the others round them. */
+  private kept: Placed3D[] | undefined;
   /** What hides labels: the buildings (while their layer shows) and the road decks. */
   private buildings = new Occluders([]);
   private decks = new Occluders([]);
@@ -1440,19 +1479,53 @@ export class Labels3D {
   }
 
   /** The candidates of a new city or source, and the heights of a new 3D build. */
-  setCity(city: CompiledCity, source: CityGeometry, heights: ReturnType<typeof cityHeights>) {
-    if (city !== this.city || source !== this.source) {
-      this.candidates = textKinds(labelCandidates(city, source));
-      this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
-      this.areas = pointAreas(city, source, this.candidates);
-      this.icons.setCity(city, source);
-      this.subjects = calloutSubjects(city, source);
+  setCity(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+    focus?: Focus,
+  ) {
+    this.apply(finish(this.prepare(city, source, heights, focus)));
+  }
+
+  /** What `setCity` computes, a part at a time (steps.ts): a refocus prepares its labels while
+   * the old focus draws (TASK-523), then `apply`s them. */
+  *prepare(
+    city: CompiledCity,
+    source: CityGeometry,
+    heights: ReturnType<typeof cityHeights>,
+    focus?: Focus,
+  ) {
+    // TASK-523: on a place built round the camera (render/focus.ts), the labels and occluders
+    // there; a refocus filters the city's candidates again.
+    const focused = focusSource(source, focus);
+    let { all, candidates, areas, subjects } = this;
+    if (city !== this.city || source !== this.source || focus !== this.focus) {
+      if (city !== this.city || source !== this.source) {
+        all = textKinds(labelCandidates(city, source));
+        subjects = calloutSubjects(city, source);
+      }
+      yield 'candidates';
+      if (focus) {
+        // TASK-523 (Phase E): a share at a time, as the whole focus is built while the view draws.
+        const kept: LabelCandidate[] = [];
+        for (const [i, c] of all.entries()) {
+          if (i % 2048 === 2047) yield 'focused';
+          if (inFocus(focus, 'line' in c ? c.line : [c.pos])) kept.push(c);
+        }
+        candidates = kept;
+      } else candidates = all;
+      yield 'focused';
+      areas = yield* pointAreasSteps(city, focused, candidates);
+      yield 'areas';
     }
-    this.city = city;
-    this.source = source;
     // A street label sits on the road surface: decks and ramps at their height.
     const surface = new Map<Vec2, number>();
+    let seen = 0;
     for (const road of city.roads) {
+      // TASK-523: a large place's roads, most outside the focus, a share at a time.
+      if (++seen % 1024 === 0) yield 'surface';
+      if (!inFocus(focus, road.reference)) continue;
       const lengths = cumulativeLengths(road.reference),
         profile = heights.roads[road.idx]!;
       road.reference.forEach((p, i) =>
@@ -1465,16 +1538,71 @@ export class Labels3D {
         ),
       );
     }
-    this.pointHeight = (p) => heights.terrain.groundAt(p.x, p.y);
-    this.lines = sampleLines(this.candidates, (p) => surface.get(p) ?? this.pointHeight(p));
-    this.buildings = new Occluders(
-      buildingPrisms(source.context?.features ?? [], heights.terrain, city.walk),
+    yield 'surface';
+    const pointHeight = (p: Vec2) => heights.terrain.groundAt(p.x, p.y);
+    const lines = sampleLines(candidates, (p) => surface.get(p) ?? pointHeight(p));
+    yield 'lines';
+    const prisms = yield* buildingPrismsSteps(
+      focused.context?.features ?? [],
+      heights.terrain,
+      city.walk,
     );
-    this.decks = new Occluders(deckPrisms(city, heights));
+    yield 'buildings';
+    const buildings = new Occluders(prisms);
+    yield 'occluders';
+    const decks = new Occluders(deckPrisms(city, heights));
+    return {
+      city,
+      source,
+      focus,
+      all,
+      candidates,
+      areas,
+      subjects,
+      pointHeight,
+      lines,
+      buildings,
+      decks,
+    };
+  }
+
+  /** TASK-523: the city's labels dropped before the next city's build, as before the first. */
+  clear() {
+    this.city = undefined;
+    this.source = undefined;
+    this.focus = undefined;
+    this.all = [];
+    this.candidates = [];
+    this.lines = new Map();
+    this.pointHeight = () => 0;
+    this.areas = new Map();
+    this.buildings = new Occluders([]);
+    this.decks = new Occluders([]);
     this.placed = [];
     this.icons.clear();
     this.placedCallouts = [];
     this.calloutVersion++;
+    this.placedCurrent = false;
+    this.fill();
+  }
+
+  /** The labels of a new focus; with `keep` (TASK-523, Phase E: the whole focus swapped in for
+   * the first frame's), those placed in that square stay as they are while the camera does not
+   * move, and the rest show again at once, until the next placement. */
+  apply(prepared: PreparedLabels, keep?: Focus) {
+    const city = this.city,
+      source = this.source;
+    Object.assign(this, prepared);
+    this.shown = this.layers ? shownCandidates(this.candidates, this.layers) : this.candidates;
+    if (prepared.city !== city || prepared.source !== source)
+      this.icons.setCity(prepared.city, prepared.source);
+    this.kept = keep && this.placed.filter((l) => inFocus(keep, [l.anchor]));
+    if (!keep) {
+      this.placed = [];
+      this.icons.clear();
+      this.placedCallouts = [];
+      this.calloutVersion++;
+    }
     this.placedCurrent = false;
     this.fill();
   }
@@ -1531,6 +1659,7 @@ export class Labels3D {
     for (let i = 16; i < 19; i++) if (values[i] !== this.viewKey[i]) moved = true;
     this.viewKey.set(values);
     if (moved) {
+      this.kept = undefined;
       this.movedAt = now;
       this.stillFrames = 0;
       this.placedCurrent = false;
@@ -1574,7 +1703,9 @@ export class Labels3D {
       hidden,
       this.areas,
       occupied,
+      this.kept,
     );
+    this.kept = undefined;
     for (const placed of this.placed) {
       const old = before.get(`${placed.label.candidate.kind}/${placed.label.candidate.text}`);
       if (placed.angle !== undefined && old !== undefined && Math.cos(old - placed.angle) > keepCos)

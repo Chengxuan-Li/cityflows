@@ -23,6 +23,8 @@ export interface Opening {
   download: boolean;
   /** The 3D view alone, built for a city opened before in 2D. */
   only3D?: boolean;
+  /** Traffic cells, phase 4: a large place (one with a walk detail) opening in 3D draws no map. */
+  unmapped?: boolean;
   startMs: number;
   stages: Partial<Record<StageId, StageState>>;
   /** Shown once known: when the day runs, its flights and trips. */
@@ -52,13 +54,16 @@ export const largeCities: Record<string, number> = {
 
 const megabytes = (bytes: number) => (bytes / 1e6).toFixed(1);
 
-export function stageIds(opening: Pick<Opening, 'view' | 'download' | 'only3D'>): StageId[] {
+export function stageIds(
+  opening: Pick<Opening, 'view' | 'download' | 'only3D' | 'unmapped'>,
+): StageId[] {
   if (opening.only3D) return ['view3d'];
   const ids: StageId[] =
     opening.view === '3d'
       ? ['download', 'roads', 'map', 'walk', 'trips', 'view3d']
       : ['download', 'roads', 'map', 'walk', 'trips'];
-  return opening.download ? ids : ids.slice(1);
+  const shown = opening.download ? ids : ids.slice(1);
+  return opening.unmapped ? shown.filter((id) => id !== 'map') : shown;
 }
 
 function label(id: StageId, stage: StageState) {

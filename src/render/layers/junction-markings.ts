@@ -1,11 +1,11 @@
 import { markingTheme as defaultTheme, type MarkingTheme } from '../style';
-import type { Graphics } from 'pixi.js';
+import type { Pen } from '../tiled-graphics';
 import type { CNode, CompiledCity } from '../../network';
 import { nodeMarkingGeometry, junctionGuides } from '../marking-geometry';
 import { drawMarkings, fadeAtZoom } from './roads';
 export { junctionGuides, majorThroughs, splitLinedUp, type Guide } from '../marking-geometry';
 export function drawJunctionMarkings(
-  graphics: Graphics,
+  graphics: Pen,
   city: CompiledCity,
   node: CNode,
   markingTheme: MarkingTheme = defaultTheme,

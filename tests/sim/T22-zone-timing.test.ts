@@ -167,55 +167,65 @@ test.each([false, true])(
   },
 );
 
-test('T22: an approach grant cannot bypass the zone clamp during movement entry', () => {
-  const { city, left, through } = opposing();
-  for (const node of Object.values(city.nodes)) {
-    node.control = 'uncontrolled';
-    node.signal = null;
-  }
-  // The cars start at their stop lines; without the signal a crossing there would make them move
-  // up to clear it (TASK-169's keep clear) and miss the timing this case needs.
-  for (const road of Object.values(city.roads)) road.crossings = { start: false, end: false };
-  const all = movementTrips(city);
-  // TASK-540: a car granted in a step drives on in that step, so the turn departs a step later
-  // than it did to be on the movement, short of the contact, when the through car enters.
-  const requests = [
-    { ...all.find((trip) => trip.id === `${left.id}:0`)!, departS: 106 },
-    { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: 108 },
-  ];
-  const compiled = setup(city);
-  for (const path of [left, through]) {
-    const origin = compiled.connectors.find(
-      (c) => c.lane === path.fromLane && c.direction === 'out',
-    )!;
-    origin.positionM = compiled.lanes[path.fromLane]!.lengthM - 2;
-  }
-  // A contact late on the turn, at the start of the crossing movement. The coarse step
-  // deliberately makes the timing prediction stale before the granted approach enters.
-  compiled.movements[left.idx]!.conflictZones[left.conflicts.indexOf(through.idx)] = [
-    left.lengthM * 0.75,
-    left.lengthM,
-  ];
-  compiled.movements[through.idx]!.conflictZones[through.conflicts.indexOf(left.idx)] = [0, 0];
-  const engine = createEngine();
-  engine.load({
-    compiled,
-    trips: requests,
-    scenario: scenario(),
-    params: {
-      dtS: 4,
-      idm: { ...DEFAULT_SIM_PARAMS.idm, headwayS: 0, bMps2: 1e6, desiredSpeedSd: 0 },
-    },
-  });
-  engine.step(2);
-  expect(engine.inspect(2)?.lane ?? through.fromLane).toBe(through.fromLane);
-  expect(engine.metrics().zoneStops).toBe(0);
-  engine.step();
-  expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
-  expect(engine.inspect(2)).toMatchObject({ lane: -through.idx - 1, positionM: 0 });
-  expect(engine.metrics().zoneStops).toBe(1);
-  sampleConflictZones(engine, compiled);
-});
+// TASK-540: a car granted in a step drives on in that step, so the turn departs a step later than it
+// did to be on the movement, short of the contact, when the through car enters. TASK-523: the case
+// runs with `driver.anticipation` off and on (its same-step grant takes over from TASK-540's here, to
+// the same timing); the zones are then sampled for 20 steps and both trips complete.
+test.each([false, true])(
+  'T22: an approach grant cannot bypass the zone clamp during movement entry (anticipation %s)',
+  (anticipation) => {
+    const { city, left, through } = opposing();
+    for (const node of Object.values(city.nodes)) {
+      node.control = 'uncontrolled';
+      node.signal = null;
+    }
+    // The cars start at their stop lines; without the signal a crossing there would make them move
+    // up to clear it (TASK-169's keep clear) and miss the timing this case needs.
+    for (const road of Object.values(city.roads)) road.crossings = { start: false, end: false };
+    const all = movementTrips(city);
+    const requests = [
+      { ...all.find((trip) => trip.id === `${left.id}:0`)!, departS: 106 },
+      { ...all.find((trip) => trip.id === `${through.id}:0`)!, departS: 108 },
+    ];
+    const compiled = setup(city);
+    for (const path of [left, through]) {
+      const origin = compiled.connectors.find(
+        (c) => c.lane === path.fromLane && c.direction === 'out',
+      )!;
+      origin.positionM = compiled.lanes[path.fromLane]!.lengthM - 2;
+    }
+    // A contact late on the turn, at the start of the crossing movement. The coarse step
+    // deliberately makes the timing prediction stale before the granted approach enters.
+    compiled.movements[left.idx]!.conflictZones[left.conflicts.indexOf(through.idx)] = [
+      left.lengthM * 0.75,
+      left.lengthM,
+    ];
+    compiled.movements[through.idx]!.conflictZones[through.conflicts.indexOf(left.idx)] = [0, 0];
+    const engine = createEngine();
+    engine.load({
+      compiled,
+      trips: requests,
+      scenario: scenario(),
+      params: {
+        dtS: 4,
+        idm: { ...DEFAULT_SIM_PARAMS.idm, headwayS: 0, bMps2: 1e6, desiredSpeedSd: 0 },
+        driver: { ...DEFAULT_SIM_PARAMS.driver, anticipation },
+      },
+    });
+    engine.step(2);
+    expect(engine.inspect(2)?.lane ?? through.fromLane).toBe(through.fromLane);
+    expect(engine.metrics().zoneStops).toBe(0);
+    engine.step();
+    expect(engine.inspect(1)!.lane).toBe(-left.idx - 1);
+    expect(engine.inspect(2)).toMatchObject({ lane: -through.idx - 1, positionM: 0 });
+    expect(engine.metrics().zoneStops).toBe(1);
+    for (let i = 0; i < 20; i++) {
+      sampleConflictZones(engine, compiled);
+      engine.step();
+    }
+    expect(engine.metrics().trips.completed).toBe(2);
+  },
+);
 
 test.each([-2, 0])(
   'T22: a far grant uses its expected acceleration (%s), not full throttle',

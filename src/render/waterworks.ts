@@ -1,4 +1,4 @@
-import type { Graphics } from 'pixi.js';
+import type { Pen } from './tiled-graphics';
 import { parallelOffset } from '../geo/polyline';
 import type { ContextFeature } from '../schema';
 import type { MapPalette } from './style';
@@ -19,7 +19,7 @@ export const structureWidth = (f: { widthM?: number }) =>
 
 /** A weir's crest, a dam's crest or a lock gate across the water, seen from above: a band of the
  * coping stone's colour (a weir `widthM` else 1.2 m, a dam 4 m), edged; a lock gate a dark band. */
-export function drawWaterwork(g: Graphics, f: Waterwork, palette: MapPalette) {
+export function drawWaterwork(g: Pen, f: Waterwork, palette: MapPalette) {
   if (f.class === 'lock_gate') {
     g.poly(f.line, false).stroke({ color: palette.context.wallEdge, width: 0.8, cap: 'butt' });
     return;

@@ -15,6 +15,7 @@ import { modelExtra } from '../render/land-cover';
 import type { ClimateZone, Season } from '../render/lighting';
 import { leafy } from './crowns';
 import { shrubMeshes, type Shrub, type ShrubShape } from './shrubs';
+import { finish, type Steps } from './steps';
 import type { City } from '../schema';
 
 // The model city's ground cover (docs/decisions/2026-12-09-model-city-style.md): grass tufts,
@@ -29,7 +30,7 @@ interface P {
   y: number;
 }
 
-const hash2 = (x: number, y: number) => {
+export const hash2 = (x: number, y: number) => {
   const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
   return v - Math.floor(v);
 };
@@ -65,7 +66,7 @@ function inside(ring: readonly P[], p: P) {
 }
 
 /** How much grows in a zone (0 to 1), and the tuft colours, green to straw. */
-const growth: Record<ClimateZone, { amount: number; tuft: [number, number] }> = {
+export const growth: Record<ClimateZone, { amount: number; tuft: [number, number] }> = {
   temperate: { amount: 1, tuft: [0x557f30, 0x8e9450] },
   boreal: { amount: 0.85, tuft: [0x4f7535, 0x86865a] },
   mediterranean: { amount: 0.7, tuft: [0x6b8a3a, 0xb09c5c] },
@@ -100,7 +101,7 @@ export function modelShrub(season: Season, u: number): { colour: number; shape?:
 }
 
 /** A tuft: a few thin blades leaning out, in the unit (half a metre tall at scale 1). */
-function tuftGeometry() {
+export function tuftGeometry() {
   const blades: BufferGeometry[] = [];
   for (let i = 0; i < 5; i++) {
     const a = (i / 5) * Math.PI * 2;
@@ -129,16 +130,17 @@ export interface GroundCover {
  * - Shrubs gather in thickets at the edges of the groves' noise map (groves.ts) and stand alone
  *   here and there; flowers grow in patches of one colour.
  * - Nothing grows where `clear(p, r)` says no: roads, paths, buildings, water, track beds. */
-export function groundCover(...args: Parameters<typeof groundCoverParts>): GroundCover {
-  const parts = groundCoverParts(...args);
-  for (;;) {
-    const next = parts.next();
-    if (next.done) return next.value;
-  }
+export function groundCover(...args: Parameters<typeof groundCoverSteps>): GroundCover {
+  return finish(groundCoverSteps(...args));
 }
 
-/** TASK-529: `groundCover`, yielding every grid column and every area (`Scene3D.buildCity`). */
-export function* groundCoverParts(
+/** The even tufts' grid cell where `amount` grows, and how many tufts a build keeps at most: the
+ * tiled region's tufts (src/tiled/layers/vegetation/tufts.ts) are cells of the same grid. */
+export const tuftStep = (amount: number) => 1.1 / Math.sqrt(amount);
+export const TUFT_BUDGET = 60000;
+
+/** `groundCover` a column of its grids or a clearance test at a time (steps.ts). */
+export function* groundCoverSteps(
   features: Features,
   groundAt: (x: number, z: number) => number,
   focus: P,
@@ -146,12 +148,12 @@ export function* groundCoverParts(
   zone: ClimateZone,
   season: Season,
   clear: (p: P, radius: number) => boolean = () => true,
-  budget = 60000,
+  budget = TUFT_BUDGET,
   /** Open ground outside the green areas that is drawn as lawn (the model city's `openGround`):
    * it takes tufts too, within `openM` of the focus. */
   openAt?: (x: number, y: number) => boolean,
   openM = 260,
-): Generator<undefined, GroundCover> {
+): Steps<GroundCover> {
   const { amount, tuft } = growth[zone];
   const tuftSpots: { x: number; y: number; d: number; meadow: number }[] = [],
     blooms: { at: Vector3; s: number; c: Color }[] = [],
@@ -188,29 +190,36 @@ export function* groundCoverParts(
     .sort((a, b) => a.d - b.d);
 
   // Even tufts: a jittered grid, denser where more grows.
-  const step = 1.1 / Math.sqrt(amount);
+  const step = tuftStep(amount);
   // Shrubs and flowers: a coarser grid, by the noise maps.
   const coarse = 2.0;
   for (const { f, ring, minX, minY, maxX, maxY } of areas) {
     yield;
     const holes = f.rings.slice(1);
     const meadow = f.sub === 'meadow' || f.sub === 'grassland' ? 1 : 0;
-    const on = (p: P, r: number) =>
+    const within = (p: P) =>
       Math.hypot(p.x - focus.x, p.y - focus.y) <= radiusM &&
       inside(ring, p) &&
-      !holes.some((h) => inside(h, p)) &&
-      clear(p, r);
+      !holes.some((h) => inside(h, p));
+    const on = (p: P, r: number) => within(p) && clear(p, r);
+    // The grid as laid over the whole area (each point at the sum that reaches it, so the same
+    // jitter), but no point made where none can fall within `radiusM`: a large field's grid is
+    // millions of points (TASK-523: most of a pan's memory churn).
+    const far = (g: number, at: number, cell: number) => Math.abs(g - at) > radiusM + cell;
     for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
-      yield;
+      if (far(gx, focus.x, step)) continue;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
+        if (far(gy, focus.y, step)) continue;
         const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
-        if (on(p, 0.2))
+        if (within(p))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
+      yield;
     }
     for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
-      yield;
+      if (far(gx, focus.x, coarse)) continue;
       for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
+        if (far(gy, focus.y, coarse)) continue;
         const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
         const r = hash2(p.x * 3.7, p.y * 1.9);
         const g = groveDensity(p.x, p.y);
@@ -219,7 +228,9 @@ export function* groundCoverParts(
         const chance = amount * (0.02 + 0.55 * thicket + (g > 0.65 ? 0.16 : 0));
         if (r < chance) {
           const s = 0.55 + 0.6 * hash2(p.y, p.x);
-          if (!on(p, s)) continue;
+          const ok = on(p, s);
+          yield;
+          if (!ok) continue;
           bushes.push({
             at: new Vector3(p.x, groundAt(p.x, p.y), p.y),
             r: s,
@@ -230,7 +241,9 @@ export function* groundCoverParts(
           r > 1 - (0.1 + 0.25 * meadow) &&
           valueNoise(p.x / 13 + 4, p.y / 13) > 0.62
         ) {
-          if (!on(p, 0.3)) continue;
+          const ok = on(p, 0.3);
+          yield;
+          if (!ok) continue;
           // Flowers come in patches of one colour, by the noise cell they fall in.
           const c = new Color(
             palette[Math.floor(valueNoise(p.x / 9, p.y / 9) * palette.length * 0.999)]!,
@@ -245,6 +258,7 @@ export function* groundCoverParts(
           }
         }
       }
+      yield;
     }
   }
   // Grass on the open ground round the focus that the green areas leave out: the verges, yards
@@ -268,14 +282,19 @@ export function* groundCoverParts(
         const d = Math.hypot(p.x - focus.x, p.y - focus.y);
         if (d > openM || !openAt(p.x, p.y)) continue;
         if (near.length && inGreen(p)) continue;
-        if (clear(p, 0.2)) tuftSpots.push({ ...p, d, meadow: 0 });
+        tuftSpots.push({ ...p, d, meadow: 0 });
       }
     }
   }
-  // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it.
+  // The budget goes to the tufts nearest the focus, so the cover ends in a circle round it. Only
+  // the nearest are tested for clearance (the costly test), until the budget is filled.
   tuftSpots.sort((a, b) => a.d - b.d);
-  tuftSpots.length = Math.min(tuftSpots.length, budget);
-  const tufts = tuftSpots.map((p) => {
+  const kept: typeof tuftSpots = [];
+  for (let i = 0; i < tuftSpots.length && kept.length < budget; i++) {
+    if (clear(tuftSpots[i]!, 0.2)) kept.push(tuftSpots[i]!);
+    yield;
+  }
+  const tufts = kept.map((p) => {
     const r = hash2(p.x * 3.7, p.y * 1.9);
     return {
       at: new Vector3(p.x, groundAt(p.x, p.y), p.y),
