@@ -176,10 +176,11 @@ describe('tiled region: a release', () => {
     expect(Object.keys(m.near)).toEqual([]);
     expect(await source.json('layers/water/manifest.json')).toBeNull();
     // The camera over the first shard: only its pack opens.
-    // (Its detailed archives and its coarse ones, of which it has none, open apart.)
+    // (Its detailed archives and its coarse ones, of which it has none, open apart; each layer's
+    // tiles are known as its archive opens.)
     const opened = new Promise<void>((resolve) =>
       source.onChange(() => {
-        if (source.stats().open) resolve();
+        if (Object.keys(m.near).length && Object.keys(ground.tiles).length) resolve();
       }),
     );
     source.want(corner.minX + 5000, corner.minY + 5000, 1000);
@@ -195,7 +196,13 @@ describe('tiled region: a release', () => {
     // A tile of the other shard opens its pack first; its keys follow the view's grid.
     const g = { z: 14, x: shards[1]!.x * 16 + 2, y: shards[1]!.y * 16 + 5 };
     expect(await source.bytes('layers/ground/18-5.bin.gz')).toEqual(tiles[keyOf(g)]);
+    // Its near layers' archives open apart, when one of their tiles is asked for.
+    expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20']);
+    const n = { z: 16, x: shards[1]!.x * 64 + 10, y: shards[1]!.y * 64 + 20 };
+    expect(await source.bytes('3d/74_20.bin.gz')).toEqual(tiles[keyOf(n)]);
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20', '74_20', '75_20']);
+    // A request no longer wanted when its turn comes is dropped.
+    await expect(source.bytes('3d/75_20.bin.gz', () => Infinity)).rejects.toThrow(/skipped/);
     await expect(source.bytes('3d/12_20.bin.gz')).rejects.toThrow(/404/);
   });
 

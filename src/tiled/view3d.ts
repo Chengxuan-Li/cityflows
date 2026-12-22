@@ -65,6 +65,7 @@ import {
   type TileSquare,
 } from './stream3d';
 import { createCoarseView, type CoarseView } from './coarse-view';
+import { layerClass, priorityOf } from './release';
 import type { TileSource } from './release';
 import { createLoader, type Bounds } from './tiles';
 
@@ -136,7 +137,16 @@ const BUDGET_BYTES = 150e6;
  * reaches a few kilometres and the coarse levels' ground fills beyond (coarse-view.ts). */
 const WANT_BYTES = { near: 300e6, ground: 160e6, far: 160e6 };
 const UPLOAD_BYTES = 6e6;
-const IN_FLIGHT = 4;
+/** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
+ * by priority). */
+const IN_FLIGHT = 16;
+/** Out of the camera's view a tile is fetched only this near its target (turning about it finds
+ * them in), metres: near tiles and layers, and the far and ground-grid ones. */
+const OUT_OF_VIEW_NEAR_M = 600;
+const OUT_OF_VIEW_FAR_M = 1500;
+/** With coarse levels, the ground-grid layers reach this far from the target at least (and 2.5
+ * times the camera's distance from it); the coarse ground fills beyond. */
+const GROUND_REACH_M = 5000;
 const CAMERA = 0x1f4e9c;
 const ACTIVATED = 0xc2185b;
 /** The coarse cars' box (length, height, width) and the puppets' (a little larger), metres; their
@@ -583,7 +593,7 @@ export function createView3d(
         const path = `layers/${name}/${tileKey}.bin.gz`;
         // On terrain its objects are made on the ground: the heights under it first.
         const [gz] = await Promise.all([
-          source!.bytes(path),
+          source!.bytes(path, () => priorityOfKey.get(key) ?? Infinity),
           ground.ready(layerSquare(layers.get(name)!.manifest!, tileKey)),
         ]);
         const t0 = performance.now();
@@ -599,7 +609,10 @@ export function createView3d(
       }
       const isFar = key.startsWith('f:');
       const name = key.slice(2);
-      const gz = await source!.bytes(`${isFar ? 'far' : '3d'}/${name}.bin.gz`);
+      const gz = await source!.bytes(
+        `${isFar ? 'far' : '3d'}/${name}.bin.gz`,
+        () => priorityOfKey.get(key) ?? Infinity,
+      );
       const t0 = performance.now();
       const raw = await gunzip(gz);
       const t1 = performance.now();
@@ -863,13 +876,35 @@ export function createView3d(
   let wantedNear = new Set<string>();
   let wantedFar = new Set<string>();
   let wantedLayers = new Set<string>();
-  function want() {
-    if (!manifest) return;
+  /** Each wanted tile's place in the page's one request queue (release.ts `priorityOf`). */
+  const priorityOfKey = new Map<string, number>();
+  function updateFrustum() {
     projScreen.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     frustum.setFromProjectionMatrix(projScreen);
+  }
+  /** Whether a square on the ground (its things up to a few hundred metres high) is in view. */
+  const squareBox = new Box3();
+  const squareInView = (s: { minX: number; minY: number; maxX: number; maxY: number }) => {
+    const lo = ground.terrain ? controls.target.y - 600 : -50;
+    squareBox.min.set(s.minX, lo, s.minY);
+    squareBox.max.set(s.maxX, lo + 1500, s.maxY);
+    return frustum.intersectsBox(squareBox);
+  };
+  function want() {
+    if (!manifest) return;
+    updateFrustum();
+    const squareOf = (key: string) =>
+      key.startsWith('n:')
+        ? nearSquareOf.get(key)
+        : key.startsWith('f:')
+          ? farSquareOf.get(key)
+          : layerSquareOf.get(key);
+    // By its box, else (a tile without one) by its square on the ground.
     const inView = (key: string) => {
       const box = boxOf.get(key);
-      return !!box && frustum.intersectsBox(box);
+      if (box) return frustum.intersectsBox(box);
+      const sq = squareOf(key);
+      return !!sq && squareInView({ minX: sq.minX, minY: sq.minZ, maxX: sq.maxX, maxY: sq.maxZ });
     };
     const target = { x: controls.target.x, z: controls.target.z };
     const distance = camera.position.distanceTo(controls.target);
@@ -916,21 +951,22 @@ export function createView3d(
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
       else
-        for (const key of tilesByPriority(state.squares.filter(detailIn), target, reach, inView))
+        for (const key of tilesByPriority(
+          state.squares.filter(detailIn),
+          target,
+          coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach,
+          inView,
+        ))
           layerGround.push([key, inView(key)]);
     }
     // Within each class's budget, nearest first.
-    const squareOf = (key: string) =>
-      key.startsWith('n:')
-        ? nearSquareOf.get(key)
-        : key.startsWith('f:')
-          ? farSquareOf.get(key)
-          : layerSquareOf.get(key);
-    const budget = (keys: string[], bytes: number) => {
+    /** The keys within `bytes`, nearest first (those `first` picks before the others). */
+    const budget = (keys: string[], bytes: number, first?: (key: string) => boolean) => {
       const ranked = keys
         .map((key) => {
           const s = squareOf(key);
-          return { key, d: s ? distanceToSquare(s, target.x, target.z) : Infinity };
+          const d = s ? distanceToSquare(s, target.x, target.z) : Infinity;
+          return { key, d: first?.(key) ? d - 1e9 : d };
         })
         .sort((a, b) => a.d - b.d);
       const kept = new Set<string>();
@@ -942,10 +978,30 @@ export function createView3d(
       }
       return kept;
     };
+    // Out of view, only near the target.
+    const close = (key: string, seen: boolean, ringM: number) => {
+      if (seen) return true;
+      const sq = squareOf(key);
+      return !!sq && distanceToSquare(sq, target.x, target.z) <= ringM;
+    };
+    near.splice(0, near.length, ...near.filter((k) => close(k, inView(k), OUT_OF_VIEW_NEAR_M)));
+    farKeys.splice(
+      0,
+      farKeys.length,
+      ...farKeys.filter((k) => close(k, inView(k), OUT_OF_VIEW_FAR_M)),
+    );
+    for (const [list, ring] of [
+      [layerNear, OUT_OF_VIEW_NEAR_M],
+      [layerGround, OUT_OF_VIEW_FAR_M],
+      [layerFar, OUT_OF_VIEW_FAR_M],
+    ] as const)
+      list.splice(0, list.length, ...list.filter(([k, seen]) => close(k, seen, ring)));
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
+    // The ground itself first (the others' archives open later: they would push it out).
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
+      (k) => k.startsWith('L:ground:'),
     );
     const keptFar = budget([...farKeys, ...layerFar.map(([k]) => k)], WANT_BYTES.far);
     const keep = (k: string) => keptNear.has(k) || keptGround.has(k) || keptFar.has(k);
@@ -957,26 +1013,37 @@ export function createView3d(
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
-    const seen = (keys: string[], yes: boolean) => keys.filter((k) => inView(k) === yes);
-    const pick = (list: [string, boolean][], yes: boolean) =>
-      list.filter(([, v]) => v === yes).map(([k]) => k);
-    const order = [
-      ...seen(near, true),
-      ...pick(layerGround, true),
-      ...pick(layerNear, true),
-      ...seen(farKeys, true),
-      ...pick(layerFar, true),
-      ...seen(near, false),
-      ...pick(layerGround, false),
-      ...pick(layerNear, false),
-      ...seen(farKeys, false),
-      ...pick(layerFar, false),
-    ];
+    // One order for every request (release.ts `priorityOf`): nearest the target first, each
+    // class (the ground, the near tiles that make the city, the other near layers, the far and
+    // ground-grid ones) after the one before by a handicap, out of view later.
+    priorityOfKey.clear();
+    const rank = (key: string, seen: boolean) => {
+      let cls: number;
+      if (key.startsWith('n:')) cls = layerClass('3d', 'near');
+      else if (key.startsWith('f:')) cls = layerClass('far', 'far');
+      else {
+        const name = key.slice(2, key.indexOf(':', 2));
+        cls = layerClass(name, layers.get(name)?.manifest?.grid ?? 'ground');
+      }
+      const sq = squareOf(key);
+      priorityOfKey.set(
+        key,
+        priorityOf(cls, seen, sq ? distanceToSquare(sq, target.x, target.z) : 1e7),
+      );
+    };
+    for (const k of near) rank(k, inView(k));
+    for (const k of farKeys) rank(k, inView(k));
+    for (const list of [layerNear, layerGround, layerFar])
+      for (const [k, seen] of list) rank(k, seen);
+    const order = [...priorityOfKey.keys()].sort(
+      (a, b) => priorityOfKey.get(a)! - priorityOfKey.get(b)!,
+    );
     const key = order.join();
     if (key !== lastWanted) {
       lastWanted = key;
       loader.want(order);
     }
+    source?.reorder();
   }
 
   /** Joins decoded tiles whose programs are ready to the scene, a few MB a frame, in the order
@@ -1206,17 +1273,33 @@ export function createView3d(
       ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
       // A release's packs within the far tiles' reach (and a near tile's more); with coarse
       // levels, within the detailed and the coarse levels' reach of the camera.
-      coarse.frame(camera.position, (x, z) => {
-        // Whether the detailed ground's tile at (x, z) shows.
-        const m = layers.get('ground')?.manifest;
-        if (!m) return false;
-        const key = `L:ground:${Math.floor((x - m.origin.x) / m.tileM)}-${Math.floor((z - m.origin.z) / m.tileM)}`;
-        return !!inScene.get(key)?.meshes.some((o) => o.visible);
-      });
+      updateFrustum();
+      coarse.frame(
+        camera.position,
+        (x, z) => {
+          // Whether the detailed ground's tile at (x, z) shows.
+          const m = layers.get('ground')?.manifest;
+          if (!m) return false;
+          const key = `L:ground:${Math.floor((x - m.origin.x) / m.tileM)}-${Math.floor((z - m.origin.z) / m.tileM)}`;
+          return !!inScene.get(key)?.meshes.some((o) => o.visible);
+        },
+        squareInView,
+        camera.far,
+      );
+      // The packs' near layers only while the near tiles show, round the target.
+      const nearReach =
+        distance <= NEAR_DISTANCE_M
+          ? Math.hypot(
+              controls.target.x - camera.position.x,
+              controls.target.z - camera.position.z,
+            ) +
+            NEAR_RADIUS_M +
+            500
+          : 0;
       if (coarse.active) {
         const r = coarse.reach();
         controls.maxDistance = 200_000;
-        source?.want(camera.position.x, camera.position.z, r.detail, r.coarse);
+        source?.want(camera.position.x, camera.position.z, r.detail, r.coarse, nearReach);
       } else
         source?.want(
           controls.target.x,
