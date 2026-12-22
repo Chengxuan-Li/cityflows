@@ -196,8 +196,9 @@ export function cellPart(
 /** A read outside a worker's part of the city (`parkingView`). */
 export class OutsideView extends Error {}
 
-/** `list` with gaps whose element reads throw `OutsideView` (iteration passes over them). */
-function guardList<T extends object>(list: T[], what: string): T[] {
+/** `list` with gaps whose element reads throw `OutsideView` (iteration passes over them); also
+ * bench/parallel-compile.ts's parking views. */
+export function guardList<T extends object>(list: T[], what: string): T[] {
   return new Proxy(list, {
     get(target, key, receiver) {
       const value: unknown = Reflect.get(target, key, receiver);

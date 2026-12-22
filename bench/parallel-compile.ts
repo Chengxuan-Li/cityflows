@@ -11,11 +11,22 @@ import {
   type CellPlan,
 } from '../src/network/cell-compile';
 import {
+  cellExtent,
+  guardList,
+  parkedWork,
+  planParking,
+  workParking,
+  type ParkingJob,
+  type ParkingResult,
+} from '../src/network/cell-parking';
+import {
   compileNetwork,
   compileOrder,
-  finishCompile,
+  endFinish,
+  startFinish,
   type CompileOptions,
 } from '../src/network/compile';
+import { givenProfiles, packedProfiles } from '../src/network/heights';
 import {
   junctionCorners,
   nodeExtras,
@@ -26,6 +37,7 @@ import type {
   CLane,
   CMovement,
   CNode,
+  CompiledCity,
   CompileResult,
   CRoad,
   Diagnostic,
@@ -40,8 +52,13 @@ import type { City } from '../src/schema';
 // once every cell has told how many each of its roads and nodes has, as the whole compile numbers
 // them. The city reaches each worker once, as shared v8-serialised chunks (A2's road graph passes
 // V8's longest string and one message's size). Then `finishCompile` on the joined network, as
-// `compile` runs it. The network deep-equals `compileNetwork`'s (bench/parallel-compile-check.ts),
-// but its notes come in cell order.
+// `compile` runs it, with its parking (the lots' bays and circulation, the roadside strips:
+// src/network/cell-parking.ts, as the page's cell compile works them out) placed by the same pool
+// while this thread runs the half of the finish that reads none of it (`startFinish`): the
+// facilities by the cell their reach meets first, those cells' facilities in batches, the most
+// bays first, each batch with the cells its facilities' reach meets; the workers take the next
+// batch off a shared counter. The network deep-equals `compileNetwork`'s
+// (bench/parallel-compile-check.ts), but its notes come in cell order.
 
 /** A lane as (road index, lane number) and a movement as (node index, place in the node's list),
  * packed in one number each. */
@@ -66,9 +83,97 @@ interface CellPart {
   errors: Diagnostic[];
 }
 
-type ToWorker = { type: 'batch'; cells: number[] };
+/** A joined cell as a parking batch reads it, by the whole city's indices. */
+interface ParkCell {
+  nodes: CNode[];
+  extras: NodeExtras[];
+  roads: CRoad[];
+  lanes: CLane[];
+  movements: CMovement[];
+}
+
+/** Parking batches, shared: each batch's facilities and cells (`cells`, v8-serialised by cell),
+ * taken in turn off `next`. */
+interface ParkRequest {
+  type: 'park';
+  cells: (Uint8Array | null)[];
+  batches: Uint8Array;
+  next: Int32Array;
+  profiles: Float64Array;
+  lanes: number;
+  movements: number;
+}
+
+type ToWorker = { type: 'batch'; cells: number[] } | ParkRequest;
 type FromWorker =
-  { type: 'ready' } | { type: 'parts'; parts: CellPart[] } | { type: 'error'; message: string };
+  | { type: 'ready' }
+  | { type: 'parts'; parts: CellPart[] }
+  | { type: 'parked'; result: ParkingResult; batches: number; seconds: number }
+  | { type: 'error'; message: string };
+
+const toShared = (bytes: Uint8Array) => {
+  const out = new Uint8Array(new SharedArrayBuffer(bytes.length));
+  out.set(bytes);
+  return out;
+};
+
+/** The joined network of `cells` as `workParking` reads a part of a city (`parkingView`): by the
+ * whole's indices with gaps whose reads throw `OutsideView`, and the whole's grade profiles. The
+ * worker's city holds every node and road, so its source needs no guard. */
+function parkView(
+  context: CellContext,
+  request: ParkRequest,
+  cells: readonly number[],
+): { city: City; compiled: CompiledCity } {
+  const nodes = new Array<CNode>(context.nodes.length);
+  const roads = new Array<CRoad>(context.roads.length);
+  const lanes = new Array<CLane>(request.lanes);
+  const movements = new Array<CMovement>(request.movements);
+  for (const c of cells) {
+    const part = deserialize(request.cells[c]!) as ParkCell;
+    part.nodes.forEach((node, i) => {
+      restoreNodeExtras(node, part.extras[i]!);
+      nodes[node.idx] = node;
+    });
+    for (const road of part.roads) roads[road.idx] = road;
+    for (const lane of part.lanes) lanes[lane.idx] = lane;
+    for (const movement of part.movements) movements[movement.idx] = movement;
+  }
+  const compiled = {
+    nodes: guardList(nodes, 'node'),
+    roads: guardList(roads, 'road'),
+    lanes: guardList(lanes, 'lane'),
+    movements: guardList(movements, 'movement'),
+    parking: [],
+    connectors: [],
+    index: { node: context.nodeIndex, road: context.roadIndex, parking: new Map() },
+  } as unknown as CompiledCity;
+  givenProfiles(compiled, request.profiles, context.nodes.length);
+  return { city: { ...context.city }, compiled };
+}
+
+/** A worker's parking: batches off the shared counter until none is left. */
+function park(context: CellContext, request: ParkRequest): FromWorker {
+  const started = performance.now();
+  const batches = deserialize(request.batches) as { job: ParkingJob; cells: number[] }[];
+  const result: ParkingResult = { lots: [], circulations: [], strips: [], outside: [] };
+  let taken = 0;
+  for (
+    let b = Atomics.add(request.next, 0, 1);
+    b < batches.length;
+    b = Atomics.add(request.next, 0, 1)
+  ) {
+    const { job, cells } = batches[b]!;
+    const view = parkView(context, request, cells);
+    const done = workParking(view.city, view.compiled, job);
+    for (const lot of done.lots) result.lots.push(lot);
+    for (const entry of done.circulations) result.circulations.push(entry);
+    for (const entry of done.strips) result.strips.push(entry);
+    for (const id of done.outside) result.outside.push(id);
+    taken++;
+  }
+  return { type: 'parked', result, batches: taken, seconds: (performance.now() - started) / 1000 };
+}
 
 /** The parts of a city its cell compiles read (`cellSource`), in chunks of entries. */
 function chunks(city: City, size = 50_000): Uint8Array[] {
@@ -102,11 +207,7 @@ function chunks(city: City, size = 50_000): Uint8Array[] {
     for (let i = 0; i < entries.length; i += size)
       out.push(serialize({ part, entries: entries.slice(i, i + size) }));
   }
-  return out.map((bytes) => {
-    const shared = new Uint8Array(new SharedArrayBuffer(bytes.length));
-    shared.set(bytes);
-    return shared;
-  });
+  return out.map(toShared);
 }
 
 function assemble(parts: Uint8Array[]): City {
@@ -288,8 +389,11 @@ if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'paralle
     const context = cellContext(assemble(shared), plan, options);
     parentPort!.on('message', (m: ToWorker) => {
       try {
-        const parts = m.cells.map((c) => compilePart(context, c));
-        parentPort!.postMessage({ type: 'parts', parts } satisfies FromWorker);
+        if (m.type === 'park') parentPort!.postMessage(park(context, m) satisfies FromWorker);
+        else {
+          const parts = m.cells.map((c) => compilePart(context, c));
+          parentPort!.postMessage({ type: 'parts', parts } satisfies FromWorker);
+        }
       } catch (error) {
         parentPort!.postMessage({
           type: 'error',
@@ -314,12 +418,15 @@ export interface ParallelOptions {
   cellM?: number;
   /** Rings of halo round each cell. */
   rings?: number;
+  /** Parking batches a worker, about (a cell's facilities stay in one); 0: the parking stays in
+   * `finishCompile`. */
+  parkBatches?: number;
   /** Told as each step ends. */
   lap?: (what: string) => void;
 }
 
 /** The city's lane network compiled by cells on a pool of worker threads, joined, then finished
- * as `compile` finishes it. */
+ * as `compile` finishes it, its parking placed by the pool meanwhile. */
 export async function compileParallel(
   city: City,
   deferWalk?: (finish: () => void) => void,
@@ -329,101 +436,251 @@ export async function compileParallel(
     batch = 4,
     cellM = 2000,
     rings = 4,
+    parkBatches = 8,
     lap = () => {},
   }: ParallelOptions = {},
 ): Promise<CompileResult> {
   const plan = squarePlan(city, cellM, rings);
   const context = cellContext(city, plan, options);
-  const shared = chunks(context.source);
-  lap(`plan: ${plan.count} cells; city in ${shared.length} chunks`);
+  const chunked = chunks(context.source);
+  lap(`plan: ${plan.count} cells; city in ${chunked.length} chunks`);
   // Largest first, then by index: the long cells start early, the pool's tail is short.
   const order = Array.from({ length: plan.count }, (_, c) => c).sort(
     (a, b) => context.cellNodes[b]!.length - context.cellNodes[a]!.length || a - b,
   );
   const parts: CellPart[] = [];
   const pool: Worker[] = [];
+  // Each step's handler of the workers' replies; any worker's error fails the whole.
+  let reply: (worker: Worker, m: FromWorker) => void = () => {};
+  let fail: (error: Error) => void = () => {};
+  const failed = new Promise<never>((_, reject) => (fail = reject));
+  failed.catch(() => {});
   try {
-    await new Promise<void>((resolve, reject) => {
-      let next = 0,
-        busy = 0;
-      const give = (worker: Worker) => {
-        if (next >= order.length) {
-          if (busy === 0) resolve();
-          return;
-        }
-        const cells = order.slice(next, next + batch);
-        next += cells.length;
-        busy++;
-        worker.postMessage({ type: 'batch', cells } satisfies ToWorker);
-      };
-      for (let w = 0; w < Math.min(workers, plan.count); w++) {
-        const worker = new Worker(new URL(import.meta.url), {
-          workerData: { kind: 'parallel-compile', shared, plan, options },
-        });
-        pool.push(worker);
-        worker.on('error', reject);
-        worker.on('message', (m: FromWorker) => {
-          if (m.type === 'error') return reject(new Error(m.message));
+    for (let w = 0; w < Math.min(workers, plan.count); w++) {
+      const worker = new Worker(new URL(import.meta.url), {
+        workerData: { kind: 'parallel-compile', shared: chunked, plan, options },
+      });
+      pool.push(worker);
+      worker.on('error', fail);
+      worker.on('message', (m: FromWorker) =>
+        m.type === 'error' ? fail(new Error(m.message)) : reply(worker, m),
+      );
+    }
+    await Promise.race([
+      failed,
+      new Promise<void>((resolve) => {
+        let next = 0,
+          busy = 0;
+        reply = (worker, m) => {
           if (m.type === 'parts') {
             busy--;
-            parts.push(...m.parts);
+            for (const part of m.parts) parts.push(part);
           }
-          give(worker);
-        });
+          if (next >= order.length) {
+            if (busy === 0) resolve();
+            return;
+          }
+          const cells = order.slice(next, next + batch);
+          next += cells.length;
+          busy++;
+          worker.postMessage({ type: 'batch', cells } satisfies ToWorker);
+        };
+      }),
+    ]);
+    lap(`cells: ${parts.length} compiled on ${pool.length} workers`);
+
+    const errors = parts.flatMap((part) => part.errors);
+    if (errors.length) return { ok: false, diagnostics: errors };
+    // The numbering, as the whole compile's: each road's lanes in road order, each node's
+    // movements in node order.
+    const laneCount = new Int32Array(context.roads.length);
+    const moveCount = new Int32Array(context.nodes.length);
+    for (const part of parts) {
+      part.roads.forEach((road, k) => (laneCount[road.idx] = part.laneCounts[k]!));
+      part.nodes.forEach((node, k) => (moveCount[node.idx] = part.movementCounts[k]!));
+    }
+    for (let r = 0; r < laneCount.length; r++)
+      plan.laneStart[r + 1] = plan.laneStart[r]! + laneCount[r]!;
+    for (let n = 0; n < moveCount.length; n++)
+      plan.movementStart[n + 1] = plan.movementStart[n]! + moveCount[n]!;
+    const lane = (key: number) => plan.laneStart[Math.floor(key / LANES)]! + (key % LANES);
+    const move = (key: number) => plan.movementStart[Math.floor(key / MOVES)]! + (key % MOVES);
+    const networks: CellNetwork[] = parts.map((part) => {
+      part.nodes.forEach((node, i) => {
+        restoreNodeExtras(node, part.extras[i]!);
+        node.movements = node.movements.map(move);
+      });
+      for (const m of part.movements) {
+        m.idx = move(m.idx);
+        m.fromLane = lane(m.fromLane);
+        m.toLane = lane(m.toLane);
+        m.conflicts = m.conflicts.map(move);
       }
+      for (const l of part.lanes) {
+        l.idx = lane(l.idx);
+        if (l.left >= 0) l.left = lane(l.left);
+        if (l.right >= 0) l.right = lane(l.right);
+        l.in = l.in.map(move);
+        l.out = l.out.map(move);
+      }
+      for (const r of part.roads) r.lanes = r.lanes.map(lane);
+      return {
+        cell: part.cell,
+        nodes: part.nodes,
+        roads: part.roads,
+        lanes: part.lanes,
+        movements: part.movements,
+        diagnostics: part.diagnostics,
+      };
     });
+    parts.length = 0;
+    const network = joinCells(context, networks);
+    lap('join');
+
+    const parked =
+      parkBatches > 0 && Object.keys(city.parking ?? {}).length > 0
+        ? startParking(city, context, network, networks, pool, parkBatches, lap, (handler) => {
+            reply = handler;
+          })
+        : undefined;
+    if (!parked) await Promise.all(pool.splice(0).map((worker) => worker.terminate()));
+    const begun = startFinish(city, network, options);
+    lap('finish ahead');
+    if ('ok' in begun) return begun;
+    const work = parked && parkedWork(await Promise.race([failed, parked]));
+    if (work)
+      lap(
+        `parked: ${work.lots.size} lots, ${work.strips.size} strips, ${work.circulations.size} circulations`,
+      );
+    const result = endFinish(begun, deferWalk, work);
+    lap('finish');
+    return result;
   } finally {
     await Promise.all(pool.map((worker) => worker.terminate()));
   }
-  lap(`cells: ${parts.length} compiled on ${pool.length} workers`);
+}
 
-  const errors = parts.flatMap((part) => part.errors);
-  if (errors.length) return { ok: false, diagnostics: errors };
-  // The numbering, as the whole compile's: each road's lanes in road order, each node's
-  // movements in node order.
-  const laneCount = new Int32Array(context.roads.length);
-  const moveCount = new Int32Array(context.nodes.length);
-  for (const part of parts) {
-    part.roads.forEach((road, k) => (laneCount[road.idx] = part.laneCounts[k]!));
-    part.nodes.forEach((node, k) => (moveCount[node.idx] = part.movementCounts[k]!));
+/** The parking (`./cell-parking`) handed to the pool in batches: each cell's facilities
+ * (`planParking`, a run a cell: those whose reach meets it first) with the other cells their reach
+ * meets, in about `parkBatches` batches a worker, the most bays first. Resolves with each
+ * worker's results once every batch is taken and done. */
+function startParking(
+  city: City,
+  context: CellContext,
+  network: ReturnType<typeof joinCells>,
+  networks: readonly CellNetwork[],
+  pool: readonly Worker[],
+  parkBatches: number,
+  lap: (what: string) => void,
+  listen: (handler: (worker: Worker, m: FromWorker) => void) => void,
+): Promise<ParkingResult[]> {
+  const { plan } = context;
+  const extents = new Array<[number, number, number, number]>(plan.count).fill([0, 0, 0, 0]);
+  for (const cell of networks) {
+    const box = cellExtent(cell);
+    if (box[0] <= box[2]) extents[cell.cell] = box;
   }
-  for (let r = 0; r < laneCount.length; r++)
-    plan.laneStart[r + 1] = plan.laneStart[r]! + laneCount[r]!;
-  for (let n = 0; n < moveCount.length; n++)
-    plan.movementStart[n + 1] = plan.movementStart[n]! + moveCount[n]!;
-  const lane = (key: number) => plan.laneStart[Math.floor(key / LANES)]! + (key % LANES);
-  const move = (key: number) => plan.movementStart[Math.floor(key / MOVES)]! + (key % MOVES);
-  const networks: CellNetwork[] = parts.map((part) => {
-    part.nodes.forEach((node, i) => {
-      restoreNodeExtras(node, part.extras[i]!);
-      node.movements = node.movements.map(move);
-    });
-    for (const m of part.movements) {
-      m.idx = move(m.idx);
-      m.fromLane = lane(m.fromLane);
-      m.toLane = lane(m.toLane);
-      m.conflicts = m.conflicts.map(move);
+  const plans = planParking(
+    context,
+    Array.from({ length: plan.count }, (_, c) => [c]),
+    extents,
+  );
+  // A lot's bays by its box, a strip's by its capacity.
+  const lotBays = (id: string) => {
+    const shape = city.parking![id]?.shape;
+    if (shape?.kind !== 'polygon') return 1;
+    let minX = Infinity,
+      minY = Infinity,
+      maxX = -Infinity,
+      maxY = -Infinity;
+    for (const p of shape.ring) {
+      minX = Math.min(minX, p.x);
+      minY = Math.min(minY, p.y);
+      maxX = Math.max(maxX, p.x);
+      maxY = Math.max(maxY, p.y);
     }
-    for (const l of part.lanes) {
-      l.idx = lane(l.idx);
-      if (l.left >= 0) l.left = lane(l.left);
-      if (l.right >= 0) l.right = lane(l.right);
-      l.in = l.in.map(move);
-      l.out = l.out.map(move);
-    }
-    for (const r of part.roads) r.lanes = r.lanes.map(lane);
-    return {
-      cell: part.cell,
-      nodes: part.nodes,
-      roads: part.roads,
-      lanes: part.lanes,
-      movements: part.movements,
-      diagnostics: part.diagnostics,
-    };
+    return 1 + ((maxX - minX) * (maxY - minY)) / 25;
+  };
+  const weight = plans.map(({ job }) => {
+    let sum = 0;
+    for (const group of job.lots) for (const id of group) sum += lotBays(id);
+    for (const strip of job.strips) sum += 1 + strip.capacity;
+    return sum;
   });
-  const network = joinCells(context, networks);
-  lap('join');
-  const result = finishCompile(city, network, deferWalk, options);
-  lap('finish');
-  return result;
+  const busy = Array.from({ length: plan.count }, (_, c) => c)
+    .filter((c) => weight[c]! > 0)
+    .sort((a, b) => weight[b]! - weight[a]! || a - b);
+  // About `parkBatches` batches a worker: the cells with the most bays alone, the others joined to
+  // about as many bays a batch. A cell's facilities stay together: a batch reads the cells their
+  // reach meets, a few cells' compiled network, once.
+  const target = weight.reduce((sum, w) => sum + w, 0) / (pool.length * parkBatches);
+  const batches: { job: ParkingJob; cells: number[]; weight: number }[] = [];
+  let job: ParkingJob = { lots: [], signalled: [], strips: [] };
+  let cells = new Set<number>(),
+    sum = 0;
+  for (const c of busy) {
+    const own = plans[c]!;
+    for (const group of own.job.lots) job.lots.push(group);
+    for (const id of own.job.signalled) job.signalled.push(id);
+    for (const strip of own.job.strips) job.strips.push(strip);
+    cells.add(c);
+    for (const other of own.cells) cells.add(other);
+    sum += weight[c]!;
+    if (sum >= target || c === busy.at(-1)) {
+      batches.push({ job, cells: [...cells].sort((a, b) => a - b), weight: sum });
+      job = { lots: [], signalled: [], strips: [] };
+      cells = new Set();
+      sum = 0;
+    }
+  }
+  batches.sort((a, b) => b.weight - a.weight);
+  const wanted = new Set(batches.flatMap(({ cells }) => cells));
+  const cellBytes = new Array<Uint8Array | null>(plan.count).fill(null);
+  for (const cell of networks)
+    if (wanted.has(cell.cell))
+      cellBytes[cell.cell] = toShared(
+        serialize({
+          nodes: cell.nodes,
+          extras: cell.nodes.map(nodeExtras),
+          roads: cell.roads,
+          lanes: cell.lanes,
+          movements: cell.movements,
+        } satisfies ParkCell),
+      );
+  const packed = packedProfiles(network as unknown as CompiledCity);
+  const profiles = new Float64Array(new SharedArrayBuffer(packed.byteLength));
+  profiles.set(packed);
+  const request: ParkRequest = {
+    type: 'park',
+    cells: cellBytes,
+    batches: toShared(serialize(batches)),
+    next: new Int32Array(new SharedArrayBuffer(4)),
+    profiles,
+    lanes: plan.laneStart[context.roads.length]!,
+    movements: plan.movementStart[context.nodes.length]!,
+  };
+  lap(
+    `parking: ${batches.length} batches of ${busy.length} cells' facilities, ${wanted.size} cells sent`,
+  );
+  const done = new Promise<ParkingResult[]>((resolve) => {
+    const results: ParkingResult[] = [];
+    let taken = 0,
+      slowest = 0,
+      outside = 0;
+    listen((_, m) => {
+      if (m.type !== 'parked') return;
+      results.push(m.result);
+      taken += m.batches;
+      slowest = Math.max(slowest, m.seconds);
+      outside += m.result.outside.length;
+      if (results.length === pool.length) {
+        lap(
+          `parking done: ${taken} batches, the slowest worker ${slowest.toFixed(1)} s, ${outside} facilities left to this thread`,
+        );
+        resolve(results);
+      }
+    });
+  });
+  for (const worker of pool) worker.postMessage(request satisfies ToWorker);
+  return done;
 }
