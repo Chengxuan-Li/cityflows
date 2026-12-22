@@ -78,7 +78,7 @@ function prepare(ctx: LayerBuildContext) {
 /** A tile's focus without its own square (as the 3D view's focus: what meets it is built), its
  * own square, and its features. */
 function tileOf(ctx: LayerBuildContext, i: number, j: number) {
-  const { own, ...focus } = tileFocus(ctx.origin, i, j) as Focus & { own: Box };
+  const { own, ...focus } = tileFocus(ctx.origin, i, j, ctx.tileM) as Focus & { own: Box };
   const focused = focusSource(ctx.source, focus);
   const features = focused.context?.features ?? [];
   const mine = (x: number, z: number) =>

@@ -1,310 +1,308 @@
-import { fork, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { gzipSync } from 'node:zlib';
 import { lonLatToLocal } from '../src/geo/projection';
 import { TILE_M } from '../src/render/focus';
 import { paintedCity } from '../src/render/road-paint';
 import { mapPalettes } from '../src/render/style';
 import { cityHeights } from '../src/render3d/heights';
+import { BLOCK_ZOOM, sizeAt } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { encodeLayerTile, type LayerManifest } from '../src/tiled/layers/format';
 import type { LayerBuildContext, LayerBuilder } from '../src/tiled/layers/types';
-import { grid3d, OLD_TOWN, open } from './tiles-build-3d';
+import { grid3d, OLD_TOWN, open, placeInfo } from './tiles-build-3d';
+import { globalPlan, placeKeys, shardKeys, shardSquare, type PlaceInfo } from './tiles-plan';
+import {
+  batches,
+  builderVersion,
+  cached,
+  inputHash,
+  optionsOf,
+  runJobs,
+  sha256,
+  worker,
+  workersFor,
+  type Entry,
+  type Job,
+  type Key,
+  type Option,
+  type PoolBuilder,
+} from './tiles-pool';
 
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase D: the 3D view's other kinds as
-// layers (src/tiled/layers), each built offline into tiles of its grid (500 m near, 2 km far or
-// ground) on the 3D grid's corner. Written to dist-tiles/<place>/layers/<layer>/<key>.bin.gz and
-// layers/<layer>/manifest.json. The place is opened once for all the layers asked for.
+// layers (src/tiled/layers), each built offline into tiles of its grid (near, far or ground).
 // Usage:
 //   node --max-old-space-size=16000 --experimental-transform-types --import ./bench/register.ts \
 //     bench/tiles-build-layers.ts [--place luebeck-region] [--out dist-tiles] [--project <dir>]
 //     [--layers a,b] [--around oldtown|lon,lat --radius 1000] [--only "key;key"]
-//     [--workers <n> [--batch <tiles>]]
-// A run with --around or --only writes its tiles over the layer's folder and adds them to its
-// manifest (marked incomplete); a whole run replaces the layer's folder.
-// --workers: n processes, each opening the place once and preparing a layer when it first gets
-// one of its tiles, take batches of tiles (default 2) from one queue over all the layers asked
-// for, as each finishes its last. A tile depends on its key alone, so the tiles and the manifests
-// are those of a run in one process (but each tile's `ms`).
+//     [--workers <n> [--batch <tiles>]] [--global [--cache <dir>] [--shards z/x/y,...]
+//     [--split-over <objects>] [--builder <version>]]
+// On the place's own grid (by default: 500 m near, 2 km far and ground tiles on the 3D grid's
+// corner), written to dist-tiles/<place>/layers/<layer>/<key>.bin.gz and
+// layers/<layer>/manifest.json, each tile's build time in times/<layer>.json. A run with
+// --around or --only writes its tiles over the layer's folder and adds them to its manifest
+// (marked incomplete); a whole run replaces the layer's folder.
+// --global (large regions, Stage 1): on the global grid (src/tiled/grid.ts: near tiles z16, far and
+// ground z14, keys their global x and y) by shard, into the build cache (bench/tiles-pool.ts; by
+// default <out>/cache), skipping tiles already there; bench/tiles-pack.ts makes the packs and the
+// release. A builder's `prepareArea` is given each shard's square before its tiles.
+// --workers: n processes (fewer while the machine has under 24 GB free past 6 GB each), each
+// opening the place once and preparing a layer when it first gets one of its tiles, take batches of
+// tiles (default 2) from one queue over all the layers asked for, as each finishes its last. A tile
+// depends on its key alone, so the tiles and the manifests are those of a run in one process.
 
 const FAR_M = 2000;
 const script = fileURLToPath(import.meta.url);
 
-type Option = (name: string) => string | undefined;
-type Key = { i: number; j: number; key: string };
-type Entry = LayerManifest['tiles'][string];
-type Grid = { origin: { x: number; y: number }; cols: number; rows: number };
-
 /** The place opened, compiled and its heights made: what every layer's tiles are built from. */
-async function context(place: string, project: string | undefined): Promise<LayerBuildContext> {
+async function context(
+  place: string,
+  project: string | undefined,
+  option: Option,
+  global: boolean,
+): Promise<{ ctx: LayerBuildContext; info: PlaceInfo }> {
   const { compiled, source } = await open(place, project);
   const painted = paintedCity(compiled);
   const heights = cityHeights(painted, source);
+  const info = placeInfo(compiled, source);
+  const base = { place, compiled, source, painted, heights, palette: mapPalettes.light };
+  if (global) {
+    const { grid, range } = globalPlan(info, option);
+    return {
+      ctx: {
+        ...base,
+        origin: grid.origin,
+        cols: Math.floor(range.x1 / 2) + 1,
+        rows: Math.floor(range.y1 / 2) + 1,
+        tileM: sizeAt(grid, BLOCK_ZOOM),
+        farM: sizeAt(grid, 14),
+        byArea: true,
+      },
+      info,
+    };
+  }
   const { origin, cols, rows } = grid3d(compiled, source);
+  return { ctx: { ...base, origin, cols, rows, tileM: TILE_M, farM: FAR_M }, info };
+}
+
+/** A layer's builder as the pool runs it: its tile encoded, with its manifest entry's summary. */
+function pooled(builder: LayerBuilder): PoolBuilder<LayerBuildContext> {
   return {
-    place,
-    compiled,
-    source,
-    painted,
-    heights,
-    origin,
-    cols,
-    rows,
-    tileM: TILE_M,
-    farM: FAR_M,
-    palette: mapPalettes.light,
+    name: builder.name,
+    grid: builder.grid,
+    prepare: builder.prepare && ((ctx) => builder.prepare!(ctx)),
+    prepareArea: builder.prepareArea && ((ctx, area) => builder.prepareArea!(ctx, area)),
+    tile(ctx, i, j) {
+      const size = builder.grid === 'near' ? ctx.tileM : ctx.farM;
+      const content = builder.tile(ctx, i, j);
+      const key = `${i}${builder.grid === 'near' ? '_' : '-'}${j}`;
+      const corner = { x: ctx.origin.x + i * size, z: ctx.origin.y + j * size };
+      const encoded = content && encodeLayerTile(builder.name, key, corner, content);
+      if (!encoded) return null;
+      const meta = encoded.meta;
+      return {
+        raw: encoded.bytes,
+        summary: {
+          box: meta.box,
+          triangles: Object.values(meta.meshes).reduce((s, m) => s + m.triangles, 0),
+          instances: Object.values(meta.instances).reduce((s, m) => s + m.count, 0),
+        },
+      };
+    },
   };
 }
 
-/** The tiles of `builder`'s grid that the run asks for, in the order a run in one process builds
- * them. */
-function tileKeys(builder: LayerBuilder, grid: Grid, option: Option, at: Grid['origin'] | null) {
-  const { origin, cols, rows } = grid;
-  const only = option('only')?.split(';');
-  const radius = Number(option('radius') ?? 1000);
-  const tileM = builder.grid === 'near' ? TILE_M : FAR_M;
-  const per = tileM / TILE_M;
-  const gc = Math.ceil(cols / per),
-    gr = Math.ceil(rows / per);
-  const sep = builder.grid === 'near' ? '_' : '-';
-  const keys: Key[] = [];
-  for (let j = 0; j < gr; j++)
-    for (let i = 0; i < gc; i++) {
-      const key = `${i}${sep}${j}`;
-      if (only && !only.includes(key)) continue;
-      if (at) {
-        const x0 = origin.x + i * tileM,
-          y0 = origin.y + j * tileM;
-        const dx = Math.max(x0 - at.x, 0, at.x - (x0 + tileM)),
-          dy = Math.max(y0 - at.y, 0, at.y - (y0 + tileM));
-        if (Math.hypot(dx, dy) > radius) continue;
-      }
-      keys.push({ i, j, key });
-    }
-  return keys;
-}
-
-/** Builds tile (i, j) of `builder` into `dir`: its manifest entry, or null where it is empty (and
- * its file removed). */
-function buildTile(ctx: LayerBuildContext, builder: LayerBuilder, dir: string, k: Key) {
-  const tileM = builder.grid === 'near' ? TILE_M : FAR_M;
-  const start = performance.now();
-  const content = builder.tile(ctx, k.i, k.j);
-  const tileOrigin = { x: ctx.origin.x + k.i * tileM, z: ctx.origin.y + k.j * tileM };
-  const encoded = content && encodeLayerTile(builder.name, k.key, tileOrigin, content);
-  if (!encoded) {
-    rmSync(`${dir}/${k.key}.bin.gz`, { force: true });
-    return null;
-  }
-  const gz = gzipSync(encoded.bytes, { level: 9 });
-  writeFileSync(`${dir}/${k.key}.bin.gz`, gz);
-  const meta = encoded.meta;
-  return {
-    bytes: gz.length,
-    raw: encoded.bytes.length,
-    ms: Math.round(performance.now() - start),
-    box: meta.box,
-    triangles: Object.values(meta.meshes).reduce((s, m) => s + m.triangles, 0),
-    instances: Object.values(meta.instances).reduce((s, m) => s + m.count, 0),
-  } satisfies Entry;
-}
-
-type ToWorker = { type: 'batch'; layer: string; dir: string; keys: Key[] };
-type FromWorker =
-  | { type: 'ready'; grid: Grid }
-  | { type: 'done'; layer: string; entries: [string, Entry | null][]; prepareS: number | null }
-  | { type: 'error'; message: string };
-
-/** A worker process (`--worker`): opens the place, then builds the batches it is sent. */
-async function worker(place: string, project: string | undefined) {
-  const send = (message: FromWorker) => process.send!(message);
-  try {
-    const ctx = await context(place, project);
-    const prepared = new Set<string>();
-    let queue = Promise.resolve();
-    process.on('message', (message: ToWorker) => {
-      queue = queue.then(async () => {
-        try {
-          const builder = layerBuilders.find((b) => b.name === message.layer)!;
-          let prepareS: number | null = null;
-          if (!prepared.has(builder.name)) {
-            const t = performance.now();
-            await builder.prepare?.(ctx);
-            prepared.add(builder.name);
-            prepareS = (performance.now() - t) / 1000;
-          }
-          const entries = message.keys.map(
-            (k) => [k.key, buildTile(ctx, builder, message.dir, k)] as [string, Entry | null],
-          );
-          send({ type: 'done', layer: builder.name, entries, prepareS });
-        } catch (e) {
-          send({ type: 'error', message: e instanceof Error ? (e.stack ?? e.message) : String(e) });
-        }
-      });
-    });
-    send({ type: 'ready', grid: { origin: ctx.origin, cols: ctx.cols, rows: ctx.rows } });
-  } catch (e) {
-    send({ type: 'error', message: e instanceof Error ? (e.stack ?? e.message) : String(e) });
-  }
-}
+const builders = layerBuilders.map(pooled);
 
 async function main() {
   const args = process.argv.slice(2);
-  const option: Option = (name) => {
-    const at = args.indexOf(`--${name}`);
-    return at < 0 ? undefined : args[at + 1];
-  };
+  const option = optionsOf(args);
   const project = option('project')?.replace(/[\\/]+$/, '');
   const place = option('place') ?? project?.split(/[\\/]/).at(-1) ?? 'luebeck-region';
-  if (args.includes('--worker')) return worker(place, project);
+  const projectDir = project ?? `fixtures/projects/${place}`;
+  const global = args.includes('--global');
+  if (args.includes('--worker'))
+    return worker(() => context(place, project, option, global), builders);
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const names = option('layers')?.split(',');
-  const chosen = names ? layerBuilders.filter((b) => names.includes(b.name)) : layerBuilders;
   if (names)
     for (const n of names)
       if (!layerBuilders.some((b) => b.name === n)) throw new Error(`No layer ${n}`);
+  const chosen = names ? builders.filter((b) => names.includes(b.name)) : builders;
   if (!chosen.length) throw new Error('No layers to build');
-  const workers = Number(option('workers') ?? 0);
+  const asked = Number(option('workers') ?? 0);
   const batch = Number(option('batch') ?? 2);
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
 
-  // Serial: the place opened here. Pooled: each worker opens it; the first ready gives the grid.
-  const ctx = workers ? null : await context(place, project);
-  const pool: ChildProcess[] = [];
-  const ready: Promise<{ child: ChildProcess; grid: Grid }>[] = [];
-  for (let n = 0; n < workers; n++) {
-    const child = fork(script, [...args, '--worker'], { execArgv: process.execArgv });
-    pool.push(child);
-    ready.push(
-      new Promise((resolve, reject) => {
-        child.once('message', (m: FromWorker) =>
-          m.type === 'ready'
-            ? resolve({ child, grid: m.grid })
-            : reject(new Error(m.type === 'error' ? m.message : 'worker')),
-        );
-        child.once('exit', (code) => code && reject(new Error(`worker exited with ${code}`)));
-      }),
-    );
+  // The builder version as the run starts (the tree may change while it runs).
+  const version = global ? (option('builder') ?? builderVersion()) : '';
+  // The place's facts: from the cache's record of this input, or by opening it here (always in
+  // one process, which builds there).
+  const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
+  const input = inputHash(projectDir);
+  const infoPath = `${cacheDir}/place-info/${input}.json`;
+  let ctx: LayerBuildContext | null = null;
+  let info: PlaceInfo;
+  if (asked && existsSync(infoPath)) info = JSON.parse(readFileSync(infoPath, 'utf8')) as PlaceInfo;
+  else {
+    const opened = await context(place, project, option, global);
+    info = opened.info;
+    if (!asked) ctx = opened.ctx;
+    mkdirSync(`${cacheDir}/place-info`, { recursive: true });
+    writeFileSync(infoPath, JSON.stringify(info));
+    console.info(`${place}: opened, compiled and heights in ${seconds(t0)} s`);
   }
-  const grid: Grid = ctx ?? (await Promise.race(ready)).grid;
-  console.info(
-    `${place}: ${workers ? `${workers} workers; first ready` : 'opened, compiled and heights'} in ${seconds(t0)} s; grid ${grid.cols} x ${grid.rows}`,
-  );
 
   const around = option('around');
-  let at: Grid['origin'] | null = null;
+  let at: { x: number; y: number } | null = null;
   if (around) {
-    const geo = ctx?.source.geo ?? (await open(place, project)).source.geo;
-    if (!geo) throw new Error('--around needs a place with a geo reference');
     const [lon, lat] =
       around === 'oldtown' ? [OLD_TOWN.lon, OLD_TOWN.lat] : around.split(',').map(Number);
-    at = lonLatToLocal(geo, { lon: lon!, lat: lat! });
+    at = lonLatToLocal(info.geo, { lon: lon!, lat: lat! });
   }
-  const whole = !option('only') && !at;
+  const radius = Number(option('radius') ?? 1000);
+  const only = option('only')?.split(';');
+  const whole = !only && !at;
 
-  const layers = chosen.map((builder) => {
-    const tileM = builder.grid === 'near' ? TILE_M : FAR_M;
-    const keys = tileKeys(builder, grid, option, at);
-    const dir = `${outDir}/layers/${builder.name}`;
-    if (whole) rmSync(dir, { recursive: true, force: true });
-    mkdirSync(dir, { recursive: true });
-    const manifestPath = `${dir}/manifest.json`;
-    const previous: LayerManifest | null =
-      !whole && existsSync(manifestPath)
-        ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as LayerManifest)
-        : null;
-    const manifest: LayerManifest = {
-      layer: builder.name,
-      grid: builder.grid,
-      origin: { x: grid.origin.x, z: grid.origin.y },
-      tileM,
-      complete: whole,
-      tiles: previous?.tiles ?? {},
+  type Layer = {
+    builder: PoolBuilder<LayerBuildContext>;
+    keys: Key[];
+    built: Map<string, Entry | null>;
+    times: Record<string, number>;
+    dir: string;
+    manifest: LayerManifest | null;
+    prepareS: number;
+    startMs: number;
+  };
+  const layers: Layer[] = [];
+  const jobs: Job[] = [];
+  if (global) {
+    const plan = globalPlan(info, option);
+    console.info(
+      `${place}: global grid, z16 ${plan.grid.tileM} m; ${plan.chosen.length} of ${plan.shards.length} shards; builder ${version}, input ${input.slice(0, 16)}`,
+    );
+    for (const builder of chosen) {
+      const layer: Layer = {
+        builder,
+        keys: [],
+        built: new Map(),
+        times: {},
+        dir: '',
+        manifest: null,
+        prepareS: 0,
+        startMs: 0,
+      };
+      layers.push(layer);
+      const sink = {
+        kind: 'cache' as const,
+        dir: cacheDir,
+        prefix: sha256(`${version}\n${input}\n${builder.name}\n\n${JSON.stringify(plan.grid)}`),
+      };
+      for (const shard of plan.chosen) {
+        const keys = shardKeys(plan, shard, builder.grid, at, radius).filter(
+          (k) => !only || only.includes(k.key),
+        );
+        layer.keys.push(...keys);
+        const todo = keys.filter((k) => {
+          const hit = cached(sink, builder.name, k.key);
+          if (hit !== undefined) layer.built.set(k.key, hit && hit.entry);
+          return hit === undefined;
+        });
+        jobs.push(...batches(builder.name, todo, batch, sink, shardSquare(plan, shard)));
+      }
+    }
+  } else {
+    const gridOrigin = {
+      x: Math.floor(info.box.minX / FAR_M) * FAR_M,
+      z: Math.floor(info.box.minY / FAR_M) * FAR_M,
     };
-    return { builder, keys, dir, manifestPath, manifest, built: new Map<string, Entry | null>() };
-  });
+    for (const builder of chosen) {
+      const dir = `${outDir}/layers/${builder.name}`;
+      if (whole) rmSync(dir, { recursive: true, force: true });
+      mkdirSync(dir, { recursive: true });
+      const manifestPath = `${dir}/manifest.json`;
+      const previous: LayerManifest | null =
+        !whole && existsSync(manifestPath)
+          ? (JSON.parse(readFileSync(manifestPath, 'utf8')) as LayerManifest)
+          : null;
+      const keys = placeKeys(info.box, builder.grid, at, radius).filter(
+        (k) => !only || only.includes(k.key),
+      );
+      layers.push({
+        builder,
+        keys,
+        built: new Map(),
+        times: {},
+        dir,
+        manifest: {
+          layer: builder.name,
+          grid: builder.grid,
+          origin: gridOrigin,
+          tileM: builder.grid === 'near' ? TILE_M : FAR_M,
+          complete: whole,
+          tiles: previous?.tiles ?? {},
+        },
+        prepareS: 0,
+        startMs: 0,
+      });
+      jobs.push(...batches(builder.name, keys, batch, { kind: 'folder', dir }));
+    }
+  }
 
-  /** Writes a layer's manifest, its entries in the keys' order (as one process writes them). */
-  const finish = (layer: (typeof layers)[number], prepareS: string, t2: number) => {
+  /** A layer's manifest (on its own grid), its entries in the keys' order, and its summary. */
+  const finish = (layer: Layer) => {
     let bytes = 0,
       written = 0;
     for (const { key } of layer.keys) {
-      const entry = layer.built.get(key)!;
-      delete layer.manifest.tiles[key];
+      const entry = layer.built.get(key);
+      if (layer.manifest) delete layer.manifest.tiles[key];
       if (!entry) continue;
-      layer.manifest.tiles[key] = entry;
+      if (layer.manifest) layer.manifest.tiles[key] = entry as LayerManifest['tiles'][string];
       bytes += entry.bytes;
       written++;
     }
-    writeFileSync(layer.manifestPath, JSON.stringify(layer.manifest));
+    if (layer.manifest) writeFileSync(`${layer.dir}/manifest.json`, JSON.stringify(layer.manifest));
+    if (Object.keys(layer.times).length) {
+      mkdirSync(`${outDir}/times`, { recursive: true });
+      writeFileSync(`${outDir}/times/${layer.builder.name}.json`, JSON.stringify(layer.times));
+    }
+    const builtNow = Object.keys(layer.times).length;
     console.info(
-      `${layer.builder.name} (${layer.builder.grid}): prepare ${prepareS} s, ${written} of ${layer.keys.length} tiles in ${seconds(t2)} s, ${(bytes / 1e6).toFixed(2)} MB gz`,
+      `${layer.builder.name} (${layer.builder.grid}): prepare ${layer.prepareS.toFixed(1)} s, ${written} of ${layer.keys.length} tiles (${builtNow} built now) in ${layer.startMs ? seconds(layer.startMs) : '0.0'} s, ${(bytes / 1e6).toFixed(2)} MB gz`,
     );
   };
 
-  if (ctx) {
-    for (const layer of layers) {
-      const t1 = performance.now();
-      await layer.builder.prepare?.(ctx);
-      const prepareS = seconds(t1);
-      const t2 = performance.now();
-      for (const k of layer.keys)
-        layer.built.set(k.key, buildTile(ctx, layer.builder, layer.dir, k));
-      finish(layer, prepareS, t2);
-    }
-  } else {
-    // One queue over every layer's tiles; a worker takes the next batch as it finishes its last.
-    const jobs = layers.flatMap((layer) => {
-      const out: { layer: (typeof layers)[number]; keys: Key[] }[] = [];
-      for (let k = 0; k < layer.keys.length; k += batch)
-        out.push({ layer, keys: layer.keys.slice(k, k + batch) });
-      return out;
-    });
-    const started = new Map<string, number>();
-    const prepares = new Map<string, number>();
-    for (const layer of layers) if (!layer.keys.length) finish(layer, '0.0', performance.now());
-    let next = 0;
-    await new Promise<void>((resolve, reject) => {
-      let busy = 0;
-      const give = (child: ChildProcess) => {
-        const job = jobs[next++];
-        if (!job) {
-          if (busy === 0) resolve();
-          return;
-        }
-        busy++;
-        if (!started.has(job.layer.builder.name))
-          started.set(job.layer.builder.name, performance.now());
-        child.send({
-          type: 'batch',
-          layer: job.layer.builder.name,
-          dir: job.layer.dir,
-          keys: job.keys,
-        } satisfies ToWorker);
-      };
-      for (const r of ready)
-        r.then(({ child }) => {
-          child.on('message', (m: FromWorker) => {
-            if (m.type === 'error') return reject(new Error(m.message));
-            if (m.type !== 'done') return;
-            busy--;
-            const layer = layers.find((l) => l.builder.name === m.layer)!;
-            for (const [key, entry] of m.entries) layer.built.set(key, entry);
-            if (m.prepareS !== null)
-              prepares.set(m.layer, Math.max(prepares.get(m.layer) ?? 0, m.prepareS));
-            if (layer.built.size === layer.keys.length)
-              finish(layer, (prepares.get(m.layer) ?? 0).toFixed(1), started.get(m.layer)!);
-            give(child);
-          });
-          give(child);
-        }, reject);
-    }).finally(() => {
-      for (const child of pool) child.kill();
-    });
-  }
+  const todo = jobs.reduce((n, j) => n + j.keys.length, 0);
+  const workers = asked && todo ? workersFor(asked, 6) : 0;
+  console.info(
+    `${todo} tiles to build in ${jobs.length} jobs${workers ? ` on ${workers} workers` : ''}`,
+  );
+  const left = new Map(
+    layers.map((l) => [l.builder.name, jobs.filter((j) => j.builder === l.builder.name).length]),
+  );
+  for (const layer of layers) if (!left.get(layer.builder.name)) finish(layer);
+  const t1 = performance.now();
+  await runJobs({
+    script,
+    args,
+    builders,
+    jobs,
+    ctx,
+    workers,
+    done(job, results, prepareS) {
+      const layer = layers.find((l) => l.builder.name === job.builder)!;
+      layer.startMs ||= t1;
+      for (const [key, entry, ms] of results) {
+        layer.built.set(key, entry);
+        layer.times[key] = ms;
+      }
+      if (prepareS !== null) layer.prepareS = Math.max(layer.prepareS, prepareS);
+      const n = left.get(job.builder)! - 1;
+      left.set(job.builder, n);
+      if (!n) finish(layer);
+    },
+  });
   console.info(`build: ${seconds(t0)} s in all`);
 }
 

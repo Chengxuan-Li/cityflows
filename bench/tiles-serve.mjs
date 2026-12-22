@@ -5,7 +5,10 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase B: the tiles' host, a CDN in
 // miniature. Serves the files under <dir> by plain GET (and HEAD), with CORS for any origin, a
 // cache lifetime and a content type by extension. The `.gz` files are served as they are
-// (application/gzip, no Content-Encoding): the page gunzips them itself. No ranges, no listing.
+// (application/gzip, no Content-Encoding): the page gunzips them itself. No listing.
+// Large regions, Stage 1: byte ranges (one `Range: bytes=a-b` a request, 206), as a CDN serves
+// them, for the PMTiles archives of a release's packs; what a release names by its hash (packs,
+// traffic, releases) is cached a year as immutable, `current.json` and the manifests not at all.
 // It listens on 127.0.0.1 only; a malformed path is a 400, a path out of <dir> a 403.
 // Usage: node bench/tiles-serve.mjs <dir> <port>
 const [dir, port] = process.argv.slice(2);
@@ -22,6 +25,7 @@ createServer((req, res) => {
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
       'Access-Control-Allow-Methods': 'GET, HEAD',
+      'Access-Control-Allow-Headers': 'Range',
       'Access-Control-Max-Age': '86400',
     });
     return res.end();
@@ -53,12 +57,37 @@ createServer((req, res) => {
     res.writeHead(404, { 'Content-Type': 'text/plain' });
     return res.end('Not found');
   }
-  res.writeHead(200, {
+  const rel = path.slice(root.length + 1).replaceAll(sep, '/');
+  const headers = {
     'Content-Type': types[extname(path)] ?? 'application/octet-stream',
-    'Content-Length': size,
-    // The manifest names the build; the tiles of a build never change under their name.
-    'Cache-Control': extname(path) === '.json' ? 'no-cache' : 'public, max-age=3600',
-  });
+    'Accept-Ranges': 'bytes',
+    'Access-Control-Expose-Headers': 'Content-Range, Content-Length, ETag',
+    // The manifest names the build; the tiles of a build never change under their name; a
+    // release's packs, traffic and releases are named by their hash.
+    'Cache-Control': /(^|\/)(packs|traffic|releases)\//.test(rel)
+      ? 'public, max-age=31536000, immutable'
+      : extname(path) === '.json'
+        ? 'no-cache'
+        : 'public, max-age=3600',
+  };
+  const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '');
+  if (req.headers.range && range && (range[1] || range[2])) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    if (start >= size || start > end) {
+      res.writeHead(416, { 'Content-Range': `bytes */${size}`, ...headers });
+      return res.end();
+    }
+    res.writeHead(206, {
+      ...headers,
+      'Content-Length': end - start + 1,
+      'Content-Range': `bytes ${start}-${end}/${size}`,
+    });
+    if (req.method === 'HEAD') return res.end();
+    createReadStream(path, { start, end }).pipe(res);
+    return;
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': size });
   if (req.method === 'HEAD') return res.end();
   createReadStream(path).pipe(res);
   // On the loopback only: the tiles are not offered to the network.

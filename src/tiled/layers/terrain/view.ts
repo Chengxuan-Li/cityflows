@@ -1,4 +1,5 @@
 import { gunzip } from '../../format';
+import type { TileSource } from '../../release';
 import { distanceToSquare } from '../../stream3d';
 import { createLoader } from '../../tiles';
 import { decodeLayerTile, type LayerManifest } from '../format';
@@ -30,7 +31,10 @@ export interface TiledGroundSource extends TiledGround {
   error(): string | null;
 }
 
-export function createGround(base: string | URL, fallback: () => number | null): TiledGroundSource {
+export function createGround(
+  sourceReady: Promise<TileSource>,
+  fallback: () => number | null,
+): TiledGroundSource {
   let terrain: boolean | null = null;
   let heights: GroundHeights | null = null;
   let manifest: LayerManifest | null = null;
@@ -61,9 +65,8 @@ export function createGround(base: string | URL, fallback: () => number | null):
     maxInFlight: IN_FLIGHT,
     load: async (key) => {
       const path = `layers/${TERRAIN_HEIGHTS}/${key}.bin.gz`;
-      const response = await fetch(new URL(path, base));
-      if (!response.ok) throw new Error(`${path}: ${response.status}`);
-      const tile = decodeLayerTile(await gunzip(new Uint8Array(await response.arrayBuffer())));
+      const source = await sourceReady;
+      const tile = decodeLayerTile(await gunzip(await source.bytes(path)));
       const extra = tile.extra as HeightsExtra;
       const h = tile.instances.heights?.h?.array;
       if (!(h instanceof Int16Array)) throw new Error(`${path}: no heights`);
@@ -100,21 +103,34 @@ export function createGround(base: string | URL, fallback: () => number | null):
     loader.want(order);
   };
 
-  const known = fetch(new URL(`layers/${TERRAIN_HEIGHTS}/manifest.json`, base))
-    .then((r) => (r.ok ? (r.json() as Promise<LayerManifest>) : null))
-    .catch(() => null)
-    .then((m) => {
-      if (!m || !Object.keys(m.tiles).length) {
+  /** The heights tiles' squares, from the manifest as it stands (a release's fills in as its packs
+   * open round the camera). */
+  const index = (m: LayerManifest) => {
+    squares = Object.keys(m.tiles).map((key) => {
+      const [c, r] = key.split('-').map(Number) as [number, number];
+      const minX = m.origin.x + c * m.tileM,
+        minZ = m.origin.z + r * m.tileM;
+      return { key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
+    });
+  };
+  const known = sourceReady
+    .then(async (source) => {
+      const m = await source.json<LayerManifest>(`layers/${TERRAIN_HEIGHTS}/manifest.json`);
+      return { source, m };
+    })
+    .catch(() => ({ source: null, m: null }))
+    .then(({ source, m }) => {
+      // A release lists the layer only where a pack has heights tiles.
+      if (!m || (!source?.lazy && !Object.keys(m.tiles).length)) {
         terrain = false;
         return;
       }
       manifest = m;
       heights = new GroundHeights({ origin: m.origin, tileM: m.tileM });
-      squares = Object.keys(m.tiles).map((key) => {
-        const [c, r] = key.split('-').map(Number) as [number, number];
-        const minX = m.origin.x + c * m.tileM,
-          minZ = m.origin.z + r * m.tileM;
-        return { key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
+      index(m);
+      source?.onChange(() => {
+        index(m);
+        lastWanted = '';
       });
       terrain = true;
       pump();

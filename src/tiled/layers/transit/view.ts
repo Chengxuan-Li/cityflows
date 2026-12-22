@@ -174,7 +174,8 @@ const nearView: LayerViewModule = {
           const root = new Group();
           root.name = 'track-detail';
           root.userData.styleRole = 'rail';
-          const mid = { x: tile.origin.x + TILE_M / 2, z: tile.origin.z + TILE_M / 2 };
+          const half = (tile.tileM ?? TILE_M) / 2;
+          const mid = { x: tile.origin.x + half, z: tile.origin.z + half };
           for (const c of extra.chunks) {
             const group = new Group();
             group.visible = false;
@@ -299,7 +300,7 @@ function sleeperMesh(
   const colors = looks.map(([, , , hex]) => hex);
   for (let i = 0; i < count; i++) {
     const [w, h, l] = looks[k[i]!]!;
-    at.set(mid.x + p[i * 3]! / 100, p[i * 3 + 1]! / 100, mid.z + p[i * 3 + 2]! / 100);
+    at.set(mid.x + p[i * 3]! / 50, p[i * 3 + 1]! / 50, mid.z + p[i * 3 + 2]! / 50);
     rotation.setFromAxisAngle(up, a[i]! / 10_000);
     mesh.setMatrixAt(i, matrix.compose(at, rotation, size.set(w, h, l)));
     mesh.setColorAt(i, colorOf(colors[k[i]!]!));

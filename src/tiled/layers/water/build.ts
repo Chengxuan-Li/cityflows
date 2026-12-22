@@ -152,11 +152,11 @@ export function nearWaterTile(
 ): LayerTileContent | null {
   const place = nearPlace(ctx);
   const origin = ctx.origin;
-  const own: Focus = { ...tileBox(origin, i, j), centre: { x: 0, y: 0 } };
+  const own: Focus = { ...tileBox(origin, i, j, ctx.tileM), centre: { x: 0, y: 0 } };
   own.centre = { x: (own.minX + own.maxX) / 2, y: (own.minY + own.maxY) / 2 };
   if (!place.levels(own).length) return null;
   // Round it: what its banks look at (as a focus built round the camera, without a tile's `own`).
-  const wide: Focus = { ...tileFocus(origin, i, j), own: undefined };
+  const wide: Focus = { ...tileFocus(origin, i, j, ctx.tileM), own: undefined };
   const roads = Object.fromEntries(
     place.roads(wide).filter(([, road]) => inFocus(wide, road.centerline)),
   );

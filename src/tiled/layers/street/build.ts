@@ -168,7 +168,7 @@ function streetTile(ctx: LayerBuildContext, i: number, j: number): LayerTileCont
   if (!prepared) throw new Error('street: not prepared');
   const { compiled: city, source, heights, origin } = ctx;
   const key = `${i}_${j}`;
-  const own = tileBox(origin, i, j);
+  const own = tileBox(origin, i, j, ctx.tileM);
   const inOwn = (p: { x: number; y: number }) =>
     p.x >= own.minX && p.x < own.maxX && p.y >= own.minY && p.y < own.maxY;
   // As the scene's detail placement places them here, those standing in the tile (D street-1).
