@@ -206,6 +206,8 @@ export interface View3dStats {
     waitMs: number;
     allMs: number;
     allP95Ms: number;
+    /** Near building meshes drawn with the quick program, waiting for the full one. */
+    quick: number;
   };
   /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
    * it (one synchronous piece), ms. */
@@ -405,7 +407,12 @@ export function createView3d(
   let warmed = false;
   function warmUp() {
     warmed = true;
-    for (const [name, kind] of Object.entries(materials) as [MeshKind, KindLook][]) {
+    const kinds = Object.entries(materials) as [MeshKind, KindLook][];
+    const quick = materials.detailedBuildings && {
+      ...materials.detailedBuildings,
+      material: quickBuildings,
+    };
+    for (const [name, kind] of quick ? [['detailedBuildings', quick] as const, ...kinds] : kinds) {
       const geometry = new BufferGeometry();
       for (const [attribute, size] of Object.entries(MATERIAL_ATTRIBUTES[name]))
         geometry.setAttribute(attribute, new BufferAttribute(new Float32Array(3 * size), size));
@@ -419,6 +426,67 @@ export function createView3d(
         geometry.dispose();
       };
       look.prepare([mesh]).then(done, done);
+    }
+  }
+
+  /**
+   * Until the Model city's near building program is ready (its window grid and facade styles take
+   * some 9 s to compile under ANGLE's Direct3D 11), the near tiles' buildings and the roofs layer's
+   * guessed roofs draw with this one (`standIn`): the same shader with those parts' varyings held
+   * constant, which the compiler drops (well under a second). Once their own program is ready
+   * they take it back, so only the windows and facades appear. The main app's shaders are
+   * untouched.
+   */
+  const quickBuildings = buildingMaterial(palette.buildings.window);
+  quickBuildings.defines = { ...quickBuildings.defines, CF_QUICK_FACADES: '' };
+  const buildingHook = quickBuildings.onBeforeCompile.bind(quickBuildings);
+  quickBuildings.onBeforeCompile = (shader, renderer) => {
+    buildingHook(shader, renderer);
+    shader.fragmentShader = shader.fragmentShader.replace(
+      'varying vec3 vWindowInfo;\n',
+      'varying vec3 vWindowInfo;\n#ifdef CF_QUICK_FACADES\n#define vWindowInfo vec3(0.0)\n#endif\n',
+    );
+  };
+  /** The meshes drawn with `quickBuildings` while their own program compiles, by that program
+   * (its material and the attributes it reads), and the programs ready. */
+  const waiting = new Map<string, Mesh[]>();
+  const readyPrograms = new Set<string>();
+  const quickMeshes = new Set<Mesh>();
+  /** A building material's (context.ts `buildingMaterial`: the near tiles' detailed buildings, the
+   * roofs layer's guessed roofs), not a far building's nor the quick one. */
+  const heavy = (m: Material) =>
+    m !== quickBuildings &&
+    (m.userData as { lights?: { windowShare?: unknown } }).lights?.windowShare !== undefined &&
+    !(m as MeshLambertMaterial).defines?.CF_FAR;
+  /** Puts `quickBuildings` in for each of `objects`' building meshes whose own program is not
+   * ready, and compiles that program in the background (once, from a stand-in sharing the mesh's
+   * geometry); once it is ready every mesh waiting for it takes its own material back. */
+  function standIn(objects: readonly Object3D[]) {
+    for (const object of objects) {
+      const mesh = object as Mesh;
+      if (!mesh.isMesh || Array.isArray(mesh.material) || !heavy(mesh.material)) continue;
+      const full = mesh.material;
+      const key = `${full.uuid}:${Object.keys(mesh.geometry.attributes).sort().join(',')}`;
+      if (readyPrograms.has(key)) continue;
+      mesh.material = quickBuildings;
+      quickMeshes.add(mesh);
+      const list = waiting.get(key);
+      if (list) {
+        list.push(mesh);
+        continue;
+      }
+      waiting.set(key, [mesh]);
+      const stand = new Mesh(mesh.geometry, full);
+      stand.castShadow = mesh.castShadow;
+      stand.receiveShadow = mesh.receiveShadow;
+      look.tag(stand, 'building');
+      const swap = () => {
+        look.untag(stand);
+        readyPrograms.add(key);
+        for (const m of waiting.get(key) ?? []) if (quickMeshes.delete(m)) m.material = full;
+        waiting.delete(key);
+      };
+      look.prepare([stand]).then(swap, swap);
     }
   }
   // The bridge piers (scene.ts addPiers).
@@ -767,7 +835,9 @@ export function createView3d(
     onLoad: (_, tile) => {
       pending.push(tile);
       tile.decoded = performance.now();
-      // Its programs in the look, compiled in the background before it joins (scene.ts prepare).
+      // Its programs in the look, compiled in the background before it joins (scene.ts prepare);
+      // its buildings drawn plainer meanwhile where theirs take long.
+      standIn(tile.meshes);
       const ready = () => {
         tile.ready = true;
         tile.readyAt = performance.now();
@@ -776,6 +846,7 @@ export function createView3d(
     },
     onEvict: (key, tile) => {
       evicted++;
+      for (const object of tile.meshes) quickMeshes.delete(object as Mesh);
       const at = pending.indexOf(tile);
       if (at >= 0) pending.splice(at, 1);
       for (const object of tile.meshes) {
@@ -1499,6 +1570,7 @@ export function createView3d(
             waitMs: round(w.median),
             allMs: round(a.median),
             allP95Ms: round(a.p95),
+            quick: quickMeshes.size,
           };
         })(),
         decode: {
