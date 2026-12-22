@@ -887,6 +887,9 @@ function seams(out: string) {
             continue;
           }
           if (!faces(road.owner, Y.unit)) continue;
+          // Only within the other's own near band (a z11 unit's margin reaches 1 km into a z10).
+          const mid = road.line[Math.floor(road.line.length / 2)]!;
+          if (Math.abs(edgeDistance(Y.square, mid)) > SEAM_M) continue;
           if (!twin) {
             r.lost++;
             example(`${X.unit} sees ${road.key} as ${Y.unit}'s, which lacks it`);
