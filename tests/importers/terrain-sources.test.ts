@@ -307,7 +307,7 @@ test('the shared grid function fills missing samples ring by ring, independent o
 });
 
 test('sources are chosen by name', async () => {
-  expect(Object.keys(terrainSources)).toEqual(['aws', 'dgm1-hessen']);
+  expect(Object.keys(terrainSources)).toEqual(['aws', 'dgm1-hessen', 'dgm1-local', 'glo30-local']);
   expect(isTerrainSourceName('dgm1-hessen')).toBe(true);
   expect(isTerrainSourceName('toString')).toBe(false);
   const geo = geoAround(8.4577, 50.2325, 0.002);
