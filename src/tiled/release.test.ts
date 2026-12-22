@@ -168,16 +168,14 @@ describe('tiled region: a release', () => {
     expect(Object.keys(m.near)).toEqual([]);
     expect(await source.json('layers/water/manifest.json')).toBeNull();
     // The camera over the first shard: only its pack opens.
-    let changes = 0;
-    const changed = new Promise<void>((resolve) =>
+    // (Its detailed archives and its coarse ones, of which it has none, open apart.)
+    const opened = new Promise<void>((resolve) =>
       source.onChange(() => {
-        changes++;
-        resolve();
+        if (source.stats().open) resolve();
       }),
     );
     source.want(corner.minX + 5000, corner.minY + 5000, 1000);
-    await changed;
-    expect(changes).toBe(1);
+    await opened;
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20']);
     expect(Object.keys(ground.tiles)).toEqual(['2-5']);
     expect(source.stats()).toMatchObject({ packs: 2, open: 1 });

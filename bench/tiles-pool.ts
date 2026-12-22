@@ -44,7 +44,7 @@ export interface Entry extends Summary {
 
 export interface PoolBuilder<C> {
   name: string;
-  grid: 'near' | 'far' | 'ground';
+  grid: 'near' | 'far' | 'ground' | 'coarse';
   prepare?(ctx: C): void | Promise<void>;
   /** Before tiles of another area (a shard's square) than the last: whole-place work cut by area. */
   prepareArea?(ctx: C, area: Box): void;

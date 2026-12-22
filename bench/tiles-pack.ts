@@ -9,9 +9,16 @@ import {
   writeFileSync,
 } from 'node:fs';
 import process from 'node:process';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { localToLonLat } from '../src/geo/projection';
-import { TILED_FORMAT_VERSION } from '../src/tiled/format';
+import {
+  coarseContent,
+  coarseTile,
+  COARSE_LAYER,
+  mergeCoarse,
+  type CoarseTile,
+} from '../src/tiled/coarse';
+import { gunzip, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import { FAR3D_KIND, NEAR_MESHES, TILE3D_KIND } from '../src/tiled/geometry3d';
 import {
   BLOCK_ZOOM,
@@ -23,7 +30,8 @@ import {
   type TileKey,
 } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
-import { writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
+import { decodeLayerTile, encodeLayerTile } from '../src/tiled/layers/format';
+import { openArchive, writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
 import {
   PACK_KIND,
   RELEASE_KIND,
@@ -58,12 +66,94 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // the tiles were built with.
 
 /** The grid kind of each layer: the 3D near tiles and far layer, and the registry's. */
-function layerKinds(): [string, 'near' | 'far' | 'ground'][] {
+function layerKinds(): [string, 'near' | 'far' | 'ground' | 'coarse'][] {
   return [
     ['3d', 'near'],
     ['far', 'far'],
+    [COARSE_LAYER, 'coarse'],
     ...layerBuilders.map((b) => [b.name, b.grid] as [string, 'near' | 'far' | 'ground']),
   ];
+}
+
+/** The join's coarse levels: each L3 (z10) tile from the packs' L2 (z12) tiles under it, each L4
+ * (z8) tile from its L3 tiles (coarse.ts `mergeCoarse`), in one archive in the release. */
+async function joinCoarse(root: string, packs: { path: string }[], files: PackFile[]) {
+  const grid = files[0]!.grid;
+  const read = async (file: string) => {
+    const bytes = new Uint8Array(readFileSync(file));
+    return openArchive(async (offset, length) => bytes.subarray(offset, offset + length), gunzip);
+  };
+  const l2: CoarseTile[] = [];
+  for (const [k, file] of files.entries()) {
+    const a = file.archives[COARSE_LAYER];
+    if (!a) continue;
+    const archive = await read(`${root}/${packs[k]!.path}/${a.file}`);
+    for (const key of Object.keys((archive.metadata as { tiles: object }).tiles)) {
+      const [x, y] = key.split('-').map(Number) as [number, number];
+      const gz = await archive.tile(12, x, y);
+      l2.push(coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz!)))));
+    }
+  }
+  if (!l2.length) return null;
+  const level = (children: CoarseTile[], z: number) => {
+    const groups = new Map<string, CoarseTile[]>();
+    for (const c of children) {
+      const key = `${c.x >> 2}/${c.y >> 2}`;
+      let list = groups.get(key);
+      if (!list) groups.set(key, (list = []));
+      list.push(c);
+    }
+    const out: CoarseTile[] = [];
+    for (const [key, list] of [...groups].sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
+      const [x, y] = key.split('/').map(Number) as [number, number];
+      const s = tileSquare(grid, z, x, y);
+      const merged = mergeCoarse(z, x, y, { x: s.minX, z: s.minY }, s.maxX - s.minX, list);
+      if (merged) out.push(merged);
+    }
+    return out;
+  };
+  const l3 = level(l2, 10);
+  const l4 = level(l3, 8);
+  const tiles: ArchiveTile[] = [];
+  const entries: Record<string, { bytes: number; buildings: number; roads: number }> = {};
+  for (const t of [...l3, ...l4]) {
+    const encoded = encodeLayerTile(
+      COARSE_LAYER,
+      `${t.z}/${t.x}/${t.y}`,
+      t.corner,
+      coarseContent(t),
+    )!;
+    const data = gzip(encoded.bytes);
+    tiles.push({ z: t.z, x: t.x, y: t.y, data });
+    entries[`${t.z}/${t.x}/${t.y}`] = {
+      bytes: data.length,
+      buildings: t.buildings.turn.length,
+      roads: t.roads.cls.length,
+    };
+  }
+  const square = (t: CoarseTile) => tileSquare(grid, t.z, t.x, t.y);
+  const sw = localToLonLat(files[0]!.frame, {
+      x: Math.min(...l4.map((t) => square(t).minX)),
+      y: Math.max(...l4.map((t) => square(t).maxY)),
+    }),
+    ne = localToLonLat(files[0]!.frame, {
+      x: Math.max(...l4.map((t) => square(t).maxX)),
+      y: Math.min(...l4.map((t) => square(t).minY)),
+    });
+  const bytes = writeArchive(tiles, { layer: COARSE_LAYER, tiles: entries }, gzip, [
+    sw.lon,
+    sw.lat,
+    ne.lon,
+    ne.lat,
+  ]);
+  const hash = sha256(bytes);
+  const path = `join/coarse.${hash.slice(0, 16)}.pmtiles`;
+  mkdirSync(`${root}/join`, { recursive: true });
+  if (!existsSync(`${root}/${path}`)) writeFileSync(`${root}/${path}`, bytes);
+  console.info(
+    `coarse: ${l2.length} L2 tiles in the packs, ${l3.length} L3 and ${l4.length} L4 made, ${(bytes.length / 1e6).toFixed(2)} MB`,
+  );
+  return { path, sha256: hash, tiles: tiles.length };
 }
 
 const gzip = (bytes: Uint8Array) => new Uint8Array(gzipSync(bytes, { level: 9 }));
@@ -194,7 +284,7 @@ function filesOf(dir: string): string[] {
     .sort();
 }
 
-function release(root: string, trafficDir: string | undefined) {
+async function release(root: string, trafficDir: string | undefined) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
     string
@@ -292,7 +382,7 @@ function release(root: string, trafficDir: string | undefined) {
       sha256: sha256(p.json),
       complete: files[k]!.complete,
     })),
-    join: { traffic },
+    join: { traffic, coarse: await joinCoarse(root, packs, files) },
   };
   const json = JSON.stringify(releaseFile, null, 1);
   const name = `releases/${sha256(json).slice(0, 16)}.json`;
@@ -328,7 +418,7 @@ async function main() {
       option,
     });
   }
-  if (!args.includes('--pack-only')) release(root, option('traffic'));
+  if (!args.includes('--pack-only')) await release(root, option('traffic'));
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/tiles-pack.ts')) await main();

@@ -1,6 +1,7 @@
 import type { GeoReference } from '../geo/projection';
 import { gunzip } from './format';
 import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
+import { COARSE_LAYER } from './coarse';
 import { openArchive, type Archive } from './pmtiles';
 
 /**
@@ -85,7 +86,11 @@ export interface ReleaseFile {
     origin: { x: number; z: number };
   };
   packs: { shard: string; path: string; sha256: string; complete: boolean }[];
-  join: { traffic: { path: string; sha256: string; files: number } | null };
+  join: {
+    traffic: { path: string; sha256: string; files: number } | null;
+    /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
+    coarse?: { path: string; sha256: string; tiles: number } | null;
+  };
 }
 
 /** The archive's metadata, as bench/tiles-pack.ts writes it. */
@@ -101,12 +106,19 @@ export interface TileSource {
   json<T>(path: string): Promise<T | null>;
   /** A file of the folder layout (gzipped tiles as stored). */
   bytes(path: string): Promise<Uint8Array>;
-  /** Large regions: opens the packs within `reachM` of (`x`, `z`), nearest first. */
-  want(x: number, z: number, reachM: number): void;
+  /** Large regions: opens the packs within `reachM` of (`x`, `z`), nearest first, and their coarse
+   * stand-ins within `coarseReachM`. */
+  want(x: number, z: number, reachM: number, coarseReachM?: number): void;
+  /** The coarse tiles known (`z/x/y`; coarse.ts), filled in as packs open (none in a folder). */
+  coarseKeys(): ReadonlySet<string>;
+  /** A coarse tile's file (gzipped, a layer tile: coarse.ts `coarseTile` reads it). */
+  coarseTile(z: number, x: number, y: number): Promise<Uint8Array>;
   /** Tells `listener` whenever the manifests gained tiles. */
   onChange(listener: () => void): void;
   /** Whether the manifests fill in as packs open (a release). */
   readonly lazy: boolean;
+  /** A release's global grid in its frame (none for a place's folder). */
+  readonly grid: GlobalGrid | null;
   /** Packs open, and wanted or opening. */
   stats(): {
     packs: number;
@@ -146,8 +158,11 @@ function folderSource(base: string): TileSource {
       return new Uint8Array(await (await fetchOk(new URL(path, base))).arrayBuffer());
     },
     want() {},
+    coarseKeys: () => new Set<string>(),
+    coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
     onChange() {},
     lazy: false,
+    grid: null,
     stats: () => ({ packs: 0, open: 0, opening: 0, archives: 0, error: null }),
   };
 }
@@ -163,11 +178,16 @@ function rangeReader(url: URL) {
   };
 }
 
+/** A pack's archives open in two groups: the coarse stand-ins (seen from far) and the rest. */
+type Group = 'detail' | 'coarse';
+const groupOf = (layer: string): Group => (layer === COARSE_LAYER ? 'coarse' : 'detail');
+
 interface Pack {
   shard: TileKey;
   path: string;
   square: { minX: number; minY: number; maxX: number; maxY: number };
-  state: 'closed' | 'opening' | 'open';
+  file: Promise<PackFile> | null;
+  state: Record<Group, 'closed' | 'opening' | 'open'>;
   archives: Map<string, Promise<Archive>>;
 }
 
@@ -183,7 +203,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       shard,
       path: p.path,
       square: tileSquare(grid, shard.z, shard.x, shard.y),
-      state: 'closed',
+      file: null,
+      state: { detail: 'closed', coarse: 'closed' },
       archives: new Map(),
     };
   });
@@ -213,7 +234,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       : null;
   const layerManifests = new Map<string, { tiles: Entries } & Record<string, unknown>>();
   for (const [name, layer] of Object.entries(release.layers))
-    if (name !== '3d' && name !== 'far')
+    if (name !== '3d' && name !== 'far' && name !== COARSE_LAYER)
       layerManifests.set(name, {
         layer: name,
         grid: layer.grid,
@@ -232,8 +253,29 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     return `${x - ox!}${near ? '_' : '-'}${y - oy!}`;
   };
 
+  /** The coarse tiles known (`z/x/y`): the packs' L2 as they open, the join's L3 and L4. */
+  const coarse = new Set<string>();
+  let joinCoarse: Promise<Archive | null> = Promise.resolve(null);
+  if (release.join.coarse) {
+    joinCoarse = openArchive(rangeReader(new URL(release.join.coarse.path, base)), gunzip).then(
+      (archive) => {
+        for (const key of Object.keys((archive.metadata as ArchiveMeta).tiles)) coarse.add(key);
+        for (const listener of listeners) listener();
+        return archive;
+      },
+    );
+    joinCoarse.catch((e: unknown) => (error = `coarse: ${String(e)}`));
+  }
+
   function merge(name: string, meta: ArchiveMeta) {
     const near = meta.grid === 'near';
+    if (name === COARSE_LAYER) {
+      for (const key of Object.keys(meta.tiles)) {
+        const [x, y] = key.split('-');
+        coarse.add(`${meta.zoom}/${x}/${y}`);
+      }
+      return;
+    }
     const into =
       name === '3d'
         ? manifest3d!.near
@@ -253,14 +295,16 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     }
   }
 
-  async function openPack(pack: Pack) {
-    pack.state = 'opening';
+  async function openPack(pack: Pack, group: Group) {
+    pack.state[group] = 'opening';
     try {
-      const file = (await (
-        await fetchOk(new URL(`${pack.path}pack.json`, base))
-      ).json()) as PackFile;
+      pack.file ??= fetchOk(new URL(`${pack.path}pack.json`, base)).then(
+        (r) => r.json() as Promise<PackFile>,
+      );
+      const file = await pack.file;
       await Promise.all(
         Object.entries(file.archives).map(async ([name, a]) => {
+          if (groupOf(name) !== group) return;
           const archive = openArchive(rangeReader(new URL(`${pack.path}${a.file}`, base)), gunzip);
           pack.archives.set(name, archive);
           merge(name, (await archive).metadata as ArchiveMeta);
@@ -269,7 +313,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     } catch (e) {
       error = `pack ${pack.path}: ${String(e)}`;
     } finally {
-      pack.state = 'open';
+      pack.state[group] = 'open';
       for (const listener of listeners) listener();
       for (const resolve of waiters.splice(0)) resolve();
       pump();
@@ -278,14 +322,16 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
   let error: string | null = null;
   const waiters: (() => void)[] = [];
 
-  let wanted: Pack[] = [];
+  const wanted: Record<Group, Pack[]> = { detail: [], coarse: [] };
   function pump() {
-    let opening = packs.filter((p) => p.state === 'opening').length;
-    for (const pack of wanted) {
-      if (opening >= IN_FLIGHT) break;
-      if (pack.state !== 'closed') continue;
-      opening++;
-      void openPack(pack);
+    for (const group of ['detail', 'coarse'] as const) {
+      let opening = packs.filter((p) => p.state[group] === 'opening').length;
+      for (const pack of wanted[group]) {
+        if (opening >= IN_FLIGHT) break;
+        if (pack.state[group] !== 'closed') continue;
+        opening++;
+        void openPack(pack, group);
+      }
     }
   }
 
@@ -293,8 +339,10 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
   async function archiveOf(layer: string, t: TileKey) {
     const pack = packs.find((p) => within(t, p.shard));
     if (!pack) return null;
-    if (pack.state === 'closed') void openPack(pack);
-    while (pack.state !== 'open') await new Promise<void>((resolve) => waiters.push(resolve));
+    const group = groupOf(layer);
+    if (pack.state[group] === 'closed') void openPack(pack, group);
+    while (pack.state[group] !== 'open')
+      await new Promise<void>((resolve) => waiters.push(resolve));
     return (await pack.archives.get(layer)) ?? null;
   }
 
@@ -334,23 +382,33 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       if (!bytes) throw new Error(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`);
       return bytes;
     },
-    want(x, z, reachM) {
+    want(x, z, reachM, coarseReachM = reachM) {
       const d = (p: Pack) =>
         Math.hypot(
           Math.max(p.square.minX - x, 0, x - p.square.maxX),
           Math.max(p.square.minY - z, 0, z - p.square.maxY),
         );
-      wanted = packs.filter((p) => d(p) <= reachM).sort((a, b) => d(a) - d(b));
+      const by = (reach: number) => packs.filter((p) => d(p) <= reach).sort((a, b) => d(a) - d(b));
+      wanted.detail = by(reachM);
+      wanted.coarse = by(coarseReachM);
       pump();
+    },
+    coarseKeys: () => coarse,
+    async coarseTile(z, x, y) {
+      const archive = z === 12 ? await archiveOf(COARSE_LAYER, { z, x, y }) : await joinCoarse;
+      const bytes = archive && (await archive.tile(z, x, y));
+      if (!bytes) throw new Error(`coarse ${z}/${x}/${y}: 404`);
+      return bytes;
     },
     onChange(listener) {
       listeners.push(listener);
     },
     lazy: true,
+    grid,
     stats: () => ({
       packs: packs.length,
-      open: packs.filter((p) => p.state === 'open').length,
-      opening: packs.filter((p) => p.state === 'opening').length,
+      open: packs.filter((p) => p.state.detail === 'open').length,
+      opening: packs.filter((p) => p.state.detail === 'opening').length,
       archives: packs.reduce((n, p) => n + p.archives.size, 0),
       error,
     }),

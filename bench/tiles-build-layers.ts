@@ -46,7 +46,7 @@ import {
 // ground z14, keys their global x and y) by shard, into the build cache (bench/tiles-pool.ts; by
 // default <out>/cache), skipping tiles already there; bench/tiles-pack.ts makes the packs and the
 // release. A builder's `prepareArea` is given each shard's square before its tiles.
-// --workers: n processes (fewer while the machine has under 24 GB free past 12 GB each), each
+// --workers: n processes (fewer while the machine has under 24 GB free past 6 GB each), each
 // opening the place once and preparing a layer when it first gets one of its tiles, take batches of
 // tiles (default 2) from one queue over all the layers asked for, as each finishes its last. A tile
 // depends on its key alone, so the tiles and the manifests are those of a run in one process.
@@ -274,7 +274,7 @@ async function main() {
   };
 
   const todo = jobs.reduce((n, j) => n + j.keys.length, 0);
-  const workers = asked && todo ? workersFor(asked, 12) : 0;
+  const workers = asked && todo ? workersFor(asked, 6) : 0;
   console.info(
     `${todo} tiles to build in ${jobs.length} jobs${workers ? ` on ${workers} workers` : ''}`,
   );

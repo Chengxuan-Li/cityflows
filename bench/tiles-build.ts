@@ -37,7 +37,7 @@ import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } fro
 //     bench/tiles-build.ts [--place luebeck-region] [--until 10] [--out dist-tiles]
 //     [--workers <n> [--batch <cells>]]
 // --workers (large regions, Stage 1): the cells' detail packages written by n worker processes
-// (fewer while the machine has under 24 GB free past 12 GB each), each opening the place once and
+// (fewer while the machine has under 24 GB free past 6 GB each), each opening the place once and
 // taking batches of cells (default 8) from one queue; they read the run's signal timing from a
 // file. The files are those of a run in one process.
 
@@ -186,7 +186,7 @@ async function main() {
     }
   // The cells' packages: here, or on a pool of workers that open the place themselves.
   const asked = Number(option('workers') ?? 0);
-  const workers = asked ? workersFor(asked, 12) : 0;
+  const workers = asked ? workersFor(asked, 6) : 0;
   const timingPath = `${outDir}/.signal-timing.json`;
   if (workers) writeFileSync(timingPath, JSON.stringify(engine.signalTiming()));
   const keys = Array.from({ length: layout.cellCount }, (_, c) => ({ i: c, j: 0, key: String(c) }));
