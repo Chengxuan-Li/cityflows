@@ -56,7 +56,7 @@ import { globalPlan, placeKeys, shardKeys, type PlaceInfo } from './tiles-plan';
 //     bench/tiles-build-3d.ts [--place luebeck-region] [--out dist-tiles] [--project <dir>]
 //     [--only "i,j;i,j"] [--around oldtown|lon,lat --radius 1000] [--no-far] [--plain-buildings]
 //     [--workers <n> [--batch <tiles>]] [--global [--cache <dir>] [--shards z/x/y,...]
-//     [--split-over <objects>]]
+//     [--split-over <objects>] [--builder <version>]]
 // On the place's own grid (by default; 500 m tiles laid from the 2 km multiple below the lowest x
 // and z of the place's roads, nodes and features), written to dist-tiles/<place>/: 3d/<i>_<j>.bin.gz,
 // far/<c>-<r>.bin.gz, 3d-manifest.json, and each tile's build time in times/3d.json and
@@ -338,7 +338,7 @@ async function main() {
   const plainBuildings = args.includes('--plain-buildings');
 
   // The builder version as the run starts (the tree may change while it runs).
-  const version = global ? builderVersion() : '';
+  const version = global ? (option('builder') ?? builderVersion()) : '';
   // The place's facts: from the cache's record of this input, or by opening it here.
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
   const input = inputHash(projectDir);

@@ -35,7 +35,7 @@ import {
 //     bench/tiles-build-layers.ts [--place luebeck-region] [--out dist-tiles] [--project <dir>]
 //     [--layers a,b] [--around oldtown|lon,lat --radius 1000] [--only "key;key"]
 //     [--workers <n> [--batch <tiles>]] [--global [--cache <dir>] [--shards z/x/y,...]
-//     [--split-over <objects>]]
+//     [--split-over <objects>] [--builder <version>]]
 // On the place's own grid (by default: 500 m near, 2 km far and ground tiles on the 3D grid's
 // corner), written to dist-tiles/<place>/layers/<layer>/<key>.bin.gz and
 // layers/<layer>/manifest.json, each tile's build time in times/<layer>.json. A run with
@@ -135,7 +135,7 @@ async function main() {
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
 
   // The builder version as the run starts (the tree may change while it runs).
-  const version = global ? builderVersion() : '';
+  const version = global ? (option('builder') ?? builderVersion()) : '';
   // The place's facts: from the cache's record of this input, or by opening it here (always in
   // one process, which builds there).
   const cacheDir = option('cache') ?? `${option('out') ?? 'dist-tiles'}/cache`;
