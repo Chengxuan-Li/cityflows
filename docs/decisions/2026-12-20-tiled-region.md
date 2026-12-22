@@ -674,3 +674,8 @@ dropped: 290 to 300 MB in the old town); the far rail's per-sleeper paint loads 
 (a coarser far version would save most of its 8 MB); the frame's p95 near 30 ms where the most
 tiles join; walkers, trains, aircraft and parked cars, night and other weather and seasons are
 out (D37); the signals run their fixed plans on the simulation's clock, not the engine's actuation.
+
+**Later layers (2026-12-21, lab step 3).** `power`, `structures`, `landforms` and `turbines` on the
+ground grid, each object in the tile that owns it, their views sharing one geometry a shape across
+tiles (`userData.shared`: the host neither disposes nor counts it) and drawing levels of detail;
+see `2026-12-20-large-regions-plan.md`, lab step 3, for what they hold and what they cost.

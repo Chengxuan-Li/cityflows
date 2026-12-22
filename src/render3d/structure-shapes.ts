@@ -420,3 +420,90 @@ const makers: Record<ShapeName, () => BufferGeometry> = {
 
 /** The unit shape `name`, built anew. */
 export const shapeGeometry = (name: ShapeName) => makers[name]();
+
+/** A low dome or cap from radius `r` at `y0` to its crown at `y1`, in three rows. */
+const cap = (r: number, y0: number, y1: number, sides: number, colour: number) =>
+  painted(
+    new LatheGeometry(
+      [new Vector2(r, y0), new Vector2(r * 0.75, y0 + (y1 - y0) * 0.65), new Vector2(1e-4, y1)],
+      sides,
+    ),
+    colour,
+  );
+
+/** The round shapes far away (the tiled region's level of detail, beyond a kilometre or so): the
+ * same outline and colours in a tenth of the triangles or less, without the rings, collars, flues
+ * and inner walls a few pixels cannot show. */
+const farMakers: Partial<Record<ShapeName, () => BufferGeometry>> = {
+  chimney: () => farChimney(false),
+  chimneyMarked: () => farChimney(true),
+  coolingTower() {
+    const throat = 0.78,
+      a = 0.31,
+      b2 = (0.25 - a * a) / throat ** 2;
+    const profile = [0, 0.4, throat, 1].map(
+      (y) => new Vector2(Math.sqrt(a * a + b2 * (y - throat) ** 2), y),
+    );
+    const outer = painted(new LatheGeometry(profile, 10), colours.cooling);
+    const p = outer.getAttribute('position'),
+      c = outer.getAttribute('color');
+    for (let i = 0; i < p.count; i++) {
+      const f = 1 - 0.14 * p.getY(i) ** 2;
+      c.setXYZ(i, c.getX(i) * f, c.getY(i) * f, c.getZ(i) * f);
+    }
+    return merged([outer, annulus(0, profile[3]!.x, 1, 10, 0x55524d)]);
+  },
+  silo: () =>
+    merged([
+      frustum(0.5, 0.5, 0, 0.94, 8, colours.aluminium, true),
+      frustum(0.5, 0.05, 0.94, 1, 8, 0xb5b7b8, true),
+    ]),
+  tank: () =>
+    merged([frustum(0.5, 0.5, 0, 0.89, 10, colours.tank, true), cap(0.5, 0.89, 1, 10, 0xd8d8d2)]),
+  tvTower: () =>
+    merged([
+      frustum(0.5, 0.3, 0, 0.8, 6, colours.pale, true),
+      frustum(0.9, 0.9, 0.62, 0.72, 10, colours.pale),
+      ...[0, 1, 2, 3].map((k) =>
+        frustum(
+          0.075,
+          0.075,
+          0.8 + k * 0.05,
+          0.85 + k * 0.05,
+          4,
+          k % 2 ? colours.white : colours.red,
+          true,
+        ),
+      ),
+    ]),
+  waterTower: () =>
+    merged([
+      frustum(0.175, 0.175, 0, 0.62, 6, colours.waterTower, true),
+      frustum(0.175, 0.5, 0.62, 0.7, 10, colours.waterTower, true),
+      frustum(0.5, 0.5, 0.7, 0.93, 10, colours.waterTower, true),
+      cap(0.5, 0.93, 1, 10, colours.waterTower),
+    ]),
+};
+
+function farChimney(marked: boolean) {
+  const parts: BufferGeometry[] = [];
+  const band = (y0: number, y1: number, colour: number) =>
+    parts.push(frustum(chimneyR(y0), chimneyR(y1), y0, y1, 6, colour, true));
+  const top = 0.96;
+  if (marked) {
+    band(0, 0.66, colours.concrete);
+    for (let k = 0; k < 6; k++)
+      band(
+        0.66 + (k * (top - 0.66)) / 6,
+        0.66 + ((k + 1) * (top - 0.66)) / 6,
+        k % 2 ? colours.white : colours.red,
+      );
+  } else band(0, top, colours.concrete);
+  band(top, 1, colours.soot);
+  parts.push(annulus(0, chimneyR(1), 1, 6, 0x2a2724));
+  return merged(parts);
+}
+
+/** The unit shape `name` far away: its far model, or for a shape already plain (a box, a mast,
+ * a crane, a lattice of four rods) the shape itself. */
+export const farShapeGeometry = (name: ShapeName) => (farMakers[name] ?? makers[name])();

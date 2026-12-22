@@ -15,7 +15,7 @@ export const farSupportM = 1200;
 /** The camera moves this far before the supports are sorted near and far again. */
 const recountM = 50;
 
-const colours: Record<string, number> = {
+export const colours: Record<string, number> = {
   lattice: 0x9aa3a6,
   tubular: 0x9aa3a6,
   solid: 0xa9aca8,

@@ -258,6 +258,24 @@ export function turbineMaterial() {
   return { material, scale };
 }
 
+/** The turbines' shapes and material, for several `Turbines3D` to share (the tiled region's
+ * tiles): towers (low, tall), nacelle, rotors (plain, banded). */
+export interface TurbineParts {
+  material: ReturnType<typeof turbineMaterial>;
+  towers: [BufferGeometry, BufferGeometry];
+  nacelle: BufferGeometry;
+  rotors: [BufferGeometry, BufferGeometry];
+}
+
+export function turbineParts(): TurbineParts {
+  return {
+    material: turbineMaterial(),
+    towers: [towerGeometry(0.6), towerGeometry(0.45)],
+    nacelle: nacelleGeometry(),
+    rotors: [rotorGeometry(false), rotorGeometry(true)],
+  };
+}
+
 const m = new Matrix4(),
   spin = new Matrix4(),
   tilt = new Matrix4().makeRotationZ(TILT),
@@ -270,7 +288,9 @@ const m = new Matrix4(),
 export class Turbines3D {
   readonly group = new Group();
   readonly sites: TurbineSite[];
-  private readonly material = turbineMaterial();
+  private readonly material: ReturnType<typeof turbineMaterial>;
+  /** Its shapes and material are shared (`parts`): another's to dispose. */
+  private readonly shared: boolean;
   private readonly towers: InstancedMesh[];
   private readonly nacelles: InstancedMesh;
   private readonly rotors: InstancedMesh[];
@@ -289,10 +309,19 @@ export class Turbines3D {
   /** Bumped each time the rotors move, for the scene's shadow map. */
   frame = 0;
 
-  constructor(features: readonly ContextFeature[], groundAt: (x: number, y: number) => number) {
+  /** The turbines of `features` on `groundAt`; or `sites` as given (a tile's, the tiled region's),
+   * drawn with `parts` shared with other tiles. */
+  constructor(
+    features: readonly ContextFeature[],
+    groundAt: (x: number, y: number) => number,
+    parts?: TurbineParts,
+    sites = turbineSites(features, groundAt),
+  ) {
+    this.material = parts?.material ?? turbineMaterial();
+    this.shared = !!parts;
     this.group.name = 'wind-turbines';
     this.group.matrixAutoUpdate = false;
-    const sites = (this.sites = turbineSites(features, groundAt));
+    this.sites = sites;
     const { material } = this.material;
     const mesh = (geometry: BufferGeometry, count: number, name: string) => {
       const out = new InstancedMesh(geometry, material, count);
@@ -308,7 +337,7 @@ export class Turbines3D {
     this.towers = [false, true].map((t) => {
       const own = sites.filter((_, i) => tall[i] === t);
       const towers = mesh(
-        towerGeometry(t ? 0.45 : 0.6),
+        parts?.towers[t ? 1 : 0] ?? towerGeometry(t ? 0.45 : 0.6),
         own.length,
         `turbine-towers-${t ? 'tall' : 'low'}`,
       );
@@ -320,14 +349,14 @@ export class Turbines3D {
       });
       return towers;
     });
-    this.nacelles = mesh(nacelleGeometry(), sites.length, 'turbine-nacelles');
+    this.nacelles = mesh(parts?.nacelle ?? nacelleGeometry(), sites.length, 'turbine-nacelles');
     const banded = sites.map((s) => tipM(s) > markedTipM);
     this.rotorSites = [false, true].map((b) =>
       sites.flatMap((_, i) => (banded[i] === b ? [i] : [])),
     );
     this.rotors = [false, true].map((b, k) =>
       mesh(
-        rotorGeometry(b),
+        parts?.rotors[k] ?? rotorGeometry(b),
         this.rotorSites[k]!.length,
         `turbine-rotors-${b ? 'banded' : 'plain'}`,
       ),
@@ -521,13 +550,13 @@ export class Turbines3D {
 
   dispose() {
     for (const o of [...this.towers, this.nacelles, ...this.rotors]) {
-      o.geometry.dispose();
+      if (!this.shared) o.geometry.dispose();
       o.dispose();
     }
     for (const h of [this.lights, this.towerLights]) {
       h.geometry.dispose();
       h.material.dispose();
     }
-    this.material.material.dispose();
+    if (!this.shared) this.material.material.dispose();
   }
 }
