@@ -46,7 +46,7 @@ import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
 import { gunzip } from './format';
-import { decodeTile3d, toBufferGeometry, type MeshKind } from './geometry3d';
+import { decodeTile3d, MATERIAL_ATTRIBUTES, toBufferGeometry, type MeshKind } from './geometry3d';
 import type { DensityView, RoadHeightsView } from './layers/decks/view';
 import { decodeLayerTile, type LayerManifest } from './layers/format';
 import { createGround } from './layers/terrain/view';
@@ -121,6 +121,10 @@ interface Tile3d {
   bytes: number;
   gz: number;
   triangles: number;
+  /** When its bytes arrived, it was decoded and its programs were ready (performance.now()). */
+  arrived: number;
+  decoded: number;
+  readyAt: number;
 }
 
 /** Near tiles within this of the target, while the camera is at most `NEAR_DISTANCE_M` from it
@@ -128,6 +132,17 @@ interface Tile3d {
  * distance; the geometry kept at most, bytes; uploaded a frame at most, bytes. */
 const NEAR_RADIUS_M = 2000;
 const NEAR_DISTANCE_M = 5000;
+/** Seen from higher up, the near tiles reach less far (the far layer's buildings beyond): the full
+ * radius to this camera distance, then 400 m less a kilometre further off, down to the least. */
+const NEAR_RADIUS_FULL_M = 2000;
+const NEAR_RADIUS_LEAST_M = 1200;
+const nearRadius = (distance: number) =>
+  Math.max(NEAR_RADIUS_LEAST_M, NEAR_RADIUS_M - Math.max(0, distance - NEAR_RADIUS_FULL_M) * 0.4);
+/** The walks and parking (`ground-near`): a few metres wide, only this near the target. */
+const GROUND_NEAR_M = 1000;
+/** The near layers the far layer has nothing for (woods, ground cover, water): out to the full
+ * radius however high the camera. */
+const NEAR_FULL_LAYERS = new Set(['vegetation', 'ground-cover', 'water']);
 const FAR_REACH_M = 12_000;
 const BUDGET_BYTES = 150e6;
 /** Large regions: what each class of tiles may want at once, by the bytes their manifests give
@@ -182,6 +197,16 @@ export interface View3dStats {
   triangles: number;
   calls: number;
   frameMs: { median: number; p95: number; frames: number };
+  /** The tiles joined so far, their way from arrival into the scene (medians, and p95), ms. */
+  joins: {
+    tiles: number;
+    decodeMs: number;
+    prepareMs: number;
+    prepareP95Ms: number;
+    waitMs: number;
+    allMs: number;
+    allP95Ms: number;
+  };
   /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
    * it (one synchronous piece), ms. */
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
@@ -373,6 +398,29 @@ export function createView3d(
   };
   // The far buildings' shadows sink with them where a near tile is shown (far.ts).
   const farDepth = farDepthMaterial(far);
+  /** Each kind's programs in the look, compiled once at the start (on the first frame with a
+   * size) rather than when its first tile arrives: under ANGLE's Direct3D 11 the Model city's
+   * building shader takes seconds to compile (some 9 s on the lab server), and every near tile
+   * waits for it. A triangle of each kind, with the attributes its tiles carry. */
+  let warmed = false;
+  function warmUp() {
+    warmed = true;
+    for (const [name, kind] of Object.entries(materials) as [MeshKind, KindLook][]) {
+      const geometry = new BufferGeometry();
+      for (const [attribute, size] of Object.entries(MATERIAL_ATTRIBUTES[name]))
+        geometry.setAttribute(attribute, new BufferAttribute(new Float32Array(3 * size), size));
+      const mesh = new Mesh(geometry, kind.material);
+      mesh.receiveShadow = true;
+      mesh.castShadow = kind.cast;
+      if (name === 'farBuildings') mesh.customDepthMaterial = farDepth;
+      look.tag(mesh, kind.role);
+      const done = () => {
+        look.untag(mesh);
+        geometry.dispose();
+      };
+      look.prepare([mesh]).then(done, done);
+    }
+  }
   // The bridge piers (scene.ts addPiers).
   const pierMaterial = new MeshLambertMaterial({ color: 0x95a29c });
 
@@ -394,6 +442,9 @@ export function createView3d(
   const boxOf = new Map<string, Box3>();
   let error: string | null = null;
   const decode = { tiles: 0, gunzipMs: 0, buildMs: 0, buildMaxMs: 0 };
+  /** Each tile's way into the scene, ms: decoding, its programs' preparation, waiting to join,
+   * and in all (from its bytes' arrival). */
+  const joins: [number, number, number, number][] = [];
   let evicted = 0;
 
   // The tiles' files: a place's folder, or a release whose manifests fill in as its packs open
@@ -571,7 +622,19 @@ export function createView3d(
       });
     let triangles = 0;
     for (const m of Object.values(decoded.meshes)) triangles += m.index.length / 3;
-    return { key, far: false, layer: name, meshes: objects, bytes, gz, triangles, ready: false };
+    return {
+      key,
+      far: false,
+      layer: name,
+      meshes: objects,
+      bytes,
+      gz,
+      triangles,
+      ready: false,
+      arrived: 0,
+      decoded: 0,
+      readyAt: 0,
+    };
   }
 
   /** Tiles decoded and waiting to join the scene (`UPLOAD_BYTES` a frame), and those in it. */
@@ -600,6 +663,7 @@ export function createView3d(
         const raw = await gunzip(gz);
         const t1 = performance.now();
         const tile = layerTile(key, raw, gz.byteLength);
+        tile.arrived = t0;
         const t2 = performance.now();
         decode.tiles++;
         decode.gunzipMs += t1 - t0;
@@ -625,6 +689,9 @@ export function createView3d(
         gz: gz.byteLength,
         triangles: 0,
         ready: false,
+        arrived: t0,
+        decoded: 0,
+        readyAt: 0,
       };
       const box = meta.box;
       for (const [name, plain] of Object.entries(meshes) as [
@@ -699,8 +766,12 @@ export function createView3d(
     },
     onLoad: (_, tile) => {
       pending.push(tile);
+      tile.decoded = performance.now();
       // Its programs in the look, compiled in the background before it joins (scene.ts prepare).
-      const ready = () => (tile.ready = true);
+      const ready = () => {
+        tile.ready = true;
+        tile.readyAt = performance.now();
+      };
       look.prepare(tile.meshes).then(ready, ready);
     },
     onEvict: (key, tile) => {
@@ -910,7 +981,7 @@ export function createView3d(
     const distance = camera.position.distanceTo(controls.target);
     const near =
       distance <= NEAR_DISTANCE_M
-        ? tilesByPriority(nearSquares, target, NEAR_RADIUS_M, inView)
+        ? tilesByPriority(nearSquares, target, nearRadius(distance), inView)
         : [];
     wantedNear = new Set(near.map((k) => k.slice(2)));
     // A far tile whose near tiles are all shown has nothing to show.
@@ -943,7 +1014,16 @@ export function createView3d(
       const prefix = `L:${name}:`;
       if (m.grid === 'near') {
         if (distance <= NEAR_DISTANCE_M)
-          for (const key of tilesByPriority(state.squares, target, NEAR_RADIUS_M, inView))
+          for (const key of tilesByPriority(
+            state.squares,
+            target,
+            name === 'ground-near'
+              ? Math.min(GROUND_NEAR_M, nearRadius(distance))
+              : NEAR_FULL_LAYERS.has(name)
+                ? NEAR_RADIUS_M
+                : nearRadius(distance),
+            inView,
+          ))
             layerNear.push([key, inView(key) || inView(`n:${key.slice(prefix.length)}`)]);
       } else if (m.grid === 'far')
         for (const k of farKeys) {
@@ -1063,6 +1143,15 @@ export function createView3d(
       for (const mesh of tile.meshes) parent.add(mesh);
       inScene.set(tile.key, tile);
       added += tile.bytes;
+      if (joins.length < 4000) {
+        const now = performance.now();
+        joins.push([
+          tile.decoded - tile.arrived,
+          tile.readyAt - tile.decoded,
+          now - tile.readyAt,
+          now - tile.arrived,
+        ]);
+      }
     }
     for (const [key, tile] of inScene) {
       // A layer's tile shows while wanted (as the tile it goes with is).
@@ -1251,6 +1340,7 @@ export function createView3d(
         pendingView = null;
       }
       if (!viewSet) setView({ x: -950, y: 35 }, 0.6, 50, 30);
+      if (!warmed) warmUp();
       const bounds = input.demo?.followBounds();
       const pose = input.demo?.pose();
       if (bounds && pose) {
@@ -1398,6 +1488,19 @@ export function createView3d(
         triangles,
         calls,
         frameMs: { median: round(t.median), p95: round(t.p95), frames: frameTimes.length },
+        joins: (() => {
+          const q = (i: number) => quantiles(joins.map((j) => j[i]!));
+          const [d, p, w, a] = [q(0), q(1), q(2), q(3)];
+          return {
+            tiles: joins.length,
+            decodeMs: round(d.median),
+            prepareMs: round(p.median),
+            prepareP95Ms: round(p.p95),
+            waitMs: round(w.median),
+            allMs: round(a.median),
+            allP95Ms: round(a.p95),
+          };
+        })(),
         decode: {
           tiles: decode.tiles,
           gunzipMs: round(decode.gunzipMs / Math.max(1, decode.tiles)),
