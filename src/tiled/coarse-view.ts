@@ -123,7 +123,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     const mesh = new Mesh(g, materials.ground);
     mesh.name = 'coarse ground';
     mesh.receiveShadow = true;
-    mesh.userData.styleRole = 'surroundings' satisfies StyleRole;
+    // Not 'surroundings': the drawn style shades those by its own ground and grass colours, not the\n    // land cover's (the detailed ground's material draws them itself).\n    mesh.userData.styleRole = 'other' satisfies StyleRole;
     root.add(mesh);
     bytes += positions.byteLength * 3 + index.length * 4;
   }
@@ -246,6 +246,10 @@ export function createCoarseView(options: {
   prepare: (objects: Object3D[]) => Promise<unknown>;
 }): CoarseView {
   const { scene } = options;
+  // `&coarse=off`: the detailed levels everywhere (as without coarse tiles), to compare.
+  const off =
+    typeof window !== 'undefined' &&
+    new URLSearchParams(window.location.search).get('coarse') === 'off';
   const materials = makeMaterials();
   let source: TileSource | null = null;
   void options.sourceReady.then((s) => (source = s));
@@ -294,12 +298,12 @@ export function createCoarseView(options: {
 
   return {
     get active() {
-      return !!source && source.coarseKeys().size > 0;
+      return !off && !!source && source.coarseKeys().size > 0;
     },
     frame(camera) {
       const grid = options.grid();
       const known = source?.coarseKeys();
-      if (!grid || !known?.size) return;
+      if (off || !grid || !known?.size) return;
       const distance = (z: number, x: number, y: number) => {
         const s = tileSquare(grid, z, x, y);
         const dx = Math.max(s.minX - camera.x, 0, camera.x - s.maxX),

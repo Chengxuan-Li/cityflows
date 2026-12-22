@@ -20,7 +20,8 @@ import { openArchive, type Archive } from './pmtiles';
 
 export const PACK_KIND = 'cityflows-pack';
 export const RELEASE_KIND = 'cityflows-release';
-export const RELEASE_VERSION = 1;
+/** 2: near blocks (z15), the view's zoom, coarse levels. */
+export const RELEASE_VERSION = 2;
 
 type GridKind = 'near' | 'far' | 'ground';
 

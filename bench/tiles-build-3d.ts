@@ -72,7 +72,7 @@ import { globalPlan, placeKeys, shardKeys, type PlaceInfo } from './tiles-plan';
 // fixtures/projects/<place>/, the place named after the directory unless --place is given.
 // The plain building set (`buildings`, drawn when the view's building details are off) is left
 // out unless --plain-buildings: the 3D view draws `detailedBuildings` by default.
-// --workers: n processes (fewer while the machine has under 24 GB free past 6 GB each) each open
+// --workers: n processes (fewer while the machine has under 24 GB free past --worker-gb (6) GB each) each open
 // the place once and take batches of tiles (default 2) from one queue, the far layer one job.
 
 const FAR_M = 2000;
@@ -457,7 +457,7 @@ async function main() {
     }
   }
   const todo = jobs.reduce((n, j) => n + j.keys.length, 0);
-  const workers = asked && todo ? workersFor(asked, 6) : 0;
+  const workers = asked && todo ? workersFor(asked, Number(option('worker-gb') ?? 6)) : 0;
   console.info(
     `${todo} tiles to build in ${jobs.length} jobs${workers ? ` on ${workers} workers` : ''}`,
   );
