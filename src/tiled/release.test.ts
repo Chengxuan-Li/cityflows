@@ -152,6 +152,35 @@ function release() {
 }
 
 describe('tiled region: a release', () => {
+  it('asks again when the host refuses for a moment (a rate limit, a server error)', async () => {
+    const { files, tiles, shards, corner } = release();
+    const seen = host(files);
+    const serve = globalThis.fetch;
+    // Each path's (and range's) first read is refused: 429 for the json and archives, else 503.
+    const refused = new Set<string>();
+    vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
+      const path = String(input).slice(BASE.length);
+      const key = `${path} ${(init?.headers as Record<string, string> | undefined)?.Range ?? ''}`;
+      if (files.has(path) && !refused.has(key)) {
+        refused.add(key);
+        return new Response('', { status: /\.(pmtiles|json)$/.test(path) ? 429 : 503 });
+      }
+      return serve(input, init);
+    });
+    // current.json refused once is still a release, not a place folder.
+    const source = await openSource(BASE);
+    expect(source.lazy).toBe(true);
+    source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+    const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
+    expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
+    expect(await source.bytes('core.bin.gz')).toEqual(files.get('traffic/abc/core.bin.gz'));
+    expect(source.stats().error).toBeNull();
+    // A missing file is not asked again.
+    const before = seen.length;
+    await expect(source.bytes('3d/12_20.bin.gz')).rejects.toThrow(/404/);
+    expect(seen.length - before).toBeLessThanOrEqual(1);
+  }, 20000);
+
   it('opens its packs round the camera and reads their tiles by byte ranges', async () => {
     const { files, tiles, shards, corner } = release();
     const seen = host(files);

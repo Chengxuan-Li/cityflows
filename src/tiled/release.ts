@@ -153,16 +153,41 @@ export interface TileSource {
   };
 }
 
+/** How often a host's passing refusal is asked again: a rate limit (429, as r2.dev's public
+ * address gives a burst of range requests), a server error (5xx) or a dropped connection. A pack's
+ * file or archive that fails to open stays closed for the page's life, so one refused read would
+ * otherwise leave that pack's layer (its terrain, say) out for good. */
+const RETRIES = 5;
+const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function fetchOk(url: URL, init?: RequestInit) {
-  const response = await fetch(url, init);
-  if (!response.ok) throw new Error(`${url.pathname}: ${response.status}`);
-  return response;
+  for (let attempt = 0; ; attempt++) {
+    let response: Response | null = null;
+    try {
+      response = await fetch(url, init);
+    } catch (e) {
+      if (attempt >= RETRIES || init?.signal?.aborted) throw e;
+    }
+    if (response?.ok) return response;
+    if (response) {
+      void response.body?.cancel();
+      if (attempt >= RETRIES || (response.status !== 429 && response.status < 500))
+        throw new Error(`${url.pathname}: ${response.status}`);
+    }
+    // The host's Retry-After if it gives one (seconds, at most 30), else a doubling pause, jittered
+    // so that a burst refused together does not come back together.
+    const after = Number(response?.headers.get('Retry-After'));
+    await pause(
+      after > 0 ? Math.min(after, 30) * 1000 : 250 * 2 ** attempt * (0.5 + Math.random()),
+    );
+  }
 }
 
 /** The tile host at `base`: a release if it has `current.json`, else a place's folder. */
 export async function openSource(base: string): Promise<TileSource> {
-  const current = await fetch(new URL('current.json', base), { cache: 'no-cache' })
-    .then((r) => (r.ok ? (r.json() as Promise<{ release: string }>) : null))
+  // A host's passing refusal is asked again (`fetchOk`), not taken for a place's folder.
+  const current = await fetchOk(new URL('current.json', base), { cache: 'no-cache' })
+    .then((r) => r.json() as Promise<{ release: string }>)
     .catch(() => null);
   if (!current) return folderSource(base);
   const url = new URL(current.release, base);
