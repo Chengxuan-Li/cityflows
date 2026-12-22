@@ -78,7 +78,16 @@ function posesOf(id: string): Pose[] {
   ];
 }
 
+/** `setView3D` at a pose; a page whose main thread stays busy longer than 3 minutes fails the
+ * sample rather than the run. */
 const setView = (page: Page, pose: Pose) =>
+  Promise.race([
+    setViewNow(page, pose),
+    new Promise<never>((_, reject) =>
+      setTimeout(() => reject(new Error(`setView3D at ${pose.name}: no answer`)), 180_000),
+    ),
+  ]);
+const setViewNow = (page: Page, pose: Pose) =>
   page.evaluate(
     ({ centre, zoom, pitch, bearing }) => {
       const w = window as unknown as {
@@ -131,7 +140,11 @@ async function tiledShots(page: Page, id: string, poses: Pose[], dir: string) {
       await page.waitForTimeout(500);
       s = await tiledStats(page);
       const v = s.view3d!;
-      const done = v.inFlight === 0 && v.near.kept >= v.near.wanted && v.far.kept >= v.far.wanted;
+      const done =
+        v.inFlight === 0 &&
+        v.near.kept >= v.near.wanted &&
+        v.far.kept >= v.far.wanted &&
+        v.near.shown >= v.near.wanted;
       if ((done && Date.now() - t0 > 3000) || Date.now() - t0 > 90_000) break;
     }
     // The layers and the ground's easing onto the terrain.
@@ -154,16 +167,10 @@ async function appShots(page: Page, id: string, poses: Pose[], dir: string) {
   await page.goto(`${app}?city=gallery-${id}`);
   const button = page.getByRole('button', { name: '3D', exact: true }).first();
   await button.waitFor({ timeout: 300_000 });
-  await page.waitForFunction(
-    () =>
-      !(
-        document.querySelector(
-          'button[aria-label="3D"], button:has-text("3D")',
-        ) as HTMLButtonElement | null
-      )?.disabled,
-    null,
-    { timeout: 300_000 },
-  );
+  for (const t0 = Date.now(); !(await button.isEnabled());) {
+    if (Date.now() - t0 > 300_000) throw new Error('The 3D button stayed disabled');
+    await page.waitForTimeout(500);
+  }
   await page.evaluate(() =>
     (
       window as unknown as { cityflows: { setModelStyle: (f: object) => Promise<unknown> } }
@@ -176,10 +183,18 @@ async function appShots(page: Page, id: string, poses: Pose[], dir: string) {
     null,
     { timeout: 300_000 },
   );
-  await page.waitForTimeout(20_000);
+  // The 3D view marks its canvas complete once the scene round the camera is built.
+  const complete = () =>
+    page
+      .waitForSelector('canvas[data-complete="true"]', { timeout: 300_000 })
+      .catch(() => undefined);
+  await complete();
+  await page.waitForTimeout(5_000);
   for (const pose of poses) {
     await setView(page, pose);
-    await page.waitForTimeout(12_000);
+    await page.waitForTimeout(2_000);
+    await complete();
+    await page.waitForTimeout(8_000);
     await page.screenshot({ path: `${dir}/${pose.name}-app.png` });
   }
 }
