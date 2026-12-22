@@ -371,18 +371,26 @@ export function monorailProfiles(
         if (q.p.x < rx0 || q.p.x > rx1 || q.p.y < ry0 || q.p.y > ry1) continue;
         let inside = roadTests.get(r);
         if (!inside) roadTests.set(r, (inside = preparePolygon(closed(road.surface))));
+        // Over the ground there: on terrain a road's surface is the terrain's height and more.
         if (inside(q.p))
           need(
             q.s - reach,
             q.s + reach,
-            roadSurfaceAt(road, heights.roads[road.idx]!, q.p) + g.clearanceM + undersideM,
+            roadSurfaceAt(road, heights.roads[road.idx]!, q.p) -
+              heights.terrain.groundAt(q.p.x, q.p.y) +
+              g.clearanceM +
+              undersideM,
           );
       }
       const crossings = polylineCrossings(line.line, closed(road.surface));
       if (!crossings.length) continue;
       const along = crossings.map((c) => c.alongA);
       const surface = Math.max(
-        ...crossings.map((c) => roadSurfaceAt(road, heights.roads[road.idx]!, c.point)),
+        ...crossings.map(
+          (c) =>
+            roadSurfaceAt(road, heights.roads[road.idx]!, c.point) -
+            heights.terrain.groundAt(c.point.x, c.point.y),
+        ),
       );
       need(
         Math.min(...along) - reach,
