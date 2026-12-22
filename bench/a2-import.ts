@@ -887,6 +887,9 @@ function seams(out: string) {
             continue;
           }
           if (!faces(road.owner, Y.unit)) continue;
+          // Only within the other's own near band (a z11 unit's margin reaches 1 km into a z10).
+          const mid = road.line[Math.floor(road.line.length / 2)]!;
+          if (Math.abs(edgeDistance(Y.square, mid)) > SEAM_M) continue;
           if (!twin) {
             r.lost++;
             example(`${X.unit} sees ${road.key} as ${Y.unit}'s, which lacks it`);
@@ -1270,11 +1273,27 @@ function dropDangling(city: City) {
   const counts: Record<string, number> = {};
   const count = (what: string, n = 1) => (counts[what] = (counts[what] ?? 0) + n);
   const road = (id: string) => !!city.roads[id];
-  for (const [id, r] of Object.entries(city.roads))
-    if (!city.nodes[r.from] || !city.nodes[r.to]) {
+  for (const [id, r] of Object.entries(city.roads)) {
+    const from = city.nodes[r.from],
+      to = city.nodes[r.to];
+    if (!from || !to || from === to) {
       delete city.roads[id];
-      count('roads without an end');
+      count('roads without two ends');
+      continue;
     }
+    // A road on a neighbour's node meets it where the neighbour's import put the node, which can
+    // differ by a fraction of a millimetre from this unit's copy: the end moves onto the node.
+    for (const [end, node] of [
+      [0, from],
+      [r.centerline.length - 1, to],
+    ] as const) {
+      const p = r.centerline[end]!;
+      if (p.x === node.pos.x && p.y === node.pos.y) continue;
+      if (Math.hypot(p.x - node.pos.x, p.y - node.pos.y) > 0.05) count('ends over 5 cm off');
+      r.centerline[end] = { ...node.pos };
+      count('ends moved onto a neighbour node');
+    }
+  }
   const keepGroups = <T extends { from: string; to: string }>(groups: T[]) => {
     const kept = groups.filter((g) => road(g.from) && road(g.to));
     count('signal turns', groups.length - kept.length);
@@ -1450,7 +1469,26 @@ async function join(out: string) {
       JSON.stringify(valid.error.issues.slice(0, 5).map((i) => [i.path.join('.'), i.message])),
     );
   const t2 = performance.now();
-  const compiled = compileWithoutWalk(city);
+  let compiled = compileWithoutWalk(city);
+  // A connector a unit placed on a neighbour's road beyond that road's compiled lane (its
+  // setbacks there are the neighbour's) is dropped, and the city compiled again.
+  const bad = new Set(
+    compiled.diagnostics
+      .filter((d) => d.severity === 'error' && d.code === 'connector_invalid')
+      .flatMap((d) => d.refs),
+  );
+  if (!compiled.ok && bad.size) {
+    console.info(
+      `dropping ${bad.size} invalid connector refs: ${[...bad].slice(0, 10).join(', ')}`,
+    );
+    for (const holder of [...Object.values(city.places), ...Object.values(city.parking ?? {})])
+      holder.connectors = holder.connectors.filter((c) => !bad.has(c.id));
+    dropped['invalid connectors'] = bad.size;
+    compiled = compileWithoutWalk(city);
+  }
+  for (const d of compiled.diagnostics)
+    if (d.severity === 'error')
+      console.info(`error ${d.code}: ${d.message} (${d.refs.join(', ')})`);
   const compileS = seconds(t2);
   const codes: Record<string, number> = {};
   for (const d of compiled.diagnostics) codes[d.code] = (codes[d.code] ?? 0) + 1;

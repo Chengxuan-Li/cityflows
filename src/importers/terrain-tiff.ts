@@ -159,7 +159,8 @@ export function geoTiffHeader(bytes: Uint8Array) {
     compression = num(259, 1),
     predictor = num(317, 1),
     planar = num(284, 1);
-  if (bits !== 32 || format !== 3 || samples !== 1 || planar !== 1)
+  // One band is laid out the same in either planar configuration (Bavaria's tiles say 2).
+  if (bits !== 32 || format !== 3 || samples !== 1 || (planar !== 1 && planar !== 2))
     throw new Error(
       `TIFF: only one band of 32-bit floats is supported (bits ${bits}, format ${format}, samples ${samples})`,
     );
