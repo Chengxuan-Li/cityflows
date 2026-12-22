@@ -674,3 +674,71 @@ dropped: 290 to 300 MB in the old town); the far rail's per-sleeper paint loads 
 (a coarser far version would save most of its 8 MB); the frame's p95 near 30 ms where the most
 tiles join; walkers, trains, aircraft and parked cars, night and other weather and seasons are
 out (D37); the signals run their fixed plans on the simulation's clock, not the engine's actuation.
+
+### Step 3, ground and edges: the new main features by tile (2026-12-21)
+
+Half of the large-regions plan's step 3 (the other half, power, structures, landforms, turbines
+and water bodies as shared meshes, is another branch's): what PR #202 added to main that a tile
+cannot draw from its own square alone. Each is built in the tiled build so that a tile reproduces
+what the app draws for the whole place at its seams, tested tile against whole in `tests/tiled`.
+
+- G1. Ground blending (`ground` layer on terrain, `terrainGroundTile`): each 2 km tile is made
+  from the tile alone, no longer cut from one mesh of the whole place: the terrain's mesh
+  (`groundMesh`) over the tile grown to the grid's lines and two cells more, cut to the tile, then
+  `buildTerrainGround(tileGround, features)` with the ground areas whose box comes within 22 m of
+  the tile (`BLEND_MARGIN_M`: a band reaches 8 m out, an edge is banded in 25 m pieces whose
+  neighbour is looked for 1.5 m from the piece's middle), each area whole and in the place's order,
+  with the allotments' plots and beds as the scene adds them (`withAllotmentAreas`, which the
+  whole build before this left out).
+- G2. A mesh's vertex normals depend on how its flat stretches are merged into triangles
+  (terrain.ts `mergeGroundPlanes`), which a tile does over its own extent: two tiles' normals at a
+  seam differed by up to 24 degrees beside a merged flat stretch (a light step along the seam).
+  So each tile's triangles on its edges are fanned at the grid's line and fold crossings along
+  the edge, and the vertices there on the terrain's surface take the terrain's own normal (the
+  grid nodes' normals interpolated in the grid triangle); the two sides of a seam now agree to
+  1e-6. Inside a tile the normals stay the mesh's: against the whole place's they lean under a
+  degree at most points and up to 18 degrees beside the sharpest crease of the test's hill (a
+  6% slope meeting a 50% one next to a flat stretch); the slope cover's tint follows them (3% of
+  points). The band fades, interpolated over the triangles, differ by up to 0.3 of their width
+  beside such stretches. Heights, surfaces and colours elsewhere are the whole's.
+- G3. Rail cuttings: the rail is built once a run (`railOf`, transit/prepare.ts, shared with the
+  transit layers) and `openGround(terrain, rail.openedGround)` applied once to a copy of the
+  place's terrain (`openedTerrain`), so the ground tiles cut the holes and the layers prepared
+  before or after it read the terrain as the app's builds before that point do, whatever order a
+  worker prepares them in. The rail's earthwork slopes are painted per tile by the same areas
+  (mesh `earthworks` in the `ground` layer, scene.ts `paintEarthworks`: opaque, both sides, drawn
+  as rail).
+- G4. Plumes (`plumes` layer, ground grid): the emitters are found once as scene.ts
+  `addPlaceObjects` finds them and each goes to the 2 km tile holding its outlet, with its place
+  in the whole list as its noise seed (`Emitter.seed`, new, optional; the app's default is
+  unchanged). The view makes one `Plumes` of every plumes tile shown, again when that set changes,
+  so the nearest four large enough on screen are marched across all the tiles loaded; its march
+  goes to the look's drawn pass through `look.setPlumes` (`LayerViewContext.setPlumes`). Drawn in
+  the Model style only, in the first visual's clear day and the trees' season; the billows move
+  while the simulation's clock does.
+- G5. Weirs, dams and lock gates (`waterworks` layer, near grid): each barrier, joined over the
+  whole place (`barriersOf`), closed weir and flat-ground dam area belongs to the tile holding the
+  middle of its box and is built whole there, even past the tile's edge, on the whole place's
+  water levels (on terrain the water model's, `terrainWater`, each side of the step its own; on
+  flat ground each body's) with the waterways across it. On flat ground the levels' outlines are
+  the bodies' before the drawn water's rounding, so a barrier lengthened into a bank the rounding
+  moved may end up to 2.5 m off the app's. render3d/waterworks.ts: the `export` keyword on the
+  see-through shader and its colour.
+- G6. Monorail (`monorail` layer, near grid): a tile is built by `buildMonorail` from the
+  guideways within 200 m of it, and with them every line joined to them (end on line), each
+  network whole: a deck's level reaches 200 m at most (6% over 12 m), but the piers are spread
+  evenly over each elevated run, whose far end a ramp anywhere along the network sets. A tile's
+  triangles are those whose middle lies in it; the tiles hold the whole's triangles exactly.
+
+**Checks.** `tests/tiled/tiled-terrain-ground.test.ts` (a railway descending in a cutting into
+a hill under fields, a meadow and a wood, 200 m tiles: the open cutting, every seam without a
+gap and with the same normals, the earthworks' area), `tiled-monorail.test.ts`,
+`tiled-waterworks.test.ts` (a weir with a 3.5 m step on a tile's edge, on terrain and flat: the
+app's meshes triangle for triangle), `tiled-plumes.test.ts`; the tiled and touched render3d
+tests pass; typecheck and lint clean.
+
+**Left open.** On terrain the near water layer still has no tiles (written before main's terrain
+water: the app now draws water surfaces, falls and foam on terrain), so a weir there stands in the
+ground's lowered water area without its water; that is the water bodies' layer (the other half).
+Main's station and stop icon chips (782d0bed) are not in the tiled labels yet. The ground's
+per-tile normals inside a tile follow the tile's merged flat stretches, not the whole's (G2).

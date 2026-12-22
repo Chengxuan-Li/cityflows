@@ -89,6 +89,11 @@ whose snapshot, builder version or edge nodes disagree, and names the shards to 
 The grid, packs, cache, release files, PMTiles packing and a byte-range reader in the loader.
 Lübeck is rebuilt on the global grid (about an hour) as the regression check against phase D.
 
+The features main added in PR #202 that a tile cannot draw from its own square are tiled before
+the pilot: ground blending, rail cuttings, plumes, weirs and the monorail are recorded in
+`2026-12-20-tiled-region.md` ("Step 3, ground and edges"); power, structures, landforms,
+turbines and water bodies as shared meshes on their own branch.
+
 ## Stage 2: the condition gallery (the gate before the pilot's geometry build)
 
 Simplified on 2026-12-21: seven small samples (about 2 km squares, about 30 km² in all), OSM
