@@ -45,6 +45,7 @@ import {
 //     [--margin 1000] [--heap 64000] [--max-gb 100] [--reserve-gb 24] [--clips 8]
 //   ... bench/a2-import.ts import --unit z10-536-346 --out <dir> [--margin 1000]   (one unit, here)
 //   ... bench/a2-import.ts seams --out <dir> [--units ...] [--z11 ...]   (neighbours compared)
+//   ... bench/a2-import.ts report --out <dir> [--units ...] [--z11 ...]  (measurements, MB/km²)
 //
 // A unit is a z10 shard, or one of its four z11 children where --z11 splits it; its square is the
 // global grid's (src/tiled/grid.ts) in A2's frame. Ownership, one rule in every unit so that
@@ -405,6 +406,38 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
     }
   ).manifest.shards;
   const types = landTypes(city, cells.tiles, cells.tileM);
+  // The core's bytes by cell, for the archive's MB per km² by land type: each road, node, place
+  // and car park's JSON in the cell of its centre (a road its middle), and the population's by
+  // the residents of the cell's places.
+  const x0 = Math.min(...cells.tiles.map((t) => t.bounds[0]!));
+  const y0 = Math.min(...cells.tiles.map((t) => t.bounds[1]!));
+  const cellFile = (q: Vec2) =>
+    `tiles/${Math.floor((q.x - x0) / cells.tileM)}-${Math.floor((q.y - y0) / cells.tileM)}.json`;
+  const coreBytes = new Map<string, number>();
+  const residents = new Map<string, number>();
+  const add = (map: Map<string, number>, q: Vec2, n: number) =>
+    map.set(cellFile(q), (map.get(cellFile(q)) ?? 0) + n);
+  for (const road of Object.values(city.roads))
+    add(coreBytes, midpoint(road.centerline), JSON.stringify(road).length);
+  for (const node of Object.values(city.nodes))
+    add(coreBytes, node.pos, JSON.stringify(node).length);
+  for (const place of Object.values(city.places)) {
+    const at = place.shape.kind === 'point' ? place.shape.pos : centre(place.shape.ring);
+    add(coreBytes, at, JSON.stringify(place).length);
+    add(residents, at, place.population);
+  }
+  for (const facility of Object.values(city.parking ?? {})) {
+    const points = facility.shape
+      ? facility.shape.kind === 'polygon'
+        ? facility.shape.ring
+        : [facility.shape.pos]
+      : facility.strip && city.roads[facility.strip.roadId]
+        ? [midpoint(city.roads[facility.strip.roadId]!.centerline)]
+        : null;
+    if (points) add(coreBytes, centre(points), JSON.stringify(facility).length);
+  }
+  const sum = (map: Map<string, number>) => [...map.values()].reduce((a, b) => a + b, 0) || 1;
+  const [coreTotal, residentTotal] = [sum(coreBytes), sum(residents)];
   note('land types');
   let gzBytes = 0,
     rawBytes = 0;
@@ -423,7 +456,15 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
     const b = bounds.get(file);
     if (b) {
       const c = { x: (b[0]! + b[2]!) / 2, y: (b[1]! + b[3]!) / 2 };
-      tiles.push({ file, gz: gz.length, bounds: b, owned: inside(sq, c), ...types.get(file) });
+      tiles.push({
+        file,
+        gz: gz.length,
+        bounds: b,
+        owned: inside(sq, c),
+        coreShare: (coreBytes.get(file) ?? 0) / coreTotal,
+        residentShare: (residents.get(file) ?? 0) / residentTotal,
+        ...types.get(file),
+      });
     }
   }
   const parts = {
@@ -449,6 +490,7 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
     marginM,
     importBox: outer,
     areaKm2: Math.round(km2(sq) * 10) / 10,
+    cellKm2: km2({ minX: 0, minY: 0, maxX: cells.tileM, maxY: cells.tileM }),
     snapshot: SNAPSHOT.slice(0, 10),
     terrain: 'flat (no DGM1 source yet)',
     extract: { bytes: statSync(p.osm).size, chars: xmlChars },
@@ -769,12 +811,104 @@ function seams(out: string) {
     }
   writeFileSync(`${out}/seams.json`, JSON.stringify(report, null, 1));
 }
+type Summary = {
+  unit: string;
+  areaKm2: number;
+  cellKm2: number;
+  extract: { bytes: number };
+  times: Record<string, number>;
+  peakRssGB: number;
+  city: Record<string, number>;
+  archive: { gzMB: number; coreGz: number; populationGz: number };
+  owned: {
+    roads: { owned: number; ownedKm: number };
+    places: { owned: number; residents: number; jobs: number };
+    features: { buildings: number };
+    parking: { owned: number };
+  };
+  tiles: {
+    gz: number;
+    owned: boolean;
+    coreShare: number;
+    residentShare: number;
+    type: string;
+    buildings: number;
+  }[];
+};
+
+/** The units' measurements in one table, and the archive's MB per km² by land type over the cells
+ * each unit owns (a cell's tile, its share of the core, the population by its residents). */
+function report(out: string) {
+  const list = units()
+    .map((u) => `${out}/projects/${unitName(u)}/shard.json`)
+    .filter((f) => existsSync(f))
+    .map((f) => JSON.parse(readFileSync(f, 'utf8')) as Summary);
+  const rows = list.map((s) => ({
+    unit: s.unit,
+    km2: s.areaKm2,
+    extractMB: Math.round(s.extract.bytes / 1e6),
+    importS: s.times.import,
+    allS: s.times.total,
+    peakGB: s.peakRssGB,
+    roads: s.owned.roads.owned,
+    roadKm: s.owned.roads.ownedKm,
+    buildings: s.owned.features.buildings,
+    places: s.owned.places.owned,
+    residents: s.owned.places.residents,
+    jobs: s.owned.places.jobs,
+    parking: s.owned.parking.owned,
+    archiveMB: Math.round(s.archive.gzMB * 10) / 10,
+    populationMB: Math.round(s.archive.populationGz / 1e5) / 10,
+  }));
+  console.table(rows);
+  const byType: Record<string, { cells: number; km2: number; mb: number; mbNoPopulation: number }> =
+    {};
+  for (const s of list) {
+    const popMB = s.archive.populationGz / 1e6;
+    const coreMB = s.archive.coreGz / 1e6 - popMB;
+    for (const t of s.tiles) {
+      if (!t.owned) continue;
+      const k = (byType[t.type] ??= { cells: 0, km2: 0, mb: 0, mbNoPopulation: 0 });
+      const without = t.gz / 1e6 + coreMB * t.coreShare;
+      k.cells++;
+      k.km2 += s.cellKm2;
+      k.mbNoPopulation += without;
+      k.mb += without + popMB * t.residentShare;
+    }
+  }
+  const types = Object.entries(byType).map(([type, k]) => ({
+    type,
+    cells: k.cells,
+    km2: Math.round(k.km2),
+    mbPerKm2: Math.round((k.mb / k.km2) * 1000) / 1000,
+    mbPerKm2NoPopulation: Math.round((k.mbNoPopulation / k.km2) * 1000) / 1000,
+  }));
+  console.table(types);
+  const total = (key: keyof (typeof rows)[number]) =>
+    rows.reduce((a, r) => a + (r[key] as number), 0);
+  const totals = {
+    units: rows.length,
+    km2: Math.round(total('km2')),
+    archiveMB: Math.round(total('archiveMB')),
+    cpuS: Math.round(total('allS')),
+    maxPeakGB: Math.max(...rows.map((r) => r.peakGB)),
+    roads: total('roads'),
+    buildings: total('buildings'),
+    places: total('places'),
+    residents: total('residents'),
+    jobs: total('jobs'),
+  };
+  console.info(JSON.stringify(totals));
+  writeFileSync(`${out}/report.json`, JSON.stringify({ totals, rows, types }, null, 1));
+}
+
 async function main() {
   const command = args[0];
   const out = (option('out') ?? 'dist-a2').replaceAll('\\', '/');
   const marginM = Number(option('margin') ?? 1000);
   if (command === 'import') return importUnit(out, parseUnit(option('unit')!), marginM);
   if (command === 'seams') return seams(out);
+  if (command === 'report') return report(out);
   if (command === 'clip' || command === 'run') {
     const pbf = option('pbf');
     if (!pbf) throw new Error('--pbf <extract> is needed');
