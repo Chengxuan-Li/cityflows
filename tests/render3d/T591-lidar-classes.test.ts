@@ -2,10 +2,13 @@ import { DataTexture, PerspectiveCamera, type Points, type ShaderMaterial } from
 import { describe, expect, test } from 'vitest';
 import { createGeoReference } from '../../src/geo/projection';
 import { readLas } from '../../src/importers/lidar/las';
+import { lidarClasses } from '../../src/importers/lidar/classes';
 import {
   asprsTable,
+  checkCrowns,
   checkSidecar,
   countCodes,
+  declaredCrowns,
   mergeTables,
   pairSidecars,
   parseSidecar,
@@ -240,5 +243,138 @@ describe('T591 the drawn classes', () => {
     plain.update(camera, { ...defaultLidar, colour: 'ours', hidden: [2] }, palette);
     expect(plainMaterial.uniforms.mode!.value).toBe(0);
     plain.dispose();
+  });
+});
+
+// TASK-592: TASK-590's classes (codes 64 and up) and its crown ids, a second, optional file beside
+// the survey, declared in the .json and carried with each point like the class byte.
+describe('T592 codes of 64 and up, and the crown ids', () => {
+  const { las } = survey();
+  // Every code of TASK-590's table, unevenly; a crown id every third point, from 0 to 39.
+  const codes = Uint8Array.from({ length: 6000 }, (_, i) => lidarClasses[(i * 7) % 19]!.code);
+  const crowns = Int32Array.from({ length: 6000 }, (_, i) => (i % 3 ? -1 : (i >> 2) % 40));
+  const sidecar = sidecarOf('downtown.las', codes, source, lidarClasses, crowns);
+  const bytes = (ids: Int32Array) => ids.slice().buffer;
+
+  test("TASK-590's table written and read back; its crown file declared and checked", () => {
+    expect(Object.keys(sidecar.counts).map(Number)).toEqual(lidarClasses.map((c) => c.code));
+    expect(sidecar.counts['69']).toBeGreaterThan(0);
+    expect(sidecar.crowns).toEqual({ file: 'downtown.crowns.bin', count: 40 });
+    const read = parseSidecar(JSON.stringify(sidecar), 'downtown.classes.json');
+    expect(read).toEqual(sidecar);
+    expect(read.table.find((e) => e.code === 66)).toMatchObject({ parent: 6, colour: '#880e4f' });
+    expect(() => checkSidecar(read, codes, 6000, 'downtown.classes.bin')).not.toThrow();
+    expect(checkCrowns(read, bytes(crowns), 6000, 'downtown.crowns.bin').max).toBe(39);
+    expect(() => checkCrowns(read, bytes(crowns), 6001, 'downtown.crowns.bin')).toThrow(
+      "downtown.crowns.bin has 24000 bytes; downtown.las's 6001 points need 24004",
+    );
+    const fewer = crowns.map((id) => (id === 39 ? 38 : id));
+    expect(() => checkCrowns(read, bytes(fewer), 6000, 'downtown.crowns.bin')).toThrow(
+      'downtown.crowns.bin has 39 crowns; its .json counts 40',
+    );
+    const below = crowns.slice();
+    below[1] = -2;
+    expect(() => checkCrowns(read, bytes(below), 6000, 'downtown.crowns.bin')).toThrow(
+      'downtown.crowns.bin has a crown id -2',
+    );
+    expect(() =>
+      parseSidecar(
+        JSON.stringify({ ...sidecar, crowns: { file: '../a.crowns.bin', count: 1 } }),
+        'x.classes.json',
+      ),
+    ).toThrow('x.classes.json: "crowns" needs "file"');
+  });
+
+  test('the crown file is paired by name and must be the one the .json declares', () => {
+    const f = (name: string) => ({ name });
+    const files = [f('downtown.las'), f('downtown.classes.json'), f('downtown.classes.bin')];
+    expect(pairSidecars([...files, f('downtown.crowns.bin')]).classes).toEqual([
+      {
+        table: f('downtown.classes.json'),
+        points: f('downtown.classes.bin'),
+        crowns: f('downtown.crowns.bin'),
+      },
+    ]);
+    expect(() => pairSidecars([...files, f('b.crowns.bin')])).toThrow(
+      'b.crowns.bin has no survey b.las with it',
+    );
+    const plain = sidecarOf('downtown.las', codes, source, lidarClasses);
+    expect(plain.crowns).toBeUndefined();
+    expect(declaredCrowns(plain, undefined, 'downtown.classes.json')).toBeNull();
+    expect(() => declaredCrowns(plain, f('downtown.crowns.bin'), 'downtown.classes.json')).toThrow(
+      'downtown.crowns.bin is not declared in downtown.classes.json',
+    );
+    expect(() => declaredCrowns(sidecar, undefined, 'downtown.classes.json')).toThrow(
+      'downtown.classes.json declares downtown.crowns.bin; it is missing',
+    );
+    expect(declaredCrowns(sidecar, f('downtown.crowns.bin'), 'x')).toEqual(
+      f('downtown.crowns.bin'),
+    );
+  });
+
+  test('each kept point keeps its crown through placing and tiling; two surveys never share one', () => {
+    const lasIndex = (elevation: number) => Math.round((elevation - 200) / 0.01);
+    const first = placeLas(las, ithaca, frame, codes, crowns);
+    const second = placeLas(las, ithaca, frame, codes, crowns, 40);
+    for (let k = 0; k < first.count; k++) {
+      const id = crowns[lasIndex(first.z[k]!)]!;
+      expect(first.crown![k]).toBe(id);
+      expect(second.crown![k]).toBe(id < 0 ? -1 : id + 40);
+    }
+    const cloud = tileCloud([first, second], ithaca.origin, []);
+    const keptIds = new Set<number>();
+    let inCrowns = 0;
+    for (let i = 0; i < 6000; i++)
+      if (i % 11 && crowns[i]! >= 0) {
+        keptIds.add(crowns[i]!);
+        inCrowns++;
+      }
+    expect(cloud.crowns).toEqual({ count: 2 * keptIds.size, points: 2 * inCrowns });
+    for (let k = 0; k < cloud.count; k++) {
+      const id = crowns[lasIndex(cloud.position[k * 3 + 1]!)]!;
+      expect(cloud.crown![k] === id || cloud.crown![k] === (id < 0 ? -1 : id + 40)).toBe(true);
+      expect(codes[lasIndex(cloud.position[k * 3 + 1]!)]).toBe(cloud.cls![k]);
+    }
+    // A survey without crowns leaves the whole cloud without them.
+    expect(tileCloud([first, placeLas(las, ithaca, frame, codes)], ithaca.origin, []).crown).toBe(
+      undefined,
+    );
+  });
+
+  test('"Crowns" is a shader mode only with crown ids; codes of 64 and up are in its table', () => {
+    const palette: DebugPalette = {
+      ink: { blue: 1, teal: 2, green: 3, amber: 4, red: 5, purple: 6, pink: 7, grey: 8 },
+      halo: 0xffffff,
+      ramp: [1, 2, 3, 4, 5],
+    };
+    const camera = new PerspectiveCamera(45, 1.6, 1, 5000);
+    camera.position.set(0, 1200, 900);
+    camera.lookAt(0, 0, 0);
+    camera.updateMatrixWorld();
+    const table = [...lidarClasses];
+    const withCrowns = new LidarPoints({
+      ...tileCloud([placeLas(las, ithaca, frame, codes, crowns)], ithaca.origin, []),
+      table,
+    });
+    const material = (withCrowns.scene.children[0] as Points).material as ShaderMaterial;
+    expect(material.defines).toEqual({ CLASSES: '', CROWNS: '' });
+    withCrowns.update(camera, { ...defaultLidar, colour: 'crowns' }, palette);
+    expect(material.uniforms.mode!.value).toBe(4);
+    const lookup = (material.uniforms.classTable!.value as DataTexture).image.data!;
+    expect([...lookup.slice(69 * 4, 69 * 4 + 4)]).toEqual([0xff, 0x8f, 0x00, 255]);
+    withCrowns.update(camera, { ...defaultLidar, colour: 'crowns', hidden: [69] }, palette);
+    expect(lookup[69 * 4 + 3]).toBe(0);
+    withCrowns.dispose();
+
+    const classesOnly = new LidarPoints({
+      ...tileCloud([placeLas(las, ithaca, frame, codes)], ithaca.origin, []),
+      table,
+    });
+    const plain = (classesOnly.scene.children[0] as Points).material as ShaderMaterial;
+    expect(plain.defines).toEqual({ CLASSES: '' });
+    // "Crowns" without crown ids colours by our classes.
+    classesOnly.update(camera, { ...defaultLidar, colour: 'crowns' }, palette);
+    expect(plain.uniforms.mode!.value).toBe(3);
+    classesOnly.dispose();
   });
 });

@@ -70,11 +70,12 @@ const manifest = {
 };
 
 /** TASK-591: the survey's class sidecar: ground, then building, then a roof code of our own
- * (cyan), the 10 points outside the city ground. */
+ * (cyan), the 10 points outside the city ground; TASK-592: with `crowns`, each point's crown. */
 function sidecar(
   classes = Uint8Array.from({ length: 2010 }, (_, i) =>
     i < 1500 || i >= 2000 ? 2 : i < 1800 ? 6 : 64,
   ),
+  crowns?: Int32Array,
 ) {
   const table = [
     ...asprsTable,
@@ -85,6 +86,7 @@ function sidecar(
     classes,
     { classifier: 'T591', version: '1', sources: '-' },
     table,
+    crowns,
   );
   return { bin: classes, json: JSON.stringify(json) };
 }
@@ -164,7 +166,11 @@ test('T591 LiDAR link: our classes colour the points, counted in the legend, eac
 }) => {
   test.setTimeout(120_000);
   const errors = pageErrors(page);
-  const { bin, json } = sidecar();
+  // TASK-592: the roof points in four crowns of 50 (as if they were trees), the rest in none.
+  const crowns = Int32Array.from({ length: 2010 }, (_, i) =>
+    i >= 1800 && i < 2000 ? (i - 1800) % 4 : -1,
+  );
+  const { bin, json } = sidecar(undefined, crowns);
   await serve(page, {
     'lidar-data/view.json': JSON.stringify({
       ...manifest,
@@ -174,6 +180,7 @@ test('T591 LiDAR link: our classes colour the points, counted in the legend, eac
     [manifest.las[0]!]: survey(),
     'lidar-data/classes/t589.classes.json': json,
     'lidar-data/classes/t589.classes.bin': bin,
+    'lidar-data/classes/t589.crowns.bin': new Uint8Array(crowns.buffer),
   });
   // No area: the camera the points aim shows them all.
   await page.goto('/?city=lidar&debug');
@@ -246,6 +253,13 @@ test('T591 LiDAR link: our classes colour the points, counted in the legend, eac
   await expect(
     debug.getByLabel('Point colour').getByRole('option', { name: 'Survey class' }),
   ).toBeAttached();
+  // TASK-592: each crown its own colour, the roof's cyan gone; the class boxes still filter.
+  await debug.getByLabel('Point colour').selectOption('crowns');
+  await expect(debug.getByLabel('Crowns')).toHaveText(
+    '4 crowns, 200 points, each crown its own colour · other points grey',
+  );
+  await expect.poll(cyan).toBe(0);
+  await expect.poll(drawn).toBe(500);
 
   // "Open classes…" reads the open survey again with the classes chosen: every point a roof.
   const roofs = sidecar(new Uint8Array(2010).fill(64));
