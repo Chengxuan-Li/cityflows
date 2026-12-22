@@ -828,6 +828,26 @@ tests pass; typecheck and lint clean.
   now cleaned of repeated and collinear points first (`cleanRing`: the same polygons); the
   place's water builds in 2 s. Elsewhere the app's output is the same but where a cleaned cell
   triangulates otherwise.
+- G10. On the global grid (Stage 1, merged 2026-12-21): every step-3 layer takes its tile size
+  from the context (near z15 blocks, ground and far z14). Each tile is a function of its key and
+  what the run reads near it, so a shard's build gives the whole place's tiles:
+  - the terrain ground is made a tile at a time (G1), its mesh's bounds on even grid lines (the
+    cells' diagonals alternate from the mesh's first line, as Stage 1's per-shard ground found);
+    no `prepareArea`, and Stage 1's ground by area and its triangle sort are dropped;
+  - the water on terrain is made for each shard (`prepareAreaWater`): the water networks that
+    come within 1.5 km of the shard's square whole (every water area, waterway, dam, weir, lock
+    gate and area over the water whose boxes touch: a body's mean width sets its depth and its
+    surface's cells, a course's level runs from its source), the other features, roads and walks
+    within the margin; each tile's triangles sorted into an order of their own. A network as
+    large as the Rhine and Main's is made for each shard it reaches; the waterworks read the
+    shard's levels;
+  - the rail (cuttings, earthworks) stays built once a worker, shared with the transit layers,
+    which Stage 1 left so: a shard's rail would need the compiled rail graph cut;
+  - the monorail's networks, the plumes' emitters and the waterworks' barriers are found once a
+    worker (cheap) and each tile built from its own.
+  Checked on the gallery's Eltville, Höchst-Griesheim and FRA (every layer of step 3): the tiles
+  of z10 shards, of z11 shards (`--split-over 0`, 8 shards at Eltville and FRA) pooled on 6
+  workers and of z11 shards in one process are the same bytes (173, 129 and 139 cache entries).
 
 **Pictures** (not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-tile-ground\`): the
 gallery's Niedernhausen, Höchst-Griesheim and FRA projects (OSM 2026-12-15, Hesse DGM1 at 10 m),
