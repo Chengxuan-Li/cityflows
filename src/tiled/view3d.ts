@@ -63,6 +63,7 @@ import {
   tilesByPriority,
   type TileSquare,
 } from './stream3d';
+import type { TileSource } from './release';
 import { createLoader, type Bounds } from './tiles';
 
 /**
@@ -168,6 +169,8 @@ export interface View3dStats {
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
   /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
   layers: Record<string, { shown: number; kept: number; gzMB: number }>;
+  /** Large regions: a release's packs (all zero for a place's folder). */
+  packs: ReturnType<TileSource['stats']> | null;
   /** The ground: whether the place has terrain (null: not known yet), the heights' version, and
    * the ground's height under the target and whether its own heights tile gave it. */
   ground: { terrain: boolean | null; version: number; targetM: number; exact: boolean };
@@ -253,7 +256,7 @@ function dynamic<T extends Mesh | LineSegments>(object: T) {
 
 export function createView3d(
   canvas: HTMLCanvasElement,
-  base: string,
+  sourceReady: Promise<TileSource>,
   options: { onOwnerInput: () => void },
 ) {
   // With a stencil, as the scene's (the ground skips the lowered water by it).
@@ -360,31 +363,44 @@ export function createView3d(
   const decode = { tiles: 0, gunzipMs: 0, buildMs: 0, buildMaxMs: 0 };
   let evicted = 0;
 
-  void fetch(new URL('3d-manifest.json', base))
-    .then((r) => {
-      if (!r.ok) throw new Error(`3d-manifest.json: ${r.status}`);
-      return r.json() as Promise<Manifest3d>;
+  // The tiles' files: a place's folder, or a release whose manifests fill in as its packs open
+  // round the camera (release.ts); the squares and boxes are made again as they do.
+  let source: TileSource | null = null;
+  /** The near and far tiles' squares and boxes, from the manifest as it stands. */
+  function index3d(m: Manifest3d) {
+    const square = (prefix: string, key: string, sizeM: number, sep: string) => {
+      const [c, r] = key.split(sep).map(Number) as [number, number];
+      const minX = m.origin.x + c * sizeM,
+        minZ = m.origin.z + r * sizeM;
+      return { key: prefix + key, minX, minZ, maxX: minX + sizeM, maxZ: minZ + sizeM };
+    };
+    nearSquares = Object.keys(m.near).map((k) => square('n:', k, m.tileM, '_'));
+    farSquares = Object.keys(m.far).map((k) => square('f:', k, m.farM, '-'));
+    for (const [prefix, entries] of [
+      ['n:', m.near],
+      ['f:', m.far],
+    ] as const)
+      for (const [key, entry] of Object.entries(entries))
+        if (entry.box && !boxOf.has(prefix + key))
+          boxOf.set(
+            prefix + key,
+            new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
+          );
+  }
+  void sourceReady
+    .then((s) => {
+      source = s;
+      s.onChange(() => {
+        if (manifest) index3d(manifest);
+        for (const state of layers.values()) if (state.manifest) indexLayer(state);
+        lastWanted = '';
+      });
+      return s.json<Manifest3d>('3d-manifest.json');
     })
     .then((m) => {
+      if (!m) throw new Error('3d-manifest.json: none');
       manifest = m;
-      const square = (prefix: string, key: string, sizeM: number, sep: string) => {
-        const [c, r] = key.split(sep).map(Number) as [number, number];
-        const minX = m.origin.x + c * sizeM,
-          minZ = m.origin.z + r * sizeM;
-        return { key: prefix + key, minX, minZ, maxX: minX + sizeM, maxZ: minZ + sizeM };
-      };
-      nearSquares = Object.keys(m.near).map((k) => square('n:', k, m.tileM, '_'));
-      farSquares = Object.keys(m.far).map((k) => square('f:', k, m.farM, '-'));
-      for (const [prefix, entries] of [
-        ['n:', m.near],
-        ['f:', m.far],
-      ] as const)
-        for (const [key, entry] of Object.entries(entries))
-          if (entry.box)
-            boxOf.set(
-              prefix + key,
-              new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
-            );
+      index3d(m);
       // The far layer gives way, by tile, wherever a near tile is shown (the whole grid is the
       // focus's box; the fade is a metre).
       gridBox = {
@@ -408,7 +424,7 @@ export function createView3d(
 
   // The ground's height (layers/terrain): until a point's heights are in, the middle of the 3D
   // tiles' heights.
-  const ground = createGround(base, () => {
+  const ground = createGround(sourceReady, () => {
     const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
     return range ? (range[0] + range[1]) / 2 : null;
   });
@@ -438,27 +454,33 @@ export function createView3d(
       squares: [],
     };
     layers.set(module.name, state);
-    void fetch(new URL(`layers/${module.name}/manifest.json`, base))
-      .then((r) => (r.ok ? (r.json() as Promise<LayerManifest>) : null))
+    void sourceReady
+      .then((s) => s.json<LayerManifest>(`layers/${module.name}/manifest.json`))
       .then((m) => {
         if (!m) return;
-        const prefix = `L:${module.name}:`;
-        const sep = m.grid === 'near' ? '_' : '-';
-        state.squares = Object.keys(m.tiles).map((key) => {
-          const [c, r] = key.split(sep).map(Number) as [number, number];
-          const minX = m.origin.x + c * m.tileM,
-            minZ = m.origin.z + r * m.tileM;
-          return { key: prefix + key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
-        });
-        for (const [key, entry] of Object.entries(m.tiles))
-          if (entry.box)
-            boxOf.set(
-              prefix + key,
-              new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
-            );
         state.manifest = m;
+        indexLayer(state);
       })
       .catch((e: unknown) => (error = `layer ${module.name}: ${String(e)}`));
+  }
+
+  /** A layer's squares and boxes, from its manifest as it stands. */
+  function indexLayer(state: LayerState) {
+    const m = state.manifest!;
+    const prefix = `L:${m.layer}:`;
+    const sep = m.grid === 'near' ? '_' : '-';
+    state.squares = Object.keys(m.tiles).map((key) => {
+      const [c, r] = key.split(sep).map(Number) as [number, number];
+      const minX = m.origin.x + c * m.tileM,
+        minZ = m.origin.z + r * m.tileM;
+      return { key: prefix + key, minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
+    });
+    for (const [key, entry] of Object.entries(m.tiles))
+      if (entry.box && !boxOf.has(prefix + key))
+        boxOf.set(
+          prefix + key,
+          new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
+        );
   }
 
   /** A layer tile's square on the ground. */
@@ -474,6 +496,7 @@ export function createView3d(
     const name = key.slice(2, key.indexOf(':', 2));
     const state = layers.get(name)!;
     const decoded = decodeLayerTile(raw);
+    decoded.tileM = state.manifest!.tileM;
     const objects = state.view.objects(decoded);
     // Its part in the drawn style, by its roots' `userData.styleRole`.
     for (const o of objects) look.tag(o);
@@ -518,12 +541,10 @@ export function createView3d(
           tileKey = key.slice(at + 1);
         const path = `layers/${name}/${tileKey}.bin.gz`;
         // On terrain its objects are made on the ground: the heights under it first.
-        const [response] = await Promise.all([
-          fetch(new URL(path, base)),
+        const [gz] = await Promise.all([
+          source!.bytes(path),
           ground.ready(layerSquare(layers.get(name)!.manifest!, tileKey)),
         ]);
-        if (!response.ok) throw new Error(`${path}: ${response.status}`);
-        const gz = new Uint8Array(await response.arrayBuffer());
         const t0 = performance.now();
         const raw = await gunzip(gz);
         const t1 = performance.now();
@@ -537,10 +558,7 @@ export function createView3d(
       }
       const isFar = key.startsWith('f:');
       const name = key.slice(2);
-      const path = `${isFar ? 'far' : '3d'}/${name}.bin.gz`;
-      const response = await fetch(new URL(path, base));
-      if (!response.ok) throw new Error(`${path}: ${response.status}`);
-      const gz = new Uint8Array(await response.arrayBuffer());
+      const gz = await source!.bytes(`${isFar ? 'far' : '3d'}/${name}.bin.gz`);
       const t0 = performance.now();
       const raw = await gunzip(gz);
       const t1 = performance.now();
@@ -1102,6 +1120,12 @@ export function createView3d(
       controls.update();
       const distance = camera.position.distanceTo(controls.target);
       ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
+      // A release's packs within the far tiles' reach (and a near tile's more).
+      source?.want(
+        controls.target.x,
+        controls.target.z,
+        Math.max(FAR_REACH_M, distance * 1.5) + NEAR_RADIUS_M,
+      );
       camera.near = Math.max(0.2, distance / 10);
       camera.far = Math.max(20_000, distance * 10);
       camera.updateProjectionMatrix();
@@ -1190,6 +1214,7 @@ export function createView3d(
           buildMaxMs: round(decode.buildMaxMs),
         },
         layers: byLayer,
+        packs: source?.stats() ?? null,
         ground: (() => {
           const s = ground.sample(controls.target.x, controls.target.z);
           return {

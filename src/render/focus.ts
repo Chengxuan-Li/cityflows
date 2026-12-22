@@ -88,13 +88,14 @@ export function rimSides(origin: Vec2, i: number, j: number, rim: Box) {
   );
 }
 
-/** Tile (i, j) of the grid laid from `origin`. */
-export function tileBox(origin: Vec2, i: number, j: number): Box {
+/** Tile (i, j) of the grid laid from `origin` (tiles `sizeM` a side: large regions' global grid,
+ * src/tiled/grid.ts, lays them smaller). */
+export function tileBox(origin: Vec2, i: number, j: number, sizeM = TILE_M): Box {
   return {
-    minX: origin.x + i * TILE_M,
-    minY: origin.y + j * TILE_M,
-    maxX: origin.x + (i + 1) * TILE_M,
-    maxY: origin.y + (j + 1) * TILE_M,
+    minX: origin.x + i * sizeM,
+    minY: origin.y + j * sizeM,
+    maxX: origin.x + (i + 1) * sizeM,
+    maxY: origin.y + (j + 1) * sizeM,
   };
 }
 
@@ -109,8 +110,8 @@ export function tilesIn(origin: Vec2, box: Box): { i: number; j: number }[] {
 }
 
 /** The focus a tile is built in: its own square, and round it what its things are built beside. */
-export function tileFocus(origin: Vec2, i: number, j: number): Focus {
-  const own = tileBox(origin, i, j);
+export function tileFocus(origin: Vec2, i: number, j: number, sizeM = TILE_M): Focus {
+  const own = tileBox(origin, i, j, sizeM);
   return {
     minX: own.minX - TILE_MARGIN_M,
     minY: own.minY - TILE_MARGIN_M,

@@ -679,3 +679,66 @@ out (D37); the signals run their fixed plans on the simulation's clock, not the 
 ground grid, each object in the tile that owns it, their views sharing one geometry a shape across
 tiles (`userData.shared`: the host neither disposes nor counts it) and drawing levels of detail;
 see `2026-12-20-large-regions-plan.md`, lab step 3, for what they hold and what they cost.
+
+### Large regions, Stage 1: the region on the global grid, as a release (2026-12-21)
+
+The foundations of `2026-12-20-large-regions-plan.md` (Stage 1, "Built", for the choices), tried
+on this region on the lab server, branch `claude/stage1-foundations`. The page reads a release
+or a place's folder by the same paths (`src/tiled/release.ts`); nothing else in the page changed.
+
+How to build and open it:
+
+```
+node --max-old-space-size=16000 --experimental-transform-types --import ./bench/register.ts \
+  bench/tiles-build-3d.ts --global --workers 10        # into dist-tiles/cache
+...  bench/tiles-build-layers.ts --global --workers 12
+...  bench/tiles-pack.ts --traffic dist-tiles/luebeck-region   # dist-tiles/luebeck-region-release/
+node bench/tiles-serve.mjs dist-tiles 5366
+http://localhost:5365/?city=luebeck-region&tiled&view=3d&tiles=http://127.0.0.1:5366/luebeck-region-release/
+```
+
+**The grid.** z16 tiles of 360.57 m (in place of 500 m) and z14 far and ground tiles of
+1,442.3 m (in place of 2 km); the region is 4 z10 shards (2 by 2; none dense enough to split).
+
+**Sizes.** 377 MB of tiles in 62 archives (4 packs) against 362 MB in the place-grid build
+(+4 %: smaller tiles repeat more of what crosses their edges; labels +23 %, the rest +1 to +9 %);
+the archives' own directories and metadata 0.7 MB. Tiles written: 3D near 2,106 (1,354 before),
+far 237 (139); the pack of the shard with the city 358 MB, the other three 0.2 to 12.7 MB.
+
+**Pooled against serial** (64-core server, about 3 times slower a thread than the laptop; the
+place opens in 129 s): the 3D tiles and far layer in 400 s on 10 workers against 1,350 s in one
+process (the tiles 271 s against 1,221 s, each worker's own opening of the place included); every
+layer in 1,188 s on 11 workers, where one process took 191 s for the first five layers (as the
+pool: the workers' opening outweighs them) and 3,209 s for the vegetation alone (the pool built it
+in 389 s, 8.2 times faster); the one-process run was stopped there. Tiles from the pool and from
+one process are the same bytes: the 3D tiles, the far layer and the six layers the one process
+finished (22,673 tiles, 6,182 of them empty), and every layer on the old town. The
+traffic build's cell packages on 6 workers are the same bytes as written in one process, but
+slower for this region (149 s against 6 s: each worker opens the place).
+
+**Shards split or not:** the old town built with every shard split into its z11 children gives
+the same bytes in every layer and the 3D tiles.
+
+**Identity** (`bench/tiled-identity.ts` on the release, the test build of the page): 2963367943 at
+08:05 in both pages, in 2D and with the wandering page in 3D, and in node from the release's
+core, as in phases B to D; 9,201 on the road and 13,858 done. The release carries the phase D
+traffic files (the reference build's). Built again today (bench/tiles-build.ts, at 7431c784 and on
+this branch alike, byte for byte) the core has 41,681 trips, not 41,682, and its hash at 08:05 is
+1613211518: the Stage 0 merge changed the region's traffic by a trip, not Stage 1.
+
+**Pictures** (on the GPU, headless Chromium through D3D11, 1600 by 900, the traffic paused at
+07:55; not in git, `E:\cl_github\cityflows-scratch\pictures\stage1-foundations\`): five fixed poses
+(the Marienkirche at street height, the old town, the harbour, the airport, the region) of phase
+D's page and build (`before-*`), this branch's page on the release (`after-*`) and this branch's
+page on phase D's folder (`newpage-olddata-*`). The new page on the old folder draws the same
+pixels (none of the poses differs by more than 8 levels but where the water moves); the release
+draws the same scene (0.2 to 4.5 % of the pixels differ: labels placed by other tiles, the demo
+camera's marks, the water). With smaller tiles more of them are wanted (near 120 against 64 at the
+old town, far 215 against 124): draw calls up 15 to 45 %, triangles drawn 2 to 22 % fewer (the
+near tiles' 2 km reach covers less with smaller squares), frames 39 to 56 ms against 37 ms, and
+the poses settle in 28 to 82 s against 14 to 34 s (more and smaller requests, four in flight).
+The page on a folder host asks for `current.json` first, so its console shows that 404.
+
+**Left open.** The near reach, requests in flight and the budget are as tuned for 500 m tiles.
+The map tiles of the traffic stay on the place's 2 km grid. The coarser levels (L2 to L4) are
+not built. Labels grow 23 % (each tile places its own).

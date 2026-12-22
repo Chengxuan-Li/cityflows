@@ -3,6 +3,7 @@ import { decodeCore } from './core';
 import { createCoreRunner, type CoreRunner } from './core-run';
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
+import { openSource } from './release';
 
 /**
  * Tiled region, phase B: the traffic's worker. It fetches and decodes the core itself, builds the
@@ -109,9 +110,8 @@ function tick() {
 
 async function start(base: string, atS: number) {
   const t0 = performance.now();
-  const response = await fetch(new URL('core.bin.gz', base));
-  if (!response.ok) throw new Error(`core.bin.gz: ${response.status}`);
-  const gz = new Uint8Array(await response.arrayBuffer());
+  // From a place's folder or a release's traffic (release.ts).
+  const gz = await (await openSource(base)).bytes('core.bin.gz');
   const fetchedMs = performance.now() - t0;
   const core = decodeCore(await readTiled(gz));
   const decodedMs = performance.now() - t0 - fetchedMs;
