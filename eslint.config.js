@@ -12,7 +12,15 @@ const deterministicModules = 'src/{sim,routing,demand,editor,network,transit}/**
 const uiLibraries = ['react', 'react-dom', 'react/*', 'react-dom/*', 'zustand', 'zustand/*'];
 
 export default defineConfig([
-  globalIgnores(['dist', 'dist-production', 'node_modules', 'playwright-report', 'test-results']),
+  // lidar-data/ is git-ignored local survey data and throwaway probes (TASK-589).
+  globalIgnores([
+    'dist',
+    'dist-production',
+    'node_modules',
+    'playwright-report',
+    'test-results',
+    'lidar-data',
+  ]),
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

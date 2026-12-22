@@ -99,6 +99,12 @@ if ((import.meta.env.DEV || import.meta.env.MODE === 'test') && city?.startsWith
   void import('../dev/specimen/open')
     .then(({ openSpecimen }) => openSpecimen(city.slice('specimen-'.length)))
     .catch((error: unknown) => useAppStore.getState().reportError(error));
+// TASK-589: dev and test builds open the LiDAR city and its surveys with the debug view on,
+// `?city=lidar&debug` (dev/lidar: the files named in the git-ignored lidar-data/view.json).
+else if ((import.meta.env.DEV || import.meta.env.MODE === 'test') && city === 'lidar')
+  void import('../dev/lidar/open')
+    .then(({ openLidarLink }) => openLidarLink(location.search))
+    .catch((error: unknown) => useAppStore.getState().reportError(error));
 // The lab opens its own town.
 else if (!lab) void useAppStore.getState().open(hidden ? undefined : city);
 createRoot(document.getElementById('root')!).render(

@@ -10,29 +10,11 @@ import {
   type DebugOverlay,
   type LidarColour,
 } from '../render/debug-settings';
-import { useDebug, useLidar } from './lighting-store';
+import { openLidar, useDebug, useLidar } from './lighting-store';
 import { useAppStore } from './store';
 
 const count = (n: number) => n.toLocaleString('en');
 const signed = (m: number) => `${m >= 0 ? '+' : '−'}${Math.abs(m).toFixed(2)} m`;
-
-/** TASK-585: reads the chosen LAS files in a worker, placed in the open city's frame. */
-async function openLidar(files: File[]) {
-  const city = useAppStore.getState().session?.project.city;
-  if (!city || !files.length) return;
-  useLidar.setState({ loading: 'Reading', error: null });
-  try {
-    const { loadLidar } = await import('../render3d/lidar-points');
-    const cloud = await loadLidar(files, city, (loading) => useLidar.setState({ loading }));
-    if (!cloud.count) throw new Error('No point of these files lies in the city');
-    useLidar.setState({ cloud, loading: null });
-  } catch (error) {
-    useLidar.setState({
-      loading: null,
-      error: error instanceof Error ? error.message : String(error),
-    });
-  }
-}
 
 /** TASK-585: survey points over the 3D scene, to compare roofs and canopy against them. */
 function LidarGroup() {
@@ -64,7 +46,7 @@ function LidarGroup() {
           onChange={(event) => {
             const files = [...(event.currentTarget.files ?? [])];
             event.currentTarget.value = '';
-            void openLidar(files);
+            void openLidar(files, useAppStore.getState().session?.project.city);
           }}
         />
       </div>

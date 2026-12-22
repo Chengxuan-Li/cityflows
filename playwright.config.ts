@@ -98,6 +98,8 @@ const light = [
   'T564-genlab-reference',
   // TASK-585: the LiDAR debug view with a small synthetic survey.
   'T585-lidar-view',
+  // TASK-589: the LiDAR link with a small routed project and survey.
+  'T589-lidar-link',
 ];
 const group =
   process.env.CITYFLOWS_E2E_GROUP ??

@@ -17,6 +17,7 @@ import {
   type VisualSettings,
 } from '../render/lighting';
 import type { LidarCloud, LidarStats } from '../render3d/lidar-points';
+import type { City } from '../schema';
 import { featureEnabled } from './features';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
@@ -179,6 +180,24 @@ export const useLidar = create<{
    * map an opening shows meanwhile. */
   alone: boolean;
 }>(() => ({ cloud: null, loading: null, error: null, stats: null, alone: false }));
+
+/** TASK-585: reads LAS files in a worker, placed in the open city's frame; the Debug section's file
+ * input and (TASK-589) the LiDAR link open them. */
+export async function openLidar(files: readonly File[], city: City | undefined) {
+  if (!city || !files.length) return;
+  useLidar.setState({ loading: 'Reading', error: null });
+  try {
+    const { loadLidar } = await import('../render3d/lidar-points');
+    const cloud = await loadLidar(files, city, (loading) => useLidar.setState({ loading }));
+    if (!cloud.count) throw new Error('No point of these files lies in the city');
+    useLidar.setState({ cloud, loading: null });
+  } catch (error) {
+    useLidar.setState({
+      loading: null,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+}
 
 /** Whether developer tools are on: the Visual quality switch, or `?debug`; never on a build without
  *  them (TASK-527), whatever a preview visit stored. */
