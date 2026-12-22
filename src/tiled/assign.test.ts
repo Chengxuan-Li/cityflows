@@ -14,6 +14,7 @@ import {
   roadWeights,
   routeBatch,
   routedTrips,
+  transferCalibration,
   tripEnds,
   ZONE_ENTRY_S,
   type RoadNet,
@@ -23,7 +24,8 @@ import { decodeCore, encodeCore } from './core';
 import { createCoreRunner } from './core-run';
 import { decodeTiled } from './format';
 
-/** Edges by source road (compressed rows). Roads 0..5: 0 -> 1 -> 2 -> 5 and 0 -> 3 -> 4 -> 5, road 4 a zone's; road 6 unreachable. */
+/** Edges by source road (compressed rows). Roads 0..5: 0 -> 1 -> 2 -> 5 and 0 -> 3 -> 4 -> 5,
+ * road 4 a zone's; road 6 unreachable. */
 function smallNet(): RoadNet {
   const edges: [number, number, number][] = [
     [0, 1, 2],
@@ -165,4 +167,54 @@ test('the town: offline routes follow the graph, end to end, and the core runner
       : freeFlowS[unused]!) + 5,
     9,
   );
+});
+
+test('a calibration transfers by storage share and by road kind', () => {
+  // Two source cells of 750 and 1500 lane metres (storage 100 and 200), fitted alike by share.
+  const source = {
+    laneM: Float64Array.of(750, 1500),
+    roadClass: Uint8Array.of(2, 2, 5),
+    roadLanes: Uint8Array.of(1, 2, 1),
+    roadSignal: Uint8Array.of(1, 1, 0),
+  };
+  const calibration = {
+    laneKm: 25,
+    cells: 2,
+    roads: 3,
+    generic: { g0: 1.1, a: 10, b: 2 },
+    g: {
+      '0': [
+        [10, 20],
+        [1.2, 1.5],
+      ] as [number[], number[]],
+      '1': [
+        [20, 40],
+        [1.2, 1.5],
+      ] as [number[], number[]],
+    },
+    discharge: {
+      generic: [900, 1700] as [number, number],
+      roads: [0, 1, 2],
+      vph: [800, 1800, 1500],
+    },
+  };
+  const target = {
+    laneM: Float64Array.of(3000),
+    roadClass: Uint8Array.of(2, 5, 0),
+    roadLanes: Uint8Array.of(3, 2, 2),
+    roadSignal: Uint8Array.of(1, 0, 0),
+  };
+  const moved = transferCalibration(calibration, source, target, 25, 2);
+  const [n, g] = moved.g['0']!;
+  // Shares 0.1 and 0.2 of storage 400; then the generic curve past them, never below.
+  expect(n.slice(0, 2)).toEqual([40, 80]);
+  expect(g.slice(0, 2)).toEqual([1.2, 1.5]);
+  expect(n[2]).toBeCloseTo(120, 9);
+  expect(g[2]).toBeCloseTo(Math.max(1.5, 1.1 * (1 + 10 * 0.3 ** 2)), 9);
+  for (let k = 1; k < g.length; k++) expect(g[k]).toBeGreaterThanOrEqual(g[k - 1]!);
+  // Discharge a lane by class and signal: primary with one, the median of 800 and 900 (the
+  // lower), times 3 lanes; residential without, 1500, times 2; motorway, which no source road
+  // has: the generic rate without a signal, times 2.
+  expect(moved.discharge!.vph).toEqual([2400, 3000, 3400]);
+  expect([moved.cells, moved.roads]).toEqual([1, 3]);
 });
