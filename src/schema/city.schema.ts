@@ -476,7 +476,12 @@ const cityFields = {
       cols: z.int().min(2),
       rows: z.int().min(2),
       baseM: z.number(),
-      heights: z.string().regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
+      // Base64: whole groups of four, at most two '=' at the end. Checked without a repeated group,
+      // whose matching overflows the call stack past a few MB (a shard's 10 m grid is 19 MB).
+      heights: z
+        .string()
+        .regex(/^[A-Za-z0-9+/]*={0,2}$/)
+        .refine((value) => value.length % 4 === 0, 'Invalid string: must match pattern'),
     })
     .refine((grid) => {
       const bytes =

@@ -5,10 +5,12 @@ import { frameLonLat, terrainFrame } from '../../src/importers/terrain';
 import { dgmHessenSource, fetchDgmHessen } from '../../src/importers/terrain-dgm-hessen';
 import {
   dgmLocalSources,
+  dgmTile,
   fetchDgmLocal,
   fetchGlo30Local,
   glo30Source,
 } from '../../src/importers/terrain-local';
+import { placeCredits } from '../../src/importers/terrain-sources';
 import { geoTiffHeader, lzwDecode, readGeoTiff } from '../../src/importers/terrain-tiff';
 import { lonLatToUtm } from '../../src/importers/terrain-utm';
 import type { City } from '../../src/schema/city';
@@ -67,6 +69,8 @@ interface TiffSpec {
   tie: [number, number];
   pixelIsPoint?: boolean;
   noData?: string;
+  /** No GeoKey directory (no embedded CRS), as some of Hesse's files. */
+  noGeoKeys?: boolean;
 }
 
 /** A little-endian GeoTIFF of one float band, written as the readers' sources write theirs. */
@@ -138,6 +142,11 @@ function geoTiff(spec: TiffSpec): Uint8Array {
       [279, 4, blocks.map((b) => b.length)],
     );
   if (spec.noData) tags.push([42113, 2, spec.noData + '\0']);
+  if (spec.noGeoKeys)
+    tags.splice(
+      tags.findIndex(([tag]) => tag === 34735),
+      1,
+    );
   tags.sort((a, b) => a[0] - b[0]);
   const size = (type: number, v: number[] | string) =>
     (type === 3 ? 2 : type === 4 ? 4 : type === 12 ? 8 : 1) * v.length;
@@ -181,6 +190,133 @@ function geoTiff(spec: TiffSpec): Uint8Array {
 
 const surface = (col: number, row: number) =>
   100 + Math.sin(col / 7) * 30 + row * 0.37 + (col % 3) / 8;
+
+test('a place credits OSM and each terrain model its source names, in order', () => {
+  const osm = '© OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright)';
+  const source = (terrain: string) =>
+    placeCredits({
+      geo: {
+        ...createGeoReference({ lon: 8, lat: 50 }),
+        bbox: [8, 50, 8.1, 50.1],
+        source: {
+          kind: 'file',
+          snapshotDate: null,
+          attribution: osm,
+          importerVersion: 't',
+          inferredCount: 0,
+        },
+      },
+      terrain: {
+        source: terrain,
+        originM: { x: 0, y: 0 },
+        cellM: 10,
+        cols: 1,
+        rows: 1,
+        baseM: 0,
+        heights: '',
+      },
+    });
+  const all = source(
+    [dgmLocalSources['dgm1-hessen'], dgmLocalSources['dgm1-rlp'], glo30Source].join('; '),
+  );
+  expect(all.map((c) => c.text)).toEqual([
+    osm,
+    dgmLocalSources['dgm1-hessen'],
+    dgmLocalSources['dgm1-rlp'],
+    glo30Source,
+  ]);
+  expect(all.map((c) => c.url)).toEqual([
+    'https://www.openstreetmap.org/copyright',
+    'https://www.govdata.de/dl-de/zero-2-0',
+    'https://www.govdata.de/dl-de/by-2-0',
+    expect.stringContaining('License-COPDEM-30.pdf'),
+  ]);
+  // The licences' own words (Copernicus WorldDEM-30 licence art. 6 b; the RLP terms).
+  expect(glo30Source).toMatch(/^produced using Copernicus WorldDEM-30 © DLR e\.V\. 2010-2014/);
+  expect(dgmLocalSources['dgm1-rlp']).toBe(
+    '©GeoBasis-DE / LVermGeoRP2026, dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]',
+  );
+  expect(source('Some survey').at(-1)).toEqual({ text: 'Some survey', url: '' });
+});
+
+describe('the states’ tiles as delivered', () => {
+  const plane = (x: number, y: number) => 200 + 0.03 * (x - 420000) + 0.02 * (y - 5550000);
+  // A tile as most are: 1000 × 1000 from the corner (PixelIsArea), here with no GeoKeys and no
+  // NoData tag (78 of Hesse's zips), its empty cells -9999.
+  const standard = (blank: (c: number, r: number) => boolean) =>
+    geoTiff({
+      width: 1000,
+      height: 1000,
+      value: (c, r) => (blank(c, r) ? -9999 : plane(420000.5 + c, 5550999.5 - r)),
+      compression: 5,
+      predictor: 2,
+      rowsPerStrip: 20,
+      scale: [1, 1],
+      tie: [420000, 5551000],
+      noGeoKeys: true,
+    });
+
+  test('a tile without GeoKeys or NoData tag reads at its place, -9999 as no data', () => {
+    const t = dgmTile(
+      standard((c, r) => c === 3 && r === 7),
+      'dgm1-hessen/420_5550',
+      420000,
+      5550000,
+    );
+    expect([t.x0, t.y0, t.dx, t.dy]).toEqual([420000.5, 5550999.5, 1, -1]);
+    expect(t.values[0]).toBe(Math.fround(plane(420000.5, 5550999.5)));
+    expect(Number.isNaN(t.values[7 * 1000 + 3]!)).toBe(true);
+  });
+
+  test('a 1001 × 1001 tile on whole metres (nine of RLP’s) lands on the same half-metre cells', () => {
+    // Cell centres from (420000, 5551000) to (421000, 5550000), no data -1e10 (named in the file).
+    const bytes = geoTiff({
+      width: 1001,
+      height: 1001,
+      value: (c, r) => (c === 500 && r === 500 ? -1e10 : plane(420000 + c, 5551000 - r)),
+      compression: 1,
+      predictor: 1,
+      rowsPerStrip: 2,
+      scale: [1, 1],
+      tie: [419999.5, 5551000.5],
+      noData: '-10000000000',
+    });
+    const t = dgmTile(bytes, 'dgm1-rlp/420_5550', 420000, 5550000);
+    const ref = dgmTile(
+      standard(() => false),
+      'dgm1-hessen/420_5550',
+      420000,
+      5550000,
+    );
+    expect([t.x0, t.y0, t.values.length]).toEqual([ref.x0, ref.y0, ref.values.length]);
+    // A plane's mean of four is the plane at their middle: the same heights, no half-metre shift.
+    for (const [c, r] of [
+      [0, 0],
+      [999, 999],
+      [123, 456],
+    ] as const)
+      expect(t.values[r * 1000 + c]).toBeCloseTo(ref.values[r * 1000 + c]!, 3);
+    // The -1e10 cell is left out of its four neighbours' means, never in a height.
+    let lowest = Infinity;
+    for (const v of t.values) if (!Number.isNaN(v)) lowest = Math.min(lowest, v);
+    expect(lowest).toBeGreaterThan(100);
+    expect(t.values[499 * 1000 + 499]).toBeCloseTo(
+      (plane(420499, 5550501) + plane(420499, 5550500) + plane(420500, 5550501)) / 3,
+      3,
+    );
+  });
+
+  test('a tile at another place than its name is refused', () => {
+    expect(() =>
+      dgmTile(
+        standard(() => false),
+        'dgm1-hessen/421_5550',
+        421000,
+        5550000,
+      ),
+    ).toThrow(/expected 1000 × 1000 cells of 1 m from 421000.5/);
+  });
+});
 
 describe('GeoTIFF reader', () => {
   test('LZW strips with horizontal differencing, as the states write their DGM1', () => {
@@ -318,8 +454,10 @@ describe('local DGM1 and GLO-30', () => {
     expect(read).toEqual([
       'dgm1-hessen/outline',
       'dgm1-rlp/outline',
+      'dgm1-bayern/outline',
       'dgm1-hessen/461_5564',
       'dgm1-rlp/461_5564',
+      'dgm1-bayern/461_5564',
     ]);
   });
 

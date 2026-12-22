@@ -22,10 +22,11 @@ import type { TerrainFiles } from '../src/importers/terrain';
 // - <root>/dgm1-rlp/tiles/dgm1_32_<e km>_<n km>_1_rp_<year>.tif: Rhineland-Palatinate's, the
 //   newest year of a tile; a file whose size differs from the download list's
 //   (_index/selected_tiles.json) is still downloading and is left out.
+// - <root>/dgm1-bayern/[tiles/]<e km>_<n km>.tif: Bavaria's, likewise checked against its list.
 // - <root>/glo30/Copernicus_DSM_COG_10_N50_00_E008_00_DEM.tif: GLO-30 degree tiles.
-// - <root>/osm/states-261215.geojson: Hesse's and Rhineland-Palatinate's outlines, cut from the
-//   pinned extract by `osmium getid -r <germany pbf> r62650 r62341` and `osmium export -f geojson
-//   --geometry-types=polygon`.
+// - <root>/osm/states-261215.geojson: Hesse's, Rhineland-Palatinate's and Bavaria's outlines, cut
+//   from the pinned extract by `osmium getid -r <germany pbf> r62650 r62341 r2145268` and `osmium
+//   export -f geojson --geometry-types=polygon`.
 // The root is CITYFLOWS_DATA, or E:/cityflows-data (the lab server's).
 
 export const terrainDataRoot = () => process.env.CITYFLOWS_DATA ?? 'E:/cityflows-data';
@@ -154,6 +155,29 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
     counts['dgm1-rlp'] = newest.size;
   }
 
+  // Bavaria's: <e km>_<n km>.tif, in tiles/ or the folder itself, sizes as its download list's.
+  const bayern = `${root}/dgm1-bayern`;
+  if (existsSync(bayern)) {
+    const listPath = `${bayern}/_index/selected_tiles.json`;
+    const expected = new Map<string, number>(
+      existsSync(listPath)
+        ? (JSON.parse(readFileSync(listPath, 'utf8')) as { name: string; size: number }[]).map(
+            (t) => [t.name, t.size],
+          )
+        : [],
+    );
+    for (const dir of [`${bayern}/tiles`, bayern].filter(existsSync))
+      for (const name of readdirSync(dir)) {
+        const m = /^(\d{3})_(\d{4})\.tif$/i.exec(name);
+        if (!m) continue;
+        const path = `${dir}/${name}`;
+        const want = expected.get(name);
+        if (want !== undefined && statSync(path).size !== want) continue;
+        index.set(`dgm1-bayern/${m[1]}_${m[2]}`, () => new Uint8Array(readFileSync(path)));
+        counts['dgm1-bayern'] = (counts['dgm1-bayern'] ?? 0) + 1;
+      }
+  }
+
   const glo = `${root}/glo30`;
   if (existsSync(glo))
     for (const name of readdirSync(glo)) {
@@ -163,7 +187,7 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
       counts.glo30!++;
     }
 
-  // The states' outlines (OSM relations 62650 and 62341, admin level 4).
+  // The states' outlines (OSM relations 62650, 62341 and 2145268, admin level 4).
   const outlines = `${root}/osm/states-261215.geojson`;
   if (existsSync(outlines)) {
     const features = (
@@ -174,6 +198,7 @@ export function localTerrainFiles(root = terrainDataRoot()): TerrainFileIndex {
     for (const [state, name] of [
       ['dgm1-hessen', 'Hessen'],
       ['dgm1-rlp', 'Rheinland-Pfalz'],
+      ['dgm1-bayern', 'Bayern'],
     ] as const) {
       const feature = features.find((f) => f.properties.name === name);
       if (!feature) throw new Error(`${outlines} has no outline of ${name}`);

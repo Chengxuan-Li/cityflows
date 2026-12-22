@@ -16,6 +16,7 @@ import { importOsm } from '../src/importers/osm';
 import { fetchTerrainFrom } from '../src/importers/terrain-sources';
 import { defaultScenario } from '../src/fixtures/scenarios';
 import { compileWithoutWalk } from '../src/network';
+import { sha256 } from '../src/project/hash';
 import { openProject } from '../src/project/open';
 import { shardProject } from '../src/project/shards';
 import { citySchema, type City, type ContextFeature } from '../src/schema';
@@ -83,16 +84,17 @@ const paths = (out: string, unit: string) => ({
 });
 
 /** The units of a run: the shards, the split ones as their z11 children. */
-/** Whether a lon/lat box meets Rhineland-Palatinate (its outline among the terrain inputs), on a
- * lattice of about 500 m: such a unit waits for the state's DGM1 download. */
-function meetsRlp([w, s, e, n]: LonLatBox) {
+/** Whether a lon/lat box meets a state (its outline among the terrain inputs: Hessen,
+ * Rheinland-Pfalz, Bayern), on a lattice of about 500 m: a unit waits for the state's DGM1. */
+function meetsState(name: string, [w, s, e, n]: LonLatBox) {
   const states = JSON.parse(
     readFileSync(`${terrainDataRoot()}/osm/states-261215.geojson`, 'utf8'),
   ) as {
     features: { properties: { name?: string }; geometry: { coordinates: number[][][][] } }[];
   };
-  const rlp = states.features.find((f) => f.properties.name === 'Rheinland-Pfalz')!;
-  const rings = rlp.geometry.coordinates.map((polygon) =>
+  const state = states.features.find((f) => f.properties.name === name);
+  if (!state) throw new Error(`No outline of ${name}`);
+  const rings = state.geometry.coordinates.map((polygon) =>
     polygon[0]!.map(([x, y]) => ({ x: x!, y: y! })),
   );
   for (let lon = w; lon <= e; lon += 0.007)
@@ -107,10 +109,13 @@ function units(): TileKey[] {
   const all = (listed ?? A2_SHARDS).flatMap((s) =>
     s.z === 10 && split.has(`${s.x}-${s.y}`) ? children(s) : [s],
   );
-  const rlp = args.includes('--without-rlp') ? false : args.includes('--only-rlp') ? true : null;
-  return rlp === null
-    ? all
-    : all.filter((u) => meetsRlp(grow(tileBox(u), Number(option('margin') ?? 1000))) === rlp);
+  // `--meets <state>` keeps the units whose box meets it, `--avoids <state>` those that do not.
+  const box = (u: TileKey) => grow(tileBox(u), Number(option('margin') ?? 1000));
+  const meets = option('meets'),
+    avoids = option('avoids');
+  return all.filter(
+    (u) => (!meets || meetsState(meets, box(u))) && (!avoids || !meetsState(avoids, box(u))),
+  );
 }
 
 type Square = ReturnType<typeof square>;
@@ -562,6 +567,44 @@ async function importUnit(out: string, unit: TileKey, marginM: number) {
   );
 }
 
+/** A unit's ground added to its written project: the core's city gains `terrain` (as `--terrain`
+ * on the import puts it, after the import and before the showcase, which does not read it) and
+ * its hash in the manifest; the tiles are unchanged. shard.json records the source and sizes. */
+async function addTerrain(out: string, unit: TileKey) {
+  const name = unitName(unit);
+  const dir = paths(out, name).project;
+  const t = performance.now();
+  const corePath = `${dir}/core.cityflows.json.gz`;
+  const document = JSON.parse(gunzipSync(readFileSync(corePath)).toString('utf8')) as {
+    manifest: { files: Record<string, string> };
+    city: City;
+  };
+  const local = localTerrainFiles();
+  document.city.terrain = await fetchTerrainFrom('dgm1-local', document.city.geo!, {
+    files: local.files,
+  });
+  document.manifest.files['city.json'] = await sha256(
+    new TextEncoder().encode(JSON.stringify(document.city)),
+  );
+  const before = statSync(corePath).size;
+  const gz = gzipSync(JSON.stringify(document), { level: 9 });
+  writeFileSync(corePath, gz);
+  const indexPath = `${dir}/shard.json`;
+  const index = JSON.parse(readFileSync(indexPath, 'utf8')) as Record<string, unknown> & {
+    archive: { gzMB: number; coreGz: number };
+    times: Record<string, number>;
+  };
+  index.terrain = document.city.terrain.source;
+  index.archive.gzMB += (gz.length - before) / 1e6;
+  index.archive.coreGz = gz.length;
+  index.times.terrain = Math.round((performance.now() - t) / 100) / 10;
+  writeFileSync(indexPath, JSON.stringify(index));
+  const { cols, rows, cellM } = document.city.terrain;
+  console.info(
+    `${name}: terrain ${cols} x ${rows} at ${cellM} m from ${document.city.terrain.source.slice(0, 80)}; core ${(before / 1e6).toFixed(1)} -> ${(gz.length / 1e6).toFixed(1)} MB gz in ${index.times.terrain} s`,
+  );
+}
+
 /** The extract filtered to the query once, then every unit's cut, `--clips` at a time. */
 async function clips(pbf: string, out: string, todo: TileKey[], marginM: number) {
   mkdirSync(`${out}/osm`, { recursive: true });
@@ -631,7 +674,11 @@ async function pool(out: string, todo: TileKey[], marginM: number) {
       return {
         name,
         bytes,
-        args: ['import', '--unit', name, '--out', out, '--margin', String(marginM)],
+        args: [
+          'import',
+          ...['--unit', name, '--out', out, '--margin', String(marginM)],
+          ...(args.includes('--terrain') ? ['--terrain'] : []),
+        ],
         log: paths(out, name).log,
         estimateGb: Math.max(4, (bytes / 1e6) * gbPerMb),
         claim: `${paths(out, name).project}.claim`,
@@ -1508,6 +1555,22 @@ async function main() {
   if (command === 'seams') return seams(out);
   if (command === 'report') return report(out);
   if (command === 'join') return join(out);
+  if (command === 'terrain-one') return addTerrain(out, parseUnit(option('unit')!));
+  if (command === 'terrain') {
+    const jobs = units().map((u) => {
+      const n = unitName(u);
+      const bytes = statSync(`${paths(out, n).project}/core.cityflows.json.gz`).size;
+      const log = `${out}/logs/terrain-${n}.log`;
+      return {
+        name: n,
+        bytes,
+        args: ['terrain-one', '--unit', n, '--out', out],
+        log,
+        estimateGb: 4,
+      };
+    });
+    return runPool(jobs.sort((a, b) => b.bytes - a.bytes));
+  }
   if (command === 'join-index') return joinIndex(out, parseUnit(option('unit')!), units());
   if (command === 'join-part') return joinPart(out, parseUnit(option('unit')!), units());
   if (command === 'clip' || command === 'run') {

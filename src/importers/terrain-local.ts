@@ -17,19 +17,30 @@ import { lonLatToUtm } from './terrain-utm';
 // state model covers the ground. The files come through `options.files` by key:
 //   dgm1-hessen/<e km>_<n km>   Hesse's tile with the south-west corner (e, n) km (gds.hessen.de)
 //   dgm1-rlp/<e km>_<n km>      Rhineland-Palatinate's (geobasis-rlp.de)
+//   dgm1-bayern/<e km>_<n km>   Bavaria's (geodaten.bayern.de)
 //   glo30/N50_E008              the GLO-30 tile from 50° N, 8° E
-//   dgm1-hessen/outline         the state's outline, GeoJSON in lon/lat (and dgm1-rlp/outline)
+//   dgm1-hessen/outline         the state's outline, GeoJSON in lon/lat (and the others')
 // so a grid reads only the tiles its extent touches. The DGM1 tiles are resampled as the Hesse
 // WCS source resamples its chunks (block means of the 1 m cells, sampled bilinearly), on the
 // same 1 m cells, so both give the same heights from the same data.
 
+// The source texts are the notices the licences ask for, word for word (checked 2026-12-22): Hesse's
+// data are dl-de/zero-2-0 and ask for none, so its line names the provider and the licence; Rhineland-
+// Palatinate's dl-de/by-2-0 terms ask for "©GeoBasis-DE / LVermGeoRP<year of retrieval>, dl-de/by-2-0,
+// www.lvermgeo.rlp.de [Daten bearbeitet]" (retrieved 2026; resampled, so "bearbeitet"); the
+// Copernicus WorldDEM-30 licence (Article 6 b) asks for its "produced using" notice where the data
+// were adapted, as a resampled grid is.
 export const dgmLocalSources = {
-  'dgm1-hessen': 'Hessian DGM1 (HVBG, dl-de/zero-2-0, https://gds.hessen.de)',
-  'dgm1-rlp':
-    'DGM1 Rheinland-Pfalz (©GeoBasis-DE / LVermGeoRP 2026, dl-de/by-2-0, www.lvermgeo.rlp.de, data modified)',
+  'dgm1-hessen':
+    'DGM1: Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), dl-de/zero-2-0',
+  'dgm1-rlp': '©GeoBasis-DE / LVermGeoRP2026, dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]',
+  // CC BY 4.0; the Bavarian OpenData terms name the holder as "Bayerische Vermessungsverwaltung –
+  // www.geodaten.bayern.de", and CC BY asks for the licence and whether the data were changed.
+  'dgm1-bayern':
+    'DGM1: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0, Daten bearbeitet',
 } as const;
 export const glo30Source =
-  'Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA, all rights reserved)';
+  'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved';
 
 type State = keyof typeof dgmLocalSources;
 const STATES = Object.keys(dgmLocalSources) as State[];
@@ -39,27 +50,63 @@ function filesOf(options: { files?: TerrainFiles }): TerrainFiles {
   return options.files;
 }
 
-/** A state's 1 km tile as a raster for the mosaic; it must be the 1000 × 1000 cells of 1 m
- * centred on half metres that its name promises. */
-function dgmTile(bytes: Uint8Array, key: string, e: number, n: number) {
+/**
+ * A state's 1 km tile as a raster for the mosaic: the 1000 × 1000 cells of 1 m centred on half
+ * metres that its name promises, rows from the north, no data as NaN. The placement is the
+ * file's own (ModelTiepoint and ModelPixelScale; the CRS is EPSG:25832 by the source, so a file
+ * without GeoKeys, as 78 of Hesse's 216 zips hold, reads the same), checked against the name.
+ * No data is the product's -9999 whether or not the file names it (Hesse's often do not), or
+ * the file's own value (-1e10 in a few of Rhineland-Palatinate's). Nine of Rhineland-Palatinate's
+ * tiles are 1001 × 1001 cells centred on whole metres, from the corner to the corner: each half-
+ * metre cell is then the mean of the four whole-metre cells round it (those with data).
+ */
+export function dgmTile(bytes: Uint8Array, key: string, e: number, n: number) {
   const tiff = readGeoTiff(bytes);
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
-  if (
-    tiff.width !== 1000 ||
-    tiff.height !== 1000 ||
-    !near(tiff.dx, 1) ||
-    !near(tiff.dy, -1) ||
-    !near(tiff.x0, e + 0.5) ||
-    !near(tiff.y0, n + 999.5)
-  )
+  const unit = near(tiff.dx, 1) && near(tiff.dy, -1);
+  const halfMetres =
+    unit &&
+    tiff.width === 1000 &&
+    tiff.height === 1000 &&
+    near(tiff.x0, e + 0.5) &&
+    near(tiff.y0, n + 999.5);
+  const wholeMetres =
+    unit &&
+    tiff.width === 1001 &&
+    tiff.height === 1001 &&
+    near(tiff.x0, e) &&
+    near(tiff.y0, n + 1000);
+  if (!halfMetres && !wholeMetres)
     throw new Error(
-      `${key}: expected 1000 × 1000 cells of 1 m from ${e + 0.5},${n + 999.5}, got ` +
-        `${tiff.width} × ${tiff.height} of ${tiff.dx} × ${tiff.dy} m from ${tiff.x0},${tiff.y0}`,
+      `${key}: expected 1000 × 1000 cells of 1 m from ${e + 0.5},${n + 999.5} (or 1001 × 1001 from ` +
+        `${e},${n + 1000}), got ${tiff.width} × ${tiff.height} of ${tiff.dx} × ${tiff.dy} m from ` +
+        `${tiff.x0},${tiff.y0}`,
     );
-  const values = tiff.values;
-  for (let i = 0; i < values.length; i++)
-    if (isNoData(values[i]!) || values[i] === tiff.noData) values[i] = NaN;
-  return { nx: 1000, ny: 1000, x0: tiff.x0, y0: tiff.y0, dx: 1, dy: -1, values };
+  const source = tiff.values;
+  for (let i = 0; i < source.length; i++)
+    if (isNoData(source[i]!) || source[i] === tiff.noData) source[i] = NaN;
+  let values = source;
+  if (wholeMetres) {
+    values = new Float32Array(1e6);
+    for (let r = 0; r < 1000; r++)
+      for (let c = 0; c < 1000; c++) {
+        let sum = 0,
+          count = 0;
+        for (const k of [
+          r * 1001 + c,
+          r * 1001 + c + 1,
+          (r + 1) * 1001 + c,
+          (r + 1) * 1001 + c + 1,
+        ]) {
+          const h = source[k]!;
+          if (Number.isNaN(h)) continue;
+          sum += h;
+          count++;
+        }
+        values[r * 1000 + c] = count ? sum / count : NaN;
+      }
+  }
+  return { nx: 1000, ny: 1000, x0: e + 0.5, y0: n + 999.5, dx: 1, dy: -1, values };
 }
 
 /** A state's outline as edges in UTM 32 metres [e0, n0, e1, n1], from a GeoJSON Feature or
@@ -191,7 +238,7 @@ async function glo30Over(frame: TerrainFrame, files: TerrainFiles) {
 }
 
 /**
- * The states' DGM1 from local tiles (Hesse, then Rhineland-Palatinate), resampled onto the
+ * The states' DGM1 from local tiles (Hesse, Rhineland-Palatinate, Bavaria), resampled onto the
  * city's terrain grid as `fetchDgmHessen` resamples the WCS: block means of the 1 m cells over
  * the grid spacing, sampled bilinearly. Each state delivers whole kilometres across its border,
  * which mostly agree with the other's to a decimetre but by metres where the ground changed
@@ -228,10 +275,11 @@ export const fetchDgmLocal: TerrainFetcher = async (geo, options = {}) => {
       if (!present.length) continue;
       const out = present[0]!;
       const taken = STATES.map(() => false);
-      if (outlines.every((o) => o !== undefined)) {
+      if (outlines.some((o) => o !== undefined)) {
         // Each cell from the state it lies in; a cell in a state whose tile has no height there
-        // from the other's; a cell in neither from neither (GLO-30 fills it).
-        const inside = outlines.map((o) => insideOutline(o!, e, n));
+        // from another's; a cell in none from none (GLO-30 fills it). A state without its outline
+        // only fills in for another.
+        const inside = outlines.map((o) => (o ? insideOutline(o, e, n) : false));
         const values = new Float32Array(1e6);
         for (let i = 0; i < 1e6; i++) {
           let v = NaN,
