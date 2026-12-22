@@ -114,6 +114,98 @@ no pull request. Never commit anything from `lidar-data/`, and no image of Ithac
 projection library; no change to `src/schema` or `docs/architecture.md`. IthacaFootprintData's values are read
 for scoring only, as before.
 
+## Results
+
+Built on `task/590-lidar-classes`, tuned on the four development areas, sources frozen
+2026-12-21 20:52 EST (hashes in `lidar-data/classes-590/frozen-sources.sha256`), then Belle
+Sherman run once (`bench/lidar/classes.ts --with-held-out --images --audit final --per-class 5`).
+
+What was built: `src/importers/lidar/classes.ts` (class table `lidarClasses`, `pointFeatures()`,
+`refineClasses()`), `bench/lidar/classes.ts` (scores, OSM checks, images, blind audit sheets),
+`readClassMasks()` in `bench/lidar/load.ts`, `tests/importers/T590-classes.test.ts`. classify() is
+unchanged; the new codes are a second step. Features at 1, 2 and 3 m (the 3 m scale only where
+the 2 m one holds 40 points or fewer), height above ground, returns, intensity per survey, NAIP
+NDVI with TASK-587's shift and lean, OSM footprints, carriageways, car parks and rail. Our ground:
+TASK-580's points within −0.30 / +0.05 m of the plane of the others near, the band widened on slopes,
+grown in eight passes where the ground is steeper than 0.3.
+
+| What | TASK-580 | TASK-590 | Target | Met |
+| --- | --- | --- | --- | --- |
+| Ground, downtown | 99.7 / 92.1 | 98.8 / 93.4 | ≥ 98 / ≥ 93 | yes |
+| Ground, Cascadilla | 90.8 / 93.3 | 96.2 / 93.5 | | recall no |
+| Ground, Arts Quad | 98.9 / 92.3 | 99.4 / 92.5 | | precision no (0.5 short) |
+| Ground, Fall Creek | 99.8 / 79.7 | 98.7 / 82.1 | | precision no |
+| Ground, Belle Sherman (held out) | 98.6 / 92.7 | 98.3 / 93.8 | | yes |
+| Buildings, downtown | 78.5 | 86.5 | ≥ 80 | yes |
+| Buildings, Cascadilla | 63.4 | 75.7 | | no |
+| Buildings, Arts Quad | 84.9 | 89.8 | | yes |
+| Buildings, Fall Creek | 88.1 | 95.9 | | yes |
+| Buildings, Belle Sherman (held out) | 72.5 | 86.7 | | yes |
+| Fits | | roofs, crowns, `place.json` identical to `out-587` (timings aside); compile hashes identical | identical | yes |
+| Speed (s, classify + refine; TASK-580 classify) | 4.3, 6.6, 9.7, 13.9, 0.5 | 6.1, 8.5, 14.7, 19.5, 3.9 | ≤ 2× | yes except Belle Sherman |
+
+Crowns, NDVI and the masks add under 0.7 s an area. Belle Sherman's classify() takes 0.4 s (no
+water there), so the second step's 3.5 s cannot fit within 2× of it.
+
+Blind audit: 234 tiles (5 a class an area where the class has that many), hash-named, judged by
+four fresh subagents that saw only the sheets and the class list. cannotTell counts as wrong.
+
+| Class | Samples | Right | Precision | cannotTell | Judged instead | Target |
+| --- | --- | --- | --- | --- | --- | --- |
+| roof | 25 | 22 | 88% | 1 | road 1, crown 1 | 85 |
+| crown | 25 | 22 | 88% | 2 | vehicle 1 | 85 |
+| ground | 25 | 21 | 84% | 2 | road 2 | 85 |
+| wall | 25 | 20 | 80% | 4 | roof 1 | 85 |
+| road | 25 | 12 | 48% | 4 | ground 6, roof 3 | 85 |
+| vehicle | 19 | 15 | 79% | 3 | shrub 1 | 70 |
+| fence | 3 | 2 | 67% | 0 | wall 1 | 70 |
+| wire | 2 | 2 | 100% | 0 | | 70 |
+| roofFurniture | 25 | 9 | 36% | 3 | roof 6, crown 4, wall 2, vehicle 1 | 70 |
+| shrub | 25 | 7 | 28% | 3 | crown 10, roof 3, wall 1, vehicle 1 | 70 |
+| pole | 4 | 1 | 25% | 1 | roof 1, shrub 1 | 70 |
+| lowVegetation | 25 | 1 | 4% | 14 | vehicle 4, fence 2, roof 2, crown 1, shrub 1 | 70 |
+| water | 5 | 0 | 0% | 2 | ground 3 | 70 |
+| bridge | 1 | 0 | 0% | 1 | | 70 |
+
+Met: roof, crown, vehicle (79), wire (2 samples). Near: ground (84), wall (80). Missed: road,
+roof furniture, shrub, pole, low vegetation, water. On the held-out area alone: crown 5/5, ground
+5/5, roof 4/5, wall 4/5, vehicle 3/3, road 0/5.
+
+OSM checks: OSM has no power poles, power lines, street lamps or fences in any of the five boxes
+(within the grown box: one flagpole on the Arts Quad, not found, and one 12 m fence downtown, hit).
+Ithaca's 136 towers and 4 power lines all lie outside the surveyed boxes. The target cannot be
+measured here.
+
+Why the misses:
+- Fall Creek ground precision (82, target 93). The survey labels ground differently by flight
+  line: in cells two lines cover, the points TASK-580 calls ground and the survey does not are
+  70.6% precise on line 2 against 87.5 and 88.8% on lines 0 and 1. The lines do not differ in height
+  (median under 1 cm) and the false ground's residuals overlap the true ground's. Reaching 93 would
+  mean copying one flight line's labelling, not finding ground better. The Arts Quad shows the same
+  pattern (lines 89.0 to 93.9%).
+- Cascadilla ground recall (96.2, target 98): the gorge's steep walls; the growth on slopes took it
+  from 90.8, and wider bands began to cost precision in every area.
+- Cascadilla buildings (75.7, target 80): of the 2,899 footprint cells still without a roof or wall
+  point, 891 hold only crown points above 1.6 m (roofs under canopy, no last return reaching them)
+  and 511 hold no return at all (dark or glazed roofs). The under-canopy rule (planes of last
+  returns with canopy above) found what it could; looser settings stayed at 75.7 to 77.2.
+- Road (48%): the judges called driveways and pavement ground, and three road samples looked to
+  them like flat roofs. Road is OSM's carriageway buffered by width; where the width is a class
+  default it likely spills onto sidewalks and driveways (not measured). A judging-definition question too: the brief's
+  list says sidewalks and driveways are ground.
+- Shrub (28%): most were judged crown. Shrub is classify()'s medium vegetation (up to 5 m) outside
+  any TASK-582 crown disk, and much of it is the lower part of trees the crown finder did not
+  separate. Low vegetation (4%): single returns under 1 m, mostly judged cannotTell; aerial points
+  this sparse cannot show them.
+- Roof furniture (36%): small solid clusters above the roof plane; many are dormer and ridge parts
+  (judged roof) or overhanging branches (judged crown).
+- Poles: 4 samples, 1 right; two sat beside buildings or small trees. Water (TASK-580's class 9,
+  unchanged): 3 of 5 judged ground, 2 cannotTell; not looked into further.
+
+Images for the lead (not committed): `lidar-data/classes-590/<area>-oblique.jpg`,
+`<area>-close-sw.jpg`, `<area>-close-se.jpg` for the five areas. Audit sheets and key:
+`lidar-data/classes-590/audit/`, judgments in `judged.json`.
+
 ## Not in this task
 
 - Drawing the classes in the LiDAR view (TASK-585's view colours by them later).
