@@ -12,6 +12,7 @@ import {
 } from '../src/importers/terrain-sources';
 import { bundledStops, showcaseProject } from './freiburg';
 import { fileTerrainCache, galleryFetch } from './terrain-cache';
+import { localTerrainFiles, terrainDataRoot } from './terrain-files';
 import {
   bestSquares,
   Census,
@@ -34,6 +35,7 @@ import {
   type ProbeShapes,
   type SquareScore,
 } from './gallery-census';
+import { clipBoxes, clippedXml, overpassLike, pbfTimestamp } from './gallery-osm';
 import { probeContext, type Probe, type Shape } from './gallery-probe';
 import {
   boxAreaKm2,
@@ -50,14 +52,19 @@ import {
 // The condition gallery (docs/decisions/2026-12-20-large-regions-plan.md, Stage 2): the samples
 // of bench/gallery-samples.ts made into projects the tile builders open, from OSM at OSM_DATE, and
 // a census of the pilot area's OSM tags (bench/gallery-census.ts). Everything goes under
-// dist-tiles/gallery/ (ignored by git).
-//   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts import [ids] [--terrain dgm1-hessen|aws]
+// CITYFLOWS_GALLERY, by default dist-tiles/gallery/ (ignored by git).
+//   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts clip [ids] [--pbf <file>]
+//   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts import [ids] [--osm local|overpass] [--terrain dgm1-local|dgm1-hessen|aws]
 //   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts census
 //   node --experimental-strip-types --import ./bench/register.ts bench/gallery.ts wetterau
-// `import` fetches each sample's extract with the app's own query (`buildQuery`) at OSM_DATE,
-// gzipped to osm/<id>.osm.gz (reused if present), imports it over its box as a polygon import
-// with terrain (--terrain: Hesse`s DGM1 by default, or AWS Terrain Tiles; src/importers/
-// terrain-sources.ts, raw bytes cached under terrain-cache/), and writes
+// `clip` cuts each sample from the pinned Germany extract (default <CITYFLOWS_DATA>/osm/
+// germany-261215.osm.pbf, bench/terrain-files.ts) with osmium and keeps what the app's query
+// returns for its box (bench/gallery-osm.ts), to osm-local/<id>.osm.gz. `import` reads that
+// (--osm local, the default since round 2) or fetches each sample's extract with the app's own
+// query (`buildQuery`) at OSM_DATE from Overpass (--osm overpass, gzipped to osm/<id>.osm.gz,
+// reused if present), imports it over its box as a polygon import with terrain (--terrain: the
+// states' DGM1 from the downloaded tiles by default, Hesse's WCS, or AWS Terrain Tiles;
+// src/importers/terrain-sources.ts, network bytes cached under terrain-cache/), and writes
 // projects/<id>/core.cityflows.json.gz and import-report.json. The tile builders then open a
 // sample with --project:
 //   node --max-old-space-size=16000 --experimental-transform-types --import ./bench/register.ts \
@@ -70,7 +77,7 @@ import {
 // Every reply must come from a database at least as new as OSM_DATE: some public instances serve
 // one months old and answer a dated query from it without a word (see FRESHNESS_WITNESS).
 
-const ROOT = 'dist-tiles/gallery';
+const ROOT = (process.env.CITYFLOWS_GALLERY ?? 'dist-tiles/gallery').replaceAll('\\', '/');
 const USER_AGENT = 'cityflows-gallery/0.1';
 // Public Overpass instances that answer dated (attic) queries. On 2026-12-21: mail.ru answered
 // slowly but from a current database; private.coffee's backends either failed at once (no
@@ -186,7 +193,12 @@ function cached(path: string, check: (text: string) => void): string | undefined
 
 // --- import --------------------------------------------------------------------------------------
 
-async function extractOf(sample: GallerySample) {
+async function extractOf(sample: GallerySample, osm: 'local' | 'overpass') {
+  if (osm === 'local') {
+    const path = `${ROOT}/osm-local/${sample.id}.osm.gz`;
+    if (!existsSync(path)) throw new Error(`${path}: run \`bench/gallery.ts clip\` first`);
+    return { xml: gunzipSync(readFileSync(path)).toString('utf8'), fetchS: 0 };
+  }
   const path = `${ROOT}/osm/${sample.id}.osm.gz`;
   const xml0 = cached(path, checkXml);
   if (xml0) return { xml: xml0, fetchS: 0 };
@@ -197,8 +209,12 @@ async function extractOf(sample: GallerySample) {
   return { xml, fetchS: Number(seconds(t0)) };
 }
 
-async function importSample(sample: GallerySample, terrain: TerrainSourceName) {
-  const { xml, fetchS } = await extractOf(sample);
+async function importSample(
+  sample: GallerySample,
+  terrain: TerrainSourceName,
+  osm: 'local' | 'overpass',
+) {
+  const { xml, fetchS } = await extractOf(sample, osm);
   const elements = {
     nodes: xml.match(/<node /g)?.length ?? 0,
     ways: xml.match(/<way /g)?.length ?? 0,
@@ -219,6 +235,7 @@ async function importSample(sample: GallerySample, terrain: TerrainSourceName) {
   city.terrain = await fetchTerrainFrom(terrain, city.geo!, {
     cache: fileTerrainCache(),
     fetch: galleryFetch,
+    files: terrain.endsWith('-local') ? localTerrainFiles().files : undefined,
   });
   const terrainS = Number(seconds(t1));
   city.name = sample.name;
@@ -251,7 +268,7 @@ async function importSample(sample: GallerySample, terrain: TerrainSourceName) {
     box: sample.box,
     sizeKm: `${widthKm.toFixed(2)} x ${heightKm.toFixed(2)}`,
     areaKm2: Number(boxAreaKm2(sample.box).toFixed(2)),
-    extract: { ...elements, mb: Number((xml.length / 1e6).toFixed(1)), fetchS },
+    extract: { osm, ...elements, mb: Number((xml.length / 1e6).toFixed(1)), fetchS },
     importS,
     terrain: {
       source: terrain,
@@ -282,12 +299,20 @@ async function importSample(sample: GallerySample, terrain: TerrainSourceName) {
   };
 }
 
+const optionOf = (args: string[], name: string) => {
+  const at = args.indexOf(name);
+  return at < 0 ? undefined : args[at + 1];
+};
+const idsOf = (args: string[]) =>
+  args.filter((a, i) => !a.startsWith('--') && !args[i - 1]?.startsWith('--'));
+
 async function importCommand(args: string[]) {
-  const at = args.indexOf('--terrain');
-  const terrain = at < 0 ? 'dgm1-hessen' : args[at + 1]!;
+  const terrain = optionOf(args, '--terrain') ?? 'dgm1-local';
   if (!isTerrainSourceName(terrain))
     throw new Error(`--terrain ${terrain}: ${Object.keys(terrainSources).join(', ')}`);
-  const ids = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--terrain');
+  const osm = optionOf(args, '--osm') ?? 'local';
+  if (osm !== 'local' && osm !== 'overpass') throw new Error(`--osm ${osm}: local or overpass`);
+  const ids = idsOf(args);
   const samples = ids.length ? ids.map((id) => sampleById(id)) : gallerySamples;
   const reportPath = `${ROOT}/import-report.json`;
   const report: Record<string, unknown> = existsSync(reportPath)
@@ -296,7 +321,7 @@ async function importCommand(args: string[]) {
   for (const sample of samples) {
     const t0 = performance.now();
     console.info(`${sample.id}: ${sample.box.join(', ')}`);
-    const entry = await importSample(sample, terrain);
+    const entry = await importSample(sample, terrain, osm);
     report[sample.id] = {
       ...entry,
       peakGb: Number((process.resourceUsage().maxRSS / 1e6).toFixed(2)),
@@ -304,6 +329,29 @@ async function importCommand(args: string[]) {
     console.info(JSON.stringify(report[sample.id]));
     console.info(`${sample.id}: done in ${seconds(t0)} s`);
     writeFileSync(reportPath, JSON.stringify(report, null, 2));
+  }
+}
+
+/** Each sample's extract from the pinned Germany file (bench/gallery-osm.ts), to
+ * osm-local/<id>.osm.gz; the clips themselves stay under osm-local/clip/. */
+function clipCommand(args: string[]) {
+  const pbf = optionOf(args, '--pbf') ?? `${terrainDataRoot()}/osm/germany-261215.osm.pbf`;
+  const ids = idsOf(args);
+  const samples = ids.length ? ids.map((id) => sampleById(id)) : gallerySamples;
+  const stamp = pbfTimestamp(pbf);
+  if (stamp.slice(0, 10) !== OSM_DATE.slice(0, 10))
+    throw new Error(`${pbf} is of ${stamp}, the gallery is pinned to ${OSM_DATE}`);
+  const dir = `${ROOT}/osm-local/clip`;
+  const t0 = performance.now();
+  clipBoxes(pbf, samples, dir);
+  console.info(`clipped ${samples.length} boxes in ${seconds(t0)} s`);
+  for (const sample of samples) {
+    const xml = overpassLike(clippedXml(dir, sample.id), sample.box, buildQuery(sample.box), stamp);
+    writeFileSync(`${ROOT}/osm-local/${sample.id}.osm.gz`, gzipSync(xml, { level: 9 }));
+    console.info(
+      `${sample.id}: ${xml.match(/<node /g)?.length ?? 0} nodes, ${xml.match(/<way /g)?.length ?? 0} ways, ` +
+        `${xml.match(/<relation /g)?.length ?? 0} relations`,
+    );
   }
 }
 
@@ -520,10 +568,12 @@ function censusText(
 const [command, ...rest] = process.argv.slice(2);
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/gallery.ts')) {
   if (command === 'import') await importCommand(rest);
+  else if (command === 'clip') clipCommand(rest);
   else if (command === 'census') await censusCommand();
   else if (command === 'wetterau') await wetterauCommand();
   else
     throw new Error(
-      'Usage: bench/gallery.ts import [ids] [--terrain dgm1-hessen|aws] | census | wetterau',
+      'Usage: bench/gallery.ts clip [ids] [--pbf <file>] | import [ids] [--osm local|overpass] ' +
+        '[--terrain dgm1-local|dgm1-hessen|aws] | census | wetterau',
     );
 }

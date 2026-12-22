@@ -229,6 +229,115 @@ page stay out of git.
   (extend it south and west in round 2); Höchst's centre falls on the Schwanheim dunes, its
   conditions are in the place views.
 
+### Round 2 (2026-12-21 and 22, on the lab server, self-judged)
+
+The owner asked the agent to judge round 2 against round 1's standard and record the verdicts here
+for a later look. Built on `claude/stage1-terrain-gallery` (the stage-0 merge plus this work);
+pictures, projects and tiles are under `E:\cl_github\cityflows-scratch\` (`pictures\gallery-r2\`,
+`gallery\`), out of git.
+
+**Inputs.**
+
+- **OSM from the pinned Germany file**, not Overpass. `bench/gallery.ts clip` cuts each box
+  plus 1.5 km from `germany-261215.osm.pbf` (Geofabrik, replication time 2026-12-15T21:21Z) with
+  osmium in one pass (58 to 115 s); `bench/gallery-osm.ts` keeps what the app's query returns for
+  the box: its tag statements inside the box, the turn restrictions and driveways it follows, all
+  recursed down. Against Overpass at 2026-12-15T00:00Z the Wetterau and Feldberg samples come out
+  element for element the same (3,568 and 7,333 elements; one tag differs only in how an
+  apostrophe is escaped).
+- **Terrain from the downloaded DGM1**, `--terrain dgm1-local` (src/importers/terrain-local.ts,
+  bench/terrain-files.ts): Hesse's municipality zips read in place, Rhineland-Palatinate's 1 km
+  tiles, GLO-30 in the gaps, each 1 m cell from the state it lies in (the states' outlines, OSM
+  relations 62650 and 62341). On the Feldberg square it gives the Hesse WCS source's grid exactly
+  (49,283 points, none differing; one kilometre the same cell for cell). Where both states deliver
+  a kilometre (79 so far) they differ by 0.08 m median, 2.0 m at p99; the step where the mosaic
+  passes from one state's kilometre to the other's is 0.12 m median against 0.06 m between
+  neighbouring cells inside one (51 edges); in places the surveys differ by metres (a pit flooded
+  in Hesse's, dry in the other's, at 427_5583, 9 to 20 m), and there each side keeps its own.
+  Every sample but Eltville is wholly Hessian DGM1. Eltville's south bank is Rhineland-Palatinate:
+  its tiles were still downloading, so 11 % of its grid (the bank's fields and houses)
+  is GLO-30 for now, a surface model (tree and roof tops), until the download ends and the sample
+  is imported again (one command, about 3 minutes with its build).
+- **Eltville's box** now reaches south over the river to the other bank and west to 8.085 E: the
+  Königsklinger Aue and the Mariannenaue's east end are in (12.7 km²).
+- **Wetterau** stays the square round 1 took from the census (east of Nidda: 4 turbines, 2 ground
+  solar arrays, fields, orchards).
+- A first import read only lower-case zip entries at a zip's root and so took Frankfurt's,
+  Offenbach's and Nidda's ground from GLO-30; caught by the source names in the projects and
+  fixed before any picture (af7a6d5e).
+
+**Built twice, pooled** (`tiles-build.ts --until 8`, `tiles-build-3d.ts`, `tiles-build-layers.ts
+--workers 6`; core, map and cells included so the tiled page runs): every tile file identical in
+all seven samples (106 to 597 files a sample); the manifests differ only in their build times.
+
+**Automatic checks** (bench/gallery-checks.ts, logs under `gallery\checks\`):
+
+| Sample | km² | MB/km² | Seams (cut meshes, terrain ground) | Things off the ground (over 3 m off their set's height) |
+|---|---|---|---|---|
+| Frankfurt centre | 4.4 | 10.2 | no step | lamps 0.4 %; one stop's shelter 11 m under the ground at Willy-Brandt-Platz (probably at the U-Bahn platform's level, out of sight); footbridge posts on decks |
+| FRA and the Kreuz | 12.9 | 3.6 | no step | lamps and signs 4 to 9 % (on the interchange's bridges, up to 25 m); signals 5 m down (underpasses) |
+| Höchst and Griesheim | 11.8 | 6.0 | no step | lamps 0.6 % (a bridge, 11 m) |
+| Eltville | 12.7 | 4.0 | no step | lamps 0.5 %; trees 0 % over 3 m (598,000) |
+| Niedernhausen | 6.1 | 4.2 | no step | lamps 0.9 % (the A 3 and the viaduct) |
+| Großer Feldberg | 4.0 | 1.4 | no step | trees 0.3 % (rock and steep cuts) |
+| Wetterau | 4.0 | 0.6 | no step | none |
+
+The on-the-ground check measures each instanced thing's base against the terrain grid under it,
+ungraded; things on bridges, decks and graded road beds stand off it by design, so the share is a
+pointer for the pictures, not a failure. Bridges, tunnels and flat water have no automatic check
+yet; they are judged in the pictures. The budgets are near round 1's (1.3 to 8.5), Frankfurt
+at 10.2 against 8.5 (this round counts every file on the host, the core, map and cell files
+too). The `places` layer (place tints, never drawn
+in 3D: D41) is still built and is up to 22 % of a sample's bytes (Höchst 15.4 of 70.8 MB,
+Frankfurt 7.6 of 44.8): worth dropping from the pilot's build unless the owner wants the tints.
+
+**Pictures** (bench/gallery-shots.ts, GPU, 1600 × 900; `pictures\gallery-r2\<sample>\`
+`<view>-tiled.png` and `<view>-app.png`, views `street`, `300m`, `3km` round the sample's subject
+and `anchor1` to `anchor5` at its named places: 49 tiled, 42 app). The tiled page waits at each
+pose until its wanted tiles are in and shown; the app until its canvas is complete. The app gave
+no Höchst pictures: after the switch to 3D its page stayed busy past 8 minutes (twice, with
+other jobs on the machine), where round 1 had them on the laptop; worth a look at the app's 3D
+opening of Höchst with main's new objects (the cost census put 16M of A2's 18M near triangles in
+power lines). The tiled build of Höchst shows each view in under 20 s.
+
+**Key check: lawns where open on terrain.** Confirmed. Between the houses of Eltville,
+Niedernhausen and Frankfurt the terrain ground is lawn green with yard trees, not round 1's one
+beige, in the tiled build as in the app (main's be236f9a through the stage-0 merge).
+
+**One defect, every river sample: no water on terrain in the tiled build.** Round 1's rule was
+that on terrain the app draws no water bodies and the ground colours and lowers them, so the tiled
+build wrote no water tiles there and its ground skips the water footprints (as the app's does
+under its water). Main now draws the water on terrain (the Rhine and the Main with their
+reflections in the app pictures), so in the tiled build the Rhine, the Main and the lock channel
+are holes showing the sky colour, with the riverside buildings' mirror images showing through
+(the "town in the river" in Eltville's pictures). Not fixed here: `claude/stage1-tile-ground`
+(87447a86, "the water on terrain, near and far, cut from the app's whole water") does exactly this,
+and its merge brings it; the river samples are re-pictured after that merge.
+
+**Not yet tiled, arriving with the other step-3 branches** (drawn in the app pictures, absent in
+the tiled ones; no verdict on them here): wind turbines and ground solar (Wetterau), power lines
+and pylons (FRA, Höchst, Wetterau), structures (the Feldberg's 116 m mast, cranes, chimneys),
+weirs and lock gates (Höchst), plumes, the monorail (FRA), rail cuttings' opened ground.
+
+**Verdicts** (against round 1: the tiled build matches the app at street and 300 m views, the
+terrain right, no seams, identical bytes):
+
+| Sample | Verdict | Why |
+|---|---|---|
+| Frankfurt centre | fail until the water merge | towers, station hall, Taunusanlage, lawns and the 3 km view match the app; the Main is a hole |
+| FRA and the Kreuz | pass | terminals, aprons, the interchange's ramps and the forest match; power lines come with their branch |
+| Höchst and Griesheim | fail until the water merge | no app reference this round; in the tiled pictures the industrial park with its tanks, Griesheim, the footbridge and the barrage's piers are there; the Main and the lock channel are holes, so the two water levels cannot be judged |
+| Eltville | fail until the water merge; then accepted with a known issue | the town on its slope, vineyards, lawns and both islands (forest) match; the Rhine is a hole; the south bank is 11 % GLO-30 until Rhineland-Palatinate's download ends |
+| Niedernhausen | pass | the town on its slope with lawns, the Theißtalbrücke over the valley, the A 3 and the tunnel portals match; the app's forest thins away from where it opened (round 1's known difference) |
+| Großer Feldberg | pass | summit, towers, buildings, rock and forest match; the 116 m mast comes with the structures branch |
+| Wetterau | pass | fields in their colours, tree rows, woods and the farm match; turbines and solar come with their branch |
+
+**For the owner's later look:** the three river samples after the water merge (the main session
+re-pictures them); Eltville again once Rhineland-Palatinate's tiles are all in (`bench/gallery.ts
+import eltville`, then its build); the app's slow 3D opening of Höchst; whether the pilot keeps
+the `places` layer; the street views, where the tiled build matches the app but for the app's
+parked cars and new objects.
+
 ## Wind turbines and ground solar (planned 2026-12-21, before the pilot)
 
 The owner asked for both before the pilot. Neither is drawn today: the app's query fetches no

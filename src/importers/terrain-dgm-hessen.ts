@@ -1,5 +1,11 @@
 import type { LonLat } from '../geo/projection';
-import { encodeTerrain, frameLonLat, terrainFrame, type TerrainFetcher } from './terrain';
+import {
+  encodeTerrain,
+  frameLonLat,
+  terrainFrame,
+  type TerrainFetcher,
+  type TerrainFrame,
+} from './terrain';
 import { BlockMosaic, parseGsbg, type MetreRaster } from './terrain-raster';
 import { lonLatToUtm } from './terrain-utm';
 
@@ -64,17 +70,16 @@ async function serviceError(response: Response): Promise<string> {
  * the state's data are filled from their neighbours up to `maxMissing` of the grid (default 1%),
  * beyond which the fetch fails. Cache keys: `dgm1-hessen/1m/<e km>_<n km>`.
  */
-export const fetchDgmHessen: TerrainFetcher = async (geo, options = {}) => {
-  const frame = terrainFrame(geo, options.cellM ?? 10);
-  const blockM = dgmBlockM(frame.cellM);
-  const utm = (p: LonLat) => lonLatToUtm(p, 32);
+/** The whole kilometres of EPSG:25832 that cover a terrain grid plus one block, [e0, e1) ×
+ * [n0, n1). */
+export function dgmChunkRange(frame: TerrainFrame, blockM: number) {
   // The grid is a Mercator rectangle; its edges are slightly curved in UTM, so walk them all.
   let minE = Infinity,
     minN = Infinity,
     maxE = -Infinity,
     maxN = -Infinity;
   const edge = (col: number, row: number) => {
-    const p = utm(frameLonLat(frame, col, row));
+    const p = lonLatToUtm(frameLonLat(frame, col, row), 32);
     minE = Math.min(minE, p.e);
     maxE = Math.max(maxE, p.e);
     minN = Math.min(minN, p.n);
@@ -89,10 +94,19 @@ export const fetchDgmHessen: TerrainFetcher = async (geo, options = {}) => {
     edge(frame.cols - 1, row);
   }
   const floorTo = (v: number, step: number) => Math.floor(v / step) * step;
-  const e0 = floorTo(minE - blockM, chunkM),
-    n0 = floorTo(minN - blockM, chunkM),
-    e1 = floorTo(maxE + blockM, chunkM) + chunkM,
-    n1 = floorTo(maxN + blockM, chunkM) + chunkM;
+  return {
+    e0: floorTo(minE - blockM, chunkM),
+    n0: floorTo(minN - blockM, chunkM),
+    e1: floorTo(maxE + blockM, chunkM) + chunkM,
+    n1: floorTo(maxN + blockM, chunkM) + chunkM,
+  };
+}
+
+export const fetchDgmHessen: TerrainFetcher = async (geo, options = {}) => {
+  const frame = terrainFrame(geo, options.cellM ?? 10);
+  const blockM = dgmBlockM(frame.cellM);
+  const utm = (p: LonLat) => lonLatToUtm(p, 32);
+  const { e0, n0, e1, n1 } = dgmChunkRange(frame, blockM);
   const mosaic = new BlockMosaic(e0, n0, e1, n1, blockM);
   const jobs: { e: number; n: number }[] = [];
   for (let n = n0; n < n1; n += chunkM)

@@ -64,15 +64,24 @@ export const gallerySamples: GallerySample[] = [
     tests: 'large industry, a weir and a lock, two water levels',
   },
   {
+    // Round 2 (2026-12-21): the round-1 box [8.105, 50.02, 8.133, 50.038] ended at the Rhine's
+    // north bank; it now reaches south over the river to the Rhineland-Palatinate bank and west
+    // to take in the Königsklinger Aue (8.107 to 8.146 E) and the Mariannenaue's east end (to
+    // 8.111 E), both mapped as islands in the river's area.
     id: 'eltville',
-    name: 'Eltville am Rhein',
-    box: [8.105, 50.02, 8.133, 50.038],
+    name: 'Eltville am Rhein and the Rhine islands',
+    box: [8.085, 50.006, 8.135, 50.038],
     anchors: [
       { osm: 'node/240048021', name: 'Eltville (town)', at: [8.11896, 50.02747] },
       { osm: 'way/31016327', name: 'Königsklinger Aue (island)', at: [8.1262, 50.0195] },
-      { osm: 'way/31016326', name: 'Mariannenaue (islet), its east tip', at: [8.0753, 50.0119] },
+      {
+        osm: 'way/31016326',
+        name: 'Mariannenaue (islet), at its centre; its east end is in the box',
+        at: [8.0753, 50.0119],
+      },
     ],
-    tests: 'vineyards on a slope, a wide river, islands',
+    tests:
+      'vineyards on a slope, a wide river, islands, the Hesse and Rhineland-Palatinate terrain',
   },
   {
     id: 'niedernhausen',

@@ -1,5 +1,7 @@
-import { readdirSync, readFileSync, existsSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
+import { createTerrain } from '../src/render3d/terrain';
+import type { City } from '../src/schema';
 import { decodeLayerTile } from '../src/tiled/layers/format';
 
 // Gallery checks (docs/decisions/2026-12-20-large-regions-plan.md, stage 2): automatic checks on
@@ -8,9 +10,12 @@ import { decodeLayerTile } from '../src/tiled/layers/format';
 //   tile's edge vertices against the same mesh's edge in the other tile (linear along its edge
 //   segments), and the edge points on one side the other does not cover. A mesh whose pieces go
 //   whole to one tile (sidewalks) shows uncovered points by design; a cut mesh should show none.
+// - budget (--area <km²>): the host's bytes by kind and per km².
+// - built twice (--twin <dir>): a second build of the same place, file for file.
+// - on the ground (--project <dir>): the layers' instanced things against the terrain under them.
 // Usage:
 //   node --experimental-transform-types --import ./bench/register.ts bench/gallery-checks.ts \
-//     <tiles dir> [--layers ground-near,street]
+//     <tiles dir> [--layers ground-near,street] [--area 4] [--twin <dir>] [--project <dir>]
 
 type EdgePoint = { along: number; y: number };
 type Edge = { segments: [EdgePoint, EdgePoint][] };
@@ -162,14 +167,136 @@ function seams(dir: string, layer: string) {
   return { layer, tiles: keys.length, byMesh };
 }
 
+/** Every file under `dir`, relative, sorted. */
+function filesUnder(dir: string, prefix = ''): string[] {
+  return readdirSync(`${dir}/${prefix}`, { withFileTypes: true })
+    .flatMap((e) =>
+      e.isDirectory() ? filesUnder(dir, `${prefix}${e.name}/`) : [`${prefix}${e.name}`],
+    )
+    .sort();
+}
+
+/** Bytes on the host by kind (3d, far, core, map, cells, each layer), and per km² of `areaKm2`. */
+function budget(dir: string, areaKm2: number) {
+  const kinds: Record<string, number> = {};
+  let total = 0;
+  for (const file of filesUnder(dir)) {
+    const bytes = statSync(`${dir}/${file}`).size;
+    const parts = file.split('/');
+    const kind = parts[0] === 'layers' ? parts[1]! : parts.length > 1 ? parts[0]! : 'core';
+    kinds[kind] = (kinds[kind] ?? 0) + bytes;
+    total += bytes;
+  }
+  console.info(
+    `budget: ${(total / 1e6).toFixed(2)} MB on ${areaKm2} km², ${(total / 1e6 / areaKm2).toFixed(2)} MB/km²`,
+  );
+  for (const [kind, bytes] of Object.entries(kinds).sort((a, b) => b[1] - a[1]))
+    console.info(`  ${kind.padEnd(16)} ${(bytes / 1e6).toFixed(2).padStart(7)} MB`);
+}
+
+/** The same build twice: every file the same bytes, the manifests the same but for their build
+ * times (`ms`). */
+function twins(dir: string, twin: string) {
+  const a = filesUnder(dir),
+    b = new Set(filesUnder(twin));
+  const differ: string[] = [],
+    missing = a.filter((f) => !b.has(f)),
+    extra = [...b].filter((f) => !a.includes(f));
+  let same = 0,
+    timesOnly = 0;
+  const withoutTimes = (path: string) =>
+    JSON.stringify(JSON.parse(readFileSync(path, 'utf8')), (k, v: unknown) =>
+      k === 'ms' ? undefined : v,
+    );
+  for (const file of a) {
+    if (!b.has(file)) continue;
+    const x = readFileSync(`${dir}/${file}`),
+      y = readFileSync(`${twin}/${file}`);
+    if (x.equals(y)) same++;
+    else if (
+      file.endsWith('.json') &&
+      withoutTimes(`${dir}/${file}`) === withoutTimes(`${twin}/${file}`)
+    )
+      timesOnly++;
+    else differ.push(file);
+  }
+  console.info(
+    `built twice: ${a.length} files, ${same} identical, ${timesOnly} manifests differing in build times only, ` +
+      `${differ.length} differing, ${missing.length} missing, ${extra.length} extra`,
+  );
+  for (const f of [...differ, ...missing, ...extra].slice(0, 20)) console.info(`  ${f}`);
+}
+
+/** Instanced things against the ground: each instance's base height (its `p.y`) against the
+ * terrain grid's bilinear height under it (`createTerrain`'s `groundAt`, the ungraded grid), per
+ * layer and set. Things on bridges, roofs and graded road beds stand off the grid by design; the
+ * share far off and the worst are what to look at. */
+function onGround(dir: string, projectDir: string) {
+  const project = JSON.parse(
+    gunzipSync(readFileSync(`${projectDir}/core.cityflows.json.gz`)).toString('utf8'),
+  ) as { city: City };
+  if (!project.city.terrain) {
+    console.info('on the ground: the place is flat');
+    return;
+  }
+  const terrain = createTerrain(project.city.terrain);
+  for (const layer of readdirSync(`${dir}/layers`)) {
+    const path = `${dir}/layers/${layer}/manifest.json`;
+    if (!existsSync(path)) continue;
+    const manifest = JSON.parse(readFileSync(path, 'utf8')) as { tiles: Record<string, unknown> };
+    const sets: Record<string, { dy: number[]; at: string[] }> = {};
+    for (const key of Object.keys(manifest.tiles)) {
+      const file = `${dir}/layers/${layer}/${key}.bin.gz`;
+      if (!existsSync(file)) continue;
+      const tile = readTile(file);
+      const { x: x0, z: z0 } = tile.origin;
+      for (const [name, set] of Object.entries(tile.instances)) {
+        const p = set.p?.array;
+        if (!p) continue;
+        const s = (sets[name] ??= { dy: [], at: [] });
+        for (let k = 0; k + 2 < p.length; k += 3) {
+          const x = x0 + p[k]!,
+            z = z0 + p[k + 2]!;
+          s.dy.push(p[k + 1]! - terrain.groundAt(x, z));
+          s.at.push(`${x.toFixed(0)},${z.toFixed(0)}`);
+        }
+      }
+    }
+    // A set's instances stand at its own height over the ground (a pole's middle, a lamp's head):
+    // its median. What stands off that by more than 1 or 3 m is off the ground (or on a bridge).
+    for (const [name, s] of Object.entries(sets)) {
+      const sorted = [...s.dy].sort((a, b) => a - b);
+      const median = sorted[sorted.length >> 1]!;
+      // Sets whose `p` is no place on the ground (rail-near's pieces) say nothing here.
+      if (Math.abs(median) > 100) continue;
+      let off1 = 0,
+        off3 = 0,
+        worst = 0;
+      s.dy.forEach((dy, k) => {
+        const off = dy - median;
+        if (Math.abs(off) > 1) off1++;
+        if (Math.abs(off) > 3) off3++;
+        if (Math.abs(off) > Math.abs(s.dy[worst]! - median)) worst = k;
+      });
+      console.info(
+        `on the ground: ${`${layer}/${name}`.padEnd(26)} ${String(s.dy.length).padStart(6)} things at ` +
+          `${median.toFixed(1)} m; ${((100 * off1) / s.dy.length).toFixed(1)}% over 1 m off that, ` +
+          `${((100 * off3) / s.dy.length).toFixed(1)}% over 3 m; worst ${(s.dy[worst]! - median).toFixed(1)} m at ${s.at[worst]}`,
+      );
+    }
+  }
+}
+
 function main() {
   const args = process.argv.slice(2);
   const dir = args[0]!.replace(/[\\/]+$/, '');
-  const at = args.indexOf('--layers');
+  const option = (name: string) => {
+    const at = args.indexOf(`--${name}`);
+    return at < 0 ? undefined : args[at + 1];
+  };
   const layers =
-    at >= 0
-      ? args[at + 1]!.split(',')
-      : readdirSync(`${dir}/layers`).filter((l) => existsSync(`${dir}/layers/${l}/manifest.json`));
+    option('layers')?.split(',') ??
+    readdirSync(`${dir}/layers`).filter((l) => existsSync(`${dir}/layers/${l}/manifest.json`));
   for (const layer of layers) {
     const r = seams(dir, layer);
     console.info(`${r.layer} (${r.tiles} tiles)`);
@@ -180,6 +307,12 @@ function main() {
           (m.worstAt ? ` (${m.worstAt})` : ''),
       );
   }
+  const area = option('area');
+  if (area) budget(dir, Number(area));
+  const twin = option('twin');
+  if (twin) twins(dir, twin.replace(/[\\/]+$/, ''));
+  const project = option('project');
+  if (project) onGround(dir, project.replace(/[\\/]+$/, ''));
 }
 
 main();

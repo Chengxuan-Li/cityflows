@@ -1,12 +1,12 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { generatePopulation, scheduleTrips } from '../src/demand';
 import { createEditor } from '../src/editor';
 import { simView } from '../src/host/sim-view';
-import { openingDetail } from '../src/network/detail';
+import { detailAround, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
 import type { Scenario } from '../src/schema';
@@ -43,8 +43,7 @@ import { batches, optionsOf, runJobs, worker, workersFor, type PoolBuilder } fro
 
 /** The place as the page opens it with `?cells&demo=camera`: the compiled city, the engine's
  * load input, and the source archive's hash. */
-export async function openAsApp(place: string) {
-  const dir = `fixtures/projects/${place}`;
+export async function openAsApp(place: string, dir = `fixtures/projects/${place}`) {
   const coreGz = readFileSync(`${dir}/core.cityflows.json.gz`);
   const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
   const opened = await openProject(gunzipSync(coreGz).toString('utf8'), {
@@ -52,8 +51,10 @@ export async function openAsApp(place: string) {
   });
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
   const source = withAirportDay(opened.project);
-  const detail = openingDetail(Object.values(source.city.nodes).map(({ pos }) => pos));
-  if (!detail) throw new Error(`${place} has no walk detail: ?cells does nothing there`);
+  const points = Object.values(source.city.nodes).map(({ pos }) => pos);
+  // A place small enough to open in full (the gallery's samples) gets the detail round its middle,
+  // which covers all of it, so its traffic runs on the cells as a region's does.
+  const detail = openingDetail(points) ?? detailAround(middleOf(points));
   const { city, validation } = compileOpened(source.city, undefined, { detail });
   if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
   const editor = createEditor(city, validation);
@@ -71,14 +72,26 @@ export async function openAsApp(place: string) {
       driver: { ...first.simParams.driver, anticipation: true },
     },
   };
-  const calibration = JSON.parse(
-    readFileSync(`${dir}/cells-calibration.json`, 'utf8'),
-  ) as CellsCalibration;
+  // A place without its own fit of g (the gallery's samples) runs on the generic curve, as the app
+  // does (`openingSwitches`).
+  const calibrationFile = `${dir}/cells-calibration.json`;
+  const calibration = existsSync(calibrationFile)
+    ? (JSON.parse(readFileSync(calibrationFile, 'utf8')) as CellsCalibration)
+    : undefined;
   const compiled = simView(editor.compiled);
   return {
     compiled: editor.compiled,
     load: { compiled, trips, scenario, population, cellsCalibration: calibration },
     sourceHash: createHash('sha256').update(coreGz).digest('hex'),
+  };
+}
+
+function middleOf(points: { x: number; y: number }[]) {
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  return {
+    x: (Math.min(...xs) + Math.max(...xs)) / 2,
+    y: (Math.min(...ys) + Math.max(...ys)) / 2,
   };
 }
 
@@ -93,8 +106,8 @@ interface CellsContext {
 }
 
 /** The place's cells as the run lays them, and its signals as the run timed them (`timing`). */
-async function cellsContext(place: string, timing: Record<string, number[]>) {
-  const { compiled, load } = await openAsApp(place);
+async function cellsContext(place: string, timing: Record<string, number[]>, dir?: string) {
+  const { compiled, load } = await openAsApp(place, dir);
   const cellParams = { ...DEFAULT_CELL_PARAMS, ...load.scenario.simParams.cells };
   return {
     compiled,
@@ -113,20 +126,22 @@ const cellBuilder: PoolBuilder<CellsContext> = {
 async function main() {
   const args = process.argv.slice(2);
   const option = optionsOf(args);
-  const place = option('place') ?? 'luebeck-region';
+  const project = option('project')?.replace(/[\\/]+$/, '');
+  const place = option('place') ?? project?.split(/[\\/]/).at(-1) ?? 'luebeck-region';
+  const dir = project ?? `fixtures/projects/${place}`;
   if (args.includes('--worker'))
     return worker(async () => {
       const timing = JSON.parse(readFileSync(option('timing')!, 'utf8')) as Record<
         string,
         number[]
       >;
-      return { ctx: await cellsContext(place, timing), info: null };
+      return { ctx: await cellsContext(place, timing, dir), info: null };
     }, [cellBuilder]);
   const untilH = Number(option('until') ?? 10);
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, load, sourceHash } = await openAsApp(place);
+  const { compiled, load, sourceHash } = await openAsApp(place, dir);
   console.info(
     `${place}: opened and compiled in ${seconds(t0)} s; ${compiled.roads.length} roads, ${load.trips.length} trips`,
   );
@@ -217,7 +232,7 @@ async function main() {
   const manifest = {
     format: TILED_FORMAT_VERSION,
     place,
-    source: { archive: `fixtures/projects/${place}/core.cityflows.json.gz`, sha256: sourceHash },
+    source: { archive: `${dir}/core.cityflows.json.gz`, sha256: sourceHash },
     tileM: map.tileM,
     origin: map.origin,
     grid: { cols: map.cols, rows: map.rows },

@@ -19,7 +19,12 @@ export interface TerrainOptions {
   /** Share of grid cells without data that may be filled from neighbours before the fetch
    * fails; each source sets its own default. */
   maxMissing?: number;
+  /** Local source files by key, for the sources that read downloaded data
+   * (src/importers/terrain-local.ts); undefined where there is no such file. */
+  files?: TerrainFiles;
 }
+/** A store of local source files: the bytes of the file under `key`, or undefined. */
+export type TerrainFiles = (key: string) => Promise<Uint8Array | undefined>;
 /** Every terrain source has this shape and fills the same `City['terrain']`. */
 export type TerrainFetcher = (
   geo: NonNullable<City['geo']>,
