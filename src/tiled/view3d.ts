@@ -433,6 +433,7 @@ export function createView3d(
         look: look.state,
         time: layerTime,
         ground,
+        setPlumes: look.setPlumes,
       }),
       manifest: null,
       squares: [],
