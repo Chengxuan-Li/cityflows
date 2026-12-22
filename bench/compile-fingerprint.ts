@@ -5,6 +5,7 @@ import { compile } from '../src/network/compile';
 import { nodeExtras } from '../src/network/junctions';
 import type { CompileResult } from '../src/network/types';
 import { openProject } from '../src/project/open';
+import { dropDanglingPortals } from './joined-place';
 import { compileParallel } from './parallel-compile';
 
 // A compiled city's fingerprint, for a deep-equal check of two compiles too large for one
@@ -70,7 +71,9 @@ const seconds = () => ((performance.now() - t0) / 1000).toFixed(1);
 const read = (f: string) => gunzipSync(readFileSync(`${dir}/${f}.gz`)).toString('utf8');
 const opened = await openProject(read('core.cityflows.json'), { tile: async (f) => read(f) });
 if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
-console.info(`open: ${seconds()} s`);
+console.info(
+  `open: ${seconds()} s; dropped ${dropDanglingPortals(opened.project.city)} dangling portals`,
+);
 const workers = option('parallel');
 const result: CompileResult = workers
   ? await compileParallel(opened.project.city, () => {}, undefined, {

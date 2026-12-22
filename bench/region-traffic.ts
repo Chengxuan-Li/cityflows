@@ -15,6 +15,7 @@ import {
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import { compile, type CompiledCity } from '../src/network';
+import { dropDanglingPortals } from './joined-place';
 import { compileParallel } from './parallel-compile';
 import { openProject } from '../src/project/open';
 import type { City, Person, Scenario, TripRequest } from '../src/schema';
@@ -397,6 +398,9 @@ async function main() {
   });
   if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
   const { city } = opened.project;
+  const portals = dropDanglingPortals(city);
+  if (portals)
+    console.info(`dropped ${portals} mapped parking portals whose connector the join dropped`);
   lap('open');
   // --parallel-compile [workers]: the lane network by cells on a pool (bench/parallel-compile.ts).
   const at = args.indexOf('--parallel-compile');
@@ -422,6 +426,7 @@ async function main() {
       throw new Error(`${errors.length} compile errors, ${other.length} not droppable`);
     for (const holder of [...Object.values(city.places), ...Object.values(city.parking ?? {})])
       holder.connectors = holder.connectors.filter((c) => !bad.has(c.id));
+    dropDanglingPortals(city);
     lap(`compile with ${errors.length} errors; dropping ${bad.size} connectors`);
     result = await compileCity();
     if (!result.ok)
