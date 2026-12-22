@@ -616,7 +616,10 @@ export function* compileWalkSteps(
   }
   {
     const { removed, added } = anchorMappedCrossings(source, city, raw, layerOf);
-    raw.splice(0, raw.length, ...raw.filter((link) => !removed.has(link)));
+    // In place without spreading: a region's links pass the call stack's argument limit.
+    let kept = 0;
+    for (const link of raw) if (!removed.has(link)) raw[kept++] = link;
+    raw.length = kept;
     for (const link of added) add(link);
   }
 

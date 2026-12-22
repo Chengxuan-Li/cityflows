@@ -328,7 +328,10 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   if (bounds.ring) {
     const pruned = new Set(prunePolygonCuts(city, roads));
     if (pruned.size) {
-      roads.splice(0, roads.length, ...roads.filter((road) => !pruned.has(road)));
+      // In place without spreading: a region's roads pass the call stack's argument limit.
+      let kept = 0;
+      for (const road of roads) if (!pruned.has(road)) roads[kept++] = road;
+      roads.length = kept;
       for (const [key, node] of nodes) if (!city.nodes[node.id]) nodes.delete(key);
       signals.splice(0, signals.length, ...signals.filter((node) => city.nodes[node.id]));
       for (const { wayId, road } of pruned) {
@@ -357,9 +360,8 @@ export function importOsm(xml: string, options: ImportOptions): ImportResult {
   mergeShortRoads(city, roads, protectedNodes);
   joinDividedFeeders(city, roads, protectedNodes);
   for (const [key, node] of nodes) if (!city.nodes[node.id]) nodes.delete(key);
-  for (const node of Object.values(city.nodes)) {
-    if (![...nodes.values()].includes(node)) nodes.set(node.id, node);
-  }
+  const known = new Set(nodes.values());
+  for (const node of Object.values(city.nodes)) if (!known.has(node)) nodes.set(node.id, node);
   incidents.clear();
   for (const node of nodes.values()) incidents.set(node.id, { incoming: [], outgoing: [] });
   for (const road of roads) {
