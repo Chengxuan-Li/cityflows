@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { createEditor } from '../src/editor';
 import { lonLatToLocal, type GeoReference } from '../src/geo/projection';
+import { placeCredits } from '../src/importers/terrain-sources';
 import { openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
@@ -157,7 +158,13 @@ export function placeInfo(city: CompiledCity, source: CityGeometry): PlaceInfo {
     const t = tileAt(grid, SHARD_ZOOM, (x0 + x1) / 2, (y0 + y1) / 2);
     density[`${t.x}/${t.y}`] = (density[`${t.x}/${t.y}`] ?? 0) + 1;
   });
-  return { box: extent(city, source), geo, density, terrain: Boolean(source.terrain) };
+  return {
+    box: extent(city, source),
+    geo,
+    density,
+    terrain: Boolean(source.terrain),
+    credits: placeCredits(source),
+  };
 }
 
 /** Tile (i, j)'s meshes, as the 3D view builds and pools it: its facades' normals smoothed. */

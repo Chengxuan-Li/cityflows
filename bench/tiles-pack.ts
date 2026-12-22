@@ -255,6 +255,7 @@ function pack(options: {
       input,
       osm: { snapshot: osmDate },
       terrain: info.terrain,
+      credits: info.credits ?? [],
       complete,
       archives,
       interfaces,
@@ -362,6 +363,10 @@ async function release(root: string, trafficDir: string | undefined) {
     builder: first.builder,
     osm: first.osm,
     terrain: files.some((f) => f.terrain),
+    // Every pack's notices, each once, in the packs' order.
+    credits: files
+      .flatMap((f) => f.credits ?? [])
+      .filter((c, i, all) => all.findIndex((d) => d.text === c.text) === i),
     levels: [...LEVEL_ZOOMS],
     layers,
     meshes: {

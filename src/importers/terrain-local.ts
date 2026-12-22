@@ -23,13 +23,19 @@ import { lonLatToUtm } from './terrain-utm';
 // WCS source resamples its chunks (block means of the 1 m cells, sampled bilinearly), on the
 // same 1 m cells, so both give the same heights from the same data.
 
+// The source texts are the notices the licences ask for, word for word (checked 2026-12-22): Hesse's
+// data are dl-de/zero-2-0 and ask for none, so its line names the provider and the licence; Rhineland-
+// Palatinate's dl-de/by-2-0 terms ask for "©GeoBasis-DE / LVermGeoRP<year of retrieval>, dl-de/by-2-0,
+// www.lvermgeo.rlp.de [Daten bearbeitet]" (retrieved 2026; resampled, so "bearbeitet"); the
+// Copernicus WorldDEM-30 licence (Article 6 b) asks for its "produced using" notice where the data
+// were adapted, as a resampled grid is.
 export const dgmLocalSources = {
-  'dgm1-hessen': 'Hessian DGM1 (HVBG, dl-de/zero-2-0, https://gds.hessen.de)',
-  'dgm1-rlp':
-    'DGM1 Rheinland-Pfalz (©GeoBasis-DE / LVermGeoRP 2026, dl-de/by-2-0, www.lvermgeo.rlp.de, data modified)',
+  'dgm1-hessen':
+    'DGM1: Hessische Verwaltung für Bodenmanagement und Geoinformation (HVBG), dl-de/zero-2-0',
+  'dgm1-rlp': '©GeoBasis-DE / LVermGeoRP2026, dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]',
 } as const;
 export const glo30Source =
-  'Copernicus DEM GLO-30 (© DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA, all rights reserved)';
+  'produced using Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under COPERNICUS by the European Union and ESA; all rights reserved';
 
 type State = keyof typeof dgmLocalSources;
 const STATES = Object.keys(dgmLocalSources) as State[];

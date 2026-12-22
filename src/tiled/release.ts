@@ -4,6 +4,12 @@ import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } f
 import { COARSE_LAYER } from './coarse';
 import { openArchive, type Archive } from './pmtiles';
 
+/** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
+export interface Credit {
+  text: string;
+  url: string;
+}
+
 /**
  * Large regions, Stage 1 (docs/decisions/2026-12-20-large-regions-plan.md, "Shipping"): where the
  * tiled page reads its files. A tile host holds either a place's folder as the tiled test built it
@@ -42,6 +48,8 @@ export interface PackFile {
   input: string;
   osm: { snapshot: string | null };
   terrain: boolean;
+  /** The notices its data ask for (OSM, each terrain model), shown together on the page. */
+  credits?: Credit[];
   /** False when a tile was not built (a later build fills it in). */
   complete: boolean;
   archives: Record<
@@ -72,6 +80,8 @@ export interface ReleaseFile {
   builder: string;
   osm: { snapshot: string | null };
   terrain: boolean;
+  /** Every pack's notices, each once. */
+  credits?: Credit[];
   levels: number[];
   layers: Record<string, { grid: GridKind; zoom: number; level: number }>;
   /** What the 3D tiles' manifest names (as bench/tiles-build-3d.ts writes it). */
@@ -115,6 +125,8 @@ export interface TileSource {
   coarseTile(z: number, x: number, y: number): Promise<Uint8Array>;
   /** Tells `listener` whenever the manifests gained tiles. */
   onChange(listener: () => void): void;
+  /** The notices the data ask for: a release's, or the place folder's traffic manifest's. */
+  credits(): Promise<Credit[]>;
   /** Whether the manifests fill in as packs open (a release). */
   readonly lazy: boolean;
   /** A release's global grid in its frame (none for a place's folder). */
@@ -161,6 +173,10 @@ function folderSource(base: string): TileSource {
     coarseKeys: () => new Set<string>(),
     coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
     onChange() {},
+    async credits() {
+      const r = await fetch(new URL('manifest.json', base));
+      return r.ok ? (((await r.json()) as { credits?: Credit[] }).credits ?? []) : [];
+    },
     lazy: false,
     grid: null,
     stats: () => ({ packs: 0, open: 0, opening: 0, archives: 0, error: null }),
@@ -402,6 +418,14 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     },
     onChange(listener) {
       listeners.push(listener);
+    },
+    async credits() {
+      if (release.credits?.length) return release.credits;
+      if (!release.join.traffic) return [];
+      const manifest = (await (await fetchOk(trafficUrl('manifest.json'))).json()) as {
+        credits?: Credit[];
+      };
+      return manifest.credits ?? [];
     },
     lazy: true,
     grid,

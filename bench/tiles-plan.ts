@@ -1,4 +1,5 @@
 import type { GeoReference } from '../src/geo/projection';
+import type { Credit } from '../src/importers/terrain-sources';
 import { TILE_M } from '../src/render/focus';
 import {
   globalGrid,
@@ -26,6 +27,8 @@ export interface PlaceInfo {
   /** Its things (roads, nodes, context features) by the z10 tile of their middle, `x/y`. */
   density: Record<string, number>;
   terrain: boolean;
+  /** The notices its data ask for (OSM, each terrain model); absent in infos cached before them. */
+  credits?: Credit[];
 }
 
 /** A z10 shard with more things than this splits into its four z11 children (`--split-over`).

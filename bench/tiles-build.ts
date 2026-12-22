@@ -8,6 +8,7 @@ import { createEditor } from '../src/editor';
 import { simView } from '../src/host/sim-view';
 import { detailAround, openingDetail } from '../src/network/detail';
 import { compileOpened } from '../src/project/fit-connectors';
+import { placeCredits } from '../src/importers/terrain-sources';
 import { openProject } from '../src/project/open';
 import type { Scenario } from '../src/schema';
 import { cellLayout, DEFAULT_CELL_PARAMS, type CellsCalibration } from '../src/sim/cells';
@@ -87,6 +88,7 @@ export async function openAsApp(place: string, dir = `fixtures/projects/${place}
     load: { compiled, trips, scenario, population, cellsCalibration: calibration },
     sourceHash: createHash('sha256').update(coreGz).digest('hex'),
     geo: source.city.geo,
+    credits: placeCredits(source.city),
   };
 }
 
@@ -145,7 +147,7 @@ async function main() {
   const outDir = `${option('out') ?? 'dist-tiles'}/${place}`;
   const t0 = performance.now();
   const seconds = (from: number) => ((performance.now() - from) / 1000).toFixed(1);
-  const { compiled, load, sourceHash, geo } = await openAsApp(place, dir);
+  const { compiled, load, sourceHash, geo, credits } = await openAsApp(place, dir);
   console.info(
     `${place}: opened and compiled in ${seconds(t0)} s; ${compiled.roads.length} roads, ${load.trips.length} trips`,
   );
@@ -241,6 +243,8 @@ async function main() {
     format: TILED_FORMAT_VERSION,
     place,
     source: { archive: `${dir}/core.cityflows.json.gz`, sha256: sourceHash },
+    // The notices the page shows together (OSM and each terrain model used).
+    credits,
     tileM: map.tileM,
     origin: map.origin,
     grid: { cols: map.cols, rows: map.rows },

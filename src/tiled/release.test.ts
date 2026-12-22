@@ -143,7 +143,10 @@ function release() {
   };
   files.set('releases/r1.json', json(rel));
   files.set('current.json', json({ release: 'releases/r1.json' }));
-  files.set('traffic/abc/manifest.json', json({ place: 'test' }));
+  files.set(
+    'traffic/abc/manifest.json',
+    json({ place: 'test', credits: [{ text: 'from the traffic', url: '' }] }),
+  );
   files.set('traffic/abc/core.bin.gz', gzip(json({ core: 1 })));
   return { files, tiles, shards, corner };
 }
@@ -155,8 +158,13 @@ describe('tiled region: a release', () => {
     const source = await openSource(BASE);
     expect(source.lazy).toBe(true);
     // The traffic from the join's folder.
-    expect(await source.json('manifest.json')).toEqual({ place: 'test' });
+    expect(await source.json('manifest.json')).toEqual({
+      place: 'test',
+      credits: [{ text: 'from the traffic', url: '' }],
+    });
     expect(await source.bytes('core.bin.gz')).toEqual(files.get('traffic/abc/core.bin.gz'));
+    // The notices: the release's own, else its traffic manifest's.
+    expect(await source.credits()).toEqual([{ text: 'from the traffic', url: '' }]);
     // The manifests are there at once, empty until a pack opens.
     const m = (await source.json<{ near: Record<string, unknown>; tileM: number }>(
       '3d-manifest.json',
@@ -202,5 +210,7 @@ describe('tiled region: a release', () => {
     expect(await source.json('3d-manifest.json')).toEqual({ near: { '1_2': {} } });
     expect(await source.bytes('3d/1_2.bin.gz')).toEqual(files.get('3d/1_2.bin.gz'));
     expect(await source.json('layers/water/manifest.json')).toBeNull();
+    // No traffic manifest: no notices to show (the page shows none rather than failing).
+    expect(await source.credits()).toEqual([]);
   });
 });
