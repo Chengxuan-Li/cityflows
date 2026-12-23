@@ -2,12 +2,12 @@ import type { CompiledCity } from '../network';
 import { createGraphCache } from '../routing/graph';
 import { vehicleClasses, type VehicleClass } from '../schema';
 import { parkingConnectorPermitted } from '../network/parking';
-import { zoneThresholds } from '../network/parking-egress';
+import { zoneThresholds, type LaneStations } from '../network/parking-egress';
 import { roadBasis } from '../network/road-basis';
 
 const graphFor = createGraphCache();
 const cache = new WeakMap<CompiledCity, Map<string, ReturnType<typeof derive>>>();
-const reachability = new WeakMap<CompiledCity, Map<string, Float64Array>>();
+const reachability = new WeakMap<CompiledCity, Map<string, LaneStations>>();
 
 /** Derived once per compile/class: reach the circulation core legal from the origin's access zone.
  * TASK-523: by the road basis, kept when the walk detail moves. */
@@ -59,7 +59,7 @@ function derive(
         vehicleClass,
         delivery ? 'delivery' : 'private',
         'out',
-      ) && latest(road.zone[kind]!)[c.lane]! + 1e-9 >= c.positionM,
+      ) && latest(road.zone[kind]!).at(c.lane) + 1e-9 >= c.positionM,
     );
   });
   const facilities = Uint8Array.from(city.parking, (f) =>
