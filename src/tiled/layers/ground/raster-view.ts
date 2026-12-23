@@ -21,7 +21,13 @@ import {
 import { groundMaterial, residentialSurface } from '../../../render3d/context';
 import { skipWater } from '../../../render3d/water';
 import type { LayerTile, LayerViewContext, LayerViewModule } from '../types';
-import { CLASS_STRIDE, GROUND_RASTER, unpredictHeights, type RasterExtra } from './raster-format';
+import {
+  CLASS_STRIDE,
+  GROUND_RASTER,
+  RASTER_VERSION,
+  unpredictHeights,
+  type RasterExtra,
+} from './raster-format';
 import { earthworksLook, meshOf } from './view';
 
 /**
@@ -180,6 +186,13 @@ uniform vec3 cfrGreen;
 uint cfrClassAt(ivec2 p) {
   return texelFetch(cfrClasses, clamp(p, ivec2(0), ivec2(int(cfrN) - 1)), 0).r;
 }
+#ifdef CFR_BANDS
+uniform highp usampler2D cfrBands;
+uniform float cfrBandN;
+uint cfrBandAt(ivec2 p) {
+  return texelFetch(cfrBands, clamp(p, ivec2(0), ivec2(int(cfrBandN) - 1)), 0).r;
+}
+#endif
 vec3 cfrColour(uint c, float bank) {
   vec4 t0 = texelFetch(cfrTable, ivec2(0, int(c)), 0), t1 = texelFetch(cfrTable, ivec2(1, int(c)), 0);
   return mix(t0.rgb, cfrGreen, t1.y * bank);
@@ -193,10 +206,34 @@ vec3 cfrColour(uint c, float bank) {
 vec2 cfrQ = vRasterPx - 0.5;
 ivec2 cfrI = ivec2(floor(cfrQ));
 vec2 cfrF = cfrQ - floor(cfrQ);
-uint cfrC[4] = uint[4](cfrClassAt(cfrI), cfrClassAt(cfrI + ivec2(1, 0)), cfrClassAt(cfrI + ivec2(0, 1)), cfrClassAt(cfrI + ivec2(1, 1)));
+uint cfrR[4] = uint[4](cfrClassAt(cfrI), cfrClassAt(cfrI + ivec2(1, 0)), cfrClassAt(cfrI + ivec2(0, 1)), cfrClassAt(cfrI + ivec2(1, 1)));
+#ifdef CFR_EDGES
+// Each pixel's class (low 12 bits) and its middle's distance to the nearest edge (high 4).
+uint cfrC[4] = uint[4](cfrR[0] & 4095u, cfrR[1] & 4095u, cfrR[2] & 4095u, cfrR[3] & 4095u);
+#else
+uint cfrC[4] = cfrR;
+#endif
 float cfrW[4] = float[4]((1.0 - cfrF.x) * (1.0 - cfrF.y), cfrF.x * (1.0 - cfrF.y), (1.0 - cfrF.x) * cfrF.y, cfrF.x * cfrF.y);
 // Mostly the four pixels are one class: nothing to weigh or blend.
 bool cfrSame = cfrC[0] == cfrC[1] && cfrC[0] == cfrC[2] && cfrC[0] == cfrC[3];
+uint cfrClass = cfrC[0];
+#ifdef CFR_EDGES
+// The class whose distances, signed by class (+ its own pixels, - the others) and weighed as the
+// four pixels round the point, sum the largest: the edge where they cross zero, straight where the
+// area's edge is straight (raster.ts edgeDistances), not stepped or scalloped along the pixels.
+if (!cfrSame) {
+  float cfrD[4] = float[4](float(cfrR[0] >> 12u), float(cfrR[1] >> 12u), float(cfrR[2] >> 12u), float(cfrR[3] >> 12u));
+  float cfrBest = -1e9;
+  for (int k = 0; k < 4; k++) {
+    float s = 0.0;
+    for (int m = 0; m < 4; m++) s += cfrC[m] == cfrC[k] ? cfrW[m] * cfrD[m] : -cfrW[m] * cfrD[m];
+    if (s > cfrBest) { cfrBest = s; cfrClass = cfrC[k]; }
+  }
+}
+#ifdef CFR_HOLES
+if (cfrClass == 0u) discard;
+#endif
+#else
 #ifdef CFR_HOLES
 // A tile with holes (water, the rail's cuttings, past the place's ground) drops them.
 float cfrHole = 0.0;
@@ -207,7 +244,6 @@ if (cfrHole > 0.5) discard;
 // summed by class): an edge runs smooth between the pixels' middles, not along their stepped
 // outline. Close up, where both sides have some raggedness (raster.ts \`RAGGED_M\`: the land
 // cover's soft edges), the class a little off the point by a noise, as the soft bands are ragged.
-uint cfrClass = cfrC[0];
 if (!cfrSame) {
   float cfrBest = -1.0;
   for (int k = 0; k < 4; k++) {
@@ -225,6 +261,36 @@ if (cfrSoft > 0.0) {
   uint ragged = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 1.4 + n2 * 0.6) * cfrSoft)));
   if (ragged != 0u && texelFetch(cfrTable, ivec2(1, int(ragged)), 0).z > 0.0) cfrClass = ragged;
 }
+#endif
+#ifdef CFR_BANDS
+// A soft band over this class (the land cover's 6 to 8 m fades, raster.ts bandRaster): the
+// upper area whose band texels round the point weigh the most, and its coverEdge there (its
+// texels' own, 2 where it has none), faded as the mesh's band (land-cover.ts cfCoverFade).
+float cfrBandA = 0.0;
+uint cfrUpper = 0u;
+if (texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z > 0.0) {
+  vec2 bq = vRasterPx * 0.5 - 0.5;
+  ivec2 bi = ivec2(floor(bq));
+  vec2 bf = bq - floor(bq);
+  uint b[4] = uint[4](cfrBandAt(bi), cfrBandAt(bi + ivec2(1, 0)), cfrBandAt(bi + ivec2(0, 1)), cfrBandAt(bi + ivec2(1, 1)));
+  if ((b[0] | b[1] | b[2] | b[3]) != 0u) {
+    float bw[4] = float[4]((1.0 - bf.x) * (1.0 - bf.y), bf.x * (1.0 - bf.y), (1.0 - bf.x) * bf.y, bf.x * bf.y);
+    float most = 0.0;
+    for (int k = 0; k < 4; k++) {
+      uint o = b[k] & 4095u;
+      if (o == 0u || o == cfrClass) continue;
+      float w = 0.0;
+      for (int m = 0; m < 4; m++) w += (b[m] & 4095u) == o ? bw[m] : 0.0;
+      if (w > most) { most = w; cfrUpper = o; }
+    }
+    if (cfrUpper != 0u) {
+      float e = 0.0;
+      for (int m = 0; m < 4; m++) e += bw[m] * ((b[m] & 4095u) == cfrUpper ? 1.0 + float(b[m] >> 12u) / 15.0 : 2.0);
+      cfrBandA = e < 2.0 ? cfCoverFade(e, vGroundXZ) : 0.0;
+    }
+  }
+}
+#endif
 vec4 cfrT0 = texelFetch(cfrTable, ivec2(0, int(cfrClass)), 0), cfrT1 = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0);
 vSurfaceIndex = cfrT0.a;
 vCoverAxis = cfrT1.x;
@@ -240,7 +306,44 @@ if (!cfrSame && cfrFw > 0.4) {
 diffuseColor.rgb = cfrColor;
 ${FRAGMENT_GROUND}`,
   );
+  // The ground material's colour (its `map_fragment`: land cover, grass, grain), run first for the
+  // band's area over this one, which then blends over this one's as the mesh's band does.
+  const fs = shader.fragmentShader;
+  const start = fs.lastIndexOf(FRAGMENT_GROUND),
+    end = fs.indexOf(COLOR_FRAGMENT, start);
+  if (start < 0 || end < 0) throw new Error("ground-raster: the ground's colour code not found");
+  const block = fs.slice(start, end);
+  shader.fragmentShader =
+    fs.slice(0, start) +
+    `#ifdef CFR_BANDS
+// The band's area: its colour as drawn, surface and axis (a drawn style reads them too:
+// style-looks.ts rasterBandBase).
+vec3 cfrUpperRgb = vec3(0.0);
+float cfrUpperS = texelFetch(cfrTable, ivec2(0, int(cfrUpper)), 0).a,
+  cfrUpperA = texelFetch(cfrTable, ivec2(1, int(cfrUpper)), 0).x;
+if (cfrBandA > 0.0) {
+  vec4 cfrKeep = diffuseColor;
+  float cfrKeepS = vSurfaceIndex, cfrKeepA = vCoverAxis;
+  diffuseColor.rgb = cfrColour(cfrUpper, cfrBank);
+  vSurfaceIndex = cfrUpperS;
+  vCoverAxis = cfrUpperA;
+  {
+${block}
+  }
+  cfrUpperRgb = diffuseColor.rgb;
+  diffuseColor = cfrKeep;
+  vSurfaceIndex = cfrKeepS;
+  vCoverAxis = cfrKeepA;
 }
+#endif
+${block}
+#ifdef CFR_BANDS
+diffuseColor.rgb = mix(diffuseColor.rgb, cfrUpperRgb, cfrBandA);
+#endif
+` +
+    fs.slice(end);
+}
+const COLOR_FRAGMENT = '#include <color_fragment>';
 
 /** A tile's textures and the uniforms that read them. */
 function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
@@ -250,15 +353,30 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
   const heightsTexture = new DataTexture(metres, heights.cols, heights.rows, RedFormat, FloatType);
   heightsTexture.internalFormat = 'R32F';
   const c = tile.instances.classes!.c!.array;
-  const wide = c instanceof Uint16Array;
+  const d = tile.instances.classes!.d?.array;
+  // Version 2: each pixel's class and edge distance in one texel (`CFR_EDGES`).
+  const edges = !!d && (extra.version ?? 1) >= 2;
+  const wide = edges || c instanceof Uint16Array;
+  let texels: Uint8Array | Uint16Array = c as Uint8Array | Uint16Array;
+  if (edges) {
+    const packed = new Uint16Array(n * n);
+    for (let i = 0; i < packed.length; i++) packed[i] = c[i]! | (d[i]! << 12);
+    texels = packed;
+  }
   const classes = new DataTexture(
-    c,
+    texels,
     n,
     n,
     RedIntegerFormat,
     wide ? UnsignedShortType : UnsignedByteType,
   );
   classes.internalFormat = wide ? 'R16UI' : 'R8UI';
+  const b = edges ? tile.instances.bands?.b?.array : undefined;
+  const bandN = extra.bandN ?? 0;
+  const bands = b
+    ? new DataTexture(b, bandN, bandN, RedIntegerFormat, UnsignedShortType)
+    : undefined;
+  if (bands) bands.internalFormat = 'R16UI';
   const count = table.length / CLASS_STRIDE;
   // Two texels a class (0, the holes', unread): its colour and surface; its axis, bank and
   // raggedness.
@@ -280,11 +398,17 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
     );
   }
   const tableTexture = new DataTexture(rows, 2, count + 1, RGBAFormat, FloatType);
-  for (const t of [heightsTexture, classes, tableTexture]) {
+  const textures = [heightsTexture, classes, tableTexture, ...(bands ? [bands] : [])];
+  for (const t of textures) {
     t.magFilter = t.minFilter = NearestFilter;
     t.generateMipmaps = false;
     t.unpackAlignment = 1;
     t.needsUpdate = true;
+    // Its pixels let go once on the GPU (as the meshes' arrays: view.ts `meshOf`).
+    t.userData.bytes = (t.image.data as unknown as { byteLength: number }).byteLength;
+    t.onUpdate = () => {
+      t.image = { data: null, width: t.image.width, height: t.image.height } as never;
+    };
   }
   const square = { x: tile.origin.x, z: tile.origin.z };
   const size = tile.tileM!;
@@ -307,11 +431,25 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
       cfrTable: { value: tableTexture },
       cfrN: { value: n },
       cfrGreen: { value: green },
+      cfrBands: { value: bands ?? null },
+      cfrBandN: { value: bandN },
     },
-    textures: [heightsTexture, classes, tableTexture],
+    textures,
+    edges,
+    bands: !!bands,
     low,
     high,
   };
+}
+
+/** A tile of a later format than this page reads: not drawn (its earthworks are), said once. */
+let refusedOnce = false;
+function refused(version: number) {
+  if (refusedOnce) return;
+  refusedOnce = true;
+  console.warn(
+    `ground-raster: tiles of format ${version} are newer than this page reads (${RASTER_VERSION}); not drawn`,
+  );
 }
 
 function rasterView(): LayerViewModule {
@@ -341,7 +479,18 @@ function rasterView(): LayerViewModule {
         const extra = tile.extra as RasterExtra | undefined;
         if (!extra?.heights) return out;
         const { heights } = extra;
-        const { uniforms, textures, low, high } = tileUniforms(extra, tile, green);
+        if ((extra.version ?? 1) > RASTER_VERSION) {
+          refused(extra.version!);
+          return out;
+        }
+        const {
+          uniforms,
+          textures,
+          low,
+          high,
+          edges,
+          bands: hasBands,
+        } = tileUniforms(extra, tile, green);
         // The `ground` layer's terrain material (view.ts): far green, opaque, one pass.
         const material = groundMaterial(true) as MeshLambertMaterial;
         material.vertexColors = false;
@@ -357,8 +506,13 @@ function rasterView(): LayerViewModule {
         };
         // A tile with no hole draws without `discard`, which would cost it the early depth test.
         const holes = tile.instances.classes!.c!.array.indexOf(0) >= 0;
-        if (holes) material.defines = { ...material.defines, CFR_HOLES: '' };
-        material.customProgramCacheKey = () => `${GROUND_RASTER}${holes ? '-holes' : ''}`;
+        const defines: Record<string, string> = {};
+        if (holes) defines.CFR_HOLES = '';
+        if (edges) defines.CFR_EDGES = '';
+        if (hasBands) defines.CFR_BANDS = '';
+        material.defines = { ...material.defines, ...defines };
+        const key = `${GROUND_RASTER}${Object.keys(defines).join('-')}`;
+        material.customProgramCacheKey = () => key;
         // One mesh a step, the one for the camera's distance shown (`frame`).
         const group = new Group();
         group.name = 'ground-raster';
@@ -382,7 +536,7 @@ function rasterView(): LayerViewModule {
         }
         group.userData.styleRole = 'surroundings';
         group.userData.gpuBytes = textures.reduce(
-          (sum, t) => sum + (t.image.data as ArrayLike<number> & { byteLength: number }).byteLength,
+          (sum, t) => sum + (t.userData.bytes as number),
           0,
         );
         const tileBox = {

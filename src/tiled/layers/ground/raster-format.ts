@@ -17,7 +17,23 @@
  *   carry, 0 to 255 of the linear value), `surfaceIndex` and `coverAxis` (context.ts), and how
  *   ragged its edges are drawn, metres (raster.ts `RAGGED_M`), in order;
  * - mesh `earthworks`: the rail's earthwork slopes, as the `ground` layer carries them.
+ *
+ * Version 2 (`extra.version`; none is version 1) adds, so that the edges are drawn where they lie
+ * and not along the pixels:
+ * - `classes.d` (Uint8, one a pixel): the distance from the pixel's middle to the nearest edge
+ *   of an area, a hole or the ground's bounds there, in 15ths of `extra.edgePx` pixels (the most
+ *   kept); the view finds an edge between pixels of two classes where these distances, signed by
+ *   class, cross zero (raster.ts `edgeDistances`);
+ * - `bands.b` (instance set, Uint16; only where there are any): the land cover's soft bands, as
+ *   the `ground` layer's mesh blends them, every second pixel (`extra.bandN` a side): the class
+ *   of the area whose band lies there (low 12 bits; 0 none) and the `coverEdge` across it, 1 to 2
+ *   in 15ths (high 4 bits) (raster.ts `bandRaster`).
+ * A page that knows only version 1 draws a version 2 tile as before (it reads neither); this
+ * page draws a version 1 tile as before, and none of a later version.
  */
+
+/** The format's version this builds and the view reads (`RasterExtra.version`). */
+export const RASTER_VERSION = 2;
 
 export const GROUND_RASTER = 'ground-raster';
 
@@ -37,6 +53,12 @@ export interface RasterExtra {
   /** Pixels a side of the class raster over the tile's square. */
   n: number;
   table: number[];
+  /** Version 2 on: the format's version (none: 1). */
+  version?: number;
+  /** Version 2 on: the edges' distances' range, pixels (`classes.d` 15 is this or more). */
+  edgePx?: number;
+  /** Version 2 on, where the tile has soft bands: texels a side of `bands.b`. */
+  bandN?: number;
 }
 
 /** `h` (cols by rows, row by row) as the residuals from the plane of its left, upper and

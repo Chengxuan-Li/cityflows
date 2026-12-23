@@ -2,7 +2,8 @@ import { Color, type BufferGeometry } from 'three';
 import { lonLatToLocal } from '../../../geo/projection';
 import type { Vec2 } from '../../../geo/vec2';
 import { residentialSurface, terrainGroundAreas } from '../../../render3d/context';
-import { edgeSide, type EdgeSide } from '../../../render3d/cover-edges';
+import { edgeSide, terrainBands, type EdgeSide } from '../../../render3d/cover-edges';
+import type { ContextFeature } from '../../../schema';
 import type { LayerBuilder, LayerTileContent } from '../types';
 import {
   earthworksTile,
@@ -12,7 +13,7 @@ import {
   terrainGroundBounds,
   type GroundContext,
 } from './build';
-import { GROUND_RASTER, predictHeights, type RasterExtra } from './raster-format';
+import { GROUND_RASTER, predictHeights, RASTER_VERSION, type RasterExtra } from './raster-format';
 
 /**
  * Tiled region: the `ground-raster` layer's builder (raster-format.ts says what a tile holds). The
@@ -21,10 +22,12 @@ import { GROUND_RASTER, predictHeights, type RasterExtra } from './raster-format
  * order at each pixel's middle, the topmost winning as it does in `buildTerrainGround`; the open
  * ground between them is the palette's background (residential's surface, as there). The holes the
  * terrain's mesh has for water and the rail's cuttings (`openedTerrain`'s patches), the outside of
- * a polygon import's boundary and of the terrain ground's box are class 0. Not drawn: the land
- * cover's soft bands (cover-edges.ts; the view roughens the edges instead), the excavation banks
- * round the buildings and their level floors (the buildings stand on the terrain itself), and a
- * steep slope's wooded tint, which the view makes from its normal (each class's `bank`).
+ * a polygon import's boundary and of the terrain ground's box are class 0. With them (format 2)
+ * each pixel's distance to the nearest edge (`edgeDistances`, so the view draws the edges where
+ * they lie) and the land cover's soft bands (`bandRaster`, from cover-edges.ts `terrainBands`, as
+ * the mesh blends them). Not drawn: the excavation banks round the buildings and their level
+ * floors (the buildings stand on the terrain itself, which they hide), and a steep slope's wooded
+ * tint, which the view makes from its normal (each class's `bank`).
  */
 
 /** The class raster's pixel, metres (the tile's side is split into whole pixels near it). At 2 m
@@ -32,7 +35,8 @@ import { GROUND_RASTER, predictHeights, type RasterExtra } from './raster-format
  * (2026-12-22, a Taunus unit: 2.3 against 3.7 MB with the heights). */
 export const RASTER_PIXEL_M = 1;
 
-/** How ragged a class's edge is drawn, metres either way (the view's noise moves the edge by up
+/** How ragged a class's edge is drawn in a format 1 tile, metres either way (the view's noise
+ * moves the edge by up
  * to this where both sides have some): about half the land cover band its kind takes against its
  * neighbours (cover-edges.ts `edgeBand`: 8 m between fields and meadows, 6 m at a wood's edge, 3 m
  * between bare grounds); built land, paving and water none, so they meet everything crisply; a
@@ -111,7 +115,12 @@ export function groundClasses(
   minY: number,
   sizeM: number,
   n: number,
-): { classes: Uint8Array | Uint16Array; table: number[] } | null {
+): {
+  classes: Uint8Array | Uint16Array;
+  table: number[];
+  edges: Uint8Array;
+  bands: Uint16Array | null;
+} | null {
   const px = sizeM / n;
   const maxX = minX + sizeM,
     maxY = minY + sizeM;
@@ -141,20 +150,30 @@ export function groundClasses(
     }
     return id;
   };
-  const paint = (rings: readonly (readonly Vec2[])[], id: number) =>
-    scanRings(rings, minX, minY, px, n, (row, first, last) =>
-      raster.fill(id, row * n + first, row * n + last + 1),
-    );
+  // Each pixel's area, by its place in the draw order (-1: the open ground; `HOLE`: a hole).
+  const level = new Int32Array(n * n).fill(-1);
+  /** Every ring painted, with the level of its area, for the edges' distances. */
+  const outlines: { rings: readonly (readonly Vec2[])[]; level: number }[] = [];
+  const paint = (rings: readonly (readonly Vec2[])[], id: number, at: number) => {
+    outlines.push({ rings, level: at });
+    scanRings(rings, minX, minY, px, n, (row, first, last) => {
+      raster.fill(id, row * n + first, row * n + last + 1);
+      level.fill(at, row * n + first, row * n + last + 1);
+    });
+  };
   // The open ground between the areas (`buildTerrainGround`'s last `emit`).
   raster.fill(classOf(new Color(ctx.palette.background), residentialSurface, 0, 'open'));
   const box = { minX, minY, maxX, maxY };
-  for (const area of terrainGroundAreas(groundFeaturesNear(ctx, box), ctx.palette))
-    paint(area.rings, classOf(area.color, area.surface, area.axis, edgeSide(area.feature)));
+  const areas = terrainGroundAreas(groundFeaturesNear(ctx, box), ctx.palette);
+  const classes = areas.map((area) =>
+    classOf(area.color, area.surface, area.axis, edgeSide(area.feature)),
+  );
+  areas.forEach((area, i) => paint(area.rings, classes[i]!, i));
   // The terrain's holes: water and the rail's cuttings.
   const terrain = openedTerrain(ctx);
   for (const id of terrain.patchAreas?.near(minX, minY, maxX, maxY) ?? []) {
     const patch = terrain.patches[id]!;
-    if (patch.water || patch.open) paint(patch.rings, 0);
+    if (patch.water || patch.open) paint(patch.rings, 0, HOLE);
   }
   // Past the terrain ground's box, and outside a polygon import's boundary.
   const whole = terrainGroundBounds(ctx);
@@ -167,10 +186,12 @@ export function groundClasses(
     { x: whole.maxX, y: whole.maxY },
     { x: whole.minX, y: whole.maxY },
   ];
-  for (const rings of ring ? [[rect], [ring]] : [[rect]])
+  for (const rings of ring ? [[rect], [ring]] : [[rect]]) {
+    outlines.push({ rings, level: HOLE });
     scanRings(rings, minX, minY, px, n, (row, first, last) => {
       for (let i = row * n + first; i <= row * n + last; i++) inside[i]!++;
     });
+  }
   const needed = ring ? 2 : 1;
   let any = false;
   for (let i = 0; i < raster.length; i++) {
@@ -178,7 +199,181 @@ export function groundClasses(
     else if (raster[i]) any = true;
   }
   if (!any) return null;
-  return { classes: ids.size < 256 ? Uint8Array.from(raster) : raster, table };
+  return {
+    classes: ids.size < 256 ? Uint8Array.from(raster) : raster,
+    table,
+    edges: edgeDistances(outlines, level, raster, minX, minY, px, n),
+    bands: bandRaster(areas, classes, level, minX, minY, px, n),
+  };
+}
+
+/** A hole's level (`groundClasses`): above every area. */
+const HOLE = 1 << 30;
+
+/** How far from an edge a pixel's distance is kept, pixels (`EDGE_STEPS` steps from 0). */
+export const EDGE_PX = 1.5;
+export const EDGE_STEPS = 15;
+
+/** Each pixel's distance from its middle to the nearest edge of the rings painted over it or
+ * under it (an area's edge under an area drawn later is hidden, so not taken), in `EDGE_STEPS`
+ * steps of `EDGE_PX` (the most). The view takes the edge between two pixels of two classes where
+ * their distances, signed by class, cross zero: a straight edge drawn straight between pixels. */
+export function edgeDistances(
+  outlines: readonly { rings: readonly (readonly Vec2[])[]; level: number }[],
+  level: Int32Array,
+  classes: ArrayLike<number>,
+  minX: number,
+  minY: number,
+  px: number,
+  n: number,
+): Uint8Array {
+  const far = EDGE_PX;
+  const d = new Float32Array(n * n).fill(far);
+  for (const { rings, level: at } of outlines)
+    for (const ring of rings)
+      for (let k = 0; k < ring.length; k++) {
+        const a = ring[k]!,
+          b = ring[(k + 1) % ring.length]!;
+        // In pixels, from the first pixel's middle.
+        const ax = (a.x - minX) / px - 0.5,
+          ay = (a.y - minY) / px - 0.5,
+          bx = (b.x - minX) / px - 0.5,
+          by = (b.y - minY) / px - 0.5;
+        const i0 = Math.max(0, Math.ceil(Math.min(ax, bx) - far)),
+          i1 = Math.min(n - 1, Math.floor(Math.max(ax, bx) + far)),
+          j0 = Math.max(0, Math.ceil(Math.min(ay, by) - far)),
+          j1 = Math.min(n - 1, Math.floor(Math.max(ay, by) + far));
+        if (i0 > i1 || j0 > j1) continue;
+        const dx = bx - ax,
+          dy = by - ay;
+        const len2 = dx * dx + dy * dy;
+        for (let j = j0; j <= j1; j++)
+          for (let i = i0; i <= i1; i++) {
+            const p = j * n + i;
+            if (level[p]! > at) continue;
+            let t = len2 > 0 ? ((i - ax) * dx + (j - ay) * dy) / len2 : 0;
+            t = t < 0 ? 0 : t > 1 ? 1 : t;
+            const ex = ax + t * dx - i,
+              ey = ay + t * dy - j;
+            const e = Math.sqrt(ex * ex + ey * ey);
+            if (e < d[p]!) d[p] = e;
+          }
+      }
+  const out = new Uint8Array(n * n);
+  // Read only where the four pixels round a point are not of one class: a pixel whose eight
+  // neighbours are all of its class keeps none (the most), which costs the tile next to nothing.
+  for (let j = 0; j < n; j++)
+    for (let i = 0; i < n; i++) {
+      const p = j * n + i,
+        c = classes[p]!;
+      let alone = true;
+      for (let b = Math.max(0, j - 1); b <= Math.min(n - 1, j + 1) && alone; b++)
+        for (let a = Math.max(0, i - 1); a <= Math.min(n - 1, i + 1); a++)
+          if (classes[b * n + a] !== c) {
+            alone = false;
+            break;
+          }
+      out[p] = alone ? EDGE_STEPS : Math.round((d[p]! / far) * EDGE_STEPS);
+    }
+  return out;
+}
+
+/** The land cover's soft bands (cover-edges.ts `terrainBands`, as the `ground` layer's mesh
+ * blends them) at every second pixel: each texel (2 by 2 pixels, `n` / 2 rounded up a side) the
+ * class of the area whose band covers its middle, the topmost over the area there (0: none), and
+ * where it lies across the band (`coverEdge` 1 to 2, in `BAND_STEPS` steps), the class's own
+ * texels next to its band at 1, so the view's blend runs from the area's edge. Bands narrower than
+ * `BAND_LEAST_M` (an allotment's tracks) and mown edges are left to the classes' edges. */
+export const BAND_STEPS = 15;
+const BAND_LEAST_M = 2;
+export function bandRaster(
+  areas: readonly { feature: ContextFeature }[],
+  classes: readonly number[],
+  level: Int32Array,
+  minX: number,
+  minY: number,
+  px: number,
+  n: number,
+): Uint16Array | null {
+  const bands = terrainBands(areas.map((area) => area.feature));
+  if (!bands.any) return null;
+  const m = Math.ceil(n / 2),
+    tx = 2 * px;
+  const owner = new Int32Array(m * m).fill(-1);
+  const edge = new Float32Array(m * m);
+  // The level under a texel's middle (a corner of four pixels: the one up and left of it).
+  const levelAt = (i: number, j: number) =>
+    level[Math.min(2 * j, n - 1) * n + Math.min(2 * i, n - 1)]!;
+  const cross = (ax: number, ay: number, bx: number, by: number, x: number, y: number) =>
+    (bx - ax) * (y - ay) - (by - ay) * (x - ax);
+  bands.pieces(minX - tx, minY - tx, minX + m * tx + tx, minY + m * tx + tx, (k, soft, c, at) => {
+    if (!soft) return;
+    // Its width, from how fast `coverEdge` runs across it (1 over the width).
+    const mx = (c[0]! + c[2]! + c[4]! + c[6]!) / 4,
+      my = (c[1]! + c[3]! + c[5]! + c[7]!) / 4;
+    const e0 = at(mx, my);
+    const g = Math.hypot(at(mx + 0.1, my) - e0, at(mx, my + 0.1) - e0) / 0.1;
+    if (!(g > 0) || 1 / g < BAND_LEAST_M) return;
+    let x0 = Infinity,
+      y0 = Infinity,
+      x1 = -Infinity,
+      y1 = -Infinity;
+    for (let v = 0; v < 4; v++) {
+      x0 = Math.min(x0, c[2 * v]!);
+      x1 = Math.max(x1, c[2 * v]!);
+      y0 = Math.min(y0, c[2 * v + 1]!);
+      y1 = Math.max(y1, c[2 * v + 1]!);
+    }
+    // Texels whose middle (minX + (i + 0.5) tx) lies in the box.
+    const i0 = Math.max(0, Math.ceil((x0 - minX) / tx - 0.5)),
+      i1 = Math.min(m - 1, Math.floor((x1 - minX) / tx - 0.5)),
+      j0 = Math.max(0, Math.ceil((y0 - minY) / tx - 0.5)),
+      j1 = Math.min(m - 1, Math.floor((y1 - minY) / tx - 0.5));
+    const wound = cross(c[0]!, c[1]!, c[2]!, c[3]!, c[4]!, c[5]!) > 0 ? 1 : -1;
+    for (let j = j0; j <= j1; j++)
+      for (let i = i0; i <= i1; i++) {
+        const t = j * m + i;
+        if (k <= owner[t]! || k <= levelAt(i, j)) continue;
+        const x = minX + (i + 0.5) * tx,
+          y = minY + (j + 0.5) * tx;
+        let inside = true;
+        for (let v = 0; v < 4 && inside; v++) {
+          const w = (v + 1) % 4;
+          const s = cross(c[2 * v]!, c[2 * v + 1]!, c[2 * w]!, c[2 * w + 1]!, x, y) * wound;
+          if (s < -1e-9) inside = false;
+        }
+        if (!inside) continue;
+        owner[t] = k;
+        edge[t] = at(x, y);
+      }
+  });
+  const out = new Uint16Array(m * m);
+  let any = false;
+  for (let t = 0; t < out.length; t++) {
+    const k = owner[t]!;
+    if (k < 0) continue;
+    const q = Math.round(Math.min(1, Math.max(0, edge[t]! - 1)) * BAND_STEPS);
+    out[t] = classes[k]! | (q << 12);
+    any = true;
+  }
+  if (!any) return null;
+  // The owner's own texels next to its band, at the band's inner edge.
+  for (let j = 0; j < m; j++)
+    for (let i = 0; i < m; i++) {
+      const t = j * m + i;
+      if (owner[t]! >= 0) continue;
+      const here = levelAt(i, j);
+      if (here < 0 || here >= areas.length) continue;
+      let next = false;
+      for (let dj = -1; dj <= 1 && !next; dj++)
+        for (let di = -1; di <= 1 && !next; di++) {
+          const a = i + di,
+            b = j + dj;
+          if (a >= 0 && b >= 0 && a < m && b < m && owner[b * m + a] === here) next = true;
+        }
+      if (next) out[t] = classes[here]!;
+    }
+  return out;
 }
 
 /** The graded ground's heights at the terrain grid's nodes round the square (a node more each side
@@ -227,12 +422,23 @@ export const groundRaster: LayerBuilder = {
     const meshes: Record<string, BufferGeometry> = {};
     const earthworks = earthworksTile(ctx, minX, minY, ctx.farM);
     if (earthworks) meshes.earthworks = earthworks;
-    const extra: RasterExtra = { heights: heights.extra, n, table: ground.table };
+    const extra: RasterExtra = {
+      version: RASTER_VERSION,
+      heights: heights.extra,
+      n,
+      table: ground.table,
+      edgePx: EDGE_PX,
+      ...(ground.bands ? { bandN: Math.ceil(n / 2) } : {}),
+    };
     return {
       ...(snapped(meshes) ?? {}),
       instances: {
         heights: { h: { array: heights.h, itemSize: 1 } },
-        classes: { c: { array: ground.classes, itemSize: 1 } },
+        classes: {
+          c: { array: ground.classes, itemSize: 1 },
+          d: { array: ground.edges, itemSize: 1 },
+        },
+        ...(ground.bands ? { bands: { b: { array: ground.bands, itemSize: 1 } } } : {}),
       },
       extra,
     };
