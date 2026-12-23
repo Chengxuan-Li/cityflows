@@ -170,6 +170,8 @@ export function createLook(
     sun,
     /** What draws over the finished frame. */
     overlay,
+    /** The drawn styles' pass (for the page's tests). */
+    styles,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => (style === 'model' ? styles.style : 'standard'),
     /** `object` joins the scene as `role` in the drawn style (or by its `userData.styleRole`). */
@@ -180,6 +182,14 @@ export function createLook(
     },
     untag(object: Object3D) {
       roots.delete(object);
+    },
+    /** The part `object` draws as: its nearest tagged ancestor's (or its own). */
+    roleOf(object: Object3D): StyleRole | undefined {
+      for (let o: Object3D | null = object; o; o = o.parent) {
+        const role = roots.get(o);
+        if (role) return role;
+      }
+      return undefined;
     },
     /** Compiles `objects`' programs in the drawn style before they join (scene.ts: `prepare`, so
      * the first frame that draws them does not wait on them). Tag them first. */

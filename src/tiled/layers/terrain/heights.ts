@@ -108,6 +108,11 @@ export function blockHeightAt(
 export class GroundHeights {
   private readonly tiles = new Map<string, HeightsTile>();
   version = 0;
+  private readonly last: { version: number; c: number; r: number; tile?: HeightsTile } = {
+    version: -1,
+    c: 0,
+    r: 0,
+  };
 
   constructor(
     /** The ground grid: its corner and tile size (the layer's manifest). */
@@ -139,7 +144,18 @@ export class GroundHeights {
 
   /** The height at (`x`, `z`), and whether its own tile gave it; null with no tile held. */
   sample(x: number, z: number): { h: number; exact: boolean } | null {
-    const own = this.tiles.get(this.keyAt(x, z));
+    // The tile of the last point asked, while the tiles held are the same: the cars ask for
+    // thousands of points a frame, most in a few tiles.
+    const { origin, tileM } = this.grid;
+    const c = Math.floor((x - origin.x) / tileM),
+      r = Math.floor((z - origin.z) / tileM);
+    const last = this.last;
+    let own: HeightsTile | undefined;
+    if (last.version === this.version && last.c === c && last.r === r) own = last.tile;
+    else {
+      own = this.tiles.get(`${c}-${r}`);
+      Object.assign(last, { version: this.version, c, r, tile: own });
+    }
     if (own) return { h: blockHeightAt(own, x, z), exact: true };
     let best: HeightsTile | null = null,
       bestD = Infinity;
