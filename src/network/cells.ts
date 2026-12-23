@@ -414,6 +414,10 @@ export function partitionCells(compiled: CompiledCity, options: CellOptions): Ce
     if (ordinary[u] || reached[node.idx]! < 0) continue;
     if (nearest[u]! < 0 || dist[node.idx]! < dist[nearest[u]!]!) nearest[u] = node.idx;
   }
+  // The straight line: the nearest ordinary node (the first in node order of those as near), found
+  // on a grid of them rather than by a scan of every node for each such node (which grew with the
+  // place times its corridor pieces cut off at its edge).
+  let nearestOrdinary: ((x: number, y: number) => number) | null = null;
   for (const node of nodes) {
     const u = unit[node.idx]!;
     if (ordinary[u]) continue;
@@ -421,16 +425,12 @@ export function partitionCells(compiled: CompiledCity, options: CellOptions): Ce
       nodeCell[node.idx] = reached[nearest[u]!]!;
       continue;
     }
-    let cell = 0;
-    let best = Infinity;
-    for (const other of nodes) {
-      const d = Math.hypot(other.pos.x - node.pos.x, other.pos.y - node.pos.y);
-      if (ordinary[unit[other.idx]!] && d < best) {
-        best = d;
-        cell = nodeCell[other.idx]!;
-      }
-    }
-    nodeCell[node.idx] = cell;
+    nearestOrdinary ??= nearestPoint(
+      nodes.filter((other) => ordinary[unit[other.idx]!]).map((other) => other.idx),
+      nodes.map((other) => other.pos),
+    );
+    const other = nearestOrdinary(node.pos.x, node.pos.y);
+    nodeCell[node.idx] = other < 0 ? 0 : nodeCell[other]!;
   }
 
   const result: CellLevel[] = [];
@@ -449,8 +449,97 @@ export function partitionCells(compiled: CompiledCity, options: CellOptions): Ce
   return { levels: result, corridor, unit };
 }
 
+/**
+ * The nearest of the points `candidates` (indices into `points`, ascending) to a position, by
+ * `Math.hypot`, the first of them on a tie; -1 without any. Searched on a grid of the candidates,
+ * ring by ring round the position's square, until no square farther out can hold one as near: the
+ * same answer as a scan of every candidate.
+ */
+export function nearestPoint(
+  candidates: ArrayLike<number>,
+  points: readonly Vec2[],
+): (x: number, y: number) => number {
+  const n = candidates.length;
+  if (!n) return () => -1;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (let k = 0; k < n; k++) {
+    const { x, y } = points[candidates[k]!]!;
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  // About two candidates a square.
+  const span = Math.max(maxX - minX, maxY - minY, 1);
+  const side = span / Math.ceil(Math.sqrt(n / 2));
+  const columns = Math.floor((maxX - minX) / side) + 1;
+  const rows = Math.floor((maxY - minY) / side) + 1;
+  const column = (x: number) => Math.max(0, Math.min(columns - 1, Math.floor((x - minX) / side)));
+  const row = (y: number) => Math.max(0, Math.min(rows - 1, Math.floor((y - minY) / side)));
+  const start = new Int32Array(columns * rows + 1);
+  for (let k = 0; k < n; k++) {
+    const { x, y } = points[candidates[k]!]!;
+    start[row(y) * columns + column(x) + 1]!++;
+  }
+  for (let c = 0; c < columns * rows; c++) start[c + 1]! += start[c]!;
+  const fill = start.slice(0, columns * rows);
+  // In each square, ascending (the candidates are).
+  const inSquare = new Int32Array(n);
+  for (let k = 0; k < n; k++) {
+    const p = candidates[k]!;
+    const { x, y } = points[p]!;
+    inSquare[fill[row(y) * columns + column(x)]!++] = p;
+  }
+  return (x, y) => {
+    const cx = column(x);
+    const cy = row(y);
+    let best = Infinity;
+    let found = -1;
+    const visit = (c: number, r: number) => {
+      const square = r * columns + c;
+      for (let k = start[square]!; k < start[square + 1]!; k++) {
+        const p = inSquare[k]!;
+        const d = Math.hypot(points[p]!.x - x, points[p]!.y - y);
+        if (d < best || (d === best && p < found)) {
+          best = d;
+          found = p;
+        }
+      }
+    };
+    const rings = Math.max(cx, columns - 1 - cx, cy, rows - 1 - cy);
+    for (let ring = 0; ring <= rings; ring++) {
+      // A square `ring` squares out is at least `ring - 1` squares' width away (the position may
+      // lie anywhere in its own square, or beyond the grid's edge, farther still).
+      if ((ring - 1) * side * (1 - 1e-9) > best) break;
+      const c0 = cx - ring,
+        c1 = cx + ring,
+        r0 = cy - ring,
+        r1 = cy + ring;
+      for (let c = Math.max(0, c0); c <= Math.min(columns - 1, c1); c++) {
+        if (r0 >= 0) visit(c, r0);
+        if (r1 < rows && ring > 0) visit(c, r1);
+      }
+      for (let r = Math.max(0, r0 + 1); r <= Math.min(rows - 1, r1 - 1); r++) {
+        if (c0 >= 0) visit(c0, r);
+        if (c1 < columns) visit(c1, r);
+      }
+    }
+    return found;
+  };
+}
+
+const directions = [
+  [1, 0],
+  [0, 1],
+  [Math.SQRT1_2, Math.SQRT1_2],
+  [Math.SQRT1_2, -Math.SQRT1_2],
+] as const;
+
 /** Inertial-flow bisection of a set of units into shares `f` and `1 - f` of its lane-km; null when
- * no cut separates it (all its lane-km on one side). */
+ * no cut separates it (all its lane-km on one side). A set's members are ascending. */
 function createBisection(
   unitCount: number,
   adjStart: Int32Array,
@@ -461,78 +550,88 @@ function createBisection(
   slack: number,
 ) {
   const local = new Int32Array(unitCount).fill(-1);
-  const directions = [
-    [1, 0],
-    [0, 1],
-    [Math.SQRT1_2, Math.SQRT1_2],
-    [Math.SQRT1_2, -Math.SQRT1_2],
-  ] as const;
+  // Each direction's projection of every unit, and the units in order along it (by projection,
+  // then index), worked out once: a set's order along a direction is its members by that rank, a
+  // sort of whole numbers.
+  const along = directions.map(([dx, dy]) => {
+    const projection = new Float64Array(unitCount);
+    for (let u = 0; u < unitCount; u++)
+      projection[u] = centre[2 * u]! * dx + centre[2 * u + 1]! * dy;
+    const byRank = Int32Array.from({ length: unitCount }, (_, u) => u).sort(
+      (a, b) => projection[a]! - projection[b]! || a - b,
+    );
+    const rank = new Int32Array(unitCount);
+    for (let r = 0; r < unitCount; r++) rank[byRank[r]!] = r;
+    return { projection, byRank, rank };
+  });
+  // Scratch for a set, as long as the largest (a call uses the first `m` entries): a bisection
+  // allocates only its two halves, which keeps the collector quiet on a large heap.
+  const component = new Int32Array(unitCount);
+  const stack = new Int32Array(unitCount);
+  const keys = new Int32Array(unitCount);
+  const order = new Int32Array(unitCount);
+  const role = new Uint8Array(unitCount);
+  const touches = new Uint8Array(unitCount);
+  const sum = new Float64Array(unitCount);
+  const count = new Float64Array(unitCount);
+  let side = new Uint8Array(unitCount);
+  let bestSide = new Uint8Array(unitCount);
+  const cut = createMinCut(unitCount, adjStart, adjTo, adjCost);
   return (members: Int32Array, f: number): [Int32Array, Int32Array] | null => {
     const m = members.length;
     for (let i = 0; i < m; i++) local[members[i]!] = i;
     let total = 0;
     for (const u of members) total += weight[u]!;
     // Components of the set's own graph: one without a source or a sink goes by its position.
-    const component = new Int32Array(m).fill(-1);
+    component.fill(-1, 0, m);
     let components = 0;
-    const stack: number[] = [];
     for (let i = 0; i < m; i++) {
       if (component[i]! >= 0) continue;
       component[i] = components;
-      stack.push(i);
-      while (stack.length) {
-        const u = members[stack.pop()!]!;
+      let top = 0;
+      stack[top++] = i;
+      while (top) {
+        const u = members[stack[--top]!]!;
         for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++) {
           const j = local[adjTo[e]!]!;
           if (j >= 0 && component[j]! < 0) {
             component[j] = components;
-            stack.push(j);
+            stack[top++] = j;
           }
         }
       }
       components++;
     }
     const delta = slack * Math.min(f, 1 - f) * total;
-    let best: { cut: number; off: number; side: Uint8Array } | null = null;
-    for (const [dx, dy] of directions) {
-      const projection = Float64Array.from(
-        members,
-        (u) => centre[2 * u]! * dx + centre[2 * u + 1]! * dy,
-      );
-      const order = Int32Array.from({ length: m }, (_, i) => i).sort(
-        (a, b) => projection[a]! - projection[b]! || members[a]! - members[b]!,
-      );
+    let bestCut = Infinity;
+    let bestOff = Infinity;
+    for (const { projection, byRank, rank } of along) {
+      for (let i = 0; i < m; i++) keys[i] = rank[members[i]!]!;
+      keys.subarray(0, m).sort();
+      for (let k = 0; k < m; k++) order[k] = local[byRank[keys[k]!]!]!;
       // 1 source, 2 sink, by the middle of each unit's stretch of lane-km along the direction.
-      const role = new Uint8Array(m);
+      role.fill(0, 0, m);
       let before = 0;
-      let splitAt = projection[order[0]!]!;
-      for (const i of order) {
+      let splitAt = projection[members[order[0]!]!]!;
+      for (let k = 0; k < m; k++) {
+        const i = order[k]!;
         const w = weight[members[i]!]!;
         const mid = before + w / 2;
         if (mid < f * total - delta) role[i] = 1;
         else if (mid > f * total + delta) role[i] = 2;
-        if (before <= f * total) splitAt = projection[i]!;
+        if (before <= f * total) splitAt = projection[members[i]!]!;
         before += w;
       }
       role[order[0]!] = 1;
       role[order[m - 1]!] = 2;
-      const { cut, side } = minCut(
-        members,
-        local,
-        adjStart,
-        adjTo,
-        adjCost,
-        role,
-        weight,
-        f * total,
-      );
+      const value = cut(members, local, role, weight, f * total, side);
       // Components with neither a source nor a sink: by their mean position.
-      const touches = new Uint8Array(components);
+      touches.fill(0, 0, components);
+      sum.fill(0, 0, components);
+      count.fill(0, 0, components);
       for (let i = 0; i < m; i++) if (role[i]) touches[component[i]!] = 1;
-      const sum = new Float64Array(components);
-      const count = new Float64Array(components);
       for (let i = 0; i < m; i++) {
-        sum[component[i]!]! += projection[i]!;
+        sum[component[i]!]! += projection[members[i]!]!;
         count[component[i]!]!++;
       }
       for (let i = 0; i < m; i++)
@@ -541,13 +640,15 @@ function createBisection(
       let a = 0;
       for (let i = 0; i < m; i++) if (!side[i]) a += weight[members[i]!]!;
       const off = Math.abs(a - f * total);
-      if (!best || cut < best.cut || (cut === best.cut && off < best.off))
-        best = { cut, off, side };
+      if (value < bestCut || (value === bestCut && off < bestOff)) {
+        bestCut = value;
+        bestOff = off;
+        [side, bestSide] = [bestSide, side];
+      }
     }
     for (const u of members) local[u] = -1;
-    const side = best!.side;
-    const left = members.filter((_, i) => !side[i]);
-    const right = members.filter((_, i) => side[i]);
+    const left = members.filter((_, i) => !bestSide[i]);
+    const right = members.filter((_, i) => bestSide[i]);
     let leftWeight = 0;
     for (const u of left) leftWeight += weight[u]!;
     if (!left.length || !right.length || leftWeight === 0 || leftWeight === total) return null;
@@ -555,140 +656,207 @@ function createBisection(
   };
 }
 
-/** The minimum cut (Dinic) between the units marked 1 and those marked 2 on the set's graph; of
- * the two extreme minimum cuts, the side (0 with the sources) whose lane-km is nearer `target`. */
-function minCut(
-  members: Int32Array,
-  local: Int32Array,
+/**
+ * The minimum cut between the units of a set marked 1 (sources) and those marked 2 (sinks) on the
+ * set's graph (`local`: each unit's index in the set, -1 outside it). Its value, and in `side` (0
+ * with the sources) of the two extreme minimum cuts the one whose lane-km is nearer `target`.
+ *
+ * Every source joins the super source by an infinite arc, and every sink the super sink, so no
+ * minimum cut separates them from it: the flow runs on the unmarked units alone (the band between
+ * the two), each joined to the source by the sum of its edges to sources, and to the sink likewise
+ * (an edge from a source to a sink is cut whatever the flow). The capacities are whole numbers (the
+ * sums of `classCost x kindCost`), so the value is exact in any order of augmentations, and both
+ * extreme minimum cuts are the same for every maximum flow: what the residual graph reaches from the
+ * source, and what does not reach the sink. Dinic's method finds one.
+ */
+export function createMinCut(
+  unitCount: number,
   adjStart: Int32Array,
   adjTo: Int32Array,
   adjCost: Float64Array,
-  role: Uint8Array,
-  weight: Float64Array,
-  target: number,
-): { cut: number; side: Uint8Array } {
-  const m = members.length;
-  const s = m;
-  const t = m + 1;
-  const vertices = m + 2;
-  const head = new Int32Array(vertices + 1);
-  for (let i = 0; i < m; i++) {
-    const u = members[i]!;
-    for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++)
-      if (local[adjTo[e]!]! >= 0) head[i + 1]!++;
-    if (role[i]) {
-      head[i + 1]!++;
-      head[(role[i] === 1 ? s : t) + 1]!++;
-    }
-  }
-  for (let v = 0; v < vertices; v++) head[v + 1]! += head[v]!;
-  const arcs = head[vertices]!;
-  const to = new Int32Array(arcs);
-  const cap = new Float64Array(arcs);
-  const rev = new Int32Array(arcs);
-  const next = head.slice(0, vertices);
-  const add = (a: number, b: number, ab: number, ba: number) => {
-    const x = next[a]!++;
-    const y = next[b]!++;
-    to[x] = b;
-    cap[x] = ab;
-    rev[x] = y;
-    to[y] = a;
-    cap[y] = ba;
-    rev[y] = x;
-  };
-  const INF = 1e15;
-  for (let i = 0; i < m; i++) {
-    const u = members[i]!;
-    for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++) {
-      const j = local[adjTo[e]!]!;
-      if (j > i) add(i, j, adjCost[e]!, adjCost[e]!);
-    }
-    if (role[i] === 1) add(s, i, INF, 0);
-    else if (role[i] === 2) add(i, t, INF, 0);
-  }
-  const level = new Int32Array(vertices);
-  const it = new Int32Array(vertices);
-  const queue = new Int32Array(vertices);
-  const path = new Int32Array(vertices);
-  let flow = 0;
-  for (;;) {
-    level.fill(-1);
-    level[s] = 0;
-    let qh = 0;
-    let qt = 0;
-    queue[qt++] = s;
-    while (qh < qt) {
-      const v = queue[qh++]!;
-      for (let a = head[v]!; a < head[v + 1]!; a++)
-        if (cap[a]! > 0 && level[to[a]!]! < 0) {
-          level[to[a]!] = level[v]! + 1;
-          queue[qt++] = to[a]!;
-        }
-    }
-    if (level[t]! < 0) break;
-    it.set(head.subarray(0, vertices));
-    let depth = 0;
-    let v = s;
-    for (;;) {
-      if (v === t) {
-        let bottleneck = INF;
-        for (let d = 0; d < depth; d++) bottleneck = Math.min(bottleneck, cap[path[d]!]!);
-        for (let d = 0; d < depth; d++) {
-          cap[path[d]!]! -= bottleneck;
-          cap[rev[path[d]!]!]! += bottleneck;
-        }
-        flow += bottleneck;
-        depth = 0;
-        v = s;
+) {
+  const band = new Int32Array(unitCount);
+  const toSource = new Float64Array(unitCount);
+  const toSink = new Float64Array(unitCount);
+  const inSource = new Uint8Array(unitCount);
+  const reachesSink = new Uint8Array(unitCount);
+  const head = new Int32Array(unitCount + 3);
+  const level = new Int32Array(unitCount + 2);
+  const it = new Int32Array(unitCount + 2);
+  const queue = new Int32Array(unitCount + 2);
+  const path = new Int32Array(unitCount + 2);
+  const seen = new Uint8Array(unitCount + 2);
+  let to = new Int32Array(1024);
+  let cap = new Float64Array(1024);
+  let rev = new Int32Array(1024);
+  return (
+    members: Int32Array,
+    local: Int32Array,
+    role: Uint8Array,
+    weight: Float64Array,
+    target: number,
+    side: Uint8Array,
+  ): number => {
+    const m = members.length;
+    let b = 0;
+    for (let i = 0; i < m; i++) band[i] = role[i] ? -1 : b++;
+    const s = b;
+    const t = b + 1;
+    const vertices = b + 2;
+    head.fill(0, 0, vertices + 1);
+    let direct = 0;
+    for (let i = 0; i < m; i++) {
+      const u = members[i]!;
+      if (role[i]) {
+        if (role[i] === 1)
+          for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++) {
+            const j = local[adjTo[e]!]!;
+            if (j >= 0 && role[j] === 2) direct += adjCost[e]!;
+          }
         continue;
       }
-      let advanced = false;
-      for (; it[v]! < head[v + 1]!; it[v]!++) {
-        const a = it[v]!;
-        if (cap[a]! > 0 && level[to[a]!] === level[v]! + 1) {
-          path[depth++] = a;
-          v = to[a]!;
-          advanced = true;
-          break;
-        }
+      const v = band[i]!;
+      let source = 0;
+      let sink = 0;
+      for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++) {
+        const j = local[adjTo[e]!]!;
+        if (j < 0) continue;
+        if (!role[j]) head[v + 1]!++;
+        else if (role[j] === 1) source += adjCost[e]!;
+        else sink += adjCost[e]!;
       }
-      if (advanced) continue;
-      if (v === s) break;
-      level[v] = -1;
-      v = to[rev[path[--depth]!]!]!;
-      it[v]!++;
-    }
-  }
-  // The sources' side: reached from s in the residual graph; or everything that cannot reach t.
-  const reach = (from: number, forward: boolean) => {
-    const seen = new Uint8Array(vertices);
-    seen[from] = 1;
-    let qh = 0;
-    let qt = 0;
-    queue[qt++] = from;
-    while (qh < qt) {
-      const v = queue[qh++]!;
-      for (let a = head[v]!; a < head[v + 1]!; a++) {
-        const w = to[a]!;
-        if (!seen[w] && (forward ? cap[a]! : cap[rev[a]!]!) > 0) {
-          seen[w] = 1;
-          queue[qt++] = w;
-        }
+      toSource[v] = source;
+      toSink[v] = sink;
+      if (source > 0) {
+        head[v + 1]!++;
+        head[s + 1]!++;
+      }
+      if (sink > 0) {
+        head[v + 1]!++;
+        head[t + 1]!++;
       }
     }
-    return seen;
+    for (let v = 0; v < vertices; v++) head[v + 1]! += head[v]!;
+    const arcs = head[vertices]!;
+    if (arcs > to.length) {
+      const size = Math.max(arcs, 2 * to.length);
+      to = new Int32Array(size);
+      cap = new Float64Array(size);
+      rev = new Int32Array(size);
+    }
+    const next = it;
+    next.set(head.subarray(0, vertices));
+    const add = (x: number, y: number, c: number) => {
+      const a = next[x]!++;
+      const z = next[y]!++;
+      to[a] = y;
+      cap[a] = c;
+      rev[a] = z;
+      to[z] = x;
+      cap[z] = c;
+      rev[z] = a;
+    };
+    for (let i = 0; i < m; i++) {
+      if (role[i]) continue;
+      const u = members[i]!;
+      const v = band[i]!;
+      for (let e = adjStart[u]!; e < adjStart[u + 1]!; e++) {
+        const j = local[adjTo[e]!]!;
+        if (j > i && !role[j]) add(v, band[j]!, adjCost[e]!);
+      }
+      if (toSource[v]! > 0) add(s, v, toSource[v]!);
+      if (toSink[v]! > 0) add(v, t, toSink[v]!);
+    }
+    let flow = 0;
+    for (;;) {
+      // Levels from the source, as far as the sink's.
+      level.fill(-1, 0, vertices);
+      level[s] = 0;
+      let qh = 0;
+      let qt = 0;
+      queue[qt++] = s;
+      search: while (qh < qt) {
+        const v = queue[qh++]!;
+        for (let a = head[v]!; a < head[v + 1]!; a++) {
+          const w = to[a]!;
+          if (cap[a]! > 0 && level[w]! < 0) {
+            level[w] = level[v]! + 1;
+            if (w === t) break search;
+            queue[qt++] = w;
+          }
+        }
+      }
+      if (level[t]! < 0) break;
+      const last = level[t]!;
+      // A blocking flow on the levels: paths from the source, each arc one level on.
+      it.set(head.subarray(0, vertices));
+      let depth = 0;
+      let v = s;
+      for (;;) {
+        if (v === t) {
+          let bottleneck = Infinity;
+          for (let d = 0; d < depth; d++) bottleneck = Math.min(bottleneck, cap[path[d]!]!);
+          for (let d = 0; d < depth; d++) {
+            cap[path[d]!]! -= bottleneck;
+            cap[rev[path[d]!]!]! += bottleneck;
+          }
+          flow += bottleneck;
+          // On from the first arc it filled.
+          let d = 0;
+          while (cap[path[d]!]! > 0) d++;
+          depth = d;
+          v = d ? to[path[d - 1]!]! : s;
+          continue;
+        }
+        let advanced = false;
+        for (const end = head[v + 1]!; it[v]! < end; it[v]!++) {
+          const a = it[v]!;
+          const w = to[a]!;
+          if (cap[a]! > 0 && level[w] === level[v]! + 1 && (w === t || level[w]! < last)) {
+            path[depth++] = a;
+            v = w;
+            advanced = true;
+            break;
+          }
+        }
+        if (advanced) continue;
+        if (v === s) break;
+        level[v] = -1;
+        v = to[rev[path[--depth]!]!]!;
+        it[v]!++;
+      }
+    }
+    // The sources' side: what the residual graph reaches from the source; or all but what reaches
+    // the sink.
+    const reach = (from: number, forward: boolean, out: Uint8Array) => {
+      seen.fill(0, 0, vertices);
+      seen[from] = 1;
+      let qh = 0;
+      let qt = 0;
+      queue[qt++] = from;
+      while (qh < qt) {
+        const v = queue[qh++]!;
+        for (let a = head[v]!; a < head[v + 1]!; a++) {
+          const w = to[a]!;
+          if (!seen[w] && (forward ? cap[a]! : cap[rev[a]!]!) > 0) {
+            seen[w] = 1;
+            queue[qt++] = w;
+          }
+        }
+      }
+      for (let i = 0; i < m; i++)
+        out[i] = role[i] ? Number(role[i] === (forward ? 1 : 2)) : seen[band[i]!]!;
+    };
+    reach(s, true, inSource);
+    reach(t, false, reachesSink);
+    let near = 0;
+    let far = 0;
+    for (let i = 0; i < m; i++) {
+      if (inSource[i]) near += weight[members[i]!]!;
+      if (!reachesSink[i]) far += weight[members[i]!]!;
+    }
+    const useNear = Math.abs(near - target) <= Math.abs(far - target);
+    for (let i = 0; i < m; i++) side[i] = useNear ? (inSource[i] ? 0 : 1) : reachesSink[i] ? 1 : 0;
+    return direct + flow;
   };
-  const fromS = reach(s, true);
-  const toT = reach(t, false);
-  let near = 0;
-  let far = 0;
-  for (let i = 0; i < m; i++) {
-    if (fromS[i]) near += weight[members[i]!]!;
-    if (!toT[i]) far += weight[members[i]!]!;
-  }
-  const side = new Uint8Array(m);
-  const useNear = Math.abs(near - target) <= Math.abs(far - target);
-  for (let i = 0; i < m; i++) side[i] = useNear ? (fromS[i] ? 0 : 1) : toT[i] ? 1 : 0;
-  return { cut: flow, side };
 }
