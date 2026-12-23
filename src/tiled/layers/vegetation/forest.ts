@@ -36,11 +36,13 @@ export interface ForestArea {
 }
 
 /** A tile's forests: `cells` (n by n, row by row from the tile's corner, z then x) holds the
- * index in `areas` plus one of the area growing in each cell, 0 for none. */
+ * index in `areas` plus one of the area growing in each cell, 0 for none; with `layers` 2, two
+ * such bytes (Uint16: the first area, and over it another of another cover, or 0). */
 export interface Forest {
   n: number;
   cells: Uint8Array | Uint16Array;
   areas: ForestArea[];
+  layers?: 2;
 }
 
 /** A pattern's points: a scattered cover's this many to its density (the share thins them to the
@@ -157,6 +159,7 @@ export function forestTrees(
   all = false,
 ): { trees: Tree[]; areaOf: number[] } {
   const { n, cells, areas } = forest;
+  const two = forest.layers === 2;
   const c = tileM / n;
   const trees: Tree[] = [],
     areaOf: number[] = [];
@@ -167,12 +170,14 @@ export function forestTrees(
     r1 = new Int32Array(areas.length).fill(-1);
   for (let r = 0; r < n; r++)
     for (let q = 0; q < n; q++) {
-      const a = cells[r * n + q]! - 1;
-      if (a < 0) continue;
-      if (q < q0[a]!) q0[a] = q;
-      if (q > q1[a]!) q1[a] = q;
-      if (r < r0[a]!) r0[a] = r;
-      if (r > r1[a]!) r1[a] = r;
+      const v = cells[r * n + q]!;
+      for (const a of two ? [(v & 255) - 1, (v >> 8) - 1] : [v - 1]) {
+        if (a < 0) continue;
+        if (q < q0[a]!) q0[a] = q;
+        if (q > q1[a]!) q1[a] = q;
+        if (r < r0[a]!) r0[a] = r;
+        if (r > r1[a]!) r1[a] = r;
+      }
     }
   for (let k = 0; k < areas.length; k++) {
     if (q1[k]! < 0) continue;
@@ -188,7 +193,8 @@ export function forestTrees(
     const add = (x: number, z: number, h: number) => {
       if (!(x >= 0 && x < tileM && z >= 0 && z < tileM)) return;
       const cell = Math.min(n - 1, Math.floor(z / c)) * n + Math.min(n - 1, Math.floor(x / c));
-      if (cells[cell] !== own) return;
+      const v = cells[cell]!;
+      if (two ? (v & 255) !== own && v >> 8 !== own : v !== own) return;
       const g = mix32((h ^ 0x9e3779b9) >>> 0);
       trees.push({
         pos: { x: origin.x + x, y: origin.z + z },

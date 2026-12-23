@@ -176,8 +176,11 @@ function rawGroundOf(ctx: LayerBuildContext) {
   return at;
 }
 
-/** The last `vegetation-lite` tile's trees: its records and its forests' (for the tests). */
+/** The last `vegetation-lite` tile's trees: its records and its forests' (for the tests), and its
+ * forests: each area's cover, the plants the placement put there, the forest's before thinning
+ * and its cells (for the benches). */
 export let lastTrees: Tree[] = [];
+export let lastAreas: { cover: string; wanted: number; nominal: number; cells: number }[] = [];
 
 /** The records the forests keep off, up to this far (a sparse cover's spacing is wider). */
 const RECORD_REACH_M = 12;
@@ -211,7 +214,12 @@ function forestOf(
     counts.set(a, (counts.get(a) ?? 0) + 1);
   }
   if (!order.length) return null;
-  const cells = order.length < 256 ? new Uint8Array(n * n) : new Uint16Array(n * n);
+  // Two areas a cell where a later one of another cover overlaps an earlier (scrub in a wood: the
+  // placement plants both), each a byte; one when there are too many areas for a byte.
+  const two = order.length < 256;
+  const cells = new Uint16Array(n * n);
+  const firstOf = (v: number) => (two ? v & 255 : v),
+    secondOf = (v: number) => (two ? v >> 8 : 0);
   const areas: ForestArea[] = [];
   const mask = new Uint8Array(n * n);
   // The plants each area's share is set to: its own, and those of a later area of the same cover
@@ -268,9 +276,10 @@ function forestOf(
           to = Math.min(n - 1, Math.floor(colOf(xs[s + 1]!)));
         for (let q = from; q <= to; q++) {
           inside++;
-          const other = cells[r * n + q]!;
-          if (other) taken.set(other - 1, (taken.get(other - 1) ?? 0) + 1);
-          else {
+          const v = cells[r * n + q]!;
+          const same = [firstOf(v), secondOf(v)].find((a) => a && areas[a - 1]!.cover === key);
+          if (same) taken.set(same - 1, (taken.get(same - 1) ?? 0) + 1);
+          else if (!v || (two && !secondOf(v))) {
             mask[r * n + q] = 1;
             r0 = Math.min(r0, r);
             r1 = Math.max(r1, r);
@@ -280,12 +289,11 @@ function forestOf(
         }
       }
     }
-    for (const [j, shared] of taken)
-      if (areas[j]!.cover === key) {
-        const moved = (counts.get(index)! * shared) / inside;
-        wanted[j]! += moved;
-        wanted[k]! -= moved;
-      }
+    for (const [j, shared] of taken) {
+      const moved = (counts.get(index)! * shared) / inside;
+      wanted[j]! += moved;
+      wanted[k]! -= moved;
+    }
     if (r1 < 0) continue;
     // A mean crown's radius in from the area's edges, as the placement keeps each crown inside it.
     const radius = (cover.plant.crownM[0] + cover.plant.crownM[1]) / 4;
@@ -314,7 +322,8 @@ function forestOf(
         if (!mask[r * n + q]) continue;
         mask[r * n + q] = 0;
         const centre = { x: origin.x + (q + 0.5) * c, y: origin.z + (r + 0.5) * c };
-        if (clear(centre, radius, false)) cells[r * n + q] = k + 1;
+        if (clear(centre, radius, false))
+          cells[r * n + q]! |= (k + 1) << (cells[r * n + q]! ? 8 : 0);
       }
   }
   // Off the trees the placement plants before the covers round the tile (mapped, street, rows,
@@ -337,18 +346,33 @@ function forestOf(
       qb = Math.min(n - 1, Math.floor(colOf(x + RECORD_REACH_M)));
     for (let r = ra; r <= rb; r++)
       for (let q = qa; q <= qb; q++) {
-        const a = cells[r * n + q]!;
-        if (!a) continue;
+        const v = cells[r * n + q]!;
+        if (!v) continue;
         const d = Math.hypot(origin.x + (q + 0.5) * c - x, origin.z + (r + 0.5) * c - y);
-        if (d < spacings[a - 1]!) cells[r * n + q] = 0;
+        const kept = [firstOf(v), secondOf(v)].filter((a) => a && d >= spacings[a - 1]!);
+        cells[r * n + q] = (kept[0] ?? 0) | ((kept[1] ?? 0) << 8);
       }
   }
-  // Each area's share: the placement's count over the forest's before thinning.
-  const forest: Forest = { n, cells, areas };
+  // A byte a cell where one area each will do.
+  const overlaid = two && cells.some((v) => v > 255);
+  const forest: Forest = {
+    n,
+    cells: overlaid || !two ? cells : Uint8Array.from(cells),
+    areas,
+    ...(overlaid && { layers: 2 as const }),
+  };
   const all = forestTrees(forest, origin, tileM, true).areaOf;
   const nominal = areas.map(() => 0);
   for (const k of all) nominal[k]!++;
   let short = 0;
+  const own = areas.map(() => 0);
+  for (const v of cells) for (const a of [firstOf(v), secondOf(v)]) if (a) own[a - 1]!++;
+  lastAreas = areas.map((a, k) => ({
+    cover: a.cover,
+    wanted: Math.round(wanted[k]!),
+    nominal: nominal[k]!,
+    cells: own[k]!,
+  }));
   areas.forEach((area, k) => {
     const want = Math.round(wanted[k]!);
     area.keep = nominal[k] ? Math.min(255, Math.round((255 * want) / nominal[k]!)) : 0;
@@ -395,7 +419,9 @@ function vegetationTile(
           itemSize: 1,
         },
       };
-      extra = { forest: { n: forest.n, areas: forest.areas } };
+      const { cells: _, ...rest } = forest;
+      void _;
+      extra = { forest: rest };
     }
     lastTrees = [...records, ...(grown ?? [])];
     lastCounts.trees = records.length;
