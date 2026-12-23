@@ -1376,7 +1376,15 @@ rounds of 8 s each, mesh, hybrid and raster in turn, the GPU shared):
 The cost of format 2 is bytes: the 15 units' raster grew from 66.0 to 199.5 MB (3.0 times; the
 edges' distances are 55 % of it), so all of A2 would be some 820 MB against the mesh's 6.97 GB; a
 tile on the GPU is 6.3 MB (4.9 MB of classes and edges, 1.2 MB of bands) against 2.5 to 4.9 MB
-before, which in the Taunus is more than the mesh's 4.3 MB a tile (in the city 14 MB).
+before, which in the Taunus is more than the mesh's 4.3 MB a tile (in the city 14 MB). So a tile
+farther than 2 km from the camera now draws from every second pixel's class alone (its bands
+kept, no edges' distances: a raster pixel is half a screen pixel or less there), 1.8 to 2.5 MB on
+the GPU, and nearer than 1.5 km makes its full textures anew from its file's bytes, which the
+page keeps for the raster tiles only (0.2 to 0.3 MB each; `LayerTile.gz`). The pictures do not
+change (`coarse2/cmp-v3-v4.png`); the raster ground's GPU memory at the Feldberg (format 2 with
+the coarse level, `group.userData.gpuBytesNow` summed): 58.8 MB at the `look` (93.9 without it;
+the mesh 59.6), 54.9 MB at 2.5 px/m, 49.5 MB for 25 tiles at 0.35 px/m (156.5 without), and in
+hybrid 16.5 + 58.8 MB. The loader's budget still counts a tile at its full size.
 Rebuilt with `bench/tiles-build-layers.ts --global --shards <z/x/y> --layers ground-raster` and
 packed with `tiles-pack.ts --pack-only`, as before (a unit in 1.5 to 15 minutes, as format 1).
 At 2.5 px/m the frames are the same within a millisecond (Frankfurt 24 to 25 ms, the Feldberg 13
@@ -1386,10 +1394,9 @@ from the mesh.
 
 Recommendation: build format 2 for all 55 units and make `&ground=hybrid` the default; the
 raster beyond 1 km now draws what the mesh draws (bands, edges, shading), the first view keeps
-most of its saving (the raster's bytes are some 1 to 3 MB of it), and the JS heap is the mesh's
-but for the farther tiles of the other ground-grid layers the freed budget lets in. Raster
-everywhere looks as good at every pose tried and would let a release drop `ground.pmtiles`
-(6.7 GB); before that, its GPU memory: in the Taunus a format 2 tile costs more than the mesh's
-(the view's ground 94 against 60 MB at the Feldberg), which a coarser texture for the tiles past
-2.5 km, whose grid is drawn at every fourth or eighth node already, would bring under it.
-Neither mode is faster.
+most of its saving (the raster's bytes are some 1 to 3 MB of it), its GPU memory is the mesh's or
+less, and the JS heap is the mesh's but for the farther tiles of the other ground-grid layers the
+freed budget lets in. Raster everywhere looks as good at every pose tried and would let a release
+drop `ground.pmtiles` (6.7 GB); before it becomes the default, a look at street level for the
+ground's thinnest lines (the 0.45 and 0.7 m tram and path ribbons, narrower than a raster pixel,
+which the mesh near the target still draws in hybrid). Neither mode is faster.
