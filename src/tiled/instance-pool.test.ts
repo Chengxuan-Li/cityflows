@@ -53,6 +53,9 @@ describe('the tiled view’s instance pools', () => {
     expect(a.layers.isEnabled(0)).toBe(false);
     const want = [0, 1, 2].map((i) => worldOf(a, i)).concat([0, 1].map((i) => worldOf(b, i)));
     for (let i = 0; i < 5; i++) expect(worldOf(pool, i).distanceTo(want[i]!)).toBeLessThan(1e-3);
+    // Its bounds, from its members', hold them all.
+    const sphere = pool.boundingSphere!.clone().applyMatrix4(pool.matrixWorld);
+    for (let i = 0; i < 5; i++) expect(sphere.containsPoint(worldOf(pool, i))).toBe(true);
     const c = new Color();
     pool.getColorAt(4, c);
     expect(c.r).toBeCloseTo(0.5);

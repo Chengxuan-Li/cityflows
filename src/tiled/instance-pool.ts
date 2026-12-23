@@ -1,7 +1,10 @@
 import {
+  Box3,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  Sphere,
+  Vector3,
   type BufferGeometry,
   type Material,
   type Object3D,
@@ -69,6 +72,8 @@ export function poolable(mesh: InstancedMesh) {
 
 interface Pool {
   mesh: InstancedMesh | null;
+  /** Its corner, the first member's to the kilometre, kept as it grows. */
+  corner: Vector3 | null;
   members: InstancedMesh[];
   /** What it was made from: each member and its instances' and colours' versions. */
   made: string;
@@ -90,9 +95,95 @@ export function createInstancePools(options: {
     if (id === undefined) ids.set(mesh, (id = next++));
     return id;
   };
-  const corner = new Matrix4();
   const relative = new Matrix4();
   const instance = new Matrix4();
+  const bounds = new Box3();
+  const point = new Vector3();
+  /** Each member's instances as its pool holds them (from the pool's corner), its colours, and
+   * its bounds there, kept while its instances and colours are the same: a pool is made again
+   * by copying them (a kind's tens of thousands of roof props, while the camera moves). */
+  interface Held {
+    matrixVersion: number;
+    colourVersion: number;
+    count: number;
+    corner: Vector3;
+    matrices: Float32Array;
+    colours: Float32Array | null;
+    sphere: Sphere;
+  }
+  const held = new WeakMap<InstancedMesh, Held>();
+  function hold(m: InstancedMesh, at: Vector3): Held {
+    let h = held.get(m);
+    const colourVersion = m.instanceColor?.version ?? -1;
+    if (
+      h &&
+      h.matrixVersion === m.instanceMatrix.version &&
+      h.count === m.count &&
+      h.corner.equals(at)
+    ) {
+      if (h.colourVersion !== colourVersion) {
+        h.colours = coloursOf(m);
+        h.colourVersion = colourVersion;
+      }
+      return h;
+    }
+    m.updateWorldMatrix(true, false);
+    relative.makeTranslation(-at.x, -at.y, -at.z).multiply(m.matrixWorld);
+    const r = relative.elements;
+    const source = m.instanceMatrix.array as Float32Array;
+    const matrices = new Float32Array(16 * m.count);
+    // Placed by a translation alone (as the tiles' meshes are): their instances moved.
+    const moved =
+      r[0] === 1 &&
+      r[5] === 1 &&
+      r[10] === 1 &&
+      r[1] === 0 &&
+      r[2] === 0 &&
+      r[4] === 0 &&
+      r[6] === 0 &&
+      r[8] === 0 &&
+      r[9] === 0;
+    if (moved) {
+      matrices.set(source.subarray(0, 16 * m.count));
+      for (let i = 0; i < m.count; i++) {
+        const k = 16 * i;
+        // (Each instance's last row is 0, 0, 0, 1.)
+        matrices[k + 12] = matrices[k + 12]! + r[12]!;
+        matrices[k + 13] = matrices[k + 13]! + r[13]!;
+        matrices[k + 14] = matrices[k + 14]! + r[14]!;
+      }
+    } else
+      for (let i = 0; i < m.count; i++)
+        instance
+          .fromArray(source, 16 * i)
+          .premultiply(relative)
+          .toArray(matrices, 16 * i);
+    if (!m.boundingSphere) m.computeBoundingSphere();
+    const sphere = m.boundingSphere!.clone().applyMatrix4(relative);
+    h = {
+      matrixVersion: m.instanceMatrix.version,
+      colourVersion,
+      count: m.count,
+      corner: at.clone(),
+      matrices,
+      colours: coloursOf(m),
+      sphere,
+    };
+    held.set(m, h);
+    return h;
+  }
+  /** (A layer's colours may be bytes, normalised: read as numbers 0 to 1.) */
+  function coloursOf(m: InstancedMesh) {
+    const tint = m.instanceColor;
+    if (!tint) return null;
+    const out = new Float32Array(3 * m.count);
+    for (let i = 0; i < m.count; i++) {
+      out[3 * i] = tint.getX(i);
+      out[3 * i + 1] = tint.getY(i);
+      out[3 * i + 2] = tint.getZ(i);
+    }
+    return out;
+  }
 
   const keys = new WeakMap<InstancedMesh, string>();
   function keyOf(mesh: InstancedMesh) {
@@ -133,9 +224,16 @@ export function createInstancePools(options: {
       mesh.matrixAutoUpdate = false;
       mesh.raycast = () => {};
       // Its corner: the first member's, to the kilometre.
-      first.updateWorldMatrix(true, false);
-      const e = first.matrixWorld.elements;
-      mesh.position.set(Math.round(e[12]! / 1000) * 1000, 0, Math.round(e[14]! / 1000) * 1000);
+      if (!pool.corner) {
+        first.updateWorldMatrix(true, false);
+        const e = first.matrixWorld.elements;
+        pool.corner = new Vector3(
+          Math.round(e[12]! / 1000) * 1000,
+          0,
+          Math.round(e[14]! / 1000) * 1000,
+        );
+      }
+      mesh.position.copy(pool.corner);
       mesh.updateMatrix();
       mesh.updateMatrixWorld(true);
       options.parent.add(mesh);
@@ -143,25 +241,18 @@ export function createInstancePools(options: {
       pool.mesh = mesh;
     }
     const mesh = pool.mesh;
-    corner.copy(mesh.matrixWorld).invert();
     const out = mesh.instanceMatrix.array as Float32Array;
     const colours = mesh.instanceColor?.array as Float32Array | undefined;
     let at = 0;
+    bounds.makeEmpty();
     for (const m of members) {
-      m.updateWorldMatrix(true, false);
-      relative.multiplyMatrices(corner, m.matrixWorld);
-      const source = m.instanceMatrix.array as Float32Array;
-      // (A layer's colours may be bytes, normalised: read as numbers 0 to 1.)
-      const tint = m.instanceColor;
-      for (let i = 0; i < m.count; i++, at++) {
-        instance.fromArray(source, 16 * i).premultiply(relative);
-        instance.toArray(out, 16 * at);
-        if (colours && tint) {
-          colours[3 * at] = tint.getX(i);
-          colours[3 * at + 1] = tint.getY(i);
-          colours[3 * at + 2] = tint.getZ(i);
-        }
-      }
+      const h = hold(m, pool.corner!);
+      out.set(h.matrices, 16 * at);
+      if (colours && h.colours) colours.set(h.colours, 3 * at);
+      at += h.count;
+      const { center, radius } = h.sphere;
+      bounds.expandByPoint(point.copy(center).addScalar(radius));
+      bounds.expandByPoint(point.copy(center).addScalar(-radius));
     }
     mesh.count = count;
     mesh.instanceMatrix.clearUpdateRanges();
@@ -172,7 +263,8 @@ export function createInstancePools(options: {
       mesh.instanceColor.addUpdateRange(0, 3 * count);
       mesh.instanceColor.needsUpdate = true;
     }
-    mesh.boundingSphere = null;
+    // Its bounds from its members' (three would go through every instance).
+    mesh.boundingSphere = bounds.getBoundingSphere(mesh.boundingSphere ?? new Sphere());
     mesh.boundingBox = null;
   }
 
@@ -205,7 +297,7 @@ export function createInstancePools(options: {
         }
       for (const [key, members] of drawn) {
         let pool = pools.get(key);
-        if (!pool) pools.set(key, (pool = { mesh: null, members, made: '' }));
+        if (!pool) pools.set(key, (pool = { mesh: null, corner: null, members, made: '' }));
         pool.members = members;
         const made = members
           .map(
