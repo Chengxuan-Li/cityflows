@@ -4,6 +4,7 @@ import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } f
 import { COARSE_LAYER } from './coarse';
 import { openArchive, type Archive } from './pmtiles';
 import { createFetchQueue, Skipped } from './tiles';
+import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -97,7 +98,15 @@ export interface ReleaseFile {
     rows: number;
     origin: { x: number; z: number };
   };
-  packs: { shard: string; path: string; sha256: string; complete: boolean }[];
+  packs: {
+    shard: string;
+    path: string;
+    sha256: string;
+    complete: boolean;
+    /** Its opening bundles by group, in its folder (pack-open.ts; bench/tiles-pack.ts
+     * `--open-bundles`); a release without them opens each archive by its own requests. */
+    open?: Partial<Record<ArchiveGroup, string>>;
+  }[];
   join: {
     traffic: { path: string; sha256: string; files: number } | null;
     /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
@@ -316,7 +325,8 @@ function rangeReader(url: URL) {
 /** A pack's archives open in three groups, each within its own reach of the camera: the near
  * layers' (the near tiles, wanted within 2 km), the coarse stand-ins' (seen from far) and the rest
  * (the far and ground-grid layers). */
-type Group = 'near' | 'detail' | 'coarse';
+type Group = ArchiveGroup;
+type OpenBundle = ReturnType<typeof decodeOpenBundle>;
 const GROUPS: Group[] = ['near', 'detail', 'coarse'];
 
 interface Pack {
@@ -328,6 +338,9 @@ interface Pack {
   /** Its distance from the camera's ground point at the last `want`. */
   d: number;
   archives: Map<string, Promise<Archive>>;
+  /** Its opening bundles' names (the release's `packs[].open`), and those read or reading. */
+  open: Partial<Record<Group, string>>;
+  bundles: Partial<Record<Group, Promise<OpenBundle | null>>>;
 }
 
 /** Packs whose files are asked for at once (a few kB each, in the one queue). */
@@ -336,8 +349,7 @@ const IN_FLIGHT = 8;
 function releaseSource(base: string, release: ReleaseFile): TileSource {
   const { grid, view } = release;
   const queue = createFetchQueue(REQUESTS, bytesFor);
-  const groupOf = (layer: string): Group =>
-    layer === COARSE_LAYER ? 'coarse' : release.layers[layer]?.grid === 'near' ? 'near' : 'detail';
+  const groupOf = (layer: string): Group => archiveGroup(layer, release.layers[layer]?.grid);
   /** An archive's opening (its directory, a few kB) goes before its layer's tiles (and after a
    * lower class's); the coarse levels' (where the detailed levels show), the heights' and the
    * ground's go first of all, after the packs' files. */
@@ -368,6 +380,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       state: { near: 'closed', detail: 'closed', coarse: 'closed' },
       d: Infinity,
       archives: new Map(),
+      open: p.open ?? {},
+      bundles: {},
     };
   });
   const complete = release.packs.every((p) => p.complete);
@@ -462,22 +476,39 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     }
   }
 
+  /** A pack's file (its archives' list), read once; a failed read is forgotten (`openPack`). */
+  function packFile(pack: Pack) {
+    return (pack.file ??= queue.run(
+      () => -1e9 + Math.min(pack.d, 4e8),
+      () =>
+        fetchOk(new URL(`${pack.path}pack.json`, base)).then((r) => r.json() as Promise<PackFile>),
+      4096,
+    ));
+  }
+
+  /** A group's archives of a pack (name → file): its bundle's (which holds every archive of the
+   * group the host has), else its pack file's. */
+  async function groupArchives(pack: Pack, group: Group) {
+    // A pack with bundles has one for each group it hosts archives of: none, no archives.
+    if (Object.keys(pack.open).length && !pack.open[group])
+      return { bundle: null, list: [] as (readonly [string, string])[] };
+    const bundle = await bundleOf(pack, group);
+    if (bundle) return { bundle, list: [...bundle.archives].map(([n, e]) => [n, e.file] as const) };
+    const file = await packFile(pack);
+    const list = Object.entries(file.archives)
+      .filter(([n]) => groupOf(n) === group)
+      .map(([n, a]) => [n, a.file] as const);
+    return { bundle, list };
+  }
+
   async function openPack(pack: Pack, group: Group) {
     pack.state[group] = 'opening';
     try {
-      pack.file ??= queue.run(
-        () => -1e9 + Math.min(pack.d, 4e8),
-        () =>
-          fetchOk(new URL(`${pack.path}pack.json`, base)).then(
-            (r) => r.json() as Promise<PackFile>,
-          ),
-        4096,
-      );
-      const file = await pack.file;
       // Its archives open in the queue's order, each layer's tiles known as its own opens (the
       // pack counts as open at once: its tiles wait for their archive).
-      for (const [name, a] of Object.entries(file.archives))
-        if (groupOf(name) === group && !pack.archives.has(name)) openOne(pack, name, a.file);
+      const { bundle, list } = await groupArchives(pack, group);
+      for (const [name, file] of list)
+        if (!pack.archives.has(name)) openOne(pack, name, file, bundle);
     } catch (e) {
       error = `pack ${pack.path}: ${String(e)}`;
       // Not kept: the next tile asked of it opens it again (`archiveOf`).
@@ -489,13 +520,38 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       pump();
     }
   }
-  /** One archive of a pack, opening; one that fails is forgotten, so a later tile opens it again. */
-  function openOne(pack: Pack, name: string, file: string) {
-    const archive = queue.run(
-      () => openPriority(name, pack),
-      () => openArchive(rangeReader(new URL(`${pack.path}${file}`, base)), gunzip),
-      OPEN_BYTES,
-    );
+  /** A pack's opening bundle for a group, read once (one request); null where the release has
+   * none, or it failed (its archives then open by their own requests). */
+  function bundleOf(pack: Pack, group: Group): Promise<OpenBundle | null> {
+    const name = pack.open[group];
+    if (!name) return Promise.resolve(null);
+    return (pack.bundles[group] ??= queue
+      .run(
+        () => -1e9 + Math.min(pack.d, 4e8) + 1,
+        () =>
+          fetchOk(new URL(`${pack.path}${name}`, base))
+            .then((r) => r.arrayBuffer())
+            .then((b) => decodeOpenBundle(new Uint8Array(b))),
+        65536,
+      )
+      .catch((e: unknown) => {
+        if (!(e instanceof Skipped)) error = `pack ${pack.path} ${name}: ${String(e)}`;
+        delete pack.bundles[group];
+        return null;
+      }));
+  }
+
+  /** One archive of a pack, opening (from its group's bundle if read, else by its own requests);
+   * one that fails is forgotten, so a later tile opens it again. */
+  function openOne(pack: Pack, name: string, file: string, bundle: OpenBundle | null = null) {
+    const read = rangeReader(new URL(`${pack.path}${file}`, base));
+    const archive = bundle?.archives.has(name)
+      ? openArchive(bundle.reader(name, read), gunzip)
+      : queue.run(
+          () => openPriority(name, pack),
+          () => openArchive(read, gunzip),
+          OPEN_BYTES,
+        );
     pack.archives.set(name, archive);
     archive.then(
       (opened) => {
@@ -534,15 +590,17 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     if (pack.state[group] === 'closed') void openPack(pack, group);
     while (pack.state[group] !== 'open')
       await new Promise<void>((resolve) => waiters.push(resolve));
-    // A pack whose file failed: closed again, to be opened by the next ask (the loader's retry).
-    const file = pack.file && (await pack.file.catch(() => null));
-    if (!file) {
+    const open = pack.archives.get(layer);
+    if (open) return await open;
+    // A pack whose list failed: closed again, to be opened by the next ask (the loader's retry).
+    const listed = await groupArchives(pack, group).catch(() => null);
+    if (!listed) {
       pack.state[group] = 'closed';
       throw new Error(`pack ${pack.path}: not open`);
     }
-    const a = file.archives[layer];
-    if (!a) return null;
-    return await (pack.archives.get(layer) ?? openOne(pack, layer, a.file));
+    const file = listed.list.find(([n]) => n === layer)?.[1];
+    if (!file) return null;
+    return await (pack.archives.get(layer) ?? openOne(pack, layer, file, listed.bundle));
   }
 
   function trafficUrl(path: string) {

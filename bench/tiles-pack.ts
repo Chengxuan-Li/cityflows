@@ -1,7 +1,11 @@
 import {
+  closeSync,
   copyFileSync,
   existsSync,
+  fstatSync,
   mkdirSync,
+  openSync,
+  readSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -31,7 +35,13 @@ import {
 } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { decodeLayerTile, encodeLayerTile } from '../src/tiled/layers/format';
-import { openArchive, writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
+import {
+  archiveGroup,
+  encodeOpenBundle,
+  openingRanges,
+  type ArchiveGroup,
+} from '../src/tiled/pack-open';
+import { FIRST_BYTES, openArchive, writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
 import {
   PACK_KIND,
   RELEASE_KIND,
@@ -49,7 +59,7 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-pack.ts \
 //     [--place luebeck-region] [--project <dir>] [--out dist-tiles] [--cache <dir>]
 //     [--root <dir>] [--shards z/x/y,...] [--osm-date YYYY-MM-DD] [--builder <version>]
-//     [--traffic <dir>] [--pack-only | --release-only]
+//     [--traffic <dir>] [--pack-only | --release-only] [--open-bundles]
 // --pack (the default, with the release after): for each of the place's shards (or those asked
 // for), a pack: a folder <root>/packs/<z>-<x>-<y>.<hash>/ holding pack.json and one PMTiles
 // archive a layer (`<layer>.pmtiles`: the layer's tiles in the shard at its level, each tile's
@@ -61,7 +71,9 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // snapshot: else it names the shards to rebuild), the traffic (the files of a bench/tiles-build.ts
 // run in --traffic: manifest.json, core.bin.gz, map/, cells/; copied into
 // <root>/traffic/<hash>/), written as <root>/releases/<hash>.json, and <root>/current.json
-// pointing at it.
+// pointing at it. With --open-bundles, each pack's opening bundles too (src/tiled/pack-open.ts:
+// one file a group of archives holding what opening them reads, written into the pack's folder and
+// named in the release's `packs[].open`), so the page opens a group in one request.
 // The builder version is this tree's (as the builds compute it) unless --builder names the one
 // the tiles were built with.
 
@@ -300,7 +312,44 @@ function releaseFrame(frames: PackFile['frame'][]): PackFile['frame'] {
   return frame;
 }
 
-async function release(root: string, trafficDir: string | undefined) {
+/** Bytes of a file at `offset` (a few kB of a large archive, without reading it all). */
+function readRange(path: string, offset: number, length: number) {
+  const fd = openSync(path, 'r');
+  try {
+    const size = fstatSync(fd).size;
+    const out = new Uint8Array(Math.max(0, Math.min(length, size - offset)));
+    readSync(fd, out, 0, out.length, offset);
+    return { bytes: out, size };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** A pack's opening bundles (src/tiled/pack-open.ts), one a group, of the archives the pack's
+ * folder holds (an archive left out of a host's copy, as the place tints online, is left out of
+ * its bundle too): written next to its archives, named by their hash; their names by group. */
+function openBundles(root: string, path: string, file: PackFile) {
+  const groups: Partial<Record<ArchiveGroup, Parameters<typeof encodeOpenBundle>[0]>> = {};
+  for (const [name, a] of Object.entries(file.archives)) {
+    const at = `${root}/${path}/${a.file}`;
+    if (!existsSync(at)) continue;
+    const first = readRange(at, 0, FIRST_BYTES);
+    const parts = openingRanges(first.bytes, first.size).map(
+      ([offset, length]) => [offset, readRange(at, offset, length).bytes] as [number, Uint8Array],
+    );
+    (groups[archiveGroup(name, a.grid)] ??= {})[name] = { file: a.file, size: first.size, parts };
+  }
+  const names: Partial<Record<ArchiveGroup, string>> = {};
+  for (const [group, archives] of Object.entries(groups) as [ArchiveGroup, typeof groups.near][]) {
+    const bytes = encodeOpenBundle(archives!);
+    const name = `open-${group}.${sha256(bytes).slice(0, 16)}.bin`;
+    if (!existsSync(`${root}/${path}/${name}`)) writeFileSync(`${root}/${path}/${name}`, bytes);
+    names[group] = name;
+  }
+  return names;
+}
+
+async function release(root: string, trafficDir: string | undefined, bundles = false) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
     string
@@ -404,6 +453,7 @@ async function release(root: string, trafficDir: string | undefined) {
       path: `${p.path}/`,
       sha256: sha256(p.json),
       complete: files[k]!.complete,
+      ...(bundles ? { open: openBundles(root, p.path, files[k]!) } : {}),
     })),
     join: { traffic, coarse: await joinCoarse(root, packs, files) },
   };
@@ -441,7 +491,8 @@ async function main() {
       option,
     });
   }
-  if (!args.includes('--pack-only')) await release(root, option('traffic'));
+  if (!args.includes('--pack-only'))
+    await release(root, option('traffic'), args.includes('--open-bundles'));
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/tiles-pack.ts')) await main();

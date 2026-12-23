@@ -2,7 +2,8 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createGeoReference } from '../geo/projection';
 import { globalGrid, keyOf, tileSquare } from './grid';
-import { writeArchive } from './pmtiles';
+import { archiveGroup, encodeOpenBundle, openingRanges } from './pack-open';
+import { FIRST_BYTES, writeArchive } from './pmtiles';
 import {
   openSource,
   PACK_KIND,
@@ -233,6 +234,50 @@ describe('tiled region: a release', () => {
     // A request no longer wanted when its turn comes is dropped.
     await expect(source.bytes('3d/75_20.bin.gz', () => Infinity)).rejects.toThrow(/skipped/);
     await expect(source.bytes('3d/12_20.bin.gz')).rejects.toThrow(/404/);
+  });
+
+  it('opens a pack group from its opening bundle in one request, its tiles by ranges', async () => {
+    const { files, tiles, shards, corner } = release();
+    // The bundles as bench/tiles-pack.ts --open-bundles writes them, named in the release.
+    const rel = JSON.parse(new TextDecoder().decode(files.get('releases/r1.json'))) as ReleaseFile;
+    for (const p of rel.packs) {
+      const pack = JSON.parse(
+        new TextDecoder().decode(files.get(`${p.path}pack.json`)),
+      ) as PackFile;
+      const groups: Record<string, Parameters<typeof encodeOpenBundle>[0]> = {};
+      for (const [name, a] of Object.entries(pack.archives)) {
+        const bytes = files.get(`${p.path}${a.file}`)!;
+        const parts = openingRanges(bytes.subarray(0, FIRST_BYTES), bytes.length).map(
+          ([o, l]) => [o, bytes.slice(o, o + l)] as [number, Uint8Array],
+        );
+        (groups[archiveGroup(name, a.grid)] ??= {})[name] = {
+          file: a.file,
+          size: bytes.length,
+          parts,
+        };
+      }
+      p.open = {};
+      for (const [g, archives] of Object.entries(groups)) {
+        files.set(`${p.path}open-${g}.bin`, encodeOpenBundle(archives));
+        p.open[g as 'near'] = `open-${g}.bin`;
+      }
+    }
+    files.set('releases/r1.json', json(rel));
+    const seen = host(files);
+    const source = await openSource(BASE);
+    source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+    const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
+    expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
+    const g = { z: 14, x: shards[0]!.x * 16 + 2, y: shards[0]!.y * 16 + 5 };
+    expect(await source.bytes('layers/ground/2-5.bin.gz')).toEqual(tiles[keyOf(g)]);
+    // No archive's opening read went to the host: only the bundles, then the tiles' ranges.
+    expect(seen.filter((r) => /\.pmtiles bytes=0-/.test(r))).toEqual([]);
+    expect(seen.some((r) => r.startsWith('packs/10-542-329.test/open-near.bin'))).toBe(true);
+    // (These archives are smaller than an opening's first bytes: their tiles come from the bundle
+    // too, as a real pack's few-kB layers do.)
+    expect(seen.filter((r) => r.includes('.pmtiles'))).toEqual([]);
+    // Nor its pack's file: the bundles list their archives.
+    expect(seen.filter((r) => r.endsWith('pack.json'))).toEqual([]);
   });
 
   it('reads a place folder as before where there is no current.json', async () => {
