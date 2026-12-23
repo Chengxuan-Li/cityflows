@@ -1182,6 +1182,11 @@ timings). Open 5 min; compile 15 min (was 83.5); cells 37 s (was 5 min); populat
 encode 71 s (was 15 min). What is left is routing (more workers: `--workers`, now up to the
 machine's cores) and the open.
 
+Routing on more workers gives the same pack: on the quarter of A2 (cached state, 2 passes) 8 and
+24 workers wrote identical files (1,080 hashed), pass 0 in 76 s against 35 s and assign in 155 s
+against 90 s. On A2, `--workers 24` should bring routing from 19 to about 9 min and the build to
+about 35 min.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
