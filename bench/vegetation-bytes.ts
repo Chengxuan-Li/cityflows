@@ -36,7 +36,8 @@ for (const file of args) {
   let stored = 0,
     raw = 0,
     extra = 0;
-  const times = { trees: [] as number[], build: [] as number[], placed: 0 };
+  const times = { trees: [] as number[], build: [] as number[], placed: 0, firstMs: 0 };
+  const decoded: ReturnType<typeof decodeLayerTile>[] = [];
   for (const key of Object.keys(meta.tiles)) {
     const [x, y] = key.split(/[_-]/).map(Number) as [number, number];
     const data = (await archive.tile(meta.zoom, x, y))!;
@@ -45,16 +46,7 @@ for (const file of args) {
     raw += unzipped.length;
     const tile = decodeLayerTile(unzipped);
     tile.tileM = tileM;
-    // Warm once, then time.
-    if (!times.trees.length) tileTrees(tile, 'trees', () => 0);
-    const t0 = performance.now();
-    const made = (['trees', 'groves'] as const).map((name) => tileTrees(tile, name, () => 0));
-    const t1 = performance.now();
-    for (const m of made) if (m) buildVegetation(m.trees, m.groundAt, look);
-    const t2 = performance.now();
-    times.trees.push(t1 - t0);
-    times.build.push(t2 - t1);
-    times.placed += made.reduce((sum, m) => sum + (m?.trees.length ?? 0), 0);
+    decoded.push(tile);
     if (tile.extra !== undefined) extra += gzipSync(JSON.stringify(tile.extra)).length;
     for (const [name, set] of Object.entries(tile.instances)) {
       const first = Object.values(set)[0]!;
@@ -68,6 +60,21 @@ for (const file of args) {
           sources[source] = (sources[source] ?? 0) + 1;
         }
     }
+  }
+  // The page's work: a first pass (which makes each cover's pattern once, forest.ts), then each
+  // tile timed.
+  const f0 = performance.now();
+  for (const tile of decoded) tileTrees(tile, 'trees', () => 0);
+  times.firstMs = performance.now() - f0;
+  for (const tile of decoded) {
+    const t0 = performance.now();
+    const made = (['trees', 'groves'] as const).map((name) => tileTrees(tile, name, () => 0));
+    const t1 = performance.now();
+    for (const m of made) if (m) buildVegetation(m.trees, m.groundAt, look);
+    const t2 = performance.now();
+    times.trees.push(t1 - t0);
+    times.build.push(t2 - t1);
+    times.placed += made.reduce((sum, m) => sum + (m?.trees.length ?? 0), 0);
   }
   const mb = (n: number) => (n / 1e6).toFixed(2);
   console.info(
@@ -83,7 +90,7 @@ for (const file of args) {
     return `mean ${mean.toFixed(2)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)]!.toFixed(2)}, max ${sorted.at(-1)!.toFixed(2)}`;
   };
   console.info(
-    `  page a tile: trees from the tile ${stat(times.trees)}; buildVegetation ${stat(times.build)}; ${times.placed} trees`,
+    `  page a tile: trees from the tile ${stat(times.trees)}; buildVegetation ${stat(times.build)}; ${times.placed} trees; first pass over all tiles ${(times.firstMs / 1000).toFixed(2)} s`,
   );
   console.info(
     `  sources: ${Object.entries(sources)

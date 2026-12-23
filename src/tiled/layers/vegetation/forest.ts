@@ -51,7 +51,7 @@ export interface Forest {
 const SCATTER_MORE = 1.5,
   CLUSTER_MORE = 1.3 / 0.43;
 /** A pattern holds about this many points. */
-const PATTERN_POINTS = 2500;
+const PATTERN_POINTS = 1500;
 const FOREST_SEED = 0x6a09e667;
 
 /** A cluster cover's chance of a plant at (x, y): two octaves of noise, high in thickets
@@ -88,22 +88,24 @@ const hash2 = (salt: number, i: number, j: number) => mix32((mix32((salt ^ i) >>
 
 /** A scattered or clustered cover's pattern: points (x, z pairs) on a square of side `sideM` that
  * repeats, each at least the cover's spacing from every other across the square's edges too
- * (random sequential addition by a seeded hash: the same in node and the browser), made once. */
+ * (random sequential addition by a seeded hash: the same in node and the browser), made once for
+ * each spacing and density (the woods' kinds share one). */
 interface Pattern {
   sideM: number;
   points: Float64Array;
 }
 const patterns = new Map<string, Pattern>();
-function patternOf(key: string, cover: Exclude<Cover, { kind: 'rows' }>): Pattern {
-  let pattern = patterns.get(key);
-  if (pattern) return pattern;
+function patternOf(cover: Exclude<Cover, { kind: 'rows' }>): Pattern {
   const spacing = coverSpacing(cover);
-  // At most 94% of the density at which such points jam (0.696 / spacing²): about as dense as
-  // random addition gets in a hundred tries a point.
+  // At most 92% of the density at which such points jam (0.696 / spacing²): about as dense as
+  // random addition gets in sixty tries a point.
   const density = Math.min(
     (cover.kind === 'scatter' ? SCATTER_MORE : CLUSTER_MORE) / cover.m2,
-    (0.94 * 0.696) / spacing ** 2,
+    (0.92 * 0.696) / spacing ** 2,
   );
+  const key = `${spacing}/${density}`;
+  let pattern = patterns.get(key);
+  if (pattern) return pattern;
   const side = Math.max(3, Math.round(Math.sqrt(PATTERN_POINTS / density) / spacing));
   const sideM = side * spacing;
   const want = Math.round(density * sideM * sideM);
@@ -113,7 +115,7 @@ function patternOf(key: string, cover: Exclude<Cover, { kind: 'rows' }>): Patter
   const points: number[] = [];
   let h = mix32(hashOf(key));
   const u = () => (h = mix32((h + 0x6d2b79f5) >>> 0)) / 4294967296;
-  for (let attempt = 0; points.length / 2 < want && attempt < want * 100; attempt++) {
+  for (let attempt = 0; points.length / 2 < want && attempt < want * 60; attempt++) {
     const x = u() * sideM,
       z = u() * sideM;
     const cx = Math.min(side - 1, Math.floor(x / spacing)),
@@ -188,13 +190,14 @@ export function forestTrees(
     const salt = (hashOf(area.cover) ^ FOREST_SEED) >>> 0;
     /** Whether the area's share keeps a plant whose place hashes to `h`. */
     const kept = (h: number) => all || mix32((h ^ 0x9e3779b9) >>> 0) >>> 24 < area.keep;
-    /** A plant at local (x, z), its size and leaf by `h` (a hash of its place): kept where its
-     * area grows. */
+    /** Whether the area grows at local (x, z). */
+    const grows = (x: number, z: number) => {
+      if (!(x >= 0 && x < tileM && z >= 0 && z < tileM)) return false;
+      const v = cells[Math.min(n - 1, Math.floor(z / c)) * n + Math.min(n - 1, Math.floor(x / c))]!;
+      return two ? (v & 255) === own || v >> 8 === own : v === own;
+    };
+    /** A plant at local (x, z), its size and leaf by `h` (a hash of its place). */
     const add = (x: number, z: number, h: number) => {
-      if (!(x >= 0 && x < tileM && z >= 0 && z < tileM)) return;
-      const cell = Math.min(n - 1, Math.floor(z / c)) * n + Math.min(n - 1, Math.floor(x / c));
-      const v = cells[cell]!;
-      if (two ? (v & 255) !== own && v >> 8 !== own : v !== own) return;
       const g = mix32((h ^ 0x9e3779b9) >>> 0);
       trees.push({
         pos: { x: origin.x + x, y: origin.z + z },
@@ -243,19 +246,17 @@ export function forestTrees(
           const e = mix32((h ^ 0x85ebca6b) >>> 0);
           // Gaps: a plant missing now and then, a few in a run where the noise is low.
           if (e >>> 16 < cover.gaps * 65536) continue;
-          if (valueNoise(a / 23 + 11.3, b / 31 - 7.1) < cover.gaps * 0.8) continue;
           const ja = (((e & 0xff) / 255) * 2 - 1) * cover.jitterM,
             jb = ((((e >>> 8) & 0xff) / 255) * 2 - 1) * cover.jitterM * 0.5;
-          add(
-            ux * (a + ja) - uy * (b + jb) - origin.x,
-            uy * (a + ja) + ux * (b + jb) - origin.z,
-            h,
-          );
+          const x = ux * (a + ja) - uy * (b + jb) - origin.x,
+            z = uy * (a + ja) + ux * (b + jb) - origin.z;
+          if (!grows(x, z) || valueNoise(a / 23 + 11.3, b / 31 - 7.1) < cover.gaps * 0.8) continue;
+          add(x, z, h);
         }
       }
       continue;
     }
-    const { sideM, points } = patternOf(area.cover, cover);
+    const { sideM, points } = patternOf(cover);
     const clusters = cover.kind === 'clusters' ? cover.scaleM : 0;
     for (let sz = Math.floor(z0 / sideM); sz * sideM < z1; sz++)
       for (let sx = Math.floor(x0 / sideM); sx * sideM < x1; sx++) {
@@ -271,7 +272,8 @@ export function forestTrees(
           if (flipZ) z = sideM - z;
           const wx = sx * sideM + x,
             wz = sz * sideM + z;
-          if (wx < x0 || wx >= x1 || wz < z0 || wz >= z1) continue;
+          if (wx < x0 || wx >= x1 || wz < z0 || wz >= z1 || !grows(wx - origin.x, wz - origin.z))
+            continue;
           const h = hash2(salt, Math.round(wx * 100), Math.round(wz * 100));
           if (!kept(h)) continue;
           if (
