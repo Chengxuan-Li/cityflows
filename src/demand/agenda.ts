@@ -1,6 +1,6 @@
 import type { Random } from '../geo/random';
 import type { Activity, City, Person, Place, Scenario } from '../schema';
-import { weightedChoice } from './selection';
+import { exactChooser, weightedChoice } from './selection';
 
 const dayS = 86400;
 
@@ -37,11 +37,28 @@ function sortedPlaces(city: City): Place[] {
   return places;
 }
 
+/** The draws of a person's school, shop and leisure place, made once for many persons
+ * (`scheduleTrips`); each draws as `weightedChoice` over the places of its kinds in id order but
+ * the person's home and work place (`exactChooser`). */
+export function agendaChoosers(city: City) {
+  const places = sortedPlaces(city);
+  const of = (kinds: readonly Place['kind'][]) =>
+    exactChooser(
+      places.filter((p) => kinds.includes(p.kind)),
+      (p) => p.attraction,
+      (p) => p.id,
+    );
+  return { school: of(['school']), retail: of(['retail']), leisure: of(['other', 'retail']) };
+}
+
+export type AgendaChoosers = ReturnType<typeof agendaChoosers>;
+
 export function buildAgenda(
   city: City,
   person: Person,
   scenario: Scenario,
   random: Random,
+  choosers: AgendaChoosers = agendaChoosers(city),
 ): Activity[] {
   const { homePlaceId, workPlaceId } = person;
   const agenda: Activity[] = [{ kind: 'home', placeId: homePlaceId, startS: 0, durationS: dayS }];
@@ -50,14 +67,9 @@ export function buildAgenda(
   // Keep the original two draws intact so commute-only projects replay unchanged.
   const workStartS = Math.max(0, random.normal(workStart.meanS, workStart.sdS));
   const workDurationS = Math.max(0, random.normal(workDuration.meanS, workDuration.sdS));
-  const places = sortedPlaces(city);
   const chainRandom = random.derive('chains');
-  const choose = (kind: Place['kind']) =>
-    weightedChoice(
-      places.filter((p) => p.kind === kind && p.id !== homePlaceId && p.id !== workPlaceId),
-      (p) => p.attraction,
-      chainRandom,
-    );
+  const choose = (kind: 'school' | 'retail') =>
+    choosers[kind](chainRandom, [homePlaceId, workPlaceId]);
   const school = chainRandom.next() < (chains?.schoolShare ?? 0) ? choose('school') : undefined;
   function append(kind: Activity['kind'], placeId: string, fallback: number, earliest?: number) {
     const previous = agenda.at(-1)!;
@@ -80,13 +92,7 @@ export function buildAgenda(
     append('home', homePlaceId, shopStart + 1800);
   } else append('home', homePlaceId, end);
   if (chainRandom.next() < (chains?.leisureShare ?? 0)) {
-    const leisure = weightedChoice(
-      places.filter(
-        (p) => ['other', 'retail'].includes(p.kind) && p.id !== homePlaceId && p.id !== workPlaceId,
-      ),
-      (p) => p.attraction,
-      chainRandom,
-    );
+    const leisure = choosers.leisure(chainRandom, [homePlaceId, workPlaceId]);
     if (leisure) {
       const earliest = Math.max(18 * 3600, agenda.at(-1)!.startS);
       const start = append(

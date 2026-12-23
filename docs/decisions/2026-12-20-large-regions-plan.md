@@ -951,6 +951,36 @@ fix (open; `check.html` in the staged site reports what a host and device do).
   steps above (compile hand-off and finish, population, schedule, assign, encode: 2.9 h of A2's
   3.3 h) parallelised or made linear first.
 
+**The single-thread traffic steps made linear** (2026-12-22, `claude/a2-demand-par`). Profiled on
+a quarter of A2 (nine central Frankfurt units joined: 226,882 roads, 244,685 lanes, 24,244 places,
+657 cells, 51,469 persons, 51,331 car trips, one pass), each step was dominated by work that grew
+with the place squared, not with the persons:
+
+- Population: the car-service check of each drawn work place (`carService`, TASK-155/283)
+  searched all the region's lanes once a home (its car's stand off the public lanes, in a private
+  garage or pocket) and once a work place (its exits with every public car park's): 305 of 310 s.
+  `reachAcross` now takes the search of each large strongly connected part of the public lanes,
+  and the common exits' search, whole, and searches only the few lanes beyond them; gateways'
+  departures and arrivals and seeds in small parts go the same way.
+- Schedule: `eventTrips` filtered all places twice for every place, events or not (50 of 56 s).
+  The agenda's school, shop and leisure draws, which filtered every place a person, now draw by
+  bisection when the weights are integers (none here: no chains in this scenario).
+- Encode: each cell's detail package filtered all lanes, movements and nodes (84 of 91 s).
+- Assign: no superlinear step; its time is the routing (8 workers) and the core runs.
+
+The same place, the same compiled state (`region-traffic.ts --state-cache`), old and new code one
+after the other: population 338.5 s to 4.8 s, schedule 27.6 to 1.0 s, encode 33.3 to 9.7 s,
+assign 96.3 to 91.9 s (routing 76.8 and 74.4 s of it). The packs are the same, all 1,081 files
+(1,080 tiles and the core by their bytes, the manifest but for its timings and the order its files
+are listed in, which is the pool's finishing order), from the cache and from a full run (open and
+compile included: 948 s in all). Peak memory is the compile's (32 GB); the demand steps hold
+16 GB. For A2, with the work now linear in the place: population and schedule under a minute,
+encode about half a minute, assign about 19 min (routing 17 min on 8 workers, the four core runs
+70 s); the four steps about 20 min instead of 106. Still single-threaded: the cells' layout
+(`partitionCells`: 5 min on A2, 18 s here, so growing faster than the place; not profiled at A2
+size: it bisects by max flow, and a corridor unit no road joins to a cell searches all nodes),
+the open and the compile's finish; and the core runs, a simulation in step order.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.

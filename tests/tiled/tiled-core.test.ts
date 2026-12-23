@@ -9,6 +9,7 @@ import {
   buildCellDetail,
   buildMapTiles,
   captureTrips,
+  cellMembers,
   coreInput,
   runSignals,
 } from '../../src/tiled/build';
@@ -76,7 +77,7 @@ function build() {
   const cellTiles = Array.from({ length: layout.cellCount }, (_, c) =>
     buildCellDetail(compiled, layout, c, timed),
   );
-  return { compiled, layout, captured, core: encodeCore(input), map, cellTiles };
+  return { compiled, layout, timed, captured, core: encodeCore(input), map, cellTiles };
 }
 
 const runner = () => createCoreRunner(decodeCore(decodeTiled(built().core)));
@@ -108,6 +109,19 @@ test('a file round-trips through gzip: every array and the header as written', a
   expect(Array.from(decodeTiled(shifted.subarray(3)).arrays.h!)).toEqual(Array.from(arrays.h));
   expect(await gunzip(await gzip(bytes))).toEqual(bytes);
 });
+
+test(
+  "a cell's detail from the cells' members listed once is the one it filters itself",
+  () => {
+    const { compiled, layout, timed, cellTiles } = built();
+    const members = cellMembers(compiled, layout);
+    expect(members.lanes.flat().length).toBeGreaterThan(0);
+    cellTiles.forEach((tile, c) =>
+      expect(buildCellDetail(compiled, layout, c, timed, undefined, members)).toEqual(tile),
+    );
+  },
+  limit(240_000),
+);
 
 test(
   "the town's core keeps every trip's route and times",

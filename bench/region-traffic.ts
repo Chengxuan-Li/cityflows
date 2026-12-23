@@ -1,9 +1,23 @@
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+  writeSync,
+} from 'node:fs';
 import os from 'node:os';
 import process from 'node:process';
+import { deserialize, serialize } from 'node:v8';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
+import Flatbush from 'flatbush';
 import { scheduleTrips } from '../src/demand';
 import {
   DEFAULT_REGIONAL,
@@ -18,6 +32,7 @@ import { compile, type CompiledCity } from '../src/network';
 import { dropDanglingPortals } from './joined-place';
 import { compileParallel } from './parallel-compile';
 import { openProject } from '../src/project/open';
+import type { Project } from '../src/project/types';
 import type { City, Person, Scenario, TripRequest } from '../src/schema';
 import {
   cellLayout,
@@ -44,6 +59,7 @@ import {
 import {
   buildCellDetail,
   buildMapTiles,
+  cellMembers,
   coreInput,
   ROAD_CLASSES,
   runSignals,
@@ -69,7 +85,10 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 //     [--persons-per-resident 0.054 | --real-population 4000000 --share 0.15]
 //     [--until 10] [--passes 4] [--workers 8] [--batch 1000] [--check-serial] [--out dist-tiles]
 //     [--calibration cells-calibration.json | --calibration-from <engine pack>/core.bin.gz]
-//     [--name <pack name>] [--no-write] [--parallel-compile [workers]]
+//     [--name <pack name>] [--no-write] [--parallel-compile [workers]] [--state-cache <file>]
+// --state-cache (for iterating on the steps after the compile): the opened project and the
+// compiled city are written to the file after the compile, V8-serialized, and read from it
+// instead of opening and compiling when it exists; the pack is the same either way.
 
 type ToWorker =
   | { type: 'route'; id: number; origins: Int32Array; destinations: Int32Array }
@@ -366,6 +385,24 @@ function demandSummary(
   };
 }
 
+/** A file of any size (`readFileSync` stops at 2 GiB). */
+function readLarge(path: string) {
+  const fd = openSync(path, 'r');
+  const out = Buffer.allocUnsafe(fstatSync(fd).size);
+  for (let at = 0; at < out.length;)
+    at += readSync(fd, out, at, Math.min(1 << 30, out.length - at), at);
+  closeSync(fd);
+  return out;
+}
+
+function writeLarge(path: string, data: Uint8Array) {
+  const fd = openSync(`${path}.part`, 'w');
+  for (let at = 0; at < data.length;)
+    at += writeSync(fd, data, at, Math.min(1 << 30, data.length - at));
+  closeSync(fd);
+  renameSync(`${path}.part`, path);
+}
+
 function option(args: string[], name: string) {
   const at = args.indexOf(`--${name}`);
   return at < 0 ? undefined : args[at + 1];
@@ -395,16 +432,35 @@ async function main() {
   };
 
   const coreGz = readFileSync(`${dir}/core.cityflows.json.gz`);
-  const read = (file: string) => gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
-  const opened = await openProject(gunzipSync(coreGz).toString('utf8'), {
-    tile: async (f) => read(f),
-  });
-  if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
+  const stateCache = option(args, 'state-cache');
+  const cached =
+    stateCache && existsSync(stateCache)
+      ? (deserialize(readLarge(stateCache)) as { project: Project; compiled: CompiledCity })
+      : null;
+  if (cached) {
+    // A class instance comes back as its fields.
+    const spatial = cached.compiled.laneSpatial as unknown as { data: ArrayBuffer };
+    cached.compiled.laneSpatial = Flatbush.from(spatial.data);
+    lap(`open and compile from ${stateCache}`);
+  }
+  const opened = cached
+    ? { project: cached.project }
+    : await (async () => {
+        const read = (file: string) =>
+          gunzipSync(readFileSync(`${dir}/${file}.gz`)).toString('utf8');
+        const result = await openProject(gunzipSync(coreGz).toString('utf8'), {
+          tile: async (f) => read(f),
+        });
+        if (!result.ok) throw new Error(`${result.file}: ${result.error}`);
+        const portals = dropDanglingPortals(result.project.city);
+        if (portals)
+          console.info(
+            `dropped ${portals} mapped parking portals whose connector the join dropped`,
+          );
+        lap('open');
+        return result;
+      })();
   const { city } = opened.project;
-  const portals = dropDanglingPortals(city);
-  if (portals)
-    console.info(`dropped ${portals} mapped parking portals whose connector the join dropped`);
-  lap('open');
   // --parallel-compile [workers]: the lane network by cells on a pool (bench/parallel-compile.ts).
   const at = args.indexOf('--parallel-compile');
   const parallel = at < 0 ? 0 : Number(args[at + 1]) || 16;
@@ -415,7 +471,7 @@ async function main() {
           lap: (what) => console.info(`  compile ${what}: ${seconds(t)} s`),
         })
       : Promise.resolve(compile(city, () => {}));
-  let result = await compileCity();
+  let result = cached ? { ok: true as const, compiled: cached.compiled } : await compileCity();
   if (!result.ok) {
     // A joined region (bench/a2-import.ts join --skip-compile) is first compiled here: its
     // errors are logged, and a connector the compile finds invalid (a unit's, beyond a lane a
@@ -438,7 +494,16 @@ async function main() {
       );
   }
   const compiled = result.compiled;
-  lap('compile');
+  if (!cached) lap('compile');
+  if (stateCache && !cached) {
+    // The spatial index as its buffer (it holds its array types, which do not serialize).
+    const spatial = { data: compiled.laneSpatial.data };
+    writeLarge(
+      stateCache,
+      serialize({ project: opened.project, compiled: { ...compiled, laneSpatial: spatial } }),
+    );
+    lap(`state written to ${stateCache}`);
+  }
   const cellParams = { ...DEFAULT_CELL_PARAMS, allCoarse: true };
   const layout: CellLayout = cellLayout(compiled, cellParams);
   const net = roadNet(compiled);
@@ -634,8 +699,9 @@ async function main() {
   for (const [key, raw] of map.tiles) add(`map/${key}.bin.gz`, raw);
   // No engine ran: each signal's program is the compiled one (an actuated one's fixed fallback).
   const timed = runSignals(compiled, {});
+  const members = cellMembers(compiled, layout);
   for (let c = 0; c < layout.cellCount; c++)
-    add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed));
+    add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed, undefined, members));
   lap('encode');
   const store = (fileName: string, raw: Uint8Array, gz: Uint8Array) => {
     writeFileSync(`${outDir}/${fileName}`, gz);

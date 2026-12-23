@@ -1,7 +1,7 @@
 import { createRandom } from '../geo/random';
 import type { CompiledCity } from '../network';
 import type { City, Person, Scenario, TripRequest } from '../schema';
-import { buildAgenda } from './agenda';
+import { agendaChoosers, buildAgenda } from './agenda';
 import { eventTrips } from './events';
 import { servedTrips } from './served';
 import { assignCars } from './households';
@@ -20,9 +20,10 @@ export function scheduleTrips(
   const random = createRandom(scenario.seed).derive('schedule');
   const served = servedTrips(city, compiled);
   const trips: TripRequest[] = [];
+  const choosers = agendaChoosers(city);
 
   for (const person of persons) {
-    const agenda = buildAgenda(city, person, scenario, random.derive(person.id));
+    const agenda = buildAgenda(city, person, scenario, random.derive(person.id), choosers);
     // TASK-155: a person whose next leg no car can serve stays at the activity before it for the
     // day. TASK-283: a leg from home is judged by the person's own car there.
     const stop = agenda.findIndex(

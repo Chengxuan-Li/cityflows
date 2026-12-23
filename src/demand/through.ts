@@ -9,8 +9,17 @@ export function throughTrips(city: City, scenario: Scenario, served: Served): Tr
     .filter((p) => p.kind === 'gateway')
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   if (gateways.length < 2) return [];
-  const destinations = (origin: (typeof gateways)[number]) =>
-    gateways.filter((p) => p.id !== origin.id && served(origin.id, p.id));
+  // TASK-523: each origin's list is made once, not again for each of its trips.
+  const lists = new Map<string, typeof gateways>();
+  const destinations = (origin: (typeof gateways)[number]) => {
+    let list = lists.get(origin.id);
+    if (!list)
+      lists.set(
+        origin.id,
+        (list = gateways.filter((p) => p.id !== origin.id && served(origin.id, p.id))),
+      );
+    return list;
+  };
   const origins = gateways.filter(
     (p) => p.population > 0 && destinations(p).some((q) => q.jobs > 0),
   );

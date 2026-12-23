@@ -288,6 +288,31 @@ export interface CellDetailMeta {
   actuated: number;
 }
 
+/** Each cell's lanes (by their road's cell), movements (by their from lane's) and nodes, as
+ * positions in the compiled lists: what `buildCellDetail` takes of each cell, listed once for all of them
+ * (TASK-523: a region's thousands of cells each filtered all its lanes and movements). */
+export function cellMembers(compiled: CompiledCity, layout: CellLayout) {
+  const lists = () => Array.from({ length: layout.cellCount }, () => [] as number[]);
+  const lanes = lists(),
+    movements = lists(),
+    nodes = lists();
+  compiled.lanes.forEach((lane, i) => {
+    const c = layout.cellOfRoad[lane.road]!;
+    if (c >= 0) lanes[c]!.push(i);
+  });
+  compiled.movements.forEach((m, i) => {
+    const c = layout.cellOfRoad[compiled.lanes[m.fromLane]!.road]!;
+    if (c >= 0) movements[c]!.push(i);
+  });
+  compiled.nodes.forEach((node, i) => {
+    const c = layout.cellOfNode[node.idx]!;
+    if (c >= 0) nodes[c]!.push(i);
+  });
+  return { lanes, movements, nodes };
+}
+
+export type CellMembers = ReturnType<typeof cellMembers>;
+
 /**
  * Cell `cell`'s detail package, for the puppets of an activated cell: its lanes (road, index,
  * polyline, length, stop line), the movements from them (lanes, roads, polyline, length) and the
@@ -301,14 +326,21 @@ export function buildCellDetail(
   cell: number,
   timed: readonly (CSignal | null)[],
   tolM = 0.1,
+  members?: CellMembers,
 ) {
-  const lanes = compiled.lanes.filter((lane) => layout.cellOfRoad[lane.road] === cell);
-  const movements = compiled.movements.filter(
-    (m) => layout.cellOfRoad[compiled.lanes[m.fromLane]!.road] === cell,
-  );
-  const signals = compiled.nodes.filter(
-    (node) => layout.cellOfNode[node.idx] === cell && timed[node.idx],
-  );
+  const lanes = members
+    ? members.lanes[cell]!.map((l) => compiled.lanes[l]!)
+    : compiled.lanes.filter((lane) => layout.cellOfRoad[lane.road] === cell);
+  const movements = members
+    ? members.movements[cell]!.map((m) => compiled.movements[m]!)
+    : compiled.movements.filter(
+        (m) => layout.cellOfRoad[compiled.lanes[m.fromLane]!.road] === cell,
+      );
+  const signals = (
+    members
+      ? members.nodes[cell]!.map((n) => compiled.nodes[n]!)
+      : compiled.nodes.filter((node) => layout.cellOfNode[node.idx] === cell)
+  ).filter((node) => timed[node.idx]);
   const laneLines = flat(lanes.map((lane) => simplifyLine(lane.polyline, tolM)));
   const movementLines = flat(movements.map((m) => simplifyLine(m.polyline, tolM)));
   const programs = signals.map((node) => timed[node.idx]!);

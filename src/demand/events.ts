@@ -10,9 +10,14 @@ export function eventTrips(city: City, scenario: Scenario, served: Served): Trip
   );
   const root = createRandom(scenario.seed).derive('events');
   const trips: TripRequest[] = [];
+  // TASK-523: the lists are made for a place with events only (a region's 89,525 places listed
+  // all the others each).
+  const allGateways = places.filter((p) => p.kind === 'gateway');
+  const allResidential = places.filter((p) => p.kind === 'residential');
   for (const place of places) {
-    const gateways = places.filter((p) => p.kind === 'gateway' && p.id !== place.id);
-    const residential = places.filter((p) => p.kind === 'residential' && p.id !== place.id);
+    if (!place.events.length) continue;
+    const gateways = allGateways.filter((p) => p.id !== place.id);
+    const residential = allResidential.filter((p) => p.id !== place.id);
     for (const event of place.events) {
       for (let i = 0; i < Math.max(event.arrivals, event.departures); i++) {
         const personId = `visitor:${place.id}:${event.id}:${i}`;
