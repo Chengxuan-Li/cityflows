@@ -190,6 +190,8 @@ function pack(options: {
   const latest: Record<string, string> = existsSync(latestPath)
     ? (JSON.parse(readFileSync(latestPath, 'utf8')) as Record<string, string>)
     : {};
+  /** This run's packs, written into latest.json at the end (`updateLatest`). */
+  const mine: Record<string, string> = {};
   mkdirSync(`${root}/packs`, { recursive: true });
   for (const shard of plan.chosen) {
     const t0 = performance.now();
@@ -281,6 +283,7 @@ function pack(options: {
     if (existsSync(dir)) rmSync(tmp, { recursive: true, force: true });
     else renameSync(tmp, dir);
     latest[keyOf(shard)] = `packs/${name}`;
+    mine[keyOf(shard)] = `packs/${name}`;
     const tiles = Object.values(archives).reduce((n, a) => n + a.tiles, 0);
     const mb = Object.values(archives).reduce((n, a) => n + a.bytes, 0) / 1e6;
     const lacking = Object.values(archives).reduce((n, a) => n + a.missing, 0);
@@ -288,7 +291,34 @@ function pack(options: {
       `pack ${keyOf(shard)}: ${Object.keys(archives).length} archives, ${tiles} tiles, ${mb.toFixed(2)} MB${lacking ? `, ${lacking} tiles missing (partial)` : ''}, in ${((performance.now() - t0) / 1000).toFixed(1)} s -> ${name}`,
     );
   }
-  writeFileSync(latestPath, JSON.stringify(latest, null, 1));
+  updateLatest(latestPath, mine);
+}
+
+/** Sets `entries` in packs/latest.json, safe for packers of other shards running at once: under
+ * a lock file (created exclusively, waited for), read again, merged and replaced whole. Packers
+ * run in parallel each read latest.json at their start, so writing their own copy back lost the
+ * others' packs (A2 lite: 14 of 55 listed). */
+function updateLatest(path: string, entries: Record<string, string>) {
+  const lock = `${path}.lock`;
+  for (let tries = 0; ; tries++) {
+    try {
+      closeSync(openSync(lock, 'wx'));
+      break;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || tries > 6000) throw e;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+  try {
+    const latest = existsSync(path)
+      ? (JSON.parse(readFileSync(path, 'utf8')) as Record<string, string>)
+      : {};
+    Object.assign(latest, entries);
+    writeFileSync(`${path}.tmp`, JSON.stringify(latest, null, 1));
+    renameSync(`${path}.tmp`, path);
+  } finally {
+    rmSync(lock, { force: true });
+  }
 }
 
 /** The files of a folder, relative, sorted. */
