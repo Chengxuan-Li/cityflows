@@ -1243,7 +1243,9 @@ whose bounds are its members', is no longer culled tile by tile, in the shadow p
 Turning (6° a second about Frankfurt centre's target, two loads each) the frame gains less: 54.6
 (p95 103) ms before, 43.0 (p95 95) after, the main thread 45.6 to 34.9 ms, 2,226 draws to 1,266.
 While the camera moves the shadow map and the water's reflection are drawn every frame, tiles
-come in and the pools are made again; the frames over 90 ms are those.
+come in and the pools are made again; the frames over 90 ms are those. With the main thread four
+times slower (CDP's CPU throttling, `--cpu-throttle 4`, a laptop's CPU's stand-in; one load each),
+Frankfurt centre went from 288 to 157 ms a frame.
 
 Pictures at the same poses before and after (`E:\cl_github\cityflows-scratch\pictures\proto-frame\`:
 `<view>-base.png`, `-v3.png` with steps 1 to 3, `-v4.png` with all, `-diff-*.png` maps of what
