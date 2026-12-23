@@ -117,11 +117,19 @@ if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
 console.info(
   `open: ${seconds()} s; dropped ${dropDanglingPortals(opened.project.city)} dangling portals`,
 );
+const memory = () => {
+  const { rss, heapUsed, arrayBuffers } = process.memoryUsage();
+  const gb = (n: number) => (n / 1e9).toFixed(1);
+  return `rss ${gb(rss)} GB (heap ${gb(heapUsed)}, buffers ${gb(arrayBuffers)})`;
+};
 const workers = option('parallel');
 const result: CompileResult = workers
   ? await compileParallel(opened.project.city, () => {}, undefined, {
       workers: Number(workers),
-      lap: (what) => console.info(`  ${what}: ${seconds()} s`),
+      lap: (what) =>
+        console.info(
+          `  ${what}: ${seconds()} s, ${memory()}, peak ${(process.resourceUsage().maxRSS / 1e6).toFixed(1)} GB`,
+        ),
     })
   : compile(opened.project.city, () => {});
 console.info(
