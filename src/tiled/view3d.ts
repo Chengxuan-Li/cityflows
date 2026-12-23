@@ -607,6 +607,10 @@ export function createView3d(
     squares: TileSquare[];
   }
   const layers = new Map<string, LayerState>();
+  /** `&trees=full`: the layers as built before their stand-ins (`LayerViewModule.replaces`). */
+  const fullLayers = new URLSearchParams(window.location.search).get('trees') === 'full';
+  /** Each replaced layer's stand-in. */
+  const replacedBy = new Map<string, LayerState>();
   for (const module of layerViews) {
     const state: LayerState = {
       module,
@@ -623,6 +627,7 @@ export function createView3d(
       squares: [],
     };
     layers.set(module.name, state);
+    if (module.replaces) replacedBy.set(module.replaces, state);
     void sourceReady
       .then((s) => s.json<LayerManifest>(`layers/${module.name}/manifest.json`))
       .then((m) => {
@@ -1083,10 +1088,17 @@ export function createView3d(
       const m = state.manifest;
       if (!m) continue;
       const prefix = `L:${name}:`;
+      // A layer another draws instead (`LayerViewModule.replaces`): only its tiles the other lacks
+      // (a release may have the other in some packs); with `&trees=full`, the other is not read.
+      if (state.module.replaces && fullLayers) continue;
+      const instead = fullLayers ? null : replacedBy.get(name)?.manifest;
+      const squares = instead
+        ? state.squares.filter((s) => !(s.key.slice(prefix.length) in instead.tiles))
+        : state.squares;
       if (m.grid === 'near') {
         if (distance <= NEAR_DISTANCE_M)
           for (const key of tilesByPriority(
-            state.squares,
+            squares,
             target,
             name === 'ground-near'
               ? Math.min(GROUND_NEAR_M, nearRadius(distance))

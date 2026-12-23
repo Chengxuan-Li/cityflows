@@ -565,7 +565,9 @@ export function* placeTreesSteps(
           return 'stop';
         }
         if (type.cover!.kind === 'rows' && generated - before >= rowsBudget) return 'stop';
-        return add(tree, spacing, floor);
+        const added = add(tree, spacing, floor);
+        if (added) near?.covers?.set(tree, i);
+        return added;
       });
     }
     // A forest's margin: shrubs along its outer edge, just inside it.
@@ -608,6 +610,9 @@ export interface NearPlacement {
   index: readonly number[];
   hedgeStep: number;
   within: Box;
+  /** When given, each tree an area's cover placed (`placeCover`), by the area's index in this
+   * placement's list (the tiled region's lighter trees: src/tiled/layers/vegetation/forest.ts). */
+  covers?: Map<Tree, number>;
 }
 
 /** How far apart the shrubs of `features`'s hedges stand: they share `hedgeBudget`. */
