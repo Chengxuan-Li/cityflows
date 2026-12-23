@@ -43,7 +43,7 @@ import { earthworksLook, meshOf } from './view';
 /** The shared grid shapes, by their size in nodes and step: every `step`-th node (and the last),
  * node (i, j) at (i, 0, j), so the vertex shader reads its height as it reads a full grid's. */
 const shapes = new Map<string, BufferGeometry>();
-function shapeOf(cols: number, rows: number, step: number) {
+export function shapeOf(cols: number, rows: number, step: number) {
   const key = `${cols}x${rows}/${step}`;
   let shape = shapes.get(key);
   if (shape) return shape;
@@ -72,6 +72,12 @@ function shapeOf(cols: number, rows: number, step: number) {
     }
   shape = new BufferGeometry();
   shape.setAttribute('position', new BufferAttribute(positions, 3));
+  // A normal attribute, though the vertex shader makes each node's from the heights: without one
+  // three draws a Lambert material flat-shaded (WebGLPrograms `flatShading`), each triangle lit by
+  // its own face, which a low sun shows as facets (the Feldberg's, darker in the long shadows).
+  const normals = new Float32Array(w * h * 3);
+  for (let i = 1; i < normals.length; i += 3) normals[i] = 1;
+  shape.setAttribute('normal', new BufferAttribute(normals, 3));
   shape.setIndex(new BufferAttribute(index, 1));
   // Kept for every tile (the host disposes a tile's geometries but these).
   shape.userData.shared = true;

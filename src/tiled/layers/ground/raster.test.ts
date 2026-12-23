@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { groundMaterial } from '../../../render3d/context';
 import { groundMode, predictHeights, unpredictHeights } from './raster-format';
 import { scanRings } from './raster';
-import { rasterShader } from './raster-view';
+import { rasterShader, shapeOf } from './raster-view';
 
 describe('ground-raster', () => {
   it('fills the pixels whose middle lies inside, holes left out', () => {
@@ -41,6 +41,14 @@ describe('ground-raster', () => {
     expect(groundMode('?ground=raster').mode).toBe('raster');
     expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000 });
     expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600 });
+  });
+
+  it('gives the shared grid normals, so three does not draw it flat-shaded', () => {
+    const shape = shapeOf(5, 4, 2);
+    // Every second node and the last: 3 by 3 nodes.
+    expect(shape.getAttribute('position').count).toBe(9);
+    expect(shape.getAttribute('normal').count).toBe(9);
+    expect(shape.getAttribute('normal').getY(4)).toBe(1);
   });
 
   it("rewrites the ground material's shader", () => {
