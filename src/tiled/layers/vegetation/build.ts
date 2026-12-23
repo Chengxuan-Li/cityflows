@@ -480,6 +480,7 @@ function vegetationTile(
       meshesOf(plants.group, (m) => m.name === `shrub-${shape}`),
       origin,
       tile.mine,
+      lite ? rawGroundOf(ctx) : undefined,
     );
     if (packed) instances[`shrub-${shape}`] = packed;
     lastCounts[`shrub-${shape}`] = packed ? countOf(packed) : 0;
@@ -488,6 +489,7 @@ function vegetationTile(
     meshesOf(plants.group, (m) => !m.name.startsWith('shrub-')),
     origin,
     tile.mine,
+    lite ? rawGroundOf(ctx) : undefined,
   );
   if (beds) instances.beds = beds;
   lastCounts.beds = beds ? countOf(beds) : 0;

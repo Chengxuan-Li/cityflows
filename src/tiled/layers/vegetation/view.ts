@@ -207,7 +207,7 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       for (const name of [...SHRUB_SHAPES.map((s) => `shrub-${s}`), 'beds']) {
         const set = tile.instances[name];
         if (!set || !countOf(set)) continue;
-        const mesh = placedMesh(set, prototype(name), greenery, tile.origin);
+        const mesh = placedMesh(set, prototype(name), greenery, tile.origin, terrainAt);
         mesh.castShadow = mesh.receiveShadow = true;
         plants.add(mesh);
       }

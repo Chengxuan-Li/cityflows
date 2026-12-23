@@ -182,11 +182,14 @@ export function unpackTreesLite(
 const colour = new Color();
 
 /** The instances of `meshes` (all of one prototype) that `keep` keeps (by world x and z), packed;
- * null when none. Each instance's matrix is a turn about y and a scale (as the app makes them). */
+ * null when none. Each instance's matrix is a turn about y and a scale (as the app makes them).
+ * With `terrainAt` (layer `vegetation-lite`), its height as `g`, centimetres over the terrain's
+ * there (Int16), in place of `y`. */
 export function packPlaced(
   meshes: readonly InstancedMesh[],
   origin: Origin,
   keep: (x: number, z: number) => boolean,
+  terrainAt?: (x: number, z: number) => number,
 ): Packed | null {
   const kept: { m: ArrayLike<number>; at: number; c: number }[] = [];
   for (const mesh of meshes) {
@@ -207,15 +210,21 @@ export function packPlaced(
   ]);
   const uniform = scales.every(([x, y, z]) => Math.abs(x! - y!) < 5e-4 && Math.abs(x! - z!) < 5e-4);
   const q = new Uint16Array(n * 2),
-    y = new Float32Array(n),
+    y = terrainAt ? new Int16Array(n) : new Float32Array(n),
     t = new Uint8Array(n),
     s = new Uint16Array(n * (uniform ? 1 : 3)),
     c = new Uint8Array(n * 3);
   const mm = (v: number) => Math.min(65535, Math.max(0, Math.round(v * 1000)));
   kept.forEach(({ m, at, c: hex }, i) => {
     q[i * 2] = quantise(m[at + 12]! - origin.x);
-    y[i] = m[at + 13]!;
     q[i * 2 + 1] = quantise(m[at + 14]! - origin.z);
+    y[i] = terrainAt
+      ? Math.round(
+          (m[at + 13]! -
+            terrainAt(origin.x + q[i * 2]! * QUANTUM, origin.z + q[i * 2 + 1]! * QUANTUM)) *
+            100,
+        )
+      : m[at + 13]!;
     const turn = Math.atan2(-m[at + 2]!, m[at]!);
     t[i] = ((Math.round(turn * TURN) % 256) + 256) % 256;
     const [sx, sy, sz] = scales[i]!;
@@ -231,7 +240,7 @@ export function packPlaced(
   });
   return {
     q: { array: q, itemSize: 2 },
-    y: { array: y, itemSize: 1 },
+    [terrainAt ? 'g' : 'y']: { array: y, itemSize: 1 },
     t: { array: t, itemSize: 1 },
     s: { array: s, itemSize: uniform ? 1 : 3 },
     c: { array: c, itemSize: 3 },
@@ -244,15 +253,18 @@ export const countOf = (set: Packed) => {
   return first ? first.array.length / first.itemSize : 0;
 };
 
-/** An instanced mesh of `geometry` in `material` with a packed set's instances, in the world. */
+/** An instanced mesh of `geometry` in `material` with a packed set's instances, in the world; a
+ * set with `g` (`packPlaced`'s `terrainAt`) on `terrainAt`. */
 export function placedMesh(
   set: Packed,
   geometry: BufferGeometry,
   material: Material,
   origin: Origin,
+  terrainAt?: (x: number, z: number) => number,
 ): InstancedMesh {
   const q = set.q!.array,
-    y = set.y!.array,
+    y = set.y?.array,
+    g = set.g?.array,
     t = set.t!.array,
     s = set.s!,
     c = set.c!.array;
@@ -282,9 +294,11 @@ export function placedMesh(
     m[o + 9] = 0;
     m[o + 10] = cs * sz;
     m[o + 11] = 0;
-    m[o + 12] = origin.x + q[i * 2]! * QUANTUM;
-    m[o + 13] = y[i]!;
-    m[o + 14] = origin.z + q[i * 2 + 1]! * QUANTUM;
+    const x = origin.x + q[i * 2]! * QUANTUM,
+      z = origin.z + q[i * 2 + 1]! * QUANTUM;
+    m[o + 12] = x;
+    m[o + 13] = y ? y[i]! : terrainAt!(x, z) + g![i]! / 100;
+    m[o + 14] = z;
     m[o + 15] = 1;
     colour.setRGB(c[i * 3]! / 255, c[i * 3 + 1]! / 255, c[i * 3 + 2]! / 255, 'srgb');
     colours[i * 3] = colour.r;

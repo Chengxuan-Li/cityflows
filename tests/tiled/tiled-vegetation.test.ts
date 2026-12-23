@@ -194,6 +194,18 @@ describe('tiled region, phase D: vegetation', () => {
       // in for these with about as many.
       expect(records + covered).toBe(fullTrees.length);
       expect(Math.abs(lastCounts.forest! - covered)).toBeLessThan(covered * 0.1 + 10);
+      // The shrubs and beds as the full layer's, their heights in centimetres over the terrain's
+      // (a flat place here).
+      const placed = Object.keys(full.instances).filter((k) => full.instances[k]!.y);
+      expect(placed.length).toBeGreaterThan(0);
+      for (const name of placed) {
+        const a = full.instances[name]!,
+          b = lite.instances[name]!;
+        expect([...b.q!.array]).toEqual([...a.q!.array]);
+        a.y!.array.forEach((y, k) =>
+          expect(Math.abs(b.g!.array[k]! / 100 - y)).toBeLessThan(0.0051),
+        );
+      }
       // Built twice, the same.
       const again = built('vegetation-lite', i, j)!;
       for (const set of Object.keys(lite.instances))
