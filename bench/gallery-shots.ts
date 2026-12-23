@@ -131,6 +131,9 @@ async function tiledShots(page: Page, id: string, poses: Pose[], dir: string) {
     null,
     { timeout: 180_000 },
   );
+  // The facades' textures come some seconds after the first tiles: the first pose waits for them
+  // (Frankfurt's first street view showed plain walls 8 s in, its windows by 38 s).
+  await page.waitForTimeout(30_000);
   const results = [];
   for (const pose of poses) {
     await setView(page, pose);
