@@ -1174,6 +1174,14 @@ the same `look`: Feldberg 47.3 MB (old release) → 42.3 (lite trees) → 31.6 (
 JS heap at Frankfurt was about 630 MB against 350 MB. Packing units in parallel lost packs from
 `latest.json` (14 of 55 listed); fixed by updating it under a lock.
 
+**A2 traffic after the night's fixes (2026-12-23, `claude/a2-integration` a878be1d, run 8).** The same
+command and settings as run 7: 45 min in all instead of 3 h 20 min, peak RSS 96 GB instead of 194
+GB, and every file of the pack byte-identical to run 7's (5,877 files hashed; the manifest holds
+timings). Open 5 min; compile 15 min (was 83.5); cells 37 s (was 5 min); population 40 s (was
+48 min); schedule 3 s (was 23 min); routing, 4 passes on 8 workers, 19 min; assign in all 22 min;
+encode 71 s (was 15 min). What is left is routing (more workers: `--workers`, now up to the
+machine's cores) and the open.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
