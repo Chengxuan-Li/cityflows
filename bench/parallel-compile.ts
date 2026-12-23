@@ -382,24 +382,29 @@ export function numberPart(
 ): CellNetwork {
   const lane = (key: number) => laneStart[Math.floor(key / LANES)]! + (key % LANES);
   const move = (key: number) => movementStart[Math.floor(key / MOVES)]! + (key % MOVES);
+  // In place: each list is the part's own (`compilePart` makes each afresh), and a parking worker
+  // numbers every part it reads, so new lists would only feed its collector.
+  const each = (list: number[], key: (k: number) => number) => {
+    for (let i = 0; i < list.length; i++) list[i] = key(list[i]!);
+  };
   part.nodes.forEach((node, i) => {
     restoreNodeExtras(node, part.extras[i]!);
-    node.movements = node.movements.map(move);
+    each(node.movements, move);
   });
   for (const m of part.movements) {
     m.idx = move(m.idx);
     m.fromLane = lane(m.fromLane);
     m.toLane = lane(m.toLane);
-    m.conflicts = m.conflicts.map(move);
+    each(m.conflicts, move);
   }
   for (const l of part.lanes) {
     l.idx = lane(l.idx);
     if (l.left >= 0) l.left = lane(l.left);
     if (l.right >= 0) l.right = lane(l.right);
-    l.in = l.in.map(move);
-    l.out = l.out.map(move);
+    each(l.in, move);
+    each(l.out, move);
   }
-  for (const r of part.roads) r.lanes = r.lanes.map(lane);
+  for (const r of part.roads) each(r.lanes, lane);
   return {
     cell: part.cell,
     nodes: part.nodes,
