@@ -882,6 +882,75 @@ placement alone ran over 80 minutes and to 130 GB.
   by something other than the pool (not yet known; the largest cells or the main thread's
   receiving of parts).
 
+### A2 results (2026-12-22, lab server)
+
+What the pilot measured, end to end, on the 64-core, 256 GB lab server. All runs local; the release
+was uploaded to R2 by the owner.
+
+**Geometry.** 55 units (7 z10 shards, 48 z11), builder `5d71c3761742c9fa`, `bench/tiles-units.ts`
+8 units at once, each unit's layers on a pool. 49 units in 6.5 h; 4 units failed their compile
+(`connector_invalid`) and were rebuilt after dropping those connectors (3.6 h, alongside); the two
+central Frankfurt units hung 5 h in clipper on terrain ground and were rebuilt in about 20 min
+after the fix (`cleanRing` in `cropRings`). Wall time about 7 h (02:15 to 09:03).
+
+**Release.** 55 packs, 28 layers, 28.4 GB; 21.0 GB hosted (the place tints, hidden by default,
+left out). The units' squares cover about 12,000 km² (7 × 634 + 48 × 158), so 1.75 MB/km²
+hosted. By layer: ground 7.0 GB, vegetation 3.1, buildings (3d) 2.9, water and far water 2.8,
+ground-near 1.1, street 1.05, ground cover 1.0, roofs 0.7, the rest under 0.4 each. The ground
+(terrain meshes painted by land use) is a third of what is hosted and of a first view.
+
+**Join.** One place, `a2-joined` (852 MB project, `join --skip-compile --no-features
+--drop-refs`): 847,696 roads, 886,096 lanes, 89,525 places, 2,860 traffic cells.
+
+**Traffic** (morning 07:00 to 10:00, 5 % of 4.0 million residents, `bench/region-traffic.ts`,
+run 7): 128,773 car trips, 99.7 % done by 10:00, mean trip 26 min; 160 MB gzipped in 5,877 files
+(core 35.7 MB). 3 h 20 min in all:
+
+| Step | Time | Threads |
+|---|---|---|
+| Open the joined place | 6 min | 1 |
+| Compile: cells | 7 min | 8 |
+| Compile: hand the cells' facilities to the parking workers | 12.5 min | 1 |
+| Compile: parking | 9 min | 8 |
+| Compile: finish | 55 min | 1 |
+| Cells layout | 5 min | 1 |
+| Population (zones, matrix, persons) | 48 min | 1 |
+| Schedule | 23 min | 1 |
+| Routing, 4 congestion passes | 17 min | 8 |
+| Assign to cells | 20 min | 1 |
+| Encode | 15 min | 1 |
+
+Peak memory 194 GB, in the compile. On one z10 unit with more persons per km² than A2 (11,611),
+population takes 0.5 s and schedule 0.9 s, so their A2 time grows with the place (89,525 places,
+many zones), not the persons: not yet profiled at A2 size (that needs the 194 GB compile first).
+
+**Bugs the pilot found and fixed** (all on `claude/a2-integration`): the release refused packs whose
+frames differ only in their boxes; clipper hung on box-cropped terrain rings that double back;
+joined-place writes overflowed V8's string limit (parking geometry kept in parts, features
+dropped from the join); compile errors were hidden (only the first three diagnostics printed);
+mapped parking portals outlived their dropped connectors; two quadratic finishing steps
+(`addImplicitGarages`, `compileGroups`) and the rail level crossings' search; the parking plan's
+collector stall; routing workers refused `--max-semi-space-size`.
+
+**Serving.** On r2.dev the page lost layers to the host's refusals (429, rate limited) because a
+failed read was never asked again; reads are now asked again (in fetch and in the loader, with a
+growing pause), and the panel counts the host's answers. `--open-bundles` packs each pack's
+archive openings into one file a group: the Feldberg view's requests fell from about 700 to 383
+for the same 45 MB. Near buildings draw with a quick program while the full one compiles (9 s
+under ANGLE). The owner still saw missing terrain on r2.dev on several devices after the retry
+fix (open; `check.html` in the staged site reports what a host and device do).
+
+**What it says about Germany** (357,600 km², about 30 times A2's built area):
+
+- Hosted: about 630 GB at A2's 1.75 MB/km², against the 260 GB estimated. A lighter ground and
+  vegetation format (prototyped next) is the main lever.
+- Geometry: about 7 h wall for A2 on this server, so about 9 days for Germany at the same rate,
+  less once the failures above are gone; it parallelises by unit across machines.
+- Traffic: one joined place for Germany is out of reach as built (A2's compile alone peaked at
+  194 GB). Germany needs traffic per region with the combine rule (Stage 5), and the single-thread
+  steps above (compile hand-off and finish, population, schedule, assign, encode: 2.9 h of A2's
+  3.3 h) parallelised or made linear first.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
@@ -896,6 +965,10 @@ placement alone ran over 80 minutes and to 130 GB.
 | Routing and simulation | 1 to 6 CPU-hours | 12 to 120 CPU-hours |
 | Hosted | about 5 to 8 GB | about 260 GB |
 | Wall time | about 2 hours on a 64-core machine | 2 to 3 days |
+
+Measured on A2 (2026-12-22, "A2 results" above): geometry about 7 h wall on the lab server; the
+traffic 3 h 20 min; hosted 21.0 GB (1.75 MB/km² over 12,000 km² of units), so about 630 GB for
+Germany at that rate.
 
 These extrapolate from Lübeck and may be off by a factor of 2 either way; the gallery and the
 pilot replace them.
