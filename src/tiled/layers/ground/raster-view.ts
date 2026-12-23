@@ -391,7 +391,7 @@ function dataTexture(
 
 /** A tile's class texture and its side, pixels: at full size, a format 2 tile's class and edge
  * distance in one texel (`CFR_EDGES`); or, `coarse`, every second pixel's class alone. */
-function classTexture(tile: LayerTile, extra: RasterExtra, coarse: boolean) {
+export function classTexture(tile: LayerTile, extra: RasterExtra, coarse: boolean) {
   const n = extra.n;
   const c = tile.instances.classes!.c!.array;
   const d = tile.instances.classes!.d?.array;

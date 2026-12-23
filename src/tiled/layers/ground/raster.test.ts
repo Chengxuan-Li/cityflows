@@ -4,7 +4,9 @@ import { groundMaterial } from '../../../render3d/context';
 import { groundMode, predictHeights, unpredictHeights } from './raster-format';
 import type { ContextFeature } from '../../../schema';
 import { BAND_STEPS, bandRaster, EDGE_PX, EDGE_STEPS, edgeDistances, scanRings } from './raster';
-import { rasterShader, shapeOf } from './raster-view';
+import type { LayerTile } from '../types';
+import type { RasterExtra } from './raster-format';
+import { classTexture, rasterShader, shapeOf } from './raster-view';
 
 describe('ground-raster', () => {
   it('fills the pixels whose middle lies inside, holes left out', () => {
@@ -123,6 +125,34 @@ describe('ground-raster', () => {
     expect(shape.getAttribute('position').count).toBe(9);
     expect(shape.getAttribute('normal').count).toBe(9);
     expect(shape.getAttribute('normal').getY(4)).toBe(1);
+  });
+
+  it('packs class and edge distance, and keeps every second pixel for the coarse level', () => {
+    // 5 by 5 pixels, class = 1 + column + 5 row; distances 0 to 15 by column.
+    const n = 5;
+    const c = Uint8Array.from({ length: n * n }, (_, i) => 1 + i);
+    const d = Uint8Array.from({ length: n * n }, (_, i) => (i % n) * 3);
+    const tile = {
+      instances: { classes: { c: { array: c, itemSize: 1 }, d: { array: d, itemSize: 1 } } },
+    };
+    const extra = { n, version: 2 } as RasterExtra;
+    const full = classTexture(tile as unknown as LayerTile, extra, false);
+    expect(full.n).toBe(5);
+    expect(full.edges).toBe(true);
+    const texels = full.texture.image.data as Uint16Array;
+    expect(texels[7]! & 4095).toBe(8);
+    expect(texels[7]! >> 12).toBe(6);
+    const coarse = classTexture(tile as unknown as LayerTile, extra, true);
+    expect(coarse.n).toBe(3);
+    expect(coarse.edges).toBe(false);
+    // Texel (i, j) takes pixel (2i, 2j), the last one the last pixel.
+    expect(Array.from(coarse.texture.image.data as Uint8Array)).toEqual([
+      1, 3, 5, 11, 13, 15, 21, 23, 25,
+    ]);
+    // A format 1 tile has no distances: its classes as they are.
+    const v1 = classTexture(tile as unknown as LayerTile, { n } as RasterExtra, false);
+    expect(v1.edges).toBe(false);
+    expect(v1.texture.image.data).toBe(c);
   });
 
   it("rewrites the ground material's shader", () => {
