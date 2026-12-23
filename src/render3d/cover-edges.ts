@@ -685,6 +685,29 @@ export function terrainBands(drawn: readonly ContextFeature[]) {
   return {
     /** Whether there are bands at all. */
     any: n > 0,
+    /** Calls `visit` for each band piece whose box meets the box given (any order): its owner,
+     * whether it is soft (a soft band, not a mown edge), its corners (x, y four times: a convex
+     * quad a, b inner and c, e outer, or a triangle, the fourth point the third), and its
+     * `coverEdge` at a point in it. For a raster of the bands (tiled `ground-raster`). */
+    pieces(
+      minX: number,
+      minY: number,
+      maxX: number,
+      maxY: number,
+      visit: (
+        owner: number,
+        soft: boolean,
+        corners: Float64Array,
+        edge: (x: number, y: number) => number,
+      ) => void,
+    ) {
+      if (!n) return;
+      grid.forEach(minX, minY, maxX, maxY, (k) =>
+        visit(owner[k]!, Math.abs(kind[k]!) < 2.5, q.subarray(8 * k, 8 * k + 8), (x, y) =>
+          edgeAt(k, x, y),
+        ),
+      );
+    },
     /** Gathers the bands meeting a box, topmost first; whether there are any. */
     gather(minX: number, minY: number, maxX: number, maxY: number) {
       count = 0;

@@ -2666,6 +2666,41 @@ const useTint = `if (styleUseOn > 0.5) {
       }
     }`;
 
+/** The surroundings' base colour (`base`, the style's code for them) where the tiled raster
+ * ground (tiled/layers/ground/raster-view.ts, `CFR_BANDS`) has a land cover band over the point:
+ * the code run first for the band's area (its surface, axis and colour, set by the raster's own
+ * code), then for the point's, and the two blended by the band's coverage, as the mesh ground's
+ * band draws over the ground under it. Without `CFR_BANDS`, `base` as it is. */
+function rasterBandBase(base: string) {
+  return `#ifdef CFR_BANDS
+    vec3 cfrUpperBase = vec3(0.0);
+    float cfrUpperGreen = 0.0, cfrUpperBlue = 0.0;
+    if (cfrBandA > 0.0) {
+      float cfrKeepS = vSurfaceIndex, cfrKeepA = vCoverAxis;
+      vec3 cfrKeepD = diffuseColor.rgb;
+      vSurfaceIndex = cfrUpperS;
+      vCoverAxis = cfrUpperA;
+      diffuseColor.rgb = cfrUpperRgb;
+      {
+        ${base}
+        cfrUpperBase = base;
+        cfrUpperGreen = sGreen;
+        cfrUpperBlue = sBlue;
+      }
+      vSurfaceIndex = cfrKeepS;
+      vCoverAxis = cfrKeepA;
+      diffuseColor.rgb = cfrKeepD;
+      base = diffuseColor.rgb;
+    }
+    #endif
+    ${base}
+    #ifdef CFR_BANDS
+    base = mix(base, cfrUpperBase, cfrBandA);
+    sGreen = mix(sGreen, cfrUpperGreen, cfrBandA);
+    sBlue = mix(sBlue, cfrUpperBlue, cfrBandA);
+    #endif`;
+}
+
 /** Appended to a material's main: replaces its colour by the style's, and writes the element. */
 export function fragmentTail(style: DrawnStyle, given: Part) {
   const look = looks[style];
@@ -2713,7 +2748,7 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
       water
         ? `${water(p, part)}
     col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
-        : `${base}
+        : `${e === 'surroundings' && !part.overlay ? rasterBandBase(base) : base}
     ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
     ${lambert && !part.overlay && (e === 'building' || part.tinted) ? useTint : ''}
     ${weather?.before ?? ''}
