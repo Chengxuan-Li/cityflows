@@ -324,6 +324,9 @@ export function* buildStreetSteps(
         transparent: true,
         alphaTest: 0.1,
         side: DoubleSide,
+        // A plane: its back and front faces never overlap, so one pass draws what three's two
+        // (back, then front, each a program change) would.
+        forceSinglePass: true,
       }),
       entries.length,
     );
