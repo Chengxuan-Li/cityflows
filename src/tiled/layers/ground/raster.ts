@@ -410,6 +410,7 @@ export function groundHeights(ctx: GroundContext, minX: number, minY: number, si
 
 export const groundRaster: LayerBuilder = {
   name: GROUND_RASTER,
+  format: RASTER_VERSION,
   grid: 'ground',
   tile(ctx, c, r): LayerTileContent | null {
     if (!ctx.source.terrain) return null;

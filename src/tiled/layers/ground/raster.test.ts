@@ -3,12 +3,27 @@ import { describe, expect, it } from 'vitest';
 import { groundMaterial } from '../../../render3d/context';
 import { groundMode, predictHeights, unpredictHeights } from './raster-format';
 import type { ContextFeature } from '../../../schema';
-import { BAND_STEPS, bandRaster, EDGE_PX, EDGE_STEPS, edgeDistances, scanRings } from './raster';
-import type { LayerTile } from '../types';
+import {
+  BAND_STEPS,
+  bandRaster,
+  EDGE_PX,
+  EDGE_STEPS,
+  edgeDistances,
+  groundRaster,
+  scanRings,
+} from './raster';
+import { layerCacheName, type LayerTile } from '../types';
 import type { RasterExtra } from './raster-format';
 import { classTexture, rasterShader, shapeOf } from './raster-view';
 
 describe('ground-raster', () => {
+  it('keys the build cache by its format, so a new format is built again', () => {
+    expect(layerCacheName(groundRaster)).toBe(`ground-raster@${groundRaster.format}`);
+    expect(groundRaster.format).toBeGreaterThanOrEqual(2);
+    // A layer without a format keeps the key it had.
+    expect(layerCacheName({ name: 'vegetation' })).toBe('vegetation');
+  });
+
   it('fills the pixels whose middle lies inside, holes left out', () => {
     // A 10 by 10 raster of 1 m pixels; a square from 2 to 8 with a hole from 4 to 6.
     const square = (a: number, b: number) => [

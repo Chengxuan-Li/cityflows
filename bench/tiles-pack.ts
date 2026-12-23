@@ -35,6 +35,7 @@ import {
 } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { decodeLayerTile, encodeLayerTile } from '../src/tiled/layers/format';
+import { layerCacheName } from '../src/tiled/layers/types';
 import {
   archiveGroup,
   encodeOpenBundle,
@@ -205,10 +206,12 @@ function pack(options: {
     let complete = true;
     for (const [layer, grid] of layerKinds()) {
       const zoom = zoomOfGrid(grid);
+      const builder = layerBuilders.find((b) => b.name === layer);
+      const cacheName = builder ? layerCacheName(builder) : layer;
       const sink = {
         kind: 'cache' as const,
         dir: cacheDir,
-        prefix: sha256(`${version}\n${input}\n${layer}\n\n${JSON.stringify(plan.grid)}`),
+        prefix: sha256(`${version}\n${input}\n${cacheName}\n\n${JSON.stringify(plan.grid)}`),
       };
       const tiles: ArchiveTile[] = [];
       const entries: Record<string, Omit<Entry, 'sha256'>> = {};

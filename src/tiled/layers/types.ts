@@ -64,6 +64,10 @@ export interface LayerBuilder {
   /** Built only when asked for by name (bench/tiles-build-layers.ts `--layers`), and packed only
    * where built: a layer that stands in for another while it is tried (`vegetation-lite`). */
   optional?: boolean;
+  /** The tiles' format, where a layer has had more than one: part of the build cache's key
+   * (`layerCacheName`), so a new format is built again rather than taken from the cache under the
+   * same builder version. Without it, the layer's cache key is as before. */
+  format?: number;
   /** Once a place, before its tiles (whole-place work to cut later). */
   prepare?(ctx: LayerBuildContext): void | Promise<void>;
   /** Large regions, Stage 1 (optional): before the tiles of another area than the last (on the
@@ -77,6 +81,10 @@ export interface LayerBuilder {
   /** Tile (i, j) of the layer's grid (500 m or 2 km), or null when it has nothing. */
   tile(ctx: LayerBuildContext, i: number, j: number): LayerTileContent | null;
 }
+
+/** A layer's name in the build cache's key: with its tiles' format when it declares one. */
+export const layerCacheName = (builder: { name: string; format?: number }) =>
+  builder.format ? `${builder.name}@${builder.format}` : builder.name;
 
 /** A layer tile as the page decodes it. */
 export interface LayerTile {

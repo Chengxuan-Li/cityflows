@@ -9,7 +9,11 @@ import { cityHeights } from '../src/render3d/heights';
 import { BLOCK_ZOOM, sizeAt } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
 import { encodeLayerTile, type LayerManifest } from '../src/tiled/layers/format';
-import type { LayerBuildContext, LayerBuilder } from '../src/tiled/layers/types';
+import {
+  layerCacheName,
+  type LayerBuildContext,
+  type LayerBuilder,
+} from '../src/tiled/layers/types';
 import { grid3d, OLD_TOWN, open, placeInfo } from './tiles-build-3d';
 import { globalPlan, placeKeys, shardKeys, shardSquare, type PlaceInfo } from './tiles-plan';
 import {
@@ -199,7 +203,9 @@ async function main() {
       const sink = {
         kind: 'cache' as const,
         dir: cacheDir,
-        prefix: sha256(`${version}\n${input}\n${builder.name}\n\n${JSON.stringify(plan.grid)}`),
+        prefix: sha256(
+          `${version}\n${input}\n${layerCacheName(builder)}\n\n${JSON.stringify(plan.grid)}`,
+        ),
       };
       for (const shard of plan.chosen) {
         const keys = shardKeys(plan, shard, builder.grid, at, radius).filter(
