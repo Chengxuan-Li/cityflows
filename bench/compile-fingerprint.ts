@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, type Hash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { compile } from '../src/network/compile';
@@ -31,11 +31,54 @@ const replacer = (_key: string, value: unknown) =>
       : ArrayBuffer.isView(value)
         ? { $typed: Array.from(value as unknown as ArrayLike<number>) }
         : value;
-const hash = (value: unknown) =>
-  createHash('sha256')
-    .update(JSON.stringify(value, replacer) ?? 'undefined')
-    .digest('base64')
-    .slice(0, 16);
+/** `value` into `into` a piece at a time, as `JSON.stringify(value, replacer)` would hold it, for
+ * values whose JSON passes V8's longest string (a whole compile's spatial index and id maps). */
+function feed(into: Hash, value: unknown): void {
+  if (value instanceof Map || value instanceof Set) {
+    into.update(value instanceof Map ? '{"$map":[' : '{"$set":[');
+    let first = true;
+    for (const entry of value) {
+      if (!first) into.update(',');
+      first = false;
+      feed(into, entry);
+    }
+    into.update(']}');
+  } else if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+    // By its bytes (a large one passes the longest array), with its kind.
+    const view = value instanceof ArrayBuffer ? new Uint8Array(value) : value;
+    into.update(`{"$typed":${view.constructor.name}:`);
+    into.update(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
+    into.update('}');
+  } else if (Array.isArray(value)) {
+    into.update('[');
+    value.forEach((item, i) => {
+      if (i) into.update(',');
+      feed(into, item === undefined || typeof item === 'function' ? null : item);
+    });
+    into.update(']');
+  } else if (value !== null && typeof value === 'object') {
+    into.update('{');
+    let first = true;
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined || typeof item === 'function') continue;
+      if (!first) into.update(',');
+      first = false;
+      into.update(`${JSON.stringify(key)}:`);
+      feed(into, item);
+    }
+    into.update('}');
+  } else into.update(JSON.stringify(value, replacer) ?? 'undefined');
+}
+const hash = (value: unknown) => {
+  const into = createHash('sha256');
+  try {
+    into.update(JSON.stringify(value, replacer) ?? 'undefined');
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    feed(into, value);
+  }
+  return into.digest('base64').slice(0, 16);
+};
 
 if (args[0] === '--compare') {
   const a = JSON.parse(readFileSync(args[1]!, 'utf8')) as Record<string, string[] | string>;
@@ -82,7 +125,7 @@ const result: CompileResult = workers
     })
   : compile(opened.project.city, () => {});
 console.info(
-  `compile (${workers ? `parallel, ${workers} workers` : 'whole'}): ${seconds()} s, ok ${result.ok}, rss ${(process.memoryUsage().rss / 1e9).toFixed(1)} GB`,
+  `compile (${workers ? `parallel, ${workers} workers` : 'whole'}): ${seconds()} s, ok ${result.ok}, rss ${(process.memoryUsage().rss / 1e9).toFixed(1)} GB, peak ${(process.resourceUsage().maxRSS / 1e6).toFixed(1)} GB`,
 );
 const print: Record<string, string[] | string> = {
   ok: String(result.ok),
@@ -90,8 +133,16 @@ const print: Record<string, string[] | string> = {
 };
 if (result.ok) {
   for (const [key, value] of Object.entries(result.compiled))
-    print[`compiled.${key}`] = Array.isArray(value) ? value.map(hash) : hash(value);
+    try {
+      print[`compiled.${key}`] = Array.isArray(value) ? value.map(hash) : hash(value);
+    } catch (error) {
+      // Kept, so the other fields still compare; two prints that both fail here differ.
+      console.info(`compiled.${key}: not hashed (${String(error)})`);
+      print[`compiled.${key}`] = `not hashed: ${Math.random()}`;
+    }
   print.extras = result.compiled.nodes.map((node) => hash(nodeExtras(node)));
 }
 writeFileSync(out!, JSON.stringify(print));
-console.info(`fingerprint: ${seconds()} s -> ${out}`);
+console.info(
+  `fingerprint: ${seconds()} s -> ${out}; peak rss ${(process.resourceUsage().maxRSS / 1e6).toFixed(1)} GB`,
+);
