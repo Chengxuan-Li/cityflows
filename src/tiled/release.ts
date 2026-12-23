@@ -223,7 +223,11 @@ export async function openSource(base: string): Promise<TileSource> {
   // A host's passing refusal is asked again (`fetchOk`), not taken for a place's folder.
   const current = await fetchOk(new URL('current.json', base), { cache: 'no-cache' })
     .then((r) => r.json() as Promise<{ release: string }>)
-    .catch(() => null);
+    .catch((e: unknown) => {
+      // A place's folder has no current.json: the probe's 404 is not a host failure.
+      if (e instanceof HttpError && e.status === 404) hostStats.failed--;
+      return null;
+    });
   if (!current) return folderSource(base);
   const url = new URL(current.release, base);
   const release = (await (await fetchOk(url)).json()) as ReleaseFile;
