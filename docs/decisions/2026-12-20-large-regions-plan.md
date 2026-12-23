@@ -1075,6 +1075,16 @@ about 10 s for the partition and 5 s for `roadNet`, the "cells" lap about 15 to 
 Not parallelised: at that size it is under 1 % of the traffic build, and a pool would need the unit
 graph sent to workers for a saving of seconds.
 
+**The lite release (2026-12-23).** Both lighter layers built for all 55 units (`ground-raster`
+45 min, 4 units at once; `vegetation-lite` about 1.5 h, 4 at once) and packed beside the others
+(release `4a697d6a` online, 30 layers, the same traffic). The page reads `vegetation-lite` where a
+pack has it (`&trees=full` for the old trees) and the raster ground only when asked
+(`&ground=raster`, or `&ground=hybrid` for the mesh within 1 km). First view, 60 s at 50 Mbit/s,
+the same `look`: Feldberg 47.3 MB (old release) → 42.3 (lite trees) → 31.6 (hybrid) → 27.1 MB
+(raster); Frankfurt centre 116.7 → 116.5 → 101.9 → 92.0 MB, where the buildings dominate. Hybrid's
+JS heap at Frankfurt was about 630 MB against 350 MB. Packing units in parallel lost packs from
+`latest.json` (14 of 55 listed); fixed by updating it under a lock.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
