@@ -247,6 +247,13 @@ export function TiledPage({
                 3D tiles {v3.near.shown} near, {v3.far.shown} far,{' '}
                 {mb((v3.near.gzMB + v3.far.gzMB) * 1e6)}
               </div>
+              {/* Whether the view is still coming in: a slow host's ground reads as loading, not
+                  as missing. */}
+              <div>
+                {v3.packs && v3.packs.requests.active + v3.packs.requests.waiting > 0
+                  ? `Loading ${count(v3.packs.requests.active + v3.packs.requests.waiting)} reads`
+                  : 'Loaded for this view'}
+              </div>
               <div>
                 Geometry {count(Math.round(v3.geometryMB))} of {count(v3.budgetMB)} MB,{' '}
                 {count(Math.round(v3.triangles / 1000))}k triangles
