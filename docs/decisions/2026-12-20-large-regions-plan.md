@@ -882,6 +882,72 @@ placement alone ran over 80 minutes and to 130 GB.
   by something other than the pool (not yet known; the largest cells or the main thread's
   receiving of parts).
 
+**The hand-off and the finish made fast** (2026-12-22, `claude/a2-compile-par`). Of traffic7's
+83.5-minute compile, two steps ran on the main thread alone: the hand-off of the cells to the
+parking workers (12.5 min) and the finish after the parking (`endFinish`, 55 min). Profiled on a
+9-unit joined place of central Frankfurt (`a2-sub`, 226,882 roads, 244,685 lanes, 24,244 places,
+421 cells), 8 workers:
+
+- The hand-off was v8-serialising every cell's joined network on the main thread, 70 % of it in
+  the collector on the large heap. A cell worker now serialises its part (lanes and movements as
+  keys) into a SharedArrayBuffer itself; the main thread deserialises it for the join, as it
+  received the structured clone before, and keeps the bytes; a parking worker numbers the parts
+  it reads with the shared lane and movement starts (`numberPart`, the join's own numbering).
+  What is left of the hand-off is `planParking`, the cells' extents and the profiles.
+- The finish was the parking egress (`src/network/parking-egress.ts`), in `compileBayDepartures`
+  and `warnAboutConnectivity`: for each access zone a bay or connector stands in,
+  `zoneThresholds.latest` built a Float64Array of every lane (and `zoneCoreDelta.delta` four more
+  arrays of every lane), and the compile kept the first. Work and memory went as zones × lanes,
+  and three quarters of the time was the collector. A zone's stations are now the base's with a
+  map of the lanes its spread changed (`LaneStations`), grown on one reused array and put back;
+  the delta's arrays are reused from zone to zone (each call puts back the last). On A2 (886,096
+  lanes, 7 MB a zone) these arrays were most likely the 150 GB of traffic7's 194 GB that was not
+  heap: on the test bed the main thread's array buffers grew from 0.9 to 10.7 GB during the
+  finish (about 5,000 arrays of 2 MB). The same function serves the serial compile and the
+  engine's egress (`src/sim`).
+- `startFinish`, which runs beside the parking, spent two thirds of its time in
+  `populateStops`' `bandTouches`, testing every segment of every field line against the waiting
+  car's box; a segment beyond the band's half width from the box's bounds is now skipped.
+- A parking worker numbers the parts in place; the pool is let go once the parking is back,
+  before `endFinish`.
+
+Before: five runs of the code as it stood; after: three runs (the machine shared, so a few
+seconds either way):
+
+| Test bed, 8 workers | Before | After |
+|---|---|---|
+| Cells (workers ready to joined) | 72 to 85 s | 66 to 72 s |
+| Hand-off (join to parking sent) | 100 to 115 s | 3.7 to 3.9 s |
+| `startFinish` (beside the parking) | 120 to 136 s | 45 to 49 s |
+| Parking (sent to back) | 132 to 148 s (its end seen after `startFinish`) | 92 to 99 s |
+| Finish (parked to finish) | 370 to 437 s | 17 to 19 s |
+| Compile in all | 779 to 849 s | 247 to 265 s |
+| Peak RSS of the compile (process) | 33.9 to 34.9 GB | 36.0 GB, 36.1 GB |
+| Array buffers when the finish ends | 10.7 GB | 0.9 GB |
+| RSS when it returns | 31.7 to 33.0 GB | 28.9 to 29.4 GB |
+
+The peak is now in the parking (main thread and 8 workers, each with the city), about 1 to 2 GB
+over before: the parts' bytes exist from the cells on, and the workers start the parking straight
+from the cells with the heaps those left. Before, the test bed's peak was the parking too, but
+the finish grew by the zones' arrays (10 GB here, as zones × lanes); on A2 that growth was most
+of the peak, so the A2 peak should fall to about the parking's (not measured here).
+
+The serial `compile` of the test bed now takes 739 s (peak 14.5 GB: no workers' cities).
+Checked by `bench/compile-fingerprint.ts` (which now hashes a field past V8's longest string a
+piece at a time, and prints each lap's memory): every parallel compile after equals the parallel
+compile before, field by field and in the notes, and equals the serial `compile` after. Unit
+tests: `numberPart` (in place and after a v8 round trip), every Sindelfingen zone's stations
+against a fresh pass (the module's `CITYFLOWS_EGRESS_CHECK`), `bandTouches` against the full
+search.
+
+Left on one thread: opening the place (6 min on A2), the plan (48 s), and the main thread's
+receiving of the cells' parts, which bounds the cell stage (the main thread spends it
+deserialising, 65 %, and collecting, 35 %, so more workers do not help); `startFinish` and the
+parking now run side by side, the parking (8 workers) the longer; `endFinish`'s remaining
+17 s (`compileBayDepartures`' nearest lanes, `compileVisibleParking`) is linear. A2 itself not
+rerun here; scaled by its 3.6 times the lanes, the finish should take a minute or two and the
+hand-off under half a minute (`planParking` 9.4 s).
+
 ### A2 results (2026-12-22, lab server)
 
 What the pilot measured, end to end, on the 64-core, 256 GB lab server. All runs local; the release
