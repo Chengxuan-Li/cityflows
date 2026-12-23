@@ -40,7 +40,7 @@ import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '..
  * marks the stencil).
  */
 
-interface Look {
+export interface Look {
   material: Material;
   order: number;
   role?: StyleRole;
@@ -48,7 +48,7 @@ interface Look {
 
 /** A tile's mesh for `plain`, placed at the tile's corner, its bounds from the tile's box and its
  * arrays let go once uploaded (as view3d.ts does for the 3D tiles). */
-function meshOf(tile: LayerTile, name: string, look: Look): Mesh | null {
+export function meshOf(tile: LayerTile, name: string, look: Look): Mesh | null {
   const plain = tile.meshes[name];
   if (!plain) return null;
   const geometry = toBufferGeometry(plain);
@@ -89,6 +89,15 @@ function objectsOf(tile: LayerTile, looks: Record<string, Look>): Object3D[] {
   return out;
 }
 
+/** The rail's earthwork slopes (scene.ts `paintEarthworks`): opaque, both sides, in the rail. */
+export function earthworksLook(): Look {
+  const material = groundMaterial();
+  material.transparent = false;
+  material.depthWrite = true;
+  material.side = DoubleSide;
+  return { material, order: 0, role: 'rail' };
+}
+
 const lambert = (color: number) => new MeshLambertMaterial({ color, side: DoubleSide });
 
 function groundView(): LayerViewModule {
@@ -109,22 +118,18 @@ function groundView(): LayerViewModule {
       terrain.depthWrite = true;
       terrain.forceSinglePass = true;
       skipWater(terrain);
-      // The rail's earthwork slopes (scene.ts `paintEarthworks`): opaque, both sides, in the rail.
-      const earthworks = groundMaterial();
-      earthworks.transparent = false;
-      earthworks.depthWrite = true;
-      earthworks.side = DoubleSide;
+      const earthworks = earthworksLook();
       const looks: Record<string, Look> = {
         surroundings: { material: surroundings, order: 3, role: 'surroundings' },
         terrain: { material: terrain, order: 3, role: 'surroundings' },
-        earthworks: { material: earthworks, order: 0, role: 'rail' },
+        earthworks,
       };
       return {
         objects: (tile) => objectsOf(tile, looks),
         dispose() {
           surroundings.dispose();
           terrain.dispose();
-          earthworks.dispose();
+          earthworks.material.dispose();
         },
       };
     },

@@ -1,0 +1,330 @@
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DataTexture,
+  FloatType,
+  InstancedMesh,
+  NearestFilter,
+  RedFormat,
+  RedIntegerFormat,
+  RGBAFormat,
+  Sphere,
+  UnsignedByteType,
+  UnsignedShortType,
+  Vector3,
+  type MeshLambertMaterial,
+  type Object3D,
+  type WebGLProgramParametersWithUniforms,
+} from 'three';
+import { groundMaterial, residentialSurface } from '../../../render3d/context';
+import { skipWater } from '../../../render3d/water';
+import type { LayerTile, LayerViewContext, LayerViewModule } from '../types';
+import { CLASS_STRIDE, GROUND_RASTER, unpredictHeights, type RasterExtra } from './raster-format';
+import { earthworksLook, meshOf } from './view';
+
+/**
+ * Tiled region: the raster ground's view (raster-format.ts says what a tile holds). Each tile is
+ * one mesh of the terrain grid's nodes round its square, a shape shared by every tile of that many
+ * nodes, which the vertex shader lifts to the tile's heights (4 cm down and 1.5 cm up, as the
+ * `ground` layer's mesh: build.ts `terrainSurface`) and whose normals it takes from the heights
+ * round each node. The fragment shader keeps the tile's square, drops the holes (their edge where
+ * the four pixels round a point are half holes, so it runs smooth), takes the class there and
+ * draws it as the `ground` layer's material draws a vertex of that colour, surface and axis
+ * (context.ts `groundMaterial`, far green, opaque as on terrain): the same land cover, grass and
+ * grain, in the drawn styles too, which read the same `vSurfaceIndex` and `vCoverAxis`. Close up a
+ * small noise roughens the pixels' edges; where a pixel of the screen spans a raster pixel or more,
+ * the four pixels' colours blend. Residential land and the open ground turn to wooded bank on a
+ * steep slope by the normal, as `buildTerrainGround` tints them (slopes.ts `slopeCover`).
+ */
+
+/** The shared grid shapes, by their size in nodes: node (i, j) at (i, 0, j). */
+const shapes = new Map<string, BufferGeometry>();
+function shapeOf(cols: number, rows: number) {
+  const key = `${cols}x${rows}`;
+  let shape = shapes.get(key);
+  if (shape) return shape;
+  const positions = new Float32Array(cols * rows * 3);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) positions.set([i, 0, j], (j * cols + i) * 3);
+  const index = new (cols * rows < 65536 ? Uint16Array : Uint32Array)((cols - 1) * (rows - 1) * 6);
+  let k = 0;
+  // As terrain.ts `groundMesh` splits a cell: from (i + 1, j) to (i, j + 1).
+  for (let j = 0; j + 1 < rows; j++)
+    for (let i = 0; i + 1 < cols; i++) {
+      const a = j * cols + i,
+        b = a + cols;
+      index.set([a, b, a + 1, a + 1, b, b + 1], k);
+      k += 6;
+    }
+  shape = new BufferGeometry();
+  shape.setAttribute('position', new BufferAttribute(positions, 3));
+  shape.setIndex(new BufferAttribute(index, 1));
+  // Kept for every tile (the host disposes a tile's geometries but these).
+  shape.userData.shared = true;
+  shapes.set(key, shape);
+  return shape;
+}
+
+const VERTEX_HEAD =
+  'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverEdge; flat varying float vCoverAxis; varying vec2 vGroundXZ;\n';
+const VERTEX_SURFACES =
+  '#include <begin_vertex>\nvSurfaceIndex = surfaceIndex;\nvCoverAxis = coverAxis;\nvCoverEdge = coverEdge;\n';
+const FRAGMENT_HEAD =
+  '#define CF_SURFACES\nvarying float vSurfaceIndex, vCoverEdge; flat varying float vCoverAxis; varying vec2 vGroundXZ;\n';
+const FRAGMENT_GROUND = 'vec2 grainUv = vGroundXZ / 2.56';
+
+/** `from` with `what` replaced, which must be there. */
+function swap(from: string, what: string, by: string) {
+  if (!from.includes(what)) throw new Error(`ground-raster: the ground's shader has no ${what}`);
+  return from.replace(what, by);
+}
+
+const slopeFrom = Math.cos((22 * Math.PI) / 180),
+  slopeWood = Math.cos((30 * Math.PI) / 180);
+
+/** `shader` (the ground material's, its code put in) made to draw a raster tile. */
+export function rasterShader(shader: WebGLProgramParametersWithUniforms) {
+  shader.vertexShader = swap(
+    shader.vertexShader,
+    VERTEX_HEAD,
+    `uniform highp sampler2D cfrHeights;
+uniform vec4 cfrBlock;
+uniform vec4 cfrPixels;
+varying vec2 vGroundXZ;
+varying vec2 vRasterPx;
+varying float vRasterUp;
+float cfrHeight(ivec2 p) {
+  return texelFetch(cfrHeights, clamp(p, ivec2(0), ivec2(cfrBlock.yz) - 1), 0).r;
+}
+`,
+  );
+  shader.vertexShader = swap(
+    shader.vertexShader,
+    '#include <beginnormal_vertex>',
+    `ivec2 cfrNode = ivec2(position.xz + 0.5);
+ivec2 cfrLast = ivec2(cfrBlock.yz) - 1;
+ivec2 cfrLo = max(cfrNode - 1, ivec2(0)), cfrHi = min(cfrNode + 1, cfrLast);
+float cfrDx = (cfrHeight(ivec2(cfrHi.x, cfrNode.y)) - cfrHeight(ivec2(cfrLo.x, cfrNode.y))) / (cfrBlock.x * float(cfrHi.x - cfrLo.x));
+float cfrDz = (cfrHeight(ivec2(cfrNode.x, cfrHi.y)) - cfrHeight(ivec2(cfrNode.x, cfrLo.y))) / (cfrBlock.x * float(cfrHi.y - cfrLo.y));
+vec3 objectNormal = normalize(vec3(-cfrDx, 1.0, -cfrDz));
+vRasterUp = objectNormal.y;
+#ifdef USE_TANGENT
+vec3 objectTangent = vec3(1.0, 0.0, 0.0);
+#endif`,
+  );
+  shader.vertexShader = swap(
+    shader.vertexShader,
+    VERTEX_SURFACES,
+    `#include <begin_vertex>
+transformed = vec3(position.x * cfrBlock.x, cfrHeight(cfrNode) - 0.025, position.z * cfrBlock.x);
+vRasterPx = (transformed.xz + cfrPixels.xy) * cfrPixels.z;
+`,
+  );
+  shader.fragmentShader = swap(
+    shader.fragmentShader,
+    FRAGMENT_HEAD,
+    `#define CF_SURFACES
+float vSurfaceIndex = 0.0, vCoverEdge = 0.0, vCoverAxis = 0.0;
+varying vec2 vGroundXZ;
+varying vec2 vRasterPx;
+varying float vRasterUp;
+uniform highp usampler2D cfrClasses;
+uniform highp sampler2D cfrTable;
+uniform vec4 cfrPixels;
+uniform float cfrN;
+uniform vec3 cfrGreen;
+uint cfrClassAt(ivec2 p) {
+  return texelFetch(cfrClasses, clamp(p, ivec2(0), ivec2(int(cfrN) - 1)), 0).r;
+}
+vec3 cfrColour(uint c, float bank) {
+  vec4 t0 = texelFetch(cfrTable, ivec2(0, int(c)), 0), t1 = texelFetch(cfrTable, ivec2(1, int(c)), 0);
+  return mix(t0.rgb, cfrGreen, t1.y * bank);
+}
+`,
+  );
+  shader.fragmentShader = swap(
+    shader.fragmentShader,
+    FRAGMENT_GROUND,
+    `// The tile's own square (its nodes reach a cell or two past it, under its neighbours).
+if (any(lessThan(vRasterPx, vec2(0.0))) || any(greaterThanEqual(vRasterPx, vec2(cfrN)))) discard;
+float cfrFw = length(fwidth(vRasterPx));
+vec2 cfrQ = vRasterPx - 0.5;
+ivec2 cfrI = ivec2(floor(cfrQ));
+vec2 cfrF = cfrQ - floor(cfrQ);
+uint cfrC[4] = uint[4](cfrClassAt(cfrI), cfrClassAt(cfrI + ivec2(1, 0)), cfrClassAt(cfrI + ivec2(0, 1)), cfrClassAt(cfrI + ivec2(1, 1)));
+float cfrW[4] = float[4]((1.0 - cfrF.x) * (1.0 - cfrF.y), cfrF.x * (1.0 - cfrF.y), (1.0 - cfrF.x) * cfrF.y, cfrF.x * cfrF.y);
+float cfrHole = 0.0;
+for (int k = 0; k < 4; k++) cfrHole += cfrC[k] == 0u ? cfrW[k] : 0.0;
+if (cfrHole > 0.5) discard;
+// The class at the point; close up, the class a little off it by a noise, so the pixels' edges are
+// ragged rather than stepped: by its raggedness (metres) where both classes have some (the land
+// cover's soft edges, cover-edges.ts), by under a pixel elsewhere.
+uint cfrClass = cfrClassAt(ivec2(floor(vRasterPx)));
+float cfrNear = 1.0 - smoothstep(0.4, 1.2, cfrFw);
+if (cfrNear > 0.0 && cfrClass != 0u) {
+  vec2 n1 = vec2(cfCoverNoise(vGroundXZ / 5.0 + 1.7), cfCoverNoise(vGroundXZ / 5.0 + 8.3)) - 0.5,
+    n2 = vec2(cfCoverNoise(vGroundXZ / 1.6 + 5.3), cfCoverNoise(vGroundXZ / 1.6 + 2.9)) - 0.5;
+  float soft = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z * cfrPixels.z;
+  uint ragged = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 1.4 + n2 * 0.6) * soft * cfrNear)));
+  uint stepped = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 0.9 + n2 * 0.5) * cfrNear)));
+  cfrClass = ragged != 0u && texelFetch(cfrTable, ivec2(1, int(ragged)), 0).z > 0.0 ? ragged
+    : stepped != 0u ? stepped : cfrClass;
+}
+if (cfrClass == 0u) {
+  float best = -1.0;
+  for (int k = 0; k < 4; k++) if (cfrC[k] != 0u && cfrW[k] > best) { best = cfrW[k]; cfrClass = cfrC[k]; }
+}
+vec4 cfrT0 = texelFetch(cfrTable, ivec2(0, int(cfrClass)), 0), cfrT1 = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0);
+vSurfaceIndex = cfrT0.a;
+vCoverAxis = cfrT1.x;
+float cfrBank = smoothstep(0.0, 1.0, clamp((${slopeFrom.toFixed(6)} - vRasterUp) / ${(slopeFrom - slopeWood).toFixed(6)}, 0.0, 1.0));
+vec3 cfrColor = cfrColour(cfrClass, cfrBank);
+// Further off, the four pixels' colours blended (the holes' left out).
+if (cfrFw > 0.4) {
+  vec3 sum = vec3(0.0);
+  float w = 0.0;
+  for (int k = 0; k < 4; k++) if (cfrC[k] != 0u) { sum += cfrW[k] * cfrColour(cfrC[k], cfrBank); w += cfrW[k]; }
+  cfrColor = mix(cfrColor, sum / w, smoothstep(0.4, 1.2, cfrFw));
+}
+diffuseColor.rgb = cfrColor;
+${FRAGMENT_GROUND}`,
+  );
+}
+
+/** A tile's textures and the uniforms that read them. */
+function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
+  const { heights, n, table } = extra;
+  const h = tile.instances.heights!.h!.array;
+  const metres = unpredictHeights(h, heights.cols, heights.rows, heights.baseM);
+  const heightsTexture = new DataTexture(metres, heights.cols, heights.rows, RedFormat, FloatType);
+  heightsTexture.internalFormat = 'R32F';
+  const c = tile.instances.classes!.c!.array;
+  const wide = c instanceof Uint16Array;
+  const classes = new DataTexture(
+    c,
+    n,
+    n,
+    RedIntegerFormat,
+    wide ? UnsignedShortType : UnsignedByteType,
+  );
+  classes.internalFormat = wide ? 'R16UI' : 'R8UI';
+  const count = table.length / CLASS_STRIDE;
+  // Two texels a class (0, the holes', unread): its colour and surface; its axis, bank and
+  // raggedness.
+  const rows = new Float32Array(8 * (count + 1));
+  for (let k = 0; k < count; k++) {
+    const t = table.slice(k * CLASS_STRIDE, (k + 1) * CLASS_STRIDE);
+    rows.set(
+      [
+        t[0]! / 255,
+        t[1]! / 255,
+        t[2]! / 255,
+        t[3]!,
+        t[4]!,
+        t[3] === residentialSurface ? 1 : 0,
+        t[5]!,
+        0,
+      ],
+      (k + 1) * 8,
+    );
+  }
+  const tableTexture = new DataTexture(rows, 2, count + 1, RGBAFormat, FloatType);
+  for (const t of [heightsTexture, classes, tableTexture]) {
+    t.magFilter = t.minFilter = NearestFilter;
+    t.generateMipmaps = false;
+    t.unpackAlignment = 1;
+    t.needsUpdate = true;
+  }
+  const square = { x: tile.origin.x, z: tile.origin.z };
+  const size = tile.tileM!;
+  let low = Infinity,
+    high = -Infinity;
+  for (const v of metres) {
+    if (v < low) low = v;
+    if (v > high) high = v;
+  }
+  return {
+    uniforms: {
+      cfrHeights: { value: heightsTexture },
+      cfrBlock: { value: [heights.cellM, heights.cols, heights.rows, 0] },
+      // From the block's first node to the square's corner, and pixels a metre.
+      cfrPixels: {
+        value: [heights.originM.x - square.x, heights.originM.y - square.z, n / size, 0],
+      },
+      cfrClasses: { value: classes },
+      cfrTable: { value: tableTexture },
+      cfrN: { value: n },
+      cfrGreen: { value: green },
+    },
+    textures: [heightsTexture, classes, tableTexture],
+    low,
+    high,
+  };
+}
+
+function rasterView(): LayerViewModule {
+  return {
+    name: GROUND_RASTER,
+    grid: 'ground',
+    create(ctx: LayerViewContext) {
+      const green = new Color(ctx.look.palette.context.green);
+      const earthworks = earthworksLook();
+      const objects = (tile: LayerTile): Object3D[] => {
+        const out: Object3D[] = [];
+        const ew = meshOf(tile, 'earthworks', earthworks);
+        if (ew) out.push(ew);
+        const extra = tile.extra as RasterExtra | undefined;
+        if (!extra?.heights) return out;
+        const { heights } = extra;
+        const { uniforms, textures, low, high } = tileUniforms(extra, tile, green);
+        // The `ground` layer's terrain material (view.ts): far green, opaque, one pass.
+        const material = groundMaterial(true) as MeshLambertMaterial;
+        material.vertexColors = false;
+        material.transparent = false;
+        material.depthWrite = true;
+        material.forceSinglePass = true;
+        skipWater(material);
+        const ground = material.onBeforeCompile;
+        material.onBeforeCompile = (shader, renderer) => {
+          ground.call(material, shader, renderer);
+          Object.assign(shader.uniforms, uniforms);
+          rasterShader(shader);
+        };
+        material.customProgramCacheKey = () => GROUND_RASTER;
+        const mesh = new InstancedMesh(shapeOf(heights.cols, heights.rows), material, 1);
+        mesh.name = 'ground-raster';
+        mesh.position.set(heights.originM.x, 0, heights.originM.y);
+        mesh.matrixAutoUpdate = false;
+        mesh.updateMatrix();
+        const w = (heights.cols - 1) * heights.cellM,
+          d = (heights.rows - 1) * heights.cellM;
+        mesh.boundingSphere = new Sphere(
+          new Vector3(w / 2, (low + high) / 2, d / 2),
+          Math.hypot(w / 2, (high - low) / 2, d / 2),
+        );
+        mesh.renderOrder = 3;
+        mesh.castShadow = false;
+        mesh.receiveShadow = true;
+        mesh.raycast = () => {};
+        mesh.userData.styleRole = 'surroundings';
+        // The host disposes the tile's geometries (not the shared shape); its textures and
+        // material go when it leaves the scene.
+        mesh.addEventListener('removed', () => {
+          material.dispose();
+          for (const t of textures) t.dispose();
+        });
+        out.push(mesh);
+        return out;
+      };
+      return {
+        objects,
+        dispose() {
+          earthworks.material.dispose();
+        },
+      };
+    },
+  };
+}
+
+export const views: LayerViewModule[] = [rasterView()];
