@@ -6,14 +6,20 @@ import type { Tree } from '../../../render/vegetation';
  * Tiled region: the lighter trees' forests (layer `vegetation-lite`). Where an area's land cover
  * fills it with plants (render/land-cover.ts `Cover`: woods, scrub, parks, orchards, vineyards),
  * a tile carries no tree records but a raster of its square: each cell the area whose cover grows
- * there (none where the builder found the ground taken: a road, a building, water, a track bed, a
- * mapped tree's crown, the area's edge), the areas' covers and the share of the plants each keeps.
- * `forestTrees` places the plants from it, the same in the builder (node) and the page: candidates
- * on a lattice of the cover's spacing from the tile's corner, each drawn by a hash of the tile, the
- * area and the lattice cell, kept where the raster names its area and no plant kept before stands
- * within the spacing (in the lattice's order), each with its size and leaf drawn as the app's
- * `plantAt` draws them, then thinned to the area's share (`keep`), so a tile has as many as the
- * app's placement put in it.
+ * there (none where the builder found the ground taken: a road, a building, water, a track bed,
+ * another tree's crown, the area's edge), the areas' covers and the share of the plants each keeps.
+ * `forestTrees` places the plants from it, the same in the builder (node) and the page:
+ *
+ * - a scattered or clustered cover's plants come from one pattern of points over the world, the
+ *   cover's own (`patternOf`: points at least its spacing apart on a square that repeats, laid
+ *   turned or mirrored by a hash of each square, so the repeat does not show), kept where the
+ *   raster names the area and, for clusters, by the thickets' noise as the app keeps them;
+ * - a cover in rows has its area's lattice along its axis, as the app's (`placeCover`), each plant
+ *   missing, moved and kept by a hash of its place on the lattice;
+ *
+ * each plant's size and leaf drawn by a hash of its place as the app's `plantAt` draws them, and
+ * thinned to the area's share (`keep`: the builder sets it so that a tile has as many plants as
+ * the app's placement put in it).
  */
 
 /** About the raster's cell, metres: a tile's side is `forestCells` cells. */
@@ -37,11 +43,13 @@ export interface Forest {
   areas: ForestArea[];
 }
 
-/** A cluster cover's candidates: about this many more than its density asks for, before the
- * spacing and the share thin them (0.43: the mean of the clusters' keep chance, `clusterChance`). */
-const CLUSTER_GAIN = 1.5 / 0.43;
-/** Accepted plants are looked up in buckets of this side, metres. */
-const BUCKET_M = 8;
+/** A pattern's points: a scattered cover's this many to its density (the share thins them to the
+ * app's count), a clustered cover's this many over its density's share in thickets (0.43: the
+ * mean of `clusterChance`). */
+const SCATTER_MORE = 1.25,
+  CLUSTER_MORE = 1.3 / 0.43;
+/** A pattern holds about this many points. */
+const PATTERN_POINTS = 2500;
 const FOREST_SEED = 0x6a09e667;
 
 /** A cluster cover's chance of a plant at (x, y): two octaves of noise, high in thickets
@@ -66,6 +74,76 @@ export function forestCover(area: ForestArea): Cover {
   return cover;
 }
 
+/** A 32-bit hash of a string (FNV-1a). */
+function hashOf(text: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+/** A 32-bit hash of two integers under `salt`. */
+const hash2 = (salt: number, i: number, j: number) => mix32((mix32((salt ^ i) >>> 0) ^ j) >>> 0);
+
+/** A scattered or clustered cover's pattern: points (x, z pairs) on a square of side `sideM` that
+ * repeats, each at least the cover's spacing from every other across the square's edges too
+ * (random sequential addition by a seeded hash: the same in node and the browser), made once. */
+interface Pattern {
+  sideM: number;
+  points: Float64Array;
+}
+const patterns = new Map<string, Pattern>();
+function patternOf(key: string, cover: Exclude<Cover, { kind: 'rows' }>): Pattern {
+  let pattern = patterns.get(key);
+  if (pattern) return pattern;
+  const spacing = coverSpacing(cover);
+  // At most 90% of the density at which such points jam (0.696 / spacing²).
+  const density = Math.min(
+    (cover.kind === 'scatter' ? SCATTER_MORE : CLUSTER_MORE) / cover.m2,
+    (0.9 * 0.696) / spacing ** 2,
+  );
+  const side = Math.max(3, Math.round(Math.sqrt(PATTERN_POINTS / density) / spacing));
+  const sideM = side * spacing;
+  const want = Math.round(density * sideM * sideM);
+  // A grid of cells the spacing a side, up to four points a cell (more cannot fit): a point's
+  // neighbours within the spacing are in the 3 by 3 cells round its own.
+  const grid = new Int32Array(side * side * 4).fill(-1);
+  const points: number[] = [];
+  let h = mix32(hashOf(key));
+  const u = () => (h = mix32((h + 0x6d2b79f5) >>> 0)) / 4294967296;
+  for (let attempt = 0; points.length / 2 < want && attempt < want * 30; attempt++) {
+    const x = u() * sideM,
+      z = u() * sideM;
+    const cx = Math.min(side - 1, Math.floor(x / spacing)),
+      cz = Math.min(side - 1, Math.floor(z / spacing));
+    let free = true;
+    for (let dz = -1; dz <= 1 && free; dz++)
+      for (let dx = -1; dx <= 1 && free; dx++) {
+        const at = (((cz + dz + side) % side) * side + ((cx + dx + side) % side)) * 4;
+        for (let s = 0; s < 4; s++) {
+          const k = grid[at + s]!;
+          if (k < 0) break;
+          let ex = Math.abs(points[k]! - x),
+            ez = Math.abs(points[k + 1]! - z);
+          ex = Math.min(ex, sideM - ex);
+          ez = Math.min(ez, sideM - ez);
+          if (ex * ex + ez * ez < spacing * spacing) {
+            free = false;
+            break;
+          }
+        }
+      }
+    if (!free) continue;
+    const at = (cz * side + cx) * 4;
+    let s = 0;
+    while (grid[at + s]! >= 0) s++;
+    grid[at + s] = points.length;
+    points.push(x, z);
+  }
+  pattern = { sideM, points: Float64Array.from(points) };
+  patterns.set(key, pattern);
+  return pattern;
+}
+
 /**
  * The plants of a tile's forests (`origin` its corner, `tileM` its side), in the world, and the
  * index of each one's area. With `all`, every plant before the areas' shares thin them (the
@@ -81,137 +159,122 @@ export function forestTrees(
   const c = tileM / n;
   const trees: Tree[] = [],
     areaOf: number[] = [];
-  // Every candidate kept by the spacing (thinned or not), by bucket: local x, z.
-  const nb = Math.ceil(tileM / BUCKET_M);
-  const head = new Int32Array(nb * nb).fill(-1);
-  const next: number[] = [],
-    xs: number[] = [],
-    zs: number[] = [];
-  const near = (x: number, z: number, d: number) => {
-    const b0 = Math.max(0, Math.floor((x - d) / BUCKET_M)),
-      b1 = Math.min(nb - 1, Math.floor((x + d) / BUCKET_M));
-    const r0 = Math.max(0, Math.floor((z - d) / BUCKET_M)),
-      r1 = Math.min(nb - 1, Math.floor((z + d) / BUCKET_M));
-    const d2 = d * d;
-    for (let r = r0; r <= r1; r++)
-      for (let b = b0; b <= b1; b++)
-        for (let k = head[r * nb + b]!; k >= 0; k = next[k]!) {
-          const dx = xs[k]! - x,
-            dz = zs[k]! - z;
-          if (dx * dx + dz * dz < d2) return true;
-        }
-    return false;
-  };
-  const accept = (x: number, z: number) => {
-    const bucket = Math.floor(z / BUCKET_M) * nb + Math.floor(x / BUCKET_M);
-    xs.push(x);
-    zs.push(z);
-    next.push(head[bucket]!);
-    head[bucket] = xs.length - 1;
-  };
-  // Each area's cells' bounds, local metres.
-  const bounds = areas.map(() => ({ x0: Infinity, z0: Infinity, x1: -Infinity, z1: -Infinity }));
+  // Each area's cells' bounds, in cells.
+  const q0 = new Int32Array(areas.length).fill(n),
+    r0 = new Int32Array(areas.length).fill(n),
+    q1 = new Int32Array(areas.length).fill(-1),
+    r1 = new Int32Array(areas.length).fill(-1);
   for (let r = 0; r < n; r++)
     for (let q = 0; q < n; q++) {
-      const a = cells[r * n + q]!;
-      if (!a) continue;
-      const b = bounds[a - 1]!;
-      b.x0 = Math.min(b.x0, q * c);
-      b.x1 = Math.max(b.x1, (q + 1) * c);
-      b.z0 = Math.min(b.z0, r * c);
-      b.z1 = Math.max(b.z1, (r + 1) * c);
+      const a = cells[r * n + q]! - 1;
+      if (a < 0) continue;
+      if (q < q0[a]!) q0[a] = q;
+      if (q > q1[a]!) q1[a] = q;
+      if (r < r0[a]!) r0[a] = r;
+      if (r > r1[a]!) r1[a] = r;
     }
-  const tile = mix32(
-    (Math.imul(Math.round(origin.x), 0x9e3779b1) ^
-      Math.imul(Math.round(origin.z), 0x85ebca6b) ^
-      FOREST_SEED) >>>
-      0,
-  );
-  areas.forEach((area, k) => {
-    const b = bounds[k]!;
-    if (b.x0 > b.x1) return;
+  for (let k = 0; k < areas.length; k++) {
+    if (q1[k]! < 0) continue;
+    const area = areas[k]!;
+    const own = k + 1;
     const cover = forestCover(area);
     const plant = cover.plant;
-    const spacing = coverSpacing(cover);
-    const own = k + 1;
-    const salt = mix32((tile ^ Math.imul(own, 0xc2b2ae35)) >>> 0);
-    /** A candidate at local (x, z) from lattice cell (i, j): kept or not. */
-    const consider = (x: number, z: number, u: () => number) => {
+    const salt = (hashOf(area.cover) ^ FOREST_SEED) >>> 0;
+    /** Whether the area's share keeps a plant whose place hashes to `h`. */
+    const kept = (h: number) => all || mix32((h ^ 0x9e3779b9) >>> 0) >>> 24 < area.keep;
+    /** A plant at local (x, z), its size and leaf by `h` (a hash of its place): kept where its
+     * area grows. */
+    const add = (x: number, z: number, h: number) => {
       if (!(x >= 0 && x < tileM && z >= 0 && z < tileM)) return;
-      const q = Math.min(n - 1, Math.floor(x / c)),
-        r = Math.min(n - 1, Math.floor(z / c));
-      if (cells[r * n + q] !== own || near(x, z, spacing)) return;
-      accept(x, z);
-      const heightM = plant.heightM[0] + (plant.heightM[1] - plant.heightM[0]) * u();
-      const crownM = plant.crownM[0] + (plant.crownM[1] - plant.crownM[0]) * u();
-      const needle = u() < plant.needle;
-      if (!all && u() * 255 >= area.keep) return;
+      const cell = Math.min(n - 1, Math.floor(z / c)) * n + Math.min(n - 1, Math.floor(x / c));
+      if (cells[cell] !== own) return;
+      const g = mix32((h ^ 0x9e3779b9) >>> 0);
       trees.push({
         pos: { x: origin.x + x, y: origin.z + z },
-        heightM,
-        crownM,
-        leafType: needle ? 'needleleaved' : 'broadleaved',
+        heightM: plant.heightM[0] + ((plant.heightM[1] - plant.heightM[0]) * (h >>> 16)) / 65536,
+        crownM: plant.crownM[0] + ((plant.crownM[1] - plant.crownM[0]) * (h & 0xffff)) / 65536,
+        leafType: (g & 0xffff) / 65536 < plant.needle ? 'needleleaved' : 'broadleaved',
         source: plant.source,
       });
       areaOf.push(k);
     };
-    const sequence = (i: number, j: number) => {
-      let h = mix32((mix32((salt ^ i) >>> 0) ^ j) >>> 0);
-      return () => (h = mix32((h + 0x6d2b79f5) >>> 0)) / 4294967296;
-    };
+    // Its cells' bounds, world metres.
+    const x0 = origin.x + q0[k]! * c,
+      x1 = origin.x + (q1[k]! + 1) * c,
+      z0 = origin.z + r0[k]! * c,
+      z1 = origin.z + (r1[k]! + 1) * c;
     if (cover.kind === 'rows') {
-      // The area's lattice along its axis (as `placeCover` lays it), over the tile's part.
+      // The area's lattice along its axis (as `placeCover` lays it), over its cells' bounds.
       const { angle, u0, v0 } = area.rows!;
       const ux = Math.cos(angle),
         uy = Math.sin(angle);
-      const corners = [
-        [b.x0, b.z0],
-        [b.x1, b.z0],
-        [b.x0, b.z1],
-        [b.x1, b.z1],
-      ].map(([x, z]) => {
-        const wx = origin.x + x!,
-          wz = origin.z + z!;
-        return { a: wx * ux + wz * uy, b: -wx * uy + wz * ux };
-      });
-      const a0 = Math.min(...corners.map((p) => p.a)) - cover.jitterM,
-        a1 = Math.max(...corners.map((p) => p.a)) + cover.jitterM,
-        bMin = Math.min(...corners.map((p) => p.b)) - cover.jitterM,
-        bMax = Math.max(...corners.map((p) => p.b)) + cover.jitterM;
-      const j0 = Math.ceil((bMin - v0 - cover.rowM / 2) / cover.rowM),
-        j1 = Math.floor((bMax - v0 - cover.rowM / 2) / cover.rowM);
-      const i0 = Math.ceil((a0 - u0 - cover.alongM / 2) / cover.alongM),
-        i1 = Math.floor((a1 - u0 - cover.alongM / 2) / cover.alongM);
-      for (let j = j0; j <= j1; j++)
-        for (let i = i0; i <= i1; i++) {
-          const a = u0 + cover.alongM / 2 + i * cover.alongM,
-            bb = v0 + cover.rowM / 2 + j * cover.rowM;
-          const u = sequence(i, j);
-          // Gaps: a plant missing now and then, a few in a run where the noise is low.
-          if (u() < cover.gaps) continue;
-          const ja = (u() * 2 - 1) * cover.jitterM,
-            jb = (u() * 2 - 1) * cover.jitterM * 0.5;
-          if (valueNoise(a / 23 + 11.3, bb / 31 - 7.1) < cover.gaps * 0.8) continue;
-          const wx = ux * (a + ja) - uy * (bb + jb),
-            wz = uy * (a + ja) + ux * (bb + jb);
-          consider(wx - origin.x, wz - origin.z, u);
-        }
-      return;
-    }
-    const chance =
-      cover.kind === 'clusters' ? Math.min(1, (CLUSTER_GAIN * spacing ** 2) / cover.m2) : 1;
-    for (let j = Math.floor(b.z0 / spacing); j * spacing < b.z1; j++)
-      for (let i = Math.floor(b.x0 / spacing); i * spacing < b.x1; i++) {
-        const u = sequence(i, j);
-        const x = (i + u()) * spacing,
-          z = (j + u()) * spacing;
-        const keep =
-          cover.kind === 'clusters'
-            ? chance * clusterChance(origin.x + x, origin.z + z, cover.scaleM)
-            : chance;
-        if (u() >= keep) continue;
-        consider(x, z, u);
+      let a0 = Infinity,
+        a1 = -Infinity,
+        b0 = Infinity,
+        b1 = -Infinity;
+      for (const [x, z] of [
+        [x0, z0],
+        [x1, z0],
+        [x0, z1],
+        [x1, z1],
+      ] as const) {
+        const a = x * ux + z * uy,
+          b = -x * uy + z * ux;
+        a0 = Math.min(a0, a - cover.jitterM);
+        a1 = Math.max(a1, a + cover.jitterM);
+        b0 = Math.min(b0, b - cover.jitterM);
+        b1 = Math.max(b1, b + cover.jitterM);
       }
-  });
+      for (let j = Math.ceil((b0 - v0 - cover.rowM / 2) / cover.rowM); ; j++) {
+        const b = v0 + cover.rowM / 2 + j * cover.rowM;
+        if (b > b1) break;
+        for (let i = Math.ceil((a0 - u0 - cover.alongM / 2) / cover.alongM); ; i++) {
+          const a = u0 + cover.alongM / 2 + i * cover.alongM;
+          if (a > a1) break;
+          const h = hash2(salt, i, j);
+          if (!kept(h)) continue;
+          const e = mix32((h ^ 0x85ebca6b) >>> 0);
+          // Gaps: a plant missing now and then, a few in a run where the noise is low.
+          if (e >>> 16 < cover.gaps * 65536) continue;
+          if (valueNoise(a / 23 + 11.3, b / 31 - 7.1) < cover.gaps * 0.8) continue;
+          const ja = (((e & 0xff) / 255) * 2 - 1) * cover.jitterM,
+            jb = ((((e >>> 8) & 0xff) / 255) * 2 - 1) * cover.jitterM * 0.5;
+          add(
+            ux * (a + ja) - uy * (b + jb) - origin.x,
+            uy * (a + ja) + ux * (b + jb) - origin.z,
+            h,
+          );
+        }
+      }
+      continue;
+    }
+    const { sideM, points } = patternOf(area.cover, cover);
+    const clusters = cover.kind === 'clusters' ? cover.scaleM : 0;
+    for (let sz = Math.floor(z0 / sideM); sz * sideM < z1; sz++)
+      for (let sx = Math.floor(x0 / sideM); sx * sideM < x1; sx++) {
+        // Each square of the pattern turned or mirrored by a hash of it: one of eight ways.
+        const square = hash2(salt, sx, sz);
+        const swap = square & 1,
+          flipX = square & 2,
+          flipZ = square & 4;
+        for (let p = 0; p < points.length; p += 2) {
+          let x = points[swap ? p + 1 : p]!,
+            z = points[swap ? p : p + 1]!;
+          if (flipX) x = sideM - x;
+          if (flipZ) z = sideM - z;
+          const wx = sx * sideM + x,
+            wz = sz * sideM + z;
+          if (wx < x0 || wx >= x1 || wz < z0 || wz >= z1) continue;
+          const h = hash2(salt, Math.round(wx * 100), Math.round(wz * 100));
+          if (!kept(h)) continue;
+          if (
+            clusters &&
+            mix32((h ^ 0x85ebca6b) >>> 0) / 4294967296 >= clusterChance(wx, wz, clusters)
+          )
+            continue;
+          add(wx - origin.x, wz - origin.z, h);
+        }
+      }
+  }
   return { trees, areaOf };
 }
