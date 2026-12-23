@@ -516,6 +516,9 @@ export async function compileParallel(
         m.type === 'error' ? fail(new Error(m.message)) : reply(worker, m),
       );
     }
+    // Each worker holds the chunks (its `workerData` is copied as it starts); they go with the
+    // pool.
+    chunked.length = 0;
     let slowest = { cell: -1, seconds: 0 };
     await Promise.race([
       failed,
