@@ -214,6 +214,9 @@ function forestOf(
   const cells = order.length < 256 ? new Uint8Array(n * n) : new Uint16Array(n * n);
   const areas: ForestArea[] = [];
   const mask = new Uint8Array(n * n);
+  // The plants each area's share is set to: its own, and those of a later area of the same cover
+  // over its cells (overlapping woods: the placement fills one's gaps with the other's plants).
+  const wanted = order.map((index) => counts.get(index)!);
   const rowOf = (z: number) => (z - origin.z) / c - 0.5,
     colOf = (x: number) => (x - origin.x) / c - 0.5;
   for (const [k, index] of order.entries()) {
@@ -251,6 +254,9 @@ function forestOf(
           edges.push([a, b]);
         }
       }
+    // The cells inside it, and those of them an earlier area has, by area.
+    let inside = 0;
+    const taken = new Map<number, number>();
     for (const [r, edges] of rows) {
       const z = origin.z + (r + 0.5) * c;
       const xs: number[] = [];
@@ -260,16 +266,26 @@ function forestOf(
       for (let s = 0; s + 1 < xs.length; s += 2) {
         const from = Math.max(0, Math.ceil(colOf(xs[s]!))),
           to = Math.min(n - 1, Math.floor(colOf(xs[s + 1]!)));
-        for (let q = from; q <= to; q++)
-          if (!cells[r * n + q]) {
+        for (let q = from; q <= to; q++) {
+          inside++;
+          const other = cells[r * n + q]!;
+          if (other) taken.set(other - 1, (taken.get(other - 1) ?? 0) + 1);
+          else {
             mask[r * n + q] = 1;
             r0 = Math.min(r0, r);
             r1 = Math.max(r1, r);
             q0 = Math.min(q0, q);
             q1 = Math.max(q1, q);
           }
+        }
       }
     }
+    for (const [j, shared] of taken)
+      if (areas[j]!.cover === key) {
+        const moved = (counts.get(index)! * shared) / inside;
+        wanted[j]! += moved;
+        wanted[k]! -= moved;
+      }
     if (r1 < 0) continue;
     // A mean crown's radius in from the area's edges, as the placement keeps each crown inside it.
     const radius = (cover.plant.crownM[0] + cover.plant.crownM[1]) / 4;
@@ -334,9 +350,9 @@ function forestOf(
   for (const k of all) nominal[k]!++;
   let short = 0;
   areas.forEach((area, k) => {
-    const wanted = counts.get(order[k]!)!;
-    area.keep = nominal[k] ? Math.min(255, Math.round((255 * wanted) / nominal[k]!)) : 0;
-    short += Math.max(0, wanted - nominal[k]!);
+    const want = Math.round(wanted[k]!);
+    area.keep = nominal[k] ? Math.min(255, Math.round((255 * want) / nominal[k]!)) : 0;
+    short += Math.max(0, want - nominal[k]!);
   });
   lastCounts.short = short;
   return forest;

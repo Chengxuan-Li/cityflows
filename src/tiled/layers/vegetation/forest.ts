@@ -46,7 +46,7 @@ export interface Forest {
 /** A pattern's points: a scattered cover's this many to its density (the share thins them to the
  * app's count), a clustered cover's this many over its density's share in thickets (0.43: the
  * mean of `clusterChance`). */
-const SCATTER_MORE = 1.3,
+const SCATTER_MORE = 1.5,
   CLUSTER_MORE = 1.3 / 0.43;
 /** A pattern holds about this many points. */
 const PATTERN_POINTS = 2500;
@@ -96,10 +96,11 @@ function patternOf(key: string, cover: Exclude<Cover, { kind: 'rows' }>): Patter
   let pattern = patterns.get(key);
   if (pattern) return pattern;
   const spacing = coverSpacing(cover);
-  // At most 90% of the density at which such points jam (0.696 / spacing²).
+  // At most 94% of the density at which such points jam (0.696 / spacing²): about as dense as
+  // random addition gets in a hundred tries a point.
   const density = Math.min(
     (cover.kind === 'scatter' ? SCATTER_MORE : CLUSTER_MORE) / cover.m2,
-    (0.9 * 0.696) / spacing ** 2,
+    (0.94 * 0.696) / spacing ** 2,
   );
   const side = Math.max(3, Math.round(Math.sqrt(PATTERN_POINTS / density) / spacing));
   const sideM = side * spacing;
@@ -110,7 +111,7 @@ function patternOf(key: string, cover: Exclude<Cover, { kind: 'rows' }>): Patter
   const points: number[] = [];
   let h = mix32(hashOf(key));
   const u = () => (h = mix32((h + 0x6d2b79f5) >>> 0)) / 4294967296;
-  for (let attempt = 0; points.length / 2 < want && attempt < want * 30; attempt++) {
+  for (let attempt = 0; points.length / 2 < want && attempt < want * 100; attempt++) {
     const x = u() * sideM,
       z = u() * sideM;
     const cx = Math.min(side - 1, Math.floor(x / spacing)),
