@@ -1305,3 +1305,91 @@ land cover's soft bands (a fade, not only a ragged edge), the scalloped tracks c
 check of the forest-floor shading on steep slopes in the Taunus, where the raster looked faceted
 inside the long tower shadows of the Feldberg (geometry and normals match the mesh's to 5 mm and
 0.4 degrees; not resolved). Neither mode makes frames faster.
+
+**The raster ground, second pass (2026-12-23, `claude/a2-ground2`).** The five things the first pass
+left worse than the mesh, and the hybrid mode's heap. Pictures under
+`cityflows-scratch/pictures/proto-ground2/` (mesh, the raster as it was, and as it is now, at the
+same pose). Format 2 of the layer (`extra.version`), built for 15 units round Frankfurt, the
+Feldberg and Eltville:
+
+- `classes.d`: each pixel's distance from its middle to the nearest edge of an area (or hole, or
+  the ground's bounds), 0 to 1.5 pixels in 15 steps, kept only where a neighbour has another class
+  (raster.ts `edgeDistances`). The view packs it with the class in one 16-bit texel (12 bits of
+  class: A2's tiles have at most 1,295) and takes the edge where the four pixels' distances,
+  signed by class, cross zero: a straight edge comes out straight between the pixels.
+- `bands.b`: the land cover's soft bands, rasterised from the very band pieces the mesh's cut
+  uses (cover-edges.ts `terrainBands`, a `pieces` visitor added), every second pixel: the band's
+  area (12 bits) and its `coverEdge` (4 bits), the area's own texels next to its band at 1; mown
+  edges and bands under 2 m wide are left to the classes' edges (raster.ts `bandRaster`). The view
+  blends the band's area over the point's by `cfCoverFade`, as the mesh's band draws over the
+  ground under it, by running the ground material's colour code twice (and, in a drawn style, the
+  style's base colour code twice: style-looks.ts `rasterBandBase`; the model city recolours the
+  ground from `vSurfaceIndex`, so a blend of the material's colour alone did not show there).
+- A page that knows only format 1 draws a format 2 tile as before (it reads neither array); this
+  page draws format 1 as before, and refuses a later format (its earthworks only, one warning).
+
+What it fixed:
+
+1. Soft bands: fixed. The fields, meadows and woods fade into each other as the mesh's do, the
+   same noise and widths (`feld3/cmp-summit.png`, `feld3/cmp-meadow.png`).
+2. Tracks at street height: fixed. A forest track at 12 px/m is straight-edged, as the mesh's
+   (`feld2/cmp-track1.png`; `feld1/cmp-edges-fields.png` at 2.5 px/m).
+3. Buildings on slopes: nothing to fix that shows. The mesh's top surface and the raster's differ
+   by more than 20 cm on 12.8 % of a Königstein tile, all of it inside building footprints (the
+   excavation floors; `hdiff-koenig-crop.png`; 0.2 % at the Feldberg); the buildings stand on their
+   lowest ground and hide it. Low side views of Königstein's slope look the same (`feld3/cmp-side.png`).
+4. The Feldberg's facets: fixed. The shared grid had no `normal` attribute, so three made the Lambert
+   material flat-shaded (WebGLPrograms `flatShading`): each 10 m triangle lit by its face normal,
+   which the low morning sun shows as facets, darker in the shadows where only the sky's light by
+   the normal is left. A normal attribute (the vertex shader makes the real one) is the fix
+   (`feld1/cmp4-summit.png`, `feld1/cmp4-koenig.png`, where the facets looked like shadows).
+5. The textures in the budget: they were counted already (`userData.gpuBytes` in the loader's bytes);
+   now from each texture's bytes as made, the bands' included.
+
+The hybrid's heap (`performance.memory.usedJSHeapSize` after a collection, Frankfurt `look`):
+mesh 281.5 MB, hybrid 344.5 MB, all of the difference ArrayBuffer stores (V8's own heap 86 MB in
+each). Two causes: the raster tiles kept their pixels in JS after upload, and those under the
+mesh ground, never drawn, were never uploaded at all: now a tile's textures go to the GPU ahead
+of drawing (8 MB a frame) and let go of their pixels (those under the mesh now take GPU memory
+instead of heap); and the ground grid's budget (160 MB of
+tiles by their manifests' bytes), which the mesh ground filled, now has room for other
+ground-grid layers' farther tiles (rail 3 tiles to 10, built-density 3 to 11, road heights 1 to
+7, water-far 4 to 8): drawn, not wasted, and left as they are. Format 2 at the same view: 336.4 MB
+in hybrid, 323.1 MB raster everywhere, with tiles twice the size.
+
+Measured (as before, the release with the 15 units rebuilt; frame medians from two alternating
+rounds of 8 s each, mesh, hybrid and raster in turn, the GPU shared):
+
+| Frankfurt `look` | mesh | hybrid, format 1 | hybrid, format 2 | raster, format 2 |
+|---|---|---|---|---|
+| JS heap after GC | 281.5 MB | 344.5 MB | 336.4 MB | 323.1 MB |
+| ground GPU MB (mesh + raster) | 142 | 44.8 + 28.1 | 44.8 + 50.2 | 50.2 |
+| raster tiles' bytes (8) | | 0.68 MB | 1.71 MB | 1.71 MB |
+| frame median | 40.7, 40.7 ms | | 42.4, 42.7 ms | 42.6, 42.1 ms |
+
+| Feldberg `look` | mesh | hybrid, format 2 | raster, format 2 |
+|---|---|---|---|
+| JS heap after GC | 221.0 MB | 217.1 MB | 216.9 MB |
+| ground GPU MB (mesh + raster) | 59.6 | 16.5 + 93.9 | 93.9 |
+| frame median | 19.2, 19.1 ms | 20.4, 19.6 ms | 20.6, 16.8 ms |
+
+The cost of format 2 is bytes: the 15 units' raster grew from 66.0 to 199.5 MB (3.0 times; the
+edges' distances are 55 % of it), so all of A2 would be some 820 MB against the mesh's 6.97 GB; a
+tile on the GPU is 6.3 MB (4.9 MB of classes and edges, 1.2 MB of bands) against 2.5 to 4.9 MB
+before, which in the Taunus is more than the mesh's 4.3 MB a tile (in the city 14 MB).
+Rebuilt with `bench/tiles-build-layers.ts --global --shards <z/x/y> --layers ground-raster` and
+packed with `tiles-pack.ts --pack-only`, as before (a unit in 1.5 to 15 minutes, as format 1).
+At 2.5 px/m the frames are the same within a millisecond (Frankfurt 24 to 25 ms, the Feldberg 13
+to 14.5 ms in every mode); at Frankfurt's overview the raster is 1.5 to 2 ms slower. The pictures
+at Frankfurt (2.5 and 10 px/m) and in Eltville's fields (`elt/cmp-vines.png`) show no difference
+from the mesh.
+
+Recommendation: build format 2 for all 55 units and make `&ground=hybrid` the default; the
+raster beyond 1 km now draws what the mesh draws (bands, edges, shading), the first view keeps
+most of its saving (the raster's bytes are some 1 to 3 MB of it), and the JS heap is the mesh's
+but for the farther tiles of the other ground-grid layers the freed budget lets in. Raster
+everywhere looks as good at every pose tried and would let a release drop `ground.pmtiles`
+(6.7 GB); before that, its GPU memory: in the Taunus a format 2 tile costs more than the mesh's
+(the view's ground 94 against 60 MB at the Feldberg), which a coarser texture for the tiles past
+2.5 km, whose grid is drawn at every fourth or eighth node already, would bring under it.
+Neither mode is faster.
