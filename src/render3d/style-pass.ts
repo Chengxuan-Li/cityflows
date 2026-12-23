@@ -55,7 +55,7 @@ import { smoothFacadeNormals } from './facade-normals';
 import { grassUniforms } from './grass';
 import type { UseMap } from './overlays';
 import type { LightGrid } from './light-grid';
-import { styleReflectionLayer } from './reflection';
+import { reflectionLayer, styleReflectionLayer } from './reflection';
 import {
   element,
   fragmentTail,
@@ -994,9 +994,16 @@ export class StylePass {
   private swap(scene: Object3D, style: DrawnStyle, parts: StyleParts, hidden = false) {
     const swapped: [Mesh, Material][] = [];
     const blended: [Material, Blend][] = [];
+    // A mesh on none of the layers drawn in colour (the camera's, the reflections') is not drawn
+    // in its variant: left as it is (the tiled view keeps hundreds so, instance-pool.ts; the shadow
+    // map's depth materials read only what a variant shares with its source).
+    const drawn = hidden
+      ? ~0
+      : this.camera.layers.mask | (1 << reflectionLayer) | (1 << styleReflectionLayer);
     scene[hidden ? 'traverse' : 'traverseVisible']((o) => {
       const mesh = o as Mesh;
       if (!mesh.isMesh || !mesh.material || Array.isArray(mesh.material)) return;
+      if (!(mesh.layers.mask & drawn)) return;
       const source = mesh.material;
       const blend = this.blendOf(mesh, source, style, parts);
       if (blend !== undefined) {
