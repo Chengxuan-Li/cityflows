@@ -658,12 +658,12 @@ built only when `--layers` names it, packed only where built) with the same plan
 - Trees as compact records (`pack.ts` `packTreesLite`): x and z as Uint16 steps of 1.6 cm from
   the tile's corner, each in the decimetre the app's kit and tone hashes read (no tree changes kit
   or tone), height in centimetres (Uint16), crown as a byte on a 2.5% log scale, source and leaf
-  as before, and the ground as an Int8 in decimetres over the `terrain-heights` sample the page
-  already has. The ground cannot simply be dropped: 6.7% of the trees (80% of the street trees)
+  as before, and the ground as an Int8 over the `terrain-heights` sample the page already has
+  (decimetres to 6.4 m, then 40 cm steps to 31.6 m: over all 55 units no tree is more than 22 cm
+  off its ground, 23,000 of 169 million more than 10 cm). The ground cannot simply be dropped: 6.7% of the trees (80% of the street trees)
   stand on the ground graded for the roads, up to 10 m off the terrain grid. Over all 55 units
   this alone (`bench/vegetation-lite.ts` transcodes a pack's archive) takes the layer from
-  3,089 MB to 1,154 MB. The byte holds 12.7 m either way: 676 of the 169 million trees stand
-  further off the terrain grid than that and are drawn up to 12.8 m off their ground.
+  3,089 MB to 1,154 MB.
 - Where an area's land cover placed the trees (woods, scrub, parks, orchards, vineyards: 93% of
   the Feldberg unit's trees, 66% of central Frankfurt's), a tile carries a 2 m raster of its square
   instead (`forest.ts`): each cell the area that grows there (two where scrub overlaps a wood),
