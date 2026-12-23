@@ -1084,3 +1084,76 @@ pilot replace them.
   ready, `claude/a2-quick-buildings`); the main app still waits for it. Slimming that code (or
   splitting it into variants by facade kind) would fix it for both.
 - Rhine-Ruhr as the scale and congestion test, then Germany.
+
+## The raster ground, a prototype (2026-12-22, `claude/a2-ground-lite`)
+
+The `ground` layer on terrain is the terrain's mesh cut by every land use edge: on A2 6.97 GB of
+the release (70 to 315 MB a unit, 1 to 13 MB a z14 tile), 16 to 36 MB of a first view, and in
+the city the largest share of the view's GPU memory (10 tiles, 142 MB, 3.9 M triangles at
+`look=8.68,50.11`). The prototype draws the same ground from two rasters a tile, off by default:
+
+- Layer `ground-raster` (`src/tiled/layers/ground/raster*.ts`), built beside the others on the
+  `ground` grid: the graded ground's heights at the 10 m terrain grid's nodes round the tile
+  (`cityHeights`'s, as the mesh has them, not the bare `terrain-heights`: the roads lie on the
+  graded ground), centimetres as residuals of a planar predictor (Int16); a 1 m class raster of
+  the terrain ground's areas (`terrainGroundAreas`, painted in their draw order at each pixel's
+  middle, Uint8 or Uint16), with a small table (colour, `surfaceIndex`, `coverAxis`, how ragged
+  its edges are); class 0 for the terrain's holes (water, the rail's cuttings, past the ground);
+  the rail's earthwork slopes as the mesh layer has them. 2.7 to 6.4 MB a z11 unit, 13.5 to
+  14.9 MB a z10 one; 272 MB for all 55 units against 6.97 GB (26 times less).
+- The view (`raster-view.ts`) draws each tile with one shared grid shape a size (every node
+  within 1.2 km of the camera, every second to 2.5 km, fourth to 5 km, eighth beyond), lifted in
+  the vertex shader from a height texture and kept to the tile's square, and coloured in the
+  fragment shader by the ground material's own code (`groundMaterial`, so the land cover, grass,
+  grain, weather and drawn styles are the mesh's): the class with the largest bilinear share of
+  the four pixels round a point, an edge roughened by a noise where both sides are soft land
+  cover, the four colours blended further off, the holes dropped where half the four pixels
+  are holes, steep open ground tinted to wooded bank by the normal.
+- Built for all 55 units (`bench/tiles-build-layers.ts --global --layers ground-raster`, one
+  process a unit, 1.5 to 20 minutes each, most of it opening the unit and laying out its rail
+  and allotments, as the mesh ground's build does too).
+- The page asks for it with `&ground=raster` (raster everywhere) or `&ground=hybrid[:m]` (the
+  mesh ground for the tiles within m of the target, 1,000 m by default, the raster beyond). A
+  release without the layer, or a pack without its tile, draws the mesh. Without the flag
+  nothing changes.
+
+Not drawn as the mesh: the land cover's soft bands (8 m fades between fields; the noise stands
+in), the excavation banks and level floors round buildings on a slope (the buildings stand on the
+terrain), thin features close by (a 1 m pixel; a forest track scallops at street height). The
+shapes of land use edges are otherwise the same at every distance tested.
+
+Measured (lab server, RTX A5000, headless Chromium, 1600 by 900; the full release with the layer
+in every pack; first view `look=<lon>,<lat>`, 50 Mbit/s and 40 ms emulated, 60 s):
+
+| First view | all bytes, mesh / raster / hybrid | ground layer, mesh / raster / hybrid |
+|---|---|---|
+| Großer Feldberg 8.457, 50.232 | 44.4 / 30.5 / 35.0 MB | 16.5 / 1.3 / 4.8 + 1.3 MB |
+| Frankfurt centre 8.68, 50.11 | 113.4 / 87.6 / 98.9 MB | 35.5 / 1.0 / 11.6 + 1.0 MB |
+| Eltville 8.12, 50.03 | 61.2 / 40.6 / 53.8 MB | 21.6 / 1.1 / 13.4 + 1.1 MB |
+
+At the same views (after 40 s; vsync off; three poses: the first view at 0.6 px/m, 2.5 px/m and
+10 px/m), the ground layer's GPU bytes (its geometry and, for the raster, its textures) and the
+triangles its shown tiles draw:
+
+| First view | ground GPU MB, mesh / raster | ground triangles, mesh / raster | frame median, mesh / raster / hybrid |
+|---|---|---|---|
+| Großer Feldberg | 59.6 / 38.5 | 1.81 M / 0.13 M | 14.9 / 16.6 / 16.9 ms |
+| Frankfurt centre | 142 / 28.1 | 3.93 M / 0.07 M | 30.4 / 35.6 / 33.9 ms |
+| Eltville | 83.6 / 40.6 | 2.50 M / 0.12 M | 20.3 / 20.7 / 21.6 ms |
+
+The whole view's GPU geometry falls by 20 to 90 MB (Frankfurt 431 to 340 MB) and its drawn
+triangles by 1 to 3 M (18.4 to 15.2 M). The frame time does not follow: on the shared GPU the same
+view varies by 3 to 10 ms from run to run, and three alternating runs at Frankfurt gave the mesh
+34 to 47 ms and the raster 36 to 46 ms (a variant without the hole test 39 to 46 ms; one with a
+single class fetch, or none, no faster). The raster costs about what it saves: its fragment work
+(the class lookups, the hole test, which also costs a tile with water its early depth test)
+against the mesh's triangles. Not a frame-time win, then, but not a loss beyond the noise.
+
+Recommendation: the raster ground for the far tiles now (`&ground=hybrid` made the default, the
+mesh within 1 km of the target): the near view stays exactly as it is, the far ground's bytes and
+GPU memory fall by 95 %, and a first view saves 7 to 15 MB. Raster everywhere saves 14 to 26 MB a
+first view and would let a release drop `ground.pmtiles` (6.7 GB of A2's hosting), but first: the
+land cover's soft bands (a fade, not only a ragged edge), the scalloped tracks close by, and a
+check of the forest-floor shading on steep slopes in the Taunus, where the raster looked faceted
+inside the long tower shadows of the Feldberg (geometry and normals match the mesh's to 5 mm and
+0.4 degrees; not resolved). Neither mode makes frames faster.

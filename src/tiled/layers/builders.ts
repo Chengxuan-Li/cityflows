@@ -1,5 +1,6 @@
 import { builders as decks } from './decks/build';
 import { builders as ground } from './ground/build';
+import { builders as groundRaster } from './ground/raster';
 import { builders as labels } from './labels/build';
 import { builders as landforms } from './landforms/build';
 import { builders as power } from './power/build';
@@ -20,6 +21,7 @@ import type { LayerBuilder } from './types';
  * page imports `views.ts`, never this). */
 export const layerBuilders: LayerBuilder[] = [
   ...ground,
+  ...groundRaster,
   ...water,
   ...vegetation,
   ...street,

@@ -85,7 +85,7 @@ export function wideGround(ctx: Pick<LayerBuildContext, 'source' | 'palette'>) {
   ).ground;
 }
 
-type GroundContext = Pick<LayerBuildContext, 'compiled' | 'source' | 'heights' | 'palette'>;
+export type GroundContext = Pick<LayerBuildContext, 'compiled' | 'source' | 'heights' | 'palette'>;
 
 /**
  * The margin round a tile whose ground areas its land cover's blending reads (render3d/
@@ -163,7 +163,7 @@ export function groundFeaturesNear(
 }
 
 /** The terrain ground's box (scene.ts): the road surfaces' box grown by 250 m, and the grid. */
-function terrainGroundBounds(ctx: GroundContext) {
+export function terrainGroundBounds(ctx: GroundContext) {
   const grid = ctx.heights.terrain.grid;
   if (!grid) throw new Error('terrainGround: the place has no terrain');
   let minX = Infinity,
@@ -449,7 +449,7 @@ export function earthworksTile(
 /** `meshes` with their x and z on a 1/1024 m grid (in place): exact in the tile's Float32 from its
  * corner, so the low bits of each are zero and gzip takes a sixth off the positions; a point on
  * two tiles' edge stays the same point. */
-function snapped(meshes: Record<string, BufferGeometry>): LayerTileContent | null {
+export function snapped(meshes: Record<string, BufferGeometry>): LayerTileContent | null {
   if (!Object.keys(meshes).length) return null;
   for (const geometry of Object.values(meshes)) {
     const p = geometry.getAttribute('position').array;

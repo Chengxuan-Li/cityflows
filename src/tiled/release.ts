@@ -268,7 +268,7 @@ export function priorityOf(layerClass: number, inView: boolean, distanceM: numbe
 export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coarse') {
   if (layer === 'terrain-heights') return 0;
   // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show.
-  if (layer === 'ground' || layer === 'far') return 1;
+  if (layer === 'ground' || layer === 'ground-raster' || layer === 'far') return 1;
   if (layer === '3d' || layer === 'roofs' || layer === 'street' || layer === 'ground-near')
     return 2;
   if (grid === 'near') return 3;

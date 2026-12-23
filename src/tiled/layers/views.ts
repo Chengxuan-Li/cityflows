@@ -1,4 +1,6 @@
 import { views as decks } from './decks/view';
+import { groundMode } from './ground/raster-format';
+import { views as groundRaster } from './ground/raster-view';
 import { views as ground } from './ground/view';
 import { views as labels } from './labels/view';
 import { views as landforms } from './landforms/view';
@@ -15,9 +17,14 @@ import { views as vegetation } from './vegetation/view';
 import { views as water } from './water/view';
 import type { LayerViewModule } from './types';
 
-/** Tiled region, phase D: every layer's view, for the tiled 3D view. */
+const { mode } = groundMode();
+
+/** Tiled region, phase D: every layer's view, for the tiled 3D view. The raster ground's only when
+ * the page asks for it (`&ground=raster` or `hybrid`: view3d.ts then wants the `ground` layer's
+ * tiles only near the target, or where there is no raster tile). */
 export const layerViews: LayerViewModule[] = [
   ...ground,
+  ...(mode === 'mesh' ? [] : groundRaster),
   ...water,
   ...vegetation,
   ...street,

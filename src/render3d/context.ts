@@ -1229,7 +1229,7 @@ const waterSurface = 7;
 const isWater = (feature: ContextFeature) =>
   feature.class === 'water' || feature.class === 'waterway';
 /** Residential land: the model city's lawn where open, paving where built up (style-looks.ts). */
-const residentialSurface = 5;
+export const residentialSurface = 5;
 const hardLanduse = ['commercial', 'retail', 'industrial', 'railway', 'construction', 'substation'];
 
 /** A context feature's `surfaceIndex`: its grain (`GRAIN_SURFACES`), 5 and 6 for residential and
@@ -1352,16 +1352,15 @@ export function blendBands(material: Material) {
   material.blendDstAlpha = OneMinusSrcAlphaFactor;
 }
 
-/** Split the shared terrain by context boundaries, keeping one colour pass and exact heights. */
-export function buildTerrainGround(
-  ground: BufferGeometry,
+/** The ground areas the terrain's ground is split by (`buildTerrainGround`), in draw order: each
+ * ground feature but the buildings and city walls, a line as a ribbon of its width, its rings wound
+ * outer positive, in its colour, surface (`surfaceOf`) and axis (`axisOf`), and whether steep
+ * ground in it turns to wooded bank (residential land). */
+export function terrainGroundAreas(
   features: readonly ContextFeature[],
   palette: MapPalette = mapPalettes.light,
-  /** Steep open ground turns to wooded bank (`slopeCover`); not on an earthwork's slope (rail.ts),
-   * which draws as the ground it borders. */
-  banks = true,
 ) {
-  const areas = contextDrawOrder(features).flatMap((feature) => {
+  return contextDrawOrder(features).flatMap((feature) => {
     if (!groundFeature(feature)) return [];
     if (
       feature.class === 'building' ||
@@ -1397,6 +1396,18 @@ export function buildTerrainGround(
     const bank = surface === residentialSurface;
     return [{ feature, rings, color: new Color(colour), surface, axis: axisOf(feature), bank }];
   });
+}
+
+/** Split the shared terrain by context boundaries, keeping one colour pass and exact heights. */
+export function buildTerrainGround(
+  ground: BufferGeometry,
+  features: readonly ContextFeature[],
+  palette: MapPalette = mapPalettes.light,
+  /** Steep open ground turns to wooded bank (`slopeCover`); not on an earthwork's slope (rail.ts),
+   * which draws as the ground it borders. */
+  banks = true,
+) {
+  const areas = terrainGroundAreas(features, palette);
   // The land cover's edges (cover-edges.ts), cut with the ground they lie over.
   const bands = terrainBands(areas.map((area) => area.feature));
   const ring = { array: new Float64Array(2 * MOST_GROUND_POINTS), size: 0 };

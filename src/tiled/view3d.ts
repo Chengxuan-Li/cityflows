@@ -65,6 +65,7 @@ import {
   type TileSquare,
 } from './stream3d';
 import { createCoarseView, type CoarseView } from './coarse-view';
+import { GROUND_RASTER, groundMode } from './layers/ground/raster-format';
 import { layerClass, priorityOf } from './release';
 import type { TileSource } from './release';
 import { createLoader, type Bounds } from './tiles';
@@ -162,6 +163,9 @@ const OUT_OF_VIEW_FAR_M = 1500;
 /** With coarse levels, the ground-grid layers reach this far from the target at least (and 2.5
  * times the camera's distance from it); the coarse ground fills beyond. */
 const GROUND_REACH_M = 5000;
+/** The ground on terrain (`&ground=`, raster-format.ts): the `ground` layer's mesh, or the raster
+ * ground beyond `meshM` of the target where the release has it. */
+const GROUND_MODE = groundMode();
 const CAMERA = 0x1f4e9c;
 const ACTIVATED = 0xc2185b;
 /** The coarse cars' box (length, height, width) and the puppets' (a little larger), metres; their
@@ -212,8 +216,12 @@ export interface View3dStats {
   /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
    * it (one synchronous piece), ms. */
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
-  /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
-  layers: Record<string, { shown: number; kept: number; gzMB: number; geometryMB: number }>;
+  /** Phase D: each layer with a manifest, its tiles shown and kept, their gz MB, the GPU bytes of
+   * those kept (geometry, and a view's textures), and the triangles its shown tiles draw. */
+  layers: Record<
+    string,
+    { shown: number; kept: number; gzMB: number; geometryMB: number; triangles: number }
+  >;
   /** Large regions: a release's packs (all zero for a place's folder). */
   packs: ReturnType<TileSource['stats']> | null;
   /** Large regions: the coarse tiles shown by zoom, kept, their geometry and the L2 tiles that give
@@ -682,6 +690,14 @@ export function createView3d(
     return { minX, minZ, maxX: minX + m.tileM, maxZ: minZ + m.tileM };
   }
 
+  /** Whether the raster ground draws: asked for, and the release has it. */
+  const rasterGround = () => GROUND_MODE.mode !== 'mesh' && !!layers.get(GROUND_RASTER)?.manifest;
+  /** The raster ground's tiles known (by `<c>-<r>`, as the mesh ground's). */
+  const rasterTiles = () => layers.get(GROUND_RASTER)!.manifest!.tiles;
+  /** Whether the mesh ground's tile `key` (`<c>-<r>`) is in the scene and wanted. */
+  const meshGroundIn = (key: string) =>
+    inScene.has(`L:ground:${key}`) && wantedLayers.has(`L:ground:${key}`);
+
   /** A layer tile's objects and their geometry bytes. */
   function layerTile(key: string, raw: Uint8Array, gz: number): Tile3d {
     const name = key.slice(2, key.indexOf(':', 2));
@@ -711,6 +727,8 @@ export function createView3d(
       });
     let triangles = 0;
     for (const m of Object.values(decoded.meshes)) triangles += m.index.length / 3;
+    // What a view keeps on the GPU beside its geometry (the raster ground's textures).
+    for (const o of objects) bytes += (o.userData.gpuBytes as number | undefined) ?? 0;
     return {
       key,
       far: false,
@@ -1122,14 +1140,21 @@ export function createView3d(
           const key = k.slice(2);
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
-      else
-        for (const key of tilesByPriority(
-          state.squares.filter(detailIn),
-          target,
-          coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach,
-          inView,
-        ))
+      else {
+        const radius = coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach;
+        // The mesh ground only near the target where the raster ground stands in beyond, and
+        // where a pack has no raster tile.
+        const raster = name === 'ground' && rasterGround() ? rasterTiles() : null;
+        const squares = state.squares.filter(
+          (s) =>
+            detailIn(s) &&
+            (!raster ||
+              !(s.key.slice(9) in raster) ||
+              distanceToSquare(s, target.x, target.z) <= GROUND_MODE.meshM),
+        );
+        for (const key of tilesByPriority(squares, target, radius, inView))
           layerGround.push([key, inView(key)]);
+      }
     }
     // Within each class's budget, nearest first.
     /** The keys within `bytes`, nearest first (those `first` picks before the others). */
@@ -1173,7 +1198,7 @@ export function createView3d(
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
-      (k) => k.startsWith('L:ground:'),
+      (k) => k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`),
     );
     const keptFar = budget([...farKeys, ...layerFar.map(([k]) => k)], WANT_BYTES.far);
     const keep = (k: string) => keptNear.has(k) || keptGround.has(k) || keptFar.has(k);
@@ -1246,9 +1271,12 @@ export function createView3d(
       }
     }
     for (const [key, tile] of inScene) {
-      // A layer's tile shows while wanted (as the tile it goes with is).
+      // A layer's tile shows while wanted (as the tile it goes with is); a raster ground tile not
+      // where the mesh ground's own is in.
       if (tile.layer) {
-        const on = wantedLayers.has(key);
+        const on =
+          wantedLayers.has(key) &&
+          !(tile.layer === GROUND_RASTER && meshGroundIn(key.slice(GROUND_RASTER.length + 3)));
         for (const object of tile.meshes) object.visible = on;
         continue;
       }
@@ -1459,11 +1487,13 @@ export function createView3d(
       coarse.frame(
         camera.position,
         (x, z) => {
-          // Whether the detailed ground's tile at (x, z) shows.
-          const m = layers.get('ground')?.manifest;
-          if (!m) return false;
-          const key = `L:ground:${Math.floor((x - m.origin.x) / m.tileM)}-${Math.floor((z - m.origin.z) / m.tileM)}`;
-          return !!inScene.get(key)?.meshes.some((o) => o.visible);
+          // Whether the detailed ground's tile at (x, z) shows (the mesh's or the raster's).
+          return ['ground', GROUND_RASTER].some((name) => {
+            const m = layers.get(name)?.manifest;
+            if (!m) return false;
+            const key = `L:${name}:${Math.floor((x - m.origin.x) / m.tileM)}-${Math.floor((z - m.origin.z) / m.tileM)}`;
+            return !!inScene.get(key)?.meshes.some((o) => o.visible);
+          });
         },
         squareInView,
         camera.far,
@@ -1534,7 +1564,8 @@ export function createView3d(
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
       const byLayer: View3dStats['layers'] = {};
       for (const [name, state] of layers)
-        if (state.manifest) byLayer[name] = { shown: 0, kept: 0, gzMB: 0, geometryMB: 0 };
+        if (state.manifest)
+          byLayer[name] = { shown: 0, kept: 0, gzMB: 0, geometryMB: 0, triangles: 0 };
       for (const [, { value }] of loader.entries()) {
         if (value.layer) {
           const l = byLayer[value.layer]!;
@@ -1548,7 +1579,18 @@ export function createView3d(
         k.gz += value.gz;
       }
       for (const tile of inScene.values())
-        if (tile.layer && tile.meshes[0]?.visible) byLayer[tile.layer]!.shown++;
+        if (tile.layer && tile.meshes[0]?.visible) {
+          const l = byLayer[tile.layer]!;
+          l.shown++;
+          // The triangles its visible meshes draw (an instanced mesh's times its instances).
+          for (const o of tile.meshes)
+            o.traverseVisible((child) => {
+              const g = (child as Mesh).geometry as BufferGeometry | undefined;
+              if (!g) return;
+              const n = (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3;
+              l.triangles += n * ((child as InstancedMesh).count ?? 1);
+            });
+        }
       for (const l of Object.values(byLayer)) {
         l.gzMB = Math.round(l.gzMB * 100) / 100;
         l.geometryMB = Math.round(l.geometryMB * 10) / 10;
