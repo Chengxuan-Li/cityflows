@@ -28,6 +28,8 @@ import {
   unpredictHeights,
   type RasterExtra,
 } from './raster-format';
+import { gunzip } from '../../format';
+import { decodeLayerTile } from '../format';
 import { earthworksLook, meshOf } from './view';
 
 /**
@@ -99,6 +101,11 @@ export function shapeOf(cols: number, rows: number, step: number) {
 const LOD_M = [1200, 2500, 5000];
 /** Texture bytes put on the GPU a frame ahead of drawing (`uploads`). */
 const UPLOAD_BYTES = 8e6;
+/** A tile this far from the camera, metres, draws from every second pixel's class alone (its
+ * bands kept; no edges' distances): about a third of its GPU memory, where a raster pixel is a
+ * screen pixel or less. Nearer than `FULL_M` its full classes are made anew from its bytes. */
+const COARSE_M = 2000,
+  FULL_M = 1500;
 const STEPS = [1, 2, 4, 8];
 
 const VERTEX_HEAD =
@@ -193,6 +200,7 @@ uint cfrClassAt(ivec2 p) {
 #ifdef CFR_BANDS
 uniform highp usampler2D cfrBands;
 uniform float cfrBandN;
+uniform float cfrBandScale;
 uint cfrBandAt(ivec2 p) {
   return texelFetch(cfrBands, clamp(p, ivec2(0), ivec2(int(cfrBandN) - 1)), 0).r;
 }
@@ -273,7 +281,7 @@ if (cfrSoft > 0.0) {
 float cfrBandA = 0.0;
 uint cfrUpper = 0u;
 if (texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z > 0.0) {
-  vec2 bq = vRasterPx * 0.5 - 0.5;
+  vec2 bq = vRasterPx * cfrBandScale - 0.5;
   ivec2 bi = ivec2(floor(bq));
   vec2 bf = bq - floor(bq);
   uint b[4] = uint[4](cfrBandAt(bi), cfrBandAt(bi + ivec2(1, 0)), cfrBandAt(bi + ivec2(0, 1)), cfrBandAt(bi + ivec2(1, 1)));
@@ -349,38 +357,72 @@ diffuseColor.rgb = mix(diffuseColor.rgb, cfrUpperRgb, cfrBandA);
 }
 const COLOR_FRAGMENT = '#include <color_fragment>';
 
-/** A tile's textures and the uniforms that read them. */
-function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
-  const { heights, n, table } = extra;
-  const h = tile.instances.heights!.h!.array;
-  const metres = unpredictHeights(h, heights.cols, heights.rows, heights.baseM);
-  const heightsTexture = new DataTexture(metres, heights.cols, heights.rows, RedFormat, FloatType);
-  heightsTexture.internalFormat = 'R32F';
+/** A data texture of a tile's, nearest-filtered, its pixels let go once on the GPU (as the
+ * meshes' arrays: view.ts `meshOf`); `userData.bytes` its size. */
+function dataTexture(
+  data: Float32Array | Uint8Array | Uint16Array,
+  width: number,
+  height: number,
+  kind: 'R32F' | 'RGBA32F' | 'R8UI' | 'R16UI',
+) {
+  const t =
+    kind === 'R32F'
+      ? new DataTexture(data, width, height, RedFormat, FloatType)
+      : kind === 'RGBA32F'
+        ? new DataTexture(data, width, height, RGBAFormat, FloatType)
+        : new DataTexture(
+            data,
+            width,
+            height,
+            RedIntegerFormat,
+            kind === 'R8UI' ? UnsignedByteType : UnsignedShortType,
+          );
+  if (kind !== 'RGBA32F') t.internalFormat = kind;
+  t.magFilter = t.minFilter = NearestFilter;
+  t.generateMipmaps = false;
+  t.unpackAlignment = 1;
+  t.needsUpdate = true;
+  t.userData.bytes = data.byteLength;
+  t.onUpdate = () => {
+    t.image = { data: null, width: t.image.width, height: t.image.height } as never;
+  };
+  return t;
+}
+
+/** A tile's class texture and its side, pixels: at full size, a format 2 tile's class and edge
+ * distance in one texel (`CFR_EDGES`); or, `coarse`, every second pixel's class alone. */
+function classTexture(tile: LayerTile, extra: RasterExtra, coarse: boolean) {
+  const n = extra.n;
   const c = tile.instances.classes!.c!.array;
   const d = tile.instances.classes!.d?.array;
-  // Version 2: each pixel's class and edge distance in one texel (`CFR_EDGES`).
-  const edges = !!d && (extra.version ?? 1) >= 2;
-  const wide = edges || c instanceof Uint16Array;
-  let texels: Uint8Array | Uint16Array = c as Uint8Array | Uint16Array;
-  if (edges) {
+  const wide = c instanceof Uint16Array;
+  if (coarse) {
+    const m = Math.ceil(n / 2);
+    const out = wide ? new Uint16Array(m * m) : new Uint8Array(m * m);
+    for (let j = 0; j < m; j++)
+      for (let i = 0; i < m; i++)
+        out[j * m + i] = c[Math.min(2 * j, n - 1) * n + Math.min(2 * i, n - 1)]!;
+    return { texture: dataTexture(out, m, m, wide ? 'R16UI' : 'R8UI'), n: m, edges: false };
+  }
+  if (d && (extra.version ?? 1) >= 2) {
     const packed = new Uint16Array(n * n);
     for (let i = 0; i < packed.length; i++) packed[i] = c[i]! | (d[i]! << 12);
-    texels = packed;
+    return { texture: dataTexture(packed, n, n, 'R16UI'), n, edges: true };
   }
-  const classes = new DataTexture(
-    texels,
-    n,
-    n,
-    RedIntegerFormat,
-    wide ? UnsignedShortType : UnsignedByteType,
-  );
-  classes.internalFormat = wide ? 'R16UI' : 'R8UI';
-  const b = edges ? tile.instances.bands?.b?.array : undefined;
+  const own = c as Uint8Array | Uint16Array;
+  return { texture: dataTexture(own, n, n, wide ? 'R16UI' : 'R8UI'), n, edges: false };
+}
+
+/** A tile's heights, class table and bands (the same at both of its levels) and the uniforms that
+ * read them; its class texture is the level's (`classTexture`). */
+function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
+  const { heights, table } = extra;
+  const h = tile.instances.heights!.h!.array;
+  const metres = unpredictHeights(h, heights.cols, heights.rows, heights.baseM);
+  const heightsTexture = dataTexture(metres, heights.cols, heights.rows, 'R32F');
+  const b = (extra.version ?? 1) >= 2 ? tile.instances.bands?.b?.array : undefined;
   const bandN = extra.bandN ?? 0;
-  const bands = b
-    ? new DataTexture(b, bandN, bandN, RedIntegerFormat, UnsignedShortType)
-    : undefined;
-  if (bands) bands.internalFormat = 'R16UI';
+  const bands = b ? dataTexture(b as Uint16Array, bandN, bandN, 'R16UI') : undefined;
   const count = table.length / CLASS_STRIDE;
   // Two texels a class (0, the holes', unread): its colour and surface; its axis, bank and
   // raggedness.
@@ -401,21 +443,8 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
       (k + 1) * 8,
     );
   }
-  const tableTexture = new DataTexture(rows, 2, count + 1, RGBAFormat, FloatType);
-  const textures = [heightsTexture, classes, tableTexture, ...(bands ? [bands] : [])];
-  for (const t of textures) {
-    t.magFilter = t.minFilter = NearestFilter;
-    t.generateMipmaps = false;
-    t.unpackAlignment = 1;
-    t.needsUpdate = true;
-    // Its pixels let go once on the GPU (as the meshes' arrays: view.ts `meshOf`).
-    t.userData.bytes = (t.image.data as unknown as { byteLength: number }).byteLength;
-    t.onUpdate = () => {
-      t.image = { data: null, width: t.image.width, height: t.image.height } as never;
-    };
-  }
+  const tableTexture = dataTexture(rows, 2, count + 1, 'RGBA32F');
   const square = { x: tile.origin.x, z: tile.origin.z };
-  const size = tile.tileM!;
   let low = Infinity,
     high = -Infinity;
   for (const v of metres) {
@@ -427,19 +456,20 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
       cfrHeights: { value: heightsTexture },
       // The cell, the block's size in nodes, and the grid's step drawn (`LOD_M`).
       cfrBlock: { value: [heights.cellM, heights.cols, heights.rows, 1] },
-      // From the block's first node to the square's corner, and pixels a metre.
+      // From the block's first node to the square's corner, and pixels a metre (the level's).
       cfrPixels: {
-        value: [heights.originM.x - square.x, heights.originM.y - square.z, n / size, 0],
+        value: [heights.originM.x - square.x, heights.originM.y - square.z, 0, 0],
       },
-      cfrClasses: { value: classes },
+      cfrClasses: { value: null as DataTexture | null },
       cfrTable: { value: tableTexture },
-      cfrN: { value: n },
+      cfrN: { value: 0 },
       cfrGreen: { value: green },
       cfrBands: { value: bands ?? null },
       cfrBandN: { value: bandN },
+      // Band texels a class pixel (the level's).
+      cfrBandScale: { value: 0.5 },
     },
-    textures,
-    edges,
+    shared: [heightsTexture, tableTexture, ...(bands ? [bands] : [])],
     bands: !!bands,
     low,
     high,
@@ -456,6 +486,27 @@ function refused(version: number) {
   );
 }
 
+/** A live tile: its square and height range, its grid's uniforms, and its levels. */
+interface Live {
+  minX: number;
+  minZ: number;
+  maxX: number;
+  maxZ: number;
+  low: number;
+  high: number;
+  block: number[];
+  /** Draws from its coarse class texture (`COARSE_M`). */
+  coarse: boolean;
+  /** Its full class texture being made anew from its bytes. */
+  making: boolean;
+  /** Whether its bytes are kept, so it may go coarse and come back. */
+  refinable: boolean;
+  /** To the coarse level or back to the full one. */
+  show(coarse: boolean): void;
+  /** Makes its full class texture anew from its bytes and shows it. */
+  refine(): void;
+}
+
 function rasterView(): LayerViewModule {
   return {
     name: GROUND_RASTER,
@@ -463,23 +514,21 @@ function rasterView(): LayerViewModule {
     create(ctx: LayerViewContext) {
       const green = new Color(ctx.look.palette.context.green);
       const earthworks = earthworksLook();
-      /** The tiles' groups in the scene, with their squares and height ranges. */
-      const live = new Map<
-        Group,
-        {
-          minX: number;
-          minZ: number;
-          maxX: number;
-          maxZ: number;
-          low: number;
-          high: number;
-          block: number[];
-        }
-      >();
+      /** The tiles' groups in the scene, with their squares, heights and levels. */
+      const live = new Map<Group, Live>();
       /** Textures not yet on the GPU, put there a few a frame (`UPLOAD_BYTES`) whether their tile
        * shows or not (one under the mesh ground in hybrid mode may never draw), so their pixels
        * let go of the heap soon after the tile arrives. */
       const uploads: DataTexture[] = [];
+      /** The camera's distance from a tile's square and height range. */
+      const distance = (b: Pick<Live, 'minX' | 'minZ' | 'maxX' | 'maxZ' | 'low' | 'high'>) => {
+        const c = ctx.camera.position;
+        return Math.hypot(
+          Math.max(b.minX - c.x, 0, c.x - b.maxX),
+          Math.max(b.minZ - c.z, 0, c.z - b.maxZ),
+          Math.max(b.low - c.y, 0, c.y - b.high),
+        );
+      };
       const objects = (tile: LayerTile): Object3D[] => {
         const out: Object3D[] = [];
         const ew = meshOf(tile, 'earthworks', earthworks);
@@ -491,14 +540,22 @@ function rasterView(): LayerViewModule {
           refused(extra.version!);
           return out;
         }
-        const {
-          uniforms,
-          textures,
+        const { uniforms, shared, low, high, bands } = tileUniforms(extra, tile, green);
+        const size = tile.tileM!;
+        const box = {
+          minX: tile.origin.x,
+          minZ: tile.origin.z,
+          maxX: tile.origin.x + size,
+          maxZ: tile.origin.z + size,
           low,
           high,
-          edges,
-          bands: hasBands,
-        } = tileUniforms(extra, tile, green);
+        };
+        // Far off, the coarse level only (its full one made when the camera comes near), if the
+        // tile's bytes are kept to make it from.
+        const gz = tile.gz;
+        const startCoarse = !!gz && distance(box) >= COARSE_M;
+        const coarseClasses = classTexture(tile, extra, true);
+        let fullClasses = startCoarse ? null : classTexture(tile, extra, false);
         // The `ground` layer's terrain material (view.ts): far green, opaque, one pass.
         const material = groundMaterial(true) as MeshLambertMaterial;
         material.vertexColors = false;
@@ -514,13 +571,9 @@ function rasterView(): LayerViewModule {
         };
         // A tile with no hole draws without `discard`, which would cost it the early depth test.
         const holes = tile.instances.classes!.c!.array.indexOf(0) >= 0;
-        const defines: Record<string, string> = {};
-        if (holes) defines.CFR_HOLES = '';
-        if (edges) defines.CFR_EDGES = '';
-        if (hasBands) defines.CFR_BANDS = '';
-        material.defines = { ...material.defines, ...defines };
-        const key = `${GROUND_RASTER}${Object.keys(defines).join('-')}`;
-        material.customProgramCacheKey = () => key;
+        const base = { ...material.defines };
+        material.customProgramCacheKey = () =>
+          `${GROUND_RASTER}-${Object.keys(material.defines ?? {}).join('-')}`;
         // One mesh a step, the one for the camera's distance shown (`frame`).
         const group = new Group();
         group.name = 'ground-raster';
@@ -543,30 +596,79 @@ function rasterView(): LayerViewModule {
           group.add(mesh);
         }
         group.userData.styleRole = 'surroundings';
-        group.userData.gpuBytes = textures.reduce(
-          (sum, t) => sum + (t.userData.bytes as number),
-          0,
-        );
-        const tileBox = {
-          minX: tile.origin.x,
-          minZ: tile.origin.z,
-          maxX: tile.origin.x + tile.tileM!,
-          maxZ: tile.origin.z + tile.tileM!,
-          low,
-          high,
+        // The loader's budget: as if at its full level always.
+        const wide = tile.instances.classes!.c!.array instanceof Uint16Array;
+        group.userData.gpuBytes =
+          shared.reduce((sum, t) => sum + (t.userData.bytes as number), 0) +
+          (coarseClasses.texture.userData.bytes as number) +
+          extra.n * extra.n * ((extra.version ?? 1) >= 2 || wide ? 2 : 1);
+        let released = false;
+        const state: Live = {
+          ...box,
+          block: uniforms.cfrBlock.value,
+          coarse: startCoarse,
+          making: false,
+          refinable: !!gz,
+          show(coarse) {
+            const level = coarse ? coarseClasses : fullClasses!;
+            uniforms.cfrClasses.value = level.texture;
+            uniforms.cfrN.value = level.n;
+            uniforms.cfrPixels.value[2] = level.n / size;
+            uniforms.cfrBandScale.value = extra.bandN ? extra.bandN / level.n : 0.5;
+            const defines: Record<string, unknown> = { ...base };
+            if (holes) defines.CFR_HOLES = '';
+            if (level.edges) defines.CFR_EDGES = '';
+            if (bands) defines.CFR_BANDS = '';
+            material.defines = defines;
+            material.needsUpdate = true;
+            state.coarse = coarse;
+            // Its full texture off the GPU while it is far.
+            if (coarse && fullClasses) {
+              fullClasses.texture.userData.gone = true;
+              fullClasses.texture.dispose();
+              fullClasses = null;
+            }
+            // What it holds on the GPU now (for a look from the page's console).
+            group.userData.gpuBytesNow =
+              shared.reduce((sum, t) => sum + (t.userData.bytes as number), 0) +
+              (coarseClasses.texture.userData.bytes as number) +
+              ((fullClasses?.texture.userData.bytes as number | undefined) ?? 0);
+          },
+          refine() {
+            if (state.making || !gz) return;
+            state.making = true;
+            void gunzip(gz).then(
+              (raw) => {
+                state.making = false;
+                if (released || !state.coarse) return;
+                const again = decodeLayerTile(raw);
+                fullClasses = classTexture(again, again.extra as RasterExtra, false);
+                uploads.unshift(fullClasses.texture);
+                state.show(false);
+              },
+              () => {
+                state.making = false;
+              },
+            );
+          },
         };
-        live.set(group, { ...tileBox, block: uniforms.cfrBlock.value });
-        uploads.push(...textures);
+        state.show(startCoarse);
+        live.set(group, state);
+        uploads.push(
+          ...shared,
+          coarseClasses.texture,
+          ...(fullClasses ? [fullClasses.texture] : []),
+        );
         // The host disposes the tile's geometries (not the shared shapes) and its instanced
         // meshes; its textures and material go when it leaves the scene, or is dropped before it
         // joined (no `removed` then).
-        let released = false;
         const release = () => {
           if (released) return;
           released = true;
           live.delete(group);
           material.dispose();
-          for (const t of textures) {
+          for (const t of [...shared, coarseClasses.texture, fullClasses?.texture]) {
+            if (!t) continue;
             t.userData.gone = true;
             t.dispose();
           }
@@ -585,17 +687,14 @@ function rasterView(): LayerViewModule {
             ctx.renderer.initTexture(t);
             bytes += t.userData.bytes as number;
           }
-          const c = ctx.camera.position;
           for (const [group, b] of live) {
-            const dm = Math.hypot(
-              Math.max(b.minX - c.x, 0, c.x - b.maxX),
-              Math.max(b.minZ - c.z, 0, c.z - b.maxZ),
-              Math.max(b.low - c.y, 0, c.y - b.high),
-            );
+            const dm = distance(b);
             let level = 0;
             while (level < LOD_M.length && dm >= LOD_M[level]!) level++;
             group.children.forEach((mesh, k) => (mesh.visible = k === level));
             b.block[3] = STEPS[level]!;
+            if (b.coarse && dm < FULL_M) b.refine();
+            else if (!b.coarse && b.refinable && dm > COARSE_M) b.show(true);
           }
         },
         dispose() {

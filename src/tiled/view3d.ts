@@ -699,11 +699,14 @@ export function createView3d(
     inScene.has(`L:ground:${key}`) && wantedLayers.has(`L:ground:${key}`);
 
   /** A layer tile's objects and their geometry bytes. */
-  function layerTile(key: string, raw: Uint8Array, gz: number): Tile3d {
+  function layerTile(key: string, raw: Uint8Array, gzBytes: Uint8Array): Tile3d {
     const name = key.slice(2, key.indexOf(':', 2));
     const state = layers.get(name)!;
     const decoded = decodeLayerTile(raw);
     decoded.tileM = state.manifest!.tileM;
+    // The raster ground keeps its bytes to make its full textures anew (raster-view.ts).
+    if (name === GROUND_RASTER) decoded.gz = gzBytes;
+    const gz = gzBytes.byteLength;
     const objects = state.view.objects(decoded);
     // Its part in the drawn style, by its roots' `userData.styleRole`.
     for (const o of objects) look.tag(o);
@@ -769,7 +772,7 @@ export function createView3d(
         const t0 = performance.now();
         const raw = await gunzip(gz);
         const t1 = performance.now();
-        const tile = layerTile(key, raw, gz.byteLength);
+        const tile = layerTile(key, raw, gz);
         tile.arrived = t0;
         const t2 = performance.now();
         decode.tiles++;

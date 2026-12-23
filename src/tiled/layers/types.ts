@@ -93,6 +93,9 @@ export interface LayerTile {
   extra: unknown;
   /** The box of its meshes, world metres, y up (absent without meshes). */
   box?: { min: [number, number, number]; max: [number, number, number] };
+  /** The tile's file as fetched (gzip), set by the page for the raster ground (`ground/raster-view.ts`),
+   * which keeps it to make its full textures anew. */
+  gz?: Uint8Array;
 }
 
 /** The look a layer draws in (`src/tiled/look.ts` keeps it): the style's palette and light. */
