@@ -62,24 +62,24 @@ describe('tiled region: forests', () => {
     tile.tileM = tileM;
     const page = tileTrees(tile, 'trees', () => 100)!;
     expect(page.trees).toEqual(made);
-    made.forEach((t, i) =>
+    made.forEach((_, i) =>
       expect(page.groundAt(page.trees[i]!.pos)).toBeCloseTo(100 + g[i]! / 10, 9),
     );
   });
 
   it('a wood is the same across tiles, its plants mostly its spacing apart, thinned by its share', () => {
-    const wood = (x: number, side: number, keep = 255): Forest => {
+    const wood = (side: number, keep = 255): Forest => {
       const n = forestCells(side);
       return { n, cells: new Uint8Array(n * n).fill(1), areas: [{ cover: 'forest', keep }] };
     };
     const key = (t: { pos: { x: number; y: number } }) =>
       `${t.pos.x.toFixed(6)},${t.pos.y.toFixed(6)}`;
-    const whole = forestTrees(wood(0, 400), { x: 0, z: 0 }, 400).trees;
+    const whole = forestTrees(wood(400), { x: 0, z: 0 }, 400).trees;
     const halves = [
-      ...forestTrees(wood(0, 200), { x: 0, z: 0 }, 200).trees,
-      ...forestTrees(wood(0, 200), { x: 200, z: 0 }, 200).trees,
-      ...forestTrees(wood(0, 200), { x: 0, z: 200 }, 200).trees,
-      ...forestTrees(wood(0, 200), { x: 200, z: 200 }, 200).trees,
+      ...forestTrees(wood(200), { x: 0, z: 0 }, 200).trees,
+      ...forestTrees(wood(200), { x: 200, z: 0 }, 200).trees,
+      ...forestTrees(wood(200), { x: 0, z: 200 }, 200).trees,
+      ...forestTrees(wood(200), { x: 200, z: 200 }, 200).trees,
     ];
     expect(new Set(halves.map(key))).toEqual(new Set(whole.map(key)));
     // About the app's density for a wood (a tree to 40 m²) and more, for the share to thin.
@@ -93,7 +93,7 @@ describe('tiled region: forests', () => {
         if (a !== b && Math.hypot(a.pos.x - b.pos.x, a.pos.y - b.pos.y) < spacing) close++;
     // Only where two of the pattern's squares meet, turned differently.
     expect(close / whole.length).toBeLessThan(0.05);
-    const half = forestTrees(wood(0, 400, 128), { x: 0, z: 0 }, 400).trees;
+    const half = forestTrees(wood(400, 128), { x: 0, z: 0 }, 400).trees;
     expect(Math.abs(half.length / whole.length - 0.5)).toBeLessThan(0.03);
     const kept = new Set(whole.map(key));
     for (const t of half) expect(kept.has(key(t))).toBe(true);

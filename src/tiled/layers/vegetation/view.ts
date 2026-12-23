@@ -21,7 +21,7 @@ import { buildVegetation } from '../../../render3d/vegetation';
 import type { ContextFeature } from '../../../schema';
 import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { CROP_REACH, SEASON, SHRUB_SHAPES, treeLook } from './look';
-import { forestTrees, type Forest } from './forest';
+import { forestTrees, groveTrees, type Forest } from './forest';
 import { countOf, placedMesh, unpackTrees, unpackTreesLite } from './pack';
 import {
   COVER_M,
@@ -102,6 +102,18 @@ export function tileTrees(
 ): { trees: Tree[]; groundAt: (p: Vec2) => number } | null {
   const set = tile.instances[name];
   if (set?.p) return countOf(set) ? unpackTrees(set, tile.origin) : null;
+  const cellsOf = tile.instances['grove-cells'];
+  if (name === 'groves' && cellsOf) {
+    const grown = groveTrees(cellsOf.c!.array, cellsOf.f!.array, tile.origin);
+    const g = tile.instances['grove-ground']!.g!.array;
+    if (g.length !== grown.length)
+      throw new Error(
+        `vegetation-lite ${tile.key}: ${grown.length} grove trees, ${g.length} grounds`,
+      );
+    const at = new Map<object, number>();
+    grown.forEach((t, i) => at.set(t.pos, terrainAt(t.pos.x, t.pos.y) + g[i]! / 10));
+    return grown.length ? { trees: grown, groundAt: (q) => at.get(q) ?? 0 } : null;
+  }
   const records = set && unpackTreesLite(set, tile.origin, terrainAt);
   const trees = records?.trees ?? [];
   const ground = records?.ground ?? new Map<object, number>();

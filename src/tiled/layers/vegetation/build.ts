@@ -14,7 +14,7 @@ import { builtDensity, type BuiltDensity } from '../../../render3d/built-density
 import { crops } from '../../../render3d/crops';
 import { groundCoverSteps, groveDensity, modelShrub } from '../../../render3d/ground-cover';
 import { greenerySteps } from '../../../render3d/greenery';
-import { groveTreesSteps } from '../../../render3d/groves';
+import { groveTreesSteps, type GroveOrigin } from '../../../render3d/groves';
 import { buildRailSteps } from '../../../render3d/rail';
 import { finish } from '../../../render3d/steps';
 import { createTerrain } from '../../../render3d/terrain';
@@ -27,6 +27,8 @@ import {
   forestCells,
   forestCover,
   forestTrees,
+  groveCellsOf,
+  groveTrees,
   type Forest,
   type ForestArea,
 } from './forest';
@@ -180,6 +182,7 @@ function rawGroundOf(ctx: LayerBuildContext) {
  * forests: each area's cover, the plants the placement put there, the forest's before thinning
  * and its cells (for the benches). */
 export let lastTrees: Tree[] = [];
+export let lastGroves: Tree[] = [];
 export let lastAreas: { cover: string; wanted: number; nominal: number; cells: number }[] = [];
 
 /** The records the forests keep off, up to this far (a sparse cover's spacing is wider). */
@@ -431,13 +434,37 @@ function vegetationTile(
   // The groves (scene.ts `styleExtrasSteps`): round the tile's middle, as far as its corners.
   const centre = tile.focus.centre;
   const reach = Math.SQRT1_2 * (tile.own.maxX - tile.own.minX) + 1;
+  const origins = lite ? new Map<Tree, GroveOrigin>() : undefined;
   const groves = finish(
-    groveTreesSteps(tile.features as ContextFeature[], centre, reach, clear, p.built?.at, placed),
+    groveTreesSteps(
+      tile.features as ContextFeature[],
+      centre,
+      reach,
+      clear,
+      p.built?.at,
+      placed,
+      undefined,
+      origins,
+    ),
   ).filter((t: Tree) => tile.mine(t.pos.x, t.pos.y));
-  if (groves.length)
-    instances.groves = lite
-      ? packTreesLite(groves, (t) => groundAt(t.pos.x, t.pos.y), rawGroundOf(ctx), origin)
-      : packTrees(groves, groundAt, origin);
+  if (groves.length && !lite) instances.groves = packTrees(groves, groundAt, origin);
+  else if (groves.length) {
+    // The groves as the cells of their grid that hold them (forest.ts `groveTrees`), and the
+    // ground under each tree the page grows from them, in its order.
+    const { c, f } = groveCellsOf(groves, origins!, origin);
+    const grown = groveTrees(c, f, origin);
+    const terrainAt = rawGroundOf(ctx);
+    instances['grove-cells'] = { c: { array: c, itemSize: 2 }, f: { array: f, itemSize: 1 } };
+    instances['grove-ground'] = {
+      g: {
+        array: Int8Array.from(grown, (t) =>
+          groundByte(groundAt(t.pos.x, t.pos.y), terrainAt(t.pos.x, t.pos.y)),
+        ),
+        itemSize: 1,
+      },
+    };
+    lastGroves = groves;
+  }
   lastCounts.groves = groves.length;
   // Shrubs and flower beds in parks and gardens, in the model city's colours, gathering where the
   // groves' noise puts thickets.

@@ -13,11 +13,17 @@ import { treeDetailM } from '../../src/render3d/vegetation';
 import { vegetationClearance } from '../../src/render/vegetation';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerTile, LayerViewContext } from '../../src/tiled/layers/types';
-import { builders, lastCounts, lastTrees } from '../../src/tiled/layers/vegetation/build';
+import {
+  builders,
+  lastCounts,
+  lastGroves,
+  lastTrees,
+} from '../../src/tiled/layers/vegetation/build';
 import { SEASON, ZONE } from '../../src/tiled/layers/vegetation/look';
 import { COVER_M } from '../../src/tiled/layers/vegetation/tufts';
 import { unpackTrees } from '../../src/tiled/layers/vegetation/pack';
 import { tileTrees, views } from '../../src/tiled/layers/vegetation/view';
+import type { Tree } from '../../src/render/vegetation';
 import { limit } from '../timeouts';
 
 // Tiled region, phase D (docs/decisions/2026-12-20-tiled-region.md): the vegetation layers on
@@ -159,6 +165,7 @@ describe('tiled region, phase D: vegetation', () => {
       const fullTrees = unpackTrees(full.instances.trees!, full.origin).trees;
       const lite = built('vegetation-lite', i, j)!;
       const made = lastTrees,
+        madeGroves = lastGroves,
         covered = lastCounts.covered!,
         records = lastCounts.trees!;
       expect(lastCounts.forest).toBeGreaterThan(50);
@@ -166,6 +173,13 @@ describe('tiled region, phase D: vegetation', () => {
       const page = tileTrees(lite, 'trees', () => 0)!.trees;
       expect(page).toHaveLength(made.length);
       expect(page.slice(records)).toEqual(made.slice(records));
+      // The groves from their cells, as the builder grew them (in another order).
+      const order = (list: readonly Tree[]) =>
+        [...list].sort((a, b) => a.pos.x - b.pos.x || a.pos.y - b.pos.y);
+      const groves = tileTrees(lite, 'groves', () => 0)!.trees;
+      expect(madeGroves.length).toBeGreaterThan(20);
+      expect(order(groves)).toEqual(order(madeGroves));
+      expect(groves).toHaveLength(unpackTrees(full.instances.groves!, full.origin).trees.length);
       // The records within the compact steps of the builder's, in the decimetre its hashes read.
       page.slice(0, records).forEach((t, k) => {
         const b = made[k]!;

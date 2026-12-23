@@ -1,6 +1,14 @@
 import { landCoverTypes, valueNoise, type Cover } from '../../../render/land-cover';
 import { mix32 } from '../../../render/lighting';
 import type { Tree } from '../../../render/vegetation';
+import { groveDensity } from '../../../render3d/ground-cover';
+import {
+  GROVE_KINDS,
+  GROVE_STEP,
+  groveCell,
+  growGrove,
+  type GroveOrigin,
+} from '../../../render3d/groves';
 
 /**
  * Tiled region: the lighter trees' forests (layer `vegetation-lite`). Where an area's land cover
@@ -286,4 +294,73 @@ export function forestTrees(
       }
   }
   return { trees, areaOf };
+}
+
+/**
+ * A tile's grove trees (the model city's groves, render3d/groves.ts) from its grove cells (layer
+ * `vegetation-lite`): each cell of the groves' grid that holds one of the tile's (`c`: its x and
+ * z in cells from the cell the tile's corner is in, Int16 pairs) and `f` (Uint16): its kind
+ * (`GROVE_KINDS`, bits 0 and 1), whether its tree stands in the tile (bit 2), which of its tree's
+ * three shrub draws found room (bits 3 to 5) and which of those stand in the tile (bits 6 to 8).
+ * Grown as the groves grow them (`groveCell`, `growGrove`), the tree first, then its shrubs.
+ */
+export function groveTrees(
+  c: ArrayLike<number>,
+  f: ArrayLike<number>,
+  origin: { x: number; z: number },
+): Tree[] {
+  const ox = Math.floor(origin.x / GROVE_STEP),
+    oz = Math.floor(origin.z / GROVE_STEP);
+  const trees: Tree[] = [];
+  for (let e = 0; e < f.length; e++) {
+    const flags = f[e]!;
+    const { p, u } = groveCell((ox + c[e * 2]!) * GROVE_STEP, (oz + c[e * 2 + 1]!) * GROVE_STEP);
+    // Its chance, drawn before it grows.
+    u();
+    const kind = GROVE_KINDS[flags & 3]!;
+    let draw = 0;
+    const grown = growGrove(
+      kind,
+      p,
+      kind === 'yard' ? 0 : groveDensity(p.x, p.y),
+      u,
+      () => true,
+      () => ((flags >> (3 + draw++)) & 1) === 1,
+    )!;
+    if (flags & 4) trees.push(grown.tree);
+    // The shrubs that found room, by their draws.
+    let k = 0;
+    for (let i = 0; i < 3; i++)
+      if ((flags >> (3 + i)) & 1) {
+        const shrub = grown.shrubs[k++]!;
+        if ((flags >> (6 + i)) & 1) trees.push(shrub);
+      }
+  }
+  return trees;
+}
+
+/** The grove cells (`groveTrees`) of a tile's grove trees, by where each comes from. */
+export function groveCellsOf(
+  trees: readonly Tree[],
+  origins: Map<Tree, GroveOrigin>,
+  origin: { x: number; z: number },
+) {
+  const cells = new Map<string, { i: number; j: number; flags: number }>();
+  const ox = Math.floor(origin.x / GROVE_STEP),
+    oz = Math.floor(origin.z / GROVE_STEP);
+  for (const t of trees) {
+    const o = origins.get(t)!;
+    const i = Math.round(o.gx / GROVE_STEP) - ox,
+      j = Math.round(o.gy / GROVE_STEP) - oz;
+    const key = `${i},${j}`;
+    let cell = cells.get(key);
+    if (!cell)
+      cells.set(key, (cell = { i, j, flags: GROVE_KINDS.indexOf(o.kind) | (o.stood << 3) }));
+    cell.flags |= o.draw ? 1 << (5 + o.draw) : 4;
+  }
+  const sorted = [...cells.values()].sort((a, b) => a.j - b.j || a.i - b.i);
+  return {
+    c: Int16Array.from(sorted.flatMap((s) => [s.i, s.j])),
+    f: Uint16Array.from(sorted, (s) => s.flags),
+  };
 }
