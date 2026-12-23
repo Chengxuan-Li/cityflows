@@ -422,9 +422,8 @@ function vegetationTile(
           itemSize: 1,
         },
       };
-      const { cells: _, ...rest } = forest;
-      void _;
-      extra = { forest: rest };
+      const { n, areas, layers } = forest;
+      extra = { forest: { n, areas, ...(layers && { layers }) } };
     }
     lastTrees = [...records, ...(grown ?? [])];
     lastCounts.trees = records.length;
