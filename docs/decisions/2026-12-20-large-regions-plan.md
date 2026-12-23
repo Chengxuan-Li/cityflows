@@ -946,9 +946,30 @@ deserialising, 65 %, and collecting, 35 %, and the workers wait on it for their 
 40 % of the stage, so more workers do not help; the parking cannot start before the join, as it
 needs the whole network's grade profiles); `startFinish` and the
 parking now run side by side, the parking (8 workers) the longer; `endFinish`'s remaining
-17 s (`compileBayDepartures`' nearest lanes, `compileVisibleParking`) is linear. A2 itself not
-rerun here; scaled by its 3.6 times the lanes, the finish should take a minute or two and the
-hand-off under half a minute (`planParking` 9.4 s).
+17 s (`compileBayDepartures`' nearest lanes, `compileVisibleParking`) is linear.
+
+**On the joined A2 place** (2026-12-23, `bench/compile-fingerprint.ts --parallel 8`, started with
+207 GB free; other runs took up to about 90 GB during it): the compile took 16.6 minutes against traffic7's 83.5, its result
+`ok` with the same parking (62 batches of 2,411 cells' facilities; 27,791 lots, 401,743 strips),
+and peaked at 123.6 GB against 194 GB, in the parking (main thread and 8 workers), 94.5 GB when
+it returned (traffic7: 194 GB).
+
+| A2, 8 workers | traffic7 | After |
+|---|---|---|
+| Plan | 48 s | 48 s |
+| Workers ready | 39 s | 43 s |
+| Cells | 350 s | 345 s |
+| Hand-off | 752 s | 31 s |
+| `startFinish` (beside the parking) | 468 s | 267 s |
+| Parking (sent to back; slowest worker) | 534 s (427 s) | 446 s (403 s) |
+| Finish | 3,283 s | 80 s |
+| Compile in all | 5,010 s | 996 s |
+
+Of the 16.6 minutes, the main thread alone has the plan, the workers' start, the cells'
+receiving, the hand-off and the finish (about 9 minutes); the parking on 8 workers is the longest stretch (7.4 minutes) and would
+shorten with more workers. Its result is not checked against an earlier A2 compile (none was
+fingerprinted; the serial compile needs more memory than the machine had spare); the test bed's
+checks above stand for it.
 
 ### A2 results (2026-12-22, lab server)
 
