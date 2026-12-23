@@ -13,7 +13,10 @@ import type { CompiledCity } from './types';
  *
  * `delta` returns the zone's allowed lanes and the lanes its core adds to the base's; when the
  * zone's core would lose a base core lane (a new largest component elsewhere), `shrunk` is set and
- * the caller computes that zone from scratch.
+ * the caller computes that zone from scratch. Its `allowed` and `core` are arrays of every lane,
+ * kept from call to call and put back to the base's at the next (a zone touches few lanes, and a
+ * fresh array of every lane per zone made the A2 region's thousands of zones quadratic): read them
+ * before calling `delta` again.
  */
 export function zoneCoreDelta(
   city: CompiledCity,
@@ -119,11 +122,22 @@ export function zoneCoreDelta(
   for (let c = 0; c < sizes.length; c++)
     if (baseQualifies[c]) for (const lane of membersOf(c)) coreBase[lane] = 1;
 
+  // Each call's arrays of every lane, put back to the base's (none, for `added`) at the next.
+  const allowed = baseAllowed.slice(),
+    core = coreBase.slice();
+  let lastX: readonly number[] = [],
+    lastCore: number[] = [];
+  const addedTo = { exit: new Uint8Array(n), entry: new Uint8Array(n) };
+  const lastAdded: { exit: number[]; entry: number[] } = { exit: [], entry: [] };
+
   /** Lanes newly reached from X: `forward` grows "reaches an exit" (backward over movements),
    * else "fed by an entry". */
   const grow = (X: readonly number[], allowed: Uint8Array, base: Uint8Array, toExit: boolean) => {
-    const added = new Uint8Array(n),
-      queue: number[] = [];
+    const which = toExit ? 'exit' : 'entry';
+    const added = addedTo[which];
+    for (const lane of lastAdded[which]) added[lane] = 0;
+    const queue: number[] = [];
+    lastAdded[which] = queue;
     const back = toExit ? outgoing : incoming,
       on = toExit ? incoming : outgoing,
       seed = toExit ? exitSeed : entrySeed;
@@ -151,7 +165,9 @@ export function zoneCoreDelta(
   };
 
   function delta(X: readonly number[]) {
-    const allowed = baseAllowed.slice();
+    for (const x of lastX) allowed[x] = baseAllowed[x]!;
+    for (const lane of lastCore) core[lane] = coreBase[lane]!;
+    lastX = [...X];
     for (const x of X) allowed[x] = 1;
     // The vertices that can share a cycle with X: reached from it either way without entering K0.
     const local: number[] = [];
@@ -252,15 +268,17 @@ export function zoneCoreDelta(
     const isDrained = (lane: number) => !!drainedBase[lane] || !!drained.added[lane];
     const isFed = (lane: number) => !!fedBase[lane] || !!fed.added[lane];
 
-    const core = coreBase.slice();
     const newCore: number[] = [];
+    const changed: number[] = (lastCore = []);
     let shrunk = false;
     const setLane = (lane: number, on: boolean) => {
       if (on && !core[lane]) {
         core[lane] = 1;
+        changed.push(lane);
         if (!coreBase[lane]) newCore.push(lane);
       } else if (!on && core[lane]) {
         core[lane] = 0;
+        changed.push(lane);
         if (coreBase[lane]) shrunk = true;
       }
     };

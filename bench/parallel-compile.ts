@@ -64,11 +64,11 @@ import type { City } from '../src/schema';
  * packed in one number each. */
 const LANES = 64,
   MOVES = 4096;
-const laneKey = (road: number, lane: number) => road * LANES + lane;
-const moveKey = (node: number, k: number) => node * MOVES + k;
+export const laneKey = (road: number, lane: number) => road * LANES + lane;
+export const moveKey = (node: number, k: number) => node * MOVES + k;
 
 /** A cell's own network with lanes and movements as keys (`laneKey`, `moveKey`). */
-interface CellPart {
+export interface CellPart {
   cell: number;
   nodes: CNode[];
   extras: NodeExtras[];
@@ -83,31 +83,23 @@ interface CellPart {
   errors: Diagnostic[];
 }
 
-/** A joined cell as a parking batch reads it, by the whole city's indices. */
-interface ParkCell {
-  nodes: CNode[];
-  extras: NodeExtras[];
-  roads: CRoad[];
-  lanes: CLane[];
-  movements: CMovement[];
-}
-
-/** Parking batches, shared: each batch's facilities and cells (`cells`, v8-serialised by cell),
- * taken in turn off `next`. */
+/** Parking batches, shared: each batch's facilities and cells (`cells`, each cell's `CellPart` as
+ * its worker v8-serialised it, numbered on arrival by `laneStart` and `movementStart`), taken in
+ * turn off `next`. */
 interface ParkRequest {
   type: 'park';
   cells: (Uint8Array | null)[];
   batches: Uint8Array;
   next: Int32Array;
   profiles: Float64Array;
-  lanes: number;
-  movements: number;
+  laneStart: Int32Array;
+  movementStart: Int32Array;
 }
 
 type ToWorker = { type: 'batch'; cells: number[] } | ParkRequest;
 type FromWorker =
   | { type: 'ready' }
-  | { type: 'parts'; parts: CellPart[]; seconds: number[] }
+  | { type: 'parts'; cells: number[]; parts: Uint8Array[]; seconds: number[] }
   | { type: 'parked'; result: ParkingResult; batches: number; seconds: number }
   | { type: 'error'; message: string };
 
@@ -127,14 +119,15 @@ function parkView(
 ): { city: City; compiled: CompiledCity } {
   const nodes = new Array<CNode>(context.nodes.length);
   const roads = new Array<CRoad>(context.roads.length);
-  const lanes = new Array<CLane>(request.lanes);
-  const movements = new Array<CMovement>(request.movements);
+  const lanes = new Array<CLane>(request.laneStart[context.roads.length]!);
+  const movements = new Array<CMovement>(request.movementStart[context.nodes.length]!);
   for (const c of cells) {
-    const part = deserialize(request.cells[c]!) as ParkCell;
-    part.nodes.forEach((node, i) => {
-      restoreNodeExtras(node, part.extras[i]!);
-      nodes[node.idx] = node;
-    });
+    const part = numberPart(
+      deserialize(request.cells[c]!) as CellPart,
+      request.laneStart,
+      request.movementStart,
+    );
+    for (const node of part.nodes) nodes[node.idx] = node;
     for (const road of part.roads) roads[road.idx] = road;
     for (const lane of part.lanes) lanes[lane.idx] = lane;
     for (const movement of part.movements) movements[movement.idx] = movement;
@@ -379,6 +372,49 @@ function compilePart(context: CellContext, cell: number): CellPart {
   return part;
 }
 
+/** A cell's part numbered as the whole compile numbers it (each road's lanes in road order from
+ * `laneStart`, each node's movements in node order from `movementStart`), in place, with its
+ * nodes' extras restored: the main thread's join and the parking workers' views read it so. */
+export function numberPart(
+  part: CellPart,
+  laneStart: ArrayLike<number>,
+  movementStart: ArrayLike<number>,
+): CellNetwork {
+  const lane = (key: number) => laneStart[Math.floor(key / LANES)]! + (key % LANES);
+  const move = (key: number) => movementStart[Math.floor(key / MOVES)]! + (key % MOVES);
+  // In place: each list is the part's own (`compilePart` makes each afresh), and a parking worker
+  // numbers every part it reads, so new lists would only feed its collector.
+  const each = (list: number[], key: (k: number) => number) => {
+    for (let i = 0; i < list.length; i++) list[i] = key(list[i]!);
+  };
+  part.nodes.forEach((node, i) => {
+    restoreNodeExtras(node, part.extras[i]!);
+    each(node.movements, move);
+  });
+  for (const m of part.movements) {
+    m.idx = move(m.idx);
+    m.fromLane = lane(m.fromLane);
+    m.toLane = lane(m.toLane);
+    each(m.conflicts, move);
+  }
+  for (const l of part.lanes) {
+    l.idx = lane(l.idx);
+    if (l.left >= 0) l.left = lane(l.left);
+    if (l.right >= 0) l.right = lane(l.right);
+    each(l.in, move);
+    each(l.out, move);
+  }
+  for (const r of part.roads) each(r.lanes, lane);
+  return {
+    cell: part.cell,
+    nodes: part.nodes,
+    roads: part.roads,
+    lanes: part.lanes,
+    movements: part.movements,
+    diagnostics: part.diagnostics,
+  };
+}
+
 if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'parallel-compile') {
   const { shared, plan, options } = workerData as {
     shared: Uint8Array[];
@@ -391,14 +427,20 @@ if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'paralle
       try {
         if (m.type === 'park') parentPort!.postMessage(park(context, m) satisfies FromWorker);
         else {
+          // Serialised here, not by the main thread: it keeps the bytes for the parking workers.
           const seconds: number[] = [];
           const parts = m.cells.map((c) => {
             const started = performance.now();
-            const part = compilePart(context, c);
+            const part = toShared(serialize(compilePart(context, c)));
             seconds.push((performance.now() - started) / 1000);
             return part;
           });
-          parentPort!.postMessage({ type: 'parts', parts, seconds } satisfies FromWorker);
+          parentPort!.postMessage({
+            type: 'parts',
+            cells: m.cells,
+            parts,
+            seconds,
+          } satisfies FromWorker);
         }
       } catch (error) {
         parentPort!.postMessage({
@@ -455,6 +497,8 @@ export async function compileParallel(
     (a, b) => context.cellNodes[b]!.length - context.cellNodes[a]!.length || a - b,
   );
   const parts: CellPart[] = [];
+  // Each cell's part as its worker serialised it, which the parking workers read (`parkView`).
+  const partBytes = new Array<Uint8Array | null>(plan.count).fill(null);
   const pool: Worker[] = [];
   // Each step's handler of the workers' replies; any worker's error fails the whole.
   let reply: (worker: Worker, m: FromWorker) => void = () => {};
@@ -472,6 +516,9 @@ export async function compileParallel(
         m.type === 'error' ? fail(new Error(m.message)) : reply(worker, m),
       );
     }
+    // Each worker holds the chunks (its `workerData` is copied as it starts); they go with the
+    // pool.
+    chunked.length = 0;
     let slowest = { cell: -1, seconds: 0 };
     await Promise.race([
       failed,
@@ -483,9 +530,12 @@ export async function compileParallel(
           if (m.type === 'ready' && ++ready === pool.length) lap('cells: every worker ready');
           if (m.type === 'parts') {
             busy--;
-            for (const part of m.parts) parts.push(part);
+            m.parts.forEach((bytes, i) => {
+              parts.push(deserialize(bytes) as CellPart);
+              partBytes[m.cells[i]!] = bytes;
+            });
             m.seconds.forEach((s, i) => {
-              if (s > slowest.seconds) slowest = { cell: m.parts[i]!.cell, seconds: s };
+              if (s > slowest.seconds) slowest = { cell: m.cells[i]!, seconds: s };
             });
           }
           if (next >= order.length) {
@@ -517,51 +567,39 @@ export async function compileParallel(
       plan.laneStart[r + 1] = plan.laneStart[r]! + laneCount[r]!;
     for (let n = 0; n < moveCount.length; n++)
       plan.movementStart[n + 1] = plan.movementStart[n]! + moveCount[n]!;
-    const lane = (key: number) => plan.laneStart[Math.floor(key / LANES)]! + (key % LANES);
-    const move = (key: number) => plan.movementStart[Math.floor(key / MOVES)]! + (key % MOVES);
-    const networks: CellNetwork[] = parts.map((part) => {
-      part.nodes.forEach((node, i) => {
-        restoreNodeExtras(node, part.extras[i]!);
-        node.movements = node.movements.map(move);
-      });
-      for (const m of part.movements) {
-        m.idx = move(m.idx);
-        m.fromLane = lane(m.fromLane);
-        m.toLane = lane(m.toLane);
-        m.conflicts = m.conflicts.map(move);
-      }
-      for (const l of part.lanes) {
-        l.idx = lane(l.idx);
-        if (l.left >= 0) l.left = lane(l.left);
-        if (l.right >= 0) l.right = lane(l.right);
-        l.in = l.in.map(move);
-        l.out = l.out.map(move);
-      }
-      for (const r of part.roads) r.lanes = r.lanes.map(lane);
-      return {
-        cell: part.cell,
-        nodes: part.nodes,
-        roads: part.roads,
-        lanes: part.lanes,
-        movements: part.movements,
-        diagnostics: part.diagnostics,
-      };
-    });
+    const networks: CellNetwork[] = parts.map((part) =>
+      numberPart(part, plan.laneStart, plan.movementStart),
+    );
     parts.length = 0;
     const network = joinCells(context, networks);
     lap('join');
 
     const parked =
       parkBatches > 0 && Object.keys(city.parking ?? {}).length > 0
-        ? startParking(city, context, network, networks, pool, parkBatches, lap, (handler) => {
-            reply = handler;
-          })
+        ? startParking(
+            city,
+            context,
+            network,
+            networks,
+            partBytes,
+            pool,
+            parkBatches,
+            lap,
+            (handler) => {
+              reply = handler;
+            },
+          )
         : undefined;
-    if (!parked) await Promise.all(pool.splice(0).map((worker) => worker.terminate()));
+    if (!parked) {
+      partBytes.fill(null);
+      await Promise.all(pool.splice(0).map((worker) => worker.terminate()));
+    }
     const begun = startFinish(city, network, options);
     lap('finish ahead');
     if ('ok' in begun) return begun;
     const work = parked && parkedWork(await Promise.race([failed, parked]));
+    // The workers' cities and the cells' shared bytes go before the rest of the finish.
+    await Promise.all(pool.splice(0).map((worker) => worker.terminate()));
     if (work)
       lap(
         `parked: ${work.lots.size} lots, ${work.strips.size} strips, ${work.circulations.size} circulations`,
@@ -583,6 +621,7 @@ function startParking(
   context: CellContext,
   network: ReturnType<typeof joinCells>,
   networks: readonly CellNetwork[],
+  partBytes: (Uint8Array | null)[],
   pool: readonly Worker[],
   parkBatches: number,
   lap: (what: string) => void,
@@ -648,19 +687,15 @@ function startParking(
     }
   }
   batches.sort((a, b) => b.weight - a.weight);
+  // The cells as their workers serialised them; those no batch reads are let go.
   const wanted = new Set(batches.flatMap(({ cells }) => cells));
-  const cellBytes = new Array<Uint8Array | null>(plan.count).fill(null);
-  for (const cell of networks)
-    if (wanted.has(cell.cell))
-      cellBytes[cell.cell] = toShared(
-        serialize({
-          nodes: cell.nodes,
-          extras: cell.nodes.map(nodeExtras),
-          roads: cell.roads,
-          lanes: cell.lanes,
-          movements: cell.movements,
-        } satisfies ParkCell),
-      );
+  const cellBytes = partBytes.map((bytes, c) => (wanted.has(c) ? bytes : null));
+  partBytes.fill(null);
+  const shared = (from: Int32Array) => {
+    const out = new Int32Array(new SharedArrayBuffer(from.byteLength));
+    out.set(from);
+    return out;
+  };
   const packed = packedProfiles(network as unknown as CompiledCity);
   const profiles = new Float64Array(new SharedArrayBuffer(packed.byteLength));
   profiles.set(packed);
@@ -670,8 +705,8 @@ function startParking(
     batches: toShared(serialize(batches)),
     next: new Int32Array(new SharedArrayBuffer(4)),
     profiles,
-    lanes: plan.laneStart[context.roads.length]!,
-    movements: plan.movementStart[context.nodes.length]!,
+    laneStart: shared(plan.laneStart),
+    movementStart: shared(plan.movementStart),
   };
   lap(
     `parking: ${batches.length} batches of ${busy.length} cells' facilities, ${wanted.size} cells sent`,

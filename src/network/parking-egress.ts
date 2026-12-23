@@ -11,7 +11,19 @@ const checkDeltas = typeof process !== 'undefined' && !!process.env?.CITYFLOWS_E
 const baseIds = new WeakMap<CompiledCity, Map<string, number>>();
 
 const cache = new WeakMap<CompiledCity, Map<string, ReturnType<typeof derive>>>();
-const reachability = new WeakMap<CompiledCity, Map<string, Float64Array>>();
+const reachability = new WeakMap<CompiledCity, Map<string, LaneStations>>();
+
+/** A station on each lane (`latest(zone)`): a whole array, or the base's but for a few lanes. A
+ * zone's thresholds differ from the base's on the lanes its few restricted lanes lead into, so a
+ * place with thousands of zones keeps those lanes alone, not an array of every lane per zone (on
+ * the joined A2 region, 886,096 lanes, 7 MB a zone, built and kept for each). */
+export interface LaneStations {
+  at(lane: number): number;
+}
+const denseStations = (stations: Float64Array): LaneStations => ({ at: (lane) => stations[lane]! });
+const sparseStations = (base: Float64Array, lanes: Map<number, number>): LaneStations => ({
+  at: (lane) => lanes.get(lane) ?? base[lane]!,
+});
 
 /** TASK-523: drops what `parkingEgress` keeps for `city` (240 MB of lane arrays on the Lübeck
  * region); a later call derives it again, the same. */
@@ -119,7 +131,7 @@ export function zoneThresholds(
   vehicleClass: VehicleClass,
   delivery: boolean,
   changeDistanceM: number,
-  shared: Map<string, Float64Array>,
+  shared: Map<string, LaneStations>,
 ) {
   const kind = vehicleClasses.indexOf(vehicleClass);
   const coreFor = (allowed: ArrayLike<boolean | number>) =>
@@ -198,9 +210,12 @@ export function zoneThresholds(
     }
     return result;
   }
-  let latestBase: Float64Array | undefined;
-  const byZone = new Map<number, Float64Array>();
-  function latest(zone: number) {
+  let latestBase: Float64Array | undefined, baseStations: LaneStations | undefined;
+  // The base's thresholds, grown in place for one zone at a time and put back after: a zone's
+  // differ on the lanes the spread reached alone (`sparseStations`).
+  let work: Float64Array | undefined;
+  const byZone = new Map<number, LaneStations>();
+  function latest(zone: number): LaneStations {
     let result = byZone.get(zone);
     if (result) return result;
     const lanes = zoneLanes(zone);
@@ -212,26 +227,40 @@ export function zoneThresholds(
       return cached;
     }
     latestBase ??= latestFrom(baseAllowed);
-    if (!lanes.length) result = latestBase;
+    baseStations ??= denseStations(latestBase);
+    let dense: Float64Array | undefined;
+    if (!lanes.length) result = baseStations;
     else {
       const d = zoneDelta(lanes);
-      if (d.shrunk) result = latestFrom(d.allowed);
+      if (d.shrunk) result = denseStations((dense = latestFrom(d.allowed)));
       else {
         // The base's thresholds hold in the zone; they grow from its new core lanes and from
         // the lanes whose movements or lane changes now lead into its restricted lanes.
-        result = latestBase.slice();
+        const grown = (work ??= latestBase.slice());
         const queue: number[] = [];
         for (const lane of d.newCore) {
-          result[lane] = city.lanes[lane]!.lengthM;
+          grown[lane] = city.lanes[lane]!.lengthM;
           queue.push(lane);
         }
         for (const x of lanes)
           for (const to of [...outgoing[x]!, ...deltas!.sideOf[x]!])
-            if (result[to]! > -Infinity) queue.push(to);
-        spreadLatest(result, queue, d.allowed);
+            if (grown[to]! > -Infinity) queue.push(to);
+        // Every lane the spread changes enters its queue.
+        spreadLatest(grown, queue, d.allowed);
+        const changed = new Map<number, number>();
+        for (const lane of queue)
+          if (!Object.is(grown[lane], latestBase[lane])) {
+            changed.set(lane, grown[lane]!);
+            grown[lane] = latestBase[lane]!;
+          }
+        result = changed.size ? sparseStations(latestBase, changed) : baseStations;
+        if (checkDeltas) {
+          dense = latestBase.slice();
+          for (const [lane, station] of changed) dense[lane] = station;
+        }
       }
     }
-    if (checkDeltas) same(result, latestFrom(allowedFor(zone)), `latest(${zone})`);
+    if (checkDeltas) same(dense ?? latestBase, latestFrom(allowedFor(zone)), `latest(${zone})`);
     byZone.set(zone, result);
     shared!.set(key, result);
     return result;
@@ -361,7 +390,7 @@ function derive(
           vehicleClass,
           delivery ? 'delivery' : 'private',
           'out',
-        ) && latest(road.zone[kind]!)[c.lane]! + 1e-9 >= c.positionM,
+        ) && latest(road.zone[kind]!).at(c.lane) + 1e-9 >= c.positionM,
       );
     });
   let spaces: Uint8Array | undefined;
@@ -386,7 +415,7 @@ function derive(
     });
   };
   const latestDeparture = (lane: number) =>
-    latest(city.roads[city.lanes[lane]!.road]!.zone[kind]!)[lane]!;
+    latest(city.roads[city.lanes[lane]!.road]!.zone[kind]!).at(lane);
   const result = {
     get connectors() {
       return (connectors ??= connectorExits());
