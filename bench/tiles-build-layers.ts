@@ -203,8 +203,9 @@ async function main() {
       const sink = {
         kind: 'cache' as const,
         dir: cacheDir,
+        // (The layer's own builder, not the pooled one, which carries only its name and grid.)
         prefix: sha256(
-          `${version}\n${input}\n${layerCacheName(builder)}\n\n${JSON.stringify(plan.grid)}`,
+          `${version}\n${input}\n${layerCacheName(layerBuilders.find((b) => b.name === builder.name)!)}\n\n${JSON.stringify(plan.grid)}`,
         ),
       };
       for (const shard of plan.chosen) {
