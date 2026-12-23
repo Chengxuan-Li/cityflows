@@ -216,8 +216,12 @@ export interface View3dStats {
   /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
    * it (one synchronous piece), ms. */
   decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
-  /** Phase D: each layer with a manifest, its tiles shown and kept and their gz MB. */
-  layers: Record<string, { shown: number; kept: number; gzMB: number; geometryMB: number }>;
+  /** Phase D: each layer with a manifest, its tiles shown and kept, their gz MB, the GPU bytes of
+   * those kept (geometry, and a view's textures), and the triangles its shown tiles draw. */
+  layers: Record<
+    string,
+    { shown: number; kept: number; gzMB: number; geometryMB: number; triangles: number }
+  >;
   /** Large regions: a release's packs (all zero for a place's folder). */
   packs: ReturnType<TileSource['stats']> | null;
   /** Large regions: the coarse tiles shown by zoom, kept, their geometry and the L2 tiles that give
@@ -702,6 +706,8 @@ export function createView3d(
       });
     let triangles = 0;
     for (const m of Object.values(decoded.meshes)) triangles += m.index.length / 3;
+    // What a view keeps on the GPU beside its geometry (the raster ground's textures).
+    for (const o of objects) bytes += (o.userData.gpuBytes as number | undefined) ?? 0;
     return {
       key,
       far: false,
@@ -1537,7 +1543,8 @@ export function createView3d(
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
       const byLayer: View3dStats['layers'] = {};
       for (const [name, state] of layers)
-        if (state.manifest) byLayer[name] = { shown: 0, kept: 0, gzMB: 0, geometryMB: 0 };
+        if (state.manifest)
+          byLayer[name] = { shown: 0, kept: 0, gzMB: 0, geometryMB: 0, triangles: 0 };
       for (const [, { value }] of loader.entries()) {
         if (value.layer) {
           const l = byLayer[value.layer]!;
@@ -1551,7 +1558,18 @@ export function createView3d(
         k.gz += value.gz;
       }
       for (const tile of inScene.values())
-        if (tile.layer && tile.meshes[0]?.visible) byLayer[tile.layer]!.shown++;
+        if (tile.layer && tile.meshes[0]?.visible) {
+          const l = byLayer[tile.layer]!;
+          l.shown++;
+          // The triangles its visible meshes draw (an instanced mesh's times its instances).
+          for (const o of tile.meshes)
+            o.traverseVisible((child) => {
+              const g = (child as Mesh).geometry as BufferGeometry | undefined;
+              if (!g) return;
+              const n = (g.index?.count ?? g.getAttribute('position')?.count ?? 0) / 3;
+              l.triangles += n * ((child as InstancedMesh).count ?? 1);
+            });
+        }
       for (const l of Object.values(byLayer)) {
         l.gzMB = Math.round(l.gzMB * 100) / 100;
         l.geometryMB = Math.round(l.geometryMB * 10) / 10;

@@ -4,6 +4,7 @@ import {
   Color,
   DataTexture,
   FloatType,
+  Group,
   InstancedMesh,
   NearestFilter,
   RedFormat,
@@ -25,8 +26,9 @@ import { earthworksLook, meshOf } from './view';
 
 /**
  * Tiled region: the raster ground's view (raster-format.ts says what a tile holds). Each tile is
- * one mesh of the terrain grid's nodes round its square, a shape shared by every tile of that many
- * nodes, which the vertex shader lifts to the tile's heights (4 cm down and 1.5 cm up, as the
+ * one mesh of the terrain grid's nodes round its square (every node near the camera, every second,
+ * fourth or eighth further off: `LOD_M`), a shape shared by every tile of that many nodes, which
+ * the vertex shader lifts to the tile's heights (4 cm down and 1.5 cm up, as the
  * `ground` layer's mesh: build.ts `terrainSurface`) and whose normals it takes from the heights
  * round each node. The fragment shader keeps the tile's square, drops the holes (their edge where
  * the four pixels round a point are half holes, so it runs smooth), takes the class there and
@@ -38,22 +40,33 @@ import { earthworksLook, meshOf } from './view';
  * steep slope by the normal, as `buildTerrainGround` tints them (slopes.ts `slopeCover`).
  */
 
-/** The shared grid shapes, by their size in nodes: node (i, j) at (i, 0, j). */
+/** The shared grid shapes, by their size in nodes and step: every `step`-th node (and the last),
+ * node (i, j) at (i, 0, j), so the vertex shader reads its height as it reads a full grid's. */
 const shapes = new Map<string, BufferGeometry>();
-function shapeOf(cols: number, rows: number) {
-  const key = `${cols}x${rows}`;
+function shapeOf(cols: number, rows: number, step: number) {
+  const key = `${cols}x${rows}/${step}`;
   let shape = shapes.get(key);
   if (shape) return shape;
-  const positions = new Float32Array(cols * rows * 3);
-  for (let j = 0; j < rows; j++)
-    for (let i = 0; i < cols; i++) positions.set([i, 0, j], (j * cols + i) * 3);
-  const index = new (cols * rows < 65536 ? Uint16Array : Uint32Array)((cols - 1) * (rows - 1) * 6);
+  const axis = (count: number) => {
+    const out: number[] = [];
+    for (let i = 0; i < count - 1; i += step) out.push(i);
+    out.push(count - 1);
+    return out;
+  };
+  const xs = axis(cols),
+    zs = axis(rows);
+  const w = xs.length,
+    h = zs.length;
+  const positions = new Float32Array(w * h * 3);
+  for (let j = 0; j < h; j++)
+    for (let i = 0; i < w; i++) positions.set([xs[i]!, 0, zs[j]!], (j * w + i) * 3);
+  const index = new (w * h < 65536 ? Uint16Array : Uint32Array)((w - 1) * (h - 1) * 6);
   let k = 0;
   // As terrain.ts `groundMesh` splits a cell: from (i + 1, j) to (i, j + 1).
-  for (let j = 0; j + 1 < rows; j++)
-    for (let i = 0; i + 1 < cols; i++) {
-      const a = j * cols + i,
-        b = a + cols;
+  for (let j = 0; j + 1 < h; j++)
+    for (let i = 0; i + 1 < w; i++) {
+      const a = j * w + i,
+        b = a + w;
       index.set([a, b, a + 1, a + 1, b, b + 1], k);
       k += 6;
     }
@@ -65,6 +78,12 @@ function shapeOf(cols: number, rows: number) {
   shapes.set(key, shape);
   return shape;
 }
+
+/** The grid's step by the camera's distance from a tile (its square and height range), metres: the
+ * full grid near, every second node from `LOD_M[0]`, every fourth from `LOD_M[1]`, every eighth
+ * from `LOD_M[2]` (a 10 m grid's 80 m cells some 5 km off, about a twentieth of the screen). */
+const LOD_M = [1200, 2500, 5000];
+const STEPS = [1, 2, 4, 8];
 
 const VERTEX_HEAD =
   'attribute float surfaceIndex, coverAxis, coverEdge; varying float vSurfaceIndex, vCoverEdge; flat varying float vCoverAxis; varying vec2 vGroundXZ;\n';
@@ -272,6 +291,11 @@ function rasterView(): LayerViewModule {
     create(ctx: LayerViewContext) {
       const green = new Color(ctx.look.palette.context.green);
       const earthworks = earthworksLook();
+      /** The tiles' groups in the scene, with their squares and height ranges. */
+      const live = new Map<
+        Group,
+        { minX: number; minZ: number; maxX: number; maxZ: number; low: number; high: number }
+      >();
       const objects = (tile: LayerTile): Object3D[] => {
         const out: Object3D[] = [];
         const ew = meshOf(tile, 'earthworks', earthworks);
@@ -294,33 +318,65 @@ function rasterView(): LayerViewModule {
           rasterShader(shader);
         };
         material.customProgramCacheKey = () => GROUND_RASTER;
-        const mesh = new InstancedMesh(shapeOf(heights.cols, heights.rows), material, 1);
-        mesh.name = 'ground-raster';
-        mesh.position.set(heights.originM.x, 0, heights.originM.y);
-        mesh.matrixAutoUpdate = false;
-        mesh.updateMatrix();
+        // One mesh a step, the one for the camera's distance shown (`frame`).
+        const group = new Group();
+        group.name = 'ground-raster';
+        group.position.set(heights.originM.x, 0, heights.originM.y);
+        group.matrixAutoUpdate = false;
+        group.updateMatrix();
         const w = (heights.cols - 1) * heights.cellM,
           d = (heights.rows - 1) * heights.cellM;
-        mesh.boundingSphere = new Sphere(
-          new Vector3(w / 2, (low + high) / 2, d / 2),
-          Math.hypot(w / 2, (high - low) / 2, d / 2),
+        for (const step of STEPS) {
+          const mesh = new InstancedMesh(shapeOf(heights.cols, heights.rows, step), material, 1);
+          mesh.boundingSphere = new Sphere(
+            new Vector3(w / 2, (low + high) / 2, d / 2),
+            Math.hypot(w / 2, (high - low) / 2, d / 2),
+          );
+          mesh.renderOrder = 3;
+          mesh.castShadow = false;
+          mesh.receiveShadow = true;
+          mesh.raycast = () => {};
+          mesh.visible = step === 1;
+          group.add(mesh);
+        }
+        group.userData.styleRole = 'surroundings';
+        group.userData.gpuBytes = textures.reduce(
+          (sum, t) => sum + (t.image.data as ArrayLike<number> & { byteLength: number }).byteLength,
+          0,
         );
-        mesh.renderOrder = 3;
-        mesh.castShadow = false;
-        mesh.receiveShadow = true;
-        mesh.raycast = () => {};
-        mesh.userData.styleRole = 'surroundings';
-        // The host disposes the tile's geometries (not the shared shape); its textures and
+        const tileBox = {
+          minX: tile.origin.x,
+          minZ: tile.origin.z,
+          maxX: tile.origin.x + tile.tileM!,
+          maxZ: tile.origin.z + tile.tileM!,
+          low,
+          high,
+        };
+        live.set(group, tileBox);
+        // The host disposes the tile's geometries (not the shared shapes); its textures and
         // material go when it leaves the scene.
-        mesh.addEventListener('removed', () => {
+        group.addEventListener('removed', () => {
+          live.delete(group);
           material.dispose();
           for (const t of textures) t.dispose();
         });
-        out.push(mesh);
+        out.push(group);
         return out;
       };
       return {
         objects,
+        frame() {
+          const c = ctx.camera.position;
+          for (const [group, b] of live) {
+            const dm = Math.hypot(
+              Math.max(b.minX - c.x, 0, c.x - b.maxX),
+              Math.max(b.minZ - c.z, 0, c.z - b.maxZ),
+              Math.max(b.low - c.y, 0, c.y - b.high),
+            );
+            const level = LOD_M.filter((m) => dm >= m).length;
+            group.children.forEach((mesh, k) => (mesh.visible = k === level));
+          }
+        },
         dispose() {
           earthworks.material.dispose();
         },
