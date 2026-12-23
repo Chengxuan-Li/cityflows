@@ -229,6 +229,7 @@ describe('tiled region: a release', () => {
     expect(await source.bytes('layers/ground/18-5.bin.gz')).toEqual(tiles[keyOf(g)]);
     // Its near layers' archives open apart, when one of their tiles is asked for.
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20']);
+    const n = { z: 16, x: shards[1]!.x * 64 + 10, y: shards[1]!.y * 64 + 20 };
     expect(await source.bytes('3d/74_20.bin.gz')).toEqual(tiles[keyOf(n)]);
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20', '74_20', '75_20']);
     // A request no longer wanted when its turn comes is dropped.
