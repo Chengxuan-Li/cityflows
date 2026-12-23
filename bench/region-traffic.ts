@@ -414,7 +414,8 @@ async function main() {
   const dir = `${option(args, 'project-dir') ?? 'fixtures/projects'}/${place}`;
   const untilS = Number(option(args, 'until') ?? 10) * 3600;
   const passes = Number(option(args, 'passes') ?? 4);
-  const workerCount = Math.min(8, Number(option(args, 'workers') ?? 8));
+  // Routing workers: 8 unless asked, at most the machine's cores (each shares the network).
+  const workerCount = Math.min(os.availableParallelism(), Number(option(args, 'workers') ?? 8));
   const batch = Number(option(args, 'batch') ?? 1000);
   const demandKind = option(args, 'demand') ?? 'regional';
   const name = option(args, 'name') ?? `${place}-traffic`;
