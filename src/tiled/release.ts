@@ -309,15 +309,30 @@ function folderSource(base: string): TileSource {
   };
 }
 
-/** A byte range of `url`: by a Range request (or the whole file from a host without ranges). */
+/** The most a range read takes of a whole file a host answers with instead of the range: beyond
+ * it the answer is cut off and the read fails (to be asked again), not downloaded. A pack's ground
+ * archive is up to 300 MB: a host that ignores ranges (or a cache answering with a whole stored
+ * file) would spend minutes of a link on one tile. */
+export const WHOLE_FILE = { most: 4e6 };
+
+/** A byte range of `url`: by a Range request (or the whole file from a host without ranges, if
+ * small). */
 function rangeReader(url: URL) {
   return async (offset: number, length: number) => {
     const response = await fetchOk(url, {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
     });
+    if (response.status !== 206) {
+      hostStats.wholeFile++;
+      // (A host that gives no length is read as before.)
+      const size = Number(response.headers.get('Content-Length'));
+      if (size > WHOLE_FILE.most) {
+        void response.body?.cancel();
+        throw new HttpError(`${url.pathname}: ${response.status} without the range asked`, 503);
+      }
+    }
     const bytes = new Uint8Array(await response.arrayBuffer());
     hostStats.bytes += bytes.length;
-    if (response.status !== 206) hostStats.wholeFile++;
     return response.status === 206 ? bytes : bytes.subarray(offset, offset + length);
   };
 }

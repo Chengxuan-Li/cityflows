@@ -9,6 +9,7 @@ import {
   PACK_KIND,
   RELEASE_KIND,
   RELEASE_VERSION,
+  WHOLE_FILE,
   type PackFile,
   type ReleaseFile,
 } from './release';
@@ -228,7 +229,6 @@ describe('tiled region: a release', () => {
     expect(await source.bytes('layers/ground/18-5.bin.gz')).toEqual(tiles[keyOf(g)]);
     // Its near layers' archives open apart, when one of their tiles is asked for.
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20']);
-    const n = { z: 16, x: shards[1]!.x * 64 + 10, y: shards[1]!.y * 64 + 20 };
     expect(await source.bytes('3d/74_20.bin.gz')).toEqual(tiles[keyOf(n)]);
     expect(Object.keys(m.near).sort()).toEqual(['10_20', '11_20', '74_20', '75_20']);
     // A request no longer wanted when its turn comes is dropped.
@@ -279,6 +279,31 @@ describe('tiled region: a release', () => {
     // Nor its pack's file: the bundles list their archives.
     expect(seen.filter((r) => r.endsWith('pack.json'))).toEqual([]);
   });
+
+  it('cuts off a whole file a host sends for a range read of a large archive', async () => {
+    const { files, shards, corner, tiles } = release();
+    host(files);
+    const serve = globalThis.fetch;
+    // A host that ignores ranges on the archives: whole files, with their length.
+    vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
+      if (!String(input).endsWith('.pmtiles')) return serve(input, init);
+      const whole = files.get(String(input).slice(BASE.length))!;
+      return new Response(whole.slice(), { headers: { 'Content-Length': String(whole.length) } });
+    });
+    const saved = WHOLE_FILE.most;
+    try {
+      const source = await openSource(BASE);
+      source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+      // Small archives (within the limit) are read whole, as from a host without ranges.
+      const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
+      expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
+      // Past the limit, the read fails rather than downloading the file.
+      WHOLE_FILE.most = 100;
+      await expect(source.bytes('3d/74_20.bin.gz')).rejects.toThrow(/without the range/);
+    } finally {
+      WHOLE_FILE.most = saved;
+    }
+  }, 20000);
 
   it('reads a place folder as before where there is no current.json', async () => {
     const files = new Map([
