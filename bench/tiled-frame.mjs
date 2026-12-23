@@ -12,7 +12,7 @@ import { chromium } from '@playwright/test';
 // shadow map not redrawn, the occlusion off, a lower resolution), each between two measurements
 // of the whole frame. JSON lines out.
 // Usage: node bench/tiled-frame.mjs <page url> [--wait 60] [--seconds 5] [--pose ...]
-//          [--orbit 10] [--breakdown] [--only name,name] [--shot out.png] [--profile out.cpuprofile]
+//          [--orbit 10] [--cpu-throttle 4] [--breakdown] [--only name,name] [--shot out.png] [--profile out.cpuprofile]
 const [url, ...rest] = process.argv.slice(2);
 if (!url) throw new Error('Usage: node bench/tiled-frame.mjs <page url> [options]');
 const option = (name) => {
@@ -30,6 +30,9 @@ const orbit = Number(option('orbit') ?? 0);
 const only = option('only')?.split(',');
 const shot = option('shot');
 const profile = option('profile');
+/** `--cpu-throttle <n>`: the page's main thread n times slower (CDP), a laptop's CPU's stand-in,
+ * while measuring. */
+const throttle = Number(option('cpu-throttle') ?? 1);
 
 const browser = await chromium.launch({
   channel: 'chromium',
@@ -169,6 +172,12 @@ await page.evaluate(() => {
     }
   };
 });
+
+if (throttle > 1) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: throttle });
+  await page.waitForTimeout(3000);
+}
 
 const measure = async (name) => {
   await page.evaluate(() => {
