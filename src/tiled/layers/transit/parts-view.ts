@@ -12,6 +12,7 @@ import {
   type Material,
   type Object3D,
 } from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { groundTier, setGroundTier } from '../../../render3d/ground-depth';
 import { thinPaint } from '../../../render3d/markings';
 import { fadePaint } from '../../../render3d/track-detail';
@@ -126,10 +127,36 @@ export function atCorner<T extends Object3D>(object: T, tile: LayerTile): T {
   return object;
 }
 
-/** The tile's parts, one group a role (its `userData.styleRole`), each part its child by name. */
+/** The tile's parts, one group a role (its `userData.styleRole`), each part its child by name.
+ * The opaque meshes alike (their material, name, order, shadows and culling) are one mesh: a
+ * level crossing is some thirty small parts, and central Frankfurt's near tiles had 528 of them,
+ * each a draw. */
 export function partObjects(tile: LayerTile, parts: readonly PartDesc[], materials: Materials) {
   const groups = new Map<StyleRole, Group>();
+  /** Each part drawn, with the parts merged into it (itself first). */
+  const drawn = new Map<PartDesc, PartDesc[]>();
+  const alike = new Map<string, PartDesc[]>();
   for (const part of parts) {
+    const plain = tile.meshes[part.key];
+    if (part.kind !== 'mesh' || part.material.transparent || !plain) {
+      drawn.set(part, [part]);
+      continue;
+    }
+    // Alike to the last attribute: mergeGeometries joins only meshes with the same ones.
+    const look = { ...part, key: undefined };
+    const attributes = Object.entries(plain.attributes).map(
+      ([name, a]) => `${name}:${a.itemSize}:${a.normalized}:${a.array.constructor.name}`,
+    );
+    const key = JSON.stringify([look, attributes]);
+    const list = alike.get(key);
+    if (list) list.push(part);
+    else {
+      const first = [part];
+      alike.set(key, first);
+      drawn.set(part, first);
+    }
+  }
+  for (const [part, joined] of drawn) {
     const material = materials.get(part.material);
     let object: Mesh | LineSegments | InstancedMesh;
     if (part.kind === 'instanced') {
@@ -155,7 +182,10 @@ export function partObjects(tile: LayerTile, parts: readonly PartDesc[], materia
     } else {
       const plain = tile.meshes[part.key];
       if (!plain) continue;
-      const geometry = toBufferGeometry(plain);
+      const geometry =
+        joined.length > 1
+          ? mergeGeometries(joined.map((p) => toBufferGeometry(tile.meshes[p.key]!)))
+          : toBufferGeometry(plain);
       object =
         part.kind === 'lines'
           ? new LineSegments(geometry, material as LineBasicMaterial)
