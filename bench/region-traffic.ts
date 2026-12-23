@@ -59,6 +59,7 @@ import {
 import {
   buildCellDetail,
   buildMapTiles,
+  cellMembers,
   coreInput,
   ROAD_CLASSES,
   runSignals,
@@ -388,7 +389,7 @@ function demandSummary(
 function readLarge(path: string) {
   const fd = openSync(path, 'r');
   const out = Buffer.allocUnsafe(fstatSync(fd).size);
-  for (let at = 0; at < out.length; )
+  for (let at = 0; at < out.length;)
     at += readSync(fd, out, at, Math.min(1 << 30, out.length - at), at);
   closeSync(fd);
   return out;
@@ -396,7 +397,7 @@ function readLarge(path: string) {
 
 function writeLarge(path: string, data: Uint8Array) {
   const fd = openSync(`${path}.part`, 'w');
-  for (let at = 0; at < data.length; )
+  for (let at = 0; at < data.length;)
     at += writeSync(fd, data, at, Math.min(1 << 30, data.length - at));
   closeSync(fd);
   renameSync(`${path}.part`, path);
@@ -453,7 +454,9 @@ async function main() {
         if (!result.ok) throw new Error(`${result.file}: ${result.error}`);
         const portals = dropDanglingPortals(result.project.city);
         if (portals)
-          console.info(`dropped ${portals} mapped parking portals whose connector the join dropped`);
+          console.info(
+            `dropped ${portals} mapped parking portals whose connector the join dropped`,
+          );
         lap('open');
         return result;
       })();
@@ -493,7 +496,12 @@ async function main() {
   const compiled = result.compiled;
   if (!cached) lap('compile');
   if (stateCache && !cached) {
-    writeLarge(stateCache, serialize({ project: opened.project, compiled }));
+    // The spatial index as its buffer (it holds its array types, which do not serialize).
+    const spatial = { data: compiled.laneSpatial.data };
+    writeLarge(
+      stateCache,
+      serialize({ project: opened.project, compiled: { ...compiled, laneSpatial: spatial } }),
+    );
     lap(`state written to ${stateCache}`);
   }
   const cellParams = { ...DEFAULT_CELL_PARAMS, allCoarse: true };
@@ -691,8 +699,9 @@ async function main() {
   for (const [key, raw] of map.tiles) add(`map/${key}.bin.gz`, raw);
   // No engine ran: each signal's program is the compiled one (an actuated one's fixed fallback).
   const timed = runSignals(compiled, {});
+  const members = cellMembers(compiled, layout);
   for (let c = 0; c < layout.cellCount; c++)
-    add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed));
+    add(`cells/${c}.bin.gz`, buildCellDetail(compiled, layout, c, timed, undefined, members));
   lap('encode');
   const store = (fileName: string, raw: Uint8Array, gz: Uint8Array) => {
     writeFileSync(`${outDir}/${fileName}`, gz);
