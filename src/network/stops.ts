@@ -117,9 +117,36 @@ function inside(p: Vec2, box: readonly Vec2[]) {
 /** Whether a line's band, as wide as the design car, reaches into `box`. */
 export function bandTouches(line: readonly Vec2[], box: readonly Vec2[]): boolean {
   const within = DESIGN_CAR.widthM / 2;
+  // A segment farther than `within` from the box's bounds (a micrometre over) touches it nowhere:
+  // its ends lie outside a convex box of some area (`inside` is exact there), its edges' bounds miss
+  // the box's, and each distance below exceeds `within`. Skipped, as the stops' search of every
+  // lane's fields spent most of its time on such segments; a box of no area is tested in full.
+  const o = box[0]!;
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity,
+    area = 0;
+  for (let k = 0; k < 4; k++) {
+    const c = box[k]!,
+      d = box[(k + 1) % 4]!;
+    minX = Math.min(minX, c.x);
+    minY = Math.min(minY, c.y);
+    maxX = Math.max(maxX, c.x);
+    maxY = Math.max(maxY, c.y);
+    area += (c.x - o.x) * (d.y - o.y) - (d.x - o.x) * (c.y - o.y);
+  }
+  const margin = Math.abs(area) > 1e-6 ? within + 1e-6 : Infinity;
   for (let i = 1; i < line.length; i++) {
     const a = line[i - 1]!,
       b = line[i]!;
+    if (
+      Math.max(a.x, b.x) < minX - margin ||
+      Math.min(a.x, b.x) > maxX + margin ||
+      Math.max(a.y, b.y) < minY - margin ||
+      Math.min(a.y, b.y) > maxY + margin
+    )
+      continue;
     if (inside(a, box) || inside(b, box)) return true;
     for (let k = 0; k < 4; k++) {
       const c = box[k]!,
