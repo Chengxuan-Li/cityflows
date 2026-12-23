@@ -301,11 +301,12 @@ function forestOf(
         if (clear(centre, radius, false)) cells[r * n + q] = k + 1;
       }
   }
-  // Off the other trees round the tile (mapped, street, rows, hedges, allotments, edges), by the
-  // spacing of the cover a cell grows.
+  // Off the trees the placement plants before the covers round the tile (mapped, street, rows,
+  // hedges, allotments' trees), by the spacing of the cover a cell grows; not off the shrubs it
+  // plants after them (a wood's edge) or in an allotment's plots.
   const spacings = areas.map((a) => Math.min(RECORD_REACH_M, coverSpacing(forestCover(a))));
   for (const t of placed) {
-    if (covers.has(t)) continue;
+    if (covers.has(t) || t.source === 'shrub') continue;
     const { x, y } = t.pos;
     if (
       x < tile.own.minX - RECORD_REACH_M ||

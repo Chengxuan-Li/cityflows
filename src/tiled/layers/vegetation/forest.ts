@@ -46,7 +46,7 @@ export interface Forest {
 /** A pattern's points: a scattered cover's this many to its density (the share thins them to the
  * app's count), a clustered cover's this many over its density's share in thickets (0.43: the
  * mean of `clusterChance`). */
-const SCATTER_MORE = 1.25,
+const SCATTER_MORE = 1.3,
   CLUSTER_MORE = 1.3 / 0.43;
 /** A pattern holds about this many points. */
 const PATTERN_POINTS = 2500;

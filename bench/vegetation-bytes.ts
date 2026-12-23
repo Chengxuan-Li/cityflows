@@ -2,19 +2,29 @@ import { readFileSync } from 'node:fs';
 import process from 'node:process';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { decodeLayerTile } from '../src/tiled/layers/format';
-import { TREE_SOURCES } from '../src/tiled/layers/vegetation/look';
+import { TREE_SOURCES, treeLook } from '../src/tiled/layers/vegetation/look';
+import { tileTrees } from '../src/tiled/layers/vegetation/view';
+import { buildVegetation } from '../src/render3d/vegetation';
 import { openArchive } from '../src/tiled/pmtiles';
 
 // Tiled region: what a pack's vegetation archive spends its bytes on. For each archive given (a
 // pack's `vegetation.pmtiles` or `vegetation-lite.pmtiles`): its tiles' stored bytes, each set's
-// share (each array gzipped on its own, so the shares are estimates), and the trees by source.
+// share (each array gzipped on its own, so the shares are estimates), the trees by source, and
+// the page's work a tile (as layers/vegetation/view.ts does it, on a flat ground): its trees from
+// the tile (`tileTrees`: records unpacked, forests placed) and drawn (`buildVegetation`).
 // Usage: node --experimental-transform-types --import ./bench/register.ts \
-//   bench/vegetation-bytes.ts <archive.pmtiles> [...]
+//   bench/vegetation-bytes.ts [--tile-m 784.32421875] <archive.pmtiles> [...]
 
 const gz = (a: ArrayBufferView) =>
   gzipSync(new Uint8Array(a.buffer, a.byteOffset, a.byteLength)).length;
 
-for (const file of process.argv.slice(2)) {
+const args = process.argv.slice(2);
+const at = args.indexOf('--tile-m');
+// The A2 release's near blocks (z15 on its global grid).
+const tileM = at >= 0 ? Number(args.splice(at, 2)[1]) : 784.32421875;
+const look = treeLook('model');
+
+for (const file of args) {
   const bytes = new Uint8Array(readFileSync(file));
   const archive = await openArchive(
     async (offset, length) => bytes.subarray(offset, offset + length),
@@ -26,6 +36,7 @@ for (const file of process.argv.slice(2)) {
   let stored = 0,
     raw = 0,
     extra = 0;
+  const times = { trees: [] as number[], build: [] as number[], placed: 0 };
   for (const key of Object.keys(meta.tiles)) {
     const [x, y] = key.split(/[_-]/).map(Number) as [number, number];
     const data = (await archive.tile(meta.zoom, x, y))!;
@@ -33,6 +44,17 @@ for (const file of process.argv.slice(2)) {
     const unzipped = new Uint8Array(gunzipSync(data));
     raw += unzipped.length;
     const tile = decodeLayerTile(unzipped);
+    tile.tileM = tileM;
+    // Warm once, then time.
+    if (!times.trees.length) tileTrees(tile, 'trees', () => 0);
+    const t0 = performance.now();
+    const made = (['trees', 'groves'] as const).map((name) => tileTrees(tile, name, () => 0));
+    const t1 = performance.now();
+    for (const m of made) if (m) buildVegetation(m.trees, m.groundAt, look);
+    const t2 = performance.now();
+    times.trees.push(t1 - t0);
+    times.build.push(t2 - t1);
+    times.placed += made.reduce((sum, m) => sum + (m?.trees.length ?? 0), 0);
     if (tile.extra !== undefined) extra += gzipSync(JSON.stringify(tile.extra)).length;
     for (const [name, set] of Object.entries(tile.instances)) {
       const first = Object.values(set)[0]!;
@@ -55,6 +77,14 @@ for (const file of process.argv.slice(2)) {
     console.info(
       `  ${name.padEnd(16)} ${String(s.count).padStart(9)}  ${mb(s.gz).padStart(7)} MB  ${(s.gz / Math.max(1, s.count)).toFixed(2)} B each`,
     );
+  const stat = (list: number[]) => {
+    const sorted = [...list].sort((a, b) => a - b);
+    const mean = list.reduce((s, v) => s + v, 0) / list.length;
+    return `mean ${mean.toFixed(2)} ms, p95 ${sorted[Math.floor(sorted.length * 0.95)]!.toFixed(2)}, max ${sorted.at(-1)!.toFixed(2)}`;
+  };
+  console.info(
+    `  page a tile: trees from the tile ${stat(times.trees)}; buildVegetation ${stat(times.build)}; ${times.placed} trees`,
+  );
   console.info(
     `  sources: ${Object.entries(sources)
       .sort((a, b) => b[1] - a[1])
