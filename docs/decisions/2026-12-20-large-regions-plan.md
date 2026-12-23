@@ -1279,6 +1279,13 @@ three's uniforms a program (the drawn style's dozens, uploaded at each program c
 uniform buffers, in the shared code. And a measurement on a real laptop: this server's GPU cannot
 stand in for an integrated one, and SwiftShader is not one either.
 
+**The lite release, format 2 (2026-12-23, 08:20).** The raster ground rebuilt in format 2 for all 55 units
+(the build cache now keys a layer by its tiles' format) and the lite release packed again; online
+`tiles/a2-lite`, release `d2887011`, 21 GB, beside the release as built (`tiles/a2`). With the
+night's page (frame-time work merged), first 60 s at 50 Mbit/s: Feldberg 48.5 MB (as built) →
+34.8 (`&ground=hybrid`) → 29.1 MB (`&ground=raster`); Frankfurt centre 117.9 → 104.3 → 93.0 MB.
+Frankfurt in hybrid: 18.7 ms a frame (median), 11.7 M triangles.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
