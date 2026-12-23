@@ -21,7 +21,7 @@ const { mode } = groundMode();
 
 /** Tiled region, phase D: every layer's view, for the tiled 3D view. The raster ground's only when
  * the page asks for it (`&ground=raster` or `hybrid`: view3d.ts then wants the `ground` layer's
- * tiles only near the target, or none). */
+ * tiles only near the target, or where there is no raster tile). */
 export const layerViews: LayerViewModule[] = [
   ...ground,
   ...(mode === 'mesh' ? [] : groundRaster),

@@ -667,6 +667,8 @@ export function createView3d(
 
   /** Whether the raster ground draws: asked for, and the release has it. */
   const rasterGround = () => GROUND_MODE.mode !== 'mesh' && !!layers.get(GROUND_RASTER)?.manifest;
+  /** The raster ground's tiles known (by `<c>-<r>`, as the mesh ground's). */
+  const rasterTiles = () => layers.get(GROUND_RASTER)!.manifest!.tiles;
   /** Whether the mesh ground's tile `key` (`<c>-<r>`) is in the scene and wanted. */
   const meshGroundIn = (key: string) =>
     inScene.has(`L:ground:${key}`) && wantedLayers.has(`L:ground:${key}`);
@@ -1112,10 +1114,18 @@ export function createView3d(
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
       else {
-        let radius = coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach;
-        // The mesh ground only near the target where the raster ground stands in beyond.
-        if (name === 'ground' && rasterGround()) radius = Math.min(radius, GROUND_MODE.meshM);
-        for (const key of tilesByPriority(state.squares.filter(detailIn), target, radius, inView))
+        const radius = coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach;
+        // The mesh ground only near the target where the raster ground stands in beyond, and
+        // where a pack has no raster tile.
+        const raster = name === 'ground' && rasterGround() ? rasterTiles() : null;
+        const squares = state.squares.filter(
+          (s) =>
+            detailIn(s) &&
+            (!raster ||
+              !(s.key.slice(9) in raster) ||
+              distanceToSquare(s, target.x, target.z) <= GROUND_MODE.meshM),
+        );
+        for (const key of tilesByPriority(squares, target, radius, inView))
           layerGround.push([key, inView(key)]);
       }
     }

@@ -80,7 +80,7 @@ export function unpredictHeights(
  * (`mesh`, the default), the raster ground everywhere (`raster`), or the mesh for the ground tiles
  * within `meshM` of the camera's target and the raster beyond (`hybrid`, `hybrid:<metres>`,
  * 1,000 m by default). A release without the `ground-raster` layer draws the mesh whatever this
- * says; one with it draws no ground where a pack lacks it. */
+ * says, and one with it where a pack has no raster tile (view3d.ts). */
 export function groundMode(search = globalThis.location?.search ?? ''): {
   mode: 'mesh' | 'raster' | 'hybrid';
   meshM: number;
