@@ -1182,6 +1182,96 @@ timings). Open 5 min; compile 15 min (was 83.5); cells 37 s (was 5 min); populat
 encode 71 s (was 15 min). What is left is routing (more workers: `--workers`, now up to the
 machine's cores) and the open.
 
+**Frame time (2026-12-23, `claude/a2-frame`).** What a frame of the tiled 3D view costs, and what
+was cut. Lab server (RTX A5000 shared with another agent, headless Chromium on ANGLE Direct3D 11,
+1600 by 900, pixel ratio 1, vsync and the frame rate limit off), `bench/tiled-frame.mjs`: the time
+between frames, the main thread's time in the frame's callbacks, the GPU's time by pass (timer
+queries), and a frame's draws and triangles, over 6 s from 60 s after opening, medians of page
+loads. Views: Frankfurt centre (`look=8.68,50.11`: 0.6 px/m, pitch 55°, 1.8 km from its target),
+Großer Feldberg (8.457, 50.232), Eltville (8.12, 50.03), and Frankfurt across the city (the same
+target at 0.37 px/m and pitch 20°: 1 km up, looking north).
+
+Before, at Frankfurt centre: 38 ms a frame, 36 ms of it on the main thread, 22 ms on the GPU (the
+scene 16, the shadow map 4.7, the drawn style's frame passes together under 1 ms); 1,872 draws and
+18.5 M triangles, 4.9 M of them the shadow map's. The frame was bound by the main thread, and that
+by the draws: three's work a draw (some 10 µs: the program, its uniforms, the vertex state) and as
+much again in the GPU process. Half the resolution changed neither the GPU's time nor the frame.
+Each part turned off in turn: the shadow map 12 ms (426 draws); the layers' instanced meshes
+(street furniture, shrubs, roof props, the rail's fittings: a mesh a kind a tile) 10 ms; the street
+layer 427 draws, 5 ms; rail-near 444 draws (528 level crossing parts, a mesh each), 4.5 ms of the
+GPU's; vegetation 311 draws, 4 ms; the ground mesh's 3.9 M triangles 4 ms of the GPU's, in few
+draws. On the main thread outside three: placing the cars 5 ms (on terrain each car's ground height,
+most of them outside the heights tiles held and so a search of every tile held) and working out the
+tiles wanted 3 ms, both every frame. Both passes also looked a program up again some 170 times a
+frame: three's one depth material for plain and instanced casters alike, and the sign faces,
+transparent and double-sided, drawn twice each.
+
+The changes, all on by default:
+
+1. Less work a draw and a frame: instanced casters draw into the shadow map with their own depth
+   material (with and without colours); the sign faces in one pass (`render3d/street.ts`, the main
+   app's too: planes, so the same picture); a transit tile's opaque parts alike merged into one
+   mesh; the tiles wanted worked out at most every 100 ms while the camera moves and every 250 ms
+   while it stands; the ground's height from the last tile asked.
+2. While the camera stands and nothing joins, the shadow map drawn again every n frames, n one for
+   each 600 m from the camera to its target, at most 4 (every frame below 600 m): from 1.8 km a
+   car's shadow lags it by a pixel or so (the map's texels are 1.6 m there).
+3. An instanced mesh whose largest piece would be under a pixel across at its nearest not drawn,
+   nor its shadow (some 150 draws at Frankfurt's first view).
+4. The tiles' instanced meshes of one kind (material, shape, shadows, order, layers) drawn as one
+   instanced mesh across the tiles (`tiled/instance-pool.ts`), made again from its members'
+   instances as it holds them when they come and go; the style pass leaves the meshes no camera
+   draws (`render3d/style-pass.ts`); the cars out of the view (50 m round it, for their shadows)
+   not placed.
+
+A frame's median (and 95th percentile), the main thread's and the GPU's median, ms; a frame's draws
+and triangles with the shadow map drawn; three page loads each (two for step 1):
+
+| View | Before | After step 1 | After all |
+|---|---|---|---|
+| Frankfurt centre | 37.9 (51) / 35.6 / 21.6; 1,872, 18.5 M | 26.3 (40) / 25.6 / 15.1; 1,655 | 24.1 (32) / 22.6 / 12.2; 901, 18.6 M |
+| Großer Feldberg | 19.8 (34) / 18.9 / 11.5; 718, 13.6 M | 12.7 (18) / 12.4 / 9.8; 711 | 10.3 (15) / 9.8 / 9.6; 419, 13.7 M |
+| Eltville | 24.3 (35) / 22.9 / 14.9; 974, 21.3 M | 15.8 (34) / 15.2 / 13.9; 958 | 12.0 (17) / 11.6 / 11.3; 530, 22.2 M |
+| Frankfurt across the city | 49.1 (66) / 48.7 / 29.7; 2,978, 22.3 M | 44.9 (53) / 42.1 / 24.4; 2,493 | 27.9 (44) / 27.6 / 15.4; 1,507, 20.6 M |
+
+Run to run on the shared GPU the same build varied by 2 to 6 ms (Frankfurt centre before: 34.0,
+37.9, 39.5). The GPU's median after all is a frame without the shadow map (it is drawn every third
+frame there); its time a frame with it is about 3 ms more. The GPU's geometry is the same (430.6 MB
+at Frankfurt centre, as the loader counts it); the pools hold a copy of their instances' matrices
+besides, some 14 MB there (some 210,000 instances). The triangles grow by up to 0.9 M where a pool,
+whose bounds are its members', is no longer culled tile by tile, in the shadow pass most.
+Turning (6° a second about Frankfurt centre's target, two loads each) the frame gains less: 54.6
+(p95 103) ms before, 43.0 (p95 95) after, the main thread 45.6 to 34.9 ms, 2,226 draws to 1,266.
+While the camera moves the shadow map and the water's reflection are drawn every frame, tiles
+come in and the pools are made again; the frames over 90 ms are those.
+
+Pictures at the same poses before and after (`E:\cl_github\cityflows-scratch\pictures\proto-frame\`:
+`<view>-base.png`, `-v3.png` with steps 1 to 3, `-v4.png` with all, `-diff-*.png` maps of what
+changed, `crop-*.png` side by side): the share of pixels off by more than 16 of 255 is 0.04 to
+0.15 %, against 0.04 to 0.06 % between two loads of the same build (the cars move; the panel's
+numbers), at Frankfurt centre, across the city, at 1.2 and 3 px/m, at Feldberg and at Eltville;
+what differs is the cars and specks of a pixel.
+
+Opt-in, `&scale=0.5` to `1`: the frame at that share of the device's pixels; `&scale=auto` lowers
+it, to half at the least, while the GPU's time a frame (timer queries where the browser has them)
+is over 25 ms, raises it under 12 ms and undoes a step that did not help. Softer
+(`fra-scale75-v4.png`, `crop-fra-scale75.png`: 26 % of the pixels off by more than 16), so not the
+default; on this GPU it changes nothing (25 ms a frame at 0.75 as at 1: the frame is not bound by
+its pixels), on a laptop's integrated GPU it is the lever for the fragment shading (the Model
+style's building program and the frame target's 4x multisampling at half float).
+
+Next, by what is left: the draws are still most of the frame. The layers' plain meshes, a mesh a
+material a tile (ground-near nine a tile, water four, the curbs, footbridges), are some 3 ms at
+Frankfurt; fewer materials a tile in the build (colours in the vertices) would join them. While the
+camera moves the shadow map and the water's reflection are drawn every frame: a shadow map of the
+still casters kept and only the cars drawn over it, and the reflection at a lower rate or size,
+are the next cuts for a moving view. For a laptop's GPU the triangles count more than here: the
+ground mesh's 3.9 M at Frankfurt (the raster ground, `&ground=hybrid`, for the tiles beyond the
+first kilometre), and the shrubs and roof props by size classes in the build, dropped by distance.
+three's uniforms a program (the drawn style's dozens, uploaded at each program change) could go in
+uniform buffers, in the shared code. And a measurement on a real laptop: this server's GPU cannot
+stand in for an integrated one, and SwiftShader is not one either.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
