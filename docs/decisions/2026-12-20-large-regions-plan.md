@@ -1384,7 +1384,9 @@ page keeps for the raster tiles only (0.2 to 0.3 MB each; `LayerTile.gz`). The p
 change (`coarse2/cmp-v3-v4.png`); the raster ground's GPU memory at the Feldberg (format 2 with
 the coarse level, `group.userData.gpuBytesNow` summed): 58.8 MB at the `look` (93.9 without it;
 the mesh 59.6), 54.9 MB at 2.5 px/m, 49.5 MB for 25 tiles at 0.35 px/m (156.5 without), and in
-hybrid 16.5 + 58.8 MB. The loader's budget still counts a tile at its full size.
+hybrid 16.5 + 58.8 MB; at Frankfurt's `look` 37.2 MB (50.2 without), with the JS heap at 338.3 MB
+in hybrid and 324.9 MB raster everywhere (the kept bytes add 2 MB). The loader's budget still
+counts a tile at its full size.
 Rebuilt with `bench/tiles-build-layers.ts --global --shards <z/x/y> --layers ground-raster` and
 packed with `tiles-pack.ts --pack-only`, as before (a unit in 1.5 to 15 minutes, as format 1).
 At 2.5 px/m the frames are the same within a millisecond (Frankfurt 24 to 25 ms, the Feldberg 13
