@@ -22,7 +22,7 @@ import type { ContextFeature } from '../../../schema';
 import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { CROP_REACH, SEASON, SHRUB_SHAPES, treeLook } from './look';
 import { forestTrees, groveTrees, type Forest } from './forest';
-import { countOf, placedMesh, unpackTrees, unpackTreesLite } from './pack';
+import { countOf, groundOver, placedMesh, unpackTrees, unpackTreesLite } from './pack';
 import {
   COVER_M,
   COVER_MOVE_M,
@@ -111,7 +111,7 @@ export function tileTrees(
         `vegetation-lite ${tile.key}: ${grown.length} grove trees, ${g.length} grounds`,
       );
     const at = new Map<object, number>();
-    grown.forEach((t, i) => at.set(t.pos, terrainAt(t.pos.x, t.pos.y) + g[i]! / 10));
+    grown.forEach((t, i) => at.set(t.pos, terrainAt(t.pos.x, t.pos.y) + groundOver(g[i]!)));
     return grown.length ? { trees: grown, groundAt: (q) => at.get(q) ?? 0 } : null;
   }
   const records = set && unpackTreesLite(set, tile.origin, terrainAt);
@@ -132,7 +132,7 @@ export function tileTrees(
       );
     grown.forEach((t, i) => {
       trees.push(t);
-      ground.set(t.pos, terrainAt(t.pos.x, t.pos.y) + g[i]! / 10);
+      ground.set(t.pos, terrainAt(t.pos.x, t.pos.y) + groundOver(g[i]!));
     });
   }
   return trees.length ? { trees, groundAt: (q) => ground.get(q) ?? 0 } : null;

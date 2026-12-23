@@ -104,16 +104,23 @@ function treeStep(world: number, corner: number) {
 }
 
 /** The ground's height over the terrain's (the `terrain-heights` layer's, which the page samples)
- * in decimetres, as a byte: where the app grades the ground for its roads (render3d/heights.ts),
- * a tree stands on the graded ground. */
-export const groundByte = (graded: number, terrain: number) =>
-  Math.min(127, Math.max(-128, Math.round((graded - terrain) * 10)));
+ * as a byte: where the app grades the ground for its roads (render3d/heights.ts), a tree stands on
+ * the graded ground. Decimetres to 6.4 m either way, then 40 cm steps to 31.6 m (`groundOver`). */
+export function groundByte(graded: number, terrain: number) {
+  const d = graded - terrain,
+    a = Math.abs(d);
+  const b = a <= 6.4 ? Math.round(a * 10) : Math.min(127, 64 + Math.round((a - 6.4) / 0.4));
+  return d < 0 ? -Math.min(128, b) : b;
+}
+/** The metres over the terrain a ground byte stands for (`groundByte`). */
+export const groundOver = (b: number) =>
+  Math.sign(b) * (Math.abs(b) <= 64 ? Math.abs(b) / 10 : 6.4 + (Math.abs(b) - 64) * 0.4);
 
 /**
  * The compact trees (layer `vegetation-lite`): `q` x and z from the tile's corner in 65,535ths of
  * 1,024 m (Uint16, 1.6 cm; in the decimetre the app's hashes read, `treeStep`), `h` the height in
  * centimetres (Uint16), `c` the crown (Uint8, `crownByte`), `k` as the trees' set, `g` the ground
- * over the terrain's heights (Int8 decimetres, `groundByte`). `ground(tree, i)` is where tree i
+ * over the terrain's heights (Int8, `groundByte`). `ground(tree, i)` is where tree i
  * stands (the app's graded ground), `terrainAt` the terrain's height the page samples.
  */
 export function packTreesLite(
@@ -168,7 +175,7 @@ export function unpackTreesLite(
       leafType: k[i]! & 1 ? 'needleleaved' : 'broadleaved',
       source: TREE_SOURCES[k[i]! >> 1] ?? 'osm',
     });
-    ground.set(pos, terrainAt(pos.x, pos.y) + g[i]! / 10);
+    ground.set(pos, terrainAt(pos.x, pos.y) + groundOver(g[i]!));
   }
   return { trees, ground };
 }

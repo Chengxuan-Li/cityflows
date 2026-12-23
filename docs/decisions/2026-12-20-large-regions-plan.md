@@ -648,6 +648,40 @@ Frankfurt); the import's node pass looked each node up in a new array of all nod
 - Gateways (the import's places at the margin's cut) are not owned by any unit and leave the
   joined place but at its outer edge.
 
+### Lighter trees: `vegetation-lite` (2026-12-22, `claude/a2-trees-lite`)
+
+The `vegetation` layer was 3.09 GB over the 55 units (16 to 196 MB a pack), nearly all of it tree
+records of about 18 bytes each after gzip (169 million trees: Float32 positions and sizes hardly
+compress). `vegetation-lite` is an optional layer built alongside it (`LayerBuilder.optional`:
+built only when `--layers` names it, packed only where built) with the same plants:
+
+- Trees as compact records (`pack.ts` `packTreesLite`): x and z as Uint16 steps of 1.6 cm from
+  the tile's corner, each in the decimetre the app's kit and tone hashes read (no tree changes kit
+  or tone), height in centimetres (Uint16), crown as a byte on a 2.5% log scale, source and leaf
+  as before, and the ground as an Int8 in decimetres over the `terrain-heights` sample the page
+  already has. The ground cannot simply be dropped: 6.7% of the trees (80% of the street trees)
+  stand on the ground graded for the roads, up to 10 m off the terrain grid. Over all 55 units
+  this alone (`bench/vegetation-lite.ts` transcodes a pack's archive) takes the layer from
+  3,089 MB to 1,154 MB. The byte holds 12.7 m either way: 676 of the 169 million trees stand
+  further off the terrain grid than that and are drawn up to 12.8 m off their ground.
+- Where an area's land cover placed the trees (woods, scrub, parks, orchards, vineyards: 93% of
+  the Feldberg unit's trees, 66% of central Frankfurt's), a tile carries a 2 m raster of its square
+  instead (`forest.ts`): each cell the area that grows there (two where scrub overlaps a wood),
+  cleared where the placement keeps plants off (roads, buildings, water, track beds, earlier
+  trees' spacing, a mean crown's radius in from the edge), the areas' covers and each one's share
+  of its cover's blue-noise pattern, set so that the tile has the app's count (within 2 to 3%).
+  `forestTrees` places them in the builder and the page alike (a test checks the page's trees
+  against the builder's to the bit, another that a wood is the same across tiles). They are new
+  positions and sizes from the same rules, not the app's own trees.
+- The model city's groves as the cells of their 6 m grid that hold them (`groveTrees`), grown by
+  the groves' own per-cell draws, now shared (render3d/groves.ts `groveCell`, `growGrove`).
+
+Packs, the units of the Feldberg (11/1072/692) and central Frankfurt (11/1073/693): 44.5 and
+27.5 MB as built, 17.3 and 11.6 MB with compact records alone, 4.1 and 5.7 MB with the forests and
+groves. The page reads `vegetation-lite` instead of `vegetation` tile by tile where a release has it
+(`LayerViewModule.replaces`); `&trees=full` reads the old layer. The `vegetation` layer and its
+builder are unchanged (rebuilt tiles are byte for byte the release's).
+
 ## Stage 4: the pilot's traffic
 
 - National county-to-county flows first, then zones and trips inside the pilot; trips to the rest

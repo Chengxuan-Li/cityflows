@@ -7,6 +7,7 @@ import {
   forestTrees,
   type Forest,
 } from '../../src/tiled/layers/vegetation/forest';
+import { groundByte, groundOver } from '../../src/tiled/layers/vegetation/pack';
 import { tileTrees } from '../../src/tiled/layers/vegetation/view';
 
 // Tiled region, the lighter trees (layer `vegetation-lite`): the forests' plants as the builder
@@ -63,8 +64,17 @@ describe('tiled region: forests', () => {
     const page = tileTrees(tile, 'trees', () => 100)!;
     expect(page.trees).toEqual(made);
     made.forEach((_, i) =>
-      expect(page.groundAt(page.trees[i]!.pos)).toBeCloseTo(100 + g[i]! / 10, 9),
+      expect(page.groundAt(page.trees[i]!.pos)).toBeCloseTo(100 + groundOver(g[i]!), 9),
     );
+  });
+
+  it('a ground byte holds the graded ground to 5 cm within 6.4 m, to 20 cm within 31.6 m', () => {
+    for (let d = -31.6; d <= 31.6; d += 0.013) {
+      const b = groundByte(100 + d, 100);
+      expect(b).toBeGreaterThanOrEqual(-128);
+      expect(b).toBeLessThanOrEqual(127);
+      expect(Math.abs(groundOver(b) - d)).toBeLessThanOrEqual(Math.abs(d) <= 6.4 ? 0.0501 : 0.2001);
+    }
   });
 
   it('a wood is the same across tiles, its plants mostly its spacing apart, thinned by its share', () => {
