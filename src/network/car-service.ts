@@ -40,9 +40,6 @@ function derive(city: CompiledCity) {
     return access === 'private' || access === 'destination' ? road.zone[car]! : CLOSED;
   });
   const zones = zoneReach(city, car);
-  // Zones on one chain from the outside: a trip ending in one may use the other (TASK-294).
-  const nested = (a: number, b: number) =>
-    a === b || zones[a]!.includes(b) || zones[b]!.includes(a);
   const forward = city.lanes.map((): number[] => []);
   const link = (from: number, to: number) => forward[from]!.push(to);
   const moves = city.lanes.map((): number[] => []);
@@ -67,47 +64,13 @@ function derive(city: CompiledCity) {
       }
   }
 
-  /** The zones a search from `lane` may enter besides the public lanes. */
-  const ownZones = (lane: number) => zones[zone[lane]!] ?? [zone[lane]!];
-  /** `firstPhase`, if given, sees the lanes reached by public and own-zone lanes, and the own
-   * zones, before the search steps into other zones. */
-  function reach(
+  const graph: ZoneGraph = { zone, zones };
+  const ownZones = (lane: number) => ownZonesOf(graph, lane);
+  const reach = (
     seeds: number[],
     edges: number[][],
     firstPhase?: (queue: readonly number[], own: ReadonlySet<number>) => void,
-  ) {
-    const reached = new Uint8Array(city.lanes.length);
-    const own = new Set(seeds.flatMap(ownZones));
-    const queue: number[] = [];
-    for (const lane of seeds)
-      if (zone[lane] !== CLOSED && !reached[lane]) {
-        reached[lane] = 1;
-        queue.push(lane);
-      }
-    for (let head = 0; head < queue.length; head++)
-      for (const next of edges[queue[head]!]!)
-        if (!reached[next] && (zone[next] === -1 || own.has(zone[next]!))) {
-          reached[next] = 1;
-          queue.push(next);
-        }
-    firstPhase?.(queue, own);
-    const zoned: number[] = [];
-    for (const at of queue)
-      for (const next of edges[at]!)
-        if (!reached[next] && zone[next]! >= 0) {
-          reached[next] = 1;
-          zoned.push(next);
-        }
-    for (let head = 0; head < zoned.length; head++) {
-      const at = zoned[head]!;
-      for (const next of edges[at]!)
-        if (!reached[next] && zone[next]! >= 0 && nested(zone[next]!, zone[at]!)) {
-          reached[next] = 1;
-          zoned.push(next);
-        }
-    }
-    return reached;
-  }
+  ) => reachLanes(graph, seeds, edges, firstPhase);
 
   const gateway = (place: CPlace) => place.kind === 'gateway';
   const lanes = (connectors: number[]) => connectors.map((idx) => city.connectors[idx]!.lane);
@@ -133,11 +96,19 @@ function derive(city: CompiledCity) {
     common,
     place.kind !== 'residential' ? customerLots : [],
   ];
-  const sharedSome = new WeakMap<Uint8Array, Map<string, boolean>>();
+  const sharedSome = new WeakMap<Uint8Array | LaneReach, Map<string, boolean>>();
   /** Whether `reached` holds a lane of the place's connectors or (but for a gateway) of a
    * facility it could use; `way` picks the connectors in or out. */
-  const touches = (place: CPlace, way: 'connectorsIn' | 'connectorsOut', reached: Uint8Array) => {
-    const hit = (connectors: number[]) => connectors.some((c) => reached[city.connectors[c]!.lane]);
+  const touches = (
+    place: CPlace,
+    way: 'connectorsIn' | 'connectorsOut',
+    reached: Uint8Array | LaneReach,
+  ) => {
+    const hit =
+      reached instanceof Uint8Array
+        ? (connectors: number[]) => connectors.some((c) => reached[city.connectors[c]!.lane])
+        : (connectors: number[]) =>
+            connectors.some((c) => inReach(reached, city.connectors[c]!.lane));
     if (hit(place[way])) return true;
     if (gateway(place)) return false;
     if ((own.get(place.idx) ?? []).some((f) => hit(f[way]))) return true;
@@ -183,27 +154,45 @@ function derive(city: CompiledCity) {
   const isPublic = (lane: number) => zone[lane] === -1;
   const shared = (edges: number[][], part: Int32Array) => {
     const fromPart = new Map<number, Uint8Array>();
-    return (seeds: number[]) => {
-      const first = seeds.length ? part[seeds[0]!]! : -1;
-      if (first < 0 || seeds.some((lane) => part[lane] !== first)) return reach(seeds, edges);
-      let reached = fromPart.get(first);
-      if (!reached) fromPart.set(first, (reached = reach(seeds, edges)));
+    const ofPart = (p: number, seeds: number[]) => {
+      let reached = fromPart.get(p);
+      if (!reached) fromPart.set(p, (reached = reach(seeds, edges)));
       return reached;
     };
+    const search = (seeds: number[]) => {
+      const first = seeds.length ? part[seeds[0]!]! : -1;
+      if (first < 0 || seeds.some((lane) => part[lane] !== first)) return reach(seeds, edges);
+      return ofPart(first, seeds);
+    };
+    return Object.assign(search, { ofPart });
   };
   const routedPart = strongParts(routed, isPublic);
   const reachForward = shared(forward, strongParts(forward, isPublic)),
     reachRouted = shared(routed, routedPart),
     reachRoutedBack = shared(routedBack, routedPart);
+  // A search from seeds in several parts, or off the public lanes (a home's car in a private
+  // garage, a place's exits with every public car park's), takes the shared search of each large
+  // part it reaches whole instead of searching it again (`reachAcross`): a region's 89,525 places
+  // each searched its 886,096 lanes.
+  const partSize = new Int32Array(routed.length);
+  for (const p of routedPart) if (p >= 0) partSize[p]!++;
+  const jumpRouted = (lane: number) => {
+    const p = routedPart[lane]!;
+    return p >= 0 && partSize[p]! >= SHARED_PART_LANES ? reachRouted.ofPart(p, [lane]) : null;
+  };
+  const routedEntries = zoneEntries(graph, routed);
+  const reachRoutedAcross = (seeds: number[], base?: SearchBase) => {
+    const first = seeds.length ? routedPart[seeds[0]!]! : -1;
+    if (!base && first >= 0 && seeds.every((lane) => routedPart[lane] === first))
+      return reachRouted(seeds);
+    return reachAcross(graph, seeds, routed, routedEntries, jumpRouted, base);
+  };
   // TASK-523: a place's exits include every facility all places (or all but homes) may use, so
   // each place's search started from thousands of lanes in many parts and ran in full. Those
   // common lanes' own search is made once; where the place's own lanes all lie in its first
   // phase and add no zone, the place's search reaches exactly the same lanes (that phase is
   // closed under the lanes it may enter, and the rest follows from it).
-  const bases = new Map<
-    boolean,
-    { reached: Uint8Array; first: Uint8Array; own: ReadonlySet<number> }
-  >();
+  const bases = new Map<boolean, SearchBase & { first: Uint8Array }>();
   const commonBase = (homes: boolean) => {
     let base = bases.get(homes);
     if (!base) {
@@ -234,11 +223,12 @@ function derive(city: CompiledCity) {
       )
     )
       return base.reached;
-    return reachRouted(exitLanes(place));
+    // The same search as from `exitLanes(place)`, whose lanes are the base's and these.
+    return reachRoutedAcross(seeds, base);
   };
   const departures = new Map<number, Uint8Array>(),
     arrivals = new Map<number, Uint8Array>(),
-    onward = new Map<string, Uint8Array>(),
+    onward = new Map<string, Uint8Array | LaneReach>(),
     fromFacility = new Map<number, Uint8Array>(),
     fromLane = new Map<number, Uint8Array>();
   const memo = (map: Map<number, Uint8Array>, place: number, make: () => Uint8Array) => {
@@ -259,14 +249,14 @@ function derive(city: CompiledCity) {
       // which the engine fails as `no_route`: it must reach the destination or any facility it
       // could park at, as `reachesParking` judges it there.
       if (!gateway(city.places[to]!)) {
-        const reaches = (search: () => Uint8Array, key: string) => {
+        const reaches = (search: () => Uint8Array | LaneReach, key: string) => {
           let reached = onward.get(key);
           if (!reached) onward.set(key, (reached = search()));
           return touches(city.places[to]!, 'connectorsIn', reached);
         };
         if (fromHome)
           return homeStands(from).every((stand, i) =>
-            reaches(() => reachRouted(stand), `${from}:${i}`),
+            reaches(() => reachRoutedAcross(stand), `${from}:${i}`),
           );
         return reaches(() => reachExits(city.places[from]!), `${from}`);
       }
@@ -300,6 +290,181 @@ function derive(city: CompiledCity) {
       );
     },
   };
+}
+
+/** A part of the public lanes at least this large shares its search with every search that
+ * reaches it (`reachAcross`). */
+const SHARED_PART_LANES = 256;
+
+/** Each lane's zone (-1 public, -2 closed to cars, else its pocket's) and each zone's chain
+ * (`zoneReach`). */
+export interface ZoneGraph {
+  zone: Int32Array;
+  zones: readonly (readonly number[])[];
+}
+
+/** The zones a search from `lane` may enter besides the public lanes. */
+const ownZonesOf = (g: ZoneGraph, lane: number) => g.zones[g.zone[lane]!] ?? [g.zone[lane]!];
+
+/** Zones on one chain from the outside: a trip ending in one may use the other (TASK-294). */
+const nestedZones = (g: ZoneGraph, a: number, b: number) =>
+  a === b || g.zones[a]!.includes(b) || g.zones[b]!.includes(a);
+
+/**
+ * The lanes a car from `seeds` reaches along `edges`: first the public lanes and those of the
+ * seeds' own zones (`firstPhase`, if given, sees them and the own zones), marked 1; then, from
+ * those, into the lanes of other zones, entering a zone only on its chain from the last, marked 2.
+ */
+export function reachLanes(
+  g: ZoneGraph,
+  seeds: readonly number[],
+  edges: readonly (readonly number[])[],
+  firstPhase?: (queue: readonly number[], own: ReadonlySet<number>) => void,
+) {
+  const { zone } = g;
+  const reached = new Uint8Array(edges.length);
+  const own = new Set(seeds.flatMap((lane) => ownZonesOf(g, lane)));
+  const queue: number[] = [];
+  for (const lane of seeds)
+    if (zone[lane] !== CLOSED && !reached[lane]) {
+      reached[lane] = 1;
+      queue.push(lane);
+    }
+  for (let head = 0; head < queue.length; head++)
+    for (const next of edges[queue[head]!]!)
+      if (!reached[next] && (zone[next] === -1 || own.has(zone[next]!))) {
+        reached[next] = 1;
+        queue.push(next);
+      }
+  firstPhase?.(queue, own);
+  const zoned: number[] = [];
+  for (const at of queue)
+    for (const next of edges[at]!)
+      if (!reached[next] && zone[next]! >= 0) {
+        reached[next] = 2;
+        zoned.push(next);
+      }
+  for (let head = 0; head < zoned.length; head++) {
+    const at = zoned[head]!;
+    for (const next of edges[at]!)
+      if (!reached[next] && zone[next]! >= 0 && nestedZones(g, zone[next]!, zone[at]!)) {
+        reached[next] = 2;
+        zoned.push(next);
+      }
+  }
+  return reached;
+}
+
+/** What `reachAcross` reaches: the lanes of any of `bases` (`reachLanes` results), and those it
+ * found itself in the first phase and after. */
+export interface LaneReach {
+  bases: Uint8Array[];
+  first: Set<number>;
+  after: Set<number>;
+}
+
+export const inReach = (r: LaneReach, lane: number) =>
+  r.first.has(lane) || r.after.has(lane) || r.bases.some((b) => b[lane]);
+
+/** A `reachLanes` result, and the own zones of its seeds. */
+export interface SearchBase {
+  reached: Uint8Array;
+  own: ReadonlySet<number>;
+}
+
+/** For each zone (not the public lanes), the edges into its lanes from a lane of another zone,
+ * as pairs of lanes (from, to) one after the other; made on the first call. */
+export function zoneEntries(g: ZoneGraph, edges: readonly (readonly number[])[]) {
+  let byZone: Map<number, number[]> | undefined;
+  return (z: number): readonly number[] => {
+    if (!byZone) {
+      byZone = new Map();
+      edges.forEach((out, a) => {
+        for (const b of out) {
+          const zb = g.zone[b]!;
+          if (zb === -1 || zb === g.zone[a]) continue;
+          const list = byZone!.get(zb);
+          if (list) list.push(a, b);
+          else byZone!.set(zb, [a, b]);
+        }
+      });
+    }
+    return byZone.get(z) ?? [];
+  };
+}
+
+const PUBLIC_ONLY: ReadonlySet<number> = new Set([-1]);
+
+/**
+ * `reachLanes(g, seeds, edges)`, the same lanes, without searching again what others' searches
+ * found. `jump(lane)` may give a public lane's search from its strongly connected part of the
+ * public lanes (any lane of the part reaches the part, so the search reaches all its first phase
+ * holds); `base`, a search whose seeds are among `seeds` and whose own zones among theirs. A base's
+ * first phase is closed but for edges into the zones this search may enter and it may not (taken
+ * from `entries`), and the lanes it reached after are closed under the later phase's steps, so the
+ * lanes reached are each base's, those the first phase adds beyond them, and those reached after
+ * from these. Only the lanes beyond the bases are searched and kept.
+ */
+export function reachAcross(
+  g: ZoneGraph,
+  seeds: readonly number[],
+  edges: readonly (readonly number[])[],
+  entries: (zone: number) => readonly number[],
+  jump: (lane: number) => Uint8Array | null,
+  base?: SearchBase,
+): LaneReach {
+  const { zone } = g;
+  // The own zones: the seeds' and the base's (not copied: a place's base, every public car park's
+  // search, may hold thousands).
+  const seedOwn = new Set(seeds.flatMap((lane) => ownZonesOf(g, lane)));
+  const mayEnter = (z: number) => z === -1 || seedOwn.has(z) || !!base?.own.has(z);
+  const bases: Uint8Array[] = [];
+  const first = new Set<number>();
+  const queue: number[] = [];
+  const inFirst = (lane: number) => first.has(lane) || bases.some((b) => b[lane] === 1);
+  const visit = (lane: number) => {
+    if (inFirst(lane)) return;
+    const shared = zone[lane] === -1 ? jump(lane) : null;
+    if (shared) add(shared, PUBLIC_ONLY);
+    else {
+      first.add(lane);
+      queue.push(lane);
+    }
+  };
+  const add = (reached: Uint8Array, baseOwn: ReadonlySet<number>) => {
+    bases.push(reached);
+    const scan = (zones: ReadonlySet<number>) => {
+      for (const z of zones) {
+        if (z === -1 || baseOwn.has(z)) continue;
+        const list = entries(z);
+        for (let i = 0; i < list.length; i += 2) if (reached[list[i]!] === 1) visit(list[i + 1]!);
+      }
+    };
+    scan(seedOwn);
+    if (base && baseOwn !== base.own) scan(base.own);
+  };
+  if (base) add(base.reached, base.own);
+  for (const lane of seeds) if (zone[lane] !== CLOSED) visit(lane);
+  for (let head = 0; head < queue.length; head++)
+    for (const next of edges[queue[head]!]!) if (mayEnter(zone[next]!)) visit(next);
+  const after = new Set<number>();
+  const result = { bases, first, after };
+  const zoned: number[] = [];
+  for (const at of queue)
+    for (const next of edges[at]!)
+      if (zone[next]! >= 0 && !inReach(result, next)) {
+        after.add(next);
+        zoned.push(next);
+      }
+  for (let head = 0; head < zoned.length; head++) {
+    const at = zoned[head]!;
+    for (const next of edges[at]!)
+      if (zone[next]! >= 0 && !inReach(result, next) && nestedZones(g, zone[next]!, zone[at]!)) {
+        after.add(next);
+        zoned.push(next);
+      }
+  }
+  return result;
 }
 
 /** TASK-523: the strongly connected part of each node among those `inside` keeps (by the edges
