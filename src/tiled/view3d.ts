@@ -67,6 +67,7 @@ import {
   type TileSquare,
 } from './stream3d';
 import { createCoarseView, type CoarseView } from './coarse-view';
+import { createFrameScale, scaleMode } from './frame-scale';
 import { createInstancePools, poolable, type PoolMember } from './instance-pool';
 import { GROUND_RASTER, groundMode } from './layers/ground/raster-format';
 import { layerClass, priorityOf } from './release';
@@ -339,6 +340,12 @@ export function createView3d(
   // With a stencil, as the scene's (the ground skips the lowered water by it).
   const renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  // `&scale=`: a lower resolution, fixed or while the GPU is short of time (frame-scale.ts).
+  const frameScale = createFrameScale(
+    renderer,
+    scaleMode(window.location.search),
+    renderer.getPixelRatio(),
+  );
   const scene = new Scene();
   const camera = new PerspectiveCamera(45, 1, 0.2, 50_000);
   const controls = new MapControls(camera, canvas);
@@ -1711,7 +1718,7 @@ export function createView3d(
       if (shadowDue) shadowAge = 0;
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate = shadowDue;
-      look.render(camera);
+      frameScale.around(() => look.render(camera));
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;
       // The first frame in the look chosen with a near tile shown.
