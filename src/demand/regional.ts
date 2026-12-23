@@ -278,6 +278,12 @@ export function regionalPersons(
     if (p.jobs > 0 && zoneOfPlace[i]! >= 0) workByZone[zoneOfPlace[i]!]!.push(i);
   });
   const jobsCumulative = workByZone.map((list) => cumulate(list.map((i) => places[i]!.jobs)));
+  // Each zone's work places' centroids and jobs as arrays, for the place gravity of each home.
+  const work = workByZone.map((list) => ({
+    x: Float64Array.from(list, (w) => places[w]!.centroid.x),
+    y: Float64Array.from(list, (w) => places[w]!.centroid.y),
+    jobs: Float64Array.from(list, (w) => places[w]!.jobs),
+  }));
   const rows = Array.from({ length: zoneCount }, (_, z) =>
     cumulate(Array.from(matrix.subarray(z * zoneCount, (z + 1) * zoneCount))),
   );
@@ -308,14 +314,19 @@ export function regionalPersons(
       const list = workByZone[z]!;
       if (z !== zone || z === zoneCount - 1) cumulative = jobsCumulative[z]!;
       else {
-        const d = list.map((w) => {
-          const c = places[w]!.centroid;
-          return Math.hypot(c.x - home.centroid.x, c.y - home.centroid.y);
-        });
-        const nearest = d.reduce((m, v) => Math.min(m, v), Infinity);
-        cumulative = cumulate(
-          list.map((w, k) => places[w]!.jobs * Math.exp(-(d[k]! - nearest) / config.gravityScaleM)),
-        );
+        // The same sums as cumulating `jobs * exp(-(d - nearest) / gravityScaleM)` over the list.
+        const { x, y, jobs } = work[z]!;
+        const { x: hx, y: hy } = home.centroid;
+        const d = new Float64Array(list.length);
+        let nearest = Infinity;
+        for (let k = 0; k < d.length; k++) {
+          d[k] = Math.hypot(x[k]! - hx, y[k]! - hy);
+          nearest = Math.min(nearest, d[k]!);
+        }
+        cumulative = d;
+        let total = 0;
+        for (let k = 0; k < d.length; k++)
+          cumulative[k] = total += jobs[k]! * Math.exp(-(d[k]! - nearest) / config.gravityScaleM);
       }
       weights.set(z, cumulative);
       return cumulative;

@@ -170,23 +170,30 @@ function derive(city: CompiledCity) {
   const reachForward = shared(forward, strongParts(forward, isPublic)),
     reachRouted = shared(routed, routedPart),
     reachRoutedBack = shared(routedBack, routedPart);
-  // A search from seeds in several parts, or off the public lanes (a home's car in a private
-  // garage, a place's exits with every public car park's), takes the shared search of each large
-  // part it reaches whole instead of searching it again (`reachAcross`): a region's 89,525 places
-  // each searched its 886,096 lanes.
+  // A search from seeds in several parts, in a small part, or off the public lanes (a home's car
+  // in a private garage, a place's exits with every public car park's, a gateway's ramps) takes
+  // the shared search of each large part it reaches whole instead of searching it again
+  // (`reachAcross`): a region's 89,525 places each searched its 886,096 lanes.
   const partSize = new Int32Array(routed.length);
   for (const p of routedPart) if (p >= 0) partSize[p]!++;
-  const jumpRouted = (lane: number) => {
-    const p = routedPart[lane]!;
-    return p >= 0 && partSize[p]! >= SHARED_PART_LANES ? reachRouted.ofPart(p, [lane]) : null;
+  const large = (p: number) => p >= 0 && partSize[p]! >= SHARED_PART_LANES;
+  const across = (edges: number[][], search: ReturnType<typeof shared>) => {
+    const entries = zoneEntries(graph, edges);
+    const jump = (lane: number) => {
+      const p = routedPart[lane]!;
+      return large(p) ? search.ofPart(p, [lane]) : null;
+    };
+    return (seeds: number[], base?: SearchBase): Uint8Array | LaneReach => {
+      const first = seeds.length ? routedPart[seeds[0]!]! : -1;
+      if (!base && large(first) && seeds.every((lane) => routedPart[lane] === first))
+        return search.ofPart(first, seeds);
+      return reachAcross(graph, seeds, edges, entries, jump, base);
+    };
   };
-  const routedEntries = zoneEntries(graph, routed);
-  const reachRoutedAcross = (seeds: number[], base?: SearchBase) => {
-    const first = seeds.length ? routedPart[seeds[0]!]! : -1;
-    if (!base && first >= 0 && seeds.every((lane) => routedPart[lane] === first))
-      return reachRouted(seeds);
-    return reachAcross(graph, seeds, routed, routedEntries, jumpRouted, base);
-  };
+  const reachRoutedAcross = across(routed, reachRouted),
+    reachRoutedBackAcross = across(routedBack, reachRoutedBack);
+  const has = (reached: Uint8Array | LaneReach, lane: number) =>
+    reached instanceof Uint8Array ? !!reached[lane] : inReach(reached, lane);
   // TASK-523: a place's exits include every facility all places (or all but homes) may use, so
   // each place's search started from thousands of lanes in many parts and ran in full. Those
   // common lanes' own search is made once; where the place's own lanes all lie in its first
@@ -226,12 +233,12 @@ function derive(city: CompiledCity) {
     // The same search as from `exitLanes(place)`, whose lanes are the base's and these.
     return reachRoutedAcross(seeds, base);
   };
-  const departures = new Map<number, Uint8Array>(),
-    arrivals = new Map<number, Uint8Array>(),
+  const departures = new Map<number, Uint8Array | LaneReach>(),
+    arrivals = new Map<number, Uint8Array | LaneReach>(),
     onward = new Map<string, Uint8Array | LaneReach>(),
     fromFacility = new Map<number, Uint8Array>(),
     fromLane = new Map<number, Uint8Array>();
-  const memo = (map: Map<number, Uint8Array>, place: number, make: () => Uint8Array) => {
+  const memo = <T>(map: Map<number, T>, place: number, make: () => T) => {
     let result = map.get(place);
     if (!result) map.set(place, (result = make()));
     return result;
@@ -241,7 +248,9 @@ function derive(city: CompiledCity) {
      * stands. */
     served(from: number, to: number, fromHome = false) {
       if (gateway(city.places[from]!)) {
-        const reached = memo(departures, from, () => reachRouted(exitLanes(city.places[from]!)));
+        const reached = memo(departures, from, () =>
+          reachRoutedAcross(exitLanes(city.places[from]!)),
+        );
         return touches(city.places[to]!, 'connectorsIn', reached);
       }
       // TASK-351: when the public network splits inside the map (Zurich: Kloten and the airport
@@ -260,8 +269,9 @@ function derive(city: CompiledCity) {
           );
         return reaches(() => reachExits(city.places[from]!), `${from}`);
       }
-      const reached = memo(arrivals, to, () => reachRoutedBack(entryLanes(city.places[to]!)));
-      if (fromHome) return homeStands(from).every((stand) => stand.some((lane) => reached[lane]));
+      const reached = memo(arrivals, to, () => reachRoutedBackAcross(entryLanes(city.places[to]!)));
+      if (fromHome)
+        return homeStands(from).every((stand) => stand.some((lane) => has(reached, lane)));
       return touches(city.places[from]!, 'connectorsOut', reached);
     },
     /** TASK-351: whether a car leaving `facility` can reach the place or a facility it could
