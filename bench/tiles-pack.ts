@@ -220,6 +220,8 @@ function pack(options: {
         entries[k.key] = entry;
         tiles.push({ z: zoom, x: k.i, y: k.j, data: new Uint8Array(readFileSync(hit.file)) });
       }
+      // An optional layer (`LayerBuilder.optional`) is packed only where it was built.
+      if (!tiles.length && layerBuilders.find((b) => b.name === layer)?.optional) continue;
       if (missing) complete = false;
       if (!tiles.length && !missing) continue;
       const bytes = writeArchive(

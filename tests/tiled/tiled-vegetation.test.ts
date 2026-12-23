@@ -13,11 +13,17 @@ import { treeDetailM } from '../../src/render3d/vegetation';
 import { vegetationClearance } from '../../src/render/vegetation';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerTile, LayerViewContext } from '../../src/tiled/layers/types';
-import { builders } from '../../src/tiled/layers/vegetation/build';
+import {
+  builders,
+  lastCounts,
+  lastGroves,
+  lastTrees,
+} from '../../src/tiled/layers/vegetation/build';
 import { SEASON, ZONE } from '../../src/tiled/layers/vegetation/look';
 import { COVER_M } from '../../src/tiled/layers/vegetation/tufts';
 import { unpackTrees } from '../../src/tiled/layers/vegetation/pack';
-import { views } from '../../src/tiled/layers/vegetation/view';
+import { tileTrees, views } from '../../src/tiled/layers/vegetation/view';
+import type { Tree } from '../../src/render/vegetation';
 import { limit } from '../timeouts';
 
 // Tiled region, phase D (docs/decisions/2026-12-20-tiled-region.md): the vegetation layers on
@@ -147,6 +153,72 @@ describe('tiled region, phase D: vegetation', () => {
         expect(p[k + 2]).toBeLessThan(TILE_M);
       }
       expect(Object.keys(a.instances).some((k) => k.startsWith('shrub-'))).toBe(true);
+    },
+    limit(120_000),
+  );
+
+  it(
+    'vegetation-lite: the page places the trees the builder made; its records are the full layer trees',
+    () => {
+      const { i, j } = middle();
+      const full = built('vegetation', i, j)!;
+      const fullTrees = unpackTrees(full.instances.trees!, full.origin).trees;
+      const lite = built('vegetation-lite', i, j)!;
+      const made = lastTrees,
+        madeGroves = lastGroves,
+        covered = lastCounts.covered!,
+        records = lastCounts.trees!;
+      expect(lastCounts.forest).toBeGreaterThan(50);
+      // The builder's trees, as the page places them from the tile: the forests' to the bit.
+      const page = tileTrees(lite, 'trees', () => 0)!.trees;
+      expect(page).toHaveLength(made.length);
+      expect(page.slice(records)).toEqual(made.slice(records));
+      // The groves from their cells, as the builder grew them (in another order).
+      const order = (list: readonly Tree[]) =>
+        [...list].sort((a, b) => a.pos.x - b.pos.x || a.pos.y - b.pos.y);
+      const groves = tileTrees(lite, 'groves', () => 0)!.trees;
+      expect(madeGroves.length).toBeGreaterThan(20);
+      expect(order(groves)).toEqual(order(madeGroves));
+      expect(groves).toHaveLength(unpackTrees(full.instances.groves!, full.origin).trees.length);
+      // The records within the compact steps of the builder's, in the decimetre its hashes read.
+      page.slice(0, records).forEach((t, k) => {
+        const b = made[k]!;
+        expect(Math.abs(t.pos.x - b.pos.x)).toBeLessThan(0.02);
+        expect(Math.abs(t.pos.y - b.pos.y)).toBeLessThan(0.02);
+        expect(Math.round(t.pos.x * 10)).toBe(Math.round(b.pos.x * 10));
+        expect(Math.abs(t.heightM / b.heightM - 1)).toBeLessThan(0.01);
+        expect(Math.abs(t.crownM / b.crownM - 1)).toBeLessThan(0.013);
+        expect([t.source, t.leafType]).toEqual([b.source, b.leafType]);
+      });
+      // The full layer's trees are the records and those the covers placed; the forests stand
+      // in for these with about as many.
+      expect(records + covered).toBe(fullTrees.length);
+      expect(Math.abs(lastCounts.forest! - covered)).toBeLessThan(covered * 0.1 + 10);
+      // The shrubs and beds as the full layer's, their heights in centimetres over the terrain's
+      // (a flat place here).
+      const placed = Object.keys(full.instances).filter((k) => full.instances[k]!.y);
+      expect(placed.length).toBeGreaterThan(0);
+      for (const name of placed) {
+        const a = full.instances[name]!,
+          b = lite.instances[name]!;
+        expect([...b.q!.array]).toEqual([...a.q!.array]);
+        a.y!.array.forEach((y, k) =>
+          expect(Math.abs(b.g!.array[k]! / 100 - y)).toBeLessThan(0.0051),
+        );
+      }
+      // Built twice, the same.
+      const again = built('vegetation-lite', i, j)!;
+      for (const set of Object.keys(lite.instances))
+        for (const name of Object.keys(lite.instances[set]!))
+          expect([...again.instances[set]![name]!.array]).toEqual([
+            ...lite.instances[set]![name]!.array,
+          ]);
+      // Drawn: every tree once among the kit meshes.
+      const view = views.find((v) => v.name === 'vegetation-lite')!.create(viewContext());
+      const roots = view.objects(lite);
+      const kits = meshes([roots[0]!]).filter((m) => m.name.startsWith('tree-'));
+      expect(kits.reduce((n, m) => n + m.count, 0)).toBe(page.length);
+      view.dispose!();
     },
     limit(120_000),
   );

@@ -37,6 +37,90 @@ function inside(ring: readonly Vec2[], p: Vec2) {
 export const yardChance = (built: number) =>
   0.14 * smooth(0.02, 0.08, built) * (1 - smooth(0.4, 0.55, built));
 
+/** The groves' grid: cells this many metres a side from the world's origin, each with at most one
+ * tree. */
+export const GROVE_STEP = 6;
+
+/** A cell of the groves' grid (its corner, `gx`, `gy`): the spot its tree would stand on and its
+ * random numbers, by a hash of the cell, so a rebuild keeps them. */
+export function groveCell(gx: number, gy: number) {
+  let h = mix32((Math.imul(gx | 0, 0x9e3779b1) ^ Math.imul(gy | 0, 0x85ebca6b)) >>> 0);
+  const u = () => (h = mix32(h + 0x6d2b79f5)) / 4294967296;
+  const p = {
+    x: gx + (0.15 + 0.7 * u()) * GROVE_STEP,
+    y: gy + (0.15 + 0.7 * u()) * GROVE_STEP,
+  };
+  return { p, u };
+}
+
+/** A grove tree's kind: in a park or open green (big, with shrubs at its feet), on residential
+ * land, or a yard tree round houses outside any tagged area. */
+export type GroveKind = 'park' | 'urban' | 'yard';
+export const GROVE_KINDS: readonly GroveKind[] = ['park', 'urban', 'yard'];
+
+/**
+ * A grove tree at a cell's spot `p` (`groveCell`, its chance already drawn), `g` the groves'
+ * density there: its crown, then where `open` lets that crown stand its height and leaf, and a
+ * park tree's shrubs (one to three just outside its crown, more at a grove's thin edge than deep
+ * inside it, where the shade is), each where `clear` lets it stand. The draws in this order are
+ * the groves' (`groveTreesSteps`), so a page that knows a cell's kind and the answers to `open`
+ * and `clear` grows the same tree.
+ */
+export function growGrove(
+  kind: GroveKind,
+  p: Vec2,
+  g: number,
+  u: () => number,
+  open: (radius: number) => boolean,
+  clear: (q: Vec2, radius: number) => boolean,
+): { tree: Tree; shrubs: Tree[] } | null {
+  // Parks' trees grow big, deeper in the grove the bigger; urban ones stay garden-sized.
+  const crownM = kind === 'park' ? 5 + 4 * u() * (0.6 + 0.4 * g) : 4 + 3 * u();
+  if (!open(crownM / 2)) return null;
+  const tree: Tree = {
+    pos: p,
+    heightM:
+      kind === 'park'
+        ? 8 + 9 * u() * (0.6 + 0.4 * g)
+        : kind === 'urban'
+          ? 7 + 7 * u() * (0.6 + 0.4 * g)
+          : 7 + 5 * u(),
+    crownM,
+    leafType: u() < 0.15 ? 'needleleaved' : 'broadleaved',
+    source: 'park',
+  };
+  const shrubs: Tree[] = [];
+  if (kind === 'park') {
+    const count = Math.floor(u() * (1.5 + 2.5 * (1 - smooth(0.5, 0.75, g))));
+    for (let i = 0; i < count; i++) {
+      const a = u() * Math.PI * 2,
+        r = tree.crownM * 0.4 + 0.5 + 2 * u();
+      const crown = 1.4 + 1.8 * u();
+      const pos = { x: tree.pos.x + Math.cos(a) * r, y: tree.pos.y + Math.sin(a) * r };
+      if (!clear(pos, crown / 2)) continue;
+      shrubs.push({
+        pos,
+        heightM: 0.9 + 1.4 * u(),
+        crownM: crown,
+        leafType: u() < 0.12 ? 'needleleaved' : 'broadleaved',
+        source: 'park',
+      });
+    }
+  }
+  return { tree, shrubs };
+}
+
+/** Where a grove tree comes from (`groveTreesSteps`' `origins`): its cell's corner, its kind, and
+ * for a shrub at a tree's feet, which of its tree's draws it is (0 the tree itself) and which of
+ * the tree's shrubs found room (bits, by draw). */
+export interface GroveOrigin {
+  gx: number;
+  gy: number;
+  kind: GroveKind;
+  draw: number;
+  stood: number;
+}
+
 /** Trees for the groves within `radiusM` of `focus`, at most `budget`. `clear(p, r)` says where a
  * crown of radius r may stand (roads, paths, buildings, water, pitches, track beds); `built(x, y)`
  * the share built up around a point, which keeps groves out of dense residential land and puts
@@ -54,6 +138,8 @@ export function* groveTreesSteps(
   built: ((x: number, y: number) => number) | undefined,
   existing: readonly Tree[],
   budget = 6000,
+  /** When given, where each tree returned comes from (the tiled region's lighter trees). */
+  origins?: Map<Tree, GroveOrigin>,
 ): Steps<Tree[]> {
   const cell = 8;
   const taken = new Set<string>();
@@ -95,38 +181,33 @@ export function* groveTreesSteps(
 
   // Every candidate within the radius, then the `budget` nearest the focus.
   const found: { tree: Tree; d: number }[] = [];
-  /** Shrubs at a park tree's feet: one to three just outside its crown, more at a grove's thin
-   * edge (where the noise falls) than deep inside it, where the shade is. */
-  const understory = (tree: Tree, g: number, u: () => number, d: number) => {
-    const count = Math.floor(u() * (1.5 + 2.5 * (1 - smooth(0.5, 0.75, g))));
-    for (let i = 0; i < count; i++) {
-      const a = u() * Math.PI * 2,
-        r = tree.crownM * 0.4 + 0.5 + 2 * u();
-      const crownM = 1.4 + 1.8 * u();
-      const pos = { x: tree.pos.x + Math.cos(a) * r, y: tree.pos.y + Math.sin(a) * r };
-      if (!clear(pos, crownM / 2)) continue;
-      found.push({
-        tree: {
-          pos,
-          heightM: 0.9 + 1.4 * u(),
-          crownM,
-          leafType: u() < 0.12 ? 'needleleaved' : 'broadleaved',
-          source: 'park',
-        },
-        d: d + 0.01,
-      });
-    }
+  /** A grown tree and its shrubs (`growGrove`), found at `d` from the focus. */
+  const add = (
+    grown: { tree: Tree; shrubs: Tree[] },
+    d: number,
+    gx: number,
+    gy: number,
+    kind: GroveKind,
+    tried: number[],
+  ) => {
+    found.push({ tree: grown.tree, d });
+    for (const tree of grown.shrubs) found.push({ tree, d: d + 0.01 });
+    if (!origins) return;
+    const stood = tried.reduce((bits, ok, i) => bits | (ok << i), 0);
+    origins.set(grown.tree, { gx, gy, kind, draw: 0, stood });
+    let k = 0;
+    tried.forEach((ok, i) => {
+      if (ok) origins.set(grown.shrubs[k++]!, { gx, gy, kind, draw: i + 1, stood });
+    });
   };
-  const step = 6;
+  const step = GROVE_STEP;
   for (const { f, ring, minX, minY, maxX, maxY, share } of areas) {
     const holes = f.rings.slice(1);
     const urban = f.class === 'landuse';
     for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
       yield;
       for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
-        let h = mix32((Math.imul(gx | 0, 0x9e3779b1) ^ Math.imul(gy | 0, 0x85ebca6b)) >>> 0);
-        const u = () => (h = mix32(h + 0x6d2b79f5)) / 4294967296;
-        const p = { x: gx + (0.15 + 0.7 * u()) * step, y: gy + (0.15 + 0.7 * u()) * step };
+        const { p, u } = groveCell(gx, gy);
         const d = Math.hypot(p.x - focus.x, p.y - focus.y);
         if (d > radiusM) continue;
         // Groves where the noise is high, thinning at their edges, clearings where it is low;
@@ -141,21 +222,24 @@ export function* groveTreesSteps(
         if (!inside(ring, p) || holes.some((r) => inside(r, p))) continue;
         const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
         if (taken.has(key)) continue;
-        // Parks' trees grow big, deeper in the grove the bigger; urban ones stay garden-sized.
-        const crownM = urban ? 4 + 3 * u() : 5 + 4 * u() * (0.6 + 0.4 * g);
-        const open = clear(p, crownM / 2);
+        const kind = urban ? 'urban' : 'park';
+        const tried: number[] = [];
+        const grown = growGrove(
+          kind,
+          p,
+          g,
+          u,
+          (r) => clear(p, r),
+          (q, r) => {
+            const ok = clear(q, r);
+            tried.push(ok ? 1 : 0);
+            return ok;
+          },
+        );
         yield;
-        if (!open) continue;
+        if (!grown) continue;
         taken.add(key);
-        const tree: Tree = {
-          pos: p,
-          heightM: urban ? 7 + 7 * u() * (0.6 + 0.4 * g) : 8 + 9 * u() * (0.6 + 0.4 * g),
-          crownM,
-          leafType: u() < 0.15 ? 'needleleaved' : 'broadleaved',
-          source: 'park',
-        };
-        found.push({ tree, d });
-        if (!urban) understory(tree, g, u, d);
+        add(grown, d, gx, gy, kind, tried);
       }
     }
   }
@@ -185,27 +269,17 @@ export function* groveTreesSteps(
         gy < focus.y + radiusM;
         gy += step
       ) {
-        let h = mix32((Math.imul(gx | 0, 0x9e3779b1) ^ Math.imul(gy | 0, 0x85ebca6b)) >>> 0);
-        const u = () => (h = mix32(h + 0x6d2b79f5)) / 4294967296;
-        const p = { x: gx + (0.15 + 0.7 * u()) * step, y: gy + (0.15 + 0.7 * u()) * step };
+        const { p, u } = groveCell(gx, gy);
         const d = Math.hypot(p.x - focus.x, p.y - focus.y);
         if (d > radiusM || u() >= yardChance(built(p.x, p.y))) continue;
         if (index.search(p.x, p.y, p.x, p.y).some((i) => inside(tagged[i]!.rings[0]!, p))) continue;
         const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`;
         if (taken.has(key)) continue;
-        const crownM = 4 + 3 * u();
-        const open = clear(p, crownM / 2);
+        const grown = growGrove('yard', p, 0, u, (r) => clear(p, r), clear);
         yield;
-        if (!open) continue;
+        if (!grown) continue;
         taken.add(key);
-        const tree: Tree = {
-          pos: p,
-          heightM: 7 + 5 * u(),
-          crownM,
-          leafType: u() < 0.15 ? 'needleleaved' : 'broadleaved',
-          source: 'park',
-        };
-        found.push({ tree, d });
+        add(grown, d, gx, gy, 'yard', []);
       }
     }
   }

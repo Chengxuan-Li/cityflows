@@ -648,6 +648,59 @@ Frankfurt); the import's node pass looked each node up in a new array of all nod
 - Gateways (the import's places at the margin's cut) are not owned by any unit and leave the
   joined place but at its outer edge.
 
+### Lighter trees: `vegetation-lite` (2026-12-22, `claude/a2-trees-lite`)
+
+The `vegetation` layer was 3.09 GB over the 55 units (16 to 196 MB a pack), nearly all of it tree
+records of about 18 bytes each after gzip (169 million trees: Float32 positions and sizes hardly
+compress). `vegetation-lite` is an optional layer built alongside it (`LayerBuilder.optional`:
+built only when `--layers` names it, packed only where built) with the same plants:
+
+- Trees as compact records (`pack.ts` `packTreesLite`): x and z as Uint16 steps of 1.6 cm from
+  the tile's corner, each in the decimetre the app's kit and tone hashes read (no tree changes kit
+  or tone), height in centimetres (Uint16), crown as a byte on a 2.5% log scale, source and leaf
+  as before, and the ground as an Int8 over the `terrain-heights` sample the page already has
+  (decimetres to 6.4 m, then 40 cm steps to 31.6 m: over all 55 units no tree is more than 22 cm
+  off its ground, 23,000 of 169 million more than 10 cm). The ground cannot simply be dropped:
+  6.7% of the trees (80% of the street trees) stand on the ground graded for the roads, up to
+  10 m off the terrain grid. Over all 55 units this alone (`bench/vegetation-lite.ts` transcodes a
+  pack's archive) takes the layer from 3,089 MB to 1,154 MB.
+- Where an area's land cover placed the trees (woods, scrub, parks, orchards, vineyards: 93% of
+  the Feldberg unit's trees, 66% of central Frankfurt's), a tile carries a 2 m raster of its square
+  instead (`forest.ts`): each cell the area that grows there (two where scrub overlaps a wood),
+  cleared where the placement keeps plants off (roads, buildings, water, track beds, earlier
+  trees' spacing, a mean crown's radius in from the edge), the areas' covers and each one's share
+  of its cover's blue-noise pattern, set so that the tile has the app's count (within 2 to 3%).
+  `forestTrees` places them in the builder and the page alike (a test checks the page's trees
+  against the builder's to the bit, another that a wood is the same across tiles).
+- The model city's groves as the cells of their 6 m grid that hold them (`groveTrees`), grown by
+  the groves' own per-cell draws, now shared (render3d/groves.ts `groveCell`, `growGrove`).
+- The shrubs' and flower beds' heights as Int16 centimetres over the terrain's.
+
+| Unit | `vegetation` | compact records alone | `vegetation-lite` |
+|---|---|---|---|
+| Großer Feldberg, 11/1072/692 | 44.5 MB | 17.3 MB | 3.7 MB |
+| Central Frankfurt, 11/1073/693 | 27.5 MB | 11.6 MB | 5.3 MB |
+
+The first view at `&look` (50 Mbit/s, 40 ms, 60 s) took 6.0 MB of trees of 44.0 MB at the
+Feldberg (1.2 MB of 39.1 MB with these two units lite: 0.9 MB of it a neighbour unit's old layer)
+and 1.0 MB of 112.9 MB in Frankfurt (0.4 MB of 112.3 MB). Placing a tile's trees from it costs the
+page (node's V8, after the patterns are made once a session, about 8 ms each) 5.0 and 4.6 ms a tile
+on average (p95 7.7 and 9.2 ms, worst 13 and 21 ms), against 0.9 and 0.7 ms to unpack the old
+records; drawing them (`buildVegetation`, unchanged) takes 8 to 9 ms. It runs on the main thread
+as the old unpacking did (the traffic worker takes no tiles). The page's retained heap is the same
+(197 and 253 MB against 197 and 260 MB).
+
+The page reads `vegetation-lite` instead of `vegetation` tile by tile where a release has it
+(`LayerViewModule.replaces`); `&trees=full` reads the old layer. The `vegetation` layer and its
+builder are unchanged (rebuilt tiles are byte for byte the release's). The forests' trees are new
+positions and sizes from the app's rules, not its own trees: the woods look the same in density,
+mix and edges but no tree stands where it stood (the records do).
+
+To build it for a release, a unit at a time: `bench/tiles-build-layers.ts --project <unit> --place
+a2 --global --shards <z/x/y> --layers vegetation-lite --builder <the release's builder>` into the
+release's build cache, then `bench/tiles-pack.ts --pack-only` for the unit with the same
+`--builder` (the pack keeps `vegetation` too, for `&trees=full`) and `--release-only` once.
+
 ## Stage 4: the pilot's traffic
 
 - National county-to-county flows first, then zones and trips inside the pilot; trips to the rest

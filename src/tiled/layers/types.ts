@@ -61,6 +61,9 @@ export interface LayerBuildContext {
 export interface LayerBuilder {
   name: string;
   grid: LayerGrid;
+  /** Built only when asked for by name (bench/tiles-build-layers.ts `--layers`), and packed only
+   * where built: a layer that stands in for another while it is tried (`vegetation-lite`). */
+  optional?: boolean;
   /** Once a place, before its tiles (whole-place work to cut later). */
   prepare?(ctx: LayerBuildContext): void | Promise<void>;
   /** Large regions, Stage 1 (optional): before the tiles of another area than the last (on the
@@ -143,6 +146,9 @@ export interface LayerView {
 export interface LayerViewModule {
   name: string;
   grid: LayerGrid;
+  /** A layer this one draws instead: where the tiles have both, the other is not read (`&trees=full`
+   * reads the other and not this one: view3d.ts). */
+  replaces?: string;
   create(ctx: LayerViewContext): LayerView;
 }
 

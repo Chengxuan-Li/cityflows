@@ -10,6 +10,7 @@ import {
   type Object3D,
 } from 'three';
 import type { Vec2 } from '../../../geo/vec2';
+import type { Tree } from '../../../render/vegetation';
 import { looks } from '../../../render3d/style-looks';
 import { crownTwins, type CrownTwins } from '../../../render3d/crowns';
 import { CROP_FADE_M, cropPlantsSteps, type Crops } from '../../../render3d/crops';
@@ -20,7 +21,8 @@ import { buildVegetation } from '../../../render3d/vegetation';
 import type { ContextFeature } from '../../../schema';
 import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { CROP_REACH, SEASON, SHRUB_SHAPES, treeLook } from './look';
-import { countOf, placedMesh, unpackTrees, type Packed } from './pack';
+import { forestTrees, groveTrees, type Forest } from './forest';
+import { countOf, groundOver, placedMesh, unpackTrees, unpackTreesLite } from './pack';
 import {
   COVER_M,
   COVER_MOVE_M,
@@ -90,8 +92,58 @@ interface Trees {
   details: InstancedMesh[];
 }
 
-function buildTrees(tile: LayerTile, set: Packed, style: Style, groves: boolean): Trees {
-  const { trees, groundAt } = unpackTrees(set, tile.origin);
+/** The trees of a tile's set and the ground under each: as stored (layer `vegetation`), or from
+ * compact records on the view's ground and for `trees` with its forests' (layer
+ * `vegetation-lite`: forest.ts). */
+export function tileTrees(
+  tile: LayerTile,
+  name: 'trees' | 'groves',
+  terrainAt: (x: number, z: number) => number,
+): { trees: Tree[]; groundAt: (p: Vec2) => number } | null {
+  const set = tile.instances[name];
+  if (set?.p) return countOf(set) ? unpackTrees(set, tile.origin) : null;
+  const cellsOf = tile.instances['grove-cells'];
+  if (name === 'groves' && cellsOf) {
+    const grown = groveTrees(cellsOf.c!.array, cellsOf.f!.array, tile.origin);
+    const g = tile.instances['grove-ground']!.g!.array;
+    if (g.length !== grown.length)
+      throw new Error(
+        `vegetation-lite ${tile.key}: ${grown.length} grove trees, ${g.length} grounds`,
+      );
+    const at = new Map<object, number>();
+    grown.forEach((t, i) => at.set(t.pos, terrainAt(t.pos.x, t.pos.y) + groundOver(g[i]!)));
+    return grown.length ? { trees: grown, groundAt: (q) => at.get(q) ?? 0 } : null;
+  }
+  const records = set && unpackTreesLite(set, tile.origin, terrainAt);
+  const trees = records?.trees ?? [];
+  const ground = records?.ground ?? new Map<object, number>();
+  const extra = (tile.extra as { forest?: Omit<Forest, 'cells'> } | undefined)?.forest;
+  const cells = tile.instances.forest?.cells?.array;
+  if (name === 'trees' && extra && cells) {
+    const grown = forestTrees(
+      { ...extra, cells: cells as Forest['cells'] },
+      tile.origin,
+      tile.tileM ?? 500,
+    ).trees;
+    const g = tile.instances['forest-ground']!.g!.array;
+    if (g.length !== grown.length)
+      throw new Error(
+        `vegetation-lite ${tile.key}: ${grown.length} forest trees, ${g.length} grounds`,
+      );
+    grown.forEach((t, i) => {
+      trees.push(t);
+      ground.set(t.pos, terrainAt(t.pos.x, t.pos.y) + groundOver(g[i]!));
+    });
+  }
+  return trees.length ? { trees, groundAt: (q) => ground.get(q) ?? 0 } : null;
+}
+
+function buildTrees(
+  tile: LayerTile,
+  { trees, groundAt }: { trees: Tree[]; groundAt: (p: Vec2) => number },
+  style: Style,
+  groves: boolean,
+): Trees {
   const look = treeLook(style === 'standard' ? 'standard' : 'model');
   const vegetation = buildVegetation(trees, groundAt, look);
   if (groves) vegetation.group.name = 'groves';
@@ -133,6 +185,7 @@ function vegetationView(ctx: LayerViewContext): LayerView {
   // greenery.ts: one plain material for its shrubs and beds (the styles draw them as `other`).
   const greenery = new MeshLambertMaterial({ color: 0xffffff });
   let style = ctx.look.style;
+  const terrainAt = (x: number, z: number) => ctx.ground.at(x, z);
   return {
     objects(tile) {
       const roots: Object3D[] = [];
@@ -141,8 +194,8 @@ function vegetationView(ctx: LayerViewContext): LayerView {
         ['trees', false],
         ['groves', true],
       ] as const) {
-        const set = tile.instances[name];
-        if (!set || !countOf(set)) continue;
+        const set = tileTrees(tile, name, terrainAt);
+        if (!set) continue;
         const t = buildTrees(tile, set, ctx.look.style, groves);
         made.push(t);
         live.add(t);
@@ -154,7 +207,7 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       for (const name of [...SHRUB_SHAPES.map((s) => `shrub-${s}`), 'beds']) {
         const set = tile.instances[name];
         if (!set || !countOf(set)) continue;
-        const mesh = placedMesh(set, prototype(name), greenery, tile.origin);
+        const mesh = placedMesh(set, prototype(name), greenery, tile.origin, terrainAt);
         mesh.castShadow = mesh.receiveShadow = true;
         plants.add(mesh);
       }
@@ -404,5 +457,7 @@ function coverView(ctx: LayerViewContext): LayerView {
 /** Tiled region, phase D: the vegetation layers' views (the tiled 3D view draws them). */
 export const views: LayerViewModule[] = [
   { name: 'vegetation', grid: 'near', create: vegetationView },
+  // The same plants, lighter: compact trees and forests (pack.ts, forest.ts).
+  { name: 'vegetation-lite', grid: 'near', create: vegetationView, replaces: 'vegetation' },
   { name: 'ground-cover', grid: 'near', create: coverView },
 ];

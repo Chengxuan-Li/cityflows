@@ -605,8 +605,15 @@ export function createView3d(
     view: LayerView;
     manifest: LayerManifest | null;
     squares: TileSquare[];
+    /** Its squares to read: less those its stand-in has (`LayerViewModule.replaces`; a release
+     * may have the stand-in in some packs only), none for a stand-in with `&trees=full`. */
+    read: TileSquare[];
   }
   const layers = new Map<string, LayerState>();
+  /** `&trees=full`: the layers as built before their stand-ins (`LayerViewModule.replaces`). */
+  const fullLayers = new URLSearchParams(window.location.search).get('trees') === 'full';
+  /** Each replaced layer's stand-in. */
+  const replacedBy = new Map<string, LayerState>();
   for (const module of layerViews) {
     const state: LayerState = {
       module,
@@ -621,8 +628,10 @@ export function createView3d(
       }),
       manifest: null,
       squares: [],
+      read: [],
     };
     layers.set(module.name, state);
+    if (module.replaces) replacedBy.set(module.replaces, state);
     void sourceReady
       .then((s) => s.json<LayerManifest>(`layers/${module.name}/manifest.json`))
       .then((m) => {
@@ -651,6 +660,18 @@ export function createView3d(
           prefix + key,
           new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
         );
+    // What it reads, and what the layer it stands in for reads.
+    const replaced = state.module.replaces && layers.get(state.module.replaces);
+    for (const other of replaced ? [state, replaced] : [state]) {
+      const instead = fullLayers ? null : replacedBy.get(other.module.name)?.manifest;
+      const at = `L:${other.module.name}:`.length;
+      other.read =
+        other.module.replaces && fullLayers
+          ? []
+          : instead
+            ? other.squares.filter((s) => !(s.key.slice(at) in instead.tiles))
+            : other.squares;
+    }
   }
 
   /** A layer tile's square on the ground. */
@@ -1086,7 +1107,7 @@ export function createView3d(
       if (m.grid === 'near') {
         if (distance <= NEAR_DISTANCE_M)
           for (const key of tilesByPriority(
-            state.squares,
+            state.read,
             target,
             name === 'ground-near'
               ? Math.min(GROUND_NEAR_M, nearRadius(distance))

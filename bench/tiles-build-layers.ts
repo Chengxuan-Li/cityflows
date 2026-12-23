@@ -128,7 +128,9 @@ async function main() {
   if (names)
     for (const n of names)
       if (!layerBuilders.some((b) => b.name === n)) throw new Error(`No layer ${n}`);
-  const chosen = names ? builders.filter((b) => names.includes(b.name)) : builders;
+  const chosen = names
+    ? builders.filter((b) => names.includes(b.name))
+    : builders.filter((b) => !layerBuilders.find((l) => l.name === b.name)!.optional);
   if (!chosen.length) throw new Error('No layers to build');
   const asked = Number(option('workers') ?? 0);
   const batch = Number(option('batch') ?? 2);
