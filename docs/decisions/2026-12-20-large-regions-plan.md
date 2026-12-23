@@ -981,6 +981,47 @@ encode about half a minute, assign about 19 min (routing 17 min on 8 workers, th
 size: it bisects by max flow, and a corridor unit no road joins to a cell searches all nodes),
 the open and the compile's finish; and the core runs, a simulation in step order.
 
+**The cells' layout made linear** (2026-12-23, `claude/a2-cells-par`). `partitionCells` on the
+same quarter of A2, profiled on its compiled state alone (`bench/cells-time.ts`, which times the
+partition, `cellLayout` and `roadNet` and hashes each): 6 of its 9.6 s were the minimum cuts, and
+it grew as the place to the power 1.4 (2.8, 5.0 and 10.4 s on boxes of 96k, 149k and 245k
+lanes). Each bisection ran Dinic's method four times on the whole set, the sources and sinks (the
+outer 70 % of the set's lane-km) joined to the super source and sink by infinite arcs, so every
+phase's search crossed them; and the phases grew with the set's width. Now:
+
+- The flow runs on the band between them only, each band unit joined to the source by the sum of
+  its edges to sources and to the sink likewise (no minimum cut separates a source from the super
+  source, so both extreme minimum cuts are unchanged); a phase's search stops at the sink's level,
+  and a path goes on from its first filled arc. The capacities are whole numbers, so the cut's
+  value is exact whatever the order of the augmentations, and both extreme cuts are the same for
+  every maximum flow.
+- The order along each direction is worked out once for every unit (by projection, then index);
+  a set's order is a sort of whole numbers instead of a sort with a comparison function.
+- A bisection's scratch is allocated once for the whole partition, not per call (with the
+  compiled state loaded, 14 GB of heap, the old partition took 14.5 s against 9.6 s without it).
+- A corridor node no road joins to a cell takes its nearest ordinary node from a grid (the same
+  node: the nearest by `Math.hypot`, the first in node order on a tie) instead of a scan of every
+  node. On the places measured here it is rare (1 node on the quarter, 38 on a box of it that cuts
+  motorways, none on two single units); on A2, whose edge is long and rural, it was not measured.
+
+The result is the same: the partition's levels, corridor and units and the layout hash alike before
+and after on the quarter, on three boxes of it and on two single units (z10-538-345,
+z11-1073-693), and a unit test checks the new cut against the old Dinic on random graphs. The
+quarter's traffic pack (`region-traffic.ts --state-cache`, one pass) is the same with the old and
+the new partition, all 1,081 files (the manifest but for its timings); its "cells" lap (the
+layout and `roadNet`, with the collector's first full pass over the loaded state in it) went from
+18.3 to 10.1 s. The
+partition on the quarter: 9.4 to 10.4 s to 2.8 s (slim state), 14.5 to 3.8 s (old and new in one
+process on the full state); boxes of 96k, 149k and 245k lanes 1.1, 1.6 and 2.8 s, now linear;
+z10-538-345 (21k lanes) 0.45 to 0.18 s and z11-1073-693 (59k lanes) 2.1 to 0.65 s (`cellLayout`,
+warm). Of the 2.8 s, the cuts take 1.2 s, the bisection's own work 0.5 s, the rest is building the
+unit graph and the roundabout rings. `roadNet` is 1.4 s and linear. For A2 (3.6 times the lanes)
+about 10 s for the partition and 5 s for `roadNet`, the "cells" lap about 15 to 20 s instead of
+286 s; the old code's growth alone predicted about 60 s for the partition, so the rest of A2's
+286 s was probably the collector on its 43 GB heap or the straight-line scans, which are both gone.
+Not parallelised: at that size it is under 1 % of the traffic build, and a pool would need the unit
+graph sent to workers for a saving of seconds.
+
 ## Stage 5: proving the combine rule
 
 1. Rebuild the west shards alone; their tiles must match the full build byte for byte.
