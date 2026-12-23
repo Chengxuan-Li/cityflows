@@ -53,7 +53,7 @@ describe('ground-raster', () => {
     material.onBeforeCompile(shader, undefined as never);
     rasterShader(shader);
     expect(shader.vertexShader).not.toContain('attribute float surfaceIndex');
-    expect(shader.vertexShader).toContain('cfrHeight(cfrNode) - 0.025');
+    expect(shader.vertexShader).toContain('cfrH - 0.025');
     expect(shader.fragmentShader).toContain('float vSurfaceIndex = 0.0');
     expect(shader.fragmentShader).toContain('vec2 grainUv = vGroundXZ / 2.56');
   });

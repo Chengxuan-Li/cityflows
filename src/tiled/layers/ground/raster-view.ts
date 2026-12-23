@@ -110,6 +110,7 @@ export function rasterShader(shader: WebGLProgramParametersWithUniforms) {
     `uniform highp sampler2D cfrHeights;
 uniform vec4 cfrBlock;
 uniform vec4 cfrPixels;
+uniform float cfrN;
 varying vec2 vGroundXZ;
 varying vec2 vRasterPx;
 varying float vRasterUp;
@@ -123,7 +124,9 @@ float cfrHeight(ivec2 p) {
     '#include <beginnormal_vertex>',
     `ivec2 cfrNode = ivec2(position.xz + 0.5);
 ivec2 cfrLast = ivec2(cfrBlock.yz) - 1;
-ivec2 cfrLo = max(cfrNode - 1, ivec2(0)), cfrHi = min(cfrNode + 1, cfrLast);
+// The slope over the grid's step drawn (\`LOD_M\`): a coarse grid's normals as smooth as its cells.
+int cfrStep = max(int(cfrBlock.w), 1);
+ivec2 cfrLo = max(cfrNode - cfrStep, ivec2(0)), cfrHi = min(cfrNode + cfrStep, cfrLast);
 float cfrDx = (cfrHeight(ivec2(cfrHi.x, cfrNode.y)) - cfrHeight(ivec2(cfrLo.x, cfrNode.y))) / (cfrBlock.x * float(cfrHi.x - cfrLo.x));
 float cfrDz = (cfrHeight(ivec2(cfrNode.x, cfrHi.y)) - cfrHeight(ivec2(cfrNode.x, cfrLo.y))) / (cfrBlock.x * float(cfrHi.y - cfrLo.y));
 vec3 objectNormal = normalize(vec3(-cfrDx, 1.0, -cfrDz));
@@ -136,7 +139,22 @@ vec3 objectTangent = vec3(1.0, 0.0, 0.0);
     shader.vertexShader,
     VERTEX_SURFACES,
     `#include <begin_vertex>
-transformed = vec3(position.x * cfrBlock.x, cfrHeight(cfrNode) - 0.025, position.z * cfrBlock.x);
+// Kept to the tile's square (its nodes reach a cell or two past it, under its neighbours): a node
+// past it moves onto its edge, at the height of the grid's triangle there (terrain.ts
+// \`surfaceAt\`), so two tiles meet on the same line without a fragment thrown away.
+vec2 cfrXZ = clamp(position.xz * cfrBlock.x, -cfrPixels.xy, cfrN / cfrPixels.z - cfrPixels.xy);
+vec2 cfrG = cfrXZ / cfrBlock.x;
+ivec2 cfrC0 = clamp(ivec2(floor(cfrG)), ivec2(0), cfrLast - 1);
+vec2 cfrF = cfrG - vec2(cfrC0);
+float cfrH;
+if (cfrF.x + cfrF.y <= 1.0) {
+  float h0 = cfrHeight(cfrC0);
+  cfrH = h0 + (cfrHeight(cfrC0 + ivec2(1, 0)) - h0) * cfrF.x + (cfrHeight(cfrC0 + ivec2(0, 1)) - h0) * cfrF.y;
+} else {
+  float h1 = cfrHeight(cfrC0 + 1);
+  cfrH = h1 + (cfrHeight(cfrC0 + ivec2(0, 1)) - h1) * (1.0 - cfrF.x) + (cfrHeight(cfrC0 + ivec2(1, 0)) - h1) * (1.0 - cfrF.y);
+}
+transformed = vec3(cfrXZ.x, cfrH - 0.025, cfrXZ.y);
 vRasterPx = (transformed.xz + cfrPixels.xy) * cfrPixels.z;
 `,
   );
@@ -165,28 +183,33 @@ vec3 cfrColour(uint c, float bank) {
   shader.fragmentShader = swap(
     shader.fragmentShader,
     FRAGMENT_GROUND,
-    `// The tile's own square (its nodes reach a cell or two past it, under its neighbours).
-if (any(lessThan(vRasterPx, vec2(0.0))) || any(greaterThanEqual(vRasterPx, vec2(cfrN)))) discard;
-float cfrFw = length(fwidth(vRasterPx));
+    `float cfrFw = length(fwidth(vRasterPx));
 vec2 cfrQ = vRasterPx - 0.5;
 ivec2 cfrI = ivec2(floor(cfrQ));
 vec2 cfrF = cfrQ - floor(cfrQ);
 uint cfrC[4] = uint[4](cfrClassAt(cfrI), cfrClassAt(cfrI + ivec2(1, 0)), cfrClassAt(cfrI + ivec2(0, 1)), cfrClassAt(cfrI + ivec2(1, 1)));
 float cfrW[4] = float[4]((1.0 - cfrF.x) * (1.0 - cfrF.y), cfrF.x * (1.0 - cfrF.y), (1.0 - cfrF.x) * cfrF.y, cfrF.x * cfrF.y);
+// Mostly the four pixels are one class: nothing to weigh or blend.
+bool cfrSame = cfrC[0] == cfrC[1] && cfrC[0] == cfrC[2] && cfrC[0] == cfrC[3];
+#ifdef CFR_HOLES
+// A tile with holes (water, the rail's cuttings, past the place's ground) drops them.
 float cfrHole = 0.0;
 for (int k = 0; k < 4; k++) cfrHole += cfrC[k] == 0u ? cfrW[k] : 0.0;
 if (cfrHole > 0.5) discard;
+#endif
 // The class with the largest share of the four pixels round the point (their bilinear weights,
 // summed by class): an edge runs smooth between the pixels' middles, not along their stepped
 // outline. Close up, where both sides have some raggedness (raster.ts \`RAGGED_M\`: the land
 // cover's soft edges), the class a little off the point by a noise, as the soft bands are ragged.
-uint cfrClass = 0u;
-float cfrBest = -1.0;
-for (int k = 0; k < 4; k++) {
-  if (cfrC[k] == 0u) continue;
-  float w = 0.0;
-  for (int m = 0; m < 4; m++) w += cfrC[m] == cfrC[k] ? cfrW[m] : 0.0;
-  if (w > cfrBest) { cfrBest = w; cfrClass = cfrC[k]; }
+uint cfrClass = cfrC[0];
+if (!cfrSame) {
+  float cfrBest = -1.0;
+  for (int k = 0; k < 4; k++) {
+    if (cfrC[k] == 0u) continue;
+    float w = 0.0;
+    for (int m = 0; m < 4; m++) w += cfrC[m] == cfrC[k] ? cfrW[m] : 0.0;
+    if (w > cfrBest) { cfrBest = w; cfrClass = cfrC[k]; }
+  }
 }
 float cfrNear = 1.0 - smoothstep(0.4, 1.2, cfrFw);
 float cfrSoft = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z * cfrPixels.z * cfrNear;
@@ -202,7 +225,7 @@ vCoverAxis = cfrT1.x;
 float cfrBank = smoothstep(0.0, 1.0, clamp((${slopeFrom.toFixed(6)} - vRasterUp) / ${(slopeFrom - slopeWood).toFixed(6)}, 0.0, 1.0));
 vec3 cfrColor = cfrColour(cfrClass, cfrBank);
 // Further off, the four pixels' colours blended (the holes' left out).
-if (cfrFw > 0.4) {
+if (!cfrSame && cfrFw > 0.4) {
   vec3 sum = vec3(0.0);
   float w = 0.0;
   for (int k = 0; k < 4; k++) if (cfrC[k] != 0u) { sum += cfrW[k] * cfrColour(cfrC[k], cfrBank); w += cfrW[k]; }
@@ -268,7 +291,8 @@ function tileUniforms(extra: RasterExtra, tile: LayerTile, green: Color) {
   return {
     uniforms: {
       cfrHeights: { value: heightsTexture },
-      cfrBlock: { value: [heights.cellM, heights.cols, heights.rows, 0] },
+      // The cell, the block's size in nodes, and the grid's step drawn (`LOD_M`).
+      cfrBlock: { value: [heights.cellM, heights.cols, heights.rows, 1] },
       // From the block's first node to the square's corner, and pixels a metre.
       cfrPixels: {
         value: [heights.originM.x - square.x, heights.originM.y - square.z, n / size, 0],
@@ -294,7 +318,15 @@ function rasterView(): LayerViewModule {
       /** The tiles' groups in the scene, with their squares and height ranges. */
       const live = new Map<
         Group,
-        { minX: number; minZ: number; maxX: number; maxZ: number; low: number; high: number }
+        {
+          minX: number;
+          minZ: number;
+          maxX: number;
+          maxZ: number;
+          low: number;
+          high: number;
+          block: number[];
+        }
       >();
       const objects = (tile: LayerTile): Object3D[] => {
         const out: Object3D[] = [];
@@ -317,7 +349,10 @@ function rasterView(): LayerViewModule {
           Object.assign(shader.uniforms, uniforms);
           rasterShader(shader);
         };
-        material.customProgramCacheKey = () => GROUND_RASTER;
+        // A tile with no hole draws without `discard`, which would cost it the early depth test.
+        const holes = tile.instances.classes!.c!.array.indexOf(0) >= 0;
+        if (holes) material.defines = { ...material.defines, CFR_HOLES: '' };
+        material.customProgramCacheKey = () => `${GROUND_RASTER}${holes ? '-holes' : ''}`;
         // One mesh a step, the one for the camera's distance shown (`frame`).
         const group = new Group();
         group.name = 'ground-raster';
@@ -352,7 +387,7 @@ function rasterView(): LayerViewModule {
           low,
           high,
         };
-        live.set(group, tileBox);
+        live.set(group, { ...tileBox, block: uniforms.cfrBlock.value });
         // The host disposes the tile's geometries (not the shared shapes); its textures and
         // material go when it leaves the scene.
         group.addEventListener('removed', () => {
@@ -375,6 +410,7 @@ function rasterView(): LayerViewModule {
             );
             const level = LOD_M.filter((m) => dm >= m).length;
             group.children.forEach((mesh, k) => (mesh.visible = k === level));
+            b.block[3] = STEPS[level]!;
           }
         },
         dispose() {
