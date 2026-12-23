@@ -660,7 +660,9 @@ export function createView3d(
           prefix + key,
           new Box3(new Vector3(...entry.box.min), new Vector3(...entry.box.max)),
         );
-    for (const other of layers.values()) {
+    // What it reads, and what the layer it stands in for reads.
+    const replaced = state.module.replaces && layers.get(state.module.replaces);
+    for (const other of replaced ? [state, replaced] : [state]) {
       const instead = fullLayers ? null : replacedBy.get(other.module.name)?.manifest;
       const at = `L:${other.module.name}:`.length;
       other.read =
