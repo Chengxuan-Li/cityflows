@@ -54,8 +54,13 @@ await page.addInitScript(() => {
       try {
         callback(now);
       } finally {
-        probe.cpu.push(performance.now() - t0);
-        probe.stamps.push(now);
+        // The callbacks of one frame (the page's, `--orbit`'s) share its time.
+        const ms = performance.now() - t0;
+        if (probe.stamps.at(-1) === now) probe.cpu[probe.cpu.length - 1] += ms;
+        else {
+          probe.cpu.push(ms);
+          probe.stamps.push(now);
+        }
       }
     });
 });
@@ -78,11 +83,11 @@ if (pose) {
 // `--orbit <deg/s>`: the camera turns about its target while measuring (the frame of a moving view).
 if (orbit)
   await page.evaluate((rate) => {
-    let last = performance.now();
+    // The view once (the page's stats are not a frame's work), then turned from it.
+    const { centre, zoom, pitch, bearing } = window.cityflowsTiled.stats().view3d.camera;
+    const t0 = performance.now();
     const turn = (now) => {
-      const { centre, zoom, pitch, bearing } = window.cityflowsTiled.stats().view3d.camera;
-      window.cityflowsTiled.setView3D(centre, zoom, pitch, bearing + (rate * (now - last)) / 1000);
-      last = now;
+      window.cityflowsTiled.setView3D(centre, zoom, pitch, bearing + (rate * (now - t0)) / 1000);
       requestAnimationFrame(turn);
     };
     requestAnimationFrame(turn);
@@ -96,7 +101,7 @@ await page.evaluate(() => {
   const r = t.renderer;
   const gl = r.getContext();
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2');
-  const g = (window.__gpu = { frame: 0, results: [], look: [], post: 0 });
+  const g = (window.__gpu = { frame: 0, results: [], look: [], drawn: [], post: 0 });
   let current = null;
   const open = [];
   const stack = [];
@@ -158,6 +163,8 @@ await page.evaluate(() => {
     } finally {
       begin(null);
       g.look.push(performance.now() - t0);
+      // The frame's draws and triangles (the style pass sums its renders).
+      g.drawn.push([r.info.render.calls, r.info.render.triangles]);
       poll();
     }
   };
@@ -167,7 +174,7 @@ const measure = async (name) => {
   await page.evaluate(() => {
     const p = window.__frameProbe;
     p.cpu.length = p.stamps.length = 0;
-    window.__gpu.results.length = window.__gpu.look.length = 0;
+    window.__gpu.results.length = window.__gpu.look.length = window.__gpu.drawn.length = 0;
     window.__gpu.from = window.__gpu.frame + 1;
     window.cityflowsTiled.resetFrameTimes();
   });
@@ -206,8 +213,10 @@ const measure = async (name) => {
       lookCpuMs: +med(g.look).toFixed(1),
       gpuMs: +med(totals).toFixed(1),
       gpu,
-      triangles: v.triangles,
-      calls: v.calls,
+      // A frame's at most (one with the shadow map drawn) and median.
+      triangles: Math.max(...g.drawn.map((d) => d[1])),
+      calls: Math.max(...g.drawn.map((d) => d[0])),
+      callsMedian: med(g.drawn.map((d) => d[0])),
       geometryMB: v.geometryMB,
       near: v.near.shown,
       far: v.far.shown,
@@ -217,14 +226,18 @@ const measure = async (name) => {
   return out;
 };
 
-// The parts of the frame to turn off in turn.
-const hideScript = (test) => `(() => {
+// The parts of the frame to turn off in turn: taken out of the scene and put back (the page sets
+// its tiles' visibility and layers itself). `test` picks a tile's roots, `each` their descendants.
+const hideScript = (test, each = '(c, o) => c === o') => `(() => {
   const t = window.cityflowsTiled3d;
-  const saved = (window.__hidden = new Map());
-  const hide = (o) => o.traverse((c) => { saved.set(c, c.layers.mask); c.layers.mask = 0; });
-  for (const tile of t.tiles().values()) for (const o of tile.meshes) if ((${test})(tile, o)) hide(o);
+  const saved = (window.__hidden = []);
+  const picked = [];
+  for (const tile of t.tiles().values())
+    for (const o of tile.meshes)
+      if ((${test})(tile, o)) o.traverse((c) => (${each})(c, o) && picked.push(c));
+  for (const c of picked) if (c.parent) { saved.push([c, c.parent]); c.removeFromParent(); }
 })()`;
-const showScript = `(() => { for (const [o, m] of window.__hidden) o.layers.mask = m; })()`;
+const showScript = `(() => { for (const [o, parent] of window.__hidden) parent.add(o); })()`;
 const parts = [
   {
     name: 'no shadow map redraw',
@@ -273,8 +286,10 @@ const parts = [
       'labels',
     ].map((l) => [`layer ${l}`, `(t) => t.layer === '${l}'`]),
     ['all near', '(t) => !t.layer && !t.far'],
+    ['instanced in layers', '(t) => !!t.layer', '(c) => !!c.isInstancedMesh'],
+    ['plain meshes in layers', '(t) => !!t.layer', '(c) => !!c.isMesh && !c.isInstancedMesh'],
     ['all layers', '(t) => !!t.layer'],
-  ].map(([name, test]) => ({ name, on: hideScript(test), off: showScript })),
+  ].map(([name, test, each]) => ({ name, on: hideScript(test, each), off: showScript })),
 ].filter((p) => !only || only.includes(p.name));
 
 const base = await measure('frame');
