@@ -118,6 +118,8 @@ export function placeCars(
   record: Int32Array,
   heightOf?: (road: number, share: number) => number,
   groundOf?: (x: number, z: number) => number,
+  /** Whether a car at (x, z) may show (the view's frustum): the others are left out. */
+  shows?: (x: number, z: number) => boolean,
 ) {
   const point = { x: 0, y: 0, heading: 0 };
   let n = 0;
@@ -129,6 +131,7 @@ export function placeCars(
     const line = roadLine.get(road)!;
     const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
     pointOnLine(tile.offsets, tile.xy, tile.cum, line, records.along[i]! * total, point);
+    if (shows && !shows(point.x, point.y)) continue;
     const y =
       liftM +
       (heightOf ? heightOf(road, records.along[i]!) : 0) +

@@ -183,6 +183,14 @@ export function createLook(
     untag(object: Object3D) {
       roots.delete(object);
     },
+    /** The part `object` draws as: its nearest tagged ancestor's (or its own). */
+    roleOf(object: Object3D): StyleRole | undefined {
+      for (let o: Object3D | null = object; o; o = o.parent) {
+        const role = roots.get(o);
+        if (role) return role;
+      }
+      return undefined;
+    },
     /** Compiles `objects`' programs in the drawn style before they join (scene.ts: `prepare`, so
      * the first frame that draws them does not wait on them). Tag them first. */
     prepare(objects: readonly Object3D[]): Promise<unknown> {

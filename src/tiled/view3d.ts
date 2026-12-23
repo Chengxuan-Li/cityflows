@@ -14,11 +14,13 @@ import {
   Matrix4,
   Mesh,
   MeshBasicMaterial,
+  MeshDepthMaterial,
   MeshLambertMaterial,
   Object3D,
   PerspectiveCamera,
   Scene,
   Sphere,
+  Vector2,
   Vector3,
   Vector4,
   WebGLRenderer,
@@ -65,6 +67,7 @@ import {
   type TileSquare,
 } from './stream3d';
 import { createCoarseView, type CoarseView } from './coarse-view';
+import { createInstancePools, poolable, type PoolMember } from './instance-pool';
 import { GROUND_RASTER, groundMode } from './layers/ground/raster-format';
 import { layerClass, priorityOf } from './release';
 import type { TileSource } from './release';
@@ -156,6 +159,22 @@ const UPLOAD_BYTES = 6e6;
 /** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
  * by priority). */
 const IN_FLIGHT = 16;
+/** The tiles wanted are worked out again (`want`, some 3 ms at Frankfurt's centre) at most this
+ * often while the camera moves, and while it stands this often (tiles join and leave, a release's
+ * manifests fill in), ms. */
+const WANT_MOVING_MS = 100;
+const WANT_STILL_MS = 250;
+/** While the camera stands and no tile joins or leaves, only the cars move: the sun's shadow map
+ * is drawn again every n frames, n a frame for each this many metres from the camera to its
+ * target, at most `SHADOW_EVERY_MAX` (from 1.8 km a car's shadow lags it by a pixel or so, where
+ * the map's texels are 1.6 m), every frame below the first step. */
+const SHADOW_STEP_M = 600;
+const SHADOW_EVERY_MAX = 4;
+/** An instanced mesh of a tile (street furniture, roof props, shrubs, the rail's fittings) is not
+ * drawn, nor its shadow, where even its nearest piece would be less than this many pixels across
+ * (its shape's bounding sphere at its largest scale, from the nearest point of the mesh's bounds):
+ * some 150 of central Frankfurt's 1,200 draws from its first view. */
+const SUBPIXEL_PX = 1;
 /** Out of the camera's view a tile is fetched only this near its target (turning about it finds
  * them in), metres: near tiles and layers, and the far and ground-grid ones. */
 const OUT_OF_VIEW_NEAR_M = 600;
@@ -173,6 +192,8 @@ const ACTIVATED = 0xc2185b;
 const CAR = [4.5, 1.5, 1.8] as const;
 const PUPPET = [5, 1.8, 2.1] as const;
 const LIFT_M = 0.12;
+/** A car this far out of the view is still placed (its shadow may fall in it), metres. */
+const CAR_MARGIN_M = 50;
 /** The overlays' height above the ground. */
 const OVERLAY_M = 0.6;
 /** Following the demo camera: the owner's camera eases there with this time constant, ms. */
@@ -497,6 +518,109 @@ export function createView3d(
       };
       look.prepare([stand]).then(swap, swap);
     }
+  }
+  /**
+   * The shadow map's depth material for instanced casters, with and without instance colours.
+   * three's shadow pass draws every caster without its own with one shared depth material, whose
+   * program depends on whether the mesh is instanced and has colours: a pass that goes back and
+   * forth between plain and instanced meshes (the layers' tiles mix them) looks its program up
+   * again at each change (some 100 times a frame at Frankfurt's centre, 1.5 ms). These are that
+   * material's like (the default `MeshDepthMaterial`), each kept to one kind of mesh. Not for a
+   * material whose shadow needs its own copy (an alpha-tested map, alpha to coverage).
+   */
+  const instancedDepth = [new MeshDepthMaterial(), new MeshDepthMaterial()] as const;
+  function ownDepth(objects: readonly Object3D[]) {
+    for (const object of objects)
+      object.traverse((child) => {
+        const mesh = child as InstancedMesh;
+        if (!mesh.isInstancedMesh || mesh.customDepthMaterial || Array.isArray(mesh.material))
+          return;
+        const m = mesh.material as MeshLambertMaterial;
+        if (m.alphaToCoverage || (m.alphaTest > 0 && (m.map || m.alphaMap)) || m.displacementMap)
+          return;
+        // By its colours when it is drawn (a light set gains them as it is recoloured); one set
+        // on it later replaces it.
+        Object.defineProperty(mesh, 'customDepthMaterial', {
+          configurable: true,
+          get: () => instancedDepth[mesh.instanceColor ? 1 : 0],
+          set: (value: Material) =>
+            Object.defineProperty(mesh, 'customDepthMaterial', { value, writable: true }),
+        });
+      });
+  }
+  /** Each instanced mesh's largest piece: its shape's bounding radius at its largest scale. */
+  const pieceRadius = new WeakMap<InstancedMesh, number>();
+  const bounds = new Sphere();
+  /** Shows the tiles' instanced meshes whose pieces would draw a pixel or more (`SUBPIXEL_PX`), by
+   * their default layer (the host and the views set their `visible`). */
+  function cullSubpixel() {
+    const height = renderer.getDrawingBufferSize(drawingSize).y;
+    const pxPerRad = height / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    for (const tile of inScene.values())
+      for (const root of tile.meshes)
+        root.traverse((child) => {
+          const mesh = child as InstancedMesh;
+          if (!mesh.isInstancedMesh || !mesh.frustumCulled || !mesh.count) return;
+          let radius = pieceRadius.get(mesh);
+          if (radius === undefined) {
+            const g = mesh.geometry;
+            if (!g.boundingSphere) g.computeBoundingSphere();
+            const m = mesh.instanceMatrix.array;
+            let scale = 0;
+            for (let i = 0; i < mesh.count; i++)
+              for (let c = 0; c < 3; c++) {
+                const k = 16 * i + 4 * c;
+                scale = Math.max(scale, Math.hypot(m[k]!, m[k + 1]!, m[k + 2]!));
+              }
+            pieceRadius.set(mesh, (radius = g.boundingSphere!.radius * scale));
+          }
+          if (!mesh.boundingSphere) mesh.computeBoundingSphere();
+          bounds.copy(mesh.boundingSphere!).applyMatrix4(mesh.matrixWorld);
+          const d = Math.max(
+            camera.near,
+            camera.position.distanceTo(bounds.center) - bounds.radius,
+          );
+          const small = (2 * radius * pxPerRad) / d < SUBPIXEL_PX;
+          if (small) tiny.add(mesh);
+          else tiny.delete(mesh);
+          // The pools draw the others (`pooled`).
+          if (!isPooled(mesh)) {
+            if (small) mesh.layers.disable(0);
+            else mesh.layers.enable(0);
+          }
+        });
+  }
+  const drawingSize = new Vector2();
+  /** The tiles' instanced meshes too small to draw (`cullSubpixel`). */
+  const tiny = new WeakSet<InstancedMesh>();
+
+  /** The tiles' instanced things drawn across tiles, a mesh a kind (instance-pool.ts). */
+  const pools = createInstancePools({
+    parent: scene,
+    made(pool, from) {
+      look.tag(pool, look.roleOf(from));
+      ownDepth([pool]);
+    },
+    dropped: (pool) => look.untag(pool),
+  });
+  const poolableOf = new WeakMap<InstancedMesh, boolean>();
+  const isPooled = (mesh: InstancedMesh) => {
+    let on = poolableOf.get(mesh);
+    if (on === undefined) poolableOf.set(mesh, (on = poolable(mesh)));
+    return on;
+  };
+  /** The pools' members this frame: the poolable instanced meshes of the tiles in the scene. */
+  function* poolMembers(): Generator<PoolMember> {
+    for (const tile of inScene.values())
+      for (const root of tile.meshes) {
+        if (!root.parent || root.parent === look.overlay) continue;
+        const found: InstancedMesh[] = [];
+        root.traverseVisible((child) => {
+          const mesh = child as InstancedMesh;
+          if (mesh.isInstancedMesh && isPooled(mesh)) found.push(mesh);
+        });
+        for (const mesh of found) yield { mesh, drawn: !tiny.has(mesh) };
+      }
   }
   // The bridge piers (scene.ts addPiers).
   const pierMaterial = new MeshLambertMaterial({ color: 0x95a29c });
@@ -876,6 +1000,7 @@ export function createView3d(
     onLoad: (_, tile) => {
       pending.push(tile);
       tile.decoded = performance.now();
+      ownDepth(tile.meshes);
       // Its programs in the look, compiled in the background before it joins (scene.ts prepare);
       // its buildings drawn plainer meanwhile where theirs take long.
       standIn(tile.meshes);
@@ -909,6 +1034,7 @@ export function createView3d(
   // applyCasters, styleParts).
   const vehicle = (mesh: InstancedMesh) => {
     mesh.castShadow = mesh.receiveShadow = true;
+    ownDepth([mesh]);
     look.tag(mesh, 'vehicle');
   };
   const cars = boxes(CAR, scene, vehicle);
@@ -1247,9 +1373,14 @@ export function createView3d(
 
   /** Joins decoded tiles whose programs are ready to the scene, a few MB a frame, in the order
    * they came, and shows the near tiles wanted. The labels layer's objects draw over the finished
-   * frame (look.ts `overlay`). */
+   * frame (look.ts `overlay`). Whether what is shown changed. */
   function stage() {
     let added = 0;
+    let changed = false;
+    const show = (object: Object3D, on: boolean) => {
+      if (object.visible !== on) changed = true;
+      object.visible = on;
+    };
     for (let k = 0; k < pending.length && added < UPLOAD_BYTES;) {
       const tile = pending[k]!;
       if (!tile.ready) {
@@ -1279,18 +1410,18 @@ export function createView3d(
         const on =
           wantedLayers.has(key) &&
           !(tile.layer === GROUND_RASTER && meshGroundIn(key.slice(GROUND_RASTER.length + 3)));
-        for (const object of tile.meshes) object.visible = on;
+        for (const object of tile.meshes) show(object, on);
         continue;
       }
       // A far tile shows while wanted: in reach and not covered by the near tiles shown.
       if (tile.far) {
         const on = wantedFar.has(key);
-        for (const mesh of tile.meshes) mesh.visible = on;
+        for (const mesh of tile.meshes) show(mesh, on);
         continue;
       }
       const name = key.slice(2);
       const on = wantedNear.has(name);
-      for (const mesh of tile.meshes) mesh.visible = on;
+      for (const mesh of tile.meshes) show(mesh, on);
       if (on !== shown.has(name)) {
         if (on) shown.add(name);
         else shown.delete(name);
@@ -1299,10 +1430,12 @@ export function createView3d(
     }
     if (maskDirty && manifest && gridBox) {
       maskDirty = false;
+      changed = true;
       setFocusTiles(gridBox, manifest.grid.cols, manifest.grid.rows, (i, j) =>
         shown.has(`${i}_${j}`),
       );
     }
+    return changed || added > 0;
   }
 
   // Phase D: the raised roads' heights (layers/decks), so the cars stand on decks and ramps; the
@@ -1314,6 +1447,17 @@ export function createView3d(
 
   let carCount = 0;
   let puppetCount = 0;
+  /** Whether a car at (x, z) may show: within `CAR_MARGIN_M` of the view's frustum at any height
+   * from 600 m under the target to 900 m over it (a car off the screen may cast its shadow on it).
+   * The others are not placed: on terrain each car's ground height is looked up, some 3 ms a
+   * frame at Frankfurt's centre for the cars of all the map tiles loaded round it. */
+  const carShows = (x: number, z: number) => {
+    const lo = controls.target.y - 600,
+      hi = controls.target.y + 900;
+    for (const { normal: n, constant } of frustum.planes)
+      if (n.x * x + n.z * z + constant + Math.max(n.y * lo, n.y * hi) < -CAR_MARGIN_M) return false;
+    return true;
+  };
   function drawTraffic(input: Frame3d) {
     const snap = input.snapshot;
     carCount = puppetCount = 0;
@@ -1369,6 +1513,7 @@ export function createView3d(
       out.record,
       heightOf,
       ground.terrain ? groundOf : undefined,
+      carShows,
     );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
   }
@@ -1428,6 +1573,11 @@ export function createView3d(
   let calls = 0;
   let size = { w: 0, h: 0 };
   let plainOff = false;
+  /** When the tiles wanted were last worked out, and the camera's pose then. */
+  let wantedAt = -Infinity;
+  /** Frames since the shadow map was drawn. */
+  let shadowAge = 0;
+  const lastPose: number[] = [];
 
   return {
     toScreen,
@@ -1482,7 +1632,12 @@ export function createView3d(
       }
       controls.update();
       const distance = camera.position.distanceTo(controls.target);
-      ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
+      camera.updateMatrixWorld();
+      const eye = camera.matrixWorld.elements;
+      const moved = eye.some((v, k) => v !== lastPose[k]);
+      if (moved) lastPose.splice(0, 16, ...eye);
+      const wantNow = !lastWanted || now - wantedAt >= (moved ? WANT_MOVING_MS : WANT_STILL_MS);
+      if (wantNow) ground.want(controls.target.x, controls.target.z, Math.max(2000, distance * 2));
       // A release's packs within the far tiles' reach (and a near tile's more); with coarse
       // levels, within the detailed and the coarse levels' reach of the camera.
       updateFrustum();
@@ -1525,8 +1680,12 @@ export function createView3d(
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
       look.frame(camera, controls.target, distance);
-      want();
-      stage();
+      if (wantNow) {
+        wantedAt = now;
+        want();
+      }
+      const staged = stage();
+      if (wantNow || staged) cullSubpixel();
       layerTime.value = now / 1000;
       const layerFrame: LayerFrame = {
         nowMs: now,
@@ -1535,12 +1694,23 @@ export function createView3d(
         simTimeS: input.snapshot?.timeS ?? null,
       };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
+      // After the views' own levels of detail.
+      pools.update(poolMembers());
       if (density) look.setDensity(density.texture, density.rect);
       // The far layer's guessed ridges rise in the style that guesses roofs (scene.ts addFarSteps).
       far.uniforms.farGuess.value = look.drawn() === 'model' ? 1 : 0;
       drawTraffic(input);
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
+      // The shadow map: every frame while the view changes, else every few (`SHADOW_STEP_M`).
+      shadowAge++;
+      const shadowDue =
+        moved ||
+        staged ||
+        shadowAge >= Math.min(SHADOW_EVERY_MAX, Math.floor(distance / SHADOW_STEP_M));
+      if (shadowDue) shadowAge = 0;
+      renderer.shadowMap.autoUpdate = false;
+      renderer.shadowMap.needsUpdate = shadowDue;
       look.render(camera);
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;
@@ -1676,6 +1846,8 @@ export function createView3d(
           object.traverse((child) => (child as Mesh).geometry?.dispose());
       for (const { view } of layers.values()) view.dispose?.();
       pierMaterial.dispose();
+      for (const m of instancedDepth) m.dispose();
+      pools.dispose();
       farDepth.dispose();
       look.dispose();
       renderer.dispose();

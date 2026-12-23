@@ -135,6 +135,13 @@ test('a car stands on its road at its share of the line, along the line, on the 
   const skip = Uint8Array.from([1, 0, 0]);
   expect(placeCars(records, roadTile, new Map([[7, 0]]), skip, 0, matrix, record)).toBe(1);
   expect(record[0]).toBe(2);
+  // Out of the view (west of x 50): not placed.
+  const shows = (x: number) => x > 50;
+  const roads = new Map([[7, 0]]);
+  expect(
+    placeCars(records, roadTile, roads, null, 0, matrix, record, undefined, undefined, shows),
+  ).toBe(1);
+  expect(record[0]).toBe(2);
 });
 
 test('a box turned to a heading keeps its size', () => {
