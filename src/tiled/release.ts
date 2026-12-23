@@ -3,7 +3,7 @@ import { gunzip } from './format';
 import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
 import { COARSE_LAYER } from './coarse';
 import { openArchive, type Archive } from './pmtiles';
-import { createFetchQueue } from './tiles';
+import { createFetchQueue, Skipped } from './tiles';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -160,19 +160,45 @@ export interface TileSource {
 const RETRIES = 5;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** A host's answer other than success; `permanent` where asking again cannot help (a 4xx but a
+ * timeout or rate limit), which the loader then does not ask again (tiles.ts `createLoader`). */
+export class HttpError extends Error {
+  readonly permanent: boolean;
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+    this.permanent = status >= 400 && status < 500 && status !== 408 && status !== 429;
+  }
+}
+
+/** What the page's tile host answered, for the panel: requests, and of those the ones refused for
+ * a moment (429, 5xx, a dropped connection) and asked again, the failures (after the asks again),
+ * and the range reads the host answered with the whole file (no byte ranges). */
+export const hostStats = { requests: 0, refused: 0, failed: 0, wholeFile: 0, bytes: 0 };
+
 async function fetchOk(url: URL, init?: RequestInit) {
   for (let attempt = 0; ; attempt++) {
     let response: Response | null = null;
+    hostStats.requests++;
     try {
       response = await fetch(url, init);
     } catch (e) {
-      if (attempt >= RETRIES || init?.signal?.aborted) throw e;
+      if (attempt >= RETRIES || init?.signal?.aborted) {
+        hostStats.failed++;
+        throw e;
+      }
+      hostStats.refused++;
     }
     if (response?.ok) return response;
     if (response) {
       void response.body?.cancel();
-      if (attempt >= RETRIES || (response.status !== 429 && response.status < 500))
-        throw new Error(`${url.pathname}: ${response.status}`);
+      if (attempt >= RETRIES || (response.status !== 429 && response.status < 500)) {
+        hostStats.failed++;
+        throw new HttpError(`${url.pathname}: ${response.status}`, response.status);
+      }
+      hostStats.refused++;
     }
     // The host's Retry-After if it gives one (seconds, at most 30), else a doubling pause, jittered
     // so that a burst refused together does not come back together.
@@ -281,6 +307,8 @@ function rangeReader(url: URL) {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
     });
     const bytes = new Uint8Array(await response.arrayBuffer());
+    hostStats.bytes += bytes.length;
+    if (response.status !== 206) hostStats.wholeFile++;
     return response.status === 206 ? bytes : bytes.subarray(offset, offset + length);
   };
 }
@@ -448,30 +476,39 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const file = await pack.file;
       // Its archives open in the queue's order, each layer's tiles known as its own opens (the
       // pack counts as open at once: its tiles wait for their archive).
-      for (const [name, a] of Object.entries(file.archives)) {
-        if (groupOf(name) !== group) continue;
-        const archive = queue.run(
-          () => openPriority(name, pack),
-          () => openArchive(rangeReader(new URL(`${pack.path}${a.file}`, base)), gunzip),
-          OPEN_BYTES,
-        );
-        pack.archives.set(name, archive);
-        archive.then(
-          (opened) => {
-            merge(name, opened.metadata as ArchiveMeta);
-            notify();
-          },
-          (e: unknown) => (error = `pack ${pack.path} ${name}: ${String(e)}`),
-        );
-      }
+      for (const [name, a] of Object.entries(file.archives))
+        if (groupOf(name) === group && !pack.archives.has(name)) openOne(pack, name, a.file);
     } catch (e) {
       error = `pack ${pack.path}: ${String(e)}`;
+      // Not kept: the next tile asked of it opens it again (`archiveOf`).
+      pack.file = null;
     } finally {
       pack.state[group] = 'open';
       for (const listener of listeners) listener();
       for (const resolve of waiters.splice(0)) resolve();
       pump();
     }
+  }
+  /** One archive of a pack, opening; one that fails is forgotten, so a later tile opens it again. */
+  function openOne(pack: Pack, name: string, file: string) {
+    const archive = queue.run(
+      () => openPriority(name, pack),
+      () => openArchive(rangeReader(new URL(`${pack.path}${file}`, base)), gunzip),
+      OPEN_BYTES,
+    );
+    pack.archives.set(name, archive);
+    archive.then(
+      (opened) => {
+        merge(name, opened.metadata as ArchiveMeta);
+        notify();
+      },
+      (e: unknown) => {
+        if (!(e instanceof Skipped)) error = `pack ${pack.path} ${name}: ${String(e)}`;
+        const permanent = e instanceof HttpError && e.permanent;
+        if (!permanent && pack.archives.get(name) === archive) pack.archives.delete(name);
+      },
+    );
+    return archive;
   }
   let error: string | null = null;
   const waiters: (() => void)[] = [];
@@ -497,7 +534,15 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     if (pack.state[group] === 'closed') void openPack(pack, group);
     while (pack.state[group] !== 'open')
       await new Promise<void>((resolve) => waiters.push(resolve));
-    return (await pack.archives.get(layer)) ?? null;
+    // A pack whose file failed: closed again, to be opened by the next ask (the loader's retry).
+    const file = pack.file && (await pack.file.catch(() => null));
+    if (!file) {
+      pack.state[group] = 'closed';
+      throw new Error(`pack ${pack.path}: not open`);
+    }
+    const a = file.archives[layer];
+    if (!a) return null;
+    return await (pack.archives.get(layer) ?? openOne(pack, layer, a.file));
   }
 
   function trafficUrl(path: string) {
@@ -535,7 +580,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, `${t.x}${meta.grid === 'near' ? '_' : '-'}${t.y}`) : 0;
       const bytes = archive && (await queue.run(priority, () => archive.tile(t.z, t.x, t.y), size));
-      if (!bytes) throw new Error(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`);
+      if (!bytes)
+        throw new HttpError(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`, 404);
       return bytes;
     },
     reorder: () => queue.pump(),

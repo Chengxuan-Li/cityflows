@@ -90,6 +90,7 @@ export function createGround(
       return { value, bytes: h.byteLength };
     },
     onLoad: (_, tile) => {
+      failed.delete(tile.key);
       heights!.add(tile);
       settle();
     },

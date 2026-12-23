@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest';
-import { createFetchQueue, createLoader, Skipped, tilesInView } from './tiles';
+import { createFetchQueue, createLoader, RETRY_MS, Skipped, tilesInView } from './tiles';
 
 const grid = { origin: { x: -2000, y: -2000 }, tileM: 1000, cols: 4, rows: 4 };
 const all = new Set(
@@ -147,4 +147,39 @@ test('the fetch queue keeps the link free for better requests to come', async ()
   expect(started.at(-1)).toBe('big');
   release.get('big')!();
   await big;
+});
+
+test('a failed load is asked for again after a pause while wanted; a permanent one is not', async () => {
+  const saved = { ...RETRY_MS };
+  RETRY_MS.first = 20;
+  RETRY_MS.most = 40;
+  try {
+    const calls = new Map<string, number>();
+    const loaded: string[] = [];
+    const errors: string[] = [];
+    const loader = createLoader<string>({
+      cap: 10,
+      maxInFlight: 2,
+      load: (key) => {
+        const n = (calls.get(key) ?? 0) + 1;
+        calls.set(key, n);
+        // `a` fails twice (a rate limit) then loads; `b` is missing for good.
+        if (key === 'a' && n <= 2) return Promise.reject(new Error('429'));
+        if (key === 'b')
+          return Promise.reject(Object.assign(new Error('404'), { permanent: true }));
+        return Promise.resolve({ value: key, bytes: 1 });
+      },
+      onLoad: (key) => loaded.push(key),
+      onError: (key) => errors.push(key),
+    });
+    loader.want(['a', 'b']);
+    await new Promise((r) => setTimeout(r, 300));
+    expect(loaded).toEqual(['a']);
+    expect(calls.get('a')).toBe(3);
+    expect(calls.get('b')).toBe(1);
+    expect(errors).toEqual(['a', 'b', 'a']);
+    expect(loader.stats()).toMatchObject({ loaded: 1, failed: 1, retried: 2 });
+  } finally {
+    Object.assign(RETRY_MS, saved);
+  }
 });

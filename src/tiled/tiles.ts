@@ -132,8 +132,11 @@ export interface Loaded<T> {
  * of those not loaded nor in flight while fewer than `maxInFlight` are, and as each finishes the
  * next. Loaded values are kept, most recently used last; past `cap` values, or past `capBytes`
  * bytes (their `bytes` summed; phase C2's 3D tiles), the least recently used one that is not
- * wanted goes. A failed load is kept out of the cache and reported (`failed`).
+ * wanted goes. A failed load is kept out of the cache and reported (`failed`), and asked for again
+ * while still wanted after a pause that doubles with each failure (`RETRY_MS`): a host's passing
+ * failure (a rate limit, a dropped connection) must not leave a tile out for the page's life.
  */
+export const RETRY_MS = { first: 4000, most: 120000 };
 export function createLoader<T>(options: {
   cap: number;
   capBytes?: number;
@@ -147,7 +150,10 @@ export function createLoader<T>(options: {
   const capBytes = options.capBytes ?? Infinity;
   const cache = new Map<string, Loaded<T>>();
   const inFlight = new Set<string>();
-  const failed = new Set<string>();
+  /** Each failed key: its failures and when it may be asked for again (ms, performance.now). */
+  const failed = new Map<string, { n: number; at: number }>();
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let retried = 0;
   let wanted: string[] = [];
   let wantedSet = new Set<string>();
   let requested = 0;
@@ -168,15 +174,24 @@ export function createLoader<T>(options: {
   }
 
   function pump() {
+    const now = performance.now();
+    let nextRetry = Infinity;
     for (const key of wanted) {
       if (inFlight.size >= maxInFlight) break;
-      if (cache.has(key) || inFlight.has(key) || failed.has(key)) continue;
+      if (cache.has(key) || inFlight.has(key)) continue;
+      const fail = failed.get(key);
+      if (fail && fail.at > now) {
+        nextRetry = Math.min(nextRetry, fail.at);
+        continue;
+      }
+      if (fail) retried++;
       inFlight.add(key);
       requested++;
       order.push(key);
       load(key).then(
         (loaded) => {
           inFlight.delete(key);
+          failed.delete(key);
           cache.set(key, loaded);
           bytes += loaded.bytes;
           evict();
@@ -187,13 +202,26 @@ export function createLoader<T>(options: {
           inFlight.delete(key);
           // Skipped (no longer wanted when its turn came): asked for again when wanted.
           if (!(error instanceof Skipped)) {
-            failed.add(key);
+            const n = (failed.get(key)?.n ?? 0) + 1;
+            // A failure asking again cannot mend (a missing file) is not asked again.
+            const permanent = !!(error as { permanent?: boolean } | null)?.permanent;
+            const pause = Math.min(RETRY_MS.most, RETRY_MS.first * 2 ** (n - 1));
+            failed.set(key, { n, at: permanent ? Infinity : performance.now() + pause });
             options.onError?.(key, error);
           }
           pump();
         },
       );
     }
+    // A wanted key waiting out its pause: asked for again when it ends, even if nothing else moves.
+    if (nextRetry < Infinity && !retryTimer)
+      retryTimer = setTimeout(
+        () => {
+          retryTimer = null;
+          pump();
+        },
+        Math.max(0, nextRetry - now),
+      );
   }
 
   return {
@@ -219,6 +247,7 @@ export function createLoader<T>(options: {
       inFlight: inFlight.size,
       requested,
       failed: failed.size,
+      retried,
     }),
     /** Every key requested, in the order the requests went. */
     requestOrder: () => order.slice(),

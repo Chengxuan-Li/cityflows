@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Vec2 } from '../geo/vec2';
 import { DEMO_CUTOFF_M, type DemoCameraPose } from '../render/demo-camera';
-import type { Credit } from './release';
+import { hostStats, type Credit } from './release';
 import { createTiledView, type TiledStats, type TiledView, type ViewMode } from './view';
 
 /**
@@ -257,6 +257,13 @@ export function TiledPage({
             </>
           )}
           <div>JS heap {s?.heapMB != null ? `${count(s.heapMB)} MB` : '-'}</div>
+          {/* What the tile host answered: a screenshot of the panel tells a host's refusals (rate
+              limits), failures and missing byte ranges apart from a drawing fault. */}
+          <div>
+            Host {count(hostStats.requests)} requests, {count(hostStats.refused)} asked again,{' '}
+            {count(hostStats.failed)} failed
+            {hostStats.wholeFile ? `, ${count(hostStats.wholeFile)} without ranges` : ''}
+          </div>
         </div>
         <div style={{ color: '#6e6e73', fontSize: 11 }}>
           Synthetic traffic, not observed traffic
