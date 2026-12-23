@@ -40,9 +40,11 @@ import { earthworksLook, meshOf } from './view';
  * the four pixels round a point are half holes, so it runs smooth), takes the class there and
  * draws it as the `ground` layer's material draws a vertex of that colour, surface and axis
  * (context.ts `groundMaterial`, far green, opaque as on terrain): the same land cover, grass and
- * grain, in the drawn styles too, which read the same `vSurfaceIndex` and `vCoverAxis`. Close up a
- * small noise roughens the pixels' edges; where a pixel of the screen spans a raster pixel or more,
- * the four pixels' colours blend. Residential land and the open ground turn to wooded bank on a
+ * grain, in the drawn styles too, which read the same `vSurfaceIndex` and `vCoverAxis`. A format 2
+ * tile draws each edge where the pixels' distances to it say (`CFR_EDGES`), and blends a land
+ * cover band's area over the ground under it (`CFR_BANDS`, the material's colour and a drawn
+ * style's run for both); in a format 1 tile a small noise roughens the pixels' edges close up.
+ * Where a pixel of the screen spans a raster pixel or more, the four pixels' colours blend. Residential land and the open ground turn to wooded bank on a
  * steep slope by the normal, as `buildTerrainGround` tints them (slopes.ts `slopeCover`).
  */
 
@@ -95,6 +97,8 @@ export function shapeOf(cols: number, rows: number, step: number) {
  * full grid near, every second node from `LOD_M[0]`, every fourth from `LOD_M[1]`, every eighth
  * from `LOD_M[2]` (a 10 m grid's 80 m cells some 5 km off, about a twentieth of the screen). */
 const LOD_M = [1200, 2500, 5000];
+/** Texture bytes put on the GPU a frame ahead of drawing (`uploads`). */
+const UPLOAD_BYTES = 8e6;
 const STEPS = [1, 2, 4, 8];
 
 const VERTEX_HEAD =
@@ -472,6 +476,10 @@ function rasterView(): LayerViewModule {
           block: number[];
         }
       >();
+      /** Textures not yet on the GPU, put there a few a frame (`UPLOAD_BYTES`) whether their tile
+       * shows or not (one under the mesh ground in hybrid mode may never draw), so their pixels
+       * let go of the heap soon after the tile arrives. */
+      const uploads: DataTexture[] = [];
       const objects = (tile: LayerTile): Object3D[] => {
         const out: Object3D[] = [];
         const ew = meshOf(tile, 'earthworks', earthworks);
@@ -548,19 +556,35 @@ function rasterView(): LayerViewModule {
           high,
         };
         live.set(group, { ...tileBox, block: uniforms.cfrBlock.value });
-        // The host disposes the tile's geometries (not the shared shapes); its textures and
-        // material go when it leaves the scene.
-        group.addEventListener('removed', () => {
+        uploads.push(...textures);
+        // The host disposes the tile's geometries (not the shared shapes) and its instanced
+        // meshes; its textures and material go when it leaves the scene, or is dropped before it
+        // joined (no `removed` then).
+        let released = false;
+        const release = () => {
+          if (released) return;
+          released = true;
           live.delete(group);
           material.dispose();
-          for (const t of textures) t.dispose();
-        });
+          for (const t of textures) {
+            t.userData.gone = true;
+            t.dispose();
+          }
+        };
+        group.addEventListener('removed', release);
+        (group.children[0] as InstancedMesh).addEventListener('dispose', release);
         out.push(group);
         return out;
       };
       return {
         objects,
         frame() {
+          for (let bytes = 0; uploads.length && bytes < UPLOAD_BYTES;) {
+            const t = uploads.shift()!;
+            if (t.userData.gone || !t.image.data) continue;
+            ctx.renderer.initTexture(t);
+            bytes += t.userData.bytes as number;
+          }
           const c = ctx.camera.position;
           for (const [group, b] of live) {
             const dm = Math.hypot(
@@ -568,7 +592,8 @@ function rasterView(): LayerViewModule {
               Math.max(b.minZ - c.z, 0, c.z - b.maxZ),
               Math.max(b.low - c.y, 0, c.y - b.high),
             );
-            const level = LOD_M.filter((m) => dm >= m).length;
+            let level = 0;
+            while (level < LOD_M.length && dm >= LOD_M[level]!) level++;
             group.children.forEach((mesh, k) => (mesh.visible = k === level));
             b.block[3] = STEPS[level]!;
           }
