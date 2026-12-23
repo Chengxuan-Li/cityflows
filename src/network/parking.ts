@@ -52,10 +52,17 @@ export function parkingConnectorPermitted(
 
 /** Used by import and the editor; compile uses a copy for legacy files and pure fixtures. */
 export function addImplicitGarages(city: City, carShare = 1): void {
-  const facilities = Object.values(city.parking ?? {});
+  // The facilities by owner, in their order, read once (each place scanned them all: A2's 611k
+  // facilities and 90k places kept the compile busy for hours).
+  const byPlace = new Map<string | null, ParkingFacility[]>();
+  for (const f of Object.values(city.parking ?? {})) {
+    const list = byPlace.get(f.placeId);
+    if (list) list.push(f);
+    else byPlace.set(f.placeId, [f]);
+  }
   for (const place of Object.values(city.places).sort((a, b) => a.id.localeCompare(b.id))) {
     if (place.kind === 'gateway' || !(place.population || place.jobs)) continue;
-    const own = facilities.filter((f) => f.placeId === place.id);
+    const own = byPlace.get(place.id) ?? [];
     const total = Math.max(1, Math.ceil(place.population * carShare), place.jobs);
     // A block place aggregates several buildings: one mapped garage does not describe the
     // unmapped parking of all the other buildings. Preserve mapped slots and infer the rest.

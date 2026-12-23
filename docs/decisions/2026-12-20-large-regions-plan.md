@@ -784,8 +784,8 @@ connectors and their cells jam more than A2 will with the shards' parking.
   and its tiles), read by `--project-dir <dir> --place <name>`; the zones as above. One command:
   `bench/region-traffic.ts --project-dir <dir> --place a2 --zones a2-boundary-parts-261215.geojson
   --real-population 4000000 --share 0.15 --calibration-from dist-tiles/luebeck-region/core.bin.gz`.
-- The compile is the build's longest single-threaded step (phase 4's per-cell compile could split
-  it but plans its cells from a whole compile).
+- The compile was the build's longest single-threaded step; it now runs by cells on a worker pool
+  (`--parallel-compile`, next section).
 - **The core is too large for the page at 15 %:** about 600,000 trips of some 140 roads, 70 MB gz
   and 400 MB of route arrays once decoded. Before the A2 pack is served, one of: a lower share
   (5 % gives about 25 MB), routes coded as the index of the movement taken at each junction
@@ -796,6 +796,91 @@ connectors and their cells jam more than A2 will with the shards' parking.
 - Not built: trips to and from the rest of Germany beyond the gateways' (the plan's boundary
   zones), the west and east packs and their join, a fit of A2's own cells (it needs engine
   reference runs).
+
+### The A2 compile in parallel (2026-12-22, `claude/parallel-compile`)
+
+The joined A2 place (848,000 roads, 611,000 car parks, about 90,000 places, 13,600 junction
+groups) took the first traffic runs 1 to 2.5 hours to compile on one thread, against the 18 to
+25 minutes projected above. Owner, 2026-12-22: if the compile has to run again, make it parallel
+and continuously batched.
+
+**Three steps that grew with the region squared** (output identical, in the same order):
+
+1. `addImplicitGarages` (`src/network/parking.ts`, in `compileParking`) filtered all car parks
+   once per place (5.5 × 10¹⁰ tests on A2). The car parks are now indexed by place once, each
+   place's in their original order.
+2. `compileGroups` (`src/network/groups.ts`) scanned every road for each junction group's
+   entries and exits (1.2 × 10¹⁰ on A2). The roads into and out of each node are now listed
+   once; a group's entries and exits are its nodes' roads not inside it, by index.
+3. `compileLevelCrossings` (`src/network/level-crossings.ts`, in the rail compile) tested every
+   half-metre sample of every crossing approach (stop marking, post, gate) against every
+   at-grade track's whole line. The tracks' segments are now indexed by box; a sample tests only
+   the tracks with a segment within 4 m (the clearances are 3 m). On z11-1073-693 (central
+   Frankfurt, dense rail) it was 88 % of `startFinish`; the whole compile went from 353 s to
+   147 s, its fingerprint unchanged. The joined A2 place carries no rail, so this helps the units
+   and a later Germany build, not the A2 traffic.
+
+**`compileParallel`** (`bench/parallel-compile.ts`; `bench/region-traffic.ts --parallel-compile
+[workers]`) gives `compile(city)`'s result:
+
+- Cells without a whole compile first (phase 4's plan needs one): squares of 2 km by the
+  position of each unit's first node, junction groups whole (a unit), 4 rings of halo.
+- The city goes to each worker once, as v8-serialised chunks of 50,000 entries in
+  SharedArrayBuffers (A2's road graph passes V8's longest string and one message's size); each
+  worker builds its `cellContext` once.
+- Cells in continuous batches of 4, the cells with the most nodes first; a worker asks for the
+  next batch when it returns one. A cell gives its lanes as (road, lane) and its movements as
+  (node, place in the node's list); once all cells are back the main thread numbers them as the
+  whole compile does, then `joinCells`.
+- The parking (lots' bays and circulation, roadside strips: `src/network/cell-parking.ts`, as the
+  page's cell compile works it out) goes to the same pool while the main thread runs
+  `startFinish`. Facilities by the cell their reach meets first (`planParking`, a run per cell);
+  batches of whole cells, the most bays first, about 8 a worker; each batch reads the joined
+  network of the cells its reach meets, sent once as v8-serialised SharedArrayBuffers; workers
+  take batches off a shared `Atomics` counter. A read outside a batch's cells leaves that
+  facility to `endFinish`, as on the page. Then `endFinish` with the workers' `ParkedWork`.
+
+**Checked** (deep-equal of the compiled city, every node's corners and the notes as a sorted
+multiset: `bench/parallel-compile-check.ts` in one process, or `bench/compile-fingerprint.ts`,
+hashes per array element, for places too large for two compiles in one process):
+
+| Unit | Parallel (8 workers) | One thread | Equal |
+|---|---|---|---|
+| z11-1072-690 | 11.2 s | 13.8 s | yes |
+| z11-1072-694 | 45.4 s | 73.4 s | yes |
+| z10-534-348 | 42.2 s | 73.0 s | yes |
+| z11-1073-693 | 450.6 s (its rail, before fix 3) | 541.3 s | yes |
+| z11-1073-693, after fix 3 | 101.2 s | 146.6 s | (fix 3 against the old code: yes) |
+
+On z11-1073-693 after fix 3 the main thread's time went to `startFinish` (58 %), within it
+`buildLaneSpatial` (27 %, one Flatbush over every lane segment, mostly its sort), the stops
+(17 %) and the rail (10 %); the parking's serialised cells 6 %. These are the next single-threaded
+steps to split if the finish dominates.
+
+The joined A2 place: not yet checked; it needs the one-thread compile's fingerprint, whose stall
+placement alone ran over 80 minutes and to 130 GB.
+
+**Measured on the joined A2 place** (64 cores shared with other runs):
+
+| Run | Workers | Open | Plan | Cells | Finish | Peak |
+|---|---|---|---|---|---|---|
+| traffic3 (no parked stalls) | 24 | 398 s | 53 s, 3,018 cells, 28 chunks | 421 s | 81 s, stopped by 2 parking errors before the stalls | 147 GB |
+| traffic4 (no parked stalls) | 16 | 354 s | 54 s | 415 s | over 80 min of stall placement on one thread, then stopped | 130 GB |
+| fingerprint run | 6 | 338 s | 47 s | 389 s | not reached | 69 GB |
+| traffic5 (parked stalls) | 8 | 396 s | 51 s | 436 s | | |
+
+- traffic5 stalled after the join: with a run per cell, `planParking` allocated an array of
+  every cell's count for each of A2's 423,000 lot groups and strips, and on the 78 GB heap the
+  collector took 69 % of the main thread for over 20 minutes. One array is now reused
+  (`src/network/cell-parking.ts`, same picks); the plan on the joined place takes 11 s (lot groups
+  1.8 s, `planParking` 9.4 s; 21,202 lot groups, 401,743 strips). Serialising cells into shared
+  buffers on that heap ran at about 27 MB/s with no collections.
+- The 2 parking errors: a joined place's car park kept mapped portals whose connector the join
+  dropped (`--drop-refs`). `dropDanglingPortals` (`bench/joined-place.ts`) now drops them on open.
+- Memory: a worker holds the city, about 5 GB on A2; the main thread about 26 GB of city plus the
+  network. 8 workers suffice: the cell stage took as long on 6 workers as on 24, so it is bound
+  by something other than the pool (not yet known; the largest cells or the main thread's
+  receiving of parts).
 
 ## Stage 5: proving the combine rule
 

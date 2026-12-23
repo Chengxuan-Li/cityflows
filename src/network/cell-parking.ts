@@ -106,15 +106,22 @@ export function planParking(
     }
     return box;
   };
-  /** The worker that compiled most of the cells `boxes` meet, given the others. */
+  // One count per worker, reset after each facility: a run per cell (bench/parallel-compile.ts)
+  // makes thousands of runs, and an array of them per facility thrashed a large heap's collector.
+  const counts = new Int32Array(runs.length);
+  /** The worker that compiled most of the cells `boxes` meet (the first such, else the first
+   * worker), given the others. */
   const assign = (boxes: Box[]) => {
     const cells = new Set<number>();
     for (const [minX, minY, maxX, maxY] of boxes)
       for (const cell of index.search(minX, minY, maxX, maxY)) cells.add(cell);
-    const counts = new Int32Array(runs.length);
     for (const cell of cells) counts[owner[cell]!]!++;
     let w = 0;
-    for (let k = 1; k < runs.length; k++) if (counts[k]! > counts[w]!) w = k;
+    for (const cell of cells) {
+      const k = owner[cell]!;
+      if (counts[k]! > counts[w]! || (counts[k] === counts[w] && k < w)) w = k;
+    }
+    for (const cell of cells) counts[owner[cell]!] = 0;
     for (const cell of cells) if (owner[cell] !== w) plans[w]!.cells.add(cell);
     return plans[w]!.job;
   };
@@ -196,8 +203,9 @@ export function cellPart(
 /** A read outside a worker's part of the city (`parkingView`). */
 export class OutsideView extends Error {}
 
-/** `list` with gaps whose element reads throw `OutsideView` (iteration passes over them). */
-function guardList<T extends object>(list: T[], what: string): T[] {
+/** `list` with gaps whose element reads throw `OutsideView` (iteration passes over them); also
+ * bench/parallel-compile.ts's parking views. */
+export function guardList<T extends object>(list: T[], what: string): T[] {
   return new Proxy(list, {
     get(target, key, receiver) {
       const value: unknown = Reflect.get(target, key, receiver);
