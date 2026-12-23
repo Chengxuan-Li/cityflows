@@ -170,6 +170,8 @@ export function createLook(
     sun,
     /** What draws over the finished frame. */
     overlay,
+    /** The drawn styles' pass (for the page's tests). */
+    styles,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => (style === 'model' ? styles.style : 'standard'),
     /** `object` joins the scene as `role` in the drawn style (or by its `userData.styleRole`). */

@@ -344,6 +344,7 @@ export function createView3d(
       scene,
       camera,
       look,
+      tiles: () => inScene,
     };
 
   // Each kind's material, as the 3D view's (scene.ts addSurfaces, addPaint; context.ts; far.ts).
@@ -828,6 +829,7 @@ export function createView3d(
         }
         tile.triangles += plain.index.length / 3;
         const mesh = new Mesh(geometry, kind.material);
+        mesh.name = name;
         mesh.position.set(meta.origin.x, 0, meta.origin.z);
         mesh.renderOrder = kind.order;
         mesh.matrixAutoUpdate = false;
