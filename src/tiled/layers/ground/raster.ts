@@ -27,8 +27,10 @@ import { GROUND_RASTER, predictHeights, type RasterExtra } from './raster-format
  * steep slope's wooded tint, which the view makes from its normal (each class's `bank`).
  */
 
-/** The class raster's pixel, metres (the tile's side is split into whole pixels near it). */
-export const RASTER_PIXEL_M = 2;
+/** The class raster's pixel, metres (the tile's side is split into whole pixels near it). At 2 m
+ * a forest track of 3 m breaks up close by; its classes are some 60 % of the 1 m ones' bytes
+ * (2026-12-22, a Taunus unit: 2.3 against 3.7 MB with the heights). */
+export const RASTER_PIXEL_M = 1;
 
 /** How ragged a class's edge is drawn, metres either way (the view's noise moves the edge by up
  * to this where both sides have some): about half the land cover band its kind takes against its

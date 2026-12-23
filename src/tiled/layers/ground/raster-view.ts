@@ -157,23 +157,25 @@ float cfrW[4] = float[4]((1.0 - cfrF.x) * (1.0 - cfrF.y), cfrF.x * (1.0 - cfrF.y
 float cfrHole = 0.0;
 for (int k = 0; k < 4; k++) cfrHole += cfrC[k] == 0u ? cfrW[k] : 0.0;
 if (cfrHole > 0.5) discard;
-// The class at the point; close up, the class a little off it by a noise, so the pixels' edges are
-// ragged rather than stepped: by its raggedness (metres) where both classes have some (the land
-// cover's soft edges, cover-edges.ts), by under a pixel elsewhere.
-uint cfrClass = cfrClassAt(ivec2(floor(vRasterPx)));
+// The class with the largest share of the four pixels round the point (their bilinear weights,
+// summed by class): an edge runs smooth between the pixels' middles, not along their stepped
+// outline. Close up, where both sides have some raggedness (raster.ts \`RAGGED_M\`: the land
+// cover's soft edges), the class a little off the point by a noise, as the soft bands are ragged.
+uint cfrClass = 0u;
+float cfrBest = -1.0;
+for (int k = 0; k < 4; k++) {
+  if (cfrC[k] == 0u) continue;
+  float w = 0.0;
+  for (int m = 0; m < 4; m++) w += cfrC[m] == cfrC[k] ? cfrW[m] : 0.0;
+  if (w > cfrBest) { cfrBest = w; cfrClass = cfrC[k]; }
+}
 float cfrNear = 1.0 - smoothstep(0.4, 1.2, cfrFw);
-if (cfrNear > 0.0 && cfrClass != 0u) {
+float cfrSoft = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z * cfrPixels.z * cfrNear;
+if (cfrSoft > 0.0) {
   vec2 n1 = vec2(cfCoverNoise(vGroundXZ / 5.0 + 1.7), cfCoverNoise(vGroundXZ / 5.0 + 8.3)) - 0.5,
     n2 = vec2(cfCoverNoise(vGroundXZ / 1.6 + 5.3), cfCoverNoise(vGroundXZ / 1.6 + 2.9)) - 0.5;
-  float soft = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0).z * cfrPixels.z;
-  uint ragged = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 1.4 + n2 * 0.6) * soft * cfrNear)));
-  uint stepped = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 0.9 + n2 * 0.5) * cfrNear)));
-  cfrClass = ragged != 0u && texelFetch(cfrTable, ivec2(1, int(ragged)), 0).z > 0.0 ? ragged
-    : stepped != 0u ? stepped : cfrClass;
-}
-if (cfrClass == 0u) {
-  float best = -1.0;
-  for (int k = 0; k < 4; k++) if (cfrC[k] != 0u && cfrW[k] > best) { best = cfrW[k]; cfrClass = cfrC[k]; }
+  uint ragged = cfrClassAt(ivec2(floor(vRasterPx + (n1 * 1.4 + n2 * 0.6) * cfrSoft)));
+  if (ragged != 0u && texelFetch(cfrTable, ivec2(1, int(ragged)), 0).z > 0.0) cfrClass = ragged;
 }
 vec4 cfrT0 = texelFetch(cfrTable, ivec2(0, int(cfrClass)), 0), cfrT1 = texelFetch(cfrTable, ivec2(1, int(cfrClass)), 0);
 vSurfaceIndex = cfrT0.a;
