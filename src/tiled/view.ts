@@ -174,20 +174,24 @@ export function createTiledView(
   // A release without traffic (a preview, a region's geometry alone) opens with the view free:
   // no traffic worker, the 2D view over the frame's origin.
   let traffic: boolean | null = null;
+  /** Where `&look=<lon>,<lat>` asks the view to open (a release's frame known), else null. */
+  let lookAt: Vec2 | null = null;
+  const lookThere = (at: Vec2) => {
+    frame({ minX: at.x - 4000, minY: at.y - 4000, maxX: at.x + 4000, maxY: at.y + 4000 }, 1);
+    // The 3D view was made at the start, before the release said where to look: there at the
+    // free view's 0.6 px a metre (a hidden 2D canvas has no size to fit a box to).
+    if (mode === '3d') view3d?.setView(at, 0.6, 55, 0);
+  };
   void sourceReady
     .then((source) => {
       traffic = source.traffic;
+      // `&look=<lon>,<lat>` opens a release's view there (a part of a region), with traffic too:
+      // the demo camera then tours without the view following it.
+      const look = new URLSearchParams(globalThis.location?.search ?? '').get('look')?.split(',');
+      if (look?.length === 2 && source.frame && Number.isFinite(Number(look[0])))
+        lookAt = lonLatToLocal(source.frame, { lon: Number(look[0]), lat: Number(look[1]) });
       if (!traffic) {
-        // `&look=<lon>,<lat>` opens a release's view there (a preview of a part of a region).
-        const look = new URLSearchParams(globalThis.location?.search ?? '').get('look')?.split(',');
-        const at =
-          look?.length === 2 && source.frame
-            ? lonLatToLocal(source.frame, { lon: Number(look[0]), lat: Number(look[1]) })
-            : { x: 0, y: 0 };
-        frame({ minX: at.x - 4000, minY: at.y - 4000, maxX: at.x + 4000, maxY: at.y + 4000 }, 1);
-        // The 3D view was made at the start, before the release said where to look: there at the
-        // free view's 0.6 px a metre (a hidden 2D canvas has no size to fit a box to).
-        if (look && mode === '3d') view3d?.setView(at, 0.6, 55, 0);
+        lookThere(lookAt ?? { x: 0, y: 0 });
         return null;
       }
       send({ type: 'init', base, atS });
@@ -204,9 +208,11 @@ export function createTiledView(
           .map((f) => f.slice(4, -'.bin.gz'.length)),
       );
       roadTile = new Array<MapTile | null>(m.counts.roads).fill(null);
-      // Open where the demo camera's tour starts, framed as the following frames it.
+      // Open where the demo camera's tour starts, framed as the following frames it (or where
+      // `&look=` asks).
       const [minX, minY, maxX, maxY] = m.bbox;
-      frame(demoBounds(tourPose(0, tourFor({ minX, minY, maxX, maxY }))), 1);
+      if (lookAt) lookThere(lookAt);
+      else frame(demoBounds(tourPose(0, tourFor({ minX, minY, maxX, maxY }))), 1);
     })
     .catch((e: unknown) => (error = String(e)));
 
@@ -246,6 +252,10 @@ export function createTiledView(
           maxX: box[2],
           maxY: box[3],
         });
+        if (lookAt) {
+          demo.stopFollowing();
+          lookThere(lookAt);
+        }
         paths.clear();
         networkDirty = true;
         break;
