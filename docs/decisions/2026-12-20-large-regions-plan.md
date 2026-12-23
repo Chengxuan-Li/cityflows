@@ -942,7 +942,9 @@ search.
 
 Left on one thread: opening the place (6 min on A2), the plan (48 s), and the main thread's
 receiving of the cells' parts, which bounds the cell stage (the main thread spends it
-deserialising, 65 %, and collecting, 35 %, so more workers do not help); `startFinish` and the
+deserialising, 65 %, and collecting, 35 %, and the workers wait on it for their next batch about
+40 % of the stage, so more workers do not help; the parking cannot start before the join, as it
+needs the whole network's grade profiles); `startFinish` and the
 parking now run side by side, the parking (8 workers) the longer; `endFinish`'s remaining
 17 s (`compileBayDepartures`' nearest lanes, `compileVisibleParking`) is linear. A2 itself not
 rerun here; scaled by its 3.6 times the lanes, the finish should take a minute or two and the
