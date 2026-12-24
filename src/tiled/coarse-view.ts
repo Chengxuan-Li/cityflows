@@ -361,8 +361,9 @@ function makeMaterials() {
         polygonOffsetUnits: -4,
       });
       // The water (the picture's alpha) as the water layer's surface looks from up here: its own
-      // colour seen from above, the sky's mirrored at a low angle (more of it as the view lowers, as the water layer draws it from 0.2 px a metre). As its
-      // albedo, before the light (the drawn styles shade the colour after this).
+      // colour seen from above, more of the sky's mirrored as the view lowers (as the water layer
+      // draws it from 0.2 px a metre). As its albedo, before the light (the drawn styles shade the
+      // colour after this).
       material.onBeforeCompile = (shader) => {
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <map_fragment>',
