@@ -43,7 +43,10 @@ import { focusTilesUniforms, setFocusTiles } from '../render3d/focus-tiles';
 import { flatOrder } from '../render3d/ground-depth';
 import { paintUniforms, thinPaint } from '../render3d/markings';
 import { reflect } from '../render3d/reflection';
+import { VehicleDetailBatches, VehicleDetailView } from '../render3d/vehicle-detail';
+import { vehicleModelIndex, VehicleModelSet } from '../render3d/vehicle-models';
 import { surfaceTexture } from '../render3d/vegetation';
+import { vehicleClasses } from '../schema/city';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
@@ -296,6 +299,10 @@ function boxes(
       }
       return { matrix: mesh.instanceMatrix.array as Float32Array, record };
     },
+    /** The boxes shown or not (the near cars draw as models instead, `vehicleModels`). */
+    show(visible: boolean) {
+      if (mesh) mesh.visible = visible;
+    },
     commit(n: number, colour: (k: number) => readonly [number, number, number]) {
       if (!mesh) return;
       const colours = mesh.instanceColor!.array as Float32Array;
@@ -307,6 +314,81 @@ function boxes(
       mesh.instanceColor!.clearUpdateRanges();
       mesh.instanceColor!.addUpdateRange(0, 3 * n);
       mesh.instanceColor!.needsUpdate = true;
+    },
+  };
+}
+
+/**
+ * The cars near the camera as the app draws them (render3d/vehicles.ts, TASK-533): its car models,
+ * each car's picked by its id from Europe's mix, near models within the near depth, mid models
+ * further, boxes beyond, chosen by the app's `VehicleDetailView` from the camera's scale; only
+ * while the view is close enough for models (the app's `vehicleDetailZoom`), else none (the
+ * page's boxes draw every car). Each car is given by its box's matrix (centred on the car, length
+ * along x, unscaled: stream3d.ts `carMatrix`) and its colour.
+ */
+function vehicleModels(scene: Scene, made: (object: Object3D) => void) {
+  const set = new VehicleModelSet();
+  const view = new VehicleDetailView();
+  // The template the far level draws with: a centred unit box, scaled by each car's matrix.
+  const base = new InstancedMesh(
+    new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
+    new MeshLambertMaterial(),
+    0,
+  );
+  const batches = new VehicleDetailBatches(base, set, true, { value: 1 });
+  scene.add(batches.group);
+  made(batches.group);
+  const car = vehicleClasses.indexOf('car');
+  const size = new Matrix4().makeScale(CAR[0], CAR[1], CAR[2]);
+  const matrix = new Matrix4();
+  let colours = new InstancedBufferAttribute(new Float32Array(3 * 1024), 3);
+  let models = new Uint8Array(1024);
+  return {
+    /** Whether models draw this frame (the camera close enough): `update` first. */
+    update(camera: PerspectiveCamera, zoom: number, distance: number) {
+      view.update(camera, zoom, distance);
+      batches.group.visible = view.active;
+      return view.active;
+    },
+    /** The cars of `sets` (each its matrices, ids and colours, `n` of them) drawn as models. */
+    draw(
+      sets: readonly {
+        n: number;
+        matrices: Float32Array;
+        id: (k: number) => number;
+        colour: (k: number) => readonly [number, number, number];
+      }[],
+    ) {
+      let total = 0;
+      for (const s of sets) total += s.n;
+      if (colours.count < total) {
+        let n = colours.count;
+        while (n < total) n *= 2;
+        colours = new InstancedBufferAttribute(new Float32Array(3 * n), 3);
+        models = new Uint8Array(n);
+      }
+      let at = 0;
+      for (const s of sets)
+        for (let k = 0; k < s.n; k++, at++) {
+          models[at] = vehicleModelIndex(car, s.id(k), 'eu');
+          const [r, g, b] = s.colour(k);
+          colours.setXYZ(at, r, g, b);
+        }
+      batches.reserve(total, (i) => models[i]!);
+      // Meshes the batches made larger: shadows as the boxes', then the drawn style's depth.
+      for (const child of batches.group.children)
+        if (!child.castShadow) {
+          child.castShadow = child.receiveShadow = true;
+          made(child);
+        }
+      batches.clear();
+      at = 0;
+      for (const s of sets)
+        for (let k = 0; k < s.n; k++, at++) {
+          matrix.fromArray(s.matrices, 16 * k).multiply(size);
+          batches.append(view, at, matrix, models[at]!, colours);
+        }
+      batches.flush();
     },
   };
 }
@@ -1055,6 +1137,11 @@ export function createView3d(
   };
   const cars = boxes(CAR, scene, vehicle);
   const puppets = boxes(PUPPET, scene, vehicle);
+  // Near the camera, the cars as the app's models (`vehicleModels`), in place of the boxes.
+  const models = vehicleModels(scene, (object) => {
+    if ((object as InstancedMesh).isInstancedMesh) ownDepth([object]);
+    else look.tag(object, 'vehicle');
+  });
   const marker = new Mesh(
     new ConeGeometry(0.5, 1.4, 4, 1)
       .rotateY(Math.PI / 4)
@@ -1477,6 +1564,12 @@ export function createView3d(
   function drawTraffic(input: Frame3d) {
     const snap = input.snapshot;
     carCount = puppetCount = 0;
+    const distance = camera.position.distanceTo(controls.target);
+    // The camera's scale at its target, px a metre, as the app's 3D view gives its cars.
+    const zoom = canvas.clientHeight / (2 * Math.tan((camera.fov * Math.PI) / 360) * distance);
+    const modelled = !!snap && models.update(camera, zoom, distance);
+    cars.show(!modelled);
+    puppets.show(!modelled);
     if (!snap) {
       cars.commit(0, () => CAR_BANDS[0]!);
       puppets.commit(0, () => PUPPET_BANDS[0]!);
@@ -1485,10 +1578,12 @@ export function createView3d(
     const { records } = snap;
     const placed = input.details.size ? placePuppets(input.details, records, snap.timeS) : null;
     let skip: Uint8Array | null = null;
+    let puppetMatrices: Float32Array | null = null;
     if (placed) {
       skip = new Uint8Array(records.count);
       for (const i of placed.record) skip[i] = 1;
       const out = puppets.reserve(placed.count);
+      puppetMatrices = out.matrix;
       for (let k = 0; k < placed.count; k++) {
         const a = placed.heading[k]!;
         // The puppet's place is its front; its body runs back along its heading.
@@ -1532,6 +1627,21 @@ export function createView3d(
       carShows,
     );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
+    if (modelled)
+      models.draw([
+        {
+          n: placed && puppetMatrices ? placed.count : 0,
+          matrices: puppetMatrices ?? out.matrix,
+          id: (k) => records.id[placed!.record[k]!]!,
+          colour: (k) => PUPPET_BANDS[punctualityBand(records.delayS[placed!.record[k]!]!)]!,
+        },
+        {
+          n: carCount,
+          matrices: out.matrix,
+          id: (k) => records.id[out.record[k]!]!,
+          colour: (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!,
+        },
+      ]);
   }
 
   function drawDemo(input: Frame3d) {
