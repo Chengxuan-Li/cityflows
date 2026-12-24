@@ -19,6 +19,7 @@ import {
   type PlaceExtra,
   type StreetExtra,
 } from './format';
+import { placeNameCandidates } from '../../place-names';
 
 /**
  * Tiled region, phase D: the labels drawn (build.ts makes their tiles; format.ts says what they
@@ -27,7 +28,9 @@ import {
  * give it for a focus, from the tiles shown: their candidates in placement order, their street
  * lines sampled (`sampleLines`), their areas, and the occluders of the near tiles shown. The
  * set is made again when the tiles shown change (`apply`, keeping the labels placed until the
- * next placement, as the app's refocus does). Each tile's own part is decoded once.
+ * next placement, as the app's refocus does). Each tile's own part is decoded once. Large regions:
+ * the region's place names (place-names.ts, one file for the release) are candidates too, placed
+ * before every other label wherever the tiles are.
  *
  * The face is the style's (`looks[style].labels`: serif in the Model style), the inks the
  * palette's. A point label stands on the ground (the view's `ground`: 0 on a flat place); the set
@@ -37,8 +40,6 @@ import {
 interface TilePart {
   /** The empty object the host shows, hides and drops with the tile. */
   object: Group;
-  /** A street labels' tile (the host puts these in the look's overlay). */
-  street: boolean;
   /** Street lines by id, each with its candidates and samples. */
   lines: { id: number; candidates: LabelCandidate[]; samples: LabelLines }[];
   points: { candidate: LabelCandidate; area?: readonly Vec2[] }[];
@@ -58,21 +59,30 @@ const everywhere = {
 class LabelHub {
   readonly labels = new Labels3D(loadLabelAtlas());
   private readonly parts = new Set<TilePart>();
+  /** The region's place names (place-names.ts), placed with the tiles' labels wherever they are. */
+  private names: LabelCandidate[] = [];
   private shownKey = '';
   private lastNow = -1;
   /** The tiles' sets as last applied, for the page's stats. */
-  stats = { tiles: 0, candidates: 0, lines: 0, buildings: 0, decks: 0, applyMs: 0 };
+  stats = { tiles: 0, candidates: 0, names: 0, lines: 0, buildings: 0, decks: 0, applyMs: 0 };
+  /** The last placement's time, ms. */
+  private placeMs = 0;
 
   constructor(private readonly ctx: LayerViewContext) {
     this.labels.group.name = 'labels';
-    // In the scene until a street labels' tile shows where the host draws the overlay.
-    ctx.scene.add(this.labels.group);
+    // Over the finished frame, sharp (look.ts `overlay`); in the scene where the host has none.
+    (ctx.overlay ?? ctx.scene).add(this.labels.group);
     this.labels.setColours(ctx.look.palette.label);
+    void ctx.placeNames?.().then((names) => {
+      this.names = placeNameCandidates(names);
+      this.shownKey = '';
+    });
     // Test mode: what the labels hold and place, for the page's checks.
     if (import.meta.env.MODE === 'test')
       (window as unknown as { cityflowsTiledLabels?: () => unknown }).cityflowsTiledLabels =
         () => ({
           ...this.stats,
+          placeMs: this.placeMs,
           counts: this.labels.counts,
         });
   }
@@ -89,26 +99,24 @@ class LabelHub {
     const { look, camera, renderer } = this.ctx;
     this.labels.setColours(look.palette.label);
     const shown = [...this.parts].filter((p) => p.object.parent && p.object.visible);
-    // The labels draw where the host puts the street labels' tiles: the look's overlay, over the
-    // finished frame, sharp (look.ts, view3d.ts `stage`).
-    const host = shown.find((p) => p.street)?.object.parent;
-    if (host && this.labels.group.parent !== host) host.add(this.labels.group);
     const key = `${shown.map((p) => p.object.id).join()}|${this.ctx.ground.version}`;
     if (key !== this.shownKey) {
       this.shownKey = key;
       this.apply(shown);
     }
     const canvas = renderer.domElement;
-    this.labels.update(
+    const t0 = performance.now();
+    const placed = this.labels.update(
       { camera, width: canvas.clientWidth, height: canvas.clientHeight },
       frame.nowMs,
     );
+    if (placed) this.placeMs = Math.round((performance.now() - t0) * 10) / 10;
   }
 
   private apply(shown: TilePart[]) {
     const t0 = performance.now();
     const seen = new Set<number>();
-    const candidates: LabelCandidate[] = [];
+    const candidates: LabelCandidate[] = [...this.names];
     const lines: LabelLines = new Map();
     const areas = new Map<LabelCandidate, readonly Vec2[]>();
     const buildings: Prism[] = [],
@@ -146,6 +154,7 @@ class LabelHub {
     this.stats = {
       tiles: shown.length,
       candidates: candidates.length,
+      names: this.names.length,
       lines: seen.size,
       buildings: buildings.length,
       decks: decks.length,
@@ -168,17 +177,13 @@ function hubFor(ctx: LayerViewContext) {
   return entry;
 }
 
-function labelView(
-  ctx: LayerViewContext,
-  street: boolean,
-  part: (tile: LayerTile) => Omit<TilePart, 'object' | 'street'>,
-) {
+function labelView(ctx: LayerViewContext, part: (tile: LayerTile) => Omit<TilePart, 'object'>) {
   const entry = hubFor(ctx);
   const view: LayerView = {
     objects(tile) {
       const object = new Group();
       object.name = `labels ${tile.layer} ${tile.key}`;
-      entry.hub.add({ object, street, ...part(tile) });
+      entry.hub.add({ object, ...part(tile) });
       return [object];
     },
     frame: (frame) => entry.hub.frame(frame),
@@ -196,7 +201,7 @@ export const streetLabelsView: LayerViewModule = {
   name: 'labels',
   grid: 'near',
   create: (ctx) =>
-    labelView(ctx, true, (tile) => {
+    labelView(ctx, (tile) => {
       const extra = tile.extra as StreetExtra | undefined;
       const lines = (extra?.lines ?? []).map((entry) => {
         const { candidates, heights } = lineCandidates(entry);
@@ -219,7 +224,7 @@ export const placeLabelsView: LayerViewModule = {
   name: 'place-labels',
   grid: 'ground',
   create: (ctx) =>
-    labelView(ctx, false, (tile) => {
+    labelView(ctx, (tile) => {
       const extra = tile.extra as PlaceExtra | undefined;
       return {
         lines: [],

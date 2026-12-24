@@ -133,6 +133,9 @@ export interface PointCandidate extends Common {
   markerM?: number;
   /** In 3D, the em of a landform's name in metres (render3d/labels.ts `labelMetres`). */
   emM?: number;
+  /** In 3D, a region's place name (tiled/place-names.ts): its em on screen in pixels, whatever the
+   * map scale, shown where the map scale at its depth is within `minZoom` to `maxZoom`. */
+  emPx?: number;
 }
 export type LabelCandidate = StreetCandidate | PointCandidate;
 

@@ -10,6 +10,7 @@ import type { MapPalette } from '../../render/style';
 import type { Element } from '../../render3d/style-looks';
 import type { TiledArray } from '../format';
 import type { MeshSource, PlainMesh } from '../geometry3d';
+import type { PlaceName } from '../place-names';
 
 /**
  * Tiled region, phase D (docs/decisions/2026-12-20-tiled-region.md): the 3D view's other kinds
@@ -133,6 +134,10 @@ export interface LayerViewContext {
   /** Sets what the drawn style marches for the plumes after the scene (style-pass.ts
    * `StylePass.plumes`; null for none). */
   setPlumes?(draw: import('../../render3d/style-pass').StylePass['plumes']): void;
+  /** What draws over the finished frame, sharp (look.ts `overlay`: the labels). */
+  overlay?: Object3D;
+  /** Large regions: the region's place names (place-names.ts), for the labels. */
+  placeNames?: () => Promise<readonly PlaceName[]>;
 }
 
 /** Per frame: the camera's target on the ground and its distance to it, and the simulation's
