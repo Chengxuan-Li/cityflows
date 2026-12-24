@@ -18,6 +18,8 @@ GitHub Pages serves two builds of the same app:
   **Develop** panel (Demand, Bus lines, Compare, Validation, marking style, debug tools). The
   steps below that need one of these say "(preview)".
 
+![Freiburg im Breisgau in 3D at 07:00, Model city style, with the top bar: run controls, the 2D and 3D switch, and the Look, Show and Data panels](docs/assets/window-3d.webp)
+
 - Freiburg im Breisgau opens by default: the Altstadt and the Hauptbahnhof inside the rail line,
   the rings and the Dreisam, built from OpenStreetMap and paused at 07:00. The other bundled
   places are on the front page and under **New** (preview): Lübeck Altstadt, York city centre,
@@ -60,7 +62,7 @@ screen.
   stations, stops and places carry names too. **Show** → Labels switches each kind off. They are
   drawn in 2D.
 
-![Street names along the roads of an imported downtown](docs/assets/map-labels.png)
+![Street names along Freiburg's roads in 2D, with queued cars and the tram line](docs/assets/map-labels.webp)
 
 - **Show.** The layers in groups: traffic, people, transit, buildings and nature (surroundings,
   terrain, trees), labels, road details, and, in 3D, data overlays (bus lines, road speeds,
@@ -71,7 +73,7 @@ screen.
   a fixed time are under **Look** → More. **Exposure** brightens or darkens the scene. The
   setting belongs to your browser, not to the project, and does not change the simulation.
 
-![Evening in 2D: lit street lamps and street names](docs/assets/lighting-evening.png)
+![Evening in 2D: lit street lamps and street names](docs/assets/lighting-evening.webp)
 
 - **3D.** The **2D**/**3D** switch (V) draws the city in 3D: terrain, buildings, vegetation, land
   cover, water, rail, power lines and, at airports, aircraft. In 3D, **Look** has a **Style**
@@ -81,6 +83,8 @@ screen.
 - **Appearance.** The moon and sun button in the top bar switches the bars and panels between
   light and dark. The map keeps the city's own light; **More** → **Follow the city's light
   instead** makes the interface follow it.
+![The dark interface over Freiburg in 3D](docs/assets/window-dark.webp)
+
 - **Marking style.** Germany, United States or United Kingdom markings (**Develop**, preview).
   Crosswalks and the mouths of car parks and garages carry a keep-clear marking (a hatched box,
   or a KEEP CLEAR stencil), and queued cars stop short of it.
@@ -90,7 +94,7 @@ screen.
 Press **Ctrl+K** (**⌘K** on a Mac) to open the command menu: type to find any action, press
 Enter to run it, and its key is listed beside it. **Ctrl+/** or **?** lists every shortcut.
 
-![The command menu](docs/assets/command-menu.png)
+![The command menu](docs/assets/command-menu.webp)
 
 | Key                  | Action                                                  |
 | -------------------- | ------------------------------------------------------- |
