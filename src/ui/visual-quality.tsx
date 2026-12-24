@@ -46,6 +46,7 @@ import {
 import { PanelDisclosure, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
 import { useAppearance } from './appearance-store';
 import { useVisual } from './lighting-store';
+import { integratedGpu } from './gpu';
 import { useAppStore } from './store';
 
 // TASK-341: lighting by date, time and place, light by source, shadows, trees and render quality,
@@ -395,6 +396,7 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
 export function LookPage() {
   const { visual, quality, setQuality } = useVisual();
   const view3d = useAppStore((state) => state.viewMode === '3d');
+  const gpu = useAppStore((state) => state.gpu);
   const origin = useAppStore((state) => state.session?.project.city.geo?.origin);
   const expanded = useAppStore((state) => state.expanded);
   const { toggleExpanded } = useAppStore.getState();
@@ -449,6 +451,13 @@ export function LookPage() {
           </>
         )}
         <Note level={Math.max(levels.shadowResolution, levels.renderScale)} />
+        {view3d && integratedGpu(gpu, navigator.userAgent) && (
+          <p className="panel-hint">
+            The 3D view draws on built-in graphics. If this computer also has a graphics card,
+            choose High performance for the browser in Windows Settings, System, Display, Graphics,
+            then restart the browser.
+          </p>
+        )}
         <p className="panel-hint">
           {view3d
             ? 'Quality sets shadows, effects and detail: higher looks better and costs more.'

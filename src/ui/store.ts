@@ -166,6 +166,8 @@ export interface LineReport extends Pick<GeneratedLines, 'hubs' | 'dropped' | 'r
 
 interface AppState {
   viewMode: '2d' | '3d';
+  /** The GPU the 3D view draws with (Scene3D `gpuName`), once it exists. */
+  gpu: string | null;
   belowGround: boolean;
   buildings: boolean;
   toggleView: () => void;
@@ -1041,6 +1043,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
 
   return {
     viewMode: initialView(),
+    gpu: null,
     belowGround: false,
     buildings: true,
     setSimFocus: (view) => {
