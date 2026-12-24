@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Vec2 } from '../geo/vec2';
 import { DEMO_CUTOFF_M, type DemoCameraPose } from '../render/demo-camera';
+import { integratedGpu } from '../ui/gpu';
 import { hostStats, type Credit } from './release';
 import { createTiledView, type TiledStats, type TiledView, type ViewMode } from './view';
 
@@ -264,6 +265,12 @@ export function TiledPage({
             </>
           )}
           <div>JS heap {s?.heapMB != null ? `${count(s.heapMB)} MB` : '-'}</div>
+          {v3 && integratedGpu(v3.gpu, navigator.userAgent) && (
+            <div>
+              Drawing on built-in graphics: if this computer has a graphics card, choose High
+              performance for the browser in Windows Settings, System, Display, Graphics.
+            </div>
+          )}
           {/* What the tile host answered: a screenshot of the panel tells a host's refusals (rate
               limits), failures and missing byte ranges apart from a drawing fault. */}
           <div>

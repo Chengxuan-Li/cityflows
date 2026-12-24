@@ -259,6 +259,8 @@ export interface View3dStats {
   puppets: number;
   camera: { centre: Vec2; zoom: number; pitch: number; bearing: number };
   following: boolean;
+  /** The GPU WebGL names (the panel suggests High performance on built-in graphics). */
+  gpu: string | null;
 }
 
 export interface Frame3d {
@@ -428,6 +430,10 @@ export function createView3d(
     powerPreference: 'high-performance',
   });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+  const gpuInfo = renderer.getContext().getExtension('WEBGL_debug_renderer_info');
+  const gpu = gpuInfo
+    ? String(renderer.getContext().getParameter(gpuInfo.UNMASKED_RENDERER_WEBGL))
+    : null;
   // `&scale=`: a lower resolution, fixed or while the GPU is short of time (frame-scale.ts).
   const frameScale = createFrameScale(
     renderer,
@@ -1961,6 +1967,7 @@ export function createView3d(
         puppets: puppetCount,
         camera: getView(),
         following: followed,
+        gpu,
       };
     },
     resetFrameTimes() {
