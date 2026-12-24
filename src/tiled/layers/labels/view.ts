@@ -99,6 +99,7 @@ class LabelHub {
       this.apply(shown);
     }
     const canvas = renderer.domElement;
+    this.labels.setInteracting(!!frame.held);
     this.labels.update(
       { camera, width: canvas.clientWidth, height: canvas.clientHeight },
       frame.nowMs,

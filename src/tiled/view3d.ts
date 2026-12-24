@@ -444,6 +444,10 @@ export function createView3d(
   controls.zoomToCursor = true;
   controls.screenSpacePanning = false;
   controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  // A drag or turn in progress: the labels are not placed meanwhile (labels.ts `setInteracting`).
+  let held = false;
+  controls.addEventListener('start', () => (held = true));
+  controls.addEventListener('end', () => (held = false));
   // The owner's own pan, turn or zoom ends the following.
   canvas.addEventListener('pointerdown', options.onOwnerInput);
   canvas.addEventListener('wheel', options.onOwnerInput, { passive: true });
@@ -1818,6 +1822,7 @@ export function createView3d(
         target: controls.target,
         distance,
         simTimeS: input.snapshot?.timeS ?? null,
+        held,
       };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
       // After the views' own levels of detail.

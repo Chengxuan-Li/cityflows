@@ -142,6 +142,8 @@ export interface LayerFrame {
   target: Vector3;
   distance: number;
   simTimeS: number | null;
+  /** The user holds the camera (a drag or turn, the controls' start to end): labels wait. */
+  held?: boolean;
 }
 
 export interface LayerView {
