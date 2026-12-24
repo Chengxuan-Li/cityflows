@@ -103,8 +103,9 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
   root.updateMatrix();
   let bytes = 0;
   const step = tile.size / CELLS;
-  // The ground: the raster's corners, each coloured as the cells round it that have ground and
-  // lit by the raster's slope there, in CHUNKS by CHUNKS pieces (one a z14 tile when the tile is
+  // The ground: the raster's corners, lit by the raster's slope there and coloured by the tile's
+  // picture of the ground (or, without one, as the cells round them that have ground), in CHUNKS
+  // by CHUNKS pieces (one a z14 tile when the tile is
   // L2's), so a piece gives way where the detailed ground of its square shows (`fill`).
   const n = CELLS + 1;
   const colour = new Color();
