@@ -18,17 +18,36 @@ describe('tiled region: place names', () => {
         node(5, 5, { natural: 'peak', name: 'Berg', ele: '878' }),
         node(6, 6, { natural: 'peak', name: 'Hügel', ele: '180' }),
         node(7, 7, { place: 'locality', name: 'Flur' }),
+        node(9, 9, { railway: 'station', name: 'Stadt Hauptbahnhof' }),
+        node(10, 10, { railway: 'halt', name: 'Dorf Nord' }),
+        node(11, 11, { railway: 'station', station: 'subway', name: 'Markt' }),
         node(8, 8, { place: 'village' }),
         node(99, 99, { place: 'city', name: 'Fern' }),
       ],
       (lon, lat) => ({ x: lon, y: -lat }),
       box,
     );
-    expect(names.map((n) => n.name)).toEqual(['Stadt', 'Gross', 'Klein', 'Dorf', 'Berg']);
+    expect(names.map((n) => n.name)).toEqual([
+      'Stadt',
+      'Gross',
+      'Klein',
+      'Dorf',
+      'Stadt Hauptbahnhof',
+      'Dorf Nord',
+      'Berg',
+    ]);
+    expect(names[4]!.size).toBe(1);
+    expect(names[5]!.size).toBe(0);
     expect(names[0]).toEqual({ name: 'Stadt', kind: 'city', pos: [2, -2], size: 700000 });
   });
 
   it('labels each kind over its band, before every other label', () => {
+    const [main, halt] = placeNameCandidates([
+      { name: 'Hbf', kind: 'station', pos: [0, 0], size: 1 },
+      { name: 'Halt', kind: 'station', pos: [0, 0], size: 0 },
+    ]);
+    expect(main!.style).toBe('station');
+    expect(main!.minZoom).toBeLessThan(halt!.minZoom / 5);
     const [city, peak, low] = placeNameCandidates([
       { name: 'Stadt', kind: 'city', pos: [0, 0], size: 1e6 },
       { name: 'Berg', kind: 'peak', pos: [0, 0], size: 800 },

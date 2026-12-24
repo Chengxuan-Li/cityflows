@@ -2,26 +2,38 @@ import type { PointCandidate } from '../render/labels';
 
 /**
  * Large regions: the names a map of the region shows from high up, the settlements (OSM
- * `place=city` to `hamlet`) and the summits (`natural=peak` with a height), from the release's
+ * `place=city` to `hamlet`), the summits (`natural=peak` with a height) and the railway stations
+ * (`railway=station` or `halt`, but the underground's and the like), from the release's
  * pinned OSM snapshot. The join writes them once for the whole release (bench/tiles-pack.ts
  * `--place-names`, a file in the release's `join`); the tiled 3D view labels them with the app's
  * 3D labels (layers/labels/view.ts), lying on the ground like the others, but at a size on screen
  * of their own (`emPx`) and over a band of map scales for each kind (px a metre at the label's own
  * depth, so in a tilted view the far ground shows the larger places), as a printed map's names:
  * a city's from the whole region down to its districts, a district's or a village's from a few
- * kilometres up, a hamlet's from street level. Nearer still the place-labels layer's names of
- * stations, squares and buildings take over. Bigger places first, then by population.
+ * kilometres up, a hamlet's from street level, a main station's from far and the others' from a few
+ * kilometres down to street level (the tiled view draws no station chips). Nearer still the
+ * place-labels layer's names of squares and buildings take over. Bigger places first, then by
+ * population.
  */
 
 export type PlaceNameKind =
-  'city' | 'town' | 'suburb' | 'village' | 'quarter' | 'hamlet' | 'neighbourhood' | 'peak';
+  | 'city'
+  | 'town'
+  | 'suburb'
+  | 'village'
+  | 'quarter'
+  | 'hamlet'
+  | 'neighbourhood'
+  | 'peak'
+  | 'station';
 
 export interface PlaceName {
   name: string;
   kind: PlaceNameKind;
   /** x, y in the release's frame, metres (to the decimetre). */
   pos: [number, number];
-  /** People (OSM `population`), or a summit's height in metres; 0 where untagged. */
+  /** People (OSM `population`), a summit's height in metres, 1 for a main station (its name says
+   * Hauptbahnhof); 0 where untagged. */
   size: number;
 }
 
@@ -36,14 +48,19 @@ export const PLACE_NAME_KINDS: Record<
   suburb: { order: 2, emPx: 16, minZoom: 0.04, maxZoom: 1.2 },
   village: { order: 3, emPx: 15, minZoom: 0.025, maxZoom: 1.2 },
   /** A summit of 800 m from `minZoom`, each 100 m lower from twice as near (`peakMinZoom`). */
-  peak: { order: 4, emPx: 14, minZoom: 0.012, maxZoom: 0.8 },
-  quarter: { order: 5, emPx: 14, minZoom: 0.12, maxZoom: 1.6 },
-  hamlet: { order: 6, emPx: 13, minZoom: 0.12, maxZoom: 2.5 },
-  neighbourhood: { order: 7, emPx: 13, minZoom: 0.3, maxZoom: 2.5 },
+  /** A main station from `MAIN_STATION_ZOOM`. */
+  station: { order: 4, emPx: 13, minZoom: 0.15, maxZoom: 8 },
+  peak: { order: 5, emPx: 14, minZoom: 0.012, maxZoom: 0.8 },
+  quarter: { order: 6, emPx: 14, minZoom: 0.12, maxZoom: 1.6 },
+  hamlet: { order: 7, emPx: 13, minZoom: 0.12, maxZoom: 2.5 },
+  neighbourhood: { order: 8, emPx: 13, minZoom: 0.3, maxZoom: 2.5 },
 };
 
 /** A summit lower than this is left to the place-labels layer's landforms (street level). */
 const PEAK_MIN_M = 250;
+const MAIN_STATION_ZOOM = 0.015;
+/** Stations of these kinds (OSM `station`) are left out: the underground's, the toys'. */
+const NOT_RAILWAY = new Set(['subway', 'miniature', 'monorail', 'funicular']);
 /** A summit's name shows from this map scale: the higher, the farther (a range's few highest from
  * the whole region, its lesser tops only kilometres away). */
 const peakMinZoom = (eleM: number) =>
@@ -60,10 +77,18 @@ export function placeNamesOf(
     const name = node.tag.name?.trim();
     if (!name) continue;
     const peak = node.tag.natural === 'peak';
-    const kind = (peak ? 'peak' : node.tag.place) as PlaceNameKind | undefined;
+    const station =
+      (node.tag.railway === 'station' || node.tag.railway === 'halt') &&
+      !NOT_RAILWAY.has(node.tag.station ?? '');
+    const kind = (peak ? 'peak' : station ? 'station' : node.tag.place) as
+      PlaceNameKind | undefined;
     if (!kind || !(kind in PLACE_NAME_KINDS)) continue;
     const number = Number.parseFloat((peak ? node.tag.ele : node.tag.population) ?? '');
-    const size = Number.isFinite(number) ? number : 0;
+    const size = station
+      ? Number(/Hauptbahnhof|Hbf/.test(name))
+      : Number.isFinite(number)
+        ? number
+        : 0;
     if (peak && size < PEAK_MIN_M) continue;
     const p = toLocal(node.lon, node.lat);
     if (p.x < box.minX || p.x > box.maxX || p.y < box.minY || p.y > box.maxY) continue;
@@ -82,14 +107,19 @@ export function placeNameCandidates(names: readonly PlaceName[]): PointCandidate
   return names.map((n, i) => {
     const k = PLACE_NAME_KINDS[n.kind];
     return {
-      kind: n.kind === 'peak' ? 'landform' : 'place',
+      kind: n.kind === 'peak' ? 'landform' : n.kind === 'station' ? 'station' : 'place',
       text: n.name,
-      style: 'place',
+      style: n.kind === 'station' ? 'station' : 'place',
       // Lower first: the kind's order, then the list's (by size).
       rank: -1e7 + k.order * 1e5 + i,
       key: `name/${n.kind}/${n.name}/${n.pos[0]},${n.pos[1]}`,
       pos: { x: n.pos[0], y: n.pos[1] },
-      minZoom: n.kind === 'peak' ? peakMinZoom(n.size) : k.minZoom,
+      minZoom:
+        n.kind === 'peak'
+          ? peakMinZoom(n.size)
+          : n.kind === 'station' && n.size
+            ? MAIN_STATION_ZOOM
+            : k.minZoom,
       maxZoom: k.maxZoom,
       emPx: k.emPx,
     };

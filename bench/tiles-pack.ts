@@ -280,10 +280,10 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   return { path, sha256: hash, tiles: tiles.length };
 }
 
-/** The join's place names (src/tiled/place-names.ts): the settlement and summit nodes of an OSM
- * file cut from the release's snapshot (`osmium tags-filter <snapshot> n/place=city,town,village,
- * suburb,quarter,neighbourhood,hamlet n/natural=peak`), those in the packs' shards, as one gzipped
- * JSON file in the release. */
+/** The join's place names (src/tiled/place-names.ts): the settlement, summit and station nodes of
+ * an OSM file cut from the release's snapshot (`osmium tags-filter <snapshot> n/place=city,town,
+ * village,suburb,quarter,neighbourhood,hamlet n/natural=peak n/railway=station,halt`), those in the
+ * packs' shards, as one gzipped JSON file in the release. */
 function joinPlaceNames(
   root: string,
   osmPath: string,
