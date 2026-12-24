@@ -1,6 +1,9 @@
 import {
   BoxGeometry,
   BufferAttribute,
+  DataTexture,
+  LinearFilter,
+  LinearMipmapLinearFilter,
   BufferGeometry,
   Color,
   Group,
@@ -17,6 +20,7 @@ import {
 } from 'three';
 import { style } from '../render/style';
 import { CELLS, COARSE_LEVELS, coarseTile, ROAD_WIDTH_M, type CoarseTile } from './coarse';
+import { GROUND_TEX } from './coarse-ground';
 import { gunzip } from './format';
 import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { decodeLayerTile } from './layers/format';
@@ -44,6 +48,9 @@ const CHUNKS = 4;
 /** The raster's flat colours against the detailed ground's (its texture, trees and shade): darker
  * and warmer, measured where the two meet (pictures of Lübeck from 10 km). */
 const SHADE = [0.84, 0.86, 0.7] as const;
+/** The picture's colours (the ground's classes, water, roads and roofs, coarse-ground.ts) against
+ * the detailed levels' as drawn (their grain, land cover patterns, trees and shade). */
+const PICTURE_TINT = new Color(1, 1, 1);
 
 interface Loaded {
   tile: CoarseTile;
@@ -103,6 +110,27 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
   const colour = new Color();
   const height = (r: number, c: number) =>
     tile.heights[Math.min(CELLS, Math.max(0, r)) * n + Math.min(CELLS, Math.max(0, c))]!;
+  /** The ground's height as its mesh draws it at (x, z) from the corner (its triangles split from
+   * the cell's upper right to its lower left corner). */
+  const meshHeight = (x: number, z: number) => {
+    const fc = Math.min(CELLS - 1e-6, Math.max(0, x / step)),
+      fr = Math.min(CELLS - 1e-6, Math.max(0, z / step));
+    const c = Math.floor(fc),
+      r = Math.floor(fr),
+      u = fc - c,
+      v = fr - r;
+    if (u + v <= 1)
+      return (
+        height(r, c) + u * (height(r, c + 1) - height(r, c)) + v * (height(r + 1, c) - height(r, c))
+      );
+    const h = height(r + 1, c + 1);
+    return h + (1 - u) * (height(r + 1, c) - h) + (1 - v) * (height(r, c + 1) - h);
+  };
+  // The join's picture of the ground where the tile has one (coarse-ground.ts), else each cell's
+  // colour at the corners round it.
+  const picture = tile.ground ? groundPicture(tile.ground) : null;
+  const groundMaterial = picture ? materials.pictured(picture) : materials.ground;
+  if (picture) bytes += (GROUND_TEX * GROUND_TEX * 4 * 4) / 3;
   const vertexColour = (r: number, c: number, out: number[]) => {
     let red = 0,
       green = 0,
@@ -137,6 +165,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
       const positions: number[] = [],
         normals: number[] = [],
         colours: number[] = [],
+        uvs: number[] = [],
         index: number[] = [];
       for (let r = cj * side; r <= (cj + 1) * side; r++)
         for (let c = ci * side; c <= (ci + 1) * side; c++) {
@@ -145,7 +174,8 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
             nz = -(height(r + 1, c) - height(r - 1, c)) / (2 * step);
           const len = Math.hypot(nx, 1, nz);
           normals.push(nx / len, 1 / len, nz / len);
-          vertexColour(r, c, colours);
+          if (picture) uvs.push(c / CELLS, r / CELLS);
+          else vertexColour(r, c, colours);
         }
       for (let r = 0; r < side; r++)
         for (let c = 0; c < side; c++) {
@@ -161,9 +191,10 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
       const g = new BufferGeometry();
       g.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
       g.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
-      g.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
+      if (picture) g.setAttribute('uv', new BufferAttribute(Float32Array.from(uvs), 2));
+      else g.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
       g.setIndex(index);
-      const mesh = new Mesh(g, materials.ground);
+      const mesh = new Mesh(g, groundMaterial);
       mesh.name = 'coarse ground';
       // Not 'surroundings': the drawn style shades those by its own ground and grass colours, not
       // the land cover's (the detailed ground's material draws them itself).
@@ -179,7 +210,9 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     const mesh = new InstancedMesh(materials.box, materials.building, b.turn.length);
     const tint = new Float32Array(b.turn.length * 3);
     for (let i = 0; i < b.turn.length; i++) {
-      scratch.p.set(b.at[2 * i]!, b.rise[2 * i]!, b.at[2 * i + 1]!);
+      // On the ground as drawn (its cells are some 100 to 1,600 m: a box on the real ground's height
+      // would stand in the air or under it on a slope).
+      scratch.p.set(b.at[2 * i]!, meshHeight(b.at[2 * i]!, b.at[2 * i + 1]!), b.at[2 * i + 1]!);
       scratch.q.setFromAxisAngle(up, -b.turn[i]!);
       scratch.s.set(b.sides[2 * i]!, Math.max(1, b.rise[2 * i + 1]!), b.sides[2 * i + 1]!);
       mesh.setMatrixAt(i, scratch.m.compose(scratch.p, scratch.q, scratch.s));
@@ -205,16 +238,31 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
   if (r.cls.length) {
     const scale = COARSE_LEVELS[tile.z]!.widthScale;
     const out: number[] = [];
+    const lift = ROAD_LIFT_M * scale;
     for (let i = 0; i < r.cls.length; i++) {
       const half = (ROAD_WIDTH_M[r.cls[i]!]! * scale) / 2;
       const end = i + 1 < r.first.length ? r.first[i + 1]! : r.points.length / 3;
-      for (let k = r.first[i]! + 1; k < end; k++) {
-        const ax = r.points[3 * k - 3]!,
-          ay = r.points[3 * k - 2]! + ROAD_LIFT_M * scale,
-          az = r.points[3 * k - 1]!,
-          bx = r.points[3 * k]!,
-          by = r.points[3 * k + 1]! + ROAD_LIFT_M * scale,
-          bz = r.points[3 * k + 2]!;
+      // On the ground as drawn, in pieces of half a cell at most, so no piece passes under it.
+      const line: number[] = [];
+      for (let k = r.first[i]!; k < end; k++) {
+        const x = r.points[3 * k]!,
+          z = r.points[3 * k + 2]!;
+        if (k > r.first[i]!) {
+          const px = r.points[3 * k - 3]!,
+            pz = r.points[3 * k - 1]!;
+          const pieces = Math.ceil(Math.hypot(x - px, z - pz) / (step / 2));
+          for (let p = 1; p < pieces; p++)
+            line.push(px + ((x - px) * p) / pieces, pz + ((z - pz) * p) / pieces);
+        }
+        line.push(x, z);
+      }
+      for (let k = 2; k < line.length; k += 2) {
+        const ax = line[k - 2]!,
+          az = line[k - 1]!,
+          bx = line[k]!,
+          bz = line[k + 1]!;
+        const ay = meshHeight(ax, az) + lift,
+          by = meshHeight(bx, bz) + lift;
         const len = Math.hypot(bx - ax, bz - az) || 1;
         const nx = (-(bz - az) / len) * half,
           nz = ((bx - ax) / len) * half;
@@ -261,6 +309,26 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
   return { root, bytes, chunks, extras };
 }
 
+/** A tile's picture of the ground (RGB) as a texture, mipmapped. */
+function groundPicture(rgb: Uint8Array) {
+  const n = GROUND_TEX;
+  const rgba = new Uint8Array(n * n * 4);
+  for (let t = 0; t < n * n; t++) {
+    rgba[4 * t] = rgb[3 * t]!;
+    rgba[4 * t + 1] = rgb[3 * t + 1]!;
+    rgba[4 * t + 2] = rgb[3 * t + 2]!;
+    rgba[4 * t + 3] = 255;
+  }
+  const texture = new DataTexture(rgba, n, n);
+  texture.colorSpace = SRGBColorSpace;
+  texture.generateMipmaps = true;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function makeMaterials() {
   // Drawn over the look's plain (a flat place's ground at -4 cm), seen from far.
   const ground = new MeshLambertMaterial({
@@ -277,6 +345,15 @@ function makeMaterials() {
   });
   return {
     ground,
+    /** A tile's own material for its picture (`groundPicture`), as `ground` but for the map. */
+    pictured: (map: DataTexture) =>
+      new MeshLambertMaterial({
+        map,
+        color: PICTURE_TINT,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -4,
+      }),
     road,
     building: new MeshLambertMaterial(),
     box: new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
@@ -293,10 +370,14 @@ export function createCoarseView(options: {
   prepare: (objects: Object3D[]) => Promise<unknown>;
 }): CoarseView {
   const { scene } = options;
-  // `&coarse=off`: the detailed levels everywhere (as without coarse tiles), to compare.
-  const off =
-    typeof window !== 'undefined' &&
-    new URLSearchParams(window.location.search).get('coarse') === 'off';
+  // `&coarse=off`: the detailed levels everywhere (as without coarse tiles), to compare;
+  // `&coarse=only`: the L2 tiles never give way to them, to compare the other way.
+  const flag =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('coarse')
+      : null;
+  const off = flag === 'off',
+    only = flag === 'only';
   const materials = makeMaterials();
   let source: TileSource | null = null;
   void options.sourceReady.then((s) => (source = s));
@@ -333,6 +414,11 @@ export function createCoarseView(options: {
         options.untag(o);
         if (o instanceof InstancedMesh) o.dispose();
         else (o as Mesh).geometry.dispose();
+      }
+      const pictured = loaded.chunks.find((c) => c)?.material as MeshLambertMaterial | undefined;
+      if (pictured?.map) {
+        pictured.map.dispose();
+        pictured.dispose();
       }
     },
   });
@@ -385,7 +471,7 @@ export function createCoarseView(options: {
         const d = distance(z, x, y);
         const split = d < REFINE * sizeAt(grid, z);
         const seen = d <= reachM && visible(tileSquare(grid, z, x, y));
-        if (split && z === 12) {
+        if (split && z === 12 && !only) {
           nextRefined.add(keyOf(z, x, y));
           if (seen) want.push([keyOf(z, x, y), d, 'fill']);
           return;

@@ -14,7 +14,9 @@ import {
 } from 'node:fs';
 import process from 'node:process';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { localToLonLat } from '../src/geo/projection';
+import { localToLonLat, lonLatToLocal } from '../src/geo/projection';
+import { parseOsm } from '../src/importers/osm/parse';
+import { mapPalettes } from '../src/render/style';
 import {
   coarseContent,
   coarseTile,
@@ -23,17 +25,30 @@ import {
   type CoarseTile,
 } from '../src/tiled/coarse';
 import { gunzip, TILED_FORMAT_VERSION } from '../src/tiled/format';
-import { FAR3D_KIND, NEAR_MESHES, TILE3D_KIND } from '../src/tiled/geometry3d';
+import {
+  linearOf,
+  paintGround,
+  WATER_SEEN,
+  type GroundClasses,
+  type GroundTriangles,
+} from '../src/tiled/coarse-ground';
+import { decodeTile3d, FAR3D_KIND, NEAR_MESHES, TILE3D_KIND } from '../src/tiled/geometry3d';
 import {
   BLOCK_ZOOM,
   keyOf,
   LEVEL_ZOOMS,
   parseKey,
+  sizeAt,
   tileSquare,
   within,
   type TileKey,
 } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
+import {
+  CLASS_STRIDE,
+  GROUND_RASTER,
+  type RasterExtra,
+} from '../src/tiled/layers/ground/raster-format';
 import { decodeLayerTile, encodeLayerTile } from '../src/tiled/layers/format';
 import { layerCacheName } from '../src/tiled/layers/types';
 import {
@@ -42,6 +57,7 @@ import {
   openingRanges,
   type ArchiveGroup,
 } from '../src/tiled/pack-open';
+import { placeNamesOf } from '../src/tiled/place-names';
 import { FIRST_BYTES, openArchive, writeArchive, type ArchiveTile } from '../src/tiled/pmtiles';
 import {
   PACK_KIND,
@@ -60,7 +76,7 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-pack.ts \
 //     [--place luebeck-region] [--project <dir>] [--out dist-tiles] [--cache <dir>]
 //     [--root <dir>] [--shards z/x/y,...] [--osm-date YYYY-MM-DD] [--builder <version>]
-//     [--traffic <dir>] [--pack-only | --release-only] [--open-bundles]
+//     [--traffic <dir>] [--pack-only | --release-only] [--open-bundles] [--place-names <osm>]
 // --pack (the default, with the release after): for each of the place's shards (or those asked
 // for), a pack: a folder <root>/packs/<z>-<x>-<y>.<hash>/ holding pack.json and one PMTiles
 // archive a layer (`<layer>.pmtiles`: the layer's tiles in the shard at its level, each tile's
@@ -74,7 +90,8 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // <root>/traffic/<hash>/), written as <root>/releases/<hash>.json, and <root>/current.json
 // pointing at it. With --open-bundles, each pack's opening bundles too (src/tiled/pack-open.ts:
 // one file a group of archives holding what opening them reads, written into the pack's folder and
-// named in the release's `packs[].open`), so the page opens a group in one request.
+// named in the release's `packs[].open`), so the page opens a group in one request. With
+// --place-names, the settlements' and summits' names of an OSM file in the join (joinPlaceNames).
 // The builder version is this tree's (as the builds compute it) unless --builder names the one
 // the tiles were built with.
 
@@ -89,25 +106,119 @@ function layerKinds(): [string, 'near' | 'far' | 'ground' | 'coarse'][] {
 }
 
 /** The join's coarse levels: each L3 (z10) tile from the packs' L2 (z12) tiles under it, each L4
- * (z8) tile from its L3 tiles (coarse.ts `mergeCoarse`), in one archive in the release. */
+ * (z8) tile from its L3 tiles (coarse.ts `mergeCoarse`), in one archive in the release. Each L2
+ * tile is given its picture of the ground (src/tiled/coarse-ground.ts `paintGround`) from its
+ * pack's ground-raster, water-far and far tiles where the pack has those layers, and is then in
+ * the join's archive too (the page reads it there), its picture taken down for L3 and L4. */
 async function joinCoarse(root: string, packs: { path: string }[], files: PackFile[]) {
   const grid = files[0]!.grid;
-  const read = async (file: string) => {
-    const bytes = new Uint8Array(readFileSync(file));
-    return openArchive(async (offset, length) => bytes.subarray(offset, offset + length), gunzip);
+  /** An archive read by ranges, its file open until `close`. */
+  const open = async (file: string) => {
+    const fd = openSync(file, 'r');
+    const archive = await openArchive(async (offset, length) => {
+      const out = new Uint8Array(length);
+      const n = readSync(fd, out, 0, length, offset);
+      return out.subarray(0, n);
+    }, gunzip);
+    return { archive, close: () => closeSync(fd) };
   };
+  const roofs = {
+    up: 0.12,
+    flat: 0.97,
+    flatColour: linearOf(mapPalettes.light.buildings.flatRoof),
+    pitched: linearOf(mapPalettes.light.buildings.pitchedRoof),
+  };
+  const water = linearOf(WATER_SEEN);
   const l2: CoarseTile[] = [];
+  let painted = 0;
+  const t0 = performance.now();
   for (const [k, file] of files.entries()) {
     const a = file.archives[COARSE_LAYER];
     if (!a) continue;
-    const archive = await read(`${root}/${packs[k]!.path}/${a.file}`);
-    for (const key of Object.keys((archive.metadata as { tiles: object }).tiles)) {
+    const dir = `${root}/${packs[k]!.path}`;
+    const coarse = await open(`${dir}/${a.file}`);
+    const other = async (layer: string) => {
+      const f = file.archives[layer];
+      return f && existsSync(`${dir}/${f.file}`) ? await open(`${dir}/${f.file}`) : null;
+    };
+    const raster = await other(GROUND_RASTER),
+      waterFar = await other('water-far'),
+      far = await other('far');
+    for (const key of Object.keys((coarse.archive.metadata as { tiles: object }).tiles)) {
       const [x, y] = key.split('-').map(Number) as [number, number];
-      const gz = await archive.tile(12, x, y);
-      l2.push(coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz!)))));
+      const gz = await coarse.archive.tile(12, x, y);
+      const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz!))));
+      l2.push(tile);
+      if (!raster) continue;
+      const rasters: GroundClasses[] = [],
+        surfaces: GroundTriangles[] = [],
+        roads: GroundTriangles[] = [],
+        roofTops: GroundTriangles[] = [];
+      for (let j = 0; j < 4; j++)
+        for (let i = 0; i < 4; i++) {
+          const tx = 4 * x + i,
+            ty = 4 * y + j;
+          const r = await raster.archive.tile(14, tx, ty);
+          if (r) {
+            const t = decodeLayerTile(new Uint8Array(gunzipSync(r)));
+            const extra = t.extra as RasterExtra;
+            rasters.push({
+              origin: t.origin,
+              sizeM: sizeAt(grid, 14),
+              n: extra.n,
+              classes: t.instances.classes!.c!.array,
+              table: extra.table,
+              stride: CLASS_STRIDE,
+            });
+          }
+          const w = await waterFar?.archive.tile(14, tx, ty);
+          if (w) {
+            const t = decodeLayerTile(new Uint8Array(gunzipSync(w)));
+            const m = t.meshes.surface;
+            if (m)
+              surfaces.push({
+                origin: t.origin,
+                positions: m.attributes.position!.array,
+                index: m.index,
+                colours: water,
+              });
+          }
+          const f = await far?.archive.tile(14, tx, ty);
+          if (f) {
+            const t = decodeTile3d(new Uint8Array(gunzipSync(f)));
+            const origin = t.meta.origin;
+            const r = t.meshes.farRoads;
+            if (r)
+              roads.push({
+                origin,
+                positions: r.attributes.position!.array,
+                index: r.index,
+                colours: Float32Array.from(r.attributes.color!.array, (v) => v / 255),
+              });
+            const b = t.meshes.farBuildings;
+            if (b)
+              roofTops.push({
+                origin,
+                positions: b.attributes.position!.array,
+                index: b.index,
+                colours: [0, 0, 0],
+                roofs,
+              });
+          }
+        }
+      tile.ground = paintGround(tile.corner, tile.size, tile.colours, rasters, [
+        surfaces,
+        roads,
+        roofTops,
+      ]);
+      painted++;
     }
+    for (const a of [coarse, raster, waterFar, far]) a?.close();
   }
   if (!l2.length) return null;
+  console.info(
+    `coarse: ${painted} L2 grounds painted in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+  );
   const level = (children: CoarseTile[], z: number) => {
     const groups = new Map<string, CoarseTile[]>();
     for (const c of children) {
@@ -129,7 +240,7 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   const l4 = level(l3, 8);
   const tiles: ArchiveTile[] = [];
   const entries: Record<string, { bytes: number; buildings: number; roads: number }> = {};
-  for (const t of [...l3, ...l4]) {
+  for (const t of [...l2.filter((t) => t.ground), ...l3, ...l4]) {
     const encoded = encodeLayerTile(
       COARSE_LAYER,
       `${t.z}/${t.x}/${t.y}`,
@@ -164,9 +275,48 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   mkdirSync(`${root}/join`, { recursive: true });
   if (!existsSync(`${root}/${path}`)) writeFileSync(`${root}/${path}`, bytes);
   console.info(
-    `coarse: ${l2.length} L2 tiles in the packs, ${l3.length} L3 and ${l4.length} L4 made, ${(bytes.length / 1e6).toFixed(2)} MB`,
+    `coarse: ${l2.length} L2 tiles in the packs (${painted} in the join), ${l3.length} L3 and ${l4.length} L4 made, ${(bytes.length / 1e6).toFixed(2)} MB`,
   );
   return { path, sha256: hash, tiles: tiles.length };
+}
+
+/** The join's place names (src/tiled/place-names.ts): the settlement and summit nodes of an OSM
+ * file cut from the release's snapshot (`osmium tags-filter <snapshot> n/place=city,town,village,
+ * suburb,quarter,neighbourhood,hamlet n/natural=peak`), those in the packs' shards, as one gzipped
+ * JSON file in the release. */
+function joinPlaceNames(
+  root: string,
+  osmPath: string,
+  packs: { shard: string }[],
+  frame: PackFile['frame'],
+  grid: PackFile['grid'],
+) {
+  const osm = parseOsm(readFileSync(osmPath, 'utf8'));
+  if (typeof osm === 'string') throw new Error(`${osmPath}: ${osm}`);
+  const squares = packs.map((p) => {
+    const t = parseKey(p.shard);
+    return tileSquare(grid, t.z, t.x, t.y);
+  });
+  const box = {
+    minX: Math.min(...squares.map((q) => q.minX)),
+    minY: Math.min(...squares.map((q) => q.minY)),
+    maxX: Math.max(...squares.map((q) => q.maxX)),
+    maxY: Math.max(...squares.map((q) => q.maxY)),
+  };
+  const inShard = (x: number, y: number) =>
+    squares.some((q) => x >= q.minX && x < q.maxX && y >= q.minY && y < q.maxY);
+  const names = placeNamesOf(
+    osm.node,
+    (lon, lat) => lonLatToLocal(frame, { lon, lat }),
+    box,
+  ).filter((n) => inShard(n.pos[0], n.pos[1]));
+  const bytes = gzip(new TextEncoder().encode(JSON.stringify(names)));
+  const hash = sha256(bytes);
+  const path = `join/place-names.${hash.slice(0, 16)}.json.gz`;
+  mkdirSync(`${root}/join`, { recursive: true });
+  if (!existsSync(`${root}/${path}`)) writeFileSync(`${root}/${path}`, bytes);
+  console.info(`place names: ${names.length}, ${(bytes.length / 1e3).toFixed(1)} kB`);
+  return { path, sha256: hash, names: names.length };
 }
 
 const gzip = (bytes: Uint8Array) => new Uint8Array(gzipSync(bytes, { level: 9 }));
@@ -384,7 +534,12 @@ function openBundles(root: string, path: string, file: PackFile) {
   return names;
 }
 
-async function release(root: string, trafficDir: string | undefined, bundles = false) {
+async function release(
+  root: string,
+  trafficDir: string | undefined,
+  bundles = false,
+  placeNamesOsm?: string,
+) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
     string
@@ -490,7 +645,19 @@ async function release(root: string, trafficDir: string | undefined, bundles = f
       complete: files[k]!.complete,
       ...(bundles ? { open: openBundles(root, p.path, files[k]!) } : {}),
     })),
-    join: { traffic, coarse: await joinCoarse(root, packs, files) },
+    join: {
+      traffic,
+      coarse: await joinCoarse(root, packs, files),
+      ...(placeNamesOsm && {
+        placeNames: joinPlaceNames(
+          root,
+          placeNamesOsm,
+          packs,
+          releaseFrame(files.map((f) => f.frame)),
+          first.grid,
+        ),
+      }),
+    },
   };
   const json = JSON.stringify(releaseFile, null, 1);
   const name = `releases/${sha256(json).slice(0, 16)}.json`;
@@ -527,7 +694,7 @@ async function main() {
     });
   }
   if (!args.includes('--pack-only'))
-    await release(root, option('traffic'), args.includes('--open-bundles'));
+    await release(root, option('traffic'), args.includes('--open-bundles'), option('place-names'));
 }
 
 if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/tiles-pack.ts')) await main();

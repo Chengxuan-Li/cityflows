@@ -853,6 +853,8 @@ export function createView3d(
         time: layerTime,
         ground,
         setPlumes: look.setPlumes,
+        overlay: look.overlay,
+        placeNames: () => sourceReady.then((s) => s.placeNames()),
       }),
       manifest: null,
       squares: [],
@@ -1425,11 +1427,16 @@ export function createView3d(
     ] as const)
       list.splice(0, list.length, ...list.filter(([k, seen]) => close(k, seen, ring)));
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
-    // The ground itself first (the others' archives open later: they would push it out).
+    // The ground itself first (the others' archives open later: they would push it out), and its
+    // water with it: the ground has a hole where the water lies, which shows the plain until the
+    // water's tile is in (the Rhine at Eltville from 0.2 px a metre, beige).
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
-      (k) => k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`),
+      (k) =>
+        k.startsWith('L:ground:') ||
+        k.startsWith(`L:${GROUND_RASTER}:`) ||
+        k.startsWith('L:water-far:'),
     );
     const keptFar = budget([...farKeys, ...layerFar.map(([k]) => k)], WANT_BYTES.far);
     const keep = (k: string) => keptNear.has(k) || keptGround.has(k) || keptFar.has(k);

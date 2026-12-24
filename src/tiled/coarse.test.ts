@@ -7,6 +7,7 @@ import {
   simplify3,
   type CoarseTile,
 } from './coarse';
+import { GROUND_TEX, paintGround, shrinkGround } from './coarse-ground';
 import { decodeLayerTile, encodeLayerTile } from './layers/format';
 
 // Large regions, Stage 1: the coarse levels. An L3 tile made from its sixteen L2 tiles takes their
@@ -80,9 +81,57 @@ describe('tiled region: coarse levels', () => {
   });
 
   it('goes through the layer tile format unchanged', () => {
-    const tile = child(1, 2);
+    const tile = { ...child(1, 2), ground: new Uint8Array(GROUND_TEX * GROUND_TEX * 3).fill(7) };
     const encoded = encodeLayerTile('coarse', '21-30', tile.corner, coarseContent(tile))!;
     expect(coarseTile(decodeLayerTile(encoded.bytes))).toEqual(tile);
+  });
+
+  it("paints the ground's picture: classes, then triangles over them; holes from neighbours", () => {
+    // A 64 m tile: its left half class 1 (grey, plain ground), its right half class 2 (land cover,
+    // its gain), a hole in the middle row of the left half; water over the top left quarter.
+    const n = 64;
+    const classes = new Uint8Array(n * n);
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) classes[j * n + i] = i < 32 ? 1 : 2;
+    for (let i = 0; i < 32; i++) classes[32 * n + i] = 0;
+    const table = [200, 200, 200, 0, 0, 0, 100, 100, 100, 16, 0, 0];
+    const cells = new Uint8Array(CELLS * CELLS * 4);
+    const picture = paintGround(
+      { x: 0, z: 0 },
+      64,
+      cells,
+      [{ origin: { x: 0, z: 0 }, sizeM: 64, n, classes, table, stride: 6 }],
+      [
+        [
+          {
+            origin: { x: 0, z: 0 },
+            positions: [0, 0, 0, 32, 0, 0, 0, 0, 32, 32, 0, 32],
+            index: [0, 2, 1, 1, 2, 3],
+            colours: [0, 0, 1],
+          },
+        ],
+      ],
+    );
+    const at = (x: number, z: number) => {
+      const t =
+        3 * (Math.floor((z / 64) * GROUND_TEX) * GROUND_TEX + Math.floor((x / 64) * GROUND_TEX));
+      return [...picture.subarray(t, t + 3)];
+    };
+    expect(at(10, 10)).toEqual([0, 0, 252]);
+    const plain = at(10, 50),
+      cover = at(50, 50);
+    // Plain ground lighter than the land cover, both grey turned by their gains (less blue).
+    expect(plain[0]).toBeGreaterThan(cover[0]!);
+    expect(cover[2]).toBeLessThan(cover[0]!);
+    // The hole's row (a metre: four texels) takes the ground beside it, its edge the water's.
+    expect(at(10, 32.9)).toEqual(plain);
+    expect(at(10, 32.1)).toEqual([0, 0, 252]);
+    // Four texels taken down to one, in linear light: black and white make 188, not 128.
+    const black = new Uint8Array(GROUND_TEX * GROUND_TEX * 3);
+    for (let t = 0; t < GROUND_TEX * GROUND_TEX; t += 2) black.fill(255, 3 * t, 3 * t + 3);
+    const small = shrinkGround([{ i: 0, j: 0, ground: black }], cells.fill(9));
+    expect(small[0]).toBe(188);
+    // Where no child is, the cell's colour.
+    expect(small[3 * (GROUND_TEX * GROUND_TEX - 1)]).toBe(9);
   });
 
   it('simplifies lines on x and z', () => {
