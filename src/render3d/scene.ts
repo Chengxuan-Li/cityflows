@@ -517,6 +517,9 @@ export class Scene3D {
       canvas,
       antialias: true,
       stencil: true,
+      // A laptop with two GPUs otherwise runs the page on its built-in one (seen: a laptop with
+      // an RTX 5070 drawing on Intel graphics). A hint; the system's graphics setting decides.
+      powerPreference: 'high-performance',
     }));
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
     renderer.setClearColor(style.background);

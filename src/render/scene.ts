@@ -799,6 +799,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
       antialias: true,
       backgroundColor: tinted(palette.background, night.mapTint),
       preference: 'webgl',
+      // The discrete GPU on a laptop with two, as the 3D view asks (render3d/scene.ts).
+      powerPreference: 'high-performance',
     })
     .then(() => {
       if (destroyed) {
