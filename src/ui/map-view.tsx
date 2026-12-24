@@ -553,6 +553,7 @@ export function MapView() {
           // The frame loop passes the terrain layer with the first setCity (TASK-115).
           if (!signal.aborted) {
             three = new scene3D.Scene3D(canvas3D);
+            setState({ gpu: three.gpuName() });
             view3D.scene = three;
             view3D.area = area;
           }

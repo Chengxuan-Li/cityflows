@@ -517,8 +517,9 @@ export class Scene3D {
       canvas,
       antialias: true,
       stencil: true,
-      // A laptop with two GPUs otherwise runs the page on its built-in one (seen: a laptop with
-      // an RTX 5070 drawing on Intel graphics). A hint; the system's graphics setting decides.
+      // A hint only: on a Windows laptop with two GPUs set to "Let Windows decide", the browser
+      // still drew on its built-in Intel graphics with it (an RTX 5070 laptop, 2026-12-24); the
+      // system's per-app graphics setting decides, which the Look panel suggests (`integratedGpu`).
       powerPreference: 'high-performance',
     }));
     renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
@@ -3800,6 +3801,13 @@ export class Scene3D {
     });
     this.content.clear();
   }
+  /** The GPU the browser draws with, as WebGL names it; null where it does not say. */
+  gpuName() {
+    const gl = this.renderer.getContext();
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    return info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : null;
+  }
+
   destroy() {
     this.canvas.removeEventListener('webglcontextrestored', this.restoreContext);
     this.observer.disconnect();
