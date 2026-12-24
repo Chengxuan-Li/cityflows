@@ -51,9 +51,17 @@ const SHADE = [0.84, 0.86, 0.7] as const;
 /** The picture's colours (the ground's classes, water, roads and roofs, coarse-ground.ts) against
  * the detailed levels' as drawn (their grain, land cover patterns, trees and shade). */
 const PICTURE_TINT = new Color(1, 1, 1);
+/** The water's albedo seen from straight above and mirroring the sky at a grazing angle (linear),
+ * so that it is drawn as the water layer's surface is (pictures of the Rhine at Eltville: 82, 92,
+ * 100 from above and 155, 151, 151 at a low angle, where the ground's light turned #5f6468 into
+ * 105, 102, 98). */
+const WATER_DEEP = new Color(0x4b5a6a);
+const WATER_SKY = new Color(0x8d94a1);
+const glslVec = (c: Color) => `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
 
 interface Loaded {
-  tile: CoarseTile;
+  /** Its place (the rest of its file is let go once its objects are made). */
+  tile: Pick<CoarseTile, 'z' | 'corner' | 'size'>;
   root: Group;
   bytes: number;
   ready: boolean;
@@ -310,16 +318,9 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
   return { root, bytes, chunks, extras };
 }
 
-/** A tile's picture of the ground (RGB) as a texture, mipmapped. */
-function groundPicture(rgb: Uint8Array) {
+/** A tile's picture of the ground (RGBA: the water's share in alpha) as a texture, mipmapped. */
+function groundPicture(rgba: Uint8Array) {
   const n = GROUND_TEX;
-  const rgba = new Uint8Array(n * n * 4);
-  for (let t = 0; t < n * n; t++) {
-    rgba[4 * t] = rgb[3 * t]!;
-    rgba[4 * t + 1] = rgb[3 * t + 1]!;
-    rgba[4 * t + 2] = rgb[3 * t + 2]!;
-    rgba[4 * t + 3] = 255;
-  }
   const texture = new DataTexture(rgba, n, n);
   texture.colorSpace = SRGBColorSpace;
   texture.generateMipmaps = true;
@@ -327,6 +328,10 @@ function groundPicture(rgb: Uint8Array) {
   texture.magFilter = LinearFilter;
   texture.anisotropy = 4;
   texture.needsUpdate = true;
+  // Its pixels let go once on the GPU (as the raster ground's: ground/raster-view.ts).
+  texture.onUpdate = () => {
+    texture.image = { data: null, width: n, height: n } as never;
+  };
   return texture;
 }
 
@@ -347,14 +352,31 @@ function makeMaterials() {
   return {
     ground,
     /** A tile's own material for its picture (`groundPicture`), as `ground` but for the map. */
-    pictured: (map: DataTexture) =>
-      new MeshLambertMaterial({
+    pictured: (map: DataTexture) => {
+      const material = new MeshLambertMaterial({
         map,
         color: PICTURE_TINT,
         polygonOffset: true,
         polygonOffsetFactor: -1,
         polygonOffsetUnits: -4,
-      }),
+      });
+      // The water (the picture's alpha) as the water layer's surface looks from up here: its own
+      // colour seen from above, the sky's mirrored at a low angle (more of it as the view lowers, as the water layer draws it from 0.2 px a metre). As its
+      // albedo, before the light (the drawn styles shade the colour after this).
+      material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace(
+          '#include <map_fragment>',
+          `#include <map_fragment>
+          float cfCos = clamp(dot(normalize(vNormal), normalize(vViewPosition)), 0.0, 1.0);
+          float cfSky = 1.0 - smoothstep(0.35, 0.95, cfCos);
+          vec3 cfWater = mix(${glslVec(WATER_DEEP)}, ${glslVec(WATER_SKY)}, cfSky);
+          diffuseColor.rgb = mix(diffuseColor.rgb, cfWater, diffuseColor.a);
+          diffuseColor.a = 1.0;`,
+        );
+      };
+      material.customProgramCacheKey = () => 'coarse-picture';
+      return material;
+    },
     road,
     building: new MeshLambertMaterial(),
     box: new BoxGeometry(1, 1, 1).translate(0, 0.5, 0),
@@ -397,7 +419,14 @@ export function createCoarseView(options: {
       const gz = await source!.coarseTile(z, x, y, () => priority.get(key) ?? Infinity);
       const tile = coarseTile(decodeLayerTile(await gunzip(gz)));
       const { root, bytes, chunks, extras } = objects(tile, materials);
-      const loaded: Loaded = { tile, root, bytes, ready: false, chunks, extras };
+      const loaded: Loaded = {
+        tile: { z: tile.z, corner: tile.corner, size: tile.size },
+        root,
+        bytes,
+        ready: false,
+        chunks,
+        extras,
+      };
       for (const o of root.children) options.tag(o);
       return { value: loaded, bytes };
     },

@@ -58,7 +58,8 @@ export interface CoarseTile {
   heights: Float32Array;
   /** CELLS² cells' RGBA, row by row. */
   colours: Uint8Array;
-  /** The join's picture of the ground (coarse-ground.ts): GROUND_TEX² RGB, sRGB, row by row. */
+  /** The join's picture of the ground (coarse-ground.ts): GROUND_TEX² RGBA (sRGB, and the water's
+   * share), row by row. */
   ground?: Uint8Array;
   buildings: {
     /** x, z of the middle from the corner; long side, short side; turn of the long side (rad). */
@@ -88,7 +89,7 @@ export function coarseContent(tile: CoarseTile): LayerTileContent {
     instances: {
       heights: { h: { array: tile.heights, itemSize: 1 } },
       cells: { c: { array: tile.colours, itemSize: 4 } },
-      ...(tile.ground ? { ground: { t: { array: tile.ground, itemSize: 3 } } } : {}),
+      ...(tile.ground ? { ground: { t: { array: tile.ground, itemSize: 4 } } } : {}),
       ...(b.turn.length
         ? {
             buildings: {

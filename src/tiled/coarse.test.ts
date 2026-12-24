@@ -81,7 +81,7 @@ describe('tiled region: coarse levels', () => {
   });
 
   it('goes through the layer tile format unchanged', () => {
-    const tile = { ...child(1, 2), ground: new Uint8Array(GROUND_TEX * GROUND_TEX * 3).fill(7) };
+    const tile = { ...child(1, 2), ground: new Uint8Array(GROUND_TEX * GROUND_TEX * 4).fill(7) };
     const encoded = encodeLayerTile('coarse', '21-30', tile.corner, coarseContent(tile))!;
     expect(coarseTile(decodeLayerTile(encoded.bytes))).toEqual(tile);
   });
@@ -107,31 +107,35 @@ describe('tiled region: coarse levels', () => {
             positions: [0, 0, 0, 32, 0, 0, 0, 0, 32, 32, 0, 32],
             index: [0, 2, 1, 1, 2, 3],
             colours: [0, 0, 1],
+            water: true,
           },
         ],
       ],
     );
     const at = (x: number, z: number) => {
       const t =
-        3 * (Math.floor((z / 64) * GROUND_TEX) * GROUND_TEX + Math.floor((x / 64) * GROUND_TEX));
-      return [...picture.subarray(t, t + 3)];
+        4 * (Math.floor((z / 64) * GROUND_TEX) * GROUND_TEX + Math.floor((x / 64) * GROUND_TEX));
+      return [...picture.subarray(t, t + 4)];
     };
-    expect(at(10, 10)).toEqual([0, 0, 252]);
+    // The water's texels, its share in alpha.
+    expect(at(10, 10)).toEqual([0, 0, 252, 255]);
     const plain = at(10, 50),
       cover = at(50, 50);
+    expect(plain[3]).toBe(0);
     // Plain ground lighter than the land cover, both grey turned by their gains (less blue).
     expect(plain[0]).toBeGreaterThan(cover[0]!);
     expect(cover[2]).toBeLessThan(cover[0]!);
     // The hole's row (a metre: four texels) takes the ground beside it, its edge the water's.
     expect(at(10, 32.9)).toEqual(plain);
-    expect(at(10, 32.1)).toEqual([0, 0, 252]);
+    expect(at(10, 32.1)).toEqual([0, 0, 252, 255]);
     // Four texels taken down to one, in linear light: black and white make 188, not 128.
-    const black = new Uint8Array(GROUND_TEX * GROUND_TEX * 3);
-    for (let t = 0; t < GROUND_TEX * GROUND_TEX; t += 2) black.fill(255, 3 * t, 3 * t + 3);
+    const black = new Uint8Array(GROUND_TEX * GROUND_TEX * 4);
+    for (let t = 0; t < GROUND_TEX * GROUND_TEX; t += 2) black.fill(255, 4 * t, 4 * t + 4);
     const small = shrinkGround([{ i: 0, j: 0, ground: black }], cells.fill(9));
     expect(small[0]).toBe(188);
+    expect(small[3]).toBe(128);
     // Where no child is, the cell's colour.
-    expect(small[3 * (GROUND_TEX * GROUND_TEX - 1)]).toBe(9);
+    expect(small[4 * (GROUND_TEX * GROUND_TEX - 1)]).toBe(9);
   });
 
   it('simplifies lines on x and z', () => {

@@ -9,7 +9,9 @@ import { CELLS } from './coarse';
  * `GROUND_TEX` texels a side, each the mean of `SUB` by `SUB` points; a texel none of them covers
  * (a rail cutting, past the ground) takes its neighbours' colour, else its cell's (`cells`). The
  * join paints L2 tiles from the packs' tiles (bench/tiles-pack.ts `joinCoarse`) and takes them
- * down for L3 and L4 (`shrinkGround`). Colours are linear while painted, sRGB bytes (RGB) after.
+ * down for L3 and L4 (`shrinkGround`). Colours are linear while painted, sRGB bytes after; the
+ * alpha is the texel's share of water (the view draws water by the angle it is seen at: it
+ * mirrors the sky far off, as the water layer's surface does).
  */
 
 export const GROUND_TEX = 256;
@@ -31,6 +33,8 @@ export interface GroundTriangles {
   index: ArrayLike<number>;
   /** Each vertex's colour, linear 0 to 1 (three a vertex), or one colour for all. */
   colours: ArrayLike<number> | readonly [number, number, number];
+  /** The water's surface: its texels' share of it is kept (the picture's alpha). */
+  water?: boolean;
   /** Only the faces turned up at least this much (a roof, not a wall), each in the colour of its
    * slope: flat at or above `flat` (the style's flat roof), else pitched. */
   roofs?: { up: number; flat: number; flatColour: readonly number[]; pitched: readonly number[] };
@@ -66,7 +70,7 @@ export const linearOf = (hex: number) =>
   [LINEAR[(hex >> 16) & 255]!, LINEAR[(hex >> 8) & 255]!, LINEAR[hex & 255]!] as const;
 
 /** The picture of the square of side `size` from `corner`, `cells` its tile's cells (CELLS² RGBA,
- * sRGB) for what nothing covers: GROUND_TEX² RGB, sRGB. */
+ * sRGB) for what nothing covers: GROUND_TEX² RGBA, sRGB and the water's share. */
 export function paintGround(
   corner: { x: number; z: number },
   size: number,
@@ -78,6 +82,8 @@ export function paintGround(
   const step = size / side;
   const colour = new Float32Array(side * side * 3);
   const set = new Uint8Array(side * side);
+  /** Points the water covers (and nothing over it). */
+  const wet = new Uint8Array(side * side);
   // The classes: each point the mean of the pixels in its square (a path a metre wide is a faint
   // line, not a dotted one), if at least half of them are ground.
   const sums = new Float32Array(side * side * 3);
@@ -177,6 +183,7 @@ export function paintGround(
             colour[3 * at + 1] = green;
             colour[3 * at + 2] = blue;
             set[at] = 1;
+            wet[at] = tri.water ? 1 : 0;
           }
         }
       }
@@ -185,16 +192,19 @@ export function paintGround(
   const n = GROUND_TEX;
   const mean = new Float32Array(n * n * 3);
   const have = new Uint8Array(n * n);
+  const water = new Uint8Array(n * n);
   for (let r = 0; r < n; r++)
     for (let c = 0; c < n; c++) {
       let red = 0,
         green = 0,
         blue = 0,
-        k = 0;
+        k = 0,
+        w = 0;
       for (let sr = 0; sr < SUB; sr++)
         for (let sc = 0; sc < SUB; sc++) {
           const at = (r * SUB + sr) * side + c * SUB + sc;
           if (!set[at]) continue;
+          w += wet[at]!;
           red += colour[3 * at]!;
           green += colour[3 * at + 1]!;
           blue += colour[3 * at + 2]!;
@@ -204,6 +214,7 @@ export function paintGround(
       const t = r * n + c;
       mean.set([red / k, green / k, blue / k], 3 * t);
       have[t] = 1;
+      water[t] = Math.round((255 * w) / (SUB * SUB));
     }
   // What nothing covers: its covered neighbours' mean, a few texels out; then its cell's colour.
   for (let pass = 0; pass < 3; pass++) {
@@ -215,6 +226,7 @@ export function paintGround(
         let red = 0,
           green = 0,
           blue = 0,
+          wet = 0,
           k = 0;
         for (let dr = -1; dr <= 1; dr++)
           for (let dc = -1; dc <= 1; dc++) {
@@ -225,24 +237,27 @@ export function paintGround(
             red += mean[3 * u]!;
             green += mean[3 * u + 1]!;
             blue += mean[3 * u + 2]!;
+            wet += water[u]!;
             k++;
           }
         if (!k) continue;
         mean.set([red / k, green / k, blue / k], 3 * t);
+        water[t] = Math.round(wet / k);
         next[t] = 1;
       }
     have.set(next);
   }
-  const out = new Uint8Array(n * n * 3);
+  const out = new Uint8Array(n * n * 4);
   for (let t = 0; t < n * n; t++) {
+    out[4 * t + 3] = water[t]!;
     if (have[t]) {
-      for (let ch = 0; ch < 3; ch++) out[3 * t + ch] = srgb(mean[3 * t + ch]!);
+      for (let ch = 0; ch < 3; ch++) out[4 * t + ch] = srgb(mean[3 * t + ch]!);
       continue;
     }
     const r = Math.floor(t / n),
       c = t % n;
     const cell = 4 * (Math.floor((r * CELLS) / n) * CELLS + Math.floor((c * CELLS) / n));
-    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 3 * t);
+    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 4 * t);
   }
   return out;
 }
@@ -256,18 +271,20 @@ export function shrinkGround(
 ): Uint8Array {
   const n = GROUND_TEX,
     part = n / 4;
-  const out = new Uint8Array(n * n * 3);
+  const out = new Uint8Array(n * n * 4);
   const done = new Uint8Array(n * n);
   for (const { i, j, ground } of children)
     for (let r = 0; r < part; r++)
       for (let c = 0; c < part; c++) {
         const t = (j * part + r) * n + i * part + c;
-        for (let ch = 0; ch < 3; ch++) {
+        for (let ch = 0; ch < 4; ch++) {
           let s = 0;
           for (let dr = 0; dr < 4; dr++)
-            for (let dc = 0; dc < 4; dc++)
-              s += LINEAR[ground[3 * ((4 * r + dr) * n + 4 * c + dc) + ch]!]!;
-          out[3 * t + ch] = srgb(s / 16);
+            for (let dc = 0; dc < 4; dc++) {
+              const v = ground[4 * ((4 * r + dr) * n + 4 * c + dc) + ch]!;
+              s += ch < 3 ? LINEAR[v]! : v;
+            }
+          out[4 * t + ch] = ch < 3 ? srgb(s / 16) : Math.round(s / 16);
         }
         done[t] = 1;
       }
@@ -276,7 +293,7 @@ export function shrinkGround(
     const r = Math.floor(t / n),
       c = t % n;
     const cell = 4 * (Math.floor((r * CELLS) / n) * CELLS + Math.floor((c * CELLS) / n));
-    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 3 * t);
+    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 4 * t);
   }
   return out;
 }

@@ -933,12 +933,14 @@ export function placeLabels3D(
         if (!p.project(c.pos.x, c.pos.y, h)) return null;
         const zoom = p.focal / p.depth;
         if (zoom < c.minZoom || zoom >= c.maxZoom) return null;
+        // Lying on the ground, it is a smear seen at under some 12 degrees (towards the horizon of
+        // a low view): none there; and its box is kept a third of its height or more, so the names
+        // far off do not stack.
+        const sine = (p.eye.h - h) / Math.hypot(p.eye.x - c.pos.x, p.eye.y - c.pos.y, p.eye.h - h);
+        if (sine < 0.2) return null;
         const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
         points.set(framedPoint, c.pos);
-        const squash = Math.max(
-          0.2,
-          (p.eye.h - h) / Math.hypot(p.eye.x - c.pos.x, p.eye.y - c.pos.y, p.eye.h - h),
-        );
+        const squash = Math.max(0.35, sine);
         const fade = labelRules.pointFade - 1;
         return {
           candidate: framedPoint,

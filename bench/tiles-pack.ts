@@ -181,6 +181,7 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
                 positions: m.attributes.position!.array,
                 index: m.index,
                 colours: water,
+                water: true,
               });
           }
           const f = await far?.archive.tile(14, tx, ty);
