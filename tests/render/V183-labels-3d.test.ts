@@ -36,6 +36,7 @@ import {
   sampleLines,
   settleFrames,
   settleMs,
+  stillPxPerS,
   type LabelAtlas,
   type LabelView,
   type Placed3D,
@@ -740,5 +741,68 @@ unitTest(
       ),
     ).toBe(true);
     expect(labels.counts.station + labels.counts.stop).toBe(labels.icons.placed.length);
+  },
+);
+
+unitTest(
+  'V183 3D labels judge a moving camera by its speed, at any frame rate, and wait while it is held',
+  async () => {
+    const { compiled, city } = town();
+    const atlas: LabelAtlas = {
+      measure,
+      glyph: () => ({ x: 0, y: 0, width: 10, height: 18 }),
+      width: 1024,
+      height: 256,
+      texture: new Texture(),
+      upload: () => {},
+    };
+    // The view moves `pxPerS` at the middle of the screen: at 300 m and 55 degrees the camera
+    // stands about 246 m up, so a metre of travel is focal / height pixels.
+    const distance = 300,
+      pitch = 55;
+    const height = distance * Math.sin((pitch * Math.PI) / 180);
+    const focal = 800 / (2 * Math.tan((45 * Math.PI) / 360));
+    /** How often the labels are placed while the camera travels at `pxPerS` for 2 s, stepped at
+     * `fps`, after they were placed for the camera at rest (`held`: the user holds it). */
+    async function placements(pxPerS: number, fps: number, held = false) {
+      const loaded = Promise.resolve(atlas);
+      const labels = new Labels3D(loaded);
+      await loaded;
+      labels.setCity(compiled, city, cityHeights(compiled, city));
+      const start = { x: 600, y: -60 };
+      let t = 0;
+      while (!labels.update(view(start, distance, pitch), t)) t += 1000 / fps;
+      labels.setInteracting(held);
+      const metresPerS = (pxPerS * height) / focal;
+      let placed = 0;
+      for (let k = 1; k <= 2 * fps; k++) {
+        t += 1000 / fps;
+        const at = { x: start.x + (metresPerS * k) / fps, y: start.y };
+        if (labels.update(view(at, distance, pitch), t)) placed++;
+      }
+      labels.setInteracting(false);
+      // Released and still: placed once within the settling time.
+      const end = { x: start.x + 2 * metresPerS, y: start.y };
+      let after = 0;
+      for (let k = 0; k < 20; k++) {
+        t += 1000 / fps;
+        if (labels.update(view(end, distance, pitch), t)) after++;
+      }
+      return { placed, after };
+    }
+    // Faster than still: no placement on the way at 60 fps nor at 240 (3 px a frame at 240 fps
+    // is 720 px/s, which the old per-frame rule took for still and placed in the middle of).
+    const fast = 2.2 * stillPxPerS;
+    expect(await placements(fast, 60)).toEqual({ placed: 0, after: 1 });
+    expect(await placements(fast, 240)).toEqual({ placed: 0, after: 1 });
+    // Slower than still (the last of a glide): the labels may settle on the way, as before, the
+    // same at both frame rates.
+    const slow = 0.5 * stillPxPerS;
+    const slow60 = await placements(slow, 60),
+      slow240 = await placements(slow, 240);
+    expect(slow240.placed).toBe(slow60.placed);
+    // Held (a slow drag): never placed while held, placed once after the release.
+    expect(await placements(slow, 60, true)).toEqual({ placed: 0, after: 1 });
+    expect(await placements(slow, 240, true)).toEqual({ placed: 0, after: 1 });
   },
 );

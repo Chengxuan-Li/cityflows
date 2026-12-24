@@ -554,7 +554,12 @@ export class Scene3D {
     this.controls = new MapControls(this.camera, canvas);
     this.controls.addEventListener('change', this.invalidate);
     // A gesture takes the camera back from a callout's flight.
-    this.controls.addEventListener('start', () => (this.flight = undefined));
+    this.controls.addEventListener('start', () => {
+      this.flight = undefined;
+      // No label placement while the camera is held (labels.ts `setInteracting`).
+      this.labels.setInteracting(true);
+    });
+    this.controls.addEventListener('end', () => this.labels.setInteracting(false));
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
     this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;

@@ -69,10 +69,12 @@ const sampleM = 8;
  * GPU the frame after a camera change still shows the labels as they were. */
 export const settleMs = 60;
 export const settleFrames = 2;
-/** A camera that moves the view less than this many pixels in a frame counts as still: damped
- * controls glide on for a second or more after a drag, slower and slower, and labels lying on the
- * ground may be placed while the last of that glide carries them along. */
-export const stillPx = 3;
+/** A camera that moves the view slower than this, in pixels a second at the middle of the screen,
+ * counts as still: damped controls glide on for a second or more after a drag, slower and slower,
+ * and labels lying on the ground may be placed while the last of that glide carries them along. A
+ * speed, not a frame's step, so the rule holds at any frame rate: it was 3 px a frame, 180 px/s at
+ * 60 fps but 720 px/s at 240, so a slow drag on a fast screen placed the labels again and again. */
+export const stillPxPerS = 180;
 /** The size of a label's text on the ground, as the height of its font's em in metres: a street
  * name `street` times its carriageway's width (so it fits the road), within `streetMin` to
  * `streetMax`; a station or stop name its own size; a place name at least `placeMin`, and with an
@@ -1379,6 +1381,10 @@ export class Labels3D {
   private placedCurrent = false;
   private movedAt = 0;
   private stillFrames = 0;
+  /** The time of the last `update` (for the view's speed); NaN before the first. */
+  private lastAt = Number.NaN;
+  /** The user holds the camera (a drag or turn in progress: `setInteracting`). */
+  private interacting = false;
   private placed: Placed3D[] = [];
   /** What hides labels: the buildings (while their layer shows) and the road decks. */
   private buildings = new Occluders([]);
@@ -1507,6 +1513,14 @@ export class Labels3D {
     return true;
   }
 
+  /** While the user holds the camera (a drag or a turn: the controls' `start` to `end`), the
+   * labels are not placed, however slowly it moves: a slow drag is no settle (each placement costs
+   * tens of milliseconds of the main thread, a hitch in the drag). They settle as before once the
+   * glide after the release slows below `stillPxPerS`. */
+  setInteracting(on: boolean) {
+    this.interacting = on;
+  }
+
   /** Places the labels again once the camera has settled somewhere new; true when it did. While
    * the camera moves, street labels follow their roads. `settled` places them at once, without the
    * wait: a test capture's frames then all show the labels as placed for their view, wherever the
@@ -1527,7 +1541,10 @@ export class Labels3D {
       const step = Math.abs(values[i]! - this.viewKey[i]!);
       motion = Math.max(motion, i >= 12 && i <= 14 ? step / height : step);
     }
-    let moved = motion * focal > stillPx;
+    // As a speed: the frame's step over its time (a 60 fps frame's for the first).
+    const dtS = Number.isFinite(this.lastAt) ? Math.max(1e-3, (now - this.lastAt) / 1000) : 1 / 60;
+    this.lastAt = now;
+    let moved = this.interacting || (motion * focal) / dtS > stillPxPerS;
     for (let i = 16; i < 19; i++) if (values[i] !== this.viewKey[i]) moved = true;
     this.viewKey.set(values);
     if (moved) {
