@@ -338,7 +338,13 @@ export function createView3d(
   options: { onOwnerInput: () => void },
 ) {
   // With a stencil, as the scene's (the ground skips the lowered water by it).
-  const renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
+  // The discrete GPU on a laptop with two, as the app's 3D view asks (render3d/scene.ts).
+  const renderer = new WebGLRenderer({
+    canvas,
+    antialias: true,
+    stencil: true,
+    powerPreference: 'high-performance',
+  });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
   // `&scale=`: a lower resolution, fixed or while the GPU is short of time (frame-scale.ts).
   const frameScale = createFrameScale(
