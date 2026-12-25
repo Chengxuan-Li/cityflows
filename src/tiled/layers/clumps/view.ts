@@ -138,7 +138,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
       );
   };
   material.customProgramCacheKey = () => 'cf-clumps';
-  let tones = leafTones(ctx.look.style);
+  // As the near trees take it (vegetation/view.ts): Standard's, else the Model style's.
+  const toneStyle = (s: string) => (s === 'standard' ? 'standard' : 'model');
+  let tones = leafTones(toneStyle(ctx.look.style));
   let tonesOf = ctx.look.style;
   const live = new LiveTiles<ClumpTile>();
   const colour = new Color();
@@ -248,7 +250,7 @@ function clumpsView(ctx: LayerViewContext): LayerView {
     frame() {
       if (ctx.look.style !== tonesOf) {
         tonesOf = ctx.look.style;
-        tones = leafTones(tonesOf);
+        tones = leafTones(toneStyle(tonesOf));
         for (const t of live.all()) paint(t.mesh);
       }
       updateMask();
