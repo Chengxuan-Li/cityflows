@@ -111,7 +111,14 @@ export interface ReleaseFile {
   join: {
     traffic: { path: string; sha256: string; files: number } | null;
     /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
-    coarse?: { path: string; sha256: string; tiles: number } | null;
+    coarse?: {
+      path: string;
+      sha256: string;
+      tiles: number;
+      /** Each coarse zoom's geometric error, metres (lod.ts: the levels by screen-space error);
+       * a release without them takes lod.ts `LEVEL_ERROR_M`. */
+      levels?: Record<string, { errorM: number }>;
+    } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
     placeNames?: { path: string; sha256: string; names: number } | null;
   };
@@ -140,6 +147,8 @@ export interface TileSource {
   want(x: number, z: number, reachM: number, coarseReachM?: number, nearReachM?: number): void;
   /** The coarse tiles known (`z/x/y`; coarse.ts), filled in as packs open (none in a folder). */
   coarseKeys(): ReadonlySet<string>;
+  /** The coarse zooms' geometric errors the release gives, metres, by zoom (lod.ts). */
+  coarseErrors?(): Record<number, number>;
   /** A coarse tile's file (gzipped, a layer tile: coarse.ts `coarseTile` reads it). */
   coarseTile(z: number, x: number, y: number, priority?: () => number): Promise<Uint8Array>;
   /** Large regions: the region's place names (place-names.ts; none in a folder or an older
@@ -709,6 +718,10 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       pump();
     },
     coarseKeys: () => coarse,
+    coarseErrors: () =>
+      Object.fromEntries(
+        Object.entries(release.join.coarse?.levels ?? {}).map(([z, l]) => [Number(z), l.errorM]),
+      ),
     async coarseTile(z, x, y, priority = () => CLASS_M[5]!) {
       const joined = inJoin.has(`${z}/${x}/${y}`);
       const archive = joined ? await joinCoarse : await archiveOf(COARSE_LAYER, { z, x, y });

@@ -27,19 +27,19 @@ import { decodeLayerTile } from './layers/format';
 import type { StyleRole } from './layers/types';
 import { priorityOf, type TileSource } from './release';
 import { createLoader } from './tiles';
+import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } from './lod';
 
 /**
  * Large regions, Stage 1: the coarse levels in the tiled 3D view (coarse.ts says what a tile
- * holds). Which level shows where is a quad tree over the release's coarse tiles: an L4 (z8) tile
- * is split into its L3 (z10) tiles while the camera is within `REFINE` times its side of it, an L3
- * tile into its L2 (z12) tiles likewise, and an L2 tile so near gives way to the detailed levels
- * (the near, far and ground tiles; `refined`), so the coarse and the detailed never draw over each
- * other. A tile whose finer tiles are not known yet stays. Without coarse tiles (a place's folder,
- * an older release) nothing changes (`active` false).
+ * holds). Which level shows where is a quad tree over the release's coarse tiles, by screen-space
+ * error (lod.ts): a tile gives way to its tiles at the next finer zoom the release has while its
+ * level's error is over the threshold on screen, once those tiles are in (they are fetched while
+ * it shows, so a refinement leaves no hole); a tile of the finest coarse zoom so near gives way
+ * to the detailed levels (the far, ground and near tiles; `refined`) once the view has them in
+ * under it (`detailReady`), and until then shows whole while they come. Without coarse tiles (a
+ * place's folder, an older release) nothing changes (`active` false).
  */
 
-/** A tile splits while the camera is within this many times its side of it. */
-const REFINE = 2.5;
 const BUDGET_BYTES = 120e6;
 const IN_FLIGHT = 8;
 const ROAD_LIFT_M = 0.4;
@@ -73,19 +73,26 @@ interface Loaded {
 export interface CoarseView {
   /** Whether the release has coarse tiles (the detailed levels then show only where refined). */
   readonly active: boolean;
-  /** Once a frame, from the camera: what shows. Where an L2 tile gives way to the detailed levels,
-   * its ground still fills each of its z14 squares whose detailed ground does not show
-   * (`detailedGround`: the detailed levels' ground tiles are kept within a budget, so they do not
-   * reach as far as the far layer's). */
+  /** Once a frame, from the camera: what shows. Where a tile of the finest coarse zoom gives way
+   * to the detailed levels, its ground still fills each of its z14 squares whose detailed ground
+   * does not show (`detailedGround`). */
   frame(
-    camera: Vector3,
+    camera: LodCamera,
+    /** The levels' threshold on screen, px (lod.ts `LodBudget`). */
+    tauPx: number,
     detailedGround: (x: number, z: number) => boolean,
+    /** Whether the detailed levels under a square are in (its far and ground tiles loaded). */
+    detailReady: (square: { minX: number; minY: number; maxX: number; maxY: number }) => boolean,
     /** Whether a square on the ground is in the camera's view, and how far the view reaches: only
      * the tiles it can see are fetched. */
     visible: (square: { minX: number; minY: number; maxX: number; maxY: number }) => boolean,
     reachM: number,
   ): void;
-  /** Whether the detailed levels show at a point (inside a refined L2 tile). */
+  /** Whether the detailed levels are wanted at a point (inside a refined tile of the finest
+   * coarse zoom): their tiles are fetched there. */
+  detailWanted(x: number, z: number): boolean;
+  /** Whether the detailed levels show at a point (inside a refined tile of the finest coarse
+   * zoom whose detailed levels are in). */
   detailAt(x: number, z: number): boolean;
   /** How far the detailed and the coarse levels reach from the camera's ground point (for the
    * packs the release opens). */
@@ -95,7 +102,9 @@ export interface CoarseView {
     kept: number;
     geometryMB: number;
     refined: number;
-    /** L2 tiles filling the detailed levels' gaps with their ground. */
+    /** The farthest refined tile from the camera, metres (the detailed levels' reach). */
+    detailReachM: number;
+    /** Tiles of the finest coarse zoom filling the detailed levels' gaps with their ground. */
     fill: number;
   };
 }
@@ -405,7 +414,13 @@ export function createCoarseView(options: {
   const materials = makeMaterials();
   let source: TileSource | null = null;
   void options.sourceReady.then((s) => (source = s));
+  /** Refined tiles of the finest coarse zoom: wanted for the detailed levels (`detailWanted`), and
+   * those of them whose detailed levels are in (`detailShown`). */
   let refined = new Set<string>();
+  let detailShown = new Set<string>();
+  let detailReachM = 0;
+  let finest = 12;
+  const lod = new LodState();
   const priority = new Map<string, number>();
   const inScene = new Map<string, Loaded>();
 
@@ -484,69 +499,110 @@ export function createCoarseView(options: {
     get active() {
       return !off && !!source && source.coarseKeys().size > 0;
     },
-    frame(camera, ground, visible, reachM) {
+    frame(camera, tauPx, ground, detailReady, visible, reachM) {
       detailedGround = ground;
       const grid = options.grid();
       const known = source?.coarseKeys();
       if (off || !grid || !known?.size) return;
-      const distance = (z: number, x: number, y: number) => {
-        const s = tileSquare(grid, z, x, y);
-        const dx = Math.max(s.minX - camera.x, 0, camera.x - s.maxX),
-          dz = Math.max(s.minY - camera.z, 0, camera.z - s.maxY);
-        return Math.hypot(dx, dz, camera.y);
-      };
+      const zooms = [...new Set([...known].map((k) => Number(k.slice(0, k.indexOf('/')))))].sort(
+        (a, b) => a - b,
+      );
+      finest = zooms[zooms.length - 1]!;
+      const nextZoom = (z: number) => zooms.find((zz) => zz > z);
+      const errors = source?.coarseErrors?.() ?? {};
+      const errorAt = (z: number) => errors[z] ?? LEVEL_ERROR_M[z] ?? 25 * 2 ** (12 - z);
       const want: [string, number, 'whole' | 'fill'][] = [];
+      /** Tiles fetched for a refinement to come, not shown yet. */
+      const ahead: [string, number][] = [];
       const nextRefined = new Set<string>();
-      /** Shows tile (z, x, y) or splits it: its finer tiles known (else it stays). */
+      const nextShown = new Set<string>();
+      let reach = 0;
+      const ready = (key: string) => !!inScene.get(key)?.ready;
+      /** Shows tile (z, x, y) or gives way to its finer tiles. */
       const visit = (z: number, x: number, y: number) => {
-        const d = distance(z, x, y);
-        const split = d < REFINE * sizeAt(grid, z);
-        const seen = d <= reachM && visible(tileSquare(grid, z, x, y));
-        if (split && z === 12 && !only) {
-          nextRefined.add(keyOf(z, x, y));
-          if (seen) want.push([keyOf(z, x, y), d, 'fill']);
+        const key = keyOf(z, x, y);
+        const s = tileSquare(grid, z, x, y);
+        const square = { minX: s.minX, minZ: s.minY, maxX: s.maxX, maxZ: s.maxY };
+        const d = distanceTo(camera, square);
+        const seen = d <= reachM && visible(s);
+        if (!seen) return;
+        const split = !only && lod.refine(key, screenErrorPx(camera, square, errorAt(z)), tauPx);
+        if (split && z === finest) {
+          nextRefined.add(key);
+          reach = Math.max(reach, d + sizeAt(grid, z));
+          if (detailReady(s)) {
+            nextShown.add(key);
+            want.push([key, d, 'fill']);
+          } else want.push([key, d, 'whole']);
           return;
         }
-        const children: [number, number][] = [];
-        if (split)
-          for (let j = 0; j < 4; j++)
-            for (let i = 0; i < 4; i++)
-              if (known.has(keyOf(z + 2, 4 * x + i, 4 * y + j)))
-                children.push([4 * x + i, 4 * y + j]);
+        const zc = nextZoom(z);
+        const children: [number, number, number][] = [];
+        if (split && zc !== undefined) {
+          const n = 2 ** (zc - z);
+          for (let j = 0; j < n; j++)
+            for (let i = 0; i < n; i++) {
+              const cx = n * x + i,
+                cy = n * y + j;
+              if (known.has(keyOf(zc, cx, cy))) children.push([zc, cx, cy]);
+            }
+        }
         if (!children.length) {
-          if (seen) want.push([keyOf(z, x, y), d, 'whole']);
+          want.push([key, d, 'whole']);
           return;
         }
-        for (const [cx, cy] of children) visit(z + 2, cx, cy);
+        // The finer tiles show once those in view are in; until then this one, and they come.
+        const inView = children.filter(([cz, cx, cy]) => visible(tileSquare(grid, cz, cx, cy)));
+        if (inView.every(([cz, cx, cy]) => ready(keyOf(cz, cx, cy)))) {
+          for (const [cz, cx, cy] of children) visit(cz, cx, cy);
+          return;
+        }
+        want.push([key, d, 'whole']);
+        for (const [cz, cx, cy] of inView) {
+          const s2 = tileSquare(grid, cz, cx, cy);
+          ahead.push([
+            keyOf(cz, cx, cy),
+            distanceTo(camera, { minX: s2.minX, minZ: s2.minY, maxX: s2.maxX, maxZ: s2.maxY }),
+          ]);
+        }
       };
       for (const key of known) {
         const [z, x, y] = key.split('/').map(Number) as [number, number, number];
-        if (z === 8) visit(z, x, y);
+        if (z === zooms[0]) visit(z, x, y);
       }
+      lod.commit();
       refined = nextRefined;
+      detailShown = nextShown;
+      detailReachM = reach;
       want.sort((a, b) => a[1] - b[1]);
+      ahead.sort((a, b) => a[1] - b[1]);
       shown.clear();
       priority.clear();
       for (const [key, d, how] of want) {
         shown.set(key, how);
         priority.set(key, priorityOf(5, true, d));
       }
-      loader.want(want.map(([key]) => key));
+      for (const [key, d] of ahead)
+        if (!priority.has(key)) priority.set(key, priorityOf(5, true, d));
+      loader.want([...want.map(([key]) => key), ...ahead.map(([key]) => key)]);
       for (const [key, loaded] of inScene) show(key, loaded);
     },
     detailAt(x, z) {
       const grid = options.grid();
       if (!grid) return true;
-      const t = tileAt(grid, 12, x, z);
-      return refined.has(keyOf(12, t.x, t.y));
+      const t = tileAt(grid, finest, x, z);
+      return detailShown.has(keyOf(finest, t.x, t.y));
+    },
+    detailWanted(x, z) {
+      const grid = options.grid();
+      if (!grid) return true;
+      const t = tileAt(grid, finest, x, z);
+      return refined.has(keyOf(finest, t.x, t.y));
     },
     reach() {
       const grid = options.grid();
       if (!grid) return { detail: 0, coarse: 0 };
-      return {
-        detail: (REFINE + 1.5) * sizeAt(grid, 12),
-        coarse: (REFINE + 1.5) * sizeAt(grid, 10),
-      };
+      return { detail: detailReachM, coarse: 4 * sizeAt(grid, Math.max(8, finest - 2)) };
     },
     stats() {
       const byZoom: Record<number, number> = {};
@@ -559,6 +615,7 @@ export function createCoarseView(options: {
         kept: s.loaded,
         geometryMB: Math.round(s.bytes / 1e5) / 10,
         refined: refined.size,
+        detailReachM: Math.round(detailReachM),
         fill,
       };
     },

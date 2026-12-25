@@ -76,6 +76,15 @@ import { GROUND_RASTER, groundMode } from './layers/ground/raster-format';
 import { layerClass, priorityOf } from './release';
 import type { TileSource } from './release';
 import { createLoader, type Bounds } from './tiles';
+import {
+  distanceTo,
+  focalPx,
+  LEVEL_ERROR_M,
+  LodBudget,
+  LodState,
+  screenErrorPx,
+  type LodCamera,
+} from './lod';
 
 /**
  * Tiled region, phase C2: the tiled page's 3D view. It compiles nothing: the region's 3D tiles
@@ -135,8 +144,9 @@ interface Tile3d {
   readyAt: number;
 }
 
-/** Near tiles within this of the target, while the camera is at most `NEAR_DISTANCE_M` from it
- * (further off the far layer alone shows); far tiles out to this or 1.5 times the camera's
+/** Without coarse levels (a place's folder, an older release): near tiles within this of the
+ * target, while the camera is at most `NEAR_DISTANCE_M` from it (further off the far layer alone
+ * shows); with them the levels go by screen-space error (lod.ts). far tiles out to this or 1.5 times the camera's
  * distance; the geometry kept at most, bytes; uploaded a frame at most, bytes. */
 const NEAR_RADIUS_M = 2000;
 const NEAR_DISTANCE_M = 5000;
@@ -146,19 +156,19 @@ const NEAR_RADIUS_FULL_M = 2000;
 const NEAR_RADIUS_LEAST_M = 1200;
 const nearRadius = (distance: number) =>
   Math.max(NEAR_RADIUS_LEAST_M, NEAR_RADIUS_M - Math.max(0, distance - NEAR_RADIUS_FULL_M) * 0.4);
-/** The walks and parking (`ground-near`): a few metres wide, only this near the target. */
-const GROUND_NEAR_M = 1000;
-/** The near layers the far layer has nothing for (woods, ground cover, water): out to the full
- * radius however high the camera. */
-const NEAR_FULL_LAYERS = new Set(['vegetation', 'ground-cover', 'water']);
 const FAR_REACH_M = 12_000;
 const BUDGET_BYTES = 150e6;
 /** Large regions: what each class of tiles may want at once, by the bytes their manifests give
  * (about what they decode to), nearest the target first: the near tiles and near layers, the
  * ground-grid layers, the far tiles and far layers. Lübeck's poses want under these (its old town
  * about 360 MB in all); on terrain a z14 ground tile decodes to some 13 MB, so the detailed ground
- * reaches a few kilometres and the coarse levels' ground fills beyond (coarse-view.ts). */
-const WANT_BYTES = { near: 300e6, ground: 160e6, far: 160e6 };
+ * reaches a few kilometres and the coarse levels' ground fills beyond (coarse-view.ts); the raster
+ * ground (some 7 MB a tile decoded) reaches farther, so its budget is the larger. */
+const WANT_BYTES = { near: 300e6, ground: 300e6, far: 160e6 };
+/** Ground-grid layers too fine for the whole far tier (the railway's track, some 5 MB a tile
+ * decoded, under a pixel wide past a few kilometres): only where the far tier's error on screen is
+ * over this share of the threshold (lod.ts), about twice as far as the near tier reaches. */
+const GROUND_NEAR_LAYERS: Readonly<Record<string, number>> = { rail: 0.5 };
 const UPLOAD_BYTES = 6e6;
 /** Requests a loader keeps waiting in the source's queue (release.ts: at most 8 in flight in all,
  * by priority). */
@@ -183,9 +193,6 @@ const SUBPIXEL_PX = 1;
  * them in), metres: near tiles and layers, and the far and ground-grid ones. */
 const OUT_OF_VIEW_NEAR_M = 600;
 const OUT_OF_VIEW_FAR_M = 1500;
-/** With coarse levels, the ground-grid layers reach this far from the target at least (and 2.5
- * times the camera's distance from it); the coarse ground fills beyond. */
-const GROUND_REACH_M = 5000;
 /** The ground on terrain (`&ground=`, raster-format.ts): the `ground` layer's mesh, or the raster
  * ground beyond `meshM` of the target where the release has it. */
 const GROUND_MODE = groundMode();
@@ -196,6 +203,8 @@ const ACTIVATED = 0xc2185b;
 const CAR = [4.5, 1.5, 1.8] as const;
 const PUPPET = [5, 1.8, 2.1] as const;
 const LIFT_M = 0.12;
+/** A car shorter than this on the screen is not placed (nor drawn), px. */
+const CAR_MIN_PX = 0.5;
 /** A car this far out of the view is still placed (its shadow may fall in it), metres. */
 const CAR_MARGIN_M = 50;
 /** The overlays' height above the ground. */
@@ -252,6 +261,15 @@ export interface View3dStats {
   /** Large regions: the coarse tiles shown by zoom, kept, their geometry and the L2 tiles that give
    * way to the detailed levels. */
   coarse: ReturnType<CoarseView['stats']>;
+  /** The levels by screen-space error (lod.ts): the threshold under the budget, px; the far squares
+   * refined to the near tier; how far from the camera they reach, metres. */
+  lod: {
+    tauPx: number;
+    nearTauPx: number;
+    nearSquares: number;
+    nearReachM: number;
+    load: { near: number; ground: number; far: number };
+  };
   /** The ground: whether the place has terrain (null: not known yet), the heights' version, and
    * the ground's height under the target and whether its own heights tile gave it. */
   ground: { terrain: boolean | null; version: number; targetM: number; exact: boolean };
@@ -831,10 +849,51 @@ export function createView3d(
     untag: (o) => look.untag(o),
     prepare: (objects) => look.prepare(objects),
   });
-  /** With coarse levels, the far and ground tiles show only where the coarse quad tree gives way
-   * to them (and reach no further); without, as before. */
+  /** With coarse levels, the far and ground tiles are fetched only where the coarse quad tree
+   * gives way to them (and reach no further), and show once the coarse tile has given way (its
+   * detailed tiles all in: `detailReady`); without, as before. */
   const detailIn = (s: TileSquare) =>
-    !coarse.active || coarse.detailAt((s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2);
+    !coarse.active || coarse.detailWanted((s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2);
+  const detailShownIn = (s: TileSquare | undefined) =>
+    !coarse.active || !s || coarse.detailAt((s.minX + s.maxX) / 2, (s.minZ + s.maxZ) / 2);
+  /** The levels by screen-space error (lod.ts): the far tier's squares refined to the near tier,
+   * and the threshold under the budget. */
+  const farLod = new LodState();
+  /** The threshold for the coarse levels giving way to the far and ground tiles (under their
+   * budgets) and for the far tier giving way to the near one (under the near budget). */
+  const lodBudget = new LodBudget();
+  const nearBudget = new LodBudget();
+  /** Each class's wanted bytes against its budget, the last selection's. */
+  const lodLoad = { near: 0, ground: 0, far: 0 };
+  let nearReachM = 0;
+  const lodCamera = (): LodCamera => ({
+    x: camera.position.x,
+    y: camera.position.y,
+    z: camera.position.z,
+    focalPx: focalPx(Math.max(1, canvas.clientHeight), camera.fov),
+    groundY: controls.target.y,
+  });
+  /** Whether the detailed levels under a square (a coarse tile's) are in: each far tile and
+   * ground tile wanted there is in the scene, its programs ready. */
+  const detailReady = (sq: { minX: number; minY: number; maxX: number; maxY: number }) => {
+    const m = manifest;
+    if (!m) return false;
+    const c0 = Math.floor((sq.minX + 1 - m.origin.x) / m.farM),
+      c1 = Math.floor((sq.maxX - 1 - m.origin.x) / m.farM),
+      r0 = Math.floor((sq.minY + 1 - m.origin.z) / m.farM),
+      r1 = Math.floor((sq.maxY - 1 - m.origin.z) / m.farM);
+    const isIn = (key: string) => !!inScene.get(key)?.ready;
+    for (let c = c0; c <= c1; c++)
+      for (let r = r0; r <= r1; r++) {
+        const k = `${c}-${r}`;
+        if (wantedFar.has(`f:${k}`) && !isIn(`f:${k}`)) return false;
+        for (const name of ['ground', GROUND_RASTER, 'water-far']) {
+          const key = `L:${name}:${k}`;
+          if (wantedLayers.has(key) && !isIn(key)) return false;
+        }
+      }
+    return true;
+  };
 
   // Phase D: the layers (layers/views.ts), each from its own manifest; one that has none is off.
   const layerTime = { value: 0 };
@@ -1332,14 +1391,55 @@ export function createView3d(
     };
     const target = { x: controls.target.x, z: controls.target.z };
     const distance = camera.position.distanceTo(controls.target);
-    const near =
-      distance <= NEAR_DISTANCE_M
-        ? tilesByPriority(nearSquares, target, nearRadius(distance), inView)
-        : [];
-    wantedNear = new Set(near.map((k) => k.slice(2)));
-    // A far tile whose near tiles are all shown has nothing to show.
     const m = manifest;
     const perFar = m.farM / m.tileM;
+    // The near tier where the far tier's error on screen is over the threshold (lod.ts), in the
+    // squares the coarse levels give way to; a near layer's tile likewise, the near ground's
+    // where it is over twice that.
+    const cam = lodCamera();
+    const tau = nearBudget.tauPx;
+    const farRefined = new Map<string, number>();
+    let reachNear = 0;
+    /** The far square (`c`, `r`)'s error on screen when refined (0 when not). */
+    const farError = (c: number, r: number) => {
+      const key = `${c}-${r}`;
+      let e = farRefined.get(key);
+      if (e === undefined) {
+        const sq = {
+          key,
+          minX: m.origin.x + c * m.farM,
+          minZ: m.origin.z + r * m.farM,
+          maxX: m.origin.x + (c + 1) * m.farM,
+          maxZ: m.origin.z + (r + 1) * m.farM,
+        };
+        e = 0;
+        if (detailIn(sq)) {
+          const px = screenErrorPx(cam, sq, LEVEL_ERROR_M[14]!);
+          if (farLod.refine(key, px, tau)) {
+            e = px;
+            reachNear = Math.max(reachNear, distanceTo(cam, sq) + m.farM);
+          }
+        }
+        farRefined.set(key, e);
+      }
+      return e;
+    };
+    /** A square's far tier's error on screen, refined or not. */
+    const farPx = (s: TileSquare) => screenErrorPx(cam, s, LEVEL_ERROR_M[14]!);
+    /** A near-grid square's far square's error on screen when refined. */
+    const nearError = (s: TileSquare) =>
+      farError(
+        Math.floor((s.minX + 1 - m.origin.x) / m.farM),
+        Math.floor((s.minZ + 1 - m.origin.z) / m.farM),
+      );
+    const near = tilesByPriority(
+      nearSquares.filter((s) => nearError(s) > 0),
+      target,
+      Infinity,
+      inView,
+    );
+    wantedNear = new Set(near.map((k) => k.slice(2)));
+    // A far tile whose near tiles are all shown has nothing to show.
     const farOpen = farSquares.filter((t) => {
       if (!detailIn(t)) return false;
       const [c, r] = t.key.slice(2).split('-').map(Number) as [number, number];
@@ -1352,6 +1452,8 @@ export function createView3d(
       );
     });
     const reach = coarse.active ? Infinity : Math.max(FAR_REACH_M, distance * 1.5);
+    void NEAR_DISTANCE_M;
+    void nearRadius;
     const farKeys = tilesByPriority(farOpen, target, reach, inView);
     wantedFar = new Set(farKeys);
     // The layers' tiles: a near layer's within the near tiles' reach (from its own tiles: a wood
@@ -1366,34 +1468,34 @@ export function createView3d(
       if (!m) continue;
       const prefix = `L:${name}:`;
       if (m.grid === 'near') {
-        if (distance <= NEAR_DISTANCE_M)
-          for (const key of tilesByPriority(
-            state.read,
-            target,
-            name === 'ground-near'
-              ? Math.min(GROUND_NEAR_M, nearRadius(distance))
-              : NEAR_FULL_LAYERS.has(name)
-                ? NEAR_RADIUS_M
-                : nearRadius(distance),
-            inView,
-          ))
-            layerNear.push([key, inView(key) || inView(`n:${key.slice(prefix.length)}`)]);
+        const least = name === 'ground-near' ? 2 * tau : 0;
+        for (const key of tilesByPriority(
+          state.read.filter((s) => nearError(s) > least),
+          target,
+          Infinity,
+          inView,
+        ))
+          layerNear.push([key, inView(key) || inView(`n:${key.slice(prefix.length)}`)]);
       } else if (m.grid === 'far')
         for (const k of farKeys) {
           const key = k.slice(2);
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
       else {
-        const radius = coarse.active ? Math.max(GROUND_REACH_M, distance * 2.5) : reach;
+        const radius = coarse.active ? Infinity : reach;
         // The mesh ground only near the target where the raster ground stands in beyond, and
         // where a pack has no raster tile.
         const raster = name === 'ground' && rasterGround() ? rasterTiles() : null;
+        const least = GROUND_NEAR_LAYERS[name];
         const squares = state.squares.filter(
           (s) =>
             detailIn(s) &&
+            (least === undefined || farPx(s) > least * tau) &&
             (!raster ||
               !(s.key.slice(9) in raster) ||
-              distanceToSquare(s, target.x, target.z) <= GROUND_MODE.meshM),
+              (GROUND_MODE.mode === 'lod'
+                ? nearError(s) > 0
+                : distanceToSquare(s, target.x, target.z) <= GROUND_MODE.meshM)),
         );
         for (const key of tilesByPriority(squares, target, radius, inView))
           layerGround.push([key, inView(key)]);
@@ -1436,6 +1538,20 @@ export function createView3d(
       [layerFar, OUT_OF_VIEW_FAR_M],
     ] as const)
       list.splice(0, list.length, ...list.filter(([k, seen]) => close(k, seen, ring)));
+    // Over a class's budget the threshold grows (coarser levels, far ones first) rather than the
+    // farthest tiles being dropped; the budgets below then cut only while it catches up.
+    const sum = (keys: Iterable<string>) => {
+      let n = 0;
+      for (const k of keys) n += rawOf(k);
+      return n;
+    };
+    lodLoad.near = sum([...near, ...layerNear.map(([k]) => k)]) / WANT_BYTES.near;
+    lodLoad.ground = sum(layerGround.map(([k]) => k)) / WANT_BYTES.ground;
+    lodLoad.far = sum([...farKeys, ...layerFar.map(([k]) => k)]) / WANT_BYTES.far;
+    nearBudget.update(lodLoad.near, 1);
+    lodBudget.update(Math.max(lodLoad.ground, lodLoad.far), 1);
+    farLod.commit();
+    nearReachM = reachNear;
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
     // The ground itself first (the others' archives open later: they would push it out). And each
     // ground tile kept keeps its built density, which colours it (a few kB a tile: without it the
@@ -1537,18 +1653,19 @@ export function createView3d(
       if (tile.layer) {
         const on =
           wantedLayers.has(key) &&
+          detailShownIn(layerSquareOf.get(key)) &&
           !(tile.layer === GROUND_RASTER && meshGroundIn(key.slice(GROUND_RASTER.length + 3)));
         for (const object of tile.meshes) show(object, on);
         continue;
       }
       // A far tile shows while wanted: in reach and not covered by the near tiles shown.
       if (tile.far) {
-        const on = wantedFar.has(key);
+        const on = wantedFar.has(key) && detailShownIn(farSquareOf.get(key));
         for (const mesh of tile.meshes) show(mesh, on);
         continue;
       }
       const name = key.slice(2);
-      const on = wantedNear.has(name);
+      const on = wantedNear.has(name) && detailShownIn(nearSquareOf.get(key));
       for (const mesh of tile.meshes) show(mesh, on);
       if (on !== shown.has(name)) {
         if (on) shown.add(name);
@@ -1579,7 +1696,16 @@ export function createView3d(
    * from 600 m under the target to 900 m over it (a car off the screen may cast its shadow on it).
    * The others are not placed: on terrain each car's ground height is looked up, some 3 ms a
    * frame at Frankfurt's centre for the cars of all the map tiles loaded round it. */
+  /** Nor is a car farther from the camera than this, metres (squared), where it would be under
+   * `CAR_MIN_PX` long on the screen (set each frame by `drawTraffic`): zoomed out over the region
+   * the cars of every map tile loaded were placed on the terrain each frame, some 40 ms of a 60 ms
+   * frame at 0.015 px a metre, where a car is a twentieth of a pixel. */
+  let carReach2 = Infinity;
   const carShows = (x: number, z: number) => {
+    const dx = x - camera.position.x,
+      dz = z - camera.position.z,
+      dy = camera.position.y - controls.target.y;
+    if (dx * dx + dz * dz + dy * dy > carReach2) return false;
     const lo = controls.target.y - 600,
       hi = controls.target.y + 900;
     for (const { normal: n, constant } of frustum.planes)
@@ -1638,19 +1764,26 @@ export function createView3d(
         (k) => PUPPET_BANDS[punctualityBand(records.delayS[placed.record[k]!]!)]!,
       );
     } else puppets.commit(0, () => PUPPET_BANDS[0]!);
+    const carReach = (CAR[0] * focalPx(Math.max(1, canvas.clientHeight), camera.fov)) / CAR_MIN_PX;
+    carReach2 = carReach * carReach;
+    // Higher above the ground than that, no car can show.
+    const above = camera.position.y - controls.target.y;
     const out = cars.reserve(records.count);
-    carCount = placeCars(
-      records,
-      input.roadTile,
-      input.roadLine,
-      skip,
-      LIFT_M,
-      out.matrix,
-      out.record,
-      heightOf,
-      ground.terrain ? groundOf : undefined,
-      carShows,
-    );
+    carCount =
+      above > carReach
+        ? 0
+        : placeCars(
+            records,
+            input.roadTile,
+            input.roadLine,
+            skip,
+            LIFT_M,
+            out.matrix,
+            out.record,
+            heightOf,
+            ground.terrain ? groundOf : undefined,
+            carShows,
+          );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
     if (modelled)
       models.draw([
@@ -1793,7 +1926,8 @@ export function createView3d(
       // levels, within the detailed and the coarse levels' reach of the camera.
       updateFrustum();
       coarse.frame(
-        camera.position,
+        lodCamera(),
+        lodBudget.tauPx,
         (x, z) => {
           // Whether the detailed ground's tile at (x, z) shows (the mesh's or the raster's).
           return ['ground', GROUND_RASTER].some((name) => {
@@ -1803,19 +1937,22 @@ export function createView3d(
             return !!inScene.get(key)?.meshes.some((o) => o.visible);
           });
         },
+        detailReady,
         squareInView,
         camera.far,
       );
-      // The packs' near layers only while the near tiles show, round the target.
+      // The packs' near layers where the near tier is wanted (lod.ts), with a margin.
       const nearReach =
-        distance <= NEAR_DISTANCE_M
-          ? Math.hypot(
-              controls.target.x - camera.position.x,
-              controls.target.z - camera.position.z,
-            ) +
-            NEAR_RADIUS_M +
-            500
-          : 0;
+        nearReachM > 0
+          ? nearReachM + 500
+          : distance <= NEAR_DISTANCE_M && !coarse.active
+            ? Math.hypot(
+                controls.target.x - camera.position.x,
+                controls.target.z - camera.position.z,
+              ) +
+              NEAR_RADIUS_M +
+              500
+            : 0;
       if (coarse.active) {
         const r = coarse.reach();
         controls.maxDistance = 200_000;
@@ -1969,6 +2106,17 @@ export function createView3d(
         layers: byLayer,
         packs: source?.stats() ?? null,
         coarse: coarse.stats(),
+        lod: {
+          tauPx: Math.round(lodBudget.tauPx * 100) / 100,
+          nearTauPx: Math.round(nearBudget.tauPx * 100) / 100,
+          nearSquares: farLod.size,
+          nearReachM: Math.round(nearReachM),
+          load: {
+            near: Math.round(lodLoad.near * 100) / 100,
+            ground: Math.round(lodLoad.ground * 100) / 100,
+            far: Math.round(lodLoad.far * 100) / 100,
+          },
+        },
         ground: (() => {
           const s = ground.sample(controls.target.x, controls.target.z);
           return {

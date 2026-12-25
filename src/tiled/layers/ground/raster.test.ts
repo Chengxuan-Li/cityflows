@@ -128,7 +128,8 @@ describe('ground-raster', () => {
   });
 
   it('reads the mode from the address', () => {
-    expect(groundMode('')).toEqual({ mode: 'mesh', meshM: Infinity });
+    expect(groundMode('')).toEqual({ mode: 'lod', meshM: Number.NaN });
+    expect(groundMode('?ground=mesh')).toEqual({ mode: 'mesh', meshM: Infinity });
     expect(groundMode('?ground=raster').mode).toBe('raster');
     expect(groundMode('?ground=hybrid')).toEqual({ mode: 'hybrid', meshM: 1000 });
     expect(groundMode('?ground=hybrid:600')).toEqual({ mode: 'hybrid', meshM: 600 });
