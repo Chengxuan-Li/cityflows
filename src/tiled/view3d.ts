@@ -526,7 +526,7 @@ export function createView3d(
       cast: true,
     },
     farBuildings: {
-      material: farBuildingMaterial(far, palette.buildings.window),
+      material: farBuildingMaterial(far, palette.buildings.window, true),
       order: 0,
       role: 'building',
       cast: true,

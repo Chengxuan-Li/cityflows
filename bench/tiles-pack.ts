@@ -67,7 +67,7 @@ import {
   type PackFile,
   type ReleaseFile,
 } from '../src/tiled/release';
-import { deriveFarClumps } from './tiles-far-derive';
+import { deriveFarLayers, type FarDerived } from './tiles-far-derive';
 import { globalPlan, shardKeys, zoomOfGrid, type PlaceInfo } from './tiles-plan';
 import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from './tiles-pool';
 
@@ -95,9 +95,10 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // named in the release's `packs[].open`), so the page opens a group in one request. With
 // --place-names, the settlements' and summits' names of an OSM file in the join (joinPlaceNames).
 // The builder version is this tree's (as the builds compute it) unless --builder names the one
-// the tiles were built with. With --far-clumps (before the release), the far tier's tree clumps
-// derived into the packs from their built trees (bench/tiles-far-derive.ts; --threads n, and
-// --far-clumps-force to derive every pack again).
+// the tiles were built with. With --far-derive [clumps,roofs] (before the release; both by
+// default), the far tier's tree clumps and its buildings' roof colours derived into the packs from
+// their built near tiles (bench/tiles-far-derive.ts; --threads n, and --far-derive-force to derive
+// every pack again).
 
 /** The grid kind of each layer: the 3D near tiles and far layer, and the registry's. */
 function layerKinds(): [string, 'near' | 'far' | 'ground' | 'coarse'][] {
@@ -753,13 +754,19 @@ async function main() {
       option,
     });
   }
-  if (!args.includes('--pack-only') && args.some((a) => a.startsWith('--far-clumps')))
+  if (!args.includes('--pack-only') && args.some((a) => a.startsWith('--far-derive')))
     updateLatest(
       `${root}/packs/latest.json`,
-      await deriveFarClumps(root, {
-        threads: option('threads') ? Number(option('threads')) : undefined,
-        force: args.includes('--far-clumps-force'),
-      }),
+      await deriveFarLayers(
+        root,
+        (option('far-derive')?.startsWith('--') === false
+          ? option('far-derive')!.split(',')
+          : ['clumps', 'roofs']) as FarDerived[],
+        {
+          threads: option('threads') ? Number(option('threads')) : undefined,
+          force: args.includes('--far-derive-force'),
+        },
+      ),
     );
   if (!args.includes('--pack-only'))
     await release(root, option('traffic'), args.includes('--open-bundles'), option('place-names'));
