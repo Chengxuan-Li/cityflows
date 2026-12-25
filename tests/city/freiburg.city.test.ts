@@ -285,7 +285,9 @@ test('Freiburg passes its own gate at the showcase demand', () => {
     // Land cover (2026-12-12): rebuilt; context only: land cover kinds in `sub` and three tagged inner
     // ways of multipolygons as areas of their own (a building, grass, a construction site).
     // Map objects (query 17): rebuilt; context only: one mast as a structure point.
-    '1f8ded627ab628cb906150c652d601f5371e4102f7dc59d3337e5448d922c5f5',
+    // TASK-593: rebuilt; context only: every feature and building part carries its `ref`. With the
+    // refs stripped the city equals the one before.
+    '278cfa5aceb3c635418390cc4d1278d113fed9257836043481b81e54a6091a31',
   );
   // TASK-204 re-pinned (group chains follow the route's planned movements; changes off the
   // planned lane prepare for a later turn).
