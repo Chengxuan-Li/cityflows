@@ -105,7 +105,7 @@ export function roofFacts(
 ): RoofFacts {
   const region = facts.region;
   const sun = sunOf(city);
-  const seed = buildingSeed(feature.rings[0]!);
+  const seed = buildingSeed(feature);
   const mapped = buildRoof(feature);
   mapped.roof.dispose();
   mapped.infill.dispose();
@@ -411,8 +411,8 @@ export function specimenRelations(city: City, n = 400) {
             'flat');
         count(cell.roofShape, saw ? 'sawtooth' : shape);
         const finish = saw
-          ? sawtoothFinish(feature, region, buildingSeed(feature.rings[0]!))
-          : roofFinish(feature, shape, region, buildingSeed(feature.rings[0]!), facts.age);
+          ? sawtoothFinish(feature, region, buildingSeed(feature))
+          : roofFinish(feature, shape, region, buildingSeed(feature), facts.age);
         const name = finish.finish;
         count(cell.roofFinish, name);
         (cell.roofColours[name] ??= []).push(finish.colour);

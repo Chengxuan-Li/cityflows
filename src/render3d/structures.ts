@@ -41,6 +41,8 @@ export interface StructureInstance {
   shape: ShapeName;
   structure: Structure;
   pos: Vec2;
+  /** TASK-593: the point's map object, for its seed. */
+  ref?: string;
   /** The ground (or roof) its foot stands on. */
   base: number;
   turn: number;
@@ -166,7 +168,15 @@ export function structureInstances(
         lifted = true;
       }
     }
-    instances.push({ shape, structure, pos, base, turn: structureTurn(pos), lifted });
+    instances.push({
+      shape,
+      structure,
+      pos,
+      ...(point.ref && { ref: point.ref }),
+      base,
+      turn: structureTurn(point),
+      lifted,
+    });
   }
   return instances;
 }
@@ -222,7 +232,7 @@ export function buildStructures(
   const v = new Vector3();
   for (const i of instances) {
     const s = i.structure;
-    for (const a of guyAnchors(i.pos, s)) {
+    for (const a of guyAnchors(i, s)) {
       // On a roof, anchored on the roof.
       const ground = i.lifted ? i.base : terrain.groundAt(a.x, a.y);
       for (const f of [1 / 3, 2 / 3, 0.95])

@@ -4,6 +4,7 @@ import type { Vec2 } from '../../geo/vec2';
 import type { ContextAreaFeature, ContextFeature } from '../../schema';
 import type { OsmData, OsmTags } from './parse';
 import { polygonCenter } from './places';
+import { osmRef } from './ref';
 
 // Structures (`man_made`): chimneys, towers, masts, water towers, silos, storage tanks, cooling
 // towers and cranes, as `structure` points (`sub` their kind, `heightM`, `diameterM`) for the
@@ -217,6 +218,8 @@ const roundKinds = new Set<StructureKind>([
 export interface StructureOutline {
   tag: OsmTags;
   rings: Vec2[][];
+  /** TASK-593: the outline's map object. */
+  ref?: string;
 }
 
 /** Applies R1 to R6 to the context's `features` in place: adds the structures' points and gives
@@ -236,7 +239,13 @@ export function importStructures(
   const owned: Vec2[][] = [];
   const points: ContextFeature[] = [];
   const round = (v: number) => Math.round(v * 10) / 10;
-  const point = (kind: StructureKind, tag: OsmTags, pos: Vec2, outlineM?: number) => {
+  const point = (
+    kind: StructureKind,
+    tag: OsmTags,
+    pos: Vec2,
+    outlineM: number | undefined,
+    ref: string | undefined,
+  ) => {
     const heightM = metres(tag.height);
     const tagged = metres(tag.diameter);
     const diameterM =
@@ -249,6 +258,7 @@ export function importStructures(
       kind: 'point',
       class: 'structure',
       pos: { x: round(pos.x), y: round(pos.y) },
+      ...(ref && { ref }),
       sub: structureSub(kind, tag, heightM),
       ...(heightM !== undefined && { heightM }),
       ...(diameterM !== undefined && diameterM > 0 && { diameterM }),
@@ -265,7 +275,7 @@ export function importStructures(
   const added: ContextAreaFeature[] = [];
   const key = (ring: Vec2[]) => ring.map((p) => `${p.x},${p.y}`).join(';');
   const partKinds = new Map<string, string>();
-  for (const { tag, rings } of outlines(
+  for (const { tag, rings, ref } of outlines(
     (tag) => !!structureKind(tag) && (!tag.building || tag.building === 'no'),
   )) {
     const ring = rings[0]!;
@@ -282,7 +292,7 @@ export function importStructures(
     const centre = polygonCenter(ring);
     if (!centre) continue;
     const diameter = roundDiameter(kind, tag, ring);
-    if (diameter !== undefined) point(kind, tag, centre, diameter);
+    if (diameter !== undefined) point(kind, tag, centre, diameter, ref);
     else if (kind === 'silo' || kind === 'storage_tank' || kind === 'cooling') {
       // R3; small cooling units (often on a roof) are 5 m unless tagged (owner's default).
       const heightM = metres(tag.height) ?? (kind === 'cooling' ? 5 : undefined);
@@ -293,6 +303,7 @@ export function importStructures(
         kind: 'area',
         class: 'building',
         rings,
+        ...(ref && { ref }),
         sub: kind === 'cooling' ? 'structure_cooling' : kind,
         ...(heightM !== undefined && { heightM }),
         ...(minHeightM !== undefined && { minHeightM }),
@@ -300,7 +311,7 @@ export function importStructures(
     } else if (!raised(tag)) {
       // R4; one raised off the ground (on a roof) is left to its building.
       const side = Math.sqrt(ringArea(ring));
-      point(kind, tag, centre, side <= outlineMaxM ? side : undefined);
+      point(kind, tag, centre, side <= outlineMaxM ? side : undefined, ref);
     }
   }
   // R2 and R5 for the building outlines, matched to their sources by their rounded outer ring.
@@ -319,7 +330,7 @@ export function importStructures(
       const kind = structureKind(tag)!;
       const diameter = feature.parts ? undefined : roundDiameter(kind, tag, ring);
       const centre = polygonCenter(ring);
-      if (diameter !== undefined && centre) point(kind, tag, centre, diameter);
+      if (diameter !== undefined && centre) point(kind, tag, centre, diameter, feature.ref);
       else {
         const promoted = structurePromotion(tag);
         if (promoted) feature.sub = promoted;
@@ -373,7 +384,7 @@ export function importStructures(
         )
           continue;
       }
-      point(kind, node.tag, pos);
+      point(kind, node.tag, pos, undefined, osmRef('node', node.id));
     }
   }
   features.push(...added, ...points);

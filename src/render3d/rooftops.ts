@@ -1,3 +1,4 @@
+import { childSeed, sequence, stream } from '../geo/seed';
 import {
   BoxGeometry,
   CanvasTexture,
@@ -43,15 +44,8 @@ interface P {
   y: number;
 }
 
-const hash = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
-const seedOf = (ring: readonly P[]) => {
-  let h = 2166136261;
-  for (const p of ring) for (const n of [p.x, p.y]) h = Math.imul(h ^ Math.round(n * 10), 16777619);
-  return (h >>> 8) / 65536;
-};
+/** TASK-593: the roof props' own stream of a building's seed. */
+const roll = stream('rooftop');
 
 function inside(ring: readonly P[], p: P) {
   let hit = false;
@@ -101,8 +95,7 @@ function signTexture(design: number, wide: boolean) {
     white = '#f1eee7',
     navy = '#1f2b44',
     ink = '#2a2c30';
-  let r = design * 17 + 3;
-  const rand = () => hash(r++);
+  const rand = sequence(childSeed(design, 'sign'));
   const glyphs = (x0: number, y0: number, x1: number, y1: number, size: number, colour: string) => {
     g.fillStyle = colour;
     const vertical = y1 - y0 > x1 - x0;
@@ -394,6 +387,7 @@ export function rooftopProps(
     roofY: number,
     blockArea: number,
     sub: string | undefined,
+    seed: number,
   ) => {
     const box = info.penthouse!;
     const slab = { ...box, w: box.w + 0.7, d: box.d + 0.7 };
@@ -402,8 +396,7 @@ export function rooftopProps(
     const y = roofY + penthouseM;
     const plan: RoofPlan = { ring, holes: [], parapetM: 0.3, items: [] };
     plans.set(penthousePlanKey(box, heightM), plan);
-    let k = box.x * 0.37 + box.y * 0.73 + heightM;
-    const rand = () => hash(k++);
+    const rand = sequence(childSeed(seed, 'penthouse'));
     for (let i = 0; i < 4; i++) {
       const a = corners[i]!,
         b = corners[(i + 1) % 4]!;
@@ -550,7 +543,7 @@ export function rooftopProps(
     const c = outline[0]!;
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
     const base = baseAt(feature.rings);
-    const seed = seedOf(outline);
+    const seed = buildingSeed(feature);
     for (const piece of buildingPieces(feature as Area)) {
       // TASK-546: in the model city, garages' and sheds' roofs carry the low roofs' kit.
       const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');
@@ -585,7 +578,7 @@ export function rooftopProps(
       const sign = area > 0 ? 1 : -1;
       area = Math.abs(area) / 2;
       if (area < (low ? 12 : 40)) continue;
-      const glass = piece.material === 'glass' || hash(seed * 5.1) < 0.12;
+      const glass = piece.material === 'glass' || roll(seed, 1) < 0.12;
       const plan: RoofPlan = { ring, holes, parapetM: low ? 0.2 : 0.4, items: [] };
       const info = model?.roofs?.get(roofPlanKey(piece.rings[0]!, heightM));
       // TASK-544: a penthouse stands on the roof already; the props keep clear of it.
@@ -601,8 +594,7 @@ export function rooftopProps(
         !model ||
         plan.items.every((o) => !itemsOverlap({ x: p.x, y: p.y, angle, w, d, gapM: 0 }, o, gap));
       const busy = 0.3 + 1.4 * commercial(c.x, c.y);
-      let k = seed * 101 + heightM;
-      const rand = () => hash(k++);
+      const rand = sequence(childSeed(buildingSeed(piece), 'props'));
       // The wall's outward normal: right of the edge for a counter-clockwise ring.
       const outward = (a: P, b: P) => {
         const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -995,7 +987,7 @@ export function rooftopProps(
           onRoof(p, angle, w, d, 0.25);
           n--;
         }
-        penthouseRoof(info!, heightM, roofY, area, sub);
+        penthouseRoof(info!, heightM, roofY, area, sub, buildingSeed(piece));
       }
 
       if (kit) {
@@ -1139,7 +1131,7 @@ export function rooftopProps(
 
       // TASK-546: a retail box's entrance: a canopy over the glazing its walls draw, its sign.
       if (kit && !shed && piece === feature)
-        boxEntrance(ring, heightM, base, buildingSeed(feature.rings[0]));
+        boxEntrance(ring, heightM, base, buildingSeed(feature));
 
       // Awnings over the street storey, on pieces that stand on the ground.
       if (!glass && !shed && !kit && (piece.minHeightM ?? 0) < 1 && heightM < 90) {

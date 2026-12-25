@@ -226,7 +226,7 @@ describe('TASK-544 balconies', () => {
       );
       for (const source of context.roofs) {
         if (!source.style || source.wallM === undefined) continue;
-        const seed = buildingSeed(source.outline.rings[0]!);
+        const seed = buildingSeed(source.outline);
         const style = balconyStyleOf(
           { sub: source.outline.sub, heightM: source.topM, seed },
           ageOfStyle(source.style[1]),

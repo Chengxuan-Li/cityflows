@@ -36,8 +36,15 @@ test('V107 imports bounded lamps with metric height and mounting, separately fro
     { min: { x: 0, y: 0 }, max: { x: 20, y: 20 } },
   );
   expect(features).toEqual([
-    { kind: 'point', class: 'street_lamp', pos: { x: 5, y: 5 }, heightM: 6.096, sub: 'pole' },
-    { kind: 'point', class: 'street_lamp', pos: { x: 10, y: 10 }, sub: 'wall' },
+    {
+      kind: 'point',
+      class: 'street_lamp',
+      pos: { x: 5, y: 5 },
+      heightM: 6.096,
+      sub: 'pole',
+      ref: 'osm:node/1',
+    },
+    { kind: 'point', class: 'street_lamp', pos: { x: 10, y: 10 }, sub: 'wall', ref: 'osm:node/2' },
   ]);
   expect(buildQuery([11.5, 48.1, 11.51, 48.11])).toContain(
     'node[highway=street_lamp](48.1,11.5,48.11,11.51);',

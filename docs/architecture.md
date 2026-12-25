@@ -459,6 +459,31 @@ rejects a city where one is not. Each source's attribution joins the import's an
 the project manifest. Values that rules derive when drawing (the 10 m default height, guessed roofs)
 are not stored and name no source. Display-only like the rest of the context; old files omit both.
 
+TASK-593 adds the map object a context feature was made from, and widens the source contract, again
+without a schema-version bump:
+
+~~~ts
+// on an area, on each building part, on a line and on a point:
+ref?: string; // '<namespace>:<type>/<id>', optionally '#<kind>/<id>' for one piece of the object
+// DataSource also has:
+how?: 'measured' | 'mapped' | 'observed' | 'derived' | 'estimated';
+by?: string; // who made it; required when how is 'observed'
+// `sources` on an area and a part can also name 'colour', 'material', 'roof.colour', 'roof.material'
+// on an area, a part and a point, the values that lost, per field:
+others?: Partial<Record<Field, { value: V; source: string; confidence?: number }[]>>;
+~~~
+
+The OSM importer writes `osm:node/<id>` and `osm:way/<id>`, and for every ring made from a relation
+`osm:relation/<id>#node/<lowest node id of the ring>`, also when the relation gives one ring: an
+extract cut short can lack a member way, and the rings that remain keep their refs. An object with no
+id yet (0 or below) is `local:`, a generated town's features are `gen:`, and the namespaces are not a
+closed list. The runs one way is cut into share its ref; among building outlines a ref is unique and
+the boundary rejects a city where two share one. Seeds come from the ref (`featureSeed`,
+src/geo/seed.ts): a building's roof guess, wall finish and rooftop items, a tree's size, a row's
+spacing. A feature without a ref (an old file, a local edit) is seeded by its outline as before. In
+`others`, the source key `import` means the import (`geo.source`); `City.sources` may not define it.
+Nothing writes `sources` or `others` yet.
+
 TASK-106 adds tree points (`sub` is `leaf_type`, dimensions are metres) and tree-row lines
 with optional `spacingM` (minimum 2 m) from OSM `spacing` (default 8 m). This is an optional context
 extension without a schema-version bump. Only imported context is saved; generated trees

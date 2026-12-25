@@ -125,4 +125,4 @@ export function buildingFacts(city: City, feature: Area): Facts {
   };
 }
 
-export const seedOf = (feature: Area) => buildingSeed(feature.rings[0]!);
+export const seedOf = (feature: Area) => buildingSeed(feature);

@@ -1,3 +1,4 @@
+import { stream } from '../geo/seed';
 import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
 import type { City, RoofShape } from '../schema';
@@ -639,10 +640,7 @@ export interface Outline {
 }
 
 /** A hash of `seed` in [0, 1): the same building, the same walls. */
-export const facadeHash = (seed: number, salt: number) => {
-  const x = Math.sin(seed * 0.0131 + salt * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-};
+export const facadeHash = stream('facade');
 
 const shopKinds = new Set(['retail', 'commercial', 'kiosk', 'supermarket', 'shop', 'mall']);
 const mixedKinds = new Set(['yes', 'apartments', 'residential', 'hotel']);

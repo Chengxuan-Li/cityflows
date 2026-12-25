@@ -44,7 +44,8 @@ import {
   waterwayWidthM,
   type MapPalette,
 } from '../render/style';
-import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
+import { featureSeed } from '../geo/seed';
+import { buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
 import {
   cropRings,
   drape,
@@ -313,7 +314,7 @@ function facade(
     new Float32BufferAttribute(positions, 3),
   );
   computeVertexNormals(geometry);
-  return windowInfo(geometry, bands, buildingSeed(feature.rings[0]!), walls, style);
+  return windowInfo(geometry, bands, buildingSeed(feature), walls, style);
 }
 
 /** A building outline's centre (the mean of its corners) and area. */
@@ -343,7 +344,7 @@ export function outlineFacts(
   const { centre, areaM2 } = footprint(ring);
   const heightM = Math.max(...pieces.map(tagTopM));
   const land = commercial.some((f) => pointInPolygon(centre, f.rings[0]!));
-  const seed = buildingSeed(ring);
+  const seed = buildingSeed(feature);
   const variant = variantOf(seed);
   const kind = facadeKind(feature.sub, heightM, areaM2, land, variant);
   return {
@@ -365,13 +366,13 @@ export function outlineFacts(
   };
 }
 
-function buildingColour(feature: Building, palette: MapPalette, ring = feature.rings[0]!) {
+function buildingColour(feature: Building, palette: MapPalette, outline: Building = feature) {
   if (feature.colour) return mutedColour(feature.colour, palette.context.building);
   const material = Object.hasOwn(palette.buildings.walls, feature.material ?? '')
     ? palette.buildings.walls[feature.material!]
     : undefined;
   if (material !== undefined) return material;
-  const hash = buildingRingHash(ring);
+  const hash = featureSeed(outline);
   return new Color(palette.context.building).multiplyScalar(0.96 + (hash % 9) / 100).getHex();
 }
 
@@ -820,7 +821,7 @@ export function buildContext(
           const from = plinths.positions.length;
           plinthWalls(piece.rings, base, terrain, plinths.positions);
           plinths.seeds.length = plinths.positions.length / 3;
-          plinths.seeds.fill(buildingSeed(feature.rings[0]!), from / 3);
+          plinths.seeds.fill(buildingSeed(feature), from / 3);
         }
         if (!roof) {
           detailed.push(
@@ -829,7 +830,7 @@ export function buildContext(
           roofStats.shapes.flat = (roofStats.shapes.flat ?? 0) + 1;
           continue;
         }
-        const wallColour = buildingColour(piece, palette, feature.rings[0]);
+        const wallColour = buildingColour(piece, palette, feature);
         const defaultRoof =
           roof.shape === 'flat' ? palette.buildings.flatRoof : palette.buildings.pitchedRoof;
         const roofColour = piece.roof?.colour
@@ -839,7 +840,7 @@ export function buildContext(
             : defaultRoof;
         // TASK-541: the roof's finish for the model city (roof-finish.ts), by the outline's seed;
         // churches and canopies keep the style's own roofs. Gables take the walls' seed.
-        const seed = buildingSeed(feature.rings[0]!);
+        const seed = buildingSeed(feature);
         // TASK-544: its age guess, for a flat roof's greening and a new block's look. TASK-546: the
         // verdict the walls and the guessed roof share; a penthouse's roof terrace.
         const verdict = facadeTheme
@@ -878,7 +879,7 @@ export function buildContext(
             windowInfo(
               paint(roof.infill, wallColour),
               undefined,
-              buildingSeed(piece.rings[0]!),
+              buildingSeed(piece),
               [kind],
               style,
             ),

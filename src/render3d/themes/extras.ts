@@ -152,7 +152,7 @@ export function themeExtras(
             source.piece !== source.outline && low > 1,
           )
         : undefined;
-      const seed = buildingSeed(source.outline.rings[0]!);
+      const seed = buildingSeed(source.outline);
       const building: ThemedBuilding = {
         id: source.theme!,
         theme,

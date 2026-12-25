@@ -1,3 +1,4 @@
+import { stream } from '../geo/seed';
 import { Color } from 'three';
 import type { City, RoofShape } from '../schema';
 import { industrialKinds, isBigBox, type Age } from './facade-style';
@@ -167,10 +168,7 @@ function mappedFinish(material: string, pitched: boolean): FinishName | undefine
 }
 
 /** A hash of `seed` in [0, 1): the same building, the same roof. */
-export const roofHash = (seed: number, salt: number) => {
-  const x = Math.sin(seed * 0.0173 + salt * 12.9898) * 43758.5453;
-  return x - Math.floor(x);
-};
+export const roofHash = stream('roof');
 
 function pick(weights: Weights, u: number): FinishName {
   const entries = Object.entries(weights) as [FinishName, number][];

@@ -69,6 +69,14 @@ test('rated power parses W, kW, MW and bare numbers', () => {
   expect(metres('yes')).toBeUndefined();
 });
 
+const turbine = (x: number, y: number, heightM: number, crownM: number) => ({
+  kind: 'point',
+  class: 'wind_turbine',
+  pos: { x, y },
+  heightM,
+  crownM,
+});
+
 test('wind turbines import as points from nodes and outlines', () => {
   const ring = (id: number, nd: number[], tag: OsmTags) => ({ id, nd, tag });
   const features = run(
@@ -100,10 +108,10 @@ test('wind turbines import as points from nodes and outlines', () => {
     ],
   );
   expect(features).toEqual([
-    { kind: 'area', class: 'building', rings: expect.any(Array), sub: 'yes' },
-    { kind: 'point', class: 'wind_turbine', pos: { x: 100, y: 100 }, heightM: 65, crownM: 44 },
-    { kind: 'point', class: 'wind_turbine', pos: { x: 505, y: 505 }, heightM: 108, crownM: 82 },
-    { kind: 'point', class: 'wind_turbine', pos: { x: 305, y: 305 }, heightM: 135, crownM: 115 },
+    { kind: 'area', class: 'building', rings: expect.any(Array), sub: 'yes', ref: 'osm:way/102' },
+    { ...turbine(100, 100, 65, 44), ref: 'osm:node/1' },
+    { ...turbine(505, 505, 108, 82), ref: 'osm:node/24' },
+    { ...turbine(305, 305, 135, 115), ref: 'osm:way/100' },
   ]);
 });
 

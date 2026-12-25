@@ -264,6 +264,45 @@ const sourceRef = z.object({
 });
 const sourcesOf = <K extends string>(fields: readonly [K, ...K[]]) =>
   z.partialRecord(z.enum(fields), sourceRef).optional();
+// TASK-593: the values that lost, each with the source that gave it (`import` = the import's own).
+const others = <V extends z.ZodType>(value: V) =>
+  z
+    .array(
+      z.object({
+        value,
+        source: z.string().min(1),
+        confidence: z.number().min(0).max(1).optional(),
+      }),
+    )
+    .min(1)
+    .optional();
+// TASK-593: `<namespace>:<type>/<id>`, with `#<type>/<id>` after it for a ring of a relation.
+const featureRef = z
+  .string()
+  .regex(/^[a-z][a-z0-9.]*:[a-z_]+\/[A-Za-z0-9._-]+(#[a-z_]+\/[A-Za-z0-9._-]+)?$/)
+  .optional();
+const hexColour = z.string().regex(/^#[0-9a-f]{6}$/);
+const roof = z.object({
+  shape: z.enum([
+    'flat',
+    'gabled',
+    'hipped',
+    'pyramidal',
+    'skillion',
+    'mansard',
+    'gambrel',
+    'half-hipped',
+    'round',
+    'dome',
+    'onion',
+  ]),
+  heightM: nonnegative.optional(),
+  levels: nonnegative.optional(),
+  colour: hexColour.optional(),
+  material: z.string().optional(),
+  orientation: z.enum(['along', 'across']).optional(),
+  directionDeg: z.number().min(0).lt(360).optional(),
+});
 
 const contextRing = z
   .array(vec2)
@@ -277,39 +316,36 @@ const buildingPart = z.object({
   sub: z.string().optional(),
   heightM: z.number().positive().optional(),
   levels: z.number().positive().optional(),
-  roof: z
-    .object({
-      shape: z.enum([
-        'flat',
-        'gabled',
-        'hipped',
-        'pyramidal',
-        'skillion',
-        'mansard',
-        'gambrel',
-        'half-hipped',
-        'round',
-        'dome',
-        'onion',
-      ]),
-      heightM: nonnegative.optional(),
-      levels: nonnegative.optional(),
-      colour: z
-        .string()
-        .regex(/^#[0-9a-f]{6}$/)
-        .optional(),
-      material: z.string().optional(),
-      orientation: z.enum(['along', 'across']).optional(),
-      directionDeg: z.number().min(0).lt(360).optional(),
-    })
-    .optional(),
-  colour: z
-    .string()
-    .regex(/^#[0-9a-f]{6}$/)
-    .optional(),
+  roof: roof.optional(),
+  colour: hexColour.optional(),
   material: z.string().optional(),
   minHeightM: nonnegative.optional(),
-  sources: sourcesOf(['rings', 'sub', 'heightM', 'levels', 'roof', 'minHeightM']),
+  sources: sourcesOf([
+    'rings',
+    'sub',
+    'heightM',
+    'levels',
+    'roof',
+    'minHeightM',
+    'colour',
+    'material',
+    'roof.colour',
+    'roof.material',
+  ]),
+  others: z
+    .strictObject({
+      sub: others(z.string()),
+      heightM: others(z.number().positive()),
+      levels: others(z.number().positive()),
+      roof: others(roof),
+      minHeightM: others(nonnegative),
+      colour: others(hexColour),
+      material: others(z.string()),
+      'roof.colour': others(hexColour),
+      'roof.material': others(z.string()),
+    })
+    .optional(),
+  ref: featureRef,
 });
 const contextFeature = z.discriminatedUnion('kind', [
   z.object({
@@ -337,6 +373,7 @@ const contextFeature = z.discriminatedUnion('kind', [
       'landform',
     ]),
     line: z.array(vec2).min(2),
+    ref: featureRef,
     sub: z.string().optional(),
     cemt: z.string().optional(),
     maxheightM: z.number().positive().optional(),
@@ -377,6 +414,14 @@ const contextFeature = z.discriminatedUnion('kind', [
     name: z.string().min(1).optional(),
     eleM: z.number().optional(),
     sources: sourcesOf(['pos', 'sub', 'heightM', 'crownM']),
+    others: z
+      .strictObject({
+        sub: others(z.string()),
+        heightM: others(z.number().positive()),
+        crownM: others(z.number().positive()),
+      })
+      .optional(),
+    ref: featureRef,
   }),
 ]);
 
@@ -480,13 +525,24 @@ const cityFields = {
   sources: z
     .record(
       z.string().min(1),
-      z.object({
-        name: z.string().min(1),
-        licence: z.string().min(1),
-        attribution: z.string().min(1),
-        date: z.iso.date().optional(),
-      }),
+      z
+        .object({
+          name: z.string().min(1),
+          licence: z.string().min(1),
+          attribution: z.string().min(1),
+          date: z.iso.date().optional(),
+          how: z.enum(['measured', 'mapped', 'observed', 'estimated', 'generated']).optional(),
+          by: z.string().min(1).optional(),
+        })
+        .refine((source) => source.how !== 'observed' || !!source.by, {
+          path: ['by'],
+          message: 'An observed source names who observed (by)',
+        }),
     )
+    .refine((sources) => !('import' in sources), {
+      path: ['import'],
+      message: 'The key import is reserved for the import itself',
+    })
     .optional(),
   terrain: z
     .object({
@@ -573,6 +629,32 @@ function matchEntityIds(
             path: ['context', 'features', i, 'sources'],
             message: `Unknown source ${ref.source}`,
           });
+    // TASK-593: a losing value names one of the city's sources, or the import.
+    const lost = [
+      feature.kind !== 'line' && feature.others,
+      ...(feature.kind === 'area' ? (feature.parts ?? []).map((part) => part.others) : []),
+    ];
+    for (const fields of lost)
+      for (const [field, values] of Object.entries(fields || {}))
+        for (const other of values ?? [])
+          if (other.source !== 'import' && !city.sources?.[other.source])
+            context.addIssue({
+              code: 'custom',
+              path: ['context', 'features', i, 'others', field],
+              message: `Unknown source ${other.source}`,
+            });
+  });
+  // TASK-593: a building outline's ref is its own.
+  const outlines = new Set<string>();
+  (city.context?.features ?? []).forEach((feature, i) => {
+    if (feature.kind !== 'area' || feature.class !== 'building' || !feature.ref) return;
+    if (outlines.has(feature.ref))
+      context.addIssue({
+        code: 'custom',
+        path: ['context', 'features', i, 'ref'],
+        message: `Two building outlines share the ref ${feature.ref}`,
+      });
+    outlines.add(feature.ref);
   });
   const records: [string[], Record<string, { id: string }>][] = [
     [['nodes'], city.nodes],

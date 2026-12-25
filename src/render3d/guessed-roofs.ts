@@ -1,3 +1,4 @@
+import { stream } from '../geo/seed';
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
@@ -37,10 +38,8 @@ import { themes } from './themes';
 type Features = NonNullable<City['context']>['features'];
 type Area = Extract<Features[number], { kind: 'area' }>;
 
-const hash = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
+/** TASK-593: the guesses' own stream of the building's seed; each guess has its salt. */
+const roll = stream('guessed-roof');
 
 /** Building kinds that keep a flat roof: big sheds, halls and civic buildings. */
 const flatKinds = new Set([
@@ -133,7 +132,7 @@ export function guessRoof(
     longest = Math.max(longest, Math.hypot(b.x - a.x, b.y - a.y));
   }
   area = Math.abs(area) / 2;
-  const seed = buildingSeed(ring);
+  const seed = buildingSeed(piece);
   if (heightM < 4 && !houseLike(sub, area))
     return lowRoof(sub, area, longest, heightM, region, seed);
   // Older blocks of flats in the tile and slate regions, as `residential` ones; older sheds.
@@ -143,13 +142,13 @@ export function guessRoof(
   if (flatKinds.has(sub) && !oldBlock && !oldShed) return;
   if (heightM > (oldBlock ? 25 : oldShed ? 15 : 20) || heightM < 2.4) return;
   if (area < 30 || area > (oldBlock ? 1500 : oldShed ? 3000 : 450) || longest < 4) return;
-  const pick = hash(seed * 0.013);
+  const pick = roll(seed, 1);
   if (pick > (oldBlock ? 0.7 : oldShed ? 0.75 : 0.85)) return;
   // The depth is the area over the longest edge, roughly; the aspect, the longest edge over it.
   const depth = Math.min(area / longest, longest);
   if (oldShed && depth > 30) return;
   const aspect = longest / depth;
-  const u = hash(seed * 0.029 + 0.5);
+  const u = roll(seed, 2);
   // A new house: flat on two in five (kept), a lean-to on a third, a low gable on the rest.
   const modern = verdict?.roof === 'modern';
   if (modern && u < 0.4) return;
@@ -165,9 +164,8 @@ export function guessRoof(
           ? 'pyramidal'
           : heightM >= 12 && area >= 150 && u < mansardShare[region]
             ? 'mansard'
-            : weighted(regionShapes[region], hash(seed * 0.041 + 0.3));
-  const slope =
-    regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7)) * (modern || oldShed ? 0.6 : 1);
+            : weighted(regionShapes[region], roll(seed, 3));
+  const slope = regionPitch[region] * (0.9 + 0.2 * roll(seed, 4)) * (modern || oldShed ? 0.6 : 1);
   // A lean-to at some 15 degrees over the whole depth; a mansard about a storey and a half; a
   // gambrel's steep lower slopes a little taller than a gable over the same depth.
   const roofM =
@@ -228,7 +226,7 @@ function lowRoof(
   seed: number,
 ) {
   if (!lowKinds.has(sub) || area < 8 || area > 120 || heightM < 2) return;
-  const u = hash(seed * 0.067 + 0.1);
+  const u = roll(seed, 5);
   const { flat, gabled } = lowShares[region];
   if (u < flat) return;
   const depth = Math.min(area / longest, longest);
@@ -263,17 +261,17 @@ function courtyardRoof(piece: Area, region: RoofRegion, age: Age, heightM: numbe
     area += (r === 0 ? 1 : -1) * Math.abs(a / 2);
   });
   if (area < 200 || area > 12000) return;
-  const seed = buildingSeed(piece.rings[0]!);
+  const seed = buildingSeed(piece);
   const share = (age === 'old' ? 0.8 : 0.4) * (region === 'tile' || region === 'slate' ? 1 : 0.5);
-  if (hash(seed * 0.013) >= share) return;
+  if (roll(seed, 1) >= share) return;
   // The wings' depth: the area over half the outer and inner walls together.
   const depth = (2 * area) / perimeter;
   if (depth < 6) return;
   const shape: Shape =
-    region === 'slate' && depth >= 8 && heightM >= 12 && hash(seed * 0.029 + 0.5) < 0.45
+    region === 'slate' && depth >= 8 && heightM >= 12 && roll(seed, 2) < 0.45
       ? 'mansard'
       : 'hipped';
-  const slope = regionPitch[region] * (0.9 + 0.2 * hash(seed * 0.057 + 0.7));
+  const slope = regionPitch[region] * (0.9 + 0.2 * roll(seed, 4));
   const roofM =
     shape === 'mansard'
       ? Math.min(4.5, Math.max(2.8, depth * 0.33))
@@ -313,12 +311,12 @@ export function guessedRoof(source: RoofSource, region: RoofRegion) {
 export const finishOf = (source: RoofSource, shape: RoofShape, region: RoofRegion) =>
   // TASK-546: a penthouse's block has a roof terrace round it (as context.ts draws it).
   shape === 'flat' && penthouseAt(source)
-    ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline.rings[0]!))
+    ? terraceFinish(source.piece.rings[0]!, buildingSeed(source.outline))
     : roofFinish(
         source.piece,
         shape,
         region,
-        buildingSeed(source.outline.rings[0]!),
+        buildingSeed(source.outline),
         source.style ? ageOfStyle(source.style[1]) : undefined,
         source.theme && themes[source.theme].roof,
       );
@@ -388,7 +386,7 @@ export function modelRoof(
     built.roof.dispose();
   }
   if (triangles && shape) {
-    parts.seed = buildingSeed(piece.rings[0]!);
+    parts.seed = buildingSeed(piece);
     // TASK-546: nothing on the low roofs of huts and garages under 40 m².
     const small = !!guessed && guessed.guess.heightM < 4 && ringArea(piece.rings[0]!) < 40;
     const placed = roofAccessories(
@@ -434,8 +432,8 @@ export function sawtoothOf(piece: Area, sun: 1 | -1 = 1, age?: Age) {
   }
   area = Math.abs(area) / 2;
   if (area < 1200) return;
-  const seed = buildingSeed(ring);
-  if (hash(seed * 0.071 + 0.2) > (age === 'old' ? 0.5 : age === 'modern' ? 0.08 : 0.34)) return;
+  const seed = buildingSeed(piece);
+  if (roll(seed, 6) > (age === 'old' ? 0.5 : age === 'modern' ? 0.08 : 0.34)) return;
   const u = { x: Math.cos(angle), y: Math.sin(angle) },
     v = { x: -u.y, y: u.x };
   let u0 = Infinity,
@@ -715,7 +713,7 @@ export function guessedRoofs(
                   ringArea(source.piece.rings[0]!),
                   ageOfStyle(source.style[1]),
                   region,
-                  buildingSeed(source.outline.rings[0]!),
+                  buildingSeed(source.outline),
                 )
               : undefined,
           newer: !!source.style && ageOfStyle(source.style[1]) === 'modern',
@@ -728,7 +726,7 @@ export function guessedRoofs(
       // ribs down the slope), its glazing in panes.
       const { metal, glass, panes } = sawtoothGeometry(saw, source.base + source.topM);
       // TASK-546: a mapped roof:material is the slopes' finish; ribbed metal otherwise.
-      const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline.rings[0]!));
+      const finish = sawtoothFinish(source.piece, region, buildingSeed(source.outline));
       geometries.push(attributes(metal, saw.seed, finishFacade(0, finish)));
       const glazing = attributes(
         glass,
@@ -744,7 +742,7 @@ export function guessedRoofs(
     if (penthouse) {
       const top = penthouseRoofFinish(
         region,
-        buildingSeed(source.outline.rings[0]!),
+        buildingSeed(source.outline),
         (penthouse.w + 0.7) * (penthouse.d + 0.7),
       );
       const finish = finishFacade(0, top);
@@ -754,7 +752,7 @@ export function guessedRoofs(
           source.base + source.topM,
           source.style!,
           finish,
-          buildingSeed(source.outline.rings[0]!),
+          buildingSeed(source.outline),
         ),
       );
       if (info) {

@@ -582,8 +582,13 @@ export function buildingPieces(feature: Area): Area[] {
     ...part,
   }));
   if (body)
-    for (const rings of uncovered(feature)) {
-      const rest: Area = { ...feature, rings };
+    for (const [i, rings] of uncovered(feature).entries()) {
+      // TASK-593: each piece of the body has a seed of its own, from the outline's ref.
+      const rest: Area = {
+        ...feature,
+        rings,
+        ...(feature.ref && { ref: `${feature.ref}#rest/${i}` }),
+      };
       delete rest.parts;
       pieces.push(rest);
     }
