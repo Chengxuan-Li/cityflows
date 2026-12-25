@@ -18,7 +18,6 @@ import { isMainThread, parentPort, Worker, workerData } from 'node:worker_thread
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { localToLonLat, lonLatToLocal } from '../src/geo/projection';
 import { parseOsm } from '../src/importers/osm/parse';
-import { mapPalettes } from '../src/render/style';
 import {
   CELLS,
   coarseContent,
@@ -34,6 +33,8 @@ import { gunzip, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
   linearOf,
   paintGround,
+  ROAD_GAIN,
+  ROOF_SEEN,
   shrinkGround,
   WATER_SEEN,
   type GroundClasses,
@@ -174,12 +175,7 @@ async function paintTile(
   x: number,
   y: number,
 ) {
-  const roofs = {
-    up: 0.12,
-    flat: 0.97,
-    flatColour: linearOf(mapPalettes.light.buildings.flatRoof),
-    pitched: linearOf(mapPalettes.light.buildings.pitchedRoof),
-  };
+  const roofs = { up: 0.12, flat: 0.97, flatColour: ROOF_SEEN.flat, pitched: ROOF_SEEN.pitched };
   const water = linearOf(WATER_SEEN);
   const { coarse, raster, waterFar, far, heights } = await packArchives(dir, files);
   const gz = (await coarse!.archive.tile(12, x, y))!;
@@ -244,7 +240,10 @@ async function paintTile(
                 origin,
                 positions: r.attributes.position!.array,
                 index: r.index,
-                colours: Float32Array.from(r.attributes.color!.array, (v) => v / 255),
+                colours: Float32Array.from(
+                  r.attributes.color!.array,
+                  (v, k) => (v / 255) * ROAD_GAIN[k % 3]!,
+                ),
               });
             const b = t.meshes.farBuildings;
             if (b)

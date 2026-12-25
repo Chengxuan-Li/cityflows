@@ -1,3 +1,5 @@
+import { residentialSurface } from '../render3d/context';
+import { landCoverKeys } from '../render/land-cover';
 import { COVER_SURFACE } from '../render3d/land-cover';
 import { CELLS } from './coarse';
 
@@ -16,14 +18,40 @@ import { CELLS } from './coarse';
 
 export const GROUND_TEX = 256;
 const SUB = 4;
-/** The classes' colours (the mesh's vertex colours) against the detailed ground as drawn from a few
- * kilometres up, its grain, land cover patterns, trees and shade with them: the gains in linear
- * light, fitted on pictures of the same views drawn both ways (Frankfurt, the Feldberg's woods,
- * Eltville's fields and vines, straight down at 0.25 px a metre): the land cover (its surface
- * from `COVER_SURFACE`), and the other ground. The water's colour as the water layer draws it
- * there. */
-const COVER_GAIN = [0.39, 0.44, 0.14] as const;
-const GROUND_GAIN = [0.45, 0.42, 0.34] as const;
+/** The ground's colours against the detailed levels' raster ground as the model city draws it
+ * (its lawns, land cover colours and patterns, grain, ground cover and shade) at 0.12 px a metre,
+ * where the coarse levels meet it: gains in linear light on the classes' colours (the raster's
+ * table), for the land cover by kind (woods and scrub, fields, the grassy kinds, the rest: its
+ * surface from `COVER_SURFACE`), residential land (lawns and gardens) and the other ground; on the
+ * far roads' colours; and the roofs' colours, flat and pitched (the far buildings' as drawn, their
+ * walls' edges and outlines with them). Fitted by least squares on straight-down pictures of the
+ * same views drawn both ways (Frankfurt, the Main-Taunus suburbs, the Wetterau's fields, Niederrad
+ * and the Stadtwald: 8 px blocks, the light taken from the coarse picture as drawn), in six rounds:
+ * the blocks' error from 28 to 10 of 255 (docs/decisions/2026-12-20-large-regions-plan.md). The
+ * far layer has few pitched faces: theirs keeps the map palette's ratio to the flat roof's. The
+ * water's colour as the water layer draws it there. */
+const FOREST_GAIN = [0.393, 0.445, 0.123] as const;
+const FARMLAND_GAIN = [0.657, 0.664, 0.438] as const;
+const GRASSY_GAIN = [0.605, 0.637, 0.366] as const;
+const COVER_GAIN = [0.619, 0.655, 0.471] as const;
+const RESIDENTIAL_GAIN = [0.221, 0.384, 0.112] as const;
+const GROUND_GAIN = [0.479, 0.519, 0.417] as const;
+export const ROAD_GAIN = [0.725, 0.761, 0.503] as const;
+export const ROOF_SEEN = { flat: [0.354, 0.365, 0.295], pitched: [0.329, 0.266, 0.189] } as const;
+/** A land cover kind's gain, by its place in `landCoverKeys`: woods and scrub, fields, the grassy
+ * kinds (lawns, meadows, orchards, allotments, cemeteries, golf), the rest. */
+const coverGain = (k: number) => {
+  const key = landCoverKeys[k] ?? '';
+  if (/^(forest|scrub)/.test(key)) return FOREST_GAIN;
+  if (/^farmland/.test(key)) return FARMLAND_GAIN;
+  if (
+    /^(park|garden|grass|village_green|recreation_ground|pitch|playground|flowerbed|greenfield|animal_keeping|meadow|orchard|vineyard|plant_nursery|allotments|cemetery|wetland:wet_meadow|golf)/.test(
+      key,
+    )
+  )
+    return GRASSY_GAIN;
+  return COVER_GAIN;
+};
 export const WATER_SEEN = 0x5f6468;
 
 /** Triangles on the ground, their positions (x, y, z) from `origin`. */
@@ -94,7 +122,15 @@ export function paintGround(
     // Each class's colour, by its gain.
     const lin = new Float32Array((r.table.length / r.stride + 1) * 3);
     for (let k = 1, t = 0; t < r.table.length; k++, t += r.stride) {
-      const gain = r.table[t + 3]! >= COVER_SURFACE ? COVER_GAIN : GROUND_GAIN;
+      const surface = r.table[t + 3]!;
+      const gain =
+        surface >= COVER_SURFACE
+          ? coverGain(surface - COVER_SURFACE)
+          : surface === 1 || surface === 2
+            ? GRASSY_GAIN
+            : surface === residentialSurface
+              ? RESIDENTIAL_GAIN
+              : GROUND_GAIN;
       for (let ch = 0; ch < 3; ch++) lin[3 * k + ch] = (r.table[t + ch]! / 255) * gain[ch]!;
     }
     const cols = Int32Array.from({ length: r.n }, (_, i) => {

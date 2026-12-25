@@ -7,7 +7,6 @@ import {
   BufferGeometry,
   Color,
   Group,
-  InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
   Mesh,
@@ -20,7 +19,7 @@ import {
 } from 'three';
 import { style } from '../render/style';
 import { CELLS, COARSE_LEVELS, coarseTile, ROAD_WIDTH_M, type CoarseTile } from './coarse';
-import { GROUND_TEX } from './coarse-ground';
+import { GROUND_TEX, ROOF_SEEN } from './coarse-ground';
 import { gunzip } from './format';
 import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { decodeLayerTile } from './layers/format';
@@ -56,8 +55,9 @@ const PICTURE_TINT = new Color(1, 1, 1);
 /** The water's albedo seen from straight above and mirroring the sky at a grazing angle (linear),
  * so that it is drawn as the water layer's surface is (pictures of the Rhine at Eltville: 82, 92,
  * 100 from above and 155, 151, 151 at a low angle, where the ground's light turned #5f6468 into
- * 105, 102, 98). */
-const WATER_DEEP = new Color(0x4b5a6a);
+ * 105, 102, 98; from above refitted against the far water at 0.12 px a metre, the Main and the
+ * Stadtwald's ponds: 115, 119, 111). */
+const WATER_DEEP = new Color(0x526679);
 const WATER_SKY = new Color(0x8d94a1);
 const glslVec = (c: Color) => `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
 
@@ -242,11 +242,11 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     bytes += index.length * 4;
   }
   const extras: Object3D[] = [];
-  // The buildings: a box each, along its footprint's long axis.
+  // The buildings: a box each, along its footprint's long axis, in the roofs' colour as the
+  // picture paints them (seen from above, a box is its roof; the model city's walls are as dark).
   const b = tile.buildings;
   if (b.turn.length) {
     const mesh = new InstancedMesh(materials.box, materials.building, b.turn.length);
-    const tint = new Float32Array(b.turn.length * 3);
     for (let i = 0; i < b.turn.length; i++) {
       // On the ground as drawn (its cells are some 100 to 1,600 m: a box on the real ground's height
       // would stand in the air or under it on a slope).
@@ -254,22 +254,14 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
       scratch.q.setFromAxisAngle(up, -b.turn[i]!);
       scratch.s.set(b.sides[2 * i]!, Math.max(1, b.rise[2 * i + 1]!), b.sides[2 * i + 1]!);
       mesh.setMatrixAt(i, scratch.m.compose(scratch.p, scratch.q, scratch.s));
-      colour.setRGB(
-        b.colour[3 * i]! / 255,
-        b.colour[3 * i + 1]! / 255,
-        b.colour[3 * i + 2]! / 255,
-        SRGBColorSpace,
-      );
-      tint.set([colour.r, colour.g, colour.b], 3 * i);
     }
-    mesh.instanceColor = new InstancedBufferAttribute(tint, 3);
     mesh.name = 'coarse buildings';
     extras.push(mesh);
     // Not 'building': the drawn style's building shader reads attributes a box has not.
     mesh.userData.styleRole = 'other' satisfies StyleRole;
     mesh.computeBoundingSphere();
     root.add(mesh);
-    bytes += mesh.instanceMatrix.array.byteLength + tint.byteLength;
+    bytes += mesh.instanceMatrix.array.byteLength;
   }
   // The roads: a ribbon along each line, its class's width.
   const r = tile.roads;
@@ -420,7 +412,7 @@ function makeMaterials() {
       return material;
     },
     road,
-    building: new MeshLambertMaterial(),
+    building: new MeshLambertMaterial({ color: new Color().setRGB(...ROOF_SEEN.flat) }),
     box: flatBox(),
   };
 }

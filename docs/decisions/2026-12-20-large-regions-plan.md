@@ -1716,6 +1716,35 @@ cells 64):
   second corner height, a cell the mean of its four that have ground, the pictures taken down two
   times. z10 and z8 are made as before, four by four from z12 and z10, with the new thinning.
 
+**The colours, against the raster ground** (the coordinator's far tier now draws the
+`ground-raster` layer; the seam with the coarse levels is where z13 sits, at some 0.12 px/m; the
+gains before were fitted against the mesh ground at 0.25 px/m, and the z12 picture was visibly
+paler and beiger than the raster ground beside it). The model city (the page's look) draws
+residential land as lawns and gardens, the land cover in its own colours and patterns, and the far
+buildings' roofs darker than the map palette's roof colours the painter used. Fitted by least
+squares, per channel, on straight-down pictures (pitch 89.5°, 0.12 px/m, `&ground=raster`) of
+four views drawn both ways, detailed and z13 forced: Frankfurt, the Main-Taunus suburbs (8.55,
+50.10), the Wetterau's fields (8.76, 50.30) and Niederrad and the Stadtwald (8.60, 50.065), the
+middle 760 by 730 px where the raster ground shows, in 8 px blocks (30,600). Each z13 texel is
+painted again, split by what its points came from (the land cover by kind group: woods, fields,
+grassy kinds, the rest; residential land; the other ground; the far roads; flat and pitched
+roofs; water), the shots are taken to the ground (screen to texel, checked by the correlation of
+the coarse shot with its own picture: 0.95 at the best offset), the coarse shot gives the light
+(a gain and an offset per channel, on blocks without boxes or water), and the detailed shot,
+through the light, the albedo of each group. Six rounds (each: paint, picture, fit), since the
+light seen depends on the colours. The painter (`coarse-ground.ts`) now has a gain per land cover
+group, one for residential land, one for the other ground and one for the far roads, and the
+roofs' colours (`ROOF_SEEN`; the far layer has few pitched faces, so the pitched colour keeps the
+map palette's ratio to the flat one); the view draws the boxes in the flat roofs' colour (seen
+from above a box is its roof) and the water from above a little bluer (#526679, the far water
+there 115, 119, 111). The blocks' error against the detailed ground, sRGB, in the first three views: 27.9 before, 9.6
+after (9.1 in all four); their mean 165, 156, 104 detailed against 172, 155, 116 before and 168,
+157, 106 after; the water 115, 119, 111 against 114, 118, 111.
+The seam at 0.12 px/m, pitch 55 (`cal/seam-*`), is hard to find in Frankfurt and the Wetterau.
+Left: the detailed fields are more contrasted (the model city's own field colours), which one
+gain a kind group cannot give (a full colour matrix lowered the error by 1 of 255 only); the
+woods' tree texture.
+
 **The metadata.** The release's `join.coarse` has `levels`, each level's error by zoom
 (`coarse.ts coarseLevels`, to the centimetre), optional (a release before it has none):
 
@@ -1742,8 +1771,8 @@ takes the next z12 tile as it finishes one, and keeps its pack's archives open w
 hands out that pack's tiles), each thread also splitting, encoding and gzipping its z13 tiles; the
 main thread then makes z8 to z11 and writes the archive. On the shared lab server, busy at 60 to
 99 % CPU: 62 to 85 s to paint, 16.5 s for the rest, the release-only join 1 min 47 s in all (it was
-some 4 min with the 8 threads painting z12 only). The archive is 122.66 MB (it was 60.0 MB): z13
-84.15 MB, z12 25.66, z11 9.02, z10 2.73, z9 0.78, z8 0.29; 62.7 MB added.
+some 4 min with the 8 threads painting z12 only). The archive is 119.47 MB (it was 60.0 MB): z13
+82.16 MB, z12 24.82, z11 8.75, z10 2.66, z9 0.77, z8 0.29; 59.5 MB added.
 
 **The view** (`src/tiled/coarse-view.ts`, the coordinator rewriting its traversal): a tile of
 any zoom draws; road widths and classes are its level's (`COARSE_LEVELS`), its boxes as the join
