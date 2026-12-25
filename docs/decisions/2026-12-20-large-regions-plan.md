@@ -1704,7 +1704,8 @@ built tiles (no unit is built again) and drawn by the tiled view only; the app i
   hash, times (0.42, 0.56, 0.22) linear: the near blobs at a pixel or two are a speckle with the
   shaded forest floor between, a clump of a few pixels is lit as one. Matched to the mean colour of
   the Taunus woods on both sides of the swap: (96, 92, 38) near, (101, 99, 32) far.
-- Storage: 11 bytes a clump; A2's 167 million trees are 8.5 million clumps, 78 MB.
+- Storage: 11 bytes a clump; A2's 167 million trees are 8.5 million clumps in 4,860 far tiles,
+  one join archive of 78 MB (`join/vegetation-far.<hash>.pmtiles`).
 - Drawing: a far tile's clumps one instanced mesh in one material, on the terrain (the host waits
   for `terrain-heights` before a tile is made). A clump gives way where the near trees are drawn
   (a mask texture of near blocks whose vegetation tile is in the scene and shown, read by the
@@ -1718,18 +1719,27 @@ model city's shader, which then draws the roof's finish as the near tier does, a
 (the vertex colour, and whether one was found) for the Standard look. The far building shader
 takes them on every face that is not a wall under `CF_FAR_ROOFS`, which only the tiled view sets
 (`farBuildingMaterial(..., roofs)`); a far tile without them draws as before. 1.78 of A2's 1.81
-million far buildings found a roof (the rest have their middle off their outline). The far tiles
-are written again with the two attributes: 8.7 MB more. Geometry is unchanged: the ridges stay
+million far buildings found a roof (the rest have their middle off their outline). The 4,491 far
+tiles with buildings are written again with the two attributes into one join archive
+(`join/far.<hash>.pmtiles`, 317 MB, the packs' far archives being 310 MB), which the page reads in
+place of a pack's far tile wherever it has one (release.ts); the packs' far tiles stay for the
+coarse pictures and for a release without it. Storing only the two attributes (some 10 MB) would
+cost the page a second request a far tile and a merge in view3d.ts. Geometry is unchanged: the ridges stay
 (the far tiles already have them; making them flat would need the far layer built again). Over
 Nordend the far mean is now (126, 118, 78) against (126, 117, 83) near.
 
-**The step** (`bench/tiles-pack.ts --far-derive [clumps,roofs]`, both by default, before
-`--release-only`; `--far-derive-force` derives every pack again): each pack whose derived archives
-are missing or were derived by another version or from other sources is written as a new pack, its
-other files hard-linked; then the release as before. Worker threads (`--threads`, default a quarter
-of the cores up to 32) take batches of six far tiles from one queue, each worker keeping the
-archives of the pack it is on. A2, 24 threads: clumps 21 s, both 84 s, the join's coarse pictures
-some 75 s after.
+**The step** (`bench/tiles-pack.ts --release-only --far-derive [clumps,roofs]`, both by default):
+in the release, from the packs' archives, into the join. The packs stay byte for byte as they were
+(their folders are named by their contents and already hosted: a layer added to them would rename
+all 55 and send 21 GB again), and so do the coarse join (painted from the packs' far tiles) and the
+opening bundles; the release lists the archives in `join.layers` and `vegetation-far` in its
+`layers`. The page opens each join archive at once; a layer only there (the clumps) joins its
+manifest a pack at a time, as that pack's far-grid archives open, as if it were the pack's. An
+archive derived by this version from the same source archives (its metadata's `derived`) is
+taken again without deriving. Worker threads (`--threads`, default a quarter of the cores up to
+32) take batches of six far tiles from one queue, each worker keeping the archives of the pack it
+is on. A2, 24 threads: both in 69 s, then the join's coarse pictures (75 s) as before. A release
+gains 395 MB.
 
 **Cost** (1600 by 900, the lab server's GPU under ANGLE's Direct3D 11, vsync off, `zoom-tools/measure.mjs`
 under the bench lock, before = the A2 lite release and this tree's parent, after = both derived

@@ -67,7 +67,7 @@ import {
   type PackFile,
   type ReleaseFile,
 } from '../src/tiled/release';
-import { deriveFarLayers, type FarDerived } from './tiles-far-derive';
+import { deriveFarJoin, type FarDerived } from './tiles-far-derive';
 import { globalPlan, shardKeys, zoomOfGrid, type PlaceInfo } from './tiles-plan';
 import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from './tiles-pool';
 
@@ -95,10 +95,9 @@ import { builderVersion, cached, inputHash, optionsOf, sha256, type Entry } from
 // named in the release's `packs[].open`), so the page opens a group in one request. With
 // --place-names, the settlements' and summits' names of an OSM file in the join (joinPlaceNames).
 // The builder version is this tree's (as the builds compute it) unless --builder names the one
-// the tiles were built with. With --far-derive [clumps,roofs] (before the release; both by
-// default), the far tier's tree clumps and its buildings' roof colours derived into the packs from
-// their built near tiles (bench/tiles-far-derive.ts; --threads n, and --far-derive-force to derive
-// every pack again).
+// the tiles were built with. With --far-derive [clumps,roofs] (both by default), the far tier's tree
+// clumps and its buildings' roof colours derived from the packs' built near tiles into the join
+// (bench/tiles-far-derive.ts; --threads n), the packs as they are.
 
 /** The grid kind of each layer: the 3D near tiles and far layer, and the registry's. */
 function layerKinds(): [string, 'near' | 'far' | 'ground' | 'coarse'][] {
@@ -600,6 +599,7 @@ async function release(
   trafficDir: string | undefined,
   bundles = false,
   placeNamesOsm?: string,
+  farDerive?: { kinds: FarDerived[]; threads?: number },
 ) {
   const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
     string,
@@ -663,6 +663,18 @@ async function release(
   for (const f of files)
     for (const [name, a] of Object.entries(f.archives))
       layers[name] = { grid: a.grid, zoom: a.zoom, level: a.level };
+  // The far layers derived into the join (bench/tiles-far-derive.ts).
+  const joinLayers =
+    farDerive &&
+    (await deriveFarJoin(
+      root,
+      packs.map((p) => ({ path: p.path })),
+      files,
+      farDerive.kinds,
+      farDerive.threads,
+    ));
+  for (const name of Object.keys(joinLayers ?? {}))
+    layers[name] ??= { grid: 'far', zoom: 14, level: levelOf(14) };
   // The view's grid: the packs' z16 ranges in near blocks (z15), its corner on the z14 grid.
   const x0 = Math.floor(Math.min(...files.map((f) => f.range.x0)) / 4) * 2,
     y0 = Math.floor(Math.min(...files.map((f) => f.range.y0)) / 4) * 2,
@@ -709,6 +721,7 @@ async function release(
     join: {
       traffic,
       coarse: await joinCoarse(root, packs, files),
+      ...(joinLayers && Object.keys(joinLayers).length ? { layers: joinLayers } : {}),
       ...(placeNamesOsm && {
         placeNames: joinPlaceNames(
           root,
@@ -754,22 +767,22 @@ async function main() {
       option,
     });
   }
-  if (!args.includes('--pack-only') && args.some((a) => a.startsWith('--far-derive')))
-    updateLatest(
-      `${root}/packs/latest.json`,
-      await deriveFarLayers(
-        root,
-        (option('far-derive')?.startsWith('--') === false
-          ? option('far-derive')!.split(',')
-          : ['clumps', 'roofs']) as FarDerived[],
-        {
-          threads: option('threads') ? Number(option('threads')) : undefined,
-          force: args.includes('--far-derive-force'),
-        },
-      ),
-    );
+  const far = option('far-derive');
   if (!args.includes('--pack-only'))
-    await release(root, option('traffic'), args.includes('--open-bundles'), option('place-names'));
+    await release(
+      root,
+      option('traffic'),
+      args.includes('--open-bundles'),
+      option('place-names'),
+      args.includes('--far-derive')
+        ? {
+            kinds: (far && !far.startsWith('--')
+              ? far.split(',')
+              : ['clumps', 'roofs']) as FarDerived[],
+            threads: option('threads') ? Number(option('threads')) : undefined,
+          }
+        : undefined,
+    );
 }
 
 if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'coarse-paint') {

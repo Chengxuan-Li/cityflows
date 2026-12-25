@@ -1,20 +1,16 @@
 import {
   closeSync,
   existsSync,
-  linkSync,
   mkdirSync,
   openSync,
   readdirSync,
   readFileSync,
   readSync,
-  renameSync,
-  rmSync,
   writeFileSync,
 } from 'node:fs';
 import { availableParallelism } from 'node:os';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { localToLonLat } from '../src/geo/projection';
 import type { Tree } from '../src/render/vegetation';
 import {
   addRoofFaces,
@@ -30,7 +26,7 @@ import {
   type MeshSource,
   type PlainMesh,
 } from '../src/tiled/geometry3d';
-import { parseKey, sizeAt, tileSquare } from '../src/tiled/grid';
+import { sizeAt, tileSquare } from '../src/tiled/grid';
 import { clumpsOf, packClumps } from '../src/tiled/layers/clumps/build';
 import { CLUMPS_LAYER, CLUMPS_VERSION } from '../src/tiled/layers/clumps/pack';
 import { decodeLayerTile, encodeLayerTile } from '../src/tiled/layers/format';
@@ -39,18 +35,18 @@ import { openArchive, writeArchive, type Archive, type ArchiveTile } from '../sr
 import type { PackFile } from '../src/tiled/release';
 import { sha256 } from './tiles-pool';
 
-// Large regions (docs/decisions/2026-12-20-large-regions-plan.md, "Far tier: tree clumps and roof
-// colours"): far layers derived from a release's built tiles, in its packs, with no unit build.
-// bench/tiles-pack.ts `--far-derive` runs it before the release, for each pack of
-// <root>/packs/latest.json:
+// Large regions (docs/decisions/2026-12-20-large-regions-plan.md, "The far tier: tree clumps and
+// roof colours"): far layers derived from a release's built tiles into its join, with no unit
+// build and the packs as they are (their folders are named by their contents and hosted; a layer
+// added to them would rename every one). bench/tiles-pack.ts `--far-derive` runs it in the
+// release, from the packs' archives:
 // - `clumps`: the far (z14) tiles of tree clumps (layer `vegetation-far`, src/tiled/layers/clumps)
-//   from the trees of its near `vegetation-lite` tiles;
-// - `roofs`: its far tiles again, each far building given the colour and finish of the roof the
-//   near tier draws over it (src/tiled/far-roofs.ts), from its near `3d` and `roofs` tiles.
-// A pack that gains or changes an archive is written as a new pack (pack.json names it by its
-// hash): its other files hard-linked from the old one (never written to: a changed archive is a new
-// file), its old opening bundles left out (the release writes them anew with --open-bundles). An
-// archive derived by this version from the same source archives is left as it is.
+//   from the trees of the near `vegetation-lite` tiles, in `join/vegetation-far.<hash>.pmtiles`;
+// - `roofs`: the far tiles with buildings again, each far building given the colour and finish of
+//   the roof the near tier draws over it (src/tiled/far-roofs.ts), from the near `3d` and `roofs`
+//   tiles, in `join/far.<hash>.pmtiles`, which the page reads in place of the packs' far tiles.
+// Each is listed in the release's `join.layers`. An archive derived by this version from the same
+// source archives (its metadata's `derived`) is taken again as it is.
 //
 // The tiles are made on worker threads, a far tile's near tiles read from the pack's archives by
 // each worker, in small batches taken from one queue as each worker finishes its last (continuous
@@ -138,7 +134,7 @@ async function clumpTile(
 }
 
 /** A far tile with its buildings' roofs (far-roofs.ts) from its four near blocks' `3d` and
- * `roofs` tiles (one without buildings as it was, its entry kept). */
+ * `roofs` tiles (null without buildings: the page reads the pack's). */
 async function roofTile(
   far: Archive,
   near: Archive,
@@ -149,7 +145,7 @@ async function roofTile(
   const gz = (await far.tile(14, x, y))!;
   const tile = decodeTile3d(new Uint8Array(gunzipSync(gz)));
   const buildings = tile.meshes.farBuildings;
-  if (!buildings) return { x, y, data: gz, entry: {}, counts: [0, 0] };
+  if (!buildings) return null;
   const faces = roofFaces();
   for (let j = 0; j < 2; j++)
     for (let i = 0; i < 2; i++) {
@@ -271,187 +267,121 @@ const KINDS: Record<
   },
 };
 
-interface PackState {
-  shard: string;
-  path: string;
-  file: PackFile;
-  jobs: number;
-  /** Per kind derived here: what from, the tiles made, and the archive's old metadata (the far
-   * layer's tiles kept where they have no buildings). */
-  kinds: Map<FarDerived, { from: Derivation; made: Made[]; old: Archive | null }>;
-  t0: number;
+/** Where a derived join archive's tiles come from: the packs' source archives' hashes. */
+const derivationOf = (kind: FarDerived, files: PackFile[]): Derivation => ({
+  version: KINDS[kind].version,
+  from: files.flatMap((f) =>
+    KINDS[kind].sources.filter((s) => f.archives[s]).map((s) => f.archives[s]!.sha256),
+  ),
+});
+
+/** A join archive of `layer` derived as `derivation`, already in `root/join`, or null. */
+async function joinedBefore(root: string, layer: string, derivation: Derivation) {
+  if (!existsSync(`${root}/join`)) return null;
+  for (const name of readdirSync(`${root}/join`)) {
+    if (!name.startsWith(`${layer}.`) || !name.endsWith('.pmtiles')) continue;
+    const opened = await openRanged(`${root}/join/${name}`);
+    opened.close();
+    const meta = opened.archive.metadata as { derived?: Derivation; tiles: object };
+    if (JSON.stringify(meta.derived) === JSON.stringify(derivation))
+      return {
+        path: `join/${name}`,
+        sha256: sha256(readFileSync(`${root}/join/${name}`)),
+        tiles: Object.keys(meta.tiles).length,
+      };
+  }
+  return null;
 }
 
 /**
- * Derives `kinds` into the packs of `root` (packs/latest.json) where they are missing or were
- * derived from other sources or by another version (all with `force`), on `threads` worker
- * threads. Returns the new pack folder of each shard whose pack changed (for latest.json).
+ * The release's derived far join archives (`kinds`) from its packs (`packs[k]` in `root`, its
+ * pack file `files[k]`), on `threads` worker threads: by layer name, each one archive in
+ * `root/join` named by its hash, as `ReleaseFile.join.layers` lists them. An archive derived by
+ * this version from the same source archives is taken as it is.
  */
-export async function deriveFarLayers(
+export async function deriveFarJoin(
   root: string,
+  packs: readonly { path: string }[],
+  files: readonly PackFile[],
   kinds: readonly FarDerived[],
-  options: { threads?: number; force?: boolean } = {},
-): Promise<Record<string, string>> {
-  const threads = options.threads ?? Math.max(1, Math.min(32, availableParallelism() >> 2));
-  const latest = JSON.parse(readFileSync(`${root}/packs/latest.json`, 'utf8')) as Record<
-    string,
-    string
-  >;
+  threads = Math.max(1, Math.min(32, availableParallelism() >> 2)),
+): Promise<Record<string, { path: string; sha256: string; tiles: number }>> {
   const t0 = performance.now();
-  const states: PackState[] = [];
-  const jobs: Job[] = [];
-  const metadataOf = async (path: string) => {
-    const opened = await openRanged(path);
-    opened.close();
-    return opened.archive;
-  };
-  for (const [shard, path] of Object.entries(latest).sort((a, b) => (a[0] < b[0] ? -1 : 1))) {
-    const file = JSON.parse(readFileSync(`${root}/${path}/pack.json`, 'utf8')) as PackFile;
-    const state: PackState = {
-      shard,
-      path,
-      file,
-      jobs: 0,
-      kinds: new Map(),
-      t0: performance.now(),
-    };
-    for (const kind of kinds) {
-      const { layer, sources, version } = KINDS[kind];
-      const missing = sources.filter((s) => !file.archives[s] && s !== 'roofs');
-      if (missing.length)
-        throw new Error(`${path}: no ${missing.join(', ')} archive to derive the far ${kind} from`);
-      // A source derived here (the far layer's roofs) counts by its own sources.
-      const from: Derivation = {
-        version,
-        from: sources
-          .filter((s) => s !== layer && file.archives[s])
-          .map((s) => file.archives[s]!.sha256),
-      };
-      const have = file.archives[layer];
-      const old = have ? await metadataOf(`${root}/${path}/${have.file}`) : null;
-      const derived = (old?.metadata as { derived?: Derivation } | undefined)?.derived;
-      if (!options.force && derived && JSON.stringify(derived) === JSON.stringify(from)) continue;
-      const read = kind === 'clumps' ? file.archives['vegetation-lite']! : file.archives.far!;
-      const tiles = KINDS[kind]
-        .tiles(await metadataOf(`${root}/${path}/${read.file}`))
-        .sort((a, b) => a[1] - b[1] || a[0] - b[0]);
-      state.kinds.set(kind, { from, made: [], old });
-      const files = Object.fromEntries(Object.entries(file.archives).map(([n, a]) => [n, a.file]));
-      for (let k = 0; k < tiles.length; k += BATCH) {
-        jobs.push({
-          pack: states.length,
-          kind,
-          dir: `${root}/${path}`,
-          files,
-          grid: file.grid,
-          tiles: tiles.slice(k, k + BATCH),
-        });
-        state.jobs++;
-      }
-    }
-    if (state.jobs) states.push(state);
+  const out: Record<string, { path: string; sha256: string; tiles: number }> = {};
+  const todo: FarDerived[] = [];
+  for (const kind of kinds) {
+    const before = await joinedBefore(root, KINDS[kind].layer, derivationOf(kind, [...files]));
+    if (before) out[KINDS[kind].layer] = before;
+    else todo.push(kind);
   }
-  console.info(
-    `far derive (${kinds.join(', ')}): ${states.length} of ${Object.keys(latest).length} packs, ${jobs.length} batches on ${threads} threads`,
-  );
-  const moved: Record<string, string> = {};
-  const totals = Object.fromEntries(kinds.map((k) => [k, { a: 0, b: 0, bytes: 0 }]));
-  await runPool(jobs, threads, (job, made) => {
-    const state = states[job.pack]!;
-    state.kinds.get(job.kind)!.made.push(...made);
-    if (--state.jobs > 0) return;
-    const written = writePack(root, state);
-    moved[state.shard] = written.path;
-    const parts: string[] = [];
-    for (const [kind, { made: all }] of state.kinds) {
-      const t = totals[kind]!;
-      for (const m of all) [t.a, t.b] = [t.a + m.counts[0], t.b + m.counts[1]];
-      t.bytes += written.bytes[kind]!;
-      parts.push(`${kind} ${all.length} tiles ${(written.bytes[kind]! / 1e6).toFixed(2)} MB`);
+  const jobs: Job[] = [];
+  for (const kind of todo)
+    for (let k = 0; k < files.length; k++) {
+      const file = files[k]!;
+      const missing = KINDS[kind].sources.filter((s) => !file.archives[s] && s !== 'roofs');
+      if (missing.length)
+        throw new Error(
+          `${packs[k]!.path}: no ${missing.join(', ')} archive to derive the far ${kind} from`,
+        );
+      const dir = `${root}/${packs[k]!.path.replace(/\/$/, '')}`;
+      const read = kind === 'clumps' ? file.archives['vegetation-lite']! : file.archives.far!;
+      const opened = await openRanged(`${dir}/${read.file}`);
+      opened.close();
+      const tiles = KINDS[kind].tiles(opened.archive).sort((a, b) => a[1] - b[1] || a[0] - b[0]);
+      const names = Object.fromEntries(Object.entries(file.archives).map(([n, a]) => [n, a.file]));
+      for (let b = 0; b < tiles.length; b += BATCH)
+        jobs.push({
+          pack: k,
+          kind,
+          dir,
+          files: names,
+          grid: file.grid,
+          tiles: tiles.slice(b, b + BATCH),
+        });
     }
-    console.info(
-      `far derive ${state.shard}: ${parts.join(', ')}, in ${((performance.now() - state.t0) / 1000).toFixed(1)} s -> ${written.path}`,
-    );
-  });
-  for (const [kind, t] of Object.entries(totals))
-    console.info(
-      kind === 'clumps'
-        ? `far clumps: ${t.a} trees in ${t.b} clumps, ${(t.bytes / 1e6).toFixed(1)} MB`
-        : `far roofs: ${t.b} of ${t.a} far buildings roofed, far archives ${(t.bytes / 1e6).toFixed(1)} MB`,
-    );
-  console.info(
-    `far derive: ${Object.keys(moved).length} packs in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
-  );
-  return moved;
-}
-
-/** The pack of `state` with its derived archives: a new folder named by its pack.json's hash. */
-function writePack(root: string, state: PackState) {
-  const { file } = state;
-  const shard = parseKey(file.shard);
-  const square = tileSquare(file.grid, shard.z, shard.x, shard.y);
-  const sw = localToLonLat(file.frame, { x: square.minX, y: square.maxY }),
-    ne = localToLonLat(file.frame, { x: square.maxX, y: square.minY });
-  const archives = { ...file.archives };
-  const written = new Map<string, Uint8Array>();
-  const bytesOf: Partial<Record<FarDerived, number>> = {};
-  for (const [kind, { from, made, old }] of state.kinds) {
-    const layer = KINDS[kind].layer;
-    const tiles: ArchiveTile[] = [];
-    const entries: Record<string, unknown> = {};
-    const oldTiles = (
-      old?.metadata as { tiles?: Record<string, Record<string, unknown>> } | undefined
-    )?.tiles;
-    for (const m of made) {
-      tiles.push({ z: 14, x: m.x, y: m.y, data: m.data });
-      const key = `${m.x}-${m.y}`;
-      entries[key] = kind === 'roofs' ? { ...oldTiles![key], ...m.entry } : m.entry;
-    }
-    tiles.sort((a, b) => a.y - b.y || a.x - b.x);
+  if (!jobs.length) return out;
+  console.info(`far join (${todo.join(', ')}): ${jobs.length} batches on ${threads} threads`);
+  const made = new Map<FarDerived, Made[]>(todo.map((k) => [k, []]));
+  await runPool(jobs, threads, (job, list) => made.get(job.kind)!.push(...list));
+  // The release's box, for the archives' bounds.
+  const box = [
+    Math.min(...files.map((f) => f.frame.bbox[0])),
+    Math.min(...files.map((f) => f.frame.bbox[1])),
+    Math.max(...files.map((f) => f.frame.bbox[2])),
+    Math.max(...files.map((f) => f.frame.bbox[3])),
+  ] as [number, number, number, number];
+  mkdirSync(`${root}/join`, { recursive: true });
+  for (const kind of todo) {
+    const { layer } = KINDS[kind];
+    const list = made.get(kind)!.sort((a, b) => a.y - b.y || a.x - b.x);
+    const tiles: ArchiveTile[] = list.map((m) => ({ z: 14, x: m.x, y: m.y, data: m.data }));
+    const entries = Object.fromEntries(list.map((m) => [`${m.x}-${m.y}`, m.entry]));
     const bytes = writeArchive(
       tiles,
       {
-        ...(kind === 'roofs' ? (old!.metadata as object) : {}),
         layer,
         grid: 'far',
         zoom: 14,
         level: 1,
         tiles: entries,
-        derived: from,
+        derived: derivationOf(kind, [...files]),
       },
       gzip,
-      [sw.lon, sw.lat, ne.lon, ne.lat],
+      box,
     );
-    const name = `${layer}.pmtiles`;
-    written.set(name, bytes);
-    bytesOf[kind] = bytes.length;
-    archives[layer] = {
-      file: name,
-      grid: 'far',
-      zoom: 14,
-      level: 1,
-      tiles: tiles.length,
-      missing: file.archives[layer]?.missing ?? 0,
-      bytes: bytes.length,
-      tileBytes: tiles.reduce((n, t) => n + t.data.length, 0),
-      sha256: sha256(bytes),
-    };
+    const hash = sha256(bytes);
+    const path = `join/${layer}.${hash.slice(0, 16)}.pmtiles`;
+    if (!existsSync(`${root}/${path}`)) writeFileSync(`${root}/${path}`, bytes);
+    out[layer] = { path, sha256: hash, tiles: tiles.length };
+    const [a, b] = list.reduce(([x, y], m) => [x + m.counts[0], y + m.counts[1]], [0, 0]);
+    console.info(
+      kind === 'clumps'
+        ? `far clumps: ${a} trees in ${b} clumps, ${tiles.length} tiles, ${(bytes.length / 1e6).toFixed(1)} MB -> ${path}`
+        : `far roofs: ${b} of ${a} far buildings roofed, ${tiles.length} tiles, ${(bytes.length / 1e6).toFixed(1)} MB -> ${path}`,
+    );
   }
-  const packFile: PackFile = { ...file, archives };
-  const old = `${root}/${state.path}`;
-  const tmp = `${root}/packs/.tmp-derive-${file.shard.replaceAll('/', '-')}`;
-  rmSync(tmp, { recursive: true, force: true });
-  mkdirSync(tmp, { recursive: true });
-  for (const f of readdirSync(old))
-    if (f !== 'pack.json' && !written.has(f) && !f.startsWith('open-'))
-      linkSync(`${old}/${f}`, `${tmp}/${f}`);
-  for (const [name, bytes] of written) writeFileSync(`${tmp}/${name}`, bytes);
-  const json = JSON.stringify(packFile, null, 1);
-  writeFileSync(`${tmp}/pack.json`, json);
-  const path = `packs/${file.shard.replaceAll('/', '-')}.${sha256(json).slice(0, 16)}`;
-  if (existsSync(`${root}/${path}`)) rmSync(tmp, { recursive: true, force: true });
-  else renameSync(tmp, `${root}/${path}`);
-  return { path, bytes: bytesOf };
+  console.info(`far join: ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+  return out;
 }
 
 if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'far-derive') {

@@ -237,6 +237,55 @@ describe('tiled region: a release', () => {
     await expect(source.bytes('3d/12_20.bin.gz')).rejects.toThrow(/404/);
   });
 
+  it('reads far layers derived into the join: a layer only there pack by pack, a tile in place of a pack one', async () => {
+    const { files, tiles, shards, corner } = release();
+    const rel = JSON.parse(new TextDecoder().decode(files.get('releases/r1.json'))) as ReleaseFile;
+    // The clumps: a z14 tile in each shard; a second ground tile in the first shard, in place of
+    // its pack's.
+    const clumps = shards.map((s) => ({ z: 14, x: s.x * 16 + 3, y: s.y * 16 + 4 }));
+    const clumpData = clumps.map((t) => ({ ...t, data: gzip(json({ clumps: keyOf(t) })) }));
+    const meta = (layer: string, list: typeof clumpData) => ({
+      layer,
+      grid: layer === 'ground' ? 'ground' : 'far',
+      zoom: 14,
+      tiles: Object.fromEntries(list.map((t) => [`${t.x}-${t.y}`, { bytes: t.data.length }])),
+    });
+    files.set(
+      'join/vegetation-far.x.pmtiles',
+      writeArchive(clumpData, meta('vegetation-far', clumpData), gzip, [0, 0, 1, 1]),
+    );
+    const g = { z: 14, x: shards[0]!.x * 16 + 2, y: shards[0]!.y * 16 + 5 };
+    const ground = [{ ...g, data: gzip(json({ joined: keyOf(g) })) }];
+    files.set(
+      'join/ground.x.pmtiles',
+      writeArchive(ground, meta('ground', ground), gzip, [0, 0, 1, 1]),
+    );
+    rel.layers['vegetation-far'] = { grid: 'far', zoom: 14, level: 1 };
+    rel.join.layers = {
+      'vegetation-far': { path: 'join/vegetation-far.x.pmtiles', sha256: '', tiles: 2 },
+      ground: { path: 'join/ground.x.pmtiles', sha256: '', tiles: 1 },
+    };
+    files.set('releases/r1.json', json(rel));
+    host(files);
+    const source = await openSource(BASE);
+    const veg = (await source.json<{ tiles: Record<string, unknown> }>(
+      'layers/vegetation-far/manifest.json',
+    ))!;
+    const known = new Promise<void>((resolve) =>
+      source.onChange(() => Object.keys(veg.tiles).length && resolve()),
+    );
+    source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+    await known;
+    // Only the open pack's tile is known.
+    expect(Object.keys(veg.tiles)).toEqual(['3-4']);
+    expect(await source.bytes('layers/vegetation-far/3-4.bin.gz')).toEqual(clumpData[0]!.data);
+    // The ground tile from the join, not the pack; the other shard's from its pack.
+    expect(await source.bytes('layers/ground/2-5.bin.gz')).toEqual(ground[0]!.data);
+    const g2 = { z: 14, x: shards[1]!.x * 16 + 2, y: shards[1]!.y * 16 + 5 };
+    expect(await source.bytes('layers/ground/18-5.bin.gz')).toEqual(tiles[keyOf(g2)]);
+    expect(source.stats().error).toBeNull();
+  });
+
   it('opens a pack group from its opening bundle in one request, its tiles by ranges', async () => {
     const { files, tiles, shards, corner } = release();
     // The bundles as bench/tiles-pack.ts --open-bundles writes them, named in the release.

@@ -114,6 +114,10 @@ export interface ReleaseFile {
     coarse?: { path: string; sha256: string; tiles: number } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
     placeNames?: { path: string; sha256: string; names: number } | null;
+    /** Far layers derived from the packs' tiles (bench/tiles-far-derive.ts), by layer, an
+     * archive each: `vegetation-far` (the tree clumps), and `far` (the far tiles with their roofs'
+     * colours), read in place of a pack's tile wherever it has one. */
+    layers?: Record<string, { path: string; sha256: string; tiles: number }>;
   };
 }
 
@@ -488,6 +492,40 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       });
     joinCoarse.catch((e: unknown) => (error = `coarse: ${String(e)}`));
   }
+  /** The far layers derived into the join (`ReleaseFile.join.layers`), opened at once. A layer
+   * only there (the tree clumps) joins its manifest a pack at a time, as the pack's archives of its
+   * group open (`mergeJoin`), as if it were the pack's; the far layer's stays the packs' (its join
+   * archive only stands in for their tiles' bytes). */
+  const joinLayers = new Map<string, Promise<Archive | null>>();
+  for (const [name, entry] of Object.entries(release.join.layers ?? {})) {
+    const opened = queue.run(
+      () => -5e8,
+      () => openArchive(rangeReader(new URL(entry.path, base)), gunzip),
+      OPEN_BYTES,
+    );
+    joinLayers.set(
+      name,
+      opened.catch((e: unknown) => {
+        error = `join ${name}: ${String(e)}`;
+        return null;
+      }),
+    );
+  }
+  async function mergeJoin(pack: Pack, group: Group) {
+    for (const [name, opened] of joinLayers) {
+      if (name === 'far' || groupOf(name) !== group) continue;
+      const archive = await opened;
+      if (!archive) continue;
+      const meta = archive.metadata as ArchiveMeta;
+      const tiles: ArchiveMeta['tiles'] = {};
+      for (const [key, entry] of Object.entries(meta.tiles)) {
+        const [x, y] = key.split('-').map(Number) as [number, number];
+        if (within({ z: meta.zoom, x, y }, pack.shard)) tiles[key] = entry;
+      }
+      merge(name, { ...meta, tiles });
+      notify();
+    }
+  }
   /** The region's place names, read when first asked (some 100 kB gzipped for A2). */
   let placeNames: Promise<PlaceName[]> | null = null;
   const readPlaceNames = async () => {
@@ -567,6 +605,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       pack.file = null;
     } finally {
       pack.state[group] = 'open';
+      void mergeJoin(pack, group);
       for (const listener of listeners) listener();
       for (const resolve of waiters.splice(0)) resolve();
       pump();
@@ -686,7 +725,12 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       if (z === undefined) throw new Error(`${path}: no layer ${layer} in the release`);
       const [ox, oy] = firstAt(z);
       const t = { z, x: ox! + i, y: oy! + j };
-      const archive = await archiveOf(layer, t);
+      // A far layer derived into the join: its tile there, wherever it has one.
+      const joined = await joinLayers.get(layer);
+      const archive =
+        joined && `${t.x}-${t.y}` in (joined.metadata as ArchiveMeta).tiles
+          ? joined
+          : await archiveOf(layer, t);
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, `${t.x}${meta.grid === 'near' ? '_' : '-'}${t.y}`) : 0;
       const bytes = archive && (await queue.run(priority, () => archive.tile(t.z, t.x, t.y), size));
