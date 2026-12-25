@@ -38,8 +38,9 @@ import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
 import type { StyleRole, TiledLook } from './layers/types';
 
-/** The longest a tile waits for its programs to compile in the background before it joins, ms. */
-const PREPARE_MS = 4000;
+/** The longest a tile waits for its programs to compile in the background before it joins, ms
+ * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
+const PREPARE_MS = 2000;
 
 /**
  * Tiled region, phase D: the tiled 3D view's look, as the app's 3D view (render3d/scene.ts) draws
