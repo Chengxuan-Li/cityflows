@@ -1645,7 +1645,18 @@ export function createView3d(
       pending.splice(k, 1);
       const parent =
         tile.layer === 'labels' || tile.layer === 'place-labels' ? look.overlay : scene;
-      for (const mesh of tile.meshes) parent.add(mesh);
+      for (const mesh of tile.meshes) {
+        parent.add(mesh);
+        // A tile's objects stand still once built (their places set as they were made): their
+        // world matrices once, then out of the scene's walk each frame (some 8 % of a frame at
+        // Frankfurt's centre went to updateMatrixWorld). Not the labels, which follow the camera.
+        if (parent === scene) {
+          mesh.updateMatrixWorld(true);
+          mesh.traverse((o) => {
+            if (!o.children.length) o.matrixWorldAutoUpdate = false;
+          });
+        }
+      }
       inScene.set(tile.key, tile);
       added += tile.bytes;
       if (joins.length < 4000) {

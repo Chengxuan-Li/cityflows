@@ -1895,6 +1895,28 @@ was asked for (the near tier reached 1.9 km at 20 px/m instead of 4). Under a co
 shows while its finer tiles come, the quad tree goes on without showing anything (ghost visits),
 asking for the detailed levels where they will be wanted, so they load with the coarse levels.
 
+**Measured** (lab server, RTX A5000, 1600x900, frame cap off; the integration page at a94b1571
+on the a2-lite release against this branch on release dd3cffafdf51f177; zoom-tools/ladder.mjs, a
+fresh page per place, each pose settled; triangles in millions, frame ms median):
+
+| Pose | Triangles | Draw calls | Frame |
+|---|---|---|---|
+| Frankfurt 1 px/m, 55 deg | 15.5 -> 13.4 | 643 -> 609 | 23.1 -> 17.4 |
+| Frankfurt 0.25, 25 deg | 15.3 -> 9.5 | 1574 -> 546 | 42.1 -> 20.4 |
+| Frankfurt 0.06, 25 deg | 11.9 -> 3.1 | 1555 -> 347 | 66.7 -> 21.6 |
+| Frankfurt 0.03, 55 deg | 8.5 -> 1.0 | 1280 -> 141 | 91.2 -> 10.7 |
+| Frankfurt 0.015, 25 deg | 6.9 -> 0.8 | 1306 -> 136 | 132.6 -> 11.0 |
+| Feldberg 1, 25 deg | 36.8 -> 26.9 | 764 -> 585 | 21.9 -> 15.0 |
+| Feldberg 0.015, 25 deg | 10.9 -> 0.7 | 1894 -> 119 | 117.5 -> 15.9 |
+
+A continuous zoom from 6 to 0.01 px/m and back over 8 s each way: Frankfurt out 36.6 -> 15.6 ms
+median (p95 152 -> 62), in 48.6 -> 13.7 (123 -> 66); Feldberg out 23.5 -> 17.6 (116 -> 52), in
+31.1 -> 18.7 (155 -> 80). Still heavy: the low views over Frankfurt at 0.5 to 2 px/m (21 M
+triangles, about 1,000 draw calls, 26-28 ms); a far tier error of 3.5 m instead of 5 took 3-6 M
+triangles off without changing their frame time, which goes to the drawing's per-object cost
+(matrix updates, render lists, the style pass) rather than triangles: merging a tile's draw
+calls is the next step there.
+
 **The request loop.** The fetch queue drops a request whose priority reads as no longer wanted;
 the loader asked for the key again at once, and a key still in its list looped in promise
 callbacks that never let the page run (a release with the coarse levels at every zoom froze its

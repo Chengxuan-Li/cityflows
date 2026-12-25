@@ -513,6 +513,9 @@ export function createCoarseView(options: {
     inScene.set(key, loaded);
     loaded.root.visible = false;
     scene.add(loaded.root);
+    // It stands still: its world matrices once, then out of the scene's walk each frame.
+    loaded.root.updateMatrixWorld(true);
+    for (const o of loaded.root.children) o.matrixWorldAutoUpdate = false;
   }
   /** How each tile shows: whole, or (an L2 tile that gives way) its ground where the detailed
    * ground does not show. */
