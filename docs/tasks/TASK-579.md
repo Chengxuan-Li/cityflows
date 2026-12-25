@@ -22,8 +22,8 @@ Owner request 2026-12-21 ("Yes, start there"), after the discussion in
   - with a reference file (GeoJSON in lon/lat with a height property), against measured heights;
   - without one, against the buildings' own OSM `height`.
 
-  It calibrates measured fallbacks (metres per storey, median height by building type) on half the buildings and
-  scores them on the other half.
+  It calibrates measured fallbacks (metres per storey at the eaves, median top by building type) on half the
+  buildings and scores them on the other half.
 
 ## Tests
 
@@ -34,21 +34,29 @@ Owner request 2026-12-21 ("Yes, start there"), after the discussion in
 - A building part naming an unknown source is rejected at its feature's path.
 - A confidence over 1 and a field the feature kind does not have are rejected.
 
-## Results (2026-12-21)
+## Results (2026-12-21, corrected 2026-12-25)
 
-Median absolute error of the height drawn today and of the same order with measured fallbacks, scored on the
-held-out half.
+The first run divided OSM `height` by `building:levels` and called the result a storey. `height` is the top of
+the building with its roof, and the levels are the storeys under the roof (`roofPlan`, TASK-554), so that figure
+counted the roof into the storeys (owner's correction, 2026-12-25). The test now scores a storey at the eaves,
+on buildings whose eaves are known (a top and a mapped `roof:height`), and scores the 10 m default and a height
+by type at the top, since the roof fits under them. "Drawn today" is the top the 3D view builds: the walls and
+the mapped roof.
+
+Median absolute error at the top, scored on the held-out half.
 
 | City | Truth | Scored | Drawn today | With measured fallbacks | Within 3 m, today and measured |
 | --- | --- | ---: | ---: | ---: | --- |
-| Ithaca | reference heights (6,996 footprints) | 2,986 | 3.70 m (bias +3.6 m) | 1.20 m (+0.1 m) | 37% to 88% |
-| Philadelphia | OSM `height` | 211 | 5.84 m | 2.74 m | 26% to 54% |
-| Munich | OSM `height` | 25 | 8.00 m | 2.00 m | 20% to 64% |
-| Lübeck | OSM `height` | 67 | 4.50 m | 2.00 m | 39% to 67% |
-| York | OSM `height` | 83 | 1.50 m | 0.67 m | 98% to 88% |
-| Freiburg | OSM `height` | 10 | 5.50 m | 4.50 m | 20% to 20% |
+| Philadelphia | OSM `height` | 211 | 5.84 m | 3.72 m | 26% to 40% |
+| Munich | OSM `height` | 25 | 8.00 m | 3.00 m | 24% to 56% |
+| Lübeck | OSM `height` | 67 | 4.00 m | 2.00 m | 45% to 66% |
+| York | OSM `height` | 83 | 1.00 m | 0.50 m | 98% to 92% |
+| Freiburg | OSM `height` | 10 | 6.00 m | 6.00 m | 20% to 20% |
 
-- **Ithaca** draws 7,866 of its 8,102 buildings at the default (2 have `height`, 235 have levels). The default
+Ithaca was not run again: its reference stays on the owner's disk. Its first-run figures stand for the default
+(scored at the top) and are repeated below; its levels rung (235 buildings) needs a rerun before it is used.
+
+- **Ithaca** (first run: reference heights, 6,996 footprints, 2,986 scored) draws 7,866 of its 8,102 buildings at the default (2 have `height`, 235 have levels). The default
   10 m is 3.6 m too tall at the median.
   - Measured medians by type:
     - house 6.9 m
@@ -59,10 +67,14 @@ held-out half.
     - static caravan 3.2 m
   - The reference is Gheospatial's `IthacaFootprintData.geojson` (`BldgHeight_M_ESL`). It stays on the owner's
     disk: its redistribution is unreviewed, and whether its height is the ridge or a mean is not documented.
-- **Storey height** measures 3.5 to 5 m against `height`, not 3 m:
-  - Philadelphia 3.88 m (median error of levels times a storey from 12.3 to 3.1 m)
-  - York 3.67 m
-  - Munich and Lübeck 5 m
+- **Storey height at the eaves** is measurable in two of the bundled cities:
+  - York 2.50 m (111 buildings with levels, a top and a roof height). Levels times 3 m is 1.0 m too tall at the
+    median; times 2.5 m it is within 1.5 m for 98%.
+  - Lübeck 3.00 m (16 buildings).
+  - Philadelphia, Munich, Freiburg and Zurich Airport have at most one building with a mapped roof height: no
+    storey is fitted there.
+  - For comparison, the top over the levels is 3.5 m in York, 3.88 m in Philadelphia, 4.2 m in Freiburg and 5 m
+    in Munich and Lübeck. These are not storey heights.
 - **Caveat:** the OSM-tagged sample is small and leans to tall and landmark buildings. Freiburg's 10 decide nothing,
   and York's tail is worse with type medians. These numbers do not yet support shipping measured fallbacks for
   German or UK cities. Ithaca's do for US small towns, once the reference's terms are cleared. The LiDAR tasks give
@@ -75,6 +87,8 @@ node --experimental-strip-types --import ./bench/register.ts bench/withhold.ts m
 node --experimental-strip-types --import ./bench/register.ts bench/withhold.ts \
   <ithaca.cityflows.json> C:\github\Gheospatial\Examples\IthacaFootprintData.geojson BldgHeight_M_ESL
 ```
+
+A last argument `eaves` says the reference measures the eaves and not the top (IGN's BD TOPO `hauteur`).
 
 ## Not in this task
 
