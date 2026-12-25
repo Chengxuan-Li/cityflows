@@ -246,7 +246,7 @@ const planted = (tree: Tree) => !['wood', 'scrub', 'shrub', 'hedge'].includes(tr
 
 /** Each tree's crown tone: by its index in the kit's palette (TASK-341), or with the seasonal look
  * by a hash of its position, so neighbours differ and a tree keeps its tone across rebuilds. */
-function treeTones(look: TreeLook) {
+export function treeTones(look: TreeLook) {
   const palettes = new Map(treeKits.map(({ kit }) => [kit, styled(baseTones(kit, look), look)]));
   const blossom = styled(style.vegetation.blossom, look);
   return (tree: Tree, kit: TreeKit, i: number) => {

@@ -875,7 +875,12 @@ export class StylePass {
         shader.fragmentShader =
           '#ifdef CF_FAR\nvarying vec3 vFarSeed;\n' +
           '#define vDioramaSeed (floor(vFarSeed.x + 0.5) * 4096.0 + floor(vFarSeed.y + 0.5))\n' +
-          '#define vFacade vec4(vFarSeed.z, 0.0, 0.0, 0.0)\n' +
+          // A far building's roof (tiled/far-roofs.ts, CF_FAR_ROOFS): the finish and colour of the
+          // roof the near tier draws over it, on the faces that are not walls (cfFarN, context.ts).
+          '#ifdef CF_FAR_ROOFS\n' +
+          '#define vFacade vec4(vFarSeed.z, abs(cfFarN.y) >= 0.12 ? floor(vFarRoof.x + 0.5) : 0.0, ' +
+          'floor(vFarRoof.y + 0.5) * 65536.0 + floor(vFarRoof.z + 0.5) * 256.0 + floor(vFarRoof.w + 0.5), 0.0)\n' +
+          '#else\n#define vFacade vec4(vFarSeed.z, 0.0, 0.0, 0.0)\n#endif\n' +
           '#define vStyle vec2(0.0)\n' +
           '#else\nflat varying float vDioramaSeed;\nflat varying vec4 vFacade;\nflat varying vec2 vStyle;\n#endif\n' +
           shader.fragmentShader;

@@ -515,13 +515,19 @@ export function buildingMaterial(windowColour = style.buildings.window as number
       ${farStandsGlsl}
       vFarWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
       vFarWindows = farCentre.w > 5.0e4 ? 1.0 : 0.0;
+      #ifdef CF_FAR_ROOFS
+      vFarRoof = farRoof;
+      vFarRoofColour = farRoofColour;
+      #endif
       #endif`,
     );
     shader.vertexShader =
       '#ifdef CF_FOCUS_FADE\nuniform vec4 focusBox; uniform float focusFadeM;\n#endif\n' +
       '#ifdef CF_FAR\n' +
       farHeadGlsl +
-      'varying vec3 vFarWorld; varying float vFarWindows;\n#endif\n' +
+      'varying vec3 vFarWorld; varying float vFarWindows;\n' +
+      '#ifdef CF_FAR_ROOFS\nattribute vec4 farRoof, farRoofColour; varying vec4 vFarRoof, vFarRoofColour;\n#endif\n' +
+      '#endif\n' +
       'attribute vec3 windowInfo; varying vec3 vWindowInfo;\n' +
       // TASK-523: not on a far building (no window grid): a flat varying is a geometry shader's
       // work under ANGLE's Direct3D 11, which measured 0.6 ms a frame on the far layer at night.
@@ -539,6 +545,7 @@ export function buildingMaterial(windowColour = style.buildings.window as number
     shader.fragmentShader =
       'uniform vec3 windowColour; varying vec3 vWindowInfo;\n' +
       '#ifdef CF_FAR\nvarying vec3 vFarWorld; varying float vFarWindows;\n' +
+      '#ifdef CF_FAR_ROOFS\nvarying vec4 vFarRoof, vFarRoofColour;\n#endif\n' +
       'uniform vec3 farFlatRoof, farPitchedRoof;\n' +
       'vec3 cfFarN; float cfFarAverage;\n#define vWindowInfo vec3(0.0)\n#endif\n' +
       '#ifdef LIT_WINDOWS\n#ifdef CF_FAR\n#define vWindowSeed 0.0\n#else\nflat varying float vWindowSeed;\n#endif\n' +
@@ -611,8 +618,15 @@ export function buildingMaterial(windowColour = style.buildings.window as number
           '#include <color_fragment>',
           `#include <color_fragment>
         #ifdef CF_FAR
-        // The near roofs' colours (context.ts): flat and pitched, by the face's slope.
-        if (abs(cfFarN.y) >= 0.12) diffuseColor.rgb = cfFarN.y > 0.97 ? farFlatRoof : farPitchedRoof;
+        // The near roofs' colours (context.ts): flat and pitched, by the face's slope; with
+        // CF_FAR_ROOFS (the tiled view, tiled/far-roofs.ts) the roof the near tier draws over the
+        // building, where its tile found one.
+        if (abs(cfFarN.y) >= 0.12) {
+          diffuseColor.rgb = cfFarN.y > 0.97 ? farFlatRoof : farPitchedRoof;
+          #ifdef CF_FAR_ROOFS
+          if (vFarRoofColour.a < 0.5) diffuseColor.rgb = vFarRoofColour.rgb;
+          #endif
+        }
         #endif
         if (vWindowInfo.z > 0.0
         #ifdef CHURCH_LIGHTS
