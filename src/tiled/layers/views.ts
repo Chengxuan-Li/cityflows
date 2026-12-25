@@ -1,3 +1,4 @@
+import { views as clumps } from './clumps/view';
 import { views as decks } from './decks/view';
 import { groundMode } from './ground/raster-format';
 import { views as groundRaster } from './ground/raster-view';
@@ -27,6 +28,7 @@ export const layerViews: LayerViewModule[] = [
   ...(mode === 'mesh' ? [] : groundRaster),
   ...water,
   ...vegetation,
+  ...clumps,
   ...street,
   ...transit,
   ...roofs,
