@@ -1660,3 +1660,96 @@ its traffic hard-linked, the new join and release).
   `test:e2e:light` six 2D editing specs (airport demo B, gate 2 batch, gate 3 paint, two
   roundabout specs), the same on a second run: none touches what this branch changes (sim,
   editor, network and UI are untouched).
+
+## The far tier: tree clumps and roof colours (2026-12-25, `claude/a2-far-clumps`)
+
+The far tier (z14, out to the horizon) looked much poorer than the near tier (z15 blocks within
+2 km of the target, the camera within 5 km), so the swap between them was a visible jump. The
+pictures (`cityflows-scratch/pictures/far/before/` and `after/`, the Großer Feldberg, Frankfurt
+and Eltville at 0.6, 0.25, 0.2 and 0.1 px a metre, pitch 55° and 20°) showed two things:
+
+- **No trees at the far tier.** The near tier draws every tree (beyond 1.2 km each a flattened
+  sphere, render3d/vegetation.ts's blobs): at the swap a wood is a dark olive speckle, about
+  (96, 92, 38) on the screen over the Taunus at 0.25 px/m. The far tier drew the ground's wood
+  colour, (115, 118, 54): the Taunus turned a lighter, flat green at the swap, and Frankfurt's
+  yards and street trees went.
+- **The far buildings' tops were not the near roofs' colour.** Their footprints and heights are
+  the near buildings' (the same pieces, `buildingHeightM`, a ridge to the full height where the
+  outline is near a box), but their tops took one of the style's two roof colours by slope, and the
+  model city's shader drew them as plain concrete or tiles by the building's seed. The near tier
+  draws each roof in its own colour and finish (roof-finish.ts) and puts guessed gables, mostly
+  terracotta, on the small untagged houses (the `roofs` layer). Frankfurt's Nordend at 0.2 px/m
+  was pale beige where at 0.25 it was red and slate: the mean colour of a window over it went
+  from (127, 119, 86) near to (136, 132, 93) far.
+
+The owner's direction: simplify from the built, drawn geometry, never from the units' inputs; no
+single trees or roof shapes at the coarser levels; flat extrusions topped in the roof's colour;
+bunches of trees as volumetric proxies. Both changes are derived in the join from the release's
+built tiles (no unit is built again) and drawn by the tiled view only; the app is unchanged.
+
+**Tree clumps** (layer `vegetation-far`, far grid; src/tiled/layers/clumps, bench/tiles-far-derive.ts):
+- Source: a far tile's four near `vegetation-lite` tiles, their trees as the near view grows them
+  (`tileTrees`: the records, the forests' rasters, the groves), each with its ground over the
+  terrain's heights. Plants under 2.5 m (vines, heath) are left out: their near blobs are under a
+  pixel at the swap and the ground's pattern draws them.
+- Geometry: the trees gathered to the nearest point of a jittered 28 m lattice (a hash of the
+  place: no grid shows); each group one clump, a flattened sphere (the near blob's shape: 24
+  triangles within 6 km of the camera, 10 beyond), its middle the crowns' middle, its outline the
+  ellipse of their spread (a row of street trees a long clump along the street, a wood's cell a
+  round one), shrunk where they stand apart to the ground their blobs hide seen from the side (5
+  times their crowns' area), its top their mean height a quarter of the way to the tallest, its
+  depth the near blobs' (0.64 of the top), its ground theirs.
+- Colour: the near trees' mean tone in the view's style and season (`treeTones` over the kits the
+  look's weights pick: bare broadleaves in winter), by the clump's conifer share, a shade off by a
+  hash, times (0.42, 0.56, 0.22) linear: the near blobs at a pixel or two are a speckle with the
+  shaded forest floor between, a clump of a few pixels is lit as one. Matched to the mean colour of
+  the Taunus woods on both sides of the swap: (96, 92, 38) near, (101, 99, 32) far.
+- Storage: 11 bytes a clump; A2's 167 million trees are 8.5 million clumps, 78 MB.
+- Drawing: a far tile's clumps one instanced mesh in one material, on the terrain (the host waits
+  for `terrain-heights` before a tile is made). A clump gives way where the near trees are drawn
+  (a mask texture of near blocks whose vegetation tile is in the scene and shown, read by the
+  vertex shader at the clump's middle) and where the page asks (`hideClumpBlocks`, for the
+  coordinator's level selection). On in the tiled view; `&clumps=off` leaves the layer unread.
+
+**Roof colours** (src/tiled/far-roofs.ts): each far building's vertices carry the finish and
+colour of the highest near roof face under its middle (the 3D tile's detailed buildings' up-facing
+faces, and the `roofs` layer's guessed gables over them): `farRoof` (finish, sRGB colour) for the
+model city's shader, which then draws the roof's finish as the near tier does, and `farRoofColour`
+(the vertex colour, and whether one was found) for the Standard look. The far building shader
+takes them on every face that is not a wall under `CF_FAR_ROOFS`, which only the tiled view sets
+(`farBuildingMaterial(..., roofs)`); a far tile without them draws as before. 1.78 of A2's 1.81
+million far buildings found a roof (the rest have their middle off their outline). The far tiles
+are written again with the two attributes: 8.7 MB more. Geometry is unchanged: the ridges stay
+(the far tiles already have them; making them flat would need the far layer built again). Over
+Nordend the far mean is now (126, 118, 78) against (126, 117, 83) near.
+
+**The step** (`bench/tiles-pack.ts --far-derive [clumps,roofs]`, both by default, before
+`--release-only`; `--far-derive-force` derives every pack again): each pack whose derived archives
+are missing or were derived by another version or from other sources is written as a new pack, its
+other files hard-linked; then the release as before. Worker threads (`--threads`, default a quarter
+of the cores up to 32) take batches of six far tiles from one queue, each worker keeping the
+archives of the pack it is on. A2, 24 threads: clumps 21 s, both 84 s, the join's coarse pictures
+some 75 s after.
+
+**Cost** (1600 by 900, the lab server's GPU under ANGLE's Direct3D 11, vsync off, `zoom-tools/measure.mjs`
+under the bench lock, before = the A2 lite release and this tree's parent, after = both derived
+layers; frame median and 95th percentile in ms, still then moving):
+
+| pose | before | after | clump triangles, tiles |
+|---|---|---|---|
+| Feldberg 0.2 px/m, 20° | 13.4/30.4, 15.6/34.9 | 14.6/31.4, 20.4/38.2 | 2.8 M, 101 |
+| Feldberg 0.25, 55° (the swap) | 12.5/27.9, 28.3/163 | 13.0/29.5, 29.1/163 | 1.4 M, 25 |
+| Frankfurt 0.2, 55° | 10.2/12.7, 11.0/27.6 | 10.1/13.3, 10.8/28.6 | 1.2 M, 35 |
+| Eltville 0.2, 20° | 16.3/34.3, 24.5/48.7 | 16.8/34.9, 28.0/52.3 | 3.0 M, 113 |
+| Feldberg 0.1, 20° | 21.0/34.1, 29.5/51.8 | 22.0/34.6, 31.6/59.7 | 2.7 M, 96 |
+
+The clumps are 0.3 to 3.1 million instanced triangles over the survey's poses, one draw call a far
+tile; still frames cost under 1.2 ms more, moving ones 0.7 to 4.8 ms (the tiles made as they
+come: a matrix a clump on the main thread). Bytes: the clumps 1 to 4 MB a pose, and 1 to 5 MB more
+of `terrain-heights`, which the clump tiles wait for out to the far tier's reach.
+
+**Open**: the clumps hide the forest tracks the near tier shows (a clump spans the track between
+its trees); the clump colour's factor is matched in the Model style's winter only (the Standard
+look's not checked by eye); the far ridges stay as built (the owner's flat tops would need the far
+layer built again); a far building whose middle lies off its outline keeps the style's roof
+colours; the moving frames' cost could fall with the clump matrices made off the main thread.

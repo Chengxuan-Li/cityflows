@@ -18,12 +18,16 @@ import { QUARTER, type Clump } from './pack';
  *   it, its ground their ground;
  * - its colour (in the view) their mix of conifers and broadleaves.
  *
- * Clumps whose crowns cover under `MIN_AREA_M2` (a shrub or two) are left out.
+ * Plants under `MIN_HEIGHT_M` and clumps whose crowns cover under `MIN_AREA_M2` (a shrub or two)
+ * are left out.
  */
 
 /** The lattice's step, metres: some 4 px a clump at the far tier's nearest. */
 export const CLUMP_M = 28;
 const MIN_AREA_M2 = 10;
+/** Plants lower than this (vineyards' vines, heath, low scrub) are left out: their near blobs are
+ * under a pixel at the far tier's nearest, the ground's pattern shows them there. */
+const MIN_HEIGHT_M = 2.5;
 /** The ground a near tree's blob hides seen from the side, over its crown's area (a blob is about
  * as tall as wide: seen at 45° it hides some two and a half times its area; the floor between
  * near blobs shows dark, so a clump hides a little more). */
@@ -71,6 +75,7 @@ export function clumpsOf(
     }
   const sums: (Sums | undefined)[] = new Array(n * n);
   trees.forEach((tree, i) => {
+    if (tree.heightM < MIN_HEIGHT_M) return;
     const x = tree.pos.x - origin.x,
       z = tree.pos.y - origin.z;
     const q0 = Math.min(n - 1, Math.max(0, Math.floor(x / c))),

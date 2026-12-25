@@ -17,7 +17,7 @@ import { groundOver, type Packed } from '../vegetation/pack';
 export const CLUMPS_LAYER = 'vegetation-far';
 /** Bumped whenever the clumps a pack step derives from the same trees change (the step derives a
  * pack again when its archive's `derived.version` differs). */
-export const CLUMPS_VERSION = 1;
+export const CLUMPS_VERSION = 2;
 export const QUARTER = 0.25;
 
 export interface Clump {

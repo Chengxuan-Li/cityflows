@@ -67,6 +67,11 @@ describe('far tree clumps', () => {
       // As wide as a crown.
       expect(c.b).toBeLessThan(4);
     }
+    // Vines are left out.
+    const vines: Tree[] = [];
+    for (let x = 0; x < 100; x += 1)
+      for (let z = 0; z < 100; z += 2) vines.push({ ...tree(x, z), heightM: 1.6, crownM: 0.9 });
+    expect(clumpsOf(vines, () => 0, origin, SIZE)).toEqual([]);
     const [lone] = clumpsOf([tree(50, 50)], () => 0, origin, SIZE);
     expect(lone!.x).toBeCloseTo(origin.x + 50);
     expect(lone!.a).toBeCloseTo(3);
