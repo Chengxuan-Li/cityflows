@@ -1,6 +1,6 @@
 import { useShallow } from 'zustand/react/shallow';
 import type { City, Command as Edit, RoadId } from '../schema';
-import { featureEnabled, hasDevelop, type Feature } from './features';
+import { featureEnabled, hasDevelop, tiledRegion, type Feature } from './features';
 import { bound, isTyping, pressesOnSpace, type CommandId } from './shortcuts';
 import { speeds, useAppStore, type PanelPage, type SheetName } from './store';
 
@@ -287,8 +287,8 @@ const all: AppCommand[] = [
   {
     id: 'fit',
     group: 'View',
-    name: 'Fit city in view',
-    enabled: withSession,
+    name: tiledRegion ? 'Fit region in view' : 'Fit city in view',
+    enabled: (s) => withSession(s) || (tiledRegion && s.run !== null),
     run: () => store().fitCity(),
   },
   ...(Object.keys(sections) as Section[]).map(section),
@@ -310,9 +310,25 @@ const all: AppCommand[] = [
   },
 ];
 
+/** A tiled region's commands (features.ts `tiledRegion`): the run, the view, Look and Help. */
+const regionCommands: readonly CommandId[] = [
+  'playPause',
+  'step',
+  'restart',
+  'slower',
+  'faster',
+  'look',
+  'view3d',
+  'fit',
+  'commandMenu',
+  'shortcuts',
+];
+
 /** The commands of this build (TASK-527: a channel's hidden features have none). */
-export const commands = all.filter(
-  (c) => (!c.feature || featureEnabled(c.feature)) && (c.id !== 'develop' || hasDevelop()),
+export const commands = all.filter((c) =>
+  tiledRegion
+    ? regionCommands.includes(c.id)
+    : (!c.feature || featureEnabled(c.feature)) && (c.id !== 'develop' || hasDevelop()),
 );
 
 /** The commands by id; one this build hides is missing. */

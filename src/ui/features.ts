@@ -10,6 +10,12 @@ export const channelOf = (value: unknown): Channel => (value === 'public' ? 'pub
 export const channel = channelOf(import.meta.env.VITE_CITYFLOWS_CHANNEL);
 export const isPreview = channel === 'preview';
 
+/** A tiled region in the app's interface (`?tiled`, src/tiled/app.tsx): streamed from its tiles,
+ *  with no project, so read only. It has the run, the view and the Look page; nothing that opens,
+ *  edits, saves or exports a project, and no page whose layers or data come from one. */
+export const tiledRegion =
+  typeof location !== 'undefined' && new URLSearchParams(location.search).has('tiled');
+
 /** Each gated feature and the channels it shows on. A feature the owner calls finished moves to
  *  'public' (shown everywhere), and its gates can then go. */
 const features = {

@@ -18,7 +18,7 @@ import { withShortcut } from './shortcuts';
 import { previewPlaces, realPlaces } from './bundled-projects';
 import { byId, closeSheet, pageTitles, useEnabled } from './commands';
 import { ExportMenu } from './export-menu';
-import { featureEnabled, hasDevelop, isPreview } from './features';
+import { featureEnabled, hasDevelop, isPreview, tiledRegion } from './features';
 import { GenerateCity } from './new-city/form';
 import { RunControls, ViewSwitch } from './run-bar';
 import type { CommandId } from './shortcuts';
@@ -87,13 +87,10 @@ const pageIcons: Record<PanelPage, IconName> = {
  *  tab bar at the foot of the screen. */
 function PanelTabs() {
   const panel = useAppStore((state) => state.panel);
-  const pages: PanelPage[] = [
-    'look',
-    'show',
-    'data',
-    ...(hasDevelop() ? (['develop'] as const) : []),
-    'advanced',
-  ];
+  // A tiled region (features.ts) has Look alone: the other pages' layers and data are a project's.
+  const pages: PanelPage[] = tiledRegion
+    ? ['look']
+    : ['look', 'show', 'data', ...(hasDevelop() ? (['develop'] as const) : []), 'advanced'];
   return (
     <nav className="panel-tabs" aria-label="Panels">
       {pages.map((page) => (
@@ -138,7 +135,8 @@ function HelpMenu() {
   const phone = usePhone();
   return (
     <MenuButton label="Help" icon="help" tooltip="Help" className="help-button" align="end">
-      <ShowTourItem />
+      {/* The tour shows a city's tools and panels, which a tiled region does not have. */}
+      {!tiledRegion && <ShowTourItem />}
       {!phone && (
         <MenuItem
           icon="more"
@@ -166,8 +164,9 @@ function HelpMenu() {
 
 /** The top bar: back to the cities, the city and the product, the run controls, 2D or 3D, the
  *  panel's pages, the interface switch and Help. A preview build adds the project, history and
- *  tools (TASK-527); where they do not fit, the file actions and history move into » . */
-export function TopBar() {
+ *  tools (TASK-527); where they do not fit, the file actions and history move into » . A tiled
+ *  region (features.ts) names itself by `title` and has no project, history or tools. */
+export function TopBar({ title }: { title?: string } = {}) {
   const sheet = useAppStore((state) => state.sheet);
   const session = useAppStore((state) => state.session);
   const can = useEnabled();
@@ -231,10 +230,13 @@ export function TopBar() {
   ];
   // TASK-527: a command this build hides has no button. TASK-531: the public site's way to another
   // city is the Cities link; New stays a preview button (and the N key everywhere).
-  const shownFileActions = isPreview
-    ? fileActions.filter(({ command }) => !command || command in byId)
-    : [];
-  const overflow = shownFileActions.length > 0 || featureEnabled('undo');
+  const shownFileActions =
+    isPreview && !tiledRegion
+      ? fileActions.filter(({ command }) => !command || command in byId)
+      : [];
+  const history = featureEnabled('undo') && !tiledRegion;
+  const overflow = shownFileActions.length > 0 || history;
+  const name = city?.name ?? title;
 
   return (
     <header className="toolbar">
@@ -245,8 +247,8 @@ export function TopBar() {
       <div className="brand">
         <BrandMark />
         <div className="toolbar-title">
-          <h1>{city?.name ?? siteName}</h1>
-          {city && <small>{siteName}</small>}
+          <h1>{name ?? siteName}</h1>
+          {name && <small>{siteName}</small>}
         </div>
       </div>
       {isPreview && (
@@ -261,14 +263,14 @@ export function TopBar() {
           ))}
         </div>
       )}
-      {featureEnabled('undo') && (
+      {history && (
         <div className="toolbar-group ov-history" role="group" aria-label="Edit history">
           {historyActions.map((action) => (
             <ToolbarButton key={action.label} {...action} className="boxed" />
           ))}
         </div>
       )}
-      {featureEnabled('editing') && <Toolbox />}
+      {featureEnabled('editing') && !tiledRegion && <Toolbox />}
       <div className="toolbar-spacer" />
       <div className="runbar">
         <RunControls />
@@ -292,7 +294,7 @@ export function TopBar() {
                 <MenuItem key={action.label} {...action} />
               ))}
             </div>
-            {featureEnabled('undo') && (
+            {history && (
               <div className="menu-group ov-history">
                 {historyActions.map((action) => (
                   <MenuItem key={action.label} {...action} />

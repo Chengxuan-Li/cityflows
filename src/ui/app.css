@@ -3397,6 +3397,12 @@ a.menu-item:hover {
   color: inherit;
 }
 
+/* A tiled region's notices (src/tiled/app.tsx): OpenStreetMap and each terrain model, all shown. */
+.map-corner .attribution.region-credits {
+  max-width: min(640px, 100%);
+  white-space: normal;
+}
+
 .restart-notice {
   border: 1px solid var(--ui-warning);
   color: var(--ui-warning);

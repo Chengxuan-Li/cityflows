@@ -8,6 +8,8 @@ export type ToWorker =
   | { type: 'pause' }
   | { type: 'speed'; speed: number }
   | { type: 'pauseAt'; timeS: number }
+  /** Back to the opening time, a new run of the same core (the app's Restart). */
+  | { type: 'restart' }
   | { type: 'hash'; id: number };
 
 export interface CoreLayoutMessage {
