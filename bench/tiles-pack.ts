@@ -184,12 +184,8 @@ async function paintTile(
   const { coarse, raster, waterFar, far, heights } = await packArchives(dir, files);
   const gz = (await coarse!.archive.tile(12, x, y))!;
   const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
-  const quarters: {
-    i: number;
-    j: number;
-    heights: Float32Array | null;
-    ground: Uint8Array | null;
-  }[] = [];
+  const z13: ReturnType<typeof encodeCoarse>[] = [];
+  const pictures: { i: number; j: number; ground: Uint8Array }[] = [];
   const z14 = sizeAt(grid, 14);
   for (let j = 0; j < 2; j++)
     for (let i = 0; i < 2; i++) {
@@ -273,20 +269,42 @@ async function paintTile(
             h[r * (CELLS + 1) + c] = blockHeightAt(block, corner.x + c * step, corner.z + r * step);
           }
       }
-      quarters.push({
-        i,
-        j,
-        heights: h,
-        ground: raster
-          ? paintGround(corner, size, splitCoarse(tile, i, j, null, null).colours, rasters, [
-              surfaces,
-              roads,
-              roofTops,
-            ])
-          : null,
-      });
+      // A quarter without ground (past the region) is no tile.
+      let any = false;
+      for (let r = 0; r < CELLS / 2 && !any; r++)
+        for (let c = 0; c < CELLS / 2 && !any; c++)
+          any = !!tile.colours[4 * (((j * CELLS) / 2 + r) * CELLS + (i * CELLS) / 2 + c) + 3];
+      if (!any) continue;
+      const cells = splitCoarse(tile, i, j, null, null).colours;
+      const ground = raster
+        ? paintGround(corner, size, cells, rasters, [surfaces, roads, roofTops])
+        : null;
+      if (ground) pictures.push({ i, j, ground });
+      z13.push(encodeCoarse(splitCoarse(tile, i, j, h, ground)));
     }
-  return { tile: gz, quarters };
+  const z12: CoarseTile = {
+    ...thinCoarse(tile),
+    ...(pictures.length && { ground: shrinkGround(pictures, tile.colours, 2) }),
+  };
+  return { z12, z13 };
+}
+
+/** A coarse tile as the join's archive holds it, with its counts for the archive's metadata. */
+function encodeCoarse(t: CoarseTile) {
+  const encoded = encodeLayerTile(
+    COARSE_LAYER,
+    `${t.z}/${t.x}/${t.y}`,
+    t.corner,
+    coarseContent(t),
+  )!;
+  return {
+    z: t.z,
+    x: t.x,
+    y: t.y,
+    data: gzip(encoded.bytes),
+    buildings: t.buildings.turn.length,
+    roads: t.roads.cls.length,
+  };
 }
 
 /** Threads painting at once (each holds a z13 tile's four z14 squares of a pack at a time). */
@@ -352,26 +370,7 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
     }),
   );
   const painted = performance.now();
-  const levels: Record<number, CoarseTile[]> = { 13: [], 12: [] };
-  for (const { tile: gz, quarters } of results) {
-    const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
-    const pictures: { i: number; j: number; ground: Uint8Array }[] = [];
-    for (const q of quarters) {
-      // A quarter without ground (past the region) is no tile.
-      let ground = false;
-      for (let r = 0; r < CELLS / 2 && !ground; r++)
-        for (let c = 0; c < CELLS / 2 && !ground; c++)
-          ground =
-            !!tile.colours[4 * ((q.j * CELLS) / 2 + r) * CELLS + 4 * ((q.i * CELLS) / 2 + c) + 3];
-      if (!ground) continue;
-      levels[13]!.push(splitCoarse(tile, q.i, q.j, q.heights, q.ground));
-      if (q.ground) pictures.push({ i: q.i, j: q.j, ground: q.ground });
-    }
-    levels[12]!.push({
-      ...thinCoarse(tile),
-      ...(pictures.length && { ground: shrinkGround(pictures, tile.colours, 2) }),
-    });
-  }
+  const levels: Record<number, CoarseTile[]> = { 12: results.map((r) => r.z12) };
   const level = (children: CoarseTile[], z: number) => {
     const shift = children[0]!.z - z;
     const groups = new Map<string, CoarseTile[]>();
@@ -397,26 +396,21 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   const tiles: ArchiveTile[] = [];
   const entries: Record<string, { bytes: number; buildings: number; roads: number }> = {};
   const counts: Record<number, { tiles: number; buildings: number; bytes: number }> = {};
-  for (const z of [8, 9, 10, 11, 12, 13])
-    for (const t of levels[z]!) {
-      const encoded = encodeLayerTile(
-        COARSE_LAYER,
-        `${t.z}/${t.x}/${t.y}`,
-        t.corner,
-        coarseContent(t),
-      )!;
-      const data = gzip(encoded.bytes);
-      tiles.push({ z: t.z, x: t.x, y: t.y, data });
-      entries[`${t.z}/${t.x}/${t.y}`] = {
-        bytes: data.length,
-        buildings: t.buildings.turn.length,
-        roads: t.roads.cls.length,
-      };
-      const c = (counts[z] ??= { tiles: 0, buildings: 0, bytes: 0 });
-      c.tiles++;
-      c.buildings += t.buildings.turn.length;
-      c.bytes += data.length;
-    }
+  for (const t of [
+    ...[8, 9, 10, 11, 12].flatMap((z) => levels[z]!.map(encodeCoarse)),
+    ...results.flatMap((r) => r.z13),
+  ]) {
+    tiles.push({ z: t.z, x: t.x, y: t.y, data: t.data });
+    entries[`${t.z}/${t.x}/${t.y}`] = {
+      bytes: t.data.length,
+      buildings: t.buildings,
+      roads: t.roads,
+    };
+    const c = (counts[t.z] ??= { tiles: 0, buildings: 0, bytes: 0 });
+    c.tiles++;
+    c.buildings += t.buildings;
+    c.bytes += t.data.length;
+  }
   const square = (t: CoarseTile) => tileSquare(grid, t.z, t.x, t.y);
   const l8 = levels[8];
   const sw = localToLonLat(files[0]!.frame, {
@@ -873,12 +867,10 @@ if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'coarse-
   const { grid } = workerData as { grid: PackFile['grid'] };
   parentPort!.on('message', (job: { dir: string; files: PaintFiles; x: number; y: number }) => {
     void paintTile(job.dir, job.files, grid, job.x, job.y).then((out) =>
-      parentPort!.postMessage(
-        out,
-        [...out.quarters.flatMap((q) => [q.heights?.buffer, q.ground?.buffer])].filter(
-          (b): b is ArrayBuffer => !!b,
-        ),
-      ),
+      parentPort!.postMessage(out, [
+        ...out.z13.map((t) => t.data.buffer as ArrayBuffer),
+        ...(out.z12.ground ? [out.z12.ground.buffer as ArrayBuffer] : []),
+      ]),
     );
   });
 } else if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/tiles-pack.ts')) await main();

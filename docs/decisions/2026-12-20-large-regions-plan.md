@@ -1660,3 +1660,148 @@ its traffic hard-linked, the new join and release).
   `test:e2e:light` six 2D editing specs (airport demo B, gate 2 batch, gate 3 paint, two
   roundabout specs), the same on a second run: none touches what this branch changes (sim,
   editor, network and UI are untouched).
+
+## The coarse levels at every zoom, thinned by their error (2026-12-25, `claude/a2-coarse-levels`)
+
+For the coordinator's screen-space-error selection (a tile refined while its geometric error,
+projected, is over 2 px; parents kept until the children load), which needs levels two apart in
+size, not four, and each level's error. Owner's direction: simplify from the built and drawn
+geometry, never by building the 55 units again. Everything here is the join's
+(`bench/tiles-pack.ts --release-only`, `joinCoarse`); the packs are as they were.
+
+**The levels** (A2's grid, `tileM` 392.16 m; a picture is 256 texels a side at every level; the
+cells 64):
+
+| zoom | tile | texel | cell | error | boxes kept (long side or height at least) | roads | made from |
+|---|---|---|---|---|---|---|---|
+| 13 | 3.14 km | 12.3 m | 49 m | 12.26 m | 12.26 m | motorway to secondary, as z12's | a quarter of its z12 tile, painted |
+| 12 | 6.27 km | 24.5 m | 98 m | 24.51 m | 24.51 m | motorway to secondary, 8 m | the unit's, thinned; picture from its z13 |
+| 11 | 12.5 km | 49 m | 196 m | 49.02 m | 49.02 m | motorway to secondary, 20 m, 1.4 wide | two by two z12 |
+| 10 | 25.1 km | 98 m | 392 m | 98.04 m | 98.04 m | motorway to primary, 40 m, 2 wide | four by four z12 |
+| 9 | 50.2 km | 196 m | 784 m | 196.08 m | 196.08 m | motorway, trunk, 80 m, 2.8 wide | two by two z10 |
+| 8 | 100 km | 392 m | 1.57 km | 392.16 m | 392.16 m | motorway, trunk, 150 m, 4 wide | four by four z10 |
+
+- **The error** (`coarse.ts coarseErrorM`): the picture's texel, `size / 256`. It is the finest
+  thing a level draws (its cells are four texels; the boxes it leaves out are smaller than it,
+  below). The raster's heights were measured against the terrain every 49 m (the z13 corners):
+  p95 / p99 of the vertical difference 3.6 / 8.3 m at z12, 9.5 / 18.8 at z11, 20.6 / 36.9 at z10,
+  37.9 / 63.5 at z9, 59.8 / 97.6 at z8, a quarter to a third of the texel at p99, so the texel
+  bounds it (the largest, 63 m at z12 to 239 m at z8, on the Taunus' and the Rhine's steepest
+  slopes).
+- **The thinning** (`keepsBox`): a level shows from `errorM * focalPx / 2` out (2 px of error);
+  a box of side `s` there spans `2 s / errorM` px. A box is kept where its footprint's long side
+  or its height is at least the error: 2 px where the level shows nearest, 1 px where its parent
+  takes over. The rest are left to the picture, which carries their roofs' colours. A z12 tile
+  from a unit kept every box of 60 m² or 20 m tall (1.43 million in A2: long sides 13.8 m median,
+  heights 10 m, the default storeys'); z12 now keeps 142,874 (10 %), z13 942,336 (66 %: a 10 m
+  tall house reaches z13's 12.3 m only when longer), z11 28,643, z10 4,137, z9 463, z8 28. The
+  boxes have no bottom face (10 triangles, not 12). Clusters of small buildings were not merged
+  into block boxes: at the levels' distances the thinned tiles look as the full ones did
+  (pictures below), so there is nothing for block boxes to restore.
+- **z13** (`splitCoarse`): a z12 tile's quarter, its cells each of the z12 tile's two by two, the
+  boxes whose middle lies in it and the roads whose middle point does (whole, as a z12 tile owns
+  its roads), its corner heights from the pack's `terrain-heights` tiles (what the page's
+  detailed ground stands on; 85 % of the corners it shares with its z12 tile are the same to the
+  centimetre, the rest p99 3.1 m and at most 17 m apart: the unit's terrain when it built z12),
+  and its own picture painted from the pack's z14 `ground-raster`, `water-far` and `far` tiles as
+  z12's was (coarse-ground.ts `paintGround`), 1,024 points a side (3 m). The z12 picture is now
+  its four quarters' taken down two times, in linear light (`shrinkGround`, any factor).
+  **256 texels, not 512**: 12.3 m continues the ladder (each level half the texel of the one
+  above, the far tier's ground at its 1 m classes below); at 512 (6.1 m) z13's error would halve,
+  so it would show from 3 km out instead of 6, keep nearly every house (99.7 % reach 6 m by their
+  height) and so give back the triangles thinning takes away, for four times the bytes (some 340
+  MB instead of 84) and the GPU memory a tile (1.4 MB instead of 0.35); seen at its own distances
+  a texel is 1 to 2 px either way.
+- **z11 and z9** (`mergeCoarse`, any factor of 2 or 4): from two by two z12 and z10 tiles: every
+  second corner height, a cell the mean of its four that have ground, the pictures taken down two
+  times. z10 and z8 are made as before, four by four from z12 and z10, with the new thinning.
+
+**The metadata.** The release's `join.coarse` has `levels`, each level's error by zoom
+(`coarse.ts coarseLevels`, to the centimetre), optional (a release before it has none):
+
+```json
+"coarse": { "path": "join/coarse.9e773af07b162219.pmtiles", "sha256": "…", "tiles": 1628,
+  "levels": { "8": { "errorM": 392.16 }, "9": { "errorM": 196.08 }, "10": { "errorM": 98.04 },
+              "11": { "errorM": 49.02 }, "12": { "errorM": 24.51 }, "13": { "errorM": 12.26 } } }
+```
+
+`ReleaseFile` (`src/tiled/release.ts`) carries the field; the archive holds every level's tiles,
+keyed `z/x/y` in its metadata as before, so `coarseKeys()` lists z8 to z13. Suggested for the
+detailed tiers (not written into the release, which is the coordinator's selection's):
+
+- **far tier (z14): 5 m.** It draws every footprint of 25 m² and more (a 5 m side) as its
+  outline's prism, the main roads, and the ground in 1 m classes: what it leaves out is under 5 m.
+  (The ladder's value would be 6.1 m, z14's 1,569 m over 256; 5 m keeps the near tier within the
+  2.5 km it reaches at most today.)
+- **near tier (z15): 1 m.** It is the finest level and draws everything (building parts and
+  roofs, every road and path, trees and street furniture, the 1 m ground classes); it never
+  refines, so its error only needs to stay under the far tier's.
+
+**The join** paints the 304 z12 tiles' 1,216 quarters on 32 worker threads (a queue: each thread
+takes the next z12 tile as it finishes one, and keeps its pack's archives open while the queue
+hands out that pack's tiles), each thread also splitting, encoding and gzipping its z13 tiles; the
+main thread then makes z8 to z11 and writes the archive. On the shared lab server, busy at 60 to
+99 % CPU: 62 to 85 s to paint, 16.5 s for the rest, the release-only join 1 min 47 s in all (it was
+some 4 min with the 8 threads painting z12 only). The archive is 122.66 MB (it was 60.0 MB): z13
+84.15 MB, z12 25.66, z11 9.02, z10 2.73, z9 0.78, z8 0.29; 62.7 MB added.
+
+**The view** (`src/tiled/coarse-view.ts`, the coordinator rewriting its traversal): a tile of
+any zoom draws; road widths and classes are its level's (`COARSE_LEVELS`), its boxes as the join
+thinned them. A tile drawn whole draws its ground as one mesh (one draw call, not 16); its z14
+pieces (`chunksOf`: 4 a side at z12, 2 at z13, none coarser) are meshes over the same buffers,
+each a range of the same index, shown only when the tile fills the detailed levels' gaps.
+`&coarse=only&coarse-z=<zoom>` (temporary) draws that zoom's tiles everywhere, for pictures.
+
+**Pictures and costs** (`cityflows-scratch/pictures/coarse/`: `before/` the a2-lite release and
+its page, `after/` this release and page with the traversal as it was, which still steps z8, z10,
+z12, so z9, z11 and z13 show only in `forced/`; `forced/f<zoom>-<place>-z<px/m>-p55` each level
+forced at the scale where it shows, `bonly-` and `aonly-` `&coarse=only` before and after; 1600 by
+900, pitch 55 and 20):
+
+| pose | triangles before | after | draw calls before | after |
+|---|---|---|---|---|
+| Frankfurt 0.06, 55° | 9.19 M | 6.05 M | 479 | 255 |
+| Frankfurt 0.02, 55° | 9.96 M | 2.04 M | 1,637 | 304 |
+| Frankfurt 0.008, 55° | 0.56 M | 0.53 M | 356 | 71 |
+| Frankfurt 0.06, 20° | 14.40 M | 7.81 M | 1,712 | 607 |
+| Frankfurt 0.02, 20° | 11.05 M | 2.70 M | 1,825 | 353 |
+| Frankfurt 0.008, 20° | 0.64 M | 0.61 M | 355 | 71 |
+| Feldberg 0.06, 55° | 3.13 M | 1.42 M | 401 | 110 |
+| Feldberg 0.02, 55° | 9.41 M | 2.99 M | 1,633 | 317 |
+| Feldberg 0.06, 20° | 9.76 M | 7.94 M | 1,095 | 541 |
+| Feldberg 0.02, 20° | 9.76 M | 2.21 M | 1,777 | 345 |
+| region 0.06, 55° | 8.59 M | 5.90 M | 523 | 289 |
+| region 0.02, 55° | 10.09 M | 2.10 M | 1,712 | 317 |
+| region 0.06, 20° | 12.38 M | 8.07 M | 1,597 | 634 |
+| region 0.02, 20° | 10.96 M | 2.43 M | 1,882 | 358 |
+
+At 0.06 px/m what is left is mostly the far tier's (24 to 108 far tiles); at 0.008 the z10 tiles
+were already thin. Forced, at the scale each level shows: z13 at 0.12 px/m 1.2 to 1.4 M triangles
+(24 to 32 tiles), z12 at 0.06 1.2 to 1.4 M (4.2 M before thinning), z11 at 0.03 1.1 to 1.5 M, z10
+at 0.015 0.8 to 1.4 M, z9 at 0.008 0.5 to 1.2 M, z8 at 0.004 0.3 to 1.2 M (the rest of those the
+labels' and the page's own); the normal view at 0.12 px/m (`normal-`: 81 to 85 far tiles) draws 6.7
+to 7.0 M, so z13, once the traversal shows it there, is the larger saving. The thinned tiles look as the full ones did at those distances
+(`cmp-z12-ffm-0.06-before-top-after-bottom.png`, `crop-*`).
+
+**To make it in another release root** (every A2 pack as it is: `packs/` and `traffic/` of the
+a2-lite release copied or hard-linked into `<root>`, file by file):
+
+```
+node --experimental-transform-types --import ./bench/register.ts bench/tiles-pack.ts --release-only \
+  --root <root> --traffic E:/cl_github/cityflows-scratch/a2/traffic/a2-morning --open-bundles \
+  --place-names E:/cl_github/cityflows-scratch/a2/proto-zoom/tiles/a2-zoom/place-names-261215.osm
+```
+
+The prototype is `cityflows-scratch/a2/proto-coarse/tiles/a2-coarse` (a2-lite's packs and traffic
+hard-linked).
+
+**Left:**
+
+- The traversal on this branch still splits z to z + 2, so the normal view never shows z9, z11
+  or z13; the coordinator's generic traversal (the next finer zoom present) replaces it.
+- A road belongs to the tile holding its middle point, whole, at z13 as at z12: where a tile and
+  a neighbour of another level meet, a road may draw past the tile's edge or stop short of it.
+- Where a z12 and a z13 tile meet, their shared corners may differ by up to 17 m (p99 3 m): the
+  unit's terrain against the pack's terrain-heights.
+- The page reads a z12 tile from its pack (unthinned) if it asks before the join's archive is
+  open (as before, not seen).
