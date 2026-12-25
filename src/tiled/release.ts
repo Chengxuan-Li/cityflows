@@ -110,13 +110,13 @@ export interface ReleaseFile {
   }[];
   join: {
     traffic: { path: string; sha256: string; files: number } | null;
-    /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
+    /** The coarse stand-ins over the packs (z8 to z13: coarse.ts), one archive; `levels`, each
+     * level's geometric error by zoom (coarse.ts `coarseErrorM`; none in a release before them). */
     coarse?: {
       path: string;
       sha256: string;
       tiles: number;
-      /** Each coarse zoom's geometric error, metres (lod.ts: the levels by screen-space error);
-       * a release without them takes lod.ts `LEVEL_ERROR_M`. */
+      /** Read by lod.ts (the levels by screen-space error); without, lod.ts `LEVEL_ERROR_M`. */
       levels?: Record<string, { errorM: number }>;
     } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */

@@ -12,23 +12,30 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import process from 'node:process';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { localToLonLat, lonLatToLocal } from '../src/geo/projection';
 import { parseOsm } from '../src/importers/osm/parse';
-import { mapPalettes } from '../src/render/style';
 import {
+  CELLS,
   coarseContent,
+  coarseLevels,
   coarseTile,
   COARSE_LAYER,
   mergeCoarse,
+  splitCoarse,
+  thinCoarse,
   type CoarseTile,
 } from '../src/tiled/coarse';
 import { gunzip, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
   linearOf,
   paintGround,
+  ROAD_GAIN,
+  ROOF_SEEN,
+  shrinkGround,
   WATER_SEEN,
   type GroundClasses,
   type GroundTriangles,
@@ -45,6 +52,11 @@ import {
   type TileKey,
 } from '../src/tiled/grid';
 import { layerBuilders } from '../src/tiled/layers/builders';
+import {
+  blockHeightAt,
+  TERRAIN_HEIGHTS,
+  type HeightsExtra,
+} from '../src/tiled/layers/terrain/heights';
 import {
   CLASS_STRIDE,
   GROUND_RASTER,
@@ -117,169 +129,252 @@ async function openRanged(file: string) {
   return { archive, close: () => closeSync(fd) };
 }
 
-/** A pack's L2 tiles (the archive `files.coarse` in `dir`), each with its picture of the ground
- * (src/tiled/coarse-ground.ts `paintGround`) from the pack's ground-raster, water-far and far
- * tiles when it has the ground-raster layer: on a worker thread of the join's (`joinCoarse`). */
-async function paintPack(
-  dir: string,
-  files: { coarse: string; raster?: string; waterFar?: string; far?: string },
-  grid: PackFile['grid'],
-) {
-  const roofs = {
-    up: 0.12,
-    flat: 0.97,
-    flatColour: linearOf(mapPalettes.light.buildings.flatRoof),
-    pitched: linearOf(mapPalettes.light.buildings.pitchedRoof),
-  };
-  const water = linearOf(WATER_SEEN);
-  const coarse = await openRanged(`${dir}/${files.coarse}`);
-  const other = async (file?: string) =>
-    file && existsSync(`${dir}/${file}`) ? await openRanged(`${dir}/${file}`) : null;
-  const raster = await other(files.raster),
-    waterFar = await other(files.waterFar),
-    far = await other(files.far);
-  const out: { tile: Uint8Array; ground: Uint8Array | null }[] = [];
-  for (const key of Object.keys((coarse.archive.metadata as { tiles: object }).tiles)) {
-    const [x, y] = key.split('-').map(Number) as [number, number];
-    const gz = (await coarse.archive.tile(12, x, y))!;
-    if (!raster) {
-      out.push({ tile: gz, ground: null });
-      continue;
+/** The archives of a pack the painter reads: its z12 tiles (`coarse`), and the ground-raster,
+ * water-far, far and terrain-heights tiles where it has them. */
+type PaintFiles = {
+  coarse: string;
+  raster?: string;
+  waterFar?: string;
+  far?: string;
+  heights?: string;
+};
+type Ranged = Awaited<ReturnType<typeof openRanged>>;
+
+/** A painter thread's open packs (the last two: the queue hands out a pack's tiles in a row). */
+const openPacks = new Map<string, Promise<Record<keyof PaintFiles, Ranged | null>>>();
+function packArchives(dir: string, files: PaintFiles) {
+  let open = openPacks.get(dir);
+  if (!open) {
+    if (openPacks.size >= 2) {
+      const [oldest, archives] = openPacks.entries().next().value!;
+      openPacks.delete(oldest);
+      void archives.then((a) => Object.values(a).forEach((r) => r?.close()));
     }
-    const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
-    const rasters: GroundClasses[] = [],
-      surfaces: GroundTriangles[] = [],
-      roads: GroundTriangles[] = [],
-      roofTops: GroundTriangles[] = [];
-    for (let j = 0; j < 4; j++)
-      for (let i = 0; i < 4; i++) {
-        const tx = 4 * x + i,
-          ty = 4 * y + j;
-        const r = await raster.archive.tile(14, tx, ty);
-        if (r) {
-          const t = decodeLayerTile(new Uint8Array(gunzipSync(r)));
-          const extra = t.extra as RasterExtra;
-          rasters.push({
-            origin: t.origin,
-            sizeM: sizeAt(grid, 14),
-            n: extra.n,
-            classes: t.instances.classes!.c!.array,
-            table: extra.table,
-            stride: CLASS_STRIDE,
-          });
-        }
-        const w = await waterFar?.archive.tile(14, tx, ty);
-        if (w) {
-          const t = decodeLayerTile(new Uint8Array(gunzipSync(w)));
-          const m = t.meshes.surface;
-          if (m)
-            surfaces.push({
-              origin: t.origin,
-              positions: m.attributes.position!.array,
-              index: m.index,
-              colours: water,
-              water: true,
-            });
-        }
-        const f = await far?.archive.tile(14, tx, ty);
-        if (f) {
-          const t = decodeTile3d(new Uint8Array(gunzipSync(f)));
-          const origin = t.meta.origin;
-          const r = t.meshes.farRoads;
-          if (r)
-            roads.push({
-              origin,
-              positions: r.attributes.position!.array,
-              index: r.index,
-              colours: Float32Array.from(r.attributes.color!.array, (v) => v / 255),
-            });
-          const b = t.meshes.farBuildings;
-          if (b)
-            roofTops.push({
-              origin,
-              positions: b.attributes.position!.array,
-              index: b.index,
-              colours: [0, 0, 0],
-              roofs,
-            });
-        }
-      }
-    out.push({
-      tile: gz,
-      ground: paintGround(tile.corner, tile.size, tile.colours, rasters, [
-        surfaces,
-        roads,
-        roofTops,
-      ]),
-    });
+    const one = async (file?: string) =>
+      file && existsSync(`${dir}/${file}`) ? await openRanged(`${dir}/${file}`) : null;
+    open = (async () => ({
+      coarse: await one(files.coarse),
+      raster: await one(files.raster),
+      waterFar: await one(files.waterFar),
+      far: await one(files.far),
+      heights: await one(files.heights),
+    }))();
+    openPacks.set(dir, open);
   }
-  for (const a of [coarse, raster, waterFar, far]) a?.close();
-  return out;
+  return open;
 }
 
-/** Threads painting packs at once (each holds a pack's tiles of a few z14 squares at a time, some
- * 300 MB at most). */
-const PAINT_THREADS = 8;
+/** A pack's z12 tile (`x`, `y`) as the pack has it, and its four quarters' (the z13 tiles') corner
+ * heights from the pack's terrain-heights tiles and pictures of the ground (src/tiled/coarse-ground.ts
+ * `paintGround`) from its ground-raster, water-far and far tiles (where it has the ground-raster
+ * layer): on a worker thread of the join's (`joinCoarse`). */
+async function paintTile(
+  dir: string,
+  files: PaintFiles,
+  grid: PackFile['grid'],
+  x: number,
+  y: number,
+) {
+  const roofs = { up: 0.12, flat: 0.97, flatColour: ROOF_SEEN.flat, pitched: ROOF_SEEN.pitched };
+  const water = linearOf(WATER_SEEN);
+  const { coarse, raster, waterFar, far, heights } = await packArchives(dir, files);
+  const gz = (await coarse!.archive.tile(12, x, y))!;
+  const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
+  const z13: ReturnType<typeof encodeCoarse>[] = [];
+  const pictures: { i: number; j: number; ground: Uint8Array }[] = [];
+  const z14 = sizeAt(grid, 14);
+  for (let j = 0; j < 2; j++)
+    for (let i = 0; i < 2; i++) {
+      const size = tile.size / 2;
+      const corner = { x: tile.corner.x + i * size, z: tile.corner.z + j * size };
+      const rasters: GroundClasses[] = [],
+        surfaces: GroundTriangles[] = [],
+        roads: GroundTriangles[] = [],
+        roofTops: GroundTriangles[] = [];
+      const blocks: ((HeightsExtra & { h: Int16Array }) | null)[] = [];
+      for (let dj = 0; dj < 2; dj++)
+        for (let di = 0; di < 2; di++) {
+          const tx = 4 * x + 2 * i + di,
+            ty = 4 * y + 2 * j + dj;
+          const t = await heights?.archive.tile(14, tx, ty);
+          const ht = t && decodeLayerTile(new Uint8Array(gunzipSync(t)));
+          blocks.push(
+            ht
+              ? { ...(ht.extra as HeightsExtra), h: ht.instances.heights!.h!.array as Int16Array }
+              : null,
+          );
+          if (!raster) continue;
+          const r = await raster.archive.tile(14, tx, ty);
+          if (r) {
+            const t = decodeLayerTile(new Uint8Array(gunzipSync(r)));
+            const extra = t.extra as RasterExtra;
+            rasters.push({
+              origin: t.origin,
+              sizeM: z14,
+              n: extra.n,
+              classes: t.instances.classes!.c!.array,
+              table: extra.table,
+              stride: CLASS_STRIDE,
+            });
+          }
+          const w = await waterFar?.archive.tile(14, tx, ty);
+          if (w) {
+            const t = decodeLayerTile(new Uint8Array(gunzipSync(w)));
+            const m = t.meshes.surface;
+            if (m)
+              surfaces.push({
+                origin: t.origin,
+                positions: m.attributes.position!.array,
+                index: m.index,
+                colours: water,
+                water: true,
+              });
+          }
+          const f = await far?.archive.tile(14, tx, ty);
+          if (f) {
+            const t = decodeTile3d(new Uint8Array(gunzipSync(f)));
+            const origin = t.meta.origin;
+            const r = t.meshes.farRoads;
+            if (r)
+              roads.push({
+                origin,
+                positions: r.attributes.position!.array,
+                index: r.index,
+                colours: Float32Array.from(
+                  r.attributes.color!.array,
+                  (v, k) => (v / 255) * ROAD_GAIN[k % 3]!,
+                ),
+              });
+            const b = t.meshes.farBuildings;
+            if (b)
+              roofTops.push({
+                origin,
+                positions: b.attributes.position!.array,
+                index: b.index,
+                colours: [0, 0, 0],
+                roofs,
+              });
+          }
+        }
+      // The corners' heights from the terrain tile whose square holds them (the quarter's two by
+      // two), as the unit's build sampled its terrain; none where the pack lacks one of them.
+      let h: Float32Array | null = null;
+      if (blocks.every((b) => b)) {
+        h = new Float32Array((CELLS + 1) ** 2);
+        const step = size / CELLS;
+        for (let r = 0; r <= CELLS; r++)
+          for (let c = 0; c <= CELLS; c++) {
+            const block = blocks[2 * Math.min(1, (2 * r) >> 6) + Math.min(1, (2 * c) >> 6)]!;
+            h[r * (CELLS + 1) + c] = blockHeightAt(block, corner.x + c * step, corner.z + r * step);
+          }
+      }
+      // A quarter without ground (past the region) is no tile.
+      let any = false;
+      for (let r = 0; r < CELLS / 2 && !any; r++)
+        for (let c = 0; c < CELLS / 2 && !any; c++)
+          any = !!tile.colours[4 * (((j * CELLS) / 2 + r) * CELLS + (i * CELLS) / 2 + c) + 3];
+      if (!any) continue;
+      const cells = splitCoarse(tile, i, j, null, null).colours;
+      const ground = raster
+        ? paintGround(corner, size, cells, rasters, [surfaces, roads, roofTops])
+        : null;
+      if (ground) pictures.push({ i, j, ground });
+      z13.push(encodeCoarse(splitCoarse(tile, i, j, h, ground)));
+    }
+  const z12: CoarseTile = {
+    ...thinCoarse(tile),
+    ...(pictures.length && { ground: shrinkGround(pictures, tile.colours, 2) }),
+  };
+  return { z12, z13 };
+}
 
-/** The join's coarse levels: each L3 (z10) tile from the packs' L2 (z12) tiles under it, each L4
- * (z8) tile from its L3 tiles (coarse.ts `mergeCoarse`), in one archive in the release. Each L2
- * tile is given its picture of the ground (`paintPack`, a pack a worker thread, `PAINT_THREADS`
- * at once) where its pack has the ground-raster layer, and is then in the join's archive too (the
- * page reads it there), its picture taken down for L3 and L4. */
+/** A coarse tile as the join's archive holds it, with its counts for the archive's metadata. */
+function encodeCoarse(t: CoarseTile) {
+  const encoded = encodeLayerTile(
+    COARSE_LAYER,
+    `${t.z}/${t.x}/${t.y}`,
+    t.corner,
+    coarseContent(t),
+  )!;
+  return {
+    z: t.z,
+    x: t.x,
+    y: t.y,
+    data: gzip(encoded.bytes),
+    buildings: t.buildings.turn.length,
+    roads: t.roads.cls.length,
+  };
+}
+
+/** Threads painting at once (each holds a z13 tile's four z14 squares of a pack at a time). */
+const PAINT_THREADS = Math.max(1, Math.min(32, availableParallelism() - 4));
+
+/**
+ * The join's coarse levels, z8 to z13, in one archive in the release (src/tiled/coarse.ts): each
+ * pack's z12 tile split into its z13 quarters (`splitCoarse`), each painted (`paintTile`: a queue
+ * of the packs' z12 tiles, `PAINT_THREADS` worker threads taking the next as each finishes), the
+ * z12 tile's picture taken down from theirs and its buildings thinned (`thinCoarse`); then z11
+ * from z12 two by two, z10 from z12 four by four, z9 from z10 two by two, z8 from z10 four by four
+ * (`mergeCoarse`). Every level's geometric error goes into the release (`levels`).
+ */
 async function joinCoarse(root: string, packs: { path: string }[], files: PackFile[]) {
   const grid = files[0]!.grid;
   const t0 = performance.now();
-  const jobs = files.flatMap((file, k) => {
+  const jobs: { dir: string; files: PaintFiles; x: number; y: number }[] = [];
+  for (const [k, file] of files.entries()) {
     const name = (layer: string) => file.archives[layer]?.file;
     const coarse = name(COARSE_LAYER);
-    return coarse
-      ? [
-          {
-            dir: `${root}/${packs[k]!.path}`,
-            files: {
-              coarse,
-              raster: name(GROUND_RASTER),
-              waterFar: name('water-far'),
-              far: name('far'),
-            },
-          },
-        ]
-      : [];
-  });
-  const results: Awaited<ReturnType<typeof paintPack>>[] = new Array(jobs.length);
-  let next = 0;
-  const thread = async () => {
-    while (next < jobs.length) {
-      const k = next++;
-      results[k] = await new Promise((resolve, reject) => {
-        const worker = new Worker(new URL(import.meta.url), {
-          workerData: { kind: 'coarse-paint', job: jobs[k], grid },
-        });
-        worker.once('message', resolve);
-        worker.once('error', reject);
+    if (!coarse) continue;
+    const dir = `${root}/${packs[k]!.path}`;
+    const archive = await openRanged(`${dir}/${coarse}`);
+    for (const key of Object.keys((archive.archive.metadata as { tiles: object }).tiles)) {
+      const [x, y] = key.split('-').map(Number) as [number, number];
+      jobs.push({
+        dir,
+        files: {
+          coarse,
+          raster: name(GROUND_RASTER),
+          waterFar: name('water-far'),
+          far: name('far'),
+          heights: name(TERRAIN_HEIGHTS),
+        },
+        x,
+        y,
       });
     }
-  };
-  await Promise.all(Array.from({ length: Math.min(PAINT_THREADS, jobs.length) }, thread));
-  const l2: CoarseTile[] = [];
-  let painted = 0;
-  for (const list of results)
-    for (const { tile: gz, ground } of list) {
-      const tile = coarseTile(decodeLayerTile(new Uint8Array(gunzipSync(gz))));
-      if (ground) {
-        tile.ground = ground;
-        painted++;
+    archive.close();
+  }
+  if (!jobs.length) return null;
+  const results: Awaited<ReturnType<typeof paintTile>>[] = new Array(jobs.length);
+  let next = 0;
+  const threads = Math.min(PAINT_THREADS, jobs.length);
+  await Promise.all(
+    Array.from({ length: threads }, async () => {
+      const worker = new Worker(new URL(import.meta.url), {
+        workerData: { kind: 'coarse-paint', grid },
+      });
+      try {
+        while (next < jobs.length) {
+          const k = next++;
+          results[k] = await new Promise((resolve, reject) => {
+            worker.once('message', resolve);
+            worker.once('error', reject);
+            worker.postMessage(jobs[k]);
+          });
+          worker.removeAllListeners('error');
+        }
+      } finally {
+        await worker.terminate();
       }
-      l2.push(tile);
-    }
-  if (!l2.length) return null;
-  console.info(
-    `coarse: ${painted} L2 grounds painted in ${((performance.now() - t0) / 1000).toFixed(1)} s`,
+    }),
   );
+  const painted = performance.now();
+  const levels: Record<number, CoarseTile[]> = { 12: results.map((r) => r.z12) };
   const level = (children: CoarseTile[], z: number) => {
+    const shift = children[0]!.z - z;
     const groups = new Map<string, CoarseTile[]>();
     for (const c of children) {
-      const key = `${c.x >> 2}/${c.y >> 2}`;
+      const key = `${c.x >> shift}/${c.y >> shift}`;
       let list = groups.get(key);
       if (!list) groups.set(key, (list = []));
       list.push(c);
@@ -293,33 +388,37 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
     }
     return out;
   };
-  const l3 = level(l2, 10);
-  const l4 = level(l3, 8);
+  levels[11] = level(levels[12]!, 11);
+  levels[10] = level(levels[12]!, 10);
+  levels[9] = level(levels[10], 9);
+  levels[8] = level(levels[10], 8);
   const tiles: ArchiveTile[] = [];
   const entries: Record<string, { bytes: number; buildings: number; roads: number }> = {};
-  for (const t of [...l2.filter((t) => t.ground), ...l3, ...l4]) {
-    const encoded = encodeLayerTile(
-      COARSE_LAYER,
-      `${t.z}/${t.x}/${t.y}`,
-      t.corner,
-      coarseContent(t),
-    )!;
-    const data = gzip(encoded.bytes);
-    tiles.push({ z: t.z, x: t.x, y: t.y, data });
+  const counts: Record<number, { tiles: number; buildings: number; bytes: number }> = {};
+  for (const t of [
+    ...[8, 9, 10, 11, 12].flatMap((z) => levels[z]!.map(encodeCoarse)),
+    ...results.flatMap((r) => r.z13),
+  ]) {
+    tiles.push({ z: t.z, x: t.x, y: t.y, data: t.data });
     entries[`${t.z}/${t.x}/${t.y}`] = {
-      bytes: data.length,
-      buildings: t.buildings.turn.length,
-      roads: t.roads.cls.length,
+      bytes: t.data.length,
+      buildings: t.buildings,
+      roads: t.roads,
     };
+    const c = (counts[t.z] ??= { tiles: 0, buildings: 0, bytes: 0 });
+    c.tiles++;
+    c.buildings += t.buildings;
+    c.bytes += t.data.length;
   }
   const square = (t: CoarseTile) => tileSquare(grid, t.z, t.x, t.y);
+  const l8 = levels[8];
   const sw = localToLonLat(files[0]!.frame, {
-      x: Math.min(...l4.map((t) => square(t).minX)),
-      y: Math.max(...l4.map((t) => square(t).maxY)),
+      x: Math.min(...l8.map((t) => square(t).minX)),
+      y: Math.max(...l8.map((t) => square(t).maxY)),
     }),
     ne = localToLonLat(files[0]!.frame, {
-      x: Math.max(...l4.map((t) => square(t).maxX)),
-      y: Math.min(...l4.map((t) => square(t).minY)),
+      x: Math.max(...l8.map((t) => square(t).maxX)),
+      y: Math.min(...l8.map((t) => square(t).minY)),
     });
   const bytes = writeArchive(tiles, { layer: COARSE_LAYER, tiles: entries }, gzip, [
     sw.lon,
@@ -332,9 +431,18 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   mkdirSync(`${root}/join`, { recursive: true });
   if (!existsSync(`${root}/${path}`)) writeFileSync(`${root}/${path}`, bytes);
   console.info(
-    `coarse: ${l2.length} L2 tiles in the packs (${painted} in the join), ${l3.length} L3 and ${l4.length} L4 made, ${(bytes.length / 1e6).toFixed(2)} MB`,
+    `coarse: ${jobs.length} z12 tiles painted as their z13 quarters in ${((painted - t0) / 1000).toFixed(1)} s on ${threads} threads, the levels made in ${((performance.now() - painted) / 1000).toFixed(1)} s, ${(bytes.length / 1e6).toFixed(2)} MB`,
   );
-  return { path, sha256: hash, tiles: tiles.length };
+  for (const z of [8, 9, 10, 11, 12, 13])
+    console.info(
+      `coarse z${z}: ${counts[z]!.tiles} tiles, ${counts[z]!.buildings} buildings, ${(counts[z]!.bytes / 1e6).toFixed(2)} MB`,
+    );
+  return {
+    path,
+    sha256: hash,
+    tiles: tiles.length,
+    levels: coarseLevels(grid),
+  };
 }
 
 /** The join's place names (src/tiled/place-names.ts): the settlement, summit and station nodes of
@@ -755,9 +863,13 @@ async function main() {
 }
 
 if (!isMainThread && (workerData as { kind?: string } | null)?.kind === 'coarse-paint') {
-  const { job, grid } = workerData as {
-    job: { dir: string; files: Parameters<typeof paintPack>[1] };
-    grid: PackFile['grid'];
-  };
-  parentPort!.postMessage(await paintPack(job.dir, job.files, grid));
+  const { grid } = workerData as { grid: PackFile['grid'] };
+  parentPort!.on('message', (job: { dir: string; files: PaintFiles; x: number; y: number }) => {
+    void paintTile(job.dir, job.files, grid, job.x, job.y).then((out) =>
+      parentPort!.postMessage(out, [
+        ...out.z13.map((t) => t.data.buffer as ArrayBuffer),
+        ...(out.z12.ground ? [out.z12.ground.buffer as ArrayBuffer] : []),
+      ]),
+    );
+  });
 } else if (process.argv[1]?.replaceAll('\\', '/').endsWith('bench/tiles-pack.ts')) await main();
