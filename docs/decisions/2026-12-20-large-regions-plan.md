@@ -1656,6 +1656,7 @@ its traffic hard-linked, the new join and release).
   first, so not seen).
 - `npm run check` stops at `tests/sim/T523-anticipation` (2 tests: brake anticipation is off by
   default since e7c08181, which the test does not know); `test:city` fails T450-identity's
-  luebeck-region, `test:e2e:light` six 2D editing specs (airport demo B, gate 2 batch, gate 3
-  paint, two roundabout specs), the same on a second run: none touches what this branch changes
-  (sim, editor, network and UI are untouched).
+  luebeck-region (this tree has no `fixtures/projects/luebeck-region.cityflows.json`),
+  `test:e2e:light` six 2D editing specs (airport demo B, gate 2 batch, gate 3 paint, two
+  roundabout specs), the same on a second run: none touches what this branch changes (sim,
+  editor, network and UI are untouched).
