@@ -167,8 +167,14 @@ const BUDGET_BYTES = 150e6;
 const WANT_BYTES = { near: 300e6, ground: 300e6, far: 160e6 };
 /** Near layers drawn only in the inner part of the near tier: where the far tier's error on screen
  * is over this share of the threshold (lod.ts; the near tier is where it is over 1). The walks and
- * parking (`ground-near`, a few metres wide) only at twice it. */
-const NEAR_LAYER_SHARE: Readonly<Record<string, number>> = { 'ground-near': 2 };
+ * parking (`ground-near`, a few metres wide) only at twice it; the trees at one and a half. */
+const NEAR_LAYER_SHARE: Readonly<Record<string, number>> = {
+  'ground-near': 2,
+  // The trees one by one in the inner part; beyond, the far tier's tree clumps (layers/clumps,
+  // which give way wherever the near trees are drawn).
+  vegetation: 1.5,
+  'vegetation-lite': 1.5,
+};
 /** Ground-grid layers too fine for the whole far tier (the railway's track, some 5 MB a tile
  * decoded, under a pixel wide past a few kilometres): only where the far tier's error on screen is
  * over this share of the threshold (lod.ts), about twice as far as the near tier reaches. */
