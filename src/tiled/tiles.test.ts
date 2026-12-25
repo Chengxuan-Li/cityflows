@@ -72,6 +72,31 @@ test('past its cap the loader drops the least recently used tile, never a wanted
   expect(loader.stats().bytes).toBe(40);
 });
 
+test('past its byte cap the loader keeps the tiles a view turned from, up to keepBytes', async () => {
+  const { load, finish } = fakeLoads();
+  const evicted: string[] = [];
+  const loader = createLoader({
+    cap: Infinity,
+    capBytes: 20,
+    keepBytes: 20,
+    maxInFlight: 4,
+    load,
+    onEvict: (k) => evicted.push(k),
+  });
+  // The wanted tiles alone are over the cap: all kept.
+  loader.want(['a', 'b', 'c']);
+  for (const k of ['a', 'b', 'c']) await finish(k);
+  // Turned to `d`: of the three it turned from, the least recent goes, two stay.
+  loader.want(['d']);
+  await finish('d');
+  expect(evicted).toEqual(['a']);
+  // Turned back: those two are there, not asked for again.
+  const asked = loader.stats().requested;
+  loader.want(['b', 'c', 'd']);
+  expect(loader.stats().requested).toBe(asked);
+  expect(loader.has('b') && loader.has('c')).toBe(true);
+});
+
 test('the fetch queue starts the best waiting request as a place frees, and drops the unwanted', async () => {
   const queue = createFetchQueue(2);
   const started: string[] = [];

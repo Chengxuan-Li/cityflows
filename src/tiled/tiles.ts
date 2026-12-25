@@ -132,7 +132,9 @@ export interface Loaded<T> {
  * of those not loaded nor in flight while fewer than `maxInFlight` are, and as each finishes the
  * next. Loaded values are kept, most recently used last; past `cap` values, or past `capBytes`
  * bytes (their `bytes` summed; phase C2's 3D tiles), the least recently used one that is not
- * wanted goes. A failed load is kept out of the cache and reported (`failed`), and asked for again
+ * wanted goes, but never while those not wanted come to `keepBytes` or less: a view whose wanted
+ * tiles alone are past `capBytes` (a camera turning in one place) keeps that many of those it
+ * turned from, which it would otherwise drop at once and fetch and build again on turning back. A failed load is kept out of the cache and reported (`failed`), and asked for again
  * while still wanted after a pause that doubles with each failure (`RETRY_MS`): a host's passing
  * failure (a rate limit, a dropped connection) must not leave a tile out for the page's life.
  */
@@ -140,6 +142,7 @@ export const RETRY_MS = { first: 4000, most: 120000 };
 export function createLoader<T>(options: {
   cap: number;
   capBytes?: number;
+  keepBytes?: number;
   maxInFlight: number;
   load: (key: string) => Promise<Loaded<T>>;
   onLoad?: (key: string, value: T) => void;
@@ -148,6 +151,7 @@ export function createLoader<T>(options: {
 }) {
   const { cap, maxInFlight, load } = options;
   const capBytes = options.capBytes ?? Infinity;
+  const keepBytes = options.keepBytes ?? 0;
   const cache = new Map<string, Loaded<T>>();
   const inFlight = new Set<string>();
   /** Each failed key: its failures and when it may be asked for again (ms, performance.now). */
@@ -165,14 +169,17 @@ export function createLoader<T>(options: {
   let bytes = 0;
   const order: string[] = [];
 
-  const over = () => cache.size > cap || bytes > capBytes;
   function evict() {
+    let unwanted = 0;
+    for (const [key, value] of cache) if (!wantedSet.has(key)) unwanted += value.bytes;
+    const over = () => cache.size > cap || (bytes > capBytes && unwanted > keepBytes);
     if (!over()) return;
     for (const key of [...cache.keys()]) {
       if (!over()) break;
       if (wantedSet.has(key)) continue;
       const gone = cache.get(key)!;
       bytes -= gone.bytes;
+      unwanted -= gone.bytes;
       cache.delete(key);
       options.onEvict?.(key, gone.value);
     }

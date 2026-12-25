@@ -158,6 +158,13 @@ const nearRadius = (distance: number) =>
   Math.max(NEAR_RADIUS_LEAST_M, NEAR_RADIUS_M - Math.max(0, distance - NEAR_RADIUS_FULL_M) * 0.4);
 const FAR_REACH_M = 12_000;
 const BUDGET_BYTES = 150e6;
+/** The tiles no longer wanted kept past `BUDGET_BYTES`, bytes as the GPU holds them (hidden, not
+ * drawn): a camera turning round one place turns back to them without fetching and building them
+ * again (tiles.ts `createLoader`). With the wanted tiles alone over the budget (central Frankfurt's
+ * some 300 MB), every tile turned out of view was dropped at once: turning ±40° there for a
+ * minute fetched again 3.5 times what the view had loaded, and hid most of the near tier at each
+ * turn's end. */
+const KEEP_BYTES = 300e6;
 /** Large regions: what each class of tiles may want at once, by the bytes their manifests give
  * (about what they decode to), nearest the target first: the near tiles and near layers, the
  * ground-grid layers, the far tiles and far layers. Lübeck's poses want under these (its old town
@@ -1059,6 +1066,7 @@ export function createView3d(
   const loader = createLoader<Tile3d>({
     cap: Infinity,
     capBytes: BUDGET_BYTES,
+    keepBytes: KEEP_BYTES,
     maxInFlight: IN_FLIGHT,
     load: async (key) => {
       if (key.startsWith('L:')) {
