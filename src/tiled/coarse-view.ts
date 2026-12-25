@@ -564,8 +564,10 @@ export function createCoarseView(options: {
           const d = distanceTo(camera, { minX: s.minX, minZ: s.minY, maxX: s.maxX, maxZ: s.maxY });
           if (z === forced && d <= reachM && visible(s)) want.push([key, d, 'whole']);
         }
-      /** Shows tile (z, x, y) or gives way to its finer tiles. */
-      const visit = (z: number, x: number, y: number) => {
+      /** Shows tile (z, x, y) or gives way to its finer tiles. A `ghost` visit (under a tile that
+       * shows while its finer tiles come) shows nothing but asks for the detailed levels where
+       * they will be wanted, so those load with the coarse levels between, not after them. */
+      const visit = (z: number, x: number, y: number, ghost = false) => {
         const key = keyOf(z, x, y);
         const s = tileSquare(grid, z, x, y);
         const square = { minX: s.minX, minZ: s.minY, maxX: s.maxX, maxZ: s.maxY };
@@ -576,6 +578,7 @@ export function createCoarseView(options: {
         if (split && z === finest) {
           nextRefined.add(key);
           reach = Math.max(reach, d + sizeAt(grid, z));
+          if (ghost) return;
           if (detailReady(s)) {
             nextShown.add(key);
             want.push([key, d, 'fill']);
@@ -592,6 +595,10 @@ export function createCoarseView(options: {
                 cy = n * y + j;
               if (known.has(keyOf(zc, cx, cy))) children.push([zc, cx, cy]);
             }
+        }
+        if (ghost) {
+          for (const [cz, cx, cy] of children) visit(cz, cx, cy, true);
+          return;
         }
         if (!children.length) {
           want.push([key, d, 'whole']);
@@ -610,6 +617,7 @@ export function createCoarseView(options: {
             keyOf(cz, cx, cy),
             distanceTo(camera, { minX: s2.minX, minZ: s2.minY, maxX: s2.maxX, maxZ: s2.maxY }),
           ]);
+          visit(cz, cx, cy, true);
         }
       };
       if (forced === null)
