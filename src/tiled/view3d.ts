@@ -1427,23 +1427,19 @@ export function createView3d(
     ] as const)
       list.splice(0, list.length, ...list.filter(([k, seen]) => close(k, seen, ring)));
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
-    // The ground itself first (the others' archives open later: they would push it out), then the
-    // built density, which colours it (a few kB a tile), then the rest. And each ground tile kept
-    // keeps its water, past the budget: the ground has a hole where the water lies, which shows the
-    // plain until the water's tile is in (the Main at Frankfurt and the Rhine at Eltville from 0.2
-    // px a metre, beige); some 1 MB a tile.
+    // The ground itself first (the others' archives open later: they would push it out). And each
+    // ground tile kept keeps its built density, which colours it (a few kB a tile: without it the
+    // model city's lawns spread over the built-up land), and its water, past the budget: the
+    // ground has a hole where the water lies, which shows the plain until the water's tile is in
+    // (the Main at Frankfurt and the Rhine at Eltville from 0.2 px a metre, beige; some 1 MB a tile).
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
-      (k) =>
-        k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`)
-          ? 0
-          : k.startsWith('L:built-density:')
-            ? 1
-            : 2,
+      (k) => (k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`) ? 0 : 1),
     );
     for (const [k] of layerGround) {
-      const square = k.startsWith('L:water-far:') && k.slice('L:water-far:'.length);
+      const layer = ['L:water-far:', 'L:built-density:'].find((p) => k.startsWith(p));
+      const square = layer && k.slice(layer.length);
       if (
         square &&
         (keptGround.has(`L:ground:${square}`) || keptGround.has(`L:${GROUND_RASTER}:${square}`))
