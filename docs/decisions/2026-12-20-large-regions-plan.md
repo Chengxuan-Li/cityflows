@@ -1880,6 +1880,26 @@ tile) only over half of it.
 **Cars.** A car under half a pixel long is not placed: zoomed out, placing every loaded car on the
 terrain took some 40 ms of a 60 ms frame (0.015 px/m over Frankfurt: frames from 78 to 12 ms).
 
+**The levels between** (with `claude/a2-coarse-levels` and `claude/a2-far-clumps`, merged here):
+from the finest down, the near tier (z15 blocks: everything, trees one by one only in its inner
+part, where the far tier's error is over 1.5 times the threshold); the far tier (z14: plain
+buildings with the near roofs' colours, the trees as clumps, the raster ground); the coarse
+pictures z13 (12.3 m texels, boxes for the buildings that stay 1 px or more) and z12, z11, z10,
+z9, z8, each twice the last. Six levels between the region's map and the street, each a factor
+two in error from the next except the far tier against z13: the map's flat woods and roofs
+against the far tier's buildings, roof colours and clumps are the largest step, so the finest
+coarse level's error counts twice there (`DETAIL_GAP`) and the far tier reaches twice as far.
+
+**Ghosts.** With six coarse zooms a chain of six coarse loads came before the first detailed tile
+was asked for (the near tier reached 1.9 km at 20 px/m instead of 4). Under a coarse tile that
+shows while its finer tiles come, the quad tree goes on without showing anything (ghost visits),
+asking for the detailed levels where they will be wanted, so they load with the coarse levels.
+
+**The request loop.** The fetch queue drops a request whose priority reads as no longer wanted;
+the loader asked for the key again at once, and a key still in its list looped in promise
+callbacks that never let the page run (a release with the coarse levels at every zoom froze its
+page within seconds). A dropped key now waits for the next `want`.
+
 ## The far tier: tree clumps and roof colours (2026-12-25, `claude/a2-far-clumps`)
 
 The far tier (z14, out to the horizon) looked much poorer than the near tier (z15 blocks within

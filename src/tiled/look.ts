@@ -38,6 +38,9 @@ import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
 import type { StyleRole, TiledLook } from './layers/types';
 
+/** The longest a tile waits for its programs to compile in the background before it joins, ms. */
+const PREPARE_MS = 4000;
+
 /**
  * Tiled region, phase D: the tiled 3D view's look, as the app's 3D view (render3d/scene.ts) draws
  * a clear day in the Model style (`firstVisual`: the style a new viewer starts in, with its look
@@ -252,7 +255,15 @@ export function createLook(
      * the first frame that draws them does not wait on them). Tag them first. */
     prepare(objects: readonly Object3D[]): Promise<unknown> {
       if (!objects.length) return Promise.resolve();
-      return Promise.all(objects.map((o) => styles.prepare(o, scene, styles.selected, parts)));
+      // At most `PREPARE_MS`: a background compile whose program was deleted meanwhile (a tile
+      // evicted as its programs compiled) never resolves, and the tiles waiting on it never
+      // joined: after a long zoom out and in over Frankfurt the near tier stayed out, the sky
+      // white through it ("glGetProgramiv: Program object expected"). Past it the tile joins and
+      // three compiles what it still lacks as it draws.
+      return Promise.race([
+        Promise.all(objects.map((o) => styles.prepare(o, scene, styles.selected, parts))),
+        new Promise((resolve) => setTimeout(resolve, PREPARE_MS)),
+      ]);
     },
     /** Whether the base ground (the plain to the horizon) is drawn: a flat place's ground, which
      * a place with terrain does not have (scene.ts draws only its terrain's ground). */

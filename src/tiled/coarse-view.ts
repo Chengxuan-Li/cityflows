@@ -40,6 +40,12 @@ import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } fr
  */
 
 const BUDGET_BYTES = 120e6;
+/** The finest coarse level's error against the detailed levels counts this many times its
+ * picture's texel: it is a map (flat woods, flat roofs' colours, boxes for the tall buildings
+ * only) where the far tier has the buildings, their roofs' colours and the trees' clumps, the
+ * largest step between two levels; so the far tier shows twice as far before it gives way (at
+ * 0.12 px/m over Frankfurt, which the map showed alone). */
+const DETAIL_GAP = 2;
 const IN_FLIGHT = 8;
 const ROAD_LIFT_M = 0.4;
 /** A coarse tile's ground in pieces a side, one a z14 square, for where it fills the detailed
@@ -549,7 +555,8 @@ export function createCoarseView(options: {
       finest = zooms[zooms.length - 1]!;
       const nextZoom = (z: number) => zooms.find((zz) => zz > z);
       const errors = source?.coarseErrors?.() ?? {};
-      const errorAt = (z: number) => errors[z] ?? LEVEL_ERROR_M[z] ?? 25 * 2 ** (12 - z);
+      const errorAt = (z: number) =>
+        (errors[z] ?? LEVEL_ERROR_M[z] ?? 25 * 2 ** (12 - z)) * (z === finest ? DETAIL_GAP : 1);
       const want: [string, number, 'whole' | 'fill'][] = [];
       /** Tiles fetched for a refinement to come, not shown yet. */
       const ahead: [string, number][] = [];
