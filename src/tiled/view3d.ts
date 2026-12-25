@@ -242,7 +242,23 @@ const CAR_BANDS = bandColours(0.3);
 const PUPPET_BANDS = bandColours(0);
 
 export interface View3dStats {
-  near: { shown: number; kept: number; wanted: number; gzMB: number };
+  near: {
+    shown: number;
+    kept: number;
+    wanted: number;
+    gzMB: number;
+    /** The wanted near tiles by state: not yet loaded, loaded but not in the scene (its programs
+     * compiling, or waiting for its frame's upload), in the scene but held back (its square's
+     * coarse level still shows), shown (`quick`: with the stand-in buildings); and those within
+     * 700 m of the camera, and of those the ones not shown. */
+    states: Record<
+      'loading' | 'building' | 'gated' | 'shown' | 'quick' | 'close' | 'closeMissing',
+      number
+    >;
+    /** The near tiles' waits from wanted to shown, ms, for those within 700 m of the camera and
+     * the others (`fetchMedian`: until their bytes arrived). */
+    waits: Record<'close' | 'far', { n: number; median: number; p95: number; fetchMedian: number }>;
+  };
   far: { shown: number; kept: number; wanted: number; gzMB: number };
   requested: number;
   inFlight: number;
@@ -1061,6 +1077,10 @@ export function createView3d(
   const inScene = new Map<string, Tile3d>();
   /** The near tiles shown: in the scene and wanted. */
   const shown = new Set<string>();
+  /** Each wanted near tile's first frame wanted (ms), and each near tile's wait from then until
+   * shown: [ms, its distance from the camera (m), ms until its bytes arrived]. */
+  const nearWantedAt = new Map<string, number>();
+  const nearWaits: [number, number, number][] = [];
   let maskDirty = true;
 
   const loader = createLoader<Tile3d>({
@@ -1597,6 +1617,9 @@ export function createView3d(
     farKeys.splice(0, farKeys.length, ...farKeys.filter(keep));
     wantedNear = new Set(near.map((k) => k.slice(2)));
     wantedFar = new Set(farKeys);
+    const now = performance.now();
+    for (const k of near) if (!nearWantedAt.has(k)) nearWantedAt.set(k, now);
+    for (const k of nearWantedAt.keys()) if (!wantedNear.has(k.slice(2))) nearWantedAt.delete(k);
     for (const list of [layerNear, layerGround, layerFar])
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
@@ -1698,8 +1721,15 @@ export function createView3d(
       const on = wantedNear.has(name) && detailShownIn(nearSquareOf.get(key));
       for (const mesh of tile.meshes) show(mesh, on);
       if (on !== shown.has(name)) {
-        if (on) shown.add(name);
-        else shown.delete(name);
+        if (on) {
+          shown.add(name);
+          const at = nearWantedAt.get(key);
+          const sq = nearSquareOf.get(key);
+          if (at !== undefined && sq && nearWaits.length < 4000) {
+            const now = performance.now();
+            nearWaits.push([now - at, distanceTo(lodCamera(), sq), Math.max(0, tile.arrived - at)]);
+          }
+        } else shown.delete(name);
         maskDirty = true;
       }
     }
@@ -2100,6 +2130,51 @@ export function createView3d(
           kept: kinds.near.kept,
           wanted: wantedNear.size,
           gzMB: round(kinds.near.gz / 1e6, 2),
+          // The wanted near tiles by state, and those within 700 m of the camera not shown.
+          states: (() => {
+            const st = {
+              loading: 0,
+              building: 0,
+              gated: 0,
+              shown: 0,
+              quick: 0,
+              close: 0,
+              closeMissing: 0,
+            };
+            const cam = lodCamera();
+            for (const name of wantedNear) {
+              const key = `n:${name}`;
+              const sq = nearSquareOf.get(key);
+              const close = !!sq && distanceTo(cam, sq) < 700;
+              if (close) st.close++;
+              if (shown.has(name)) {
+                st.shown++;
+                if (inScene.get(key)?.meshes.some((m) => quickMeshes.has(m as Mesh))) st.quick++;
+                continue;
+              }
+              if (close) st.closeMissing++;
+              if (inScene.has(key)) st.gated++;
+              else if (loader.has(key)) st.building++;
+              else st.loading++;
+            }
+            return st;
+          })(),
+          waits: (() => {
+            const of = (rows: [number, number, number][]) => {
+              const a = quantiles(rows.map((r) => r[0]));
+              const f = quantiles(rows.map((r) => r[2]));
+              return {
+                n: rows.length,
+                median: round(a.median),
+                p95: round(a.p95),
+                fetchMedian: round(f.median),
+              };
+            };
+            return {
+              close: of(nearWaits.filter((r) => r[1] < 700)),
+              far: of(nearWaits.filter((r) => r[1] >= 700)),
+            };
+          })(),
         },
         far: {
           shown: kinds.far.shown,
