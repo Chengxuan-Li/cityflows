@@ -35,8 +35,12 @@ import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } fr
  * level's error is over the threshold on screen, once those tiles are in (they are fetched while
  * it shows, so a refinement leaves no hole); a tile of the finest coarse zoom so near gives way
  * to the detailed levels (the far, ground and near tiles; `refined`) once the view has them in
- * under it (`detailReady`), and until then shows whole while they come. Without coarse tiles (a
- * place's folder, an older release) nothing changes (`active` false).
+ * under it (`detailReady`), and until then shows whole while they come. Once it has given way it
+ * stays so while refined, though a detailed tile under it is wanted anew and not in yet (a far
+ * tile its near tiles no longer cover, a ground tile come into view, as the camera moves): its
+ * ground then fills where the detailed ground is not shown, and the tiles shown stay. Checked
+ * anew each frame, one such tile hid every near tile of its 3 km square, all loaded, till it came.
+ * Without coarse tiles (a place's folder, an older release) nothing changes (`active` false).
  */
 
 const BUDGET_BYTES = 120e6;
@@ -457,6 +461,12 @@ export function createCoarseView(options: {
    * those of them whose detailed levels are in (`detailShown`). */
   let refined = new Set<string>();
   let detailShown = new Set<string>();
+  /** The coarse tiles that have given way to their finer tiles: they stay so while split, though a
+   * finer tile come into view (a camera turning or moving) is not in yet; that one shows when it
+   * comes (a few kB, asked for before all else). Checked anew each frame, a 6 km tile took back
+   * the view whenever one of its 3 km tiles came into view at the screen's edge, and hid every
+   * detailed tile under it, all loaded, till that one came. */
+  let opened = new Set<string>();
   let detailReachM = 0;
   let finest = 12;
   const lod = new LodState();
@@ -565,6 +575,7 @@ export function createCoarseView(options: {
       const ahead: [string, number][] = [];
       const nextRefined = new Set<string>();
       const nextShown = new Set<string>();
+      const nextOpened = new Set<string>();
       let reach = 0;
       const ready = (key: string) => !!inScene.get(key)?.ready;
       if (forced !== null)
@@ -589,7 +600,7 @@ export function createCoarseView(options: {
           nextRefined.add(key);
           reach = Math.max(reach, d + sizeAt(grid, z));
           if (ghost) return;
-          if (detailReady(s)) {
+          if (detailShown.has(key) || detailReady(s)) {
             nextShown.add(key);
             want.push([key, d, 'fill']);
           } else want.push([key, d, 'whole']);
@@ -616,7 +627,8 @@ export function createCoarseView(options: {
         }
         // The finer tiles show once those in view are in; until then this one, and they come.
         const inView = children.filter(([cz, cx, cy]) => visible(tileSquare(grid, cz, cx, cy)));
-        if (inView.every(([cz, cx, cy]) => ready(keyOf(cz, cx, cy)))) {
+        if (opened.has(key) || inView.every(([cz, cx, cy]) => ready(keyOf(cz, cx, cy)))) {
+          nextOpened.add(key);
           for (const [cz, cx, cy] of children) visit(cz, cx, cy);
           return;
         }
@@ -638,6 +650,7 @@ export function createCoarseView(options: {
       lod.commit();
       refined = nextRefined;
       detailShown = nextShown;
+      opened = nextOpened;
       detailReachM = reach;
       want.sort((a, b) => a[1] - b[1]);
       ahead.sort((a, b) => a[1] - b[1]);

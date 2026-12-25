@@ -923,7 +923,12 @@ export function createView3d(
         if (wantedFar.has(`f:${k}`) && !isIn(`f:${k}`)) return false;
         for (const name of ['ground', GROUND_RASTER, 'water-far']) {
           const key = `L:${name}:${k}`;
-          if (wantedLayers.has(key) && !isIn(key)) return false;
+          if (!wantedLayers.has(key) || isIn(key)) continue;
+          // The raster ground stands in for the mesh ground till it comes (as `stage` shows it
+          // where that is not in): a square gave way only once its four mesh ground tiles were
+          // in, some 11 MB mostly off the screen, its near tiles loaded seconds before.
+          if (name === 'ground' && isIn(`L:${GROUND_RASTER}:${k}`)) continue;
+          return false;
         }
       }
     return true;
@@ -1624,9 +1629,15 @@ export function createView3d(
       list.splice(0, list.length, ...list.filter(([k]) => keep(k)));
     for (const list of [layerNear, layerGround, layerFar])
       for (const [key] of list) wantedLayers.add(key);
-    // One order for every request (release.ts `priorityOf`): nearest the target first, each
+    // One order for every request (release.ts `priorityOf`): nearest the camera first, each
     // class (the ground, the near tiles that make the city, the other near layers, the far and
-    // ground-grid ones) after the one before by a handicap, out of view later.
+    // ground-grid ones) after the one before by a handicap, out of view later. By the distance
+    // from the camera, as the levels choose (lod.ts), less its height over the ground (the same
+    // order; a square under the camera at 0, as the target's was): what is near and large on the
+    // screen first. From the target, the foreground (the bottom of the screen) ranked with what
+    // lay as far beyond the target (a strip under the horizon), and the near tiles closest to the
+    // camera waited behind the ground round the target.
+    const height = cam.y - cam.groundY;
     priorityOfKey.clear();
     const rank = (key: string, seen: boolean) => {
       let cls: number;
@@ -1639,7 +1650,7 @@ export function createView3d(
       const sq = squareOf(key);
       priorityOfKey.set(
         key,
-        priorityOf(cls, seen, sq ? distanceToSquare(sq, target.x, target.z) : 1e7),
+        priorityOf(cls, seen, sq ? Math.max(0, distanceTo(cam, sq) - height) : 1e7),
       );
     };
     for (const k of near) rank(k, inView(k));

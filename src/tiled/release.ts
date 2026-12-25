@@ -276,10 +276,11 @@ const CLASS_M = [0, 0, 500, 1500, 3000, -1e8];
 const OUT_OF_VIEW_M = 2000;
 
 /**
- * The order the page asks for things, lowest first (tiles.ts `createFetchQueue`): by distance from
- * the camera's target, metres, with its class's handicap and one for a tile out of view: the
- * ground under the camera first, then the city round it with the ground further out, the far
- * layers last. (The packs' files and archive directories go before, negative.)
+ * The order the page asks for things, lowest first (tiles.ts `createFetchQueue`): by distance,
+ * metres (the 3D view's: from the camera, less its height over the ground), with its class's
+ * handicap and one for a tile out of view: the ground under the camera first, then the city round
+ * it with the ground further out, the far layers last. (The packs' files and archive directories
+ * go before, negative.)
  */
 export function priorityOf(layerClass: number, inView: boolean, distanceM: number) {
   return CLASS_M[layerClass]! + (inView ? 0 : OUT_OF_VIEW_M) + distanceM;
