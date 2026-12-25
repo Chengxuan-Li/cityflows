@@ -39,6 +39,16 @@ describe('tiled region: place names', () => {
     expect(names[4]!.size).toBe(1);
     expect(names[5]!.size).toBe(0);
     expect(names[0]).toEqual({ name: 'Stadt', kind: 'city', pos: [2, -2], size: 700000 });
+    // "Hbf" is a main station too; a word with those letters in it is not.
+    const [hbf, not] = placeNamesOf(
+      [
+        node(1, 1, { railway: 'station', name: 'Stadt Hbf' }),
+        node(2, 2, { railway: 'station', name: 'Hbfeld' }),
+      ],
+      (lon, lat) => ({ x: lon, y: -lat }),
+      box,
+    );
+    expect([hbf!.size, not!.size]).toEqual([1, 0]);
   });
 
   it('labels each kind over its band, before every other label', () => {

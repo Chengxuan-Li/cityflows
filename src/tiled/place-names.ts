@@ -85,7 +85,7 @@ export function placeNamesOf(
     if (!kind || !(kind in PLACE_NAME_KINDS)) continue;
     const number = Number.parseFloat((peak ? node.tag.ele : node.tag.population) ?? '');
     const size = station
-      ? Number(/Hauptbahnhof|Hbf/.test(name))
+      ? Number(/Hauptbahnhof|\bHbf\b/.test(name))
       : Number.isFinite(number)
         ? number
         : 0;
