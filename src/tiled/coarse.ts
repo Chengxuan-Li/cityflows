@@ -1,3 +1,4 @@
+import { shrinkGround } from './coarse-ground';
 import type { LayerTile, LayerTileContent } from './layers/types';
 
 /**
@@ -11,7 +12,8 @@ import type { LayerTile, LayerTileContent } from './layers/types';
  * - the major roads as lines (points from the tile's corner, with their height) by class.
  * L2 tiles are built from the place (coarse-build.ts); an L3 tile from its four by four L2 tiles
  * and an L4 tile from its L3 tiles (`mergeCoarse`, the join's): the raster taken down four times,
- * the buildings and roads thinned to the level's.
+ * the buildings and roads thinned to the level's. The join adds a picture of the ground to each
+ * (coarse-ground.ts), finer than the cells, which the view draws where a tile has one.
  */
 
 export const COARSE_LAYER = 'coarse';
@@ -56,6 +58,9 @@ export interface CoarseTile {
   heights: Float32Array;
   /** CELLS² cells' RGBA, row by row. */
   colours: Uint8Array;
+  /** The join's picture of the ground (coarse-ground.ts): GROUND_TEX² RGBA (sRGB, and the water's
+   * share), row by row. */
+  ground?: Uint8Array;
   buildings: {
     /** x, z of the middle from the corner; long side, short side; turn of the long side (rad). */
     at: Float32Array;
@@ -84,6 +89,7 @@ export function coarseContent(tile: CoarseTile): LayerTileContent {
     instances: {
       heights: { h: { array: tile.heights, itemSize: 1 } },
       cells: { c: { array: tile.colours, itemSize: 4 } },
+      ...(tile.ground ? { ground: { t: { array: tile.ground, itemSize: 4 } } } : {}),
       ...(b.turn.length
         ? {
             buildings: {
@@ -116,6 +122,7 @@ export function coarseTile(tile: LayerTile): CoarseTile {
     corner: tile.origin,
     heights: set('heights', 'h') as Float32Array,
     colours: set('cells', 'c') as Uint8Array,
+    ...(set('ground', 't') && { ground: set('ground', 't') as Uint8Array }),
     buildings: {
       at: (set('buildings', 'at') ?? new Float32Array(0)) as Float32Array,
       sides: (set('buildings', 'sides') ?? new Float32Array(0)) as Float32Array,
@@ -246,6 +253,9 @@ export function mergeCoarse(
     for (let ch = 0; ch < 3; ch++) colours[4 * p + ch] = Math.round(sums[4 * p + ch]! / counts[p]!);
     colours[4 * p + 3] = 255;
   }
+  const pictures = children.flatMap((c) =>
+    c.ground ? [{ i: c.x - 4 * x, j: c.y - 4 * y, ground: c.ground }] : [],
+  );
   return {
     z,
     x,
@@ -254,6 +264,7 @@ export function mergeCoarse(
     size,
     heights,
     colours,
+    ...(pictures.length && { ground: shrinkGround(pictures, colours) }),
     buildings: {
       at: Float32Array.from(at),
       sides: Float32Array.from(sides),

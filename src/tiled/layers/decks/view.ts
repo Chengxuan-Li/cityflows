@@ -88,6 +88,11 @@ const roadHeights: LayerViewModule = {
 
 /** The texture is uploaded again at most this often while tiles come in, ms. */
 const UPLOAD_EVERY_MS = 300;
+/** Large regions: where the tiles come from more than one grid (a release's units each have their
+ * own), the texture is a window of this many texels a side round the camera's target, its cell
+ * the first grid's, filled from every grid's blocks, and laid again round the target once it moves
+ * out of the window's middle half. */
+const WINDOW = 2048;
 
 const builtDensity: LayerViewModule = {
   name: 'built-density',
@@ -98,13 +103,51 @@ const builtDensity: LayerViewModule = {
     let rect: [number, number, number, number] = [0, 0, 0, 0];
     let dirty = false;
     let uploaded = -Infinity;
+    /** Every block in, by its grid (rect), and whether the texture is a window over them. */
+    const blocks: { block: DensityBlock; v: Uint8Array }[] = [];
+    let windowed = false;
+    /** The window's cell and corner, metres. */
+    let cell = 0;
+    let corner = { x: 0, z: 0 };
+    /** Block `b` into the window: each window texel in its square takes its grid's nearest. */
+    const paint = ({ block, v }: (typeof blocks)[number]) => {
+      const gx = 1 / (block.rect[2] * block.w),
+        gz = 1 / (block.rect[3] * block.h);
+      const x0 = block.rect[0] + block.i0 * gx,
+        z0 = block.rect[1] + block.j0 * gz;
+      const c0 = Math.max(0, Math.ceil((x0 - corner.x) / cell - 0.5)),
+        c1 = Math.min(WINDOW, Math.ceil((x0 + block.bw * gx - corner.x) / cell - 0.5)),
+        r0 = Math.max(0, Math.ceil((z0 - corner.z) / cell - 0.5)),
+        r1 = Math.min(WINDOW, Math.ceil((z0 + block.bh * gz - corner.z) / cell - 0.5));
+      for (let r = r0; r < r1; r++) {
+        const j = Math.min(block.bh - 1, Math.floor((corner.z + (r + 0.5) * cell - z0) / gz));
+        for (let c = c0; c < c1; c++) {
+          const i = Math.min(block.bw - 1, Math.floor((corner.x + (c + 0.5) * cell - x0) / gx));
+          data![r * WINDOW + c] = v[j * block.bw + i]!;
+        }
+      }
+    };
+    /** The window laid round (x, z), filled from every block. */
+    const layWindow = (x: number, z: number) => {
+      corner = {
+        x: Math.round(x / cell - WINDOW / 2) * cell,
+        z: Math.round(z / cell - WINDOW / 2) * cell,
+      };
+      data!.fill(0);
+      for (const b of blocks) paint(b);
+      const side = WINDOW * cell;
+      rect = [corner.x, corner.z, 1 / side, 1 / side];
+      dirty = true;
+    };
+    const sameGrid = (a: DensityBlock, b: DensityBlock) =>
+      a.w === b.w && a.h === b.h && a.rect.every((v, k) => v === b.rect[k]);
     return {
       objects(tile: LayerTile) {
         const block = tile.extra as DensityBlock | undefined;
-        const v = tile.instances.texels?.v?.array;
+        const v = tile.instances.texels?.v?.array as Uint8Array | undefined;
         if (!block || !v) return [];
-        if (!texture || texture.image.width !== block.w || texture.image.height !== block.h) {
-          texture?.dispose();
+        blocks.push({ block, v });
+        if (!texture) {
           data = new Uint8Array(block.w * block.h);
           // As builtDensity makes it.
           texture = new DataTexture(data, block.w, block.h, RedFormat, UnsignedByteType);
@@ -112,15 +155,37 @@ const builtDensity: LayerViewModule = {
           texture.unpackAlignment = 1;
           rect = block.rect;
         }
-        for (let j = 0; j < block.bh; j++)
-          data!.set(
-            v.subarray(j * block.bw, (j + 1) * block.bw),
-            (block.j0 + j) * block.w + block.i0,
-          );
+        if (!windowed && !sameGrid(block, blocks[0]!.block)) {
+          // A second grid: the window from now on, laid round the first grid's middle until the
+          // next frame lays it round the target.
+          windowed = true;
+          const first = blocks[0]!.block;
+          cell = 1 / (first.rect[2] * first.w);
+          texture.dispose();
+          data = new Uint8Array(WINDOW * WINDOW);
+          texture = new DataTexture(data, WINDOW, WINDOW, RedFormat, UnsignedByteType);
+          texture.magFilter = texture.minFilter = LinearFilter;
+          texture.unpackAlignment = 1;
+          layWindow(first.rect[0] + 0.5 / first.rect[2], first.rect[1] + 0.5 / first.rect[3]);
+          return [];
+        }
+        if (windowed) paint(blocks.at(-1)!);
+        else
+          for (let j = 0; j < block.bh; j++)
+            data!.set(
+              v.subarray(j * block.bw, (j + 1) * block.bw),
+              (block.j0 + j) * block.w + block.i0,
+            );
         dirty = true;
         return [];
       },
-      frame({ nowMs }) {
+      frame({ nowMs, target }) {
+        if (windowed) {
+          const side = WINDOW * cell;
+          const u = (target.x - corner.x) / side,
+            w = (target.z - corner.z) / side;
+          if (u < 0.25 || u > 0.75 || w < 0.25 || w > 0.75) layWindow(target.x, target.z);
+        }
         if (!dirty || !texture || nowMs - uploaded < UPLOAD_EVERY_MS) return;
         dirty = false;
         uploaded = nowMs;

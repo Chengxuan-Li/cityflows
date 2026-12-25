@@ -1506,3 +1506,157 @@ freed budget lets in. Raster everywhere looks as good at every pose tried and wo
 drop `ground.pmtiles` (6.7 GB); before it becomes the default, a look at street level for the
 ground's thinnest lines (the 0.45 and 0.7 m tram and path ribbons, narrower than a raster pixel,
 which the mesh near the target still draws in hybrid). Neither mode is faster.
+
+## Zoomed out: pictures for the coarse levels, the region's names (2026-12-24, `claude/a2-zoomed-out`)
+
+The owner, on the tiled view: the full data shows at the nearest level, but the levels above it
+look below grade, and the place names are gone once the camera is a little way out. Pictures
+under `cityflows-scratch/pictures/zoom/`: `before/` and `after2/` at the same poses
+(`<place>-z<px a metre>-p<pitch>.png`, the view's stats in `*-stats.json`; `b85-`, `b10-`, `a10-`
+the straight-down and 10° poses), `zoomout/` a zoom out from 2 to 0.02 px/m in eleven steps a
+second and a half apart, `app/` the app's own Freiburg, `cal/` the colour fits.
+
+**The survey** (the A2 lite release, 1600 by 900; Frankfurt's centre, the Großer Feldberg,
+Eltville and the region's middle; px a metre at the target, pitch 55° unless said; 85° and 10°
+too):
+
+| px/m | what draws | what was wrong |
+|---|---|---|
+| 20, 6 | near tiles (3 to 6 blocks), far tiles round them, no coarse tile | nothing new: street names, the place-labels layer's names where large enough |
+| 2 | near tiles (5 to 8), far tiles beyond 2 km | street names few; no place names (a demand place's name is 8 m on the ground: under 10 px below 1.25 px/m) |
+| 0.6 | near tiles (18 to 25) within 2 km, far tiles to 12 km, the detailed ground (10 mesh tiles, the budget's) | no names at all: the street names are too small on the ground, the places' too |
+| 0.2 | far tiles only (the camera over 5 km up), the detailed ground as far as the ground grid's budget reaches, the L2 tiles' ground filling the rest | the fill was 98 m cells of one colour each, blended at the corners: blurred green and beige blobs under the far buildings, paler and bluer than the detailed ground beside them; the Main at Frankfurt and the Rhine at Eltville holes showing the beige plain (their `water-far` tiles fell out of the budget); no names |
+| 0.06 | 29 to 30 L2 tiles whole, 3 to 7 refined near the camera (detailed there) | the whole view the 98 m raster: blocky, flat, beige speckles in the woods (cells whose middle hit no area), the cities beige blots, the roads mostly under the coarse ground (their heights the real ground's, the mesh the 98 m cells'), the rivers light grey; a hard seam where the detailed strip begins; no names |
+| 0.02, 0.012 | 90 to 110 L2 tiles and 2 to 19 L3 | the same raster, coarser; no names |
+| 0.2 to 20 at 10° | far tiles to 12 km on the L2 fill, L2 and L3 beyond | the blobs under the far buildings to the horizon |
+
+The app's Freiburg (`app/`): one city, its whole detail at every zoom (its far layer is the whole
+city), the stations as chips and the stops as icons at every zoom; nothing beyond its square. The
+tiled view draws no station chips and, before this, no names of the region's places at all: its
+place names are the demand places' (shops, schools, squares) and the landforms' from the
+place-labels layer, sized for street level.
+
+**What changed** (no unit is built again: the packs are as they were; the join makes all of it):
+
+1. **A picture of the ground in every coarse tile** (`src/tiled/coarse-ground.ts`). The join
+   (`bench/tiles-pack.ts --release-only`, `joinCoarse`) paints each L2 tile's ground, 256 by 256
+   texels (24.5 m), from its own pack's tiles, a pack a worker thread (8 at once): the
+   `ground-raster` classes (each texel the mean of 16 points, each point the mean of the 1 m pixels
+   in its square, so a path a metre wide is a faint line, not a dotted one), over them the
+   `water-far` surfaces, then the `far` layer's roads in their vertex colours and its buildings'
+   roofs in the style's flat and pitched roof colours. A texel no point covers (a rail cutting)
+   takes its neighbours' colour, then its cell's. The classes' colours are turned by two gains in
+   linear light, the land cover's (0.39, 0.44, 0.14) and the other ground's (0.45, 0.42, 0.34):
+   fitted, three rounds, on pictures of the same straight-down views (0.25 px/m) drawn with the
+   detailed levels and with `&coarse=only` (new: the L2 tiles never give way, to compare), outside
+   the near tiles' trees (`cal/`; after the fit the mean colours are within 2 to 10 of 255 of the
+   detailed ground's, the Feldberg's woods 127, 125, 62 against 123, 125, 64). The alpha is the
+   texel's share of water. L3 and L4 take their children's pictures down four times (in linear
+   light). The bytes are kept to multiples of 4 (6 bits a channel: a third less to gzip). The L2
+   tiles with their pictures go into the join's archive too, and the page reads them there
+   (`release.ts`). The view (`coarse-view.ts`) draws the picture as a mipmapped texture on the
+   coarse ground's mesh, a material a tile; the water by its share, as albedo, from #4b5a6a seen
+   from above to #8d94a1 as the view lowers (the water layer's surface from 0.2 px/m: 82, 92, 100
+   from above, 155, 151, 151 low), so it matches the near water whatever the style's light; the
+   roads' ribbons and the buildings' boxes lie on that mesh's own height (they were on the real
+   ground's, which the 98 m to 1.6 km cells cut through). A coarse tile lets go of its file and its
+   picture's pixels once on the GPU.
+2. **The region's names** (`src/tiled/place-names.ts`). The settlements (`place=city` to
+   `hamlet`), the summits of 250 m and more, and the railway stations (`railway=station` or
+   `halt`, not the underground's) of the pinned snapshot, cut from it with osmium and written by
+   the join into `join/place-names.<hash>.json.gz` (`--place-names <osm>`; A2: 3,924 names, 63 kB:
+   6 cities, 127 towns, 231 suburbs, 1,395 villages, 83 quarters, 280 hamlets, 220
+   neighbourhoods, 1,142 summits, 440 stations). The labels' hub (`layers/labels/view.ts`) adds
+   them to every set it places, before every other label. They lie on the ground as the others do
+   but take their size on screen from their kind (`emPx`, a new optional candidate field: 24 px a
+   city, 19 a town, 16 a suburb, 15 a village, 14 a quarter or summit, 13 a hamlet, neighbourhood
+   or station) and show over a band of map scales at their own depth (`minZoom` to `maxZoom`,
+   fading in and out over 30 %): a city from 0.003 to 0.4 px/m, a town 0.01 to 0.8, a village
+   0.025 to 1.2, a suburb 0.04 to 1.2, a quarter 0.12 to 1.6, a hamlet 0.12 to 2.5, a
+   neighbourhood 0.3 to 2.5, a summit of 800 m from 0.012 and each 100 m lower from twice as near
+   (up to 0.8, where the place-labels layer's own summit names take over), a main station (its
+   name says Hauptbahnhof) from 0.015 and the others from 0.15, both to 8. Within a kind, by
+   population (a summit by height). A tilted view so shows the larger places on its far ground and
+   the smaller ones near, as a map's names do. They are not hidden by the buildings in front, nor
+   placed where they lie at under 12° to the view (a smear towards the horizon of a low view), and
+   their boxes are a third of their height at least, so the far ones do not stack. The labels now
+   always draw in the look's overlay (they waited for a street labels' tile before).
+3. **The far water and the built density with their ground** (`view3d.ts`): a ground tile kept
+   keeps its `water-far` and `built-density` tiles past the ground grid's budget (the ground has
+   a hole where the water is: the Main and the Rhine showed the plain from 0.2 px/m; without the
+   density the model city's lawns spread over the built-up land), and both are asked for in the
+   ground's class (`release.ts layerClass`).
+4. **The built density of several units** (`layers/decks/view.ts`): the view replaced its texture
+   with each unit's grid as their tiles came in, so a view over several units had the density of
+   one (the others lawns). With a second grid it now keeps a window of 2,048 texels round the
+   target at the first grid's cell (about 27 km for A2's units), filled from every block in and
+   laid again as the target leaves its middle half; one grid (a place's folder) as before.
+
+**Costs** (lab server, headless Chromium on the shared RTX A5000, 1600 by 900, a fresh page a
+pose: its tiles' bytes over 45 s, the GPU geometry the view counts, frame medians still and
+moving, vsync off; `zoom-tools/measure.mjs`; before is the a2-lite release and its page, after
+this release and page; the Feldberg's before from the first round, its second failed):
+
+| pose | tile bytes, before / after (coarse; far water) | GPU geometry, all (coarse) | frame, still / moving |
+|---|---|---|---|
+| Frankfurt 0.6 | 110.4 / 111.0 MB (2.47 / 2.81; 0.76 / 1.70) | 416 / 418 MB (9.4 / 12.2) | 25.6 / 25.4, 49.9 / 48.9 ms |
+| Frankfurt 0.06 | 142.0 / 144.0 MB (9.18 / 11.08; 3.12 / 5.08) | 133 / 135 MB (38.0 / 54.7) | 45.8 / 44.9, 60.5 / 64.4 ms |
+| Feldberg 0.06 | 22.6 / 22.4 MB (5.82 / 7.48; none) | (26.8 / 42.7) | 25.8 / 27.6, 28.8 / 31.8 ms |
+| Eltville 0.2 | 87.2 / 99.2 MB (2.24 / 2.79; 0 / 11.12) | 168 / 186 MB (9.6 / 14.3) | 7.3 / 7.9, 7.5 / 8.4 ms |
+| region 0.012 | 14.2 / 15.8 MB (1.16 / 2.83; none) | (10.8 / 19.5) | 73.1 / 73.2, 99.8 / 99.2 ms |
+
+- The pictures: some 1.5 to 2 MB more a far view, 0.35 MB of GPU memory a coarse tile (256 by
+  256 RGBA and its mipmaps; 34 tiles at 0.06 px/m, 17 MB). The far water kept with its ground:
+  up to 11 MB and 18 MB of GPU memory more at Eltville from 0.2 px/m, where the Rhine was a hole.
+- Frames: within the shared GPU's noise (3 to 10 ms between runs of the same view).
+- The names' placement, when the camera settles: 79.5 ms at Frankfurt's 0.6 px/m with them
+  (15,852 candidates) against 84.2 ms with the same page on the old release (11,928): no cost
+  that shows; 10.6 to 14 ms at the far views, where there was nothing to place before; making the
+  set (`apply`) 0.3 to 1.2 ms. The JS heap after a collection showed no change that the runs
+  agree on (one pose ranged 148 to 444 MB over the three pages).
+- Hosting: the join's coarse archive is 60.0 MB (was 1.3 MB): 42.5 MB of it the packs' L2 tiles
+  copied, some 16 MB the pictures (6 bits a channel; 22 MB at 8); the names 63 kB. The join paints
+  the 304 L2 tiles in 68 s on 8 worker threads (234 s on one), the same bytes.
+
+**To make a release with all of it** (every A2 pack as it is; the join alone, some 4 minutes):
+
+```
+osmium tags-filter E:/cityflows-data/osm/a2-shards-261215.osm.pbf \
+  n/place=city,town,village,suburb,quarter,neighbourhood,hamlet n/natural=peak n/railway=station,halt \
+  -o <root>/place-names-261215.osm
+node --experimental-transform-types --import ./bench/register.ts bench/tiles-pack.ts --release-only \
+  --root <root> --traffic E:/cl_github/cityflows-scratch/a2/traffic/a2-morning --open-bundles \
+  --place-names <root>/place-names-261215.osm
+```
+
+The prototype is `cityflows-scratch/a2/proto-zoom/tiles/a2-zoom` (a2-lite's 55 latest packs and
+its traffic hard-linked, the new join and release).
+
+**Left:**
+
+- No station chips or stop icons in the tiled view (the app's callouts): the stations are names
+  only. No road numbers or river names from far (the app labels neither).
+- The L2 picture is 24.5 m a texel: in the fill between 5 and 15 km from the camera (0.1 to 0.3
+  px/m) a texel is 2.5 to 7 px, soft beside the detailed ground. 512 texels would be four times
+  the bytes and the GPU memory.
+- Far water: the water layer's surface lightens with distance more than the angle accounts for;
+  where a detailed tile of the Rhine meets the coarse one at Eltville (0.06 px/m) it is still
+  lighter (155 of 255 against 105 beside it).
+- While zooming out, a detailed ground tile shows the model city's lawns until its built density
+  arrives (now asked for with the ground: request class 1, as the far water).
+- The region's names lie at the ground's height where it is known, else at the middle of the 3D
+  tiles' heights: on terrain a far name may lie tens of metres off its ground (a few pixels).
+- The hand-over itself is as before: an L2 tile gives way to the detailed levels within 2.5 times
+  its side of the camera, whole; with the pictures the seam is nearly gone
+  (`after2/a-ffm-z0.06-p55`), but the far buildings and the coarse boxes still swap at once.
+- Between some 0.08 and 0.15 px/m the detailed ground near the target draws greener than at 0.2
+  (its lawns, as before this: `zoomout/before-step06`), so there the coarse ground round it, fitted
+  at 0.25, is beiger than it (`check/c2-ffm-z0.126-p55`); not found why in the time.
+- The page keeps a tile's L2 from the pack if it asks before the join's archive is open (it opens
+  first, so not seen).
+- `npm run check` stops at `tests/sim/T523-anticipation` (2 tests: brake anticipation is off by
+  default since e7c08181, which the test does not know); `test:city` fails T450-identity's
+  luebeck-region (this tree has no `fixtures/projects/luebeck-region.cityflows.json`),
+  `test:e2e:light` six 2D editing specs (airport demo B, gate 2 batch, gate 3 paint, two
+  roundabout specs), the same on a second run: none touches what this branch changes (sim,
+  editor, network and UI are untouched).

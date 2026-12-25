@@ -24,6 +24,7 @@ import {
   labelFont,
   labelFonts,
   labelInk,
+  labelRules,
   measureText,
   Occupancy,
   placeLabels,
@@ -927,6 +928,30 @@ export function placeLabels3D(
     (c) => {
       const ready = framed.get(c);
       if (ready) return ready;
+      if (c.kind !== 'street' && c.emPx !== undefined) {
+        // A region's place name: its own size on screen, over its band of map scales, fading in
+        // and out over the band's ends; on top of what is in front of it, like a map's.
+        const h = pointHeight(c.pos);
+        if (!p.project(c.pos.x, c.pos.y, h)) return null;
+        const zoom = p.focal / p.depth;
+        if (zoom < c.minZoom || zoom >= c.maxZoom) return null;
+        // Lying on the ground, it is a smear seen at under some 12 degrees (towards the horizon of
+        // a low view): none there; and its box is kept a third of its height or more, so the names
+        // far off do not stack.
+        const sine = (p.eye.h - h) / Math.hypot(p.eye.x - c.pos.x, p.eye.y - c.pos.y, p.eye.h - h);
+        if (sine < 0.2) return null;
+        const framedPoint = { ...c, pos: { x: p.sx, y: p.sy } };
+        points.set(framedPoint, c.pos);
+        const squash = Math.max(0.35, sine);
+        const fade = labelRules.pointFade - 1;
+        return {
+          candidate: framedPoint,
+          zoom,
+          scale: c.emPx / labelFonts[c.style].sizePx,
+          alpha: Math.min(1, (zoom / c.minZoom - 1) / fade, (c.maxZoom / zoom - 1) / fade),
+          squash,
+        };
+      }
       if (c.kind !== 'street') {
         let pos = c.pos;
         let h = pointHeight(pos);

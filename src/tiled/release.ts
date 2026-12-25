@@ -2,6 +2,7 @@ import type { GeoReference } from '../geo/projection';
 import { gunzip } from './format';
 import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
 import { COARSE_LAYER } from './coarse';
+import type { PlaceName } from './place-names';
 import { openArchive, type Archive } from './pmtiles';
 import { createFetchQueue, Skipped } from './tiles';
 import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
@@ -111,6 +112,8 @@ export interface ReleaseFile {
     traffic: { path: string; sha256: string; files: number } | null;
     /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
     coarse?: { path: string; sha256: string; tiles: number } | null;
+    /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
+    placeNames?: { path: string; sha256: string; names: number } | null;
   };
 }
 
@@ -139,6 +142,9 @@ export interface TileSource {
   coarseKeys(): ReadonlySet<string>;
   /** A coarse tile's file (gzipped, a layer tile: coarse.ts `coarseTile` reads it). */
   coarseTile(z: number, x: number, y: number, priority?: () => number): Promise<Uint8Array>;
+  /** Large regions: the region's place names (place-names.ts; none in a folder or an older
+   * release), read once. */
+  placeNames(): Promise<PlaceName[]>;
   /** Tells `listener` whenever the manifests gained tiles. */
   onChange(listener: () => void): void;
   /** The notices the data ask for: a release's, or the place folder's traffic manifest's. */
@@ -267,8 +273,18 @@ export function priorityOf(layerClass: number, inView: boolean, distanceM: numbe
 }
 export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coarse') {
   if (layer === 'terrain-heights') return 0;
-  // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show.
-  if (layer === 'ground' || layer === 'ground-raster' || layer === 'far') return 1;
+  // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show;
+  // the built density colours the ground (a few kB a tile: the model city's lawns spread over the
+  // built-up land without it), and the far water fills the ground's holes (view3d.ts keeps it with
+  // its ground tile).
+  if (
+    layer === 'ground' ||
+    layer === 'ground-raster' ||
+    layer === 'far' ||
+    layer === 'built-density' ||
+    layer === 'water-far'
+  )
+    return 1;
   if (layer === '3d' || layer === 'roofs' || layer === 'street' || layer === 'ground-near')
     return 2;
   if (grid === 'near') return 3;
@@ -293,6 +309,7 @@ function folderSource(base: string): TileSource {
     want() {},
     coarseKeys: () => new Set<string>(),
     coarseTile: () => Promise.reject(new Error('A place folder has no coarse tiles')),
+    placeNames: () => Promise.resolve([]),
     onChange() {},
     async credits() {
       const r = await fetch(new URL('manifest.json', base));
@@ -448,8 +465,10 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     return `${x - ox!}${near ? '_' : '-'}${y - oy!}`;
   };
 
-  /** The coarse tiles known (`z/x/y`): the packs' L2 as they open, the join's L3 and L4. */
+  /** The coarse tiles known (`z/x/y`): the packs' L2 as they open, the join's L3 and L4 (and
+   * its L2 tiles with their pictures of the ground, which it then serves instead of the packs'). */
   const coarse = new Set<string>();
+  const inJoin = new Set<string>();
   let joinCoarse: Promise<Archive | null> = Promise.resolve(null);
   if (release.join.coarse) {
     const coarsePath = release.join.coarse.path;
@@ -460,12 +479,26 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
         OPEN_BYTES,
       )
       .then((archive) => {
-        for (const key of Object.keys((archive.metadata as ArchiveMeta).tiles)) coarse.add(key);
+        for (const key of Object.keys((archive.metadata as ArchiveMeta).tiles)) {
+          coarse.add(key);
+          inJoin.add(key);
+        }
         for (const listener of listeners) listener();
         return archive;
       });
     joinCoarse.catch((e: unknown) => (error = `coarse: ${String(e)}`));
   }
+  /** The region's place names, read when first asked (some 100 kB gzipped for A2). */
+  let placeNames: Promise<PlaceName[]> | null = null;
+  const readPlaceNames = async () => {
+    const file = release.join.placeNames;
+    if (!file) return [];
+    const gz = await queue.run(
+      () => -5e8,
+      async () => new Uint8Array(await (await fetchOk(new URL(file.path, base))).arrayBuffer()),
+    );
+    return JSON.parse(new TextDecoder().decode(await gunzip(gz))) as PlaceName[];
+  };
 
   function merge(name: string, meta: ArchiveMeta) {
     const near = meta.grid === 'near';
@@ -677,13 +710,15 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     },
     coarseKeys: () => coarse,
     async coarseTile(z, x, y, priority = () => CLASS_M[5]!) {
-      const archive = z === 12 ? await archiveOf(COARSE_LAYER, { z, x, y }) : await joinCoarse;
+      const joined = inJoin.has(`${z}/${x}/${y}`);
+      const archive = joined ? await joinCoarse : await archiveOf(COARSE_LAYER, { z, x, y });
       const meta = archive?.metadata as ArchiveMeta | undefined;
-      const size = meta ? sizeOf(meta, z === 12 ? `${x}-${y}` : `${z}/${x}/${y}`) : 0;
+      const size = meta ? sizeOf(meta, joined ? `${z}/${x}/${y}` : `${x}-${y}`) : 0;
       const bytes = archive && (await queue.run(priority, () => archive.tile(z, x, y), size));
       if (!bytes) throw new Error(`coarse ${z}/${x}/${y}: 404`);
       return bytes;
     },
+    placeNames: () => (placeNames ??= readPlaceNames()),
     onChange(listener) {
       listeners.push(listener);
     },

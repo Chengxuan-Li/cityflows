@@ -140,6 +140,42 @@ describe('tiled region, phase D: the look', () => {
     limit(120_000),
   );
 
+  it('large regions: the built density of two grids (two units) in one window round the target', () => {
+    const view = views
+      .find((v) => v.name === 'built-density')!
+      .create({} as LayerViewContext) as DensityView;
+    // Two grids of 100 by 100 cells of 10 m: one from (0, 0), one from (1000, 0); a tile's block of
+    // each, all 200 and all 100.
+    const tile = (x0: number, value: number) =>
+      ({
+        extra: {
+          w: 100,
+          h: 100,
+          rect: [x0, 0, 1 / 1000, 1 / 1000],
+          i0: 0,
+          j0: 0,
+          bw: 100,
+          bh: 100,
+        },
+        instances: { texels: { v: { array: new Uint8Array(100 * 100).fill(value), itemSize: 1 } } },
+      }) as unknown as Parameters<typeof view.objects>[0];
+    view.objects(tile(0, 200));
+    expect(view.rect).toEqual([0, 0, 1 / 1000, 1 / 1000]);
+    view.objects(tile(1000, 100));
+    view.frame!({ nowMs: 1000, target: { x: 1000, z: 500 } as never, distance: 0, simTimeS: null });
+    const [x, z, sx] = view.rect;
+    const image = view.texture!.image as { data: Uint8Array; width: number };
+    const at = (wx: number, wz: number) =>
+      image.data[
+        Math.floor((wz - z) * sx * image.width) * image.width +
+          Math.floor((wx - x) * sx * image.width)
+      ];
+    expect(image.width).toBe(2048);
+    expect(at(500, 500)).toBe(200);
+    expect(at(1500, 500)).toBe(100);
+    expect(at(2500, 500)).toBe(0);
+  });
+
   it('TASK-D-look a car stands on its road at its height there', () => {
     // A line from (0, 0) to (100, 0): one road, one car halfway.
     const tile = {

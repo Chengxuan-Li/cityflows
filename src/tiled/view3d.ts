@@ -863,6 +863,8 @@ export function createView3d(
         time: layerTime,
         ground,
         setPlumes: look.setPlumes,
+        overlay: look.overlay,
+        placeNames: () => sourceReady.then((s) => s.placeNames()),
       }),
       manifest: null,
       squares: [],
@@ -1398,13 +1400,13 @@ export function createView3d(
       }
     }
     // Within each class's budget, nearest first.
-    /** The keys within `bytes`, nearest first (those `first` picks before the others). */
-    const budget = (keys: string[], bytes: number, first?: (key: string) => boolean) => {
+    /** The keys within `bytes`, nearest first, tier by tier (`tier`: lower first; 0 for all). */
+    const budget = (keys: string[], bytes: number, tier?: (key: string) => number) => {
       const ranked = keys
         .map((key) => {
           const s = squareOf(key);
           const d = s ? distanceToSquare(s, target.x, target.z) : Infinity;
-          return { key, d: first?.(key) ? d - 1e9 : d };
+          return { key, d: d + (tier?.(key) ?? 0) * 1e9 };
         })
         .sort((a, b) => a.d - b.d);
       const kept = new Set<string>();
@@ -1435,12 +1437,25 @@ export function createView3d(
     ] as const)
       list.splice(0, list.length, ...list.filter(([k, seen]) => close(k, seen, ring)));
     const keptNear = budget([...near, ...layerNear.map(([k]) => k)], WANT_BYTES.near);
-    // The ground itself first (the others' archives open later: they would push it out).
+    // The ground itself first (the others' archives open later: they would push it out). And each
+    // ground tile kept keeps its built density, which colours it (a few kB a tile: without it the
+    // model city's lawns spread over the built-up land), and its water, past the budget: the
+    // ground has a hole where the water lies, which shows the plain until the water's tile is in
+    // (the Main at Frankfurt and the Rhine at Eltville from 0.2 px a metre, beige; some 1 MB a tile).
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
-      (k) => k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`),
+      (k) => (k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`) ? 0 : 1),
     );
+    for (const [k] of layerGround) {
+      const layer = ['L:water-far:', 'L:built-density:'].find((p) => k.startsWith(p));
+      const square = layer && k.slice(layer.length);
+      if (
+        square &&
+        (keptGround.has(`L:ground:${square}`) || keptGround.has(`L:${GROUND_RASTER}:${square}`))
+      )
+        keptGround.add(k);
+    }
     const keptFar = budget([...farKeys, ...layerFar.map(([k]) => k)], WANT_BYTES.far);
     const keep = (k: string) => keptNear.has(k) || keptGround.has(k) || keptFar.has(k);
     near.splice(0, near.length, ...near.filter(keep));
