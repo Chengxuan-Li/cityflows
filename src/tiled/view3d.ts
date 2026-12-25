@@ -165,6 +165,10 @@ const BUDGET_BYTES = 150e6;
  * reaches a few kilometres and the coarse levels' ground fills beyond (coarse-view.ts); the raster
  * ground (some 7 MB a tile decoded) reaches farther, so its budget is the larger. */
 const WANT_BYTES = { near: 300e6, ground: 300e6, far: 160e6 };
+/** Near layers drawn only in the inner part of the near tier: where the far tier's error on screen
+ * is over this share of the threshold (lod.ts; the near tier is where it is over 1). The walks and
+ * parking (`ground-near`, a few metres wide) only at twice it. */
+const NEAR_LAYER_SHARE: Readonly<Record<string, number>> = { 'ground-near': 2 };
 /** Ground-grid layers too fine for the whole far tier (the railway's track, some 5 MB a tile
  * decoded, under a pixel wide past a few kilometres): only where the far tier's error on screen is
  * over this share of the threshold (lod.ts), about twice as far as the near tier reaches. */
@@ -882,7 +886,8 @@ export function createView3d(
       c1 = Math.floor((sq.maxX - 1 - m.origin.x) / m.farM),
       r0 = Math.floor((sq.minY + 1 - m.origin.z) / m.farM),
       r1 = Math.floor((sq.maxY - 1 - m.origin.z) / m.farM);
-    const isIn = (key: string) => !!inScene.get(key)?.ready;
+    // A tile whose load failed does not hold the coarse tile (it is asked for again meanwhile).
+    const isIn = (key: string) => !!inScene.get(key)?.ready || loader.failed(key);
     for (let c = c0; c <= c1; c++)
       for (let r = r0; r <= r1; r++) {
         const k = `${c}-${r}`;
@@ -1468,7 +1473,7 @@ export function createView3d(
       if (!m) continue;
       const prefix = `L:${name}:`;
       if (m.grid === 'near') {
-        const least = name === 'ground-near' ? 2 * tau : 0;
+        const least = (NEAR_LAYER_SHARE[name] ?? 0) * tau;
         for (const key of tilesByPriority(
           state.read.filter((s) => nearError(s) > least),
           target,

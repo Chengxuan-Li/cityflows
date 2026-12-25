@@ -240,6 +240,8 @@ export function createLoader<T>(options: {
     },
     get: (key: string) => cache.get(key)?.value,
     has: (key: string) => cache.has(key),
+    /** Whether the last load of `key` failed (it is asked for again later while wanted). */
+    failed: (key: string) => failed.has(key),
     entries: () => cache.entries(),
     stats: () => ({
       loaded: cache.size,
