@@ -17,9 +17,12 @@ import {
   type Texture,
   type WebGLRenderer,
 } from 'three';
+import type { LonLat } from '../geo/projection';
 import {
   defaultVisual,
+  drawnStyle,
   firstVisual,
+  litBy,
   sceneLight,
   type SceneLight,
   type VisualSettings,
@@ -46,7 +49,10 @@ import type { StyleRole, TiledLook } from './layers/types';
  * haze, outlines, contact shadows, ambient occlusion, the filmic grade and the tilt-shift. Also
  * the base ground: the plain that reaches the horizon (scene.ts `PLAIN_M`), drawn as the style's
  * ground. With `style: 'standard'` it draws as the app's Standard with its effects (the default
- * settings: the sky dome and the haze, the highlights tone curve) instead.
+ * settings: the sky dome and the haze, the highlights tone curve) instead. In the app's interface
+ * (app.tsx) the viewer's Look settings replace these (`setVisual`): any style, the time of day,
+ * the weather's light and air, the shadows and the effects; what the tiles were built with (the
+ * trees, the lamps, the windows) stays as built.
  */
 
 /** scene.ts: a place on a plain: one flat ground 400 km across, in cells of 6.25 km. */
@@ -68,6 +74,9 @@ function tintUnlit(root: Object3D, [r, g, b]: readonly [number, number, number])
 
 export type LookStyle = 'model' | 'standard';
 
+/** The shadow map's reach round the target, times the camera's distance (scene.ts). */
+const SHADOW_RANGE = { near: 0.9, medium: 2, far: 4 } as const;
+
 export function createLook(
   renderer: WebGLRenderer,
   scene: Scene,
@@ -75,51 +84,37 @@ export function createLook(
   style: LookStyle = 'model',
 ) {
   const palette = mapPalettes.light;
-  const visual: VisualSettings =
+  let visual: VisualSettings =
     style === 'model' ? firstVisual : { ...defaultVisual, style: 'standard' };
-  const weather = weatherOf[visual.weather];
-  const light: SceneLight = weatherLight(sceneLight(visual, 0, palette.background), weather);
+  let weather = weatherOf[visual.weather];
+  /** The light the frame is drawn in (scene.ts litLight: All white by the clear Day). */
+  const lightOf = (v: VisualSettings, timeS: number, origin?: LonLat) => {
+    const lit = sceneLight(litBy(v), timeS, palette.background, origin);
+    return v.allWhite ? lit : weatherLight(lit, weather);
+  };
+  let light: SceneLight = lightOf(visual, 0);
+  let lightMinute = 0;
+  let lightOrigin: LonLat | undefined;
 
   // The renderer as the scene sets it (constructor, applyQuality).
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = PCFShadowMap;
   renderer.setOpaqueSort(opaqueOrder);
-  renderer.toneMapping = toneMappings[visual.toneMapping];
-  renderer.setClearColor(light.background);
 
   // The lights (scene.ts constructor, applyLight).
-  const sun = new DirectionalLight(light.sunColor, light.sunIntensity);
-  const sky = new HemisphereLight(light.sky, light.ground, light.skyIntensity);
-  sun.castShadow = light.shadows && visual.shadows && light.sunIntensity > 0;
-  sun.shadow.mapSize.set(visual.shadowResolution, visual.shadowResolution);
+  const sun = new DirectionalLight();
+  const sky = new HemisphereLight();
   sun.shadow.bias = -0.00008;
   sun.shadow.normalBias = 0.05;
-  sun.shadow.radius = visual.shadowSoft ? 3 * visual.shadowSoftness : 1;
   scene.add(sky, sun, sun.target);
   // TASK-512: the reflected scene is lit as the scene is.
   reflect(sky, sun);
-  setSky(light, weather);
 
   // The drawn styles' pass, with the visual settings' effects (scene.ts setVisual).
   const styles = new StylePass(renderer, camera);
-  styles.occlusion = visual.ambientOcclusion;
-  styles.occlusionStrength = visual.occlusionStrength;
-  styles.setBuildingColour(visual.buildingSaturation, visual.buildingHue);
-  styles.bloom = visual.bloom;
-  styles.sky = visual.sky;
-  styles.haze = visual.haze;
-  styles.shadowRadius = visual.shadowSoft ? 3 * visual.shadowSoftness : 1;
-  styles.fog = {
-    visibilityM: weather.visibilityM * visual.fogDistance,
-    heightM: visual.fogHeight,
-    cover: weather.clouds?.cover ?? 0,
-    wet: !!weather.precipitation,
-  };
 
   // Standard's sky dome and haze (scene.ts standardHaze), drawn only in Standard.
   const skyDome = new SkyDome();
-  skyDome.dome = visual.sky;
-  skyDome.mesh.visible = style === 'standard' && (visual.sky || visual.toneMapping !== 'off');
   scene.add(skyDome.mesh);
 
   // Each part's role in the drawn style (scene.ts styleParts): the view's meshes and the layers'
@@ -151,29 +146,91 @@ export function createLook(
   overlay.name = 'overlay';
   scene.add(overlay);
 
-  if (style === 'model') void styles.select('model', scene, parts);
-
   const state: TiledLook = {
-    style,
+    style: visual.style,
     palette,
-    sunDirection: new Vector3(...light.sun).normalize(),
+    sunDirection: new Vector3(),
   };
-  const look = style === 'model' ? looks.model : undefined;
   let focus = 1;
   const effects: EffectsFrame = { blurStrength: 1, focus: 1, toneMapped: true };
-  const shadowRange = { near: 0.9, medium: 2, far: 4 }[visual.shadowRange];
+
+  /** The light's sources and the sky from `light` (scene.ts applyLight). */
+  function applyLight() {
+    sky.color.setHex(light.sky);
+    sky.groundColor.setHex(light.ground);
+    sky.intensity = light.skyIntensity;
+    sun.color.setHex(light.sunColor);
+    sun.intensity = light.sunIntensity;
+    sun.castShadow = light.shadows && visual.shadows && light.sunIntensity > 0;
+    renderer.setClearColor(light.background);
+    setSky(light, weather);
+    state.sunDirection.set(...light.sun).normalize();
+    tintUnlit(scene, light.ambient);
+  }
+
+  /** The settings' quality and effects (scene.ts setVisual, applyQuality). */
+  function applyVisual() {
+    const v = visual;
+    const size = v.shadowResolution;
+    if (sun.shadow.mapSize.x !== size) {
+      sun.shadow.mapSize.set(size, size);
+      sun.shadow.map?.dispose();
+      sun.shadow.map = null;
+    }
+    sun.shadow.radius = styles.shadowRadius = v.shadowSoft ? 3 * v.shadowSoftness : 1;
+    renderer.toneMapping = toneMappings[v.allWhite ? 'highlights' : v.toneMapping];
+    styles.occlusion = v.ambientOcclusion;
+    styles.occlusionStrength = v.occlusionStrength;
+    styles.setBuildingColour(v.buildingSaturation, v.buildingHue);
+    styles.bloom = v.bloom;
+    styles.sky = v.sky;
+    styles.haze = v.haze;
+    styles.fog = {
+      visibilityM: weather.visibilityM * v.fogDistance,
+      heightM: v.fogHeight,
+      cover: weather.clouds?.cover ?? 0,
+      wet: !!weather.precipitation,
+    };
+    styles.setAllWhite(v.allWhite);
+    skyDome.dome = v.sky;
+    skyDome.mesh.visible = v.style === 'standard' && (v.sky || v.toneMapping !== 'off');
+    if (v.style !== 'standard' || !v.haze) scene.fog = null;
+    const drawn = drawnStyle(v);
+    if (drawn !== styles.selected) void styles.select(drawn, scene, parts);
+    state.style = v.style;
+  }
+  applyVisual();
+  applyLight();
 
   return {
     state,
     /** The light the frame is drawn in. */
-    light,
+    get light() {
+      return light;
+    },
     sun,
     /** What draws over the finished frame. */
     overlay,
     /** The drawn styles' pass (for the page's tests). */
     styles,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
-    drawn: () => (style === 'model' ? styles.style : 'standard'),
+    drawn: () => styles.style,
+    /** The viewer's look settings (the app's Look page, lighting-store.ts) at the simulated time
+     * `timeS` in the place at `origin`, as scene.ts `setVisual` takes them: the style, the light
+     * and its time of day, the weather's light and air, the shadows and the effects. Following
+     * the clock, the light moves once a simulated minute. */
+    setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
+      const minute = litBy(next).mode === 'clock' ? Math.floor(timeS / 60) : 0;
+      if (next === visual && minute === lightMinute && origin === lightOrigin) return;
+      const changed = next !== visual;
+      visual = next;
+      lightMinute = minute;
+      lightOrigin = origin;
+      weather = weatherOf[next.weather];
+      light = lightOf(next, minute * 60, origin);
+      if (changed) applyVisual();
+      applyLight();
+    },
     /** `object` joins the scene as `role` in the drawn style (or by its `userData.styleRole`). */
     tag(object: Object3D, role?: StyleRole) {
       const r = role ?? (object.userData.styleRole as StyleRole | undefined);
@@ -195,11 +252,7 @@ export function createLook(
      * the first frame that draws them does not wait on them). Tag them first. */
     prepare(objects: readonly Object3D[]): Promise<unknown> {
       if (!objects.length) return Promise.resolve();
-      return Promise.all(
-        objects.map((o) =>
-          styles.prepare(o, scene, style === 'model' ? 'model' : 'standard', parts),
-        ),
-      );
+      return Promise.all(objects.map((o) => styles.prepare(o, scene, styles.selected, parts)));
     },
     /** Whether the base ground (the plain to the horizon) is drawn: a flat place's ground, which
      * a place with terrain does not have (scene.ts draws only its terrain's ground). */
@@ -219,7 +272,7 @@ export function createLook(
       focus = distance;
       // scene.ts render: the shadow map fitted to the camera's ground target, the sun along the
       // preset's direction, a world-space texel of normal bias.
-      const extent = Math.max(40, distance * shadowRange);
+      const extent = Math.max(40, distance * SHADOW_RANGE[visual.shadowRange]);
       sun.shadow.normalBias = Math.max(0.05, (2 * extent) / sun.shadow.mapSize.x);
       sun.target.position.copy(target);
       const [dx, dy, dz] = light.sun,
@@ -231,17 +284,20 @@ export function createLook(
       shadow.far = extent * 5;
       shadow.updateProjectionMatrix();
       // Standard's haze starts at the orbit target (scene.ts standardHaze).
-      if (style === 'standard' && visual.haze)
+      if (styles.style === 'standard' && visual.haze)
         scene.fog = hazeFog(scene.fog as Fog | null, distance, weather, true);
     },
     render(camera: PerspectiveCamera) {
-      if (!look || styles.style !== 'model') {
+      const drawn = styles.style;
+      if (drawn === 'standard') {
         renderer.render(scene, camera);
         return;
       }
-      // scene.ts drawScene: the model city keeps a mild tilt-shift with the tone curve on, and
-      // draws the overlay over the blurred frame.
-      const blur = !!look.frame.tiltShift && visual.toneMapping !== 'off';
+      // scene.ts drawScene: a drawn style keeps its own sky, haze and grade unless it takes
+      // TASK-510's (the model city), and every one takes the focal blur; the model city keeps a
+      // mild tilt-shift with the tone curve on. The overlay draws over the blurred frame.
+      const look = looks[drawn];
+      const blur = visual.focalBlur || (!!look.frame.tiltShift && visual.toneMapping !== 'off');
       effects.blurStrength = visual.focalBlur ? visual.blurStrength : look.frame.tiltShift!;
       effects.focus = focus;
       effects.toneMapped = !!look.frame.effects;

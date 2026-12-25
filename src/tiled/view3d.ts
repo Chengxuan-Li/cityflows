@@ -2026,6 +2026,8 @@ export function createView3d(
       setView(centre, zoom, pitch, bearing);
     },
     getView,
+    /** The viewer's Look settings at a simulated time and place (look.ts `setVisual`). */
+    setVisual: look.setVisual,
     stats(): View3dStats {
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
       const byLayer: View3dStats['layers'] = {};

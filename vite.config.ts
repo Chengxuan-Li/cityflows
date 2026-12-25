@@ -61,7 +61,8 @@ function sitePages(): Plugin {
       timeZone: 'UTC',
     }),
     '%SITE_CHANNEL%': process.env.VITE_CITYFLOWS_CHANNEL === 'public' ? 'public' : 'preview',
-    '<!-- cards:city -->': cards('city'),
+    // The Cloudflare site names its tiled region's tiles (pages.ts `tiledRegions`) and lists it.
+    '<!-- cards:city -->': cards('city', process.env.VITE_CITYFLOWS_TILED_TILES),
     '<!-- cards:airport -->': cards('airport'),
   };
   return {
