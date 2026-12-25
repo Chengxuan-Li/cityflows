@@ -94,6 +94,7 @@ test('V106 imports bounded tree nodes, dimensions and clipped rows without movin
       heightM: 9.144,
       crownM: 4,
       sub: 'needleleaved',
+      ref: 'osm:node/1',
     },
     {
       kind: 'line',
@@ -102,6 +103,7 @@ test('V106 imports bounded tree nodes, dimensions and clipped rows without movin
         { x: 0, y: 10 },
         { x: 20, y: 10 },
       ],
+      ref: 'osm:way/1',
     },
   ]);
   expect(positions).toEqual(before);

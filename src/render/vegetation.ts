@@ -8,6 +8,7 @@ import {
   preparePolygon,
 } from '../geo/polyline';
 import { createRandom } from '../geo/random';
+import { childSeed, featureSeed, hashText } from '../geo/seed';
 import { crossingEnabled, crossingPlacement } from '../network/crossings';
 import type { ContextFeature } from '../schema';
 import type { Vec2 } from '../geo/vec2';
@@ -274,8 +275,21 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   };
   let generated = 0,
     capped = false;
-  const root = createRandom(106);
   const features = source.context?.features ?? [];
+  // TASK-593: every random sequence is its map object's (`ref`), and the features are visited in
+  // the order of their seeds: a feature added to or taken from the list changes the trees near it
+  // and no others, and the list's order changes none.
+  const seeds = new Map<ContextFeature, number>();
+  const seedOf = (feature: ContextFeature) => {
+    let seed = seeds.get(feature);
+    if (seed === undefined) seeds.set(feature, (seed = featureSeed(feature)));
+    return seed;
+  };
+  const random = (feature: ContextFeature, key: string) =>
+    createRandom(childSeed(seedOf(feature), key));
+  const ordered = features
+    .map((feature, i) => ({ feature, i }))
+    .sort((a, b) => seedOf(a.feature) - seedOf(b.feature) || a.i - b.i);
   const clear = vegetationClearance(city, source);
   // A small dynamic grid bounds Poisson-disc neighbour work, including the 60000-tree case.
   const cells = new Map<string, Tree[]>();
@@ -337,9 +351,9 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
         ? 'needleleaved'
         : 'broadleaved',
   });
-  for (const [i, feature] of features.entries()) {
+  for (const [i, { feature }] of ordered.entries()) {
     if (i % 200 === 199) yield;
-    if (feature.kind === 'point') add(make(feature.pos, 'osm', root.derive(`point:${i}`), feature));
+    if (feature.kind === 'point') add(make(feature.pos, 'osm', random(feature, 'tree'), feature));
   }
   yield;
   // Hedges (Knicks): shrubs close along the line, an oak standing over them now and then. Their
@@ -352,11 +366,12 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     0,
   );
   const hedgeStep = Math.max(2, hedgeM / hedgeBudget);
-  for (const [i, feature] of features.entries()) {
+  for (const { feature } of ordered) {
     if (feature.kind !== 'line' || feature.class !== 'tree_row') continue;
     yield;
+    // The parts a boundary cuts one way into share its ref: each takes its first point as well.
     const lengths = cumulativeLengths(feature.line),
-      rng = root.derive(`row:${i}`);
+      rng = random(feature, `row:${feature.line[0]!.x},${feature.line[0]!.y}`);
     const hedge = feature.sub === 'hedge';
     let oak = hedge ? rng.uniform(5, 30) : Infinity;
     for (let s = 0; s <= lengths.at(-1)!; s += hedge ? hedgeStep : (feature.spacingM ?? 8)) {
@@ -384,7 +399,18 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
   let visited = 0;
   // TASK-565: a city whose street trees are all mapped (a generated town) gets none of ours.
   const streets = source.context?.streetTrees === 'mapped' ? [] : city.roads;
-  for (const road of [...streets].sort((a, b) => a.id.localeCompare(b.id))) {
+  // TASK-593: a street's trees by its way and first node in the map, not by its id in the city
+  // (a counter: one road more renumbers the rest).
+  const streetKey = (id: string) => {
+    const road = source.roads?.[id];
+    const way = road?.provenance.osmIds?.[0],
+      node = road && source.nodes[road.from]?.provenance.osmIds?.[0];
+    return way === undefined ? id : `way/${way}:${node ?? ''}`;
+  };
+  const streetSeeds = new Map(streets.map((road) => [road, hashText(streetKey(road.id))]));
+  for (const road of [...streets].sort(
+    (a, b) => streetSeeds.get(a)! - streetSeeds.get(b)! || a.id.localeCompare(b.id),
+  )) {
     if (++visited % 20 === 0) yield;
     if (!['residential', 'tertiary', 'secondary', 'primary'].includes(road.roadClass)) continue;
     if (roadGrades[road.idx] || nodeGrades[road.from] || nodeGrades[road.to]) continue;
@@ -393,7 +419,7 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     for (const [side, edge] of edges.entries()) {
       if (edge.length < 2) continue;
       const lengths = cumulativeLengths(edge),
-        rng = root.derive(`${road.id}:${side}`);
+        rng = createRandom(childSeed(streetSeeds.get(road)!, side));
       for (let station = 15; station < lengths.at(-1)! - 15; station += 12) {
         if (generated >= treeCap) {
           capped = true;
@@ -437,10 +463,10 @@ export function* placeTreesParts(city: CompiledCity, source: CityGeometry) {
     const away = Math.hypot(Math.max(x0, 0, -x1), Math.max(y0, 0, -y1));
     return [{ i, feature, type, away }];
   });
-  planted.sort((a, b) => a.away - b.away || a.i - b.i);
-  for (const { i, feature, type } of planted) {
+  planted.sort((a, b) => a.away - b.away || seedOf(a.feature) - seedOf(b.feature) || a.i - b.i);
+  for (const { feature, type } of planted) {
     yield;
-    const rng = root.derive(`area:${i}`);
+    const rng = random(feature, 'area');
     // An allotment site's fruit trees and berry bushes stand in its plots (allotments.ts).
     const plots = feature.sub === 'allotments' ? allotmentLayouts(source).get(feature) : undefined;
     for (const plot of plots?.plots ?? []) {

@@ -1,3 +1,4 @@
+import { childSeed, featureSeed, sequence } from '../geo/seed';
 import {
   Color,
   CylinderGeometry,
@@ -25,11 +26,6 @@ interface P {
   x: number;
   y: number;
 }
-
-const hash = (n: number) => {
-  const x = Math.sin(n * 127.1 + 311.7) * 43758.5453;
-  return x - Math.floor(x);
-};
 
 function inside(ring: readonly P[], p: P) {
   let hit = false;
@@ -97,9 +93,9 @@ export function* greeneryParts(
   const shrubLook = (u: number) =>
     options.shrub?.(u) ?? { colour: SHRUB[season][Math.floor(u * SHRUB[season].length)]! };
   const shrubs: Shrub[] = [],
-    flowers: { at: Vector3; r: number; colour: number }[] = [];
-  let k = 1;
-  const rand = () => hash(k++);
+    flowers: { at: Vector3; r: number; colour: number; turn: number }[] = [];
+  // TASK-593: each area's shrubs and beds from its own seed, whatever its place in the list.
+  let rand = sequence(1);
   const pick = <T>(list: T[]) => list[Math.floor(rand() * list.length)]!;
   const bloom = season === 'spring' ? 1.6 : season === 'autumn' ? 0.4 : 1;
 
@@ -129,7 +125,7 @@ export function* greeneryParts(
     area = Math.abs(area) / 2;
     if (area < 60) continue;
     yield;
-    k = Math.round(c.x * 13 + c.y * 7) % 100000;
+    rand = sequence(childSeed(featureSeed(f), 'greenery'));
     const ok = (p: P) => inside(ring, p) && !holes.some((h) => inside(h, p));
     const at = (p: P) => new Vector3(p.x, groundAt(p.x, p.y), p.y);
     const sign = Math.sign(
@@ -197,7 +193,7 @@ export function* greeneryParts(
       for (let j = 0, n = 8 + Math.floor(rand() * 10); j < n && budget > 0; j++) {
         const p = { x: hub.x + (rand() - 0.5) * 6, y: hub.y + (rand() - 0.5) * 4 };
         if (!ok(p) || !clear(p, 0.5)) continue;
-        flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour });
+        flowers.push({ at: at(p), r: 0.5 + rand() * 0.5, colour, turn: rand() });
         budget--;
       }
     }
@@ -240,7 +236,7 @@ export function* greeneryParts(
       turn = new Quaternion(),
       up = new Vector3(0, 1, 0);
     flowers.forEach((item, i) => {
-      turn.setFromAxisAngle(up, hash(i * 3.1) * Math.PI);
+      turn.setFromAxisAngle(up, item.turn * Math.PI);
       beds!.setMatrixAt(i, matrix.compose(item.at, turn, new Vector3(item.r, item.r, item.r)));
       beds!.setColorAt(i, new Color(item.colour));
     });

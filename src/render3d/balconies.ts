@@ -192,7 +192,7 @@ export function balconies(
     if (Math.floor(code / styleBits.elevated) % 2) continue;
     // TASK-570: a themed facade's balconies are its theme's (themes/extras.ts).
     if (Math.floor(code / styleBits.themed) % 2) continue;
-    const seed = buildingSeed(source.outline.rings[0]!);
+    const seed = buildingSeed(source.outline);
     const kind = balconyStyleOf(
       { sub: source.outline.sub, heightM: source.topM, seed },
       ageOfStyle(code),

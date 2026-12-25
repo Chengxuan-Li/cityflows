@@ -1,3 +1,4 @@
+import { childSeed, hashText, sequence } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -91,15 +92,6 @@ function limb(a: Vector3, b: Vector3, ra: number, rb: number, sides = 5) {
   return g;
 }
 
-/** A deterministic sequence in [0, 1). */
-function sequence(seed: number) {
-  let k = seed;
-  return () => {
-    const x = Math.sin(++k * 127.1 + seed * 311.7) * 43758.5453;
-    return x - Math.floor(x);
-  };
-}
-
 function cluster(c: Vector3, r: number, flat: number, seed: number) {
   let g: BufferGeometry = new IcosahedronGeometry(1, 1);
   g.deleteAttribute('normal');
@@ -134,7 +126,7 @@ function paint(g: BufferGeometry, colour: Color, leaf = false) {
 }
 
 function broadleaf(kit: TreeKit, p: Params, bare: boolean) {
-  const rand = sequence(kit.length * 7.3 + (bare ? 1 : 0));
+  const rand = sequence(childSeed(hashText(kit), bare ? 'bare' : 'leafy'));
   const wood: BufferGeometry[] = [],
     leaves: BufferGeometry[] = [];
   const base = new Vector3(0, 0, 0),

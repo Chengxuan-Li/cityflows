@@ -5,6 +5,7 @@ import type { ContextAreaFeature, ContextFeature } from '../../schema';
 import { polygonSources } from './buildings';
 import { clipPart, type Bounds } from './clip';
 import type { OsmData, OsmTags } from './parse';
+import { osmRef } from './ref';
 
 /** What importContext lends the power importer: its bounds snapped to 0.1 m, a node's rounded
  * position inside them, a polygon source's clipped rings, the building outlines and its
@@ -12,7 +13,7 @@ import type { OsmData, OsmTags } from './parse';
 export interface PowerHelpers {
   snapped: Bounds;
   pointAt: (id: number) => Vec2 | undefined;
-  areas: (source: ReturnType<typeof polygonSources>[number]) => Vec2[][][];
+  areas: (source: ReturnType<typeof polygonSources>[number]) => { rings: Vec2[][]; ref: string }[];
   buildings: readonly { feature: ContextAreaFeature }[];
   /** The indices of `buildings` whose box meets the box from `min` to `max`. */
   buildingBoxes: (min: Vec2, max: Vec2) => number[];
@@ -113,6 +114,7 @@ export function importPower(
           kind: 'line',
           class: 'power_line',
           line,
+          ref: osmRef('way', way.id),
           sub: tag.power,
           ...(kv !== undefined && { voltageKv: kv }),
           ...(cables !== undefined && { cables }),
@@ -145,6 +147,7 @@ export function importPower(
       kind: 'point',
       class: `power_${power}`,
       pos,
+      ref: osmRef('node', node.id),
       ...(sub && { sub }),
       ...(structure && { structure }),
       ...(heightM !== undefined && { heightM }),
@@ -156,13 +159,14 @@ export function importPower(
     (tag) => tag.power === 'substation' && !building(tag),
   )) {
     const kv = voltageKv(source.tag.voltage);
-    for (const rings of areas(source)) {
+    for (const { rings, ref } of areas(source)) {
       yards.push(rings[0]!);
       features.push({
         kind: 'area',
         class: 'landuse',
         sub: 'substation',
         rings,
+        ref,
         ...(kv !== undefined && { voltageKv: kv }),
       });
     }
@@ -175,7 +179,12 @@ export function importPower(
     if (!pos) continue;
     if (power === 'transformer') {
       if (yards.some((ring) => pointInPolygon(pos, ring)))
-        features.push({ kind: 'point', class: 'power_transformer', pos });
+        features.push({
+          kind: 'point',
+          class: 'power_transformer',
+          pos,
+          ref: osmRef('node', node.id),
+        });
       continue;
     }
     if (buildingBoxes(pos, pos).some((i) => pointInPolygon(pos, buildings[i]!.feature.rings[0]!)))
@@ -185,7 +194,13 @@ export function importPower(
       continue;
     }
     const sub = node.tag.substation;
-    features.push({ kind: 'point', class: 'power_substation', pos, ...(sub && { sub }) });
+    features.push({
+      kind: 'point',
+      class: 'power_substation',
+      pos,
+      ref: osmRef('node', node.id),
+      ...(sub && { sub }),
+    });
   }
   const left = [
     underground && `${underground} underground power ${underground === 1 ? 'line' : 'lines'}`,
