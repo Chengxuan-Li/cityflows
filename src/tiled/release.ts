@@ -273,8 +273,18 @@ export function priorityOf(layerClass: number, inView: boolean, distanceM: numbe
 }
 export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coarse') {
   if (layer === 'terrain-heights') return 0;
-  // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show.
-  if (layer === 'ground' || layer === 'ground-raster' || layer === 'far') return 1;
+  // The far tiles' buildings (a few hundred kB each) stand in for the near tiles' until those show;
+  // the built density colours the ground (a few kB a tile: the model city's lawns spread over the
+  // built-up land without it), and the far water fills the ground's holes (view3d.ts keeps it with
+  // its ground tile).
+  if (
+    layer === 'ground' ||
+    layer === 'ground-raster' ||
+    layer === 'far' ||
+    layer === 'built-density' ||
+    layer === 'water-far'
+  )
+    return 1;
   if (layer === '3d' || layer === 'roofs' || layer === 'street' || layer === 'ground-near')
     return 2;
   if (grid === 'near') return 3;
