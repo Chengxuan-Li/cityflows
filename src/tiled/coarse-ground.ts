@@ -8,8 +8,8 @@ import { CELLS } from './coarse';
  * theirs and its buildings' roofs in the style's roof colours (`far`), each over the one before.
  * `GROUND_TEX` texels a side, each the mean of `SUB` by `SUB` points; a texel none of them covers
  * (a rail cutting, past the ground) takes its neighbours' colour, else its cell's (`cells`). The
- * join paints L2 tiles from the packs' tiles (bench/tiles-pack.ts `joinCoarse`) and takes them
- * down for L3 and L4 (`shrinkGround`). Colours are linear while painted, sRGB bytes after; the
+ * join paints the z13 tiles from the packs' tiles (bench/tiles-pack.ts `joinCoarse`) and takes them
+ * down for z12 and on to z8 (`shrinkGround`). Colours are linear while painted, sRGB bytes after; the
  * alpha is the texel's share of water (the view draws water by the angle it is seen at: it
  * mirrors the sky far off, as the water layer's surface does).
  */
@@ -262,15 +262,16 @@ export function paintGround(
   return out;
 }
 
-/** A coarser tile's picture from its children's (zoom + 2, four by four: `children` those that
- * exist, at their place `i`, `j`), each taken down four times (the mean in linear light); where a
- * child is missing, the cell's colour of the coarser tile (`cells`). */
+/** A coarser tile's picture from its children's (`f` by `f` of them, at zoom + 1 or + 2: `children`
+ * those that exist, at their place `i`, `j`), each taken down `f` times (the mean in linear light);
+ * where a child is missing, the cell's colour of the coarser tile (`cells`). */
 export function shrinkGround(
   children: readonly { i: number; j: number; ground: Uint8Array }[],
   cells: Uint8Array,
+  f = 4,
 ): Uint8Array {
   const n = GROUND_TEX,
-    part = n / 4;
+    part = n / f;
   const out = new Uint8Array(n * n * 4);
   const done = new Uint8Array(n * n);
   for (const { i, j, ground } of children)
@@ -279,12 +280,12 @@ export function shrinkGround(
         const t = (j * part + r) * n + i * part + c;
         for (let ch = 0; ch < 4; ch++) {
           let s = 0;
-          for (let dr = 0; dr < 4; dr++)
-            for (let dc = 0; dc < 4; dc++) {
-              const v = ground[4 * ((4 * r + dr) * n + 4 * c + dc) + ch]!;
+          for (let dr = 0; dr < f; dr++)
+            for (let dc = 0; dc < f; dc++) {
+              const v = ground[4 * ((f * r + dr) * n + f * c + dc) + ch]!;
               s += ch < 3 ? LINEAR[v]! : v;
             }
-          out[4 * t + ch] = ch < 3 ? srgb(s / 16) : Math.round(s / 16);
+          out[4 * t + ch] = ch < 3 ? srgb(s / (f * f)) : Math.round(s / (f * f));
         }
         done[t] = 1;
       }

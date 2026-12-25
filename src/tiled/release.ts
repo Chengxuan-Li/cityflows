@@ -110,8 +110,14 @@ export interface ReleaseFile {
   }[];
   join: {
     traffic: { path: string; sha256: string; files: number } | null;
-    /** The coarse stand-ins over the packs (L3 z10, L4 z8: coarse.ts), one archive. */
-    coarse?: { path: string; sha256: string; tiles: number } | null;
+    /** The coarse stand-ins over the packs (z8 to z13: coarse.ts), one archive; `levels`, each
+     * level's geometric error by zoom (coarse.ts `coarseErrorM`; none in a release before them). */
+    coarse?: {
+      path: string;
+      sha256: string;
+      tiles: number;
+      levels?: Record<string, { errorM: number }>;
+    } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
     placeNames?: { path: string; sha256: string; names: number } | null;
   };
