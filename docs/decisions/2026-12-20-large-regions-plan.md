@@ -1834,3 +1834,48 @@ hard-linked).
   unit's terrain against the pack's terrain-heights.
 - The page reads a z12 tile from its pack (unthinned) if it asks before the join's archive is
   open (as before, not seen).
+
+## Levels of detail by screen-space error (2026-12-25, `claude/a2-lod`)
+
+The owner's aim: fill the screen with an acceptable level of detail, the finest close to the
+camera, and move between levels smoothly and quickly as the view zooms; at least one, ideally
+three to five, levels between the region's map and the finest; the coarser levels simplified
+from what is already drawn (flat tops coloured like the roofs, tree clumps instead of trees,
+buildings too small to see left to the ground picture), not from units rebuilt from simplified
+inputs.
+
+**Before.** The view chose by distance from the camera's *target* with fixed radii: near tiles
+within 2 km while the camera was within 5 km, far tiles to 12 km, a coarse tile split within
+2.5 of its sides of the camera. Zoomed out over Frankfurt about 100 L2 tiles drew some 10
+million triangles (as many as the street view); zoomed in, the near tiles stopped at a ring; the
+coarse levels were 4x apart (z8, z10, z12) and L2 jumped straight to the far tier.
+
+**The rule (src/tiled/lod.ts).** Each level has a geometric error, metres: the coarse levels'
+picture texel (`release.join.coarse.levels`, z13 12.3 m to z8 392 m on the A2 grid, doubling
+with each zoom out), the far tier's 5 m (it draws every footprint of 25 m2 or more, but no trees
+and no roofs' shapes). A tile's error on screen is `errorM * focalPx / distance` from the camera
+to its square; while that is over `LOD_TAU_PX` (2 px) the tile gives way to its finer tiles, and
+it comes back only under 70 % of it (hysteresis). Zooming out every error shrinks on screen and
+the coarser levels take over by themselves; the finest stays where the camera is close, whatever
+it looks at.
+
+**No holes.** A coarse tile stays (and its finer tiles are fetched) until its finer tiles in view
+are in; the finest coarse tile stays whole until the far and ground tiles under it are in
+(`detailReady`; a failed load does not hold it), then fills only where the detailed ground is not
+shown. The near tier coexists with the far tier tile by tile through the far layer's focus mask.
+
+**Under the budgets.** Where a class of tiles would want more bytes than its budget, the threshold
+grows (coarser levels everywhere, the far parts first since their error on screen is smallest)
+instead of the farthest tiles being dropped; it eases back as the load falls. Two thresholds: one
+for the coarse levels giving way to the far and ground tiles (their budgets), one for the far tier
+giving way to the near tier (the near budget).
+
+**The ground by the levels** (`&ground=lod`, the new default where a release has the raster
+ground): the mesh ground (some 13 MB a tile decoded) where the near tier shows, the raster ground
+(some 7 MB) in the rest of the far tier, the coarse pictures beyond. `&ground=mesh` gives the old.
+The ground budget is 300 MB (was 160). Fine layers keep their own share of the threshold: the
+walks and parking (`ground-near`) only at twice it, the railway's ground-grid track (some 5 MB a
+tile) only over half of it.
+
+**Cars.** A car under half a pixel long is not placed: zoomed out, placing every loaded car on the
+terrain took some 40 ms of a 60 ms frame (0.015 px/m over Frankfurt: frames from 78 to 12 ms).

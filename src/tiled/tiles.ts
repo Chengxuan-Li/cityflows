@@ -153,6 +153,11 @@ export function createLoader<T>(options: {
   /** Each failed key: its failures and when it may be asked for again (ms, performance.now). */
   const failed = new Map<string, { n: number; at: number }>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Keys the queue dropped (`Skipped`) since the last `want`: asked for again only once the next
+   * `want` names them. Asked for again at once, a key still in the list whose priority reads as
+   * no longer wanted was dropped and asked for in a loop of promise callbacks that never let the
+   * page's other work run (a release with the coarse levels at every zoom froze its page). */
+  const skipped = new Set<string>();
   let retried = 0;
   let wanted: string[] = [];
   let wantedSet = new Set<string>();
@@ -178,7 +183,7 @@ export function createLoader<T>(options: {
     let nextRetry = Infinity;
     for (const key of wanted) {
       if (inFlight.size >= maxInFlight) break;
-      if (cache.has(key) || inFlight.has(key)) continue;
+      if (cache.has(key) || inFlight.has(key) || skipped.has(key)) continue;
       const fail = failed.get(key);
       if (fail && fail.at > now) {
         nextRetry = Math.min(nextRetry, fail.at);
@@ -200,8 +205,9 @@ export function createLoader<T>(options: {
         },
         (error: unknown) => {
           inFlight.delete(key);
-          // Skipped (no longer wanted when its turn came): asked for again when wanted.
-          if (!(error instanceof Skipped)) {
+          // Skipped (no longer wanted when its turn came): asked for again when wanted next.
+          if (error instanceof Skipped) skipped.add(key);
+          else {
             const n = (failed.get(key)?.n ?? 0) + 1;
             // A failure asking again cannot mend (a missing file) is not asked again.
             const permanent = !!(error as { permanent?: boolean } | null)?.permanent;
@@ -226,6 +232,7 @@ export function createLoader<T>(options: {
 
   return {
     want(keys: readonly string[]) {
+      skipped.clear();
       wanted = keys.slice();
       wantedSet = new Set(wanted);
       // The wanted ones are the most recently used, the nearest last.
@@ -240,6 +247,8 @@ export function createLoader<T>(options: {
     },
     get: (key: string) => cache.get(key)?.value,
     has: (key: string) => cache.has(key),
+    /** Whether any key was dropped by the queue since the last `want` (call `want` again). */
+    hasSkipped: () => skipped.size > 0,
     /** Whether the last load of `key` failed (it is asked for again later while wanted). */
     failed: (key: string) => failed.has(key),
     entries: () => cache.entries(),

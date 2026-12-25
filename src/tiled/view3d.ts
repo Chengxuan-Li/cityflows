@@ -1613,7 +1613,7 @@ export function createView3d(
       (a, b) => priorityOfKey.get(a)! - priorityOfKey.get(b)!,
     );
     const key = order.join();
-    if (key !== lastWanted) {
+    if (key !== lastWanted || loader.hasSkipped()) {
       lastWanted = key;
       loader.want(order);
     }

@@ -183,3 +183,34 @@ test('a failed load is asked for again after a pause while wanted; a permanent o
     Object.assign(RETRY_MS, saved);
   }
 });
+
+test('a key the queue drops is asked for again only on the next want, never in a loop', async () => {
+  const queue = createFetchQueue(1);
+  let priority = Infinity;
+  let loads = 0;
+  const loader = createLoader<number>({
+    cap: 10,
+    maxInFlight: 4,
+    load: async () => {
+      loads++;
+      return {
+        value: await queue.run(
+          () => priority,
+          async () => 1,
+        ),
+        bytes: 1,
+      };
+    },
+  });
+  loader.want(['a']);
+  queue.pump();
+  // Let any promise callbacks run: a dropped key asked for again at once would spin here.
+  for (let k = 0; k < 50; k++) await Promise.resolve();
+  expect(loads).toBe(1);
+  expect(loader.hasSkipped()).toBe(true);
+  priority = 1;
+  loader.want(['a']);
+  for (let k = 0; k < 50; k++) await Promise.resolve();
+  expect(loader.has('a')).toBe(true);
+  expect(loads).toBe(2);
+});
