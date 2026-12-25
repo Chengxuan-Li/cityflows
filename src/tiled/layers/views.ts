@@ -1,3 +1,4 @@
+import { views as clumps } from './clumps/view';
 import { views as decks } from './decks/view';
 import { groundMode } from './ground/raster-format';
 import { views as groundRaster } from './ground/raster-view';
@@ -19,14 +20,16 @@ import type { LayerViewModule } from './types';
 
 const { mode } = groundMode();
 
-/** Tiled region, phase D: every layer's view, for the tiled 3D view. The raster ground's only when
- * the page asks for it (`&ground=raster` or `hybrid`: view3d.ts then wants the `ground` layer's
- * tiles only near the target, or where there is no raster tile). */
+/** Tiled region, phase D: every layer's view, for the tiled 3D view. The raster ground's unless the
+ * page asks for the mesh alone (`&ground=mesh`: raster-format.ts `groundMode`; view3d.ts then wants
+ * the `ground` layer's tiles where the near tier shows, near the target, or where there is no
+ * raster tile). */
 export const layerViews: LayerViewModule[] = [
   ...ground,
   ...(mode === 'mesh' ? [] : groundRaster),
   ...water,
   ...vegetation,
+  ...clumps,
   ...street,
   ...transit,
   ...roofs,

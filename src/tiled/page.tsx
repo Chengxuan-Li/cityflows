@@ -1,34 +1,25 @@
 import { StrictMode, useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Vec2 } from '../geo/vec2';
-import { DEMO_CUTOFF_M, type DemoCameraPose } from '../render/demo-camera';
+import { DEMO_CUTOFF_M } from '../render/demo-camera';
 import { integratedGpu } from '../ui/gpu';
 import { hostStats, type Credit } from './release';
-import { createTiledView, type TiledStats, type TiledView, type ViewMode } from './view';
+import {
+  createTiledView,
+  exposeTiled,
+  type TiledStats,
+  type TiledView,
+  type ViewMode,
+} from './view';
 
 /**
- * Tiled region, phase B: the tiled page, `?city=<place>&tiled` (docs/decisions/
+ * Tiled region, phase B: the tiled page, `?city=<place>&tiled&debug` (docs/decisions/
  * 2026-12-20-tiled-region.md). It opens without the project: the traffic's worker loads the core
  * from the tile host (`?tiles=<url>`), the view loads map tiles and cell packages from there, and
  * the page shows the clock, the speed, the counts, the demo camera and what is loaded. Phase C2: a
  * 2D or 3D view (`&view=3d`), the 3D one streaming the region's 3D tiles from the same host.
+ * Without `&debug` the region opens in the app's interface instead (app.tsx); this page, with its
+ * counters and the demo camera, is the developers'.
  */
-
-declare global {
-  interface Window {
-    cityflowsTiled?: {
-      hash: () => Promise<number>;
-      timeS: () => number | null;
-      pauseAt: (timeS: number) => Promise<void>;
-      setDemoCamera: (pose: DemoCameraPose | null) => void;
-      setView: (centre: Vec2, zoom: number) => void;
-      setView3D: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
-      setMode: (mode: ViewMode) => void;
-      resetFrameTimes: () => void;
-      stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
-    };
-  }
-}
 
 const SPEEDS = [1, 2, 5, 10, 30, 60];
 /** The tile host by default: bench/tiles-serve.mjs on port 5366. */
@@ -82,24 +73,14 @@ export function TiledPage({
     void view.credits.then((list) => {
       if (viewRef.current === view) setCredits(list);
     });
-    window.cityflowsTiled = {
-      hash: view.hash,
-      timeS: () => view.stats().timeS,
-      pauseAt: view.pauseAt,
-      setDemoCamera: view.setDemoCamera,
-      setView: view.setView,
-      setView3D: view.setView3D,
-      setMode: (mode) => {
-        view.setMode(mode);
-        showMode(mode);
-      },
-      resetFrameTimes: view.resetFrameTimes,
-      stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
-    };
+    const unexpose = exposeTiled(view, (mode) => {
+      view.setMode(mode);
+      showMode(mode);
+    });
     const timer = setInterval(() => setStats(view.stats()), 100);
     return () => {
       clearInterval(timer);
-      delete window.cityflowsTiled;
+      unexpose();
       view.destroy();
       viewRef.current = null;
     };
@@ -287,7 +268,7 @@ export function TiledPage({
   );
 }
 
-// Mounted on import (src/site/entry.ts imports this file for `?tiled`).
+// Mounted on import (src/site/entry.ts imports this file for `?tiled&debug`).
 const query = new URLSearchParams(location.search);
 const base = query.get('tiles') ?? `${DEFAULT_HOST}${query.get('city') ?? 'luebeck-region'}/`;
 createRoot(document.getElementById('root')!).render(

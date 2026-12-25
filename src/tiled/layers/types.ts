@@ -6,6 +6,7 @@ import type {
   Vector3,
   WebGLRenderer,
 } from 'three';
+import type { MapStyle } from '../../render/lighting';
 import type { MapPalette } from '../../render/style';
 import type { Element } from '../../render3d/style-looks';
 import type { TiledArray } from '../format';
@@ -109,7 +110,8 @@ export interface LayerTile {
 
 /** The look a layer draws in (`src/tiled/look.ts` keeps it): the style's palette and light. */
 export interface TiledLook {
-  style: 'model' | 'standard';
+  /** The style chosen (the Look page's in the app's interface). */
+  style: MapStyle;
   palette: MapPalette;
   /** Towards the sun, world, normalised. */
   sunDirection: Vector3;

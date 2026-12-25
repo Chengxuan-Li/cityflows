@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { decodeCore } from './core';
+import { decodeCore, type Core } from './core';
 import { createCoreRunner, type CoreRunner } from './core-run';
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
@@ -10,7 +10,8 @@ import { openSource } from './release';
  * core runner, warms it up to the opening time and runs it at the page's speed, posting a
  * snapshot of the records about ten times a second (its arrays transferred). From the page it
  * takes only where the core is and the opening time (once), play, pause, the speed, a time to
- * pause at, and requests for its hash: never a tile, a view or the camera, so the traffic is the
+ * pause at, a restart (a new runner warmed up to the opening time again) and requests for its
+ * hash: never a tile, a view or the camera, so the traffic is the
  * same whatever the page loads or shows.
  */
 
@@ -19,6 +20,8 @@ const post = (message: ToPage, transfer: Transferable[] = []) =>
   scope.postMessage(message, transfer);
 
 let runner: CoreRunner | null = null;
+let core: Core | null = null;
+let openS = 0;
 let playing = true;
 let speed = 1;
 let pauseAtS = Infinity;
@@ -79,6 +82,13 @@ function handle(message: ToWorker) {
       else playing = true;
       lastMs = performance.now();
       break;
+    case 'restart':
+      runner = createCoreRunner(core!);
+      runner.warmUp(openS);
+      pauseAtS = Infinity;
+      owedS = 0;
+      lastMs = performance.now();
+      break;
     case 'hash':
       post({ type: 'hash', id: message.id, hash: runner.hash(), timeS: runner.timeS });
       return;
@@ -113,7 +123,7 @@ async function start(base: string, atS: number) {
   // From a place's folder or a release's traffic (release.ts).
   const gz = await (await openSource(base)).bytes('core.bin.gz');
   const fetchedMs = performance.now() - t0;
-  const core = decodeCore(await readTiled(gz));
+  core = decodeCore(await readTiled(gz));
   const decodedMs = performance.now() - t0 - fetchedMs;
   runner = createCoreRunner(core);
   dtS = core.meta.dtS;
@@ -135,7 +145,8 @@ async function start(base: string, atS: number) {
   };
   post(layout);
   const t1 = performance.now();
-  runner.warmUp(Math.max(core.meta.startS, atS));
+  openS = Math.max(core.meta.startS, atS);
+  runner.warmUp(openS);
   post({ type: 'ready', warmUpMs: performance.now() - t1, timeS: runner.timeS });
   lastMs = performance.now();
   for (const message of pending.splice(0)) handle(message);

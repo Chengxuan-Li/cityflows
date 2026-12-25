@@ -388,11 +388,12 @@ export function setFarFocus(far: FarLayer, focus: Focus, fadeM: number) {
 }
 
 /** The far buildings' material: the near buildings' shader (context.ts) on flat faces, which
- * gives way to the focus and raises the guessed ridges while `guessing()`. */
-export function farBuildingMaterial(far: FarLayer, windowColour: number) {
+ * gives way to the focus and raises the guessed ridges while `guessing()`. With `roofs` (the tiled
+ * view), its roofs take the colours their geometry carries (tiled/far-roofs.ts). */
+export function farBuildingMaterial(far: FarLayer, windowColour: number, roofs = false) {
   const material = buildingMaterial(windowColour);
   material.flatShading = true;
-  material.defines = { ...material.defines, CF_FAR: '' };
+  material.defines = { ...material.defines, CF_FAR: '', ...(roofs ? { CF_FAR_ROOFS: '' } : {}) };
   material.userData.far = far.uniforms;
   return material;
 }

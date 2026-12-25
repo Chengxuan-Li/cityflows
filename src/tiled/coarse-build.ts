@@ -9,7 +9,14 @@ import { buildingColour } from '../render3d/context';
 import { openRing, rectangle } from '../render3d/roofs';
 import type { Terrain } from '../render3d/terrain';
 import type { ContextFeature } from '../schema';
-import { CELLS, COARSE_LEVELS, ROAD_CLASSES, simplify3, type CoarseTile } from './coarse';
+import {
+  CELLS,
+  COARSE_LEVELS,
+  ROAD_CLASSES,
+  simplify3,
+  UNIT_KEEP,
+  type CoarseTile,
+} from './coarse';
 
 /**
  * Large regions, Stage 1: an L2 (z12) coarse tile built from the place (coarse.ts says what it
@@ -136,7 +143,7 @@ export function coarsePlace(
     }
     index.finish();
   }
-  const keep = COARSE_LEVELS[12]!;
+  const keep = { ...UNIT_KEEP, simplifyM: COARSE_LEVELS[12]!.simplifyM };
   const buildings: CoarsePlace['buildings'] = [];
   for (const f of features) {
     if (f.kind !== 'area' || f.class !== 'building') continue;

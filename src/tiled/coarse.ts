@@ -1,47 +1,70 @@
-import { shrinkGround } from './coarse-ground';
+import { GROUND_TEX, shrinkGround } from './coarse-ground';
+import { sizeAt, type GlobalGrid } from './grid';
 import type { LayerTile, LayerTileContent } from './layers/types';
 
 /**
  * Large regions, Stage 1: the coarse levels, stand-ins for viewing a region from high up. A coarse
- * tile (L2 = z12, L3 = z10, L4 = z8) holds, in its square:
+ * tile (z8 to z13, every zoom) holds, in its square:
  * - the ground as a raster of `CELLS` by `CELLS` cells: the heights of the cells' corners (metres)
  *   and each cell's colour (its land cover, water or the plain ground, RGBA: A 0 where the region
  *   has no ground);
  * - the buildings as boxes: the middle (from the tile's corner), the sides along and across the
  *   footprint's long axis, the turn of that axis, the base and the height, the colour;
  * - the major roads as lines (points from the tile's corner, with their height) by class.
- * L2 tiles are built from the place (coarse-build.ts); an L3 tile from its four by four L2 tiles
- * and an L4 tile from its L3 tiles (`mergeCoarse`, the join's): the raster taken down four times,
- * the buildings and roads thinned to the level's. The join adds a picture of the ground to each
- * (coarse-ground.ts), finer than the cells, which the view draws where a tile has one.
+ * The units build the z12 tiles (L2, coarse-build.ts); the join makes the others from them, never
+ * from the units' inputs: each z13 tile from its quarter of a z12 tile (`splitCoarse`, its heights
+ * and its picture from the pack's z14 tiles), a z11 tile from its two by two z12 tiles, a z10 from
+ * its four by four z12, a z9 from its two by two z10 and a z8 from its four by four z10
+ * (`mergeCoarse`). The join adds a picture of the ground to each (coarse-ground.ts), finer than the
+ * cells, which the view draws where a tile has one.
+ *
+ * Each level has a geometric error (`coarseErrorM`): its picture's texel, the finest of what it
+ * draws (its cells are four texels; the buildings it leaves out are smaller than it). A view that
+ * refines a tile once its error is over 2 px on screen shows it from `errorM * focalPx / 2` out; a
+ * box there spans `2 * sideM / errorM` px, so a level keeps a box only where its long side or its
+ * height is at least the error (`keepsBox`: 2 px where the level shows nearest, 1 px where its
+ * parent takes over); the picture carries the rest as their roofs' colours.
  */
 
 export const COARSE_LAYER = 'coarse';
 /** The raster's cells a side. */
 export const CELLS = 64;
 
-/** What each level keeps: buildings whose box is at least `areaM2` or at least `heightM` tall, the
- * roads of `roads` classes, their lines simplified to `simplifyM`. */
+/** What a unit's build puts in its z12 tiles (coarse-build.ts): buildings at least `areaM2` or
+ * `heightM` tall. The join thins them to each level's (`keepsBox`). */
+export const UNIT_KEEP = { areaM2: 60, heightM: 20 };
+
+/** Each level's roads: the `roads` classes, their lines simplified to `simplifyM` (a z13 tile keeps
+ * its z12 tile's lines as they are), drawn `widthScale` times their width (some 0.5 px at least
+ * where the level shows nearest). */
 export const COARSE_LEVELS: Record<
   number,
-  { areaM2: number; heightM: number; roads: string[]; simplifyM: number; widthScale: number }
+  { roads: string[]; simplifyM: number; widthScale: number }
 > = {
-  12: {
-    areaM2: 60,
-    heightM: 20,
-    roads: ['motorway', 'trunk', 'primary', 'secondary'],
-    simplifyM: 8,
-    widthScale: 1,
-  },
-  10: {
-    areaM2: 2500,
-    heightM: 40,
-    roads: ['motorway', 'trunk', 'primary'],
-    simplifyM: 40,
-    widthScale: 2,
-  },
-  8: { areaM2: 25000, heightM: 80, roads: ['motorway', 'trunk'], simplifyM: 150, widthScale: 4 },
+  13: { roads: ['motorway', 'trunk', 'primary', 'secondary'], simplifyM: 0, widthScale: 1 },
+  12: { roads: ['motorway', 'trunk', 'primary', 'secondary'], simplifyM: 8, widthScale: 1 },
+  11: { roads: ['motorway', 'trunk', 'primary', 'secondary'], simplifyM: 20, widthScale: 1.4 },
+  10: { roads: ['motorway', 'trunk', 'primary'], simplifyM: 40, widthScale: 2 },
+  9: { roads: ['motorway', 'trunk'], simplifyM: 80, widthScale: 2.8 },
+  8: { roads: ['motorway', 'trunk'], simplifyM: 150, widthScale: 4 },
 };
+
+/** A coarse tile's geometric error, metres, from its side: its picture's texel. */
+export const coarseErrorM = (size: number) => size / GROUND_TEX;
+
+/** The coarse levels' errors on a grid, by zoom, to the centimetre: the release's
+ * `join.coarse.levels`. */
+export const coarseLevels = (grid: GlobalGrid) =>
+  Object.fromEntries(
+    Object.keys(COARSE_LEVELS)
+      .map(Number)
+      .sort((a, b) => a - b)
+      .map((z) => [String(z), { errorM: Math.round(coarseErrorM(sizeAt(grid, z)) * 100) / 100 }]),
+  );
+
+/** Whether a level of error `errorM` keeps a box of long side `longM` and height `heightM`. */
+export const keepsBox = (longM: number, heightM: number, errorM: number) =>
+  Math.max(longM, heightM) >= errorM;
 
 /** The road classes' widths, metres (drawn wider at the coarser levels, `widthScale`). */
 export const ROAD_CLASSES = ['motorway', 'trunk', 'primary', 'secondary'] as const;
@@ -172,11 +195,107 @@ export function simplify3(points: readonly number[], tolM: number): number[] {
   return out;
 }
 
+/** A tile's buildings and roads as they are gathered (`Parts.add`), then as arrays. */
+class Parts {
+  at: number[] = [];
+  sides: number[] = [];
+  turn: number[] = [];
+  rise: number[] = [];
+  colour: number[] = [];
+  area: number[] = [];
+  first: number[] = [];
+  cls: number[] = [];
+  points: number[] = [];
+
+  /** Tile `from`'s buildings that level `z` of error `errorM` keeps and its roads of `z`'s
+   * classes, simplified to `z`'s, moved by (`dx`, `dz`); only those `mine` says (by the middle of a
+   * building, the middle point of a road). */
+  add(
+    from: CoarseTile,
+    z: number,
+    errorM: number,
+    dx: number,
+    dz: number,
+    mine: (x: number, z: number) => boolean = () => true,
+  ) {
+    const keep = COARSE_LEVELS[z];
+    if (!keep) throw new Error(`No coarse level at z${z}`);
+    const b = from.buildings;
+    for (let i = 0; i < b.turn.length; i++) {
+      if (!keepsBox(b.sides[2 * i]!, b.rise[2 * i + 1]!, errorM)) continue;
+      if (!mine(b.at[2 * i]!, b.at[2 * i + 1]!)) continue;
+      this.at.push(b.at[2 * i]! + dx, b.at[2 * i + 1]! + dz);
+      this.sides.push(b.sides[2 * i]!, b.sides[2 * i + 1]!);
+      this.turn.push(b.turn[i]!);
+      this.rise.push(b.rise[2 * i]!, b.rise[2 * i + 1]!);
+      this.colour.push(b.colour[3 * i]!, b.colour[3 * i + 1]!, b.colour[3 * i + 2]!);
+      this.area.push(b.area[i]!);
+    }
+    const r = from.roads;
+    for (let i = 0; i < r.cls.length; i++) {
+      if (!keep.roads.includes(ROAD_CLASSES[r.cls[i]!]!)) continue;
+      const start = r.first[i]!,
+        end = i + 1 < r.first.length ? r.first[i + 1]! : r.points.length / 3;
+      const middle = (start + end) >> 1;
+      if (!mine(r.points[3 * middle]!, r.points[3 * middle + 2]!)) continue;
+      const line: number[] = [];
+      for (let k = start; k < end; k++)
+        line.push(r.points[3 * k]! + dx, r.points[3 * k + 1]!, r.points[3 * k + 2]! + dz);
+      this.first.push(this.points.length / 3);
+      this.cls.push(r.cls[i]!);
+      for (const v of keep.simplifyM ? simplify3(line, keep.simplifyM) : line) this.points.push(v);
+    }
+  }
+
+  done(): Pick<CoarseTile, 'buildings' | 'roads'> {
+    return {
+      buildings: {
+        at: Float32Array.from(this.at),
+        sides: Float32Array.from(this.sides),
+        turn: Float32Array.from(this.turn),
+        rise: Float32Array.from(this.rise),
+        colour: Uint8Array.from(this.colour),
+        area: Float32Array.from(this.area),
+      },
+      roads: {
+        first: Uint32Array.from(this.first),
+        cls: Uint8Array.from(this.cls),
+        points: Float32Array.from(this.points),
+      },
+    };
+  }
+}
+
+/** A unit's z12 tile thinned to its level's buildings (`keepsBox`), its roads as they are. */
+export function thinCoarse(tile: CoarseTile): CoarseTile {
+  const errorM = coarseErrorM(tile.size);
+  const b = tile.buildings;
+  const kept: number[] = [];
+  for (let i = 0; i < b.turn.length; i++)
+    if (keepsBox(b.sides[2 * i]!, b.rise[2 * i + 1]!, errorM)) kept.push(i);
+  const pick = <T extends Float32Array | Uint8Array>(a: T, n: number) => {
+    const out = new (a.constructor as new (length: number) => T)(kept.length * n);
+    kept.forEach((i, k) => out.set(a.subarray(n * i, n * i + n), n * k));
+    return out;
+  };
+  return {
+    ...tile,
+    buildings: {
+      at: pick(b.at, 2),
+      sides: pick(b.sides, 2),
+      turn: pick(b.turn, 1),
+      rise: pick(b.rise, 2),
+      colour: pick(b.colour, 3),
+      area: pick(b.area, 1),
+    },
+  };
+}
+
 /**
- * Tile (z, x, y) from its children one zoom level coarser apart (`children`: those that exist, at
- * zoom z + 2, four by four): the raster taken down four times (a corner's height from the child's
- * same corner, a cell's colour the mean of its sixteen that have ground), the buildings and roads
- * thinned to level z's.
+ * Tile (z, x, y) from its children (`children`: those that exist, all at one finer zoom, z + 1 two
+ * by two or z + 2 four by four): the raster taken down two or four times (a corner's height from
+ * the child's same corner, a cell's colour the mean of its four or sixteen that have ground), the
+ * buildings and roads thinned to level z's, the children's pictures taken down likewise.
  */
 export function mergeCoarse(
   z: number,
@@ -187,65 +306,35 @@ export function mergeCoarse(
   children: readonly CoarseTile[],
 ): CoarseTile | null {
   if (!children.length) return null;
-  const keep = COARSE_LEVELS[z];
-  if (!keep) throw new Error(`No coarse level at z${z}`);
+  const f = 2 ** (children[0]!.z - z);
+  if (f !== 2 && f !== 4) throw new Error(`coarse ${z}/${x}/${y}: children at z${children[0]!.z}`);
+  const errorM = coarseErrorM(size);
   const heights = new Float32Array((CELLS + 1) ** 2);
   const sums = new Float64Array(CELLS * CELLS * 4);
   const counts = new Uint16Array(CELLS * CELLS);
-  const at: number[] = [],
-    sides: number[] = [],
-    turn: number[] = [],
-    rise: number[] = [],
-    colour: number[] = [],
-    area: number[] = [];
-  const first: number[] = [],
-    cls: number[] = [],
-    points: number[] = [];
+  const parts = new Parts();
   for (const child of children) {
-    const ci = child.x - 4 * x,
-      cj = child.y - 4 * y;
-    if (ci < 0 || cj < 0 || ci > 3 || cj > 3 || child.z !== z + 2)
+    const ci = child.x - f * x,
+      cj = child.y - f * y;
+    if (ci < 0 || cj < 0 || ci >= f || cj >= f || child.z !== children[0]!.z)
       throw new Error(`coarse ${z}/${x}/${y}: ${child.z}/${child.x}/${child.y} is not a child`);
-    // Its corners on the parent's lattice: every fourth.
-    for (let r = 0; r <= CELLS; r += 4)
-      for (let c = 0; c <= CELLS; c += 4) {
-        const pr = (cj * CELLS + r) / 4,
-          pc = (ci * CELLS + c) / 4;
+    // Its corners on the parent's lattice: every f-th.
+    for (let r = 0; r <= CELLS; r += f)
+      for (let c = 0; c <= CELLS; c += f) {
+        const pr = (cj * CELLS + r) / f,
+          pc = (ci * CELLS + c) / f;
         heights[pr * (CELLS + 1) + pc] = child.heights[r * (CELLS + 1) + c]!;
       }
     for (let r = 0; r < CELLS; r++)
       for (let c = 0; c < CELLS; c++) {
         const k = 4 * (r * CELLS + c);
         if (!child.colours[k + 3]) continue;
-        const p = Math.floor((cj * CELLS + r) / 4) * CELLS + Math.floor((ci * CELLS + c) / 4);
+        const p = Math.floor((cj * CELLS + r) / f) * CELLS + Math.floor((ci * CELLS + c) / f);
         for (let ch = 0; ch < 3; ch++)
           sums[4 * p + ch] = sums[4 * p + ch]! + child.colours[k + ch]!;
         counts[p] = counts[p]! + 1;
       }
-    const dx = child.corner.x - corner.x,
-      dz = child.corner.z - corner.z;
-    const b = child.buildings;
-    for (let i = 0; i < b.turn.length; i++) {
-      if (b.area[i]! < keep.areaM2 && b.rise[2 * i + 1]! < keep.heightM) continue;
-      at.push(b.at[2 * i]! + dx, b.at[2 * i + 1]! + dz);
-      sides.push(b.sides[2 * i]!, b.sides[2 * i + 1]!);
-      turn.push(b.turn[i]!);
-      rise.push(b.rise[2 * i]!, b.rise[2 * i + 1]!);
-      colour.push(b.colour[3 * i]!, b.colour[3 * i + 1]!, b.colour[3 * i + 2]!);
-      area.push(b.area[i]!);
-    }
-    const r = child.roads;
-    for (let i = 0; i < r.cls.length; i++) {
-      if (!keep.roads.includes(ROAD_CLASSES[r.cls[i]!]!)) continue;
-      const end = i + 1 < r.first.length ? r.first[i + 1]! : r.points.length / 3;
-      const line: number[] = [];
-      for (let k = r.first[i]!; k < end; k++)
-        line.push(r.points[3 * k]! + dx, r.points[3 * k + 1]!, r.points[3 * k + 2]! + dz);
-      const simple = simplify3(line, keep.simplifyM);
-      first.push(points.length / 3);
-      cls.push(r.cls[i]!);
-      points.push(...simple);
-    }
+    parts.add(child, z, errorM, child.corner.x - corner.x, child.corner.z - corner.z);
   }
   const colours = new Uint8Array(CELLS * CELLS * 4);
   for (let p = 0; p < CELLS * CELLS; p++) {
@@ -254,7 +343,7 @@ export function mergeCoarse(
     colours[4 * p + 3] = 255;
   }
   const pictures = children.flatMap((c) =>
-    c.ground ? [{ i: c.x - 4 * x, j: c.y - 4 * y, ground: c.ground }] : [],
+    c.ground ? [{ i: c.x - f * x, j: c.y - f * y, ground: c.ground }] : [],
   );
   return {
     z,
@@ -264,19 +353,72 @@ export function mergeCoarse(
     size,
     heights,
     colours,
-    ...(pictures.length && { ground: shrinkGround(pictures, colours) }),
-    buildings: {
-      at: Float32Array.from(at),
-      sides: Float32Array.from(sides),
-      turn: Float32Array.from(turn),
-      rise: Float32Array.from(rise),
-      colour: Uint8Array.from(colour),
-      area: Float32Array.from(area),
-    },
-    roads: {
-      first: Uint32Array.from(first),
-      cls: Uint8Array.from(cls),
-      points: Float32Array.from(points),
-    },
+    ...(pictures.length && { ground: shrinkGround(pictures, colours, f) }),
+    ...parts.done(),
+  };
+}
+
+/**
+ * Quarter (`i`, `j`) of z12 (or any) tile `parent` as its own tile at zoom + 1: its cells each of
+ * the parent's taken as two by two, the buildings whose middle lies in it that level keeps, the
+ * roads whose middle point lies in it, as they are. Its corners' heights are `heights` where the
+ * pack has the terrain there (the parent's are every second of them), else the parent's mesh's
+ * (bilinear); `ground` its picture.
+ */
+export function splitCoarse(
+  parent: CoarseTile,
+  i: number,
+  j: number,
+  heights: Float32Array | null,
+  ground: Uint8Array | null,
+): CoarseTile {
+  const size = parent.size / 2,
+    half = CELLS / 2;
+  const corner = { x: parent.corner.x + i * size, z: parent.corner.z + j * size };
+  const n = CELLS + 1;
+  let h = heights;
+  if (!h) {
+    h = new Float32Array(n * n);
+    const at = (r: number, c: number) => parent.heights[r * n + c]!;
+    for (let r = 0; r <= CELLS; r++)
+      for (let c = 0; c <= CELLS; c++) {
+        const pr = j * half + r / 2,
+          pc = i * half + c / 2;
+        const r0 = Math.min(CELLS - 1, Math.floor(pr)),
+          c0 = Math.min(CELLS - 1, Math.floor(pc));
+        const u = pc - c0,
+          v = pr - r0;
+        h[r * n + c] =
+          (at(r0, c0) * (1 - u) + at(r0, c0 + 1) * u) * (1 - v) +
+          (at(r0 + 1, c0) * (1 - u) + at(r0 + 1, c0 + 1) * u) * v;
+      }
+  }
+  const colours = new Uint8Array(CELLS * CELLS * 4);
+  for (let r = 0; r < CELLS; r++)
+    for (let c = 0; c < CELLS; c++) {
+      const k = 4 * ((j * half + (r >> 1)) * CELLS + i * half + (c >> 1));
+      colours.set(parent.colours.subarray(k, k + 4), 4 * (r * CELLS + c));
+    }
+  const parts = new Parts();
+  const x0 = i * size,
+    z0 = j * size;
+  parts.add(
+    parent,
+    parent.z + 1,
+    coarseErrorM(size),
+    -x0,
+    -z0,
+    (x, z) => x >= x0 && x < x0 + size && z >= z0 && z < z0 + size,
+  );
+  return {
+    z: parent.z + 1,
+    x: 2 * parent.x + i,
+    y: 2 * parent.y + j,
+    corner,
+    size,
+    heights: h,
+    colours,
+    ...(ground && { ground }),
+    ...parts.done(),
   };
 }

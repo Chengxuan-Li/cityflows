@@ -90,6 +90,18 @@ interface Trees {
   groves: boolean;
   /** The branched trees' meshes, drawn only when they hold some. */
   details: InstancedMesh[];
+  /** Its root in the scene (set once the tile's objects are made). */
+  root?: Object3D;
+}
+
+/** Every vegetation view's trees, for `drawnTreeSquares`. */
+const allTrees = new Set<Trees>();
+
+/** Calls `square` with the square (world x and z) of each tile whose trees are drawn: in the scene
+ * and shown. The far tier's clumps (clumps/view.ts) give way to the near trees there. */
+export function drawnTreeSquares(square: (min: Vec2, max: Vec2) => void) {
+  for (const t of allTrees)
+    if (t.root?.parent && t.root.visible && t.vegetation.group.visible) square(t.min, t.max);
 }
 
 /** The trees of a tile's set and the ground under each: as stored (layer `vegetation`), or from
@@ -199,7 +211,9 @@ function vegetationView(ctx: LayerViewContext): LayerView {
         const t = buildTrees(tile, set, ctx.look.style, groves);
         made.push(t);
         live.add(t);
-        roots.push(rooted(t.vegetation.group, 'tree'));
+        allTrees.add(t);
+        t.root = rooted(t.vegetation.group, 'tree');
+        roots.push(t.root);
       }
       // The model city's shrubs and flower beds.
       const plants = new Group();
@@ -220,6 +234,7 @@ function vegetationView(ctx: LayerViewContext): LayerView {
         onDrop(roots[0]!, () => {
           for (const t of made) {
             live.delete(t);
+            allTrees.delete(t);
             disposeTrees(t);
           }
         });
@@ -240,7 +255,10 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       }
     },
     dispose() {
-      for (const t of live) disposeTrees(t);
+      for (const t of live) {
+        allTrees.delete(t);
+        disposeTrees(t);
+      }
       live.clear();
       greenery.dispose();
     },

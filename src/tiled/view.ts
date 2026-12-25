@@ -1,13 +1,16 @@
-import { lonLatToLocal } from '../geo/projection';
+import { lonLatToLocal, type LonLat } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
 import { cellMapColours, colourCells, punctualityColours } from '../render/debug-geometry';
 import {
   DEMO_CUTOFF_M,
+  activateCells,
+  cellsInNearZone,
   demoBounds,
   tourFor,
   tourPose,
   type DemoCameraPose,
 } from '../render/demo-camera';
+import type { VisualSettings } from '../render/lighting';
 import { punctualityBand } from '../sim/debug-snapshot';
 import { createTiledDemoCamera, type TiledDemoCamera } from './demo';
 import {
@@ -33,6 +36,11 @@ import { createView3d, type View3d, type View3dStats } from './view3d';
  * demo camera. Nothing drawn or loaded here goes back to the worker. Phase C2: the same, in 3D
  * (`view3d.ts`) on a second canvas while the mode is 3D; the map tiles then cover the ground round
  * the 3D camera's target, and the demo camera's handles are placed through the 3D camera.
+ *
+ * In the app's interface (app.tsx, `demo: false`) there is no demo camera: the owner's own 3D
+ * camera activates the cells round what it looks at (the demo camera's rule, its near zone and
+ * cut-off), the 3D view takes the viewer's Look settings (`setVisual`), and the 2D view draws the
+ * roads in one grey without the cells' colours and names.
  */
 
 export type ViewMode = '2d' | '3d';
@@ -62,10 +70,14 @@ const BACKGROUND = '#f2f0eb';
 const ACTIVATED = '#c2185b';
 const CAMERA = '#1f4e9c';
 const hex = (c: number) => `#${c.toString(16).padStart(6, '0')}`;
+/** The 3D view's camera's vertical field of view (view3d.ts), degrees. */
+const FOV_3D_DEG = 45;
 const BANDS = [...punctualityColours.map(hex), '#8e8e93'];
 
 export interface TiledStats {
   timeS: number | null;
+  /** The traffic's last time (the core's end), once the core is in. */
+  endS: number | null;
   playing: boolean;
   speed: number;
   trips: number;
@@ -98,6 +110,7 @@ export function createTiledView(
   base: string,
   atS: number,
   initialMode: ViewMode,
+  options: { demo: boolean } = { demo: true },
 ) {
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -124,6 +137,12 @@ export function createTiledView(
   const pauseWaits: { timeS: number; resolve: () => void }[] = [];
   let mode: ViewMode = '2d';
   let view3d: View3d | null = null;
+  /** Without the demo camera: the cells the owner's 3D camera activates, and when each was last
+   * in its near zone. */
+  let ownerActivated: number[] = [];
+  const ownerLastIn = new Map<number, number>();
+  let visual: VisualSettings | null = null;
+  let origin: LonLat | undefined;
 
   /** The owner's view: the world point at the canvas's middle and the scale, px a metre. */
   const view = { cx: 0, cy: 0, scale: 0.35 };
@@ -185,6 +204,7 @@ export function createTiledView(
   void sourceReady
     .then((source) => {
       traffic = source.traffic;
+      origin = source.frame?.origin;
       // `&look=<lon>,<lat>` opens a release's view there (a part of a region), with traffic too:
       // the demo camera then tours without the view following it.
       const look = new URLSearchParams(globalThis.location?.search ?? '').get('look')?.split(',');
@@ -212,7 +232,7 @@ export function createTiledView(
       // `&look=` asks).
       const [minX, minY, maxX, maxY] = m.bbox;
       if (lookAt) lookThere(lookAt);
-      else frame(demoBounds(tourPose(0, tourFor({ minX, minY, maxX, maxY }))), 1);
+      else if (options.demo) frame(demoBounds(tourPose(0, tourFor({ minX, minY, maxX, maxY }))), 1);
     })
     .catch((e: unknown) => (error = String(e)));
 
@@ -229,7 +249,9 @@ export function createTiledView(
             ),
           ),
         );
-        colours = Array.from(colourCells(neighbours), (k) => hex(cellMapColours[k]!));
+        // Without the demo camera the roads are one grey (`CORRIDOR`), the cells' a little wider.
+        if (options.demo)
+          colours = Array.from(colourCells(neighbours), (k) => hex(cellMapColours[k]!));
         hulls = Array.from({ length: message.cellCount }, (_, c) => {
           const ring: Vec2[] = [];
           for (let k = message.hullOffsets[c]!; k < message.hullOffsets[c + 1]!; k++)
@@ -246,15 +268,17 @@ export function createTiledView(
           Math.max(...hulls.flat().map((p) => p.x)),
           Math.max(...hulls.flat().map((p) => p.y)),
         ];
-        demo = createTiledDemoCamera(canvas, hulls, {
-          minX: box[0],
-          minY: box[1],
-          maxX: box[2],
-          maxY: box[3],
-        });
-        if (lookAt) {
-          demo.stopFollowing();
-          lookThere(lookAt);
+        if (options.demo) {
+          demo = createTiledDemoCamera(canvas, hulls, {
+            minX: box[0],
+            minY: box[1],
+            maxX: box[2],
+            maxY: box[3],
+          });
+          if (lookAt) {
+            demo.stopFollowing();
+            lookThere(lookAt);
+          }
         }
         paths.clear();
         networkDirty = true;
@@ -643,7 +667,7 @@ export function createTiledView(
   }
 
   function drawLabels() {
-    if (view.scale < 0.05 || view.scale > 2) return;
+    if (!options.demo || view.scale < 0.05 || view.scale > 2) return;
     ctx.font = '11px Arimo, Helvetica, Arial, sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = 'rgba(60,60,67,0.75)';
@@ -676,7 +700,15 @@ export function createTiledView(
       const bounds = demo.followBounds();
       if (bounds && !in3d) followDemo(bounds, now);
       else glide = null;
-    }
+    } else if (in3d && hulls.length) {
+      const pose = ownerPose();
+      ownerActivated = activateCells(
+        ownerLastIn,
+        cellsInNearZone(pose, hulls),
+        now,
+        pose.heightM >= DEMO_CUTOFF_M,
+      );
+    } else ownerActivated = [];
     if (grid) {
       const wanted = tilesInView(grid, in3d ? view3d!.groundBounds() : viewBounds(), exists, 400);
       const key = wanted.join();
@@ -685,7 +717,7 @@ export function createTiledView(
         mapLoader.want(wanted);
       }
     }
-    const activated = demo?.activated() ?? [];
+    const activated = demo?.activated() ?? ownerActivated;
     const cellsKey = activated.join();
     if (cellsKey !== lastCells) {
       lastCells = cellsKey;
@@ -697,6 +729,7 @@ export function createTiledView(
       if (detail) details.set(c, detail);
     }
     if (in3d) {
+      if (visual) view3d!.setVisual(visual, snapshot?.timeS ?? atS, origin);
       view3d!.frame(now, { snapshot, roadTile, roadLine, details, demo, hulls });
       return;
     }
@@ -715,6 +748,23 @@ export function createTiledView(
     }
   }
   animation = requestAnimationFrame(draw);
+
+  /** The owner's 3D camera as a demo camera's pose: over the ground at its height above the
+   * target, looking where it looks (view3d.ts `getView`, `distanceFor`). */
+  function ownerPose(): DemoCameraPose {
+    const { centre, zoom, pitch, bearing } = view3d!.getView();
+    const distance =
+      Math.max(1, canvas3d.clientHeight) / (2 * Math.tan((FOV_3D_DEG * Math.PI) / 360) * zoom);
+    const p = (pitch * Math.PI) / 180,
+      b = (bearing * Math.PI) / 180;
+    return {
+      x: centre.x + distance * Math.cos(p) * Math.sin(b),
+      y: centre.y + distance * Math.cos(p) * Math.cos(b),
+      heightM: distance * Math.sin(p),
+      headingDeg: -bearing,
+      pitchDeg: pitch,
+    };
+  }
 
   /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
   function setMode(next: ViewMode) {
@@ -745,13 +795,14 @@ export function createTiledView(
       const v3 = view3d?.stats() ?? null;
       return {
         timeS: snapshot?.timeS ?? null,
+        endS: layout?.endS ?? null,
         playing: snapshot?.playing ?? false,
         speed: snapshot?.speed ?? 1,
         trips: snapshot?.trips ?? layout?.trips ?? 0,
         departed: snapshot?.departed ?? 0,
         onRoad: snapshot?.onRoad ?? 0,
         done: snapshot?.done ?? 0,
-        activated: demo?.activated() ?? [],
+        activated: demo?.activated() ?? ownerActivated,
         puppets: mode === '3d' && v3 ? v3.puppets : puppetCount,
         dotsDrawn: mode === '3d' && v3 ? v3.cars : dotsDrawn,
         camera: pose,
@@ -783,6 +834,22 @@ export function createTiledView(
         send({ type: 'pauseAt', timeS });
       }),
     setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
+    /** The viewer's Look settings for the 3D view (look.ts `setVisual`), at the traffic's time. */
+    setVisual(next: VisualSettings) {
+      visual = next;
+    },
+    /** The view on the whole region (the traffic's box), as the app's Fit city. */
+    fit() {
+      if (!manifest) return;
+      const [minX, minY, maxX, maxY] = manifest.bbox;
+      const box = { minX, minY, maxX, maxY };
+      if (mode === '2d') return frame(box, 1.05);
+      const scale = Math.min(
+        canvas3d.clientWidth / Math.max(1, (maxX - minX) * 1.05),
+        canvas3d.clientHeight / Math.max(1, (maxY - minY) * 1.05),
+      );
+      view3d!.setView({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 }, scale, 55, 0);
+    },
     setMode,
     /** The 3D view on `centre` at `zoom` px a metre (scene.ts setView); it stops following the
      * demo camera. */
@@ -807,3 +874,36 @@ export function createTiledView(
   };
 }
 export type TiledView = ReturnType<typeof createTiledView>;
+
+declare global {
+  interface Window {
+    cityflowsTiled?: {
+      hash: () => Promise<number>;
+      timeS: () => number | null;
+      pauseAt: (timeS: number) => Promise<void>;
+      setDemoCamera: (pose: DemoCameraPose | null) => void;
+      setView: (centre: Vec2, zoom: number) => void;
+      setView3D: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
+      setMode: (mode: ViewMode) => void;
+      resetFrameTimes: () => void;
+      stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
+    };
+  }
+}
+
+/** `window.cityflowsTiled`, the scripts' handle on the view (the benches, the tests), on the tiled
+ * page and in the app's interface alike; `setMode` as the page's own switch. Returns the cleanup. */
+export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) {
+  window.cityflowsTiled = {
+    hash: view.hash,
+    timeS: () => view.stats().timeS,
+    pauseAt: view.pauseAt,
+    setDemoCamera: view.setDemoCamera,
+    setView: view.setView,
+    setView3D: view.setView3D,
+    setMode,
+    resetFrameTimes: view.resetFrameTimes,
+    stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
+  };
+  return () => delete window.cityflowsTiled;
+}

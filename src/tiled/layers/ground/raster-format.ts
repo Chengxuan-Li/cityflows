@@ -98,18 +98,20 @@ export function unpredictHeights(
   return out;
 }
 
-/** How the page draws the ground on terrain (URL `&ground=`): the `ground` layer's mesh
- * (`mesh`, the default), the raster ground everywhere (`raster`), or the mesh for the ground tiles
- * within `meshM` of the camera's target and the raster beyond (`hybrid`, `hybrid:<metres>`,
- * 1,000 m by default). A release without the `ground-raster` layer draws the mesh whatever this
- * says, and one with it where a pack has no raster tile (view3d.ts). */
+/** How the page draws the ground on terrain (URL `&ground=`): by the levels of detail (`lod`, the
+ * default: the `ground` layer's mesh where the near tier shows, lod.ts, and the raster ground in
+ * the rest of the far tier), the mesh everywhere (`mesh`), the raster ground everywhere (`raster`),
+ * or the mesh for the ground tiles within `meshM` of the camera's target and the raster beyond
+ * (`hybrid`, `hybrid:<metres>`, 1,000 m by default). A release without the `ground-raster` layer
+ * draws the mesh whatever this says, and one with it where a pack has no raster tile (view3d.ts). */
 export function groundMode(search = globalThis.location?.search ?? ''): {
-  mode: 'mesh' | 'raster' | 'hybrid';
+  mode: 'lod' | 'mesh' | 'raster' | 'hybrid';
   meshM: number;
 } {
   const value = new URLSearchParams(search).get('ground') ?? '';
   if (value === 'raster') return { mode: 'raster', meshM: -1 };
+  if (value === 'mesh') return { mode: 'mesh', meshM: Infinity };
   const hybrid = /^hybrid(?::(\d+))?$/.exec(value);
   if (hybrid) return { mode: 'hybrid', meshM: hybrid[1] ? Number(hybrid[1]) : 1000 };
-  return { mode: 'mesh', meshM: Infinity };
+  return { mode: 'lod', meshM: Number.NaN };
 }
