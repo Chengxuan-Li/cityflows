@@ -3397,10 +3397,13 @@ a.menu-item:hover {
   color: inherit;
 }
 
-/* A tiled region's notices (src/tiled/app.tsx): OpenStreetMap and each terrain model, all shown. */
-.map-corner .attribution.region-credits {
-  max-width: min(640px, 100%);
-  white-space: normal;
+/* A tiled region's notices (src/tiled/app.tsx): OpenStreetMap and each terrain model, all shown;
+   on a phone one line, as a city's. */
+@media (min-width: 601px) {
+  .map-corner .attribution.region-credits {
+    max-width: min(640px, 100%);
+    white-space: normal;
+  }
 }
 
 .restart-notice {

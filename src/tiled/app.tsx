@@ -191,7 +191,10 @@ export function TiledMap({
         </button>
         {/* The notices the data ask for, together (owner, 2026-12-21): OSM and each terrain model. */}
         {credits.length > 0 && (
-          <small className="chip attribution region-credits">
+          <small
+            className="chip attribution region-credits"
+            title={credits.map((c) => c.text).join(' · ')}
+          >
             {credits.map((c, k) => (
               <span key={c.text}>
                 {k > 0 && ' · '}

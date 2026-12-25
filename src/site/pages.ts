@@ -33,16 +33,15 @@ export const tiledRegions = [
   { id: 'a2', name: 'Frankfurt Rhine-Main', note: 'Tiled region, morning peak, synthetic traffic' },
 ] as const;
 
-/** A tiled region's card: no picture (the region has no project to take one from). */
+/** A tiled region's card, without a picture. */
 const regionCard = (
   { id, name, note }: (typeof tiledRegions)[number],
   letter: string,
 ) => `<li class="card region"><a href="./?city=${id}&amp;tiled">
   <div class="meta"><span>${letter}</span><span>region</span></div>
-  <div class="pic"></div>
   <h3>${name}</h3>
   <p class="note">${note}</p>
-  <p class="size">Streams as you look round</p>
+  <p class="size">Loads as you move the view</p>
 </a></li>`;
 
 /** The `<li>` cards of one kind; each picture is `src/site/img/<id>.webp`, 16:10. With `tiles` (the
