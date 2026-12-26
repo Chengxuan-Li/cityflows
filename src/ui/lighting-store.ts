@@ -8,6 +8,7 @@ import {
   type DebugSettings,
 } from '../render/debug-settings';
 import {
+  clockByDefault,
   firstVisual,
   parseVisual,
   qualityPresets,
@@ -16,7 +17,7 @@ import {
   type QualityPreset,
   type VisualSettings,
 } from '../render/lighting';
-import { featureEnabled } from './features';
+import { featureEnabled, tiledRegion } from './features';
 
 /** TASK-163, TASK-341: the scene lighting and render quality are a per-viewer view preference,
  * kept apart from the project. Lighting stored before TASK-341 under its own key migrates. */
@@ -128,6 +129,11 @@ export const useVisual = create<{
     set({ visual });
   },
 }));
+
+/** TASK-583: the settings this page lights its view by: in a tiled region the Clock until the
+ * viewer picks a time of day, else the settings as they are. */
+export const pageLight = (visual: VisualSettings) =>
+  tiledRegion ? clockByDefault(visual) : visual;
 
 /** TASK-400: the debug views' choices, a per-viewer preference like the visual settings. */
 export const debugKey = 'cityflows.debug';

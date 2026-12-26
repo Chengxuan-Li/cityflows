@@ -45,7 +45,7 @@ import {
 } from '../render/lighting';
 import { PanelDisclosure, SegmentedControl, Sheet, Slider, Stepper, Switch } from './controls';
 import { useAppearance } from './appearance-store';
-import { useVisual } from './lighting-store';
+import { pageLight, useVisual } from './lighting-store';
 import { integratedGpu } from './gpu';
 import { useAppStore } from './store';
 
@@ -395,6 +395,8 @@ function Block({ label, children }: { label: string; children: ReactNode }) {
  *  else about the light and the look one level down, under More. */
 export function LookPage() {
   const { visual, quality, setQuality } = useVisual();
+  // TASK-583: a tiled region follows its clock until the viewer picks a time of day.
+  const lit = pageLight(visual);
   const view3d = useAppStore((state) => state.viewMode === '3d');
   const gpu = useAppStore((state) => state.gpu);
   const origin = useAppStore((state) => state.session?.project.city.geo?.origin);
@@ -470,11 +472,11 @@ export function LookPage() {
           label="Time of day"
           className="full"
           options={modes}
-          value={visual.mode}
-          onChange={(mode) => update({ mode })}
+          value={lit.mode}
+          onChange={(mode) => update({ mode, modeChosen: true })}
         />
         <p className="panel-hint">
-          {visual.mode === 'fixed'
+          {lit.mode === 'fixed'
             ? `A fixed time: ${visual.time} on ${visual.date}, under More.`
             : 'Clock follows the simulation clock; a fixed date and time are under More.'}
         </p>
@@ -546,7 +548,8 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
   const zones = useMemo(() => Intl.supportedValuesOf('timeZone'), []);
   const place = lightPlace(visual, origin);
   const derivedZone = lightPlace({ ...visual, timeZone: null }, origin).timeZone;
-  const timed = visual.mode === 'clock' || visual.mode === 'fixed';
+  const lit = pageLight(visual);
+  const timed = lit.mode === 'clock' || lit.mode === 'fixed';
   return (
     <div className="more-look">
       <h4 className="section-label">Light</h4>
@@ -559,7 +562,7 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
       {view3d && (
         <>
           <Level
-            label={visual.mode === 'night' ? 'Moon' : 'Sun'}
+            label={lit.mode === 'night' ? 'Moon' : 'Sun'}
             value={visual.sunIntensity}
             onChange={(sunIntensity) => update({ sunIntensity })}
           />
@@ -805,10 +808,12 @@ function MoreLook({ update }: { update: (next: Partial<VisualSettings>) => void 
       )}
       <Switch
         label="Fixed time"
-        checked={visual.mode === 'fixed'}
-        onChange={(event) => update({ mode: event.currentTarget.checked ? 'fixed' : 'clock' })}
+        checked={lit.mode === 'fixed'}
+        onChange={(event) =>
+          update({ mode: event.currentTarget.checked ? 'fixed' : 'clock', modeChosen: true })
+        }
       />
-      {visual.mode === 'fixed' && (
+      {lit.mode === 'fixed' && (
         <Field label="Time">
           <input
             type="time"

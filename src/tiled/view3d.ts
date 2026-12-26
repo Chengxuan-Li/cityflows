@@ -655,6 +655,9 @@ export function createView3d(
       };
       look.prepare([mesh]).then(done, done);
     }
+    // TASK-583: and the night glow's, hidden by day: it compiled at the first dusk (a 40-60 ms
+    // frame with the clock running).
+    void look.prepare([glowOverlay.mesh]);
   }
 
   /**
@@ -2196,7 +2199,10 @@ export function createView3d(
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
       // The shadow map: every frame while the view or the sun moves (TASK-577: a preset eased,
-      // the Clock), else every few (`SHADOW_STEP_M`); not while the shadow is faded out (night).
+      // the Clock), else every few (`SHADOW_STEP_M`); not while the shadow is faded out (night),
+      // but for the frames that tiles join in (TASK-583): their depth programs compile as they
+      // join, as by day, not all at once when the sun rises (five programs, a 100 ms frame at
+      // dawn after a night on the clock).
       shadowAge++;
       const shadowDue =
         moved ||
@@ -2209,7 +2215,7 @@ export function createView3d(
       }
       renderer.shadowMap.autoUpdate = false;
       renderer.shadowMap.needsUpdate =
-        shadowDue && (look.sun.shadow.intensity > 0 || !look.sun.shadow.map);
+        (shadowDue && (look.sun.shadow.intensity > 0 || !look.sun.shadow.map)) || staged;
       frameScale.around(() => look.render(camera));
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;
