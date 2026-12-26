@@ -2,10 +2,14 @@ import {
   BufferGeometry,
   DynamicDrawUsage,
   Euler,
+  Frustum,
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
   Matrix4,
+  Sphere,
+  type BufferAttribute,
+  type InterleavedBufferAttribute,
   type MeshLambertMaterial,
 } from 'three';
 import {
@@ -54,6 +58,15 @@ interface VariantMeshes {
   capacity: number;
 }
 
+/** Marks the first `count` items of an instance attribute for upload (none: nothing sent). */
+function upload(a: BufferAttribute | InterleavedBufferAttribute, count: number) {
+  if (!count) return;
+  const b = a as BufferAttribute;
+  b.clearUpdateRanges();
+  b.addUpdateRange(0, count * b.itemSize);
+  b.needsUpdate = true;
+}
+
 const attribute = (capacity: number) => {
   const a = new InstancedBufferAttribute(new Float32Array(capacity * 4), 4);
   a.setUsage(DynamicDrawUsage);
@@ -70,6 +83,8 @@ export interface TrainsStats {
   near: number;
   far: number;
   bytes: number;
+  /** The layer's own work a frame, milliseconds (smoothed). */
+  frameMs: number;
   /** The posed trains' heads (world x, z) and categories, for the scripts to aim at. */
   heads: [number, number, string][];
 }
@@ -83,6 +98,7 @@ export const trainsStats: TrainsStats = {
   near: 0,
   far: 0,
   bytes: 0,
+  frameMs: 0,
   heads: [],
 };
 
@@ -196,7 +212,9 @@ function create(ctx: LayerViewContext): LayerView {
             const tile = decodeGeo(await gunzip(gz));
             if (!disposed && near(key) <= GEO_KEEP_M) m.addTile(tile);
           })
-          .catch((e: unknown) => (trainsStats.error = `${key}: ${String(e)}`))
+          .catch((e: unknown) => {
+            trainsStats.error = `${key}: ${String(e)}`;
+          })
           .finally(() => loading.delete(key)),
       );
     }
@@ -204,14 +222,26 @@ function create(ctx: LayerViewContext): LayerView {
   }
 
   const matrix = new Matrix4();
+  const projection = new Matrix4();
+  const frustum = new Frustum();
+  const sphere = new Sphere();
   const rotation = new Euler(0, 0, 0, 'YXZ');
   const carData = new Float32Array(4);
   const gearData = new Float32Array(8);
   const head: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+  const middle: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+  const front: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+  const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   /** Per train (trip) and car, whether it was drawn near (for the level's hysteresis). */
   const wasNear = new Map<number, number>();
 
   function frame(frame: LayerFrame) {
+    const t0 = performance.now();
+    pose(frame);
+    trainsStats.frameMs = trainsStats.frameMs * 0.95 + (performance.now() - t0) * 0.05;
+  }
+
+  function pose(frame: LayerFrame) {
     const time = frame.dayTimeS;
     for (const m of variants.values()) m.body.count = m.gear.count = m.far.count = 0;
     if (!model || time === null || time === undefined) return;
@@ -225,6 +255,9 @@ function create(ctx: LayerViewContext): LayerView {
     const height = ctx.renderer.domElement.clientHeight || 1;
     // Metres a pixel at unit depth.
     const scale = (2 * Math.tan((camera.fov * Math.PI) / 360)) / height;
+    frustum.setFromProjectionMatrix(
+      projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    );
     const trains = model.trainsAt(time);
     trainsStats.running = trains.length;
     let posed = 0,
@@ -235,19 +268,24 @@ function create(ctx: LayerViewContext): LayerView {
     for (const train of trains) {
       if (!model.pointAt(train.run, train.headM, head)) continue;
       if (Math.hypot(head.x - frame.target.x, head.z - frame.target.z) > DRAW_M) continue;
+      // A train wholly out of the view is not posed.
+      const reach = categoryRuns[train.category].cars * categoryRuns[train.category].pitchM;
+      sphere.center.set(head.x, head.y, head.z);
+      sphere.radius = reach;
+      if (!frustum.intersectsSphere(sphere)) continue;
       posed++;
       seen.add(train.trip);
       heads.push([Math.round(head.x), Math.round(head.z), train.category]);
       const run = categoryRuns[train.category];
       const meshes = meshesOf(run.variant);
-      const cars = model.carsOf(train);
-      const n = cars.length;
+      const n = run.cars;
+      const halfM = (run.pitchM - 0.7) * 0.4;
       const nearMask = wasNear.get(train.trip) ?? 0;
       let nextMask = 0;
       for (let j = 0; j < n; j++) {
-        const car = cars[j];
-        if (!car || car.middle.tunnel) continue;
-        const { middle, front, rear } = car;
+        // The car's middle first: a car not drawn, or drawn as a box, needs no more.
+        const atM = train.headM - run.pitchM * (j + 0.5);
+        if (!model.pointAt(train.run, atM, middle) || middle.tunnel) continue;
         const depth = -(
           view[2]! * middle.x +
           view[6]! * (middle.y + 2) +
@@ -273,10 +311,18 @@ function create(ctx: LayerViewContext): LayerView {
           0,
           poseLengthM,
         );
-        const dx = front.x - rear.x,
-          dz = front.z - rear.z;
-        const heading = Math.atan2(dz, dx);
-        const pitch = Math.atan2(front.y - rear.y, Math.hypot(dx, dz));
+        let heading = Math.atan2(middle.hz!, middle.hx!),
+          pitch = 0;
+        if (
+          isNear &&
+          model.pointAt(train.run, atM + halfM, front) &&
+          model.pointAt(train.run, atM - halfM, rear)
+        ) {
+          const dx = front.x - rear.x,
+            dz = front.z - rear.z;
+          heading = Math.atan2(dz, dx);
+          pitch = Math.atan2(front.y - rear.y, Math.hypot(dx, dz));
+        }
         rotation.set(0, -heading - (turn ? Math.PI : 0), turn ? -pitch : pitch);
         matrix.makeRotationFromEuler(rotation).setPosition(middle.x, middle.y, middle.z);
         const shift = gearData[gearSlots.bodyOffset]!;
@@ -320,11 +366,13 @@ function create(ctx: LayerViewContext): LayerView {
       m.gear.count = m.body.count;
       m.body.visible = m.gear.visible = m.body.count > 0;
       m.far.visible = m.far.count > 0;
-      m.body.instanceMatrix.needsUpdate = m.far.instanceMatrix.needsUpdate = true;
-      m.body.geometry.getAttribute('aCar').needsUpdate = true;
-      m.far.geometry.getAttribute('aCar').needsUpdate = true;
-      m.gear.geometry.getAttribute('aGear0').needsUpdate = true;
-      m.gear.geometry.getAttribute('aGear1').needsUpdate = true;
+      // Only what this frame staged goes to the GPU.
+      upload(m.body.instanceMatrix, m.body.count);
+      upload(m.far.instanceMatrix, m.far.count);
+      upload(m.body.geometry.getAttribute('aCar'), m.body.count);
+      upload(m.far.geometry.getAttribute('aCar'), m.far.count);
+      upload(m.gear.geometry.getAttribute('aGear0'), m.body.count);
+      upload(m.gear.geometry.getAttribute('aGear1'), m.body.count);
     }
     trainsStats.posed = posed;
     trainsStats.heads = heads;

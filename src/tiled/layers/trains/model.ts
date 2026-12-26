@@ -14,6 +14,9 @@ export interface TrackPoint {
   z: number;
   /** Whether its piece is in a tunnel. */
   tunnel: boolean;
+  /** The way the run goes there, world x and z (a unit vector; set by `pointAt` only). */
+  hx?: number;
+  hz?: number;
 }
 
 export interface TrainCarPose {
@@ -41,7 +44,10 @@ export class TrainsModel {
   /** Per piece: its tile's key index (into `tileKeys`). */
   readonly pieceTile: Int32Array;
   readonly tileKeys: string[];
-  private readonly tiles = new Map<number, GeoTile>();
+  /** The loaded geometry tiles by tile index. */
+  private readonly tiles: (GeoTile | undefined)[] = [];
+  private readonly tileIndex = new Map<string, number>();
+  private readonly scratch = { piece: 0, along: 0, forward: true };
   /** Per trip: its first and last times shown (`STANDING_S` included). */
   readonly tripStart: Float64Array;
   readonly tripEnd: Float64Array;
@@ -68,6 +74,7 @@ export class TrainsModel {
       this.runLength[r] = s;
     }
     this.tileKeys = Object.keys(index.meta.tiles);
+    this.tileKeys.forEach((key, i) => this.tileIndex.set(key, i));
     this.pieceTile = new Int32Array(pieceLength.length).fill(-1);
     this.tileKeys.forEach((key, t) => {
       const [first, count] = index.meta.tiles[key]!;
@@ -83,13 +90,13 @@ export class TrainsModel {
   }
 
   addTile(tile: GeoTile) {
-    this.tiles.set(this.tileKeys.indexOf(tile.key), tile);
+    this.tiles[this.tileIndex.get(tile.key)!] = tile;
   }
   dropTile(key: string) {
-    this.tiles.delete(this.tileKeys.indexOf(key));
+    this.tiles[this.tileIndex.get(key)!] = undefined;
   }
   hasTile(key: string) {
-    return this.tiles.has(this.tileKeys.indexOf(key));
+    return !!this.tiles[this.tileIndex.get(key) ?? -1];
   }
 
   /** The service day's times a moment of the day may be: itself and the night's past 24:00. */
@@ -157,7 +164,11 @@ export class TrainsModel {
   }
 
   /** The piece and the distance along it at `m` along run `run` (clamped to the run). */
-  locate(run: number, m: number): { piece: number; along: number; forward: boolean } {
+  locate(
+    run: number,
+    m: number,
+    out: { piece: number; along: number; forward: boolean } = { piece: 0, along: 0, forward: true },
+  ): { piece: number; along: number; forward: boolean } {
     const ix = this.index;
     const a = ix.runStates[run]!,
       b = ix.runStates[run + 1]!;
@@ -175,7 +186,10 @@ export class TrainsModel {
       len = ix.pieceLength[piece]!;
     const from = lo === a ? ix.runFrom[run]! : forward ? 0 : len;
     const into = at - this.runCum[lo + run]!;
-    return { piece, along: forward ? from + into : from - into, forward };
+    out.piece = piece;
+    out.along = forward ? from + into : from - into;
+    out.forward = forward;
+    return out;
   }
 
   /** The tile index of the piece at `m` along `run`. */
@@ -185,8 +199,8 @@ export class TrainsModel {
 
   /** The point at `m` along `run`, or null where its tile is not loaded. */
   pointAt(run: number, m: number, out?: TrackPoint): TrackPoint | null {
-    const { piece, along } = this.locate(run, m);
-    const tile = this.tiles.get(this.pieceTile[piece]!);
+    const { piece, along } = this.locate(run, m, this.scratch);
+    const tile = this.tiles[this.pieceTile[piece]!];
     if (!tile) return null;
     const p = piece - tile.first;
     const a = tile.pointStart[p]!,
@@ -209,7 +223,29 @@ export class TrainsModel {
     result.z = tile.y[lo]! + (tile.y[hi]! - tile.y[lo]!) * f;
     result.y = tile.z[lo]! + (tile.z[hi]! - tile.z[lo]!) * f;
     result.tunnel = (this.index.pieceFlags[piece]! & TUNNEL) !== 0;
+    const dx = (tile.x[hi]! - tile.x[lo]!) * (this.scratch.forward ? 1 : -1),
+      dz = (tile.y[hi]! - tile.y[lo]!) * (this.scratch.forward ? 1 : -1);
+    const d = Math.hypot(dx, dz) || 1;
+    result.hx = dx / d;
+    result.hz = dz / d;
     return result;
+  }
+
+  /** The cars of a train into `out` (grown as needed, its points reused): car 0 at the head,
+   * each its pitch behind the one before; `ok[i]` whether car i's points are all loaded. */
+  carsInto(train: TrainAt, out: TrainCarPose[], ok: boolean[]): number {
+    const { cars, pitchM } = categoryRuns[train.category];
+    const half = (pitchM - 0.7) * 0.4;
+    const point = (): TrackPoint => ({ x: 0, y: 0, z: 0, tunnel: false });
+    for (let i = 0; i < cars; i++) {
+      const car = (out[i] ??= { middle: point(), front: point(), rear: point() });
+      const m = train.headM - pitchM * (i + 0.5);
+      ok[i] =
+        !!this.pointAt(train.run, m, car.middle) &&
+        !!this.pointAt(train.run, m + half, car.front) &&
+        !!this.pointAt(train.run, m - half, car.rear);
+    }
+    return cars;
   }
 
   /** The cars of a train: car 0 at the head, each its pitch behind the one before. */
@@ -278,10 +314,11 @@ export function boardRow(row: { line: string; departureS: number; dest: string }
   return `${hh}:${mm} ${line.padEnd(5)} ${shortPlace(row.dest)}`.slice(0, 24);
 }
 
-/** A destination as a board writes it: the town's `(Main)` and `Hauptbahnhof` shortened. */
+/** A destination as a board writes it: Frankfurt as `F` (as the local feed names its stops),
+ * `Hauptbahnhof` as `Hbf`. */
 export function shortPlace(name: string) {
   return name
-    .replace(/\s*\(Main\)/g, '')
+    .replace(/^Frankfurt(\s*\((Main|M)\)|\s+am Main|\s)\s*/, 'F ')
     .replace(/Hauptbahnhof/g, 'Hbf')
     .replace(/\s+/g, ' ')
     .trim();

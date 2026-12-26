@@ -533,7 +533,9 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
       const bad3 = list3.filter(clashOf);
       if (bad3.length < bad2.length) [again, list2, bad2] = [queued, list3, bad3];
     }
-    if (bad2.length < bad.length && again.parts.length <= g.placed.parts.length) {
+    const callsOf = (r: ReturnType<typeof placePattern>) =>
+      r.parts.reduce((n, part) => n + part.placed.calls.length, 0);
+    if (bad2.length < bad.length && callsOf(again) >= callsOf(g.placed)) {
       take(list2);
       alone.push({ trips: [trip], stops, placed: again });
       moved++;

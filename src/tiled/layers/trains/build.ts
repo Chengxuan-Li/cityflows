@@ -198,11 +198,14 @@ export function trainsFiles(
         };
         if (c.candidate.source && boardsByPlatform.has(c.candidate.source))
           add(boardsByPlatform.get(c.candidate.source)!);
-        for (const b of boardsByPiece.get(c.candidate.piece) ?? []) {
-          const at = net.pieces[c.candidate.piece]!;
-          const m = Math.floor(at.xs.length / 2);
-          if (Math.hypot(at.xs[m]! - b.x, at.ys[m]! - b.y) < 250) add(b);
-        }
+        // A call placed on a track near the stop (no platform of its name): the boards of the
+        // platforms that track serves, near it.
+        if (!c.candidate.source)
+          for (const b of boardsByPiece.get(c.candidate.piece) ?? []) {
+            const at = net.pieces[c.candidate.piece]!;
+            const m = Math.floor(at.xs.length / 2);
+            if (Math.hypot(at.xs[m]! - b.x, at.ys[m]! - b.y) < 250) add(b);
+          }
       });
       const distances = placed.calls.slice(1).map((c, k) => c.at - placed.calls[k]!.leaveAt);
       for (const trip of p.trips) {
