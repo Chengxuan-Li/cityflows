@@ -201,13 +201,15 @@ function t382Rules() {
  * aircraft parked across the way holds short of where it pushes back (`parkedHold`), r a ring of
  * waits through such a wait may be opened by the one waiting giving way to the parked one's
  * movement though it has started (`breakRing`), c the ring breaker sees one held by another's
- * claims as waiting for it (`breakRings`). All on by default; T585= turns them off. */
+ * claims as waiting for it (`breakRings`), s a push goes before one standing still for 30 s
+ * where they meet (`startOnce`). All on by default; T585= turns them off. */
 function t585Rules() {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
     ?.env;
-  const rules = env?.T585 ?? 'aeqlhrc';
+  const rules = env?.T585 ?? 'aeqlhrcs';
   return {
     T585A: rules.includes('a'),
+    T585S: rules.includes('s'),
     T585C: rules.includes('c'),
     T585L: rules.includes('l'),
     T585E: rules.includes('e'),
@@ -241,6 +243,8 @@ const HELI_CROSSING_M = 300;
 const HELI_CROSSING_S = 30;
 /** TASK-329: a ring of waits lasting this long is broken. */
 const RING_S = 60;
+/** TASK-585 (`T585S`): how long one stands still before a push it would hold goes first. */
+const STILL_FIRST_S = 30;
 /** TASK-330 progressive order: a conflict is ordered only once one of the two aircraft is
  * within this distance of it along its route; later ones as the aircraft move. */
 const ORDER_HORIZON_M = 300;
@@ -902,7 +906,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
-  const { T585A, T585C, T585E, T585L, T585Q, T585H, T585R } = t585Rules();
+  const { T585A, T585C, T585E, T585L, T585Q, T585H, T585R, T585S } = t585Rules();
   /** TASK-382: edges arrivals have left the runway by, up to their tail clear of it. */
   const wayOff = new Uint8Array(graph.edges.length);
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
@@ -2458,6 +2462,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     parkedFirst: 0,
     /** TASK-585: arrivals for another runway ordered after one appearing (`T585E`, `T585Q`). */
     arrivalsFirst: 0,
+    /** TASK-585: pushes started before one standing still in their way (`T585S`). */
+    standFirst: 0,
     chainsOpened: 0,
     releaseHeld: 0,
     /** TASK-366: ground aircraft held short at arrival release. */
@@ -5536,6 +5542,20 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const first = legs[0]!;
     const half = craft.lengthM / 2;
     const pass = passing(craft);
+    // TASK-585 (`T585S`): one standing still on the ground for STILL_FIRST_S, short of where it
+    // meets this one's push, does not keep it at its stand: this one pushes first and that one,
+    // which can stop where it stands, waits for it (it may stand for long, held by others).
+    if (T585S && first.mode === 'pushback')
+      for (const w of craft.waits) {
+        const p = w.pred;
+        if (w.leg !== first || passed(w) || pass.has(p) || p.mode !== 'ground') continue;
+        if (p.speedMps > 0 || nowS - p.stillSinceS < STILL_FIRST_S) continue;
+        const waits = yieldWaits(craft, p);
+        if (waits?.length) {
+          pass.add(p);
+          late.standFirst++;
+        }
+      }
     const queued = new Set(
       craft.waits.flatMap((w) => (w.pred.mode === 'queued' && !passed(w) ? [w.pred] : [])),
     );
