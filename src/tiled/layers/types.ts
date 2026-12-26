@@ -151,8 +151,8 @@ export interface LayerFrame {
   simTimeS: number | null;
   /** The day's clock, seconds since local midnight, for what runs the whole day (trains, trams,
    * aircraft, the light): the car traffic's clock while that runs (07:00-10:00), else the page's
-   * own (TASK-577). Null before the page knows the time. */
-  dayTimeS: number | null;
+   * own (TASK-577). Null or absent before the page knows the time. */
+  dayTimeS?: number | null;
   /** The user holds the camera (a drag or turn, the controls' start to end): labels wait. */
   held?: boolean;
 }
