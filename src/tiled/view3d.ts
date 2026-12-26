@@ -12,6 +12,7 @@ import {
   LineBasicMaterial,
   LineSegments,
   Matrix4,
+  LinearMipmapLinearFilter,
   Mesh,
   MeshBasicMaterial,
   MeshDepthMaterial,
@@ -50,6 +51,7 @@ import { vehicleClasses } from '../schema/city';
 import { lampColors } from '../render/lighting';
 import { lightGridSteps, type LightGrid } from '../render3d/light-grid';
 import { advance, type Steps } from '../render3d/steps';
+import { createGlowOverlay, nightGlow } from './night-glow';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
@@ -162,6 +164,8 @@ const nearRadius = (distance: number) =>
 const FAR_REACH_M = 12_000;
 /** TASK-577: how bright the far roads glow at night at full lamps (as the coarse roads). */
 const FAR_ROADS_NIGHT = 0.25;
+/** TASK-577: the light grid is made again at most this often after dark, ms, 1 ms a frame. */
+const LIGHT_GRID_EVERY_MS = 1500;
 const BUDGET_BYTES = 150e6;
 /** The tiles no longer wanted kept past `BUDGET_BYTES`, bytes as the GPU holds them (hidden, not
  * drawn): a camera turning round one place turns back to them without fetching and building them
@@ -603,6 +607,10 @@ export function createView3d(
       return m.userData.lights as Record<'windowShare' | 'windowGlow', { value: number }>;
     },
   );
+  // TASK-577: the glow over the light grid's settled land from far (night-glow.ts).
+  const glowOverlay = createGlowOverlay();
+  scene.add(glowOverlay.mesh);
+  look.tag(glowOverlay.mesh, 'other');
   const farRoads = materials.farRoads!.material as MeshLambertMaterial;
   farRoads.emissive.setHex(lampColors.street);
   // The far buildings' shadows sink with them where a near tile is shown (far.ts).
@@ -1784,14 +1792,20 @@ export function createView3d(
   /** TASK-577: the Model pass's light grid (light-grid.ts: its night air and the warm bounce off
    * built-up ground) from the built density round the target, made again a few ms a frame
    * (steps.ts) whenever that changes after dark; the lamps' own pools are the street layer's. */
-  let lightGridOf: { texture: unknown; version: number } | null = null;
+  let lightGridOf: { texture: unknown; version: number; atMs: number } | null = null;
   let lightGridJob: Steps<LightGrid | undefined> | null = null;
   let litGrid: LightGrid | undefined;
   function buildLightGrid() {
     const texture = density?.texture;
     if (texture && look.light.artificial > 0) {
-      if (lightGridOf?.texture !== texture || lightGridOf.version !== texture.version) {
-        lightGridOf = { texture, version: texture.version };
+      // Begun again at most every `LIGHT_GRID_EVERY_MS`: the density's window moves with the
+      // target, and a grid begun anew each time it does never ended while the view moved.
+      const now = performance.now();
+      if (
+        (lightGridOf?.texture !== texture || lightGridOf.version !== texture.version) &&
+        (!lightGridOf || now - lightGridOf.atMs >= LIGHT_GRID_EVERY_MS)
+      ) {
+        lightGridOf = { texture, version: texture.version, atMs: now };
         const { data, width, height } = texture.image as {
           data: Uint8Array;
           width: number;
@@ -1815,12 +1829,19 @@ export function createView3d(
       }
     }
     if (!lightGridJob) return;
-    const made = advance(lightGridJob, 2);
+    const made = advance(lightGridJob, 1);
     if (!made) return;
     lightGridJob = null;
     litGrid?.dispose();
     litGrid = made.value;
+    if (litGrid) {
+      // Mipmapped: the detailed ground's glow from far reads it (night-glow.ts).
+      litGrid.texture.generateMipmaps = true;
+      litGrid.texture.minFilter = LinearMipmapLinearFilter;
+    }
     look.setLights(litGrid);
+    nightGlow.cfGlowGrid.value = litGrid?.texture ?? null;
+    nightGlow.cfGlowRect.value.set(...(litGrid?.rect ?? [0, 0, 0, 0]));
   }
   const heightOf =
     roadHeights && ((road: number, share: number) => roadHeights.heightAt(road, share));
@@ -2110,7 +2131,11 @@ export function createView3d(
       }
       // TASK-577: from far the lit streets and blocks (coarse-view.ts `setNight`; the far roads as
       // the coarse ones).
-      coarse.setNight(lit.lamps, (lit.windows / 0.4) * lit.windowGlow);
+      const windows = (lit.windows / 0.4) * lit.windowGlow;
+      coarse.setNight(lit.lamps, windows);
+      nightGlow.cfGlowWindows.value = windows;
+      nightGlow.cfGlowLamps.value = lit.lamps;
+      glowOverlay.place(controls.target.y);
       farRoads.emissiveIntensity = FAR_ROADS_NIGHT * lit.lamps;
       if (wantNow) {
         wantedAt = now;
@@ -2351,6 +2376,7 @@ export function createView3d(
       pools.dispose();
       farDepth.dispose();
       litGrid?.dispose();
+      glowOverlay.dispose();
       look.dispose();
       renderer.dispose();
     },
