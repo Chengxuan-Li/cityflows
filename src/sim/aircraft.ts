@@ -204,7 +204,8 @@ function t382Rules() {
  * claims as waiting for it (`breakRings`, `waitsOn`), s a push goes before one standing still
  * for 30 s where they meet (`startOnce`), f the progressive order does not take a direction that
  * would close a ring through one standing on the way of the one going first (`extendOrder`). All
- * on by default; T585= turns them off. */
+ * on by default; T585= turns them off. u (off by default, not yet measured on whole days): a
+ * departure or tow at its stand goes before a queued arrival that waits for it to leave. */
 function t585Rules() {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
     ?.env;
@@ -213,6 +214,7 @@ function t585Rules() {
     T585A: rules.includes('a'),
     T585F: rules.includes('f'),
     T585S: rules.includes('s'),
+    T585U: rules.includes('u'),
     T585C: rules.includes('c'),
     T585L: rules.includes('l'),
     T585E: rules.includes('e'),
@@ -909,7 +911,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
-  const { T585A, T585C, T585E, T585F, T585L, T585Q, T585H, T585R, T585S } = t585Rules();
+  const { T585A, T585C, T585E, T585F, T585L, T585Q, T585H, T585R, T585S, T585U } = t585Rules();
   /** TASK-382: edges arrivals have left the runway by, up to their tail clear of it. */
   const wayOff = new Uint8Array(graph.edges.length);
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
@@ -5605,6 +5607,11 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       craft.waits.flatMap((w) => (w.pred.mode === 'queued' && !passed(w) ? [w.pred] : [])),
     );
     for (const arrival of queued) if (beyondHorizon(craft, legs, arrival)) pass.add(arrival);
+    // TASK-585 (`T585U`, off by default): nor one queued that waits for this one to leave (it does
+    // not appear before this one has gone, and this one would not start before it has landed).
+    if (T585U)
+      for (const arrival of queued)
+        if (arrival.waits.some((w) => w.pred === craft && !passed(w))) pass.add(arrival);
     if (
       first.mode === 'pushback'
         ? waitCap(craft, first, pass) < Infinity

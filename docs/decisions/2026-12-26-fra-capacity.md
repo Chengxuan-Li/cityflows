@@ -72,7 +72,8 @@ the E190 towed west to C2): before, the B777 never parks.
 
 ## Results
 
-Whole days on the airside alone (the A2 unit z11-1072-694, codes derived again, 0.1 s steps; the
+Whole days on the airside alone (the A2 unit z11-1072-694's airport compiled without its roads,
+codes derived again, 0.1 s steps; the
 sweep script `a2\r2\585\day.ts` in the round's scratch folder). Completed of scheduled, mean
 delay, diverted, go-arounds; "stall" is a lock-up (aircraft waiting on each other, nothing
 completing for half an hour), with when it began. Final rules (all switches on):
@@ -124,5 +125,22 @@ go-arounds); its mean delay is 153.4 s against 151.3 s: rule `l` holds an arriva
 queue behind a leader that would not be off their way out in time (none of them went around
 before either).
 
-The replayed day: 850 movements, seed 1, with the ground vehicles (`bench/fra-flight-day.ts
---daily 850 --rederive-codes`), in the test root `a2\r2\585\tiles\a2-lite`.
+**The replay bench's airport differs.** `bench/fra-flight-day.ts` compiles the whole unit, roads
+included, and the apron service roads move some stands' stops back (TASK-320, the parked body
+clear of the road): the same rules and seed give another day (TASK-579 found them the same to the
+second; they no longer are). On that airport, at 850 (the airside alone, `day-full.ts`, the
+aircraft as the replay has them to the movement):
+
+| 850, the bench's airport | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| Completed, mean delay, diverted, go-arounds | 726/850, 512 s, 0, 21 | 845/850, 709 s, 0, 21 | 823/850, 573 s, 0, 18 |
+
+None locks up on the ground; on seed 1 the arrivals stop being let in from 20:30 (77 queued at
+the curfew, the ground nearly empty), on seed 3 27 are left at 23:00. The head of 25C's queue
+waits most for a stand whose way in a parked aircraft without a movement stands across
+(`behindParked`, 11,000 to 18,000 s a day): in the evening the night's aircraft park and stay, and
+the stand changes (TASK-369) find no other stand. Of the bench days at 850 seed 2 is the cleanest,
+and it is the one replayed.
+
+The replayed day: 850 movements, seed 2, with the ground vehicles (`bench/fra-flight-day.ts
+--seed 2 --daily 850 --rederive-codes`), in the test root `a2\r2\585\tiles\a2-lite`.

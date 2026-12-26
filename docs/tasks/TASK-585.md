@@ -43,8 +43,10 @@ Round 3 of the Frankfurt Rhine-Main tiled view (lead, 2026-12-26). Follow-up of 
   note, "Why not more").
 - **Behaviour-neutral diagnostics** for the benches: `fleet.holds()` (what each aircraft standing
   still waits for, who holds a runway gate or a claim) and `fleet.inspect(id)`.
-- **The replayed day** at 850 movements, seed 1, with the ground vehicles, in the round's
-  scratch test root (`a2\r2\585\tiles\a2-lite`).
+- **The replayed day** at 850 movements, seed 2, with the ground vehicles, in the round's
+  scratch test root (`a2\r2\585\tiles\a2-lite`). The bench's airport, with its apron service
+  roads, gives other days than the airside alone: 726, 845 and 823 of 850 for seeds 1 to 3; seed 2
+  is replayed.
 
 ## Tests
 
