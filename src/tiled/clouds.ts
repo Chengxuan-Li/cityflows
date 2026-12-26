@@ -810,14 +810,15 @@ export function createTiledClouds(
       (u.cloudClear!.value as Vector2).set(0.75 * clear, clear);
       u.cloudVeil!.value = veil;
       // The march stops where the frame's fog leaves 1% of the clouds' contrast (the fog's mean
-      // density up to the layer, its scale height `fogHeight` over the ground), or at 200 km.
+      // density up to the layer, its scale height `fogHeight` over the ground), or at 200 km, or
+      // three times the distance to the subject from farther out (the region seen from 150 km).
       const y = camera.position.y,
         h = Math.min(Math.max(y, layer.baseM), layer.baseM + layer.thicknessM);
       const a = Math.max(0, y) / fogHeight,
         b = h / fogHeight;
       const mean = Math.abs(b - a) < 1e-3 ? Math.exp(-a) : (Math.exp(-a) - Math.exp(-b)) / (b - a);
       u.cloudMaxT!.value = Math.min(
-        200_000,
+        Math.max(200_000, 3 * distance),
         distance + (1.085 * visibility) / Math.max(mean, 1e-3),
       );
     },
