@@ -28,6 +28,10 @@ const towNoticeS = 300;
 const longTurnS = 75 * 60;
 // A queued departure costs roughly one runway slot (75 s), expressed as taxi metres at 10 m/s.
 const runwayQueueCostM = 750;
+/** TASK-585: an arrival cleared to an end and not yet down costs its slot on final there: about
+ * 2.5 NM at approach speed, longer behind a heavy (90 s on average for Frankfurt's mix), as taxi
+ * metres at 10 m/s. With 750 m (a departure's slot) Frankfurt's 25C took the queue and 25R idled. */
+const arrivalQueueCostM = 900;
 const prevailingWind: AirportWind = { fromDeg: 240, speedKt: 8 };
 const isHelicopter = (typeId: string) =>
   aircraftTypes.find(({ id }) => id === typeId)!.class === 'helicopter';
@@ -328,7 +332,7 @@ export function createFlightOperations(
     let best = first;
     let bestCost = Infinity;
     for (const pair of pairs) {
-      const cost = pair.cost + runwayQueueCostM * (load.get(pair.arrival) ?? 0);
+      const cost = pair.cost + arrivalQueueCostM * (load.get(pair.arrival) ?? 0);
       if (cost < bestCost) {
         best = pair;
         bestCost = cost;

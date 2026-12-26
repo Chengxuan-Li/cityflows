@@ -196,16 +196,20 @@ function t382Rules() {
 /** TASK-585 rule switches, read when a fleet is created: the env T585=<letters>, a an arrival does
  * not appear while one ahead of it on approach is to park across its way (as one on the ground
  * already did not, TASK-340), e and q an arrival goes before arrivals for another runway that
- * would otherwise hold it (`trySpawnArrival`), h a wait on an
+ * would otherwise hold it (`trySpawnArrival`), l nor behind one to its runway not sure to be off
+ * its way out by its own landing, h a wait on an
  * aircraft parked across the way holds short of where it pushes back (`parkedHold`), r a ring of
  * waits through such a wait may be opened by the one waiting giving way to the parked one's
- * movement though it has started (`breakRing`). All on by default; T585= turns them off. */
+ * movement though it has started (`breakRing`), c the ring breaker sees one held by another's
+ * claims as waiting for it (`breakRings`). All on by default; T585= turns them off. */
 function t585Rules() {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
     ?.env;
-  const rules = env?.T585 ?? 'aeqhr';
+  const rules = env?.T585 ?? 'aeqlhrc';
   return {
     T585A: rules.includes('a'),
+    T585C: rules.includes('c'),
+    T585L: rules.includes('l'),
     T585E: rules.includes('e'),
     T585Q: rules.includes('q'),
     T585H: rules.includes('h'),
@@ -898,7 +902,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
-  const { T585A, T585E, T585Q, T585H, T585R } = t585Rules();
+  const { T585A, T585C, T585E, T585L, T585Q, T585H, T585R } = t585Rules();
   /** TASK-382: edges arrivals have left the runway by, up to their tail clear of it. */
   const wayOff = new Uint8Array(graph.edges.length);
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
@@ -1904,6 +1908,29 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     commitOrder(craft, { mine: [], theirs: waits.map((wait) => ({ owner: other, wait })) }, check);
   }
 
+  /** TASK-585: the aircraft whose claims (or claimed nodes) stand on `c`'s leg in the 60 m beyond
+   * its own claim, the first found. */
+  function claimOwner(c: Craft) {
+    const leg = c.leg!;
+    const toM = c.claimHi + 60;
+    return crafts.find(
+      (o) =>
+        o !== c &&
+        o.mode !== 'done' &&
+        leg.pieces.some(
+          (p) =>
+            p.endM > c.claimHi &&
+            p.startM < toM &&
+            (o.claimed.some(
+              (x) =>
+                x.edge === p.edge &&
+                x.lo <= Math.max(p.fromE, p.toE) &&
+                x.hi >= Math.min(p.fromE, p.toE),
+            ) ||
+              (p.endNode >= 0 && o.claimedNodes.includes(p.endNode))),
+        ),
+    );
+  }
   /** Rings of waits can still close through the waits for an aircraft parked in the way and
    * through re-routes. Most open again as an aircraft not started passes the others at its start;
    * one that has lasted RING_S is broken where an aircraft can give way to the one waiting for
@@ -1918,6 +1945,16 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
             c.waits.flatMap((w) => (w.pred.mode !== 'done' && !passed(w) ? [w.pred] : [])),
           ),
         ]);
+    // TASK-585 (`T585C`): one standing still for RING_S, held by another's claims on its way and
+    // by no wait, waits for that one too: a ring through it is broken where a wait in it can be
+    // turned round, as any other.
+    if (T585C)
+      for (const c of crafts) {
+        if (c.mode !== 'ground' || c.speedMps > 0 || nowS - c.stillSinceS < RING_S) continue;
+        if (holdOf(c) !== '<claim') continue;
+        const owner = claimOwner(c);
+        if (owner && owner.mode !== 'done') preds.get(c)!.push(owner);
+      }
     const state = new Map<Craft, 1 | 2>();
     const stack: Craft[] = [];
     /** The first ring reached from `c`, depth first. */
@@ -4251,6 +4288,26 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     const air = approachAir(craft, landing, timeS);
     const thresholdS = timeS + air.thresholdM / fixedWing(craft).approachSpeedMps;
     if (!spacedOnFinal(craft, thresholdS)) return refuse('spacing');
+    // TASK-585 (`T585L`): nor while it would wait, before its tail is off the runway, for an
+    // arrival ahead to the same runway that is not sure to be past by the time it leaves the
+    // runway (the test its landing commitment makes, `leaderPastS`): it would go around there.
+    if (T585L) {
+      const exitS = timeS + air.profile.durationS;
+      const pastM = leg.gates[0]!.vacateM + craft.lengthM + margin;
+      for (const w of craft.waits) {
+        const p = w.pred;
+        if (w.leg !== leg || w.atM >= safeM || passed(w) || p.runway !== craft.runway) continue;
+        const own =
+          p.mode === 'ground'
+            ? p.leg
+            : p.air?.kind === 'approach' && p.next[0]?.kind === 'taxi'
+              ? p.next[0].leg
+              : null;
+        if (!own || own !== w.predLeg || own.gates[0]?.holdM !== -Infinity) continue;
+        if (leaderPastS(p, own, Math.max(w.predM, pastM + p.lengthM / 2)) > exitS)
+          return refuse(`leader:${roleOf(p)}`);
+      }
+    }
 
     const fromS = thresholdS - leadS(craft.runway) - ARRIVAL_PAD_S;
     const booking = landingUses(craft, landing, air);
@@ -5333,6 +5390,18 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (found.length) late.startHeld++;
     return found.length > 0;
   }
+  /** TASK-585: whether `craft` at rest at the end of `stop` would stand across the way of an
+   * arrival on approach. (Not one still queued: that one may be waiting for this one to leave.) */
+  function arrivalAcross(craft: Craft, stop: Leg) {
+    const body = stopBody(craft, stop);
+    return crafts.some(
+      (o) =>
+        o !== craft &&
+        o.mode === 'air' &&
+        o.air?.kind === 'approach' &&
+        bodyConflict(o, remaining(o), body) !== null,
+    );
+  }
   /** Those aircraft (`first`: the first only). */
   function restersAcross(craft: Craft, legs: Leg[], first = false) {
     const found: Craft[] = [];
@@ -5459,6 +5528,11 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     }
     // Nor while one still moving is to come to rest across its way: it waits at its stand.
     if (restingAcross(craft, legs)) return 'restingAcross';
+    // TASK-585 (`T585A`): nor, a tow, while it is to come to rest across the way in of an arrival
+    // on approach (TASK-340's `parksAcross` for an arrival, the other way round): the arrival
+    // would taxi up to its body and wait there until it leaves again.
+    if (T585A && request.kind === 'tow' && arrivalAcross(craft, legs.at(-1)!))
+      return 'arrivalAcross';
     const first = legs[0]!;
     const half = craft.lengthM / 2;
     const pass = passing(craft);
@@ -7385,24 +7459,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
           }`;
         }
         if (why === '<claim') {
-          // Whose claims or claimed nodes stand in the next 60 m beyond its own claim.
-          const toM = c.claimHi + 60;
-          const owner = crafts.find(
-            (o) =>
-              o !== c &&
-              leg.pieces.some(
-                (p) =>
-                  p.endM > c.claimHi &&
-                  p.startM < toM &&
-                  (o.claimed.some(
-                    (x) =>
-                      x.edge === p.edge &&
-                      x.lo <= Math.max(p.fromE, p.toE) &&
-                      x.hi >= Math.min(p.fromE, p.toE),
-                  ) ||
-                    (p.endNode >= 0 && o.claimedNodes.includes(p.endNode))),
-              ),
-          );
+          const owner = claimOwner(c);
           const landing = leg.gates[0];
           const onRunway =
             landing?.holdM === -Infinity && c.stationM - c.lengthM / 2 < landing.vacateM;
