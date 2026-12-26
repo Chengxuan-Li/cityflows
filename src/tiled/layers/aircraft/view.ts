@@ -238,7 +238,7 @@ function create(ctx: LayerViewContext) {
       if (!manifest) return;
       if (!aircraft) {
         aircraft = new Aircraft3D(0, new AircraftModels());
-        vehicles = new GroundVehicles3D(0);
+        vehicles = new GroundVehicles3D(0, (x, y) => ctx.ground.at(x, y) - elevationM);
         root.add(aircraft.group, vehicles.group, markers.mesh);
         aircraft.setQuality(casting, true);
         aircraft.setLight(0);
@@ -271,6 +271,9 @@ function create(ctx: LayerViewContext) {
       for (const track of file?.aircraft ?? []) {
         const k = aircraftAt(track.keys, t);
         if (!k) continue;
+        // Heights are above the airfield's elevation (the sim's flat airfield); the terrain under
+        // Frankfurt's apron is up to some 10 m off it, so each is lifted by the ground under it.
+        const h = k.h + ctx.ground.at(k.x, k.y) - elevationM;
         const air = !!(k.flags & FLAG.airborne);
         if (air) airborne++;
         poses.push({
@@ -279,7 +282,7 @@ function create(ctx: LayerViewContext) {
           typeId: track.type,
           x: k.x,
           y: k.y,
-          heightM: k.h,
+          heightM: h,
           heading: k.heading,
           speedMps: k.speed,
           state: aircraftStates[k.state]!,
@@ -290,7 +293,7 @@ function create(ctx: LayerViewContext) {
           visual: {
             x: k.x,
             y: k.y,
-            heightM: k.h,
+            heightM: h,
             heading: k.heading,
             pitch: k.pitch,
             roll: k.roll,
