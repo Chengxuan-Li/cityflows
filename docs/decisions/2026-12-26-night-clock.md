@@ -108,6 +108,6 @@ tiles join at night costs nothing measurable.
 
 The day labels: the city pose (1 px/m) at 12:00, 06:30 and 18:30, the base build with Clock
 picked against this one, differs in 0.1 % of pixels by at most 15 of 255 (12 pixels over 8: the
-GPU's noise), so the day inks draw as before.
-only where the station name "Hauptwache" is placed in one picture and not the other: 8 px/m is the
+GPU's noise), so the day inks draw as before. The street pose (8 px/m) differs only where
+the station name "Hauptwache" is placed in one picture and not the other: 8 px/m is the
 top of its band, and placement there varies run to run in either build.
