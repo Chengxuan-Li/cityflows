@@ -130,6 +130,8 @@ interface Manifest3d {
   far: Record<string, Entry3d>;
   /** The near and far tiles' lowest and highest y (absent in older manifests). */
   heightRange?: { near?: [number, number]; far?: [number, number] };
+  /** TASK-584: a release's changes so far (release.ts), as `LayerManifest.version`. */
+  version?: number;
 }
 
 interface Tile3d {
@@ -848,7 +850,10 @@ export function createView3d(
   // round the camera (release.ts); the squares and boxes are made again as they do.
   let source: TileSource | null = null;
   /** The near and far tiles' squares and boxes, from the manifest as it stands. */
+  /** The 3D manifest's version when last indexed (TASK-584). */
+  let indexed3d: number | undefined;
   function index3d(m: Manifest3d) {
+    indexed3d = m.version;
     const square = (prefix: string, key: string, sizeM: number, sep: string) => {
       const [c, r] = key.split(sep).map(Number) as [number, number];
       const minX = m.origin.x + c * sizeM,
@@ -873,9 +878,11 @@ export function createView3d(
   void sourceReady
     .then((s) => {
       source = s;
+      // TASK-584: only the manifests that changed (each is indexed whole).
       s.onChange(() => {
-        if (manifest) index3d(manifest);
-        for (const state of layers.values()) if (state.manifest) indexLayer(state);
+        if (manifest && manifest.version !== indexed3d) index3d(manifest);
+        for (const state of layers.values())
+          if (state.manifest && state.manifest.version !== state.indexed) indexLayer(state);
         lastWanted = '';
       });
       return s.json<Manifest3d>('3d-manifest.json');
@@ -980,6 +987,8 @@ export function createView3d(
     module: LayerViewModule;
     view: LayerView;
     manifest: LayerManifest | null;
+    /** Its manifest's version when last indexed (TASK-584). */
+    indexed?: number;
     squares: TileSquare[];
     /** Its squares to read: less those its stand-in has (`LayerViewModule.replaces`; a release
      * may have the stand-in in some packs only), none for a stand-in with `&trees=full`. */
@@ -1025,6 +1034,7 @@ export function createView3d(
   /** A layer's squares and boxes, from its manifest as it stands. */
   function indexLayer(state: LayerState) {
     const m = state.manifest!;
+    state.indexed = m.version;
     const prefix = `L:${m.layer}:`;
     const sep = m.grid === 'near' ? '_' : '-';
     state.squares = Object.keys(m.tiles).map((key) => {

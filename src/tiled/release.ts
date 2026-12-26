@@ -483,11 +483,15 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
           grid: { cols: view.cols, rows: view.rows },
           complete,
           heightRange: {} as { near?: [number, number]; far?: [number, number] },
+          version: 0,
           near: {} as Entries,
           far: {} as Entries,
         }
       : null;
-  const layerManifests = new Map<string, { tiles: Entries } & Record<string, unknown>>();
+  const layerManifests = new Map<
+    string,
+    { tiles: Entries; version: number } & Record<string, unknown>
+  >();
   for (const [name, layer] of Object.entries(release.layers))
     if (name !== '3d' && name !== 'far' && name !== COARSE_LAYER)
       layerManifests.set(name, {
@@ -497,6 +501,7 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
         tileM: layer.grid === 'near' ? tileM : farM,
         complete,
         tiles: {},
+        version: 0,
       });
 
   /** The view's first tile at `zoom` (as coarse as the view's or coarser). */
@@ -586,15 +591,14 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       }
       return;
     }
-    const into =
-      name === '3d'
-        ? manifest3d!.near
-        : name === 'far'
-          ? manifest3d!.far
-          : layerManifests.get(name)?.tiles;
-    if (!into) return;
+    const layer = layerManifests.get(name);
+    const owner = name === '3d' || name === 'far' ? manifest3d : layer;
+    const into = name === '3d' ? manifest3d?.near : name === 'far' ? manifest3d?.far : layer?.tiles;
+    if (!owner || !into) return;
     for (const [key, entry] of Object.entries(meta.tiles))
       into[relative(key, near, meta.zoom)] = entry;
+    // TASK-584: the views index a manifest again only when its version moved.
+    owner.version++;
     if (manifest3d && (name === '3d' || name === 'far')) {
       const which = name === '3d' ? 'near' : 'far';
       let [lo, hi] = manifest3d.heightRange[which] ?? [Infinity, -Infinity];
@@ -645,7 +649,9 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     } finally {
       pack.state[group] = 'open';
       void mergeJoin(pack, group);
-      for (const listener of listeners) listener();
+      // TASK-584: told with the others (every 30 ms at most), not once a pack's group: each time
+      // the 3D view indexed its manifests again, some 2 s of the first load's main thread in all.
+      notify();
       for (const resolve of waiters.splice(0)) resolve();
       pump();
     }
