@@ -17,6 +17,8 @@ import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-v
 import { gunzip } from '../../format';
 import { HttpError } from '../../release';
 import type { LayerFrame, LayerViewContext, LayerViewModule } from '../types';
+import { decodeBridges } from './bridges';
+import { ReplayBridges3D } from './bridges-view';
 import {
   aircraftAt,
   decodeHour,
@@ -39,6 +41,10 @@ import {
  * The clock is the layer frame's `dayTimeS` (TASK-577's day clock: `&day=HH:MM`,
  * `window.cityflowsTiled.setDayTime(s)`, the Time of day slider); the lights follow the look's
  * artificial light after dark.
+ *
+ * TASK-586: a manifest of format 2 names the jet bridges' file (bridges.ts): the bridges are drawn
+ * here (bridges-view.ts), docking to the aircraft at the times the file gives, and the tiles'
+ * airport layer (format 2) has none.
  */
 
 /** Hours read ahead of the clock: the next one, this long before its start. */
@@ -50,6 +56,8 @@ const MODEL_PX = 6;
 const VEHICLE_PX = 1.5;
 /** Aircraft cast sun shadows while the camera is within this of its target. */
 const SHADOW_M = 600;
+/** The jet bridges are drawn while a 3 m tunnel would be this many pixels wide at the target. */
+const BRIDGE_PX = 0.4;
 const lengthOf = new Map(aircraftTypes.map((t) => [t.id, t.lengthM]));
 
 /** Where an aircraft is too small to read (a region view), a dot a few pixels across in its place:
@@ -112,6 +120,8 @@ export interface AirportStats {
   levels: ReturnType<Aircraft3D['levels']> | null;
   /** Aircraft drawn as models (the rest are dots). */
   models: number;
+  /** TASK-586: the jet bridges, docked and moving at the clock (null without the bridges' file). */
+  bridges: { bridges: number; docked: number; moving: number; drawn: boolean } | null;
   /** The layer's own work a frame, ms (a moving mean). */
   frameMs: number;
   bytes: number;
@@ -126,6 +136,8 @@ function create(ctx: LayerViewContext) {
   let manifest: AirportManifest | null = null;
   let aircraft: Aircraft3D | null = null;
   let vehicles: GroundVehicles3D | null = null;
+  let bridges: ReplayBridges3D | null = null;
+  let bridgesAsked = false;
   const markers = farMarkers();
   let elevationM = 0;
   let groundVersion = -1;
@@ -138,6 +150,7 @@ function create(ctx: LayerViewContext) {
     vehicles: 0,
     levels: null,
     models: 0,
+    bridges: null,
     frameMs: 0,
     bytes: 0,
     files: [],
@@ -201,6 +214,7 @@ function create(ctx: LayerViewContext) {
       root.removeFromParent();
       markers.geometry.dispose();
       markers.material.dispose();
+      bridges?.dispose();
     },
   };
 
@@ -219,11 +233,16 @@ function create(ctx: LayerViewContext) {
       ctx.tag?.(vehicles.group, 'vehicle');
       ctx.tag?.(markers.mesh, 'aircraft');
     }
+    if (manifest.bridges && !bridgesAsked && folder) {
+      bridgesAsked = true;
+      void loadBridges(new URL(manifest.bridges.file, folder));
+    }
     if (ctx.ground.version !== groundVersion) {
       groundVersion = ctx.ground.version;
       elevationM = ctx.ground.at(manifest.origin.x, manifest.origin.y);
       root.position.y = elevationM;
       root.updateMatrixWorld(true);
+      bridges?.setGround();
     }
     const t = dayTime(frame);
     stats.timeS = t;
@@ -252,6 +271,12 @@ function create(ctx: LayerViewContext) {
     if (frame.distance < SHADOW_M !== casting) {
       casting = !casting;
       aircraft!.setQuality(casting, true);
+      bridges?.setShadows(casting);
+    }
+    if (bridges) {
+      const shown = 3 >= BRIDGE_PX * scale * frame.distance;
+      bridges.group.visible = shown;
+      if (shown) bridges.update(t);
     }
     // After dark the aircraft's and vehicles' lights at the light's level (TASK-577).
     const night = ctx.look.light?.airfieldLights ?? 0;
@@ -267,6 +292,24 @@ function create(ctx: LayerViewContext) {
     vehicles!.setPixelScale(scale);
     vehicles!.animate(t - updated.t, dtS, true);
     stats.levels = aircraft!.levels();
+  }
+
+  /** The jet bridges' file, read once; drawn from the next frame. */
+  async function loadBridges(url: URL) {
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error(`airport bridges: HTTP ${r.status}`);
+      const gz = new Uint8Array(await r.arrayBuffer());
+      stats.bytes += gz.byteLength;
+      stats.files.push('bridges');
+      const data = decodeBridges(await gunzip(gz));
+      bridges = new ReplayBridges3D(data, (x, y) => ctx.ground.at(x, y) - elevationM);
+      bridges.setShadows(casting);
+      root.add(bridges.group);
+      ctx.tag?.(bridges.group, 'other');
+    } catch (e: unknown) {
+      stats.error = String(e);
+    }
   }
 
   /** The aircraft's and vehicles' poses at `t`, given to the drawing classes (`speed`: day seconds
@@ -367,6 +410,7 @@ function create(ctx: LayerViewContext) {
       return (lengthOf.get(p.typeId) ?? 40) >= MODEL_PX * scale * Math.max(depth, 1);
     });
     stats.models = drawn.length;
+    stats.bridges = bridges && { ...bridges.counts(t), drawn: bridges.group.visible };
     aircraft!.update(drawn, t, speed);
     vehicles!.update(10 >= VEHICLE_PX * scale * distance ? ground : [], poses, t, speed);
   }

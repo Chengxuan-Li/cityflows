@@ -282,14 +282,44 @@ export function placeJetBridges(
   return bridges;
 }
 
+/** A bridge's movement: from progress `from` (0 parked, 1 docked) at `changedS` towards `target`,
+ * and the cab's pose at the door it docks or last docked at. */
+export interface BridgeTransition {
+  from: number;
+  target: 0 | 1;
+  changedS: number;
+  dock: BridgePose | null;
+}
+
+/** 0 parked to 1 docked at `timeS`, for a bridge's last transition: it docks over 45 s and
+ * retracts in 4 s. */
+export function bridgeProgress(
+  { from, target, changedS }: Omit<BridgeTransition, 'dock'>,
+  timeS: number,
+) {
+  const elapsed = Math.max(0, timeS - changedS);
+  return target ? Math.min(1, from + elapsed / DOCK_S) : Math.max(0, from - elapsed / RETRACT_S);
+}
+
+/** The cab's pose at progress `p` between the parked pose `rest` and `dock`. */
+export function bridgePose(rest: BridgePose, dock: BridgePose | null, p: number): BridgePose {
+  if (!dock || p === 0) return rest;
+  // Ease in and out; the cab swings round its facing by the shorter way.
+  const t = p * p * (3 - 2 * p);
+  const turn = Math.atan2(Math.sin(dock.facing - rest.facing), Math.cos(dock.facing - rest.facing));
+  return {
+    cab: {
+      x: rest.cab.x + (dock.cab.x - rest.cab.x) * t,
+      y: rest.cab.y + (dock.cab.y - rest.cab.y) * t,
+    },
+    facing: rest.facing + turn * t,
+    floorM: rest.floorM + (dock.floorM - rest.floorM) * t,
+  };
+}
+
 /** Each bridge's movement between its stowed pose and the door of the aircraft at its stand. */
 export class JetBridgeStates {
-  private readonly states: {
-    from: number;
-    target: 0 | 1;
-    changedS: number;
-    dock: BridgePose | null;
-  }[];
+  private readonly states: BridgeTransition[];
   private started = false;
   readonly bridges: readonly JetBridge[];
   constructor(bridges: readonly JetBridge[]) {
@@ -351,30 +381,17 @@ export class JetBridgeStates {
 
   /** 0 parked to 1 docked at `timeS`. */
   progress(i: number, timeS: number) {
-    const { from, target, changedS } = this.states[i]!;
-    const elapsed = Math.max(0, timeS - changedS);
-    return target ? Math.min(1, from + elapsed / DOCK_S) : Math.max(0, from - elapsed / RETRACT_S);
+    return bridgeProgress(this.states[i]!, timeS);
   }
 
   poseAt(i: number, timeS: number): BridgePose {
-    const { rest } = this.bridges[i]!;
-    const dock = this.states[i]!.dock;
-    const p = this.progress(i, timeS);
-    if (!dock || p === 0) return rest;
-    // Ease in and out; the cab swings round its facing by the shorter way.
-    const t = p * p * (3 - 2 * p);
-    const turn = Math.atan2(
-      Math.sin(dock.facing - rest.facing),
-      Math.cos(dock.facing - rest.facing),
-    );
-    return {
-      cab: {
-        x: rest.cab.x + (dock.cab.x - rest.cab.x) * t,
-        y: rest.cab.y + (dock.cab.y - rest.cab.y) * t,
-      },
-      facing: rest.facing + turn * t,
-      floorM: rest.floorM + (dock.floorM - rest.floorM) * t,
-    };
+    return bridgePose(this.bridges[i]!.rest, this.states[i]!.dock, this.progress(i, timeS));
+  }
+
+  /** TASK-586: bridge `i`'s last change (where it moves from, towards which end, since when) and
+   * the door it docks or last docked at, for a replay to record. */
+  transition(i: number): Readonly<BridgeTransition> {
+    return this.states[i]!;
   }
 
   /** Whether any bridge moves at `timeS`. */

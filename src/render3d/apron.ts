@@ -174,19 +174,23 @@ export class Apron3D {
     context: City['context'],
     elevationM: number,
     groundAt: (x: number, y: number) => number,
+    /** TASK-586: `bridges: false` leaves the jet bridges out (the boards stay where the bridges
+     * would be): the tiled view's airport layer, whose bridges the airport replay draws. */
+    options: { bridges?: boolean } = {},
   ) {
     const glazing = terminalGlazing(airport, context, groundAt);
     this.elevationM = elevationM;
     this.group.name = 'apron';
     this.group.matrixAutoUpdate = false;
-    const { bridges, masts, boards } = apronLayout(airport, graph, context);
+    const layout = apronLayout(airport, graph, context);
+    const { masts, boards } = layout;
+    const bridges = options.bridges === false ? [] : layout.bridges;
     this.bridges = bridges;
     this.drawn = bridges.map(() => null);
     this.states = new JetBridgeStates(bridges);
-    const links = bridges.flatMap(({ link }) =>
-      link ? link.slice(1).map((to, i) => [link[i]!, to] as const) : [],
-    );
-    const posts = links.flatMap(([from, to]) => linkPosts(from, to));
+    const fixed = bridges.map(bridgeFixedParts);
+    const links = fixed.flatMap((f) => f.links);
+    const posts = fixed.flatMap((f) => f.posts);
     const box = new BoxGeometry(1, 1, 1);
     const round = new CylinderGeometry(1, 1, 1, 14);
     this.boxes = new InstancedMesh(
@@ -209,55 +213,14 @@ export class Apron3D {
     // Static parts: rotundas, link posts, masts with their lamp heads, boards.
     const e = elevationM;
     let r = 0;
-    for (const bridge of bridges) {
-      const { x, y } = bridge.rotunda;
-      this.place(this.rounds, r++, x, e + bridgeSize.floorM / 2, y, 1, bridgeSize.floorM, 1, 0);
-      this.paint(this.rounds, r - 1, colors.drive);
-      const radius = bridgeSize.rotundaRadiusM;
-      this.place(
-        this.rounds,
-        r++,
-        x,
-        e + bridgeSize.floorM + DRUM_HEIGHT_M / 2,
-        y,
-        radius,
-        DRUM_HEIGHT_M,
-        radius,
-        0,
-      );
-      this.paint(this.rounds, r - 1, colors.rotunda);
-    }
-    for (const p of posts) {
-      this.place(
-        this.rounds,
-        r++,
-        p.x,
-        e + bridgeSize.floorM / 2,
-        p.y,
-        0.35,
-        bridgeSize.floorM,
-        0.35,
-        0,
-      );
-      this.paint(this.rounds, r - 1, colors.drive);
-    }
+    const put = (mesh: InstancedMesh, index: number, part: BridgePart) => {
+      this.place(mesh, index, part.x, e + part.y, part.z, part.sx, part.sy, part.sz, part.yaw);
+      this.paint(mesh, index, part.color);
+    };
+    for (const f of fixed) for (const part of f.rounds) put(this.rounds, r++, part);
+    for (const part of posts) put(this.rounds, r++, part);
     let b = bridges.length * BRIDGE_BOXES;
-    for (const [from, to] of links) {
-      const dx = to.x - from.x;
-      const dy = to.y - from.y;
-      this.place(
-        this.boxes,
-        b++,
-        from.x + dx / 2,
-        e + bridgeSize.floorM + 1.55,
-        from.y + dy / 2,
-        Math.hypot(dx, dy),
-        3.1,
-        3.0,
-        -Math.atan2(dy, dx),
-      );
-      this.paint(this.boxes, b - 1, colors.link);
-    }
+    for (const part of links) put(this.boxes, b++, part);
     for (const mast of masts) {
       const top = mast.heightM - 0.4;
       this.place(this.rounds, r++, mast.pos.x, e + top / 2, mast.pos.y, 0.3, top, 0.3, 0);
@@ -330,92 +293,25 @@ export class Apron3D {
     mesh.setColorAt(index, this.color.setHex(hex));
   }
 
-  /** Bridge parts for a cab pose: tunnels from the rotunda to the cab, the cab and its bellows,
-   * and the drive column under the last tunnel. */
+  /** Bridge parts for a cab pose (`bridgeMovingParts`). */
   private placeBridge(i: number, bridge: JetBridge, pose: BridgePose) {
     const e = this.elevationM;
-    const base = i * BRIDGE_BOXES;
-    const back = cabBack(pose);
-    const dx = back.x - bridge.rotunda.x,
-      dy = back.y - bridge.rotunda.y;
-    const span = Math.hypot(dx, dy);
-    const ux = dx / span,
-      uy = dy / span;
-    const length = span - bridgeSize.rotundaRadiusM;
-    const start = {
-      x: bridge.rotunda.x + ux * bridgeSize.rotundaRadiusM,
-      y: bridge.rotunda.y + uy * bridgeSize.rotundaRadiusM,
-    };
-    const low = e + bridgeSize.floorM,
-      high = e + pose.floorM;
-    const slope = Math.atan2(high - low, length);
-    const yaw = -Math.atan2(uy, ux);
-    const segment = Math.min(bridge.segmentM, length);
-    const floorAt = (along: number) => low + ((high - low) * along) / length;
-    for (let k = 0; k < 3; k++) {
-      const middle = (k * (length - segment)) / 2 + segment / 2;
-      const { width, height } = tunnel[k]!;
+    for (const [k, part] of bridgeMovingParts(bridge, pose).entries()) {
+      const index = i * BRIDGE_BOXES + k;
       this.place(
         this.boxes,
-        base + k,
-        start.x + ux * middle,
-        floorAt(middle) + height / 2,
-        start.y + uy * middle,
-        segment / Math.cos(slope),
-        height,
-        width,
-        yaw,
-        slope,
+        index,
+        part.x,
+        e + part.y,
+        part.z,
+        part.sx,
+        part.sy,
+        part.sz,
+        part.yaw,
+        part.pitch,
       );
-      this.paint(this.boxes, base + k, colors.tunnel[k]!);
+      this.paint(this.boxes, index, part.color);
     }
-    const fx = Math.cos(pose.facing),
-      fy = Math.sin(pose.facing);
-    const depth = bridgeSize.cabDepthM;
-    this.place(
-      this.boxes,
-      base + 3,
-      pose.cab.x - fx * 0.25,
-      high + CAB_HEIGHT_M / 2,
-      pose.cab.y - fy * 0.25,
-      depth - 0.5,
-      CAB_HEIGHT_M,
-      bridgeSize.cabWidthM,
-      -pose.facing,
-    );
-    this.paint(this.boxes, base + 3, colors.cab);
-    this.place(
-      this.boxes,
-      base + 4,
-      pose.cab.x + fx * (depth / 2 - 0.25),
-      high + 1.4,
-      pose.cab.y + fy * (depth / 2 - 0.25),
-      0.5,
-      2.7,
-      3.3,
-      -pose.facing,
-    );
-    this.paint(this.boxes, base + 4, colors.bellows);
-    // The drive column three quarters along the outer tunnel, on two legs.
-    const along = length - segment / 4;
-    const at = { x: start.x + ux * along, y: start.y + uy * along };
-    const legHeight = floorAt(along) - e;
-    for (const [j, side] of [-1.1, 1.1].entries()) {
-      this.place(
-        this.boxes,
-        base + 5 + j,
-        at.x - uy * side,
-        e + legHeight / 2,
-        at.y + ux * side,
-        0.35,
-        legHeight,
-        0.35,
-        yaw,
-      );
-      this.paint(this.boxes, base + 5 + j, colors.drive);
-    }
-    this.place(this.boxes, base + 7, at.x, e + 0.45, at.y, 1.5, 0.9, 3.0, yaw);
-    this.paint(this.boxes, base + 7, colors.bellows);
   }
 
   /** The aircraft snapshot at `timeS`: which bridges dock and which retract. */
@@ -484,4 +380,163 @@ function linkPosts(from: Vec2, to: Vec2) {
     const t = (i + 0.5) / count;
     return { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
   });
+}
+
+/** One box or cylinder of a jet bridge (a unit box or cylinder scaled): its centre (`y` up, above
+ * the apron the bridge stands on; `x` and `z` the map's x and y), size, yaw and pitch, colour. */
+export interface BridgePart {
+  x: number;
+  y: number;
+  z: number;
+  sx: number;
+  sy: number;
+  sz: number;
+  yaw: number;
+  pitch: number;
+  color: number;
+}
+
+const part = (
+  x: number,
+  y: number,
+  z: number,
+  sx: number,
+  sy: number,
+  sz: number,
+  yaw: number,
+  color: number,
+  pitch = 0,
+): BridgePart => ({ x, y, z, sx, sy, sz, yaw, pitch, color });
+
+/** A bridge's fixed parts: the rotunda's drive column and drum (cylinders), the fixed link's
+ * spans (boxes) and its posts (cylinders). TASK-586: shared with the tiled view's airport replay. */
+export function bridgeFixedParts(bridge: Pick<JetBridge, 'rotunda' | 'link'>) {
+  const { x, y } = bridge.rotunda;
+  const radius = bridgeSize.rotundaRadiusM;
+  const rounds = [
+    part(x, bridgeSize.floorM / 2, y, 1, bridgeSize.floorM, 1, 0, colors.drive),
+    part(
+      x,
+      bridgeSize.floorM + DRUM_HEIGHT_M / 2,
+      y,
+      radius,
+      DRUM_HEIGHT_M,
+      radius,
+      0,
+      colors.rotunda,
+    ),
+  ];
+  const link = bridge.link;
+  const spans = link ? link.slice(1).map((to, i) => [link[i]!, to] as const) : [];
+  const links = spans.map(([from, to]) => {
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    return part(
+      from.x + dx / 2,
+      bridgeSize.floorM + 1.55,
+      from.y + dy / 2,
+      Math.hypot(dx, dy),
+      3.1,
+      3.0,
+      -Math.atan2(dy, dx),
+      colors.link,
+    );
+  });
+  const posts = spans
+    .flatMap(([from, to]) => linkPosts(from, to))
+    .map((p) =>
+      part(p.x, bridgeSize.floorM / 2, p.y, 0.35, bridgeSize.floorM, 0.35, 0, colors.drive),
+    );
+  return { rounds, links, posts };
+}
+
+/** Boxes a bridge's moving parts take (`bridgeMovingParts`). */
+export const BRIDGE_MOVING_BOXES = BRIDGE_BOXES;
+
+/** A bridge's moving parts for a cab pose: three tunnels from the rotunda to the cab, the cab and
+ * its bellows, and the drive column under the last tunnel (two legs and the bogie); heights above
+ * the apron under the rotunda, the cab's floor at `pose.floorM`. */
+export function bridgeMovingParts(
+  bridge: Pick<JetBridge, 'rotunda' | 'segmentM'>,
+  pose: BridgePose,
+): BridgePart[] {
+  const back = cabBack(pose);
+  const dx = back.x - bridge.rotunda.x,
+    dy = back.y - bridge.rotunda.y;
+  const span = Math.hypot(dx, dy);
+  const ux = dx / span,
+    uy = dy / span;
+  const length = span - bridgeSize.rotundaRadiusM;
+  const start = {
+    x: bridge.rotunda.x + ux * bridgeSize.rotundaRadiusM,
+    y: bridge.rotunda.y + uy * bridgeSize.rotundaRadiusM,
+  };
+  const low = bridgeSize.floorM,
+    high = pose.floorM;
+  const slope = Math.atan2(high - low, length);
+  const yaw = -Math.atan2(uy, ux);
+  const segment = Math.min(bridge.segmentM, length);
+  const floorAt = (along: number) => low + ((high - low) * along) / length;
+  const parts: BridgePart[] = [];
+  for (let k = 0; k < 3; k++) {
+    const middle = (k * (length - segment)) / 2 + segment / 2;
+    const { width, height } = tunnel[k]!;
+    parts.push(
+      part(
+        start.x + ux * middle,
+        floorAt(middle) + height / 2,
+        start.y + uy * middle,
+        segment / Math.cos(slope),
+        height,
+        width,
+        yaw,
+        colors.tunnel[k]!,
+        slope,
+      ),
+    );
+  }
+  const fx = Math.cos(pose.facing),
+    fy = Math.sin(pose.facing);
+  const depth = bridgeSize.cabDepthM;
+  parts.push(
+    part(
+      pose.cab.x - fx * 0.25,
+      high + CAB_HEIGHT_M / 2,
+      pose.cab.y - fy * 0.25,
+      depth - 0.5,
+      CAB_HEIGHT_M,
+      bridgeSize.cabWidthM,
+      -pose.facing,
+      colors.cab,
+    ),
+    part(
+      pose.cab.x + fx * (depth / 2 - 0.25),
+      high + 1.4,
+      pose.cab.y + fy * (depth / 2 - 0.25),
+      0.5,
+      2.7,
+      3.3,
+      -pose.facing,
+      colors.bellows,
+    ),
+  );
+  // The drive column three quarters along the outer tunnel, on two legs.
+  const along = length - segment / 4;
+  const at = { x: start.x + ux * along, y: start.y + uy * along };
+  const legHeight = floorAt(along);
+  for (const side of [-1.1, 1.1])
+    parts.push(
+      part(
+        at.x - uy * side,
+        legHeight / 2,
+        at.y + ux * side,
+        0.35,
+        legHeight,
+        0.35,
+        yaw,
+        colors.drive,
+      ),
+    );
+  parts.push(part(at.x, 0.45, at.y, 1.5, 0.9, 3.0, yaw, colors.bellows));
+  return parts;
 }
