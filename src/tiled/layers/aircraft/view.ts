@@ -233,9 +233,9 @@ function create(ctx: LayerViewContext) {
       ctx.tag?.(vehicles.group, 'vehicle');
       ctx.tag?.(markers.mesh, 'aircraft');
     }
-    if (manifest.bridges && !bridgesAsked && folder) {
+    if (manifest.bridges && !bridgesAsked && ctx.files) {
       bridgesAsked = true;
-      void loadBridges(new URL(manifest.bridges.file, folder));
+      void loadBridges(`airport/${manifest.bridges.file}`);
     }
     if (ctx.ground.version !== groundVersion) {
       groundVersion = ctx.ground.version;
@@ -295,11 +295,9 @@ function create(ctx: LayerViewContext) {
   }
 
   /** The jet bridges' file, read once; drawn from the next frame. */
-  async function loadBridges(url: URL) {
+  async function loadBridges(path: string) {
     try {
-      const r = await fetch(url);
-      if (!r.ok) throw new Error(`airport bridges: HTTP ${r.status}`);
-      const gz = new Uint8Array(await r.arrayBuffer());
+      const gz = await ctx.files!(path);
       stats.bytes += gz.byteLength;
       stats.files.push('bridges');
       const data = decodeBridges(await gunzip(gz));
