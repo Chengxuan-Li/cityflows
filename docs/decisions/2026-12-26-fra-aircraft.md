@@ -81,8 +81,8 @@ aircraft never see the vehicles, and an airside-only run gives the same aircraft
 | 600 | 310 by 16:00, then stalled | 4 / 0 | 243 / 1,761 s | 18 | from 10:30 |
 | 800 | **788 of 800** | 14 / 2 | 805 / 5,642 s | 71 | none (at most 8 aircraft still 5 min) |
 | 900 | 695 by 21:00, then stalled | 38 / 8 | 972 / 8,611 s | 49 | from 17:30 |
-| 1,000 | 941 of 1,000 | 76 / 18 | 1,356 / 8,073 s | 99+ | none |
-| 1,300 | 1,089 by 22:00 | 204 / 55 | 2,497 / 35,016 s | | none |
+| 1,000 | 941 of 1,000 | 76 / 18 | 1,356 / 8,073 s | 106 | none |
+| 1,300 | 1,143 of 1,300 | 217 / 69 | 2,616 / 35,016 s | 95 | none |
 
 Why:
 
