@@ -31,6 +31,7 @@ import {
   type TileId,
 } from './overture';
 import { regionTouches, sheetKey, type Sheets } from './sheets';
+import { Fetcher } from './fetcher';
 import type { BuildJob, Packed, TileStats } from './worker';
 
 const EARTH_M = 2 * Math.PI * 6378137;
@@ -94,8 +95,13 @@ function releaseAfterUpload(geometry: BufferGeometry) {
   const release = function (this: BufferAttribute) {
     (this as unknown as { array: unknown }).array = new Float32Array(0);
   };
-  for (const attribute of Object.values(geometry.attributes))
-    (attribute as BufferAttribute).onUpload(release);
+  for (const attribute of Object.values(geometry.attributes)) {
+    const before = (attribute as BufferAttribute).onUploadCallback as (() => void) | undefined;
+    (attribute as BufferAttribute).onUpload(function (this: BufferAttribute) {
+      before?.call(this);
+      release.call(this);
+    });
+  }
   geometry.index?.onUpload(release);
 }
 
@@ -107,6 +113,7 @@ export class Tiles {
   private readonly busy = new Map<Worker, number>();
   private readonly jobs = new Map<number, Slot>();
   private nextJob = 1;
+  readonly fetcher: Fetcher;
   private readonly walls: Material;
   private readonly crowns = [new IcosahedronGeometry(1, 0), new ConeGeometry(0.55, 1.6, 6)];
   private readonly crownMaterial = new MeshLambertMaterial({ color: 0xffffff });
@@ -115,6 +122,8 @@ export class Tiles {
   private oy = 0;
   private m0 = 1;
   private centre: TileId = { z: 14, x: 0, y: 0 };
+  /** False until a place is chosen: nothing is asked for before. */
+  private entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
@@ -131,6 +140,7 @@ export class Tiles {
     this.walls = walls;
     this.crowns[0]!.translate(0, 0.75, 0);
     this.crowns[1]!.translate(0, 0.8, 0);
+    this.fetcher = new Fetcher(settings.release);
     for (let i = 0; i < settings.workers; i++) {
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       worker.onmessage = (event) => this.received(worker, event.data);
@@ -145,6 +155,7 @@ export class Tiles {
     this.m0 = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
     this.epoch = performance.now();
     this.lastChange = undefined;
+    this.entered = true;
     this.moveTo(0, 0);
   }
 
@@ -158,6 +169,7 @@ export class Tiles {
 
   /** Asks for the tiles round a point of the scene and drops those far from it. */
   moveTo(x: number, z: number) {
+    if (!this.entered) return;
     const [ux, uy] = this.toUnit(x, z);
     const centre = { z: 14, x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
     this.centre = centre;
@@ -179,6 +191,7 @@ export class Tiles {
       if (!slot) {
         const [z, tx, ty] = key.split('/').map(Number);
         const tile = { z: z!, x: tx!, y: ty! };
+        this.fetcher.prefetch(tile);
         this.slots.set(key, {
           tile,
           frame: tileFrame(tile),
@@ -265,10 +278,17 @@ export class Tiles {
   private received(
     worker: Worker,
     message: {
-      type: 'first' | 'complete' | 'error' | 'cache';
+      type: 'first' | 'complete' | 'error' | 'cache' | 'need';
       id: number;
+      theme?: string;
+      tile?: TileId;
       buildings?: Packed;
-      ground?: { positions: Float32Array; uvs: Float32Array; indices: Uint16Array };
+      ground?: {
+        positions: Float32Array;
+        normals: Float32Array;
+        uvs: Float32Array;
+        indices: Uint16Array;
+      };
       bitmap?: ImageBitmap;
       picks?: Pick[];
       trees?: Float32Array;
@@ -277,6 +297,17 @@ export class Tiles {
     },
   ) {
     if (message.type === 'cache') return;
+    if (message.type === 'need') {
+      // A worker asks for a tile of an archive: a copy, since other workers may ask for it too.
+      void this.fetcher
+        .get(message.theme!, message.tile!)
+        .catch(() => undefined)
+        .then((data) => {
+          const copy = data?.slice(0);
+          worker.postMessage({ type: 'have', id: message.id, data: copy }, copy ? [copy] : []);
+        });
+      return;
+    }
     const slot = this.jobs.get(message.id);
     const finished = message.type !== 'first';
     if (finished) {
@@ -321,7 +352,12 @@ export class Tiles {
     slot: Slot,
     message: {
       buildings?: Packed;
-      ground?: { positions: Float32Array; uvs: Float32Array; indices: Uint16Array };
+      ground?: {
+        positions: Float32Array;
+        normals: Float32Array;
+        uvs: Float32Array;
+        indices: Uint16Array;
+      };
       bitmap?: ImageBitmap;
       picks?: Pick[];
       stats?: TileStats;
@@ -346,18 +382,26 @@ export class Tiles {
       geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
       geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
       geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
-      geometry.computeVertexNormals();
+      geometry.setAttribute('normal', new BufferAttribute(message.ground.normals, 3));
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
       layer.ground = new Mesh(geometry, new MeshLambertMaterial({ color: 0xffffff }));
+      // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
+      layer.ground.frustumCulled = false;
       group.add(layer.ground);
       if (message.bitmap) this.setTexture(layer, message.bitmap);
     }
     if (message.buildings) {
       const geometry = geometryOf(message.buildings);
+      // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
+      // drawn once whatever the view, and culled again from then on.
+      geometry.computeBoundingSphere();
+      const mesh = new Mesh(geometry, this.walls);
+      mesh.frustumCulled = false;
+      (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
       releaseAfterUpload(geometry);
-      layer.buildings = new Mesh(geometry, this.walls);
+      layer.buildings = mesh;
       group.add(layer.buildings);
     }
     this.root.add(group);

@@ -35,6 +35,13 @@ for (const shot of shots) {
     },
   );
   await page.waitForTimeout(1500);
+  // What the page holds once the garbage is collected: the JS heap and the buffers behind arrays.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('HeapProfiler.collectGarbage');
+  await page.waitForTimeout(300);
+  await cdp.send('HeapProfiler.collectGarbage');
+  const held = await cdp.send('Runtime.getHeapUsage');
+  await cdp.detach();
   const report = await page.evaluate(() => {
     const gl = window.globe.view.renderer.getContext();
     const info = gl.getExtension('WEBGL_debug_renderer_info');
@@ -51,7 +58,7 @@ for (const shot of shots) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
   await page.locator('#view').screenshot({ path: `${out}/${slug}.png` });
-  results.push({ name, slug, url, ...report });
+  results.push({ name, slug, url, held, ...report });
   const r = report.report;
   console.log(
     `${name}: first view centre ${Math.round(r.firstViewCentreMs)} ms, near ${Math.round(r.firstViewNearMs)} ms, complete ${Math.round(r.completeAllMs)} ms, ${r.tiles.length} tiles, gpu ${report.gpu}`,

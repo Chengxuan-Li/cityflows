@@ -1,7 +1,6 @@
 // Prototype (not for main): one tile, fetched and generated in a worker. First the buildings on
 // simple ground (the first view); then the roads painted on the ground and the trees.
 /// <reference lib="webworker" />
-import { PMTiles } from 'pmtiles';
 import type { BufferAttribute, BufferGeometry } from 'three';
 import { buildContext } from '../../src/render3d/context';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -63,6 +62,8 @@ export interface TileStats {
   terrainMs: number;
   buildMs: number;
   groundMs: number;
+  /** Waiting for the roads' tile after the first view, and decoding and painting it. */
+  roadsWaitMs?: number;
   roadsMs?: number;
   treesMs?: number;
   buildings: number;
@@ -86,12 +87,23 @@ interface Stored {
   stats: TileStats;
 }
 
-const archives = new Map<string, PMTiles>();
-const archive = (release: string, theme: string) => {
-  const url = `https://tiles.overturemaps.org/${release}/${theme}.pmtiles`;
-  let found = archives.get(url);
-  if (!found) archives.set(url, (found = new PMTiles(url)));
-  return found;
+// Tiles of Overture's archives come from the main thread (fetcher.ts), which reads each once.
+const waiting = new Map<number, (data: ArrayBuffer | undefined) => void>();
+let nextRequest = 1;
+const request = (theme: string, tile: TileId) =>
+  new Promise<ArrayBuffer | undefined>((resolve) => {
+    const id = nextRequest++;
+    waiting.set(id, resolve);
+    post({ type: 'need', id, theme, tile });
+  });
+
+/** Milliseconds this worker has spent decoding tiles. */
+let decoded = 0;
+const timed = <T>(work: () => T): T => {
+  const start = performance.now();
+  const result = work();
+  decoded += performance.now() - start;
+  return result;
 };
 
 /** A small cache of decoded tiles: neighbours are asked for again by the next tile. */
@@ -112,35 +124,39 @@ function remembered<T>(limit: number) {
 }
 
 const buildingTiles = remembered<TileBuildings>(48);
-const loadBuildings = (release: string, tile: TileId) =>
-  buildingTiles(`${release}/${tileKey(tile)}`, async () => {
-    const got = await archive(release, 'buildings').getZxy(tile.z, tile.x, tile.y);
-    if (!got?.data) return { buildings: [], parts: [] };
-    const decoded = readTile(got.data);
-    return {
-      buildings: decodeLayer(decoded, 'building', tile),
-      parts: decodeLayer(decoded, 'building_part', tile),
-    };
+const loadBuildings = (tile: TileId) =>
+  buildingTiles(tileKey(tile), async () => {
+    const data = await request('buildings', tile);
+    if (!data) return { buildings: [], parts: [] };
+    return timed(() => {
+      const tiled = readTile(data);
+      return {
+        buildings: decodeLayer(tiled, 'building', tile),
+        parts: decodeLayer(tiled, 'building_part', tile),
+      };
+    });
   });
 
 type Base = BaseLayers & { boxes: Map<RawFeature, ReturnType<typeof bboxOf>> };
 const baseTiles = remembered<Base>(6);
-const loadBase = (release: string, tile: TileId) =>
-  baseTiles(`${release}/${tileKey(tile)}`, async () => {
-    const got = await archive(release, 'base').getZxy(tile.z, tile.x, tile.y);
+const loadBase = (tile: TileId) =>
+  baseTiles(tileKey(tile), async () => {
+    const data = await request('base', tile);
     const empty: Base = { landCover: [], land: [], landUse: [], water: [], boxes: new Map() };
-    if (!got?.data) return empty;
-    const decoded = readTile(got.data);
-    const base: Base = {
-      landCover: decodeLayer(decoded, 'land_cover', tile),
-      land: decodeLayer(decoded, 'land', tile),
-      landUse: decodeLayer(decoded, 'land_use', tile),
-      water: decodeLayer(decoded, 'water', tile),
-      boxes: new Map(),
-    };
-    for (const layer of [base.landCover, base.land, base.landUse, base.water])
-      for (const feature of layer) base.boxes.set(feature, bboxOf(feature.geometry));
-    return base;
+    if (!data) return empty;
+    return timed(() => {
+      const tiled = readTile(data);
+      const base: Base = {
+        landCover: decodeLayer(tiled, 'land_cover', tile),
+        land: decodeLayer(tiled, 'land', tile),
+        landUse: decodeLayer(tiled, 'land_use', tile),
+        water: decodeLayer(tiled, 'water', tile),
+        boxes: new Map(),
+      };
+      for (const layer of [base.landCover, base.land, base.landUse, base.water])
+        for (const feature of layer) base.boxes.set(feature, bboxOf(feature.geometry));
+      return base;
+    });
   });
 
 /** The base layers' features that reach a z14 tile. */
@@ -300,22 +316,20 @@ async function build(job: BuildJob) {
 
   // Everything the tile needs from the network, at once; the roads are used after the first view.
   const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
-  const roads = archive(release, 'transportation')
-    .getZxy(tile.z, tile.x, tile.y)
-    .catch(() => undefined);
-  const [own, base] = await Promise.all([
-    loadBuildings(release, tile),
-    loadBase(release, parent),
-    loadHeights(tile),
-  ]);
+  const decodedBefore = decoded;
+  const roads = request('transportation', tile);
+  const [own, base] = await Promise.all([loadBuildings(tile), loadBase(parent), loadHeights(tile)]);
   const neighbours = await Promise.all(
     neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(release, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        (): TileBuildings => ({ buildings: [], parts: [] }),
-      ),
+      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
+        buildings: [],
+        parts: [],
+      })),
     ),
   );
-  const fetchMs = since();
+  const decodeMs = decoded - decodedBefore;
+  // Waiting for the network (and for tiles another job is decoding).
+  const fetchMs = since() - decodeMs;
 
   let mark = performance.now();
   const lap = () => {
@@ -365,7 +379,7 @@ async function build(job: BuildJob) {
     cache: 'miss',
     firstMs: since(),
     fetchMs,
-    decodeMs: 0,
+    decodeMs,
     assembleMs,
     terrainMs,
     buildMs,
@@ -380,7 +394,9 @@ async function build(job: BuildJob) {
     bytes,
   };
   const kept = job.useCache ? copyOf(buildings) : undefined;
-  const groundKept = job.useCache ? { ...mesh, positions: mesh.positions.slice() } : undefined;
+  const groundKept = job.useCache
+    ? { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }
+    : undefined;
   post(
     {
       type: 'first',
@@ -392,13 +408,19 @@ async function build(job: BuildJob) {
       picks: assembled.picks,
       stats,
     },
-    [firstBitmap, ...buffersOf(buildings), mesh.positions.buffer as ArrayBuffer],
+    [
+      firstBitmap,
+      ...buffersOf(buildings),
+      mesh.positions.buffer as ArrayBuffer,
+      mesh.normals.buffer as ArrayBuffer,
+    ],
   );
 
   // After the first view: roads on the ground, then trees.
   mark = performance.now();
-  const got = await roads;
-  const segments = got?.data ? decodeLayer(readTile(got.data), 'segment', tile) : [];
+  const got = await roads.catch(() => undefined);
+  stats.roadsWaitMs = lap();
+  const segments = got ? decodeLayer(readTile(got), 'segment', tile) : [];
   stats.segments = paintRoads(painter, frame, segments);
   paintRegion(painter, frame, sheets.region);
   const bitmap = await createImageBitmap(canvas);
@@ -462,7 +484,15 @@ async function build(job: BuildJob) {
 }
 
 self.onmessage = async (event: MessageEvent) => {
-  const message = event.data as BuildJob | { type: 'cache'; op: 'clear' | 'stats'; id: number };
+  const message = event.data as
+    | BuildJob
+    | { type: 'cache'; op: 'clear' | 'stats'; id: number }
+    | { type: 'have'; id: number; data?: ArrayBuffer };
+  if (message.type === 'have') {
+    waiting.get(message.id)?.(message.data);
+    waiting.delete(message.id);
+    return;
+  }
   try {
     if (message.type === 'build') await build(message);
     else if (message.op === 'clear') {

@@ -54,6 +54,7 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
     half = frame.sideM / 2;
   const count = n * n + 4 * n;
   const positions = new Float32Array(count * 3),
+    normals = new Float32Array(count * 3),
     uvs = new Float32Array(count * 2);
   const indices: number[] = [];
   let low = Infinity,
@@ -65,6 +66,12 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
         y = -half + r * cellM,
         h = groundAt(x, y);
       positions.set([x, h, y], i * 3);
+      // From the heights round the vertex, the margin's included: the same on both sides of a
+      // tile's edge, so the light does not show the edge.
+      const nx = groundAt(x - cellM, y) - groundAt(x + cellM, y),
+        nz = groundAt(x, y - cellM) - groundAt(x, y + cellM),
+        length = Math.hypot(nx, 2 * cellM, nz);
+      normals.set([nx / length, (2 * cellM) / length, nz / length], i * 3);
       uvs.set([c / GROUND_CELLS, r / GROUND_CELLS], i * 2);
       if (h < low) low = h;
       if (h > high) high = h;
@@ -86,6 +93,7 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
         [positions[i * 3]!, positions[i * 3 + 1]! - 40, positions[i * 3 + 2]!],
         next * 3,
       );
+      normals.set([normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!], next * 3);
       uvs.set([uvs[i * 2]!, uvs[i * 2 + 1]!], next * 2);
       next++;
     }
@@ -103,7 +111,7 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
   skirt(line((n - 1) * n, 1), true);
   skirt(line(0, n), true);
   skirt(line(n - 1, n), false);
-  return { positions, uvs, indices: new Uint16Array(indices), low, high };
+  return { positions, normals, uvs, indices: new Uint16Array(indices), low, high };
 }
 
 // The ground's colours: muted, in the manner of the app's light map palette.
@@ -237,7 +245,8 @@ export interface BaseLayers {
   water: RawFeature[];
 }
 
-const skipUse = new Set(['protected']);
+// Areas that say who manages the ground, not what covers it.
+const skipUse = new Set(['protected', 'winter_sports', 'military']);
 
 /** The colour of a land or land use polygon, or none to leave what is under it. */
 const areaColour = (feature: RawFeature, layer: 'land' | 'use') => {
