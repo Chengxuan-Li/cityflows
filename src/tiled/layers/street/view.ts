@@ -18,6 +18,7 @@ import type { CompiledCity } from '../../../network';
 import type { BusStopPlacement } from '../../../render/bus-stops';
 import type { MarkingThemeId } from '../../../schema';
 import { BusStops3D } from '../../../render3d/bus-stops';
+import { buildFarLamps, FAR_LAMP_STRIDE } from '../../../render3d/far-lights';
 import type { cityHeights } from '../../../render3d/heights';
 import { buildStreet } from '../../../render3d/street';
 import { buildWalkSignals } from '../../../render3d/walkers';
@@ -153,6 +154,21 @@ function recolour(lights: Lights, timeS: number) {
   if (changed && lights.mesh.instanceColor) lights.mesh.instanceColor.needsUpdate = true;
 }
 
+/** TASK-577: a tile's lamps as far-lights.ts's points (x, ground, z and height, from the tile's
+ * corner): each head stands at the ground plus the lamp's height, its pole halfway up. */
+function lampPoints(tile: LayerTile) {
+  const poles = tile.instances.lampPoles?.p?.array,
+    heads = tile.instances.lampHeads?.p?.array;
+  if (!poles || !heads || poles.length !== heads.length) return null;
+  const points = new Float32Array((poles.length / 3) * FAR_LAMP_STRIDE);
+  for (let i = 0; i < poles.length / 3; i++) {
+    const top = heads[3 * i + 1]!,
+      height = 2 * (top - poles[3 * i + 1]!);
+    points.set([heads[3 * i]!, top - height, heads[3 * i + 2]!, height], i * FAR_LAMP_STRIDE);
+  }
+  return points;
+}
+
 const tag = <T extends Object3D>(object: T, role: StyleRole): T => {
   object.userData.styleRole = role;
   return object;
@@ -187,6 +203,10 @@ const streetView: LayerViewModule = {
       return face;
     };
     const lights = new Set<Lights>();
+    /** TASK-577: each tile's lamps lit at night (far-lights.ts: a pool on the ground and a halo
+     * each, two draws a tile), and the level they were last set to. */
+    const lamps = new Set<ReturnType<typeof buildFarLamps>>();
+    let lampLevel = -1;
     let lastS = -Infinity;
     // The simulation's clock, so the lamps are in step with the cars (the page's before the first
     // snapshot).
@@ -235,6 +255,19 @@ const streetView: LayerViewModule = {
             furniture.add(mesh);
           }
         if (furniture.children.length) objects.push(tag(furniture, 'furniture'));
+        const points = lampPoints(tile);
+        if (points?.length) {
+          const lit = buildFarLamps(points, () => undefined);
+          lit.mesh.position.set(tile.origin.x, 0, tile.origin.z);
+          lit.mesh.updateMatrixWorld(true);
+          lit.setLevel(Math.max(0, lampLevel), true);
+          lamps.add(lit);
+          // Let go with its tile (the host disposes the geometries; this disposes the rest once).
+          (lit.mesh.children[0] as Mesh).geometry.addEventListener('dispose', () => {
+            if (lamps.delete(lit)) lit.dispose();
+          });
+          objects.push(tag(lit.mesh, 'other'));
+        }
         // The curbs: drawn as walks (style-pass.ts `elementOf`: the kerb's colour).
         if (tile.meshes.curbs) objects.push(tag(placedMesh(tile, 'curbs', p.curbs), 'walk'));
 
@@ -273,6 +306,13 @@ const streetView: LayerViewModule = {
         return objects;
       },
       frame(frame) {
+        // TASK-577: the lamps at the light's level (scene.ts `lightStreet`, far lamps' `setLevel`).
+        const level = ctx.look.light?.lamps ?? 0;
+        if (level !== lampLevel) {
+          lampLevel = level;
+          if (protos) (protos.lampHeads.material as MeshLambertMaterial).emissiveIntensity = level;
+          for (const lit of lamps) lit.setLevel(level, true);
+        }
         simS = frame.simTimeS;
         const now = timeS();
         // The lamps change at whole seconds at the soonest (amber is 3 s): four looks a second.

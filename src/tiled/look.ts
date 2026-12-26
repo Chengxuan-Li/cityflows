@@ -31,6 +31,7 @@ import { mapPalettes } from '../render/style';
 import { opaqueOrder } from '../render3d/draw-order';
 import { hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from '../render3d/effects';
 import { groundTier, setGroundTier } from '../render3d/ground-depth';
+import type { LightGrid } from '../render3d/light-grid';
 import { reflect } from '../render3d/reflection';
 import { looks } from '../render3d/style-looks';
 import { skipWater } from '../render3d/water';
@@ -325,6 +326,11 @@ export function createLook(
     /** What the drawn style marches for the plumes after the scene (plumes.ts), or none. */
     setPlumes(draw: StylePass['plumes']) {
       styles.plumes = draw;
+    },
+    /** TASK-577: where the city's artificial light is (light-grid.ts), for the Model style's
+     * night, or none. */
+    setLights(grid: LightGrid | undefined) {
+      styles.setLights(grid);
     },
     /** The model city's built density (built-density.ts), or none. */
     setDensity(texture: Texture | null, rect: [number, number, number, number]) {

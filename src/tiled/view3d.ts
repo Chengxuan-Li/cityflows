@@ -47,6 +47,9 @@ import { VehicleDetailBatches, VehicleDetailView } from '../render3d/vehicle-det
 import { vehicleModelIndex, VehicleModelSet } from '../render3d/vehicle-models';
 import { surfaceTexture } from '../render3d/vegetation';
 import { vehicleClasses } from '../schema/city';
+import { lampColors } from '../render/lighting';
+import { lightGridSteps, type LightGrid } from '../render3d/light-grid';
+import { advance, type Steps } from '../render3d/steps';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
@@ -157,6 +160,8 @@ const NEAR_RADIUS_LEAST_M = 1200;
 const nearRadius = (distance: number) =>
   Math.max(NEAR_RADIUS_LEAST_M, NEAR_RADIUS_M - Math.max(0, distance - NEAR_RADIUS_FULL_M) * 0.4);
 const FAR_REACH_M = 12_000;
+/** TASK-577: how bright the far roads glow at night at full lamps (as the coarse roads). */
+const FAR_ROADS_NIGHT = 0.25;
 const BUDGET_BYTES = 150e6;
 /** The tiles no longer wanted kept past `BUDGET_BYTES`, bytes as the GPU holds them (hidden, not
  * drawn): a camera turning round one place turns back to them without fetching and building them
@@ -588,6 +593,18 @@ export function createView3d(
     },
     farRoads: { material: farRoadMaterial(far), order: 0, role: 'road', cast: false },
   };
+  // TASK-577: the buildings' lit windows (context.ts `setBuildingLights`) are compiled in from the
+  // start and only their levels follow the light: switching LIT_WINDOWS at dusk compiled the
+  // buildings' programs again (some 9 s under ANGLE's Direct3D 11). By day their glow is 0.
+  const windowLights = [materials.detailedBuildings!, materials.farBuildings!].map(
+    ({ material }) => {
+      const m = material as MeshLambertMaterial;
+      m.defines = { ...m.defines, LIT_WINDOWS: '' };
+      return m.userData.lights as Record<'windowShare' | 'windowGlow', { value: number }>;
+    },
+  );
+  const farRoads = materials.farRoads!.material as MeshLambertMaterial;
+  farRoads.emissive.setHex(lampColors.street);
   // The far buildings' shadows sink with them where a near tile is shown (far.ts).
   const farDepth = farDepthMaterial(far);
   /** Each kind's programs in the look, compiled once at the start (on the first frame with a
@@ -1762,6 +1779,47 @@ export function createView3d(
   // built density for the model city's lawns.
   const roadHeights = layers.get('road-heights')?.view as RoadHeightsView | undefined;
   const density = layers.get('built-density')?.view as DensityView | undefined;
+  /** TASK-577: the Model pass's light grid (light-grid.ts: its night air and the warm bounce off
+   * built-up ground) from the built density round the target, made again a few ms a frame
+   * (steps.ts) whenever that changes after dark; the lamps' own pools are the street layer's. */
+  let lightGridOf: { texture: unknown; version: number } | null = null;
+  let lightGridJob: Steps<LightGrid | undefined> | null = null;
+  let litGrid: LightGrid | undefined;
+  function buildLightGrid() {
+    const texture = density?.texture;
+    if (texture && look.light.artificial > 0) {
+      if (lightGridOf?.texture !== texture || lightGridOf.version !== texture.version) {
+        lightGridOf = { texture, version: texture.version };
+        const { data, width, height } = texture.image as {
+          data: Uint8Array;
+          width: number;
+          height: number;
+        };
+        const [x0, z0, sx, sz] = density!.rect;
+        const copy = data.slice();
+        const built = (x: number, z: number) => {
+          const i = Math.floor((x - x0) * sx * width),
+            j = Math.floor((z - z0) * sz * height);
+          return i < 0 || j < 0 || i >= width || j >= height ? 0 : copy[j * width + i]! / 255;
+        };
+        // Cells of 16 m at least: a 2,048 a side grid took some 0.3 s to blur and 16 MB to upload.
+        lightGridJob = lightGridSteps(
+          [],
+          built,
+          density!.rect,
+          1.3,
+          Math.max(16, 1 / (sx * width)),
+        );
+      }
+    }
+    if (!lightGridJob) return;
+    const made = advance(lightGridJob, 2);
+    if (!made) return;
+    lightGridJob = null;
+    litGrid?.dispose();
+    litGrid = made.value;
+    look.setLights(litGrid);
+  }
   const heightOf =
     roadHeights && ((road: number, share: number) => roadHeights.heightAt(road, share));
 
@@ -2043,6 +2101,15 @@ export function createView3d(
       camera.updateProjectionMatrix();
       camera.updateMatrixWorld();
       look.frame(camera, controls.target, distance);
+      const lit = look.light;
+      for (const w of windowLights) {
+        w.windowShare.value = lit.windows;
+        w.windowGlow.value = lit.windowGlow;
+      }
+      // TASK-577: from far the lit streets and blocks (coarse-view.ts `setNight`; the far roads as
+      // the coarse ones).
+      coarse.setNight(lit.lamps, (lit.windows / 0.4) * lit.windowGlow);
+      farRoads.emissiveIntensity = FAR_ROADS_NIGHT * lit.lamps;
       if (wantNow) {
         wantedAt = now;
         want();
@@ -2063,6 +2130,7 @@ export function createView3d(
       // After the views' own levels of detail.
       pools.update(poolMembers());
       if (density) look.setDensity(density.texture, density.rect);
+      buildLightGrid();
       // The far layer's guessed ridges rise in the style that guesses roofs (scene.ts addFarSteps).
       far.uniforms.farGuess.value = look.drawn() === 'model' ? 1 : 0;
       drawTraffic(input);
@@ -2280,6 +2348,7 @@ export function createView3d(
       for (const m of instancedDepth) m.dispose();
       pools.dispose();
       farDepth.dispose();
+      litGrid?.dispose();
       look.dispose();
       renderer.dispose();
     },

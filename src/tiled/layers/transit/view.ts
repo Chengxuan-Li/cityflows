@@ -88,8 +88,12 @@ function partsView(name: string): LayerViewModule {
         },
         frame() {
           const scale = pixelScale(ctx.camera, ctx.renderer.domElement.clientHeight);
-          for (const { mesh } of halos.each((h) => h.mesh.material.dispose()))
+          // TASK-577: after dark at the light's level (airfield-lights.ts `setLight`).
+          const on = ctx.look.light?.airfieldLights ?? 0;
+          for (const { root, mesh } of halos.each((h) => h.mesh.material.dispose())) {
             mesh.material.uniforms.pixelScale!.value = scale;
+            setAirfieldLight(root, mesh, on);
+          }
         },
         dispose() {
           materials.dispose();
@@ -98,6 +102,15 @@ function partsView(name: string): LayerViewModule {
       };
     },
   };
+}
+
+/** The airfield's lights at level `on` (airfield-lights.ts `setLight`), 0 by day. */
+function setAirfieldLight(root: Object3D, halos: ReturnType<typeof pointHalos>, on: number) {
+  const group = root.children[0]!;
+  group.visible = on > 0;
+  halos.material.uniforms.intensity!.value = 1.1 * on;
+  const pools = group.getObjectByName('apron-floodlight-pools') as Mesh | undefined;
+  if (pools) (pools.material as MeshBasicMaterial).opacity = 0.3 * on;
 }
 
 /** The airfield's lights (airfield-lights.ts `AirfieldLights3D`): halos and the stands' pools,
@@ -128,11 +141,9 @@ function airfieldLights(
     pools.name = 'apron-floodlight-pools';
     group.add(pools);
   }
-  // By day (the tiled view's only light) the app's airfield lights are off.
-  const on = 0;
-  halos.material.uniforms.intensity!.value = 1.1 * on;
-  group.visible = on > 0;
   const root = new Group().add(group);
+  // Off until the frame gives the light (by day).
+  setAirfieldLight(root, halos, 0);
   root.userData.styleRole = 'other';
   live.add({ root, mesh: halos });
   return root;
