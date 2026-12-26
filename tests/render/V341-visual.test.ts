@@ -230,12 +230,20 @@ describe('V341 settings', () => {
     expect(parseVisual(JSON.parse(storage.values.get(lightingKey)!))).toEqual({
       ...defaultVisual,
       mode: 'clock',
+      // TASK-583: a stored time of day other than the default Day was the viewer's choice.
+      modeChosen: true,
       exposure: 0.8,
       date: '2026-12-21',
     });
     // TASK-538: and moves to the model city, once.
     expect(loadVisual(storage)).toEqual(
-      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.8, date: '2026-12-21' }),
+      toModelCity({
+        ...defaultVisual,
+        mode: 'clock',
+        modeChosen: true,
+        exposure: 0.8,
+        date: '2026-12-21',
+      }),
     );
     storage.values.delete(visualKey);
     expect(parseVisual({ season: 'summer' }).date).toBe('2026-06-21');
@@ -243,7 +251,7 @@ describe('V341 settings', () => {
     // Before TASK-184 there was no season.
     storage.values.set(lightingKey, '{"mode":"clock","exposure":0.9}');
     expect(loadVisual(storage)).toEqual(
-      toModelCity({ ...defaultVisual, mode: 'clock', exposure: 0.9 }),
+      toModelCity({ ...defaultVisual, mode: 'clock', modeChosen: true, exposure: 0.9 }),
     );
     // The new key wins once written.
     saveVisual(storage, { ...defaultVisual, mode: 'night' });
@@ -278,10 +286,10 @@ describe('V341 settings', () => {
     storage.values.set(visualKey, '{}');
     expect(loadVisual(storage)).toEqual(firstVisual);
     storage.values.set(visualKey, '{"mode":"night"}');
-    expect(loadVisual(storage)).toEqual({ ...firstVisual, mode: 'night' });
+    expect(loadVisual(storage)).toEqual({ ...firstVisual, mode: 'night', modeChosen: true });
     // Stored at this version, Standard stays.
     storage.values.set(visualKey, JSON.stringify({ mode: 'night', version: visualVersion }));
-    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'night' });
+    expect(loadVisual(storage)).toEqual({ ...defaultVisual, mode: 'night', modeChosen: true });
   });
 
   test("TASK-525: a style's look does not light the 2D map; what the viewer changes does", () => {

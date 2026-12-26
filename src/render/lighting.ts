@@ -32,6 +32,11 @@ export function drawnStyle(v: Pick<VisualSettings, 'style' | 'allWhite'>): Drawn
 export function litBy(v: VisualSettings): VisualSettings {
   return v.allWhite && v.mode !== 'day' ? { ...v, mode: 'day' } : v;
 }
+/** TASK-583: the settings a tiled region lights by: the Clock until the viewer picks a time of day
+ * (`modeChosen`), so its light follows the region's day clock. The city reads `mode` alone. */
+export function clockByDefault(v: VisualSettings): VisualSettings {
+  return v.modeChosen || v.mode === 'clock' ? v : { ...v, mode: 'clock' };
+}
 export const mapStyles: readonly MapStyle[] = [
   'standard',
   'diorama',
@@ -81,6 +86,9 @@ export const weatherVisibilityM: Record<WeatherPreset, number> = {
 
 export interface VisualSettings {
   mode: LightingMode;
+  /** TASK-583: the viewer picked the time of day (`mode`) themselves; until then a tiled region
+   * follows its day clock (`clockByDefault`). */
+  modeChosen: boolean;
   /** Multiplies the scene's light: sun, sky, unlit surfaces and the background. */
   exposure: number;
   /** The day Clock and Fixed light, `YYYY-MM-DD`; Auto foliage takes its season from it. */
@@ -234,6 +242,7 @@ const munich: LonLat = { lon: 11.575, lat: 48.137 };
 
 export const defaultVisual: VisualSettings = {
   mode: 'day',
+  modeChosen: false,
   exposure: 1,
   date: '2026-03-21',
   time: '12:00',
@@ -679,6 +688,12 @@ export function parseVisual(value: unknown): VisualSettings {
     finite(v[key], intensityRange.min, intensityRange.max, d[key] as number);
   const parsed: VisualSettings = {
     mode: oneOf(v.mode, lightingModes, d.mode),
+    // Settings stored before TASK-583 had no record of the choice: any time of day but the
+    // default Day was the viewer's.
+    modeChosen:
+      typeof v.modeChosen === 'boolean'
+        ? v.modeChosen
+        : oneOf(v.mode, lightingModes, d.mode) !== d.mode,
     exposure: finite(v.exposure, exposureRange.min, exposureRange.max, d.exposure),
     date: validDate(v.date) ? (v.date as string) : (seasonDates[v.season as string] ?? d.date),
     time: validTime(v.time) ? (v.time as string) : d.time,

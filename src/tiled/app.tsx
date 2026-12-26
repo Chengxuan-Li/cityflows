@@ -7,7 +7,7 @@ import { installShortcuts } from '../ui/commands';
 import { Slider } from '../ui/controls';
 import { isPreview } from '../ui/features';
 import { Icon } from '../ui/icons';
-import { useVisual } from '../ui/lighting-store';
+import { pageLight, useVisual } from '../ui/lighting-store';
 import { usePhone } from '../ui/phone';
 import { withShortcut } from '../ui/shortcuts';
 import { SidePanel } from '../ui/side-panel';
@@ -72,10 +72,12 @@ function runOf(s: TiledStats): State['run'] {
   };
 }
 
-/** The interface's light or dark (App.tsx `useDocumentAppearance`, at the traffic's clock). */
+/** The interface's light or dark (App.tsx `useDocumentAppearance`, at the day clock). The top
+ * bar's switch is the interface's alone; following the city's light, it follows the light the view
+ * is drawn in (TASK-583: the Clock until the viewer picks a time of day). */
 function useDocumentAppearance() {
   const { settings, theme, systemDark } = useAppearance();
-  const lighting = useVisual((state) => state.visual);
+  const lighting = pageLight(useVisual((state) => state.visual));
   const dark = useAppStore((state) =>
     resolveAppearance(settings, theme, systemDark, lighting, state.run?.timeS),
   );
@@ -156,8 +158,9 @@ export function TiledMap({
       toggleView: () => setMode(getState().viewMode === '2d' ? '3d' : '2d'),
     };
     setState({ ...own, viewMode: initialMode });
-    view.setVisual(useVisual.getState().visual);
-    const unVisual = useVisual.subscribe((state) => view.setVisual(state.visual));
+    // TASK-583: the light follows the day clock until the viewer picks a time of day.
+    view.setVisual(pageLight(useVisual.getState().visual));
+    const unVisual = useVisual.subscribe((state) => view.setVisual(pageLight(state.visual)));
     // Fit region (the F key, the corner's button): the store counts the requests.
     const unFit = subscribe((state, before) => {
       if (state.fitRequest !== before.fitRequest) view.fit();
