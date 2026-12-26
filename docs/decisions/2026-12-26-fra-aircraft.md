@@ -50,21 +50,24 @@ data where it can be had openly, else synthetic.
   manifest and the hour the clock is in, and the next 5 minutes before it starts; earlier hours
   are let go.
 - F8. **Drawn by the app's own classes.** `Aircraft3D` (glTF models at LOD0 and LOD1, the
-  procedural mesh far, gear, lights, shadows, drop lines) and `GroundVehicles3D`, given poses
-  built from the keyframes each frame (no interpolation of their own: playback speed 0). Heights
-  are above the ground under the first runway's middle. They join the drawn style as `aircraft`
-  and `vehicle` through a new optional `LayerViewContext.tag` (look.ts `tag`), since the view adds
+  procedural mesh far, gear, lights, drop lines) and `GroundVehicles3D`, given poses built from the
+  keyframes ten times a second, as the app's snapshots come; the classes' own tracks blend between
+  them. Heights are the sim's (above the ground under the first runway's middle) lifted by the
+  ground under each pose: Frankfurt's apron lies up to some 10 m off that one elevation, and the
+  aircraft at Terminal 1 were drawn under the paving (`GroundVehicles3D` takes an optional height
+  function for the same; the app passes none). They join the drawn style as `aircraft` and
+  `vehicle` through a new optional `LayerViewContext.tag` (look.ts `tag`), since the view adds
   them itself rather than as a tile's objects.
-- F9. **Seen from a region view.** Below 12 px long an aircraft gets a dot 7 px across (white in a
-  dark ring), whole below 6 px: from a region view the approaches and departures read as moving
-  dots.
+- F9. **Level of detail.** Below 12 px long an aircraft gets a dot 7 px across (white in a dark
+  ring), whole below 6 px, and below 6 px no model is drawn: from a region view the approaches,
+  departures and parked aircraft read as dots. Aircraft cast sun shadows while the camera is within
+  600 m of its target; ground vehicles show while a 10 m vehicle would be 1.5 px long.
 - F10. **The clock** is the layer frame's `dayTimeS`. TASK-577 makes that the whole day; until it
   is merged the layer keeps a stand-in of its own by the same names: `&day=HH:MM` and
   `window.cityflowsTiled.setDayTime(s)` set a clock that runs in real time from there.
 - F11. **Jet bridges stay parked.** The bridges are baked into the static `airport` layer's
   apron with the masts and boards; docking them would mean rebuilding that layer without them and
   drawing them in the page. Left open.
-
 - F12. **The day is capped at 800 movements** (`frankfurtSchedule.dailyMovements`), against
   Frankfurt's 1,200 to 1,400: see "Does FRA saturate".
 
@@ -123,16 +126,21 @@ parked aircraft), 104 to 224 kB an hour by day (07:00: 73 aircraft, 165 vehicle 
 A session downloads the manifest (3.8 kB) and the hour it is in, about 0.2 MB, and 0.2 MB an hour
 after that.
 
-Frame times at 1600 by 900 on the shared RTX A5000, the frame cap off, 09:00, the base release
-against the test root at the same pose, back to back (two pairs each):
+Frame times at 1600 by 900 on the shared RTX A5000 (other agents' runs on it too), the frame
+cap off, 09:00, the base release (no airport) against the test root at the same pose, back to
+back, median of 150 frames, final build:
 
-| Pose | Base | With the airport | Aircraft (models) |
-|---|---|---|---|
-| South apron, 1.5 px/m, pitch 55 | 12.2, 13.3 ms | 15.5, 14.8 ms (no shadows: 14.8, 16.6) | 32 (32) |
-| Region, 0.06 px/m, pitch 55 | 12.3 ms | 13.8 ms (before the dots-only rule: 17.6) | 32 (12) |
+| Pose | Base | With the airport | Aircraft (models) | Layer's own work |
+|---|---|---|---|---|
+| South apron, 1.5 px/m, pitch 55 | 11.5, 13.5, 14.8 ms | 16.3, 15.1, 14.8 ms | 32 (32) | 0.6 ms |
+| Region, 0.06 px/m, pitch 55 | 11.8 ms | 11.9 ms | 32 (0: dots) | 0.14 ms |
 
-No frame over 50 ms in any of them. The pictures (06:00, 09:00, 14:00, 22:30 and 02:00) are in
-the round's scratch folder, `579/shots/day`.
+At the apron the pairs differ by 0 to 4.8 ms (with the two earlier pairs of the same build but for
+the 6 px rule: +2.8 and +3.4), median +2.8 ms: drawing 32 models, 118 more draw calls; the
+layer's own work is 0.6 ms. Before the level-of-detail rules (F9) the region view cost 4.6 ms
+more and the apron 3.3 to 3.5 ms. No frame over 50 ms in any run. The pictures (06:00, 09:00,
+14:00, 22:30 and 02:00 at the south apron, Terminal 1 and the region view; close-ups of a short
+final, a lift-off and a serviced 737) are in the round's scratch folder, `579/shots`.
 
 ## Left open
 
