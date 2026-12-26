@@ -47,6 +47,8 @@ const NEAR_TRACK_M: Record<RunMode, number> = { rail: 200, subway: 120, tram: 80
 const MAX_CANDIDATES = 40;
 /** Turning back at a call costs as this many metres: only a terminus makes it worth it. */
 const REVERSAL_M = 3000;
+/** The share of a leg a search allows to run against the track's way (at its cost). */
+const WRONG_WAY_ALLOWANCE = 2;
 
 export function stopMatcher(net: Network, units: readonly UnitRail[]) {
   const near = pieceIndex(net);
@@ -229,7 +231,8 @@ export function placePattern(
       continue;
     }
     const crow = Math.hypot(to.x - from.x, to.y - from.y);
-    const limit = Math.max(crow * 3, crow + 4000);
+    // Beyond the cheapest source: a detour, a stretch against the track's way, a turn back.
+    const limit = Math.max(crow * 3, crow + 4000) + crow * WRONG_WAY_ALLOWANCE + REVERSAL_M;
     const next: Cell[][] = to.candidates.map(() => [
       { cost: Infinity, prev: null, spans: [], arrive: 0 },
       { cost: Infinity, prev: null, spans: [], arrive: 1 },
@@ -364,4 +367,189 @@ export function runTimes(
     dep[k] = dep[k]! + late;
   }
   return calls.flatMap((_, k) => [arr[k]!, dep[k]!]);
+}
+
+/** Where a standing train's body lies: per piece, the stretch along it (from <= to). */
+export function bodyOf(placed: PlacedPattern, call: number, lengthM: number) {
+  const c = placed.calls[call]!;
+  const run = placed.runs[c.run]!;
+  const out: { piece: number; from: number; to: number }[] = [];
+  let m = 0;
+  const lo = c.at - lengthM,
+    hi = c.at;
+  for (const s of run) {
+    const len = spanLength(s);
+    const a = Math.max(lo, m),
+      b = Math.min(hi, m + len);
+    if (b > a) {
+      const dir = s.to >= s.from ? 1 : -1;
+      const p = s.from + dir * (a - m),
+        q = s.from + dir * (b - m);
+      out.push({ piece: s.state >> 1, from: Math.min(p, q), to: Math.max(p, q) });
+    }
+    m += len;
+    if (m >= hi) break;
+  }
+  return out;
+}
+
+const priority: Record<TrainCategory, number> = {
+  ICE: 0,
+  IC: 1,
+  EC: 1,
+  NJ: 1,
+  FLX: 2,
+  RE: 3,
+  RB: 4,
+  S: 5,
+  U: 6,
+  Tram: 7,
+};
+
+/** A pattern as placed, with the stops (and their candidates) it was placed from. */
+export interface PatternGroup {
+  trips: GtfsTrip[];
+  stops: { x: number; y: number; candidates: Candidate[] }[];
+  placed: ReturnType<typeof placePattern>;
+}
+
+/**
+ * Trains standing at a platform the timetable gives two at once: trips in order (the long
+ * distance first, then by time) take their places; a trip whose standing train would share a
+ * stretch of track with one already placed is placed again alone, without the candidates taken
+ * while it stands there, and keeps the new placement where it clashes less. Returns the groups,
+ * the re-placed trips each in a group of its own, and the clashes left.
+ */
+export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
+  type Taken = { from: number; to: number; t0: number; t1: number };
+  const taken = new Map<number, Taken[]>();
+  const stands = (
+    trip: GtfsTrip,
+    parts: ReturnType<typeof placePattern>['parts'],
+  ): {
+    call: number;
+    part: number;
+    stop: number;
+    t0: number;
+    t1: number;
+    body: ReturnType<typeof bodyOf>;
+  }[] => {
+    const length = trainLengthM(trip.category);
+    return parts.flatMap((part, pi) => {
+      const p = part.placed;
+      const distances = p.calls.slice(1).map((c, k) => c.at - p.calls[k]!.leaveAt);
+      const times = runTimes(
+        trip.category,
+        p.calls.map((c) => trip.calls[c.stop]!),
+        distances,
+      );
+      return p.calls.map((c, k) => ({
+        call: k,
+        part: pi,
+        stop: c.stop,
+        t0: times[2 * k]!,
+        t1: times[2 * k + 1]!,
+        body: bodyOf(p, k, length),
+      }));
+    });
+  };
+  const clashOf = (s: ReturnType<typeof stands>[number]) =>
+    s.body.some((b) =>
+      (taken.get(b.piece) ?? []).some(
+        (t) => t.t0 < s.t1 && s.t0 < t.t1 && t.from < b.to - 2 && b.from < t.to - 2,
+      ),
+    );
+  const take = (list: ReturnType<typeof stands>) => {
+    for (const s of list)
+      for (const b of s.body) {
+        const l = taken.get(b.piece) ?? [];
+        l.push({ from: b.from, to: b.to, t0: s.t0, t1: s.t1 });
+        taken.set(b.piece, l);
+      }
+  };
+  const order = groups
+    .flatMap((g, gi) => g.trips.map((trip) => ({ gi, trip })))
+    .sort(
+      (a, b) =>
+        priority[a.trip.category] - priority[b.trip.category] ||
+        a.trip.calls[0]!.departureS - b.trip.calls[0]!.departureS ||
+        a.trip.id.localeCompare(b.trip.id),
+    );
+  const kept = groups.map(() => [] as GtfsTrip[]);
+  const alone: PatternGroup[] = [];
+  let clashes = 0,
+    moved = 0;
+  for (const { gi, trip } of order) {
+    const g = groups[gi]!;
+    const list = stands(trip, g.placed.parts);
+    const bad = list.filter(clashOf);
+    if (!bad.length) {
+      take(list);
+      kept[gi]!.push(trip);
+      continue;
+    }
+    // Without the candidates taken while it would stand there.
+    const busy = (stop: number, c: Candidate) => {
+      const s = bad.find((x) => x.stop === stop);
+      return (
+        !!s &&
+        (taken.get(c.piece) ?? []).some(
+          (t) =>
+            t.t0 < s.t1 &&
+            s.t0 < t.t1 &&
+            Math.abs(c.along - (t.from + t.to) / 2) < (t.to - t.from) / 2 + 20,
+        )
+      );
+    };
+    const stops = g.stops.map((s, i) => {
+      const free = s.candidates.filter((c) => !busy(i, c));
+      return free.length ? { ...s, candidates: free } : s;
+    });
+    let again = placePattern(net, trip.mode, trip.category, stops);
+    let list2 = stands(trip, again.parts);
+    let bad2 = list2.filter(clashOf);
+    if (bad2.length && (trip.category === 'Tram' || trip.category === 'U')) {
+      // A tram or Stadtbahn with no other track there waits behind the one at the stop.
+      const length = trainLengthM(trip.category);
+      const queued = {
+        ...again,
+        parts: again.parts.map((part, pi) => ({
+          ...part,
+          placed: {
+            ...part.placed,
+            calls: part.placed.calls.map((c, k) =>
+              bad2.some((b) => b.part === pi && b.call === k) && c.at - length - 3 >= length
+                ? {
+                    ...c,
+                    at: c.at - length - 3,
+                    leaveAt: c.leaveRun === c.run ? c.leaveAt - length - 3 : c.leaveAt,
+                  }
+                : c,
+            ),
+          },
+        })),
+      };
+      const list3 = stands(trip, queued.parts);
+      const bad3 = list3.filter(clashOf);
+      if (bad3.length < bad2.length) [again, list2, bad2] = [queued, list3, bad3];
+    }
+    if (bad2.length < bad.length && again.parts.length <= g.placed.parts.length) {
+      take(list2);
+      alone.push({ trips: [trip], stops, placed: again });
+      moved++;
+      clashes += bad2.length;
+    } else {
+      take(list);
+      kept[gi]!.push(trip);
+      clashes += bad.length;
+    }
+  }
+  return {
+    groups: [
+      ...groups.map((g, gi) => ({ ...g, trips: kept[gi]! })).filter((g) => g.trips.length),
+      ...alone,
+    ],
+    moved,
+    clashes,
+  };
 }

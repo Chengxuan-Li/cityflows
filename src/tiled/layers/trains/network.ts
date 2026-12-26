@@ -130,8 +130,10 @@ function splitAtGrid(p: UnitPiece, origin: Vec2, size: number) {
     for (let r = Math.min(ra!, rb!) + 1; r <= Math.max(ra!, rb!); r++)
       ts.push((origin.y + r * size - ay) / (by - ay));
     ts.sort((u, v) => u - v);
+    // A grid line through b itself: cut at b.
+    const atB = ts.some((t) => t >= 1 - 1e-12) && i < p.xs.length - 1;
     for (const t of ts) {
-      if (!(t > 0 && t < 1)) continue;
+      if (!(t > 1e-12 && t < 1 - 1e-12)) continue;
       const x = ax + (bx - ax) * t,
         y = ay + (by - ay) * t,
         z = az + (bz - az) * t;
@@ -146,6 +148,12 @@ function splitAtGrid(p: UnitPiece, origin: Vec2, size: number) {
     xs.push(bx);
     ys.push(by);
     zs.push(bz);
+    if (atB) {
+      parts.push({ xs, ys, zs, tile: '' });
+      xs = [bx];
+      ys = [by];
+      zs = [bz];
+    }
   }
   parts.push({ xs, ys, zs, tile: '' });
   const kept = parts.filter((q) => lengthOf(q.xs, q.ys).at(-1)! > 1e-3);

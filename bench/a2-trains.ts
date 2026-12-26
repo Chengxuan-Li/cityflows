@@ -13,21 +13,16 @@ import { createInterface } from 'node:readline';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import { lonLatToLocal } from '../src/geo/projection';
 import { globalGrid, sizeAt } from '../src/tiled/grid';
-import {
-  boardKey,
-  BRIDGE,
-  encodeGeo,
-  encodeIndex,
-  TUNNEL,
-  type TrainsIndexInput,
-} from '../src/tiled/layers/trains/files';
+import { decodeIndex, encodeGeo, encodeIndex } from '../src/tiled/layers/trains/files';
 import { joinNetwork, type Network, type UnitRail } from '../src/tiled/layers/trains/network';
+import { standingClashes, trainsFiles } from '../src/tiled/layers/trains/build';
+import { TrainsModel } from '../src/tiled/layers/trains/model';
 import {
   placePattern,
-  runTimes,
+  resolveClashes,
   stopMatcher,
   type Candidate,
-  type PlacedPattern,
+  type PatternGroup,
 } from '../src/tiled/layers/trains/place';
 import { a2Frame } from './shard-grid';
 import {
@@ -36,7 +31,6 @@ import {
   gtfsSeconds,
   railModeOf,
   servicesOn,
-  trainCategories,
   type GtfsStop,
   type GtfsTrip,
 } from '../src/importers/gtfs/gtfs';
@@ -180,39 +174,6 @@ async function gtfs() {
 /** The geometry grid: z13 on the release's global grid (3.1 km in A2's frame). */
 export const GEO_ZOOM = 13;
 
-/** A polyline with its heights thinned (Douglas-Peucker in 3D, `tolerance` metres). */
-function thin(xs: number[], ys: number[], zs: number[], tolerance: number) {
-  const keep = new Uint8Array(xs.length);
-  keep[0] = keep[xs.length - 1] = 1;
-  const stack: [number, number][] = [[0, xs.length - 1]];
-  while (stack.length) {
-    const [a, b] = stack.pop()!;
-    const dx = xs[b]! - xs[a]!,
-      dy = ys[b]! - ys[a]!,
-      dz = zs[b]! - zs[a]!;
-    const l2 = dx * dx + dy * dy + dz * dz;
-    let worst = -1,
-      at = -1;
-    for (let i = a + 1; i < b; i++) {
-      const px = xs[i]! - xs[a]!,
-        py = ys[i]! - ys[a]!,
-        pz = zs[i]! - zs[a]!;
-      const t = l2 > 0 ? Math.max(0, Math.min(1, (px * dx + py * dy + pz * dz) / l2)) : 0;
-      const d = Math.hypot(px - t * dx, py - t * dy, pz - t * dz);
-      if (d > worst) {
-        worst = d;
-        at = i;
-      }
-    }
-    if (worst > tolerance) {
-      keep[at] = 1;
-      stack.push([a, at], [at, b]);
-    }
-  }
-  const idx = [...keep.keys()].filter((i) => keep[i]);
-  return { xs: idx.map((i) => xs[i]!), ys: idx.map((i) => ys[i]!), zs: idx.map((i) => zs[i]!) };
-}
-
 function place() {
   const railDir = option('rail')!,
     dayFile = option('day')!,
@@ -261,24 +222,27 @@ function place() {
   }
   let n = 0;
   const t1 = performance.now();
+  const placedGroups: PatternGroup[] = [];
   for (const [key, p] of patterns) {
     const trip = p.trips[0]!;
-    p.placed = placePattern(
-      net,
-      trip.mode,
-      trip.category,
-      trip.calls.map((c) => ({
-        ...local.get(c.stop)!,
-        candidates: candidatesOf(c.stop, trip.mode),
-      })),
-    );
-    if (++n % 200 === 0)
+    const stopsOf = trip.calls.map((c) => ({
+      ...local.get(c.stop)!,
+      candidates: candidatesOf(c.stop, trip.mode),
+    }));
+    p.placed = placePattern(net, trip.mode, trip.category, stopsOf);
+    placedGroups.push({ trips: p.trips, stops: stopsOf, placed: p.placed });
+    if (++n % 400 === 0)
       console.info(
         `placed ${n} of ${patterns.size} patterns (${Math.round((performance.now() - t1) / 1000)} s) ${key.slice(0, 40)}`,
       );
   }
   console.info(
     `placed ${patterns.size} patterns in ${Math.round((performance.now() - t1) / 1000)} s`,
+  );
+  const t2 = performance.now();
+  const resolved = resolveClashes(net, placedGroups);
+  console.info(
+    `platforms: ${resolved.moved} trips placed again apart, ${resolved.clashes} standing clashes left (${Math.round((performance.now() - t2) / 1000)} s)`,
   );
 
   // The report: stops and trips placed.
@@ -294,7 +258,7 @@ function place() {
         whole: number;
         calls: number;
         callsPlaced: number;
-        inBoxCalls: number;
+        inNetworkCalls: number;
       }
     >,
     failures: [] as {
@@ -307,7 +271,13 @@ function place() {
     }[],
     unmatched: new Map<string, number>(),
   };
-  const [w, s, e, nn] = A2_BOX;
+  // A stop on the network's ground: inside a unit's square.
+  const onNetwork = (stop: string) => {
+    const q = local.get(stop)!;
+    return units.some(
+      ({ square: u }) => q.x >= u.minX && q.x < u.maxX && q.y >= u.minY && q.y < u.maxY,
+    );
+  };
   for (const [, p] of patterns) {
     const trip = p.trips[0]!;
     const row = (report.byCategory[trip.category] ??= {
@@ -316,23 +286,19 @@ function place() {
       whole: 0,
       calls: 0,
       callsPlaced: 0,
-      inBoxCalls: 0,
+      inNetworkCalls: 0,
     });
     const placedCalls = p.placed!.parts.reduce((s2, part) => s2 + part.placed.calls.length, 0);
-    const inBox = trip.calls.filter((c) => {
-      const st = stops.get(c.stop)!;
-      return st.lon >= w && st.lon <= e && st.lat >= s && st.lat <= nn;
-    }).length;
+    const inside = trip.calls.filter((c) => onNetwork(c.stop)).length;
     row.trips += p.trips.length;
     row.placed += placedCalls ? p.trips.length : 0;
-    row.whole += placedCalls >= inBox ? p.trips.length : 0;
+    row.whole += placedCalls && placedCalls >= inside ? p.trips.length : 0;
     row.calls += trip.calls.length * p.trips.length;
-    row.inBoxCalls += inBox * p.trips.length;
+    row.inNetworkCalls += inside * p.trips.length;
     row.callsPlaced += placedCalls * p.trips.length;
     for (const f of p.placed!.failures) {
       const st = stops.get(trip.calls[f.stop]!.stop)!;
-      const inside = st.lon >= w && st.lon <= e && st.lat >= s && st.lat <= nn;
-      if (!inside) continue;
+      if (!onNetwork(st.id)) continue;
       if (f.reason === 'no candidates')
         report.unmatched.set(
           `${trip.mode} ${st.name}`,
@@ -363,192 +329,35 @@ function place() {
   );
   console.info(JSON.stringify(report.byCategory));
 
-  // Pieces by tile, so that each tile's pieces are numbered together.
-  const order = net.pieces
-    .map((_, i) => i)
-    .sort((a, b) =>
-      net.pieces[a]!.tile < net.pieces[b]!.tile
-        ? -1
-        : net.pieces[a]!.tile > net.pieces[b]!.tile
-          ? 1
-          : a - b,
-    );
-  const renumber = new Int32Array(net.pieces.length);
-  order.forEach((old, i) => (renumber[old] = i));
-  const thinned = order.map((i) => {
-    const p = net.pieces[i]!;
-    return thin(p.xs, p.ys, p.zs, 0.05);
-  });
-  const tiles: Record<string, [number, number]> = {};
-  order.forEach((old, i) => {
-    const t = net.pieces[old]!.tile;
-    const entry = (tiles[t] ??= [i, 0]);
-    entry[1]++;
-  });
-  const places: string[] = [],
-    placeIndex = new Map<string, number>();
-  const placeOf = (name: string) => {
-    let i = placeIndex.get(name);
-    if (i === undefined) {
-      placeIndex.set(name, (i = places.length));
-      places.push(name);
-    }
-    return i;
-  };
-  const lines: string[] = [],
-    lineIndex = new Map<string, number>();
-  const lineOf = (name: string) => {
-    let i = lineIndex.get(name);
-    if (i === undefined) {
-      lineIndex.set(name, (i = lines.length));
-      lines.push(name);
-    }
-    return i;
-  };
-  const input: TrainsIndexInput = {
-    meta: {
+  const files_ = trainsFiles(
+    net,
+    units,
+    resolved.groups.map((g) => ({ trips: g.trips, parts: g.placed.parts })),
+    (id) => stops.get(id)!.name,
+    {
       date: day.date,
       source: 'gtfs.de free feeds (DELFI): fv, rv, nv',
       origin: grid.origin,
       tileM: size,
-      tiles,
-      categories: [...trainCategories],
-      lines,
-      places,
-      boards: {},
     },
-    pieces: order.map((i) => {
-      const p = net.pieces[i]!;
-      return {
-        lengthM: p.lengthM,
-        flags: (p.grade === 'tunnel' ? TUNNEL : 0) | (p.grade === 'bridge' ? BRIDGE : 0),
-      };
-    }),
-    patterns: [],
-    trips: [],
-  };
-  // Boards: each unit's displays, with the calls at their platform's tracks near it.
-  const boardsByPlatform = new Map<
-    string,
-    {
-      key: string;
-      header: string;
-      calls: [number, number][];
-      x: number;
-      y: number;
-      tracks: Set<number>;
-    }
-  >();
-  const piecesOfTrack = new Map<string, number[]>();
-  net.pieces.forEach((p, i) => {
-    const k = `${p.unit}|${p.track}`;
-    const l = piecesOfTrack.get(k) ?? [];
-    l.push(i);
-    piecesOfTrack.set(k, l);
-  });
-  units.forEach((u, unit) => {
-    const platforms = new Map(u.platforms.map((p) => [p.id, p]));
-    for (const b of u.boards) {
-      const p = platforms.get(b.platform);
-      const tracks = new Set(
-        (p?.tracks ?? []).flatMap((t) => piecesOfTrack.get(`${unit}|${t}`) ?? []),
-      );
-      const entry = {
-        key: boardKey(b.x, b.y),
-        header: b.ref ? `Platform ${b.ref.replaceAll(';', '/')}` : 'Departures',
-        calls: [] as [number, number][],
-        x: p?.x ?? b.x,
-        y: p?.y ?? b.y,
-        tracks,
-      };
-      boardsByPlatform.set(`${unit}|${b.platform}`, entry);
-    }
-  });
-  const boardsByPiece = new Map<
-    number,
-    (typeof boardsByPlatform extends Map<string, infer V> ? V : never)[]
-  >();
-  for (const b of boardsByPlatform.values())
-    for (const t of b.tracks) {
-      const l = boardsByPiece.get(t) ?? [];
-      l.push(b);
-      boardsByPiece.set(t, l);
-    }
-  const remap = (spans: PlacedPattern['runs'][number]) =>
-    spans.map((x) => 2 * renumber[x.state >> 1]! + (x.state & 1));
-  let tripsOut = 0;
-  for (const [, p] of patterns) {
-    for (const part of p.placed!.parts) {
-      const pattern = input.patterns.length;
-      const placed = part.placed;
-      input.patterns.push({
-        runs: placed.runs.map((r) => ({
-          states: remap(r),
-          from: r[0]!.from,
-          to: r.at(-1)!.to,
-        })),
-        calls: placed.calls.map((c) => ({
-          run: c.run,
-          at: c.at,
-          leaveRun: c.leaveRun,
-          leaveAt: c.leaveAt,
-          place: placeOf(stops.get(p.trips[0]!.calls[c.stop]!.stop)!.name),
-        })),
-      });
-      placed.calls.forEach((c, k) => {
-        if (k === placed.calls.length - 1) return;
-        const seen = new Set<string>();
-        const add = (b: { key: string; calls: [number, number][] }) => {
-          if (seen.has(b.key)) return;
-          seen.add(b.key);
-          b.calls.push([pattern, k]);
-        };
-        if (c.candidate.source && boardsByPlatform.has(c.candidate.source))
-          add(boardsByPlatform.get(c.candidate.source)!);
-        for (const b of boardsByPiece.get(c.candidate.piece) ?? []) {
-          const at = net.pieces[c.candidate.piece]!;
-          const m = Math.floor(at.xs.length / 2);
-          if (Math.hypot(at.xs[m]! - b.x, at.ys[m]! - b.y) < 250) add(b);
-        }
-      });
-      const distances = placed.calls.slice(1).map((c, k) => c.at - placed.calls[k]!.leaveAt);
-      for (const trip of p.trips) {
-        const calls = placed.calls.map((c) => trip.calls[c.stop]!);
-        input.trips.push({
-          pattern,
-          category: trainCategories.indexOf(trip.category),
-          line: lineOf(trip.line),
-          dest: placeOf(stops.get(trip.calls.at(-1)!.stop)!.name),
-          times: runTimes(trip.category, calls, distances),
-        });
-        tripsOut++;
-      }
-    }
-  }
-  for (const b of boardsByPlatform.values())
-    if (b.calls.length) input.meta.boards[b.key] = { header: b.header, calls: b.calls };
-  const index = gzipSync(encodeIndex(input), { level: 9 });
+  );
+  const input = files_.index;
+  const raw = encodeIndex(input);
+  const clashes = standingClashes(new TrainsModel(decodeIndex(raw)));
+  console.info(`${clashes.length} standing clashes`);
+  const index = gzipSync(raw, { level: 9 });
   const dir = `${out}/trains`;
   mkdirSync(`${dir}/geo`, { recursive: true });
   writeFileSync(`${dir}/index.bin.gz`, index);
   let geoBytes = 0;
-  for (const [key, [first, count]] of Object.entries(tiles)) {
-    const [c, r] = key.split('_').map(Number) as [number, number];
-    const bytes = gzipSync(
-      encodeGeo({
-        key,
-        corner: { x: grid.origin.x + c * size, y: grid.origin.y + r * size },
-        size,
-        first,
-        pieces: thinned.slice(first, first + count),
-      }),
-      { level: 9 },
-    );
+  for (const tile of files_.tiles) {
+    const bytes = gzipSync(encodeGeo(tile), { level: 9 });
     geoBytes += bytes.length;
-    writeFileSync(`${dir}/geo/${key}.bin.gz`, bytes);
+    writeFileSync(`${dir}/geo/${tile.key}.bin.gz`, bytes);
   }
+  const tiles = input.meta.tiles;
   console.info(
-    `wrote ${input.patterns.length} patterns, ${tripsOut} trips, ${Object.keys(input.meta.boards).length} boards with calls of ${boardsByPlatform.size}; index ${Math.round(index.length / 1024)} kB, ${Object.keys(tiles).length} geometry tiles ${Math.round(geoBytes / 1024)} kB (${Math.round((performance.now() - t0) / 1000)} s)`,
+    `wrote ${input.patterns.length} patterns, ${input.trips.length} trips, ${Object.keys(input.meta.boards).length} boards with calls of ${files_.boards}; index ${Math.round(index.length / 1024)} kB, ${Object.keys(tiles).length} geometry tiles ${Math.round(geoBytes / 1024)} kB (${Math.round((performance.now() - t0) / 1000)} s)`,
   );
   const hash = createHash('sha256').update(index).digest('hex').slice(0, 16);
   writeFileSync(

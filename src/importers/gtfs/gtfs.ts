@@ -64,7 +64,7 @@ export function csvReader(onRecord: (r: Record<string, string>) => void) {
   let header: string[] | null = null;
   return (line: string) => {
     if (!line.trim()) return;
-    const fields = csvFields(header ? line : line.replace(/^FEFF/, ''));
+    const fields = csvFields(header ? line : line.replace(/^﻿/, ''));
     if (!header) {
       header = fields;
       return;
