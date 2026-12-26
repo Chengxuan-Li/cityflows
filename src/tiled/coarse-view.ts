@@ -17,6 +17,7 @@ import {
   type Object3D,
   type Scene,
 } from 'three';
+import { lampColors } from '../render/lighting';
 import { style } from '../render/style';
 import { CELLS, COARSE_LEVELS, coarseTile, ROAD_WIDTH_M, type CoarseTile } from './coarse';
 import { GROUND_TEX, ROOF_SEEN } from './coarse-ground';
@@ -70,6 +71,10 @@ const PICTURE_TINT = new Color(1, 1, 1);
  * Stadtwald's ponds: 115, 119, 111). */
 const WATER_DEEP = new Color(0x526679);
 const WATER_SKY = new Color(0x8d94a1);
+/** TASK-577: how bright the coarse roads and buildings glow at night, at full lamps and windows
+ * (a lit street seen from kilometres up is its lamps' colour; a block its windows' average). */
+const NIGHT_ROADS = 0.35;
+const NIGHT_BUILDINGS = 0.3;
 const glslVec = (c: Color) => `vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)})`;
 
 interface Loaded {
@@ -112,6 +117,9 @@ export interface CoarseView {
   /** How far the detailed and the coarse levels reach from the camera's ground point (for the
    * packs the release opens). */
   reach(): { detail: number; coarse: number };
+  /** TASK-577: at night the settled areas glow from far: the roads lit at the street lamps' level
+   * and the buildings and built-up ground at their lit windows' (1 at the Night light's share). */
+  setNight(lamps: number, windows: number): void;
   stats(): {
     shown: Record<number, number>;
     kept: number;
@@ -191,10 +199,32 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     }
     out.push(k ? red / k : 0, k ? green / k : 0, k ? blue / k : 0);
   };
+  // TASK-577: how built up the ground round each corner is, for the glow over settled land at
+  // night: the footprints of the tile's buildings over its cells' area, a corner the mean of the
+  // cells round it (the coarser levels keep only the larger buildings: `builtBoost`).
+  const built = new Float32Array(CELLS * CELLS);
+  for (let i = 0; i < tile.buildings.area.length; i++) {
+    const c = Math.min(CELLS - 1, Math.max(0, Math.floor(tile.buildings.at[2 * i]! / step))),
+      r = Math.min(CELLS - 1, Math.max(0, Math.floor(tile.buildings.at[2 * i + 1]! / step)));
+    built[r * CELLS + c] = built[r * CELLS + c]! + tile.buildings.area[i]! / (step * step);
+  }
+  const boost = builtBoost(tile.z);
+  const builtAt = (r: number, c: number) => {
+    let sum = 0;
+    for (const [cr, cc] of [
+      [r - 1, c - 1],
+      [r - 1, c],
+      [r, c - 1],
+      [r, c],
+    ] as const)
+      if (cr >= 0 && cc >= 0 && cr < CELLS && cc < CELLS) sum += built[cr * CELLS + cc]!;
+    return Math.min(1, (sum / 4) * boost);
+  };
   const positions: number[] = [],
     normals: number[] = [],
     colours: number[] = [],
-    uvs: number[] = [];
+    uvs: number[] = [],
+    builts: number[] = [];
   for (let r = 0; r <= CELLS; r++)
     for (let c = 0; c <= CELLS; c++) {
       positions.push(c * step, height(r, c), r * step);
@@ -204,6 +234,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
       normals.push(nx / len, 1 / len, nz / len);
       if (picture) uvs.push(c / CELLS, r / CELLS);
       else vertexColour(r, c, colours);
+      builts.push(builtAt(r, c));
     }
   const pieces = Math.max(1, chunksOf(tile.z));
   const side = CELLS / pieces;
@@ -229,6 +260,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
     g.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
     if (picture) g.setAttribute('uv', new BufferAttribute(Float32Array.from(uvs), 2));
     else g.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
+    g.setAttribute('cfBuilt', new BufferAttribute(Float32Array.from(builts), 1));
     g.setIndex(index);
     g.computeBoundingSphere();
     const mesh = (geometry: BufferGeometry) => {
@@ -258,7 +290,7 @@ function objects(tile: CoarseTile, materials: ReturnType<typeof makeMaterials>) 
         m.visible = false;
         chunks.push(m);
       }
-    bytes += positions.length * 4 + normals.length * 4 + (uvs.length + colours.length) * 4;
+    bytes += (positions.length + normals.length + uvs.length + colours.length + builts.length) * 4;
     bytes += index.length * 4;
   }
   const extras: Object3D[] = [];
@@ -388,21 +420,48 @@ function flatBox() {
   return box;
 }
 
+/** TASK-577: the night's glow over built-up ground (the lit windows and streets seen from far),
+ * linear, at full windows; and how much more a coarser level's share counts, which keeps only the
+ * larger buildings (a z12 tile keeps those with a long side of some 12 m, a z9 tile 100 m). */
+const NIGHT_GLOW = new Color(0.24, 0.15, 0.07);
+const builtBoost = (z: number) => 1.5 * 1.5 ** Math.max(0, 12 - z);
+const nightGlow = { value: new Color(0, 0, 0) };
+
+/** The coarse ground's glow at night by its corners' built share (`cfBuilt`). */
+function glowing(shader: {
+  uniforms: Record<string, unknown>;
+  vertexShader: string;
+  fragmentShader: string;
+}) {
+  shader.uniforms.cfNightGlow = nightGlow;
+  shader.vertexShader = shader.vertexShader
+    .replace('void main() {', 'attribute float cfBuilt;\nvarying float vCfBuilt;\nvoid main() {')
+    .replace('#include <begin_vertex>', '#include <begin_vertex>\nvCfBuilt = cfBuilt;');
+  shader.fragmentShader = shader.fragmentShader
+    .replace('void main() {', 'uniform vec3 cfNightGlow;\nvarying float vCfBuilt;\nvoid main() {')
+    .replace(
+      '#include <emissivemap_fragment>',
+      '#include <emissivemap_fragment>\ntotalEmissiveRadiance += cfNightGlow * vCfBuilt;',
+    );
+}
+
 function makeMaterials() {
   // Drawn over the look's plain (a flat place's ground at -4 cm), seen from far.
+  const ground = new MeshLambertMaterial({
+    vertexColors: true,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -4,
+  });
+  ground.onBeforeCompile = glowing;
+  ground.customProgramCacheKey = () => 'coarse-ground';
   // TASK-580: the ground's greens (grass, fields) in the season, as the detailed ground's, and its
   // woods as the far clumps'.
-  const ground = seasonalGround(
-    new MeshLambertMaterial({
-      vertexColors: true,
-      polygonOffset: true,
-      polygonOffsetFactor: -1,
-      polygonOffsetUnits: -4,
-    }),
-    true,
-  );
+  seasonalGround(ground, true);
   const road = new MeshLambertMaterial({
     color: style.asphalt,
+    emissive: lampColors.street,
+    emissiveIntensity: 0,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -8,
@@ -423,6 +482,7 @@ function makeMaterials() {
       // draws it from 0.2 px a metre). As its albedo, before the light (the drawn styles shade the
       // colour after this).
       material.onBeforeCompile = (shader) => {
+        glowing(shader);
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <map_fragment>',
           `#include <map_fragment>
@@ -437,7 +497,11 @@ function makeMaterials() {
       return seasonalGround(material, true);
     },
     road,
-    building: new MeshLambertMaterial({ color: new Color().setRGB(...ROOF_SEEN.flat) }),
+    building: new MeshLambertMaterial({
+      color: new Color().setRGB(...ROOF_SEEN.flat),
+      emissive: lampColors.window,
+      emissiveIntensity: 0,
+    }),
     box: flatBox(),
   };
 }
@@ -687,6 +751,11 @@ export function createCoarseView(options: {
       const grid = options.grid();
       if (!grid) return { detail: 0, coarse: 0 };
       return { detail: detailReachM, coarse: 4 * sizeAt(grid, Math.max(8, finest - 2)) };
+    },
+    setNight(lamps, windows) {
+      materials.road.emissiveIntensity = NIGHT_ROADS * lamps;
+      materials.building.emissiveIntensity = NIGHT_BUILDINGS * windows;
+      nightGlow.value.copy(NIGHT_GLOW).multiplyScalar(windows);
     },
     stats() {
       const byZoom: Record<number, number> = {};
