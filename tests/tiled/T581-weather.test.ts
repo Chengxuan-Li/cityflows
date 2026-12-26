@@ -12,7 +12,8 @@ import type { StylePass } from '../../src/render3d/style-pass';
 import { weatherOf } from '../../src/render3d/weather';
 import type { TiledClouds } from '../../src/tiled/clouds';
 import { EASE_MS } from '../../src/tiled/light-ease';
-import { seasonUniforms } from '../../src/tiled/season';
+import { seasonGround, seasonUniforms, weightsOf } from '../../src/tiled/season';
+import { Color, LinearSRGBColorSpace } from 'three';
 import {
   airOf,
   clockStep,
@@ -124,6 +125,22 @@ describe('TASK-581: the tiled view weather', () => {
     expect(nearFall(100 + 2.25 * 500, 100, 600)).toBeCloseTo(0.5);
   });
 
+  it('keeps water open, half a wood and some of a town grey under snow, from far', () => {
+    const winter = weightsOf('winter');
+    const linear = (r: number, g: number, b: number) =>
+      new Color().setRGB(r, g, b, LinearSRGBColorSpace);
+    const snowy = (c: Color, woods = false) => seasonGround(c, winter, 1, 1, 0, woods);
+    const grass = linear(0.1, 0.22, 0.05),
+      water = linear(0.1, 0.19, 0.25),
+      town = linear(0.2, 0.2, 0.21),
+      wood = linear(0.19, 0.319, 0.052);
+    expect(snowy(grass).b).toBeCloseTo(0.86, 2);
+    expect(snowy(water).toArray()).toEqual(seasonGround(water, winter).toArray());
+    expect(snowy(town).g).toBeCloseTo(0.2 + (0.82 - 0.2) * 0.7, 2);
+    expect(snowy(wood, true).b).toBeLessThan(0.5);
+    expect(snowy(wood, true).b).toBeGreaterThan(0.4);
+  });
+
   it('changes uniforms only between weathers: the same programs in every weather', () => {
     const styles = {
       fog: { visibilityM: 8000, heightM: 600, cover: 0, wet: false },
@@ -184,7 +201,7 @@ describe('TASK-581: the tiled view weather', () => {
         expect(coverUniforms.cfxSnow.value).toBeGreaterThan(0.5);
         expect(seasonUniforms.cfSnow.value).toBe(coverUniforms.cfxSnow.value);
         expect(wx.stats().flakes).toBe(tiledFalls.snow.count);
-        expect(styles.fog.heightM).toBe(300);
+        expect(styles.fog.heightM).toBe(220);
       }
       if (preset === 'rain') {
         expect(coverUniforms.cfxWet.value).toBe(1);

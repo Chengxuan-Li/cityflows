@@ -210,8 +210,8 @@ export function surfaceCoverCode(e: Element): { before: string; after: string } 
  * and rain thin the air under their cloud base; the rest keep the viewer's. */
 export const fogHeightOf: Partial<Record<WeatherPreset, number>> = {
   fog: 120,
-  snow: 300,
-  rain: 400,
+  snow: 220,
+  rain: 350,
 };
 
 /** What of the weather eases between two: the sky's pattern and blue, the visibility, the fog's
@@ -356,7 +356,9 @@ void main() {
   vec2 at = (home + vec2(h, g)) * shaftStep;
   float cover = shaftUnder > 0.5 ? smoothstep(0.3, 0.8, cloudCoverAt(at, 3.0)) : 1.0;
   float d = length(at - cameraPosition.xz);
-  vAlpha = shaftOn * cover * (0.4 + 0.6 * shaftHash(home + 3.1))
+  // About half the cells carry a shaft, each of its own strength: a deck's rain falls in bands.
+  float k = shaftHash(home + 3.1);
+  vAlpha = shaftOn * cover * step(0.45, k) * (0.3 + 0.7 * k)
     * smoothstep(1500.0, 5000.0, d) * (1.0 - smoothstep(55000.0, 80000.0, d));
   // Facing the camera about the vertical.
   vec2 toward = normalize(cameraPosition.xz - at + vec2(1e-3));
@@ -586,7 +588,7 @@ export function createTiledWeather(
         s.shaftOn!.value = far;
         s.shaftUnder!.value = layer ? 1 : 0;
         s.shaftStreak!.value = rain >= snow ? 1 : 0;
-        s.shaftOpacity!.value = rain >= snow ? 0.3 : 0.38;
+        s.shaftOpacity!.value = rain >= snow ? 0.25 : 0.22;
       }
     },
     /** For the page's tests: the amounts drawn. */

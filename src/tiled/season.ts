@@ -424,7 +424,13 @@ vec3 cfSeasonGround(vec3 c, float up) {
   #else
   c = mix(c, s, g);
   #endif
-  c = mix(c, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up));
+  // TASK-581: snow keeps water open, half a wood's canopy (the coarse levels') and some of the
+  // built land's grey (a town's streets and walls), so the region under snow is not one white.
+  float keep = smoothstep(0.02, 0.06, c.b - max(c.r, c.g)) + 0.3 * (1.0 - smoothstep(0.02, 0.06, max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b))));
+  #ifdef CF_SEASON_WOODS
+  keep = max(keep, 0.5 * wood);
+  #endif
+  c = mix(c, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up) * (1.0 - min(keep, 1.0)));
   return c * (1.0 - 0.3 * cfWet);
 }
 `;
@@ -464,7 +470,15 @@ export function seasonGround(
     v.map((x, i) => x * ratio[i]!),
     wood,
   );
-  const snowed = mix(seasoned, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
+  const [sr, sg, sb] = seasoned as [number, number, number];
+  const chroma = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+  let keep = smooth(0.02, 0.06, sb - Math.max(sr, sg)) + 0.3 * (1 - smooth(0.02, 0.06, chroma));
+  if (woods) keep = Math.max(keep, 0.5 * wood);
+  const snowed = mix(
+    seasoned,
+    [0.8, 0.82, 0.86],
+    snow * smooth(0.35, 0.85, up) * (1 - Math.min(keep, 1)),
+  );
   const [r, gr, b] = snowed.map((x) => x * (1 - 0.3 * wet)) as [number, number, number];
   return new Color().setRGB(r, gr, b, LinearSRGBColorSpace);
 }
