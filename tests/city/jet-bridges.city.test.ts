@@ -22,7 +22,8 @@ import { createAircraftFleet } from '../../src/sim/aircraft';
 
 test.each([
   ['london-city-airport', 8, 0],
-  ['zurich-airport', 20, 20],
+  // TASK-579: one more Dock E gate admits a jet (the nose-in rule), and it is bridged too.
+  ['zurich-airport', 21, 21],
 ])('%s: of %i mapped contact gates, %i bridged from a terminal', async (id, gates, bridged) => {
   const { city } = await openBundled(id);
   const result = compile(city);

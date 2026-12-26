@@ -117,6 +117,45 @@ The offline run: compile 3 minutes (3.8 GB), the flight operations' stand routes
 minutes (`standTurnCost` for 440 stands, 18 types and 9 end pairs, mostly airside route search
 and garbage collection), the day 25 minutes at 0.1 s steps.
 
+## Follow-up: why so few stands, and what was fixed (2026-12-26)
+
+The lead asked why only about 84 of the 440 mapped stands had a route for an A320, and to fix it
+where the fault is generic. Each stand's reason (`standTurnCost` failing, A20N, 25C both ways, the
+airside alone): the stand's code too small for code C (201), no way out of the lead-in (53), no
+departure plan (25), the parked body across a taxiway (27), no landing reaching it (4). The codes
+are the import's inference (`src/network/airside-codes.ts`), and two of its rules read Frankfurt's
+apron wrong:
+
+- **A MARS stand's positions** (one widebody or two smaller aircraft on overlapping lines, D5 and
+  D5A 16 m apart, refs `C16` and `C 16a`, two lines both `B22`) held each other to code B: only
+  positions too close for two code A aircraft were alternatives. Now positions whose refs share a
+  base (spaces, case and a trailing letter suffix off) are alternatives too where two code C
+  aircraft could not stand together. The runtime's pair safety keeps the aircraft apart as before.
+- **A taxiway's colour-coded alternative centre lines** (`N`, `N BLUE`, `N ORANGE`, 30 m apart)
+  held each other to code A by the parallel-taxiway separation, and with them the lead-ins' roots
+  had no way out. Refs of one first word that differ only by words without a digit are alternative
+  lines and do not limit each other (`Link 5` and `Link 6` still do).
+- **Nose-in stands at the terminal** read as code B or none: the whole aircraft had to keep the
+  stand clearance from the building its nose stands under. Annex 14 3.13.7 lets the nose come
+  closer at a nose-in stand; the nose's first 12 m (its centre line) need only stay out of the
+  building.
+
+The A2 units were imported before these rules; the day bench derives their codes again
+(`--rederive-codes`, the editor's `derivedAirsideCodes`; generated stands keep theirs). With the
+three rules an A320 has a route at 149 stands (84 before; contact 42, 24 before), a 777 at 29 (20),
+an A380 at 7 (4). The rest fail on the import's lead-in and taxilane geometry (lead-ins chained to
+lead-ins with no taxi edge at their root, parked bodies across taxilanes), which is the data's.
+
+The flight operations also spread arrivals over the arrival ends in use (`arrivalFor`): the
+cheapest by taxi distance plus a runway slot per arrival cleared to that end, as departures already
+were. With one arrival end in use (London City, Zurich, Boston, Heathrow) nothing changes; at
+Frankfurt 25C had taken 70 % of the arrivals.
+
+City mode: London City and Boston (pinned airside) archives unchanged; Zurich rebuilt (13 E and T
+gates and their lead-ins larger, by the nose rule), Heathrow rebuilt (MARS stands such as 544 and
+544R and nose-in gates larger); nothing else in them moved. The large-airports pins follow. Zurich's
+and London City's flight days and the vacating test pass as before.
+
 ## Results (2026-12-26)
 
 The day (800, seed 1): 514 aircraft tracks with 241,930 keyframes, 1,214 vehicle and cart
