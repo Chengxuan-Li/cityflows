@@ -18,7 +18,7 @@ import {
   type VisualSettings,
   type WeatherPreset,
 } from '../render/lighting';
-import type { CieSky, Weather } from '../render3d/effects';
+import { skyUniforms, type CieSky, type Weather } from '../render3d/effects';
 import { falls, Precipitation } from '../render3d/precipitation';
 import type { Element } from '../render3d/style-looks';
 import type { StylePass } from '../render3d/style-pass';
@@ -147,6 +147,8 @@ vec3 cfxCover(vec3 base, vec3 n, vec3 p, float span, float paved, float dark, fl
   wet = paved * max(cfxWet * smoothstep(0.5, 0.9, n.y), slushy) * (1.0 - lies);
   base *= mix(1.0, dark, wet);
   vec3 snow = vec3(0.84, 0.87, 0.92) * (0.93 + 0.1 * cfxNoise(p.xz + 17.0, span, 1.3));
+  // At night under the snow's cloud the city's sodium glow, not the moon's blue, lights it.
+  snow *= mix(vec3(1.0), vec3(0.78, 0.66, 0.56), styleDark);
   float slush = slushy * 0.3 * smoothstep(0.45, 0.75, cfxNoise(p.xz + 5.0, span, 1.7));
   return mix(base, mix(vec3(0.5, 0.52, 0.55), snow, lies / max(lies + slush, 1e-4)), max(lies, slush));
 }
@@ -159,12 +161,12 @@ vec3 cfxCover(vec3 base, vec3 n, vec3 p, float span, float paved, float dark, fl
 const coverRules: Partial<
   Record<Element, { paved: number; dark: number; cleared: number; holds: number }>
 > = {
-  road: { paved: 1, dark: 0.55, cleared: 1, holds: 0.85 },
-  airside: { paved: 1, dark: 0.6, cleared: 1, holds: 0.85 },
-  marking: { paved: 1, dark: 0.8, cleared: 1, holds: 0.85 },
-  walk: { paved: 1, dark: 0.65, cleared: 0.5, holds: 0.85 },
-  deck: { paved: 1, dark: 0.7, cleared: 0.5, holds: 0.85 },
-  building: { paved: 1, dark: 0.75, cleared: 0, holds: 0.6 },
+  road: { paved: 1, dark: 0.42, cleared: 1, holds: 0.85 },
+  airside: { paved: 1, dark: 0.5, cleared: 1, holds: 0.85 },
+  marking: { paved: 1, dark: 0.7, cleared: 1, holds: 0.85 },
+  walk: { paved: 1, dark: 0.5, cleared: 0.5, holds: 0.85 },
+  deck: { paved: 1, dark: 0.55, cleared: 0.5, holds: 0.85 },
+  building: { paved: 1, dark: 0.6, cleared: 0, holds: 0.6 },
   ground: { paved: 0.4, dark: 0.85, cleared: 0, holds: 0.75 },
   surroundings: { paved: 0.4, dark: 0.85, cleared: 0, holds: 0.75 },
   place: { paved: 0.4, dark: 0.85, cleared: 0, holds: 0.75 },
@@ -223,7 +225,10 @@ export interface Air {
 }
 
 /** The air under `preset` with the viewer's fog settings. */
-export function airOf(preset: WeatherPreset, visual: Pick<VisualSettings, 'fogDistance' | 'fogHeight'>): Air {
+export function airOf(
+  preset: WeatherPreset,
+  visual: Pick<VisualSettings, 'fogDistance' | 'fogHeight'>,
+): Air {
   const w = weatherOf[preset];
   return {
     sky: w.sky,
@@ -288,10 +293,20 @@ export function cloudFade(t: number, deckToDeck: boolean) {
 
 // --- Rain and snow -----------------------------------------------------------------------------
 
-/** The particles round the camera a preset brings, by kind (the city's `falls`). */
+/** The particles round the camera by kind, and the streaks' opacity and their share of the sky's
+ * horizon: more and lighter than the city's (`falls`), whose streaks hardly showed over the tiled
+ * view's grey rainy light. */
+export const tiledFalls = {
+  rain: { count: 20_000, opacity: 0.6, horizon: 0.8 },
+  snow: { count: falls.snow.count, opacity: falls.snow.opacity, horizon: 0 },
+};
+/** The particles round the camera a preset brings, by kind. */
 export function fallCounts(preset: WeatherPreset): { rain: number; snow: number } {
   const kind = weatherOf[preset].precipitation;
-  return { rain: kind === 'rain' ? falls.rain.count : 0, snow: kind === 'snow' ? falls.snow.count : 0 };
+  return {
+    rain: kind === 'rain' ? tiledFalls.rain.count : 0,
+    snow: kind === 'snow' ? tiledFalls.snow.count : 0,
+  };
 }
 
 /** Where the particles give way to the shafts: from 1.5 to 3 times the cloud base over the ground
@@ -409,7 +424,8 @@ function createShafts(field: TiledClouds['field']) {
 }
 
 /** Linear colour `c` scaled. */
-const linear = (hex: number, k = 1) => hexToLinear(hex).map((v) => v * k) as [number, number, number];
+const linear = (hex: number, k = 1) =>
+  hexToLinear(hex).map((v) => v * k) as [number, number, number];
 
 /** The tiled view's weather in `scene`, drawn in `styles`, under `clouds`. */
 export function createTiledWeather(
@@ -447,11 +463,15 @@ export function createTiledWeather(
    * light for snow) and the street lamps' after dark. */
   function lightFall() {
     if (!light) return;
-    const lamps = linear(lampColors.street, 0.25 * light.lamps);
+    const lamps = linear(lampColors.street, 0.15 * light.lamps);
     for (const kind of ['rain', 'snow'] as const) {
       const fall = fallen[kind];
       fall.setWeather(weatherOf[kind], light);
-      const c = fall.mesh.material.uniforms.fallColour!.value as Vector3;
+      const u = fall.mesh.material.uniforms;
+      u.fallOpacity!.value = tiledFalls[kind].opacity;
+      const c = u.fallColour!.value as Vector3;
+      if (kind === 'rain')
+        c.copy(skyUniforms.skyHorizon.value).multiplyScalar(tiledFalls.rain.horizon);
       c.set(c.x + lamps[0], c.y + lamps[1], c.z + lamps[2]);
     }
     const s = shafts.material.uniforms;
@@ -550,7 +570,7 @@ export function createTiledWeather(
         const k = smooth(amount[kind]) * near;
         const fall = fallen[kind];
         const shows = fall.update(renderer, camera, time, k > 0.01);
-        fall.mesh.geometry.instanceCount = Math.round(falls[kind].count * k);
+        fall.mesh.geometry.instanceCount = Math.round(tiledFalls[kind].count * k);
         fall.mesh.material.uniforms.fallUnder!.value = layer ? 1 : 0;
         void shows;
       }
