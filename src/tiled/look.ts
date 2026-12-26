@@ -37,6 +37,7 @@ import { looks } from '../render3d/style-looks';
 import { skipWater } from '../render3d/water';
 import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
+import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
 import { createLightEase, sunCastsShadow } from './light-ease';
 
@@ -124,6 +125,8 @@ export function createLook(
 
   // The drawn styles' pass, with the visual settings' effects (scene.ts setVisual).
   const styles = new StylePass(renderer, camera);
+  // TASK-582: the clouds and their shadows, in the drawn style.
+  const clouds = createTiledClouds(renderer, camera, styles);
 
   // Standard's sky dome and haze (scene.ts standardHaze), drawn only in Standard.
   const skyDome = new SkyDome();
@@ -200,6 +203,7 @@ export function createLook(
     sun.shadow.intensity = ease.shadow;
     renderer.setClearColor(light.background);
     setSky(light, weather);
+    clouds.setWeather(visual, weather, light);
     state.sunDirection.set(...light.sun).normalize();
     state.light = light;
     const [r, g, b] = light.ambient;
@@ -256,6 +260,8 @@ export function createLook(
     overlay,
     /** The drawn styles' pass (for the page's tests). */
     styles,
+    /** The clouds (TASK-582): their field and wind for what falls under them. */
+    clouds,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => styles.style,
     /** The viewer's look settings (the app's Look page, lighting-store.ts) at the day clock's time
@@ -264,6 +270,7 @@ export function createLook(
      * light eases to a new preset or setting (light-ease.ts) and, following the clock, moves every
      * frame (`frame` applies it). */
     setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
+      clouds.time(timeS);
       const now = performance.now();
       if (next !== visual || origin !== lightOrigin) {
         const changed = next !== visual;
@@ -348,6 +355,7 @@ export function createLook(
         light = next;
         applyLight();
       }
+      clouds.frame(target, distance);
       // scene.ts render: the shadow map fitted to the camera's ground target, the sun along the
       // preset's direction, a world-space texel of normal bias.
       const extent = Math.max(40, distance * SHADOW_RANGE[visual.shadowRange]);
@@ -389,6 +397,7 @@ export function createLook(
       groundMaterial.dispose();
       skyDome.dispose();
       styles.dispose();
+      clouds.dispose();
     },
   };
 }

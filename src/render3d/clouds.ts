@@ -173,6 +173,31 @@ vec2 slab(vec3 ro, vec3 rd) {
   return vec2(max(min(ta, tb), 0.0), max(ta, tb));
 }`;
 
+/** The layer's density before the billows (`bodyAt`), as the march takes it: it reads the uniforms
+ * cloudGenus, cloudBase and cloudTop. TASK-582's tiled clouds march the same body. */
+export const cloudBodyGlsl = `// How thick a deck is, 0 to 1: the field's cells, and the lumps within them.
+float deckAt(float c, float s) { return mix(c, s, 0.6); }
+// The layer's density before the billows, from the coverage c, the height h (0 base, 1 top) and the
+// shape noise s (0 to 1, 0.5 its mean).
+float bodyAt(float c, float h, float s) {
+  if (cloudGenus < 0.5) {
+    // Cumulus: a flat base; the noise survives where c times the height's allowance passes it, so
+    // a deeper field makes a taller dome and its crown breaks into turrets.
+    float allow = smoothstep(0.0, 0.14, h) * (1.0 - h * h * (1.4 - 0.4 * h));
+    return clamp((c * allow * 1.35 - (1.0 - s) * 0.55) * 3.5, 0.0, 1.0);
+  }
+  // A deck: its base rises up to 120 m over the shape's troughs; its top falls over the field's
+  // troughs, by up to half its depth, so the deck thins there (and lets more light through) but
+  // never breaks. Its density ramps up over 60 m from the base, a firm underside, and over a
+  // third of its depth (80 to 300 m) from the top, which the billows break into lumps.
+  float depth = cloudTop - cloudBase, y = h * depth;
+  float base = 120.0 * (1.0 - s);
+  float top = depth * (1.0 - 0.5 * (1.0 - deckAt(c, s)));
+  float ramp = min((y - base) / 60.0, (top - y) / clamp(0.3 * depth, 80.0, 300.0));
+  return clamp(ramp, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
+}
+`;
+
 const marchShader = `
 precision highp sampler3D;
 uniform sampler3D cloudNoise;
@@ -201,28 +226,7 @@ float coverageAt(vec2 xz) {
   float n = textureLod(cloudNoise, vec3((xz + vec2(-4000.0, 3000.0)) / cloudScale, COVERAGE_SLICE), 0.0).r;
   return clamp((n - cloudRange.x) / (cloudRange.y - cloudRange.x), 0.0, 1.0);
 }
-// How thick a deck is, 0 to 1: the field's cells, and the lumps within them.
-float deckAt(float c, float s) { return mix(c, s, 0.6); }
-// The layer's density before the billows, from the coverage c, the height h (0 base, 1 top) and the
-// shape noise s (0 to 1, 0.5 its mean).
-float bodyAt(float c, float h, float s) {
-  if (cloudGenus < 0.5) {
-    // Cumulus: a flat base; the noise survives where c times the height's allowance passes it, so
-    // a deeper field makes a taller dome and its crown breaks into turrets.
-    float allow = smoothstep(0.0, 0.14, h) * (1.0 - h * h * (1.4 - 0.4 * h));
-    return clamp((c * allow * 1.35 - (1.0 - s) * 0.55) * 3.5, 0.0, 1.0);
-  }
-  // A deck: its base rises up to 120 m over the shape's troughs; its top falls over the field's
-  // troughs, by up to half its depth, so the deck thins there (and lets more light through) but
-  // never breaks. Its density ramps up over 60 m from the base, a firm underside, and over a
-  // third of its depth (80 to 300 m) from the top, which the billows break into lumps.
-  float depth = cloudTop - cloudBase, y = h * depth;
-  float base = 120.0 * (1.0 - s);
-  float top = depth * (1.0 - 0.5 * (1.0 - deckAt(c, s)));
-  float ramp = min((y - base) / 60.0, (top - y) / clamp(0.3 * depth, 80.0, 300.0));
-  return clamp(ramp, 0.0, 1.0) * (0.5 + 0.5 * deckAt(c, s));
-}
-
+${cloudBodyGlsl}
 void main() {
   vec3 ro = cameraPosition;
   vec3 rd = normalize(vRay);

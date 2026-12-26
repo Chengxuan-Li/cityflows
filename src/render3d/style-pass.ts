@@ -315,6 +315,36 @@ vec4 plumesAt(vec2 uv, float scene) {
   plumeTap(i + vec2(1.0, 1.0), size, w.x * w.y, scene, sum, weight);
   return weight > 1e-4 ? sum / weight : vec4(0.0);
 }
+#ifdef CF_SKY_CLOUDS
+// TASK-582: the tiled view's clouds (tiled/clouds.ts), marched as the plumes are: their
+// half-resolution march (sunlight, skylight, distance in km, all times the opacity; the opacity),
+// whether it drew, and their colours.
+uniform sampler2D tSkyClouds;
+uniform float skyCloudsOn;
+uniform vec3 skyCloudSun, skyCloudSky;
+void skyCloudTap(vec2 t, vec2 size, float b, float scene, inout vec4 sum, inout float weight) {
+  vec4 p = texture2D(tSkyClouds, (t + 0.5) / size);
+  if (p.a > 0.003 && p.b / p.a * 1000.0 > scene * 1.01 + 1.0) return;
+  sum += p * b;
+  weight += b;
+}
+// The clouds at uv: the filtered half-resolution march where it all lies in front of this pixel's
+// surface (the sky, the region under the clouds); else upsampled by depth as the plumes
+// (plumesAt), so a building's edge does not take the cloud behind it.
+vec4 skyCloudsAt(vec2 uv, float scene) {
+  vec4 c = texture2D(tSkyClouds, uv);
+  if (c.a <= 0.003 || c.b / c.a * 1000.0 <= scene * 1.01 + 1.0) return c;
+  vec2 size = vec2(textureSize(tSkyClouds, 0));
+  vec2 f = uv * size - 0.5, i = floor(f), w = f - i;
+  vec4 sum = vec4(0.0);
+  float weight = 0.0;
+  skyCloudTap(i, size, (1.0 - w.x) * (1.0 - w.y), scene, sum, weight);
+  skyCloudTap(i + vec2(1.0, 0.0), size, w.x * (1.0 - w.y), scene, sum, weight);
+  skyCloudTap(i + vec2(0.0, 1.0), size, (1.0 - w.x) * w.y, scene, sum, weight);
+  skyCloudTap(i + vec2(1.0, 1.0), size, w.x * w.y, scene, sum, weight);
+  return weight > 1e-4 ? sum / weight : vec4(0.0);
+}
+#endif
 // The heavy things: buildings, bridge decks, vehicles and aircraft.
 float heavy(float id) { return id == 8.0 || id == 7.0 || id == 10.0 || id == 12.0 ? 1.0 : 0.0; }
 // The soft things: ground, greens, footways and place tints.
@@ -469,6 +499,37 @@ void main() {
     if (max(ta, tb) > max(min(ta, tb), 0.0) && max(min(ta, tb), 0.0) < length(viewAt(vUv)))
       rgb = mix(rgb, c.rgb, texture2D(tClouds, vUv).a);
   }
+#ifdef CF_SKY_CLOUDS
+  // The clouds over what lies behind them, hazed at their own distance as the plumes are; they go
+  // under the plumes, or over them where they are nearer.
+  vec4 sc = vec4(0.0);
+  vec3 skyCloud = vec3(0.0);
+  float skyCloudLen = 0.0;
+  if (skyCloudsOn > 0.5) {
+    sc = skyCloudsAt(vUv, sky ? 1e9 : length(viewAt(vUv)));
+    if (sc.a > 0.003) {
+      vec3 m = sc.rgb / sc.a;
+      skyCloud = skyCloudSun * m.x + skyCloudSky * m.y;
+      float len = m.z * 1000.0;
+      skyCloudLen = len;
+      vec3 air = (cieSky > 0.5 ? mix(skyColour(normalize(vec3(dir.x, 0.0, dir.z) + vec3(0.0, 1e-3, 0.0))), hazeColour, fogLit) : hazeColour) + nightSky + skyGlow;
+      if (haze > 0.0 && fogOn > 0.5) {
+        float t0 = min(hazeNear, len);
+        float yc = cameraWorld[3].y, yp = yc + dir.y * len;
+        float a = max(0.0, mix(yc, yp, t0 / max(len, 1e-3)) - fogBase) / fogHeight;
+        float b = max(0.0, yp - fogBase) / fogHeight;
+        float meanDensity = abs(b - a) < 1e-3 ? exp(-a) : (exp(-a) - exp(-b)) / (b - a);
+        float x = (len - t0) * meanDensity / fogVisibility;
+        skyCloud = mix(air, skyCloud, exp(-3.912 * x * x));
+      } else if (haze > 0.0) {
+        skyCloud = mix(skyCloud, air, (1.0 - exp(-max(0.0, len - hazeNear) / haze)) * 0.35);
+      }
+    } else sc.a = 0.0;
+  }
+  vec4 pl0 = plumesOn > 0.5 ? texture2D(tPlumes, vUv) : vec4(0.0);
+  bool cloudsOver = pl0.a > 0.003 && pl0.b / pl0.a * 1000.0 > skyCloudLen;
+  if (!cloudsOver) rgb = mix(rgb, skyCloud, sc.a);
+#endif
   if (plumesOn > 0.5) {
     // The plumes over everything nearer than the surface they march to: the march's sunlight and
     // skylight per unit of opacity in the clouds' colours, and the height fog at their own
@@ -491,6 +552,9 @@ void main() {
       rgb = mix(rgb, vapour, pl.a);
     }
   }
+#ifdef CF_SKY_CLOUDS
+  if (cloudsOver) rgb = mix(rgb, skyCloud, sc.a);
+#endif
   if (night > 0.02 && bloomOn < 0.5) {
     // Light spreads a little round lamps and lit windows.
     vec3 glow = vec3(0.0);
@@ -556,6 +620,23 @@ export class StylePass {
     plumesOn: { value: 0 },
     plumeSun: { value: new Vector3() },
     plumeSky: { value: new Vector3() },
+  };
+  /** TASK-582: the tiled view's cloud shadows on the drawn style's lit materials: GLSL defining
+   * `float cfCloudShade(vec3 world)` (what the sunlight at a point is multiplied by) and its
+   * uniforms. Set before any variant is made: every lit variant then reads it, under one program
+   * key whatever the weather. */
+  cloudShade: { glsl: string; uniforms: Record<string, { value: unknown }> } | null = null;
+  /** TASK-582: the tiled view's clouds, marched after the styled scene from the frame's depth as
+   * the plumes are (their target and colours, or null when none drew), and composited by the frame
+   * pass. Set before the first frame (the frame pass's program has them from its start). */
+  skyClouds:
+    ((depth: DepthTexture) => { texture: Texture; sun: Vector3; sky: Vector3 } | null) | null =
+    null;
+  private readonly skyCloudUniforms = {
+    tSkyClouds: { value: null as Texture | null },
+    skyCloudsOn: { value: 0 },
+    skyCloudSun: { value: new Vector3() },
+    skyCloudSky: { value: new Vector3() },
   };
   /** The clouds' opacity and the layer's base and top, m, or none. */
   setClouds(clouds: { texture: Texture; base: number; top: number } | null) {
@@ -831,7 +912,9 @@ export class StylePass {
       windowed: false,
       overlay: Boolean(source.userData.overlay),
       tinted: tintedBy(o, parts),
+      cloudShade: lambert && !!this.cloudShade,
     };
+    const shade = this.cloudShade;
     const copy = source.clone();
     // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
     // the alpha carries the element: a style that fades it too (the model city) writes the
@@ -846,6 +929,7 @@ export class StylePass {
     copy.onBeforeCompile = (shader, renderer) => {
       source.onBeforeCompile(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
+      if (part.cloudShade) Object.assign(shader.uniforms, shade!.uniforms);
       if (look.frame.contactShadows && contactShadowChunk)
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <shadowmap_pars_fragment>',
@@ -897,6 +981,7 @@ export class StylePass {
       shader.fragmentShader =
         '#define CF_DRAWN\n' +
         head +
+        (part.cloudShade ? shade!.glsl : '') +
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
@@ -910,7 +995,7 @@ export class StylePass {
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
-      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
+      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${part.cloudShade ? '-cs' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     // The ground's land cover bands blend over the ground under them, the element kept.
     if (source.userData.coverBands) {
       Object.assign(copy, coverBlend(element[e] / 16));
@@ -1129,6 +1214,7 @@ export class StylePass {
         nightSky: { value: new Vector3() },
         ...this.clouds,
         ...this.plumeUniforms,
+        ...(this.skyClouds ? this.skyCloudUniforms : {}),
         px: { value: 1 },
         drawn: { value: 0 },
         cameraWorld: { value: this.camera.matrixWorld },
@@ -1152,6 +1238,7 @@ export class StylePass {
       },
       vertexShader: postVertex,
       fragmentShader: postFragment,
+      defines: this.skyClouds ? { CF_SKY_CLOUDS: '' } : {},
       depthTest: false,
       depthWrite: false,
     });
@@ -1309,6 +1396,16 @@ export class StylePass {
       if (plumes) {
         p.plumeSun.value.copy(plumes.sun);
         p.plumeSky.value.copy(plumes.sky);
+      }
+      if (this.skyClouds) {
+        const clouds = this.skyClouds(frame.depth);
+        const c = this.skyCloudUniforms;
+        c.tSkyClouds.value = clouds?.texture ?? null;
+        c.skyCloudsOn.value = clouds ? 1 : 0;
+        if (clouds) {
+          c.skyCloudSun.value.copy(clouds.sun);
+          c.skyCloudSky.value.copy(clouds.sky);
+        }
       }
       this.frameEffects(look, frame);
       if (!blur) {
