@@ -201,14 +201,17 @@ function t382Rules() {
  * aircraft parked across the way holds short of where it pushes back (`parkedHold`), r a ring of
  * waits through such a wait may be opened by the one waiting giving way to the parked one's
  * movement though it has started (`breakRing`), c the ring breaker sees one held by another's
- * claims as waiting for it (`breakRings`), s a push goes before one standing still for 30 s
- * where they meet (`startOnce`). All on by default; T585= turns them off. */
+ * claims as waiting for it (`breakRings`, `waitsOn`), s a push goes before one standing still
+ * for 30 s where they meet (`startOnce`), f the progressive order does not take a direction that
+ * would close a ring through one standing on the way of the one going first (`extendOrder`). All
+ * on by default; T585= turns them off. */
 function t585Rules() {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
     ?.env;
-  const rules = env?.T585 ?? 'aeqlhrcs';
+  const rules = env?.T585 ?? 'aeqlhrcsf';
   return {
     T585A: rules.includes('a'),
+    T585F: rules.includes('f'),
     T585S: rules.includes('s'),
     T585C: rules.includes('c'),
     T585L: rules.includes('l'),
@@ -906,7 +909,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
-  const { T585A, T585C, T585E, T585L, T585Q, T585H, T585R, T585S } = t585Rules();
+  const { T585A, T585C, T585E, T585F, T585L, T585Q, T585H, T585R, T585S } = t585Rules();
   /** TASK-382: edges arrivals have left the runway by, up to their tail clear of it. */
   const wayOff = new Uint8Array(graph.edges.length);
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
@@ -2573,12 +2576,21 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       return '<gate';
     return '<claim';
   }
-  /** Whether `from` waits, directly or through others, for `to`. */
+  /** Whether `from` waits, directly or through others, for `to`. TASK-585 (`T585C`): one standing
+   * still held by another's claims (`claimHeld`, found each ring pass) waits for that one too. */
   function waitsOn(from: Craft, to: Craft) {
     const seen = new Set<Craft>([from]);
     const queue = [from];
     while (queue.length) {
       const c = queue.pop()!;
+      const held = claimHeld.get(c);
+      if (held && held.mode !== 'done') {
+        if (held === to) return true;
+        if (!seen.has(held)) {
+          seen.add(held);
+          queue.push(held);
+        }
+      }
       for (const w of c.waits) {
         if (passed(w) || w.pred.mode === 'done') continue;
         if (w.pred === to) return true;
@@ -2589,6 +2601,32 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       }
     }
     return false;
+  }
+  /** TASK-585 (`T585F`): aircraft on the ground whose bodies stand on `craft`'s remaining way,
+   * not ordered after it (it cannot pass them before they move on). */
+  function aheadOf(craft: Craft) {
+    const own = remaining(craft);
+    if (!own.length) return [];
+    return crafts.filter(
+      (o) =>
+        o !== craft &&
+        o.mode === 'ground' &&
+        !!o.pose &&
+        !o.waits.some((w) => w.pred === craft && !passed(w)) &&
+        bodyConflict(craft, own, bodyAt(o, o.pose.position, o.pose.headingRad)) !== null,
+    );
+  }
+  /** TASK-585 (`T585C`): those standing still on the ground held by another's claims (and by no
+   * wait they have reached), and whose claims: set each ring pass, before the progressive order. */
+  let claimHeld = new Map<Craft, Craft>();
+  function noteClaimHolds() {
+    claimHeld = new Map();
+    if (!T585C) return;
+    for (const c of crafts) {
+      if (c.mode !== 'ground' || c.speedMps > 0 || holdOf(c) !== '<claim') continue;
+      const owner = claimOwner(c);
+      if (owner) claimHeld.set(c, owner);
+    }
   }
   /** TASK-340: a chain of waits from `from` to `to` (each member waits for the next), or null. */
   function chainOf(from: Craft, to: Craft, skip?: (c: Craft, p: Craft) => boolean) {
@@ -2814,7 +2852,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
             choice = ec < eo || (ec === eo && craft.rank < other.rank) ? 'craft' : 'other';
           }
           // Not the direction that closes a ring of waits.
-          const closes = (first: Craft, after: Craft) => waitsOn(first, after);
+          // TASK-585 (`T585F`): nor through one on the ground whose body stands on `first`'s way
+          // ahead of it (`first` cannot pass that one; Frankfurt's 25L crossings, where one held
+          // at a crossing waited for one that waited for one queued behind it).
+          const closes = (first: Craft, after: Craft) =>
+            waitsOn(first, after) ||
+            (T585F && aheadOf(first).some((c) => c !== after && c !== first && waitsOn(c, after)));
           const bad = choice === 'craft' ? closes(craft, other) : closes(other, craft);
           if (bad) {
             const alt = choice === 'craft' ? 'other' : 'craft';
@@ -7041,6 +7084,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     }
     if (timeS - ringS >= RETRY_S) {
       ringS = timeS;
+      noteClaimHolds();
       extendOrder();
       if (T367C) crossingOrder();
       rerouteParked();
