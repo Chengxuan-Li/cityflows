@@ -1,0 +1,128 @@
+html,
+body {
+  margin: 0;
+  height: 100%;
+  font:
+    13px/1.4 system-ui,
+    sans-serif;
+  color: #222;
+  overflow: hidden;
+}
+#map,
+#view {
+  position: absolute;
+  inset: 0 340px 0 0;
+  width: calc(100% - 340px);
+  height: 100%;
+}
+#view {
+  display: block;
+}
+body[data-mode='globe'] #view,
+body[data-mode='view'] #map {
+  display: none;
+}
+body[data-mode='globe'] #map::after {
+  content: '+';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -54%);
+  font-size: 28px;
+  color: #d2452f;
+  pointer-events: none;
+}
+#divider {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: #d2452f;
+  pointer-events: none;
+}
+#panel {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 316px;
+  padding: 12px;
+  overflow: auto;
+  background: #faf9f6;
+  border-left: 1px solid #d8d5cf;
+}
+#panel h1 {
+  font-size: 16px;
+  margin: 0 0 8px;
+}
+#panel h2 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: #666;
+  margin: 16px 0 6px;
+}
+#panel table {
+  width: 100%;
+  border-collapse: collapse;
+}
+#panel td {
+  padding: 2px 4px 2px 0;
+  vertical-align: top;
+}
+#panel td:last-child {
+  text-align: right;
+}
+#panel .rules td:last-child {
+  width: 40px;
+}
+#panel .explain td:last-child {
+  text-align: left;
+  word-break: break-all;
+}
+#panel .row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 6px 0;
+}
+#panel input[type='number'] {
+  width: 64px;
+}
+#panel input[type='range'] {
+  width: 130px;
+  vertical-align: middle;
+}
+#panel select {
+  max-width: 190px;
+}
+.muted {
+  color: #777;
+  margin: 4px 0;
+}
+.result {
+  background: #fff3e8;
+  border: 1px solid #f0cfae;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+.mapped {
+  color: #1f6f3a;
+}
+.rule {
+  color: #9a5a00;
+}
+code {
+  font-size: 11px;
+}
+#credit {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  font-size: 11px;
+  color: #333;
+  background: rgba(255, 255, 255, 0.7);
+  padding: 1px 6px;
+  border-radius: 3px;
+}

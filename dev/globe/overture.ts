@@ -1,0 +1,295 @@
+// Prototype (not for main): Overture's published vector tiles read as facts. No DOM, no network:
+// the worker fetches, this file decodes.
+//
+// Coordinates here are "units": the pixels of a z14 tile's 4096 grid counted from the world's
+// north-west corner (2^26 units round the Earth, 0.6 m at the equator). They are integers, the
+// same in every tile and every session, so pieces of one building cut by a tile edge meet exactly.
+import { VectorTile, type VectorTileFeature } from '@mapbox/vector-tile';
+import { PbfReader } from 'pbf';
+import { FillRule, union } from 'clipper2-ts';
+
+export interface TileId {
+  z: number;
+  x: number;
+  y: number;
+}
+export const tileKey = (t: TileId) => `${t.z}/${t.x}/${t.y}`;
+
+export const EXTENT = 4096;
+/** Units round the Earth. */
+export const WORLD = EXTENT * 2 ** 14;
+const EARTH_M = 2 * Math.PI * 6378137;
+
+export type Unit = [number, number];
+export type Props = Record<string, string | number | boolean>;
+
+/** A tile's own metric frame: Web Mercator scaled by the cosine of the latitude at the tile's
+ * centre, x east and y south from the centre, as src/geo/projection.ts. A tile is an exact
+ * axis-aligned square in it, and what is generated in it does not depend on the session. */
+export interface TileFrame {
+  tile: TileId;
+  /** Units of the tile's centre. */
+  cx: number;
+  cy: number;
+  /** Metres to a unit. */
+  mPerUnit: number;
+  /** The tile's side, metres. */
+  sideM: number;
+  origin: { lon: number; lat: number };
+  scale: number;
+}
+
+export function unitToLonLat(ux: number, uy: number) {
+  const lon = (ux / WORLD) * 360 - 180;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * uy) / WORLD))) * 180) / Math.PI;
+  return { lon, lat };
+}
+
+export function lonLatToUnit(lon: number, lat: number): Unit {
+  const s = Math.sin((lat * Math.PI) / 180);
+  return [((lon + 180) / 360) * WORLD, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * WORLD];
+}
+
+export function tileFrame(tile: TileId): TileFrame {
+  const span = WORLD / 2 ** tile.z;
+  const cx = (tile.x + 0.5) * span,
+    cy = (tile.y + 0.5) * span;
+  const origin = unitToLonLat(cx, cy);
+  const scale = Math.cos((origin.lat * Math.PI) / 180);
+  const mPerUnit = (EARTH_M / WORLD) * scale;
+  return { tile, cx, cy, mPerUnit, sideM: span * mPerUnit, origin, scale };
+}
+
+/** The z14 tile a unit lies in. */
+export const tileOfUnit = (ux: number, uy: number): TileId => ({
+  z: 14,
+  x: Math.floor(ux / EXTENT),
+  y: Math.floor(uy / EXTENT),
+});
+
+export const toLocal = (frame: TileFrame, [ux, uy]: Unit) => ({
+  x: (ux - frame.cx) * frame.mPerUnit,
+  y: (uy - frame.cy) * frame.mPerUnit,
+});
+
+export interface RawFeature {
+  /** Overture's id (GERS). */
+  id: string;
+  /** 1 point, 2 line, 3 polygon. */
+  type: number;
+  props: Props;
+  /** Points and lines: one list of units a part. Polygons: the rings as the tile gives them,
+   * exterior rings wound clockwise on screen. */
+  geometry: Unit[][];
+  /** A polygon that reaches the tile's edge, so another tile may hold more of it. */
+  crosses: boolean;
+}
+
+/** One layer of a vector tile at any zoom, in units. */
+export function decodeLayer(tile: VectorTile, name: string, id: TileId): RawFeature[] {
+  const layer = tile.layers[name];
+  if (!layer) return [];
+  const span = WORLD / 2 ** id.z,
+    k = span / layer.extent,
+    x0 = id.x * span,
+    y0 = id.y * span;
+  const out: RawFeature[] = [];
+  for (let i = 0; i < layer.length; i++) {
+    const feature: VectorTileFeature = layer.feature(i);
+    let crosses = false;
+    const geometry = feature.loadGeometry().map((ring) =>
+      ring.map((p): Unit => {
+        if (p.x <= 0 || p.y <= 0 || p.x >= layer.extent || p.y >= layer.extent) crosses = true;
+        return [Math.round(x0 + p.x * k), Math.round(y0 + p.y * k)];
+      }),
+    );
+    const props = feature.properties as Props;
+    out.push({
+      id: String(props.id ?? feature.id ?? `${name}-${i}`),
+      type: feature.type,
+      props,
+      geometry,
+      crosses: crosses && feature.type === 3,
+    });
+  }
+  return out;
+}
+
+export function readTile(data: ArrayBuffer) {
+  return new VectorTile(new PbfReader(new Uint8Array(data)));
+}
+
+/** The first entry of `sources` that describes the whole feature (its `property` is empty). */
+export function geometrySource(props: Props) {
+  try {
+    const list = JSON.parse(String(props.sources ?? '[]')) as {
+      provider?: string;
+      dataset?: string;
+      record_id?: string;
+      property?: string;
+      update_time?: string;
+      license?: string;
+    }[];
+    return list.find((s) => !s.property) ?? list[0];
+  } catch {
+    return undefined;
+  }
+}
+
+const osmTypes: Record<string, string> = { n: 'node', w: 'way', r: 'relation' };
+
+/** The feature's ref (TASK-593): the OSM object Overture names as its source, else Overture's own
+ * id. `record_id` reads `w291779618@5`: type, id, version. */
+export function refOf(props: Props, id: string, kind = 'building') {
+  const source = geometrySource(props);
+  const match = /^([nwr])(\d+)(?:@\d+)?$/.exec(source?.record_id ?? '');
+  const fromOsm =
+    match && (source?.provider === 'osm' || /openstreetmap/i.test(source?.dataset ?? ''));
+  return {
+    ref: fromOsm ? `osm:${osmTypes[match[1]!]}/${match[2]}` : `overture:${kind}/${id}`,
+    osm: Boolean(fromOsm),
+    dataset: source?.dataset ?? source?.provider ?? 'unknown',
+    updated: source?.update_time,
+  };
+}
+
+const area2 = (ring: Unit[]) => {
+  let sum = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    sum += (ring[j]![0] - ring[i]![0]) * (ring[j]![1] + ring[i]![1]);
+  return sum;
+};
+
+const inside = (p: Unit, ring: Unit[]) => {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (
+      a[1] > p[1] !== b[1] > p[1] &&
+      p[0] < ((b[0] - a[0]) * (p[1] - a[1])) / (b[1] - a[1]) + a[0]
+    )
+      hit = !hit;
+  }
+  return hit;
+};
+
+/** Rings sorted into polygons: each outer ring with the holes that lie in it. */
+export function polygonsOf(rings: Unit[][]): Unit[][][] {
+  const closed = rings
+    .map((ring) => {
+      const last = ring.at(-1),
+        first = ring[0];
+      return last && first && last[0] === first[0] && last[1] === first[1]
+        ? ring.slice(0, -1)
+        : ring;
+    })
+    .filter((ring) => ring.length >= 3);
+  if (!closed.length) return [];
+  // The largest ring is an outer one; the rings wound as it is are outer too.
+  const areas = closed.map(area2);
+  let largest = 0;
+  for (let i = 1; i < areas.length; i++)
+    if (Math.abs(areas[i]!) > Math.abs(areas[largest]!)) largest = i;
+  const sign = Math.sign(areas[largest]!) || 1;
+  const outers = closed.filter((_, i) => Math.sign(areas[i]!) === sign);
+  const polygons = outers.map((outer) => [outer]);
+  closed.forEach((ring, i) => {
+    if (Math.sign(areas[i]!) === sign || !areas[i]) return;
+    const home = polygons.find((polygon) => inside(ring[0]!, polygon[0]!));
+    home?.push(ring);
+  });
+  return polygons;
+}
+
+/** The pieces of one feature from several tiles as one outline: their union, exact in units. */
+export function joinPieces(pieces: Unit[][][]): Unit[][][] {
+  const paths = pieces.flat().map((ring) => ring.map(([x, y]) => ({ x, y })));
+  const merged = union(paths, FillRule.NonZero);
+  return polygonsOf(merged.map((path) => path.map((p): Unit => [p.x, p.y])));
+}
+
+export const bboxOf = (rings: Unit[][]) => {
+  let minX = Infinity,
+    minY = Infinity,
+    maxX = -Infinity,
+    maxY = -Infinity;
+  for (const ring of rings)
+    for (const [x, y] of ring) {
+      if (x < minX) minX = x;
+      if (y < minY) minY = y;
+      if (x > maxX) maxX = x;
+      if (y > maxY) maxY = y;
+    }
+  return { minX, minY, maxX, maxY };
+};
+
+/** The tile that draws a feature some tiles share: the one that holds the middle of the box
+ * round all its pieces. Integers only, so each tile that holds a piece names the same one. */
+export function ownerOf(pieces: Unit[][][]): TileId {
+  const box = bboxOf(pieces.flat());
+  return tileOfUnit((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
+}
+
+const roofShapes = new Set([
+  'flat',
+  'gabled',
+  'hipped',
+  'pyramidal',
+  'skillion',
+  'mansard',
+  'gambrel',
+  'half-hipped',
+  'round',
+  'dome',
+  'onion',
+]);
+
+/** What Overture states about a building or a part, in CityFlows's terms. Nothing is guessed
+ * here: a value that is absent stays absent, and a sheet (sheets.ts) fills it. */
+export interface BuildingFacts {
+  sub?: string;
+  heightM?: number;
+  levels?: number;
+  minHeightM?: number;
+  roofShape?: string;
+  roofHeightM?: number;
+  roofColour?: string;
+  roofMaterial?: string;
+  roofOrientation?: 'along' | 'across';
+  roofDirectionDeg?: number;
+  colour?: string;
+  material?: string;
+  name?: string;
+  /** Which dataset the height came from, where Overture says. */
+  heightSource?: string;
+}
+
+const numberOf = (value: unknown) =>
+  typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+const textOf = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+
+export function factsOf(props: Props): BuildingFacts {
+  const shape = textOf(props.roof_shape)?.replace('_', '-');
+  const orientation = textOf(props.roof_orientation);
+  const minFloor = numberOf(props.min_floor);
+  const facts: BuildingFacts = {
+    sub: textOf(props.class) ?? textOf(props.subtype),
+    heightM: numberOf(props.height),
+    levels: numberOf(props.num_floors),
+    minHeightM: numberOf(props.min_height) ?? (minFloor ? minFloor * 3 : undefined),
+    roofShape: shape && roofShapes.has(shape) ? shape : undefined,
+    roofHeightM: numberOf(props.roof_height),
+    roofColour: textOf(props.roof_color),
+    roofMaterial: textOf(props.roof_material),
+    roofOrientation: orientation === 'along' || orientation === 'across' ? orientation : undefined,
+    roofDirectionDeg: numberOf(props.roof_direction),
+    colour: textOf(props.facade_color),
+    material: textOf(props.facade_material),
+    name: textOf(props['@name']),
+    heightSource: textOf(props['@height_source']),
+  };
+  for (const key of Object.keys(facts) as (keyof BuildingFacts)[])
+    if (facts[key] === undefined) delete facts[key];
+  return facts;
+}

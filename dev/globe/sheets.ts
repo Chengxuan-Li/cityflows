@@ -1,0 +1,259 @@
+// Prototype (not for main): the smallest form of the scoped sheets of note C. A world sheet, and
+// one named region with a polygon that overrides some of its properties. A sheet fills what the
+// facts leave open: a mapped height, floor count or roof shape is never overridden.
+import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
+import { storeyM } from '../../src/render3d/roofs';
+import { EXTENT, WORLD, lonLatToUnit, type BuildingFacts, type TileId } from './overture';
+
+export const roofChoices = ['flat', 'gabled', 'hipped', 'pyramidal', 'mansard'] as const;
+export type RoofChoice = (typeof roofChoices)[number];
+
+export interface Sheet {
+  /** The whole height, roof included, of a building with no height and no floor count. */
+  'height.default': number;
+  /** The same for an outbuilding (a garage, a shed, a small hut). */
+  'height.outbuilding': number;
+  /** A storey: a building with a floor count and no height is its floors times this, with the
+   * roof on top. */
+  'storey.height': number;
+  /** The shares of the roof shapes of buildings with no mapped shape. */
+  'roof.shape': Partial<Record<RoofChoice, number>>;
+  /** From this footprint up, a building with no mapped shape has a flat roof. */
+  'roof.flat-above-m2': number;
+}
+export type Property = keyof Sheet;
+
+export interface Region {
+  name: string;
+  /** Longitude and latitude, open ring. */
+  polygon: [number, number][];
+  sheet: Partial<Sheet>;
+}
+
+export interface Sheets {
+  world: Sheet;
+  region?: Region;
+}
+
+/** The world sheet: the heights are those the app's builder uses today (roofs.ts), the roof
+ * shares a first guess. */
+export const worldSheet: Sheet = {
+  'height.default': 10,
+  'height.outbuilding': 3,
+  'storey.height': 3,
+  'roof.shape': { flat: 0.3, gabled: 0.55, hipped: 0.15 },
+  'roof.flat-above-m2': 600,
+};
+
+const outbuildings = new Set([
+  'garage',
+  'garages',
+  'shed',
+  'hut',
+  'carport',
+  'roof',
+  'greenhouse',
+  'outbuilding',
+  'kiosk',
+  'toilets',
+  'service',
+  'allotment_house',
+  'cabin',
+  'stable',
+  'sty',
+  'cowshed',
+]);
+
+const insideRing = (lon: number, lat: number, ring: readonly [number, number][]) => {
+  let hit = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!,
+      b = ring[j]!;
+    if (a[1] > lat !== b[1] > lat && lon < ((b[0] - a[0]) * (lat - a[1])) / (b[1] - a[1]) + a[0])
+      hit = !hit;
+  }
+  return hit;
+};
+
+/** The sheet that holds at a place, and for each property the scope it came from. */
+export interface Scope {
+  sheet: Sheet;
+  from: Record<Property, string>;
+  region?: string;
+}
+
+export function scopeAt(sheets: Sheets, lon: number, lat: number): Scope {
+  const sheet = { ...sheets.world };
+  const from = Object.fromEntries(Object.keys(sheet).map((key) => [key, 'world'])) as Record<
+    Property,
+    string
+  >;
+  const region = sheets.region;
+  if (!region || region.polygon.length < 3 || !insideRing(lon, lat, region.polygon))
+    return { sheet, from };
+  for (const key of Object.keys(region.sheet) as Property[]) {
+    if (region.sheet[key] === undefined) continue;
+    (sheet as Record<Property, unknown>)[key] = region.sheet[key];
+    from[key] = region.name;
+  }
+  return { sheet, from, region: region.name };
+}
+
+/** Whether the region's polygon and a tile share ground. */
+export function regionTouches(region: Region | undefined, tile: TileId) {
+  if (!region || region.polygon.length < 3) return false;
+  const span = WORLD / 2 ** tile.z;
+  const x0 = tile.x * span,
+    y0 = tile.y * span,
+    x1 = x0 + span,
+    y1 = y0 + span;
+  const ring = region.polygon.map(([lon, lat]) => lonLatToUnit(lon, lat));
+  if (ring.some(([x, y]) => x >= x0 && x <= x1 && y >= y0 && y <= y1)) return true;
+  // A corner of the tile inside the polygon.
+  const within = (px: number, py: number) => {
+    let hit = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const a = ring[i]!,
+        b = ring[j]!;
+      if (a[1] > py !== b[1] > py && px < ((b[0] - a[0]) * (py - a[1])) / (b[1] - a[1]) + a[0])
+        hit = !hit;
+    }
+    return hit;
+  };
+  if (within(x0, y0) || within(x1, y0) || within(x0, y1) || within(x1, y1)) return true;
+  // An edge of the polygon across an edge of the tile.
+  const cross = (ax: number, ay: number, bx: number, by: number, c: number[], d: number[]) => {
+    const o = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+      Math.sign((qx - px) * (ry - py) - (qy - py) * (rx - px));
+    return (
+      o(ax, ay, bx, by, c[0]!, c[1]!) !== o(ax, ay, bx, by, d[0]!, d[1]!) &&
+      o(c[0]!, c[1]!, d[0]!, d[1]!, ax, ay) !== o(c[0]!, c[1]!, d[0]!, d[1]!, bx, by)
+    );
+  };
+  const edges = [
+    [x0, y0, x1, y0],
+    [x1, y0, x1, y1],
+    [x1, y1, x0, y1],
+    [x0, y1, x0, y0],
+  ];
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+    for (const [ax, ay, bx, by] of edges)
+      if (cross(ax!, ay!, bx!, by!, ring[i]!, ring[j]!)) return true;
+  return false;
+}
+
+const stable = (value: unknown): string =>
+  value && typeof value === 'object' && !Array.isArray(value)
+    ? `{${Object.keys(value)
+        .sort()
+        .map((key) => `${key}:${stable((value as Record<string, unknown>)[key])}`)
+        .join(',')}}`
+    : JSON.stringify(value);
+
+/** The version of the sheets as a tile sees them: the world sheet, and the region where it
+ * touches the tile. A tile the region does not touch keeps its key when the region changes. */
+export function sheetKey(sheets: Sheets, tile: TileId) {
+  const text =
+    stable(sheets.world) + (regionTouches(sheets.region, tile) ? stable(sheets.region) : '');
+  return hashText(text).toString(16).padStart(8, '0');
+}
+
+/** One option by its share. Each option races with its own number for the building (the smallest
+ * `-ln(u) / share` wins), so a changed share moves only buildings into or out of that option: no
+ * third option's buildings change, as they would with ranges laid end to end. */
+export function draw<T extends string>(
+  seed: number,
+  property: string,
+  shares: Partial<Record<T, number>>,
+) {
+  const own = childSeed(seed, property);
+  let best: T | undefined,
+    least = Infinity;
+  for (const option of Object.keys(shares).sort() as T[]) {
+    const share = shares[option] ?? 0;
+    if (!(share > 0)) continue;
+    const u = unit(own, hashText(option)) + 2 ** -33;
+    const time = -Math.log(u) / share;
+    if (time < least) {
+      least = time;
+      best = option;
+    }
+  }
+  return best;
+}
+
+export interface Why {
+  value: string;
+  /** `mapped`: the tiles state it. `rule`: a sheet filled it, so it is an estimate. */
+  source: 'mapped' | 'rule';
+  rule?: Property;
+  scope?: string;
+}
+
+export interface Resolved {
+  /** The whole height, where the building has one mapped or takes the default. */
+  heightM?: number;
+  /** Floors for the app's builder, which takes 3 m a storey and sets the roof on top: the mapped
+   * floors scaled by the sheet's storey height. */
+  levels?: number;
+  roofShape: string;
+  why: { height: Why; roof: Why };
+}
+
+const round = (n: number) => String(Math.round(n * 10) / 10);
+
+export function resolve(facts: BuildingFacts, ref: string, areaM2: number, scope: Scope): Resolved {
+  const { sheet, from } = scope;
+  let heightM: number | undefined, levels: number | undefined, height: Why;
+  if (facts.heightM !== undefined) {
+    heightM = facts.heightM;
+    height = { value: `${round(heightM)} m`, source: 'mapped' };
+  } else if (facts.levels !== undefined) {
+    levels = (facts.levels * sheet['storey.height']) / storeyM;
+    height = {
+      value: `${facts.levels} floors × ${round(sheet['storey.height'])} m, roof on top`,
+      source: 'rule',
+      rule: 'storey.height',
+      scope: from['storey.height'],
+    };
+  } else {
+    const rule: Property = outbuildings.has(facts.sub ?? '')
+      ? 'height.outbuilding'
+      : 'height.default';
+    heightM = sheet[rule];
+    height = { value: `${round(heightM)} m`, source: 'rule', rule, scope: from[rule] };
+  }
+  let roofShape: string, roof: Why;
+  if (facts.roofShape) {
+    roofShape = facts.roofShape;
+    roof = { value: roofShape, source: 'mapped' };
+  } else if (areaM2 >= sheet['roof.flat-above-m2'] || outbuildings.has(facts.sub ?? '')) {
+    roofShape = 'flat';
+    roof = {
+      value: 'flat',
+      source: 'rule',
+      rule: 'roof.flat-above-m2',
+      scope: from['roof.flat-above-m2'],
+    };
+    if (areaM2 < sheet['roof.flat-above-m2'])
+      roof = { value: 'flat (outbuilding)', source: 'rule', rule: 'height.outbuilding' };
+  } else {
+    roofShape = draw(seedOfRef(ref), 'roof.shape', sheet['roof.shape']) ?? 'flat';
+    roof = { value: roofShape, source: 'rule', rule: 'roof.shape', scope: from['roof.shape'] };
+  }
+  return { heightM, levels, roofShape, why: { height, roof } };
+}
+
+/** How many of `after` differ from `before` in what is drawn, by ref. */
+export function countChanges(
+  before: ReadonlyMap<string, string>,
+  after: ReadonlyMap<string, string>,
+) {
+  let changed = 0;
+  for (const [ref, value] of after) if (before.get(ref) !== value) changed++;
+  return changed;
+}
+
+export const drawnAs = (r: Resolved) => `${r.heightM ?? ''}|${r.levels ?? ''}|${r.roofShape}`;
+
+export { EXTENT };

@@ -1,0 +1,583 @@
+// Prototype (not for main): the tiles round the camera. Asks the workers for them nearest first,
+// places each in the session's frame, hands its buffers to the GPU and drops what falls behind.
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  ConeGeometry,
+  DoubleSide,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  LinearMipmapLinearFilter,
+  Matrix4,
+  Mesh,
+  MeshLambertMaterial,
+  SRGBColorSpace,
+  Texture,
+  type Material,
+} from 'three';
+import { buildingMaterial } from '../../src/render3d/context';
+import { mapPalettes } from '../../src/render/style';
+import { latticeUnit } from '../../src/geo/seed';
+import type { Pick } from './assemble';
+import {
+  EXTENT,
+  WORLD,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  type TileFrame,
+  type TileId,
+} from './overture';
+import { regionTouches, sheetKey, type Sheets } from './sheets';
+import type { BuildJob, Packed, TileStats } from './worker';
+
+const EARTH_M = 2 * Math.PI * 6378137;
+const GROUND_N = 65;
+
+export interface Settings {
+  release: string;
+  /** Tiles each way round the camera's tile drawn in full; one more ring is drawn plain. */
+  near: number;
+  far: number;
+  useCache: boolean;
+  workers: number;
+}
+
+interface Layer {
+  group: Group;
+  buildings?: Mesh;
+  ground?: Mesh;
+  texture?: Texture;
+  trees: InstancedMesh[];
+  picks: Pick[];
+  heights?: Float32Array;
+  stats?: TileStats;
+  sheets: string;
+}
+
+interface Slot {
+  tile: TileId;
+  frame: TileFrame;
+  detail: 'near' | 'far';
+  /** What is drawn. */
+  layer?: Layer;
+  /** What was drawn before the last rule change, for the before-and-after view. */
+  before?: Layer;
+  job?: number;
+  state: 'queued' | 'building' | 'first' | 'complete' | 'failed';
+  /** When the tile was asked for, on the page's clock. */
+  asked: number;
+  firstAt?: number;
+  completeAt?: number;
+  error?: string;
+}
+
+const tmp = new Matrix4();
+
+function geometryOf(packed: Packed) {
+  const geometry = new BufferGeometry();
+  for (const [name, a] of Object.entries(packed.attributes))
+    geometry.setAttribute(
+      name,
+      new BufferAttribute(a.array as Float32Array, a.itemSize, a.normalized),
+    );
+  if (packed.index) geometry.setIndex(new BufferAttribute(packed.index as Uint32Array, 1));
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+/** Once a buffer is on the GPU its copy in memory is let go. */
+function releaseAfterUpload(geometry: BufferGeometry) {
+  const release = function (this: BufferAttribute) {
+    (this as unknown as { array: unknown }).array = new Float32Array(0);
+  };
+  for (const attribute of Object.values(geometry.attributes))
+    (attribute as BufferAttribute).onUpload(release);
+  geometry.index?.onUpload(release);
+}
+
+export class Tiles {
+  readonly root = new Group();
+  readonly beforeRoot = new Group();
+  private readonly slots = new Map<string, Slot>();
+  private readonly workers: Worker[] = [];
+  private readonly busy = new Map<Worker, number>();
+  private readonly jobs = new Map<number, Slot>();
+  private nextJob = 1;
+  private readonly walls: Material;
+  private readonly crowns = [new IcosahedronGeometry(1, 0), new ConeGeometry(0.55, 1.6, 6)];
+  private readonly crownMaterial = new MeshLambertMaterial({ color: 0xffffff });
+  /** Units of the session's origin, and metres to a unit there. */
+  private ox = 0;
+  private oy = 0;
+  private m0 = 1;
+  private centre: TileId = { z: 14, x: 0, y: 0 };
+  /** The page's clock when the place was entered or the rules last changed. */
+  epoch = performance.now();
+  /** Fires whenever a tile arrives or changes. */
+  onChange: () => void = () => {};
+  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone. */
+  lastChange?: { buildings: number; tiles: number; kept: number; startedAt: number; ms?: number };
+
+  constructor(
+    public sheets: Sheets,
+    readonly settings: Settings,
+  ) {
+    const walls = buildingMaterial(mapPalettes.light.buildings.window);
+    walls.side = DoubleSide;
+    this.walls = walls;
+    this.crowns[0]!.translate(0, 0.75, 0);
+    this.crowns[1]!.translate(0, 0.8, 0);
+    for (let i = 0; i < settings.workers; i++) {
+      const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      worker.onmessage = (event) => this.received(worker, event.data);
+      this.workers.push(worker);
+    }
+  }
+
+  /** Starts a session at a place: the origin of the scene's frame. */
+  enter(lon: number, lat: number) {
+    for (const key of [...this.slots.keys()]) this.drop(key);
+    [this.ox, this.oy] = lonLatToUnit(lon, lat);
+    this.m0 = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
+    this.epoch = performance.now();
+    this.lastChange = undefined;
+    this.moveTo(0, 0);
+  }
+
+  /** The scene's x and z of a unit. */
+  toScene(ux: number, uy: number) {
+    return { x: (ux - this.ox) * this.m0, z: (uy - this.oy) * this.m0 };
+  }
+  toUnit(x: number, z: number): [number, number] {
+    return [this.ox + x / this.m0, this.oy + z / this.m0];
+  }
+
+  /** Asks for the tiles round a point of the scene and drops those far from it. */
+  moveTo(x: number, z: number) {
+    const [ux, uy] = this.toUnit(x, z);
+    const centre = { z: 14, x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
+    this.centre = centre;
+    const { near, far } = this.settings;
+    const wanted = new Map<string, 'near' | 'far'>();
+    for (let dy = -far; dy <= far; dy++)
+      for (let dx = -far; dx <= far; dx++) {
+        const tile = { z: 14, x: centre.x + dx, y: centre.y + dy };
+        if (tile.y < 0 || tile.y >= 2 ** 14) continue;
+        tile.x = ((tile.x % 2 ** 14) + 2 ** 14) % 2 ** 14;
+        wanted.set(tileKey(tile), Math.max(Math.abs(dx), Math.abs(dy)) <= near ? 'near' : 'far');
+      }
+    for (const [key, slot] of this.slots) {
+      const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
+      if (distance > far + 1) this.drop(key);
+    }
+    for (const [key, detail] of wanted) {
+      const slot = this.slots.get(key);
+      if (!slot) {
+        const [z, tx, ty] = key.split('/').map(Number);
+        const tile = { z: z!, x: tx!, y: ty! };
+        this.slots.set(key, {
+          tile,
+          frame: tileFrame(tile),
+          detail,
+          state: 'queued',
+          asked: performance.now(),
+        });
+      } else if (slot.detail !== detail && detail === 'near') {
+        // A plain tile that came near is built again in full; what is drawn stays until then.
+        slot.detail = detail;
+        if (slot.state !== 'building') slot.state = 'queued';
+        slot.asked = performance.now();
+        slot.firstAt = slot.completeAt = undefined;
+      }
+    }
+    this.pump();
+  }
+
+  /** New rules: the tiles whose key changed are built again; the others stay as they are. */
+  setSheets(sheets: Sheets) {
+    const previous = this.sheets;
+    this.sheets = sheets;
+    this.epoch = performance.now();
+    let tiles = 0,
+      kept = 0;
+    for (const slot of this.slots.values()) {
+      if (sheetKey(previous, slot.tile) === sheetKey(sheets, slot.tile)) {
+        kept++;
+        continue;
+      }
+      tiles++;
+      if (slot.before) this.dispose(slot.before);
+      slot.before = slot.layer;
+      if (slot.before) {
+        this.root.remove(slot.before.group);
+        this.beforeRoot.add(slot.before.group);
+      }
+      slot.layer = undefined;
+      slot.state = 'queued';
+      slot.job = undefined;
+      slot.asked = performance.now();
+      slot.firstAt = slot.completeAt = undefined;
+    }
+    this.lastChange = { buildings: 0, tiles, kept, startedAt: this.epoch };
+    this.pump();
+    this.onChange();
+  }
+
+  private pump() {
+    const queued = [...this.slots.values()]
+      .filter((slot) => slot.state === 'queued')
+      .sort((a, b) => this.rank(a) - this.rank(b));
+    for (const worker of this.workers) {
+      if (this.busy.has(worker)) continue;
+      const slot = queued.shift();
+      if (!slot) return;
+      const id = this.nextJob++;
+      slot.state = 'building';
+      slot.job = id;
+      this.jobs.set(id, slot);
+      this.busy.set(worker, id);
+      const job: BuildJob = {
+        type: 'build',
+        id,
+        tile: slot.tile,
+        detail: slot.detail,
+        sheets: this.sheets,
+        release: this.settings.release,
+        useCache: this.settings.useCache,
+        texturePx: slot.detail === 'near' ? 2048 : 1024,
+      };
+      worker.postMessage(job);
+    }
+  }
+
+  private rank(slot: Slot) {
+    const distance = Math.max(
+      Math.abs(slot.tile.x - this.centre.x),
+      Math.abs(slot.tile.y - this.centre.y),
+    );
+    return distance + (slot.detail === 'far' ? 10 : 0);
+  }
+
+  private received(
+    worker: Worker,
+    message: {
+      type: 'first' | 'complete' | 'error' | 'cache';
+      id: number;
+      buildings?: Packed;
+      ground?: { positions: Float32Array; uvs: Float32Array; indices: Uint16Array };
+      bitmap?: ImageBitmap;
+      picks?: Pick[];
+      trees?: Float32Array;
+      stats?: TileStats;
+      message?: string;
+    },
+  ) {
+    if (message.type === 'cache') return;
+    const slot = this.jobs.get(message.id);
+    const finished = message.type !== 'first';
+    if (finished) {
+      this.jobs.delete(message.id);
+      if (this.busy.get(worker) === message.id) this.busy.delete(worker);
+    }
+    // A tile dropped or asked for again while it was being built: its result is not used.
+    if (!slot || slot.job !== message.id) {
+      message.bitmap?.close();
+      if (finished) this.pump();
+      return;
+    }
+    if (message.type === 'error') {
+      slot.state = 'failed';
+      slot.error = message.message;
+      console.error('tile', tileKey(slot.tile), message.message);
+    } else if (message.type === 'first') {
+      const previous = slot.layer;
+      slot.layer = this.layerOf(slot, message);
+      if (previous) this.dispose(previous);
+      slot.state = 'first';
+      slot.firstAt = performance.now();
+      if (this.lastChange && slot.before && slot.layer) {
+        const was = new Map(slot.before.picks.map((pick) => [pick.ref, pick.drawn]));
+        for (const pick of slot.layer.picks)
+          if (was.get(pick.ref) !== pick.drawn) this.lastChange.buildings++;
+      }
+    } else if (slot.layer) {
+      if (message.bitmap) this.setTexture(slot.layer, message.bitmap);
+      if (message.trees) this.plant(slot, slot.layer, message.trees);
+      slot.layer.stats = message.stats;
+      slot.state = 'complete';
+      slot.completeAt = performance.now();
+    }
+    if (this.lastChange && !this.lastChange.ms && this.pending().first === 0)
+      this.lastChange.ms = performance.now() - this.lastChange.startedAt;
+    if (finished) this.pump();
+    this.onChange();
+  }
+
+  private layerOf(
+    slot: Slot,
+    message: {
+      buildings?: Packed;
+      ground?: { positions: Float32Array; uvs: Float32Array; indices: Uint16Array };
+      bitmap?: ImageBitmap;
+      picks?: Pick[];
+      stats?: TileStats;
+    },
+  ): Layer {
+    const group = new Group();
+    const centre = this.toScene(slot.frame.cx, slot.frame.cy);
+    const k = this.m0 / slot.frame.mPerUnit;
+    group.position.set(centre.x, 0, centre.z);
+    group.scale.set(k, 1, k);
+    group.updateMatrixWorld(true);
+    group.userData.replaces = Boolean(slot.before);
+    const layer: Layer = {
+      group,
+      trees: [],
+      picks: message.picks ?? [],
+      stats: message.stats,
+      sheets: sheetKey(this.sheets, slot.tile),
+    };
+    if (message.ground) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
+      geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
+      geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
+      geometry.computeVertexNormals();
+      layer.heights = new Float32Array(GROUND_N * GROUND_N);
+      for (let i = 0; i < layer.heights.length; i++)
+        layer.heights[i] = message.ground.positions[i * 3 + 1]!;
+      layer.ground = new Mesh(geometry, new MeshLambertMaterial({ color: 0xffffff }));
+      group.add(layer.ground);
+      if (message.bitmap) this.setTexture(layer, message.bitmap);
+    }
+    if (message.buildings) {
+      const geometry = geometryOf(message.buildings);
+      releaseAfterUpload(geometry);
+      layer.buildings = new Mesh(geometry, this.walls);
+      group.add(layer.buildings);
+    }
+    this.root.add(group);
+    return layer;
+  }
+
+  private setTexture(layer: Layer, bitmap: ImageBitmap) {
+    const material = layer.ground?.material as MeshLambertMaterial | undefined;
+    if (!material) return bitmap.close();
+    const old = layer.texture;
+    const texture = new Texture(bitmap);
+    texture.colorSpace = SRGBColorSpace;
+    texture.flipY = false;
+    texture.anisotropy = 8;
+    texture.minFilter = LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    // The bitmap's copy in memory goes once the GPU has it.
+    texture.onUpdate = () => bitmap.close();
+    material.map = texture;
+    material.needsUpdate = true;
+    layer.texture = texture;
+    old?.dispose();
+  }
+
+  private plant(slot: Slot, layer: Layer, trees: Float32Array) {
+    for (const mesh of layer.trees) {
+      layer.group.remove(mesh);
+      mesh.dispose();
+    }
+    layer.trees = [];
+    const count = trees.length / 5;
+    const byKind = [0, 0];
+    for (let i = 0; i < count; i++) byKind[trees[i * 5 + 4]!]!++;
+    const colour = new Color();
+    for (const kind of [0, 1]) {
+      if (!byKind[kind]) continue;
+      const mesh = new InstancedMesh(this.crowns[kind]!, this.crownMaterial, byKind[kind]!);
+      let n = 0;
+      for (let i = 0; i < count; i++) {
+        if (trees[i * 5 + 4] !== kind) continue;
+        const height = trees[i * 5 + 3]!;
+        const width = kind ? height * 0.42 : height * 0.5;
+        tmp.makeScale(width, kind ? height / 1.6 : height * 0.62, width);
+        tmp.setPosition(
+          trees[i * 5]!,
+          trees[i * 5 + 1]! + (kind ? 0 : height * 0.12),
+          trees[i * 5 + 2]!,
+        );
+        mesh.setMatrixAt(n, tmp);
+        const shade = latticeUnit(
+          Math.round(trees[i * 5]! * 10),
+          Math.round(trees[i * 5 + 2]! * 10),
+        );
+        if (kind) colour.setHSL(0.36 + 0.04 * shade, 0.3, 0.27 + 0.07 * shade);
+        else colour.setHSL(0.25 + 0.07 * shade, 0.34, 0.36 + 0.1 * shade);
+        mesh.setColorAt(n++, colour);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      layer.group.add(mesh);
+      layer.trees.push(mesh);
+    }
+    void slot;
+  }
+
+  private dispose(layer: Layer) {
+    layer.group.removeFromParent();
+    layer.buildings?.geometry.dispose();
+    layer.ground?.geometry.dispose();
+    (layer.ground?.material as Material | undefined)?.dispose();
+    layer.texture?.dispose();
+    for (const mesh of layer.trees) mesh.dispose();
+  }
+
+  private drop(key: string) {
+    const slot = this.slots.get(key);
+    if (!slot) return;
+    if (slot.layer) this.dispose(slot.layer);
+    if (slot.before) this.dispose(slot.before);
+    this.slots.delete(key);
+  }
+
+  /** Forgets the "before" state of the last rule change. */
+  clearBefore() {
+    for (const slot of this.slots.values()) {
+      if (slot.before) this.dispose(slot.before);
+      slot.before = undefined;
+      if (slot.layer) slot.layer.group.userData.replaces = false;
+    }
+  }
+
+  get hasBefore() {
+    return [...this.slots.values()].some((slot) => slot.before);
+  }
+
+  /** Tiles still to show their first view, and still to complete. */
+  pending() {
+    let first = 0,
+      complete = 0;
+    for (const slot of this.slots.values()) {
+      if (slot.state === 'queued' || slot.state === 'building') first++;
+      if (slot.state !== 'complete' && slot.state !== 'failed') complete++;
+    }
+    return { first, complete };
+  }
+
+  /** The ground's height at a point of the scene, from the tile that holds it. */
+  groundAt(x: number, z: number): number | undefined {
+    const [ux, uy] = this.toUnit(x, z);
+    const slot = this.slots.get(`14/${Math.floor(ux / EXTENT)}/${Math.floor(uy / EXTENT)}`);
+    const heights = (slot?.layer ?? slot?.before)?.heights;
+    if (!slot || !heights) return undefined;
+    const fx = ((ux - slot.tile.x * EXTENT) / EXTENT) * (GROUND_N - 1),
+      fy = ((uy - slot.tile.y * EXTENT) / EXTENT) * (GROUND_N - 1);
+    const c = Math.min(GROUND_N - 2, Math.max(0, Math.floor(fx))),
+      r = Math.min(GROUND_N - 2, Math.max(0, Math.floor(fy)));
+    const dx = fx - c,
+      dy = fy - r,
+      i = r * GROUND_N + c;
+    return (
+      (heights[i]! * (1 - dx) + heights[i + 1]! * dx) * (1 - dy) +
+      (heights[i + GROUND_N]! * (1 - dx) + heights[i + GROUND_N + 1]! * dx) * dy
+    );
+  }
+
+  /** The building a ray meets first: stepped along the ray, 2 m at a time. */
+  pick(
+    origin: { x: number; y: number; z: number },
+    direction: { x: number; y: number; z: number },
+  ) {
+    for (let t = 5; t < 6000; t += 2) {
+      const x = origin.x + direction.x * t,
+        y = origin.y + direction.y * t,
+        z = origin.z + direction.z * t;
+      const ground = this.groundAt(x, z);
+      if (ground === undefined) continue;
+      if (y < ground - 1) return undefined;
+      if (y > ground + 400) continue;
+      const [ux, uy] = this.toUnit(x, z);
+      const home = { x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
+      // A building may be drawn by the tile next door.
+      for (let dy = -1; dy <= 1; dy++)
+        for (let dx = -1; dx <= 1; dx++) {
+          const slot = this.slots.get(`14/${home.x + dx}/${home.y + dy}`);
+          if (!slot?.layer) continue;
+          const lx = (ux - slot.frame.cx) * slot.frame.mPerUnit,
+            ly = (uy - slot.frame.cy) * slot.frame.mPerUnit;
+          for (const pick of slot.layer.picks) {
+            if (lx < pick.box[0] || ly < pick.box[1] || lx > pick.box[2] || ly > pick.box[3])
+              continue;
+            if (y > ground + pick.topM + 3) continue;
+            let inside = false;
+            const ring = pick.ring;
+            for (let i = 0, j = ring.length - 2; i < ring.length; j = i, i += 2) {
+              const ax = ring[i]!,
+                ay = ring[i + 1]!,
+                bx = ring[j]!,
+                by = ring[j + 1]!;
+              if (ay > ly !== by > ly && lx < ((bx - ax) * (ly - ay)) / (by - ay) + ax)
+                inside = !inside;
+            }
+            if (inside) return { pick, tile: slot.tile, at: { x, y, z } };
+          }
+        }
+    }
+    return undefined;
+  }
+
+  /** What the page and the measurements read. */
+  report() {
+    const tiles = [...this.slots.values()].map((slot) => ({
+      tile: tileKey(slot.tile),
+      detail: slot.detail,
+      state: slot.state,
+      distance: Math.max(
+        Math.abs(slot.tile.x - this.centre.x),
+        Math.abs(slot.tile.y - this.centre.y),
+      ),
+      firstAt: slot.firstAt === undefined ? undefined : slot.firstAt - this.epoch,
+      completeAt: slot.completeAt === undefined ? undefined : slot.completeAt - this.epoch,
+      touched: regionTouches(this.sheets.region, slot.tile),
+      stats: slot.layer?.stats,
+      error: slot.error,
+    }));
+    const done = (
+      which: 'firstAt' | 'completeAt',
+      filter: (t: (typeof tiles)[number]) => boolean,
+    ) => {
+      const set = tiles.filter(filter);
+      return set.length && set.every((t) => t[which] !== undefined || t.state === 'failed')
+        ? Math.max(0, ...set.map((t) => t[which] ?? 0))
+        : undefined;
+    };
+    return {
+      centre: tileKey(this.centre),
+      tiles,
+      /** Milliseconds from entering (or from the rule change) to the tile under the camera, to
+       * every near tile, and to everything. */
+      firstViewCentreMs: done('firstAt', (t) => t.distance === 0),
+      firstViewNearMs: done('firstAt', (t) => t.detail === 'near'),
+      completeNearMs: done('completeAt', (t) => t.detail === 'near'),
+      completeAllMs: done('completeAt', () => true),
+      pending: this.pending(),
+      lastChange: this.lastChange,
+    };
+  }
+
+  cache(op: 'clear' | 'stats') {
+    return new Promise<{ tiles: number; bytes: number }>((resolve) => {
+      const worker = this.workers[0]!;
+      const id = this.nextJob++;
+      const listen = (event: MessageEvent) => {
+        if (event.data?.type !== 'cache' || event.data.id !== id) return;
+        worker.removeEventListener('message', listen);
+        resolve(event.data.stats);
+      };
+      worker.addEventListener('message', listen);
+      worker.postMessage({ type: 'cache', op, id });
+    });
+  }
+}
