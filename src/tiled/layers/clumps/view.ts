@@ -19,7 +19,7 @@ import type { LayerTile, LayerView, LayerViewContext, LayerViewModule } from '..
 import { treeKits, type Season } from '../../../render/lighting';
 import type { Tree } from '../../../render/vegetation';
 import { treeKit, treeTones } from '../../../render3d/vegetation';
-import { SEASONS, seasonUniforms } from '../../season';
+import { SEASONS, seasonUniforms, standGlsl } from '../../season';
 import { treeLook } from '../vegetation/look';
 import { drawnTreeSquares } from '../vegetation/view';
 import { CLUMPS_LAYER, unpackClumps } from './pack';
@@ -139,6 +139,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
     clumpBroadLo: { value: new Color() },
     clumpBroadHi: { value: new Color() },
     clumpNeedle: { value: new Color() },
+    /** Summer's broadleaf tone, which a stand still green keeps in autumn, and autumn's weight. */
+    clumpGreen: { value: new Color() },
+    clumpAutumn: { value: 0 },
   };
   let grid: { x: number; z: number; size: number } | null = null;
   let maskKey = '';
@@ -146,11 +149,22 @@ function clumpsView(ctx: LayerViewContext): LayerView {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader =
-      'uniform sampler2D clumpMask; uniform vec4 clumpMaskBox; uniform vec3 clumpBroadLo, clumpBroadHi, clumpNeedle;\n' +
+      'uniform sampler2D clumpMask; uniform vec4 clumpMaskBox;\n' +
+      'uniform vec3 clumpBroadLo, clumpBroadHi, clumpNeedle, clumpGreen; uniform float clumpAutumn;\n' +
+      standGlsl +
       shader.vertexShader
         .replace(
           '#include <color_vertex>',
-          '#include <color_vertex>\nvColor.xyz = mix(mix(clumpBroadLo, clumpBroadHi, instanceColor.z), clumpNeedle, instanceColor.x) * instanceColor.y;',
+          // Its broadleaves between their yellower and redder tones by its stand and its own hash;
+          // in autumn a stand still green keeps summer's (season.ts `cfStand`, as the near trees
+          // and the coarse woods).
+          `#include <color_vertex>
+          {
+            vec2 cfSt = cfStand((modelMatrix * instanceMatrix[3]).xz);
+            vec3 cfBroad = mix(clumpBroadLo, clumpBroadHi, mix(instanceColor.z, cfSt.y, 0.7));
+            cfBroad = mix(cfBroad, clumpGreen, clumpAutumn * (1.0 - cfSt.x));
+            vColor.xyz = mix(cfBroad, clumpNeedle, instanceColor.x) * instanceColor.y;
+          }`,
         )
         .replace(
           '#include <begin_vertex>',
@@ -197,6 +211,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
       hi.value.add(colour.copy(t.hi).multiplyScalar(w[s]!));
       needle.value.add(colour.copy(t.needle).multiplyScalar(w[s]!));
     });
+    const summer = tones[SEASONS.indexOf('summer')]!;
+    uniforms.clumpGreen.value.copy(summer.lo).add(summer.hi).multiplyScalar(0.5);
+    uniforms.clumpAutumn.value = w[SEASONS.indexOf('autumn')]!;
   };
   blendTones();
 

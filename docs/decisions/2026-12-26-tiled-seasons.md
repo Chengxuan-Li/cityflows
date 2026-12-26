@@ -15,7 +15,7 @@ instead, faded over 2 s, with no tile rebuilt, no tree rebuilt and no program co
   `seasons.tick` each frame (two lines).
 - S2. Every seasonal shader reads shared uniforms (`seasonUniforms`): `cfSeasonW` (the four
   seasons' weights), `cfLeafW` (the same among spring, summer and autumn), `cfLeaf` (the leaves the
-  broadleaves carry, 1 - winter's weight), `cfWoods` (S8), `cfSnow`, `cfWet` (S10). Each material is
+  broadleaves carry, 1 - winter's weight), `cfSnow`, `cfWet` (S10). Each material is
   patched once by `onBeforeCompile` and its program key extended by a constant (`-cf-season-<kind>`),
   so its program is the same in every season (tested).
 - S3. Trees (format of the page's instance colours, not of the tiles): a tree's instance colour
@@ -51,17 +51,32 @@ instead, faded over 2 s, with no tile rebuilt, no tree rebuilt and no program co
   in spring and summer, half in autumn, none in winter (folded in the shader). A build's own flowers
   (none in winter's) show only while flowers bloom.
 - S8. Grass, fields and the ground, near to coarse (`seasonalGround`): greens remapped by season,
-  other colours left: spring fresher and yellower, autumn a little toward olive, winter a little
-  duller (a winter lawn in the Rhine-Main is still green, and the winter build's lawns are). The
-  tiles' greens are season-free (summer's). In Standard the albedo is remapped; in a drawn style the
-  tail (`fragmentTail` in style-looks.ts) calls `cfSeasonGround` on the style's colour where the
+  other colours left: spring fresher and yellower, autumn as summer (a lawn stays green), winter a
+  little duller (a winter lawn in the Rhine-Main is still green, and the winter build's lawns are).
+  The tiles' greens are season-free (summer's). In Standard the albedo is remapped; in a drawn style
+  the tail (`fragmentTail` in style-looks.ts) calls `cfSeasonGround(colour, up, world xz)` where the
   material defines `CF_SEASON` (an additive hook: no city material defines it). On the ground
-  layers, the raster ground, the water's banks, the tufts and the coarse levels. The coarse levels'
-  woods were fitted to the far clumps of the winter build (`FOREST_GAIN`), so they take the clumps'
-  measured ratio over winter instead (`woodRatios`, `CF_SEASON_WOODS`: green with little blue).
+  layers, the raster ground, the water's banks, the tufts and the coarse levels.
+- S8a (follow-up, lead 2026-12-26: autumn turned the whole region one ochre, spring looked like
+  summer). The coarse pictures (`CF_SEASON_COARSE`) treat woods and fields apart, the rest as the
+  detailed ground:
+  - woods are the pictures' dark greens (luminance under 0.21; the grass, gardens and meadows are
+    0.27 and over, measured on the pictures as uploaded). They were fitted to the far clumps of the
+    winter build (`FOREST_GAIN`), so they take a ratio over winter (`woodRatios`): spring's
+    yellower and lighter than summer's deeper green; in autumn each stand's broadleaves turned to
+    yellow or orange or still green by `cfStand` (a noise of patches some 500 m across, two
+    thirds turned), and its conifers green. The picture does not carry a wood's conifer share:
+    OSM's needleleaved woods are drawn a little darker, so the darkest woods count as up to half
+    conifers. A build that kept the far clumps' conifer share in the coarse pictures would replace
+    that guess;
+  - fields (light, warm) green with young crops in spring, field by field (a noise of 180 m), and
+    in autumn and winter ploughed earth or green winter crops;
+  - the near trees and the far clumps read the same `cfStand`: a stand still green in autumn keeps
+    its summer tone at every distance.
 - S9. The far clumps' instance colour is now (conifer share, shade, hash); the shader mixes the
   season's tones (the four seasons' by their weights, set each frame), its broadleaves between their
-  yellower and redder halves by the hash, so an autumn wood is not one orange.
+  yellower and redder halves by the hash and its stand, and in autumn a stand still green keeps
+  summer's broadleaf tone; its conifer share is the tiles' own.
 - S10. The weather's hook: `seasonUniforms.cfSnow.value` (snow cover) and `cfWet.value` (wetness),
   0 to 1, default 0, read by every seasonal shader: snow whitens what faces up (trees' and shrubs'
   vertex colours by their normals; the ground by its normal in Standard, `sw.y` in a drawn style),
