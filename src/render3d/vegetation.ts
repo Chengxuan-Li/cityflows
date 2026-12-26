@@ -114,7 +114,7 @@ const envelopes: Partial<
  * out to the leafed crown's envelope, so the tree keeps its outline as a silhouette. Rods are
  * three-sided and open (112 triangles, the leafed round kit's 52). The instance colour is the
  * bark; the trunk a shade darker. */
-function bareGeometry(kit: TreeKit) {
+export function bareGeometry(kit: TreeKit) {
   const { trunk, middle, half, width } = envelopes[kit]!;
   const up = new Vector3(0, 1, 0);
   const rod = (from: Vector3, to: Vector3, base: number, tip: number, shade = 1) => {
@@ -188,7 +188,8 @@ export function treeKit(tree: Tree, weights: Record<TreeKit, number>): TreeKit {
   return kits[kits.length - 1]!.kit;
 }
 
-const deciduous = (kit: TreeKit) => !treeKits.find((k) => k.kit === kit)!.needle && kit !== 'palm';
+export const deciduous = (kit: TreeKit) =>
+  !treeKits.find((k) => k.kit === kit)!.needle && kit !== 'palm';
 /** TASK-513: whether the look draws `kit` bare (winter, seasonal, deciduous). Conifers and palms,
  * evergreen, keep their crowns. OSM's leaf_type picks the kit's leaf type; the importer keeps no
  * leaf_cycle, so the kit decides: every broadleaf kit is deciduous, as the temperate cities' street
@@ -271,12 +272,23 @@ export function buildVegetation(...args: Parameters<typeof buildVegetationSteps>
   return finish(buildVegetationSteps(...args));
 }
 
+/** TASK-580: what the tiled view's seasons need of the trees (src/tiled/season.ts). */
+export interface VegetationOptions {
+  /** Each tree's instance colour, instead of the look's tone (the tiled view packs the four
+   * seasons' tones in it). */
+  tone?: (tree: Tree, kit: TreeKit, i: number) => Color;
+  /** Every broadleaf leafed whatever the season, and each deciduous kit's bare trees beside its
+   * mesh as `bare-<kit>`, hidden, sharing its instances (its matrices and colours). */
+  bareTwins?: boolean;
+}
+
 /** `buildVegetation` some thousands of trees a step (steps.ts; TASK-523, a whole focus's trees
  * made while the view draws). */
 export function* buildVegetationSteps(
   trees: readonly Tree[],
   groundAt: (p: Vec2) => number = groundHeight,
   look: TreeLook = mapLook,
+  options: VegetationOptions = {},
 ) {
   const TREES_A_STEP = 2048;
   const group = new Group(),
@@ -284,7 +296,7 @@ export function* buildVegetationSteps(
     street = new Group();
   group.add(natural, street);
   const transform = new Object3D();
-  const toneOf = treeTones(look);
+  const toneOf = options.tone ?? treeTones(look);
   const details: Group[] = [],
     blobs: Group[] = [],
     meshes: InstancedMesh[] = [];
@@ -325,7 +337,7 @@ export function* buildVegetationSteps(
       // The map's two meshes are always built, as before TASK-341; the other kits only when used.
       if (!crowns.length && kit !== 'round' && kit !== 'cone') continue;
       const mesh = new InstancedMesh(
-        bareIn(kit, look) ? bareGeometry(kit) : kitGeometry(kit),
+        bareIn(kit, look) && !options.bareTwins ? bareGeometry(kit) : kitGeometry(kit),
         new MeshLambertMaterial({ vertexColors: true }),
         crowns.length,
       );
@@ -343,6 +355,20 @@ export function* buildVegetationSteps(
       mesh.name = `tree-${kit}`;
       near.add(mesh);
       meshes.push(mesh);
+      if (options.bareTwins && look.seasonal && deciduous(kit)) {
+        const bare = new InstancedMesh(
+          bareGeometry(kit),
+          new MeshLambertMaterial({ vertexColors: true }),
+          crowns.length,
+        );
+        bare.instanceMatrix = mesh.instanceMatrix;
+        bare.instanceColor = mesh.instanceColor;
+        bare.boundingSphere = mesh.boundingSphere;
+        bare.name = `bare-${kit}`;
+        bare.visible = false;
+        near.add(bare);
+        meshes.push(bare);
+      }
     }
     blob.computeBoundingSphere();
   }

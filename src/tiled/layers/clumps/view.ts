@@ -14,11 +14,12 @@ import {
   Vector3,
   Vector4,
 } from 'three';
-import { treeKits } from '../../../render/lighting';
+import { treeKits, type Season } from '../../../render/lighting';
 import type { Tree } from '../../../render/vegetation';
 import { treeKit, treeTones } from '../../../render3d/vegetation';
 import { LiveTiles, shared } from '../levels';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
+import { SEASONS, seasonUniforms } from '../../season';
 import { treeLook } from '../vegetation/look';
 import { drawnTreeSquares } from '../vegetation/view';
 import { CLUMPS_LAYER, unpackClumps } from './pack';
@@ -32,7 +33,8 @@ import { CLUMPS_LAYER, unpackClumps } from './pack';
  *
  * A clump's colour is the mean tone of the near trees of its mix (its conifer share), as the near
  * view draws them in the look's style and season (bare broadleaves in winter), a shade lighter or
- * darker by a hash of its place. It stands on the view's ground (the terrain's heights and its
+ * darker by a hash of its place. TASK-580: its instance colour holds its conifer share and shade;
+ * the shader mixes the season's two tones (the four seasons' by their weights, season.ts) by them. It stands on the view's ground (the terrain's heights and its
  * trees' ground over them), and gives way where the near trees are drawn (`drawnTreeSquares`): its
  * shader folds a clump whose middle lies in such a square to a point.
  *
@@ -51,10 +53,11 @@ const MASK_SIDE = 512;
 
 export const clumpsOn = (search: string) => new URLSearchParams(search).get('clumps') !== 'off';
 
-/** The look's mean tone of each leaf type's trees, linear: the near view's (`treeTones`) over the
- * kits its weights pick (`treeKit`), sampled on a few hundred places. */
-export function leafTones(style: 'model' | 'standard') {
-  const look = treeLook(style);
+/** The look's mean tone of each leaf type's trees in `season` (the look's own without), linear: the
+ * near view's (`treeTones`) over the kits its weights pick (`treeKit`), sampled on a few hundred
+ * places. */
+export function leafTones(style: 'model' | 'standard', season?: Season) {
+  const look = { ...treeLook(style), ...(season && { season }) };
   const toneOf = treeTones(look);
   const out = { broad: new Color(0, 0, 0), needle: new Color(0, 0, 0) };
   const SAMPLES = 400;
@@ -117,6 +120,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
   const uniforms = {
     clumpMask: { value: texture },
     clumpMaskBox: { value: new Vector4(0, 0, 0, 0) },
+    /** The season's tones of a broadleaf and a conifer clump, shaded (TASK-580). */
+    clumpBroad: { value: new Color() },
+    clumpNeedle: { value: new Color() },
   };
   let grid: { x: number; z: number; size: number } | null = null;
   let maskKey = '';
@@ -124,10 +130,15 @@ function clumpsView(ctx: LayerViewContext): LayerView {
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, uniforms);
     shader.vertexShader =
-      'uniform sampler2D clumpMask; uniform vec4 clumpMaskBox;\n' +
-      shader.vertexShader.replace(
-        '#include <begin_vertex>',
-        `#include <begin_vertex>
+      'uniform sampler2D clumpMask; uniform vec4 clumpMaskBox; uniform vec3 clumpBroad, clumpNeedle;\n' +
+      shader.vertexShader
+        .replace(
+          '#include <color_vertex>',
+          '#include <color_vertex>\nvColor.xyz = mix(clumpBroad, clumpNeedle, instanceColor.x) * instanceColor.y;',
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#include <begin_vertex>
         {
           vec2 cfMiddle = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xz;
           vec2 cfUv = (cfMiddle - clumpMaskBox.xy) / (clumpMaskBox.zw - clumpMaskBox.xy);
@@ -135,12 +146,18 @@ function clumpsView(ctx: LayerViewContext): LayerView {
             texture2D(clumpMask, cfUv).r > 0.5)
             transformed = vec3(0.0);
         }`,
-      );
+        );
   };
-  material.customProgramCacheKey = () => 'cf-clumps';
-  // As the near trees take it (vegetation/view.ts): Standard's, else the Model style's.
+  material.customProgramCacheKey = () => 'cf-clumps-seasons';
+  // As the near trees take it (vegetation/view.ts): Standard's, else the Model style's; in each
+  // season, shaded.
   const toneStyle = (s: string) => (s === 'standard' ? 'standard' : 'model');
-  let tones = leafTones(toneStyle(ctx.look.style));
+  const tonesIn = (s: string) =>
+    SEASONS.map((season) => {
+      const t = leafTones(toneStyle(s), season);
+      return { broad: t.broad.multiply(SHADE), needle: t.needle.multiply(SHADE) };
+    });
+  let tones = tonesIn(ctx.look.style);
   let tonesOf = ctx.look.style;
   const live = new LiveTiles<ClumpTile>();
   const colour = new Color();
@@ -150,23 +167,18 @@ function clumpsView(ctx: LayerViewContext): LayerView {
     p = new Vector3(),
     s = new Vector3();
 
-  /** Sets a tile's clump colours from its conifer shares (kept on the mesh). */
-  const paint = (mesh: InstancedMesh) => {
-    const shares = mesh.userData.needle as Float32Array;
-    const tone = mesh.userData.tone as Float32Array;
-    const colours = mesh.instanceColor!.array as Float32Array;
-    for (let i = 0; i < shares.length; i++) {
-      colour
-        .copy(tones.broad)
-        .lerp(tones.needle, shares[i]!)
-        .multiply(SHADE)
-        .multiplyScalar(tone[i]!);
-      colours[i * 3] = colour.r;
-      colours[i * 3 + 1] = colour.g;
-      colours[i * 3 + 2] = colour.b;
-    }
-    mesh.instanceColor!.needsUpdate = true;
+  /** The season's two tones, by its weights now. */
+  const blendTones = () => {
+    const w = seasonUniforms.cfSeasonW.value.toArray();
+    const { clumpBroad: broad, clumpNeedle: needle } = uniforms;
+    broad.value.setRGB(0, 0, 0);
+    needle.value.setRGB(0, 0, 0);
+    tones.forEach((t, s) => {
+      broad.value.add(colour.copy(t.broad).multiplyScalar(w[s]!));
+      needle.value.add(colour.copy(t.needle).multiplyScalar(w[s]!));
+    });
   };
+  blendTones();
 
   /** The mask, when the blocks hidden changed: those of the tiles held whose near trees are drawn
    * or the page hides (`hideClumpBlocks`). */
@@ -220,23 +232,19 @@ function clumpsView(ctx: LayerViewContext): LayerView {
       const clumps = unpackClumps(set, tile.origin, sizeM);
       const mesh = new InstancedMesh(shapes.near, material, clumps.length);
       mesh.name = 'tree-clumps';
-      const needle = new Float32Array(clumps.length),
-        tone = new Float32Array(clumps.length);
+      const colours = new Float32Array(clumps.length * 3);
       clumps.forEach((c, i) => {
         const ground = ctx.ground.at(c.x, c.z) + c.ground;
         p.set(c.x, ground + c.top - c.depth / 2, c.z);
         q.setFromAxisAngle(up, -c.turn);
         s.set(c.a, c.depth / 2, c.b);
         mesh.setMatrixAt(i, m.compose(p, q, s));
-        needle[i] = c.needle;
-        // A shade lighter or darker by its place.
+        // Its conifer share, and a shade lighter or darker by its place.
         const h = Math.sin(c.x * 12.9898 + c.z * 78.233) * 43758.5453;
-        tone[i] = 0.9 + 0.2 * (h - Math.floor(h));
+        colours[i * 3] = c.needle;
+        colours[i * 3 + 1] = 0.9 + 0.2 * (h - Math.floor(h));
       });
-      mesh.userData.needle = needle;
-      mesh.userData.tone = tone;
-      mesh.instanceColor = new InstancedBufferAttribute(new Float32Array(clumps.length * 3), 3);
-      paint(mesh);
+      mesh.instanceColor = new InstancedBufferAttribute(colours, 3);
       mesh.computeBoundingSphere();
       mesh.castShadow = false;
       mesh.receiveShadow = true;
@@ -250,9 +258,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
     frame() {
       if (ctx.look.style !== tonesOf) {
         tonesOf = ctx.look.style;
-        tones = leafTones(toneStyle(tonesOf));
-        for (const t of live.all()) paint(t.mesh);
+        tones = tonesIn(tonesOf);
       }
+      blendTones();
       updateMask();
       const eye = ctx.camera.position;
       for (const t of live.shown()) {

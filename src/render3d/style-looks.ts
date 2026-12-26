@@ -2749,6 +2749,14 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
         ? `${water(p, part)}
     col = mix(col, ${vec(whiteTone.water!)} * (0.9 + 0.1 * shade), styleWhite);`
         : `${e === 'surroundings' && !part.overlay ? rasterBandBase(base) : base}
+    ${
+      // TASK-580: the tiled view's season on a material that defines it (tiled/season.ts).
+      part.overlay
+        ? ''
+        : `#ifdef CF_SEASON
+    base = cfSeasonGround(base, sw.y);
+    #endif`
+    }
     ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
     ${lambert && !part.overlay && (e === 'building' || part.tinted) ? useTint : ''}
     ${weather?.before ?? ''}

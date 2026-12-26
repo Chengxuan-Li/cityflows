@@ -37,6 +37,7 @@ import { skipWater } from '../render3d/water';
 import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
 import type { StyleRole, TiledLook } from './layers/types';
+import { seasons } from './season';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
  * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
@@ -226,6 +227,7 @@ export function createLook(
     setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
       const minute = litBy(next).mode === 'clock' ? Math.floor(timeS / 60) : 0;
       if (next === visual && minute === lightMinute && origin === lightOrigin) return;
+      seasons.setVisual(next, origin);
       const changed = next !== visual;
       visual = next;
       lightMinute = minute;
@@ -282,6 +284,7 @@ export function createLook(
     /** Before drawing: the camera's target on the ground and its distance to it. */
     frame(_camera: PerspectiveCamera, target: Vector3, distance: number) {
       focus = distance;
+      seasons.tick();
       // scene.ts render: the shadow map fitted to the camera's ground target, the sun along the
       // preset's direction, a world-space texel of normal bias.
       const extent = Math.max(40, distance * SHADOW_RANGE[visual.shadowRange]);

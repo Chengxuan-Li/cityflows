@@ -147,6 +147,9 @@ export interface CrownTwins {
   focus(centre: { x: number; y: number }, radiusM: number): void;
   /** The trees drawn branched now (for tests and the canvas dataset). */
   readonly branched: number;
+  /** TASK-580, with `seasonal` twins: whether the broadleaves' leafed crowns show, and their bare
+   * trees (both while the season fades); kept for `show`. */
+  setLeaves(leafed: boolean, bare: boolean): void;
   dispose(): void;
 }
 
@@ -245,13 +248,21 @@ export function leafy<M extends Material>(
 
 /** Adds a puffy twin beside each broadleaf kit mesh under `vegetation` (named `tree-<kit>` by
  * `buildVegetation`), and a branched tree for the kits near the camera. In winter the
- * broadleaves are bare: no puffy twins, and the branched trees are bare too. */
-export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
+ * broadleaves are bare: no puffy twins, and the branched trees are bare too.
+ *
+ * TASK-580, `seasonal` (the tiled view's seasons; `buildVegetation`'s `bareTwins`): the
+ * broadleaves are leafed (`bare` false) and each deciduous kit's bare trees (`bare-<kit>`) stand
+ * beside it, with a bare branched tree beside the leafed one near the camera; `setLeaves` says which
+ * show. */
+export function crownTwins(vegetation: Group, bare: boolean, seasonal = false): CrownTwins {
   const near = { value: new Vector3(0, 0, 0) };
   type Kit = {
     source: InstancedMesh;
     twin?: InstancedMesh;
     detail?: InstancedMesh;
+    /** With `seasonal`: the kit's bare trees, and their branched trees near the camera. */
+    bare?: InstancedMesh;
+    bareDetail?: InstancedMesh;
     /** The source's own depth material before, put back on dispose. */
     depth: Material | undefined;
     material: Material;
@@ -275,6 +286,17 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
         true,
       );
     const puffy = !bare && puffyKits.has(kit);
+    const bareTwin = seasonal
+      ? (source.parent?.children.find((c) => c.name === `bare-${kit}`) as InstancedMesh | undefined)
+      : undefined;
+    if (bareTwin) {
+      entry.bare = bareTwin;
+      if (branchedKits.has(kit)) {
+        // As the city's bare kits: the model city skips the near ones, branched there.
+        skipNear(bareTwin.material as Material, near);
+        bareTwin.customDepthMaterial = depth();
+      }
+    }
     if (puffy || needle) {
       // A conifer's twin is its branched tree, a tier of boughs light enough to draw at any
       // distance the kits draw.
@@ -319,19 +341,38 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
       detail.name = `branched-${kit}`;
       detail.visible = false;
       entry.detail = detail;
+      if (bareTwin) {
+        const bareDetail = new InstancedMesh(
+          branchedGeometry(kit, true),
+          new MeshLambertMaterial({ vertexColors: true }),
+          source.count,
+        );
+        bareDetail.instanceMatrix = detail.instanceMatrix;
+        bareDetail.instanceColor = detail.instanceColor;
+        bareDetail.count = 0;
+        bareDetail.castShadow = source.castShadow;
+        bareDetail.receiveShadow = source.receiveShadow;
+        bareDetail.frustumCulled = false;
+        bareDetail.name = `branched-bare-${kit}`;
+        bareDetail.visible = false;
+        entry.bareDetail = bareDetail;
+      }
     }
     kits.push(entry);
   });
-  for (const { source, twin, detail } of kits) {
+  for (const { source, twin, detail, bareDetail } of kits) {
     if (twin) source.parent!.add(twin);
     if (detail) source.parent!.add(detail);
+    if (bareDetail) source.parent!.add(bareDetail);
   }
   let shown = false;
+  let leafed = true,
+    bareShown = false;
   let branched = 0;
   const focused = { x: NaN, y: NaN, r: 0 };
   const refill = (centre: { x: number; y: number }, r: number) => {
     branched = 0;
-    for (const { source, detail } of kits) {
+    for (const { source, detail, bareDetail } of kits) {
       if (!detail) continue;
       const from = source.instanceMatrix.array,
         to = detail.instanceMatrix.array as Float32Array;
@@ -349,6 +390,7 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
           n++;
         }
       detail.count = n;
+      if (bareDetail) bareDetail.count = n;
       detail.instanceMatrix.needsUpdate = true;
       if (detail.instanceColor) detail.instanceColor.needsUpdate = true;
       branched += n;
@@ -358,15 +400,25 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
   return {
     show(puffy) {
       shown = puffy;
-      for (const { source, twin, detail } of kits) {
-        source.visible = !puffy || !twin;
+      for (const { source, twin, detail, bare: bareTwin, bareDetail } of kits) {
+        // With seasonal twins, a deciduous kit's leafed crowns only while it has leaves.
+        const leaves = !bareTwin || leafed;
+        source.visible = (!puffy || !twin) && leaves;
         if (twin) {
-          twin.visible = puffy;
+          twin.visible = puffy && leaves;
           twin.castShadow = source.castShadow;
         }
         if (detail) {
-          detail.visible = puffy;
+          detail.visible = puffy && leaves;
           detail.castShadow = source.castShadow;
+        }
+        if (bareTwin) {
+          bareTwin.visible = bareShown;
+          bareTwin.castShadow = source.castShadow;
+        }
+        if (bareDetail) {
+          bareDetail.visible = puffy && bareShown;
+          bareDetail.castShadow = source.castShadow;
         }
       }
       if (!puffy && near.value.z > 0) {
@@ -386,8 +438,18 @@ export function crownTwins(vegetation: Group, bare: boolean): CrownTwins {
     get branched() {
       return branched;
     },
+    setLeaves(on, off) {
+      leafed = on;
+      bareShown = off;
+    },
     dispose() {
-      for (const { source, twin, detail, depth } of kits) {
+      for (const { source, twin, detail, depth, bare: bareTwin, bareDetail } of kits) {
+        bareDetail?.removeFromParent();
+        if (bareDetail) {
+          (bareDetail.material as Material).dispose();
+          bareDetail.dispose();
+        }
+        if (bareTwin?.customDepthMaterial) bareTwin.customDepthMaterial.dispose();
         source.visible = true;
         twin?.removeFromParent();
         if (twin) {

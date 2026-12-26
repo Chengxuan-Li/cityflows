@@ -25,6 +25,7 @@ import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { decodeLayerTile } from './layers/format';
 import type { StyleRole } from './layers/types';
 import { priorityOf, type TileSource } from './release';
+import { seasonalGround } from './season';
 import { createLoader } from './tiles';
 import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } from './lod';
 
@@ -389,12 +390,15 @@ function flatBox() {
 
 function makeMaterials() {
   // Drawn over the look's plain (a flat place's ground at -4 cm), seen from far.
-  const ground = new MeshLambertMaterial({
-    vertexColors: true,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -4,
-  });
+  // TASK-580: the ground's greens (grass, fields, woods) in the season, as the detailed ground's.
+  const ground = seasonalGround(
+    new MeshLambertMaterial({
+      vertexColors: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -4,
+    }),
+  );
   const road = new MeshLambertMaterial({
     color: style.asphalt,
     polygonOffset: true,
@@ -428,7 +432,7 @@ function makeMaterials() {
         );
       };
       material.customProgramCacheKey = () => 'coarse-picture';
-      return material;
+      return seasonalGround(material);
     },
     road,
     building: new MeshLambertMaterial({ color: new Color().setRGB(...ROOF_SEEN.flat) }),

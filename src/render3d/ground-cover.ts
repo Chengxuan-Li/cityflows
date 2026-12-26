@@ -73,7 +73,8 @@ export const growth: Record<ClimateZone, { amount: number; tuft: [number, number
   arid: { amount: 0.35, tuft: [0x7c8a45, 0xb7a26a] },
   tropical: { amount: 1, tuft: [0x46852b, 0x76913a] },
 };
-const flowers: Record<Season, number[]> = {
+/** The wildflowers' colours by season (none in winter). */
+export const wildflowers: Record<Season, number[]> = {
   spring: [0xf2efe6, 0xf0d35a, 0xd98aa3, 0x9f8fd6],
   summer: [0xf2efe6, 0xe6c34a, 0xc8473a, 0x8f86cf],
   autumn: [0xe2cf6a, 0xb1503a],
@@ -162,7 +163,7 @@ export function* groundCoverSteps(
   const dryness =
     zone === 'arid' ? 0.6 : zone === 'mediterranean' && season === 'summer' ? 0.5 : 0.15;
   const green = new Color(tuft[0]).lerp(new Color(tuft[1]), dryness);
-  const palette = flowers[season];
+  const palette = wildflowers[season];
   const areas = features
     .filter(
       (f): f is Extract<Features[number], { kind: 'area' }> =>
