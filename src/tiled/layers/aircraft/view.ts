@@ -126,11 +126,9 @@ const parseClock = (value: string | null) => {
 };
 
 /** The stand-in day clock: set from `&day=` or `setDayTime`, running in real time. */
-const ownClock: { fromS: number; atMs: number } | null = (() => {
-  const s = parseClock(new URLSearchParams(location.search).get('day'));
-  return s === null ? null : { fromS: s, atMs: NaN };
-})();
-let clock = ownClock;
+const dayParam = parseClock(new URLSearchParams(location.search).get('day'));
+let clock: { fromS: number; atMs: number } | null =
+  dayParam === null ? null : { fromS: dayParam, atMs: NaN };
 
 function dayTime(frame: LayerFrame) {
   // A clock set between frames starts at the next frame's time (a frame's time can be before it).
