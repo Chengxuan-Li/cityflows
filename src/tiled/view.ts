@@ -859,6 +859,8 @@ export function createTiledView(
       view3d!.setView(centre, zoom, pitch, bearing);
     },
     resetFrameTimes: () => view3d?.resetFrameTimes(),
+    /** TASK-578: the layers' day clock from `timeS` on (view3d.ts `setDayTime`). */
+    setDayTime: (timeS: number | null) => view3d?.setDayTime(timeS),
     /** The owner's view on `centre` at `zoom` px a metre; it stops following the demo camera. */
     setView(centre: Vec2, zoom: number) {
       demo?.stopFollowing();
@@ -886,6 +888,7 @@ declare global {
       setView3D: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
       setMode: (mode: ViewMode) => void;
       resetFrameTimes: () => void;
+      setDayTime: (timeS: number | null) => void;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
     };
   }
@@ -903,6 +906,7 @@ export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) 
     setView3D: view.setView3D,
     setMode,
     resetFrameTimes: view.resetFrameTimes,
+    setDayTime: view.setDayTime,
     stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
   };
   return () => delete window.cityflowsTiled;

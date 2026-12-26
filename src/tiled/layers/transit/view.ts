@@ -19,11 +19,12 @@ import { catenaryZooms } from '../../../render/layers/catenary';
 import { pixelScale, pointHalos } from '../../../render3d/airfield-lights';
 import type { cityHeights } from '../../../render3d/heights';
 import { buildPools } from '../../../render3d/lights';
-import { Stations3D } from '../../../render3d/stations';
+import { displayRefreshS, Stations3D } from '../../../render3d/stations';
 import { grain, sleeperBox, trackLod } from '../../../render3d/track-detail';
 import { TramStops3D } from '../../../render3d/tram-stops';
 import { toBufferGeometry } from '../../geometry3d';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
+import { liveBoard } from '../trains/boards';
 import type { TransitExtra } from './parts';
 import { atCorner, Materials, paintRadius, partObjects } from './parts-view';
 
@@ -156,7 +157,11 @@ const nearView: LayerViewModule = {
     const sleeperMaterial = grain(new MeshLambertMaterial(), 'track-sleepers', 0.35);
     const chunks = new Live<Chunk>();
     const catenary = new Live<{ root: Object3D; supports: Object3D[]; wires: Object3D[] }>();
-    const furniture = new Live<{ root: Object3D; textures: CanvasTexture[] }>();
+    const furniture = new Live<{
+      root: Object3D;
+      textures: CanvasTexture[];
+      stations?: Stations3D;
+    }>();
     const point = new Vector3();
     return {
       objects(tile) {
@@ -208,17 +213,30 @@ const nearView: LayerViewModule = {
           root.name = 'stations';
           root.userData.styleRole = 'station';
           const textures: CanvasTexture[] = [];
+          let stations: Stations3D | undefined;
           if (extra.stations) {
-            const stations = new Stations3D(
+            stations = new Stations3D(
               extra.stations.furniture,
               {} as RailGraph,
               {} as TrainTimetable,
               heights,
             );
             const boards = extra.stations.boards;
-            // The boards' text as of the build (prepare.ts `BOARD_TIME_S`): no trains run here.
-            stations.content = (platform) =>
-              boards[platform] ?? { header: 'Departures', rows: ['', '', ''] };
+            // TASK-578: the next real departures by the day's clock where the trains layer has
+            // the board's platform; else the boards' text as of the build (prepare.ts
+            // `BOARD_TIME_S`).
+            const displays = new Map(
+              extra.stations.furniture.platforms.flatMap((p) =>
+                p.display ? [[p.platform, p.display] as const] : [],
+              ),
+            );
+            stations.content = (platform, bucket) => {
+              const d = displays.get(platform);
+              return (
+                (d && liveBoard(d.x, d.y, bucket * displayRefreshS)) ??
+                boards[platform] ?? { header: 'Departures', rows: ['', '', ''] }
+              );
+            };
             litPanels([...stations.panels, ...stations.displays.map((d) => d.mesh)]);
             for (const d of stations.displays) textures.push(d.texture);
             textures.push(...texturesOf(stations));
@@ -230,7 +248,7 @@ const nearView: LayerViewModule = {
             textures.push(...texturesOf(stops));
             root.add(stops.group);
           }
-          furniture.add({ root, textures });
+          furniture.add({ root, textures, stations });
           out.push(root);
         }
         return out;
@@ -252,7 +270,9 @@ const nearView: LayerViewModule = {
           for (const o of c.supports) o.visible = zoom >= catenaryZooms.supports;
           for (const o of c.wires) o.visible = zoom >= catenaryZooms.wires;
         }
-        furniture.each((f) => f.textures.forEach((t) => t.dispose()));
+        const day = frame.dayTimeS;
+        for (const f of furniture.each((f) => f.textures.forEach((t) => t.dispose())))
+          if (day !== null && day !== undefined) f.stations?.update(day);
       },
       dispose() {
         materials.dispose();

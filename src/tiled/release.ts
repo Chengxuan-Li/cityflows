@@ -125,6 +125,9 @@ export interface ReleaseFile {
      * archive each: `vegetation-far` (the tree clumps), and `far` (the far tiles with their roofs'
      * colours), read in place of a pack's tile wherever it has one. */
     layers?: Record<string, { path: string; sha256: string; tiles: number }>;
+    /** TASK-578: the trains and trams of the day (layers/trains/files.ts): a folder with
+     * `index.bin.gz` and `geo/<c>_<r>.bin.gz`, read by the page as `trains/...`. */
+    trains?: { path: string; sha256: string; files: number } | null;
   };
 }
 
@@ -726,6 +729,15 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     async bytes(path, priority = () => 0) {
       if (isTraffic(path))
         return new Uint8Array(await (await fetchOk(trafficUrl(path))).arrayBuffer());
+      const trains = release.join.trains;
+      if (path.startsWith('trains/')) {
+        if (!trains) throw new HttpError(`${path}: the release has no trains`, 404);
+        const url = new URL(`${trains.path}${path.slice('trains/'.length)}`, base);
+        return queue.run(
+          () => CLASS_M[4]! + priority(),
+          async () => new Uint8Array(await (await fetchOk(url)).arrayBuffer()),
+        );
+      }
       const m = /^(?:(3d|far)|layers\/([^/]+))\/(\d+)[_-](\d+)\.bin\.gz$/.exec(path);
       if (!m) throw new Error(`${path}: not in a release`);
       const layer = m[1] ?? m[2]!;

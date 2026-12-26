@@ -936,6 +936,14 @@ export function createView3d(
 
   // Phase D: the layers (layers/views.ts), each from its own manifest; one that has none is off.
   const layerTime = { value: 0 };
+  // TASK-578: `&day=HH:MM` (or `setDayTime`) sets the day's clock the layers run by; until
+  // TASK-577's clock, the traffic's otherwise.
+  const dayParam = /^(\d\d?):(\d\d)$/.exec(
+    new URLSearchParams(window.location.search).get('day') ?? '',
+  );
+  let dayClock: { timeS: number; atMs: number } | null = dayParam
+    ? { timeS: Number(dayParam[1]) * 3600 + Number(dayParam[2]) * 60, atMs: performance.now() }
+    : null;
   interface LayerState {
     module: LayerViewModule;
     view: LayerView;
@@ -963,6 +971,8 @@ export function createView3d(
         setPlumes: look.setPlumes,
         overlay: look.overlay,
         placeNames: () => sourceReady.then((s) => s.placeNames()),
+        files: (path, priority) => sourceReady.then((s) => s.bytes(path, priority)),
+        tag: (o, role) => look.tag(o, role),
       }),
       manifest: null,
       squares: [],
@@ -2051,7 +2061,9 @@ export function createView3d(
         target: controls.target,
         distance,
         simTimeS: input.snapshot?.timeS ?? null,
-        dayTimeS: input.snapshot?.timeS ?? null,
+        dayTimeS: dayClock
+          ? (dayClock.timeS + (now - dayClock.atMs) / 1000) % 86400
+          : (input.snapshot?.timeS ?? null),
         held,
       };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
@@ -2254,6 +2266,11 @@ export function createView3d(
     },
     resetFrameTimes() {
       frameTimes.length = 0;
+    },
+    /** TASK-578's stand-in for TASK-577's day clock: the layers' day time from `timeS` on, running
+     * in real time (null: the traffic's clock again). */
+    setDayTime(timeS: number | null) {
+      dayClock = timeS === null ? null : { timeS, atMs: performance.now() };
     },
     error: () => error ?? ground.error(),
     requestOrder: () => loader.requestOrder(),
