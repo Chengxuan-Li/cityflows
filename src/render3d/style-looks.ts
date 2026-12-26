@@ -74,6 +74,9 @@ export interface Part {
   /** TASK-582: the sunlight passes the tiled view's clouds (`cfCloudShade`, style-pass.ts
    * `cloudShade`). */
   cloudShade?: boolean;
+  /** TASK-581: the tiled view's snow and wet on this element (style-pass.ts `surfaceCover`): its
+   * code on `base` before the style's light and on `col` after it. */
+  surfaceCover?: { before: string; after: string };
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -2765,6 +2768,7 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}
     ${lambert && !part.overlay && (e === 'building' || part.tinted) ? useTint : ''}
     ${weather?.before ?? ''}
+    ${part.surfaceCover?.before ?? ''}
     ${look.shade(p, part)}
     ${style === 'white' ? '' : `{ ${whiteLight} col = mix(col, whiteCol, styleWhite); }`}
     ${look.night(p, part)}
@@ -2777,7 +2781,8 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     }
     ${look.after?.(p, part) ?? ''}
     ${glow ? `col += min(totalEmissiveRadiance * ${look.emissive.toFixed(2)}, vec3(1.7));` : ''}
-    ${weather?.after ?? ''}`
+    ${weather?.after ?? ''}
+    ${part.surfaceCover?.after ?? ''}`
     }
     if (any(isnan(col)) || any(isinf(col))) col = base;
     // Light is never negative (TASK-536). The saturation the vehicles and the model city's crowns

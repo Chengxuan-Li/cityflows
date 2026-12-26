@@ -62,7 +62,7 @@ import { decodeLayerTile, type LayerManifest } from './layers/format';
 import { createGround } from './layers/terrain/view';
 import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
 import { layerViews } from './layers/views';
-import { createLook, type LookStyle } from './look';
+import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import {
   carMatrix,
@@ -321,6 +321,8 @@ export interface View3dStats {
   following: boolean;
   /** The GPU WebGL names (the panel suggests High performance on built-in graphics). */
   gpu: string | null;
+  /** TASK-581: the weather drawn (weather.ts `stats`). */
+  weather: ReturnType<Look['weather']['stats']>;
 }
 
 export interface Frame3d {
@@ -2356,6 +2358,7 @@ export function createView3d(
         camera: getView(),
         following: followed,
         gpu,
+        weather: look.weather.stats(),
       };
     },
     resetFrameTimes() {
