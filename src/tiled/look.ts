@@ -36,6 +36,7 @@ import { looks } from '../render3d/style-looks';
 import { skipWater } from '../render3d/water';
 import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
+import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
@@ -116,6 +117,8 @@ export function createLook(
 
   // The drawn styles' pass, with the visual settings' effects (scene.ts setVisual).
   const styles = new StylePass(renderer, camera);
+  // TASK-582: the clouds and their shadows, in the drawn style.
+  const clouds = createTiledClouds(renderer, camera, styles);
 
   // Standard's sky dome and haze (scene.ts standardHaze), drawn only in Standard.
   const skyDome = new SkyDome();
@@ -168,6 +171,7 @@ export function createLook(
     sun.castShadow = light.shadows && visual.shadows && light.sunIntensity > 0;
     renderer.setClearColor(light.background);
     setSky(light, weather);
+    clouds.setWeather(visual, weather, light);
     state.sunDirection.set(...light.sun).normalize();
     tintUnlit(scene, light.ambient);
   }
@@ -217,6 +221,8 @@ export function createLook(
     overlay,
     /** The drawn styles' pass (for the page's tests). */
     styles,
+    /** The clouds (TASK-582): their field and wind for what falls under them. */
+    clouds,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => styles.style,
     /** The viewer's look settings (the app's Look page, lighting-store.ts) at the simulated time
@@ -224,6 +230,7 @@ export function createLook(
      * and its time of day, the weather's light and air, the shadows and the effects. Following
      * the clock, the light moves once a simulated minute. */
     setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
+      clouds.time(timeS);
       const minute = litBy(next).mode === 'clock' ? Math.floor(timeS / 60) : 0;
       if (next === visual && minute === lightMinute && origin === lightOrigin) return;
       const changed = next !== visual;
@@ -282,6 +289,7 @@ export function createLook(
     /** Before drawing: the camera's target on the ground and its distance to it. */
     frame(_camera: PerspectiveCamera, target: Vector3, distance: number) {
       focus = distance;
+      clouds.frame(target, distance);
       // scene.ts render: the shadow map fitted to the camera's ground target, the sun along the
       // preset's direction, a world-space texel of normal bias.
       const extent = Math.max(40, distance * SHADOW_RANGE[visual.shadowRange]);
@@ -320,6 +328,7 @@ export function createLook(
       groundMaterial.dispose();
       skyDome.dispose();
       styles.dispose();
+      clouds.dispose();
     },
   };
 }
