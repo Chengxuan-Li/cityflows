@@ -50,4 +50,29 @@ The local stand-in (`tools/standin-serve.mjs`) marks only `packs/`, `traffic/` a
 
 ## Measured
 
-See TASK-584's report (the main session's round-3 log) for the probe runs. They are in `E:\cl_github\cityflows-scratch\a2\r2\584\runs`.
+Base 557d0360 against this branch, built alike and run back to back on the local stand-in
+(`a2\standin`, port 5462), 1600 by 900, ANGLE Direct3D 11 on the shared RTX A5000. The copied probes
+and runs are in `E:\cl_github\cityflows-scratch\a2\r2\584` (`probes\`, `runs\`).
+
+The r2-final copy (hbf, fra and city at five times each), requests and repeats:
+
+| Phase | Base | This branch |
+| --- | --- | --- |
+| open | 4, 2 again | 2, 0 |
+| hbf | 315, 8 | 307, 0 |
+| fra | 195, 5 | 190, 0 |
+| city | 119, 14 | 105, 0 |
+| all | 633 (604 distinct) | 604 (604 distinct) |
+
+The orbit copy (settled = the third quiet sample, seconds from the camera set; the first quiet
+sample in brackets):
+
+| Pose | Base | This branch |
+| --- | --- | --- |
+| default (8.68 E 50.11 N, zoom 1) | 32.1 s (28.0); open 4/2, settle 352/8, orbit 143/0 | 28.1 s (24.0); open 2/0, settle 344/0, orbit 149/0 |
+| fra (8.5622 E 50.0475 N, zoom 1.2) | 26.3 s (20.3); settle 298/8 | 18.1 s (12.0); settle 290/0 |
+
+Two more default-pose pairs gave 33.9 against 27.6 s, and 29.7 against 28.9 s with F5 alone. No
+page errors in any run (only the stand-in's missing favicon). The settle's bytes counted on the
+page rise by the core's 35.7 MB, which the worker read before (the probe sees only the page's own
+requests).
