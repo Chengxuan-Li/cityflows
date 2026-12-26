@@ -37,9 +37,9 @@ Round 2 of the Frankfurt Rhine-Main tiled view (`?city=a2&tiled`; lead, 2026-12-
 - **The page** (`src/tiled/layers/aircraft/view.ts`, registered in `layers/views.ts`): the
   aircraft by the app's `Aircraft3D` (glTF models near, the procedural mesh far, gear, lights,
   shadows near), a dot where an aircraft is too small to read, the ground vehicles by
-  `GroundVehicles3D`, at the layer frame's `dayTimeS` (a stand-in clock, `&day=HH:MM` and
-  `window.cityflowsTiled.setDayTime(s)`, until TASK-577). A layer view may tag what it adds to the
-  scene itself (`LayerViewContext.tag`, one line in `view3d.ts`).
+  `GroundVehicles3D`, at the layer frame's `dayTimeS` (TASK-577's day clock), lights after dark
+  at the look's level. A layer view may tag what it adds to the scene itself
+  (`LayerViewContext.tag`, one line in `view3d.ts`).
 
 ## Tests
 

@@ -62,9 +62,10 @@ data where it can be had openly, else synthetic.
   ring), whole below 6 px, and below 6 px no model is drawn: from a region view the approaches,
   departures and parked aircraft read as dots. Aircraft cast sun shadows while the camera is within
   600 m of its target; ground vehicles show while a 10 m vehicle would be 1.5 px long.
-- F10. **The clock** is the layer frame's `dayTimeS`. TASK-577 makes that the whole day; until it
-  is merged the layer keeps a stand-in of its own by the same names: `&day=HH:MM` and
-  `window.cityflowsTiled.setDayTime(s)` set a clock that runs in real time from there.
+- F10. **The clock** is the layer frame's `dayTimeS`, TASK-577's whole-day clock (`&day=HH:MM`,
+  `window.cityflowsTiled.setDayTime(s)`, the Time of day slider; merged before the final checks,
+  which replaced a stand-in of the layer's own). After dark the aircraft's and vehicles' lights
+  follow the look's artificial light (`TiledLook.light.airfieldLights`), as the airfield's do.
 - F11. **Jet bridges stay parked.** The bridges are baked into the static `airport` layer's
   apron with the masts and boards; docking them would mean rebuilding that layer without them and
   drawing them in the page. Left open.
@@ -144,5 +145,5 @@ final, a lift-off and a serviced 737) are in the round's scratch folder, `579/sh
 
 ## Left open
 
-- Jet bridges docking (F11); turns onto final and after take-off (F5); the night's lights
-  (TASK-577); the stand inventory and the deadlock above; a 2D view of the aircraft.
+- Jet bridges docking (F11); turns onto final and after take-off (F5); the stand inventory and
+  the deadlock above; a 2D view of the aircraft.

@@ -34,12 +34,11 @@ import {
  * `Aircraft3D` (the glTF models near, the procedural mesh far, gear, lights, shadows) and
  * `GroundVehicles3D`, at the airfield's elevation (the ground under the first runway's middle).
  *
- * The clock is the layer frame's `dayTimeS`. Until the page's whole-day clock (TASK-577) is in,
- * `&day=HH:MM` and `window.cityflowsTiled.setDayTime(s)` set a clock of the layer's own that runs
- * in real time from there (a stand-in, by the same names).
+ * The clock is the layer frame's `dayTimeS` (TASK-577's day clock: `&day=HH:MM`,
+ * `window.cityflowsTiled.setDayTime(s)`, the Time of day slider); the lights follow the look's
+ * artificial light after dark.
  */
 
-const dayS = 86_400;
 /** Hours read ahead of the clock: the next one, this long before its start. */
 const AHEAD_S = 300;
 const MARKERS = 512;
@@ -120,24 +119,7 @@ async function airportFolder(base: URL): Promise<URL | null> {
   return file.join?.airport ? new URL(file.join.airport.path, base) : null;
 }
 
-const parseClock = (value: string | null) => {
-  const m = value && /^(\d{1,2}):(\d{2})$/.exec(value);
-  return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 : null;
-};
-
-/** The stand-in day clock: set from `&day=` or `setDayTime`, running in real time. */
-const dayParam = parseClock(new URLSearchParams(location.search).get('day'));
-let clock: { fromS: number; atMs: number } | null =
-  dayParam === null ? null : { fromS: dayParam, atMs: NaN };
-
-function dayTime(frame: LayerFrame) {
-  // A clock set between frames starts at the next frame's time (a frame's time can be before it).
-  if (clock && Number.isNaN(clock.atMs)) clock.atMs = frame.nowMs;
-  const t = clock
-    ? clock.fromS + (frame.nowMs - clock.atMs) / 1000
-    : (frame.dayTimeS ?? frame.simTimeS ?? null);
-  return t === null ? null : ((t % dayS) + dayS) % dayS;
-}
+const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
 
 /** What the scripts read of the replay (`window.cityflowsTiled.airport()`). */
 export interface AirportStats {
@@ -181,6 +163,7 @@ function create(ctx: LayerViewContext) {
     error: null,
   };
   let casting = false;
+  let lightOn = 0;
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };
   let folder: URL | null = null;
@@ -222,16 +205,11 @@ function create(ctx: LayerViewContext) {
     return loading;
   }
 
-  // The scripts' handle, by the names TASK-577 gives the page's own clock.
+  // The scripts' handle on the replay's figures.
   const hook = () => {
-    const w = window as unknown as {
-      cityflowsTiled?: Record<string, unknown>;
-    };
-    if (!w.cityflowsTiled || w.cityflowsTiled.airport) return;
-    w.cityflowsTiled.airport = () => ({ ...stats });
-    w.cityflowsTiled.setDayTime ??= (s: number) => {
-      clock = { fromS: s, atMs: NaN };
-    };
+    const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
+    if (w.cityflowsTiled && !w.cityflowsTiled.airport)
+      w.cityflowsTiled.airport = () => ({ ...stats });
   };
 
   return {
@@ -296,6 +274,13 @@ function create(ctx: LayerViewContext) {
     if (frame.distance < SHADOW_M !== casting) {
       casting = !casting;
       aircraft!.setQuality(casting, true);
+    }
+    // After dark the aircraft's and vehicles' lights at the light's level (TASK-577).
+    const night = ctx.look.light?.airfieldLights ?? 0;
+    if (night !== lightOn) {
+      lightOn = night;
+      aircraft!.setLight(night);
+      vehicles!.setLight(night);
     }
     aircraft!.setPixelScale(scale);
     markers.material.uniforms.pixelScale!.value = scale;
