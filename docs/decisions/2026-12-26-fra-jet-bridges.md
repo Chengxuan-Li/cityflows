@@ -95,6 +95,11 @@ back to back, three pairs, median of 150 frames:
 - The replay's own work per frame, bridges included: 0.72 to 0.83 ms, against 0.70 to 0.85 ms
   old.
 - No frame over 50 ms in any run.
+- With a bridge moving (12:50:35, A50 docking), two pairs, old then new:
+  - pier A50 at 7 px/m: 20.0 and 18.8 ms old, 20.2 and 19.1 ms new;
+  - south apron: 19.6 and 19.9 ms old, 21.7 and 20.1 ms new;
+  - the replay's own work: 1.0 to 1.14 ms, against 0.87 to 1.0 ms old;
+  - worst frame 40.8 ms (new), against 34.7 ms (old).
 
 The pictures are in the round's scratch folder, `586/shots`:
 
