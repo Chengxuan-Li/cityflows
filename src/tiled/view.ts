@@ -262,7 +262,21 @@ export function createTiledView(
         lookThere(lookAt ?? { x: 0, y: 0 });
         return null;
       }
-      post({ type: 'init', base, atS });
+      // TASK-584: the core's file read here, from this source, and handed to the worker (which
+      // opened a source of its own before: the release and its join's archives read twice).
+      const t0 = performance.now();
+      void source.bytes('core.bin.gz').then(
+        (gz) => {
+          // (The source's read is the whole response's buffer: moved, not copied.)
+          const whole = gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength;
+          const file = (whole ? gz.buffer : gz.slice().buffer) as ArrayBuffer;
+          worker.postMessage(
+            { type: 'init', core: file, fetchMs: performance.now() - t0, atS } satisfies ToWorker,
+            [file],
+          );
+        },
+        (e: unknown) => (error = `core.bin.gz: ${String(e)}`),
+      );
       return source.json<Manifest>('manifest.json');
     })
     .then((m) => {

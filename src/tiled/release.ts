@@ -6,6 +6,7 @@ import type { PlaceName } from './place-names';
 import { openArchive, type Archive } from './pmtiles';
 import { createFetchQueue, Skipped } from './tiles';
 import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
+import { createFileCache } from './file-cache';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -128,6 +129,9 @@ export interface ReleaseFile {
     /** TASK-578: the trains and trams of the day (layers/trains/files.ts): a folder with
      * `index.bin.gz` and `geo/<c>_<r>.bin.gz`, read by the page as `trains/...`. */
     trains?: { path: string; sha256: string; files: number } | null;
+    /** TASK-579: the airport's day (layers/aircraft): a folder with `manifest.json` and an hour
+     * file each (`<HH>.bin.gz`), read by the page as `airport/...`. */
+    airport?: { path: string; sha256: string; files: number } | null;
   };
 }
 
@@ -181,6 +185,9 @@ export interface TileSource {
     archives: number;
     error: string | null;
     requests: { active: number; waiting: number; bytes: number };
+    /** TASK-584: the files kept beside the tiles (`SIDE_FILES`): read, answered from those kept or
+     * in flight, let go, and the bytes and files kept. */
+    files?: { reads: number; hits: number; dropped: number; bytes: number; files: number };
   };
 }
 
@@ -250,12 +257,31 @@ export async function openSource(base: string): Promise<TileSource> {
       if (e instanceof HttpError && e.status === 404) hostStats.failed--;
       return null;
     });
-  if (!current) return folderSource(base);
+  if (!current) return keepFiles(folderSource(base));
   const url = new URL(current.release, base);
   const release = (await (await fetchOk(url)).json()) as ReleaseFile;
   if (release.kind !== RELEASE_KIND || release.version !== RELEASE_VERSION)
     throw new Error(`${current.release}: not a release this page reads`);
-  return releaseSource(base, release);
+  return keepFiles(releaseSource(base, release));
+}
+
+/** TASK-584: the files beside the tiles that the layers' views read through the source (the 3D
+ * view's `LayerViewContext.files`), kept for the session (file-cache.ts): the trains' index and
+ * geometry tiles and the airport's hour files, which their views let go and ask for again (a
+ * train tile out of reach and back, an hour past and come round). */
+const SIDE_FILES = /^(trains|airport)\//;
+/** The bytes those files may keep: A2's whole day of both is some 6.6 MB (the airport's 24 hours
+ * 3.1 MB, the trains' 501 geometry tiles 3.4 MB). */
+export const SIDE_FILE_BYTES = 8e6;
+
+function keepFiles(source: TileSource): TileSource {
+  const cache = createFileCache((path, priority) => source.bytes(path, priority), SIDE_FILE_BYTES);
+  return {
+    ...source,
+    bytes: (path, priority) =>
+      SIDE_FILES.test(path) ? cache.bytes(path, priority) : source.bytes(path, priority),
+    stats: () => ({ ...source.stats(), files: cache.stats() }),
+  };
 }
 
 /** The page's tile requests in flight at most (a home link's round trips are what it waits on;
@@ -729,12 +755,15 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     async bytes(path, priority = () => 0) {
       if (isTraffic(path))
         return new Uint8Array(await (await fetchOk(trafficUrl(path))).arrayBuffer());
-      const trains = release.join.trains;
-      if (path.startsWith('trains/')) {
-        if (!trains) throw new HttpError(`${path}: the release has no trains`, 404);
-        const url = new URL(`${trains.path}${path.slice('trains/'.length)}`, base);
+      // The trains' and the airport's folders of the join (TASK-578, TASK-579); an hour of the
+      // airport is wanted as the near tiles are, the trains' tiles as the far layers'.
+      const side = /^(trains|airport)\//.exec(path)?.[1] as 'trains' | 'airport' | undefined;
+      if (side) {
+        const folder = release.join[side];
+        if (!folder) throw new HttpError(`${path}: the release has no ${side}`, 404);
+        const url = new URL(`${folder.path}${path.slice(side.length + 1)}`, base);
         return queue.run(
-          () => CLASS_M[4]! + priority(),
+          () => CLASS_M[side === 'trains' ? 4 : 2]! + priority(),
           async () => new Uint8Array(await (await fetchOk(url)).arrayBuffer()),
         );
       }

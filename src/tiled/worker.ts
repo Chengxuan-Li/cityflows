@@ -3,13 +3,12 @@ import { decodeCore, type Core } from './core';
 import { createCoreRunner, type CoreRunner } from './core-run';
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
-import { openSource } from './release';
 
 /**
- * Tiled region, phase B: the traffic's worker. It fetches and decodes the core itself, builds the
- * core runner, warms it up to the opening time and runs it at the page's speed, posting a
+ * Tiled region, phase B: the traffic's worker. It decodes the core (TASK-584: the page reads its
+ * file and hands it over, so the worker opens no tile source of its own), builds the core runner, warms it up to the opening time and runs it at the page's speed, posting a
  * snapshot of the records about ten times a second (its arrays transferred). From the page it
- * takes only where the core is and the opening time (once), play, pause, the speed, a time to
+ * takes only the core's file and the opening time (once), play, pause, the speed, a time to
  * pause at, a restart (a new runner warmed up to the opening time again) and requests for its
  * hash: never a tile, a view or the camera, so the traffic is the
  * same whatever the page loads or shows.
@@ -131,13 +130,11 @@ function tick() {
   send();
 }
 
-async function start(base: string, atS: number) {
+async function start(file: ArrayBuffer, fetchedMs: number, atS: number) {
   const t0 = performance.now();
-  // From a place's folder or a release's traffic (release.ts).
-  const gz = await (await openSource(base)).bytes('core.bin.gz');
-  const fetchedMs = performance.now() - t0;
+  const gz = new Uint8Array(file);
   core = decodeCore(await readTiled(gz));
-  const decodedMs = performance.now() - t0 - fetchedMs;
+  const decodedMs = performance.now() - t0;
   runner = createCoreRunner(core);
   dtS = core.meta.dtS;
   endS = core.meta.endS;
@@ -172,7 +169,7 @@ async function start(base: string, atS: number) {
 scope.onmessage = (event: MessageEvent<ToWorker>) => {
   const message = event.data;
   if (message.type === 'init')
-    start(message.base, message.atS).catch((error: unknown) =>
+    start(message.core, message.fetchMs, message.atS).catch((error: unknown) =>
       post({ type: 'error', message: String(error) }),
     );
   else handle(message);
