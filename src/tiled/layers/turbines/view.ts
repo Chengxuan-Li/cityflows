@@ -8,13 +8,15 @@ import { sitesOf, TURBINES } from './tile';
  * Tiled region, step 3: the `turbines` layer drawn (build.ts makes its tiles): each tile's
  * turbines a `Turbines3D` of its sites, the towers, nacelles and rotors one set of shapes and one
  * material for every tile (`turbineParts`). The rotors turn on the page's clock and face the
- * app's default wind; by day (the tiled view has no night yet) the lights stay off. Drawn as
- * 'other', as the app's.
+ * app's default wind; their lights come on after dark at the airfield lights' level (TASK-577,
+ * scene.ts `applyLight`). Drawn as 'other', as the app's.
  */
 
 interface TurbinesTileState {
   root: Group;
   turbines: Turbines3D;
+  /** The light level set (airfield lights'). */
+  light: number;
 }
 
 export const turbinesView: LayerViewModule = {
@@ -31,13 +33,16 @@ export const turbinesView: LayerViewModule = {
         const turbines = new Turbines3D([], () => 0, parts, sitesOf(site.array, tile.origin));
         const root = turbines.group;
         root.userData.styleRole = 'other';
-        live.add({ root, turbines });
+        live.add({ root, turbines, light: 0 });
         return [root];
       },
       frame(frame) {
         const height = ctx.renderer.domElement.clientHeight;
-        for (const tile of live.shown())
+        const on = ctx.look.light?.airfieldLights ?? 0;
+        for (const tile of live.shown()) {
+          if (tile.light !== on) tile.turbines.setLight((tile.light = on));
           tile.turbines.update(frame.nowMs, ctx.camera, height, true);
+        }
       },
       dispose() {
         for (const tile of live.all()) tile.turbines.dispose();

@@ -144,6 +144,7 @@ function create(ctx: LayerViewContext): LayerView {
     if (m) return m;
     const variant = builtVariant(id as TrainVariantId);
     const material = bodyMaterial(variant, lights);
+    if (lights.value > 0) material.defines = { CABIN_LIGHTS: '' };
     m = {
       formation: formationOf(variant),
       material,
@@ -241,7 +242,20 @@ function create(ctx: LayerViewContext): LayerView {
     trainsStats.frameMs = trainsStats.frameMs * 0.95 + (performance.now() - t0) * 0.05;
   }
 
+  /** Cabins and lamps by the night's rail lights, as the app's scene sets them (scene.ts). */
+  function light() {
+    const level = ctx.look.light?.railLights ?? 0;
+    if (level === lights.value) return;
+    for (const { material } of variants.values())
+      if (level > 0 !== (material.defines?.CABIN_LIGHTS !== undefined)) {
+        material.defines = level > 0 ? { CABIN_LIGHTS: '' } : {};
+        material.needsUpdate = true;
+      }
+    lights.value = level;
+  }
+
   function pose(frame: LayerFrame) {
+    light();
     const time = frame.dayTimeS;
     for (const m of variants.values()) m.body.count = m.gear.count = m.far.count = 0;
     if (!model || time === null || time === undefined) return;
