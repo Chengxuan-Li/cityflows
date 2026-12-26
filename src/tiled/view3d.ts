@@ -984,6 +984,8 @@ export function createView3d(
         setPlumes: look.setPlumes,
         overlay: look.overlay,
         placeNames: () => sourceReady.then((s) => s.placeNames()),
+        files: (path, priority) => sourceReady.then((s) => s.bytes(path, priority)),
+        tag: (o, role) => look.tag(o, role),
       }),
       manifest: null,
       squares: [],

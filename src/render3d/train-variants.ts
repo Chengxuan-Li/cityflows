@@ -5,7 +5,17 @@ import type { RailKind } from '../schema/rail';
 
 /** TASK-332: the train models, one per kind of rolling stock, each chosen per route by
  * `trainVariantFor`. All are drawn by one builder (`train-kit.ts`) from the records below. */
-export type TrainVariantId = 'tram' | 'dlr' | 'tube' | 'nyc' | 'elizabeth' | 'sbahn' | 'intercity';
+export type TrainVariantId =
+  | 'tram'
+  | 'dlr'
+  | 'tube'
+  | 'nyc'
+  | 'elizabeth'
+  | 'sbahn'
+  | 'intercity'
+  | 'ice'
+  | 'doubledeck'
+  | 'stadtbahn';
 
 /** Positions along a car are `[anchor, offsetM]`: x = anchor × drawn length / 2 + offset, so a
  * part keeps its distance from the end it belongs to (-1 the car's rear end, 0 its middle, 1 its
@@ -701,6 +711,194 @@ const nyc: TrainVariant = {
   carTypes: { cab: { ...nycCar, cabs: 'front' }, car: nycCar },
 };
 
+/** TASK-578: an ICE 3-like high-speed EMU for the A2 tiled view's ICE and TGV: eight 25 m cars
+ * as one unit, 2.95 m wide, roof 3.89 m, floor 1.26 m, a long raked nose at each end, bellows
+ * between the cars, pantographs on two middle cars. White, with a red band below the dark
+ * window band. */
+const iceLivery: Livery = {
+  body: 0xf2f2f0,
+  band: 0xd7141f,
+  bandTopM: 0.95,
+  skirt: 0xd9dadb,
+  skirtTopM: 0.72,
+  door: 0xf2f2f0,
+  roof: 0xc9cbcd,
+  front: 0xf2f2f0,
+  windowBand: 0x2a2e33,
+  gangway: 0x2b2c2d,
+};
+const iceCar: CarType = {
+  lengthM: 24.3,
+  cabs: 'none',
+  bogies: [
+    [1, -2.6],
+    [-1, 2.6],
+  ],
+  pantographs: [],
+  roofBoxes: [[0, 0]],
+  doors: [
+    [1, -1.9, 0.9],
+    [-1, 1.9, 0.9],
+  ],
+  windows: true,
+  livery: iceLivery,
+};
+const ice: TrainVariant = {
+  id: 'ice',
+  reference: 'ICE 3-like EMU: eight 24.3 m cars, 2.95 m wide, roof 3.89 m, floor 1.26 m',
+  widthM: 2.95,
+  heightM: 3.89,
+  floorM: 1.26,
+  profile: {
+    bottomM: 0.55,
+    skirtInsetM: 0.1,
+    waistM: 1.3,
+    cantM: 3.25,
+    cantInsetM: 0.2,
+    roofSquareness: 2.6,
+  },
+  nose: {
+    lengthM: 4.2,
+    rakeM: 2.9,
+    rakeFromM: 1.2,
+    cornerM: 1.1,
+    glass: { bottomM: 2.1, topM: 3.15, halfWidthM: 0.95 },
+    lamps: { yM: 1.15, zM: 0.95, radiusM: 0.12 },
+    couplerM: 0.8,
+    display: null,
+  },
+  windows: { sillM: 1.85, headM: 2.85, paneM: 2.0, pillarM: 0.32, endMarginM: 0.9 },
+  doorTopM: 3.15,
+  bogie: { wheelbaseM: 2.5, wheelDiameterM: 0.92, shoes: false },
+  pantograph: { baseWidthM: 1.3 },
+  roofBox: { lengthM: 4.0, widthM: 1.8, heightM: 0.28 },
+  bellows: true,
+  jacobs: false,
+  formation: { unitCars: 0, first: 'cab', middle: ['car', 'powered', 'car'], last: 'cab' },
+  carTypes: {
+    cab: { ...iceCar, cabs: 'front', doors: [[-1, 1.9, 0.9]] },
+    car: iceCar,
+    powered: { ...iceCar, pantographs: [[0, 0]], roofBoxes: [] },
+  },
+};
+
+/** TASK-578: a double-deck regional train for RE and RB (DB Regio's red double-deck sets): 26.8 m
+ * cars, 2.78 m wide, roof 4.63 m, a control car's cab at each end. The kit draws one window band:
+ * tall here, over both decks. */
+const doubledeckLivery: Livery = {
+  body: 0xc8141e,
+  band: 0xd9d9d6,
+  bandTopM: 0.85,
+  skirt: 0x3a3d40,
+  skirtTopM: 0.45,
+  door: 0xc8141e,
+  roof: 0x9a9fa3,
+  front: 0xc8141e,
+  windowBand: 0x23272b,
+  gangway: 0x2a2c2e,
+};
+const doubledeckCoach: CarType = {
+  lengthM: 25.3,
+  closedGangway: true,
+  cabs: 'none',
+  bogies: [
+    [1, -2.7],
+    [-1, 2.7],
+  ],
+  pantographs: [],
+  roofBoxes: [],
+  doors: [
+    [0, -4.9, 1.3],
+    [0, 4.9, 1.3],
+  ],
+  windows: true,
+  livery: doubledeckLivery,
+};
+const doubledeck: TrainVariant = {
+  id: 'doubledeck',
+  reference: 'DB double-deck regional coaches: 26.8 m, 2.78 m wide, roof 4.63 m, floor 0.6 m',
+  widthM: 2.78,
+  heightM: 4.63,
+  floorM: 0.6,
+  profile: {
+    bottomM: 0.32,
+    skirtInsetM: 0.1,
+    waistM: 0.9,
+    cantM: 3.95,
+    cantInsetM: 0.25,
+    roofSquareness: 2.8,
+  },
+  nose: {
+    lengthM: 1.9,
+    rakeM: 1.0,
+    rakeFromM: 2.6,
+    cornerM: 0.55,
+    glass: { bottomM: 2.9, topM: 3.9, halfWidthM: 1.0 },
+    lamps: { yM: 1.2, zM: 0.95, radiusM: 0.12 },
+    couplerM: 0.95,
+    buffers: { halfSpacingM: 0.875, reachM: 0.5 },
+    display: { bottomM: 4.0, topM: 4.25, halfWidthM: 0.7 },
+  },
+  windows: { sillM: 1.0, headM: 3.9, paneM: 1.9, pillarM: 0.36, endMarginM: 1.1 },
+  doorTopM: 2.6,
+  bogie: { wheelbaseM: 2.5, wheelDiameterM: 0.92, shoes: false },
+  pantograph: null,
+  roofBox: { lengthM: 0, widthM: 0, heightM: 0 },
+  bellows: false,
+  jacobs: false,
+  formation: { unitCars: 0, first: 'control', middle: ['coach'], last: 'control' },
+  carTypes: {
+    coach: doubledeckCoach,
+    control: { ...doubledeckCoach, cabs: 'front', doors: [[0, 3.9, 1.3]] },
+  },
+};
+
+/** TASK-578: a high-floor Stadtbahn car for the U-Bahn (Frankfurt's U5-like 25 m cars, coupled in
+ * twos to fours): 2.65 m wide, roof 3.6 m, floor 0.87 m, a cab at each end of every car, a
+ * pantograph. White, with a dark window band and red ends. */
+const stadtbahn: TrainVariant = {
+  ...dlr,
+  id: 'stadtbahn',
+  reference: 'U5-like Stadtbahn car: 24.3 m, 2.65 m wide, roof 3.6 m, floor 0.87 m, cabs both ends',
+  heightM: 3.6,
+  floorM: 0.87,
+  bogie: { wheelbaseM: 1.9, wheelDiameterM: 0.68, shoes: false },
+  pantograph: { baseWidthM: 1.1 },
+  bellows: false,
+  jacobs: false,
+  formation: { unitCars: 1, first: 'car', middle: [], last: 'car' },
+  carTypes: {
+    car: {
+      cabs: 'front',
+      bogies: [
+        [1, -2.4],
+        [-1, 2.4],
+      ],
+      pantographs: [[0, 0]],
+      roofBoxes: [[0, 4.5]],
+      doors: [
+        [0, -7.6, 1.3],
+        [0, -2.6, 1.3],
+        [0, 2.6, 1.3],
+        [0, 7.6, 1.3],
+      ],
+      windows: true,
+      livery: {
+        body: 0xf0f1ef,
+        band: 0xf0f1ef,
+        bandTopM: 1.2,
+        skirt: 0x5b6066,
+        skirtTopM: 0.78,
+        door: 0xd8dbdd,
+        roof: 0x9aa0a5,
+        front: 0xc8202a,
+        windowBand: 0x262b30,
+        gangway: 0x30363a,
+      },
+    },
+  },
+};
+
 /** Every variant, by id. */
 export const trainVariants: Partial<Record<TrainVariantId, TrainVariant>> = {
   tram,
@@ -710,6 +908,9 @@ export const trainVariants: Partial<Record<TrainVariantId, TrainVariant>> = {
   intercity,
   tube,
   nyc,
+  ice,
+  doubledeck,
+  stadtbahn,
 };
 
 /** The variant a route is drawn with, by its kind, the rail kind covering most of its length and
