@@ -390,7 +390,8 @@ function flatBox() {
 
 function makeMaterials() {
   // Drawn over the look's plain (a flat place's ground at -4 cm), seen from far.
-  // TASK-580: the ground's greens (grass, fields, woods) in the season, as the detailed ground's.
+  // TASK-580: the ground's greens (grass, fields) in the season, as the detailed ground's, and its
+  // woods as the far clumps'.
   const ground = seasonalGround(
     new MeshLambertMaterial({
       vertexColors: true,
@@ -398,6 +399,7 @@ function makeMaterials() {
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -4,
     }),
+    true,
   );
   const road = new MeshLambertMaterial({
     color: style.asphalt,
@@ -432,7 +434,7 @@ function makeMaterials() {
         );
       };
       material.customProgramCacheKey = () => 'coarse-picture';
-      return seasonalGround(material);
+      return seasonalGround(material, true);
     },
     road,
     building: new MeshLambertMaterial({ color: new Color().setRGB(...ROOF_SEEN.flat) }),

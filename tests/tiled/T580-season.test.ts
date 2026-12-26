@@ -1,6 +1,7 @@
 import {
   Color,
   InstancedMesh,
+  LinearSRGBColorSpace,
   Matrix4,
   MeshLambertMaterial,
   PerspectiveCamera,
@@ -140,6 +141,21 @@ describe("T580 the tiled view's seasons", () => {
     const snowy = seasonGround(grass, weightsOf('winter'), 1, 1);
     expect(Math.min(snowy.r, snowy.g, snowy.b)).toBeGreaterThan(0.6);
     expect(seasonGround(road, weightsOf('summer'), 1, 0, 1).r).toBeLessThan(road.r);
+    // The coarse levels' woods (a wood's map colour by coarse-ground.ts's forest gain), fitted to
+    // the far clumps in winter: as they are in winter, greener in summer, redder in autumn; their
+    // grass and fields as the detailed ground's.
+    const wood = new Color().setRGB(0.19, 0.319, 0.052, LinearSRGBColorSpace);
+    const coarse = (c: Color, s: Season) => seasonGround(c, weightsOf(s), 1, 0, 0, true);
+    expect(close(coarse(wood, 'winter').toArray(), wood.toArray(), 1e-6)).toBe(true);
+    expect(coarse(wood, 'summer').g / coarse(wood, 'summer').r).toBeGreaterThan(wood.g / wood.r);
+    expect(coarse(wood, 'autumn').r / coarse(wood, 'autumn').g).toBeGreaterThan(
+      (wood.r / wood.g) * 1.2,
+    );
+    // (A meadow's map colour by the grassy gain: more blue than a wood.)
+    const meadow = new Color().setRGB(0.342, 0.489, 0.157, LinearSRGBColorSpace);
+    expect(close(coarse(meadow, 'winter').toArray(), at(meadow, 'winter').toArray(), 1e-9)).toBe(
+      true,
+    );
   });
 
   it("draws a tile's trees and shrubs by season with the same programs in every season", () => {
@@ -240,17 +256,28 @@ describe("T580 the tiled view's seasons", () => {
     at('summer', 0);
     expect(leafed().length).toBeGreaterThan(0);
     expect(bare()).toHaveLength(0);
-    expect(twins().length).toBe(1);
-    expect(twigs()).toHaveLength(0);
+    // The winter twigs and the leafy shrubs beside them stay shown (the instance pools holding
+    // them stay as they are); their shaders fold the twigs away and grow the leaves.
+    expect(twins()).toHaveLength(1);
+    expect(twigs()).toHaveLength(1);
     const summer = programs();
     // Every tree and shrub material is seasonal, and its shader decodes the season (a shadow's
     // material only where its crown shrinks).
     for (const p of summer.filter((q) => !q.depth)) expect(p.season).toBeDefined();
+    // Each directive on a line of its own (code put before the shader's own must end its line).
+    for (const p of summer)
+      for (const text of [p.vertex, p.fragment])
+        expect(text).not.toMatch(/[^\s][ \t]*#(define|ifdef|ifndef|if|else|endif|include)\b/);
     for (const p of summer.filter((q) => !q.depth && q.season!.startsWith('tree-')))
       expect(p.vertex).toContain('cfTone(instanceColor.xyz');
     expect(summer.some((p) => p.season === 'tree-leafy' && p.vertex.includes('cfLeaf);'))).toBe(
       true,
     );
+    expect(summer.find((p) => p.season === 'shrub-twigs')!.vertex).toContain('step(cfLeaf, 0.999)');
+    expect(summer.find((p) => p.season === 'shrub-twin')!.vertex).toContain('cfLeaf);');
+    // The trees stay out of the instance pools, which their shown and hidden meshes would remake.
+    for (const m of all.filter((m) => m.name.startsWith('tree-') || m.name.startsWith('bare-')))
+      expect(m.userData.unpooled).toBe(true);
 
     // Half way to winter: the leaves going over the bare trees.
     at('winter', 10_000, false);
@@ -258,13 +285,11 @@ describe("T580 the tiled view's seasons", () => {
     view.frame!({ nowMs: 0, target, distance: 200, simTimeS: null });
     expect(leafed().length).toBeGreaterThan(0);
     expect(bare().length).toBeGreaterThan(0);
-    expect(twigs().length + twins().length).toBe(2);
     seasons.tick(10_000 + FADE_MS);
     view.frame!({ nowMs: 0, target, distance: 200, simTimeS: null });
     expect(leafed()).toHaveLength(0);
     expect(bare().length).toBeGreaterThan(0);
-    expect(twins()).toHaveLength(0);
-    expect(twigs()).toHaveLength(1);
+    expect(twins().length + twigs().length).toBe(2);
 
     for (const season of ['autumn', 'winter', 'spring'] as const) {
       at(season, 20_000);

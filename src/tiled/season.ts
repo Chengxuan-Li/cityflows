@@ -56,6 +56,8 @@ export const seasonUniforms = {
   /** The weather's hook: snow cover and wetness, 0 to 1 (0 by default). */
   cfSnow: { value: 0 },
   cfWet: { value: 0 },
+  /** The coarse levels' woods by season, over their colour (winter's): `woodRatios` blended. */
+  cfWoods: { value: new Color(1, 1, 1) },
 };
 
 /** A season's crossfade: from the weights it stood at to a season's, eased over `FADE_MS`. */
@@ -131,7 +133,25 @@ export function setUniforms(w: readonly [number, number, number, number]) {
   if (leafed > 1e-6)
     seasonUniforms.cfLeafW.value.set(w[0] / leafed, w[1] / leafed, w[2] / leafed, 0);
   seasonUniforms.cfLeaf.value = 1 - w[3];
+  const woods = seasonUniforms.cfWoods.value.setRGB(0, 0, 0);
+  woodRatios.forEach((r, s) => {
+    woods.r += r.r * w[s]!;
+    woods.g += r.g * w[s]!;
+    woods.b += r.b * w[s]!;
+  });
 }
+
+/** The coarse levels' woods in each season over winter's, linear, by channel: the far clumps'
+ * as the Model style draws them (their tones lit and graded), measured on pictures of the Taunus
+ * woods above Oberursel at 0.3 px a metre (three blocks each, within 2 % of each other). The
+ * coarse woods' colour was fitted to the far clumps in winter (coarse-ground.ts `FOREST_GAIN`,
+ * from the winter build), so they take this ratio. */
+export const woodRatios: readonly Color[] = [
+  new Color(0.91, 1.66, 0.56),
+  new Color(0.69, 1.3, 0.55),
+  new Color(2.02, 1.08, 0.76),
+  new Color(1, 1, 1),
+];
 
 // --- Tones -----------------------------------------------------------------------------------
 
@@ -176,7 +196,8 @@ vec3 cfTone(vec3 packed, vec4 w) {
 float cfHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 `;
 
-const uniformsGlsl = 'uniform vec4 cfSeasonW, cfLeafW;\nuniform float cfLeaf, cfSnow, cfWet;\n';
+const uniformsGlsl =
+  'uniform vec4 cfSeasonW, cfLeafW;\nuniform float cfLeaf, cfSnow, cfWet;\nuniform vec3 cfWoods;\n';
 
 /** The colour of snow on vegetation and the ground (linear). */
 const SNOW = 'vec3(0.80, 0.82, 0.86)';
@@ -244,7 +265,7 @@ export function seasonalTrees<M extends Material>(material: M, kind: TreeKind, d
       kind === 'leafy'
         ? `#ifdef USE_INSTANCING
   {
-    float cfH = cfHash(instanceMatrix[3].xz);
+    float cfH = cfHash((modelMatrix * instanceMatrix[3]).xz);
     float cfF = smoothstep(cfH * 0.6, cfH * 0.6 + 0.4, cfLeaf);
     if (abs(color.r - color.g) + abs(color.g - color.b) < 0.02)
       transformed = mix(vec3(0.0, 0.66, 0.0), transformed, cfF);
@@ -290,18 +311,21 @@ const shrubGlsl = `${table('cfShrubs', SHRUB_N, (s, u) => modelShrub(s, u).colou
 vec3 cfShrub(float u, vec4 w, vec3 winter) {
   int k = int(min(u, 0.999) * ${SHRUB_N}.0);
   return w.x * cfShrubs[k] + w.y * cfShrubs[${SHRUB_N} + k] + w.z * cfShrubs[${2 * SHRUB_N} + k] + w.w * winter;
-}`;
+}
+`;
 
 /** A shrub's kind: a leafy shrub (its baked colour in the build season, the model city's by season
  * otherwise), the leafy shrub that stands in for winter twigs out of winter (growing in and out by
- * the leaves), or the twigs (as baked). */
+ * the leaves), or the twigs (as baked, folded away while no shrub is bare). */
 export type ShrubKind = 'leaves' | 'twin' | 'twigs';
 
 /** A shrub material (or its shadow's depth material) in the season. Shrubs stand from y = 0, so
  * the twin grows from the ground. */
 export function seasonalShrubs<M extends Material>(material: M, kind: ShrubKind, depth = false): M {
   return chain(material, `shrub-${kind}${depth ? '-depth' : ''}`, (shader) => {
-    const u = 'cfHash(instanceMatrix[3].xz * 0.73 + 5.1)';
+    // By where it stands in the world (an instance pool places its instances from a corner).
+    const at = '(modelMatrix * instanceMatrix[3]).xz';
+    const u = `cfHash(${at} * 0.73 + 5.1)`;
     const tone =
       kind === 'leaves'
         ? `cfShrub(${u}, cfSeasonW, instanceColor.xyz)`
@@ -311,10 +335,13 @@ export function seasonalShrubs<M extends Material>(material: M, kind: ShrubKind,
     const grow =
       kind === 'twin'
         ? `#ifdef USE_INSTANCING
-  transformed *= smoothstep(cfHash(instanceMatrix[3].xz) * 0.6, cfHash(instanceMatrix[3].xz) * 0.6 + 0.4, cfLeaf);
+  transformed *= smoothstep(cfHash(${at}) * 0.6, cfHash(${at}) * 0.6 + 0.4, cfLeaf);
 #endif
 `
-        : '';
+        : kind === 'twigs'
+          ? // Folded away while every shrub is in leaf.
+            'transformed *= step(cfLeaf, 0.999);\n'
+          : '';
     shader.vertexShader =
       uniformsGlsl +
       toneGlsl +
@@ -339,7 +366,8 @@ vec3 cfBloom(float u, vec4 w) {
   int k = int(min(u, 0.999) * ${BLOOM_N}.0);
   vec3 c = w.x * cfBlooms[k] + w.y * cfBlooms[${BLOOM_N} + k] + w.z * cfBlooms[${2 * BLOOM_N} + k];
   return c / max(w.x + w.y + w.z, 1e-3);
-}`;
+}
+`;
 
 /** The share of flowers in bloom by the season's weights. */
 export const blooming = (w: readonly number[]) =>
@@ -373,25 +401,40 @@ export function seasonalBlooms<M extends Material>(material: M): M {
 /**
  * GLSL: a colour of the ground by season (linear): its greens (grass, meadows, fields in growth,
  * woods seen from far) remapped, other colours as they are. The tiles' greens are summer's; spring
- * is fresher and yellower, autumn yellows toward olive and straw, winter dulls to a grey brown
- * olive. `up` is how much the face turns up, for the weather's snow.
+ * is fresher and yellower, autumn a little toward olive, winter duller and greyer (a winter lawn
+ * in the Rhine-Main is still green, under bare trees). `up` is how much the face turns up, for the weather's snow.
  */
 export const groundGlsl = `
 vec3 cfSeasonGround(vec3 c, float up) {
   float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float g = smoothstep(0.04, 0.2, (c.g - max(c.r, c.b)) / max(c.g, 1e-4));
   vec3 spring = c * vec3(1.04, 1.08, 0.82);
-  vec3 autumn = mix(c, l * vec3(1.5, 1.05, 0.42), 0.55);
-  vec3 winter = mix(c, l * vec3(1.32, 1.0, 0.66), 0.75) * 0.94;
+  vec3 autumn = mix(c, l * vec3(1.3, 1.08, 0.5), 0.3);
+  vec3 winter = mix(c, l * vec3(1.08, 1.0, 0.74), 0.5) * 0.93;
   vec3 s = cfSeasonW.x * spring + cfSeasonW.y * c + cfSeasonW.z * autumn + cfSeasonW.w * winter;
+  #ifdef CF_SEASON_WOODS
+  // The coarse levels' woods (green with little blue: coarse-ground.ts FOREST_GAIN), fitted in
+  // winter: by the season's ratio over winter's.
+  float wood = (1.0 - smoothstep(0.18, 0.26, c.b / max(c.g, 1e-4))) * step(max(c.r, c.b), c.g);
+  c = mix(mix(c, s, g), c * cfWoods, wood);
+  #else
   c = mix(c, s, g);
+  #endif
   c = mix(c, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up));
   return c * (1.0 - 0.3 * cfWet);
 }
 `;
 
-/** The ground's colour by season (JS twin of `groundGlsl`, for the tests). */
-export function seasonGround(c: Color, w: readonly number[], up = 1, snow = 0, wet = 0): Color {
+/** The ground's colour by season (JS twin of `groundGlsl`, for the tests; `woods` as the coarse
+ * levels' with `CF_SEASON_WOODS`). */
+export function seasonGround(
+  c: Color,
+  w: readonly number[],
+  up = 1,
+  snow = 0,
+  wet = 0,
+  woods = false,
+): Color {
   const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
   const smooth = (a: number, b: number, x: number) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -401,12 +444,23 @@ export function seasonGround(c: Color, w: readonly number[], up = 1, snow = 0, w
   const mix = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i]! - v) * k);
   const v = [c.r, c.g, c.b];
   const spring = [v[0]! * 1.04, v[1]! * 1.08, v[2]! * 0.82];
-  const autumn = mix(v, [l * 1.5, l * 1.05, l * 0.42], 0.55);
-  const winter = mix(v, [l * 1.32, l, l * 0.66], 0.75).map((x) => x * 0.94);
+  const autumn = mix(v, [l * 1.3, l * 1.08, l * 0.5], 0.3);
+  const winter = mix(v, [l * 1.08, l, l * 0.74], 0.5).map((x) => x * 0.93);
   const s = [0, 1, 2].map(
     (i) => w[0]! * spring[i]! + w[1]! * v[i]! + w[2]! * autumn[i]! + w[3]! * winter[i]!,
   );
-  const snowed = mix(mix(v, s, g), [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
+  const wood = woods
+    ? (1 - smooth(0.18, 0.26, c.b / Math.max(c.g, 1e-4))) * (Math.max(c.r, c.b) <= c.g ? 1 : 0)
+    : 0;
+  const ratio = [0, 1, 2].map((i) =>
+    woodRatios.reduce((sum, r, s) => sum + [r.r, r.g, r.b][i]! * w[s]!, 0),
+  );
+  const seasoned = mix(
+    mix(v, s, g),
+    v.map((x, i) => x * ratio[i]!),
+    wood,
+  );
+  const snowed = mix(seasoned, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
   const [r, gr, b] = snowed.map((x) => x * (1 - 0.3 * wet)) as [number, number, number];
   return new Color().setRGB(r, gr, b, LinearSRGBColorSpace);
 }
@@ -414,12 +468,13 @@ export function seasonGround(c: Color, w: readonly number[], up = 1, snow = 0, w
 /**
  * A ground material in the season (and the weather's snow and wet): in Standard its albedo after
  * its texture and colours; in a drawn style the style's own colour (style-looks.ts `fragmentTail`
- * calls `cfSeasonGround` where `CF_SEASON` is defined).
+ * calls `cfSeasonGround` where `CF_SEASON` is defined). With `woods`, the coarse levels' woods by
+ * the season's ratio over winter's (`woodRatios`).
  */
-export function seasonalGround<M extends Material>(material: M): M {
-  return chain(material, 'ground', (shader) => {
+export function seasonalGround<M extends Material>(material: M, woods = false): M {
+  return chain(material, woods ? 'ground-woods' : 'ground', (shader) => {
     shader.fragmentShader =
-      `#define CF_SEASON\n${uniformsGlsl}${groundGlsl}` +
+      `#define CF_SEASON\n${woods ? '#define CF_SEASON_WOODS\n' : ''}${uniformsGlsl}${groundGlsl}` +
       shader.fragmentShader.replace(
         '#include <alphamap_fragment>',
         `#ifndef CF_DRAWN

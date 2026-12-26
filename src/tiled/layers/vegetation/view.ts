@@ -217,16 +217,17 @@ function seasonalTreeMeshes(group: Group, seasonal: boolean) {
         : 'evergreen';
     seasonalTrees(o.material as Material, kind);
     if (kind === 'leafy' && o.customDepthMaterial) seasonalTrees(o.customDepthMaterial, kind, true);
+    // Shown and hidden as the season fades (a tile's own material each, so a pool of its own):
+    // kept out of the instance pools, which a change of members makes again.
+    o.userData.unpooled = true;
   });
 }
 
 /** TASK-580: a leafy shrub beside a tile's winter twigs (`twigs`, the shrubs baked bare), on
- * their instances, which grows in as the leaves come; the twigs show while any shrub is bare. */
-interface TwigTwin {
-  twigs: InstancedMesh;
-  leaves: InstancedMesh;
-}
-function twigTwin(twigs: InstancedMesh, material: Material, depth: Material): TwigTwin {
+ * their instances, which grows in as the leaves come (season.ts `seasonalShrubs`: the twigs fold
+ * away once no shrub is bare). Both stay shown, so the instance pools holding them stay as they
+ * are through a change of season. */
+function twigTwin(twigs: InstancedMesh, material: Material, depth: Material) {
   const leaves = new InstancedMesh(prototype('shrub-cluster'), material, twigs.count);
   leaves.instanceMatrix = twigs.instanceMatrix;
   leaves.instanceColor = twigs.instanceColor;
@@ -236,9 +237,7 @@ function twigTwin(twigs: InstancedMesh, material: Material, depth: Material): Tw
   leaves.receiveShadow = twigs.receiveShadow;
   leaves.customDepthMaterial = depth;
   leaves.name = `${twigs.name}-leaves`;
-  leaves.visible = seasons.leafed;
-  twigs.visible = seasons.bare;
-  return { twigs, leaves };
+  return leaves;
 }
 
 /** A shrub material of each kind (season.ts `seasonalShrubs`), and the leafy twins' shadow's. */
@@ -272,7 +271,6 @@ function vegetationView(ctx: LayerViewContext): LayerView {
   // greenery.ts: one plain material for its shrubs and beds (the styles draw them as `other`),
   // here one for each of the season's kinds (TASK-580).
   const greenery = shrubMaterials();
-  const twins = new Set<TwigTwin>();
   let style = ctx.look.style;
   const terrainAt = (x: number, z: number) => ctx.ground.at(x, z);
   return {
@@ -295,7 +293,6 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       // The model city's shrubs and flower beds.
       const plants = new Group();
       plants.name = 'diorama-greenery';
-      const made2: TwigTwin[] = [];
       for (const name of [...SHRUB_SHAPES.map((s) => `shrub-${s}`), 'beds']) {
         const set = tile.instances[name];
         if (!set || !countOf(set)) continue;
@@ -306,12 +303,7 @@ function vegetationView(ctx: LayerViewContext): LayerView {
         mesh.name = name;
         mesh.castShadow = mesh.receiveShadow = true;
         plants.add(mesh);
-        if (twigs) {
-          const pair = twigTwin(mesh, greenery.twin, greenery.depth);
-          plants.add(pair.leaves);
-          made2.push(pair);
-          twins.add(pair);
-        }
+        if (twigs) plants.add(twigTwin(mesh, greenery.twin, greenery.depth));
       }
       if (plants.children.length) {
         reflect(plants);
@@ -325,7 +317,6 @@ function vegetationView(ctx: LayerViewContext): LayerView {
             allTrees.delete(t);
             disposeTrees(t);
           }
-          for (const pair of made2) twins.delete(pair);
         });
       return roots;
     },
@@ -333,10 +324,6 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       style = ctx.look.style;
       const extras = extrasOf(style);
       const radius = branchRadius(distance);
-      for (const pair of twins) {
-        pair.twigs.visible = seasons.bare;
-        pair.leaves.visible = seasons.leafed;
-      }
       for (const t of live) {
         t.vegetation.update(distance);
         t.vegetation.group.visible = !t.groves || !!extras?.groves;
@@ -354,7 +341,6 @@ function vegetationView(ctx: LayerViewContext): LayerView {
         disposeTrees(t);
       }
       live.clear();
-      twins.clear();
       for (const m of Object.values(greenery)) m.dispose();
     },
   };
@@ -373,8 +359,6 @@ interface Cover {
     bloomRoot: Group;
     blooms?: InstancedMesh;
   };
-  /** The shrubs' winter twigs and the leafy shrubs beside them (TASK-580). */
-  twins: TwigTwin[];
   /** The tile's fields, as context features (world metres). */
   fields: ContextFeature[];
 }
@@ -439,7 +423,7 @@ function coverView(ctx: LayerViewContext): LayerView {
       const roots: Object3D[] = [];
       const min = { x: tile.origin.x, y: tile.origin.z },
         max = { x: tile.origin.x + (tile.tileM ?? 500), y: tile.origin.z + (tile.tileM ?? 500) };
-      const cover: Cover = { min, max, near: [], fields: [], twins: [] };
+      const cover: Cover = { min, max, near: [], fields: [] };
       const masks = tileTufts(tile);
       if (masks) {
         // Tufts are drawn as the lawn they grow from (scene.ts `styleParts`), the wildflowers as
@@ -472,11 +456,7 @@ function coverView(ctx: LayerViewContext): LayerView {
         mesh.name = `bush-${shape}`;
         mesh.castShadow = mesh.receiveShadow = true;
         shrubs.add(mesh);
-        if (twigs) {
-          const pair = twigTwin(mesh, bushes.twin, bushes.depth);
-          shrubs.add(pair.leaves);
-          cover.twins.push(pair);
-        }
+        if (twigs) shrubs.add(twigTwin(mesh, bushes.twin, bushes.depth));
       }
       if (shrubs.children.length) {
         cover.near.push(shrubs);
@@ -512,13 +492,11 @@ function coverView(ctx: LayerViewContext): LayerView {
         const near = shown && boxDistance(centre.x, centre.y, c.min, c.max) < COVER_M;
         // A build's own flowers (none in winter's) only while flowers bloom.
         for (const o of c.near) o.visible = near && (o.name !== 'tile-blooms' || flowers);
-        for (const pair of c.twins) {
-          pair.twigs.visible = seasons.bare;
-          pair.leaves.visible = seasons.leafed;
-        }
         if (c.tufts) {
           c.tufts.root.visible = shown;
-          c.tufts.bloomRoot.visible = shown && flowers;
+          // Shown whatever the season (their shader folds those not in bloom), so their program
+          // is compiled while the view loads rather than when the flowers come.
+          c.tufts.bloomRoot.visible = shown;
         }
       }
       // The tufts round the target, the nearest first, built again once it has moved 200 m.

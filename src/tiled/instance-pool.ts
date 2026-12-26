@@ -22,7 +22,8 @@ import {
  *
  * Not pooled: transparent materials (they sort by object), meshes not frustum culled (their
  * shaders place them), shapes over `MAX_VERTICES` (the pool holds its own copy), materials with
- * an array of materials or objects with their own render hooks.
+ * an array of materials, objects with their own render hooks, and meshes marked
+ * `userData.unpooled` (TASK-580: the trees, a material a tile each, shown and hidden by season).
  */
 
 const MAX_VERTICES = 4096;
@@ -62,6 +63,7 @@ export function poolable(mesh: InstancedMesh) {
   return (
     !Array.isArray(mesh.material) &&
     !m.transparent &&
+    !mesh.userData.unpooled &&
     mesh.frustumCulled &&
     mesh.onBeforeRender === InstancedMesh.prototype.onBeforeRender &&
     !mesh.morphTexture &&
