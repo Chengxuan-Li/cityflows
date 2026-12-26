@@ -146,7 +146,7 @@ describe('T578 network and placement', () => {
 
   test('two trains due at one platform at once stand on the two tracks', () => {
     const stopsOf = (ids: (keyof typeof stops)[]) =>
-      ids.map((id) => ({ ...stops[id], candidates: candidates(stops[id], 'rail') }));
+      ids.map((id, call) => ({ ...stops[id], candidates: candidates(stops[id], 'rail'), call }));
     // Two trips due at Ostend at the same time, both from Westend: the second must wait elsewhere.
     const group = {
       trips: [trip('t1', 3600), trip('t2', 3600)],

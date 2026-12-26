@@ -47,6 +47,8 @@ const NEAR_TRACK_M: Record<RunMode, number> = { rail: 200, subway: 120, tram: 80
 const MAX_CANDIDATES = 40;
 /** Turning back at a call costs as this many metres: only a terminus makes it worth it. */
 const REVERSAL_M = 3000;
+/** How far a train is run to the network's edge, at most (cost, metres). */
+const EDGE_REACH_M = 120_000;
 /** The share of a leg a search allows to run against the track's way (at its cost). */
 const WRONG_WAY_ALLOWANCE = 2;
 
@@ -343,24 +345,27 @@ export function runTimes(
   category: TrainCategory,
   calls: readonly { arrivalS: number; departureS: number }[],
   distances: readonly number[],
+  stand = { first: true, last: true },
 ): number[] {
   const { accel, dwellS } = categoryRuns[category];
   const n = calls.length;
   const arr = calls.map((c) => c.arrivalS),
     dep = calls.map((c) => Math.max(c.departureS, c.arrivalS));
-  arr[0] = dep[0]! - STANDING_S;
-  dep[n - 1] = arr[n - 1]! + STANDING_S;
+  if (stand.first) arr[0] = dep[0]! - STANDING_S;
+  if (stand.last) dep[n - 1] = arr[n - 1]! + STANDING_S;
   /** The least time a leg of `d` metres takes: accelerating and braking at `accel`, at most
    * 80 m/s. */
   const least = (d: number) => {
     const v = Math.min(80, Math.sqrt(accel * d));
     return v / accel + d / v;
   };
-  for (let k = 1; k < n - 1; k++) {
+  for (let k = stand.first ? 1 : 0; k < (stand.last ? n - 1 : n); k++) {
     const want = dwellS - (dep[k]! - arr[k]!);
     if (want <= 0) continue;
-    const spareBefore = Math.max(0, arr[k]! - dep[k - 1]! - least(distances[k - 1] ?? 0));
-    const spareAfter = Math.max(0, arr[k + 1]! - dep[k]! - least(distances[k] ?? 0));
+    const spareBefore =
+      k > 0 ? Math.max(0, arr[k]! - dep[k - 1]! - least(distances[k - 1] ?? 0)) : 0;
+    const spareAfter =
+      k < n - 1 ? Math.max(0, arr[k + 1]! - dep[k]! - least(distances[k] ?? 0)) : 0;
     const early = Math.min(spareBefore, want / 2 + Math.max(0, want / 2 - spareAfter));
     const late = Math.min(spareAfter, want - early);
     arr[k] = arr[k]! - early;
@@ -409,8 +414,98 @@ const priority: Record<TrainCategory, number> = {
 /** A pattern as placed, with the stops (and their candidates) it was placed from. */
 export interface PatternGroup {
   trips: GtfsTrip[];
-  stops: { x: number; y: number; candidates: Candidate[] }[];
+  stops: PatternStop[];
   placed: ReturnType<typeof placePattern>;
+}
+
+/** A stop of a pattern as placed: a call of its trips (`call`, their call's index), or where the
+ * train enters or leaves the network (`edge`) toward the call off the network (`call`, at
+ * `toward`). */
+export interface PatternStop {
+  x: number;
+  y: number;
+  candidates: Candidate[];
+  call: number;
+  edge?: 'in' | 'out';
+  toward?: Vec2;
+}
+
+/** Where a train calling at a stop of these candidates leaves the network toward `toward` (a stop
+ * off it): the open end it reaches cheapest, with its distance to `toward` counted twice; null
+ * where none is within reach. A train coming from there enters by the same end. */
+export function edgeCandidate(
+  net: Network,
+  mode: RunMode,
+  from: readonly Candidate[],
+  toward: Vec2,
+): Candidate | null {
+  if (!from.length || !net.open.size) return null;
+  const ends = [...net.open].sort((a, b) => a - b);
+  const targets = ends.map((e) => ({
+    piece: e >> 1,
+    along: e & 1 ? net.pieces[e >> 1]!.lengthM : 0,
+  }));
+  const sources = from.flatMap((c) => [true, false].map((forward) => ({ ...c, forward })));
+  const found = searchFrom(net, mode, sources, targets, EDGE_REACH_M);
+  let best: Candidate | null = null,
+    bestCost = Infinity;
+  for (const [key, way] of found) {
+    const i = key >> 1;
+    // Arriving at the end running out of the network.
+    if ((key & 1) !== (ends[i]! & 1)) continue;
+    const p = net.pieces[targets[i]!.piece]!;
+    const at = targets[i]!.along ? p.xs.length - 1 : 0;
+    const cost = way.cost + 2 * Math.hypot(p.xs[at]! - toward.x, p.ys[at]! - toward.y);
+    if (cost < bestCost) {
+      bestCost = cost;
+      best = { ...targets[i]!, cost: 0 };
+    }
+  }
+  return best;
+}
+
+/** The times of a placed part's calls as the train runs them (`runTimes` for the calls of the
+ * trip; no standing where it enters or leaves the network): it reaches the edge, or leaves it, at
+ * the pace the timetable's leg to the stop off the network implies. */
+export function partTimes(
+  trip: GtfsTrip,
+  stops: readonly PatternStop[],
+  placed: PlacedPattern,
+): number[] {
+  const calls = placed.calls;
+  const n = calls.length;
+  const into = stops[calls[0]!.stop]!.edge === 'in',
+    out = stops[calls[n - 1]!.stop]!.edge === 'out';
+  const real = calls.slice(into ? 1 : 0, out ? n - 1 : n);
+  const distances = real.slice(1).map((c, k) => c.at - real[k]!.leaveAt);
+  const times = runTimes(
+    trip.category,
+    real.map((c) => trip.calls[stops[c.stop]!.call]!),
+    distances,
+    { first: !into, last: !out },
+  );
+  const { accel } = categoryRuns[trip.category];
+  /** The time to run `d` metres at the leg's pace, from or to a stand. */
+  const leg = (edge: PatternStop, near: PatternStop, d: number, seconds: number) => {
+    const crow = Math.hypot(edge.toward!.x - near.x, edge.toward!.y - near.y);
+    const v = Math.max(8, Math.min(70, (1.3 * crow) / Math.max(60, seconds)));
+    return d / v + v / (2 * accel);
+  };
+  if (into) {
+    const edge = stops[calls[0]!.stop]!,
+      first = stops[real[0]!.stop]!;
+    const seconds = trip.calls[first.call]!.arrivalS - trip.calls[edge.call]!.departureS;
+    const t = times[0]! - leg(edge, first, real[0]!.at - calls[0]!.leaveAt, seconds);
+    times.unshift(t, t);
+  }
+  if (out) {
+    const edge = stops[calls[n - 1]!.stop]!,
+      last = stops[real.at(-1)!.stop]!;
+    const seconds = trip.calls[edge.call]!.arrivalS - trip.calls[last.call]!.departureS;
+    const t = times.at(-1)! + leg(edge, last, calls[n - 1]!.at - real.at(-1)!.leaveAt, seconds);
+    times.push(t, t);
+  }
+  return times;
 }
 
 /**
@@ -425,6 +520,7 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
   const taken = new Map<number, Taken[]>();
   const stands = (
     trip: GtfsTrip,
+    stops: readonly PatternStop[],
     parts: ReturnType<typeof placePattern>['parts'],
   ): {
     call: number;
@@ -437,12 +533,7 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
     const length = trainLengthM(trip.category);
     return parts.flatMap((part, pi) => {
       const p = part.placed;
-      const distances = p.calls.slice(1).map((c, k) => c.at - p.calls[k]!.leaveAt);
-      const times = runTimes(
-        trip.category,
-        p.calls.map((c) => trip.calls[c.stop]!),
-        distances,
-      );
+      const times = partTimes(trip, stops, p);
       return p.calls.map((c, k) => ({
         call: k,
         part: pi,
@@ -481,7 +572,7 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
     moved = 0;
   for (const { gi, trip } of order) {
     const g = groups[gi]!;
-    const list = stands(trip, g.placed.parts);
+    const list = stands(trip, g.stops, g.placed.parts);
     const bad = list.filter(clashOf);
     if (!bad.length) {
       take(list);
@@ -506,7 +597,7 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
       return free.length ? { ...s, candidates: free } : s;
     });
     let again = placePattern(net, trip.mode, trip.category, stops);
-    let list2 = stands(trip, again.parts);
+    let list2 = stands(trip, stops, again.parts);
     let bad2 = list2.filter(clashOf);
     if (bad2.length && (trip.category === 'Tram' || trip.category === 'U')) {
       // A tram or Stadtbahn with no other track there waits behind the one at the stop.
@@ -529,7 +620,7 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
           },
         })),
       };
-      const list3 = stands(trip, queued.parts);
+      const list3 = stands(trip, stops, queued.parts);
       const bad3 = list3.filter(clashOf);
       if (bad3.length < bad2.length) [again, list2, bad2] = [queued, list3, bad3];
     }

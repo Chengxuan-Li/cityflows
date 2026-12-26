@@ -19,15 +19,23 @@ import { origin, stops, TILE, trip, units } from './t578-fixture';
 const net = joinNetwork(units, origin, TILE);
 const candidates = stopMatcher(net, units);
 const stopsOf = (ids: (keyof typeof stops)[]) =>
-  ids.map((id) => ({ ...stops[id], candidates: candidates(stops[id], 'rail') }));
+  ids.map((id, call) => ({ ...stops[id], candidates: candidates(stops[id], 'rail'), call }));
 const eastbound = [trip('e1', 8 * 3600), trip('e2', 8 * 3600 + 900), trip('night', 24.5 * 3600)];
 const westbound = [trip('w1', 8 * 3600 + 300, false)];
 const files = trainsFiles(
   net,
   units,
   [
-    { trips: eastbound, parts: placePattern(net, 'rail', 'S', stopsOf(['w', 'e'])).parts },
-    { trips: westbound, parts: placePattern(net, 'rail', 'S', stopsOf(['e', 'w'])).parts },
+    {
+      trips: eastbound,
+      stops: stopsOf(['w', 'e']),
+      parts: placePattern(net, 'rail', 'S', stopsOf(['w', 'e'])).parts,
+    },
+    {
+      trips: westbound,
+      stops: stopsOf(['e', 'w']),
+      parts: placePattern(net, 'rail', 'S', stopsOf(['e', 'w'])).parts,
+    },
   ],
   (id) => stops[id as keyof typeof stops].name,
   { date: '20270119', source: 'test', origin, tileM: TILE },

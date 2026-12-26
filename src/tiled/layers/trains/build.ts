@@ -11,7 +11,7 @@ import {
 } from './files';
 import type { TrainsModel } from './model';
 import type { Network, UnitRail } from './network';
-import { runTimes, type PlacedPattern } from './place';
+import { partTimes, type PatternStop, type PlacedPattern } from './place';
 
 /**
  * TASK-578: the trains' files' content (files.ts) from the placed patterns: the network's pieces
@@ -56,7 +56,11 @@ export function thin(xs: number[], ys: number[], zs: number[], tolerance: number
 export function trainsFiles(
   net: Network,
   units: readonly UnitRail[],
-  groups: readonly { trips: GtfsTrip[]; parts: { first: number; placed: PlacedPattern }[] }[],
+  groups: readonly {
+    trips: GtfsTrip[];
+    stops: readonly PatternStop[];
+    parts: { first: number; placed: PlacedPattern }[];
+  }[],
   stopName: (id: string) => string,
   meta: Pick<TrainsIndexMeta, 'date' | 'source' | 'origin' | 'tileM'>,
 ): { index: TrainsIndexInput; tiles: GeoTileInput[]; boards: number } {
@@ -185,11 +189,12 @@ export function trainsFiles(
           at: c.at,
           leaveRun: c.leaveRun,
           leaveAt: c.leaveAt,
-          place: placeOf(stopName(p.trips[0]!.calls[c.stop]!.stop)),
+          // Where it enters or leaves the network: the stop off it that it runs from or to.
+          place: placeOf(stopName(p.trips[0]!.calls[p.stops[c.stop]!.call]!.stop)),
         })),
       });
       placed.calls.forEach((c, k) => {
-        if (k === placed.calls.length - 1) return;
+        if (k === placed.calls.length - 1 || p.stops[c.stop]!.edge) return;
         const seen = new Set<string>();
         const add = (b: { key: string; calls: [number, number][] }) => {
           if (seen.has(b.key)) return;
@@ -207,17 +212,14 @@ export function trainsFiles(
             if (Math.hypot(at.xs[m]! - b.x, at.ys[m]! - b.y) < 250) add(b);
           }
       });
-      const distances = placed.calls.slice(1).map((c, k) => c.at - placed.calls[k]!.leaveAt);
-      for (const trip of p.trips) {
-        const calls = placed.calls.map((c) => trip.calls[c.stop]!);
+      for (const trip of p.trips)
         input.trips.push({
           pattern,
           category: trainCategories.indexOf(trip.category),
           line: lineOf(trip.line),
           dest: placeOf(stopName(trip.calls.at(-1)!.stop)),
-          times: runTimes(trip.category, calls, distances),
+          times: partTimes(trip, p.stops, placed),
         });
-      }
     }
   }
   for (const b of boardsByPlatform.values())

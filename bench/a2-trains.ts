@@ -18,11 +18,13 @@ import { joinNetwork, type Network, type UnitRail } from '../src/tiled/layers/tr
 import { standingClashes, trainsFiles } from '../src/tiled/layers/trains/build';
 import { TrainsModel } from '../src/tiled/layers/trains/model';
 import {
+  edgeCandidate,
   placePattern,
   resolveClashes,
   stopMatcher,
   type Candidate,
   type PatternGroup,
+  type PatternStop,
 } from '../src/tiled/layers/trains/place';
 import { a2Frame } from './shard-grid';
 import {
@@ -212,7 +214,7 @@ function place() {
   // Patterns: trips of a category and mode calling at the same stops.
   const patterns = new Map<
     string,
-    { trips: GtfsTrip[]; placed?: ReturnType<typeof placePattern> }
+    { trips: GtfsTrip[]; placed?: ReturnType<typeof placePattern>; stops?: PatternStop[] }
   >();
   for (const t of day.trips) {
     const key = `${t.category}|${t.mode}|${t.calls.map((c) => c.stop).join(',')}`;
@@ -223,13 +225,32 @@ function place() {
   let n = 0;
   const t1 = performance.now();
   const placedGroups: PatternGroup[] = [];
+  const edges = new Map<string, Candidate | null>();
   for (const [key, p] of patterns) {
     const trip = p.trips[0]!;
-    const stopsOf = trip.calls.map((c) => ({
-      ...local.get(c.stop)!,
-      candidates: candidatesOf(c.stop, trip.mode),
-    }));
+    // The calls, and where the train enters or leaves the network toward a call off it.
+    const stopsOf: PatternStop[] = [];
+    const off = (i: number) =>
+      i >= 0 && i < trip.calls.length && !candidatesOf(trip.calls[i]!.stop, trip.mode).length;
+    trip.calls.forEach((c, i) => {
+      const candidates = candidatesOf(c.stop, trip.mode);
+      const edge = (call: number, kind: 'in' | 'out') => {
+        const toward = local.get(trip.calls[call]!.stop)!;
+        const key = `${trip.mode}|${c.stop}|${trip.calls[call]!.stop}`;
+        let e = edges.get(key);
+        if (e === undefined)
+          edges.set(key, (e = edgeCandidate(net, trip.mode, candidates, toward)));
+        if (!e) return;
+        const p = net.pieces[e.piece]!;
+        const at = e.along ? p.xs.length - 1 : 0;
+        stopsOf.push({ x: p.xs[at]!, y: p.ys[at]!, candidates: [e], call, edge: kind, toward });
+      };
+      if (candidates.length && off(i - 1)) edge(i - 1, 'in');
+      stopsOf.push({ ...local.get(c.stop)!, candidates, call: i });
+      if (candidates.length && off(i + 1)) edge(i + 1, 'out');
+    });
     p.placed = placePattern(net, trip.mode, trip.category, stopsOf);
+    p.stops = stopsOf;
     placedGroups.push({ trips: p.trips, stops: stopsOf, placed: p.placed });
     if (++n % 400 === 0)
       console.info(
@@ -288,7 +309,10 @@ function place() {
       callsPlaced: 0,
       inNetworkCalls: 0,
     });
-    const placedCalls = p.placed!.parts.reduce((s2, part) => s2 + part.placed.calls.length, 0);
+    const placedCalls = p.placed!.parts.reduce(
+      (s2, part) => s2 + part.placed.calls.filter((c) => !p.stops![c.stop]!.edge).length,
+      0,
+    );
     const inside = trip.calls.filter((c) => onNetwork(c.stop)).length;
     row.trips += p.trips.length;
     row.placed += placedCalls ? p.trips.length : 0;
@@ -297,7 +321,7 @@ function place() {
     row.inNetworkCalls += inside * p.trips.length;
     row.callsPlaced += placedCalls * p.trips.length;
     for (const f of p.placed!.failures) {
-      const st = stops.get(trip.calls[f.stop]!.stop)!;
+      const st = stops.get(trip.calls[p.stops![f.stop]!.call]!.stop)!;
       if (!onNetwork(st.id)) continue;
       if (f.reason === 'no candidates')
         report.unmatched.set(
@@ -332,7 +356,7 @@ function place() {
   const files_ = trainsFiles(
     net,
     units,
-    resolved.groups.map((g) => ({ trips: g.trips, parts: g.placed.parts })),
+    resolved.groups.map((g) => ({ trips: g.trips, stops: g.stops, parts: g.placed.parts })),
     (id) => stops.get(id)!.name,
     {
       date: day.date,
