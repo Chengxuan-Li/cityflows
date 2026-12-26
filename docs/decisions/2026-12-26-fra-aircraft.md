@@ -117,6 +117,79 @@ The offline run: compile 3 minutes (3.8 GB), the flight operations' stand routes
 minutes (`standTurnCost` for 440 stands, 18 types and 9 end pairs, mostly airside route search
 and garbage collection), the day 25 minutes at 0.1 s steps.
 
+## Follow-up: why so few stands, and what was fixed (2026-12-26)
+
+The lead asked why only about 84 of the 440 mapped stands had a route for an A320, and to fix it
+where the fault is generic. Each stand's reason (`standTurnCost` failing, A20N, 25C both ways, the
+airside alone): the stand's code too small for code C (201), no way out of the lead-in (53), no
+departure plan (25), the parked body across a taxiway (27), no landing reaching it (4). The codes
+are the import's inference (`src/network/airside-codes.ts`), and two of its rules read Frankfurt's
+apron wrong:
+
+- **A MARS stand's positions** (one widebody or two smaller aircraft on overlapping lines, D5 and
+  D5A 16 m apart, refs `C16` and `C 16a`, two lines both `B22`) held each other to code B: only
+  positions too close for two code A aircraft were alternatives. Now positions whose refs share a
+  base (spaces, case and a trailing letter suffix off) are alternatives too where two code C
+  aircraft could not stand together. The runtime's pair safety keeps the aircraft apart as before.
+- **A taxiway's colour-coded alternative centre lines** (`N`, `N BLUE`, `N ORANGE`, 30 m apart)
+  held each other to code A by the parallel-taxiway separation, and with them the lead-ins' roots
+  had no way out. Refs of one first word that differ only by words without a digit are alternative
+  lines and do not limit each other (`Link 5` and `Link 6` still do).
+- **Nose-in stands at the terminal** read as code B or none: the whole aircraft had to keep the
+  stand clearance from the building its nose stands under. Annex 14 3.13.7 lets the nose come
+  closer at a nose-in stand; the nose's first 12 m (its centre line) need only stay out of the
+  building.
+
+The A2 units were imported before these rules; the day bench derives their codes again
+(`--rederive-codes`, the editor's `derivedAirsideCodes`; generated stands keep theirs). With the
+three rules an A320 has a route at 149 stands (84 before; contact 42, 24 before), a 777 at 29 (20),
+an A380 at 7 (4). The rest fail on the import's lead-in and taxilane geometry (lead-ins chained to
+lead-ins with no taxi edge at their root, parked bodies across taxilanes), which is the data's.
+
+The flight operations also spread arrivals over the arrival ends in use (`arrivalFor`): the
+cheapest by taxi distance plus a runway slot per arrival cleared to that end, as departures already
+were. With one arrival end in use (London City, Zurich, Boston, Heathrow) nothing changes; at
+Frankfurt 25C had taken 70 % of the arrivals.
+
+Whole days with the three rules and the arrival spread (the airside alone, which gives the same
+aircraft as with the ground vehicles to the second):
+
+| A day of | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| 800 | 790 of 800, mean delay 561 s | stalled from 07:30 | |
+| 850 | stalled from 15:00 | 710 by 20:00 | |
+| 900 | stalled from 13:00 | 886 by 23:00 | 882 of 900, 708 s |
+| 1,000 | stalled from 07:30 | 826 by 20:00 | 805 by 20:00, 14 aircraft still |
+| 900 without the spread | 670 by 19:00, 1,195 s | 720 by 20:00, 1,318 s | 807 by 22:00, 1,040 s |
+
+So the stands are no longer what holds the day: arrivals queue past about 60 movements an hour,
+and a deadlock the ring breaker misses stalls some days at every volume from 800. It is the one of
+the first day: a taxiing aircraft waits for one parked in its way (`predM` Infinity) whose admitted
+movement (a push or a tow) waits for it in turn; `breakRing` never lets one started give way to one
+not started, and the parked-in-the-way wait cannot be dropped. Letting the started one give way
+there (it cannot pass before the other leaves) changed nothing on the stalled days: it stands
+inside the other's push sweep, so it cannot wait short of it (`yieldWaits` gives none), and the
+change was taken back. Untangling it needs the stopped aircraft to back off or a tug, a change to
+the airside model's admission rules beyond this task. The day stays at 800 movements; the seed-1
+day completes, with more stands in use (below).
+
+The replayed day now (`--rederive-codes`, 800, seed 1, with the ground vehicles): 788 of 800
+completed, mean delay 637 s (805 before), none diverted (2 before), no gridlock; 104 stands used in
+the day (84 before), 36 of them contact gates (26), 21 at Terminal 1's A, B and C gates (11), at
+most 18 contact gates occupied at once (15). 3.1 MB of files.
+
+**Jet bridges** still do not dock: they are part of the static `airport` layer's apron (Apron3D's
+instanced boxes, cut by tile with the masts and boards). Docking needs (1) the airport layer built
+without the bridges (`src/tiled/layers/transit/prepare.ts` and `build.ts`), (2) that layer rebuilt
+for unit z11-1072-694 and its pack repacked into the release, and (3) the replay to carry the bridge
+layout (`apronLayout`'s bridges) and each bridge's docking times (`JetBridgeStates` run offline on
+the recorded poses) and draw them as Apron3D does. Left for a task that may rebuild the layer.
+
+City mode: London City and Boston (pinned airside) archives unchanged; Zurich rebuilt (13 E and T
+gates and their lead-ins larger, by the nose rule), Heathrow rebuilt (MARS stands such as 544 and
+544R and nose-in gates larger); nothing else in them moved. The large-airports pins follow. Zurich's
+and London City's flight days and the vacating test pass as before.
+
 ## Results (2026-12-26)
 
 The day (800, seed 1): 514 aircraft tracks with 241,930 keyframes, 1,214 vehicle and cart

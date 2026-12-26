@@ -145,6 +145,8 @@ interface Turn {
   stand: number;
   pad: number;
   arrivalStand: string | null;
+  /** TASK-579: the runway end it was cleared to land on, until it lands. */
+  arrivalEnd?: string;
   arrivedS?: number;
   offBlockS?: number;
   returned?: boolean;
@@ -309,6 +311,30 @@ export function createFlightOperations(
       }
     }
     return best.departure;
+  }
+  /** TASK-579: the arrival end for this stand and type, as `departureFor` the departure end: the
+   * cheapest by taxi distance plus a runway slot for each arrival already cleared to that end and
+   * not yet down. With one arrival end in use (most airports' configurations) it is that end; with
+   * several (Frankfurt's 25R, 25C and 25L) the arrivals no longer all take the end nearest their
+   * stands while another stands idle. */
+  function arrivalFor(stand: number, typeId: string, use: RunwayConfiguration) {
+    const pairs = pairsFor(stand, typeId, use);
+    const first = pairs[0];
+    if (!first || use.arrivalEnds.length < 2) return first?.arrival;
+    const load = new Map<string, number>();
+    for (const turn of active)
+      if (turn.phase === 'arriving' && turn.arrivalEnd)
+        load.set(turn.arrivalEnd, (load.get(turn.arrivalEnd) ?? 0) + 1);
+    let best = first;
+    let bestCost = Infinity;
+    for (const pair of pairs) {
+      const cost = pair.cost + runwayQueueCostM * (load.get(pair.arrival) ?? 0);
+      if (cost < bestCost) {
+        best = pair;
+        bestCost = cost;
+      }
+    }
+    return best.arrival;
   }
   const headingOf = (designator: string | undefined) =>
     ends.find((end) => end.designator === designator)?.headingRad ?? 0;
@@ -526,7 +552,7 @@ export function createFlightOperations(
           if (!standAvailable(turn, idx)) continue;
           const stand = graph.stands[idx]!.id;
           // No approaches while the runways are closed.
-          const runwayEnd = configuration && endsFor(idx, flight.typeId, configuration)?.arrival;
+          const runwayEnd = configuration && arrivalFor(idx, flight.typeId, configuration);
           if (!carryIn && !runwayEnd) continue;
           const result = carryIn
             ? fleet.spawnParked({ typeId: flight.typeId, stand }, flight.arrivalS)
@@ -540,6 +566,7 @@ export function createFlightOperations(
           if (!result.ok) continue;
           turn.id = result.id;
           turn.stand = idx;
+          if (!carryIn) turn.arrivalEnd = runwayEnd!;
           if (
             overnight &&
             (graph.stands[idx]!.kind === 'remote' || maintenanceStands(turn).includes(idx))
@@ -678,6 +705,7 @@ export function createFlightOperations(
         announceTowAway(turn, event.timeS);
       } else if (event.kind === 'landed') {
         turn.arrivedS = event.timeS;
+        turn.arrivalEnd = undefined;
         countMovement(event.timeS, flight.arrivalS);
       } else if (event.kind === 'off-block') {
         turn.offBlockS = event.timeS;

@@ -173,19 +173,45 @@ export function airsideObstacles(buildings: Vec2[][]) {
 }
 export type AirsideObstacles = ReturnType<typeof airsideObstacles>;
 
-/** Stands so close that even code A aircraft could not stand on both are alternatives (a
- * multiple-aircraft ramp's positions, TASK-302): neither limits the other's code, and aircraft
- * keep apart by their parked bodies and push sweeps (architecture section 8). */
-const alternatives = (a: { pos: Vec2; heading: number }, b: { pos: Vec2; heading: number }) =>
-  shapeGap(standShape(a.pos, a.heading, 'A'), standShape(b.pos, b.heading, 'A')) <
-  rules.standClearanceM.A;
+/** A stand's ref without spaces, case and a trailing letter suffix: a MARS stand's positions
+ * share it (Frankfurt's `D5` and `D5A`, `C16` and `C 16a`, two lines both `B22`). */
+const standBase = (ref?: string) =>
+  ref
+    ?.replace(/\s+/g, '')
+    .toUpperCase()
+    .replace(/(\d)[A-Z]{1,2}$/, '$1');
+
+/** Stands so close that two code A aircraft could not stand on them together are alternatives
+ * (TASK-302: the positions of a multiple-aircraft ramp, Zurich's E32 and E34), and so are the
+ * positions of one MARS stand (TASK-579: refs of one base, `standBase`) too close for two code C
+ * aircraft (Frankfurt's D5 and D5A, 16 m apart, had held each other to code B: one widebody or
+ * two smaller aircraft). Neither limits the other's code, and aircraft keep apart by their parked
+ * bodies and push sweeps (architecture section 8). */
+const alternatives = (
+  a: { pos: Vec2; heading: number; ref?: string },
+  b: { pos: Vec2; heading: number; ref?: string },
+) => {
+  const close = (code: AircraftCode) =>
+    shapeGap(standShape(a.pos, a.heading, code), standShape(b.pos, b.heading, code)) <
+    rules.standClearanceM[code];
+  const base = standBase(a.ref);
+  return (
+    close('A') || (base !== undefined && base !== '' && base === standBase(b.ref) && close('C'))
+  );
+};
+
+/** TASK-579: at a nose-in stand the clearance between the aircraft's nose and the terminal or a
+ * fixed passenger bridge may be reduced (Annex 14 Vol. I, 3.13.7): the fuselage's first metres
+ * need only stay out of the buildings. Frankfurt's Terminal 1 gates, their noses under the
+ * bridges, had read as code B or none. */
+export const NOSE_IN_M = 12;
 
 /** A stand's code: the largest whose aircraft (`standShape`) keeps the stand clearance from the
  * same code's aircraft on every other stand but its alternatives and from every building but one
- * it stands in. */
+ * it stands in (the nose's first `NOSE_IN_M` metres only out of it). */
 export function standCode(
-  stand: { pos: Vec2; heading: number },
-  stands: readonly { pos: Vec2; heading: number }[],
+  stand: { pos: Vec2; heading: number; ref?: string },
+  stands: readonly { pos: Vec2; heading: number; ref?: string }[],
   obstacles: AirsideObstacles,
 ): AircraftCode | null {
   const { buildings, buildingIndex } = obstacles;
@@ -195,10 +221,23 @@ export function standCode(
     const clearance = rules.standClearanceM[code];
     const reachM = codeSpanM[code] + clearance;
     const { x, y } = stand.pos;
+    const [fuselage, ...rest] = shape;
+    const back = (m: number) => ({
+      x: x - Math.cos(stand.heading) * m,
+      y: y - Math.sin(stand.heading) * m,
+    });
+    // The nose tapers: its centre line stays out of the buildings.
+    const nose = { a: fuselage!.a, b: back(NOSE_IN_M), r: 0 };
+    const body = [{ ...fuselage!, a: back(NOSE_IN_M) }, ...rest];
     if (
       buildingIndex
         .search(x - reachM, y - reachM, x + reachM, y + reachM)
-        .some((i) => buildings[i] && !skip.has(i) && ringGap(shape, buildings[i]!) < clearance)
+        .some(
+          (i) =>
+            buildings[i] &&
+            !skip.has(i) &&
+            (ringGap(body, buildings[i]!) < clearance || ringGap([nose], buildings[i]!) <= 0),
+        )
     )
       return false;
     return stands.every(
@@ -223,7 +262,22 @@ export interface CodeEdge {
   mappedWidthM?: number;
   /** A runway edge's runway (any value identifying it). */
   runway?: unknown;
+  /** The mapped name (`ref`): alternative centre lines of one taxiway share its first word. */
+  ref?: string;
 }
+
+/** TASK-579: alternative centre lines of one taxiway, as Frankfurt's apron taxiway N and its
+ * colour-coded lines `N BLUE` and `N ORANGE` 30 m beside it (for aircraft of different sizes, one
+ * in use at a place at a time): refs of the same first word that differ only by words without a
+ * digit (`Link 5` and `Link 6` are two taxiways). They do not limit each other's code; aircraft on
+ * them keep apart by their swept bodies (architecture section 8). */
+export const alternativeLines = (a: { ref?: string }, b: { ref?: string }) => {
+  const words = (ref?: string) => ref?.trim().toUpperCase().split(/\s+/) ?? [];
+  const [fa, ...ra] = words(a.ref);
+  const [fb, ...rb] = words(b.ref);
+  if (!fa || fa !== fb || ra.join(' ') === rb.join(' ')) return false;
+  return [...ra, ...rb].every((w) => !/\d/.test(w));
+};
 /** How far from a changed line a taxi edge's code can change: the widest separation plus the
  * graph detour that marks a junction. */
 export const taxiReachM = airsideRules.taxiwaySeparationM.F + airsideRules.parallelJoinM;
@@ -355,6 +409,7 @@ export function taxiEdgeCodes<E extends CodeEdge>(
       for (const i of lineIndex.search(p.x - reach, p.y - reach, p.x + reach, p.y + reach)) {
         const segment = lineSegments[i];
         if (!segment || segment.edge === edge || segment.edge.layer !== edge.layer) continue;
+        if (alternativeLines(edge, segment.edge)) continue;
         // TASK-302: an exit or entry runs close to the runway it meets; the runway separation is
         // for parallel taxiways (Annex 14 Table 3-1), not for the taxiways joining it.
         if (segment.edge.kind === 'runway') {

@@ -90,7 +90,9 @@ test.for([
   // TASK-509: rebuilt; five waterway lines keep their `boat` tag (navigation clearance), nothing else.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['zurich-airport', 'd9356396868f961c7e8ebd80bf0b5e8ad89adb8d00dc27055ac42d9f4962d86e'],
+  // TASK-579: rebuilt; the noses of nose-in stands may come near the terminal: 13 E and T gates
+  // and their lead-ins larger, nothing else.
+  ['zurich-airport', '5fa98557d1971d7ec6845ec013fa5a0f8a9c208c3002d7fff402a05af4437844'],
   // Merge with main 4fa981f3, York 45 (bands squared to their lanes) and the rebuilt archives (strip ends at moved bands).
   // TASK-447 merged on main 76de5daa (TASK-488 water): rebuilt with the parking rules (4, H, G, F) on top.
   // TASK-497: rebuilt; roads gain `sideRoomM`, the room beside them free of buildings; nothing else moves.
@@ -109,7 +111,10 @@ test.for([
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['heathrow', 'e9f54008e29475cdde4cc1a5a089add6bbebcec13bdbf47eff8d9b5b9c5defe7'],
+  // TASK-579: rebuilt; a MARS stand's positions (refs of one base, as 544 and 544R) no longer limit
+  // each other's code, and nose-in stands' noses may come near the terminal: stands and their
+  // lead-ins larger, nothing else.
+  ['heathrow', 'e9e1726ac8cd38555cccbd7867effc59e2eab9eccfeb70ec2ec2c18b2c822c4f'],
   // Map objects (query 17): the four airports rebuilt; context only (tanks, silos, towers' plain
   // walls, a lock gate, a substation yard); city, places and ids unchanged.
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {

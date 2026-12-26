@@ -37,14 +37,15 @@ test('Zurich: three runways crossing once, the helicopter runway, Dock E, stands
   const edges = Object.values(airport.edges);
   expect(count(edges, (e) => e.kind)).toEqual({ runway: 69, taxiway: 1180, lead_in: 301 });
   const stands = Object.values(airport.stands);
+  // TASK-579: the noses of nose-in gates may come near the terminal (13 E and T gates larger).
   expect(count(stands, (s) => String(s.maxCode))).toEqual({
-    A: 55,
-    B: 109,
-    C: 70,
-    D: 8,
+    A: 54,
+    B: 102,
+    C: 81,
+    D: 9,
     E: 2,
     F: 4,
-    null: 6,
+    null: 2,
   });
   expect(count(stands, (s) => s.kind)).toEqual({ remote: 178, maintenance: 42, contact: 34 });
   // Dock E stands apart from the docks A and B and the terminal; the business aviation centre too.
