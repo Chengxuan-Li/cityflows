@@ -212,13 +212,16 @@ export const regionalAirportSchedule = {
  * banks from the first arrivals at five to the evening wave, a Lufthansa-hub mix (the A320 family,
  * 737s, CityLine's Embraers and CRJs, the long-haul A350s, 787s, 747-8s, A330s, 777s, A380s, the
  * freighters' 777s and 747s on remote stands: the mapped airport has no cargo stands) and a few
- * business jets. The day is 800 movements, not Frankfurt's 1,300: what the airside model
- * completes on the mapped airport without a deadlock (TASK-579: 790 of 800 with seed 1 once the
- * stand codes read the apron right; at 850 to 1,000 a taxiing aircraft held behind one parked in
- * its way, which waits for it in turn, stalls some days, and arrivals queue past about 60
- * movements an hour; docs/decisions/2026-12-26-fra-aircraft.md). */
+ * business jets. TASK-585: the A380 at weight 1 (some five A380 rotations a day: Lufthansa flies
+ * its A380s from Munich), and the day 850 movements, not Frankfurt's 1,300: the most the airside
+ * model completed on the mapped airport on whole days of seeds 1 to 3 with no stall, no diversion
+ * and a mean delay under 12 minutes, once TASK-585 removed the parked-in-the-way deadlock. Two-way
+ * traffic over 25L's crossings and the south apron's taxilanes still locks up on some days
+ * (aircraft each ordered to wait for another that cannot pass it): from 900 on one seed of three
+ * or two, and at 800 on seed 2; 1,000 completes on seed 1 only.
+ * docs/decisions/2026-12-26-fra-capacity.md. */
 export const frankfurtSchedule = {
-  dailyMovements: 800,
+  dailyMovements: 850,
   hourlyProfile: [0, 0, 0, 0, 0, 5, 9, 10, 9, 8, 8, 8, 9, 9, 8, 8, 9, 10, 9, 8, 8, 7, 5, 0],
   curfew: { startS: 23 * hourS, endS: 5 * hourS },
   typeMix: [
@@ -236,7 +239,7 @@ export const frankfurtSchedule = {
     { typeId: 'A333', weight: 3 },
     { typeId: 'B748', weight: 3 },
     { typeId: 'B77W', weight: 4 },
-    { typeId: 'A388', weight: 1.5 },
+    { typeId: 'A388', weight: 1 },
     { typeId: 'B77W', weight: 1.5, standKind: 'remote' },
     { typeId: 'B748', weight: 1, standKind: 'remote' },
     { typeId: 'C25C', weight: 0.6 },
