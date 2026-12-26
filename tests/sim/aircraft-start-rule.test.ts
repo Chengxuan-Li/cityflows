@@ -109,7 +109,11 @@ test('arrivals are spaced on final, several at once, and land without going arou
 
 test('a medium arrival behind a heavy keeps the wake spacing', () => {
   const { fleet, stands } = fleetOf();
-  const heavy = fleet.requestArrival({ typeId: 'B77W', runwayEnd: '27', stand: stands.E1 });
+  // TASK-585: the heavy parks at L2, off the medium's way. Parked at E1 it stood across the
+  // medium's way to C1 (its tail over the taxiway), and the medium, landed behind it, waited at
+  // E1 for good; it now waits in the air queue instead (an arrival does not appear while one
+  // ahead is to park across its way), so the pair would not land 5 NM apart.
+  const heavy = fleet.requestArrival({ typeId: 'B77W', runwayEnd: '27', stand: stands.L2 });
   const medium = fleet.requestArrival({ typeId: 'A20N', runwayEnd: '27', stand: stands.C1 });
   if (!heavy.ok || !medium.ok) throw new Error('requests');
   const poses = run(fleet, 600);
