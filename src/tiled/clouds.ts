@@ -427,11 +427,11 @@ ${cloudBodyGlsl}
 float cumulusTop(float c, float s) { return clamp(pow(c, 0.7) * (0.25 + 1.1 * s), 0.0, 1.0); }
 // soft, 0 to 1: far off, where the steps are long, the base and the top soften so they do not band.
 float cumulusAt(float c, float h, float s, float bump, float soft) {
-  float top = cumulusTop(c, s) * (1.0 + 0.35 * bump * smoothstep(0.1, 0.6, h));
+  float top = cumulusTop(c, s) * (1.0 + 0.5 * bump * smoothstep(0.1, 0.6, h));
   // The shape noise's cells split a deep stretch of the field into a cluster of clouds of all sizes.
-  float edge = c * (0.3 + 1.4 * s) - 0.25 + 0.12 * bump;
+  float edge = c * (0.3 + 1.4 * s) - 0.25 + 0.2 * bump;
   return smoothstep(0.0, 0.07 + 0.15 * soft, h) * smoothstep(0.0, 0.1 + 0.3 * soft, top - h)
-    * smoothstep(0.0, 0.2, edge);
+    * smoothstep(0.0, 0.07 + 0.13 * soft, edge);
 }
 float bodyOf(float c, float h, float s) {
   return cloudGenus < 0.5 ? cumulusAt(c, h, s, 0.0, 0.0) : bodyAt(c, h, s);
