@@ -29,6 +29,7 @@ import {
   type RasterExtra,
 } from './raster-format';
 import { gunzip } from '../../format';
+import { seasonalGround } from '../../season';
 import { decodeLayerTile } from '../format';
 import { earthworksLook, meshOf } from './view';
 
@@ -557,6 +558,8 @@ function rasterView(): LayerViewModule {
         const coarseClasses = classTexture(tile, extra, true);
         let fullClasses = startCoarse ? null : classTexture(tile, extra, false);
         // The `ground` layer's terrain material (view.ts): far green, opaque, one pass.
+        // TASK-580: its greens in the season (season.ts; its own key is set below, then
+        // extended).
         const material = groundMaterial(true) as MeshLambertMaterial;
         material.vertexColors = false;
         material.transparent = false;
@@ -574,6 +577,7 @@ function rasterView(): LayerViewModule {
         const base = { ...material.defines };
         material.customProgramCacheKey = () =>
           `${GROUND_RASTER}-${Object.keys(material.defines ?? {}).join('-')}`;
+        seasonalGround(material);
         // One mesh a step, the one for the camera's distance shown (`frame`).
         const group = new Group();
         group.name = 'ground-raster';

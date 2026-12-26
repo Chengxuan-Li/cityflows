@@ -30,6 +30,7 @@ import {
   waterUniforms,
 } from '../../../render3d/water-shader';
 import { toBufferGeometry, type PlainMesh } from '../../geometry3d';
+import { seasonalGround } from '../../season';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule, StyleRole } from '../types';
 import {
   FAR_WATER,
@@ -120,9 +121,11 @@ function sharedOf(ctx: LayerViewContext): Shared {
     footprint: farFootprint,
   };
   for (const material of Object.values(far)) cutNear(material, mask);
+  // TASK-580: the grassy banks' green in the season, as the ground's.
+  seasonalGround(far.banks);
   s = {
     palette,
-    banks: new MeshLambertMaterial({ vertexColors: true, side: DoubleSide }),
+    banks: seasonalGround(new MeshLambertMaterial({ vertexColors: true, side: DoubleSide })),
     wet: new MeshLambertMaterial({ color: wall.multiplyScalar(0.35), side: DoubleSide }),
     // water.ts: the falls and their foam on terrain, in their own colours, thinned by alpha hashing.
     falls: new MeshLambertMaterial({ vertexColors: true, alphaHash: true }),

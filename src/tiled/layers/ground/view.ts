@@ -15,6 +15,7 @@ import { flatOrder, groundTier, setGroundTier } from '../../../render3d/ground-d
 import { skipTrench } from '../../../render3d/tunnels';
 import { skipWater } from '../../../render3d/water';
 import { toBufferGeometry } from '../../geometry3d';
+import { seasonalGround } from '../../season';
 import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '../types';
 
 /**
@@ -107,13 +108,14 @@ function groundView(): LayerViewModule {
     create() {
       // scene.ts `addSurroundings`: one ordered mesh that cannot write depth against itself,
       // transparent for its draw order.
-      const surroundings = groundMaterial(true);
+      // TASK-580: the ground's greens in the season.
+      const surroundings = seasonalGround(groundMaterial(true));
       surroundings.depthWrite = false;
       surroundings.transparent = true;
       // scene.ts applyWater: it skips the footprints that mark the ground (water, cuttings).
       skipWater(surroundings);
       // On terrain (scene.ts, after the walk signals, and `updateTerrainBackdrop`).
-      const terrain = groundMaterial(true);
+      const terrain = seasonalGround(groundMaterial(true));
       terrain.transparent = false;
       terrain.depthWrite = true;
       terrain.forceSinglePass = true;

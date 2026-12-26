@@ -1,6 +1,21 @@
-import { Color, InstancedMesh, Matrix4, Quaternion, Vector3, type Material } from 'three';
+import {
+  Color,
+  InstancedMesh,
+  Matrix4,
+  Quaternion,
+  Vector3,
+  type BufferGeometry,
+  type Material,
+} from 'three';
 import type { Box } from '../../../render/focus';
-import { growth, hash2, TUFT_BUDGET, tuftGeometry, tuftStep } from '../../../render3d/ground-cover';
+import {
+  growth,
+  hash2,
+  TUFT_BUDGET,
+  tuftGeometry,
+  tuftStep,
+  valueNoise,
+} from '../../../render3d/ground-cover';
 import { SEASON, ZONE } from './look';
 
 /**
@@ -170,5 +185,52 @@ export function tuftMesh(
   mesh.receiveShadow = true;
   mesh.frustumCulled = false;
   mesh.name = 'tufts';
+  return mesh;
+}
+
+/**
+ * TASK-580: the wildflowers among a tile's tufts `cells` (the release, built in winter, has none):
+ * the ground cover's patches (ground-cover.ts: where its noise is over 0.62, a tenth of a lawn's
+ * points and a third of a meadow's), one flower a tuft cell kept, so as many to the square metre as
+ * the ground cover's four a point. Its instance colour is (its patch's colour index, the share of
+ * the season's bloom it needs, 0), read by season.ts `seasonalBlooms`; null for none.
+ */
+export function bloomMesh(
+  tile: TileTufts,
+  cells: readonly number[],
+  geometry: BufferGeometry,
+  material: Material,
+  groundAt?: (x: number, z: number) => number,
+): InstancedMesh | null {
+  const kept: { x: number; y: number; r: number }[] = [];
+  for (const cell of cells) {
+    const ck = cell % tile.grid.w,
+      cm = (cell - ck) / tile.grid.w;
+    const p = tuftAt(tile.grid.k0 + ck, tile.grid.m0 + cm);
+    const meadow = tile.meadow[cell >> 3]! & (1 << (cell & 7)) ? 1 : 0;
+    const h = hash2(p.x * 1.7 + 11.3, p.y * 0.9 - 4.1);
+    if (h >= (0.1 + 0.25 * meadow) * TUFT_STEP * TUFT_STEP) continue;
+    if (valueNoise(p.x / 13 + 4, p.y / 13) <= 0.62) continue;
+    kept.push({ ...p, r: h });
+  }
+  if (!kept.length) return null;
+  const mesh = new InstancedMesh(geometry, material, kept.length);
+  const matrix = new Matrix4(),
+    turn = new Quaternion(),
+    scale = new Vector3(),
+    at = new Vector3(),
+    colour = new Color();
+  kept.forEach((p, i) => {
+    // Off the tuft's own point, so the flower stands beside it.
+    const x = p.x + (hash2(p.x, p.y + 2.1) - 0.5) * 0.8,
+      z = p.y + (hash2(p.y - 1.7, p.x) - 0.5) * 0.8;
+    at.set(x, groundAt ? groundAt(x, z) : 0, z);
+    mesh.setMatrixAt(i, matrix.compose(at, turn, scale.setScalar(0.6 + 0.5 * hash2(z, x))));
+    mesh.setColorAt(i, colour.setRGB(valueNoise(x / 9, z / 9), hash2(x * 2.3, z * 0.7 + 9), 0));
+  });
+  mesh.castShadow = false;
+  mesh.receiveShadow = true;
+  mesh.frustumCulled = false;
+  mesh.name = 'wildflowers';
   return mesh;
 }

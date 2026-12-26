@@ -28,6 +28,7 @@ import { decodeLayerTile } from './layers/format';
 import type { StyleRole } from './layers/types';
 import { priorityOf, type TileSource } from './release';
 import { nightGlow, nightGlowGlsl } from './night-glow';
+import { seasonalGround } from './season';
 import { createLoader } from './tiles';
 import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } from './lod';
 
@@ -572,7 +573,9 @@ function makeMaterials() {
       material.userData.glow = glow;
       material.onBeforeCompile = (shader) => glowing(shader, glow, sizeM);
       material.customProgramCacheKey = () => 'coarse-ground';
-      return material;
+      // TASK-580: the ground's greens (grass, fields) in the season, as the detailed ground's, and
+      // its woods as the far clumps'.
+      return seasonalGround(material, true);
     },
     /** A tile's own material for its picture (`groundPicture`), as `ground` but for the map. */
     pictured: (map: DataTexture, glow: DataTexture, sizeM: number) => {
@@ -601,7 +604,7 @@ function makeMaterials() {
         );
       };
       material.customProgramCacheKey = () => 'coarse-picture';
-      return material;
+      return seasonalGround(material, true);
     },
     road,
     building: new MeshLambertMaterial({

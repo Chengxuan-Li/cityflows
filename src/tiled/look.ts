@@ -40,6 +40,7 @@ import { weatherLight, weatherOf } from '../render3d/weather';
 import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
 import { createLightEase, sunCastsShadow } from './light-ease';
+import { seasons } from './season';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
  * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
@@ -273,6 +274,7 @@ export function createLook(
       clouds.time(timeS);
       const now = performance.now();
       if (next !== visual || origin !== lightOrigin) {
+        seasons.setVisual(next, origin);
         const changed = next !== visual;
         visual = next;
         lightOrigin = origin;
@@ -346,6 +348,7 @@ export function createLook(
     /** Before drawing: the camera's target on the ground and its distance to it. */
     frame(_camera: PerspectiveCamera, target: Vector3, distance: number) {
       focus = distance;
+      seasons.tick();
       if (targetDirty) {
         targetLight = lightOf(visual, lightTimeS, lightOrigin);
         targetDirty = false;
