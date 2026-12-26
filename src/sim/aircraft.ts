@@ -195,15 +195,22 @@ function t382Rules() {
 }
 /** TASK-585 rule switches, read when a fleet is created: the env T585=<letters>, a an arrival does
  * not appear while one ahead of it on approach is to park across its way (as one on the ground
- * already did not, TASK-340), h a wait on an
+ * already did not, TASK-340), e and q an arrival goes before arrivals for another runway that
+ * would otherwise hold it (`trySpawnArrival`), h a wait on an
  * aircraft parked across the way holds short of where it pushes back (`parkedHold`), r a ring of
  * waits through such a wait may be opened by the one waiting giving way to the parked one's
  * movement though it has started (`breakRing`). All on by default; T585= turns them off. */
 function t585Rules() {
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
     ?.env;
-  const rules = env?.T585 ?? 'ahr';
-  return { T585A: rules.includes('a'), T585H: rules.includes('h'), T585R: rules.includes('r') };
+  const rules = env?.T585 ?? 'aeqhr';
+  return {
+    T585A: rules.includes('a'),
+    T585E: rules.includes('e'),
+    T585Q: rules.includes('q'),
+    T585H: rules.includes('h'),
+    T585R: rules.includes('r'),
+  };
 }
 /** An arrival claims its runway this long before its threshold, or goes around. */
 const DECISION_S = 30;
@@ -891,7 +898,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
-  const { T585A, T585H, T585R } = t585Rules();
+  const { T585A, T585E, T585Q, T585H, T585R } = t585Rules();
   /** TASK-382: edges arrivals have left the runway by, up to their tail clear of it. */
   const wayOff = new Uint8Array(graph.edges.length);
   const env = (globalThis as { process?: { env: Record<string, string | undefined> } }).process
@@ -1773,6 +1780,39 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     }
     return spare.every((s) => landS + s >= 0);
   }
+  /** TASK-585 (`T585Q`): whether arrival `craft`, appearing now, is past every place its way
+   * meets that of `other` (an arrival queued for another runway) `HORIZON_S` before `other` could
+   * be there: `other` lands no sooner than `LANDING_GAP_S` after each arrival queued before it for
+   * its end, plus its final, and taxis at straight speed; `craft` lands after its final and taxis
+   * at turn speed. As TASK-330's `beyondHorizon` for a starter at its stand. */
+  function aheadOfQueued(craft: Craft, other: Craft) {
+    const request = other.request;
+    if (request?.kind !== 'arrival' || other.runway === craft.runway) return false;
+    let ahead = 0;
+    for (const id of queue) {
+      if (id === other.id) break;
+      const o = crafts[id - 1]!;
+      if (
+        o.request?.kind === 'arrival' &&
+        o.runway === other.runway &&
+        o.request.end === request.end
+      )
+        ahead++;
+    }
+    const mine = fixedWing(craft);
+    const theirs = fixedWing(other);
+    const theirLandS = ahead * LANDING_GAP_S + FINAL_M / theirs.approachSpeedMps;
+    const myLandS = FINAL_M / mine.approachSpeedMps;
+    const list = conflicts(craft, remaining(craft), other);
+    return (
+      list.length > 0 &&
+      list.every(
+        (c) =>
+          myLandS + (c.b2 + craft.lengthM) / mine.taxiTurnMps + HORIZON_S <=
+          theirLandS + c.x1 / theirs.taxiStraightMps,
+      )
+    );
+  }
   /** Per starter's legs and arrival's landing leg: for each place they meet, the arrival's taxi
    * time to it less the starter's time past it and `HORIZON_S`. */
   const horizonMeets = new WeakMap<Leg[], WeakMap<Leg, number[]>>();
@@ -2379,6 +2419,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
      * opened by one started giving way to one parked across its way. */
     pushHolds: 0,
     parkedFirst: 0,
+    /** TASK-585: arrivals for another runway ordered after one appearing (`T585E`, `T585Q`). */
+    arrivalsFirst: 0,
     chainsOpened: 0,
     releaseHeld: 0,
     /** TASK-366: ground aircraft held short at arrival release. */
@@ -4148,6 +4190,47 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     if (blocker) {
       return refuse(`exit:${roleOf(blocker)}${holdOf(blocker)}`);
     }
+    // TASK-585: arrivals for another runway that it was ordered after go after it instead, where
+    // they can wait for it (on their way, beyond where their own tail is off the runway): `e`
+    // one whose way meets its way off before its tail is off (it would go around at its landing
+    // commitment, waiting there for one not yet on the ground), `q` one still queued that cannot
+    // be where their ways meet before it is past (`aheadOfQueued`: it would hold it in the air).
+    if (T585E || T585Q)
+      for (const w of craft.waits) {
+        const p = w.pred;
+        if (passed(w) || pass.has(p) || p.runway === craft.runway) continue;
+        const queuedArrival = p.mode === 'queued' && p.request?.kind === 'arrival';
+        if (!queuedArrival && !(p.mode === 'air' && p.air?.kind === 'approach')) continue;
+        const first =
+          (T585E && w.leg === leg && w.atM < safeM) ||
+          (T585Q && queuedArrival && aheadOfQueued(craft, p));
+        if (!first) continue;
+        const waits = yieldWaits(craft, p);
+        if (
+          waits?.length &&
+          waits.every((v) => v.leg.gates[0]?.holdM !== -Infinity || v.atM >= safeOf(p, v.leg))
+        ) {
+          pass.add(p);
+          late.arrivalsFirst++;
+        }
+      }
+    // TASK-585 (`T585E`): nor does it appear while it would still wait, before its tail is off
+    // the runway, for an arrival on approach to another runway (it would go around at its
+    // landing commitment): it waits in the queue.
+    if (
+      T585E &&
+      craft.waits.some(
+        (w) =>
+          w.leg === leg &&
+          w.atM < safeM &&
+          !passed(w) &&
+          !pass.has(w.pred) &&
+          w.pred.runway !== craft.runway &&
+          w.pred.mode === 'air' &&
+          w.pred.air?.kind === 'approach',
+      )
+    )
+      return refuse('exitWait');
     const unstartedWait = craft.waits.find(
       (w) => unstarted(w.pred) && !pass.has(w.pred) && !passed(w),
     );
