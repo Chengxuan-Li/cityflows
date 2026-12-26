@@ -1,9 +1,17 @@
-import { Group } from 'three';
+import {
+  Group,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Mesh,
+  PlaneGeometry,
+  ShaderMaterial,
+} from 'three';
 import { pixelScale } from '../../../render3d/airfield-lights';
 import { Aircraft3D } from '../../../render3d/aircraft';
 import { AircraftModels } from '../../../render3d/aircraft-models';
 import { GroundVehicles3D } from '../../../render3d/ground-vehicles';
 import type { AircraftPose } from '../../../render/types';
+import { aircraftTypes } from '../../../schema/aircraft';
 import { aircraftStates } from '../../../sim/aircraft';
 import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
 import { gunzip } from '../../format';
@@ -34,6 +42,56 @@ import {
 const dayS = 86_400;
 /** Hours read ahead of the clock: the next one, this long before its start. */
 const AHEAD_S = 300;
+const MARKERS = 512;
+const lengthOf = new Map(aircraftTypes.map((t) => [t.id, t.lengthM]));
+
+/** Where an aircraft is too small to read (a region view), a dot a few pixels across in its place:
+ * white in a dark ring, shown as its length falls under 12 px and whole under 6 px. */
+function farMarkers() {
+  const material = new ShaderMaterial({
+    uniforms: { pixelScale: { value: 0.001 }, radiusPx: { value: 3.5 } },
+    vertexShader: `
+      uniform float pixelScale;
+      uniform float radiusPx;
+      attribute vec4 centreLength;
+      varying vec2 vUv;
+      varying float vShow;
+      void main() {
+        vUv = uv;
+        vec4 centre = modelViewMatrix * vec4(centreLength.xyz, 1.0);
+        float metresPerPx = pixelScale * -centre.z;
+        vShow = clamp((12.0 - centreLength.w / metresPerPx) / 6.0, 0.0, 1.0);
+        centre.xy += position.xy * 2.0 * radiusPx * metresPerPx;
+        gl_Position = vShow > 0.0 ? projectionMatrix * centre : vec4(2.0, 0.0, 0.0, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vShow;
+      void main() {
+        float d = length(vUv - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        vec3 col = d < 0.6 ? vec3(1.0) : vec3(0.13, 0.17, 0.23);
+        gl_FragColor = vec4(col, vShow);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+  });
+  material.userData.lit = true;
+  const plane = new PlaneGeometry(1, 1);
+  const geometry = new InstancedBufferGeometry();
+  geometry.setIndex(plane.index);
+  geometry.setAttribute('position', plane.getAttribute('position'));
+  geometry.setAttribute('uv', plane.getAttribute('uv'));
+  const centres = new InstancedBufferAttribute(new Float32Array(MARKERS * 4), 4);
+  geometry.setAttribute('centreLength', centres);
+  geometry.instanceCount = 0;
+  const mesh = new Mesh(geometry, material);
+  mesh.name = 'aircraft-markers';
+  mesh.renderOrder = 7;
+  mesh.frustumCulled = false;
+  return { mesh, centres, material, geometry };
+}
 
 function tilesBase() {
   const query = new URLSearchParams(location.search);
@@ -95,6 +153,7 @@ function create(ctx: LayerViewContext) {
   let manifest: AirportManifest | null = null;
   let aircraft: Aircraft3D | null = null;
   let vehicles: GroundVehicles3D | null = null;
+  const markers = farMarkers();
   let elevationM = 0;
   let groundVersion = -1;
   let lastMs = 0;
@@ -168,13 +227,14 @@ function create(ctx: LayerViewContext) {
       if (!aircraft) {
         aircraft = new Aircraft3D(0, new AircraftModels());
         vehicles = new GroundVehicles3D(0);
-        root.add(aircraft.group, vehicles.group);
+        root.add(aircraft.group, vehicles.group, markers.mesh);
         aircraft.setQuality(true, true);
         aircraft.setLight(0);
         vehicles.setLight(0);
         ctx.scene.add(root);
         ctx.tag?.(aircraft.group, 'aircraft');
         ctx.tag?.(vehicles.group, 'vehicle');
+        ctx.tag?.(markers.mesh, 'aircraft');
       }
       if (ctx.ground.version !== groundVersion) {
         groundVersion = ctx.ground.version;
@@ -262,12 +322,20 @@ function create(ctx: LayerViewContext) {
       }
       carts.sort((a, b) => a.slot - b.slot);
       for (const c of carts) byId.get(c.parent)?.carts.push(c);
+      poses
+        .slice(0, MARKERS)
+        .forEach((p, i) =>
+          markers.centres.setXYZW(i, p.x, p.heightM + 3, p.y, lengthOf.get(p.typeId) ?? 40),
+        );
+      markers.geometry.instanceCount = Math.min(MARKERS, poses.length);
+      markers.centres.needsUpdate = true;
       stats.aircraft = poses.length;
       stats.airborne = airborne;
       stats.vehicles = ground.length;
       const scale = pixelScale(ctx.camera, ctx.renderer.domElement.clientHeight);
       aircraft!.update(poses, t);
       aircraft!.setPixelScale(scale);
+      markers.material.uniforms.pixelScale!.value = scale;
       aircraft!.animate(0, dtS, true);
       aircraft!.setDetail(ctx.camera, scale);
       vehicles!.update(ground, poses, t);
@@ -277,6 +345,8 @@ function create(ctx: LayerViewContext) {
     },
     dispose() {
       root.removeFromParent();
+      markers.geometry.dispose();
+      markers.material.dispose();
     },
   };
 }

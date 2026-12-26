@@ -280,7 +280,9 @@ for (const track of finishedPlanes) {
   const lastKey = track.keys.at(-1)!;
   const awayM = (k: AircraftKey) =>
     Math.min(
-      ...graph.runways.flatMap((r) => r.ends.map((e) => Math.hypot(k.x - e.pos.x, k.y - e.pos.y))),
+      ...graph.runways.flatMap((r) =>
+        [r.line[0]!, r.line.at(-1)!].map((e) => Math.hypot(k.x - e.x, k.y - e.y)),
+      ),
     );
   if (first.state === approach && first.flags & FLAG.airborne) {
     const d = airM - awayM(first);
@@ -383,5 +385,7 @@ for (let hour = 0; hour < 24; hour++) {
   };
 }
 writeFileSync(`${dir}/manifest.json`, `${JSON.stringify(manifest, null, 1)}\n`);
-console.info(JSON.stringify({ ...run, transitions: run.transitions.length, ground: undefined }));
+console.info(
+  JSON.stringify({ ...run, transitions: fleet.runwayTransitions().length, ground: undefined }),
+);
 console.info(`${elapsed()} s: written to ${dir}`);
