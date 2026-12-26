@@ -738,6 +738,9 @@ export function createTiledClouds(
     visibility = 10_000;
   const clock = cloudClock();
   let timeS = 0;
+  /** TASK-581: the layer's opacity over a weather switch, and its shadows' strength at full. */
+  let opacity = 1,
+    shadowStrength = 0;
   const sun = new Vector3(),
     sky = new Vector3();
   const clearColor = new Color();
@@ -882,13 +885,19 @@ export function createTiledClouds(
       const [sx, sy, sz] = lit.sun;
       const length = Math.hypot(sx, sy, sz) || 1;
       const up = sy / length;
+      // A cumulus' shadow, or a deck's breaks in the sun; an unbroken deck leaves no sun.
+      shadowStrength =
+        on && (layer!.genus === 'cumulus' || layer!.breaks > 0) ? smoothstep(0.03, 0.15, up) : 0;
       shade.cloudShadeSun.value.set(
         sx / length,
         Math.max(0.08, up),
         sz / length,
-        // A cumulus' shadow, or a deck's breaks in the sun; an unbroken deck leaves no sun.
-        on && (layer!.genus === 'cumulus' || layer!.breaks > 0) ? smoothstep(0.03, 0.15, up) : 0,
+        shadowStrength * opacity,
       );
+    },
+    /** TASK-581: the layer's opacity, 0 to 1 (a weather switch fades it out and in). */
+    set opacity(value: number) {
+      opacity = value;
     },
     /** The traffic's simulated time, s, each frame: the wind carries the field with it. */
     time(simS: number) {
@@ -904,7 +913,8 @@ export function createTiledClouds(
       u.cloudTime!.value = timeS;
       const { clear, veil } = viewClearing(distance, camera.position.y, layer);
       (u.cloudClear!.value as Vector2).set(0.75 * clear, clear);
-      u.cloudVeil!.value = veil;
+      u.cloudVeil!.value = veil * opacity;
+      shade.cloudShadeSun.value.w = shadowStrength * opacity;
       // The march stops where the frame's fog leaves 1% of the clouds' contrast (the fog's mean
       // density up to the layer, its scale height `fogHeight` over the ground), or at 200 km, or
       // three times the distance to the subject from farther out (the region seen from 150 km).

@@ -495,7 +495,18 @@ vec3 cfSeasonGround(vec3 c, float up, vec2 xz) {
     + cfSeasonW.z * mix(c, bare, 0.6) + cfSeasonW.w * mix(c, bare, 0.4);
   o = mix(o, f, field);
   #endif
-  o = mix(o, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up));
+  // TASK-581: snow keeps water open, half a wood's canopy (the coarse levels') and some of the
+  // built land's grey (a town's streets and walls), so the region under snow is not one white.
+  float keep = smoothstep(0.02, 0.06, o.b - max(o.r, o.g)) + 0.3 * (1.0 - smoothstep(0.02, 0.06, max(o.r, max(o.g, o.b)) - min(o.r, min(o.g, o.b))));
+  #ifdef CF_SEASON_COARSE
+  keep = max(keep, 0.5 * wood);
+  #endif
+  vec3 cfSnowColour = ${SNOW};
+  #ifdef CF_DRAWN
+  // At night under the snow's cloud the city's sodium glow, not the moon's blue, lights it.
+  cfSnowColour *= mix(vec3(1.0), vec3(0.78, 0.66, 0.56), styleDark);
+  #endif
+  o = mix(o, cfSnowColour, cfSnow * smoothstep(0.35, 0.85, up) * (1.0 - min(keep, 1.0)));
   return o * (1.0 - 0.3 * cfWet);
 }
 `;
@@ -520,8 +531,9 @@ export function seasonGround(
   const winter = mix(v, [l * 1.08, l, l * 0.74], 0.3).map((x) => x * 0.96);
   const s = [0, 1, 2].map((i) => w[0]! * spring[i]! + (w[1]! + w[2]!) * v[i]! + w[3]! * winter[i]!);
   let o = mix(v, s, g);
+  let wood = 0;
   if (coarse) {
-    const wood =
+    wood =
       (1 - smooth(0.21, 0.25, l)) *
       (1 - smooth(0.75, 0.85, c.r / Math.max(c.g, 1e-4))) *
       (1 - smooth(0.3, 0.4, c.b / Math.max(c.g, 1e-4)));
@@ -562,7 +574,11 @@ export function seasonGround(
     );
     o = mix(o, f, field);
   }
-  const snowed = mix(o, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
+  const [sr, sg, sb] = o as [number, number, number];
+  const chroma = Math.max(sr, sg, sb) - Math.min(sr, sg, sb);
+  let keep = smooth(0.02, 0.06, sb - Math.max(sr, sg)) + 0.3 * (1 - smooth(0.02, 0.06, chroma));
+  if (coarse) keep = Math.max(keep, 0.5 * wood);
+  const snowed = mix(o, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up) * (1 - Math.min(keep, 1)));
   const [r, gr, b] = snowed.map((x) => x * (1 - 0.3 * wet)) as [number, number, number];
   return new Color().setRGB(r, gr, b, LinearSRGBColorSpace);
 }

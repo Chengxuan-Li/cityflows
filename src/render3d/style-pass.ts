@@ -626,6 +626,18 @@ export class StylePass {
    * uniforms. Set before any variant is made: every lit variant then reads it, under one program
    * key whatever the weather. */
   cloudShade: { glsl: string; uniforms: Record<string, { value: unknown }> } | null = null;
+  /** TASK-581: the tiled view's snow and wet surfaces (tiled/weather.ts): GLSL for the head (its
+   * uniforms and functions), the uniforms, and each element's code (`Part.surfaceCover`), or null
+   * for an element that takes none. Set before any variant is made: every lit variant of an element
+   * that takes it reads it from its start, under one program key in every weather. */
+  surfaceCover: {
+    glsl: string;
+    uniforms: Record<string, { value: unknown }>;
+    code: (e: Element) => { before: string; after: string } | null;
+  } | null = null;
+  /** TASK-581: where the model city's height fog starts, m from the eye, or null for near the
+   * subject (the city's). From the eye, fog has no edge at the subject's distance. */
+  fogNear: number | null = null;
   /** TASK-582: the tiled view's clouds, marched after the styled scene from the frame's depth as
    * the plumes are (their target and colours, or null when none drew), and composited by the frame
    * pass. Set before the first frame (the frame pass's program has them from its start). */
@@ -914,6 +926,9 @@ export class StylePass {
       tinted: tintedBy(o, parts),
       cloudShade: lambert && !!this.cloudShade,
     };
+    const cover = lambert && !part.overlay ? this.surfaceCover : null;
+    const coverCode = cover?.code(e);
+    if (coverCode) part.surfaceCover = coverCode;
     const shade = this.cloudShade;
     const copy = source.clone();
     // TASK-523: thin paint (markings.ts `thinPaint`) fades by coverage in the Standard frame. Here
@@ -930,6 +945,7 @@ export class StylePass {
       source.onBeforeCompile(shader, renderer);
       Object.assign(shader.uniforms, uniforms);
       if (part.cloudShade) Object.assign(shader.uniforms, shade!.uniforms);
+      if (part.surfaceCover) Object.assign(shader.uniforms, cover!.uniforms);
       if (look.frame.contactShadows && contactShadowChunk)
         shader.fragmentShader = shader.fragmentShader.replace(
           '#include <shadowmap_pars_fragment>',
@@ -982,6 +998,7 @@ export class StylePass {
         '#define CF_DRAWN\n' +
         head +
         (part.cloudShade ? shade!.glsl : '') +
+        (part.surfaceCover ? cover!.glsl : '') +
         (e === 'water' ? waterHead : '') +
         shader.fragmentShader.slice(0, at) +
         fragmentTail(style, { ...part, windowed: windowed && !!look.seeded, weather: weatherOf() });
@@ -995,7 +1012,7 @@ export class StylePass {
     // TASK-524: the kind its source weathers as (wet-snow.ts weatherMaterial), once it has one.
     const weatherOf = () => source.userData.surfaceKind as SurfaceKind | undefined;
     copy.customProgramCacheKey = () =>
-      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${part.cloudShade ? '-cs' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
+      `style-${style}-${e}-${part.coloured}${part.overlay ? '-overlay' : ''}${part.tinted ? '-tinted' : ''}${part.cloudShade ? '-cs' : ''}${part.surfaceCover ? '-cw' : ''}${weatherOf() ? `-${weatherOf()}` : ''}:${original}`;
     // The ground's land cover bands blend over the ground under them, the element kept.
     if (source.userData.coverBands) {
       Object.assign(copy, coverBlend(element[e] / 16));
@@ -1619,6 +1636,7 @@ export class StylePass {
     if (hazy) {
       // Thick air at night starts nearer: a lit fog veils the street under the camera too.
       u.hazeNear!.value =
+        this.fogNear ??
         subject * (0.9 - 0.6 * (takes ? this.foggy() * this.uniforms.styleDark.value : 0));
       u.haze!.value = Math.max(150, subject * 1.2);
       u.fogVisibility!.value = this.fog.visibilityM;

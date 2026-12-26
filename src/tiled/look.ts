@@ -41,6 +41,7 @@ import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
 import { createLightEase, sunCastsShadow } from './light-ease';
 import { seasons } from './season';
+import { createTiledWeather } from './weather';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
  * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
@@ -128,6 +129,9 @@ export function createLook(
   const styles = new StylePass(renderer, camera);
   // TASK-582: the clouds and their shadows, in the drawn style.
   const clouds = createTiledClouds(renderer, camera, styles);
+  // TASK-581: rain, snow, wet and snowy surfaces, the weather's air eased.
+  const wx = createTiledWeather(scene, camera, styles, clouds);
+  wx.setVisual(visual);
 
   // Standard's sky dome and haze (scene.ts standardHaze), drawn only in Standard.
   const skyDome = new SkyDome();
@@ -203,8 +207,10 @@ export function createLook(
     sun.intensity = light.sunIntensity;
     sun.shadow.intensity = ease.shadow;
     renderer.setClearColor(light.background);
-    setSky(light, weather);
-    clouds.setWeather(visual, weather, light);
+    setSky(light, wx.sky());
+    const cw = wx.cloudWeather();
+    clouds.setWeather(cw.visual, cw.weather, light);
+    wx.lit(light);
     state.sunDirection.set(...light.sun).normalize();
     state.light = light;
     const [r, g, b] = light.ambient;
@@ -232,12 +238,6 @@ export function createLook(
     styles.bloom = v.bloom;
     styles.sky = v.sky;
     styles.haze = v.haze;
-    styles.fog = {
-      visibilityM: weather.visibilityM * v.fogDistance,
-      heightM: v.fogHeight,
-      cover: weather.clouds?.cover ?? 0,
-      wet: !!weather.precipitation,
-    };
     styles.setAllWhite(v.allWhite);
     skyDome.dome = v.sky;
     skyDome.mesh.visible = v.style === 'standard' && (v.sky || v.toneMapping !== 'off');
@@ -263,6 +263,8 @@ export function createLook(
     styles,
     /** The clouds (TASK-582): their field and wind for what falls under them. */
     clouds,
+    /** The weather's rain, snow and surfaces (TASK-581). */
+    weather: wx,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => styles.style,
     /** The viewer's look settings (the app's Look page, lighting-store.ts) at the day clock's time
@@ -272,9 +274,11 @@ export function createLook(
      * frame (`frame` applies it). */
     setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
       clouds.time(timeS);
+      wx.time(timeS);
       const now = performance.now();
       if (next !== visual || origin !== lightOrigin) {
         seasons.setVisual(next, origin);
+        wx.setVisual(next);
         const changed = next !== visual;
         visual = next;
         lightOrigin = origin;
@@ -353,8 +357,10 @@ export function createLook(
         targetLight = lightOf(visual, lightTimeS, lightOrigin);
         targetDirty = false;
       }
+      wx.frame(renderer, target);
+      clouds.opacity = wx.cloudOpacity;
       const next = ease.at(targetLight, performance.now());
-      if (next !== light) {
+      if (next !== light || wx.easing) {
         light = next;
         applyLight();
       }
@@ -401,6 +407,7 @@ export function createLook(
       skyDome.dispose();
       styles.dispose();
       clouds.dispose();
+      wx.dispose();
     },
   };
 }

@@ -49,6 +49,8 @@ const NEAR_SHAPE_M = 6000;
  * them, which reads as a dark olive; a clump of a few pixels is lit as one. Matched to the mean
  * colour of the Taunus woods on either side of the swap (0.25 px a metre, the Model style). */
 const SHADE = new Color(0.42, 0.56, 0.22);
+/** Snow on a clump, shaded as a clump is lit as one (linear). */
+const SNOW_TONE = new Color(0.8 * 0.55, 0.82 * 0.55, 0.86 * 0.55);
 /** The near-tree mask's side in near squares, round the first square it is given. */
 const MASK_SIDE = 512;
 
@@ -214,6 +216,9 @@ function clumpsView(ctx: LayerViewContext): LayerView {
     const summer = tones[SEASONS.indexOf('summer')]!;
     uniforms.clumpGreen.value.copy(summer.lo).add(summer.hi).multiplyScalar(0.5);
     uniforms.clumpAutumn.value = w[SEASONS.indexOf('autumn')]!;
+    // TASK-581: snow on the canopy, seen from far a little under half of a wood.
+    const snow = 0.45 * seasonUniforms.cfSnow.value;
+    if (snow > 0) for (const u of [lo, hi, needle]) u.value.lerp(SNOW_TONE, snow);
   };
   blendTones();
 
