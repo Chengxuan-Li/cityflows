@@ -35,7 +35,11 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
   colour is kept whole, so evening clouds take it. The light is read from the look each time it
   changes; the light model is not touched. In the model city's high dynamic range (a filmic curve)
   the clouds take its weights (sun 2.8 over 1.12), and their sunlight is 1.3 times the city's, so a
-  cloud's top is brighter than any roof.
+  cloud's top is brighter than any roof. At night (`nightDepth`) the sun's place is the moon's:
+  the clouds take it in the model city's cool blue at six times the physical level (the model's
+  night is lit far above the physical; at the physical level a cloud was a dark hole over the
+  moonlit land), and the city's glow lights the bases with a tenth of the city march's floor, so a
+  top seen from above is not sodium-brown.
 - D9. **What the camera sees through** (`viewClearing`): in the layer the clouds clear within 1.2
   times the distance to the subject (400 m to 15 km; the city's 0.8 left a tiled camera in a deck
   seeing only white), shrinking by three times the camera's height over or under the layer, so the

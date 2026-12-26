@@ -23,7 +23,12 @@ import {
   type PerspectiveCamera,
   type WebGLRenderer,
 } from 'three';
-import type { SceneLight, VisualSettings, WeatherPreset } from '../render/lighting';
+import {
+  nightDepth,
+  type SceneLight,
+  type VisualSettings,
+  type WeatherPreset,
+} from '../render/lighting';
 import { cloudBodyGlsl, cloudColors, sharedNoise } from '../render3d/clouds';
 import type { CloudLayer, Weather } from '../render3d/effects';
 import type { StylePass } from '../render3d/style-pass';
@@ -85,6 +90,11 @@ const SHADE_EDGE = [0.08, 0.4] as const;
 const SHADE_LOD = 1.5;
 /** The skylight's colour on a cloud's shaded side, over its level: a cool grey. */
 const COOL = [0.93, 0.98, 1.08] as const;
+/** The moonlight's colour over its level (style-looks.ts modelShade's night). */
+const MOON = [0.62, 0.82, 1.1] as const;
+/** The moonlight on a cloud over the city's (`cloudColors`): the model city's night is lit far above
+ * the physical, and a cloud at the physical level read as a dark hole over the moonlit land. */
+const NIGHT_MOON_GAIN = 6;
 /** The clouds' sunlight over the city's (`cloudColors`): a cloud's top is the brightest thing in
  * the view, brighter than any roof. */
 const CLOUD_SUN = 1.3;
@@ -523,7 +533,9 @@ void main() {
       float belowTop = (1.0 - 0.5 * (1.0 - k) - h) * depthM;
       sky = mix(sky, 0.5, 1.0 - smoothstep(0.0, 300.0, belowTop));
     }
-    sky = mix(sky, 0.25 + exp(-h * depthM / 150.0), cloudGlowShare);
+    // The city's light at night lights the bases (the city's march, but with a tenth of its floor:
+    // seen from above, a cloud's top took the sodium glow over the moonlit land).
+    sky = mix(sky, 0.025 + 1.2 * exp(-h * depthM / 150.0), cloudGlowShare);
     float a = 1.0 - exp(-sigma * d * dt);
     sum += transmittance * a * vec3(sun, sky, t / 1000.0);
     transmittance *= 1.0 - a;
@@ -733,14 +745,16 @@ export function createTiledClouds(
       styles.style !== 'standard' &&
       !!looks[styles.style].frame.effects &&
       filmic.includes(renderer.toneMapping);
-    const sunGain = CLOUD_SUN * (hdr ? 2.8 / 1.12 : 1),
+    // At night (lighting.ts nightDepth) the sun's place is the moon's: the model city lights by it
+    // in a cool blue (style-looks.ts modelShade's night), and so do the clouds.
+    const dark = nightDepth(light);
+    const sunGain = CLOUD_SUN * (hdr ? 2.8 / 1.12 : 1) * (1 - dark) + NIGHT_MOON_GAIN * dark,
       skyGain = hdr ? 1.15 : 1;
     sun.set(
-      ...([0, 1, 2].map((k) => (sunLevel + (c.sun[k]! - sunLevel) * keep) * sunGain) as [
-        number,
-        number,
-        number,
-      ]),
+      ...([0, 1, 2].map((k) => {
+        const day = sunLevel + (c.sun[k]! - sunLevel) * keep;
+        return (day + (sunLevel * MOON[k]! - day) * dark) * sunGain;
+      }) as [number, number, number]),
     );
     sky.set(
       ...([0, 1, 2].map(
