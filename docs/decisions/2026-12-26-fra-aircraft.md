@@ -151,6 +151,40 @@ cheapest by taxi distance plus a runway slot per arrival cleared to that end, as
 were. With one arrival end in use (London City, Zurich, Boston, Heathrow) nothing changes; at
 Frankfurt 25C had taken 70 % of the arrivals.
 
+Whole days with the three rules and the arrival spread (the airside alone, which gives the same
+aircraft as with the ground vehicles to the second):
+
+| A day of | Seed 1 | Seed 2 | Seed 3 |
+|---|---|---|---|
+| 800 | 790 of 800, mean delay 561 s | stalled from 07:30 | |
+| 850 | stalled from 15:00 | 710 by 20:00 | |
+| 900 | stalled from 13:00 | 886 by 23:00 | 882 of 900, 708 s |
+| 1,000 | stalled from 07:30 | 826 by 20:00 | 805 by 20:00, 14 aircraft still |
+| 900 without the spread | 670 by 19:00, 1,195 s | 720 by 20:00, 1,318 s | 807 by 22:00, 1,040 s |
+
+So the stands are no longer what holds the day: arrivals queue past about 60 movements an hour,
+and a deadlock the ring breaker misses stalls some days at every volume from 800. It is the one of
+the first day: a taxiing aircraft waits for one parked in its way (`predM` Infinity) whose admitted
+movement (a push or a tow) waits for it in turn; `breakRing` never lets one started give way to one
+not started, and the parked-in-the-way wait cannot be dropped. Letting the started one give way
+there (it cannot pass before the other leaves) changed nothing on the stalled days: it stands
+inside the other's push sweep, so it cannot wait short of it (`yieldWaits` gives none), and the
+change was taken back. Untangling it needs the stopped aircraft to back off or a tug, a change to
+the airside model's admission rules beyond this task. The day stays at 800 movements; the seed-1
+day completes, with more stands in use (below).
+
+The replayed day now (`--rederive-codes`, 800, seed 1, with the ground vehicles): 788 of 800
+completed, mean delay 637 s (805 before), none diverted (2 before), no gridlock; 104 stands used in
+the day (84 before), 36 of them contact gates (26), 21 at Terminal 1's A, B and C gates (11), at
+most 18 contact gates occupied at once (15). 3.1 MB of files.
+
+**Jet bridges** still do not dock: they are part of the static `airport` layer's apron (Apron3D's
+instanced boxes, cut by tile with the masts and boards). Docking needs (1) the airport layer built
+without the bridges (`src/tiled/layers/transit/prepare.ts` and `build.ts`), (2) that layer rebuilt
+for unit z11-1072-694 and its pack repacked into the release, and (3) the replay to carry the bridge
+layout (`apronLayout`'s bridges) and each bridge's docking times (`JetBridgeStates` run offline on
+the recorded poses) and draw them as Apron3D does. Left for a task that may rebuild the layer.
+
 City mode: London City and Boston (pinned airside) archives unchanged; Zurich rebuilt (13 E and T
 gates and their lead-ins larger, by the nose rule), Heathrow rebuilt (MARS stands such as 544 and
 544R and nose-in gates larger); nothing else in them moved. The large-airports pins follow. Zurich's
