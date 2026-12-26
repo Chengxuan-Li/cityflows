@@ -30,6 +30,8 @@ let owedS = 0;
 let lastMs = 0;
 let dtS = 0.1;
 let endS = Infinity;
+let startS = 0;
+let seekId = 0;
 const pending: ToWorker[] = [];
 
 function snapshot(): SnapshotMessage {
@@ -46,6 +48,7 @@ function snapshot(): SnapshotMessage {
     onRoad: m.onRoad,
     done: m.done,
     records,
+    seek: seekId,
   };
 }
 
@@ -89,6 +92,16 @@ function handle(message: ToWorker) {
       owedS = 0;
       lastMs = performance.now();
       break;
+    case 'seek': {
+      const toS = Math.min(Math.max(message.timeS, startS), endS);
+      if (toS < runner.timeS) runner = createCoreRunner(core!);
+      runner.warmUp(toS);
+      seekId = message.id;
+      pauseAtS = Infinity;
+      owedS = 0;
+      lastMs = performance.now();
+      break;
+    }
     case 'hash':
       post({ type: 'hash', id: message.id, hash: runner.hash(), timeS: runner.timeS });
       return;
@@ -128,6 +141,7 @@ async function start(base: string, atS: number) {
   runner = createCoreRunner(core);
   dtS = core.meta.dtS;
   endS = core.meta.endS;
+  startS = core.meta.startS;
   const layout: CoreLayoutMessage = {
     type: 'core',
     bytes: gz.byteLength,
@@ -145,7 +159,8 @@ async function start(base: string, atS: number) {
   };
   post(layout);
   const t1 = performance.now();
-  openS = Math.max(core.meta.startS, atS);
+  // TASK-577: an opening time outside the run's window (the day clock's, `&day`) opens at its start.
+  openS = atS > startS && atS < endS ? atS : startS;
   runner.warmUp(openS);
   post({ type: 'ready', warmUpMs: performance.now() - t1, timeS: runner.timeS });
   lastMs = performance.now();

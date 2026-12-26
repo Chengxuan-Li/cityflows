@@ -316,6 +316,10 @@ export interface View3dStats {
 
 export interface Frame3d {
   snapshot: SnapshotMessage | null;
+  /** TASK-577: the day clock (day-clock.ts) and whether the cars show (inside the car run's
+   * window; outside it the roads are empty). */
+  cars: boolean;
+  dayTimeS: number;
   roadTile: readonly (MapTile | null)[];
   roadLine: ReadonlyMap<number, number>;
   details: ReadonlyMap<number, CellDetail>;
@@ -1784,7 +1788,7 @@ export function createView3d(
     return true;
   };
   function drawTraffic(input: Frame3d) {
-    const snap = input.snapshot;
+    const snap = input.cars ? input.snapshot : null;
     carCount = puppetCount = 0;
     const distance = camera.position.distanceTo(controls.target);
     // The camera's scale at its target, px a metre, as the app's 3D view gives its cars.
@@ -2050,8 +2054,9 @@ export function createView3d(
         nowMs: now,
         target: controls.target,
         distance,
-        simTimeS: input.snapshot?.timeS ?? null,
-        dayTimeS: input.snapshot?.timeS ?? null,
+        // The signals and plumes run on the car run's clock while the cars show, else the day's.
+        simTimeS: input.cars ? (input.snapshot?.timeS ?? null) : input.dayTimeS,
+        dayTimeS: input.dayTimeS,
         held,
       };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
