@@ -2068,15 +2068,21 @@ export function createView3d(
       drawTraffic(input);
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
-      // The shadow map: every frame while the view changes, else every few (`SHADOW_STEP_M`).
+      // The shadow map: every frame while the view or the sun moves (TASK-577: a preset eased,
+      // the Clock), else every few (`SHADOW_STEP_M`); not while the shadow is faded out (night).
       shadowAge++;
       const shadowDue =
         moved ||
         staged ||
+        look.sunMoved() ||
         shadowAge >= Math.min(SHADOW_EVERY_MAX, Math.floor(distance / SHADOW_STEP_M));
-      if (shadowDue) shadowAge = 0;
+      if (shadowDue) {
+        shadowAge = 0;
+        look.shadowDrawn();
+      }
       renderer.shadowMap.autoUpdate = false;
-      renderer.shadowMap.needsUpdate = shadowDue;
+      renderer.shadowMap.needsUpdate =
+        shadowDue && (look.sun.shadow.intensity > 0 || !look.sun.shadow.map);
       frameScale.around(() => look.render(camera));
       triangles = renderer.info.render.triangles;
       calls = renderer.info.render.calls;

@@ -115,6 +115,10 @@ export interface TiledLook {
   palette: MapPalette;
   /** Towards the sun, world, normalised. */
   sunDirection: Vector3;
+  /** TASK-577: the light drawn now (eased between presets, the Clock's each frame): its
+   * artificial lights (lamps, windows, airfield lights) say how far the night has come. Absent
+   * where a test makes a look of its own. */
+  light?: import('../../render/lighting').SceneLight;
 }
 
 /** The ground's height under a point, world metres: the terrain's (layer `terrain-heights`) on a
