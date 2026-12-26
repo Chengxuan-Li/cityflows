@@ -148,7 +148,7 @@ describe('T582 the cloud field', () => {
         }
       expect(shadeOf(0.7, 0, gain)).toBe(1);
     }
-    // Clear: no gain; the shadow under a cloud leaves an eighth of the sun or so.
+    // Clear: no gain; the shadow under a cloud leaves a fifth of the sun or less.
     expect(shadeGain(tiledLayer('clear', weatherOf.clear)!, 'clear')).toBe(1);
     expect(shadeOf(1, 1, 1)).toBeGreaterThan(0.05);
     expect(shadeOf(1, 1, 1)).toBeLessThan(0.2);

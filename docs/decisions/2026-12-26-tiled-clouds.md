@@ -40,7 +40,8 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
   times the distance to the subject (400 m to 15 km; the city's 0.8 left a tiled camera in a deck
   seeing only white), shrinking by three times the camera's height over or under the layer, so the
   cumulus under a camera above them stay. Seen from above, a deck's opacity falls to a veil 4 km over
-  its top (nimbostratus 0.3, a deck with breaks 0.55): a rainy region view shows the land under a
+  its top (nimbostratus 0.3, a deck with breaks 0.55, the fog's deck 0: the haze is the fog seen from
+  there): a rainy region view shows the land under a
   white veil rather than a white sheet. Not physical; the honest alternative hides the region.
 - D10. **The march's details**: the far steps refine (back a step, then fifths) where they meet
   cloud, so an edge is not dithered over a kilometre; the field is read as a cubic B-spline where

@@ -77,7 +77,10 @@ const WIND_ALOFT = 2;
 const ENVELOPE_DRIFT = 0.7,
   ENVELOPE_ACROSS = 0.15;
 /** A cumulus' shadow: the sunlight left under its thick part. */
-const SHADE_TRANSMIT = 0.12;
+const SHADE_TRANSMIT = 0.18;
+/** The layer's normalised field over which a cumulus' shadow deepens: the cloud's body needs some
+ * depth of field before the shape noise leaves it any (clouds.ts `bodyAt`), so its shadow does too. */
+const SHADE_EDGE = [0.08, 0.4] as const;
 /** The field's lod the shadows read: about 280 m, the soft edge of a cumulus' shadow. */
 const SHADE_LOD = 1.5;
 /** The skylight's colour on a cloud's shaded side, over its level: a cool grey. */
@@ -91,21 +94,28 @@ const filmic: readonly ToneMapping[] = [AgXToneMapping, ACESFilmicToneMapping, N
  * below which it breaks (0: unbroken). */
 export interface TiledCloudLayer extends CloudLayer {
   breaks: number;
+  /** The share of its opacity a deck keeps seen from far above (`viewClearing`). */
+  veil: number;
 }
 
 /** The tiled view's layer for a weather preset, or none. */
 export function tiledLayer(preset: WeatherPreset, weather: Weather): TiledCloudLayer | null {
   // A clear day's few fair-weather cumulus (humilis): a tenth of the sky, flat, a high base.
   if (preset === 'clear')
-    return { genus: 'cumulus', cover: 0.1, baseM: 1_300, thicknessM: 400, breaks: 0 };
+    return { genus: 'cumulus', cover: 0.1, baseM: 1_300, thicknessM: 400, breaks: 0, veil: 1 };
   // Fog: cloud on the ground, drawn by the haze; seen from above, its top is a low stratus deck
-  // (a radiation fog is some 100 to 300 m deep) with a few breaks where it lifts.
+  // (a radiation fog is some 100 to 300 m deep) with a few breaks where it lifts. From far above
+  // it gives way to the haze, which is the fog seen from there (the frame's fog begins at the
+  // subject, so the deck nearer than it ended in an arc).
   if (preset === 'fog')
-    return { genus: 'stratocumulus', cover: 1, baseM: 100, thicknessM: 300, breaks: 0.15 };
+    return { genus: 'stratocumulus', cover: 1, baseM: 100, thicknessM: 300, breaks: 0.15, veil: 0 };
   const layer = weather.clouds;
   if (!layer) return null;
   // Stratocumulus often shows breaks (perlucidus); nimbostratus is unbroken.
-  return { ...layer, breaks: layer.genus === 'stratocumulus' ? 0.12 : 0 };
+  // Seen from far above, a nimbostratus keeps 0.3 of its opacity, a deck with breaks 0.55.
+  return layer.genus === 'stratocumulus'
+    ? { ...layer, breaks: 0.12, veil: 0.55 }
+    : { ...layer, breaks: 0, veil: layer.genus === 'cumulus' ? 1 : 0.3 };
 }
 
 const lowbias = (h: number) => {
@@ -301,15 +311,14 @@ const smoothstep = (a: number, b: number, x: number) => {
  * the layer reaches past the subject (the city's `clearRadius` stops short of it: a tiled camera
  * in a deck saw only white) and shrinks by three times the camera's height over or under the
  * layer, so the layer comes back as the camera leaves it (the cumulus under a camera above them
- * stay); and the share of a deck's opacity left when seen from
- * above, 4 km over its top (a nimbostratus 0.3, a deck with breaks 0.55), so the region shows
- * through a rainy or overcast deck as through a veil, its breaks and lumps still read. */
+ * stay); and the share of a deck's opacity left when seen from above, falling to the layer's
+ * `veil` 4 km over its top, so the region shows through a rainy or overcast deck as through a
+ * veil, its breaks and lumps still read. */
 export function viewClearing(distance: number, y: number, layer: TiledCloudLayer) {
   const top = layer.baseM + layer.thicknessM;
   const off = Math.max(0, y - top, layer.baseM - y);
   const clear = Math.max(1, Math.min(15_000, Math.max(400, 1.2 * distance)) - 3 * off);
-  const least = layer.genus === 'cumulus' ? 1 : layer.genus === 'nimbostratus' ? 0.3 : 0.55;
-  const veil = 1 - (1 - least) * smoothstep(0, 4000, y - top);
+  const veil = 1 - (1 - layer.veil) * smoothstep(0, 4000, y - top);
   return { clear, veil };
 }
 
@@ -319,7 +328,7 @@ export const farWeight = (t: number) => smoothstep(NEAR_M, NEAR_END_M, t);
 /** How much of the sun a point keeps under a cumulus whose field reads `cover` (0 to 1, the
  * layer's normalised field) at `strength` (0: no shadows), times the sunlit `gain`. */
 export function shadeOf(cover: number, strength: number, gain: number) {
-  const under = smoothstep(0.02, 0.3, cover);
+  const under = smoothstep(SHADE_EDGE[0], SHADE_EDGE[1], cover);
   return 1 + ((1 - under * (1 - SHADE_TRANSMIT)) * gain - 1) * strength;
 }
 /** The sunlit ground's gain where the weather's light already counts the clouds' shadows: the
@@ -341,7 +350,7 @@ float cfCloudShade(vec3 wp) {
   if (cloudShadeSun.w <= 0.0) return 1.0;
   float mid = mix(cloudShadeLayer.x, cloudShadeLayer.y, 0.3);
   vec2 xz = wp.xz + cloudShadeSun.xz * (max(mid - wp.y, 0.0) / cloudShadeSun.y);
-  float under = smoothstep(0.02, 0.3, cloudCoverAt(xz, ${SHADE_LOD.toFixed(1)}));
+  float under = smoothstep(${SHADE_EDGE[0]}, ${SHADE_EDGE[1]}, cloudCoverAt(xz, ${SHADE_LOD.toFixed(1)}));
   return 1.0 + ((1.0 - under * (1.0 - cloudShadeLayer.z)) * cloudShadeLayer.w - 1.0) * cloudShadeSun.w;
 }
 `;
