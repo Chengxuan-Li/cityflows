@@ -56,8 +56,6 @@ export const seasonUniforms = {
   /** The weather's hook: snow cover and wetness, 0 to 1 (0 by default). */
   cfSnow: { value: 0 },
   cfWet: { value: 0 },
-  /** The coarse levels' woods by season, over their colour (winter's): `woodRatios` blended. */
-  cfWoods: { value: new Color(1, 1, 1) },
 };
 
 /** A season's crossfade: from the weights it stood at to a season's, eased over `FADE_MS`. */
@@ -133,25 +131,7 @@ export function setUniforms(w: readonly [number, number, number, number]) {
   if (leafed > 1e-6)
     seasonUniforms.cfLeafW.value.set(w[0] / leafed, w[1] / leafed, w[2] / leafed, 0);
   seasonUniforms.cfLeaf.value = 1 - w[3];
-  const woods = seasonUniforms.cfWoods.value.setRGB(0, 0, 0);
-  woodRatios.forEach((r, s) => {
-    woods.r += r.r * w[s]!;
-    woods.g += r.g * w[s]!;
-    woods.b += r.b * w[s]!;
-  });
 }
-
-/** The coarse levels' woods in each season over winter's, linear, by channel: the far clumps'
- * as the Model style draws them (their tones lit and graded), measured on pictures of the Taunus
- * woods above Oberursel at 0.3 px a metre (three blocks each, within 2 % of each other). The
- * coarse woods' colour was fitted to the far clumps in winter (coarse-ground.ts `FOREST_GAIN`,
- * from the winter build), so they take this ratio. */
-export const woodRatios: readonly Color[] = [
-  new Color(0.91, 1.66, 0.56),
-  new Color(0.69, 1.3, 0.55),
-  new Color(2.02, 1.08, 0.76),
-  new Color(1, 1, 1),
-];
 
 // --- Tones -----------------------------------------------------------------------------------
 
@@ -196,8 +176,7 @@ vec3 cfTone(vec3 packed, vec4 w) {
 float cfHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 `;
 
-const uniformsGlsl =
-  'uniform vec4 cfSeasonW, cfLeafW;\nuniform float cfLeaf, cfSnow, cfWet;\nuniform vec3 cfWoods;\n';
+const uniformsGlsl = 'uniform vec4 cfSeasonW, cfLeafW;\nuniform float cfLeaf, cfSnow, cfWet;\n';
 
 /** The colour of snow on vegetation and the ground (linear). */
 const SNOW = 'vec3(0.80, 0.82, 0.86)';
@@ -260,8 +239,11 @@ export type TreeKind = 'leafy' | 'evergreen' | 'bare';
  */
 export function seasonalTrees<M extends Material>(material: M, kind: TreeKind, depth = false): M {
   return chain(material, `tree-${kind}${depth ? '-depth' : ''}`, (shader) => {
+    // In autumn a stand still green keeps its summer tone (`cfStand`), as its far clumps do.
     const weights =
-      kind === 'leafy' ? 'cfLeafW' : kind === 'bare' ? 'vec4(0.0, 0.0, 0.0, 1.0)' : 'cfSeasonW';
+      kind === 'bare'
+        ? 'vec4(0.0, 0.0, 0.0, 1.0)'
+        : `cfStandW(${kind === 'leafy' ? 'cfLeafW' : 'cfSeasonW'})`;
     const shrink =
       kind === 'leafy'
         ? `#ifdef USE_INSTANCING
@@ -283,6 +265,16 @@ export function seasonalTrees<M extends Material>(material: M, kind: TreeKind, d
         : '') +
       uniformsGlsl +
       toneGlsl +
+      standGlsl +
+      `vec4 cfStandW(vec4 w) {
+  #ifdef USE_INSTANCING
+  float turn = cfStand((modelMatrix * instanceMatrix[3]).xz).x;
+  return vec4(w.x, w.y + w.z * (1.0 - turn), w.z * turn, w.w);
+  #else
+  return w;
+  #endif
+}
+` +
       shader.vertexShader
         .replace(
           '#include <color_vertex>',
@@ -402,69 +394,175 @@ export function seasonalBlooms<M extends Material>(material: M): M {
 
 // --- Ground ----------------------------------------------------------------------------------
 
-/**
- * GLSL: a colour of the ground by season (linear): its greens (grass, meadows, fields in growth,
- * woods seen from far) remapped, other colours as they are. The tiles' greens are summer's; spring
- * is fresher and yellower, autumn a little toward olive, winter duller and greyer (a winter lawn
- * in the Rhine-Main is still green, under bare trees). `up` is how much the face turns up, for the weather's snow.
- */
-export const groundGlsl = `
-vec3 cfSeasonGround(vec3 c, float up) {
-  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  float g = smoothstep(0.04, 0.2, (c.g - max(c.r, c.b)) / max(c.g, 1e-4));
-  vec3 spring = c * vec3(1.04, 1.08, 0.82);
-  vec3 autumn = mix(c, l * vec3(1.3, 1.08, 0.5), 0.3);
-  vec3 winter = mix(c, l * vec3(1.08, 1.0, 0.74), 0.3) * 0.96;
-  vec3 s = cfSeasonW.x * spring + cfSeasonW.y * c + cfSeasonW.z * autumn + cfSeasonW.w * winter;
-  #ifdef CF_SEASON_WOODS
-  // The coarse levels' woods (green with little blue: coarse-ground.ts FOREST_GAIN), fitted in
-  // winter: by the season's ratio over winter's.
-  float wood = (1.0 - smoothstep(0.18, 0.26, c.b / max(c.g, 1e-4))) * step(max(c.r, c.b), c.g);
-  c = mix(mix(c, s, g), c * cfWoods, wood);
-  #else
-  c = mix(c, s, g);
-  #endif
-  c = mix(c, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up));
-  return c * (1.0 - 0.3 * cfWet);
+/** GLSL: a wood's stand by where it stands (world x, z): how far its broadleaves have turned by
+ * mid-autumn (0 still green, 1 turned; about two thirds are) and which way (0 yellow, 1 orange),
+ * in patches of a few hundred metres. The near trees, the far clumps and the coarse woods read the
+ * same, so a stand still green is so at every distance. */
+export const standGlsl = `
+float cfStandHash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+float cfStandNoise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(cfStandHash(i), cfStandHash(i + vec2(1.0, 0.0)), f.x),
+             mix(cfStandHash(i + vec2(0.0, 1.0)), cfStandHash(i + vec2(1.0, 1.0)), f.x), f.y);
+}
+vec2 cfStand(vec2 xz) {
+  float n = cfStandNoise(xz / 520.0) * 0.85 + cfStandNoise(xz / 160.0 + 5.7) * 0.15;
+  return vec2(smoothstep(0.3, 0.55, n), cfStandNoise(xz / 260.0 + 17.3));
 }
 `;
 
-/** The ground's colour by season (JS twin of `groundGlsl`, for the tests; `woods` as the coarse
- * levels' with `CF_SEASON_WOODS`). */
+/** `standGlsl`'s noise in JS (for the tests). */
+function standNoise(px: number, py: number) {
+  const hash = (x: number, y: number) => {
+    const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+    return v - Math.floor(v);
+  };
+  const ix = Math.floor(px),
+    iy = Math.floor(py);
+  let fx = px - ix,
+    fy = py - iy;
+  fx = fx * fx * (3 - 2 * fx);
+  fy = fy * fy * (3 - 2 * fy);
+  const top = hash(ix, iy) + (hash(ix + 1, iy) - hash(ix, iy)) * fx;
+  const bottom = hash(ix, iy + 1) + (hash(ix + 1, iy + 1) - hash(ix, iy + 1)) * fx;
+  return top + (bottom - top) * fy;
+}
+
+/** `standGlsl`'s stand in JS (for the tests). */
+export function stand(x: number, z: number): [number, number] {
+  const n = standNoise(x / 520, z / 520) * 0.85 + standNoise(x / 160 + 5.7, z / 160 + 5.7) * 0.15;
+  return [smooth(0.3, 0.55, n), standNoise(x / 260 + 17.3, z / 260 + 17.3)];
+}
+
+const smooth = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+/** The coarse levels' woods over their colour (winter's: coarse-ground.ts `FOREST_GAIN` was
+ * fitted to the far clumps of the winter build), linear, by channel. Spring and summer are the far
+ * clumps' as the Model style draws them, measured on pictures of the Taunus woods above Oberursel
+ * at 0.3 px a metre, spring made yellower and summer deeper so the two differ from far; a turned
+ * broadleaf stand's yellow and orange a little brighter than the clumps' autumn, which seen from
+ * the region read as rust on the dark woods. */
+export const woodRatios = {
+  spring: new Color(1.12, 1.78, 0.5),
+  summer: new Color(0.62, 1.2, 0.55),
+  yellow: new Color(2.5, 1.45, 0.75),
+  orange: new Color(3.1, 1.05, 0.8),
+};
+const vec3Of = (c: Color) => `vec3(${c.r.toFixed(3)}, ${c.g.toFixed(3)}, ${c.b.toFixed(3)})`;
+
+/**
+ * GLSL: a colour of the ground by season (linear), at world `xz`. Greens (grass, meadows, green
+ * crops) are summer's in the tiles: spring fresher and yellower, autumn as summer (a lawn stays
+ * green), winter a little duller and greyer. With `CF_SEASON_COARSE`, the coarse levels' pictures
+ * besides:
+ * - woods (the picture's dark greens, luminance under 0.21; grass, gardens and meadows are 0.27 and
+ *   over) by `woodRatios`: in autumn a stand's broadleaves turned or not (`cfStand`), its conifers
+ *   green. The picture does not say a wood's conifer share: OSM's needleleaved woods are drawn a
+ *   little darker (the model palette's), so the darkest woods are taken as up to half conifers;
+ * - fields (light, warm: farmland) green with young crops in spring, field by field, and in autumn
+ *   and winter ploughed earth or green winter crops.
+ * `up` is how much the face turns up, for the weather's snow.
+ */
+export const groundGlsl = `
+${standGlsl}
+vec3 cfSeasonGround(vec3 c, float up, vec2 xz) {
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float g = smoothstep(0.04, 0.2, (c.g - max(c.r, c.b)) / max(c.g, 1e-4));
+  vec3 spring = c * vec3(1.12, 1.1, 0.72);
+  vec3 winter = mix(c, l * vec3(1.08, 1.0, 0.74), 0.3) * 0.96;
+  vec3 s = cfSeasonW.x * spring + (cfSeasonW.y + cfSeasonW.z) * c + cfSeasonW.w * winter;
+  vec3 o = mix(c, s, g);
+  #ifdef CF_SEASON_COARSE
+  float wood = (1.0 - smoothstep(0.21, 0.25, l)) * (1.0 - smoothstep(0.75, 0.85, c.r / max(c.g, 1e-4)))
+    * (1.0 - smoothstep(0.3, 0.4, c.b / max(c.g, 1e-4)));
+  float needle = 0.5 * (1.0 - smoothstep(0.14, 0.22, l));
+  vec2 stand = cfStand(xz);
+  vec3 turned = mix(${vec3Of(woodRatios.yellow)}, ${vec3Of(woodRatios.orange)}, stand.y);
+  vec3 autumn = mix(${vec3Of(woodRatios.summer)}, turned, (1.0 - needle) * stand.x);
+  vec3 ratio = cfSeasonW.x * ${vec3Of(woodRatios.spring)} + cfSeasonW.y * ${vec3Of(woodRatios.summer)}
+    + cfSeasonW.z * autumn + vec3(cfSeasonW.w);
+  o = mix(o, c * ratio, wood);
+  float field = (1.0 - wood) * step(c.g, c.r) * step(c.b, c.g) * smoothstep(0.32, 0.42, l)
+    * smoothstep(0.2, 0.35, (c.r - c.b) / max(c.r, 1e-4));
+  float crop = cfStandNoise(xz / 180.0 + 3.1);
+  vec3 young = l * vec3(0.82, 1.14, 0.5);
+  vec3 bare = mix(l * vec3(1.22, 0.96, 0.74) * 0.82, young * 0.9, step(0.62, crop));
+  vec3 f = cfSeasonW.x * mix(c, young, 0.55 * step(0.38, crop)) + cfSeasonW.y * c
+    + cfSeasonW.z * mix(c, bare, 0.6) + cfSeasonW.w * mix(c, bare, 0.4);
+  o = mix(o, f, field);
+  #endif
+  o = mix(o, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up));
+  return o * (1.0 - 0.3 * cfWet);
+}
+`;
+
+/** The ground's colour by season (JS twin of `groundGlsl`, for the tests; `coarse` as the coarse
+ * levels' with `CF_SEASON_COARSE`, at world `xz`). */
 export function seasonGround(
   c: Color,
   w: readonly number[],
   up = 1,
   snow = 0,
   wet = 0,
-  woods = false,
+  coarse = false,
+  xz: [number, number] = [0, 0],
 ): Color {
   const l = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-  const smooth = (a: number, b: number, x: number) => {
-    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-    return t * t * (3 - 2 * t);
-  };
   const g = smooth(0.04, 0.2, (c.g - Math.max(c.r, c.b)) / Math.max(c.g, 1e-4));
-  const mix = (a: number[], b: number[], k: number) => a.map((v, i) => v + (b[i]! - v) * k);
+  const mix = (p: number[], q: number[], k: number) => p.map((v, i) => v + (q[i]! - v) * k);
   const v = [c.r, c.g, c.b];
-  const spring = [v[0]! * 1.04, v[1]! * 1.08, v[2]! * 0.82];
-  const autumn = mix(v, [l * 1.3, l * 1.08, l * 0.5], 0.3);
+  const rgb = (x: Color) => [x.r, x.g, x.b];
+  const spring = [v[0]! * 1.12, v[1]! * 1.1, v[2]! * 0.72];
   const winter = mix(v, [l * 1.08, l, l * 0.74], 0.3).map((x) => x * 0.96);
-  const s = [0, 1, 2].map(
-    (i) => w[0]! * spring[i]! + w[1]! * v[i]! + w[2]! * autumn[i]! + w[3]! * winter[i]!,
-  );
-  const wood = woods
-    ? (1 - smooth(0.18, 0.26, c.b / Math.max(c.g, 1e-4))) * (Math.max(c.r, c.b) <= c.g ? 1 : 0)
-    : 0;
-  const ratio = [0, 1, 2].map((i) =>
-    woodRatios.reduce((sum, r, s) => sum + [r.r, r.g, r.b][i]! * w[s]!, 0),
-  );
-  const seasoned = mix(
-    mix(v, s, g),
-    v.map((x, i) => x * ratio[i]!),
-    wood,
-  );
-  const snowed = mix(seasoned, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
+  const s = [0, 1, 2].map((i) => w[0]! * spring[i]! + (w[1]! + w[2]!) * v[i]! + w[3]! * winter[i]!);
+  let o = mix(v, s, g);
+  if (coarse) {
+    const wood =
+      (1 - smooth(0.21, 0.25, l)) *
+      (1 - smooth(0.75, 0.85, c.r / Math.max(c.g, 1e-4))) *
+      (1 - smooth(0.3, 0.4, c.b / Math.max(c.g, 1e-4)));
+    const needle = 0.5 * (1 - smooth(0.14, 0.22, l));
+    const [turn, hue] = stand(xz[0], xz[1]);
+    const turned = mix(rgb(woodRatios.yellow), rgb(woodRatios.orange), hue);
+    const autumn = mix(rgb(woodRatios.summer), turned, (1 - needle) * turn);
+    const ratio = [0, 1, 2].map(
+      (i) =>
+        w[0]! * rgb(woodRatios.spring)[i]! +
+        w[1]! * rgb(woodRatios.summer)[i]! +
+        w[2]! * autumn[i]! +
+        w[3]!,
+    );
+    o = mix(
+      o,
+      v.map((x, i) => x * ratio[i]!),
+      wood,
+    );
+    const field =
+      (1 - wood) *
+      (c.g <= c.r ? 1 : 0) *
+      (c.b <= c.g ? 1 : 0) *
+      smooth(0.32, 0.42, l) *
+      smooth(0.2, 0.35, (c.r - c.b) / Math.max(c.r, 1e-4));
+    const crop = standNoise(xz[0] / 180 + 3.1, xz[1] / 180 + 3.1);
+    const young = [l * 0.82, l * 1.14, l * 0.5];
+    const bare =
+      crop >= 0.62
+        ? young.map((x) => x * 0.9)
+        : [l * 1.22 * 0.82, l * 0.96 * 0.82, l * 0.74 * 0.82];
+    const f = [0, 1, 2].map(
+      (i) =>
+        w[0]! * mix(v, young, crop >= 0.38 ? 0.55 : 0)[i]! +
+        w[1]! * v[i]! +
+        w[2]! * mix(v, bare, 0.6)[i]! +
+        w[3]! * mix(v, bare, 0.4)[i]!,
+    );
+    o = mix(o, f, field);
+  }
+  const snowed = mix(o, [0.8, 0.82, 0.86], snow * smooth(0.35, 0.85, up));
   const [r, gr, b] = snowed.map((x) => x * (1 - 0.3 * wet)) as [number, number, number];
   return new Color().setRGB(r, gr, b, LinearSRGBColorSpace);
 }
@@ -472,13 +570,13 @@ export function seasonGround(
 /**
  * A ground material in the season (and the weather's snow and wet): in Standard its albedo after
  * its texture and colours; in a drawn style the style's own colour (style-looks.ts `fragmentTail`
- * calls `cfSeasonGround` where `CF_SEASON` is defined). With `woods`, the coarse levels' woods by
- * the season's ratio over winter's (`woodRatios`).
+ * calls `cfSeasonGround` where `CF_SEASON` is defined). With `coarse`, the coarse levels' woods and
+ * fields too (`groundGlsl`).
  */
-export function seasonalGround<M extends Material>(material: M, woods = false): M {
-  return chain(material, woods ? 'ground-woods' : 'ground', (shader) => {
+export function seasonalGround<M extends Material>(material: M, coarse = false): M {
+  return chain(material, coarse ? 'ground-coarse' : 'ground', (shader) => {
     shader.fragmentShader =
-      `#define CF_SEASON\n${woods ? '#define CF_SEASON_WOODS\n' : ''}${uniformsGlsl}${groundGlsl}` +
+      `#define CF_SEASON\n${coarse ? '#define CF_SEASON_COARSE\n' : ''}${uniformsGlsl}${groundGlsl}` +
       shader.fragmentShader.replace(
         '#include <alphamap_fragment>',
         `#ifndef CF_DRAWN
@@ -488,7 +586,8 @@ export function seasonalGround<M extends Material>(material: M, woods = false): 
     #else
     float cfUp = dot(normalize(vNormal), normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz));
     #endif
-    diffuseColor.rgb = cfSeasonGround(diffuseColor.rgb, cfUp);
+    vec2 cfXz = (inverse(viewMatrix) * vec4(-vViewPosition, 1.0)).xz;
+    diffuseColor.rgb = cfSeasonGround(diffuseColor.rgb, cfUp, cfXz);
   }
 #endif
 #include <alphamap_fragment>`,

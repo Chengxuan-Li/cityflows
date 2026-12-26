@@ -2759,7 +2759,7 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
       part.overlay
         ? ''
         : `#ifdef CF_SEASON
-    base = cfSeasonGround(base, sw.y);
+    base = cfSeasonGround(base, sw.y, wp.xz);
     #endif`
     }
     ${part.overlay ? 'base = diffuseColor.rgb;' : whiteTone[e] === undefined ? '' : `base = mix(base, ${vec(whiteTone[e])}, styleWhite);`}

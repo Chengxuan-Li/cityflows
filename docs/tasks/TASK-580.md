@@ -38,6 +38,10 @@ Owner request (2026-12-26, Frankfurt A2 round 2): make season switching smooth i
   tail). The coarse woods, fitted to the winter clumps, take the clumps' measured ratio over winter.
 - **The far clumps** take their mix's mean tone in each season, blended in the shader, their
   broadleaves between their yellower and redder halves.
+- **Follow-up (lead, 2026-12-26):** autumn at region scale follows each wood: its stand turned
+  yellow, orange or still green, its conifers green (near trees, clumps and coarse woods alike);
+  lawns and meadows stay green, fields go ploughed brown or green winter crops; spring is a
+  fresher yellow-green than summer's deeper green from far.
 - **Crops** round the camera are grown in the current season (built in steps as the camera moves).
 - **A hook for the weather**: `seasonUniforms.cfSnow` and `cfWet` (0 by default), read by the same
   shaders.

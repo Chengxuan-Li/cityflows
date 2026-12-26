@@ -1,7 +1,7 @@
 import {
   Color,
   InstancedMesh,
-  LinearSRGBColorSpace,
+  SRGBColorSpace,
   Matrix4,
   MeshLambertMaterial,
   PerspectiveCamera,
@@ -31,6 +31,7 @@ import {
   SEASONS,
   seasonUniforms,
   setUniforms,
+  stand,
   unpackTone,
   weightsOf,
 } from '../../src/tiled/season';
@@ -133,29 +134,76 @@ describe("T580 the tiled view's seasons", () => {
       expect(close(at(field, s).toArray(), field.toArray(), 1e-6)).toBe(true);
     }
     const hsl = (c: Color) => c.getHSL({ h: 0, s: 0, l: 0 });
-    // Winter dulls the grass; autumn turns it toward yellow; spring is fresher.
+    // Winter dulls the grass; a lawn stays green in autumn; spring is fresher and yellower.
     expect(hsl(at(grass, 'winter')).s).toBeLessThan(hsl(grass).s * 0.85);
-    expect(hsl(at(grass, 'autumn')).h).toBeLessThan(hsl(grass).h - 0.03);
+    expect(close(at(grass, 'autumn').toArray(), grass.toArray(), 1e-9)).toBe(true);
     expect(at(grass, 'spring').g).toBeGreaterThan(grass.g);
+    expect(at(grass, 'spring').r / at(grass, 'spring').g).toBeGreaterThan(grass.r / grass.g);
     // The weather's hook: snow whitens what faces up, wet darkens.
     const snowy = seasonGround(grass, weightsOf('winter'), 1, 1);
     expect(Math.min(snowy.r, snowy.g, snowy.b)).toBeGreaterThan(0.6);
     expect(seasonGround(road, weightsOf('summer'), 1, 0, 1).r).toBeLessThan(road.r);
-    // The coarse levels' woods (a wood's map colour by coarse-ground.ts's forest gain), fitted to
-    // the far clumps in winter: as they are in winter, greener in summer, redder in autumn; their
-    // grass and fields as the detailed ground's.
-    const wood = new Color().setRGB(0.19, 0.319, 0.052, LinearSRGBColorSpace);
-    const coarse = (c: Color, s: Season) => seasonGround(c, weightsOf(s), 1, 0, 0, true);
-    expect(close(coarse(wood, 'winter').toArray(), wood.toArray(), 1e-6)).toBe(true);
-    expect(coarse(wood, 'summer').g / coarse(wood, 'summer').r).toBeGreaterThan(wood.g / wood.r);
-    expect(coarse(wood, 'autumn').r / coarse(wood, 'autumn').g).toBeGreaterThan(
-      (wood.r / wood.g) * 1.2,
+
+    // The coarse levels' pictures: OSM's woods and fields by coarse-ground.ts's gains.
+    const picture = (r: number, g: number, b: number) =>
+      new Color().setRGB(r / 255, g / 255, b / 255, SRGBColorSpace);
+    // (Colours of the pictures as the page has them: a dark, conifer-rich wood, a lighter
+    // broadleaved one, a field of grain, a meadow.)
+    const needleleaved = picture(88, 114, 38),
+      broadleaved = picture(106, 134, 50),
+      farmland = picture(183, 183, 75),
+      meadow = picture(153, 171, 99);
+    // A stand turned in autumn and one still green.
+    let turned: [number, number] = [0, 0],
+      green: [number, number] = [0, 0];
+    for (let x = 0; x < 20_000; x += 37) {
+      const [turn] = stand(x, 1234);
+      if (turn === 1) turned = [x, 1234];
+      if (turn === 0) green = [x, 1234];
+    }
+    expect(stand(...turned)[0]).toBe(1);
+    expect(stand(...green)[0]).toBe(0);
+    const coarse = (c: Color, s: Season, xz: [number, number] = [0, 0]) =>
+      seasonGround(c, weightsOf(s), 1, 0, 0, true, xz);
+    const rg = (c: Color) => c.r / c.g;
+    // Fitted to the far clumps in winter: as they are in winter.
+    for (const wood of [broadleaved, needleleaved])
+      expect(close(coarse(wood, 'winter').toArray(), wood.toArray(), 1e-6)).toBe(true);
+    // Autumn turns a broadleaved stand that has turned, not one still green, and a dark
+    // (conifer-rich) wood less.
+    expect(rg(coarse(broadleaved, 'autumn', turned))).toBeGreaterThan(rg(broadleaved) * 1.4);
+    expect(
+      close(
+        coarse(broadleaved, 'autumn', green).toArray(),
+        coarse(broadleaved, 'summer').toArray(),
+        1e-6,
+      ),
+    ).toBe(true);
+    expect(rg(coarse(needleleaved, 'autumn', turned))).toBeLessThan(
+      rg(coarse(broadleaved, 'autumn', turned)) * 0.8,
     );
-    // (A meadow's map colour by the grassy gain: more blue than a wood.)
-    const meadow = new Color().setRGB(0.342, 0.489, 0.157, LinearSRGBColorSpace);
-    expect(close(coarse(meadow, 'winter').toArray(), at(meadow, 'winter').toArray(), 1e-9)).toBe(
-      true,
-    );
+    // Spring yellower and lighter than summer's deeper green.
+    const spring = coarse(broadleaved, 'spring'),
+      summer = coarse(broadleaved, 'summer');
+    expect(rg(spring)).toBeGreaterThan(rg(summer) * 1.2);
+    expect(spring.g).toBeGreaterThan(summer.g * 1.3);
+    // Fields: as they are in summer, ploughed or green in autumn (darker or greener, field by
+    // field), green in spring where young crops stand; a meadow as the detailed ground's.
+    expect(close(coarse(farmland, 'summer').toArray(), farmland.toArray(), 1e-9)).toBe(true);
+    let ploughed = 0,
+      crops = 0,
+      young = 0;
+    for (let x = 0; x < 6000; x += 53) {
+      const autumn = coarse(farmland, 'autumn', [x, 77]);
+      if (autumn.g < farmland.g * 0.9 && rg(autumn) >= rg(farmland) * 0.95) ploughed++;
+      if (rg(autumn) < rg(farmland) * 0.9) crops++;
+      if (rg(coarse(farmland, 'spring', [x, 77])) < rg(farmland) * 0.9) young++;
+    }
+    expect(ploughed).toBeGreaterThan(10);
+    expect(crops).toBeGreaterThan(10);
+    expect(young).toBeGreaterThan(10);
+    for (const s of SEASONS)
+      expect(close(coarse(meadow, s, turned).toArray(), at(meadow, s).toArray(), 1e-9)).toBe(true);
   });
 
   it("draws a tile's trees and shrubs by season with the same programs in every season", () => {
@@ -321,7 +369,7 @@ describe("T580 the tiled view's seasons", () => {
     };
     setUniforms(weightsOf('summer'));
     const summer = compiled();
-    expect(summer[1]).toContain('diffuseColor.rgb = cfSeasonGround(diffuseColor.rgb, cfUp);');
+    expect(summer[1]).toContain('diffuseColor.rgb = cfSeasonGround(diffuseColor.rgb, cfUp, cfXz);');
     // The uniform is the shared one: a season changes its value, not the program.
     expect(summer[2]).toBe(seasonUniforms.cfSeasonW);
     setUniforms(weightsOf('winter'));
