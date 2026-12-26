@@ -81,8 +81,20 @@ picked in the page), and each shrub's leafy shape with a deciduous bit (the page
 winter); the vegetation builders would stop taking `SEASON` and the layers' format would grow by
 those two fields. Not done here: no pack is rebuilt.
 
-## Results (1600 x 900, RTX A5000 shared, ANGLE D3D11, the Model style)
+## Results (1600 x 900, RTX A5000 shared, ANGLE D3D11, the Model style, 2026-12-26)
 
-See TASK-580's report: frame times through Summer, Autumn, Winter, Spring and back at the
-Palmengarten (3 px/m), the Taunus edge above Oberursel (0.3 px/m) and the region (0.02 px/m), old
-and new back to back.
+Frame times (rAF to rAF, ms: median / p95 / max) at rest, then through Autumn, Winter, Spring and
+Summer chosen in the Look page 3 s apart; the base (98c283d0, its season fixed: winter) and this
+branch back to back, the same poses and the same clicks:
+
+| pose | base rest | base run | new rest (summer) | new run |
+| --- | --- | --- | --- | --- |
+| Palmengarten, 3 px/m, pitch 60 | 14.2 / 30.6 | 14.2 / 31.3 / 33.4 | 14.7 / 31.9 | 15.0 / 32.3 / 34.5 |
+| Taunus edge above Oberursel, 0.3 px/m | 11.2 / 16.1 | 10.9 / 15.6 / 32.2 | 11.0 / 14.9 | 11.8 / 17.8 / 46.6 |
+| Region, 0.02 px/m | 16.0 / 32.8 | 15.7 / 32.5 / 36.1 | 16.0 / 33.3 | 16.3 / 32.8 / 41.6 |
+
+No frame over 50 ms in any run (five more at the Palmengarten from summer and from winter: none,
+no shader compiled during a change). Starting in winter the new page's rest is the base's (13.7 to
+16.6 against 14.3 to 15.1, run to run). Summer draws the leafed crowns: 42 M triangles at the
+Palmengarten against winter's 15 M, about 0.5 ms here. After merging TASK-577 (efea9e99): 13.3,
+10.6, 14.4 at rest; 14.3 / 32.3 / 34.2, 10.7 / 15.1 / 33.1, 14.3 / 31.3 / 39.5 through the run.
