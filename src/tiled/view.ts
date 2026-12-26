@@ -979,6 +979,8 @@ declare global {
       /** TASK-577: the day clock, seconds since midnight. */
       setDayTime: (s: number) => void;
       getDayTime: () => number;
+      /** TASK-583: the run's speed, as the speed menu sets it (the scripts may go past its x20). */
+      setSpeed: (speed: number) => void;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
     };
   }
@@ -998,6 +1000,7 @@ export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) 
     resetFrameTimes: view.resetFrameTimes,
     setDayTime: view.setDayTime,
     getDayTime: view.getDayTime,
+    setSpeed: (speed) => view.send({ type: 'speed', speed }),
     stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
   };
   return () => delete window.cityflowsTiled;
