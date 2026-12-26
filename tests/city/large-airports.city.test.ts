@@ -19,7 +19,8 @@ const extracts = [
     generatedTaxi: 1,
     holds: { osm: 183, generated: 1 },
     stands: { osm: 207, generated: 47 },
-    standCodes: { A: 55, B: 109, C: 70, D: 8, E: 2, F: 4, null: 6 },
+    // TASK-579: nose-in gates' noses may come near the terminal (E and T gates larger).
+    standCodes: { A: 54, B: 102, C: 81, D: 9, E: 2, F: 4, null: 2 },
     terminals: [20, 1, 1],
     facilities: [105, 11, 11],
     unreachable: [],
@@ -41,8 +42,9 @@ const extracts = [
     generatedTaxi: 1,
     holds: { osm: 89 },
     stands: { osm: 124, generated: 46 },
-    // TASK-579: MARS stands' positions (refs of one base) no longer limit each other.
-    standCodes: { A: 6, B: 28, C: 100, D: 14, E: 15, F: 7 },
+    // TASK-579: MARS stands' positions (refs of one base) no longer limit each other, and the
+    // noses of nose-in stands may come near the terminal.
+    standCodes: { A: 5, B: 27, C: 100, D: 15, E: 16, F: 7 },
     terminals: [4, 6, 1, 1],
     facilities: [113, 4, 0],
     unreachable: ['D1', 'D2', 'D3', 'H1', 'H2', 'H3', 'NC12A/H6', 'NC13/H5', 'NC13A/H4'],
@@ -57,8 +59,9 @@ const extracts = [
     generatedTaxi: 0,
     holds: { osm: 288 },
     stands: { osm: 299, generated: 8 },
-    // TASK-579: MARS stands' positions (refs of one base, as 301L and 301R) no longer limit each other.
-    standCodes: { A: 2, B: 5, C: 111, D: 61, E: 73, F: 52, null: 3 },
+    // TASK-579: MARS stands' positions (refs of one base, as 544 and 544R) no longer limit each
+    // other, and the noses of nose-in stands may come near the terminal.
+    standCodes: { A: 2, B: 5, C: 104, D: 62, E: 79, F: 54, null: 1 },
     terminals: [2, 2, 1, 1, 1, 4, 1, 1],
     facilities: [148, 5, 1],
     unreachable: [],
