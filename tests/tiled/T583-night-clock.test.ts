@@ -120,7 +120,7 @@ describe('TASK-583 night labels', () => {
     // label mixed into light-on-dark is grey on grey there).
     let last = 0;
     for (let d = NIGHT_BAND[0]; d <= NIGHT_BAND[1]; d += 0.01) {
-      const [t] = level(d);
+      const t = level(d)[0]!;
       expect(t).toBeGreaterThanOrEqual(last);
       last = t;
     }
