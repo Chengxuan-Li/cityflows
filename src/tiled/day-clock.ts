@@ -121,7 +121,7 @@ export function createDayClock(startS: number, nowMs: number) {
       if (mode === 'car') {
         let t = car!.timeS;
         if (car!.playing) {
-          t += (car!.speed * Math.min(car!.ageMs, LEAD_MS)) / 1000;
+          t += (car!.speed * Math.min(Math.max(0, car!.ageMs), LEAD_MS)) / 1000;
           if (t < timeS && timeS - t < car!.speed * 0.3) t = timeS;
         }
         timeS = Math.min(t, window!.endS);
