@@ -1,0 +1,387 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { performance } from 'node:perf_hooks';
+import process from 'node:process';
+import { airportSchedules } from '../src/demand/flight-schedule';
+import { compile } from '../src/network';
+import { openProject } from '../src/project/open';
+import { aircraftStates, createAircraftFleet } from '../src/sim/aircraft';
+import { createFlightOperations } from '../src/sim/flight-operations';
+import { createGroundVehicles } from '../src/sim/ground-vehicles';
+import {
+  AIRPORT_FORMAT,
+  AIRPORT_KIND,
+  encodeHour,
+  FLAG,
+  KeyframeRecorder,
+  type AircraftKey,
+  type AircraftManifestRun,
+  type AircraftTrack,
+  type AirportManifest,
+  type VehicleKey,
+  type VehicleTrack,
+} from '../src/tiled/layers/aircraft/format';
+
+// TASK-579 (docs/decisions/2026-12-26-fra-aircraft.md): an airport's whole flight day, offline,
+// for the tiled page to replay. The unit's project is opened and compiled whole (its service roads
+// are the ground vehicles' lanes), and the app's aircraft fleet, flight operations and ground
+// vehicles run from 00:00 to 24:00 at the engine's 0.1 s, seeded. Every simulated second each
+// aircraft's, vehicle's and baggage cart's pose is a sample for its keyframes
+// (src/tiled/layers/aircraft/format.ts); each approach and climb-out is drawn on from the sim's
+// 10 km to `--air` km. Out: `airport/manifest.json` and an hour file a hour with tracks.
+//   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
+//     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
+//     [--air 20] [--wind HH:MM/FROM/KT ...]
+// --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
+// (repeatable), to run the other configuration for part of the day.
+
+const args = process.argv.slice(2);
+const flag = (name: string) => {
+  const at = args.indexOf(`--${name}`);
+  return at < 0 ? undefined : args[at + 1];
+};
+const all = (name: string) => args.flatMap((a, i) => (a === `--${name}` ? [args[i + 1]!] : []));
+const projectDir = flag('project');
+const out = flag('out');
+if (!projectDir || !out) throw new Error('Expected --project <unit dir> and --out <dir>');
+const seed = Number(flag('seed') ?? 1);
+const hours = Number(flag('hours') ?? 24);
+const airM = Number(flag('air') ?? 20) * 1000;
+const winds = all('wind').map((w) => {
+  const [clock, from, kt] = w.split('/');
+  const [h, m] = clock!.split(':').map(Number);
+  return { timeS: h! * 3600 + m! * 60, wind: { fromDeg: Number(from), speedKt: Number(kt) } };
+});
+
+const started = performance.now();
+const elapsed = () => Math.round((performance.now() - started) / 1000);
+const read = (f: string) => gunzipSync(readFileSync(`${projectDir}/${f}.gz`)).toString('utf8');
+const opened = await openProject(read('core.cityflows.json'), {
+  tile: async (f) => read(f),
+  later: () => {},
+});
+if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
+const { city } = opened.project;
+const result = compile(city);
+if (!result.ok || !result.compiled.airside) throw new Error('The unit has no compiled airside');
+const graph = result.compiled.airside;
+const icao = graph.icao ?? '';
+const daily = flag('daily');
+const profile = airportSchedules[icao];
+if (daily !== undefined) {
+  if (!profile) throw new Error(`${icao} has no schedule profile to size`);
+  (profile as { dailyMovements?: number }).dailyMovements = Number(daily);
+}
+console.info(`${elapsed()} s: ${icao} compiled, ${graph.stands.length} stands`);
+
+const fleet = createAircraftFleet(graph, seed);
+const operations = createFlightOperations(fleet, seed, 0);
+const ground = createGroundVehicles(result.compiled, {
+  snapshot: () => fleet.snapshot(),
+  movementSpace: () => fleet.movementSpace(),
+  drainTurnarounds: () => operations.drainTurnarounds(),
+});
+console.info(`${elapsed()} s: operations ready, ${operations.metrics().scheduled} movements`);
+
+// Positions from the middle of the first runway (the page places the heights above the ground
+// there, as the app's scene does).
+const runway = graph.runways[0]!;
+const middle = runway.line[Math.floor(runway.line.length / 2)]!;
+const origin = { x: Math.round(middle.x), y: Math.round(middle.y) };
+
+const aircraftTolerance = {
+  positionM: 0.25,
+  heightM: 0.3,
+  headingRad: 0.008,
+  attitudeRad: 0.004,
+  gear: 0.03,
+  speedMps: 0.5,
+};
+const vehicleTolerance = { positionM: 0.25, headingRad: 0.02, speedMps: 0.5 };
+const stateIndex = new Map(aircraftStates.map((s, i) => [s as string, i]));
+
+const planes = new Map<number, AircraftTrack & { rec: KeyframeRecorder<AircraftKey> }>();
+const vehicles = new Map<string, VehicleTrack & { rec: KeyframeRecorder<VehicleKey> }>();
+const finishedPlanes: AircraftTrack[] = [];
+const finishedVehicles: VehicleTrack[] = [];
+
+// Each hour: aircraft seen, ground vehicles active, the stuck and the gridlock rule of
+// bench/airside-delay.ts (TASK-329: 3 or more aircraft stuck 5 min with no movement for 30 min).
+const hourly: Record<string, unknown>[] = [];
+let lastLanded = 0,
+  lastDeparted = 0,
+  lastProgressS = 0,
+  peakStuck = 0,
+  peakAircraft = 0,
+  peakVehicles = 0;
+const gridlocks: number[] = [];
+const stillSince = new Map<number, number>();
+
+function sample(timeS: number) {
+  const seenPlanes = new Set<number>();
+  const poses = fleet.snapshot();
+  for (const pose of poses) {
+    seenPlanes.add(pose.id);
+    let track = planes.get(pose.id);
+    if (!track) {
+      track = {
+        id: pose.id,
+        type: pose.typeId,
+        reg: pose.registration,
+        keys: [],
+        rec: new KeyframeRecorder<AircraftKey>(aircraftTolerance),
+      };
+      planes.set(pose.id, track);
+    }
+    const v = pose.visual ?? {
+      ...pose,
+      pitch: 0,
+      roll: 0,
+      steering: 0,
+      gear: pose.gearDown ? 1 : 0,
+    };
+    track.rec.add({
+      t: timeS,
+      x: v.x,
+      y: v.y,
+      h: v.heightM,
+      heading: v.heading,
+      pitch: v.pitch,
+      roll: v.roll,
+      steering: v.steering,
+      gear: v.gear,
+      speed: pose.speedMps,
+      state: stateIndex.get(pose.state)!,
+      flags:
+        (pose.enginesRunning ? FLAG.engines : 0) |
+        (pose.onRunway ? FLAG.onRunway : 0) |
+        (pose.airborne ? FLAG.airborne : 0) |
+        (pose.gearDown ? FLAG.gearDown : 0),
+    });
+    const moving = pose.speedMps > 0.1 || pose.airborne;
+    const away = pose.state !== 'parked' && pose.state !== 'ready-for-pushback';
+    if (moving || !away) stillSince.delete(pose.id);
+    else if (!stillSince.has(pose.id)) stillSince.set(pose.id, timeS);
+  }
+  for (const [id, track] of planes)
+    if (!seenPlanes.has(id)) {
+      finishedPlanes.push({ id, type: track.type, reg: track.reg, keys: track.rec.finish() });
+      planes.delete(id);
+      stillSince.delete(id);
+    }
+  const seenVehicles = new Set<string>();
+  const add = (key: string, base: Omit<VehicleTrack, 'keys'>, k: VehicleKey) => {
+    seenVehicles.add(key);
+    let track = vehicles.get(key);
+    if (!track) {
+      track = { ...base, keys: [], rec: new KeyframeRecorder<VehicleKey>(vehicleTolerance) };
+      vehicles.set(key, track);
+    }
+    track.rec.add(k);
+  };
+  const vehiclePoses = ground.snapshot();
+  for (const v of vehiclePoses) {
+    add(
+      `${v.id}`,
+      { id: v.id, kind: v.kind, parent: -1, slot: 0 },
+      {
+        t: timeS,
+        x: v.x,
+        y: v.y,
+        heading: v.heading,
+        speed: v.speedMps,
+        attached: v.attachedTo,
+      },
+    );
+    v.carts.forEach((c, slot) =>
+      add(
+        `${v.id}:${slot}`,
+        { id: v.id, kind: 'cart', parent: v.id, slot },
+        {
+          t: timeS,
+          x: c.x,
+          y: c.y,
+          heading: c.heading,
+          speed: v.speedMps,
+          attached: -1,
+        },
+      ),
+    );
+  }
+  for (const [key, track] of vehicles)
+    if (!seenVehicles.has(key)) {
+      const { rec, ...rest } = track;
+      finishedVehicles.push({ ...rest, keys: rec.finish() });
+      vehicles.delete(key);
+    }
+  peakAircraft = Math.max(peakAircraft, poses.length);
+  peakVehicles = Math.max(peakVehicles, vehiclePoses.length);
+  const m = fleet.metrics();
+  if (m.landed !== lastLanded || m.departed !== lastDeparted) lastProgressS = timeS;
+  lastLanded = m.landed;
+  lastDeparted = m.departed;
+  let stuck5 = 0;
+  for (const since of stillSince.values()) if (timeS - since >= 300) stuck5++;
+  peakStuck = Math.max(peakStuck, stuck5);
+  if (stuck5 >= 3 && timeS - lastProgressS >= 1800 && gridlocks.at(-1) !== lastProgressS)
+    gridlocks.push(lastProgressS);
+  return { aircraft: poses.length, vehicles: vehiclePoses.length, stuck5 };
+}
+
+const endS = hours * 3600;
+let windAt = 0;
+let last = { aircraft: 0, vehicles: 0, stuck5: 0 };
+for (let step = 0; step <= endS * 10; step++) {
+  const timeS = step / 10;
+  while (windAt < winds.length && winds[windAt]!.timeS <= timeS)
+    operations.setWind(winds[windAt++]!.wind);
+  operations.step(timeS);
+  fleet.step(timeS);
+  ground.step(timeS);
+  if (step % 10 === 0) last = sample(timeS);
+  if (step % 36_000 === 0 && step > 0) {
+    const row = {
+      hour: timeS / 3600,
+      wallS: elapsed(),
+      ...last,
+      flights: operations.metrics(),
+      fleet: fleet.metrics(),
+      ground: (({ visits, served, late, missed, dropped, stuck, withdrawn, cleared }) => ({
+        visits,
+        served,
+        late,
+        missed,
+        dropped,
+        stuck,
+        withdrawn,
+        cleared,
+      }))(ground.metrics()),
+    };
+    hourly.push(row);
+    console.info(JSON.stringify(row));
+  }
+}
+for (const [id, track] of planes)
+  finishedPlanes.push({ id, type: track.type, reg: track.reg, keys: track.rec.finish() });
+for (const track of vehicles.values()) {
+  const { rec, ...rest } = track;
+  finishedVehicles.push({ ...rest, keys: rec.finish() });
+}
+
+/** The approach drawn back and the climb-out drawn on, straight along the first and last
+ * heading, from the sim's 10 km to `airM` from the runway: the glide path's 3 degrees in, the
+ * climb's last gradient out (at least 5 %), gear up. */
+const approach = stateIndex.get('approach')!;
+const climb = stateIndex.get('climb')!;
+let drawnIn = 0,
+  drawnOut = 0;
+for (const track of finishedPlanes) {
+  const first = track.keys[0]!;
+  const lastKey = track.keys.at(-1)!;
+  const awayM = (k: AircraftKey) =>
+    Math.min(
+      ...graph.runways.flatMap((r) => r.ends.map((e) => Math.hypot(k.x - e.pos.x, k.y - e.pos.y))),
+    );
+  if (first.state === approach && first.flags & FLAG.airborne) {
+    const d = airM - awayM(first);
+    if (d > 0) {
+      const c = Math.cos(first.heading),
+        s = Math.sin(first.heading);
+      const speed = Math.max(first.speed, 70);
+      track.keys.unshift({
+        ...first,
+        t: first.t - d / speed,
+        x: first.x - c * d,
+        y: first.y - s * d,
+        h: first.h + d * Math.tan((3 * Math.PI) / 180),
+        gear: 0,
+        speed,
+        flags: first.flags & ~FLAG.gearDown,
+      });
+      drawnIn++;
+    }
+  }
+  if (lastKey.state === climb && lastKey.flags & FLAG.airborne && track.keys.length >= 2) {
+    const d = airM - awayM(lastKey);
+    const before = track.keys.at(-2)!;
+    const run = Math.hypot(lastKey.x - before.x, lastKey.y - before.y);
+    const gradient = Math.max(0.05, Math.min(0.15, run > 1 ? (lastKey.h - before.h) / run : 0.08));
+    if (d > 0) {
+      const c = Math.cos(lastKey.heading),
+        s = Math.sin(lastKey.heading);
+      const speed = Math.min(130, Math.max(lastKey.speed, 80) * 1.15);
+      track.keys.push({
+        ...lastKey,
+        t: lastKey.t + d / ((speed + lastKey.speed) / 2),
+        x: lastKey.x + c * d,
+        y: lastKey.y + s * d,
+        h: lastKey.h + d * gradient,
+        pitch: lastKey.pitch * 0.6,
+        gear: 0,
+        speed,
+        flags: lastKey.flags & ~FLAG.gearDown,
+      });
+      drawnOut++;
+    }
+  }
+}
+
+const flights = operations.metrics();
+const run: AircraftManifestRun = {
+  seed,
+  schedule: icao in airportSchedules ? icao : 'large-airport default',
+  dailyMovements: profile?.dailyMovements ?? null,
+  scheduled: flights.scheduled,
+  completed: flights.completed,
+  meanDelayS: Math.round(flights.meanDelayS),
+  worstDelayS: Math.round(flights.worstDelayS),
+  diverted: flights.diverted,
+  held: flights.held,
+  tows: flights.tows,
+  fleet: fleet.metrics(),
+  ground: ground.metrics(),
+  peakAircraft,
+  peakVehicles,
+  peakStuck5: peakStuck,
+  gridlocks,
+  transitions: fleet.runwayTransitions(),
+  approachesDrawnIn: drawnIn,
+  climbsDrawnOut: drawnOut,
+  aircraftTracks: finishedPlanes.length,
+  vehicleTracks: finishedVehicles.length,
+  aircraftKeys: finishedPlanes.reduce((n, t) => n + t.keys.length, 0),
+  vehicleKeys: finishedVehicles.reduce((n, t) => n + t.keys.length, 0),
+  wallS: elapsed(),
+  winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
+};
+const dir = `${out}/airport`;
+mkdirSync(dir, { recursive: true });
+const manifest: AirportManifest = {
+  kind: AIRPORT_KIND,
+  format: AIRPORT_FORMAT,
+  icao,
+  origin,
+  hours: {},
+  run,
+};
+finishedPlanes.sort((a, b) => a.id - b.id);
+finishedVehicles.sort((a, b) => a.id - b.id || a.slot - b.slot);
+// Hours past the day's end (a climb-out drawn on past 24:00) are not written: the page wraps.
+for (let hour = 0; hour < 24; hour++) {
+  const bytes = encodeHour(hour, origin, finishedPlanes, finishedVehicles);
+  if (!bytes) continue;
+  const gz = gzipSync(bytes, { level: 9 });
+  const name = String(hour).padStart(2, '0');
+  writeFileSync(`${dir}/${name}.bin.gz`, gz);
+  const meta = JSON.parse(
+    new TextDecoder().decode(bytes.subarray(8, 8 + new DataView(bytes.buffer).getUint32(4, true))),
+  ) as { meta: { aircraft: unknown[]; vehicles: unknown[] } };
+  manifest.hours[name] = {
+    bytes: gz.byteLength,
+    aircraft: meta.meta.aircraft.length,
+    vehicles: meta.meta.vehicles.length,
+  };
+}
+writeFileSync(`${dir}/manifest.json`, `${JSON.stringify(manifest, null, 1)}\n`);
+console.info(JSON.stringify({ ...run, transitions: run.transitions.length, ground: undefined }));
+console.info(`${elapsed()} s: written to ${dir}`);

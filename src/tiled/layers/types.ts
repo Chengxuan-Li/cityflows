@@ -140,6 +140,9 @@ export interface LayerViewContext {
   overlay?: Object3D;
   /** Large regions: the region's place names (place-names.ts), for the labels. */
   placeNames?: () => Promise<readonly PlaceName[]>;
+  /** TASK-579: `object`, added to the scene by the view itself (not a tile's), joins the drawn
+   * style as `role` (look.ts `tag`). */
+  tag?(object: Object3D, role: StyleRole): void;
 }
 
 /** Per frame: the camera's target on the ground and its distance to it, and the simulation's

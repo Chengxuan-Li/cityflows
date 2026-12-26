@@ -963,6 +963,7 @@ export function createView3d(
         setPlumes: look.setPlumes,
         overlay: look.overlay,
         placeNames: () => sourceReady.then((s) => s.placeNames()),
+        tag: look.tag,
       }),
       manifest: null,
       squares: [],

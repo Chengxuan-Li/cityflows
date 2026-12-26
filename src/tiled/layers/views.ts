@@ -1,3 +1,4 @@
+import { views as aircraft } from './aircraft/view';
 import { views as clumps } from './clumps/view';
 import { views as decks } from './decks/view';
 import { groundMode } from './ground/raster-format';
@@ -42,4 +43,5 @@ export const layerViews: LayerViewModule[] = [
   ...monorail,
   ...waterworks,
   ...plumes,
+  ...aircraft,
 ];
