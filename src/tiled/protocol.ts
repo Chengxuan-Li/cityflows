@@ -3,7 +3,9 @@ import type { CoreRecords } from './core-run';
 /** Tiled region, phase B: the messages between the page and the traffic's worker. */
 
 export type ToWorker =
-  | { type: 'init'; base: string; atS: number }
+  /** TASK-584: the core's file (gzipped), as the page read it from its one tile source (release.ts),
+   * transferred, and how long that read took; and the opening time. */
+  | { type: 'init'; core: ArrayBuffer; fetchMs: number; atS: number }
   | { type: 'play' }
   | { type: 'pause' }
   | { type: 'speed'; speed: number }

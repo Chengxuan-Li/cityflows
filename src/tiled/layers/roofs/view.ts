@@ -34,6 +34,11 @@ export const roofsView: LayerViewModule = {
   grid: 'near',
   create(ctx) {
     const roofMaterial = buildingMaterial(ctx.look.palette.buildings.window);
+    // TASK-584: the near buildings' defines (view3d.ts compiles theirs with LIT_WINDOWS from the
+    // start, TASK-577), so the roofs share their program, compiled at the start, rather than
+    // compile a second copy of it (13 to 19 s under ANGLE's Direct3D 11 on the lab server) when
+    // the first roofs arrive. The roofs' own window glow stays 0: they light no windows.
+    roofMaterial.defines = { ...roofMaterial.defines, LIT_WINDOWS: '' };
     const propMaterial = new MeshLambertMaterial({ color: 0xffffff });
     const matrix = new Matrix4(),
       colour = new Color();

@@ -15,6 +15,7 @@ import { aircraftTypes } from '../../../schema/aircraft';
 import { aircraftStates } from '../../../sim/aircraft';
 import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
 import { gunzip } from '../../format';
+import { HttpError } from '../../release';
 import type { LayerFrame, LayerViewContext, LayerViewModule } from '../types';
 import {
   aircraftAt,
@@ -28,7 +29,8 @@ import {
 /**
  * TASK-579 (docs/decisions/2026-12-26-fra-aircraft.md): the airport's day replayed in the tiled 3D
  * view. Not a tiled layer: its files are always on (`airport/manifest.json` and an hour file a
- * hour, format.ts), read from the release's `join.airport` folder or a place folder's `airport/`,
+ * hour, format.ts), read from the release's `join.airport` folder or a place folder's `airport/`
+ * through the page's tile source (`LayerViewContext.files`, which keeps them: TASK-584),
  * the hour the day's clock is in (and the next, near its end). Each frame the aircraft's and the
  * ground vehicles' poses at the clock are blended from their keyframes and given to the app's own
  * `Aircraft3D` (the glTF models near, the procedural mesh far, gear, lights, shadows) and
@@ -98,27 +100,6 @@ function farMarkers() {
   return { mesh, centres, material, geometry };
 }
 
-function tilesBase() {
-  const query = new URLSearchParams(location.search);
-  const tiles =
-    query.get('tiles') ||
-    (import.meta.env.VITE_CITYFLOWS_TILED_TILES as string | undefined) ||
-    'tiles/a2-lite/';
-  return new URL(tiles, location.href);
-}
-
-/** The airport folder: the release's `join.airport`, else the place folder's `airport/`; null when
- * the host has none. */
-async function airportFolder(base: URL): Promise<URL | null> {
-  const current = await fetch(new URL('current.json', base), { cache: 'no-cache' });
-  if (!current.ok) return new URL('airport/', base);
-  const { release } = (await current.json()) as { release: string };
-  const file = (await (await fetch(new URL(release, base))).json()) as {
-    join?: { airport?: { path: string } };
-  };
-  return file.join?.airport ? new URL(file.join.airport.path, base) : null;
-}
-
 const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
 
 /** What the scripts read of the replay (`window.cityflowsTiled.airport()`). */
@@ -166,30 +147,27 @@ function create(ctx: LayerViewContext) {
   let lightOn = 0;
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };
-  let folder: URL | null = null;
-  void airportFolder(tilesBase())
-    .then(async (f) => {
-      folder = f;
-      if (!f) return;
-      const r = await fetch(new URL('manifest.json', f));
-      if (!r.ok) return;
-      manifest = (await r.json()) as AirportManifest;
+  void ctx
+    .files?.('airport/manifest.json')
+    .then((file) => {
+      manifest = JSON.parse(new TextDecoder().decode(file)) as AirportManifest;
     })
     .catch((e: unknown) => {
-      stats.error = String(e);
+      // A host without the airport (a 404): none drawn.
+      if (!(e instanceof HttpError && e.status === 404)) stats.error = String(e);
     });
 
   function hour(h: number) {
     if (hours.has(h)) return hours.get(h)!;
     const name = String(h).padStart(2, '0');
-    if (!manifest || !folder || !(name in manifest.hours)) {
+    if (!manifest || !ctx.files || !(name in manifest.hours)) {
       hours.set(h, null);
       return null;
     }
-    const loading = fetch(new URL(`${name}.bin.gz`, folder))
-      .then(async (r) => {
-        if (!r.ok) throw new Error(`airport ${name}: HTTP ${r.status}`);
-        const gz = new Uint8Array(await r.arrayBuffer());
+    // (An hour come round again is decoded again from the file the source kept, not read again.)
+    const loading = ctx
+      .files(`airport/${name}.bin.gz`)
+      .then(async (gz) => {
         stats.bytes += gz.byteLength;
         stats.files.push(name);
         const decoded = decodeHour(await gunzip(gz));

@@ -146,6 +146,9 @@ export interface LayerManifest {
   origin: { x: number; z: number };
   tileM: number;
   complete: boolean;
+  /** TASK-584: a release's manifest, filled as its packs open (release.ts), counts its changes;
+   * a view indexes it again only when this moved. Absent in a place folder's (never changes). */
+  version?: number;
   tiles: Record<
     string,
     {

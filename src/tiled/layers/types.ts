@@ -145,7 +145,10 @@ export interface LayerViewContext {
   /** Large regions: the region's place names (place-names.ts), for the labels. */
   placeNames?: () => Promise<readonly PlaceName[]>;
   /** TASK-578: a file of the tile host's (release.ts `TileSource.bytes`: the release's
-   * `join.trains` files as `trains/...`), its request in the page's one queue by `priority`. */
+   * `join.trains` files as `trains/...`, TASK-579 its `join.airport` files as `airport/...`), its
+   * request in the page's one queue by `priority`. TASK-584: those two folders' files are read once
+   * a session and kept (release.ts `SIDE_FILE_BYTES`), so a view may let go of what it decoded and
+   * ask again. */
   files?: (path: string, priority?: () => number) => Promise<Uint8Array>;
   /** TASK-578/579: tags an object the view adds to the scene itself with its part in the drawn
    * style (look.ts `tag`). */
