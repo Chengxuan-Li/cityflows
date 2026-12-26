@@ -8,6 +8,7 @@ import {
   driftOf,
   farWeight,
   layerRange,
+  deckBreakGain,
   shadeGain,
   shadeOf,
   tiledLayer,
@@ -70,7 +71,11 @@ describe('T582 the cloud field', () => {
       snow: ['nimbostratus', 1, 500, 1500],
       fog: ['stratocumulus', 1, 100, 300],
     } as const;
-    const fields = places.map(([x, z]) => cloudFieldAt(x * 2, z * 2));
+    // Over 400 km (the envelope's streets reach tens of kilometres along the wind, so a smaller
+    // stretch has its own cover), off the quantiles' grid.
+    const fields = Array.from({ length: 1600 }, (_, i) =>
+      cloudFieldAt(((i % 40) + 0.37) * 10_240, (Math.floor(i / 40) + 0.61) * 10_240),
+    );
     for (const preset of presets) {
       const layer = tiledLayer(preset, weatherOf[preset])!;
       const [genus, cover, base, thickness] = expected[preset];
@@ -148,6 +153,16 @@ describe('T582 the cloud field', () => {
         }
       expect(shadeOf(0.7, 0, gain)).toBe(1);
     }
+    // A deck with breaks: under it the light model's own sun (the gain times its inverse), in a
+    // break the sun back to half a clear day's; an unbroken deck and cumulus have no break gain.
+    const overcast = tiledLayer('overcast', weatherOf.overcast)!;
+    const breaks = deckBreakGain(overcast, weatherOf.overcast);
+    expect(breaks).toBeGreaterThan(5);
+    expect(breaks).toBeLessThanOrEqual(15);
+    expect(deckBreakGain(tiledLayer('rain', weatherOf.rain)!, weatherOf.rain)).toBe(1);
+    expect(
+      deckBreakGain(tiledLayer('partlyCloudy', weatherOf.partlyCloudy)!, weatherOf.partlyCloudy),
+    ).toBe(1);
     // Clear: no gain; the shadow under a cloud leaves a fifth of the sun or less.
     expect(shadeGain(tiledLayer('clear', weatherOf.clear)!, 'clear')).toBe(1);
     expect(shadeOf(1, 1, 1)).toBeGreaterThan(0.05);

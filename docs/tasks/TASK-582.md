@@ -21,3 +21,9 @@ Owner request (2026-12-26), Frankfurt's tiled view (`?city=a2&tiled`): make the 
 ## Tests
 
 `tests/tiled/T582-clouds.test.ts`: the field does not repeat within 100 km; each weather gives its cover, base and thickness, and the cover is the share of the field above its threshold; the wind carries the field; the near and far weights sum to one and change smoothly; the shadow factor stays in range.
+
+## Follow-up (lead's review)
+
+- **Cumulus that look like cumulus**: flat grey bases at one level, turreted cauliflower tops, clusters of many sizes in streets along the wind, frayed bases, stronger self-shadowing (`cumulusAt`; decisions D11, D12).
+- **Decks in relief**: a lumpy, blue-grey top shaded by its troughs; from above the crests stay opaque and the troughs thin; sunlit ground in the breaks, the rest in the deck's shadow (`deckBreakGain`; D13).
+- **Looking up from the street**: the camera tips to 88 degrees from the vertical close to the ground (`polarLimit` in view3d.ts; D14).

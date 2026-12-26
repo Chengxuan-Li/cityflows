@@ -31,6 +31,7 @@ import {
 } from '../render/lighting';
 import { cloudBodyGlsl, cloudColors, sharedNoise } from '../render3d/clouds';
 import type { CloudLayer, Weather } from '../render3d/effects';
+import { weatherBalance } from '../render3d/weather';
 import type { StylePass } from '../render3d/style-pass';
 import { looks } from '../render3d/style-looks';
 
@@ -67,8 +68,23 @@ const OCTAVE_SUM = OCTAVES.reduce((s, [, w]) => s + w, 0);
  * 64-cell octave's cell, about 1.9 km). */
 const WARP_CELLS = 32;
 const WARP = 0.6 / 64;
-/** The envelope: the field turned (cos, sin), stretched, offset and weighted. */
-const ENVELOPE = { cos: 0.8, sin: 0.6, scale: 0.37, weight: 0.35 } as const;
+/** The envelope: the field stretched five times along the wind and 1.8 times across it, so the
+ * cumulus gather in streets along the wind (rolls a few kilometres apart), and weighted. The wind is
+ * the presets' prevailing west-south-west (weather.ts: 250 degrees for every preset), toward 70. */
+const ENVELOPE = {
+  along: [0.9397, -0.342],
+  scaleAlong: 0.2,
+  scaleAcross: 0.55,
+  weight: 0.45,
+} as const;
+/** The envelope's place in the texture for (ex, ez), the world over the period. */
+const envelopeUv = (ex: number, ez: number): [number, number] => {
+  const [wx, wz] = ENVELOPE.along;
+  return [
+    (wx * ex + wz * ez) * ENVELOPE.scaleAlong + ENVELOPE_OFFSET[0],
+    (-wz * ex + wx * ez) * ENVELOPE.scaleAcross + ENVELOPE_OFFSET[1],
+  ];
+};
 /** Where the world's origin lies in the field and in the envelope (texture units). */
 const FIELD_OFFSET = [0.37, 0.61] as const;
 const ENVELOPE_OFFSET = [0.53, 0.19] as const;
@@ -98,6 +114,9 @@ const NIGHT_MOON_GAIN = 6;
 /** The clouds' sunlight over the city's (`cloudColors`): a cloud's top is the brightest thing in
  * the view, brighter than any roof. */
 const CLOUD_SUN = 1.3;
+/** A deck's tint over a cumulus' colours, in its skylight and its sunlight: blue-grey. */
+const DECK_SKY = new Vector3(0.88, 0.95, 1.08),
+  DECK_SUN = new Vector3(0.95, 0.98, 1.03);
 const filmic: readonly ToneMapping[] = [AgXToneMapping, ACESFilmicToneMapping, NeutralToneMapping];
 
 /** The layer the tiled view draws: the city's (weather.ts), and for a deck the share of the field
@@ -197,14 +216,9 @@ export function cloudFieldAt(x: number, z: number, drift: readonly number[] = [0
     pz = (z - drift[1]!) / FIELD_PERIOD_M;
   const ex = (x - drift[2]!) / FIELD_PERIOD_M,
     ez = (z - drift[3]!) / FIELD_PERIOD_M;
-  const { cos, sin, scale, weight } = ENVELOPE;
   return (
     fieldValue(px + FIELD_OFFSET[0], pz + FIELD_OFFSET[1]) +
-    weight *
-      fieldValue(
-        (cos * ex - sin * ez) * scale + ENVELOPE_OFFSET[0],
-        (sin * ex + cos * ez) * scale + ENVELOPE_OFFSET[1],
-      )
+    ENVELOPE.weight * fieldValue(...envelopeUv(ex, ez))
   );
 }
 /** The same in GLSL, from the baked texture: the field and the cover the layer reads from it. */
@@ -218,12 +232,13 @@ uniform vec2 cloudRange;
 vec4 cloudFieldUv(vec2 xz) {
   vec2 p = (xz - cloudDrift.xy) / ${FIELD_PERIOD_M.toFixed(1)} + vec2(${FIELD_OFFSET.join(', ')});
   vec2 e = (xz - cloudDrift.zw) / ${FIELD_PERIOD_M.toFixed(1)};
-  e = vec2(${ENVELOPE.cos} * e.x - ${ENVELOPE.sin} * e.y, ${ENVELOPE.sin} * e.x + ${ENVELOPE.cos} * e.y) * ${ENVELOPE.scale}
+  e = vec2(dot(e, vec2(${ENVELOPE.along.join(', ')})) * ${ENVELOPE.scaleAlong},
+    dot(e, vec2(${-ENVELOPE.along[1]}, ${ENVELOPE.along[0]})) * ${ENVELOPE.scaleAcross})
     + vec2(${ENVELOPE_OFFSET.join(', ')});
   return vec4(p, e);
 }
 float cloudEnvelope(vec2 e, float lod) {
-  return ${ENVELOPE.weight} * textureLod(cloudField, e, max(lod - ${Math.log2(1 / ENVELOPE.scale).toFixed(3)}, 0.0)).r;
+  return ${ENVELOPE.weight} * textureLod(cloudField, e, max(lod - ${Math.log2(1 / ENVELOPE.scaleAcross).toFixed(3)}, 0.0)).r;
 }
 float cloudFieldAt(vec2 xz, float lod) {
   vec4 uv = cloudFieldUv(xz);
@@ -351,16 +366,27 @@ export function shadeGain(layer: TiledCloudLayer, preset: WeatherPreset) {
   for (const f of q) sum += shadeOf((f - range[0]) / (range[1] - range[0]), 1, 1);
   return Math.min(2, q.length / sum);
 }
+/** A deck's breaks (TASK-582 follow-up): where the weather's light has almost no sun left, the
+ * ground seen through a break is in the sun, the rest in the deck's shadow. Under the deck the
+ * light is the light model's; in a break the sun comes back to half a clear day's (at most 15
+ * times the model's). The sunlight in a break over that under the deck, or 1 without breaks. */
+export function deckBreakGain(layer: TiledCloudLayer, weather: Weather) {
+  if (layer.genus === 'cumulus' || layer.breaks <= 0) return 1;
+  return Math.min(15, 0.5 / Math.max(weatherBalance(weather).direct, 1e-3));
+}
 
 const shadeGlsl = `${coverGlsl}
 // The sun's direction (its height at least 0.08) and the shadows' strength; the layer's base and
-// top, m, the sunlight left under a cloud, and the sunlit gain.
-uniform vec4 cloudShadeSun, cloudShadeLayer;
+// top, m, the sunlight left under a cloud, and the sunlit gain; for a deck (x 1), the field below
+// which it breaks (y).
+uniform vec4 cloudShadeSun, cloudShadeLayer, cloudShadeDeck;
 float cfCloudShade(vec3 wp) {
   if (cloudShadeSun.w <= 0.0) return 1.0;
   float mid = mix(cloudShadeLayer.x, cloudShadeLayer.y, 0.3);
   vec2 xz = wp.xz + cloudShadeSun.xz * (max(mid - wp.y, 0.0) / cloudShadeSun.y);
-  float under = smoothstep(${SHADE_EDGE[0]}, ${SHADE_EDGE[1]}, cloudCoverAt(xz, ${SHADE_LOD.toFixed(1)}));
+  float under = cloudShadeDeck.x > 0.5
+    ? smoothstep(cloudShadeDeck.y, cloudShadeDeck.y + 0.03, cloudFieldAt(xz, ${SHADE_LOD.toFixed(1)}))
+    : smoothstep(${SHADE_EDGE[0]}, ${SHADE_EDGE[1]}, cloudCoverAt(xz, ${SHADE_LOD.toFixed(1)}));
   return 1.0 + ((1.0 - under * (1.0 - cloudShadeLayer.z)) * cloudShadeLayer.w - 1.0) * cloudShadeSun.w;
 }
 `;
@@ -394,6 +420,22 @@ uniform vec3 cloudSunDir;
 varying vec3 vRay;
 ${coverGlsl}
 ${cloudBodyGlsl}
+// A cumulus as it looks (the city's body made round cotton balls): a flat base at the layer's
+// condensation level, a top that rises with the field's depth (the bigger cells tower) and breaks
+// into turrets by the shape noise, an outline ragged by it. The bulges (cauliflower) and the frayed
+// base come with the billows up close (bump, -0.5 to 0.5).
+float cumulusTop(float c, float s) { return clamp(pow(c, 0.7) * (0.25 + 1.1 * s), 0.0, 1.0); }
+// soft, 0 to 1: far off, where the steps are long, the base and the top soften so they do not band.
+float cumulusAt(float c, float h, float s, float bump, float soft) {
+  float top = cumulusTop(c, s) * (1.0 + 0.35 * bump * smoothstep(0.1, 0.6, h));
+  // The shape noise's cells split a deep stretch of the field into a cluster of clouds of all sizes.
+  float edge = c * (0.3 + 1.4 * s) - 0.25 + 0.12 * bump;
+  return smoothstep(0.0, 0.07 + 0.15 * soft, h) * smoothstep(0.0, 0.1 + 0.3 * soft, top - h)
+    * smoothstep(0.0, 0.2, edge);
+}
+float bodyOf(float c, float h, float s) {
+  return cloudGenus < 0.5 ? cumulusAt(c, h, s, 0.0, 0.0) : bodyAt(c, h, s);
+}
 // As the city's march (clouds.ts): the extinction at full density, per metre, and the noises' tiles.
 const float sigma = 0.035;
 const float shapeTile = 3200.0, detailTile = 1800.0;
@@ -446,6 +488,9 @@ void main() {
   vec3 toSun = normalize(vec3(cloudSunDir.x, max(cloudSunDir.y, 0.05), cloudSunDir.z));
   float transmittance = 1.0;
   vec3 sum = vec3(0.0);
+  // A deck's thickest top met along the ray: seen from far above its crests keep their opacity
+  // and its troughs thin to the veil, so the deck's lumps read over the land.
+  float crest = 0.0;
   for (int i = 0; i < STEPS; i++) {
     if (t >= t1 || transmittance < 0.02) break;
     bool far = t >= ${NEAR_END_M.toFixed(1)};
@@ -467,7 +512,9 @@ void main() {
     vec3 q = vec3(p.x - cloudDrift.x, p.y - cloudTime * 0.4, p.z - cloudDrift.y);
     float lod = log2(max(1.0, t * cloudPixel * 64.0 / shapeTile));
     float s = shapeAt(q, lod);
-    float d = bodyAt(c, h, s) * broken;
+    // Cumulus: tested with room for the bulges the billows may add.
+    float soft = smoothstep(${NEAR_M.toFixed(1)}, 3.0 * ${NEAR_END_M.toFixed(1)}, t);
+    float d = cumulus ? cumulusAt(c, h, s, 0.5, soft) : bodyAt(c, h, s) * broken;
     if (d <= 0.0) { fine = max(fine - 1.0, 0.0); t += dt; continue; }
     if (far && fine <= 0.0 && farStep > minStep * 1.25) {
       fine = 6.0;
@@ -476,7 +523,19 @@ void main() {
     }
     if (far) fine = 6.0;
     float near = 1.0 - smoothstep(100.0, 180.0, dt);
-    if (near > 0.0 && d < 0.95) {
+    if (cumulus) {
+      float bump = 0.0, fray = 1.0;
+      if (near > 0.0) {
+        float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailTile));
+        vec2 bn = textureLod(cloudNoise, q / detailTile + vec3(0.0, 0.3, 0.0), lodD).gr;
+        float billow = clamp((bn.x - 0.29) / 0.4, 0.0, 1.0);
+        bump = (billow - 0.5) * near;
+        // The base frays into wisps (the value noise, finer), the lowest tenth most.
+        float wisp = clamp((bn.y - 0.3) / 0.4, 0.0, 1.0);
+        fray = mix(1.0, smoothstep(0.2, 0.7, wisp), near * (1.0 - smoothstep(0.0, 0.12, h)) * 0.7);
+      }
+      d = cumulusAt(c, h, s, bump, soft) * fray;
+    } else if (near > 0.0 && d < 0.95) {
       float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailTile));
       float billow = textureLod(cloudNoise, q / detailTile + vec3(0.0, 0.3, 0.0), lodD).g;
       billow = clamp((billow - 0.29) / 0.4, 0.0, 1.0);
@@ -502,7 +561,7 @@ void main() {
           if (hl > 1.0) break;
           vec2 sl = textureLod(cloudNoise, (q + toSun * along) / shapeTile, lod + 1.0).rg;
           float sk = clamp((mix(sl.r, sl.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
-          tauNear += bodyAt(cloudCoverAt(l.xz, lodField), hl, sk) * len;
+          tauNear += bodyOf(cloudCoverAt(l.xz, lodField), hl, sk) * len;
         }
         tau += tauNear * (1.0 - farShare);
       }
@@ -514,24 +573,28 @@ void main() {
           vec3 l = p + toSun * along;
           float hl = (l.y - cloudBase) / depthM;
           if (hl > 1.0) break;
-          tauFar += bodyAt(cloudCoverAt(l.xz, lodField), hl, s) * (k == 0 ? 240.0 : 450.0);
+          tauFar += bodyOf(cloudCoverAt(l.xz, lodField), hl, s) * (k == 0 ? 240.0 : 450.0);
         }
         tau += tauFar * farShare;
       }
     }
-    tau = (tau + d * 20.0) * sigma * 0.33;
+    // A cumulus shades itself more than the city's: a grey underside under a bright sunlit top.
+    tau = (tau + d * 20.0) * sigma * (cumulus ? 0.5 : 0.33);
     float powder = mix(1.0, 1.0 - exp(-d * 4.0), 0.5 - 0.5 * cosSun);
-    float sun = (exp(-tau) * phase + 0.5 * exp(-0.2 * tau) * phaseMany) * powder;
+    float sun = (exp(-tau) * phase + (cumulus ? 0.3 : 0.5) * exp(-0.2 * tau) * phaseMany) * powder;
     float sky;
     if (cumulus) {
-      float above = max(0.0, min(1.0, c * 1.1) - h) * depthM;
-      sky = 0.3 + 0.7 * exp(-above / 350.0) + 0.15 * exp(-h * depthM / 80.0);
+      float above = max(0.0, cumulusTop(c, s) - h) * depthM;
+      sky = 0.2 + 0.8 * exp(-above / 300.0) + 0.05 * exp(-h * depthM / 80.0);
     } else {
       float k = deckAt(c, s);
       float above = max(0.0, 1.0 - 0.5 * (1.0 - k) - h) * depthM * (0.5 + 0.5 * k);
       sky = pow(min(cloudAmbient / (1.0 + 0.1125 * sigma * above), 1.3), 2.5);
       float belowTop = (1.0 - 0.5 * (1.0 - k) - h) * depthM;
       sky = mix(sky, 0.5, 1.0 - smoothstep(0.0, 300.0, belowTop));
+      // The deck's top in relief: its troughs see less sky than its crests.
+      sky *= mix(0.7, 1.08, k);
+      crest = max(crest, k);
     }
     // The city's light at night lights the bases (the city's march, but with a tenth of its floor:
     // seen from above, a cloud's top took the sodium glow over the moonlit land).
@@ -541,9 +604,10 @@ void main() {
     transmittance *= 1.0 - a;
     t += dt;
   }
-  float alpha = (1.0 - transmittance) * cloudVeil;
+  float veil = cloudVeil + (1.0 - cloudVeil) * 0.75 * smoothstep(0.5, 0.9, crest);
+  float alpha = (1.0 - transmittance) * veil;
   if (alpha < 0.002) discard;
-  gl_FragColor = vec4(sum * cloudVeil, alpha);
+  gl_FragColor = vec4(sum * veil, alpha);
 }`;
 
 function screenTriangle() {
@@ -613,6 +677,7 @@ export function createTiledClouds(
     ...cover,
     cloudShadeSun: { value: new Vector4(0, 1, 0, 0) },
     cloudShadeLayer: { value: new Vector4(1000, 1700, SHADE_TRANSMIT, 1) },
+    cloudShadeDeck: { value: new Vector4() },
   };
   styles.cloudShade = { glsl: shadeGlsl, uniforms: shade };
 
@@ -761,6 +826,11 @@ export function createTiledClouds(
         (k) => (skyLevel * COOL[k]! * (1 - skyKeep) + c.sky[k]! * skyKeep) * skyGain,
       ) as [number, number, number]),
     );
+    // A deck is a cool blue-grey, not a cumulus' white.
+    if (layer.genus !== 'cumulus') {
+      sky.multiply(DECK_SKY);
+      sun.multiply(DECK_SUN);
+    }
     u.cloudGlowShare!.value = c.glowShare;
     const previous = renderer.getRenderTarget();
     renderer.getClearColor(clearColor);
@@ -798,12 +868,15 @@ export function createTiledClouds(
         u.cloudTop!.value = layer.baseM + layer.thicknessM;
         u.cloudGenus!.value = layer.genus === 'cumulus' ? 0 : 1;
         u.cloudAmbient!.value = 1 + 0.1125 * 0.035 * layer.thicknessM * 0.66 * 0.75;
+        const deckGain = deckBreakGain(layer, next);
+        const deck = layer.genus !== 'cumulus';
         shade.cloudShadeLayer.value.set(
           layer.baseM,
           layer.baseM + layer.thicknessM,
-          SHADE_TRANSMIT,
-          shadeGain(layer, visual.weather),
+          deck ? 1 / deckGain : SHADE_TRANSMIT,
+          deck ? deckGain : shadeGain(layer, visual.weather),
         );
+        shade.cloudShadeDeck.value.set(deck ? 1 : 0, breakAt, 0, 0);
       }
       (u.cloudSunDir!.value as Vector3).set(...lit.sun).normalize();
       const [sx, sy, sz] = lit.sun;
@@ -813,8 +886,8 @@ export function createTiledClouds(
         sx / length,
         Math.max(0.08, up),
         sz / length,
-        // Only a cumulus' shadow shows: under a deck the weather's light has no sun left.
-        on && layer!.genus === 'cumulus' ? smoothstep(0.03, 0.15, up) : 0,
+        // A cumulus' shadow, or a deck's breaks in the sun; an unbroken deck leaves no sun.
+        on && (layer!.genus === 'cumulus' || layer!.breaks > 0) ? smoothstep(0.03, 0.15, up) : 0,
       );
     },
     /** The traffic's simulated time, s, each frame: the wind carries the field with it. */
