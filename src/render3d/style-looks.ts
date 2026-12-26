@@ -71,6 +71,9 @@ export interface Part {
   /** Owner, 2026-12-19: a building's part that is not a building element (its rooftop props,
    * balconies, doors), coloured by the building use overlay with the buildings. */
   tinted?: boolean;
+  /** TASK-582: the sunlight passes the tiled view's clouds (`cfCloudShade`, style-pass.ts
+   * `cloudShade`). */
+  cloudShade?: boolean;
 }
 type Code = (p: Palette, part: Part) => string;
 
@@ -2739,7 +2742,9 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     // dusk keeps its low sun.
     ndl = mix(ndl, 0.25 + 0.75 * max(sw.y, 0.0), ${look.frame.effects ? 'styleDark' : 'styleNight'});
     wp = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
-    q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);`
+    q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);${
+      part.cloudShade ? '\n    shade *= cfCloudShade(wp);' : ''
+    }`
         : ''
     }
     vec3 base = diffuseColor.rgb;

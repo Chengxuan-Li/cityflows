@@ -103,7 +103,12 @@ export class GroundVehicles3D {
   private aircraft = new Map<number, AircraftPose>();
   private clockS = 0;
   private renderedAgeS = NaN;
-  constructor(private readonly elevationM: number) {
+  /** `heightAt` (TASK-579, the tiled view): the ground under a vehicle, in place of the one
+   * elevation (an airfield on sloping terrain). */
+  constructor(
+    private readonly elevationM: number,
+    private readonly heightAt?: (x: number, y: number) => number,
+  ) {
     this.group.name = 'ground-vehicles';
     this.group.matrixAutoUpdate = false;
     const cart: Part[] = [
@@ -160,7 +165,7 @@ export class GroundVehicles3D {
       const mesh = this.meshes.get(key)!;
       const i = counts.get(key) ?? 0;
       if (i >= CAPACITY) return;
-      transform.position.set(x, this.elevationM, y);
+      transform.position.set(x, this.heightAt?.(x, y) ?? this.elevationM, y);
       transform.rotation.set(0, -heading, 0);
       transform.updateMatrix();
       mesh.setMatrixAt(i, transform.matrix);
@@ -177,7 +182,8 @@ export class GroundVehicles3D {
       const on = (this.clockS + pose.id * 0.37) % 0.8 < 0.5;
       if (on && beacon < CAPACITY) {
         const size = groundVehicleSizes[pose.kind];
-        centres.setXYZW(beacon, pose.x, this.elevationM + size.heightM + 0.25, pose.y, 0.7);
+        const groundM = this.heightAt?.(pose.x, pose.y) ?? this.elevationM;
+        centres.setXYZW(beacon, pose.x, groundM + size.heightM + 0.25, pose.y, 0.7);
         tints.setXYZ(beacon++, amber.r, amber.g, amber.b);
       }
     }

@@ -1,3 +1,4 @@
+import { views as aircraft } from './aircraft/view';
 import { views as clumps } from './clumps/view';
 import { views as decks } from './decks/view';
 import { groundMode } from './ground/raster-format';
@@ -12,6 +13,7 @@ import { views as waterworks } from './waterworks/view';
 import { views as roofs } from './roofs/view';
 import { views as street } from './street/view';
 import { views as structures } from './structures/view';
+import { views as trains } from './trains/view';
 import { views as transit } from './transit/view';
 import { views as turbines } from './turbines/view';
 import { views as vegetation } from './vegetation/view';
@@ -32,6 +34,7 @@ export const layerViews: LayerViewModule[] = [
   ...clumps,
   ...street,
   ...transit,
+  ...trains,
   ...roofs,
   ...labels,
   ...decks,
@@ -42,4 +45,5 @@ export const layerViews: LayerViewModule[] = [
   ...monorail,
   ...waterworks,
   ...plumes,
+  ...aircraft,
 ];
