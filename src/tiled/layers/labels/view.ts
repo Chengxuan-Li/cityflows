@@ -57,7 +57,7 @@ const everywhere = {
 };
 
 class LabelHub {
-  readonly labels = new Labels3D(loadLabelAtlas());
+  readonly labels = new Labels3D(loadLabelAtlas(), { haloScreenPx: 1.25 });
   private readonly parts = new Set<TilePart>();
   /** The region's place names (place-names.ts), placed with the tiles' labels wherever they are. */
   private names: LabelCandidate[] = [];

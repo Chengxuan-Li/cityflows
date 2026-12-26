@@ -1377,6 +1377,7 @@ const fragmentShader = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 halo;
 uniform float haloEdge;
+uniform float haloScreenPx;
 varying vec2 vUv;
 varying vec3 vInk;
 varying float vAlpha;
@@ -1386,7 +1387,12 @@ void main() {
   float d = texture2D(map, vUv).g;
   float w = max(0.7 * fwidth(d), 1e-4);
 #ifdef HALO
-  float a = smoothstep(haloEdge - w, haloEdge + w, d) * vAlpha;
+  // haloScreenPx > 0: the halo reaches that many pixels out on screen, whatever the label's size
+  // (the field changes by length(grad d) per pixel); else haloEdge, a share of the font's size.
+  float edge = haloScreenPx > 0.0
+    ? 0.5 - haloScreenPx * length(vec2(dFdx(d), dFdy(d)))
+    : haloEdge;
+  float a = smoothstep(edge - w, edge + w, d) * vAlpha;
   vec3 colour = halo;
 #else
   float a = smoothstep(0.5 - w, 0.5 + w, d) * vAlpha;
@@ -1421,6 +1427,11 @@ export type PreparedLabels =
 
 /** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
  * fills), and the station and stop icons, placed first. */
+/** The distance-field value the halo's edge lies at, for a halo `px` wide on screen where the
+ * label is drawn at `scale` times the font's size (the shader's rule, facing the camera). */
+export const haloEdgeOf = (px: number, scale: number) =>
+  0.5 - (px * atlasScale) / (scale * 2 * sdfSpread);
+
 export class Labels3D {
   readonly group = new Group();
   private atlas: LabelAtlas | undefined;
@@ -1462,7 +1473,8 @@ export class Labels3D {
     inks: { value: [0, 0, 0].map(() => new Vector3()) },
     halo: { value: new Vector3() },
     // The halo reaches `haloPx` out from the outline at the font's own size.
-    haloEdge: { value: 0.5 - (style.label.haloPx * atlasScale) / (2 * sdfSpread) },
+    haloEdge: { value: haloEdgeOf(style.label.haloPx, 1) },
+    haloScreenPx: { value: 0 },
   };
   private readonly meshes: Mesh<InstancedBufferGeometry, ShaderMaterial>[];
   private capacity = 0;
@@ -1483,7 +1495,11 @@ export class Labels3D {
   /** Bumps each time the callouts are placed again. */
   calloutVersion = 0;
 
-  constructor(atlas: Promise<LabelAtlas>) {
+  /** `haloScreenPx` (off by default): a halo that many pixels wide on screen, however large the
+   * label is drawn (the tiled view's); else one `style.label.haloPx` wide at the font's own size,
+   * so scaled with the label. */
+  constructor(atlas: Promise<LabelAtlas>, options: { haloScreenPx?: number } = {}) {
+    this.uniforms.haloScreenPx.value = options.haloScreenPx ?? 0;
     this.meshes = [true, false].map((halo, i) => {
       const material = new ShaderMaterial({
         uniforms: this.uniforms,
