@@ -43,6 +43,12 @@ const dayS = 86_400;
 /** Hours read ahead of the clock: the next one, this long before its start. */
 const AHEAD_S = 300;
 const MARKERS = 512;
+/** Below this many pixels long an aircraft is its dot alone (no model drawn). */
+const MODEL_PX = 3;
+/** Ground vehicles are drawn while a 10 m vehicle would be this many pixels long at the target. */
+const VEHICLE_PX = 1.5;
+/** Aircraft cast sun shadows while the camera is within this of its target. */
+const SHADOW_M = 3000;
 const lengthOf = new Map(aircraftTypes.map((t) => [t.id, t.lengthM]));
 
 /** Where an aircraft is too small to read (a region view), a dot a few pixels across in its place:
@@ -122,11 +128,13 @@ const parseClock = (value: string | null) => {
 /** The stand-in day clock: set from `&day=` or `setDayTime`, running in real time. */
 const ownClock: { fromS: number; atMs: number } | null = (() => {
   const s = parseClock(new URLSearchParams(location.search).get('day'));
-  return s === null ? null : { fromS: s, atMs: performance.now() };
+  return s === null ? null : { fromS: s, atMs: NaN };
 })();
 let clock = ownClock;
 
 function dayTime(frame: LayerFrame) {
+  // A clock set between frames starts at the next frame's time (a frame's time can be before it).
+  if (clock && Number.isNaN(clock.atMs)) clock.atMs = frame.nowMs;
   const t = clock
     ? clock.fromS + (frame.nowMs - clock.atMs) / 1000
     : (frame.dayTimeS ?? frame.simTimeS ?? null);
@@ -141,8 +149,10 @@ export interface AirportStats {
   airborne: number;
   vehicles: number;
   levels: ReturnType<Aircraft3D['levels']> | null;
+  /** Aircraft drawn as models (the rest are dots). */
+  models: number;
   bytes: number;
-  files: number;
+  files: string[];
   error: string | null;
 }
 
@@ -164,10 +174,12 @@ function create(ctx: LayerViewContext) {
     airborne: 0,
     vehicles: 0,
     levels: null,
+    models: 0,
     bytes: 0,
-    files: 0,
+    files: [],
     error: null,
   };
+  let casting = false;
   let folder: URL | null = null;
   void airportFolder(tilesBase())
     .then(async (f) => {
@@ -193,7 +205,7 @@ function create(ctx: LayerViewContext) {
         if (!r.ok) throw new Error(`airport ${name}: HTTP ${r.status}`);
         const gz = new Uint8Array(await r.arrayBuffer());
         stats.bytes += gz.byteLength;
-        stats.files++;
+        stats.files.push(name);
         const decoded = decodeHour(await gunzip(gz));
         hours.set(h, decoded);
         return decoded;
@@ -215,7 +227,7 @@ function create(ctx: LayerViewContext) {
     if (!w.cityflowsTiled || w.cityflowsTiled.airport) return;
     w.cityflowsTiled.airport = () => ({ ...stats });
     w.cityflowsTiled.setDayTime ??= (s: number) => {
-      clock = { fromS: s, atMs: performance.now() };
+      clock = { fromS: s, atMs: NaN };
     };
   };
 
@@ -228,7 +240,7 @@ function create(ctx: LayerViewContext) {
         aircraft = new Aircraft3D(0, new AircraftModels());
         vehicles = new GroundVehicles3D(0);
         root.add(aircraft.group, vehicles.group, markers.mesh);
-        aircraft.setQuality(true, true);
+        aircraft.setQuality(casting, true);
         aircraft.setLight(0);
         vehicles.setLight(0);
         ctx.scene.add(root);
@@ -333,12 +345,24 @@ function create(ctx: LayerViewContext) {
       stats.airborne = airborne;
       stats.vehicles = ground.length;
       const scale = pixelScale(ctx.camera, ctx.renderer.domElement.clientHeight);
-      aircraft!.update(poses, t);
+      // Models only for the aircraft that would show as more than a dot; vehicles only near.
+      const v = ctx.camera.matrixWorldInverse.elements;
+      const drawn = poses.filter((p) => {
+        const y = elevationM + p.heightM;
+        const depth = -(v[2]! * p.x + v[6]! * y + v[10]! * p.y + v[14]!);
+        return (lengthOf.get(p.typeId) ?? 40) >= MODEL_PX * scale * Math.max(depth, 1);
+      });
+      stats.models = drawn.length;
+      if (frame.distance < SHADOW_M !== casting) {
+        casting = !casting;
+        aircraft!.setQuality(casting, true);
+      }
+      aircraft!.update(drawn, t);
       aircraft!.setPixelScale(scale);
       markers.material.uniforms.pixelScale!.value = scale;
       aircraft!.animate(0, dtS, true);
       aircraft!.setDetail(ctx.camera, scale);
-      vehicles!.update(ground, poses, t);
+      vehicles!.update(10 >= VEHICLE_PX * scale * frame.distance ? ground : [], poses, t);
       vehicles!.setPixelScale(scale);
       vehicles!.animate(0, dtS, true);
       stats.levels = aircraft!.levels();
