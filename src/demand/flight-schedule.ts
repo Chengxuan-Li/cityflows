@@ -236,7 +236,7 @@ export const frankfurtSchedule = {
     { typeId: 'A333', weight: 3 },
     { typeId: 'B748', weight: 3 },
     { typeId: 'B77W', weight: 4 },
-    { typeId: 'A388', weight: 1.5 },
+    { typeId: 'A388', weight: 1 },
     { typeId: 'B77W', weight: 1.5, standKind: 'remote' },
     { typeId: 'B748', weight: 1, standKind: 'remote' },
     { typeId: 'C25C', weight: 0.6 },

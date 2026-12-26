@@ -4406,10 +4406,12 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
       return refuse('resters');
     // Nor while it is to park with its body across the way of one moving on the ground that has
     // not yet passed there (TASK-339: that one would wait there until it leaves again).
+    // TASK-585 (`T585A`): nor across the way of an arrival on approach (it would land and taxi up
+    // to its parked body, as one ahead of it would, C1 the other way round).
     const stopped = stopBody(craft, leg);
     for (const o of crafts)
       if (
-        o.mode === 'ground' &&
+        (o.mode === 'ground' || (T585A && o.mode === 'air' && o.air?.kind === 'approach')) &&
         !o.waits.some((w) => w.pred === craft && w.predM === Infinity) &&
         bodyConflict(o, remaining(o), stopped)
       )
