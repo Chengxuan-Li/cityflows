@@ -511,6 +511,14 @@ export function createView3d(
   const controls = new MapControls(camera, canvas);
   controls.minPolarAngle = (5 * Math.PI) / 180;
   controls.maxPolarAngle = (80 * Math.PI) / 180;
+  /** TASK-582: how far the camera may tip toward the horizon at `distance` from its target, rad:
+   * 80 degrees from the vertical as before, out to 88 for a camera within 150 m (from 600 m), so a
+   * view from the street can look up at the clouds; still 2 degrees over the target, a few metres
+   * up at 150 m. */
+  const polarLimit = (distance: number) => {
+    const k = Math.min(1, Math.max(0, (600 - distance) / 450));
+    return ((80 + 8 * k * k * (3 - 2 * k)) * Math.PI) / 180;
+  };
   controls.minDistance = 10;
   controls.maxDistance = 40_000;
   controls.zoomToCursor = true;
@@ -1335,6 +1343,7 @@ export function createView3d(
     camera.position.copy(poseFor(centre, zoom, pitch, bearing));
     camera.position.y += h;
     targetSettled = exact;
+    controls.maxPolarAngle = polarLimit(camera.position.distanceTo(controls.target));
     controls.update();
   }
   let targetSettled = false;
@@ -2072,6 +2081,7 @@ export function createView3d(
         plainOff = true;
         look.setPlain(false);
       }
+      controls.maxPolarAngle = polarLimit(camera.position.distanceTo(controls.target));
       controls.update();
       const distance = camera.position.distanceTo(controls.target);
       camera.updateMatrixWorld();
