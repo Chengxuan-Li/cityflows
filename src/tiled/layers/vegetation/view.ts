@@ -20,7 +20,7 @@ import { CROP_FADE_M, cropPlantsSteps, type Crops } from '../../../render3d/crop
 import { reflect } from '../../../render3d/reflection';
 import { shrubGeometry, type ShrubShape } from '../../../render3d/shrubs';
 import { advance, type Steps } from '../../../render3d/steps';
-import { buildVegetation, deciduous, treeTones } from '../../../render3d/vegetation';
+import { buildVegetation, deciduous, treeDetailM, treeTones } from '../../../render3d/vegetation';
 import type { TreeKit } from '../../../render/lighting';
 import type { ContextFeature } from '../../../schema';
 import type { LayerFrame, LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
@@ -109,6 +109,11 @@ interface Trees {
   details: InstancedMesh[];
   /** Its root in the scene (set once the tile's objects are made). */
   root?: Object3D;
+  /** TASK-580: frames left in which its leafed and bare trees are both drawn, whatever the
+   * season (their shaders fold away the ones out of season): ANGLE's Direct3D 11 back end makes a
+   * program's executable for the meshes' vertex layout at its first draw, not at its compile,
+   * which a change of season then waited for (a frame of 130 to 340 ms). */
+  warm: number;
 }
 
 /** Every vegetation view's trees, for `drawnTreeSquares`. */
@@ -200,8 +205,12 @@ function buildTrees(
     max: { x: tile.origin.x + (tile.tileM ?? 500), y: tile.origin.z + (tile.tileM ?? 500) },
     groves,
     details,
+    warm: WARM_FRAMES,
   };
 }
+
+/** A tile's first frames, in which all its trees are drawn (`Trees.warm`). */
+const WARM_FRAMES = 2;
 
 /** TASK-580: each tree mesh's material (and its own shadow material) drawn in the season, by its
  * kind: a deciduous kit's leafed crowns, its bare trees, the rest (evergreens, far blobs). */
@@ -327,7 +336,15 @@ function vegetationView(ctx: LayerViewContext): LayerView {
       for (const t of live) {
         t.vegetation.update(distance);
         t.vegetation.group.visible = !t.groves || !!extras?.groves;
-        t.crowns.setLeaves(seasons.leafed, seasons.bare);
+        // Its kit trees drawn: in the scene, shown, near.
+        const warm =
+          t.warm > 0 &&
+          !!t.root?.parent &&
+          t.root.visible &&
+          t.vegetation.group.visible &&
+          distance < treeDetailM;
+        if (warm) t.warm--;
+        t.crowns.setLeaves(seasons.leafed || warm, seasons.bare || warm);
         t.crowns.show(!!extras?.crowns);
         // Branched only round the target: a tile beyond the radius has none to refill.
         const near = boxDistance(target.x, target.z, t.min, t.max) < radius;

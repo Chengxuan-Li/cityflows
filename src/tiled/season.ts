@@ -255,7 +255,8 @@ export type TreeKind = 'leafy' | 'evergreen' | 'bare';
  * instance colour unpacked (`packTones`) by the season's weights, and a leafy crown shrunk toward
  * the crown's middle by its leaves (each tree a little before or after the next, by a hash of where
  * it stands). A crown's vertices are those coloured grey (the kits' white crowns, the puffy and
- * branched crowns' shading); the trunks and limbs are bark.
+ * branched crowns' shading); the trunks and limbs are bark. A bare tree folds away while every
+ * tree is in leaf.
  */
 export function seasonalTrees<M extends Material>(material: M, kind: TreeKind, depth = false): M {
   return chain(material, `tree-${kind}${depth ? '-depth' : ''}`, (shader) => {
@@ -272,7 +273,10 @@ export function seasonalTrees<M extends Material>(material: M, kind: TreeKind, d
   }
 #endif
 `
-        : '';
+        : kind === 'bare'
+          ? // Folded away while every tree is in leaf (drawn so only in a tile's first frames).
+            'transformed *= step(cfLeaf, 0.999);\n'
+          : '';
     shader.vertexShader =
       (depth
         ? '#if !defined(USE_COLOR) && !defined(USE_COLOR_ALPHA)\nattribute vec3 color;\n#endif\n'
@@ -410,7 +414,7 @@ vec3 cfSeasonGround(vec3 c, float up) {
   float g = smoothstep(0.04, 0.2, (c.g - max(c.r, c.b)) / max(c.g, 1e-4));
   vec3 spring = c * vec3(1.04, 1.08, 0.82);
   vec3 autumn = mix(c, l * vec3(1.3, 1.08, 0.5), 0.3);
-  vec3 winter = mix(c, l * vec3(1.08, 1.0, 0.74), 0.5) * 0.93;
+  vec3 winter = mix(c, l * vec3(1.08, 1.0, 0.74), 0.3) * 0.96;
   vec3 s = cfSeasonW.x * spring + cfSeasonW.y * c + cfSeasonW.z * autumn + cfSeasonW.w * winter;
   #ifdef CF_SEASON_WOODS
   // The coarse levels' woods (green with little blue: coarse-ground.ts FOREST_GAIN), fitted in
@@ -445,7 +449,7 @@ export function seasonGround(
   const v = [c.r, c.g, c.b];
   const spring = [v[0]! * 1.04, v[1]! * 1.08, v[2]! * 0.82];
   const autumn = mix(v, [l * 1.3, l * 1.08, l * 0.5], 0.3);
-  const winter = mix(v, [l * 1.08, l, l * 0.74], 0.5).map((x) => x * 0.93);
+  const winter = mix(v, [l * 1.08, l, l * 0.74], 0.3).map((x) => x * 0.96);
   const s = [0, 1, 2].map(
     (i) => w[0]! * spring[i]! + w[1]! * v[i]! + w[2]! * autumn[i]! + w[3]! * winter[i]!,
   );

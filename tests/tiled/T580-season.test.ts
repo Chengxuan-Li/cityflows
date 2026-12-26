@@ -134,7 +134,7 @@ describe("T580 the tiled view's seasons", () => {
     }
     const hsl = (c: Color) => c.getHSL({ h: 0, s: 0, l: 0 });
     // Winter dulls the grass; autumn turns it toward yellow; spring is fresher.
-    expect(hsl(at(grass, 'winter')).s).toBeLessThan(hsl(grass).s * 0.6);
+    expect(hsl(at(grass, 'winter')).s).toBeLessThan(hsl(grass).s * 0.85);
     expect(hsl(at(grass, 'autumn')).h).toBeLessThan(hsl(grass).h - 0.03);
     expect(at(grass, 'spring').g).toBeGreaterThan(grass.g);
     // The weather's hook: snow whitens what faces up, wet darkens.
@@ -204,6 +204,7 @@ describe("T580 the tiled view's seasons", () => {
     };
     const view = views.find((v) => v.name === 'vegetation')!.create(ctx);
     const roots = view.objects(tile);
+    ctx.scene.add(...roots);
     const all: InstancedMesh[] = [];
     for (const r of roots) r.traverse((o) => o instanceof InstancedMesh && all.push(o));
     const shown = (o: Object3D) => {
@@ -214,7 +215,8 @@ describe("T580 the tiled view's seasons", () => {
     const at = (season: Season, nowMs: number, snap = true) => {
       seasons.blend.set(season, nowMs, snap);
       seasons.tick(nowMs);
-      view.frame!({ nowMs, target, distance: 200, simTimeS: null });
+      // Past a tile's first frames, in which all its trees are drawn.
+      for (let k = 0; k < 3; k++) view.frame!({ nowMs, target, distance: 200, simTimeS: null });
     };
     const leafed = () =>
       all.filter(
@@ -253,6 +255,13 @@ describe("T580 the tiled view's seasons", () => {
       });
     };
 
+    // A tile's first frames draw its leafed and bare trees both (their programs' first draw), in
+    // which the bare fold away in summer.
+    seasons.blend.set('summer', 0, true);
+    seasons.tick(0);
+    view.frame!({ nowMs: 0, target, distance: 200, simTimeS: null });
+    expect(leafed().length).toBeGreaterThan(0);
+    expect(bare().length).toBeGreaterThan(0);
     at('summer', 0);
     expect(leafed().length).toBeGreaterThan(0);
     expect(bare()).toHaveLength(0);
