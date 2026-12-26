@@ -82,9 +82,9 @@ completing for half an hour), with when it began. Final rules (all switches on):
 | 800 | 782/800, 467 s, 0, 30 | stall from 08:30 (185 by 10:00) | 780/800, 467 s, 0, 23 |
 | **850** | **844/850, 526 s, 0, 23** | **846/850, 668 s, 0, 29** | **845/850, 488 s, 0, 25** |
 | 900 | 894/900, 577 s, 0, 31 | 865/900, 680 s, 0, 24; stall from 22:15 | stall from 10:30 (252 by 11:00) |
-| 950 | 939 by 23:00, 719 s | 940/950, 919 s, 0, 20 | stall from 21:30 (846 by 22:00) |
+| 950 | 941/950, 723 s, 0, 32 | 940/950, 919 s, 0, 20 | stall from 21:30 (846 by 22:00) |
 | 1,000 | 973/1000, 800 s, 1 (a 747-8 at 21:24), 30 | stall from 16:30 (566 by 16:00) | stall from 18:30 (733 by 21:00) |
-| 1,100 | 1,067/1,100, 1,318 s, 3, 34 (without `s`, `c` in `waitsOn`, `f`) | stall from 08:00 | stall from 09:30 |
+| 1,100 | 990 by 22:00, 954 s, 4 diverted (without `c` in `waitsOn` and `f`) | stall from 08:00 | stall from 09:30 |
 
 Before (TASK-579's rules, same script): 800 seed 2 stalled from 07:30 (153 by 10:00); 1,000
 seed 1 stalled from 07:30 (156 by 11:00), seed 2 977/1,000 with a mean delay of 1,213 s and
