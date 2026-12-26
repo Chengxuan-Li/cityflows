@@ -68,7 +68,7 @@ describe('T582 the cloud field', () => {
       overcast: ['stratocumulus', 1, 700, 400],
       rain: ['nimbostratus', 1, 600, 2000],
       snow: ['nimbostratus', 1, 500, 1500],
-      fog: ['stratocumulus', 1, 120, 230],
+      fog: ['stratocumulus', 1, 100, 300],
     } as const;
     const fields = places.map(([x, z]) => cloudFieldAt(x * 2, z * 2));
     for (const preset of presets) {

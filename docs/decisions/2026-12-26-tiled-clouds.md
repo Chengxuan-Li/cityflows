@@ -22,8 +22,8 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
   render3d/clouds.ts `cloudBodyGlsl` (the body's GLSL as an exported string; the city's march text
   is unchanged). Neither hook is set in the city mode, whose shaders compile as before.
 - D4. **Layers by weather** (`tiledLayer`): weather.ts's layers, plus a clear day's fair-weather
-  cumulus (a tenth of the sky, base 1,300 m, 400 m deep) and a low stratus deck over fog (120 to
-  350 m, breaks over 15% of the field); stratocumulus breaks over 12%, nimbostratus never. The wind
+  cumulus (a tenth of the sky, base 1,300 m, 400 m deep) and a low stratus deck over fog (100 to
+  400 m, breaks over 15% of the field); stratocumulus breaks over 12%, nimbostratus never. The wind
   aloft is twice the weather's surface wind, from its direction, in simulated time (eased between
   the traffic's snapshots). The Look's "clouds" setting turns the layer and its shadows off.
 - D5. **Shadows for cumulus only**, with a gain on the sunlit ground where the weather's light already
@@ -33,7 +33,20 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
 - D6. **Colours**: the city's `cloudColors`, with the style's warm daylight kept a quarter (the
   plumes keep a fifth) and the shade a cool grey, so a cloud reads white by day; the low sun's
   colour is kept whole, so evening clouds take it. The light is read from the look each time it
-  changes; the light model is not touched.
+  changes; the light model is not touched. In the model city's high dynamic range (a filmic curve)
+  the clouds take its weights (sun 2.8 over 1.12), and their sunlight is 1.3 times the city's, so a
+  cloud's top is brighter than any roof.
+- D9. **What the camera sees through** (`viewClearing`): in the layer the clouds clear within 1.2
+  times the distance to the subject (400 m to 15 km; the city's 0.8 left a tiled camera in a deck
+  seeing only white), shrinking by three times the camera's height over or under the layer, so the
+  cumulus under a camera above them stay. Seen from above, a deck's opacity falls to a veil 4 km over
+  its top (nimbostratus 0.3, a deck with breaks 0.55): a rainy region view shows the land under a
+  white veil rather than a white sheet. Not physical; the honest alternative hides the region.
+- D10. **The march's details**: the far steps refine (back a step, then fifths) where they meet
+  cloud, so an edge is not dithered over a kilometre; the field is read as a cubic B-spline where
+  its texels span pixels; the composite takes the filtered march where it all lies in front of
+  the pixel's surface and the plumes' depth-tested taps only where it does not (a building's edge):
+  depth-testing every pixel drew the region's cumulus in blocks along the screen's axes.
 - D7. **For the weather task**: `look.clouds.field` gives the field's texture and uniforms
   (`cloudField`, `cloudDrift`, `cloudRange`), the GLSL `cloudCoverAt(xz, lod)` (0 clear to 1 the
   thickest), the layer and the wind aloft (m/s, x east, z south), so rain and snow can fall under the

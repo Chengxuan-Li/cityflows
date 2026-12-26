@@ -24,7 +24,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import type { SceneLight, VisualSettings, WeatherPreset } from '../render/lighting';
-import { clearRadius, cloudBodyGlsl, cloudColors, sharedNoise } from '../render3d/clouds';
+import { cloudBodyGlsl, cloudColors, sharedNoise } from '../render3d/clouds';
 import type { CloudLayer, Weather } from '../render3d/effects';
 import type { StylePass } from '../render3d/style-pass';
 import { looks } from '../render3d/style-looks';
@@ -40,7 +40,7 @@ import { looks } from '../render3d/style-looks';
 // - One march after the drawn scene, at half resolution, from the frame's depth (style-pass.ts
 //   `skyClouds`, as the plumes): within NEAR_M of the camera the city's volumetric march (its body,
 //   billows and three light samples toward the sun); from there to NEAR_END_M it cross-fades to the
-//   far layer, the same field and body in at most FAR_STEPS longer steps with one light sample. The
+//   far layer, the same field and body in at most FAR_STEPS longer steps with two light samples. The
 //   frame pass composites it with the frame's height fog at the clouds' own distance.
 // - Their shadows (style-pass.ts `cloudShade`): every lit material of the drawn style takes the
 //   cloud's transmittance where the sun's ray through it crosses the layer (`cfCloudShade`).
@@ -101,7 +101,7 @@ export function tiledLayer(preset: WeatherPreset, weather: Weather): TiledCloudL
   // Fog: cloud on the ground, drawn by the haze; seen from above, its top is a low stratus deck
   // (a radiation fog is some 100 to 300 m deep) with a few breaks where it lifts.
   if (preset === 'fog')
-    return { genus: 'stratocumulus', cover: 1, baseM: 120, thicknessM: 230, breaks: 0.15 };
+    return { genus: 'stratocumulus', cover: 1, baseM: 100, thicknessM: 300, breaks: 0.15 };
   const layer = weather.clouds;
   if (!layer) return null;
   // Stratocumulus often shows breaks (perlucidus); nimbostratus is unbroken.
@@ -194,13 +194,48 @@ uniform sampler2D cloudField;
 uniform vec4 cloudDrift;
 // The field's values for no cloud and the thickest (the layer's thresholds).
 uniform vec2 cloudRange;
-float cloudFieldAt(vec2 xz, float lod) {
+// The field and its envelope's places in the texture.
+vec4 cloudFieldUv(vec2 xz) {
   vec2 p = (xz - cloudDrift.xy) / ${FIELD_PERIOD_M.toFixed(1)} + vec2(${FIELD_OFFSET.join(', ')});
   vec2 e = (xz - cloudDrift.zw) / ${FIELD_PERIOD_M.toFixed(1)};
   e = vec2(${ENVELOPE.cos} * e.x - ${ENVELOPE.sin} * e.y, ${ENVELOPE.sin} * e.x + ${ENVELOPE.cos} * e.y) * ${ENVELOPE.scale}
     + vec2(${ENVELOPE_OFFSET.join(', ')});
-  return textureLod(cloudField, p, lod).r
-    + ${ENVELOPE.weight} * textureLod(cloudField, e, max(lod - ${Math.log2(1 / ENVELOPE.scale).toFixed(3)}, 0.0)).r;
+  return vec4(p, e);
+}
+float cloudEnvelope(vec2 e, float lod) {
+  return ${ENVELOPE.weight} * textureLod(cloudField, e, max(lod - ${Math.log2(1 / ENVELOPE.scale).toFixed(3)}, 0.0)).r;
+}
+float cloudFieldAt(vec2 xz, float lod) {
+  vec4 uv = cloudFieldUv(xz);
+  return textureLod(cloudField, uv.xy, lod).r + cloudEnvelope(uv.zw, lod);
+}
+// The cubic B-spline's weights for the fraction v (Sigg and Hadwiger 2005).
+vec4 cloudCubic(float v) {
+  vec4 n = vec4(1.0, 2.0, 3.0, 4.0) - v;
+  vec4 s = n * n * n;
+  float x = s.x, y = s.y - 4.0 * s.x, z = s.z - 4.0 * s.y + 6.0 * s.x;
+  return vec4(x, y, z, 6.0 - x - y - z) / 6.0;
+}
+// The field as a cubic B-spline over its texels, in four filtered fetches: a cloud's outline is
+// smooth where the texels are a few pixels wide; bilinear, thresholded, drew it in blocks along
+// the texture's axes. Up close only (out to lod 1.5, blended into the filtered field from 0.5).
+float cloudFieldFine(vec2 xz, float lod) {
+  vec4 uv = cloudFieldUv(xz);
+  float lin = lod > 0.5 ? textureLod(cloudField, uv.xy, lod).r : 0.0;
+  float cubic = 0.0;
+  if (lod < 1.5) {
+    vec2 p = uv.xy * ${FIELD_TEXELS.toFixed(1)} - 0.5, f = fract(p);
+    p -= f;
+    vec4 xc = cloudCubic(f.x), yc = cloudCubic(f.y);
+    vec4 c = p.xxyy + vec2(-0.5, 1.5).xyxy;
+    vec4 s = vec4(xc.xz + xc.yw, yc.xz + yc.yw);
+    vec4 o = (c + vec4(xc.yw, yc.yw) / s) / ${FIELD_TEXELS.toFixed(1)};
+    float a = textureLod(cloudField, o.xz, 0.0).r, b = textureLod(cloudField, o.yz, 0.0).r;
+    float d = textureLod(cloudField, o.xw, 0.0).r, e = textureLod(cloudField, o.yw, 0.0).r;
+    float sx = s.x / (s.x + s.y), sy = s.z / (s.z + s.w);
+    cubic = mix(mix(e, d, sx), mix(b, a, sx), sy);
+  }
+  return mix(cubic, lin, smoothstep(0.5, 1.5, lod)) + cloudEnvelope(uv.zw, lod);
 }
 float cloudCover(float f) { return clamp((f - cloudRange.x) / (cloudRange.y - cloudRange.x), 0.0, 1.0); }
 float cloudCoverAt(vec2 xz, float lod) { return cloudCover(cloudFieldAt(xz, lod)); }`;
@@ -261,6 +296,23 @@ const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
+/** What the clouds leave clear for a camera at the height `y`, `distance` from what it looks at:
+ * the radius round the camera within which they clear (from three quarters of it out), which in
+ * the layer reaches past the subject (the city's `clearRadius` stops short of it: a tiled camera
+ * in a deck saw only white) and shrinks by three times the camera's height over or under the
+ * layer, so the layer comes back as the camera leaves it (the cumulus under a camera above them
+ * stay); and the share of a deck's opacity left when seen from
+ * above, 4 km over its top (a nimbostratus 0.3, a deck with breaks 0.55), so the region shows
+ * through a rainy or overcast deck as through a veil, its breaks and lumps still read. */
+export function viewClearing(distance: number, y: number, layer: TiledCloudLayer) {
+  const top = layer.baseM + layer.thicknessM;
+  const off = Math.max(0, y - top, layer.baseM - y);
+  const clear = Math.max(1, Math.min(15_000, Math.max(400, 1.2 * distance)) - 3 * off);
+  const least = layer.genus === 'cumulus' ? 1 : layer.genus === 'nimbostratus' ? 0.3 : 0.55;
+  const veil = 1 - (1 - least) * smoothstep(0, 4000, y - top);
+  return { clear, veil };
+}
+
 /** The far layer's share at `t` m along a ray, 0 to 1 (the near march's is the rest). */
 export const farWeight = (t: number) => smoothstep(NEAR_M, NEAR_END_M, t);
 
@@ -318,7 +370,7 @@ uniform sampler2D cloudDepth;
 uniform vec2 cloudTarget, cloudClear;
 uniform mat4 cloudProjectionInverse;
 uniform float cloudBase, cloudTop, cloudGenus, cloudAmbient, cloudGlowShare, cloudBreak;
-uniform float cloudMaxT, cloudPixel, cloudTime;
+uniform float cloudMaxT, cloudPixel, cloudTime, cloudVeil;
 uniform vec3 cloudSunDir;
 varying vec3 vRay;
 ${coverGlsl}
@@ -364,6 +416,9 @@ void main() {
   float nearSpan = max(nearEnd - t0, 0.0);
   float maxStep = max(minStep, nearSpan / 16.0), leastStep = nearSpan / 36.0;
   float farStep = max((t1 - max(t0, ${NEAR_END_M.toFixed(1)})) / ${FAR_STEPS.toFixed(1)}, minStep);
+  // Far, a step that meets cloud steps back and goes on in fifths until it has left the cloud
+  // (six fine steps without any), so a cloud's edge is not dithered over a whole long step.
+  float fine = 0.0;
   float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
   float t = t0 + jitter * (t0 < ${NEAR_END_M.toFixed(1)} ? max(clamp(t0 * 0.02, minStep, maxStep), leastStep) : farStep);
   float cosSun = dot(rd, cloudSunDir);
@@ -374,15 +429,18 @@ void main() {
   vec3 sum = vec3(0.0);
   for (int i = 0; i < STEPS; i++) {
     if (t >= t1 || transmittance < 0.02) break;
-    float dt = t < ${NEAR_END_M.toFixed(1)} ? max(clamp(t * 0.02, minStep, maxStep), leastStep) : farStep;
+    bool far = t >= ${NEAR_END_M.toFixed(1)};
+    float dt = far ? (fine > 0.0 ? max(farStep * 0.2, minStep) : farStep)
+      : max(clamp(t * 0.02, minStep, maxStep), leastStep);
     vec3 p = ro + rd * t;
     // The field's lod: a half-resolution pixel's footprint over its 100 m texels.
     float lodField = log2(max(1.0, t * cloudPixel / 100.0));
-    float f = cloudFieldAt(p.xz, lodField);
+    float f = cloudFieldFine(p.xz, lodField);
     float c = cloudCover(f);
     float broken = cumulus ? 1.0 : smoothstep(cloudBreak, cloudBreak + 0.012, f);
     if ((cumulus && c <= 0.0) || broken <= 0.0) {
-      t += dt * 1.6;
+      fine = max(fine - 1.0, 0.0);
+      t += dt * (far ? 1.0 : 1.6);
       continue;
     }
     float h = (p.y - cloudBase) / depthM;
@@ -391,7 +449,13 @@ void main() {
     float lod = log2(max(1.0, t * cloudPixel * 64.0 / shapeTile));
     float s = shapeAt(q, lod);
     float d = bodyAt(c, h, s) * broken;
-    if (d <= 0.0) { t += dt; continue; }
+    if (d <= 0.0) { fine = max(fine - 1.0, 0.0); t += dt; continue; }
+    if (far && fine <= 0.0 && farStep > minStep * 1.25) {
+      fine = 6.0;
+      t = max(t - 0.8 * dt, t0);
+      continue;
+    }
+    if (far) fine = 6.0;
     float near = 1.0 - smoothstep(100.0, 180.0, dt);
     if (near > 0.0 && d < 0.95) {
       float lodD = log2(max(1.0, t * cloudPixel * 64.0 / detailTile));
@@ -401,15 +465,15 @@ void main() {
       d = clamp(d - (1.0 - billow) * 0.6 * near * (1.0 - d), 0.0, 1.0);
     }
     d *= smoothstep(cloudClear.x, cloudClear.y, t) * (1.0 - smoothstep(cloudMaxT * 0.7, cloudMaxT, t));
-    if (d <= 0.001) { t += dt; continue; }
+    if (d <= 0.001) { fine = max(fine - 1.0, 0.0); t += dt; continue; }
     // The sun through the cloud toward it: near, the city's three samples (50, 150 and 350 m);
-    // far, one (250 m) over 400 m; between, both.
-    float far = smoothstep(${NEAR_M.toFixed(1)}, ${NEAR_END_M.toFixed(1)}, t);
+    // far, two (120 and 450 m) of the field alone; between, both.
+    float farShare = smoothstep(${NEAR_M.toFixed(1)}, ${NEAR_END_M.toFixed(1)}, t);
     float underTop = cumulus ? 0.0 : (1.0 - 0.5 * (1.0 - deckAt(c, s)) - h) * depthM;
     float tau = 0.0;
     if (underTop > 400.0) tau = 500.0 * (0.5 + 0.5 * deckAt(c, s));
     else {
-      if (far < 1.0) {
+      if (farShare < 1.0) {
         float tauNear = 0.0;
         for (int k = 0; k < 3; k++) {
           float along = k == 0 ? 50.0 : k == 1 ? 150.0 : 350.0;
@@ -421,9 +485,9 @@ void main() {
           float sk = clamp((mix(sl.r, sl.g, 0.6) - 0.29) / 0.4, 0.0, 1.0);
           tauNear += bodyAt(cloudCoverAt(l.xz, lodField), hl, sk) * len;
         }
-        tau += tauNear * (1.0 - far);
+        tau += tauNear * (1.0 - farShare);
       }
-      if (far > 0.0) {
+      if (farShare > 0.0) {
         // The field's lumps, without the shape's: two samples, 120 and 450 m toward the sun.
         float tauFar = 0.0;
         for (int k = 0; k < 2; k++) {
@@ -433,7 +497,7 @@ void main() {
           if (hl > 1.0) break;
           tauFar += bodyAt(cloudCoverAt(l.xz, lodField), hl, s) * (k == 0 ? 240.0 : 450.0);
         }
-        tau += tauFar * far;
+        tau += tauFar * farShare;
       }
     }
     tau = (tau + d * 20.0) * sigma * 0.33;
@@ -456,9 +520,9 @@ void main() {
     transmittance *= 1.0 - a;
     t += dt;
   }
-  float alpha = 1.0 - transmittance;
+  float alpha = (1.0 - transmittance) * cloudVeil;
   if (alpha < 0.002) discard;
-  gl_FragColor = vec4(sum, alpha);
+  gl_FragColor = vec4(sum * cloudVeil, alpha);
 }`;
 
 function screenTriangle() {
@@ -553,6 +617,7 @@ export function createTiledClouds(
       cloudGlowShare: { value: 0 },
       cloudBreak: { value: -1e9 },
       cloudClear: { value: new Vector2() },
+      cloudVeil: { value: 1 },
       cloudMaxT: { value: 1 },
       cloudPixel: { value: 0.002 },
       cloudTime: { value: 0 },
@@ -660,7 +725,7 @@ export function createTiledClouds(
       !!looks[styles.style].frame.effects &&
       filmic.includes(renderer.toneMapping);
     const sunGain = CLOUD_SUN * (hdr ? 2.8 / 1.12 : 1),
-      skyGain = hdr ? 1.3 : 1;
+      skyGain = hdr ? 1.15 : 1;
     sun.set(
       ...([0, 1, 2].map((k) => (sunLevel + (c.sun[k]! - sunLevel) * keep) * sunGain) as [
         number,
@@ -741,8 +806,9 @@ export function createTiledClouds(
       cover.cloudDrift.value.set(...drift);
       const u = march.uniforms;
       u.cloudTime!.value = timeS;
-      const clear = clearRadius(distance, camera.position.y, layer);
-      (u.cloudClear!.value as Vector2).set(clear / 3, clear);
+      const { clear, veil } = viewClearing(distance, camera.position.y, layer);
+      (u.cloudClear!.value as Vector2).set(0.75 * clear, clear);
+      u.cloudVeil!.value = veil;
       // The march stops where the frame's fog leaves 1% of the clouds' contrast (the fog's mean
       // density up to the layer, its scale height `fogHeight` over the ground), or at 200 km.
       const y = camera.position.y,

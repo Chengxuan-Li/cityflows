@@ -328,17 +328,20 @@ void skyCloudTap(vec2 t, vec2 size, float b, float scene, inout vec4 sum, inout 
   sum += p * b;
   weight += b;
 }
-// The clouds at uv, upsampled by depth as the plumes (plumesAt), but from four filtered taps a
-// texel off diagonally (as the city's composite), which smooths the march's dither.
+// The clouds at uv: the filtered half-resolution march where it all lies in front of this pixel's
+// surface (the sky, the region under the clouds); else upsampled by depth as the plumes
+// (plumesAt), so a building's edge does not take the cloud behind it.
 vec4 skyCloudsAt(vec2 uv, float scene) {
+  vec4 c = texture2D(tSkyClouds, uv);
+  if (c.a <= 0.003 || c.b / c.a * 1000.0 <= scene * 1.01 + 1.0) return c;
   vec2 size = vec2(textureSize(tSkyClouds, 0));
-  vec2 f = uv * size - 0.5;
+  vec2 f = uv * size - 0.5, i = floor(f), w = f - i;
   vec4 sum = vec4(0.0);
   float weight = 0.0;
-  skyCloudTap(f + vec2(-1.0, -1.0), size, 1.0, scene, sum, weight);
-  skyCloudTap(f + vec2(1.0, -1.0), size, 1.0, scene, sum, weight);
-  skyCloudTap(f + vec2(-1.0, 1.0), size, 1.0, scene, sum, weight);
-  skyCloudTap(f + vec2(1.0, 1.0), size, 1.0, scene, sum, weight);
+  skyCloudTap(i, size, (1.0 - w.x) * (1.0 - w.y), scene, sum, weight);
+  skyCloudTap(i + vec2(1.0, 0.0), size, w.x * (1.0 - w.y), scene, sum, weight);
+  skyCloudTap(i + vec2(0.0, 1.0), size, (1.0 - w.x) * w.y, scene, sum, weight);
+  skyCloudTap(i + vec2(1.0, 1.0), size, w.x * w.y, scene, sum, weight);
   return weight > 1e-4 ? sum / weight : vec4(0.0);
 }
 #endif
