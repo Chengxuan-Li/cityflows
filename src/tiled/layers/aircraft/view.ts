@@ -1,0 +1,397 @@
+import {
+  Group,
+  InstancedBufferAttribute,
+  InstancedBufferGeometry,
+  Mesh,
+  PlaneGeometry,
+  ShaderMaterial,
+} from 'three';
+import { pixelScale } from '../../../render3d/airfield-lights';
+import { Aircraft3D } from '../../../render3d/aircraft';
+import { AircraftModels } from '../../../render3d/aircraft-models';
+import { GroundVehicles3D } from '../../../render3d/ground-vehicles';
+import type { AircraftPose } from '../../../render/types';
+import { aircraftTypes } from '../../../schema/aircraft';
+import { aircraftStates } from '../../../sim/aircraft';
+import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
+import { gunzip } from '../../format';
+import type { LayerFrame, LayerViewContext, LayerViewModule } from '../types';
+import {
+  aircraftAt,
+  decodeHour,
+  FLAG,
+  vehicleAt,
+  type AirportHour,
+  type AirportManifest,
+} from './format';
+
+/**
+ * TASK-579 (docs/decisions/2026-12-26-fra-aircraft.md): the airport's day replayed in the tiled 3D
+ * view. Not a tiled layer: its files are always on (`airport/manifest.json` and an hour file a
+ * hour, format.ts), read from the release's `join.airport` folder or a place folder's `airport/`,
+ * the hour the day's clock is in (and the next, near its end). Each frame the aircraft's and the
+ * ground vehicles' poses at the clock are blended from their keyframes and given to the app's own
+ * `Aircraft3D` (the glTF models near, the procedural mesh far, gear, lights, shadows) and
+ * `GroundVehicles3D`, at the airfield's elevation (the ground under the first runway's middle).
+ *
+ * The clock is the layer frame's `dayTimeS` (TASK-577's day clock: `&day=HH:MM`,
+ * `window.cityflowsTiled.setDayTime(s)`, the Time of day slider); the lights follow the look's
+ * artificial light after dark.
+ */
+
+/** Hours read ahead of the clock: the next one, this long before its start. */
+const AHEAD_S = 300;
+const MARKERS = 512;
+/** Below this many pixels long an aircraft is its dot alone (no model drawn). */
+const MODEL_PX = 6;
+/** Ground vehicles are drawn while a 10 m vehicle would be this many pixels long at the target. */
+const VEHICLE_PX = 1.5;
+/** Aircraft cast sun shadows while the camera is within this of its target. */
+const SHADOW_M = 600;
+const lengthOf = new Map(aircraftTypes.map((t) => [t.id, t.lengthM]));
+
+/** Where an aircraft is too small to read (a region view), a dot a few pixels across in its place:
+ * white in a dark ring, shown as its length falls under 12 px and whole under 6 px. */
+function farMarkers() {
+  const material = new ShaderMaterial({
+    uniforms: { pixelScale: { value: 0.001 }, radiusPx: { value: 3.5 } },
+    vertexShader: `
+      uniform float pixelScale;
+      uniform float radiusPx;
+      attribute vec4 centreLength;
+      varying vec2 vUv;
+      varying float vShow;
+      void main() {
+        vUv = uv;
+        vec4 centre = modelViewMatrix * vec4(centreLength.xyz, 1.0);
+        float metresPerPx = pixelScale * -centre.z;
+        vShow = clamp((12.0 - centreLength.w / metresPerPx) / 6.0, 0.0, 1.0);
+        centre.xy += position.xy * 2.0 * radiusPx * metresPerPx;
+        gl_Position = vShow > 0.0 ? projectionMatrix * centre : vec4(2.0, 0.0, 0.0, 1.0);
+      }`,
+    fragmentShader: `
+      varying vec2 vUv;
+      varying float vShow;
+      void main() {
+        float d = length(vUv - 0.5) * 2.0;
+        if (d > 1.0) discard;
+        vec3 col = d < 0.6 ? vec3(1.0) : vec3(0.13, 0.17, 0.23);
+        gl_FragColor = vec4(col, vShow);
+        #include <colorspace_fragment>
+      }`,
+    transparent: true,
+    depthWrite: false,
+  });
+  material.userData.lit = true;
+  const plane = new PlaneGeometry(1, 1);
+  const geometry = new InstancedBufferGeometry();
+  geometry.setIndex(plane.index);
+  geometry.setAttribute('position', plane.getAttribute('position'));
+  geometry.setAttribute('uv', plane.getAttribute('uv'));
+  const centres = new InstancedBufferAttribute(new Float32Array(MARKERS * 4), 4);
+  geometry.setAttribute('centreLength', centres);
+  geometry.instanceCount = 0;
+  const mesh = new Mesh(geometry, material);
+  mesh.name = 'aircraft-markers';
+  mesh.renderOrder = 7;
+  mesh.frustumCulled = false;
+  return { mesh, centres, material, geometry };
+}
+
+function tilesBase() {
+  const query = new URLSearchParams(location.search);
+  const tiles =
+    query.get('tiles') ||
+    (import.meta.env.VITE_CITYFLOWS_TILED_TILES as string | undefined) ||
+    'tiles/a2-lite/';
+  return new URL(tiles, location.href);
+}
+
+/** The airport folder: the release's `join.airport`, else the place folder's `airport/`; null when
+ * the host has none. */
+async function airportFolder(base: URL): Promise<URL | null> {
+  const current = await fetch(new URL('current.json', base), { cache: 'no-cache' });
+  if (!current.ok) return new URL('airport/', base);
+  const { release } = (await current.json()) as { release: string };
+  const file = (await (await fetch(new URL(release, base))).json()) as {
+    join?: { airport?: { path: string } };
+  };
+  return file.join?.airport ? new URL(file.join.airport.path, base) : null;
+}
+
+const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
+
+/** What the scripts read of the replay (`window.cityflowsTiled.airport()`). */
+export interface AirportStats {
+  timeS: number | null;
+  hour: number | null;
+  aircraft: number;
+  airborne: number;
+  vehicles: number;
+  levels: ReturnType<Aircraft3D['levels']> | null;
+  /** Aircraft drawn as models (the rest are dots). */
+  models: number;
+  /** The layer's own work a frame, ms (a moving mean). */
+  frameMs: number;
+  bytes: number;
+  files: string[];
+  error: string | null;
+}
+
+function create(ctx: LayerViewContext) {
+  const root = new Group();
+  root.name = 'airport-replay';
+  const hours = new Map<number, Promise<AirportHour | null> | AirportHour | null>();
+  let manifest: AirportManifest | null = null;
+  let aircraft: Aircraft3D | null = null;
+  let vehicles: GroundVehicles3D | null = null;
+  const markers = farMarkers();
+  let elevationM = 0;
+  let groundVersion = -1;
+  let lastMs = 0;
+  const stats: AirportStats = {
+    timeS: null,
+    hour: null,
+    aircraft: 0,
+    airborne: 0,
+    vehicles: 0,
+    levels: null,
+    models: 0,
+    frameMs: 0,
+    bytes: 0,
+    files: [],
+    error: null,
+  };
+  let casting = false;
+  let lightOn = 0;
+  /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
+  const updated = { ms: 0, t: 0, file: null as AirportHour | null };
+  let folder: URL | null = null;
+  void airportFolder(tilesBase())
+    .then(async (f) => {
+      folder = f;
+      if (!f) return;
+      const r = await fetch(new URL('manifest.json', f));
+      if (!r.ok) return;
+      manifest = (await r.json()) as AirportManifest;
+    })
+    .catch((e: unknown) => {
+      stats.error = String(e);
+    });
+
+  function hour(h: number) {
+    if (hours.has(h)) return hours.get(h)!;
+    const name = String(h).padStart(2, '0');
+    if (!manifest || !folder || !(name in manifest.hours)) {
+      hours.set(h, null);
+      return null;
+    }
+    const loading = fetch(new URL(`${name}.bin.gz`, folder))
+      .then(async (r) => {
+        if (!r.ok) throw new Error(`airport ${name}: HTTP ${r.status}`);
+        const gz = new Uint8Array(await r.arrayBuffer());
+        stats.bytes += gz.byteLength;
+        stats.files.push(name);
+        const decoded = decodeHour(await gunzip(gz));
+        hours.set(h, decoded);
+        return decoded;
+      })
+      .catch((e: unknown) => {
+        stats.error = String(e);
+        hours.set(h, null);
+        return null;
+      });
+    hours.set(h, loading);
+    return loading;
+  }
+
+  // The scripts' handle on the replay's figures.
+  const hook = () => {
+    const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
+    if (w.cityflowsTiled && !w.cityflowsTiled.airport)
+      w.cityflowsTiled.airport = () => ({ ...stats });
+  };
+
+  return {
+    objects: () => [],
+    frame(frame: LayerFrame) {
+      const startMs = performance.now();
+      work(frame);
+      stats.frameMs += (performance.now() - startMs - stats.frameMs) * 0.05;
+    },
+    dispose() {
+      root.removeFromParent();
+      markers.geometry.dispose();
+      markers.material.dispose();
+    },
+  };
+
+  function work(frame: LayerFrame) {
+    hook();
+    if (!manifest) return;
+    if (!aircraft) {
+      aircraft = new Aircraft3D(0, new AircraftModels());
+      vehicles = new GroundVehicles3D(0, (x, y) => ctx.ground.at(x, y) - elevationM);
+      root.add(aircraft.group, vehicles.group, markers.mesh);
+      aircraft.setQuality(casting, true);
+      aircraft.setLight(0);
+      vehicles.setLight(0);
+      ctx.scene.add(root);
+      ctx.tag?.(aircraft.group, 'aircraft');
+      ctx.tag?.(vehicles.group, 'vehicle');
+      ctx.tag?.(markers.mesh, 'aircraft');
+    }
+    if (ctx.ground.version !== groundVersion) {
+      groundVersion = ctx.ground.version;
+      elevationM = ctx.ground.at(manifest.origin.x, manifest.origin.y);
+      root.position.y = elevationM;
+      root.updateMatrixWorld(true);
+    }
+    const t = dayTime(frame);
+    stats.timeS = t;
+    const dtS = lastMs ? Math.min(0.1, (frame.nowMs - lastMs) / 1000) : 0;
+    lastMs = frame.nowMs;
+    if (t === null) return;
+    const h = Math.floor(t / 3600);
+    stats.hour = h;
+    const now = hour(h);
+    if (t - h * 3600 > 3600 - AHEAD_S) void hour((h + 1) % 24);
+    // Hours behind are let go.
+    for (const k of hours.keys()) if (k !== h && k !== (h + 1) % 24) hours.delete(k);
+    const file = now instanceof Promise ? null : now;
+    const scale = pixelScale(ctx.camera, ctx.renderer.domElement.clientHeight);
+    // Poses as the app's snapshots come, ten a second, blended in between by the drawing classes'
+    // own tracks; at once after a jump of the clock or a new hour's file.
+    const wallS = (frame.nowMs - updated.ms) / 1000;
+    const spanS = t - updated.t;
+    if (file !== updated.file || spanS < 0 || spanS > 60 || wallS >= 0.1) {
+      const speed = wallS > 0 ? Math.max(1, spanS / wallS) : 1;
+      posesAt(file, t, scale, frame.distance, speed);
+      updated.ms = frame.nowMs;
+      updated.t = t;
+      updated.file = file;
+    }
+    if (frame.distance < SHADOW_M !== casting) {
+      casting = !casting;
+      aircraft!.setQuality(casting, true);
+    }
+    // After dark the aircraft's and vehicles' lights at the light's level (TASK-577).
+    const night = ctx.look.light?.airfieldLights ?? 0;
+    if (night !== lightOn) {
+      lightOn = night;
+      aircraft!.setLight(night);
+      vehicles!.setLight(night);
+    }
+    aircraft!.setPixelScale(scale);
+    markers.material.uniforms.pixelScale!.value = scale;
+    aircraft!.animate(t - updated.t, dtS, true);
+    aircraft!.setDetail(ctx.camera, scale);
+    vehicles!.setPixelScale(scale);
+    vehicles!.animate(t - updated.t, dtS, true);
+    stats.levels = aircraft!.levels();
+  }
+
+  /** The aircraft's and vehicles' poses at `t`, given to the drawing classes (`speed`: day seconds
+   * a wall second, for their blending). */
+  function posesAt(
+    file: AirportHour | null,
+    t: number,
+    scale: number,
+    distance: number,
+    speed: number,
+  ) {
+    const poses: AircraftPose[] = [];
+    let airborne = 0;
+    for (const track of file?.aircraft ?? []) {
+      const k = aircraftAt(track.keys, t);
+      if (!k) continue;
+      // Heights are above the airfield's elevation (the sim's flat airfield); the terrain under
+      // Frankfurt's apron is up to some 10 m off it, so each is lifted by the ground under it.
+      const h = k.h + ctx.ground.at(k.x, k.y) - elevationM;
+      const air = !!(k.flags & FLAG.airborne);
+      if (air) airborne++;
+      poses.push({
+        id: track.id,
+        registration: track.reg,
+        typeId: track.type,
+        x: k.x,
+        y: k.y,
+        heightM: h,
+        heading: k.heading,
+        speedMps: k.speed,
+        state: aircraftStates[k.state]!,
+        enginesRunning: !!(k.flags & FLAG.engines),
+        onRunway: !!(k.flags & FLAG.onRunway),
+        airborne: air,
+        gearDown: !!(k.flags & FLAG.gearDown),
+        visual: {
+          x: k.x,
+          y: k.y,
+          heightM: h,
+          heading: k.heading,
+          pitch: k.pitch,
+          roll: k.roll,
+          steering: k.steering,
+          gear: k.gear,
+        },
+        stand: null,
+        runwayEnd: null,
+        route: [],
+      });
+    }
+    const ground: GroundVehiclePose[] = [];
+    const byId = new Map<number, GroundVehiclePose>();
+    const carts: { parent: number; slot: number; x: number; y: number; heading: number }[] = [];
+    for (const track of file?.vehicles ?? []) {
+      const k = vehicleAt(track.keys, t);
+      if (!k) continue;
+      if (track.parent >= 0) {
+        carts.push({
+          parent: track.parent,
+          slot: track.slot,
+          x: k.x,
+          y: k.y,
+          heading: k.heading,
+        });
+        continue;
+      }
+      const pose: GroundVehiclePose = {
+        id: track.id,
+        kind: track.kind as GroundVehicleKind,
+        x: k.x,
+        y: k.y,
+        heading: k.heading,
+        speedMps: k.speed,
+        carts: [],
+        attachedTo: k.attached,
+        stand: null,
+      };
+      byId.set(track.id, pose);
+      ground.push(pose);
+    }
+    carts.sort((a, b) => a.slot - b.slot);
+    for (const c of carts) byId.get(c.parent)?.carts.push(c);
+    poses
+      .slice(0, MARKERS)
+      .forEach((p, i) =>
+        markers.centres.setXYZW(i, p.x, p.heightM + 3, p.y, lengthOf.get(p.typeId) ?? 40),
+      );
+    markers.geometry.instanceCount = Math.min(MARKERS, poses.length);
+    markers.centres.needsUpdate = true;
+    stats.aircraft = poses.length;
+    stats.airborne = airborne;
+    stats.vehicles = ground.length;
+    // Models only for the aircraft that would show as more than a dot; vehicles only near.
+    const v = ctx.camera.matrixWorldInverse.elements;
+    const drawn = poses.filter((p) => {
+      const y = elevationM + p.heightM;
+      const depth = -(v[2]! * p.x + v[6]! * y + v[10]! * p.y + v[14]!);
+      return (lengthOf.get(p.typeId) ?? 40) >= MODEL_PX * scale * Math.max(depth, 1);
+    });
+    stats.models = drawn.length;
+    aircraft!.update(drawn, t, speed);
+    vehicles!.update(10 >= VEHICLE_PX * scale * distance ? ground : [], poses, t, speed);
+  }
+}
+
+export const views: LayerViewModule[] = [{ name: 'aircraft', grid: 'ground', create }];

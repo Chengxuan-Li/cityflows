@@ -147,7 +147,7 @@ export interface LayerViewContext {
   /** TASK-578: a file of the tile host's (release.ts `TileSource.bytes`: the release's
    * `join.trains` files as `trains/...`), its request in the page's one queue by `priority`. */
   files?: (path: string, priority?: () => number) => Promise<Uint8Array>;
-  /** TASK-578: tags an object the view adds to the scene itself with its part in the drawn
+  /** TASK-578/579: tags an object the view adds to the scene itself with its part in the drawn
    * style (look.ts `tag`). */
   tag?: (object: Object3D, role: StyleRole) => void;
 }
