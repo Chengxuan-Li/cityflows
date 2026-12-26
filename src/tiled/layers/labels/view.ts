@@ -1,6 +1,7 @@
 import { Group, type Scene } from 'three';
 import type { Vec2 } from '../../../geo/vec2';
 import type { LabelCandidate } from '../../../render/labels';
+import { nightDepth } from '../../../render/lighting';
 import {
   Labels3D,
   loadLabelAtlas,
@@ -33,7 +34,8 @@ import { placeNameCandidates } from '../../place-names';
  * before every other label wherever the tiles are.
  *
  * The face is the style's (`looks[style].labels`: serif in the Model style), the inks the
- * palette's. A point label stands on the ground (the view's `ground`: 0 on a flat place); the set
+ * palette's by day. TASK-583: toward the night inks (labels.ts `nightLabel`) as the light drawn goes
+ * into night (`nightDepth`), so they ease with the light and follow the clock. A point label stands on the ground (the view's `ground`: 0 on a flat place); the set
  * is made again when the ground's heights change.
  */
 
@@ -98,6 +100,7 @@ class LabelHub {
     this.lastNow = frame.nowMs;
     const { look, camera, renderer } = this.ctx;
     this.labels.setColours(look.palette.label);
+    this.labels.setNight(look.light ? nightDepth(look.light) : 0);
     const shown = [...this.parts].filter((p) => p.object.parent && p.object.visible);
     const key = `${shown.map((p) => p.object.id).join()}|${this.ctx.ground.version}`;
     if (key !== this.shownKey) {

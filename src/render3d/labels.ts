@@ -1344,6 +1344,16 @@ export async function loadLabelAtlas(): Promise<LabelAtlas> {
 }
 
 const inkIndex = { street: 0, place: 1, station: 2 } as const;
+/** TASK-583: the inks under the night light (`Labels3D.setNight`): warm white names, the stations'
+ * a pale blue, in a dark halo drawn at `haloAlpha`, so they read on the dark city without bright
+ * outlines round them. */
+export const nightLabel = {
+  street: 0xe6dccb,
+  place: 0xf2e9da,
+  station: 0xa9cdf2,
+  halo: 0x0b0d12,
+  haloAlpha: 0.6,
+} as const;
 /** sRGB components as given: the label shader writes them without colour management, so the
  * inks are exactly the 2D ones. */
 const rgb = (hex: number) =>
@@ -1356,6 +1366,8 @@ attribute vec4 cell;
 attribute vec2 ink;
 uniform vec2 viewport;
 uniform vec3 inks[3];
+uniform vec3 nightInks[3];
+uniform float night;
 varying vec2 vUv;
 varying vec3 vInk;
 varying float vAlpha;
@@ -1370,12 +1382,16 @@ void main() {
   clip.z = 0.0;
   gl_Position = clip;
   vUv = mix(cell.xy, cell.zw, position.xy + 0.5);
-  vInk = inks[int(ink.x)];
+  // TASK-583: toward the night inks by the night's level; at 0 exactly the day's.
+  vInk = mix(inks[int(ink.x)], nightInks[int(ink.x)], night);
   vAlpha = ink.y;
 }`;
 const fragmentShader = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 halo;
+uniform vec3 nightHalo;
+uniform float nightHaloAlpha;
+uniform float night;
 uniform float haloEdge;
 uniform float haloScreenPx;
 varying vec2 vUv;
@@ -1392,8 +1408,8 @@ void main() {
   float edge = haloScreenPx > 0.0
     ? 0.5 - haloScreenPx * length(vec2(dFdx(d), dFdy(d)))
     : haloEdge;
-  float a = smoothstep(edge - w, edge + w, d) * vAlpha;
-  vec3 colour = halo;
+  float a = smoothstep(edge - w, edge + w, d) * vAlpha * mix(1.0, nightHaloAlpha, night);
+  vec3 colour = mix(halo, nightHalo, night);
 #else
   float a = smoothstep(0.5 - w, 0.5 + w, d) * vAlpha;
   vec3 colour = vInk;
@@ -1472,6 +1488,12 @@ export class Labels3D {
     viewport: { value: new Vector2(1, 1) },
     inks: { value: [0, 0, 0].map(() => new Vector3()) },
     halo: { value: new Vector3() },
+    nightInks: {
+      value: (['street', 'place', 'station'] as const).map((key) => rgb(nightLabel[key])),
+    },
+    nightHalo: { value: rgb(nightLabel.halo) },
+    nightHaloAlpha: { value: nightLabel.haloAlpha },
+    night: { value: 0 },
     // The halo reaches `haloPx` out from the outline at the font's own size.
     haloEdge: { value: haloEdgeOf(style.label.haloPx, 1) },
     haloScreenPx: { value: 0 },
@@ -1666,6 +1688,12 @@ export class Labels3D {
     for (const [key, i] of Object.entries(inkIndex))
       this.uniforms.inks.value[i]!.copy(rgb(label[key as keyof typeof inkIndex]));
     this.uniforms.halo.value.copy(rgb(label.halo));
+  }
+
+  /** TASK-583: how far toward the night inks the labels are drawn, 0 (the day's, as set by
+   * `setColours`) to 1 (`nightLabel`): a uniform, so no program is compiled again. */
+  setNight(level: number) {
+    this.uniforms.night.value = Math.min(1, Math.max(0, level));
   }
 
   /** The label layers shown; true when that changes what is drawn. The next settled frame places
