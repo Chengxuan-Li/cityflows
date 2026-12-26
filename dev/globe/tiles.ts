@@ -187,15 +187,24 @@ export class Tiles {
       const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
       if (distance > far + 1) this.drop(key);
     }
-    for (const [key, detail] of wanted) {
+    const apart = (key: string) => {
+      const [, tx, ty] = key.split('/').map(Number);
+      return Math.max(Math.abs(tx! - centre.x), Math.abs(ty! - centre.y));
+    };
+    // The tile under the camera first: the requests of a view share one connection.
+    for (const [key, detail] of [...wanted].sort((a, b) => apart(a[0]) - apart(b[0]))) {
       const slot = this.slots.get(key);
       if (!slot) {
         const [z, tx, ty] = key.split('/').map(Number);
         const tile = { z: z!, x: tx!, y: ty! };
-        // Asked for now, unless the tile is in the cache and needs nothing from the network.
+        // A near tile is asked for now, unless it is in the cache and needs nothing from the
+        // network. A far tile is asked for when a worker starts on it, so that it does not take
+        // bandwidth from the first view.
         const texturePx = detail === 'near' ? 2048 : 1024;
         const { release, useCache } = this.settings;
-        if (!useCache) this.fetcher.prefetch(tile);
+        if (detail === 'far') {
+          // Nothing yet.
+        } else if (!useCache) this.fetcher.prefetch(tile);
         else
           void cacheHas(
             cacheKey(release, tile, detail, texturePx, sheetKey(this.sheets, tile)),

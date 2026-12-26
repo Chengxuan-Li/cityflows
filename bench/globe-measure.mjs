@@ -96,6 +96,7 @@ const held = async (page) => {
 
 /** Waits until the workers have stored what they built. */
 const stored = async (page, count) => {
+  if (query.includes('cache=0')) return { tiles: 0, bytes: 0 };
   for (let i = 0; i < 400; i++) {
     const stats = await page.evaluate(() => window.globe.tiles.cache('stats'));
     if (stats.tiles >= count) return stats;
