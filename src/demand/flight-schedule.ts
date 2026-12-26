@@ -213,12 +213,15 @@ export const regionalAirportSchedule = {
  * 737s, CityLine's Embraers and CRJs, the long-haul A350s, 787s, 747-8s, A330s, 777s, A380s, the
  * freighters' 777s and 747s on remote stands: the mapped airport has no cargo stands) and a few
  * business jets. TASK-585: the A380 at weight 1 (some five A380 rotations a day: Lufthansa flies
- * its A380s from Munich), and the day 1,000 movements, not Frankfurt's 1,300: the most the
- * airside model completes on the mapped airport on whole days of three seeds, with no stall and a
- * mean delay under 15 minutes, once TASK-585 removed the parked-in-the-way deadlock (TASK-579
- * capped it at 800); docs/decisions/2026-12-26-fra-capacity.md. */
+ * its A380s from Munich), and the day 850 movements, not Frankfurt's 1,300: the most the airside
+ * model completed on the mapped airport on whole days of seeds 1 to 3 with no stall, no diversion
+ * and a mean delay under 12 minutes, once TASK-585 removed the parked-in-the-way deadlock. Two-way
+ * traffic over 25L's crossings and the south apron's taxilanes still locks up on some days
+ * (aircraft each ordered to wait for another that cannot pass it): from 900 on one seed of three
+ * or two, and at 800 on seed 2; 1,000 completes on seed 1 only.
+ * docs/decisions/2026-12-26-fra-capacity.md. */
 export const frankfurtSchedule = {
-  dailyMovements: 1000,
+  dailyMovements: 850,
   hourlyProfile: [0, 0, 0, 0, 0, 5, 9, 10, 9, 8, 8, 8, 9, 9, 8, 8, 9, 10, 9, 8, 8, 7, 5, 0],
   curfew: { startS: 23 * hourS, endS: 5 * hourS },
   typeMix: [

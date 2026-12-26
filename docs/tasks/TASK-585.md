@@ -30,14 +30,20 @@ Round 3 of the Frankfurt Rhine-Main tiled view (lead, 2026-12-26). Follow-up of 
   - `l`: an arrival does not appear while it would wait, before its tail is off, for an arrival
     ahead to its runway not sure to be off its way out by its own exit (it would go around).
   - `s`: a push goes before an aircraft standing still for 30 s where they meet.
+  - `c` also in the progressive order's ring test, and `f`: a new pair's direction that would
+    close a ring through one held by claims or standing on the way of the one to go first is not
+    taken.
 - **Flight operations** (`src/sim/flight-operations.ts`): an arrival cleared to an end costs
   900 m in the arrival-end spread (its slot on final; 750 m before, a departure's slot). Only
   configurations with several arrival ends see it.
-- **The EDDF profile** (`frankfurtSchedule`): 1,000 movements (800 before), the A380 at weight 1
-  (1.5).
+- **The EDDF profile** (`frankfurtSchedule`): 850 movements (800 before), the A380 at weight 1
+  (1.5). 850 is the highest volume whose three seeds' days completed with no stall and no
+  diversion (mean delays 488 to 668 s); 1,000 completes on seed 1 only (973 of 1,000, 800 s). The
+  locks left are two-way traffic over 25L's crossings and the south apron's taxilanes (decision
+  note, "Why not more").
 - **Behaviour-neutral diagnostics** for the benches: `fleet.holds()` (what each aircraft standing
   still waits for, who holds a runway gate or a claim) and `fleet.inspect(id)`.
-- **The replayed day** at 1,000 movements, seed 1, with the ground vehicles, in the round's
+- **The replayed day** at 850 movements, seed 1, with the ground vehicles, in the round's
   scratch test root (`a2\r2\585\tiles\a2-lite`).
 
 ## Tests
