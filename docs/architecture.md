@@ -5977,7 +5977,9 @@ editor re-runs, TASK-305):
   doors. Where no bridges are mapped, placement follows TASK-315's terminal and stand rule.
 - **Stand codes.** The largest code whose aircraft keeps the stand clearance (A, B 3 m; C 4.5 m; D
   to F 7.5 m) from the same code's aircraft on every other stand and from every building but one
-  it stands in. The aircraft is a fuselage as long as the code's span (a capsule of radius 5.5% of
+  it stands in; the nose's first 12 m (its centre line) need only stay out of the buildings, as
+  Annex 14 3.13.7 lets a nose-in stand come closer to the terminal and its fixed bridges (TASK-579:
+  Frankfurt's Terminal 1 gates had read as code B or none). The aircraft is a fuselage as long as the code's span (a capsule of radius 5.5% of
   the span) from the nose back along the heading, a wing of the full span across it 45% of the
   length back and a tailplane of 35% of the span at the tail: nose-in stands side by side then
   need the span plus the clearance between them, and angled stands (London City's) fit as their

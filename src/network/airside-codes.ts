@@ -200,9 +200,15 @@ const alternatives = (
   );
 };
 
+/** TASK-579: at a nose-in stand the clearance between the aircraft's nose and the terminal or a
+ * fixed passenger bridge may be reduced (Annex 14 Vol. I, 3.13.7): the fuselage's first metres
+ * need only stay out of the buildings. Frankfurt's Terminal 1 gates, their noses under the
+ * bridges, had read as code B or none. */
+export const NOSE_IN_M = 12;
+
 /** A stand's code: the largest whose aircraft (`standShape`) keeps the stand clearance from the
  * same code's aircraft on every other stand but its alternatives and from every building but one
- * it stands in. */
+ * it stands in (the nose's first `NOSE_IN_M` metres only out of it). */
 export function standCode(
   stand: { pos: Vec2; heading: number; ref?: string },
   stands: readonly { pos: Vec2; heading: number; ref?: string }[],
@@ -215,10 +221,23 @@ export function standCode(
     const clearance = rules.standClearanceM[code];
     const reachM = codeSpanM[code] + clearance;
     const { x, y } = stand.pos;
+    const [fuselage, ...rest] = shape;
+    const back = (m: number) => ({
+      x: x - Math.cos(stand.heading) * m,
+      y: y - Math.sin(stand.heading) * m,
+    });
+    // The nose tapers: its centre line stays out of the buildings.
+    const nose = { a: fuselage!.a, b: back(NOSE_IN_M), r: 0 };
+    const body = [{ ...fuselage!, a: back(NOSE_IN_M) }, ...rest];
     if (
       buildingIndex
         .search(x - reachM, y - reachM, x + reachM, y + reachM)
-        .some((i) => buildings[i] && !skip.has(i) && ringGap(shape, buildings[i]!) < clearance)
+        .some(
+          (i) =>
+            buildings[i] &&
+            !skip.has(i) &&
+            (ringGap(body, buildings[i]!) < clearance || ringGap([nose], buildings[i]!) <= 0),
+        )
     )
       return false;
     return stands.every(

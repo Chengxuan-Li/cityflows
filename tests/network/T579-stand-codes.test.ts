@@ -32,6 +32,30 @@ describe('stand codes', () => {
     expect(standCode(a, [a, b], none)).toBe('A');
   });
 
+  it('a nose-in stand: the nose may come near the terminal, the rest keeps the clearance', () => {
+    // A terminal wall 3 m beyond the nose (facing south: y grows to the south).
+    const terminal = airsideObstacles([
+      [
+        { x: -100, y: -3 },
+        { x: 100, y: -3 },
+        { x: 100, y: -60 },
+        { x: -100, y: -60 },
+      ],
+    ]);
+    const s = stand(0, 0, -Math.PI / 2);
+    expect(standCode(s, [s], terminal)).toBe('F');
+    // A wall across the wing keeps the clearance.
+    const wing = airsideObstacles([
+      [
+        { x: 30, y: 10 },
+        { x: 60, y: 10 },
+        { x: 60, y: 40 },
+        { x: 30, y: 40 },
+      ],
+    ]);
+    expect(standCode(s, [s], wing)).not.toBe('F');
+  });
+
   it('stands side by side for two narrowbodies still limit each other', () => {
     // 45 m apart nose-in: two code C aircraft (36 m span, 4.5 m clearance) fit, two D do not.
     const a = stand(0, 0),
