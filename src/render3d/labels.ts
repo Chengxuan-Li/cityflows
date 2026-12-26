@@ -1352,12 +1352,16 @@ export const nightLabel = {
   place: 0xf2e9da,
   station: 0xa9cdf2,
   halo: 0x0b0d12,
-  haloAlpha: 0.6,
+  haloAlpha: 0.7,
 } as const;
 /** sRGB components as given: the label shader writes them without colour management, so the
  * inks are exactly the 2D ones. */
 const rgb = (hex: number) =>
   new Vector3(((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255);
+
+/** TASK-583: the band of night depth the labels turn over: by 0.1 the city is past its dusk's
+ * evening light (Frankfurt about 18:50 on 21 March), by 0.35 near its night (19:10). */
+export const NIGHT_BAND = [0.1, 0.35] as const;
 
 const vertexShader = /* glsl */ `
 attribute vec4 anchor;
@@ -1390,7 +1394,7 @@ const fragmentShader = /* glsl */ `
 uniform sampler2D map;
 uniform vec3 halo;
 uniform vec3 nightHalo;
-uniform float nightHaloAlpha;
+uniform float haloOpacity;
 uniform float night;
 uniform float haloEdge;
 uniform float haloScreenPx;
@@ -1408,7 +1412,7 @@ void main() {
   float edge = haloScreenPx > 0.0
     ? 0.5 - haloScreenPx * length(vec2(dFdx(d), dFdy(d)))
     : haloEdge;
-  float a = smoothstep(edge - w, edge + w, d) * vAlpha * mix(1.0, nightHaloAlpha, night);
+  float a = smoothstep(edge - w, edge + w, d) * vAlpha * haloOpacity;
   vec3 colour = mix(halo, nightHalo, night);
 #else
   float a = smoothstep(0.5 - w, 0.5 + w, d) * vAlpha;
@@ -1492,8 +1496,8 @@ export class Labels3D {
       value: (['street', 'place', 'station'] as const).map((key) => rgb(nightLabel[key])),
     },
     nightHalo: { value: rgb(nightLabel.halo) },
-    nightHaloAlpha: { value: nightLabel.haloAlpha },
     night: { value: 0 },
+    haloOpacity: { value: 1 },
     // The halo reaches `haloPx` out from the outline at the font's own size.
     haloEdge: { value: haloEdgeOf(style.label.haloPx, 1) },
     haloScreenPx: { value: 0 },
@@ -1690,10 +1694,18 @@ export class Labels3D {
     this.uniforms.halo.value.copy(rgb(label.halo));
   }
 
-  /** TASK-583: how far toward the night inks the labels are drawn, 0 (the day's, as set by
-   * `setColours`) to 1 (`nightLabel`): a uniform, so no program is compiled again. */
-  setNight(level: number) {
-    this.uniforms.night.value = Math.min(1, Math.max(0, level));
+  /** TASK-583: the labels under a night `depth` deep (lighting.ts `nightDepth`, 0 by day to 1),
+   * as uniforms, so no program is compiled again. The inks turn from the day's (`setColours`) to
+   * `nightLabel` over a short band of it (`NIGHT_BAND`), with the halo all but gone halfway: a
+   * mix of dark-on-light and light-on-dark passes through grey on grey, which read as smudges
+   * over half of dusk when it followed the depth. At 0 the day's inks and halo exactly. */
+  setNight(depth: number) {
+    const [a, b] = NIGHT_BAND;
+    const k = Math.min(1, Math.max(0, (depth - a) / (b - a)));
+    const t = k * k * (3 - 2 * k);
+    this.uniforms.night.value = t;
+    this.uniforms.haloOpacity.value =
+      (1 + (nightLabel.haloAlpha - 1) * t) * (1 - 0.85 * 4 * t * (1 - t));
   }
 
   /** The label layers shown; true when that changes what is drawn. The next settled frame places

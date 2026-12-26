@@ -9,7 +9,7 @@ import {
   type VisualSettings,
 } from '../../src/render/lighting';
 import { mapPalettes } from '../../src/render/style';
-import { Labels3D, nightLabel } from '../../src/render3d/labels';
+import { Labels3D, NIGHT_BAND, nightLabel } from '../../src/render3d/labels';
 import { EASE_MS, createLightEase } from '../../src/tiled/light-ease';
 
 // TASK-583: a tiled region lights its view by the day clock until the viewer picks a time of day,
@@ -96,10 +96,10 @@ describe('TASK-583 night labels', () => {
       fragment: m.fragmentShader,
       defines: JSON.stringify(m.defines),
     }));
-    for (const level of [0.3, 1, 0]) {
-      labels.setNight(level);
+    for (const depth of [0.2, 1, 0]) {
+      labels.setNight(depth);
       for (const [i, m] of ms.entries()) {
-        expect(m.uniforms.night!.value).toBe(level);
+        expect(m.uniforms.night!.value).toBe(ms[0]!.uniforms.night!.value);
         expect({
           version: m.version,
           vertex: m.vertexShader,
@@ -108,11 +108,23 @@ describe('TASK-583 night labels', () => {
         }).toEqual(before[i]);
       }
     }
-    // Clamped to 0-1; the day inks are the palette's, untouched by the night's.
-    labels.setNight(2);
-    expect(ms[0]!.uniforms.night!.value).toBe(1);
-    labels.setNight(-1);
-    expect(ms[0]!.uniforms.night!.value).toBe(0);
+    // Exactly the day's below the band (the halo's opacity factor exactly 1), the night's above it.
+    const level = (depth: number) => {
+      labels.setNight(depth);
+      return [ms[0]!.uniforms.night!.value as number, ms[0]!.uniforms.haloOpacity!.value as number];
+    };
+    for (const depth of [-1, 0, NIGHT_BAND[0]]) expect(level(depth)).toEqual([0, 1]);
+    for (const depth of [NIGHT_BAND[1], 1, 2])
+      expect(level(depth)).toEqual([1, nightLabel.haloAlpha]);
+    // Across the band the inks turn monotonely, and the halo all but goes halfway (a dark-on-light
+    // label mixed into light-on-dark is grey on grey there).
+    let last = 0;
+    for (let d = NIGHT_BAND[0]; d <= NIGHT_BAND[1]; d += 0.01) {
+      const [t] = level(d);
+      expect(t).toBeGreaterThanOrEqual(last);
+      last = t;
+    }
+    expect(level((NIGHT_BAND[0] + NIGHT_BAND[1]) / 2)[1]).toBeLessThan(0.2);
     const hex = (v: { x: number; y: number; z: number }) =>
       (Math.round(v.x * 255) << 16) | (Math.round(v.y * 255) << 8) | Math.round(v.z * 255);
     const { uniforms } = ms[0]!;
