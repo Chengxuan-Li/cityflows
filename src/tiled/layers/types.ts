@@ -115,6 +115,10 @@ export interface TiledLook {
   palette: MapPalette;
   /** Towards the sun, world, normalised. */
   sunDirection: Vector3;
+  /** TASK-577: the light drawn now (eased between presets, the Clock's each frame): its
+   * artificial lights (lamps, windows, airfield lights) say how far the night has come. Absent
+   * where a test makes a look of its own. */
+  light?: import('../../render/lighting').SceneLight;
 }
 
 /** The ground's height under a point, world metres: the terrain's (layer `terrain-heights`) on a
@@ -143,7 +147,8 @@ export interface LayerViewContext {
 }
 
 /** Per frame: the camera's target on the ground and its distance to it, and the simulation's
- * clock (seconds of the day of the latest snapshot; null before the first). */
+ * clock (seconds of the day of the latest snapshot; null before the first; TASK-577: outside the
+ * car run's window, the day clock, so the signals and plumes run on). */
 export interface LayerFrame {
   nowMs: number;
   target: Vector3;
@@ -151,7 +156,8 @@ export interface LayerFrame {
   simTimeS: number | null;
   /** The day's clock, seconds since local midnight, for what runs the whole day (trains, trams,
    * aircraft, the light): the car traffic's clock while that runs (07:00-10:00), else the page's
-   * own (TASK-577). Null or absent before the page knows the time. */
+   * own (TASK-577, src/tiled/day-clock.ts: it moves every frame while playing, follows play, pause
+   * and speed, and wraps at 24:00). Null or absent before the page knows the time. */
   dayTimeS?: number | null;
   /** The user holds the camera (a drag or turn, the controls' start to end): labels wait. */
   held?: boolean;

@@ -4,6 +4,7 @@ import { tiledRegions } from '../site/pages';
 import { resolveAppearance, useAppearance } from '../ui/appearance-store';
 import { CommandMenu, ShortcutSheet } from '../ui/command-menu';
 import { installShortcuts } from '../ui/commands';
+import { Slider } from '../ui/controls';
 import { isPreview } from '../ui/features';
 import { Icon } from '../ui/icons';
 import { useVisual } from '../ui/lighting-store';
@@ -13,7 +14,13 @@ import { SidePanel } from '../ui/side-panel';
 import { useAppStore } from '../ui/store';
 import { TopBar } from '../ui/top-bar';
 import type { Credit } from './release';
-import { createTiledView, exposeTiled, type TiledStats, type ViewMode } from './view';
+import {
+  createTiledView,
+  exposeTiled,
+  type TiledStats,
+  type TiledView,
+  type ViewMode,
+} from './view';
 import '../ui/app.css';
 
 /**
@@ -26,6 +33,10 @@ import '../ui/app.css';
  * tiles come from `&tiles=<url>`, else the build's `VITE_CITYFLOWS_TILED_TILES`, else
  * `tiles/a2-lite/` on the same host (the Cloudflare site's layout). `&debug` opens the tiled page
  * (page.tsx) instead, with its counters and the demo camera.
+ *
+ * TASK-577: the run controls drive the day clock (day-clock.ts), which the top bar's clock shows;
+ * the car traffic runs a window of it (the morning peak). `&day=HH:MM` starts the day there, and
+ * the Time of day slider in the map's corner moves it.
  */
 
 type State = ReturnType<typeof useAppStore.getState>;
@@ -40,19 +51,18 @@ function parseClock(text: string | null, fallbackS: number) {
   return (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0);
 }
 
-/** The store's run from the worker's snapshot (null until the traffic is in). */
+/** The store's run: the day clock, with the car run's counts (null until the traffic is in). */
 function runOf(s: TiledStats): State['run'] {
-  if (s.timeS === null) return null;
-  const finished = !s.playing && s.endS !== null && s.timeS + 1e-6 >= s.endS;
+  if (s.timeS === null && s.traffic !== false) return null;
   return {
     stale: false,
     cityVersion: 0,
-    status: s.playing ? 'playing' : finished ? 'finished' : 'paused',
-    timeS: s.timeS,
+    status: s.playing ? 'playing' : 'paused',
+    timeS: s.dayTimeS,
     counts: {
       pending: Math.max(0, s.trips - s.departed),
       queuedOrigin: 0,
-      driving: s.onRoad,
+      driving: s.cars ? s.onRoad : 0,
       queuedDestination: 0,
       completed: s.done,
       failed: 0,
@@ -74,17 +84,46 @@ function useDocumentAppearance() {
   }, [dark]);
 }
 
+const two = (n: number) => String(n).padStart(2, '0');
+/** Seconds of the day as HH:MM. */
+const hhmm = (s: number) => `${two(Math.floor(s / 3600) % 24)}:${two(Math.floor(s / 60) % 60)}`;
+
+/** TASK-577: the day clock's time over 00:00-24:00, by the minute. */
+function DayTime({ view }: { view: TiledView | null }) {
+  const timeS = useAppStore((state) => state.run?.timeS ?? null);
+  const minute = timeS === null ? 0 : Math.floor(timeS / 60);
+  return (
+    <label className="chip day-time">
+      <span>Time of day</span>
+      <Slider
+        min={0}
+        max={24 * 60 - 1}
+        step={1}
+        value={minute}
+        disabled={timeS === null || !view}
+        aria-valuetext={timeS === null ? undefined : hhmm(timeS)}
+        onChange={(e) => view?.setDayTime(Number(e.currentTarget.value) * 60)}
+      />
+    </label>
+  );
+}
+
 export function TiledMap({
   base,
   atS,
+  dayS,
   initialMode,
 }: {
   base: string;
   atS: number;
+  dayS: number;
   initialMode: ViewMode;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3dRef = useRef<HTMLCanvasElement>(null);
+  const [view, setView] = useState<TiledView | null>(null);
+  /** While the cars are not shown: why (outside their window, or a seek running). */
+  const [carsOff, setCarsOff] = useState<string | null>(null);
   const mode = useAppStore((state) => state.viewMode);
   const phone = usePhone();
   const [credits, setCredits] = useState<Credit[]>([]);
@@ -96,7 +135,9 @@ export function TiledMap({
   useEffect(() => {
     const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode, {
       demo: false,
+      dayS,
     });
+    setView(view);
     let live = true;
     void view.credits.then((list) => live && setCredits(list));
     const setMode = (next: ViewMode) => {
@@ -109,10 +150,7 @@ export function TiledMap({
       control: async (command) => {
         if (command === 'play' || command === 'pause' || command === 'restart')
           view.send({ type: command });
-        else {
-          const { timeS } = view.stats();
-          if (timeS !== null) await view.pauseAt(timeS + STEP_S);
-        }
+        else await view.step(STEP_S);
       },
       setSpeed: async (speed) => view.send({ type: 'speed', speed }),
       toggleView: () => setMode(getState().viewMode === '2d' ? '3d' : '2d'),
@@ -127,6 +165,13 @@ export function TiledMap({
     const timer = setInterval(() => {
       const s = view.stats();
       setState({ run: runOf(s), gpu: s.view3d?.gpu ?? null });
+      const off =
+        s.cars || s.startS === null || s.endS === null
+          ? null
+          : s.seeking
+            ? `Running the car traffic to ${hhmm(s.dayTimeS)}…`
+            : `Car traffic runs ${hhmm(s.startS)}–${hhmm(s.endS)} only`;
+      setCarsOff((was) => (was === off ? was : off));
       // A release without traffic (its geometry alone) has no clock to wait for.
       const loading = s.timeS === null && s.traffic !== false;
       setStatus((was) =>
@@ -140,8 +185,9 @@ export function TiledMap({
       unVisual();
       unexpose();
       view.destroy();
+      setView(null);
     };
-  }, [base, atS, initialMode]);
+  }, [base, atS, dayS, initialMode]);
 
   return (
     <>
@@ -173,6 +219,12 @@ export function TiledMap({
         </div>
       )}
       <div className="map-corner start">
+        <DayTime view={view} />
+        {carsOff && (
+          <small className="chip cars-off" role="status">
+            {carsOff}
+          </small>
+        )}
         <small className="chip traffic-notice">Synthetic traffic, not observed traffic</small>
         {isPreview && (
           <small className="chip preview-note">Preview: unreleased features from main</small>
@@ -218,6 +270,7 @@ export function TiledApp(props: {
   name: string;
   base: string;
   atS: number;
+  dayS: number;
   initialMode: ViewMode;
 }) {
   useDocumentAppearance();
@@ -230,7 +283,12 @@ export function TiledApp(props: {
     <div className="app">
       <TopBar title={props.name} />
       <main className="map-view" aria-label="Map">
-        <TiledMap base={props.base} atS={props.atS} initialMode={props.initialMode} />
+        <TiledMap
+          base={props.base}
+          atS={props.atS}
+          dayS={props.dayS}
+          initialMode={props.initialMode}
+        />
         <SidePanel />
       </main>
       <CommandMenu />
@@ -247,12 +305,17 @@ const tiles =
   (import.meta.env.VITE_CITYFLOWS_TILED_TILES as string | undefined) ||
   'tiles/a2-lite/';
 const view = query.get('view');
+const atS = parseClock(query.get('at'), 7 * 3600 + 50 * 60);
+// TASK-577: `&day=HH:MM` starts the day clock there; it is also the cars' start where they run
+// then (the worker opens a time outside their window at the window's start).
+const dayS = parseClock(query.get('day'), atS);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <TiledApp
       name={tiledRegions.find((region) => region.id === id)?.name ?? id}
       base={new URL(tiles, location.href).href}
-      atS={parseClock(query.get('at'), 7 * 3600 + 50 * 60)}
+      atS={query.get('day') ? dayS : atS}
+      dayS={dayS}
       initialMode={view === '2d' || view === '3d' ? view : useAppStore.getState().viewMode}
     />
   </StrictMode>,

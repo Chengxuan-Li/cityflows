@@ -12,6 +12,7 @@ import {
 } from '../render/demo-camera';
 import type { VisualSettings } from '../render/lighting';
 import { punctualityBand } from '../sim/debug-snapshot';
+import { createDayClock, type CarWindow, type DayStep } from './day-clock';
 import { createTiledDemoCamera, type TiledDemoCamera } from './demo';
 import {
   cellDetail,
@@ -75,9 +76,18 @@ const FOV_3D_DEG = 45;
 const BANDS = [...punctualityColours.map(hex), '#8e8e93'];
 
 export interface TiledStats {
+  /** The car run's time (the latest snapshot's), null before the first. */
   timeS: number | null;
-  /** The traffic's last time (the core's end), once the core is in. */
+  /** The traffic's first and last time (the core's window), once the core is in. */
+  startS: number | null;
   endS: number | null;
+  /** TASK-577: the day clock (day-clock.ts), seconds since midnight, and whether the cars show
+   * (the clock is inside the car run's window). */
+  dayTimeS: number;
+  cars: boolean;
+  /** The car run is being moved to the day clock's time (a seek; the clock holds). */
+  seeking: boolean;
+  /** The run controls' state: the day clock's play and speed. */
   playing: boolean;
   speed: number;
   trips: number;
@@ -110,11 +120,11 @@ export function createTiledView(
   base: string,
   atS: number,
   initialMode: ViewMode,
-  options: { demo: boolean } = { demo: true },
+  options: { demo: boolean; dayS?: number } = { demo: true },
 ) {
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-  const send = (message: ToWorker) => worker.postMessage(message);
+  const post = (message: ToWorker) => worker.postMessage(message);
 
   let manifest: Manifest | null = null;
   let grid: Grid | null = null;
@@ -143,6 +153,44 @@ export function createTiledView(
   const ownerLastIn = new Map<number, number>();
   let visual: VisualSettings | null = null;
   let origin: LonLat | undefined;
+
+  // TASK-577: the day clock (day-clock.ts). It starts at `dayS` (`&day`), else at the cars' start;
+  // the run controls drive it, and it plays, pauses and moves the car run.
+  const dayS = options.dayS ?? atS;
+  const clock = createDayClock(dayS, performance.now());
+  let snapshotMs = 0;
+  /** What the worker was last told: playing (as it starts) or paused. */
+  let carPlaying = true;
+  let day: DayStep = { timeS: dayS, cars: false, carPlaying: true, seek: null };
+  const carWindow = (): CarWindow | null => layout && { startS: layout.startS, endS: layout.endS };
+  function syncDay(now: number) {
+    const car = snapshot && {
+      timeS: snapshot.timeS,
+      playing: snapshot.playing,
+      speed: snapshot.speed,
+      ageMs: now - snapshotMs,
+      seek: snapshot.seek,
+    };
+    day = clock.step(now, carWindow(), car, traffic);
+    if (day.seek) post({ type: 'seek', ...day.seek });
+    if (snapshot && day.carPlaying !== carPlaying) {
+      carPlaying = day.carPlaying;
+      post({ type: carPlaying ? 'play' : 'pause' });
+    }
+  }
+  /** The run controls: play, pause and the speed move the day clock (which moves the car run);
+   * Restart takes it back to its start. */
+  function send(message: ToWorker) {
+    const now = performance.now();
+    if (message.type === 'play') clock.play(now);
+    else if (message.type === 'pause') clock.pause(now, carWindow());
+    else if (message.type === 'restart') clock.set(dayS, now);
+    else {
+      if (message.type === 'speed') clock.setSpeed(message.speed, now, carWindow());
+      post(message);
+    }
+    syncDay(now);
+  }
 
   /** The owner's view: the world point at the canvas's middle and the scale, px a metre. */
   const view = { cx: 0, cy: 0, scale: 0.35 };
@@ -214,7 +262,7 @@ export function createTiledView(
         lookThere(lookAt ?? { x: 0, y: 0 });
         return null;
       }
-      send({ type: 'init', base, atS });
+      post({ type: 'init', base, atS });
       return source.json<Manifest>('manifest.json');
     })
     .then((m) => {
@@ -289,6 +337,7 @@ export function createTiledView(
         break;
       case 'snapshot':
         snapshot = message;
+        snapshotMs = performance.now();
         firstSnapshotS ??= message.timeS;
         if (!opened && message.timeS > firstSnapshotS) {
           opened = true;
@@ -599,7 +648,8 @@ export function createTiledView(
 
   const point = { x: 0, y: 0, heading: 0 };
   function drawTraffic(details: Map<number, CellDetail>) {
-    const snap = snapshot;
+    // Outside the car run's window the roads are empty (TASK-577).
+    const snap = day.cars ? snapshot : null;
     puppetCount = 0;
     dotsDrawn = 0;
     if (!snap) return;
@@ -685,6 +735,7 @@ export function createTiledView(
   function draw(now: number) {
     animation = requestAnimationFrame(draw);
     const dpr = (dprNow = window.devicePixelRatio || 1);
+    syncDay(now);
     const in3d = mode === '3d' && view3d;
     const { w, h } = size();
     if (!in3d) {
@@ -729,8 +780,17 @@ export function createTiledView(
       if (detail) details.set(c, detail);
     }
     if (in3d) {
-      if (visual) view3d!.setVisual(visual, snapshot?.timeS ?? atS, origin);
-      view3d!.frame(now, { snapshot, roadTile, roadLine, details, demo, hulls });
+      if (visual) view3d!.setVisual(visual, day.timeS, origin);
+      view3d!.frame(now, {
+        snapshot,
+        cars: day.cars,
+        dayTimeS: day.timeS,
+        roadTile,
+        roadLine,
+        details,
+        demo,
+        hulls,
+      });
       return;
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -784,6 +844,16 @@ export function createTiledView(
   }
   setMode(initialMode);
 
+  /** The car run to `timeS`, paused there; the day clock pauses and follows it. */
+  function pauseAt(timeS: number) {
+    return new Promise<void>((resolve) => {
+      clock.pause(performance.now(), carWindow());
+      carPlaying = false;
+      pauseWaits.push({ timeS, resolve });
+      post({ type: 'pauseAt', timeS });
+    });
+  }
+
   return {
     send,
     /** The notices the tiles' data ask for, shown together in the page's corner. */
@@ -795,9 +865,13 @@ export function createTiledView(
       const v3 = view3d?.stats() ?? null;
       return {
         timeS: snapshot?.timeS ?? null,
+        startS: layout?.startS ?? null,
         endS: layout?.endS ?? null,
-        playing: snapshot?.playing ?? false,
-        speed: snapshot?.speed ?? 1,
+        dayTimeS: day.timeS,
+        cars: day.cars,
+        seeking: clock.seeking,
+        playing: clock.playing,
+        speed: clock.speed,
         trips: snapshot?.trips ?? layout?.trips ?? 0,
         departed: snapshot?.departed ?? 0,
         onRoad: snapshot?.onRoad ?? 0,
@@ -828,11 +902,27 @@ export function createTiledView(
         hashes.set(id, resolve);
         send({ type: 'hash', id });
       }),
-    pauseAt: (timeS: number) =>
-      new Promise<void>((resolve) => {
-        pauseWaits.push({ timeS, resolve });
-        send({ type: 'pauseAt', timeS });
-      }),
+    pauseAt,
+    /** Step: the car run by `stepS` while the cars show, else the day clock; paused after. */
+    step(stepS: number) {
+      const now = performance.now();
+      if (day.cars && snapshot) return pauseAt(snapshot.timeS + stepS);
+      clock.pause(now, carWindow());
+      clock.set(day.timeS + stepS, now);
+      syncDay(now);
+      return Promise.resolve();
+    },
+    /** TASK-577: the day clock, seconds since midnight (wrapped); inside the car run's window the
+     * car run is moved there. */
+    setDayTime(s: number) {
+      const now = performance.now();
+      clock.set(s, now);
+      syncDay(now);
+    },
+    getDayTime() {
+      syncDay(performance.now());
+      return day.timeS;
+    },
     setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
     /** The viewer's Look settings for the 3D view (look.ts `setVisual`), at the traffic's time. */
     setVisual(next: VisualSettings) {
@@ -886,6 +976,9 @@ declare global {
       setView3D: (centre: Vec2, zoom: number, pitch?: number, bearing?: number) => void;
       setMode: (mode: ViewMode) => void;
       resetFrameTimes: () => void;
+      /** TASK-577: the day clock, seconds since midnight. */
+      setDayTime: (s: number) => void;
+      getDayTime: () => number;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
     };
   }
@@ -903,6 +996,8 @@ export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) 
     setView3D: view.setView3D,
     setMode,
     resetFrameTimes: view.resetFrameTimes,
+    setDayTime: view.setDayTime,
+    getDayTime: view.getDayTime,
     stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
   };
   return () => delete window.cityflowsTiled;

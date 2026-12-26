@@ -31,6 +31,7 @@ import { mapPalettes } from '../render/style';
 import { opaqueOrder } from '../render3d/draw-order';
 import { hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from '../render3d/effects';
 import { groundTier, setGroundTier } from '../render3d/ground-depth';
+import type { LightGrid } from '../render3d/light-grid';
 import { reflect } from '../render3d/reflection';
 import { looks } from '../render3d/style-looks';
 import { skipWater } from '../render3d/water';
@@ -38,6 +39,7 @@ import { StylePass, type StyleParts } from '../render3d/style-pass';
 import { weatherLight, weatherOf } from '../render3d/weather';
 import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
+import { createLightEase, sunCastsShadow } from './light-ease';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
  * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
@@ -64,18 +66,17 @@ const PREPARE_MS = 2000;
 const PLAIN_M = 400_000;
 const PLAIN_CELLS = 64;
 
+type Unlit = MeshBasicMaterial | LineBasicMaterial;
+
 /** scene.ts `tintUnlit`: unlit surfaces take the light a flat surface receives. */
-function tintUnlit(root: Object3D, [r, g, b]: readonly [number, number, number]) {
-  root.traverse((object) => {
-    const material = (object as Partial<Mesh>).material;
-    if (!material) return;
-    for (const m of [material].flat())
-      if ((m instanceof MeshBasicMaterial || m instanceof LineBasicMaterial) && !m.userData.lit) {
-        const base = (m.userData.baseColor ??= m.color.clone()) as Color;
-        m.color.setRGB(base.r * r, base.g * g, base.b * b);
-      }
-  });
+function tintUnlit(m: Unlit, [r, g, b]: readonly [number, number, number]) {
+  const base = (m.userData.baseColor ??= m.color.clone()) as Color;
+  m.color.setRGB(base.r * r, base.g * g, base.b * b);
 }
+
+/** TASK-577: a jump of the Clock's time this large between frames is the clock set elsewhere
+ * (the slider, `setDayTime`), eased as a preset is; x20 moves it a second or two a frame. */
+const CLOCK_JUMP_S = 120;
 
 export type LookStyle = 'model' | 'standard';
 
@@ -97,9 +98,16 @@ export function createLook(
     const lit = sceneLight(litBy(v), timeS, palette.background, origin);
     return v.allWhite ? lit : weatherLight(lit, weather);
   };
-  let light: SceneLight = lightOf(visual, 0);
-  let lightMinute = 0;
+  // TASK-577: the light drawn eases toward the target (light-ease.ts); the Clock's target moves
+  // every frame.
+  const ease = createLightEase();
+  let targetLight: SceneLight = lightOf(visual, 0);
+  let light = targetLight;
+  let targetDirty = false;
+  let lightTimeS = 0;
   let lightOrigin: LonLat | undefined;
+  /** The sun the shadow map was last drawn for. */
+  const shadowSun = new Vector3();
 
   // The renderer as the scene sets it (constructor, applyQuality).
   renderer.shadowMap.enabled = true;
@@ -157,28 +165,58 @@ export function createLook(
     style: visual.style,
     palette,
     sunDirection: new Vector3(),
+    light,
   };
+  // TASK-577: the unlit materials, listed as their objects join (`tag`), tinted when the ambient
+  // light changes; walking the whole scene each time cost a frame every light change.
+  const unlit = new Set<Unlit>();
+  let tint: readonly [number, number, number] = [1, 1, 1];
+  const forget = ({ target: m }: { target: Unlit }) => unlit.delete(m);
+  function listUnlit(root: Object3D) {
+    root.traverse((object) => {
+      const material = (object as Partial<Mesh>).material;
+      if (!material) return;
+      for (const m of [material].flat())
+        if (
+          (m instanceof MeshBasicMaterial || m instanceof LineBasicMaterial) &&
+          !m.userData.lit &&
+          !unlit.has(m)
+        ) {
+          unlit.add(m);
+          m.addEventListener('dispose', forget);
+          tintUnlit(m, tint);
+        }
+    });
+  }
   let focus = 1;
   const effects: EffectsFrame = { blurStrength: 1, focus: 1, toneMapped: true };
 
-  /** The light's sources and the sky from `light` (scene.ts applyLight). */
+  /** The light's sources and the sky from `light` (scene.ts applyLight). The sun's shadow stays
+   * on (`castShadow` is the Shadows setting alone): switching it changes three's lights and every
+   * program compiles again in that frame. Under the moon its strength is 0 instead. */
   function applyLight() {
     sky.color.setHex(light.sky);
     sky.groundColor.setHex(light.ground);
     sky.intensity = light.skyIntensity;
     sun.color.setHex(light.sunColor);
     sun.intensity = light.sunIntensity;
-    sun.castShadow = light.shadows && visual.shadows && light.sunIntensity > 0;
+    sun.shadow.intensity = ease.shadow;
     renderer.setClearColor(light.background);
     setSky(light, weather);
     clouds.setWeather(visual, weather, light);
     state.sunDirection.set(...light.sun).normalize();
-    tintUnlit(scene, light.ambient);
+    state.light = light;
+    const [r, g, b] = light.ambient;
+    if (Math.abs(r - tint[0]) + Math.abs(g - tint[1]) + Math.abs(b - tint[2]) > 1e-4) {
+      tint = light.ambient;
+      for (const m of unlit) tintUnlit(m, tint);
+    }
   }
 
   /** The settings' quality and effects (scene.ts setVisual, applyQuality). */
   function applyVisual() {
     const v = visual;
+    sun.castShadow = sunCastsShadow(v);
     const size = v.shadowResolution;
     if (sun.shadow.mapSize.x !== size) {
       sun.shadow.mapSize.set(size, size);
@@ -208,6 +246,7 @@ export function createLook(
     state.style = v.style;
   }
   applyVisual();
+  listUnlit(scene);
   applyLight();
 
   return {
@@ -225,28 +264,41 @@ export function createLook(
     clouds,
     /** The style the frame is drawn in now (a drawn style shows once its programs are ready). */
     drawn: () => styles.style,
-    /** The viewer's look settings (the app's Look page, lighting-store.ts) at the simulated time
+    /** The viewer's look settings (the app's Look page, lighting-store.ts) at the day clock's time
      * `timeS` in the place at `origin`, as scene.ts `setVisual` takes them: the style, the light
-     * and its time of day, the weather's light and air, the shadows and the effects. Following
-     * the clock, the light moves once a simulated minute. */
+     * and its time of day, the weather's light and air, the shadows and the effects. TASK-577: the
+     * light eases to a new preset or setting (light-ease.ts) and, following the clock, moves every
+     * frame (`frame` applies it). */
     setVisual(next: VisualSettings, timeS: number, origin?: LonLat) {
       clouds.time(timeS);
-      const minute = litBy(next).mode === 'clock' ? Math.floor(timeS / 60) : 0;
-      if (next === visual && minute === lightMinute && origin === lightOrigin) return;
-      const changed = next !== visual;
-      visual = next;
-      lightMinute = minute;
-      lightOrigin = origin;
-      weather = weatherOf[next.weather];
-      light = lightOf(next, minute * 60, origin);
-      if (changed) applyVisual();
-      applyLight();
+      const now = performance.now();
+      if (next !== visual || origin !== lightOrigin) {
+        const changed = next !== visual;
+        visual = next;
+        lightOrigin = origin;
+        weather = weatherOf[next.weather];
+        if (changed) applyVisual();
+        ease.jump(now);
+        targetDirty = true;
+      }
+      if (litBy(next).mode === 'clock' && timeS !== lightTimeS) {
+        if (Math.abs(timeS - lightTimeS) > CLOCK_JUMP_S) ease.jump(now);
+        targetDirty = true;
+      }
+      lightTimeS = timeS;
+    },
+    /** The sun moved since the shadow map was last drawn (`shadowDrawn`): it is drawn again. */
+    sunMoved() {
+      return shadowSun.distanceToSquared(state.sunDirection) > 1e-8;
+    },
+    shadowDrawn() {
+      shadowSun.copy(state.sunDirection);
     },
     /** `object` joins the scene as `role` in the drawn style (or by its `userData.styleRole`). */
     tag(object: Object3D, role?: StyleRole) {
       const r = role ?? (object.userData.styleRole as StyleRole | undefined);
       if (r) roots.set(object, r);
-      tintUnlit(object, light.ambient);
+      listUnlit(object);
     },
     untag(object: Object3D) {
       roots.delete(object);
@@ -282,6 +334,11 @@ export function createLook(
     setPlumes(draw: StylePass['plumes']) {
       styles.plumes = draw;
     },
+    /** TASK-577: where the city's artificial light is (light-grid.ts), for the Model style's
+     * night, or none. */
+    setLights(grid: LightGrid | undefined) {
+      styles.setLights(grid);
+    },
     /** The model city's built density (built-density.ts), or none. */
     setDensity(texture: Texture | null, rect: [number, number, number, number]) {
       styles.setDensity(texture, rect);
@@ -289,6 +346,15 @@ export function createLook(
     /** Before drawing: the camera's target on the ground and its distance to it. */
     frame(_camera: PerspectiveCamera, target: Vector3, distance: number) {
       focus = distance;
+      if (targetDirty) {
+        targetLight = lightOf(visual, lightTimeS, lightOrigin);
+        targetDirty = false;
+      }
+      const next = ease.at(targetLight, performance.now());
+      if (next !== light) {
+        light = next;
+        applyLight();
+      }
       clouds.frame(target, distance);
       // scene.ts render: the shadow map fitted to the camera's ground target, the sun along the
       // preset's direction, a world-space texel of normal bias.
@@ -303,8 +369,11 @@ export function createLook(
       shadow.right = shadow.top = extent;
       shadow.far = extent * 5;
       shadow.updateProjectionMatrix();
-      // Standard's haze starts at the orbit target (scene.ts standardHaze).
-      if (styles.style === 'standard' && visual.haze)
+      // Standard's haze starts at the orbit target (scene.ts standardHaze). TASK-577: only when
+      // Standard is the style chosen, not while a drawn style's programs compile: the fog left on
+      // meant every program was built with it, and the next setting changed (a preset) took it
+      // off and compiled them all again in one frame (8 to 22 s on the A5000 at Hauptwache).
+      if (styles.style === 'standard' && visual.style === 'standard' && visual.haze)
         scene.fog = hazeFog(scene.fog as Fog | null, distance, weather, true);
     },
     render(camera: PerspectiveCamera) {
