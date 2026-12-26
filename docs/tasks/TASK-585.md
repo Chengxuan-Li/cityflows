@@ -14,18 +14,31 @@ Round 3 of the Frankfurt Rhine-Main tiled view (lead, 2026-12-26). Follow-up of 
 
 ## Change
 
-- **The deadlock class** (`src/sim/aircraft.ts`, generic for every airport; switches `T585`, all
-  on by default, `T585=` off):
-  - `a`: an arrival does not appear while an arrival ahead of it, still on approach, is to park
-    with its body across its way in (TASK-340 already held it for one on the ground). It waits in
-    the queue, and the flight operations' stand changes apply as for one stepped out (TASK-363).
+- **The airside model** (`src/sim/aircraft.ts`, generic for every airport; switches `T585`, all
+  on by default, `T585=` off; decision note `docs/decisions/2026-12-26-fra-capacity.md`):
+  - `a`: an arrival does not appear while an arrival ahead of it on approach is to park across
+    its way in, nor while it is itself to park across the way of an arrival on approach behind it
+    (TASK-340 held both for one on the ground); a tow does not start to rest across the way of an
+    arrival on approach.
   - `h`: a wait on an aircraft parked across the way holds a sample short of where that aircraft
-    pushes back (`parkedHold`: its admitted push, else every push its stand offers its type), not
-    only short of its body.
+    pushes back (`parkedHold`), not only short of its body.
   - `r`: a ring of waits through such a wait may be opened by the started aircraft giving way to
-    the parked one's movement (it cannot pass before that one has left).
+    the parked one's movement.
+  - `c`: one held by another's claims for a minute counts as waiting for it in the ring breaker.
+  - `e`, `q`: an arrival goes before arrivals for another runway that would hold it (where they
+    meet its way off before its tail is off, or still queued and too far to be there first).
+  - `l`: an arrival does not appear while it would wait, before its tail is off, for an arrival
+    ahead to its runway not sure to be off its way out by its own exit (it would go around).
+  - `s`: a push goes before an aircraft standing still for 30 s where they meet.
+- **Flight operations** (`src/sim/flight-operations.ts`): an arrival cleared to an end costs
+  900 m in the arrival-end spread (its slot on final; 750 m before, a departure's slot). Only
+  configurations with several arrival ends see it.
+- **The EDDF profile** (`frankfurtSchedule`): 1,000 movements (800 before), the A380 at weight 1
+  (1.5).
 - **Behaviour-neutral diagnostics** for the benches: `fleet.holds()` (what each aircraft standing
-  still waits for, and at a runway gate who holds the runway) and `fleet.inspect(id)`.
+  still waits for, who holds a runway gate or a claim) and `fleet.inspect(id)`.
+- **The replayed day** at 1,000 movements, seed 1, with the ground vehicles, in the round's
+  scratch test root (`a2\r2\585\tiles\a2-lite`).
 
 ## Tests
 
@@ -36,3 +49,4 @@ Round 3 of the Frankfurt Rhine-Main tiled view (lead, 2026-12-26). Follow-up of 
 - `tests/sim/aircraft-start-rule.test.ts`, the wake-spacing pair: the heavy parks at L2. At E1 its
   tail stood over the taxiway, and the medium, landed behind it, waited at E1 for good (the test
   only measured the touchdowns); it now waits in the air queue, so the pair cannot show the 5 NM.
+- `tests/tiled/T579-schedule.test.ts` reads the profile's volume; unchanged.
