@@ -81,10 +81,11 @@ function build(ctx: LayerBuildContext) {
     const middle = runway?.line[Math.floor(runway.line.length / 2)];
     const airfieldM = middle ? groundAt(middle.x, middle.y) : 0;
     if (source.airport) {
-      const a = new Apron3D(source.airport, city.airside, source.context, airfieldM, groundAt);
-      // Every bridge parked: the tiled view runs no aircraft.
-      a.update([], 0);
-      a.animate(0);
+      // TASK-586: without the jet bridges, which the airport replay (layers/aircraft) draws
+      // docking to its aircraft; the masts, boards and glazing stay.
+      const a = new Apron3D(source.airport, city.airside, source.context, airfieldM, groundAt, {
+        bridges: false,
+      });
       apron = a.group;
     }
     airfieldLights = new AirfieldLights3D(city.airside, source.airport?.approachAids, groundAt);

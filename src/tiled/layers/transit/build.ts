@@ -27,8 +27,9 @@ import { transitOf, type Transit } from './prepare';
  * - `rail-near` (near grid, 500 m): the close-up track (track-detail.ts, every 100 m chunk built
  *   here), the catenary, the level crossings, the stations' and tram stops' furniture (as data: the
  *   page makes them with their boards' canvases);
- * - `airport` (ground grid): the airside paving, the apron (jet bridges parked, masts, boards,
- *   glazing) and the airfield's lights.
+ * - `airport` (ground grid): the airside paving, the apron (masts, boards, glazing; no jet bridges
+ *   since TASK-586: the airport replay, layers/aircraft, draws them docking) and the airfield's
+ *   lights.
  */
 
 interface Cut {
@@ -325,5 +326,6 @@ const grid = (set: (cut: Cut) => TileSet, name: string, near: boolean): LayerBui
 export const builders: LayerBuilder[] = [
   grid((c) => c.rail, 'rail', false),
   grid((c) => c.near, 'rail-near', true),
-  grid((c) => c.airport, 'airport', false),
+  // TASK-586: format 2 has no jet bridges (prepare.ts); the airport replay draws them.
+  { ...grid((c) => c.airport, 'airport', false), format: 2 },
 ];

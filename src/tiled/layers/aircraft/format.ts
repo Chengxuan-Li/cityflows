@@ -24,7 +24,11 @@ import { decodeTiled, encodeTiled, type TiledFile } from '../../format';
  */
 
 export const AIRPORT_KIND = 'cityflows-tiled-airport';
+/** The hour files' format (and a manifest's without the bridges). */
 export const AIRPORT_FORMAT = 1;
+/** TASK-586: a manifest that names the jet bridges' file (`bridges`, bridges.ts); its hour files
+ * are format 1 as before, so a reader of format 1 hours reads them. */
+export const AIRPORT_MANIFEST_FORMAT = 2;
 export const HOUR_DS = 36_000;
 
 export const FLAG = { engines: 1, onRunway: 2, airborne: 4, gearDown: 8 } as const;
@@ -92,6 +96,20 @@ export interface AirportManifest {
   hours: Record<string, { bytes: number; aircraft: number; vehicles: number }>;
   /** What the day ran: its schedule, completions, delays (bench/fra-flight-day.ts). */
   run: AircraftManifestRun;
+  /** TASK-586 (format 2): the jet bridges' layout and docking (bridges.ts), a file in the folder;
+   * absent before (the bridges then stay in the tiles' airport layer, parked). */
+  bridges?: AirportManifestBridges;
+}
+
+/** The manifest's entry for the jet bridges' file (bench/fra-jet-bridges.ts). */
+export interface AirportManifestBridges {
+  file: string;
+  format: number;
+  bytes: number;
+  sha256: string;
+  bridges: number;
+  /** What the docking found (bridges.ts `DockingFigures`). */
+  figures: Record<string, number>;
 }
 
 /** The run's figures, as the bench reports them. */
