@@ -16,31 +16,39 @@ Round 2 of the Frankfurt Rhine-Main tiled view (`?city=a2&tiled`; lead, 2026-12-
 
 - **Schedule data.** OpenSky Network's anonymous REST API refuses historical flights
   (`/flights/arrival`: HTTP 403, "You cannot access historical flights"; its terms page refuses
-  automated reads), so the day is synthetic. No download.
-- **An EDDF profile** (`frankfurtSchedule` in `src/demand/flight-schedule.ts`): the day's
-  movements, the night curfew 23:00-05:00, a hub's banks, a Lufthansa-hub type mix (A320 family,
-  737, A350, 787, 747-8, A380, 777, regional jets, freighters on the cargo stands). The movements
-  are what the airside model completes (see the decision note).
+  automated reads), so the day is synthetic. Nothing downloaded.
+- **An EDDF profile** (`frankfurtSchedule`, `src/demand/flight-schedule.ts`): the night curfew
+  23:00-05:00, a hub's banks, a Lufthansa-hub type mix (A320 family, 737, CityLine's Embraers and
+  CRJs, A350, 787, A330, 747-8, 777, A380, freighters on remote stands, business jets); 800
+  movements, what the airside model completes on the mapped airport (the decision note's
+  "Does FRA saturate").
 - **EDDF's runway use** (`airportRunwayConcepts.EDDF`, `src/sim/runway-configuration.ts`):
-  westerly (07L/25R... see below) most of the day: arrivals 25R, 25L and 25C, departures 25C, 25L
-  and 18; easterly the reverse ends with 18 still the departure runway; closed in the curfew.
-- **An offline flight day** (`bench/fra-flight-day.ts`): the unit's city (A2 unit z11-1072-694)
-  compiled, the aircraft fleet, the flight operations and the ground vehicles run from 00:00 to
-  24:00 at 0.1 s, deterministic (seed 1). It records keyframes (aircraft, ground vehicles, the
-  jet bridges' poses) and extends each approach and climb-out from the sim's 10 km to 20 km in
-  the air. Written as an always-on airport layer, `aircraft`, one file a hour
-  (`src/tiled/layers/aircraft/format.ts`; decision note `docs/decisions/2026-12-26-fra-aircraft.md`).
-- **A test release root** under the r2 dir: hard links to the A2 lite release, plus the layer.
-- **The page** (`src/tiled/layers/aircraft/view.ts`, registered in `layers/views.ts`): replays the
-  aircraft with the app's `Aircraft3D` (the glTF models near, the procedural mesh far, gear, lights,
-  shadows), the ground vehicles with `GroundVehicles3D`, at the layer frame's `dayTimeS`.
+  westerly from 05:00 to 23:00 (arrivals 25R, 25C, 25L; departures 25C, 25L, 18), easterly as the
+  wind's alternative (arrivals 07L, 07C, 07R; departures 07C, 07R, 18), closed in the curfew.
+- **An offline flight day** (`bench/fra-flight-day.ts`): the unit that holds the airport (A2 unit
+  z11-1072-694) opened and compiled, the aircraft fleet, the flight operations and the ground
+  vehicles run from 00:00 to 24:00 at 0.1 s (seed 1); keyframes for aircraft, ground vehicles and
+  baggage carts; each approach and climb-out drawn on from the sim's 10 km to 20 km.
+- **The airport's files** (`src/tiled/layers/aircraft/format.ts`): `airport/manifest.json` and an
+  hour file a hour, listed in a release as `join.airport` (decision note
+  `docs/decisions/2026-12-26-fra-aircraft.md`).
+- **A test release root** under the round's scratch folder: the A2 lite stand-in release by
+  junctions, plus the airport's day.
+- **The page** (`src/tiled/layers/aircraft/view.ts`, registered in `layers/views.ts`): the
+  aircraft by the app's `Aircraft3D` (glTF models near, the procedural mesh far, gear, lights,
+  shadows near), a dot where an aircraft is too small to read, the ground vehicles by
+  `GroundVehicles3D`, at the layer frame's `dayTimeS` (a stand-in clock, `&day=HH:MM` and
+  `window.cityflowsTiled.setDayTime(s)`, until TASK-577). A layer view may tag what it adds to the
+  scene itself (`LayerViewContext.tag`, one line in `view3d.ts`).
 
 ## Tests
 
-`tests/tiled/T579-*.test.ts`:
+`tests/tiled/T579-schedule.test.ts`: the EDDF profile's volume, none of its movements in the
+curfew, the banks, a hub's mix; its runway use westerly, easterly in an east wind (18 still for
+departures), closed in the curfew.
 
-- The EDDF profile: movements, the curfew closed, the type mix's share of widebodies.
-- Track encode and decode round trip within the format's quantisation.
-- A pose at a time between keyframes is interpolated (position, heading the short way round,
-  gear), and none before a track's first or after its last keyframe.
-- In the curfew no aircraft moves.
+`tests/tiled/T579-airport-tracks.test.ts`: keyframes from samples (a straight run kept as its ends,
+a turn within tolerance, the samples either side of a change of state, a parked aircraft at least
+every 10 minutes); an hour file's tracks and the keyframe either side; its round trip within the
+quantisation; the pose between keyframes (position, gear, speed, the heading the short way round)
+and none before the first or after the last keyframe.
