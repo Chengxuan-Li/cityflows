@@ -15,8 +15,8 @@ import { PLUMES, type PlumesExtra } from './tile';
  * tiles loaded, the rest drawn as ribbons, as the app draws a place's. A tile's object is an empty
  * marker that the host shows, hides and drops with the tile. Drawn as scene.ts `updatePlumes`
  * draws them: only in a style whose look has them (the Model style), in its light and weather
- * (look.ts: the first visual's clear day) and the season the trees show; the billows move while
- * the simulation's clock does.
+ * (look.ts: the light drawn now, TASK-577, in the first visual's clear weather) and the season the
+ * trees show; the billows move while the simulation's clock does.
  */
 export const plumesView: LayerViewModule = {
   name: PLUMES,
@@ -73,7 +73,7 @@ export const plumesView: LayerViewModule = {
           }
         }
         if (!plumes) return;
-        plumes.setWeather(weather, SEASON, light);
+        plumes.setWeather(weather, SEASON, ctx.look.light ?? light);
         const running = frame.simTimeS !== null && frame.simTimeS !== lastSim;
         lastSim = frame.simTimeS;
         plumes.update(frame.nowMs, dtS, running, ctx.camera, ctx.renderer.domElement.clientHeight);

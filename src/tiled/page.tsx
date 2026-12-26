@@ -55,10 +55,12 @@ function showMode(mode: ViewMode) {
 export function TiledPage({
   base,
   atS,
+  dayS,
   initialMode,
 }: {
   base: string;
   atS: number;
+  dayS: number;
   initialMode: ViewMode;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -68,7 +70,10 @@ export function TiledPage({
   const [credits, setCredits] = useState<Credit[]>([]);
 
   useEffect(() => {
-    const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode);
+    const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode, {
+      demo: true,
+      dayS,
+    });
     viewRef.current = view;
     void view.credits.then((list) => {
       if (viewRef.current === view) setCredits(list);
@@ -84,7 +89,7 @@ export function TiledPage({
       view.destroy();
       viewRef.current = null;
     };
-  }, [base, atS, initialMode]);
+  }, [base, atS, dayS, initialMode]);
 
   const send = (message: Parameters<TiledView['send']>[0]) => viewRef.current?.send(message);
   const s = stats;
@@ -159,7 +164,7 @@ export function TiledPage({
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <strong style={{ fontSize: 15, fontVariantNumeric: 'tabular-nums' }}>
-            {s?.timeS != null ? clock(s.timeS) : s?.traffic === false ? 'No traffic' : 'Loading'}
+            {s?.timeS != null || s?.traffic === false ? clock(s.dayTimeS) : 'Loading'}
           </strong>
           <button
             type="button"
@@ -202,6 +207,13 @@ export function TiledPage({
           ))}
         </div>
         {s?.error && <div style={{ color: '#c41e3a' }}>{s.error}</div>}
+        {s?.traffic === false && <div>No traffic</div>}
+        {s?.seeking && <div>Running the car traffic to {clock(s.dayTimeS).slice(0, 5)}</div>}
+        {s && !s.cars && !s.seeking && s.startS !== null && s.endS !== null && (
+          <div>
+            Car traffic runs {clock(s.startS).slice(0, 5)}-{clock(s.endS).slice(0, 5)} only
+          </div>
+        )}
         <div>
           Cars on the road {count(s?.onRoad ?? 0)} · done {count(s?.done ?? 0)}
         </div>
@@ -271,11 +283,14 @@ export function TiledPage({
 // Mounted on import (src/site/entry.ts imports this file for `?tiled&debug`).
 const query = new URLSearchParams(location.search);
 const base = query.get('tiles') ?? `${DEFAULT_HOST}${query.get('city') ?? 'luebeck-region'}/`;
+const atS = parseClock(query.get('at'), 7 * 3600 + 50 * 60);
+const dayS = parseClock(query.get('day'), atS);
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <TiledPage
       base={new URL(base, location.href).href}
-      atS={parseClock(query.get('at'), 7 * 3600 + 50 * 60)}
+      atS={query.get('day') ? dayS : atS}
+      dayS={dayS}
       initialMode={query.get('view') === '3d' ? '3d' : '2d'}
     />
   </StrictMode>,
