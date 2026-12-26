@@ -59,3 +59,26 @@ Decisions taken alone (owner away, the standing plan's rule: the safer, reversib
 - D8. Not done: the Standard look (`&look=standard`) draws no clouds (it has no frame pass); the
   water's reflection does not show them; the camera's controls stop 10° above the horizon, so the
   street sees clouds from about 12° up, not overhead.
+
+## Follow-up (lead's review, 2026-12-26)
+
+- D11. **Cumulus shape** (`cumulusAt`, the tiled march only; the city's `bodyAt` is unchanged): a
+  flat base at the layer's condensation level (it ramps over its lowest 7%), a top that rises with
+  the field's depth and breaks into turrets by the shape noise, an outline the shape noise splits
+  into clusters of clouds of many sizes. Up close the billows bulge the top and sides (cauliflower)
+  and the value noise frays the base into wisps. Far off (5 to 24 km) the base and top soften, so
+  long steps do not band. A cumulus shades itself more (a third more extinction toward the sun, less
+  of the light scattered many times, less sky light under its top): grey undersides, bright tops.
+- D12. **Cloud streets**: the field's envelope is stretched five times along the wind and 1.8 times
+  across it, for the presets' prevailing wind (250 degrees in every preset), so cumulus gather in
+  rows along the wind. Its weight is 0.45 (was 0.35).
+- D13. **Decks**: a deck's top shades in relief (its troughs see 0.7 of the sky, its crests 1.08),
+  takes a blue-grey tint, and seen from above keeps its opacity on its crests while its troughs
+  thin to the veil, so an overcast or rainy region shows a lumpy top over the land rather than a
+  flat sheet. In a deck's breaks the sun comes back (`deckBreakGain`: half a clear day's direct
+  light, at most 15 times the light model's), so the ground there is sunlit and the rest lies in
+  the deck's shadow; an unbroken deck leaves the light model as it is.
+- D14. **Looking up from the street**: the camera may tip to 88 degrees from the vertical within
+  150 m of its target (80 as before from 600 m out, eased between; `polarLimit` in view3d.ts), so
+  a street view sees about 20 degrees above the horizon. The orbit stays round a target on the
+  ground, so it cannot look straight up.
