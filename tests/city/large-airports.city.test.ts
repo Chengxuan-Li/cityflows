@@ -41,7 +41,8 @@ const extracts = [
     generatedTaxi: 1,
     holds: { osm: 89 },
     stands: { osm: 124, generated: 46 },
-    standCodes: { A: 12, B: 36, C: 91, D: 12, E: 14, F: 5 },
+    // TASK-579: MARS stands' positions (refs of one base) no longer limit each other.
+    standCodes: { A: 6, B: 28, C: 100, D: 14, E: 15, F: 7 },
     terminals: [4, 6, 1, 1],
     facilities: [113, 4, 0],
     unreachable: ['D1', 'D2', 'D3', 'H1', 'H2', 'H3', 'NC12A/H6', 'NC13/H5', 'NC13A/H4'],
@@ -56,7 +57,8 @@ const extracts = [
     generatedTaxi: 0,
     holds: { osm: 288 },
     stands: { osm: 299, generated: 8 },
-    standCodes: { A: 24, B: 39, C: 85, D: 39, E: 71, F: 46, null: 3 },
+    // TASK-579: MARS stands' positions (refs of one base, as 301L and 301R) no longer limit each other.
+    standCodes: { A: 2, B: 5, C: 111, D: 61, E: 73, F: 52, null: 3 },
     terminals: [2, 2, 1, 1, 1, 4, 1, 1],
     facilities: [148, 5, 1],
     unreachable: [],

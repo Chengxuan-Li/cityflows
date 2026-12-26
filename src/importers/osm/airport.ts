@@ -1000,7 +1000,12 @@ export function importAirport(
   // separations hold along it (`taxiEdgeCodes`).
   const nodeEdges = incidentEdges();
   const inferredCode = largest((c) => runways.some((r) => r.code === c)) ?? 'F';
-  const coded = edges.map((edge) => ({ ...edge, mappedWidthM: metres(edge.tag.width), edge }));
+  const coded = edges.map((edge) => ({
+    ...edge,
+    mappedWidthM: metres(edge.tag.width),
+    ref: edge.tag.ref,
+    edge,
+  }));
   for (const [{ edge }, code] of taxiEdgeCodes(coded, obstacles, inferredCode, coded))
     edge.code = code;
 

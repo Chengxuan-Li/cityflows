@@ -5981,17 +5981,21 @@ editor re-runs, TASK-305):
   the span) from the nose back along the heading, a wing of the full span across it 45% of the
   length back and a tailplane of 35% of the span at the tail: nose-in stands side by side then
   need the span plus the clearance between them, and angled stands (London City's) fit as their
-  wings stagger. Stands so close that two code A aircraft could not stand on them together are
-  alternatives (TASK-302: the positions of a multiple-aircraft ramp, Zurich's E32 and E34):
-  neither limits the other's code, and aircraft keep apart by their parked bodies and push sweeps
-  (`standPairSafe`, section 8). A lead-in edge takes its stand's code.
+  wings stagger. Stands so close that two code C aircraft could not stand on them together are
+  alternatives (TASK-302: the positions of a multiple-aircraft ramp, Zurich's E32 and E34;
+  TASK-579: a MARS stand's overlapping positions, Frankfurt's D5 and D5A 16 m apart, which had held
+  each other to code B): neither limits the other's code, and aircraft keep apart by their parked
+  bodies and push sweeps (`standPairSafe`, section 8). A lead-in edge takes its stand's code.
 - **Taxi edge codes.** Start at the code whose taxiway width (A 7.5, B 10.5, C 15, D 18, E 23,
   F 25 m) a mapped width meets. Without a mapped width, start at the largest fixed-wing runway
   code in the airport (F when no fixed-wing runway code is known). Limit that code by the
   separations at 5 m intervals from parallel taxi edges and runways (taxiway centre line to taxiway centre line, A 21.5,
   B 31.5, C 44, D 63, E 76, F 91 m; two taxilanes A 19.5, B 28.5, C 40.5, D 59.5, E 72.5, F 87.5
   m), and from buildings (taxiway to object A 15.5, B 20, C 26, D 37, E 43.5, F 51 m; taxilane to
-  object A 12, B 16.5, C 22.5, D 33.5, E 40, F 47.5 m), but a building the edge enters. Where
+  object A 12, B 16.5, C 22.5, D 33.5, E 40, F 47.5 m), but a building the edge enters. Alternative
+  centre lines of one taxiway, mapped refs with the same first word (TASK-579: Frankfurt's apron
+  taxiway N and its colour-coded lines `N BLUE` and `N ORANGE` 30 m beside it), do not limit each
+  other; aircraft on them keep apart by their swept bodies (section 8). Where
   every segment of a taxiway edge lies within 20 degrees of the chord, remove the allowance for
   lateral tracking error from its fixed-object distance (A 1.5, B 2.25, C 3, D–F 4 m, per ICAO
   Doc 9157 Part 2, Table 1-4). The simulation follows the centreline and keeps the full allowance

@@ -4,6 +4,7 @@ import { performance } from 'node:perf_hooks';
 import process from 'node:process';
 import { airportSchedules } from '../src/demand/flight-schedule';
 import { compile } from '../src/network';
+import { airsideRules, derivedAirsideCodes } from '../src/network/airside-codes';
 import { openProject } from '../src/project/open';
 import { aircraftStates, createAircraftFleet } from '../src/sim/aircraft';
 import { createFlightOperations } from '../src/sim/flight-operations';
@@ -32,8 +33,12 @@ import {
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
 //     [--air 20] [--wind HH:MM/FROM/KT ...]
+//     [--rederive-codes]
 // --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
-// (repeatable), to run the other configuration for part of the day.
+// (repeatable), to run the other configuration for part of the day. --rederive-codes: the inferred
+// stand and taxi edge codes again by today's rules (`derivedAirsideCodes`, as the editor does), for
+// a unit imported before them (the A2 units predate TASK-579's MARS stands and alternative centre
+// lines); a generated stand keeps its code (the code it was laid out for is not stored).
 
 const args = process.argv.slice(2);
 const flag = (name: string) => {
@@ -56,12 +61,44 @@ const winds = all('wind').map((w) => {
 const started = performance.now();
 const elapsed = () => Math.round((performance.now() - started) / 1000);
 const read = (f: string) => gunzipSync(readFileSync(`${projectDir}/${f}.gz`)).toString('utf8');
+const rederive = args.includes('--rederive-codes');
+// The context (its buildings) only where the codes are derived again.
 const opened = await openProject(read('core.cityflows.json'), {
   tile: async (f) => read(f),
-  later: () => {},
+  ...(rederive ? {} : { later: () => {} }),
 });
 if (!opened.ok) throw new Error(`${opened.file}: ${opened.error}`);
 const { city } = opened.project;
+if (rederive) {
+  const airport = city.airport!;
+  const codes = derivedAirsideCodes(
+    city,
+    airport,
+    Object.values(airport.stands).flatMap((s) => (s.provenance.source === 'osm' ? [s.id] : [])),
+    Object.values(airport.edges).flatMap((e) =>
+      e.kind === 'lead_in' || e.kind === 'runway' ? [] : [e.id],
+    ),
+  );
+  let stands = 0,
+    edges = 0;
+  const setEdge = (id: string, code: (typeof airport.edges)[string]['maxCode']) => {
+    const edge = airport.edges[id]!;
+    if (edge.maxCode === code) return;
+    edges++;
+    edge.maxCode = code;
+    if (edge.provenance.inferred?.includes('widthM'))
+      edge.widthM = airsideRules.taxiwayWidthM[code ?? 'A'];
+  };
+  for (const [id, code] of codes.stands) {
+    const stand = airport.stands[id]!;
+    if (stand.maxCode !== code) stands++;
+    stand.maxCode = code;
+    // A lead-in edge takes its stand's code, as the import gives it.
+    for (const edge of stand.leadIn) setEdge(edge, code);
+  }
+  for (const [id, code] of codes.edges) setEdge(id, code);
+  console.info(`codes derived again: ${stands} stands, ${edges} edges changed`);
+}
 const result = compile(city);
 if (!result.ok || !result.compiled.airside) throw new Error('The unit has no compiled airside');
 const graph = result.compiled.airside;

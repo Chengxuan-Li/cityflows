@@ -109,7 +109,9 @@ test.for([
   // TASK-503: rebuilt; lot capacities follow the bays left out where a turning van sweeps them.
   // Land cover (2026-12-12): rebuilt; context only (land cover kinds and refinements, a context
   // multipolygon's tagged inner ways as features of their own); city, places and ids unchanged.
-  ['heathrow', 'e9f54008e29475cdde4cc1a5a089add6bbebcec13bdbf47eff8d9b5b9c5defe7'],
+  // TASK-579: rebuilt; a MARS stand's positions (refs of one base, as 544 and 544R) no longer limit
+  // each other's code: 56 stands and their lead-ins larger, nothing else.
+  ['heathrow', '446baccdf6e99896432542c9b171429ce793c12a701695b16599ed1b893c26ee'],
   // Map objects (query 17): the four airports rebuilt; context only (tanks, silos, towers' plain
   // walls, a lock gate, a substation yard); city, places and ids unchanged.
 ] as const)('%s retains the reference archive bytes', ([id, sha256]) => {
