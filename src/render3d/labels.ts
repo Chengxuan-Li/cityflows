@@ -1425,13 +1425,13 @@ export const textKinds = (candidates: readonly LabelCandidate[]) =>
 export type PreparedLabels =
   ReturnType<Labels3D['prepare']> extends Generator<unknown, infer R, unknown> ? R : never;
 
-/** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
- * fills), and the station and stop icons, placed first. */
 /** The distance-field value the halo's edge lies at, for a halo `px` wide on screen where the
  * label is drawn at `scale` times the font's size (the shader's rule, facing the camera). */
 export const haloEdgeOf = (px: number, scale: number) =>
   0.5 - (px * atlasScale) / (scale * 2 * sdfSpread);
 
+/** The 3D label layer: placement when the camera settles, two instanced draws (halos, then
+ * fills), and the station and stop icons, placed first. */
 export class Labels3D {
   readonly group = new Group();
   private atlas: LabelAtlas | undefined;
