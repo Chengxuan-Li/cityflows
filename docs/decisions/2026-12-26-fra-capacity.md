@@ -136,11 +136,16 @@ aircraft as the replay has them to the movement):
 | Completed, mean delay, diverted, go-arounds | 726/850, 512 s, 0, 21 | 845/850, 709 s, 0, 21 | 823/850, 573 s, 0, 18 |
 
 None locks up on the ground; on seed 1 the arrivals stop being let in from 20:30 (77 queued at
-the curfew, the ground nearly empty), on seed 3 27 are left at 23:00. The head of 25C's queue
-waits most for a stand whose way in a parked aircraft without a movement stands across
-(`behindParked`, 11,000 to 18,000 s a day): in the evening the night's aircraft park and stay, and
-the stand changes (TASK-369) find no other stand. Of the bench days at 850 seed 2 is the cleanest,
-and it is the one replayed.
+the curfew, the ground nearly empty), on seed 3 27 are left at 23:00. The heads of the arrival
+queues wait for a stand whose way in a parked aircraft without a movement stands across
+(`behindParked`, 11,000 to 18,000 s a day: in the evening the night's aircraft park and stay, and
+the stand changes of TASK-369 find no other stand), and on seed 1 also for parked departures in
+their way that do not start (`unstarted:parked-departure`, 12,500 s each at 25C and 25R): such a
+departure would wait for the queued arrival in turn, and by TASK-329's rule it does not start
+while it would wait for one not started. Rule `u` (a departure or tow passes a queued arrival that
+waits for it to leave) undoes that pair; it is in the code, off by default, as it was found after
+the sweep and is not measured on whole days. Of the bench days at 850 seed 2 is the cleanest, and
+it is the one replayed.
 
 The replayed day: 850 movements, seed 2, with the ground vehicles (`bench/fra-flight-day.ts
 --seed 2 --daily 850 --rederive-codes`), in the test root `a2\r2\585\tiles\a2-lite`.
