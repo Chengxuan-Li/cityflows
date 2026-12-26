@@ -17,7 +17,8 @@ lines.
 - W2. **From high up, shafts instead of particles** (`nearFall`): the particles fade out from 1.5 to
   3 times the cloud base over the subject's ground, and camera-facing curtains fade in: one a 3 km
   cell of a 33-cell grid round the camera, from under the ground to the cloud base, where the field
-  covers, streaked for rain and a soft veil for snow, faded within 1.5 to 5 km of the camera and
+  covers, about half the cells at their own strength, streaked for rain and a soft veil for snow (0.25 and
+  0.22 opacity), faded within 1.5 to 5 km of the camera and
   beyond 55 to 80 km. One instanced draw. Under a deck seen from above (the region view) the deck's
   veil hides most of them; they show from the side and below the deck.
 - W3. **Surfaces on the day clock** (`stepCover`, `coverTimes`): rain wets paving fully in 8
@@ -42,11 +43,18 @@ lines.
   rather than the moon's blue. Wet paving darkens (roads to 0.42 of their albedo, walks 0.5, roofs
   0.6), shows the style's sky at a grazing view (Schlick, at most 0.3) and the sun's glint, both
   fading as a pixel spans 0.5 to 6 m.
+- W4b. **Snow on the seasons' ground keeps some of what lies under it** (season.ts `groundGlsl` and
+  its twin `seasonGround`, the one change to TASK-580's code): open water (blue over red and green)
+  takes none, built land's grey (low chroma) keeps 0.3 of its colour, and the coarse levels' woods
+  half. At full snow the coarse levels were one white from the region (the rivers and woods gone);
+  from the air a snowy landscape shows its rivers dark, its woods grey and its fields white. The far
+  clumps' tones lerp 0.45 of the way to a shaded snow (clumps/view.ts, set each frame, no program
+  change).
 - W5. **Contract addition `StylePass.fogNear`** (additive, null in the city mode): where the height
   fog starts, m from the eye. The tiled view sets 0: the fog no longer starts at the subject's
   distance, which drew a dome where it began (seen from far in fog and snow). With a clear sky the
   change is under 2 % of the haze anywhere (8 km visibility).
-- W6. **The fog's scale height by weather** (`fogHeightOf`): fog 120 m, snow 300 m, rain 400 m,
+- W6. **The fog's scale height by weather** (`fogHeightOf`): fog 120 m, snow 220 m, rain 350 m,
   else the viewer's (600 m by default), each times the viewer's own height over 600 m. A radiation
   fog lies over the plain and the valleys: from the region the Taunus and the towers stand out of it
   and the clouds' low stratus deck over fog (TASK-582) lies on it; at the street it closes in at a

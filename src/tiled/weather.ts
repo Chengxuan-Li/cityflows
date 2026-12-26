@@ -460,6 +460,8 @@ export function createTiledWeather(
   let light: SceneLight | null = null;
   let dayTimeS = 0;
   let firstAmounts = true;
+  /** Whether a frame was drawn: the page's first settings (before it) are taken at once. */
+  let framed = false;
 
   /** The fall's colour by the light drawn: the city's (the sky's horizon for rain, a white surface's
    * light for snow) and the street lamps' after dark. */
@@ -486,7 +488,7 @@ export function createTiledWeather(
   return {
     /** The Look settings: the weather and its options. */
     setVisual(next: VisualSettings, nowMs = performance.now()) {
-      if (visual && next.weather !== preset) {
+      if (framed && next.weather !== preset) {
         // A switch mid-way starts the clouds' fade again from the layer shown.
         switchFrom = { preset: cloudPreset, startMs: nowMs };
         air.jump(nowMs);
@@ -527,6 +529,7 @@ export function createTiledWeather(
     /** Each frame before drawing: the air, the clouds' fade, the surfaces and the fall. */
     frame(renderer: WebGLRenderer, target: Vector3, nowMs = performance.now()) {
       if (!visual || !targetAir) return;
+      framed = true;
       shownAir = air.at(targetAir, nowMs);
       styles.fog.visibilityM = shownAir.visibilityM;
       styles.fog.heightM = shownAir.heightM;

@@ -30,7 +30,9 @@ and season switches.
   - Wetness and snow cover that build up and go over the day clock's time (rain wets in minutes and
     dries in an hour; snow covers in about an hour and a half and melts in hours, faster under rain).
     A page that opens in rain or snow shows them settled. They drive the seasons' `cfSnow` and
-    `cfWet`, and a hook of the drawn styles' (below) for everything else.
+    `cfWet`, and a hook of the drawn styles' (below) for everything else. Snow on the seasons'
+    ground keeps water open and part of the woods' and towns' colour, and the far clumps take some,
+    so the region under snow is not one white.
   - The weather's sky, visibility, fog height, cover and cloud layer eased over the light's ease
     (light-ease.ts `EASE_MS`): numbers mixed, the cloud layer faded out and in.
 - **Surface cover in the drawn styles** (`StylePass.surfaceCover`, additive): every lit variant but
@@ -39,7 +41,7 @@ and season switches.
   sky sheen and the sun's glint); the roads and markings are cleared of snow (wet and dark, slush at
   their edges). Uniforms only: a weather change compiles nothing.
 - **Fog without a dome** (`StylePass.fogNear`, additive): in the tiled view the height fog starts
-  at the eye, with a scale height by weather (fog 120 m, snow 300 m, rain 400 m, else the viewer's),
+  at the eye, with a scale height by weather (fog 120 m, snow 220 m, rain 350 m, else the viewer's),
   so fog lies low over the plain and the valleys and the hills and towers stand out of it.
 
 ## Tests

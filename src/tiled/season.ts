@@ -430,7 +430,12 @@ vec3 cfSeasonGround(vec3 c, float up) {
   #ifdef CF_SEASON_WOODS
   keep = max(keep, 0.5 * wood);
   #endif
-  c = mix(c, ${SNOW}, cfSnow * smoothstep(0.35, 0.85, up) * (1.0 - min(keep, 1.0)));
+  vec3 cfSnowColour = ${SNOW};
+  #ifdef CF_DRAWN
+  // At night under the snow's cloud the city's sodium glow, not the moon's blue, lights it.
+  cfSnowColour *= mix(vec3(1.0), vec3(0.78, 0.66, 0.56), styleDark);
+  #endif
+  c = mix(c, cfSnowColour, cfSnow * smoothstep(0.35, 0.85, up) * (1.0 - min(keep, 1.0)));
   return c * (1.0 - 0.3 * cfWet);
 }
 `;
