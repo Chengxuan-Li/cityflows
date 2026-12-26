@@ -207,6 +207,44 @@ export const regionalAirportSchedule = {
   irregularTowRate: 0.02,
 } satisfies ScheduleProfile;
 
+/** TASK-579: Frankfurt (EDDF), stated approximations of Fraport's published figures, not its
+ * timetable: some 1,200 to 1,400 movements a day under the night curfew (23:00 to 05:00), the hub's
+ * banks from the first arrivals at five to the evening wave, a Lufthansa-hub mix (the A320 family,
+ * 737s, CityLine's Embraers and CRJs, the long-haul A350s, 787s, 747-8s, A330s, 777s, A380s, the
+ * freighters' 777s and 747s on remote stands: the mapped airport has no cargo stands) and a few
+ * business jets. `dailyMovements` is what the airside model completes (TASK-579's flight day,
+ * docs/decisions/2026-12-26-fra-aircraft.md). */
+export const frankfurtSchedule = {
+  dailyMovements: 1300,
+  hourlyProfile: [0, 0, 0, 0, 0, 5, 9, 10, 9, 8, 8, 8, 9, 9, 8, 8, 9, 10, 9, 8, 8, 7, 5, 0],
+  curfew: { startS: 23 * hourS, endS: 5 * hourS },
+  typeMix: [
+    { typeId: 'A20N', weight: 22 },
+    { typeId: 'A21N', weight: 13 },
+    { typeId: 'B738', weight: 9 },
+    { typeId: 'BCS3', weight: 3 },
+    { typeId: 'E190', weight: 8 },
+    { typeId: 'E175', weight: 2 },
+    { typeId: 'CRJ9', weight: 6 },
+    { typeId: 'DH8D', weight: 2 },
+    { typeId: 'AT76', weight: 1 },
+    { typeId: 'A359', weight: 6 },
+    { typeId: 'B789', weight: 4 },
+    { typeId: 'A333', weight: 3 },
+    { typeId: 'B748', weight: 3 },
+    { typeId: 'B77W', weight: 4 },
+    { typeId: 'A388', weight: 1.5 },
+    { typeId: 'B77W', weight: 1.5, standKind: 'remote' },
+    { typeId: 'B748', weight: 1, standKind: 'remote' },
+    { typeId: 'C25C', weight: 0.6 },
+    { typeId: 'GLF6', weight: 0.6 },
+    { typeId: 'PC24', weight: 0.3 },
+  ],
+  overnightShare: 0.12,
+  maintenanceRate: 0.02,
+  irregularTowRate: 0.04,
+} satisfies ScheduleProfile;
+
 /** The schedule profiles of airports with their own, by ICAO code; others take the large
  * airport default. */
 export const airportSchedules: Readonly<Record<string, ScheduleProfile>> = {
@@ -215,6 +253,7 @@ export const airportSchedules: Readonly<Record<string, ScheduleProfile>> = {
   KBOS: bostonLoganSchedule,
   EGLL: heathrowSchedule,
   EDHL: regionalAirportSchedule,
+  EDDF: frankfurtSchedule,
 };
 
 function openHours({ hourlyProfile, curfew }: FlightScheduleInput) {

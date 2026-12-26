@@ -131,6 +131,20 @@ export const airportRunwayConcepts: Readonly<
     ],
     concepts: [{ startS: 0, endS: dayS, configurationId: '27L arrivals' }],
   },
+  // TASK-579: Frankfurt, stated approximations of Fraport's runway system: the Northwest runway
+  // (07L/25R) takes arrivals only, Runway 18 West departures only (southbound, whatever the flow),
+  // the Centre (07C/25C) and South (07R/25L) runways both; westerly operation (25) most of the
+  // day, easterly (07) as the wind's alternative; closed in the curfew, 23:00 to 05:00.
+  EDDF: {
+    configurations: [
+      { id: 'west', arrivalEnds: ['25R', '25C', '25L'], departureEnds: ['25C', '25L', '18'] },
+      { id: 'east', arrivalEnds: ['07L', '07C', '07R'], departureEnds: ['07C', '07R', '18'] },
+    ],
+    concepts: [
+      { startS: 5 * 3600, endS: 23 * 3600, configurationId: 'west' },
+      { startS: 23 * 3600, endS: 5 * 3600, configurationId: null },
+    ],
+  },
 };
 
 /** The headwind (negative: tailwind) and crosswind on a runway heading, knots. */
