@@ -77,6 +77,7 @@ import {
 import { createCoarseView, type CoarseView } from './coarse-view';
 import { createFrameScale, scaleMode } from './frame-scale';
 import { createInstancePools, poolable, type PoolMember } from './instance-pool';
+import { CLUMPS_LAYER } from './layers/clumps/pack';
 import { GROUND_RASTER, groundMode } from './layers/ground/raster-format';
 import { layerClass, priorityOf } from './release';
 import type { TileSource } from './release';
@@ -1540,6 +1541,15 @@ export function createView3d(
     void nearRadius;
     const farKeys = tilesByPriority(farOpen, target, reach, inView);
     wantedFar = new Set(farKeys);
+    // The far tier's tree clumps (layers/clumps) under the near tiles too: the near trees are
+    // drawn only in the near tier's inner part (`NEAR_LAYER_SHARE`) and once their tiles are in,
+    // and the clumps give way where they are drawn (their mask), not where the near 3D tiles are.
+    // Opened at the Taunus edge above Oberursel (0.3 px a metre), a far tile whose near tiles all
+    // showed hid its clumps while the trees there were not wanted: bare ground over a block of
+    // the woods (TASK-580).
+    const clumpKeys = layers.get(CLUMPS_LAYER)?.manifest
+      ? tilesByPriority(farSquares.filter(detailIn), target, reach, inView)
+      : [];
     // The layers' tiles: a near layer's within the near tiles' reach (from its own tiles: a wood
     // has trees but no 3D near tile), a far one's where the far layer's are, the ground's every one
     // in reach. In view: by its own box, or as the far tile it goes with.
@@ -1561,7 +1571,7 @@ export function createView3d(
         ))
           layerNear.push([key, inView(key) || inView(`n:${key.slice(prefix.length)}`)]);
       } else if (m.grid === 'far')
-        for (const k of farKeys) {
+        for (const k of name === CLUMPS_LAYER ? clumpKeys : farKeys) {
           const key = k.slice(2);
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }

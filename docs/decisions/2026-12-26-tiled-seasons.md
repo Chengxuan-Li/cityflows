@@ -87,6 +87,17 @@ instead, faded over 2 s, with no tile rebuilt, no tree rebuilt and no program co
 - S11. Crops round the camera are grown in the season faded to (`seasons.season`), in steps as when
   the camera moves; they swap when built rather than fade.
 
+- S12 (lead, 2026-12-26: a page opened at the Taunus edge above Oberursel showed bare ground over a
+  block of the woods). The far clumps' tiles (`vegetation-far`) were wanted only as the far 3D tiles
+  are, where the near tiles do not cover them; but the near trees are wanted only in the near
+  tier's inner part (`NEAR_LAYER_SHARE`, 1.5 times the threshold) and show once their tiles are in.
+  Between the two (a far square refined to the near tier but under 1.5 times), nothing drew trees.
+  Entering from the city, the near tier's hysteresis left those squares unrefined. The clumps' tiles
+  are now wanted over every far square in reach (view3d.ts `clumpKeys`), and give way only where
+  the near trees are drawn (their mask). At 0.3 px a metre: 16 clump tiles instead of 11, +0.3 M
+  triangles at the Taunus edge, +1.6 M at the Feldberg, +1.9 M over the Stadtwald (where the base
+  showed bare ground too).
+
 ## What a rebuild would need
 
 The winter build lacks what only another season has: the park flower beds (greenery.ts, none in
