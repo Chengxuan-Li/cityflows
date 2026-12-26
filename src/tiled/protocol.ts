@@ -10,6 +10,9 @@ export type ToWorker =
   | { type: 'pauseAt'; timeS: number }
   /** Back to the opening time, a new run of the same core (the app's Restart). */
   | { type: 'restart' }
+  /** TASK-577: the run at `timeS` (within the core's window), as the day clock asks: on from where
+   * it is when that is later, else a new run warmed up to it. `id` comes back in the snapshots. */
+  | { type: 'seek'; timeS: number; id: number }
   | { type: 'hash'; id: number };
 
 export interface CoreLayoutMessage {
@@ -39,6 +42,8 @@ export interface SnapshotMessage {
   onRoad: number;
   done: number;
   records: CoreRecords;
+  /** TASK-577: the last seek made (its `id`; 0 before any). */
+  seek: number;
 }
 
 export type ToPage =

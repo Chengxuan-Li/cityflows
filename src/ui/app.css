@@ -4490,3 +4490,15 @@ h4.section-label {
 .detail-3d[hidden] {
   display: none;
 }
+
+/* TASK-577: a tiled region's time of day (src/tiled/app.tsx), a slider in a corner chip. */
+.map-corner .day-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 1px;
+}
+
+.map-corner .day-time input[type='range'] {
+  width: 140px;
+}
