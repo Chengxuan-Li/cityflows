@@ -16,10 +16,12 @@ import {
   SRGBColorSpace,
   Texture,
   type Material,
+  type Object3D,
 } from 'three';
 import { buildingMaterial } from '../../src/render3d/context';
 import { mapPalettes } from '../../src/render/style';
 import { latticeUnit } from '../../src/geo/seed';
+import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
 import {
   EXTENT,
@@ -37,6 +39,41 @@ import type { BuildJob, Packed, TileStats } from './worker';
 
 const EARTH_M = 2 * Math.PI * 6378137;
 const GROUND_N = 65;
+
+/** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
+const GROUND_ELEMENT: Element = 'other';
+
+// The ground is painted in a pale map palette (ground.ts). In a drawn style (`CF_DRAWN`, which
+// style-pass.ts defines in its variants) the paint is taken to the Model city's palette: greens to
+// its lawn, darker where the paint is (woods), blues to its water, and the rest darkened so that
+// open land reads as its stone ground and a carriageway as its asphalt. Snow stays white.
+const model = looks.model.palette;
+const groundGrade = `
+#ifdef CF_DRAWN
+{
+  vec3 c = diffuseColor.rgb;
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float green = smoothstep(0.02, 0.08, c.g - max(c.r, c.b));
+  float blue = smoothstep(0.03, 0.10, c.b - c.r) * (1.0 - green) * (1.0 - smoothstep(0.72, 0.84, lum));
+  vec3 at = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
+  float grain = cfNoise(at.xz / 28.0) * 0.6 + cfNoise(at.xz / 7.0) * 0.4;
+  vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
+  vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
+  diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
+}
+#endif`;
+
+function groundMaterial() {
+  const material = new MeshLambertMaterial({ color: 0xffffff });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>${groundGrade}`,
+    );
+  };
+  material.customProgramCacheKey = () => 'globe-ground';
+  return material;
+}
 
 export interface Settings {
   release: string;
@@ -109,6 +146,8 @@ function releaseAfterUpload(geometry: BufferGeometry) {
 export class Tiles {
   readonly root = new Group();
   readonly beforeRoot = new Group();
+  /** What each mesh is drawn as in the app's drawn styles (style-pass.ts `StyleParts`). */
+  readonly parts = new Map<Object3D, Element>();
   private readonly slots = new Map<string, Slot>();
   private readonly workers: Worker[] = [];
   private readonly busy = new Map<Worker, number>();
@@ -405,13 +444,16 @@ export class Tiles {
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
-      layer.ground = new Mesh(geometry, new MeshLambertMaterial({ color: 0xffffff }));
+      layer.ground = new Mesh(geometry, groundMaterial());
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
       layer.ground.frustumCulled = false;
+      layer.ground.receiveShadow = true;
+      this.parts.set(layer.ground, GROUND_ELEMENT);
       group.add(layer.ground);
       if (message.bitmap) this.setTexture(layer, message.bitmap);
     }
-    if (message.buildings) {
+    // A tile without buildings has an empty geometry: no mesh.
+    if (message.buildings?.attributes.normal) {
       const geometry = geometryOf(message.buildings);
       // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
       // drawn once whatever the view, and culled again from then on.
@@ -420,6 +462,8 @@ export class Tiles {
       mesh.frustumCulled = false;
       (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
       releaseAfterUpload(geometry);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.parts.set(mesh, 'building');
       layer.buildings = mesh;
       group.add(layer.buildings);
     }
@@ -449,6 +493,7 @@ export class Tiles {
   private plant(slot: Slot, layer: Layer, trees: Float32Array) {
     for (const mesh of layer.trees) {
       layer.group.remove(mesh);
+      this.parts.delete(mesh);
       mesh.dispose();
     }
     layer.trees = [];
@@ -482,6 +527,8 @@ export class Tiles {
       mesh.instanceMatrix.needsUpdate = true;
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
       mesh.computeBoundingSphere();
+      mesh.castShadow = true;
+      this.parts.set(mesh, 'tree');
       layer.group.add(mesh);
       layer.trees.push(mesh);
     }
@@ -494,7 +541,12 @@ export class Tiles {
     layer.ground?.geometry.dispose();
     (layer.ground?.material as Material | undefined)?.dispose();
     layer.texture?.dispose();
-    for (const mesh of layer.trees) mesh.dispose();
+    for (const mesh of layer.trees) {
+      this.parts.delete(mesh);
+      mesh.dispose();
+    }
+    if (layer.ground) this.parts.delete(layer.ground);
+    if (layer.buildings) this.parts.delete(layer.buildings);
   }
 
   private drop(key: string) {

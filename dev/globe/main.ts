@@ -27,6 +27,7 @@ let sheets: Sheets = { world: structuredClone(worldSheet) };
 const tiles = new Tiles(sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const view = new View(canvas, tiles);
+if (params.get('look') === 'plain') view.setLook('plain');
 const panel = document.querySelector<HTMLElement>('#panel')!;
 const divider = document.querySelector<HTMLElement>('#divider')!;
 const marker = new Mesh(
@@ -135,6 +136,12 @@ function render() {
         .join('')}</select>
     </p>
     <p class="muted">${where}</p>
+    <p class="row">
+      <label>Look <select data-do="look">
+        <option value="model" ${view.style === 'model' ? 'selected' : ''}>Model city</option>
+        <option value="plain" ${view.style === 'plain' ? 'selected' : ''}>Plain</option>
+      </select></label>
+    </p>
     ${
       mode === 'view'
         ? `<h2>Tiles</h2>
@@ -216,6 +223,10 @@ panel.addEventListener('change', (event) => {
   if (target.dataset.rule) {
     edit(target.dataset.rule as 'height.default' | 'storey.height', Number(target.value));
     return render();
+  }
+  if (target.dataset.do === 'look') {
+    view.setLook(target.value === 'plain' ? 'plain' : 'model');
+    return;
   }
   if (target.dataset.do === 'place' && target.value) {
     const chosen = places[Number(target.value)]!;

@@ -3,6 +3,7 @@
 /// <reference lib="webworker" />
 import type { BufferAttribute, BufferGeometry } from 'three';
 import { buildContext } from '../../src/render3d/context';
+import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
 import { createTerrain } from '../../src/render3d/terrain';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { mapPalettes } from '../../src/render/style';
@@ -357,6 +358,10 @@ async function build(job: BuildJob) {
   const geometry = detail === 'near' ? context.detailedBuildings : context.buildings;
   (detail === 'near' ? context.buildings : context.detailedBuildings).dispose();
   context.ground.dispose();
+  // The Model city look lights curved walls by these (style-pass.ts would add them on the main
+  // thread, after the buffers here are released).
+  // A tile without buildings has an empty geometry.
+  if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
   const buildings = pack(geometry);
   const buildMs = lap();
 

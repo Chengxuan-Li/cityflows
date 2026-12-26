@@ -1,10 +1,13 @@
-// Prototype (not for main): the 3D view. A plain three.js scene with the app's sun and sky, map
-// controls that keep their target on the ground, and a before-and-after split.
+// Prototype (not for main): the 3D view. A three.js scene drawn by the app's Model city pass
+// (src/render3d/style-pass.ts) or plain, map controls that keep their target on the ground, and a
+// before-and-after split.
 import {
   Color,
   DirectionalLight,
   Fog,
   HemisphereLight,
+  NoToneMapping,
+  PCFShadowMap,
   PerspectiveCamera,
   Raycaster,
   Scene,
@@ -13,7 +16,15 @@ import {
   WebGLRenderer,
 } from 'three';
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
+import { firstVisual, sceneLight } from '../../src/render/lighting';
+import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
+import { StylePass } from '../../src/render3d/style-pass';
 import type { Tiles } from './tiles';
+
+export type Look = 'model' | 'plain';
+/** The app's first-visit settings: the Model city in its own light. */
+const visual = firstVisual;
+const PLAIN_SKY = 0xcfe1ee;
 
 export class View {
   readonly scene = new Scene();
@@ -26,6 +37,12 @@ export class View {
   private grounded = false;
   private lastTile = '';
   frames = 0;
+  style: Look = 'model';
+  private readonly sun = new DirectionalLight();
+  private readonly sky = new HemisphereLight();
+  private readonly haze = new Fog(PLAIN_SKY, 3500, 16000);
+  private readonly light = sceneLight(visual, 12 * 3600);
+  private readonly styles: StylePass;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -37,13 +54,33 @@ export class View {
       powerPreference: 'high-performance',
     });
     this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
-    const sky = new Color(0xcfe1ee);
-    this.scene.background = sky;
-    this.scene.fog = new Fog(sky, 3500, 16000);
-    const sun = new DirectionalLight(0xffffff, 0.95);
-    sun.position.set(-0.55, 0.75, 0.45);
-    this.scene.add(sun, new HemisphereLight(0xffffff, 0xd9dad6, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFShadowMap;
+    this.scene.background = new Color(PLAIN_SKY);
+    this.sun.shadow.mapSize.set(4096, 4096);
+    this.sun.shadow.bias = -0.00008;
+    this.scene.add(this.sun, this.sun.target, this.sky);
     this.scene.add(tiles.root, tiles.beforeRoot);
+    // The pass as the app sets it for a first visit (scene.ts `setVisual`).
+    this.styles = new StylePass(this.renderer, this.camera);
+    this.styles.occlusion = visual.ambientOcclusion;
+    this.styles.occlusionStrength = visual.occlusionStrength;
+    this.styles.setBuildingColour(visual.buildingSaturation, visual.buildingHue);
+    this.styles.bloom = visual.bloom;
+    this.styles.sky = visual.sky;
+    this.styles.haze = visual.haze;
+    this.styles.shadowRadius = visual.shadowSoft ? 3 * visual.shadowSoftness : 1;
+    this.styles.fog = {
+      visibilityM: fairWeather.visibilityM * visual.fogDistance,
+      heightM: visual.fogHeight,
+      cover: 0,
+      wet: false,
+    };
+    setSky(this.light, fairWeather);
+    void this.styles
+      .select('model', this.scene, { roots: tiles.parts })
+      .then(() => (this.dirty = true));
+    this.setLook(this.style);
     this.controls = new MapControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.12;
@@ -56,6 +93,48 @@ export class View {
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
+  }
+
+  /** The Model city as the app draws it, or the flat light the prototype began with. */
+  setLook(look: Look) {
+    this.style = look;
+    const model = look === 'model';
+    const { sun, sky, light } = this;
+    sun.color.setHex(model ? light.sunColor : 0xffffff);
+    sun.intensity = model ? light.sunIntensity : 0.95;
+    sun.castShadow = model;
+    sky.color.setHex(model ? light.sky : 0xffffff);
+    sky.groundColor.setHex(model ? light.ground : 0xd9dad6);
+    sky.intensity = model ? light.skyIntensity : 2;
+    // The pass draws its own sky and haze.
+    this.scene.fog = model ? null : this.haze;
+    this.renderer.toneMapping = model ? toneMappings[visual.toneMapping] : NoToneMapping;
+    this.dirty = true;
+  }
+
+  /** The sun along the look's light, its shadow map round the camera's target (scene.ts). */
+  private aimSun() {
+    const { sun, camera } = this;
+    const target = this.controls.target;
+    const [dx, dy, dz] = this.style === 'model' ? this.light.sun : ([-0.55, 0.75, 0.45] as const);
+    const extent = Math.max(40, camera.position.distanceTo(target) * 2);
+    const reach = extent * Math.hypot(1, 1.5, 1);
+    sun.shadow.normalBias = Math.max(0.05, (2 * extent) / sun.shadow.mapSize.x);
+    sun.target.position.copy(target);
+    sun.position.set(target.x + dx * reach, target.y + dy * reach, target.z + dz * reach);
+    const shadow = sun.shadow.camera;
+    shadow.left = shadow.bottom = -extent;
+    shadow.right = shadow.top = extent;
+    shadow.far = extent * 5;
+    shadow.updateProjectionMatrix();
+    sun.target.updateMatrixWorld();
+  }
+
+  private draw() {
+    const { renderer, scene, camera } = this;
+    if (this.style === 'model' && this.styles.style === 'model')
+      this.styles.draw(scene, this.light, this.sun, { roots: this.tiles.parts });
+    else renderer.render(scene, camera);
   }
 
   /** Looks at the scene's origin from the south, as a place is entered. */
@@ -133,7 +212,8 @@ export class View {
     if (!this.dirty) return;
     this.dirty = false;
     this.frames++;
-    const { renderer, scene, camera, tiles } = this;
+    const { renderer, tiles } = this;
+    this.aimSun();
     const size = renderer.getSize(new Vector2());
     const cut = tiles.hasBefore ? Math.round(size.x * this.split) : 0;
     renderer.setScissorTest(true);
@@ -144,12 +224,12 @@ export class View {
       const hidden = tiles.root.children.filter((group) => group.userData.replaces);
       for (const group of hidden) group.visible = false;
       renderer.setScissor(0, 0, cut, size.y);
-      renderer.render(scene, camera);
+      this.draw();
       for (const group of hidden) group.visible = true;
     }
     tiles.beforeRoot.visible = false;
     renderer.setScissor(cut, 0, size.x - cut, size.y);
-    renderer.render(scene, camera);
+    this.draw();
     renderer.setScissorTest(false);
   }
 
