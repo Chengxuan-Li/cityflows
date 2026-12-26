@@ -77,3 +77,26 @@ lines.
 - No puddles, ripples, roof snow volume or snow banks (TASK-524's): they need the city's drainage
   map and meshes per building; no lamp reflections on wet roads.
 - The clouds' layer under a switch fades rather than morphs between genera.
+
+## Results (1600 x 900, RTX A5000 shared, ANGLE D3D11, the Model style by day, 2026-12-26)
+
+Frame times (rAF to rAF, ms: median / p95 / max, 200 frames after the loads settle), the base
+(9de57c5f) and this branch back to back at each pose and weather:
+
+| pose | weather | base | new |
+| --- | --- | --- | --- |
+| Hauptwache, 8 px/m, pitch 70 | clear / rain / snow / fog | 13.9 / 13.6 / 13.2 / 13.4 (max 34.2) | 13.4 / 13.3 / 13.7 / 13.6 (max 33.8) |
+| city, 1 px/m, pitch 55 | clear / rain / snow / fog | 23.4 / 22.7 / 21.8 / 21.9 (max 34.5) | 23.3 / 22.1 / 22.0 / 22.9 (max 46.9) |
+| region, 0.02 px/m, pitch 50 | clear / rain / snow / fog | 14.5 / 14.5 / 16.9 / 14.3 (max 37.1) | 14.4 / 16.6 / 17.9 / 14.3 (max 34.5) |
+
+The largest median step is the region in rain, +2.1 ms (its GPU time 5.1 to 5.7 ms: the shafts).
+A repeat of the clear city over 600 frames: 25.7 and 25.3 base, 25.4 new (p95 33.3, 32.0 and 32.7).
+
+Weather switches in the Look page (rain, snow, fog, overcast, clear, 4 s apart; every frame
+recorded): no shader compiled in any; city 23.0 / 30.7 / 46.2 (base 21.7 / 30.1 / 45.9), the street
+at pitch 70 12.5 / 27.8 / 33.9 (base 12.2 / 17.1 / 33.3), the region 12.7 / 15.9 / 33.1, none over
+50 ms. At the street looking along it (pitch 15), a heavy pose in both builds, 21 frames of 606 over
+50 ms against the base's 11 of 615, spread over the run rather than at the switches.
+
+Snow building up at x20 from 07:51 at the city pose: 0.01 at once, 0.46 after 2 minutes (08:31),
+whole after 10 (11:11).
