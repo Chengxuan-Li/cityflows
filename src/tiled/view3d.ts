@@ -2051,6 +2051,7 @@ export function createView3d(
         target: controls.target,
         distance,
         simTimeS: input.snapshot?.timeS ?? null,
+        dayTimeS: input.snapshot?.timeS ?? null,
         held,
       };
       for (const { view } of layers.values()) view.frame?.(layerFrame);
