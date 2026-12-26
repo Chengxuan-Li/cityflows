@@ -307,7 +307,9 @@ export class Globe {
       ],
     };
     const apply = () => (this.map.getSource('region') as GeoJSONSource | undefined)?.setData(data);
-    if (this.map.isStyleLoaded()) apply();
+    // `isStyleLoaded` is false whenever a source is loading; the source exists from the first
+    // `load` on.
+    if (this.map.getSource('region')) apply();
     else this.map.once('load', apply);
   }
 }

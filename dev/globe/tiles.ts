@@ -31,6 +31,7 @@ import {
   type TileId,
 } from './overture';
 import { regionTouches, sheetKey, type Sheets } from './sheets';
+import { cacheHas, cacheKey } from './cache';
 import { Fetcher } from './fetcher';
 import type { BuildJob, Packed, TileStats } from './worker';
 
@@ -191,7 +192,16 @@ export class Tiles {
       if (!slot) {
         const [z, tx, ty] = key.split('/').map(Number);
         const tile = { z: z!, x: tx!, y: ty! };
-        this.fetcher.prefetch(tile);
+        // Asked for now, unless the tile is in the cache and needs nothing from the network.
+        const texturePx = detail === 'near' ? 2048 : 1024;
+        const { release, useCache } = this.settings;
+        if (!useCache) this.fetcher.prefetch(tile);
+        else
+          void cacheHas(
+            cacheKey(release, tile, detail, texturePx, sheetKey(this.sheets, tile)),
+          ).then((has) => {
+            if (!has) this.fetcher.prefetch(tile);
+          });
         this.slots.set(key, {
           tile,
           frame: tileFrame(tile),
@@ -599,6 +609,8 @@ export class Tiles {
     };
     return {
       centre: tileKey(this.centre),
+      /** The page's clock at the moment the times below count from. */
+      epochMs: this.epoch,
       tiles,
       /** Milliseconds from entering (or from the rule change) to the tile under the camera, to
        * every near tile, and to everything. */

@@ -52,6 +52,16 @@ export async function cacheGet<T>(key: string): Promise<T | undefined> {
   }
 }
 
+/** Whether a tile is stored, without reading it. */
+export async function cacheHas(key: string) {
+  try {
+    const db = await open();
+    return (await result(db.transaction('index').objectStore('index').count(key))) > 0;
+  } catch {
+    return false;
+  }
+}
+
 export async function cachePut(key: string, value: unknown, bytes: number) {
   try {
     const db = await open();

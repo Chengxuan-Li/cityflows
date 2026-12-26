@@ -187,7 +187,7 @@ function render() {
     }
     <h2>Region</h2>
     <p class="row">
-      <select data-do="region"><option value="">Choose a region…</option>${regions
+      <select data-do="region"><option value="">${sheets.region ? esc(sheets.region.name) : 'Choose a region…'}</option>${regions
         .map((r, i) => `<option value="${i}">${esc(r.name)}</option>`)
         .join('')}<option value="here">2 km square round this place</option></select>
       <button data-do="draw" ${mode === 'globe' ? '' : 'disabled'}>${globe.drawing ? 'Finish drawing' : 'Draw on the globe'}</button>
