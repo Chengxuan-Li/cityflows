@@ -113,6 +113,7 @@ class LabelHub {
     const placed = this.labels.update(
       { camera, width: canvas.clientWidth, height: canvas.clientHeight },
       frame.nowMs,
+      !!frame.placeLabels,
     );
     if (placed) this.placeMs = Math.round((performance.now() - t0) * 10) / 10;
   }

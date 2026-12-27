@@ -64,3 +64,27 @@ work)".
 followed (the map keeps it centred while it drives at ×5), the panel names it, a drag stops the
 follow; followed again in 3D, it stays centred, Escape stops it and keeps the selection; then
 followed to the end of its trip, which ends the follow with a note.
+
+## The A2 port (branch `task/593-follow-vehicle-a2`, local)
+
+The tiled view of Frankfurt Rhine-Main (`?city=a2&tiled`) has no inspector, so a click selects:
+
+- **Pick in 3D** (`view3d.ts` `pickVehicle`): the vehicle drawn nearest the click within 12 px: a
+  replayed car or a cell's puppet (the frame's car matrices), a train or tram (the trains layer's
+  drawn cars, `layers/trains/view.ts`), an aircraft (the airport layer's `Aircraft3D.pick`).
+- **The panel** (`app.tsx` `TiledFollowPanel`): what it is ("Tram 12 to F Rheinlandstraße", "S8
+  to Wiesbaden Hbf", "Aircraft WIHK E175", "Car 63945"), its speed, Follow and Close; while
+  followed, Chase and Stop. Escape, a pan, or selecting elsewhere stops as in the app.
+- **The camera** (`follow-camera.ts`): the app's rules (render/follow.ts) on the tiled view's
+  MapControls. Trains and aircraft are placed each frame at the day clock; the cars come from the
+  worker's snapshots ten times a second, so a followed car is carried on along its motion between
+  the last two snapshots to the day clock (`carVehicle`), as the app carries snapshot trains.
+- **Layers** (contract, additive: `layers/types.ts`): a layer view may give `pickVehicle` and
+  `vehicle` (its vehicle's pose and words); `LayerFrame.placeLabels` asks the labels layer to place
+  now (the follow's pacing), with `held` holding them meanwhile.
+- **2D**: the tiled 2D map draws cars only: it keeps a followed car centred (its road line at the
+  snapshot); a followed train or aircraft ends with a note when the view switches to 2D.
+
+`tests/tiled/T593-follow-tiled.test.ts`: the tiled camera glides onto a car and keeps its offset,
+the chase view turns behind it (not while the user holds the camera), a pan of 20 m ends the
+follow and a few centimetres do not, the labels are asked for about once per `followLabelMs`.

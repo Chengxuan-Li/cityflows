@@ -54,13 +54,21 @@ import { advance, type Steps } from '../render3d/steps';
 import { createGlowOverlay, nightGlow } from './night-glow';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
-import { placePuppets, type CellDetail, type MapTile } from './detail';
+import { placePuppets, pointOnLine, type CellDetail, type MapTile } from './detail';
+import { carried, type FollowPose, type FollowTarget } from '../render/follow';
+import { createCameraFollow } from './follow-camera';
 import { gunzip } from './format';
 import { decodeTile3d, MATERIAL_ATTRIBUTES, toBufferGeometry, type MeshKind } from './geometry3d';
 import type { DensityView, RoadHeightsView } from './layers/decks/view';
 import { decodeLayerTile, type LayerManifest } from './layers/format';
 import { createGround } from './layers/terrain/view';
-import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
+import type {
+  LayerFrame,
+  LayerView,
+  LayerViewModule,
+  StyleRole,
+  TiledVehicle,
+} from './layers/types';
 import { layerViews } from './layers/views';
 import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
@@ -531,6 +539,29 @@ export function createView3d(
   let held = false;
   controls.addEventListener('start', () => (held = true));
   controls.addEventListener('end', () => (held = false));
+  // TASK-593: the vehicle the camera follows (follow-camera.ts), the chase view, what the last
+  // frame drew of it, and why the follow ended (read by `followState`).
+  const follower = createCameraFollow(camera, controls);
+  let riding: { target: FollowTarget; follow: boolean; chase: boolean } | null = null;
+  let ridden: { name: string; detail: string | null; speedMps: number } | null = null;
+  let rideEnded: 'gone' | 'panned' | null = null;
+  /** A followed car's place at its last two snapshots, for its motion between them. */
+  let carTrack: (FollowPose & { timeS: number })[] = [];
+  /** Where the last frame drew the selected vehicle. */
+  let drawnAt: FollowPose | null = null;
+  const toCanvas = (p: FollowPose) => {
+    const v = new Vector3(p.x, p.heightM, p.y).project(camera);
+    return { x: ((v.x + 1) * canvas.clientWidth) / 2, y: ((1 - v.y) * canvas.clientHeight) / 2 };
+  };
+  /** The camera stops following ('panned': the vehicle stays watched; 'gone': it left). */
+  const stopRide = (why: 'gone' | 'panned') => {
+    if (why === 'gone') riding = null;
+    else riding!.follow = false;
+    rideEnded = why;
+    controls.zoomToCursor = true;
+  };
+  /** A vehicle followed: the camera moves with it. */
+  const carriedBy = () => !!riding?.follow;
   // The owner's own pan, turn or zoom ends the following.
   canvas.addEventListener('pointerdown', options.onOwnerInput);
   canvas.addEventListener('wheel', options.onOwnerInput, { passive: true });
@@ -1926,6 +1957,7 @@ export function createView3d(
     if (!snap) {
       cars.commit(0, () => CAR_BANDS[0]!);
       puppets.commit(0, () => PUPPET_BANDS[0]!);
+      drawnCars = [];
       return;
     }
     const { records } = snap;
@@ -1987,6 +2019,15 @@ export function createView3d(
             carShows,
           );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
+    drawnRecords = records;
+    drawnCars = [
+      {
+        matrix: puppetMatrices ?? new Float32Array(0),
+        record: placed?.record ?? new Int32Array(0),
+        n: placed && puppetMatrices ? placed.count : 0,
+      },
+      { matrix: out.matrix, record: out.record, n: carCount },
+    ];
     if (modelled)
       models.draw([
         {
@@ -2002,6 +2043,112 @@ export function createView3d(
           colour: (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!,
         },
       ]);
+  }
+
+  /** The cars and puppets the last frame drew (matrices, records), for picking. */
+  let drawnCars: { matrix: Float32Array; record: Int32Array; n: number }[] = [];
+  let drawnRecords: SnapshotMessage['records'] | null = null;
+
+  /** TASK-593: car `id` as the frame shows it: a puppet as drawn, else on its road's line from the
+   * snapshot, carried on to the day clock by its motion between the last two snapshots (they come
+   * ten a second); null while not shown, undefined once its trip is over. */
+  function carVehicle(input: Frame3d, id: number): TiledVehicle | null | undefined {
+    const snap = input.snapshot;
+    if (!snap || !input.cars) return null;
+    const { records } = snap;
+    const i = records.id.subarray(0, records.count).indexOf(id);
+    if (i < 0) return undefined;
+    let raw: FollowPose | null = null;
+    const puppets = drawnCars[0]!;
+    for (let k = 0; k < puppets.n && !raw; k++)
+      if (puppets.record[k] === i) {
+        const e = puppets.matrix.subarray(16 * k, 16 * k + 16);
+        raw = {
+          x: e[12]!,
+          y: e[14]!,
+          heightM: e[13]!,
+          heading: Math.atan2(e[2]!, e[0]!),
+          speedMps: 0,
+        };
+      }
+    if (!raw) {
+      const road = records.road[i]!;
+      const tile = input.roadTile[road];
+      if (!tile) return null;
+      const line = input.roadLine.get(road)!;
+      const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
+      const point = { x: 0, y: 0, heading: 0 };
+      pointOnLine(tile.offsets, tile.xy, tile.cum, line, records.along[i]! * total, point);
+      raw = {
+        x: point.x,
+        y: point.y,
+        heightM:
+          LIFT_M +
+          (heightOf ? heightOf(road, records.along[i]!) : 0) +
+          (ground.terrain ? ground.at(point.x, point.y) : 0),
+        heading: point.heading,
+        speedMps: 0,
+      };
+    }
+    if (carTrack.at(-1)?.timeS !== snap.timeS)
+      carTrack = [...carTrack.slice(-1), { ...raw, timeS: snap.timeS }];
+    const [a, b] = carTrack.length === 2 ? carTrack : [null, null];
+    const spanS = a && b ? b.timeS - a.timeS : 0;
+    const vx = spanS > 0 ? (b!.x - a!.x) / spanS : 0,
+      vy = spanS > 0 ? (b!.y - a!.y) / spanS : 0;
+    const speedMps = Math.hypot(vx, vy);
+    // A jump (a respawn, a seek) is no motion.
+    const moving = speedMps > 0.3 && speedMps < 70;
+    const pose = carried(
+      {
+        ...raw,
+        heading: moving ? Math.atan2(vy, vx) : raw.heading,
+        speedMps: moving ? speedMps : 0,
+      },
+      input.dayTimeS - snap.timeS,
+    );
+    return { pose, name: `Car ${id}`, detail: null };
+  }
+
+  /** TASK-593: the selected vehicle as this frame draws it, and the camera with it while it is
+   * followed. */
+  function ride(now: number, input: Frame3d, heightPx: number) {
+    const target = riding!.target;
+    let vehicle: TiledVehicle | null | undefined;
+    if (target.kind === 'vehicle') vehicle = carVehicle(input, target.id);
+    else
+      for (const { view } of layers.values()) {
+        vehicle = view.vehicle?.(target);
+        if (vehicle !== undefined) break;
+      }
+    if (vehicle === undefined) return stopRide('gone');
+    if (!vehicle) return;
+    ridden = { name: vehicle.name, detail: vehicle.detail, speedMps: vehicle.pose.speedMps };
+    drawnAt = vehicle.pose;
+    if (riding!.follow) follower.move(vehicle.pose, now, riding!.chase, held, heightPx);
+  }
+
+  /** TASK-593: the vehicle drawn nearest a screen point (CSS pixels), within a few pixels. */
+  function pickVehicle(x: number, y: number): FollowTarget | null {
+    let best = null as { target: FollowTarget; px: number } | null;
+    for (const { view } of layers.values()) {
+      const hit = view.pickVehicle?.(x, y, best?.px ?? style.vehiclePickRadiusPx + 4);
+      if (hit && hit.px < (best?.px ?? Infinity)) best = hit;
+    }
+    const p = new Vector3();
+    for (const set of drawnCars)
+      for (let k = 0; k < set.n; k++) {
+        p.set(set.matrix[16 * k + 12]!, set.matrix[16 * k + 13]! + 0.75, set.matrix[16 * k + 14]!);
+        p.project(camera);
+        if (p.z < -1 || p.z > 1) continue;
+        const d = Math.hypot(
+          ((p.x + 1) * canvas.clientWidth) / 2 - x,
+          ((1 - p.y) * canvas.clientHeight) / 2 - y,
+        );
+        if (d < (best?.px ?? style.vehiclePickRadiusPx + 4))
+          best = { target: { kind: 'vehicle', id: drawnRecords!.id[set.record[k]!]! }, px: d };
+      }
+    return best?.target ?? null;
   }
 
   function drawDemo(input: Frame3d) {
@@ -2068,6 +2215,44 @@ export function createView3d(
   return {
     toScreen,
     toWorld,
+    pickVehicle,
+    /** TASK-593: the selected vehicle (null: none), whether the camera follows it and whether
+     * from behind it. A vehicle newly followed is glided onto from where the view is. */
+    follow(target: FollowTarget | null, follow: boolean, chase: boolean) {
+      const same =
+        !!target &&
+        !!riding &&
+        target.kind === riding.target.kind &&
+        target.id === riding.target.id;
+      if (!same) {
+        riding = target && { target, follow: false, chase };
+        ridden = drawnAt = null;
+        rideEnded = null;
+        carTrack = [];
+      }
+      if (riding && follow !== riding.follow) follower.reset();
+      if (riding) Object.assign(riding, { follow, chase });
+      controls.zoomToCursor = !carriedBy();
+      canvas.dataset.follow = carriedBy() ? String(target!.id) : '';
+    },
+    /** What the followed vehicle is and its speed as last drawn, and why the follow ended by
+     * itself since the last call ('gone': it left the service; 'panned': the user's pan). */
+    followState() {
+      const ended = rideEnded;
+      rideEnded = null;
+      return { ridden, ended };
+    },
+    /** As `followState`, not taking the end, with where the selected vehicle was drawn (canvas
+     * pixels) and the camera's target (for the scripts). */
+    peekFollow() {
+      return {
+        ridden,
+        ended: rideEnded,
+        at: drawnAt && toCanvas(drawnAt),
+        target: { x: controls.target.x, y: controls.target.z },
+        following: carriedBy(),
+      };
+    },
     /** The ground round the target that the traffic's map tiles should cover. */
     groundBounds(): Bounds {
       const t = controls.target;
@@ -2109,7 +2294,8 @@ export function createView3d(
         followed = true;
       } else {
         followed = false;
-        settleTarget(dt);
+        // A followed vehicle sets the target's height itself.
+        if (!carriedBy()) settleTarget(dt);
       }
       // The look's plain is the ground of a flat place only.
       if (ground.terrain && !plainOff) {
@@ -2117,7 +2303,9 @@ export function createView3d(
         look.setPlain(false);
       }
       controls.maxPolarAngle = polarLimit(camera.position.distanceTo(controls.target));
+      if (carriedBy()) follower.beforeControls();
       controls.update();
+      if (carriedBy() && follower.panned(h)) stopRide('panned');
       const distance = camera.position.distanceTo(controls.target);
       camera.updateMatrixWorld();
       const eye = camera.matrixWorld.elements;
@@ -2198,8 +2386,12 @@ export function createView3d(
         // The signals and plumes run on the car run's clock while the cars show, else the day's.
         simTimeS: input.cars ? (input.snapshot?.timeS ?? null) : input.dayTimeS,
         dayTimeS: input.dayTimeS,
-        held,
+        // TASK-593: while a vehicle carries the camera, the labels wait as while it is held, and
+        // are placed now and then (follow-camera.ts).
+        held: held || (carriedBy() && follower.hold),
+        placeLabels: carriedBy() && follower.takePlace(),
       };
+      if (layerFrame.placeLabels) follower.placed(now);
       for (const { view } of layers.values()) view.frame?.(layerFrame);
       // After the views' own levels of detail.
       pools.update(poolMembers());
@@ -2208,6 +2400,7 @@ export function createView3d(
       // The far layer's guessed ridges rise in the style that guesses roofs (scene.ts addFarSteps).
       far.uniforms.farGuess.value = look.drawn() === 'model' ? 1 : 0;
       drawTraffic(input);
+      if (riding) ride(now, input, h);
       drawDemo(input);
       renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
       // The shadow map: every frame while the view or the sun moves (TASK-577: a preset eased,

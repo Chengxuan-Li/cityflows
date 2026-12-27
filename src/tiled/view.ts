@@ -27,6 +27,7 @@ import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './pro
 import { openSource } from './release';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
 import { createView3d, type View3d, type View3dStats } from './view3d';
+import type { FollowTarget } from '../render/follow';
 
 /**
  * Tiled region, phase B: the tiled page's 2D view on a canvas. The traffic runs in its worker
@@ -129,7 +130,12 @@ export function createTiledView(
   base: string,
   atS: number,
   initialMode: ViewMode,
-  options: { demo: boolean; dayS?: number } = { demo: true },
+  options: {
+    demo: boolean;
+    dayS?: number;
+    /** TASK-593: a click on the 3D view: the vehicle under it, or null. */
+    onPick?: (target: FollowTarget | null) => void;
+  } = { demo: true },
 ) {
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
@@ -434,6 +440,10 @@ export function createTiledView(
     setView((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, scale);
   }
   let dragging: { x: number; y: number; cx: number; cy: number } | null = null;
+  /** TASK-593: the car the 2D map follows (trains and aircraft are drawn in 3D only), and
+   * whether a drag took the map from it. */
+  let follow2d: number | null = null;
+  let panned2d = false;
   canvas.addEventListener('pointerdown', (e) => {
     canvas.setPointerCapture(e.pointerId);
     glide = null;
@@ -441,6 +451,10 @@ export function createTiledView(
   });
   canvas.addEventListener('pointermove', (e) => {
     if (!dragging) return;
+    if (follow2d !== null && Math.hypot(e.clientX - dragging.x, e.clientY - dragging.y) > 3) {
+      follow2d = null;
+      panned2d = true;
+    }
     setView(
       dragging.cx - (e.clientX - dragging.x) / view.scale,
       dragging.cy - (e.clientY - dragging.y) / view.scale,
@@ -692,6 +706,20 @@ export function createTiledView(
   }
 
   const point = { x: 0, y: 0, heading: 0 };
+  /** TASK-593: the 2D map centred on car `id` where its record is (its road's line). */
+  function centreOnCar(id: number) {
+    const records = day.cars ? snapshot?.records : null;
+    const i = records ? records.id.subarray(0, records.count).indexOf(id) : -1;
+    if (i < 0) return;
+    const road = records!.road[i]!;
+    const tile = roadTile[road];
+    if (!tile) return;
+    const line = roadLine.get(road)!;
+    const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
+    pointOnLine(tile.offsets, tile.xy, tile.cum, line, records!.along[i]! * total, point);
+    setView(point.x, point.y, view.scale);
+  }
+
   function drawTraffic(details: Map<number, CellDetail>) {
     // Outside the car run's window the roads are empty (TASK-577).
     const snap = day.cars ? snapshot : null;
@@ -842,6 +870,7 @@ export function createTiledView(
     ctx.fillStyle = BACKGROUND;
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     if (!grid) return;
+    if (follow2d !== null) centreOnCar(follow2d);
     drawNetwork(now, dpr);
     drawLanes([...details.values()]);
     drawDemo();
@@ -870,6 +899,20 @@ export function createTiledView(
       pitchDeg: pitch,
     };
   }
+
+  // TASK-593: a click (no drag) on the 3D view picks the vehicle under it.
+  let down3d: Vec2 | null = null;
+  canvas3d.addEventListener('pointerdown', (e) => {
+    down3d = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+  });
+  canvas3d.addEventListener('pointerup', (e) => {
+    const at = down3d;
+    down3d = null;
+    if (!at || !view3d || !options.onPick || Math.hypot(e.clientX - at.x, e.clientY - at.y) > 3)
+      return;
+    const box = canvas3d.getBoundingClientRect();
+    options.onPick(view3d.pickVehicle(e.clientX - box.left, e.clientY - box.top));
+  });
 
   /** 2D or 3D; the other view takes over the centre and the scale (px a metre). */
   function setMode(next: ViewMode) {
@@ -956,6 +999,23 @@ export function createTiledView(
         send({ type: 'hash', id });
       }),
     pauseAt,
+    /** TASK-593: the 3D view follows `target` (null: stops); `chase`: from behind it. */
+    follow(target: FollowTarget | null, follow: boolean, chase: boolean) {
+      follow2d = follow && target?.kind === 'vehicle' ? target.id : null;
+      if (follow) panned2d = false;
+      view3d?.follow(target, follow, chase);
+    },
+    followState() {
+      const state = view3d?.followState() ?? { ridden: null, ended: null };
+      if (panned2d) {
+        panned2d = false;
+        return { ...state, ended: 'panned' as const };
+      }
+      return state;
+    },
+    /** The same without taking the follow's end (for the scripts). */
+    peekFollow: () => view3d?.peekFollow() ?? null,
+    pickVehicle: (x: number, y: number) => view3d?.pickVehicle(x, y) ?? null,
     /** Step: the car run by `stepS` while the cars show, else the day clock; paused after. */
     step(stepS: number) {
       const now = performance.now();
@@ -1035,6 +1095,10 @@ declare global {
       /** TASK-583: the run's speed, as the speed menu sets it (the scripts may go past its x20). */
       setSpeed: (speed: number) => void;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
+      /** TASK-593: the vehicle the 3D view draws nearest a canvas point (CSS px), or null; where
+       * the selected one is drawn and what it is. */
+      pickVehicle: (x: number, y: number) => FollowTarget | null;
+      followState: () => ReturnType<TiledView['peekFollow']>;
     };
   }
 }
@@ -1055,6 +1119,8 @@ export function exposeTiled(view: TiledView, setMode: (mode: ViewMode) => void) 
     getDayTime: view.getDayTime,
     setSpeed: (speed) => view.send({ type: 'speed', speed }),
     stats: () => ({ ...view.stats(), requestOrder: view.requestOrder() }),
+    pickVehicle: (x, y) => view.pickVehicle(x, y),
+    followState: view.peekFollow,
   };
   return () => delete window.cityflowsTiled;
 }

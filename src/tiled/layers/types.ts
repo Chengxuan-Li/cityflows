@@ -170,6 +170,17 @@ export interface LayerFrame {
   dayTimeS?: number | null;
   /** The user holds the camera (a drag or turn, the controls' start to end): labels wait. */
   held?: boolean;
+  /** TASK-593: a followed vehicle carries the camera and asks for the labels to be placed now
+   * (render/follow.ts `FollowLabels`); meanwhile `held` holds them. */
+  placeLabels?: boolean;
+}
+
+/** TASK-593: a vehicle a layer draws, as the view follows it: where the frame draws it, what it is
+ * (vehicle-words.ts `VehicleWords`). */
+export interface TiledVehicle {
+  pose: import('../../render/follow').FollowPose;
+  name: string;
+  detail: string | null;
 }
 
 export interface LayerView {
@@ -179,6 +190,15 @@ export interface LayerView {
   objects(tile: LayerTile): Object3D[];
   /** Once a frame, before drawing. */
   frame?(frame: LayerFrame): void;
+  /** TASK-593: the layer's vehicle drawn nearest a screen point (CSS pixels) within `px`, or null. */
+  pickVehicle?(
+    x: number,
+    y: number,
+    px: number,
+  ): { target: import('../../render/follow').FollowTarget; px: number } | null;
+  /** TASK-593: one of the layer's vehicles as the last frame drew it; null while it is not drawn,
+   * undefined once it has left the day's service (or is not the layer's). */
+  vehicle?(target: import('../../render/follow').FollowTarget): TiledVehicle | null | undefined;
   dispose?(): void;
 }
 

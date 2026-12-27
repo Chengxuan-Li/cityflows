@@ -59,3 +59,12 @@ No change to `src/schema` or `docs/architecture.md`. `Scene.aircraftPosition` be
   may cover; the 2D map uses the visible part.
 - The panel's speed is the drawn vehicle's, a few times a second; trains from snapshots show the
   snapshot's speed.
+
+## The A2 port
+
+The tiled view reuses the rules (`render/follow.ts`) and the store's follow state; it adds what
+the app's inspector gave: a click selects a vehicle and the panel offers to follow it. Its layer
+views say where their vehicles are drawn (`LayerView.pickVehicle`, `vehicle`, additive), and the
+labels layer takes the follow's placements through `LayerFrame.placeLabels`. Its cars arrive ten
+times a second; the camera carries a followed car on by its motion between the last two snapshots.
+Trains and aircraft are drawn in 3D only, so their follow ends on switching to 2D.
