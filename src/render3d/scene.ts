@@ -5,6 +5,7 @@ import { plumeEmitters, Plumes, type Emitter } from './plumes';
 import { withoutStructureOutlines } from '../render/structures';
 import { buildLandforms, type LandformMeshes } from './landforms';
 import { withRoundaboutIslands } from '../render/islands';
+import { withTerminals } from '../render/terminals';
 import { cityMarkingTheme } from '../schema/marking-theme';
 import {
   Box3,
@@ -1516,8 +1517,9 @@ export class Scene3D {
     }
     const near = whole && focusAround(whole.centre, NEAR_HALF_M);
     this.canvas.dataset.complete = String(!near);
-    const renderedSource = withRoundaboutIslands(
-      this.terrainEnabled ? source : { ...source, terrain: undefined },
+    // TASK-588: as drawn, its airport's terminal buildings marked (render/terminals.ts).
+    const renderedSource = withTerminals(
+      withRoundaboutIslands(this.terrainEnabled ? source : { ...source, terrain: undefined }),
     );
     this.renderedSource = renderedSource;
     this.builtPalette = this.palette;
@@ -4245,7 +4247,8 @@ export class Scene3D {
   /** A drawn style's extras within 1.5 km of the camera's target, built again once the target has
    * moved 500 m or the season changed. Seeded by each outline, so a rebuild moves nothing. */
   private updateStyleExtras(visible: boolean) {
-    const features = this.source?.context?.features;
+    // TASK-588: its terminal buildings marked, as the buildings were drawn.
+    const features = this.source && withTerminals(this.source).context?.features;
     if (!features || !this.geometry) return;
     if (this.density?.features !== features) {
       this.density?.built?.dispose();
@@ -4413,7 +4416,8 @@ export class Scene3D {
     // round `centre` builds, each as that builds it.
     let roofSources = this.geometry!.context.roofs;
     if (near) {
-      features = focusSource(this.source!, focusAround(near.at, near.r)).context!.features;
+      features = focusSource(withTerminals(this.source!), focusAround(near.at, near.r)).context!
+        .features;
       roofSources = roofSources.filter(({ outline }) => {
         const c = outline.rings[0]![0]!;
         return Math.hypot(c.x - near.at.x, c.y - near.at.y) <= near.r;
@@ -4927,8 +4931,8 @@ export class Scene3D {
       city = this.city!,
       source = this.source!,
       geometry = this.geometry!;
-    const rendered = withRoundaboutIslands(
-      this.renderedTerrain ? source : { ...source, terrain: undefined },
+    const rendered = withTerminals(
+      withRoundaboutIslands(this.renderedTerrain ? source : { ...source, terrain: undefined }),
     );
     this.invalidate();
     this.shadowView = '';
