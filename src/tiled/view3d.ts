@@ -1590,7 +1590,11 @@ export function createView3d(
           const key = k.slice(2);
           if (key in m.tiles) layerFar.push([prefix + key, inView(k)]);
         }
-      else {
+      else if (state.module.everyLevel) {
+        // TASK-589: a layer drawn at every level (the airfields): each of its tiles in the region,
+        // in view or not (a few, of a few tens of kB), the coarse levels shown or the detailed.
+        for (const s of state.squares) layerGround.push([s.key, true]);
+      } else {
         const radius = coarse.active ? Infinity : reach;
         // The mesh ground only near the target where the raster ground stands in beyond, and
         // where a pack has no raster tile.
@@ -1667,10 +1671,18 @@ export function createView3d(
     // model city's lawns spread over the built-up land), and its water, past the budget: the
     // ground has a hole where the water lies, which shows the plain until the water's tile is in
     // (the Main at Frankfurt and the Rhine at Eltville from 0.2 px a metre, beige; some 1 MB a tile).
+    // TASK-589: a layer drawn at every level before them all (a few tens of kB).
+    const everyLevel = (k: string) =>
+      !!layers.get(k.slice(2, k.indexOf(':', 2)))?.module.everyLevel;
     const keptGround = budget(
       layerGround.map(([k]) => k),
       WANT_BYTES.ground,
-      (k) => (k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`) ? 0 : 1),
+      (k) =>
+        everyLevel(k)
+          ? -1
+          : k.startsWith('L:ground:') || k.startsWith(`L:${GROUND_RASTER}:`)
+            ? 0
+            : 1,
     );
     for (const [k] of layerGround) {
       const layer = ['L:water-far:', 'L:built-density:'].find((p) => k.startsWith(p));
@@ -1782,7 +1794,7 @@ export function createView3d(
       if (tile.layer) {
         const on =
           wantedLayers.has(key) &&
-          detailShownIn(layerSquareOf.get(key)) &&
+          (!!layers.get(tile.layer)?.module.everyLevel || detailShownIn(layerSquareOf.get(key))) &&
           !(tile.layer === GROUND_RASTER && meshGroundIn(key.slice(GROUND_RASTER.length + 3)));
         for (const object of tile.meshes) show(object, on);
         continue;
