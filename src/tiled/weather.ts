@@ -198,7 +198,8 @@ uniform vec4 cfxLampsRect;
 uniform vec3 cfxLampLight;
 uniform vec2 cfxCloud;
 float cfxNoise(vec2 p, float span, float scale) {
-  return mix(cfNoise(p / scale), 0.5, smoothstep(0.25 * scale, scale, span));
+  float k = smoothstep(0.25 * scale, scale, span);
+  return k >= 1.0 ? 0.5 : mix(cfNoise(p / scale), 0.5, k);
 }
 // Where water stands on flat paving, 0 to 1: the low places of a broad (11 m) and a finer (3 m)
 // relief, times \`scale\`, under a water line that falls as the puddles fill to \`pool\`. Far off,
@@ -210,15 +211,20 @@ float cfxStanding(vec2 p, float span, float pool, float scale) {
   return smoothstep(line - aa, line + aa, lie);
 }
 vec3 cfxCover(vec3 base, vec3 n, vec3 p, float span, float paved, float dark, float cleared, float holds, float pool, float scale, out float wet, out float pond) {
-  float up = smoothstep(holds - 0.2, holds + 0.1, n.y);
-  float patchy = 0.6 * cfxNoise(p.xz, span, 4.0) + 0.4 * cfxNoise(p.xz + 91.0, span, 40.0);
-  float lies = up * smoothstep(0.0, 0.25, cfxSnow * 1.45 - 0.4 * patchy - 0.05) * (1.0 - cleared);
-  float slushy = cleared * up * smoothstep(0.0, 0.3, cfxSnow);
+  // The snow's noise only while snow lies (a uniform branch).
+  float lies = 0.0, slushy = 0.0;
+  if (cfxSnow > 0.0) {
+    float up = smoothstep(holds - 0.2, holds + 0.1, n.y);
+    float patchy = 0.6 * cfxNoise(p.xz, span, 4.0) + 0.4 * cfxNoise(p.xz + 91.0, span, 40.0);
+    lies = up * smoothstep(0.0, 0.25, cfxSnow * 1.45 - 0.4 * patchy - 0.05) * (1.0 - cleared);
+    slushy = cleared * up * smoothstep(0.0, 0.3, cfxSnow);
+  }
   wet = paved * max(cfxWet * smoothstep(0.5, 0.9, n.y), slushy) * (1.0 - lies);
   pond = pool > 0.0 && cfxPuddle > 0.0
     ? paved * smoothstep(0.96, 0.99, n.y) * cfxStanding(p.xz, span, pool, scale) * (1.0 - lies) : 0.0;
   // Standing water: most of the light goes into it.
   base *= mix(1.0, dark, max(wet, pond)) * mix(1.0, 0.45, pond);
+  if (cfxSnow <= 0.0) return base;
   vec3 snow = vec3(0.84, 0.87, 0.92) * (0.93 + 0.1 * cfxNoise(p.xz + 17.0, span, 1.3));
   // At night under the snow's cloud the city's sodium glow, not the moon's blue, lights it.
   snow *= mix(vec3(1.0), vec3(0.78, 0.66, 0.56), styleDark);
@@ -242,15 +248,15 @@ vec2 cfxRipples(vec2 p, float span) {
   }
   return slope * 0.12 * fade;
 }
-// What water on the ground at p mirrors along r: the style's sky by height (dark after dark), the
-// clouds' layer where r meets its base (\`cfxCloud\`: its strength and base, m), and low down where
-// the ground is built up the street's facades, lit as the surface is (\`lit\`: its light over its
-// albedo) by day, dark at night.
-vec3 cfxMirror(vec3 p, vec3 r, vec3 lit) {
+// What water on the ground at p mirrors along r: the style's sky by height (dark after dark), with
+// \`clouds\` the clouds' layer where r meets its base (\`cfxCloud\`: its strength and base, m),
+// and low down where the ground is built up the street's facades, lit as the surface is (\`lit\`:
+// its light over its albedo) by day, dark at night.
+vec3 cfxMirror(vec3 p, vec3 r, vec3 lit, bool clouds) {
   float h = max(r.y, 0.0);
   vec3 sky = mix(styleHorizon, styleZenith, smoothstep(0.0, 0.6, h));
 #ifdef CFX_CLOUDS
-  if (cfxCloud.x > 0.0 && h > 0.04) {
+  if (clouds && cfxCloud.x > 0.0 && h > 0.04) {
     float c = smoothstep(0.25, 0.75, cloudCoverAt(p.xz + r.xz * (max(cfxCloud.y - p.y, 50.0) / h), 1.0));
     sky = mix(sky, vec3(dot(styleHorizon, vec3(0.3, 0.55, 0.15))) * 1.15, c * cfxCloud.x);
   }
@@ -368,7 +374,9 @@ export function surfaceCoverCode(
       float cfxPond = cfxPondK * (1.0 - smoothstep(2.0, 14.0, cfxSpan));
       float cfxSheen = (1.0 - cfxPondK) * cfxWetK * (1.0 - smoothstep(0.5, 6.0, cfxSpan));
       float cfxK = cfxPond * clamp(1.5 * cfxF, 0.08, 0.8) + cfxSheen * min(cfxF, 0.3) * 0.5;
-      ${v.col} = mix(${v.col}, cfxMirror(${v.wp}, cfxR, ${v.col} / max(${v.base}, vec3(0.02))), cfxK);
+      // (The clouds' layer only in puddles: on wet paving's faint sheen it does not show.)
+      if (cfxK > 0.002)
+        ${v.col} = mix(${v.col}, cfxMirror(${v.wp}, cfxR, ${v.col} / max(${v.base}, vec3(0.02)), cfxPond > 0.0), cfxK);
       // The sun's glint: sharp on still water, broad on wet paving.
       vec3 cfxNv = normalize((viewMatrix * vec4(cfxN, 0.0)).xyz);
       float cfxG = max(dot(reflect(normalize(vViewPosition), cfxNv), ${v.sunView}), 0.0);
