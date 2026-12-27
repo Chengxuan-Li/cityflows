@@ -90,6 +90,9 @@ export interface Weather {
   windFromDeg: number;
   /** Snow lying on the ground, 0 to 1: TASK-524 draws it (wet-snow.ts); TASK-513's hook. */
   snowCover: number;
+  /** TASK-595: water lying on the paving with nothing falling, 0 to 1 (after rain); falling rain
+   * wets it whatever this is. */
+  wetCover?: number;
 }
 /** A fair day's city air: a clear sky, and visibility in the WMO's "moderate" band (4 to 10 km),
  * so the haze shows across a city's few kilometres. A clearness index of 0.75 is a cloudless

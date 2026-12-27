@@ -24,6 +24,7 @@ import { buildStreet } from '../../../render3d/street';
 import { buildWalkSignals } from '../../../render3d/walkers';
 import { groundFootprint } from '../../../render3d/water';
 import { toBufferGeometry } from '../../geometry3d';
+import { wetLamps } from '../../wet-lamps';
 import type { LayerTile, LayerView, LayerViewModule, StyleRole } from '../types';
 import { instancedFrom, type InstanceAttributes } from './instances';
 import { planColour, type LightPlan } from './plans';
@@ -262,8 +263,11 @@ const streetView: LayerViewModule = {
           lit.mesh.updateMatrixWorld(true);
           lit.setLevel(Math.max(0, lampLevel), true);
           lamps.add(lit);
+          // TASK-595: mirrored in wet paving after dark (wet-lamps.ts).
+          const unmirror = wetLamps.add(points, tile.origin.x, tile.origin.z);
           // Let go with its tile (the host disposes the geometries; this disposes the rest once).
           (lit.mesh.children[0] as Mesh).geometry.addEventListener('dispose', () => {
+            unmirror();
             if (lamps.delete(lit)) lit.dispose();
           });
           objects.push(tag(lit.mesh, 'other'));

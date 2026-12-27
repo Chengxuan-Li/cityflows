@@ -4748,7 +4748,9 @@ export class Scene3D {
       this.canvas.dataset.crops = String(this.crops.count);
       this.invalidate();
     }
-    if (this.crops) this.crops.group.visible = visible && this.visual.weather !== 'snow';
+    // TASK-595: no crops standing out of snow lying (snow, after snow).
+    if (this.crops)
+      this.crops.group.visible = visible && weatherOf[this.visual.weather].snowCover === 0;
   }
 
   /** Ground solar's tables round the target (solar.ts), built again once it has moved a third of

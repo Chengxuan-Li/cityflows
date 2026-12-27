@@ -33,15 +33,16 @@ import { hazeFog, setSky, SkyDome, toneMappings, type EffectsFrame } from '../re
 import { groundTier, setGroundTier } from '../render3d/ground-depth';
 import type { LightGrid } from '../render3d/light-grid';
 import { reflect } from '../render3d/reflection';
-import { looks } from '../render3d/style-looks';
+import { looks, type Element } from '../render3d/style-looks';
 import { skipWater } from '../render3d/water';
 import { StylePass, type StyleParts } from '../render3d/style-pass';
-import { weatherLight, weatherOf } from '../render3d/weather';
+import { weatherOf } from '../render3d/weather';
 import { createTiledClouds } from './clouds';
 import type { StyleRole, TiledLook } from './layers/types';
 import { createLightEase, sunCastsShadow } from './light-ease';
 import { seasons } from './season';
-import { createTiledWeather } from './weather';
+import { createTiledWeather, tiledWeatherLight } from './weather';
+import { standardCover } from './weather-standard';
 
 /** The longest a tile waits for its programs to compile in the background before it joins, ms
  * (at 4 s the page in the app's interface still showed white for a few seconds of a fast zoom in). */
@@ -95,11 +96,13 @@ export function createLook(
   let visual: VisualSettings =
     style === 'model' ? firstVisual : { ...defaultVisual, style: 'standard' };
   let weather = weatherOf[visual.weather];
-  /** The light the frame is drawn in (scene.ts litLight: All white by the clear Day). */
+  /** The light the frame is drawn in (scene.ts litLight: All white by the clear Day), under the
+   * weather (TASK-595: weather.ts `tiledWeatherLight`). */
   const lightOf = (v: VisualSettings, timeS: number, origin?: LonLat) => {
     const lit = sceneLight(litBy(v), timeS, palette.background, origin);
-    return v.allWhite ? lit : weatherLight(lit, weather);
+    return v.allWhite ? lit : tiledWeatherLight(lit, weather);
   };
+
   // TASK-577: the light drawn eases toward the target (light-ease.ts); the Clock's target moves
   // every frame.
   const ease = createLightEase();
@@ -148,6 +151,7 @@ export function createLook(
   // scene.ts applyWater: the plain skips the footprints that mark the ground (the water's, the
   // rail cuttings' and trenches', the bank paths' cuts), before the style's variants are made.
   skipWater(groundMaterial);
+  standardCover(groundMaterial, 'ground');
   const ground = new Mesh(
     new PlaneGeometry(PLAIN_M, PLAIN_M, PLAIN_CELLS, PLAIN_CELLS),
     groundMaterial,
@@ -305,6 +309,16 @@ export function createLook(
       const r = role ?? (object.userData.styleRole as StyleRole | undefined);
       if (r) roots.set(object, r);
       listUnlit(object);
+      // TASK-595: Standard's wet and snowy surfaces, patched in before the programs compile.
+      if (r) {
+        const e: Element = r === 'station' ? 'building' : r === 'lot' ? 'walk' : r;
+        object.traverse((o) => {
+          const material = (o as Partial<Mesh>).material;
+          if (material)
+            for (const m of [material].flat())
+              if (m instanceof MeshLambertMaterial) standardCover(m, e);
+        });
+      }
     },
     untag(object: Object3D) {
       roots.delete(object);

@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { WeatherPreset } from '../../src/render/lighting';
 import { weatherOf } from '../../src/render3d/weather';
 import {
   NEAR_END_M,
@@ -18,7 +17,7 @@ import {
 // TASK-582: the tiled view's cloud field, its layers by weather, its wind, the near and far
 // march's weights and the shadows.
 
-const presets: WeatherPreset[] = ['clear', 'partlyCloudy', 'overcast', 'rain', 'snow', 'fog'];
+const presets = ['clear', 'partlyCloudy', 'overcast', 'rain', 'snow', 'fog'] as const;
 
 /** Places spread over 100 km round Frankfurt, apart from the quantiles' grid. */
 const places = Array.from({ length: 300 }, (_, i) => {
