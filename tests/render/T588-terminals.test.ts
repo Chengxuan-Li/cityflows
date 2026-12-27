@@ -93,6 +93,11 @@ test('the rule marks terminals by tag, by terminal area and by joining one, and 
   expect(terminalBuildings(none, undefined)).toBe(none);
   const source = { context: { features: none } };
   expect(withTerminals(source)).toBe(source);
+  // With terminals, the marked list is the same array each time it is asked for.
+  const withAirport = { context: { features }, airport };
+  expect(withTerminals(withAirport).context.features).toBe(
+    withTerminals(withAirport).context.features,
+  );
 });
 
 test('a curved pier counts by most of its outline, its plain parts with it, its tower not', () => {

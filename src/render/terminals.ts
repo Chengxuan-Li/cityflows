@@ -141,10 +141,11 @@ export function withTerminals<
 >(source: T): T {
   const features = source.context?.features;
   if (!features) return source;
-  // Once per feature list (the scene asks again each frame for its style extras).
+  // Once per feature list, the same marked array every time: the scene asks again each frame for
+  // its style extras and keys its built density and extras on the array.
   let marked = markedCache.get(features);
   if (!marked) markedCache.set(features, (marked = terminalBuildings(features, source.airport)));
   return marked === features
     ? source
-    : { ...source, context: { ...source.context, features: [...marked] } };
+    : { ...source, context: { ...source.context, features: marked as ContextFeature[] } };
 }
