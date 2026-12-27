@@ -148,15 +148,16 @@ export const SPREAD_DAY: DayParams = {
 
 /**
  * TASK-590 (docs/decisions/2026-12-27-day-demand.md): the day of the A2 pack at a 15 % share. As
- * `SPREAD_DAY`, but the car commute has its peak: 80 % of the workers leave home around 07:24
- * (standard deviation 33 minutes), the rest spread as before; and a full-time day is 9 hours with
+ * `SPREAD_DAY`, but the car commute has its peak: 70 % of the workers leave home around 07:24
+ * (standard deviation 36 minutes), the rest spread as before; and a full-time day is 9 hours with
  * a standard deviation of 36 minutes (54 before), so the way home has its peak too. The morning's
- * hour 07:00 to 08:00 then holds 15.7 % of the day's trips (8.1 % in the survey's curve), and the
- * cars on the road at 07:50 are those of the morning pack (TASK-587) at the share's scale.
+ * hour 07:00 to 08:00 then holds 14 % of the day's trips on A2 (8.1 % in the survey's curve), and
+ * the cars on the road at 07:50 are about those of the morning pack (TASK-587) at the share's
+ * scale.
  */
 export const DEFAULT_DAY: DayParams = {
   ...SPREAD_DAY,
-  workOut: commuteOut(0.8, 7.4, 0.55),
+  workOut: commuteOut(0.7, 7.4, 0.6),
   fullTimeS: { meanS: 9 * H, sdS: 0.6 * H },
 };
 
