@@ -65,7 +65,7 @@ Pictures: `a2/r2/595/shots/before/` (the base, e983fe7a) against `a2/r2/595/shot
   something is wet after dark. A wet pixel looks the map up where its mirror ray reaches 8 m (a
   lamp's head), blurred across by a roughness angle times the distance and along by that over the
   ray's height (the streak a glossy reflection draws toward the viewer), in four taps along it:
-  puddles sharp (0.012 rad), wet paving a broad streak (0.07) with a brighter core (0.02). Seen
+  puddles sharp (0.012 rad), wet paving a glossy streak (0.045). Seen
   from above the streaks are short (foreshortened); from the street they run toward the viewer and
   merge along a lit street. The ploughed roads under snow mirror them too.
 - A7. **Standard** (tiled/weather-standard.ts): the layers' Lambert materials take the same code

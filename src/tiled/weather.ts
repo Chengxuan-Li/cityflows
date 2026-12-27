@@ -381,12 +381,12 @@ export function surfaceCoverCode(
       vec3 cfxNv = normalize((viewMatrix * vec4(cfxN, 0.0)).xyz);
       float cfxG = max(dot(reflect(normalize(vViewPosition), cfxNv), ${v.sunView}), 0.0);
       ${v.col} += ${v.sunColour} * ${v.shade} * (1.0 - ${v.night}) * (cfxPond * 4.0 * pow(cfxG, 900.0) + cfxSheen * 1.2 * pow(cfxG, 48.0));
-      // The street lamps after dark: a sharp image in a puddle; on wet paving a glossy streak
-      // toward the viewer with a brighter core.
+      // The street lamps after dark: a sharp image in a puddle, a glossy streak toward the viewer
+      // on wet paving.
       if (cfxLampLight.r > 0.0)
         ${v.col} +=
           cfxPond * (0.3 + cfxF) * 1.5 * cfxLampsAlong(${v.wp}, cfxR, 0.012) +
-          cfxSheen * (0.35 * cfxLampsAlong(${v.wp}, cfxR, 0.07) + 0.25 * cfxLampsAlong(${v.wp}, cfxR, 0.02));
+          cfxSheen * 0.6 * cfxLampsAlong(${v.wp}, cfxR, 0.045);
     }
     #endif`,
   };
