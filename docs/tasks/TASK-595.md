@@ -45,8 +45,32 @@ weather picked in the Look panel's Weather list):
 - **Street lamps reflected in wet paving at night**: a map of the lamps round the camera
   (`wet-lamps.ts`) that the wet surfaces look up along their mirror direction, so each lamp draws a
   streak toward the viewer on wet roads and a sharp image in puddles.
-- Standard: see the decision note.
+- **Standard** (`weather-standard.ts`): the layers' Lambert materials take the same code, patched in
+  as they are tagged, compiled in from the start: roof snow, wet roads, puddles, the lamps.
+- **Cloudy nights no longer brighter than clear ones** in the tiled view (`tiledWeatherLight`): a
+  cloud hides the moon instead of spreading its light over the sky's.
 
 ## Tests
 
-`tests/tiled/T595-after-weather.test.ts`.
+`tests/tiled/T595-after-weather.test.ts`:
+
+- The presets: their order, an after state's sky (cumulus, the sun's shadows by day), what lies
+  and that nothing falls; the washed air sees furthest; stored settings keep them.
+- `&weather=` names a preset in any case, hyphens allowed; an unknown one is ignored.
+- The city mode's surfaces take them (wet paving and puddles, snow lying); only falling rain melts
+  snow faster.
+- Rain wets in seconds of wall time, snow lies in a minute, a fast clock still lays them at its
+  rate; paused, nothing dries; an hour of the clock dries the paving, the puddles take longer. An
+  after state settles over the light ease and holds. At x1 a switch from Rain to Clear keeps the
+  paving wet a minute later and dry an hour on.
+- The lamps' map: a lamp lands as a Gaussian spot at its texel, the map is drawn again when the
+  lamps change (not within a second) or the target moves on.
+- The code: puddles on roads and roofs, not on grass; Standard's patch takes the same code behind
+  `CF_DRAWN` and `CF_SEASON` guards; a material is patched once.
+- A cloud hides the moon at night and leaves the day's light as the city's.
+- Every weather, after states included, changes uniforms only; the lamps shine in the wet after
+  dark only; rain rings the puddles while it falls.
+
+Also changed to fit the additive contract: `tests/render/V511-weather.test.ts` (after snow keeps
+snow lying), `tests/tiled/T581-weather.test.ts` (the cover's `puddles`), `tests/tiled/T582-clouds.test.ts`
+(its own preset list typed as such).

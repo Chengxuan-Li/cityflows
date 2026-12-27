@@ -55,16 +55,21 @@ const unshim = `
 const outgoing =
   'vec3 outgoingLight = reflectedLight.directDiffuse + reflectedLight.indirectDiffuse + totalEmissiveRadiance;';
 
-function patch(source: string, find: string, replacement: string) {
-  if (!source.includes(find)) throw new Error(`weather-standard: no "${find}" to patch`);
-  return source.replace(find, replacement);
-}
+const anchors = [
+  '#include <lights_lambert_pars_fragment>',
+  '#include <lights_lambert_fragment>',
+  outgoing,
+];
 
-/** `shader` (a Lambert material's) with element `e`'s cover; unchanged if `e` takes none. */
+/** `shader` (a Lambert material's) with element `e`'s cover; unchanged if `e` takes none, or if a
+ * patch before this one took away a chunk it goes by (never a throw: the drawn styles' variants
+ * run this too). */
 export function standardCoverShader(shader: WebGLProgramParametersWithUniforms, e: Element) {
   const code = surfaceCoverCode(e, names);
-  if (!code) return;
+  if (!code || !anchors.every((a) => shader.fragmentShader.includes(a))) return;
   Object.assign(shader.uniforms, coverUniforms);
+  const patch = (source: string, find: string, replacement: string) =>
+    source.replace(find, replacement);
   let fragment = patch(
     shader.fragmentShader,
     '#include <lights_lambert_pars_fragment>',
