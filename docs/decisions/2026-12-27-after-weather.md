@@ -94,4 +94,34 @@ Pictures: `a2/r2/595/shots/before/` (the base, e983fe7a) against `a2/r2/595/shot
 
 ## Results
 
-See the task's report; filled in below once measured.
+1600 x 900, RTX A5000 shared with other agents, ANGLE D3D11, the Model style; frame times rAF to
+rAF over 200 frames after the loads settle (median ms; GPU time a frame in brackets), the base
+(e983fe7a) and this branch alternated page by page at the same pose, repeated 3 to 4 times (the
+spread between repeats of the same build was up to 10 ms in the first runs, while the GPU was
+busiest; the last runs, quieter, are these). Poses: `kstreet` Kurt-Schumacher-Strasse at 10 px/m,
+pitch 12; `city` Hauptwache at 1 px/m, pitch 55; `region` 0.02 px/m, pitch 50.
+
+| weather (base / new) | pose | base | new |
+| --- | --- | --- | --- |
+| clear / clear | city | 26.3, 26.9, 27.6, 26.7 (12.6 to 13.1) | 28.1, 26.8, 26.5, 27.1 (12.4 to 13.0) |
+| clear / clear | kstreet | 38.8, 37.5, 38.6, 37.5 | 38.4, 38.4, 37.7, 37.3 |
+| clear / clear | region | 10.4, 10.3, 9.9, 10.9 | 9.9, 9.7, 10.2, 9.7 |
+| rain / rain | city | 35.0, 29.7, 32.1 (16.2, 27.2, 14.8) | 30.0, 29.2, 31.6 (14.1, 13.9, 14.8) |
+| rain / rain | kstreet | 50.8, 42.1, 46.2 | 41.4, 44.1, 42.2 |
+| clear / after rain, day | city | 28.5, 30.0 (13.3) | 29.1, 30.8 (13.5) |
+| clear / after rain, night | kstreet | 36.4, 37.5, 37.1 (15.4 to 16.3) | 38.3, 36.7, 40.6 (16.0 to 17.1) |
+| clear / after rain, night | city | 29.8, 28.2, 28.1 | 29.3, 28.6, 31.5 |
+| snow / snow | city | 26.2, 28.5 | 26.3, 27.1 |
+
+(The base has no after states: it draws them as clear.) The largest median step is after rain at
+night in the street, puddles and the lamps' map included: +1.2 ms (median of the repeats), the GPU
++0.6 ms. A first version cost +2.7 ms of GPU in rain at the city pose; the snow's noise now runs
+only while snow lies and the mirror only where it shows, which made rain cheaper than the base's.
+The highest single frame was 64.8 ms (once, after rain at night in the street; the base's 56.6 at
+the same pose). Drawing the lamps' map takes 1.5 ms of the main thread (8,000 lamps), at most
+once a second while something is wet after dark and the lamps or the target move. A weather
+switch, after states included, compiles nothing (T595 checks the programs and tails).
+
+In the app's own interface (a fresh viewer, x1): Rain wets the paving fully in 20 s (0.49 after
+10 s) and the puddles fill in 45 s; switched to Clear, the paving was still 0.99 wet a minute
+later; After snow laid its snow within 10 s; `&weather=after-rain` opened after rain.
