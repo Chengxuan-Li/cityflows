@@ -59,6 +59,24 @@ can be turned on/off each type individually and has built in label overlap/colli
   default and kept for the session like the other label layers. No label layer has a URL
   parameter, so these have none either.
 
+## Measured
+
+These were measured on the shared lab machine (RTX A5000, other agents' jobs holding the CPUs
+near 90 %), with test builds at 1600 × 900, playing. Each figure is the median frame interval, and
+the two runs of each case are given in turn.
+
+- Munich Donnersbergerbrücke, 3D at 1.2 px/m, 9 trains, about 4 labels:
+  - main: 6.9 and 5.7 ms;
+  - labels off: 8.0 and 6.9 ms;
+  - labels on: 7.5 and 7.8 ms.
+- Zurich airport's apron, 1 px/m, about 50 aircraft and 7 trains, 5 labels:
+  - main: 10.6 and 12.2 ms;
+  - labels off: 10.2 and 11.6 ms;
+  - labels on: 13.8 and 9.7 ms.
+- The labels' own work, as the frame's moving mean (`data-ms` in test builds), is 0.11 to 0.35
+  ms a frame. At Zurich, up to 8 frames in 15 s took over 50 ms, on main as well as with the labels
+  off or on; Munich had none. No two labels overlapped in any frame.
+
 ## The tiled view (A2 port, `task/594-vehicle-labels-a2`)
 
 - **Trains** (`tiled/layers/trains/view.ts`): each posed train's middle car, where it is drawn
@@ -77,6 +95,12 @@ can be turned on/off each type individually and has built in label overlap/colli
   The chips sit over the 3D canvas (`tiled/view.ts`, `tiled/app.tsx`); the tiled 2D map has none.
 - **Switches**: the tiled interface gets the Show page with the Vehicle labels group alone
   (`top-bar.tsx`, `layers.tsx`).
+- **Measured on the live release root** (round 4b, `a2-lite`, the page built as RULES.md says,
+  1600 × 900, 08:00, playing; the median frame interval of two runs each, off then on):
+  - Frankfurt Hbf, 1.5 px/m, 21 trains posed, about 9 labels: off 24.2 and 27.9 ms, on 24.6 and
+    25.2 ms.
+  - FRA's aprons, 0.8 px/m, 65 aircraft, 8 labels: off 18.5 and 18.6 ms, on 17.8 and 19.0 ms.
+  - No frame took over 50 ms, and no two labels overlapped in any frame.
 
 ## Not done
 
