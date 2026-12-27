@@ -907,7 +907,21 @@ function alignStart(
   };
 }
 
-export function createAircraftFleet(graph: AirsideGraph, seed: number) {
+/** TASK-591 (docs/decisions/2026-12-27-fra-night-seam.md): rules off by default. */
+export interface AircraftFleetOptions {
+  /** One not started that waits at its stand for this one to leave (parked across its way)
+   * waits there for this one's movement too: this one goes first. Without it, where that one's
+   * body already lies in this one's way (its push starts there), neither starts, for ever: a
+   * departure ordered behind a tow (Frankfurt's Terminal 2, from 05:32 on seed 2's day). */
+  yieldUnstarted?: boolean;
+}
+
+export function createAircraftFleet(
+  graph: AirsideGraph,
+  seed: number,
+  options: AircraftFleetOptions = {},
+) {
+  const yieldUnstarted = options.yieldUnstarted ?? false;
   const { T360I, T360R, T360M, T360A } = t360Rules();
   const { T363P, T363K } = t363Rules();
   const { T382R, T382S } = t382Rules();
@@ -2358,9 +2372,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
         const byRank = sequenced
           ? other.seqRank! < craft.seqRank!
           : other.rank < craft.rank && !yields && !first;
+        // TASK-591 (`yieldUnstarted`): one not started that waits at its stand for this one to
+        // leave can wait there.
+        const standsWaiting = yieldUnstarted && yields && unstarted(other);
         const otherCanWait =
-          !inside(other, c.otherLeg, c.x1 - SAMPLE_M) &&
-          canWaitAt(other, c.otherLeg, c.x1 - SAMPLE_M);
+          standsWaiting ||
+          (!inside(other, c.otherLeg, c.x1 - SAMPLE_M) &&
+            canWaitAt(other, c.otherLeg, c.x1 - SAMPLE_M));
         // TASK-339: one whose movement ends with its body in the other's way goes second where it
         // can still stop short. One not started does not start behind one that can no longer.
         if (parker === undefined) parker = parkerOf(craft, own, other, otherSpans, stop);
@@ -2403,9 +2421,8 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
             c.otherLeg.gates[0]?.holdM === -Infinity &&
             atM < safeOf(other, c.otherLeg);
           if (
-            inside(other, c.otherLeg, atM) ||
-            !canWaitAt(other, c.otherLeg, atM) ||
-            landingShort
+            !standsWaiting &&
+            (inside(other, c.otherLeg, atM) || !canWaitAt(other, c.otherLeg, atM) || landingShort)
           ) {
             if (afterM === undefined || c.b1 - SAMPLE_M < afterM) return null;
             mine.push({
@@ -4977,9 +4994,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     alternateStands?: (from: number) => Iterable<number>;
     /** TASK-376: refuse a stand whose way in an aircraft stands parked across. */
     clearWayIn?: boolean;
+    /** TASK-591: the aircraft's registration in place of the one its id draws (an overnight
+     * carry-out that is a carry-in a day later). */
+    registration?: string;
   }): AircraftResult {
     const craft = newCraft(input.typeId);
     if (typeof craft === 'string') return { ok: false, reason: craft };
+    if (input.registration) craft.registration = input.registration;
     if (craft.type.performance.kind !== 'fixedWing')
       return { ok: false, reason: 'a helicopter lands on a helipad' };
     const found = findEnd(input.runwayEnd);
