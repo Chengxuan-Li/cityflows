@@ -15,12 +15,13 @@ interface Chip {
   box: { left: number; top: number; right: number; bottom: number };
 }
 
-/** The vehicle labels shown on each of `frames` animation frames. */
-function chips(page: Page, frames = 1) {
+/** The vehicle labels shown on each of `frames` animation frames, and each frame's time (ms). */
+function timedChips(page: Page, frames: number) {
   return page.evaluate(async (frames) => {
-    const result: Chip[][] = [];
+    const result: Chip[][] = [],
+      times: number[] = [];
     for (let i = 0; i < frames; i++) {
-      await new Promise((resolve) => requestAnimationFrame(resolve));
+      times.push(await new Promise<number>((resolve) => requestAnimationFrame(resolve)));
       result.push(
         [...document.querySelectorAll<HTMLElement>('.map-vehicle-label:not([hidden])')].map(
           (element) => {
@@ -43,9 +44,12 @@ function chips(page: Page, frames = 1) {
         ),
       );
     }
-    return result;
+    return { frames: result, times };
   }, frames);
 }
+
+/** The vehicle labels shown on each of `frames` animation frames. */
+const chips = async (page: Page, frames = 1) => (await timedChips(page, frames)).frames;
 
 const overlapping = (frame: Chip[]) =>
   frame.some((a, i) =>
@@ -103,7 +107,7 @@ test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of ea
 
   // Two seconds of frames: never over each other, each label at its vehicle's point every frame,
   // in one slot, moving in small steps; none blinks off and on.
-  const frames = await chips(page, 120);
+  const { frames, times } = await timedChips(page, 120);
   for (const frame of frames) {
     expect(overlapping(frame)).toBe(false);
     for (const chip of frame) {
@@ -120,13 +124,20 @@ test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of ea
     }
   });
   for (const list of byKey.values()) {
-    const shown = list.map((chip) => chip !== undefined);
-    const first = shown.indexOf(true),
-      last = shown.lastIndexOf(true);
-    // Shown from its first frame to its last, without a gap.
-    expect(shown.slice(first, last + 1).every(Boolean)).toBe(true);
-    for (let i = first + 1; i <= last; i++)
-      expect(Math.hypot(list[i]!.x - list[i - 1]!.x, list[i]!.y - list[i - 1]!.y)).toBeLessThan(40);
+    // A label that hides stays off at least the layout's hold (700 ms) before it shows again.
+    let offSince: number | null = null;
+    for (let i = 0; i < frames.length; i++) {
+      const chip = list[i];
+      if (!chip) {
+        if (i > 0 && list[i - 1]) offSince = times[i]!;
+        continue;
+      }
+      if (offSince !== null) expect(times[i]! - offSince).toBeGreaterThanOrEqual(650);
+      offSince = null;
+      // From frame to frame it moves in small steps with its vehicle.
+      const before = list[i - 1];
+      if (before) expect(Math.hypot(chip.x - before.x, chip.y - before.y)).toBeLessThan(40);
+    }
   }
 
   // Trams off: only S-Bahn labels; all off: none.
