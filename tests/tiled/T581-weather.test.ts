@@ -36,7 +36,7 @@ describe('TASK-581: the tiled view weather', () => {
   it('wets in minutes of rain and dries in an hour, on the day clock', () => {
     const rain = weatherOf.rain,
       clear = weatherOf.clear;
-    let c = { wet: 0, snow: 0 };
+    let c = { wet: 0, puddles: 0, snow: 0 };
     c = stepCover(c, rain, coverTimes.wetS / 2);
     expect(c.wet).toBeCloseTo(0.5);
     c = stepCover(c, rain, coverTimes.wetS);
@@ -44,11 +44,11 @@ describe('TASK-581: the tiled view weather', () => {
     c = stepCover(c, clear, coverTimes.dryS / 4);
     expect(c.wet).toBeCloseTo(0.75);
     c = stepCover(c, clear, coverTimes.dryS);
-    expect(c).toEqual({ wet: 0, snow: 0 });
+    expect(c).toEqual({ wet: 0, puddles: 0, snow: 0 });
   });
 
   it('builds snow up over an hour and a half and melts it over hours, faster under rain', () => {
-    let c = { wet: 0, snow: 0 };
+    let c = { wet: 0, puddles: 0, snow: 0 };
     c = stepCover(c, weatherOf.snow, 40 * MIN);
     expect(c.snow).toBeCloseTo(40 / 90);
     c = stepCover(c, weatherOf.snow, 200 * MIN);
@@ -64,7 +64,7 @@ describe('TASK-581: the tiled view weather', () => {
   it('moves the surfaces with the day clock only, settled at the first weather', () => {
     const cover = createCover(0.3);
     // A page that opens in snow shows it lying.
-    expect(cover.at(weatherOf.snow, 8 * 3600, 0)).toEqual({ wet: 0, snow: 1 });
+    expect(cover.at(weatherOf.snow, 8 * 3600, 0)).toEqual({ wet: 0, puddles: 0, snow: 1 });
     // The wall's time alone moves nothing; an hour of the clock melts a little.
     expect(cover.at(weatherOf.clear, 8 * 3600, 60_000).snow).toBe(1);
     const melted = cover.at(weatherOf.clear, 9 * 3600, 120_000).snow;
