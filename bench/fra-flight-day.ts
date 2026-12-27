@@ -123,7 +123,7 @@ if (daily !== undefined) {
 }
 console.info(`${elapsed()} s: ${icao} compiled, ${graph.stands.length} stands`);
 
-const fleet = createAircraftFleet(graph, seed);
+const fleet = createAircraftFleet(graph, seed, cyclic ? { yieldUnstarted: true } : {});
 const operations = createFlightOperations(fleet, seed, 0, undefined, cyclic ? { cyclic: {} } : {});
 const ground = createGroundVehicles(
   result.compiled,

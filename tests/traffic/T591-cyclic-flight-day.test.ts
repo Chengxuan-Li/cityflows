@@ -16,7 +16,7 @@ async function cyclicDay(seed: number) {
   const project = await openBundled('london-city-airport');
   const result = compile(project.city);
   if (!result.ok || !result.compiled.airside) throw new Error('London City must compile');
-  const fleet = createAircraftFleet(result.compiled.airside, seed);
+  const fleet = createAircraftFleet(result.compiled.airside, seed, { yieldUnstarted: true });
   const operations = createFlightOperations(fleet, seed, 0, undefined, { cyclic: {} });
   const ground = createGroundVehicles(
     result.compiled,
