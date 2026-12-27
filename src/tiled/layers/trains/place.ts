@@ -1,9 +1,16 @@
 import type { Vec2 } from '../../../geo/vec2';
-import { nameLikeness, type GtfsTrip, type TrainCategory } from '../../../importers/gtfs/gtfs';
+import {
+  bareplatformName,
+  nameLikeness,
+  otherStationPart,
+  type GtfsTrip,
+  type TrainCategory,
+} from '../../../importers/gtfs/gtfs';
 import { categoryRuns, STANDING_S, trainLengthM } from './files';
 import {
   extend,
   pieceIndex,
+  pointOn,
   reverseSpans,
   searchFrom,
   spanLength,
@@ -36,6 +43,9 @@ export interface Candidate extends NetPosition {
   cost: number;
   /** The OSM platform or tram stop it is from (`<unit>|<id>`), if any. */
   source?: string;
+  /** That rail platform's outline (the frame), where a train ending or turning back there pulls
+   * up to a buffer stop at its end (TASK-592). */
+  platform?: readonly (readonly [number, number])[];
 }
 
 /** A trip's mode on the network. */
@@ -45,12 +55,20 @@ const PLATFORM_REACH_M = 600;
 const TRAM_STOP_REACH_M = 300;
 const NEAR_TRACK_M: Record<RunMode, number> = { rail: 200, subway: 120, tram: 80 };
 const MAX_CANDIDATES = 40;
+/** How near a stop a platform named only by its number (`Bstg. 12/13`) is taken as the stop's. */
+const BARE_PLATFORM_REACH_M = 350;
 /** Turning back at a call costs as this many metres: only a terminus makes it worth it. */
 const REVERSAL_M = 3000;
 /** How far a train is run to the network's edge, at most (cost, metres). */
 const EDGE_REACH_M = 120_000;
 /** The share of a leg a search allows to run against the track's way (at its cost). */
 const WRONG_WAY_ALLOWANCE = 2;
+/** A train ending or turning back at a platform track that ends in a buffer stop (a terminus such
+ * as Frankfurt Hbf) pulls up to the buffer, this far short of it, where the buffer lies within
+ * `STUB_PROBE_M` of the candidate and `PLATFORM_END_M` of the platform (TASK-592). */
+export const BUFFER_GAP_M = 8;
+const STUB_PROBE_M = 450;
+const PLATFORM_END_M = 60;
 
 export function stopMatcher(net: Network, units: readonly UnitRail[]) {
   const near = pieceIndex(net);
@@ -83,25 +101,78 @@ export function stopMatcher(net: Network, units: readonly UnitRail[]) {
     tram: new Set(['tram', 'light_rail']),
   };
 
-  /** The candidates of `stop` for a trip of `mode`, cheapest first. */
-  return function candidates(stop: PlaceStop, mode: RunMode): Candidate[] {
-    const out = new Map<number, Candidate>();
-    const add = (c: NetPosition, cost: number, source?: string) => {
-      const kind = net.pieces[c.piece]!.kind;
-      if (!kinds[mode].has(kind)) return;
-      const old = out.get(c.piece);
-      if (!old || cost < old.cost) out.set(c.piece, { ...c, cost, source });
-    };
+  /** Which side of a platform (its outline's long axis) a position lies on: -1 or 1. */
+  const axes = new Map<
+    readonly (readonly [number, number])[],
+    { x: number; y: number; dx: number; dy: number }
+  >();
+  const sideOf = (c: NetPosition, platform: readonly (readonly [number, number])[]) => {
+    let axis = axes.get(platform);
+    if (!axis) {
+      const n = platform.length;
+      const x = platform.reduce((s, q) => s + q[0], 0) / n,
+        y = platform.reduce((s, q) => s + q[1], 0) / n;
+      let xx = 0,
+        xy = 0,
+        yy = 0;
+      for (const [px, py] of platform) {
+        xx += (px - x) ** 2;
+        xy += (px - x) * (py - y);
+        yy += (py - y) ** 2;
+      }
+      const angle = 0.5 * Math.atan2(2 * xy, xx - yy);
+      axes.set(platform, (axis = { x, y, dx: Math.cos(angle), dy: Math.sin(angle) }));
+    }
+    const q = pointOn(net.pieces[c.piece]!, c.along);
+    return (q.x - axis.x) * axis.dy - (q.y - axis.y) * axis.dx < 0 ? -1 : 1;
+  };
+  /**
+   * The candidates of `stop` for a trip of `mode`, cheapest first. With `perTrack` (a train, not
+   * the S-Bahn: TASK-592), one a platform's side (its track's piece nearest the platform's middle), so
+   * that each of a large station's platforms is among them; for any train, the platforms (and
+   * their tracks) of another part of the station (`otherStationPart`) are not.
+   */
+  return function candidates(
+    stop: PlaceStop,
+    mode: RunMode,
+    options: { perTrack?: boolean } = {},
+  ): Candidate[] {
+    const out = new Map<number | string, Candidate>();
     const at = { x: stop.x, y: stop.y };
     const away = (p: Vec2) => Math.hypot(p.x - at.x, p.y - at.y);
+    /** The tracks of the platforms near it that belong to another part of the station. */
+    const elsewhere = new Set<string>();
+    if (mode === 'rail')
+      for (const p of platforms)
+        if (p.mode === 'rail' && away(p) <= PLATFORM_REACH_M && otherStationPart(stop.name, p.name))
+          for (const t of p.tracks) elsewhere.add(`${p.unit}|${t}`);
+    const add = (
+      c: NetPosition,
+      cost: number,
+      source?: string,
+      platform?: Candidate['platform'],
+    ) => {
+      const piece = net.pieces[c.piece]!;
+      if (!kinds[mode].has(piece.kind)) return;
+      if (elsewhere.has(`${piece.unit}|${piece.track}`)) return;
+      const key =
+        options.perTrack && source && platform ? `${source}|${sideOf(c, platform)}` : c.piece;
+      const old = out.get(key);
+      if (!old || cost < old.cost)
+        out.set(key, platform ? { ...c, cost, source, platform } : { ...c, cost, source });
+    };
     if (mode !== 'tram')
       for (const p of platforms) {
         if (p.mode !== 'rail' || away(p) > PLATFORM_REACH_M) continue;
-        const like = nameLikeness(stop.name, p.name);
+        // A train's stop: a platform named by its number alone near it is the station's too.
+        const like =
+          options.perTrack && away(p) <= BARE_PLATFORM_REACH_M && bareplatformName(p.name)
+            ? 0.75
+            : nameLikeness(stop.name, p.name);
         if (like < 0.5) continue;
         for (const t of p.tracks)
           for (const c of onTrack(p.unit, t, p, 40))
-            add(c, away(p) * 0.2 + (1 - like) * 300 + c.away, `${p.unit}|${p.id}`);
+            add(c, away(p) * 0.2 + (1 - like) * 300 + c.away, `${p.unit}|${p.id}`, p.points);
       }
     for (const s of tramStops) {
       if (mode === 'rail' || away(s) > TRAM_STOP_REACH_M) continue;
@@ -124,7 +195,13 @@ export function stopMatcher(net: Network, units: readonly UnitRail[]) {
     // The tracks near it too, dearer: a platform mapped without the stop's name (a `ref` alone),
     // or the named platform's track out of the line's way.
     for (const c of near(at, NEAR_TRACK_M[mode])) add(c, 300 + c.away * 2);
-    return [...out.values()]
+    // A piece that is two candidates (a platform's and a near track's): the cheaper.
+    const unique = new Map<number, Candidate>();
+    for (const c of out.values()) {
+      const old = unique.get(c.piece);
+      if (!old || c.cost < old.cost) unique.set(c.piece, c);
+    }
+    return [...unique.values()]
       .sort((a, b) => a.cost - b.cost || a.piece - b.piece)
       .slice(0, MAX_CANDIDATES);
   };
@@ -274,7 +351,35 @@ export function placePattern(
   return { parts, failures };
 }
 
-/** The runs and calls of a chosen sequence of candidates. */
+/** How far ahead of candidate `c` (running `dir`, 1 forwards) its platform track ends in a buffer
+ * stop at the platform's end, or null where it runs on (or ends at the network's edge). */
+export function bufferAhead(net: Network, mode: RunMode, c: Candidate, dir: number): number | null {
+  if (mode !== 'rail' || !c.platform?.length) return null;
+  const spans = extend(net, mode, 2 * c.piece + dir, c.along, STUB_PROBE_M);
+  const last = spans.at(-1);
+  const length = spans.reduce((s, x) => s + spanLength(x), 0);
+  if (!last || length >= STUB_PROBE_M - 1e-3) return null;
+  const piece = last.state >> 1;
+  if (net.open.has(2 * piece + (last.state & 1))) return null;
+  const end = pointOn(net.pieces[piece]!, last.to);
+  const pts = c.platform;
+  let near = Infinity;
+  for (let i = 0; i < pts.length; i++) {
+    const [ax, ay] = pts[i]!,
+      [bx, by] = pts[(i + 1) % pts.length]!;
+    const dx = bx - ax,
+      dy = by - ay;
+    const l2 = dx * dx + dy * dy;
+    const t = l2 ? Math.max(0, Math.min(1, ((end.x - ax) * dx + (end.y - ay) * dy) / l2)) : 0;
+    near = Math.min(near, Math.hypot(ax + t * dx - end.x, ay + t * dy - end.y));
+  }
+  return near <= PLATFORM_END_M ? length : null;
+}
+
+/** The runs and calls of a chosen sequence of candidates. The head stands half a train beyond each
+ * call's candidate (the train's middle at the platform's middle), except where the train ends,
+ * starts or turns back at a buffer stop at the platform's end: there it stands `BUFFER_GAP_M`
+ * short of the buffer. */
 function buildRuns(
   net: Network,
   mode: RunMode,
@@ -287,38 +392,46 @@ function buildRuns(
   const calls: PlacedPattern['calls'] = [];
   const at = (k: number) => stops[first + k]!.candidates[chosen[k]!.cand]!;
   const room = half + 30;
-  /** Straight on beyond `c` in direction `dir` (1 forwards), at most `room`. */
-  const ahead = (c: NetPosition, dir: number) =>
-    extend(net, mode, 2 * c.piece + dir, c.along, room);
+  /** Straight on beyond `c` in direction `dir` (1 forwards), at most `reach`. */
+  const ahead = (c: NetPosition, dir: number, reach: number) =>
+    extend(net, mode, 2 * c.piece + dir, c.along, reach);
   const length = (spans: readonly Span[]) => spans.reduce((s, x) => s + spanLength(x), 0);
   // The first run starts behind the first call: the stretch ahead of it the other way, reversed.
-  let run: Span[] = reverseSpans(ahead(at(0), chosen[0]!.dir ^ 1));
+  const behind = bufferAhead(net, mode, at(0), chosen[0]!.dir ^ 1);
+  let run: Span[] = reverseSpans(
+    ahead(at(0), chosen[0]!.dir ^ 1, behind === null ? room : Math.max(room, behind)),
+  );
   let pos = length(run);
-  calls.push({ run: 0, at: pos, leaveRun: 0, leaveAt: pos, stop: first, candidate: at(0) });
+  // From a buffer behind it, the train's tail stands the gap from the buffer (the run's start).
+  const head0 = behind === null ? pos + half : BUFFER_GAP_M + 2 * half;
+  calls.push({ run: 0, at: head0, leaveRun: 0, leaveAt: head0, stop: first, candidate: at(0) });
   for (let k = 1; k < chosen.length; k++) {
     const { cell, dir } = chosen[k]!;
     run.push(...cell.spans);
     pos += length(cell.spans);
-    const call = { run: runs.length, at: pos, leaveRun: runs.length, leaveAt: pos };
+    const call = { run: runs.length, at: pos + half, leaveRun: runs.length, leaveAt: pos + half };
     if (dir !== cell.arrive || k === chosen.length - 1) {
       // A turn back (or the end): the run goes on beyond the call; the next starts there, reversed.
-      const beyond = ahead(at(k), cell.arrive);
+      const buffer = bufferAhead(net, mode, at(k), cell.arrive);
+      const beyond = ahead(at(k), cell.arrive, buffer === null ? room : Math.max(room, buffer));
+      const offset = buffer === null ? half : Math.max(0, buffer - BUFFER_GAP_M);
       run.push(...beyond);
       runs.push(run);
       run = reverseSpans(beyond);
+      call.at = pos + offset;
       pos = length(run);
       call.leaveRun = runs.length;
-      call.leaveAt = pos;
+      // The same body seen from the reversed run.
+      call.leaveAt = pos - offset + 2 * half;
     }
     calls.push({ ...call, stop: first + k, candidate: at(k) });
   }
-  // The head stands half a train beyond each call's candidate, as far as its run goes, and the
-  // tail no further back than the run's start.
+  // The head no further than its run goes, and the tail no further back than the run's start.
   const runLength = runs.map(length);
   const head = (run: number, a: number) =>
     runLength[run] === undefined
       ? a
-      : Math.max(Math.min(a + half, runLength[run]! - 1), Math.min(2 * half, runLength[run]! - 1));
+      : Math.max(Math.min(a, runLength[run]! - 1), Math.min(2 * half, runLength[run]! - 1));
   for (const c of calls) {
     c.at = head(c.run, c.at);
     c.leaveAt = head(c.leaveRun, c.leaveAt);
@@ -337,28 +450,38 @@ function merge(spans: Span[]): Span[] {
   return out;
 }
 
+/** The least time a leg of `d` metres takes from a stand to a stand: accelerating and braking at
+ * `accel`, at most `topMps` between. */
+export function leastTime(d: number, accel: number, topMps: number) {
+  if (d <= 0) return 0;
+  if (d <= (topMps * topMps) / accel) return 2 * Math.sqrt(d / accel);
+  return d / topMps + topMps / accel;
+}
+
+/** How late a train may arrive (and leave) against the timetable's minute where the minute leaves
+ * a leg too short for the category's acceleration and top speed (TASK-592). */
+export const LATE_S = 30;
+
 /** A trip's times as the train runs them: each call's dwell at least the category's (taken from
  * the legs either side where the timetable gives less, never below what the leg needs at the
- * category's acceleration), standing `STANDING_S` before the first departure and after the last
- * arrival. Returns arrival and departure per call. */
+ * category's acceleration and top speed), standing `STANDING_S` before the first departure and
+ * after the last arrival. A leg the timetable's minutes leave too short for the category's
+ * acceleration and top speed leaves no later than the timetable says but no earlier either, and
+ * arrives up to `LATE_S` late, keeping a third of the category's dwell at the next call (TASK-592).
+ * Returns arrival and departure per call. */
 export function runTimes(
   category: TrainCategory,
   calls: readonly { arrivalS: number; departureS: number }[],
   distances: readonly number[],
   stand = { first: true, last: true },
 ): number[] {
-  const { accel, dwellS } = categoryRuns[category];
+  const { accel, dwellS, topMps } = categoryRuns[category];
   const n = calls.length;
   const arr = calls.map((c) => c.arrivalS),
     dep = calls.map((c) => Math.max(c.departureS, c.arrivalS));
   if (stand.first) arr[0] = dep[0]! - STANDING_S;
   if (stand.last) dep[n - 1] = arr[n - 1]! + STANDING_S;
-  /** The least time a leg of `d` metres takes: accelerating and braking at `accel`, at most
-   * 80 m/s. */
-  const least = (d: number) => {
-    const v = Math.min(80, Math.sqrt(accel * d));
-    return v / accel + d / v;
-  };
+  const least = (d: number) => leastTime(d, accel, topMps);
   for (let k = stand.first ? 1 : 0; k < (stand.last ? n - 1 : n); k++) {
     const want = dwellS - (dep[k]! - arr[k]!);
     if (want <= 0) continue;
@@ -366,10 +489,40 @@ export function runTimes(
       k > 0 ? Math.max(0, arr[k]! - dep[k - 1]! - least(distances[k - 1] ?? 0)) : 0;
     const spareAfter =
       k < n - 1 ? Math.max(0, arr[k + 1]! - dep[k]! - least(distances[k] ?? 0)) : 0;
-    const early = Math.min(spareBefore, want / 2 + Math.max(0, want / 2 - spareAfter));
-    const late = Math.min(spareAfter, want - early);
+    // No more than `LATE_S` either way of the timetable's minute (TASK-592).
+    const early = Math.min(
+      spareBefore,
+      LATE_S,
+      want / 2 + Math.max(0, want / 2 - Math.min(spareAfter, LATE_S)),
+    );
+    const late = Math.min(spareAfter, LATE_S, want - early);
     arr[k] = arr[k]! - early;
     dep[k] = dep[k]! + late;
+  }
+  // Legs too short for the train: leave as early as the timetable allows, arrive a little late.
+  const minDwell = dwellS / 3;
+  for (let k = 0; k + 1 < n; k++) {
+    let need = least(distances[k] ?? 0) - (arr[k + 1]! - dep[k]!);
+    if (need <= 0) continue;
+    const sooner = Math.min(
+      need,
+      Math.max(0, dep[k]! - Math.max(calls[k]!.departureS, arr[k]! + (k ? minDwell : 0))),
+    );
+    dep[k] = dep[k]! - sooner;
+    need -= sooner;
+    const later = Math.min(need, Math.max(0, calls[k + 1]!.arrivalS + LATE_S - arr[k + 1]!));
+    if (later <= 0) continue;
+    arr[k + 1] = arr[k + 1]! + later;
+    if (k + 1 === n - 1 && stand.last) dep[k + 1] = arr[k + 1]! + STANDING_S;
+    else
+      dep[k + 1] = Math.max(
+        dep[k + 1]!,
+        arr[k + 1]!,
+        Math.min(
+          arr[k + 1]! + minDwell,
+          Math.max(calls[k + 1]!.departureS, calls[k + 1]!.arrivalS) + LATE_S,
+        ),
+      );
   }
   return calls.flatMap((_, k) => [arr[k]!, dep[k]!]);
 }
@@ -410,6 +563,103 @@ const priority: Record<TrainCategory, number> = {
   U: 6,
   Tram: 7,
 };
+
+/** Legs a train runs coupled to another: at least this many in a row with the same stops and
+ * times (two portions of one train; trams and Stadtbahn of two lines due at the same minutes run
+ * one behind the other and are left apart). */
+export const COUPLED_LEGS = 2;
+
+/**
+ * Per trip, which of its legs (call k to k + 1) run coupled to a trip before it (TASK-592): rail
+ * trips in order (the long distance first, then the longer, then by id) keep their legs; a later
+ * trip's run of at least `COUPLED_LEGS` legs with the same stops (by `stopKey`) and times as legs
+ * kept is the same train. Trams and the U-Bahn are never coupled.
+ */
+export function coupledLegs<
+  T extends {
+    id: string;
+    category: TrainCategory;
+    mode: GtfsTrip['mode'];
+    calls: readonly { arrivalS: number; departureS: number }[];
+  },
+>(trips: readonly T[], stopKey: (trip: T, call: number) => string): boolean[][] {
+  const out = trips.map((t) => t.calls.slice(1).map(() => false));
+  const kept = new Set<string>();
+  const order = trips
+    .map((_, i) => i)
+    .filter((i) => trips[i]!.mode === 'rail')
+    .sort(
+      (a, b) =>
+        priority[trips[a]!.category] - priority[trips[b]!.category] ||
+        trips[b]!.calls.length - trips[a]!.calls.length ||
+        (trips[a]!.id < trips[b]!.id ? -1 : trips[a]!.id > trips[b]!.id ? 1 : 0),
+    );
+  for (const i of order) {
+    const t = trips[i]!;
+    // A leg: where and when it leaves, where and when it arrives (a portion ending where the
+    // train splits arrives with the other, whatever either does next).
+    const legs = t.calls
+      .slice(1)
+      .map(
+        (_, k) =>
+          `${stopKey(t, k)}@${t.calls[k]!.departureS}>${stopKey(t, k + 1)}@${t.calls[k + 1]!.arrivalS}`,
+      );
+    const shared = legs.map((l) => kept.has(l));
+    const coupled = out[i]!;
+    for (let k = 0; k < shared.length;) {
+      if (!shared[k]) {
+        k++;
+        continue;
+      }
+      let e = k;
+      while (e < shared.length && shared[e]) e++;
+      if (e - k >= COUPLED_LEGS) for (let j = k; j < e; j++) coupled[j] = true;
+      k = e;
+    }
+    legs.forEach((l, k) => {
+      if (!coupled[k]) kept.add(l);
+    });
+  }
+  return out;
+}
+
+/** The trips with the legs they run coupled to another train left out (`coupledLegs`): a trip is
+ * cut into its parts between, each with the trip's destination, the junction's call in both. */
+export function uncouple(
+  trips: readonly GtfsTrip[],
+  stopName: (id: string) => string,
+): { trips: GtfsTrip[]; cut: number; legs: number } {
+  const coupled = coupledLegs(trips, (t, k) => stopName(t.calls[k]!.stop));
+  const out: GtfsTrip[] = [];
+  let cut = 0,
+    legs = 0;
+  trips.forEach((t, i) => {
+    const c = coupled[i]!;
+    if (!c.some(Boolean)) {
+      out.push(t);
+      return;
+    }
+    cut++;
+    let part = 0;
+    for (let k = 0; k < c.length;) {
+      if (c[k]) {
+        legs++;
+        k++;
+        continue;
+      }
+      let e = k;
+      while (e < c.length && !c[e]) e++;
+      out.push({
+        ...t,
+        id: `${t.id}#${part++}`,
+        calls: t.calls.slice(k, e + 1),
+        dest: t.dest ?? t.calls.at(-1)!.stop,
+      });
+      k = e;
+    }
+  });
+  return { trips: out, cut, legs };
+}
 
 /** A pattern as placed, with the stops (and their candidates) it was placed from. */
 export interface PatternGroup {
@@ -566,6 +816,21 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
         a.trip.calls[0]!.departureS - b.trip.calls[0]!.departureS ||
         a.trip.id.localeCompare(b.trip.id),
     );
+  /** The pieces of a candidate's track either way, as far as a train may stand from it (to a
+   * buffer stop at the platform's end): a train standing there takes the track (TASK-592). */
+  const around = new Map<string, Set<number>>();
+  const trackAround = (c: Candidate) => {
+    const key = `${c.piece}|${c.along}`;
+    let set = around.get(key);
+    if (!set) {
+      set = new Set([c.piece]);
+      for (const dir of [0, 1])
+        for (const span of extend(net, 'rail', 2 * c.piece + dir, c.along, STUB_PROBE_M))
+          set.add(span.state >> 1);
+      around.set(key, set);
+    }
+    return set;
+  };
   const kept = groups.map(() => [] as GtfsTrip[]);
   const alone: PatternGroup[] = [];
   let clashes = 0,
@@ -579,18 +844,21 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
       kept[gi]!.push(trip);
       continue;
     }
-    // Without the candidates taken while it would stand there.
+    // Without the candidates taken while it would stand there: for a train (which may stand at
+    // the buffer, away from the candidate) the platform track's piece taken at all (TASK-592); for
+    // a tram or Stadtbahn the stretch near the candidate.
+    const rail = trip.mode === 'rail';
     const busy = (stop: number, c: Candidate) => {
       const s = bad.find((x) => x.stop === stop);
-      return (
-        !!s &&
-        (taken.get(c.piece) ?? []).some(
-          (t) =>
-            t.t0 < s.t1 &&
-            s.t0 < t.t1 &&
-            Math.abs(c.along - (t.from + t.to) / 2) < (t.to - t.from) / 2 + 20,
-        )
-      );
+      if (!s) return false;
+      const overlaps = (piece: number, near: (t: Taken) => boolean) =>
+        (taken.get(piece) ?? []).some((t) => t.t0 < s.t1 && s.t0 < t.t1 && near(t));
+      if (!rail)
+        return overlaps(
+          c.piece,
+          (t) => Math.abs(c.along - (t.from + t.to) / 2) < (t.to - t.from) / 2 + 20,
+        );
+      return [...trackAround(c)].some((piece) => overlaps(piece, () => true));
     };
     const stops = g.stops.map((s, i) => {
       const free = s.candidates.filter((c) => !busy(i, c));

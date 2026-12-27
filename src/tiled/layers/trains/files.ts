@@ -24,21 +24,22 @@ export const GEO_KIND = 'cityflows-trains-geo';
 export const TRAINS_FORMAT = 1;
 
 /** How each category is drawn and runs: its cars (count and pitch), acceleration (= braking),
- * dwell, and the variant (render3d/train-variants.ts). */
+ * top speed (m/s: ICE 300 km/h, the other long distance 200, RE and RB 160, S 140, U 80, tram 70;
+ * TASK-592), dwell, and the variant (render3d/train-variants.ts). */
 export const categoryRuns: Record<
   TrainCategory,
-  { cars: number; pitchM: number; accel: number; dwellS: number; variant: string }
+  { cars: number; pitchM: number; accel: number; topMps: number; dwellS: number; variant: string }
 > = {
-  ICE: { cars: 8, pitchM: 25, accel: 0.5, dwellS: 90, variant: 'ice' },
-  IC: { cars: 8, pitchM: 25, accel: 0.45, dwellS: 90, variant: 'intercity' },
-  EC: { cars: 8, pitchM: 25, accel: 0.45, dwellS: 90, variant: 'intercity' },
-  NJ: { cars: 9, pitchM: 25, accel: 0.4, dwellS: 120, variant: 'intercity' },
-  FLX: { cars: 6, pitchM: 25, accel: 0.45, dwellS: 90, variant: 'intercity' },
-  RE: { cars: 5, pitchM: 26, accel: 0.6, dwellS: 40, variant: 'doubledeck' },
-  RB: { cars: 4, pitchM: 26, accel: 0.7, dwellS: 30, variant: 'doubledeck' },
-  S: { cars: 6, pitchM: 22.5, accel: 0.9, dwellS: 30, variant: 'sbahn' },
-  U: { cars: 3, pitchM: 25, accel: 1.0, dwellS: 25, variant: 'stadtbahn' },
-  Tram: { cars: 4, pitchM: 9, accel: 1.1, dwellS: 20, variant: 'tram' },
+  ICE: { cars: 8, pitchM: 25, accel: 0.5, topMps: 300 / 3.6, dwellS: 90, variant: 'ice' },
+  IC: { cars: 8, pitchM: 25, accel: 0.45, topMps: 200 / 3.6, dwellS: 90, variant: 'intercity' },
+  EC: { cars: 8, pitchM: 25, accel: 0.45, topMps: 200 / 3.6, dwellS: 90, variant: 'intercity' },
+  NJ: { cars: 9, pitchM: 25, accel: 0.4, topMps: 200 / 3.6, dwellS: 120, variant: 'intercity' },
+  FLX: { cars: 6, pitchM: 25, accel: 0.45, topMps: 200 / 3.6, dwellS: 90, variant: 'intercity' },
+  RE: { cars: 5, pitchM: 26, accel: 0.6, topMps: 160 / 3.6, dwellS: 40, variant: 'doubledeck' },
+  RB: { cars: 4, pitchM: 26, accel: 0.7, topMps: 160 / 3.6, dwellS: 30, variant: 'doubledeck' },
+  S: { cars: 6, pitchM: 22.5, accel: 0.9, topMps: 140 / 3.6, dwellS: 30, variant: 'sbahn' },
+  U: { cars: 3, pitchM: 25, accel: 1.0, topMps: 80 / 3.6, dwellS: 25, variant: 'stadtbahn' },
+  Tram: { cars: 4, pitchM: 9, accel: 1.1, topMps: 70 / 3.6, dwellS: 20, variant: 'tram' },
 };
 export const trainLengthM = (c: TrainCategory) => categoryRuns[c].cars * categoryRuns[c].pitchM;
 /** A trip shows this long before its first departure and after its last arrival. */

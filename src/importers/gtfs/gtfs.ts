@@ -191,6 +191,9 @@ export interface GtfsTrip {
   line: string;
   mode: 'rail' | 'subway' | 'tram';
   calls: GtfsCall[];
+  /** The stop it runs to, where `calls` is a part of the trip (a portion running coupled to
+   * another train left out: place.ts `uncouple`); else its last call's. */
+  dest?: string;
 }
 
 /** Normalised for comparing station names: lower case, umlauts spelled out, `Hbf` as the word,
@@ -203,6 +206,8 @@ export function nameKey(name: string): string {
     .replaceAll('ü', 'ue')
     .replaceAll('ß', 'ss')
     .replace(/\bhbf\b/g, 'hauptbahnhof')
+    .replace(/\bfernbf\b/g, 'fernbahnhof')
+    .replace(/\bregionalbf\b/g, 'regionalbahnhof')
     .replace(/\bbf\b/g, 'bahnhof')
     .replace(/\bstr\b\.?/g, 'strasse')
     .replace(/[^a-z0-9]+/g, ' ')
@@ -228,4 +233,25 @@ export function nameLikeness(a: string, b: string): number {
     if ([...large].some((v) => v === w || (w.length >= 5 && (v.startsWith(w) || w.startsWith(v)))))
       hits++;
   return hits / small.size;
+}
+
+/** Words naming one part of a station apart from another: Frankfurt Hbf's S-Bahn station below
+ * the hall (`tief`), the airport's long-distance and regional stations. */
+const STATION_PARTS = ['tief', 'fernbahnhof', 'regionalbahnhof'];
+
+/** Whether a platform's name (`platform`) names a part of the station the stop's name (`stop`)
+ * does not (TASK-592: `Frankfurt(Main)Hbf` is not `Frankfurt Hbf (tief)`; the airport's
+ * `Fernbf` is not its `Regionalbahnhof`). */
+export function otherStationPart(stop: string, platform: string): boolean {
+  const s = new Set(nameKey(stop).split(' ')),
+    p = new Set(nameKey(platform).split(' '));
+  return STATION_PARTS.some((w) => p.has(w) && !s.has(w));
+}
+
+/** Whether a platform's name names no station, only the platform (`Bstg. 12/13`, `Gleis 3`). */
+export function bareplatformName(name: string): boolean {
+  const generic = new Set(['bstg', 'bahnsteig', 'gleis', 'platform', 'steig']);
+  return nameKey(name)
+    .split(' ')
+    .every((w) => !w || generic.has(w) || /^\d+[a-z]?$/.test(w));
 }

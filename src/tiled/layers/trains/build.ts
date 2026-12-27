@@ -10,8 +10,8 @@ import {
   type TrainsIndexMeta,
 } from './files';
 import type { TrainsModel } from './model';
-import type { Network, UnitRail } from './network';
-import { partTimes, type PatternStop, type PlacedPattern } from './place';
+import { pointOn, type Network, type UnitRail } from './network';
+import { bodyOf, partTimes, type PatternStop, type PlacedPattern } from './place';
 
 /**
  * TASK-578: the trains' files' content (files.ts) from the placed patterns: the network's pieces
@@ -135,6 +135,7 @@ export function trainsFiles(
       x: number;
       y: number;
       tracks: Set<number>;
+      outline: readonly (readonly [number, number])[];
     }
   >();
   const piecesOfTrack = new Map<string, number[]>();
@@ -158,6 +159,7 @@ export function trainsFiles(
         x: p?.x ?? b.x,
         y: p?.y ?? b.y,
         tracks,
+        outline: p?.points ?? [],
       };
       boardsByPlatform.set(`${unit}|${b.platform}`, entry);
     }
@@ -172,6 +174,7 @@ export function trainsFiles(
       l.push(b);
       boardsByPiece.set(t, l);
     }
+  const boardsNear = [...boardsByPlatform.values()].filter((b) => b.outline.length);
   const remap = (spans: PlacedPattern['runs'][number]) =>
     spans.map((x) => 2 * renumber[x.state >> 1]! + (x.state & 1));
   for (const p of groups) {
@@ -211,13 +214,25 @@ export function trainsFiles(
             const m = Math.floor(at.xs.length / 2);
             if (Math.hypot(at.xs[m]! - b.x, at.ys[m]! - b.y) < 250) add(b);
           }
+        // TASK-592: a train standing by a platform whose tracks the unit did not name (Frankfurt
+        // Süd): the board of the platform nearest its body, within `BOARD_PLATFORM_M`.
+        if (!seen.size) {
+          const near = boardBesideBody(
+            boardsNear,
+            bodyOf(placed, k, trainLengthM(p.trips[0]!.category)).flatMap((b) => {
+              const piece = net.pieces[b.piece]!;
+              return [b.from, (b.from + b.to) / 2, b.to].map((a) => pointOn(piece, a));
+            }),
+          );
+          if (near) add(near);
+        }
       });
       for (const trip of p.trips)
         input.trips.push({
           pattern,
           category: trainCategories.indexOf(trip.category),
           line: lineOf(trip.line),
-          dest: placeOf(stopName(trip.calls.at(-1)!.stop)),
+          dest: placeOf(stopName(trip.dest ?? trip.calls.at(-1)!.stop)),
           times: partTimes(trip, p.stops, placed),
         });
     }
@@ -235,6 +250,40 @@ export function trainsFiles(
     };
   });
   return { index: input, tiles: tilesOut, boards: boardsByPlatform.size };
+}
+
+/** How near a platform's outline a standing train's body runs for the platform's board to list it. */
+export const BOARD_PLATFORM_M = 8;
+
+/** Of `boards`, the one whose platform's outline lies nearest the points of a standing train's
+ * body, within `BOARD_PLATFORM_M`; null if none. */
+export function boardBesideBody<
+  B extends { x: number; y: number; outline: readonly (readonly [number, number])[] },
+>(boards: readonly B[], body: readonly { x: number; y: number }[]): B | null {
+  if (!body.length) return null;
+  const mx = body.reduce((s, q) => s + q.x, 0) / body.length,
+    my = body.reduce((s, q) => s + q.y, 0) / body.length;
+  let best: B | null = null,
+    bestD = BOARD_PLATFORM_M;
+  for (const b of boards) {
+    if (Math.hypot(b.x - mx, b.y - my) > 800) continue;
+    const pts = b.outline;
+    for (const q of body)
+      for (let i = 0; i < pts.length; i++) {
+        const [ax, ay] = pts[i]!,
+          [bx, by] = pts[(i + 1) % pts.length]!;
+        const dx = bx - ax,
+          dy = by - ay;
+        const l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((q.x - ax) * dx + (q.y - ay) * dy) / l2)) : 0;
+        const d = Math.hypot(ax + t * dx - q.x, ay + t * dy - q.y);
+        if (d < bestD) {
+          bestD = d;
+          best = b;
+        }
+      }
+  }
+  return best;
 }
 
 /** Trains standing on the same piece at once (two trips' calls whose bodies share a piece while
