@@ -40,10 +40,9 @@ export interface DayMeta {
   sampleS: number;
   toleranceS: number;
   trips: number;
-  /** Trips departed and arrived since midnight before each slice, and each slice's file size. */
+  /** Trips departed and arrived since midnight before each slice. */
   departedBefore: number[];
   doneBefore: number[];
-  sliceBytes: number[];
   source: Record<string, string | number>;
 }
 
