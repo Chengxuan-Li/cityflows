@@ -22,6 +22,7 @@ import {
   placePattern,
   resolveClashes,
   stopMatcher,
+  terminusStands,
   uncouple,
   type Candidate,
   type PatternGroup,
@@ -371,6 +372,11 @@ function place() {
   );
   console.info(JSON.stringify(report.byCategory));
 
+  // Trains stand longer at termini where their platform track is free (TASK-592).
+  const stands = terminusStands(resolved.groups);
+  console.info(
+    `termini: ${stands.size} trips stand longer, ${Math.round([...stands.values()].reduce((s, x) => s + x.before + x.after, 0) / 3600)} h in all`,
+  );
   const files_ = trainsFiles(
     net,
     units,
@@ -382,6 +388,7 @@ function place() {
       origin: grid.origin,
       tileM: size,
     },
+    stands,
   );
   const input = files_.index;
   const raw = encodeIndex(input);

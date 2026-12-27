@@ -16,6 +16,8 @@ import {
   placePattern,
   runTimes,
   stopMatcher,
+  terminusStands,
+  TERMINUS_STAND_S,
   uncouple,
 } from '../../src/tiled/layers/trains/place';
 import { eastUnit, origin, stops, TILE, westUnit } from './t578-fixture';
@@ -93,6 +95,40 @@ describe('T592 trains at a terminus', () => {
     const named = c.filter((x) => x.source === '0|pw');
     expect(named).toHaveLength(2);
     expect(new Set(named.map((x) => net.pieces[x.piece]!.ys[0]))).toEqual(new Set([0, 4]));
+  });
+});
+
+describe('T592 longer stands at a terminus', () => {
+  const group = (id: string, ids: ('w' | 'e')[], startS: number) => {
+    const trip: GtfsTrip = {
+      id,
+      category: 'RB',
+      line: 'RB1',
+      mode: 'rail',
+      calls: ids.map((stop, k) => ({
+        stop,
+        arrivalS: startS + 300 * k,
+        departureS: startS + 300 * k,
+      })),
+    };
+    const ps = ids.map((sid, call) => ({
+      ...stops[sid],
+      candidates: candidates(stops[sid], 'rail', { perTrack: true }),
+      call,
+    }));
+    return { trips: [trip], stops: ps, placed: placePattern(net, 'rail', 'RB', ps) };
+  };
+
+  test('a train stands longer at the buffer while its track is free, not at a through end', () => {
+    const a = group('a', ['w', 'e'], 1000);
+    const b = group('b', ['w', 'e'], 1500);
+    const out = terminusStands([a, b]);
+    // Westend's buffer is beyond its platform: no longer stand there.
+    expect(out.get(a.trips[0]!)?.before ?? 0).toBe(0);
+    // a reaches Ostend at 1300 and stands from 1300 to 1360; b stands there from 1800: a keeps the
+    // track until a minute before b appears.
+    expect(out.get(a.trips[0]!)!.after).toBeCloseTo(1800 - 60 - 1360, 6);
+    expect(out.get(b.trips[0]!)!.after).toBeCloseTo(TERMINUS_STAND_S - 60, 6);
   });
 });
 

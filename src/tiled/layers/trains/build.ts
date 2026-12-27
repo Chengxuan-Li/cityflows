@@ -63,6 +63,8 @@ export function trainsFiles(
   }[],
   stopName: (id: string) => string,
   meta: Pick<TrainsIndexMeta, 'date' | 'source' | 'origin' | 'tileM'>,
+  /** The longer stands at termini (place.ts `terminusStands`). */
+  stands: ReadonlyMap<GtfsTrip, { before: number; after: number }> = new Map(),
 ): { index: TrainsIndexInput; tiles: GeoTileInput[]; boards: number } {
   // Pieces by tile, so that each tile's pieces are numbered together.
   const order = net.pieces
@@ -227,14 +229,22 @@ export function trainsFiles(
           if (near) add(near);
         }
       });
-      for (const trip of p.trips)
+      const first = p.stops[placed.calls[0]!.stop]!,
+        last = p.stops[placed.calls.at(-1)!.stop]!;
+      for (const trip of p.trips) {
+        const times = partTimes(trip, p.stops, placed);
+        const more = stands.get(trip);
+        if (more && !first.edge && first.call === 0) times[0] = times[0]! - more.before;
+        if (more && !last.edge && last.call === trip.calls.length - 1)
+          times[times.length - 1] = times.at(-1)! + more.after;
         input.trips.push({
           pattern,
           category: trainCategories.indexOf(trip.category),
           line: lineOf(trip.line),
           dest: placeOf(stopName(trip.dest ?? trip.calls.at(-1)!.stop)),
-          times: partTimes(trip, p.stops, placed),
+          times,
         });
+      }
     }
   }
   for (const b of boardsByPlatform.values())

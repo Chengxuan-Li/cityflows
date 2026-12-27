@@ -167,7 +167,7 @@ export function stopMatcher(net: Network, units: readonly UnitRail[]) {
         // A train's stop: a platform named by its number alone near it is the station's too.
         const like =
           options.perTrack && away(p) <= BARE_PLATFORM_REACH_M && bareplatformName(p.name)
-            ? 0.75
+            ? 0.55
             : nameLikeness(stop.name, p.name);
         if (like < 0.5) continue;
         for (const t of p.tracks)
@@ -219,6 +219,9 @@ export interface PlacedPattern {
     leaveAt: number;
     stop: number;
     candidate: Candidate;
+    /** It stands at a buffer stop (a terminus): ending or turning back there, or starting there
+     * with the buffer behind it (TASK-592). */
+    buffer?: boolean;
   }[];
 }
 
@@ -404,12 +407,25 @@ function buildRuns(
   let pos = length(run);
   // From a buffer behind it, the train's tail stands the gap from the buffer (the run's start).
   const head0 = behind === null ? pos + half : BUFFER_GAP_M + 2 * half;
-  calls.push({ run: 0, at: head0, leaveRun: 0, leaveAt: head0, stop: first, candidate: at(0) });
+  calls.push({
+    run: 0,
+    at: head0,
+    leaveRun: 0,
+    leaveAt: head0,
+    stop: first,
+    candidate: at(0),
+    ...(behind === null ? {} : { buffer: true }),
+  });
   for (let k = 1; k < chosen.length; k++) {
     const { cell, dir } = chosen[k]!;
     run.push(...cell.spans);
     pos += length(cell.spans);
-    const call = { run: runs.length, at: pos + half, leaveRun: runs.length, leaveAt: pos + half };
+    const call: Omit<PlacedPattern['calls'][number], 'stop' | 'candidate'> = {
+      run: runs.length,
+      at: pos + half,
+      leaveRun: runs.length,
+      leaveAt: pos + half,
+    };
     if (dir !== cell.arrive || k === chosen.length - 1) {
       // A turn back (or the end): the run goes on beyond the call; the next starts there, reversed.
       const buffer = bufferAhead(net, mode, at(k), cell.arrive);
@@ -423,6 +439,7 @@ function buildRuns(
       call.leaveRun = runs.length;
       // The same body seen from the reversed run.
       call.leaveAt = pos - offset + 2 * half;
+      if (buffer !== null) call.buffer = true;
     }
     calls.push({ ...call, stop: first + k, candidate: at(k) });
   }
@@ -913,4 +930,104 @@ export function resolveClashes(net: Network, groups: readonly PatternGroup[]) {
     moved,
     clashes,
   };
+}
+
+/** How long a train stands at a terminus at most before it leaves (provided early) or after it
+ * arrives (TASK-592), where the platform track is free that long. */
+export const TERMINUS_STAND_S = 480;
+/** The least time between one train leaving a platform track and the next appearing there. */
+const TRACK_FREE_S = 60;
+
+/**
+ * How much longer than `STANDING_S` each trip stands at a buffer stop where it starts (`before`)
+ * and where it ends (`after`), up to `TERMINUS_STAND_S`, while no other train stands on its
+ * platform track (TASK-592): a terminus such as Frankfurt Hbf shows its trains provided and
+ * standing as they are, not for a minute each. Trips in order (the long distance first, then by
+ * time) take their time; a buffer stop has no train running through it.
+ */
+export function terminusStands(
+  groups: readonly PatternGroup[],
+): Map<GtfsTrip, { before: number; after: number }> {
+  type Entry = { from: number; to: number; t0: number; t1: number };
+  const byPiece = new Map<number, Entry[]>();
+  const ends: {
+    trip: GtfsTrip;
+    first?: { entries: Entry[]; body: ReturnType<typeof bodyOf> };
+    last?: { entries: Entry[]; body: ReturnType<typeof bodyOf> };
+  }[] = [];
+  for (const g of groups)
+    for (const trip of g.trips) {
+      const length = trainLengthM(trip.category);
+      const end: (typeof ends)[number] = { trip };
+      g.placed.parts.forEach((part, pi) => {
+        const placed = part.placed;
+        const times = partTimes(trip, g.stops, placed);
+        const n = placed.calls.length;
+        placed.calls.forEach((c, k) => {
+          const body = bodyOf(placed, k, length);
+          const entries = body.map((b) => {
+            const e = { from: b.from, to: b.to, t0: times[2 * k]!, t1: times[2 * k + 1]! };
+            const l = byPiece.get(b.piece) ?? [];
+            l.push(e);
+            byPiece.set(b.piece, l);
+            return e;
+          });
+          const stop = g.stops[c.stop]!;
+          if (!c.buffer || stop.edge || trip.category === 'S') return;
+          if (pi === 0 && k === 0 && stop.call === 0) end.first = { entries, body };
+          if (
+            pi === g.placed.parts.length - 1 &&
+            k === n - 1 &&
+            stop.call === trip.calls.length - 1
+          )
+            end.last = { entries, body };
+        });
+      });
+      if (end.first || end.last) ends.push(end);
+    }
+  ends.sort(
+    (a, b) =>
+      priority[a.trip.category] - priority[b.trip.category] ||
+      a.trip.calls[0]!.departureS - b.trip.calls[0]!.departureS ||
+      a.trip.id.localeCompare(b.trip.id),
+  );
+  const out = new Map<GtfsTrip, { before: number; after: number }>();
+  const reach = TERMINUS_STAND_S - STANDING_S;
+  for (const { trip, first, last } of ends) {
+    const others = (stand: NonNullable<typeof first>) =>
+      stand.body.flatMap((b) =>
+        (byPiece.get(b.piece) ?? []).filter(
+          (e) => !stand.entries.includes(e) && e.from < b.to - 2 && b.from < e.to - 2,
+        ),
+      );
+    let before = 0,
+      after = 0;
+    if (first) {
+      const t0 = first.entries[0]!.t0;
+      const near = others(first);
+      // Not where it already shares the track at the moment it appears.
+      if (!near.some((e) => e.t0 < t0 && t0 < e.t1)) {
+        const free = Math.max(
+          t0 - reach,
+          ...near.filter((e) => e.t1 <= t0).map((e) => e.t1 + TRACK_FREE_S),
+        );
+        before = Math.max(0, t0 - free);
+        for (const e of first.entries) e.t0 -= before;
+      }
+    }
+    if (last) {
+      const t1 = last.entries[0]!.t1;
+      const near = others(last);
+      if (!near.some((e) => e.t0 < t1 && t1 < e.t1)) {
+        const free = Math.min(
+          t1 + reach,
+          ...near.filter((e) => e.t0 >= t1).map((e) => e.t0 - TRACK_FREE_S),
+        );
+        after = Math.max(0, free - t1);
+        for (const e of last.entries) e.t1 += after;
+      }
+    }
+    if (before || after) out.set(trip, { before, after });
+  }
+  return out;
 }
