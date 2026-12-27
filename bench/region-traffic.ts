@@ -20,12 +20,23 @@ import { gunzipSync, gzipSync } from 'node:zlib';
 import Flatbush from 'flatbush';
 import { scheduleTrips } from '../src/demand';
 import {
+  DAY_S,
+  dayTripRequests,
+  dayTrips,
+  hourlyShares,
+  WEEKDAY_PROFILE,
+  type DayTrip,
+} from '../src/demand/day';
+import {
   DEFAULT_REGIONAL,
+  demandPlaces,
   regionalPopulation,
   zonesOf,
+  type DemandPlace,
   type DemandZone,
   type RegionalDemand,
 } from '../src/demand/regional';
+import { servedTrips } from '../src/demand/served';
 import { lonLatToLocal } from '../src/geo/projection';
 import type { Vec2 } from '../src/geo/vec2';
 import { compile, type CompiledCity } from '../src/network';
@@ -65,7 +76,17 @@ import {
   runSignals,
 } from '../src/tiled/build';
 import { decodeCore, encodeCore, type CoreInput } from '../src/tiled/core';
-import { createCoreRunner } from '../src/tiled/core-run';
+import { createCoreRunner, type CoreObserver } from '../src/tiled/core-run';
+import {
+  dayCoreTrips,
+  dayPaths,
+  encodeDayNetwork,
+  encodeDaySlice,
+  sliceDay,
+  wrapDay,
+  type DayMeta,
+  type DayTripPath,
+} from '../src/tiled/day';
 import { decodeTiled, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 
@@ -86,6 +107,14 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 //     [--until 10] [--passes 4] [--workers 8] [--batch 1000] [--check-serial] [--out dist-tiles]
 //     [--calibration cells-calibration.json | --calibration-from <engine pack>/core.bin.gz]
 //     [--name <pack name>] [--no-write] [--parallel-compile [workers]] [--state-cache <file>]
+//     [--day [--seam 3] [--tail 4] [--slice 900] [--sample 1] [--tolerance 0.25]]
+// --day (TASK-587, docs/decisions/2026-12-26-day-traffic.md): a whole weekday (src/demand/day.ts)
+// in place of the morning. The run starts at 00:00 and the trips leaving before --seam hours run
+// twice, then and a day later: the first warm the network up, the shown day is from the seam a day
+// on, and the run goes --tail hours past it for the night's last trips to arrive. The congestion
+// passes weigh each cell and exit by the clock's hour. The last run keeps each shown trip's covered
+// time as keyframes (sampled every --sample s, within --tolerance free-flow s), written as the day's
+// network (core.bin.gz) and a file a --slice of the clock (day/<k>.bin.gz).
 // --state-cache (for iterating on the steps after the compile): the opened project and the
 // compiled city are written to the file after the compile, V8-serialized, and read from it
 // instead of opening and compiling when it exists; the pack is the same either way.
@@ -236,21 +265,59 @@ async function routeTrips(
 }
 
 /** Runs the core of `input` from its start to `untilS` as the page would (encoded and decoded),
- * with the cells' times observed. */
-function runCore(input: CoreInput, untilS: number, cellCount: number) {
+ * with the cells' times observed, by `bins` of the time a record asked to enter (`binOf`). With
+ * `keep` (TASK-587), each shown trip's covered time is kept as keyframes, sampled every
+ * `sampleS`: its path for the day's slices, in core order. */
+function runCore(
+  input: CoreInput,
+  untilS: number,
+  cellCount: number,
+  bins = 1,
+  binOf: (timeS: number) => number = () => 0,
+  keep?: { sampleS: number; toleranceS: number; shown: (departS: number) => boolean },
+) {
   const core = decodeCore(decodeTiled(encodeCore(input)));
-  const times = cellTimes(cellCount, input.roads.from.length);
-  const runner = createCoreRunner(core, times.observer);
+  const roadCount = input.roads.from.length;
+  const times = cellTimes(cellCount * bins, roadCount * bins);
+  const observer: CoreObserver =
+    bins === 1
+      ? times.observer
+      : {
+          cellLeft(cell, exit, sinceS, dueS, outS, freeFlowS) {
+            const b = binOf(sinceS);
+            times.observer.cellLeft(
+              b * cellCount + cell,
+              b * roadCount + exit,
+              sinceS,
+              dueS,
+              outS,
+              freeFlowS,
+            );
+          },
+        };
+  const runner = createCoreRunner(core, observer);
   const t0 = performance.now();
   const doneBy: number[] = [];
-  for (let s = input.meta.startS + 900; s <= untilS + 1e-9; s += 900) {
-    runner.warmUp(s);
-    doneBy.push(runner.metrics().done);
-    sampleRss();
-  }
+  let paths: DayTripPath[] | null = null;
+  let stuck = 0;
+  if (keep)
+    ({ paths, stuck } = dayPaths(core, runner, untilS, keep, (s) => {
+      if (Math.abs(s / 900 - Math.round(s / 900)) < 1e-9) {
+        doneBy.push(runner.metrics().done);
+        sampleRss();
+      }
+    }));
+  else
+    for (let s = input.meta.startS + 900; s <= untilS + 1e-9; s += 900) {
+      runner.warmUp(s);
+      doneBy.push(runner.metrics().done);
+      sampleRss();
+    }
   const metrics = runner.metrics();
   return {
     times,
+    paths,
+    stuck,
     runS: seconds(t0),
     doneBy,
     metrics: {
@@ -412,7 +479,14 @@ async function main() {
   const args = process.argv.slice(2);
   const place = option(args, 'place') ?? 'luebeck-region';
   const dir = `${option(args, 'project-dir') ?? 'fixtures/projects'}/${place}`;
-  const untilS = Number(option(args, 'until') ?? 10) * 3600;
+  // TASK-587: --day, the whole day (seam, tail and slices: the usage above).
+  const day = args.includes('--day');
+  const seamS = Number(option(args, 'seam') ?? 3) * 3600;
+  const tailS = Number(option(args, 'tail') ?? 4) * 3600;
+  const sliceS = Number(option(args, 'slice') ?? 900);
+  const sampleS = Number(option(args, 'sample') ?? 1);
+  const toleranceS = Number(option(args, 'tolerance') ?? 0.25);
+  const untilS = day ? DAY_S + seamS + tailS : Number(option(args, 'until') ?? 10) * 3600;
   const passes = Number(option(args, 'passes') ?? 4);
   // Routing workers: 8 unless asked, at most the machine's cores (each shares the network).
   const workerCount = Math.min(os.availableParallelism(), Number(option(args, 'workers') ?? 8));
@@ -525,7 +599,7 @@ async function main() {
     : Number(option(args, 'persons-per-resident') ?? first.demand.personsPerResident);
   const scenario: Scenario = {
     ...first,
-    startS: 7 * 3600,
+    startS: day ? 0 : 7 * 3600,
     endS: untilS,
     demand: { ...first.demand, personsPerResident },
     // Brake anticipation (TASK-523) on, as the Lübeck region's pack was built (bench/tiles-build.ts).
@@ -544,17 +618,27 @@ async function main() {
     : gridZones(compiled, Number(option(args, 'zone-grid') ?? 5000));
   let persons: Person[];
   let demand: RegionalDemand | null = null;
+  let places: DemandPlace[];
   if (demandKind === 'app') {
     if (!opened.project.population) throw new Error(`${place} has no saved population`);
     persons = opened.project.population;
+    places = demandPlaces(city, compiled);
   } else {
     const made = regionalPopulation(city, compiled, scenario.demand, zones, DEFAULT_REGIONAL);
     persons = made.persons;
     demand = made.demand;
+    places = made.places;
   }
   lap('population');
-  const all = scheduleTrips(city, persons, scenario, compiled);
-  const trips = all.filter((trip) => trip.departS < untilS);
+  let dayList: DayTrip[] = [];
+  const all = day
+    ? dayTripRequests(
+        places,
+        (dayList = dayTrips(places, persons, servedTrips(city, compiled), scenario.demand.seed)),
+        scenario.demand,
+      )
+    : scheduleTrips(city, persons, scenario, compiled);
+  const trips = day ? all : all.filter((trip) => trip.departS < untilS);
   lap('schedule');
   const ends = tripEnds(compiled, net, trips);
   const summary = demandSummary(city, compiled, zones, demand, trips, ends.trip);
@@ -599,11 +683,26 @@ async function main() {
       cellParams.laneKm,
     );
   }
-  // The routes' first costs: each cell at its curve's lowest factor.
-  let factor = Float64Array.from({ length: layout.cellCount }, (_, c) =>
-    calibration?.g[c] ? calibration.g[c]![1][0]! : (calibration?.generic ?? GENERIC_G).g0,
-  );
-  let delayS = new Float64Array(compiled.roads.length);
+  // The routes' first costs: each cell at its curve's lowest factor. TASK-587: a day's by the
+  // clock's hour, each cell's and exit's (`bins` of them; the morning's one).
+  const bins = day ? 24 : 1;
+  const binOf = (timeS: number) => (day ? Math.floor(wrapDay(timeS) / 3600) : 0);
+  const cellCount = layout.cellCount;
+  const roadCount = compiled.roads.length;
+  let factor = Float64Array.from({ length: cellCount * bins }, (_, k) => {
+    const c = k % cellCount;
+    return calibration?.g[c] ? calibration.g[c]![1][0]! : (calibration?.generic ?? GENERIC_G).g0;
+  });
+  let delayS = new Float64Array(roadCount * bins);
+  const tripBin = Int32Array.from(ends.trip, (k) => binOf(trips[k]!.departS));
+  const weightsOf = (b: number) =>
+    roadWeights(
+      freeFlowS,
+      layout.cellOfRoad,
+      layout.byAirside,
+      factor.subarray(b * cellCount, (b + 1) * cellCount),
+      delayS.subarray(b * roadCount, (b + 1) * roadCount),
+    );
   const inputFor = (captured: ReturnType<typeof routedTrips>) =>
     coreInput(
       compiled,
@@ -635,13 +734,18 @@ async function main() {
   for (let pass = 0; pass < passes; pass++) {
     const tp = performance.now();
     if (pass > 0) ({ factor, delayS } = averageCosts(factor, delayS, last!.times, pass));
-    const weightS = roadWeights(freeFlowS, layout.cellOfRoad, layout.byAirside, factor, delayS);
+    const weightS = weightsOf(0);
     const ks: number[] = [];
     for (let k = 0; k < ends.trip.length; k++)
       if (pass === 0 || reroutes(k, pass, 1 / (pass + 1))) ks.push(k);
-    const { searches } = await routeTrips(pool, ends, ks, weightS, batch, routes, serialRouter);
+    let searches = 0;
+    for (let b = 0; b < bins; b++) {
+      const these = bins === 1 ? ks : ks.filter((k) => tripBin[k] === b);
+      const w = b === 0 ? weightS : weightsOf(b);
+      searches += (await routeTrips(pool, ends, these, w, batch, routes, serialRouter)).searches;
+    }
     const routeS = seconds(tp);
-    if (pass === 0 && args.includes('--check-serial')) {
+    if (pass === 0 && bins === 1 && args.includes('--check-serial')) {
       const serial: (Int32Array | null)[] = new Array(ends.trip.length).fill(null);
       const ts = performance.now();
       await routeTrips(null, ends, ks, weightS, batch, serial, serialRouter);
@@ -658,9 +762,20 @@ async function main() {
       );
       if (!same) throw new Error('Routes on the pool differ from the serial routes');
     }
-    const captured = routedTrips(trips, ends, routes, scenario.startS);
+    const captured = day
+      ? dayCoreTrips(routedTrips(trips, ends, routes, 0), seamS)
+      : routedTrips(trips, ends, routes, scenario.startS);
     input = inputFor(captured);
-    last = runCore(input, untilS, layout.cellCount);
+    last = runCore(
+      input,
+      untilS,
+      cellCount,
+      bins,
+      binOf,
+      day && pass === passes - 1
+        ? { sampleS, toleranceS, shown: (departS) => departS >= seamS }
+        : undefined,
+    );
     const loaded = factor.reduce((s, f) => s + f, 0) / Math.max(1, factor.length);
     const entry = {
       pass,
@@ -692,10 +807,66 @@ async function main() {
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(`${outDir}/map`, { recursive: true });
   mkdirSync(`${outDir}/cells`, { recursive: true });
+  if (day) mkdirSync(`${outDir}/day`, { recursive: true });
   const files: Record<string, { bytes: number; raw: number; sha256: string }> = {};
   const pending: { name: string; raw: Uint8Array }[] = [];
   const add = (fileName: string, raw: Uint8Array) => pending.push({ name: fileName, raw });
-  add('core.bin.gz', encodeCore(input!));
+  let dayInfo: Record<string, unknown> | null = null;
+  if (day) {
+    // TASK-587: the day's network in place of the core, and its slices.
+    const paths = last!.paths!;
+    const ff = input!.roads.freeFlowS;
+    const sliced = sliceDay(paths, ff, sliceS);
+    const meta: DayMeta = {
+      startS: 0,
+      endS: DAY_S,
+      sliceS,
+      slices: sliced.entries.length,
+      seamS,
+      dtS: params.dtS,
+      sampleS,
+      toleranceS,
+      trips: paths.length,
+      departedBefore: sliced.departedBefore,
+      doneBefore: sliced.doneBefore,
+      source: input!.meta.source,
+    };
+    const { cell, byAirside } = input!.roads;
+    add(
+      'core.bin.gz',
+      encodeDayNetwork({
+        meta,
+        freeFlowS: ff,
+        recordCell: Int32Array.from(cell, (c, r) => (c >= 0 && !byAirside[r] ? c : -1)),
+        neighbours: input!.cells.neighbours,
+        hulls: input!.cells.hulls,
+      }),
+    );
+    let keyframes = 0;
+    sliced.entries.forEach((entries, k) => {
+      add(`day/${k}.bin.gz`, encodeDaySlice(k, k * sliceS, entries));
+      for (const e of entries) keyframes += e.t.length;
+    });
+    const purposes: Record<string, number> = {};
+    for (const trip of dayList) purposes[trip.purpose] = (purposes[trip.purpose] ?? 0) + 1;
+    const profileTotal = WEEKDAY_PROFILE.reduce((a, b) => a + b, 0);
+    dayInfo = {
+      sliceS,
+      slices: sliced.entries.length,
+      seamS,
+      untilS,
+      sampleS,
+      toleranceS,
+      trips: paths.length,
+      warmUp: input!.trips.length - paths.length,
+      stuck: last!.stuck,
+      sliceEntries: sliced.entries.map((e) => e.length),
+      keyframes,
+      demand: { trips: dayList.length, carTrips: ends.trip.length, purposes },
+      hourly: hourlyShares(paths.map((p) => p.departS)).map((v) => Number(v.toFixed(4))),
+      profile: WEEKDAY_PROFILE.map((v) => Number((v / profileTotal).toFixed(4))),
+    };
+  } else add('core.bin.gz', encodeCore(input!));
   const map = buildMapTiles(compiled, layout.cellOfRoad, 2000, 1.5);
   for (const [key, raw] of map.tiles) add(`map/${key}.bin.gz`, raw);
   // No engine ran: each signal's program is the compiled one (an actuated one's fixed fallback).
@@ -742,14 +913,20 @@ async function main() {
       lanes: compiled.lanes.length,
       movements: compiled.movements.length,
       cells: layout.cellCount,
-      trips: captured.length,
+      trips: day ? last!.paths!.length : captured.length,
       routeRoads: captured.reduce((s, c) => s + c.roads.length, 0),
       mapTiles: map.tiles.size,
       signals,
       actuated,
       demandSplit: 0,
     },
-    run: { startS: scenario.startS, routedUntilS: untilS, seed: scenario.seed },
+    run: {
+      startS: scenario.startS,
+      routedUntilS: untilS,
+      seed: scenario.seed,
+      ...(day && { seamS }),
+    },
+    ...(dayInfo && { day: dayInfo }),
     demand: {
       kind: demandKind,
       personsPerResident,
