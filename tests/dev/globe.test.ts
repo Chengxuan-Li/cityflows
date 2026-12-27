@@ -1,6 +1,8 @@
 // Prototype (not for main): the pure parts of the globe prototype under dev/globe.
 import { describe, expect, it } from 'vitest';
 import { assembleBuildings, neighboursNeeded } from '../../dev/globe/assemble';
+import { madeId, tileOsm, tileRing } from '../../dev/globe/osm';
+import { importOsmData } from '../../src/importers/osm';
 import { GENERATOR, cacheKey } from '../../dev/globe/cache';
 import {
   EXTENT,
@@ -282,5 +284,204 @@ describe('keys', () => {
     expect(key).toBe(`2026-12-16.0|${GENERATOR}|near|2048|14/8549/5695|abcd1234`);
     expect(cacheKey('2027-01-20.0', freiburg, 'near', 2048, 'abcd1234')).not.toBe(key);
     expect(cacheKey('2026-12-16.0', freiburg, 'far', 1024, 'abcd1234')).not.toBe(key);
+  });
+});
+
+describe('tileOsm', () => {
+  const tile = { z: 14, x: 8549, y: 5695 };
+  const frame = tileFrame(tile);
+  const at = (dx: number, dy: number): Unit => [tile.x * EXTENT + dx, tile.y * EXTENT + dy];
+  const feature = (
+    id: string,
+    type: number,
+    geometry: Unit[][],
+    props: Record<string, string | number | boolean>,
+  ): RawFeature => ({ id, type, geometry, props, crosses: false });
+  const osm = (record: string) =>
+    JSON.stringify([{ property: '', dataset: 'OpenStreetMap', record_id: record }]);
+  const road = (id: string, line: Unit[], connectors: [string, number][], more = {}) =>
+    feature(id, 2, [line], {
+      subtype: 'road',
+      class: 'residential',
+      connectors: JSON.stringify(connectors.map(([connector_id, at]) => ({ connector_id, at }))),
+      sources: osm(`w${id.replace(/\D/g, '') || 1}@1`),
+      ...more,
+    });
+  const connector = (id: string, p: Unit, node: number) =>
+    feature(id, 1, [[p]], { sources: osm(`n${node}@1`) });
+  const none = { land: [], landUse: [], water: [], infrastructure: [], landCover: [] };
+  // Two streets that cross in the middle of the tile and run past its edges.
+  const cross = {
+    ...none,
+    segments: [
+      road(
+        's1',
+        [at(-60, 2000), at(2000, 2000), at(4150, 2000)],
+        [
+          ['c1', 0],
+          ['c0', 0.5],
+          ['c2', 1],
+        ],
+      ),
+      road(
+        's2',
+        [at(2000, -60), at(2000, 2000), at(2000, 4150)],
+        [
+          ['c3', 0],
+          ['c0', 0.5],
+          ['c4', 1],
+        ],
+      ),
+    ],
+    connectors: [
+      connector('c0', at(2000, 2000), 100),
+      connector('c1', at(-60, 2000), 101),
+      connector('c2', at(4150, 2000), 102),
+      connector('c3', at(2000, -60), 103),
+      connector('c4', at(2000, 4150), 104),
+    ],
+  };
+
+  it('makes ids that are whole, positive and the same every time', () => {
+    const id = madeId('w123');
+    expect(Number.isSafeInteger(id) && id > 0).toBe(true);
+    expect(madeId('w123')).toBe(id);
+    expect(madeId('n123')).not.toBe(id);
+  });
+
+  it('joins two segments at the connector both name', () => {
+    const { data, counts } = tileOsm(frame, cross);
+    expect(counts.roads).toBe(2);
+    expect(data.way).toHaveLength(2);
+    const [a, b] = data.way;
+    const shared = a!.nd.filter((id) => b!.nd.includes(id));
+    expect(shared).toEqual([madeId('n100')]);
+    expect(a!.tag.highway).toBe('residential');
+    // A way made by one OSM way keeps an id made of that way's.
+    expect(data.way.map((way) => way.id).sort()).toEqual([madeId('w1'), madeId('w2')].sort());
+    // Sorted by id, as the importer's own parser leaves them.
+    const sorted = (list: { id: number }[]) => list.every((e, i) => !i || list[i - 1]!.id < e.id);
+    expect(sorted(data.node) && sorted(data.way)).toBe(true);
+  });
+
+  it('does not join segments that only cross', () => {
+    const apart = {
+      ...cross,
+      segments: [
+        cross.segments[0]!,
+        road(
+          's2',
+          [at(2000, -60), at(2000, 2000), at(2000, 4150)],
+          [
+            ['c3', 0],
+            ['c4', 1],
+          ],
+        ),
+      ],
+    };
+    const { data } = tileOsm(frame, apart);
+    const [a, b] = data.way;
+    expect(a!.nd.filter((id) => b!.nd.includes(id))).toEqual([]);
+  });
+
+  it('cuts a segment where a bridge starts and ends', () => {
+    const bridged = {
+      ...cross,
+      segments: [
+        road(
+          's1',
+          [at(-60, 2000), at(2000, 2000), at(4150, 2000)],
+          [
+            ['c1', 0],
+            ['c2', 1],
+          ],
+          {
+            class: 'primary',
+            road_flags: JSON.stringify([{ values: ['is_bridge'], between: [0.4, 0.6] }]),
+            access_restrictions: JSON.stringify([
+              { access_type: 'denied', when: { heading: 'backward' } },
+            ]),
+            speed_limits: JSON.stringify([{ max_speed: { value: 30, unit: 'mph' } }]),
+          },
+        ),
+      ],
+    };
+    const { data } = tileOsm(frame, bridged);
+    expect(data.way).toHaveLength(3);
+    const bridges = data.way.filter((way) => way.tag.bridge === 'yes');
+    expect(bridges).toHaveLength(1);
+    for (const way of data.way)
+      expect(way.tag).toMatchObject({ highway: 'primary', oneway: 'yes', maxspeed: '30 mph' });
+    // The pieces chain end to end.
+    const ends = data.way.flatMap((way) => [way.nd[0], way.nd.at(-1)]);
+    expect(new Set(ends).size).toBe(4);
+  });
+
+  it('keeps the tags OSM gave land, water and street furniture', () => {
+    const square = (x: number, y: number, size: number): Unit[] => [
+      at(x, y),
+      at(x + size, y),
+      at(x + size, y + size),
+      at(x, y + size),
+      at(x, y),
+    ];
+    const { data, counts } = tileOsm(frame, {
+      ...cross,
+      landUse: [
+        feature('park', 3, [square(100, 100, 300)], {
+          source_tags: JSON.stringify({ leisure: 'park', name: 'Stadtgarten' }),
+          sources: osm('w77@2'),
+        }),
+      ],
+      water: [feature('sea', 3, [square(3000, 3000, 500)], { subtype: 'ocean' })],
+      infrastructure: [
+        // A signal that is a node of the street, and a lamp beside it.
+        feature('signal', 1, [[at(2000, 2000)]], {
+          source_tags: JSON.stringify({ highway: 'traffic_signals' }),
+          sources: osm('n100@3'),
+        }),
+        feature('lamp', 1, [[at(2100, 2010)]], {
+          source_tags: JSON.stringify({ highway: 'street_lamp' }),
+          sources: osm('n555@1'),
+        }),
+      ],
+    });
+    expect(counts.areas).toBe(2);
+    const park = data.way.find((way) => way.tag.leisure === 'park');
+    expect(park?.id).toBe(madeId('w77'));
+    expect(park?.nd[0]).toBe(park?.nd.at(-1));
+    expect(data.way.some((way) => way.tag.natural === 'water' && way.tag.water === 'sea')).toBe(
+      true,
+    );
+    // The signal's tags are on the node the two streets share.
+    const junction = data.node.find((node) => node.id === madeId('n100'));
+    expect(junction?.tag.highway).toBe('traffic_signals');
+    expect(data.node.some((node) => node.tag.highway === 'street_lamp')).toBe(true);
+  });
+
+  it('gives the importer a city it accepts', () => {
+    const { data } = tileOsm(frame, cross);
+    const result = importOsmData(data, {
+      importerVersion: 'test',
+      bbox: [
+        Math.min(...tileRing(tile).map((corner) => corner[0])),
+        Math.min(...tileRing(tile).map((corner) => corner[1])),
+        Math.max(...tileRing(tile).map((corner) => corner[0])),
+        Math.max(...tileRing(tile).map((corner) => corner[1])),
+      ],
+      terrain: false,
+    });
+    expect(result.ok ? [] : result.diagnostics.filter((d) => d.severity === 'error')).toEqual([]);
+    if (!result.ok) return;
+    expect(Object.keys(result.city.roads).length).toBeGreaterThanOrEqual(4);
+    // One junction of four arms in the middle (a road each way an arm), and gateways where the
+    // streets leave the tile.
+    const arms = Object.values(result.city.nodes).map(
+      (node) =>
+        Object.values(result.city.roads).filter((r) => r.from === node.id || r.to === node.id)
+          .length,
+    );
+    expect(Math.max(...arms)).toBe(8);
+    expect(arms.filter((count) => count === 2)).toHaveLength(4);
   });
 });

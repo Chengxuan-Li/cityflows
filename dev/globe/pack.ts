@@ -1,0 +1,455 @@
+// Prototype (not for main): three.js objects built in a worker, as plain data the main thread
+// can draw (unpack.ts). Buffers travel once each, by transfer. A material's shader hook cannot
+// travel: it is run here on three's own shader text, and the text it leaves is sent instead.
+import {
+  Material,
+  ShaderLib,
+  UniformsUtils,
+  type BufferAttribute,
+  type BufferGeometry,
+  type InstancedBufferAttribute,
+  type InstancedMesh,
+  type Mesh,
+  type Object3D,
+  type ShaderMaterial,
+  type Texture,
+} from 'three';
+
+export interface BufferRef {
+  buffer: number;
+  /** The typed array's constructor name. */
+  type: string;
+  offset: number;
+  length: number;
+}
+
+export interface PackedAttribute {
+  array: BufferRef;
+  itemSize: number;
+  normalized: boolean;
+  /** Instances an entry serves, for an instanced attribute. */
+  per?: number;
+}
+
+export interface PackedGeometry {
+  attributes: Record<string, PackedAttribute>;
+  index?: PackedAttribute;
+  instanceCount?: number;
+  groups: { start: number; count: number; materialIndex?: number }[];
+}
+
+export interface PackedTexture {
+  kind: 'data' | 'array' | 'bitmap';
+  data?: BufferRef;
+  bitmap?: ImageBitmap;
+  width: number;
+  height: number;
+  depth?: number;
+  mipmaps?: { data: BufferRef; width: number; height: number }[];
+  /** The texture's own settings (format, type, wrap, filters and the like). */
+  set: Record<string, unknown>;
+  repeat: [number, number];
+  offset: [number, number];
+}
+
+export interface PackedMaterial {
+  type: string;
+  set: Record<string, unknown>;
+  colours: Record<string, number>;
+  maps: Record<string, number>;
+  defines?: Record<string, unknown>;
+  userData: Record<string, unknown>;
+  /** A lit material's shader after its hook, and the uniforms the hook added. */
+  hook?: { vertex: string; fragment: string; uniforms: Record<string, unknown>; key: string };
+  /** A shader material's own text and uniforms. */
+  shader?: { vertex: string; fragment: string; uniforms: Record<string, unknown> };
+}
+
+export interface PackedObject {
+  /** The layer of the tile it belongs to (streets, trees, water and so on). */
+  layer: string;
+  kind: 'mesh' | 'instanced' | 'segments' | 'loop' | 'line';
+  name: string;
+  geometry: number;
+  material: number;
+  depth?: number;
+  /** Its place under the layer's root. */
+  matrix: number[];
+  count?: number;
+  instanceMatrix?: BufferRef;
+  instanceColor?: BufferRef;
+  colourSize?: number;
+  renderOrder: number;
+  cast: boolean;
+  receive: boolean;
+  culled: boolean;
+  /** The style pass's element, where the scene names one for it. */
+  element?: string;
+}
+
+export interface LayerSize {
+  objects: number;
+  triangles: number;
+  /** Bytes of the buffers the layer brought (a buffer two layers share counts for the first). */
+  bytes: number;
+  /** Objects left out: a kind this file does not carry. */
+  skipped: number;
+}
+
+export interface PackedLayer {
+  objects: PackedObject[];
+  geometries: PackedGeometry[];
+  materials: PackedMaterial[];
+  textures: PackedTexture[];
+  buffers: ArrayBuffer[];
+  sizes: Record<string, LayerSize>;
+}
+
+const copied = [
+  'name',
+  'opacity',
+  'transparent',
+  'side',
+  'vertexColors',
+  'depthWrite',
+  'depthTest',
+  'depthFunc',
+  'colorWrite',
+  'alphaTest',
+  'alphaHash',
+  'alphaToCoverage',
+  'polygonOffset',
+  'polygonOffsetFactor',
+  'polygonOffsetUnits',
+  'blending',
+  'blendSrc',
+  'blendDst',
+  'blendEquation',
+  'premultipliedAlpha',
+  'flatShading',
+  'wireframe',
+  'fog',
+  'toneMapped',
+  'forceSinglePass',
+  'stencilWrite',
+  'stencilFunc',
+  'stencilRef',
+  'stencilFuncMask',
+  'stencilWriteMask',
+  'stencilFail',
+  'stencilZFail',
+  'stencilZPass',
+  'dithering',
+  'emissiveIntensity',
+  'roughness',
+  'metalness',
+  'shininess',
+  'reflectivity',
+  'linewidth',
+  'dashSize',
+  'gapSize',
+  'scale',
+  'depthPacking',
+  'lights',
+  'clipping',
+] as const;
+const textureSettings = [
+  'format',
+  'type',
+  'internalFormat',
+  'wrapS',
+  'wrapT',
+  'magFilter',
+  'minFilter',
+  'colorSpace',
+  'generateMipmaps',
+  'flipY',
+  'anisotropy',
+  'unpackAlignment',
+  'premultiplyAlpha',
+] as const;
+const libs: Record<string, keyof typeof ShaderLib> = {
+  MeshLambertMaterial: 'lambert',
+  MeshBasicMaterial: 'basic',
+  MeshStandardMaterial: 'physical',
+  MeshPhongMaterial: 'phong',
+  MeshDepthMaterial: 'depth',
+};
+
+const hash = (text: string) => {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+  return (h >>> 0).toString(36);
+};
+
+/** Buffers smaller than this are copied, not handed over: a generator may keep one for its next
+ * call (a tree kit's shape, a texture), and a buffer handed over is gone here. */
+const KEEP_BELOW = 512 * 1024;
+
+/** Collects a tile's drawable objects, layer by layer, for one message. */
+export class Packer {
+  private buffers = new Map<ArrayBufferLike, number>();
+  private geometries = new Map<BufferGeometry, number>();
+  private materials = new Map<Material, number>();
+  private textures = new Map<Texture, number>();
+  private kept = new Set<number>();
+  private size: LayerSize = { objects: 0, triangles: 0, bytes: 0, skipped: 0 };
+  readonly layer: PackedLayer = {
+    objects: [],
+    geometries: [],
+    materials: [],
+    textures: [],
+    buffers: [],
+    sizes: {},
+  };
+
+  private ref(
+    array: ArrayLike<number> & { buffer: ArrayBufferLike; byteOffset: number },
+    keep = false,
+  ): BufferRef {
+    let buffer = this.buffers.get(array.buffer);
+    if (buffer === undefined) {
+      buffer = this.layer.buffers.length;
+      this.buffers.set(array.buffer, buffer);
+      this.layer.buffers.push(array.buffer as ArrayBuffer);
+      this.size.bytes += array.buffer.byteLength;
+    }
+    if (keep) this.kept.add(buffer);
+    return {
+      buffer,
+      type: (array as object).constructor.name,
+      offset: array.byteOffset,
+      length: array.length,
+    };
+  }
+
+  private attribute(attribute: BufferAttribute): PackedAttribute {
+    const instanced = attribute as InstancedBufferAttribute;
+    return {
+      array: this.ref(attribute.array as Float32Array),
+      itemSize: attribute.itemSize,
+      normalized: attribute.normalized,
+      ...(instanced.isInstancedBufferAttribute && { per: instanced.meshPerAttribute }),
+    };
+  }
+
+  private geometry(geometry: BufferGeometry) {
+    let id = this.geometries.get(geometry);
+    if (id !== undefined) return id;
+    const attributes: PackedGeometry['attributes'] = {};
+    for (const [name, attribute] of Object.entries(geometry.attributes)) {
+      if ((attribute as { isInterleavedBufferAttribute?: boolean }).isInterleavedBufferAttribute)
+        throw new Error('interleaved attribute');
+      attributes[name] = this.attribute(attribute as BufferAttribute);
+    }
+    const instances = (geometry as { instanceCount?: number }).instanceCount;
+    id = this.layer.geometries.length;
+    this.geometries.set(geometry, id);
+    this.layer.geometries.push({
+      attributes,
+      ...(geometry.index && { index: this.attribute(geometry.index) }),
+      ...(instances !== undefined && Number.isFinite(instances) && { instanceCount: instances }),
+      groups: geometry.groups.map((group) => ({ ...group })),
+    });
+    return id;
+  }
+
+  private texture(texture: Texture) {
+    let id = this.textures.get(texture);
+    if (id !== undefined) return id;
+    const image = texture.image as {
+      data?: Float32Array;
+      width: number;
+      height: number;
+      depth?: number;
+      transferToImageBitmap?: () => ImageBitmap;
+    };
+    const set: Record<string, unknown> = {};
+    for (const key of textureSettings) set[key] = (texture as never)[key];
+    const packed: PackedTexture = {
+      kind: image.data
+        ? (texture as { isDataArrayTexture?: boolean }).isDataArrayTexture
+          ? 'array'
+          : 'data'
+        : 'bitmap',
+      width: image.width,
+      height: image.height,
+      ...(image.depth !== undefined && { depth: image.depth }),
+      set,
+      repeat: [texture.repeat.x, texture.repeat.y],
+      offset: [texture.offset.x, texture.offset.y],
+    };
+    if (image.data) packed.data = this.ref(image.data, true);
+    else if (image.transferToImageBitmap) {
+      // A canvas the generator drew on: its picture, read without emptying the canvas.
+      const copy = new OffscreenCanvas(image.width, image.height);
+      copy.getContext('2d')!.drawImage(image as unknown as OffscreenCanvas, 0, 0);
+      packed.bitmap = copy.transferToImageBitmap();
+    } else throw new Error('texture without data');
+    const mipmaps = texture.mipmaps as { data: Float32Array; width: number; height: number }[];
+    if (mipmaps?.length && mipmaps.every((level) => level.data))
+      packed.mipmaps = mipmaps.map((level) => ({
+        data: this.ref(level.data, true),
+        width: level.width,
+        height: level.height,
+      }));
+    id = this.layer.textures.length;
+    this.textures.set(texture, id);
+    this.layer.textures.push(packed);
+    return id;
+  }
+
+  /** Uniform values as plain data; a texture as its number in the layer. */
+  private uniforms(uniforms: Record<string, { value: unknown }>, skip?: Set<string>) {
+    const walk = (value: unknown): unknown => {
+      if (value && (value as Texture).isTexture)
+        return { $texture: this.texture(value as Texture) };
+      if (Array.isArray(value)) return value.map(walk);
+      if (ArrayBuffer.isView(value)) return (value as Float32Array).slice();
+      if (value && typeof value === 'object') {
+        const out: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(value)) if (typeof v !== 'function') out[k] = walk(v);
+        return out;
+      }
+      return typeof value === 'function' ? undefined : value;
+    };
+    const out: Record<string, unknown> = {};
+    for (const [name, uniform] of Object.entries(uniforms))
+      if (!skip?.has(name)) out[name] = walk(uniform?.value);
+    return out;
+  }
+
+  private material(material: Material) {
+    let id = this.materials.get(material);
+    if (id !== undefined) return id;
+    const set: Record<string, unknown> = {};
+    for (const key of copied) {
+      const value = (material as never)[key] as unknown;
+      if (value !== undefined && typeof value !== 'object') set[key] = value;
+    }
+    const colours: Record<string, number> = {};
+    for (const key of ['color', 'emissive', 'specular']) {
+      const colour = (material as never)[key] as { getHex?: () => number } | undefined;
+      if (colour?.getHex) colours[key] = colour.getHex();
+    }
+    const maps: Record<string, number> = {};
+    for (const key of ['map', 'emissiveMap', 'alphaMap']) {
+      const map = (material as never)[key] as Texture | null | undefined;
+      if (map) maps[key] = this.texture(map);
+    }
+    let userData: Record<string, unknown> = {};
+    try {
+      userData = JSON.parse(JSON.stringify(material.userData ?? {})) as Record<string, unknown>;
+    } catch {
+      /* Not plain data: left out. */
+    }
+    const packed: PackedMaterial = { type: material.type, set, colours, maps, userData };
+    if (material.defines && Object.keys(material.defines).length)
+      packed.defines = { ...material.defines };
+    const own = material as ShaderMaterial;
+    if (own.isShaderMaterial)
+      packed.shader = {
+        vertex: own.vertexShader,
+        fragment: own.fragmentShader,
+        uniforms: this.uniforms(own.uniforms),
+      };
+    else if (material.onBeforeCompile !== Material.prototype.onBeforeCompile) {
+      const base = ShaderLib[libs[material.type] ?? 'lambert']!;
+      const shader = {
+        name: material.type,
+        uniforms: UniformsUtils.clone(base.uniforms) as Record<string, { value: unknown }>,
+        vertexShader: base.vertexShader,
+        fragmentShader: base.fragmentShader,
+        defines: { ...(material.defines ?? {}) },
+      };
+      const before = new Set(Object.keys(shader.uniforms));
+      material.onBeforeCompile(shader as never, undefined as never);
+      packed.hook = {
+        vertex: shader.vertexShader,
+        fragment: shader.fragmentShader,
+        uniforms: this.uniforms(shader.uniforms, before),
+        key: hash(shader.vertexShader + shader.fragmentShader),
+      };
+    }
+    id = this.layer.materials.length;
+    this.materials.set(material, id);
+    this.layer.materials.push(packed);
+    return id;
+  }
+
+  /** Adds the visible drawables under `root` to a layer. `elements` names the style pass's
+   * element of an object and everything under it; the nearest named ancestor wins. */
+  add(layer: string, root: Object3D, elements?: Map<Object3D, string>, element?: string) {
+    this.size = this.layer.sizes[layer] ??= { objects: 0, triangles: 0, bytes: 0, skipped: 0 };
+    root.updateMatrixWorld(true);
+    const visit = (object: Object3D, inherited: string | undefined) => {
+      if (!object.visible) return;
+      const named = elements?.get(object) ?? inherited;
+      const mesh = object as Mesh & InstancedMesh;
+      const line = object as { isLineSegments?: boolean; isLineLoop?: boolean; isLine?: boolean };
+      const kind = mesh.isInstancedMesh
+        ? 'instanced'
+        : mesh.isMesh
+          ? 'mesh'
+          : line.isLineSegments
+            ? 'segments'
+            : line.isLineLoop
+              ? 'loop'
+              : line.isLine
+                ? 'line'
+                : undefined;
+      if (kind && mesh.geometry && !Array.isArray(mesh.material)) {
+        const position = mesh.geometry.getAttribute('position');
+        if (position?.count && (kind !== 'instanced' || mesh.count > 0))
+          try {
+            const packed: PackedObject = {
+              layer,
+              kind,
+              name: object.name,
+              geometry: this.geometry(mesh.geometry),
+              material: this.material(mesh.material),
+              matrix: object.matrixWorld.toArray(),
+              renderOrder: object.renderOrder,
+              cast: object.castShadow,
+              receive: object.receiveShadow,
+              culled: object.frustumCulled,
+              ...(named && { element: named }),
+            };
+            if (mesh.customDepthMaterial) packed.depth = this.material(mesh.customDepthMaterial);
+            const each = (mesh.geometry.index?.count ?? position.count) / 3;
+            if (kind === 'instanced') {
+              packed.count = mesh.count;
+              packed.instanceMatrix = this.ref(mesh.instanceMatrix.array as Float32Array);
+              if (mesh.instanceColor) {
+                packed.instanceColor = this.ref(mesh.instanceColor.array as Float32Array);
+                packed.colourSize = mesh.instanceColor.itemSize;
+              }
+              this.size.triangles += each * mesh.count;
+            } else if (kind === 'mesh') this.size.triangles += each;
+            this.size.objects++;
+            this.layer.objects.push(packed);
+          } catch {
+            this.size.skipped++;
+          }
+      } else if (kind) this.size.skipped++;
+      for (const child of object.children) visit(child, named);
+    };
+    visit(root, element);
+    return this;
+  }
+
+  /** The tile's layers, and what to hand over with them. */
+  done(): { layer: PackedLayer; transfer: Transferable[] } {
+    for (const size of Object.values(this.layer.sizes)) size.triangles = Math.round(size.triangles);
+    this.layer.buffers = this.layer.buffers.map((buffer, i) =>
+      this.kept.has(i) || buffer.byteLength < KEEP_BELOW ? buffer.slice(0) : buffer,
+    );
+    return {
+      layer: this.layer,
+      transfer: [
+        ...this.layer.buffers,
+        ...this.layer.textures.flatMap((texture) => (texture.bitmap ? [texture.bitmap] : [])),
+      ],
+    };
+  }
+}

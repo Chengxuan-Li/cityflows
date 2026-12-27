@@ -1,0 +1,567 @@
+// Prototype (not for main): one tile of Overture's layers as the OSM-shaped data the app's own
+// importer reads (src/importers/osm). Streets and rails come from the transportation tile, whose
+// segments carry a class and flags but none of OSM's tags, so their tags are rebuilt here and
+// lane counts are left for the importer to guess. Land, land use, water and infrastructure carry
+// their OSM tags (`source_tags`) and pass through as they are. No DOM, no three.js.
+import type { OsmData } from '../../src/importers/osm/parse';
+import {
+  EXTENT,
+  bboxOf,
+  geometrySource,
+  polygonsOf,
+  unitToLonLat,
+  type Props,
+  type RawFeature,
+  type TileFrame,
+  type TileId,
+  type Unit,
+} from './overture';
+
+type Tags = Record<string, string | undefined>;
+
+export interface TileFacts {
+  segments: RawFeature[];
+  connectors: RawFeature[];
+  land: RawFeature[];
+  landUse: RawFeature[];
+  water: RawFeature[];
+  infrastructure: RawFeature[];
+  landCover: RawFeature[];
+}
+
+export interface OsmCounts {
+  roads: number;
+  rails: number;
+  roadKm: number;
+  railKm: number;
+  /** Segments whose flags along their length could not be placed (the tile cut them). */
+  unplaced: number;
+  roundabouts: number;
+  areas: number;
+  lines: number;
+  points: number;
+  signals: number;
+  /** Tagged points moved onto the street they belong to. */
+  snapped: number;
+  nodes: number;
+}
+
+const json = <T>(value: unknown, fallback: T): T => {
+  if (typeof value !== 'string') return fallback;
+  try {
+    return JSON.parse(value) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+/** A whole number from a string, the same in every session, above every OSM id. */
+export function madeId(text: string) {
+  let h1 = 0xdeadbeef,
+    h2 = 0x41c6ce57;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 2654435761);
+    h2 = Math.imul(h2 ^ c, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 2 ** 52 + (h2 & 0xfffff) * 2 ** 32 + (h1 >>> 0);
+}
+
+/** The OSM object Overture names as a feature's source: its type letter and number. */
+function osmSource(props: Props) {
+  const source = geometrySource(props);
+  const match = /^([nwr])(\d+)(?:@\d+)?$/.exec(source?.record_id ?? '');
+  return match ? { type: match[1]!, id: Number(match[2]) } : undefined;
+}
+
+interface Scoped {
+  between?: [number, number];
+}
+interface Flags extends Scoped {
+  values?: string[];
+}
+interface Level extends Scoped {
+  value?: number;
+}
+interface Surface extends Scoped {
+  value?: string;
+}
+interface Width extends Scoped {
+  value?: number;
+}
+interface Speed extends Scoped {
+  max_speed?: { value?: number; unit?: string };
+  when?: unknown;
+}
+interface Access extends Scoped {
+  access_type?: string;
+  when?: { heading?: string; mode?: string[]; recognized?: string[]; using?: string[] };
+}
+
+/** Whether a rule holds at a place along a segment; `at` undefined: the place is unknown, and a
+ * rule holds if it covers most of the segment. */
+const holds = (rule: Scoped, at: number | undefined) => {
+  if (!rule.between) return true;
+  const [a, b] = rule.between;
+  return at === undefined ? b - a >= 0.5 : at >= a - 1e-6 && at <= b + 1e-6;
+};
+
+const roadClasses = new Set([
+  'motorway',
+  'trunk',
+  'primary',
+  'secondary',
+  'tertiary',
+  'residential',
+  'living_street',
+  'unclassified',
+  'service',
+  'pedestrian',
+  'footway',
+  'steps',
+  'path',
+  'track',
+  'cycleway',
+  'bridleway',
+]);
+const linked = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
+const railClasses: Record<string, string> = {
+  standard_gauge: 'rail',
+  narrow_gauge: 'narrow_gauge',
+  broad_gauge: 'rail',
+  tram: 'tram',
+  subway: 'subway',
+  light_rail: 'light_rail',
+  monorail: 'monorail',
+  funicular: 'funicular',
+};
+
+/** A segment's OSM tags at a place along it. `undefined`: nothing the importer draws. */
+function segmentTags(props: Props, at: number | undefined): Tags | undefined {
+  const tags: Tags = {};
+  const flagsOf = (key: string) =>
+    new Set(
+      json<Flags[]>(props[key], [])
+        .filter((rule) => holds(rule, at))
+        .flatMap((rule) => rule.values ?? []),
+    );
+  const subclass = typeof props.subclass === 'string' ? props.subclass : '';
+  const kind = String(props.class ?? '');
+  if (props.subtype === 'rail') {
+    const flags = flagsOf('rail_flags');
+    if (flags.has('is_abandoned') || flags.has('is_disused')) return undefined;
+    const railway = railClasses[kind];
+    if (!railway) return undefined;
+    tags.railway = railway;
+    if (flags.has('is_bridge')) tags.bridge = 'yes';
+    if (flags.has('is_tunnel')) tags.tunnel = 'yes';
+    else if (flags.has('is_covered')) tags.covered = 'yes';
+    for (const service of ['siding', 'yard', 'spur', 'crossover'])
+      if (flags.has(`is_${service}`)) tags.service = service;
+    if (flags.has('is_passenger')) tags.usage = 'main';
+  } else if (props.subtype === 'road') {
+    if (!roadClasses.has(kind)) return undefined;
+    const flags = flagsOf('road_flags');
+    tags.highway =
+      linked.has(kind) && (subclass === 'link' || flags.has('is_link')) ? `${kind}_link` : kind;
+    if (kind === 'service' && ['driveway', 'parking_aisle', 'alley'].includes(subclass))
+      tags.service = subclass;
+    if (kind === 'footway' && subclass === 'sidewalk') tags.footway = 'sidewalk';
+    if (kind === 'footway' && subclass === 'crosswalk') tags.footway = 'crossing';
+    if (kind === 'cycleway' && subclass === 'cycle_crossing') tags.cycleway = 'crossing';
+    if (flags.has('is_bridge')) tags.bridge = 'yes';
+    if (flags.has('is_tunnel')) tags.tunnel = 'yes';
+    else if (flags.has('is_covered')) tags.covered = 'yes';
+    const access = json<Access[]>(props.access_restrictions, []).filter((rule) => holds(rule, at));
+    for (const rule of access) {
+      const when = rule.when ?? {};
+      if (rule.access_type !== 'denied') {
+        if (when.recognized?.includes('as_private') && !when.mode) tags.access = 'private';
+        continue;
+      }
+      if (when.heading && !when.mode && !when.using && !when.recognized)
+        tags.oneway = when.heading === 'backward' ? 'yes' : '-1';
+      else if (!when.heading && !when.mode && !when.using && !when.recognized) tags.access = 'no';
+      else if (!when.heading && when.mode?.includes('motor_vehicle')) tags.motor_vehicle = 'no';
+    }
+    const speed = json<Speed[]>(props.speed_limits, []).find(
+      (rule) => holds(rule, at) && !rule.when && rule.max_speed?.value,
+    )?.max_speed;
+    if (speed?.value)
+      tags.maxspeed = speed.unit === 'mph' ? `${speed.value} mph` : String(speed.value);
+    const surface = json<Surface[]>(props.road_surface, []).find((rule) => holds(rule, at));
+    if (surface?.value) tags.surface = surface.value;
+    const width = json<Width[]>(props.width_rules, []).find((rule) => holds(rule, at));
+    if (width?.value) tags.width = String(width.value);
+    const route = json<{ ref?: string }[]>(props.routes, [])[0];
+    if (route?.ref) tags.ref = route.ref;
+  } else return undefined;
+  const level = json<Level[]>(props.level_rules, []).find((rule) => holds(rule, at))?.value;
+  if (level) tags.layer = String(level);
+  if (typeof props['@name'] === 'string') tags.name = props['@name'];
+  return tags;
+}
+
+/** Points that only mean something on the street they lie on. */
+const onStreet = (tags: Tags) =>
+  ['traffic_signals', 'crossing', 'stop', 'give_way', 'mini_roundabout', 'turning_circle'].includes(
+    tags.highway ?? '',
+  ) ||
+  ['level_crossing', 'crossing', 'tram_level_crossing'].includes(tags.railway ?? '') ||
+  tags.public_transport === 'stop_position' ||
+  (tags.barrier !== undefined && ['bollard', 'gate', 'lift_gate'].includes(tags.barrier));
+
+/** ESA's land cover where OSM maps nothing: as the tags the importer reads. */
+const coverTags: Record<string, Tags> = {
+  forest: { natural: 'wood' },
+  shrub: { natural: 'scrub' },
+  grass: { natural: 'grassland' },
+  crop: { landuse: 'farmland' },
+  wetland: { natural: 'wetland' },
+  mangrove: { natural: 'wetland', wetland: 'mangrove' },
+  barren: { natural: 'bare_rock' },
+  snow: { natural: 'glacier' },
+  moss: { natural: 'heath' },
+};
+
+export interface OsmOptions {
+  /** Also the land cover from satellite, as the lowest layer. */
+  landCover?: boolean;
+}
+
+/** One tile's facts as OSM-shaped data, and what was made of them. Features that do not reach
+ * the tile (and a margin) are left out. */
+export function tileOsm(
+  frame: TileFrame,
+  facts: TileFacts,
+  options: OsmOptions = {},
+): { data: OsmData; counts: OsmCounts } {
+  const { tile } = frame;
+  const margin = 96;
+  const x0 = tile.x * EXTENT - margin,
+    y0 = tile.y * EXTENT - margin,
+    x1 = x0 + EXTENT + 2 * margin,
+    y1 = y0 + EXTENT + 2 * margin;
+  const reaches = (geometry: Unit[][]) => {
+    const box = bboxOf(geometry);
+    return box.maxX >= x0 && box.minX <= x1 && box.maxY >= y0 && box.minY <= y1;
+  };
+  const counts: OsmCounts = {
+    roads: 0,
+    rails: 0,
+    roadKm: 0,
+    railKm: 0,
+    unplaced: 0,
+    roundabouts: 0,
+    areas: 0,
+    lines: 0,
+    points: 0,
+    signals: 0,
+    snapped: 0,
+    nodes: 0,
+  };
+
+  const nodes = new Map<number, OsmData['node'][number]>();
+  const ways: OsmData['way'] = [];
+  const relations: OsmData['relation'] = [];
+  // The importer keeps nodes, ways and relations in one id space in places, so every id is made
+  // here, from OSM's own where Overture names it: `n123` and `w123` do not collide.
+  const taken = new Set<number>();
+  const keyOf = (p: Unit) => `${p[0]},${p[1]}`;
+  const addNode = (id: number, p: Unit, tag: Tags = {}) => {
+    const existing = nodes.get(id);
+    if (existing) {
+      for (const [k, v] of Object.entries(tag)) existing.tag[k] ??= v;
+      return id;
+    }
+    const { lon, lat } = unitToLonLat(p[0], p[1]);
+    nodes.set(id, { id, lat, lon, tag: { ...tag } });
+    return id;
+  };
+  /** An id for a way or a relation: from the OSM object that made the feature, where one did and
+   * it is still free, so that the same object has the same id in every tile. */
+  const elementId = (source: ReturnType<typeof osmSource>, fallback: string) => {
+    const named = source && source.type !== 'n' ? madeId(`${source.type}${source.id}`) : undefined;
+    let id = named !== undefined && !taken.has(named) ? named : madeId(fallback);
+    while (taken.has(id)) id++;
+    taken.add(id);
+    return id;
+  };
+
+  // Streets and rails. Junctions are Overture's connectors: two segments share a node only
+  // where both name the connector that lies there.
+  const connectorAt = new Map<string, { gers: string; node: number }>();
+  for (const connector of facts.connectors) {
+    const p = connector.geometry[0]?.[0];
+    if (!p) continue;
+    const source = osmSource(connector.props);
+    connectorAt.set(keyOf(p), {
+      gers: connector.id,
+      node: madeId(source?.type === 'n' ? `n${source.id}` : `connector:${connector.id}`),
+    });
+  }
+  /** Street and rail nodes by place, for the tagged points that belong on them. */
+  const streetNodes = new Map<string, number>();
+  for (const segment of facts.segments) {
+    if (segment.type !== 2 || !reaches(segment.geometry)) continue;
+    if (segment.props.subtype !== 'road' && segment.props.subtype !== 'rail') continue;
+    const own = new Map(
+      json<{ connector_id?: string; at?: number }[]>(segment.props.connectors, []).map((c) => [
+        c.connector_id ?? '',
+        c.at ?? 0,
+      ]),
+    );
+    const source = osmSource(segment.props);
+    const sources = json<unknown[]>(segment.props.sources, []);
+    const breaks = [
+      ...json<Scoped[]>(segment.props.road_flags, []),
+      ...json<Scoped[]>(segment.props.rail_flags, []),
+      ...json<Scoped[]>(segment.props.level_rules, []),
+    ].flatMap((rule) => rule.between ?? []);
+    segment.geometry.forEach((line, part) => {
+      const points = line.filter((p, i) => i === 0 || keyOf(p) !== keyOf(line[i - 1]!));
+      if (points.length < 2) return;
+      const along = [0];
+      for (let i = 1; i < points.length; i++)
+        along.push(
+          along[i - 1]! +
+            Math.hypot(points[i]![0] - points[i - 1]![0], points[i]![1] - points[i - 1]![1]),
+        );
+      // Where the piece lies on the whole segment, from two connectors on it.
+      const anchors = points.flatMap((p, i) => {
+        const connector = connectorAt.get(keyOf(p));
+        const at = connector && own.get(connector.gers);
+        return at === undefined ? [] : [{ s: along[i]!, at }];
+      });
+      const a = anchors[0],
+        b = anchors.at(-1);
+      const placed = a && b && Math.abs(b.at - a.at) > 1e-9 && b.s !== a.s;
+      const atOf = (s: number) =>
+        placed ? a.at + ((s - a.s) * (b.at - a.at)) / (b.s - a.s) : undefined;
+      // Cut where a flag or a level starts or ends.
+      const cuts: number[] = [];
+      if (placed)
+        for (const at of breaks) {
+          const s = a.s + ((at - a.at) * (b.s - a.s)) / (b.at - a.at);
+          if (s <= 1 || s >= along.at(-1)! - 1) continue;
+          let nearest = 0;
+          for (let i = 1; i < points.length; i++)
+            if (Math.abs(along[i]! - s) < Math.abs(along[nearest]! - s)) nearest = i;
+          if (Math.abs(along[nearest]! - s) > 3) {
+            // No vertex there: make one.
+            const i = along.findIndex((value) => value > s);
+            const t = (s - along[i - 1]!) / (along[i]! - along[i - 1]!);
+            const p: Unit = [
+              Math.round(points[i - 1]![0] + t * (points[i]![0] - points[i - 1]![0])),
+              Math.round(points[i - 1]![1] + t * (points[i]![1] - points[i - 1]![1])),
+            ];
+            if (keyOf(p) === keyOf(points[i - 1]!)) nearest = i - 1;
+            else if (keyOf(p) === keyOf(points[i]!)) nearest = i;
+            else {
+              points.splice(i, 0, p);
+              along.splice(i, 0, s);
+              for (let n = 0; n < cuts.length; n++) if (cuts[n]! >= i) cuts[n]!++;
+              nearest = i;
+            }
+          }
+          if (nearest > 0 && nearest < points.length - 1 && !cuts.includes(nearest))
+            cuts.push(nearest);
+        }
+      else if (breaks.length) counts.unplaced++;
+      cuts.sort((m, n) => m - n);
+      const ids = points.map((p) => {
+        const key = keyOf(p);
+        const connector = connectorAt.get(key);
+        const id =
+          connector && own.has(connector.gers) ? connector.node : madeId(`${segment.id}:${key}`);
+        addNode(id, p);
+        if (!streetNodes.has(key)) streetNodes.set(key, id);
+        return id;
+      });
+      const closed = ids[0] === ids.at(-1);
+      const metres = along.at(-1)! * frame.mPerUnit;
+      const bounds = [0, ...cuts, points.length - 1];
+      for (let n = 1; n < bounds.length; n++) {
+        const from = bounds[n - 1]!,
+          to = bounds[n]!;
+        const tags = segmentTags(segment.props, atOf((along[from]! + along[to]!) / 2));
+        if (!tags) continue;
+        // A short one-way ring is a roundabout: Overture does not say so.
+        if (
+          closed &&
+          !cuts.length &&
+          tags.oneway &&
+          metres < 260 &&
+          tags.highway &&
+          !['service', 'footway', 'path', 'cycleway', 'pedestrian', 'steps', 'track'].includes(
+            tags.highway,
+          )
+        ) {
+          tags.junction = 'roundabout';
+          counts.roundabouts++;
+        }
+        let run = ids.slice(from, to + 1);
+        const name = `${segment.id}:${part}:${n}`;
+        const single = sources.length === 1 && bounds.length === 2 && segment.geometry.length === 1;
+        // A ring that meets nothing else along its way would be one road from a node to itself.
+        if (run[0] === run.at(-1) && run.length >= 3) {
+          const middle = run.length >> 1;
+          ways.push({
+            id: elementId(undefined, `${name}:b`),
+            nd: run.slice(middle),
+            tag: { ...tags },
+          });
+          run = run.slice(0, middle + 1);
+        }
+        if (new Set(run).size < 2) continue;
+        ways.push({ id: elementId(single ? source : undefined, name), nd: run, tag: tags });
+        const km = ((along[to]! - along[from]!) * frame.mPerUnit) / 1000;
+        if (tags.railway) {
+          counts.rails++;
+          counts.railKm += km;
+        } else {
+          counts.roads++;
+          counts.roadKm += km;
+        }
+      }
+    });
+  }
+
+  // Land, land use, water and infrastructure: OSM's own tags.
+  const nodeIds = new Set<number>();
+  const place = (p: Unit, name: string) => addNode(madeId(`${name}:${keyOf(p)}`), p);
+  const ring = (points: Unit[], name: string) => {
+    const ids = points.map((p) => place(p, name));
+    if (ids[0] !== ids.at(-1)) ids.push(ids[0]!);
+    return ids;
+  };
+  const addArea = (
+    polygon: Unit[][],
+    tags: Tags,
+    source: ReturnType<typeof osmSource>,
+    name: string,
+  ) => {
+    counts.areas++;
+    if (polygon.length === 1) {
+      const rest = Object.fromEntries(Object.entries(tags).filter(([key]) => key !== 'type'));
+      ways.push({ id: elementId(source, name), nd: ring(polygon[0]!, name), tag: rest });
+      return;
+    }
+    const member = polygon.map((points, i) => {
+      const id = elementId(undefined, `${name}:ring${i}`);
+      ways.push({ id, nd: ring(points, `${name}:${i}`), tag: {} });
+      return { type: 'way', ref: id, role: i ? 'inner' : 'outer' };
+    });
+    relations.push({
+      id: elementId(source, name),
+      member,
+      tag: { ...tags, type: 'multipolygon' },
+    });
+  };
+  const layers: [string, RawFeature[]][] = [
+    ['land', facts.land],
+    ['land_use', facts.landUse],
+    ['water', facts.water],
+    ['infrastructure', facts.infrastructure],
+  ];
+  for (const [layer, features] of layers)
+    for (const feature of features) {
+      // The sea comes from the coastline and has no tags of its own.
+      const sea = layer === 'water' && feature.type === 3 && feature.props.subtype === 'ocean';
+      const tags = sea
+        ? { natural: 'water', water: 'sea' }
+        : json<Tags | undefined>(feature.props.source_tags, undefined);
+      if (!tags || !reaches(feature.geometry)) continue;
+      for (const [k, v] of Object.entries(tags)) if (typeof v !== 'string') tags[k] = String(v);
+      const source = osmSource(feature.props);
+      const name = `${layer}:${feature.id}`;
+      if (feature.type === 1) {
+        for (const points of feature.geometry)
+          for (const p of points) {
+            counts.points++;
+            if (tags.highway === 'traffic_signals') counts.signals++;
+            const own = source?.type === 'n' ? madeId(`n${source.id}`) : undefined;
+            if (own !== undefined && nodes.has(own) && !nodeIds.has(own)) {
+              // The point is a node of a street already.
+              addNode(own, p, tags);
+              if (onStreet(tags)) counts.snapped++;
+              continue;
+            }
+            if (onStreet(tags)) {
+              // The base tiles are a zoom coarser: look a unit or two round the point.
+              let found: number | undefined;
+              for (let r = 0; r <= 2 && found === undefined; r++)
+                for (let dx = -r; dx <= r && found === undefined; dx++)
+                  for (let dy = -r; dy <= r && found === undefined; dy++)
+                    if (Math.max(Math.abs(dx), Math.abs(dy)) === r)
+                      found = streetNodes.get(`${p[0] + dx},${p[1] + dy}`);
+              if (found !== undefined) {
+                addNode(found, p, tags);
+                counts.snapped++;
+                continue;
+              }
+            }
+            const id = own !== undefined && !nodes.has(own) ? own : madeId(`${name}:${keyOf(p)}`);
+            nodeIds.add(id);
+            addNode(id, p, tags);
+          }
+      } else if (feature.type === 2) {
+        feature.geometry.forEach((line, part) => {
+          const ids = line.map((p) => place(p, name)).filter((id, i, all) => id !== all[i - 1]);
+          if (ids.length < 2) return;
+          counts.lines++;
+          ways.push({
+            id: elementId(feature.geometry.length === 1 ? source : undefined, `${name}:${part}`),
+            nd: ids,
+            tag: { ...tags },
+          });
+        });
+      } else if (feature.type === 3) {
+        const polygons = polygonsOf(feature.geometry);
+        polygons.forEach((polygon, part) =>
+          addArea(
+            polygon,
+            { ...tags },
+            polygons.length === 1 ? source : undefined,
+            `${name}:${part}`,
+          ),
+        );
+      }
+    }
+  if (options.landCover)
+    for (const feature of facts.landCover) {
+      const tags = coverTags[String(feature.props.subtype ?? '')];
+      if (!tags || feature.type !== 3 || !reaches(feature.geometry)) continue;
+      polygonsOf(feature.geometry).forEach((polygon, part) =>
+        addArea(
+          polygon,
+          { ...tags, source: 'esa_worldcover' },
+          undefined,
+          `cover:${feature.id}:${part}`,
+        ),
+      );
+    }
+
+  const byId = <T extends { id: number }>(list: T[]) => list.sort((m, n) => m.id - n.id);
+  counts.nodes = nodes.size;
+  counts.roadKm = Math.round(counts.roadKm * 10) / 10;
+  counts.railKm = Math.round(counts.railKm * 10) / 10;
+  return {
+    data: { node: byId([...nodes.values()]), way: byId(ways), relation: byId(relations) },
+    counts,
+  };
+}
+
+/** The tile's corners as the importer's clip ring: longitude, latitude. */
+export function tileRing(tile: TileId): [number, number][] {
+  const nw = unitToLonLat(tile.x * EXTENT, tile.y * EXTENT),
+    se = unitToLonLat((tile.x + 1) * EXTENT, (tile.y + 1) * EXTENT);
+  return [
+    [nw.lon, nw.lat],
+    [se.lon, nw.lat],
+    [se.lon, se.lat],
+    [nw.lon, se.lat],
+  ];
+}

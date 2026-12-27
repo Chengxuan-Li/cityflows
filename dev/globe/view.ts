@@ -18,6 +18,7 @@ import {
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js';
 import { firstVisual, sceneLight } from '../../src/render/lighting';
 import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
+import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
 import type { Tiles } from './tiles';
 
@@ -53,7 +54,10 @@ export class View {
       antialias: true,
       powerPreference: 'high-performance',
     });
-    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    // `scale` in the address draws more pixels than the screen has (the app's render scale): the
+    // style pass multisamples below a ratio of 2 and draws plain from 2 up.
+    const scale = Number(new URLSearchParams(location.search).get('scale')) || 1;
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio) * scale);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = PCFShadowMap;
     this.scene.background = new Color(PLAIN_SKY);
@@ -90,6 +94,10 @@ export class View {
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener('change', () => (this.dirty = true));
     tiles.onChange = () => this.changed();
+    tiles.onDensity = () => {
+      this.styles.setDensity(tiles.density?.texture ?? null, tiles.density?.rect ?? [0, 0, 0, 0]);
+      this.dirty = true;
+    };
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
     this.renderer.setAnimationLoop(() => this.frame());
@@ -209,10 +217,13 @@ export class View {
         this.dirty = true;
       }
     }
+    this.tiles.tick();
     if (!this.dirty) return;
     this.dirty = false;
     this.frames++;
     const { renderer, tiles } = this;
+    // Road paint thins with the pixels it covers (markings.ts).
+    renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
     this.aimSun();
     const size = renderer.getSize(new Vector2());
     const cut = tiles.hasBefore ? Math.round(size.x * this.split) : 0;

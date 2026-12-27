@@ -243,6 +243,8 @@ export interface BaseLayers {
   land: RawFeature[];
   landUse: RawFeature[];
   water: RawFeature[];
+  /** Read for the near detail only (osm.ts). */
+  infrastructure: RawFeature[];
 }
 
 // Areas that say who manages the ground, not what covers it.

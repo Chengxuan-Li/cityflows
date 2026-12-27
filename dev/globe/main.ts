@@ -4,6 +4,7 @@
 import { Mesh, MeshBasicMaterial, SphereGeometry } from 'three';
 import { unitToLonLat } from './overture';
 import { roofChoices, worldSheet, type Region, type Sheet, type Sheets } from './sheets';
+import { detailLayers, type DetailLayer } from './detail';
 import { Tiles } from './tiles';
 import { View } from './view';
 import { Globe } from './globe';
@@ -21,6 +22,14 @@ const settings = {
   far: number('far', 2),
   useCache: params.get('cache') !== '0',
   workers: number('workers', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))),
+  // The near detail: on how many tiles, which layers, how fine a terrain grid.
+  detail: number('detail', 1),
+  layers: (params.get('layers')?.split(',') ?? [...detailLayers]).filter((name) =>
+    (detailLayers as readonly string[]).includes(name),
+  ) as DetailLayer[],
+  cells: number('cells', 160),
+  landCover: params.get('cover') === '1',
+  crowns: params.get('crowns') === 'kit' ? ('kit' as const) : ('model' as const),
 };
 
 let sheets: Sheets = { world: structuredClone(worldSheet) };
@@ -114,6 +123,52 @@ function edit<K extends keyof Sheet>(key: K, value: Sheet[K]) {
   else sheets = { ...sheets, world: { ...sheets.world, [key]: value } };
 }
 
+/** The near detail: what each layer cost in the tiles that have it, and a switch for each. */
+function detailHtml(report: ReturnType<Tiles['report']>) {
+  const choice = `<p class="row"><label>Near detail on <select data-do="detail">${[0, 1, 2, 4, 6, 9]
+    .map(
+      (count) =>
+        `<option value="${count}" ${settings.detail === count ? 'selected' : ''}>${count ? `the ${count} nearest tile${count > 1 ? 's' : ''}` : 'no tile'}</option>`,
+    )
+    .join('')}</select></label></p>`;
+  if (!settings.detail) return `<h2>Near detail</h2>${choice}`;
+  const done = report.tiles.flatMap((tile) =>
+    tile.detailState === 'done' && tile.detailStats ? [tile] : [],
+  );
+  const failed = report.tiles.filter((tile) => tile.detailState === 'failed');
+  const ms: Record<string, number> = {},
+    bytes: Record<string, number> = {},
+    triangles: Record<string, number> = {};
+  for (const tile of done) {
+    for (const [stage, took] of Object.entries(tile.detailStats!.stages)) {
+      const layer = stage.split(':')[0]!;
+      ms[layer] = (ms[layer] ?? 0) + took;
+    }
+    for (const [layer, size] of Object.entries(tile.detailStats!.sizes)) {
+      bytes[layer] = (bytes[layer] ?? 0) + size.bytes;
+      triangles[layer] = (triangles[layer] ?? 0) + size.triangles;
+    }
+  }
+  const n = Math.max(1, done.length);
+  const total = done.reduce((sum, tile) => sum + tile.detailStats!.totalMs, 0);
+  const slowest = Math.max(0, ...done.map((tile) => tile.detailDoneMs ?? 0));
+  return `<h2>Near detail</h2>${choice}
+    <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}. Times are a tile's average in a worker.</p>
+    <table>
+      <tr><td>Shared work (import, network, heights)</td><td>${fmt((ms.core ?? 0) / n)}</td><td></td></tr>
+      ${detailLayers
+        .filter((layer) => settings.layers.includes(layer))
+        .map(
+          (layer) =>
+            `<tr><td><label><input type="checkbox" data-layer="${layer}" ${tiles.shown.has(layer) ? 'checked' : ''}/> ${layer}</label></td><td>${fmt((ms[layer] ?? 0) / n)}</td><td>${((triangles[layer] ?? 0) / n / 1000).toFixed(0)} k tri, ${mb((bytes[layer] ?? 0) / n)}</td></tr>`,
+        )
+        .join('')}
+      <tr><td>All of it, a tile</td><td>${fmt(total / n)}</td><td></td></tr>
+      <tr><td>Slowest tile, asked to drawn</td><td>${fmt(slowest || undefined)}</td><td></td></tr>
+    </table>
+    ${failed.map((tile) => `<p class="muted">${esc(tile.tile)}: ${esc(tile.detailError ?? '')}</p>`).join('')}`;
+}
+
 function render() {
   const report = tiles.report();
   const stats = report.tiles.flatMap((tile) => (tile.stats ? [tile.stats] : []));
@@ -158,6 +213,7 @@ function render() {
     </table>`
         : ''
     }
+    ${mode === 'view' ? detailHtml(report) : ''}
     <h2>Rules</h2>
     <p class="row">
       <label><input type="radio" name="scope" value="world" ${editing === 'world' ? 'checked' : ''}/> World</label>
@@ -209,6 +265,10 @@ function render() {
 
 panel.addEventListener('change', (event) => {
   const target = event.target as HTMLInputElement | HTMLSelectElement;
+  if (target.dataset.layer) {
+    tiles.show(target.dataset.layer as DetailLayer, (target as HTMLInputElement).checked);
+    return view.redraw();
+  }
   if (target.name === 'scope') {
     editing = target.value as typeof editing;
     return render();
@@ -222,6 +282,10 @@ panel.addEventListener('change', (event) => {
   }
   if (target.dataset.rule) {
     edit(target.dataset.rule as 'height.default' | 'storey.height', Number(target.value));
+    return render();
+  }
+  if (target.dataset.do === 'detail') {
+    tiles.setDetail(Number(target.value));
     return render();
   }
   if (target.dataset.do === 'look') {
@@ -368,6 +432,9 @@ const api = {
     return unitToLonLat(ux, uy);
   },
   idle: () => tiles.pending().complete === 0,
+  /** Every tile drawn and every near detail in (or failed). */
+  settled: () => tiles.pending().complete === 0 && tiles.report().detailPending === 0,
+  settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;
 

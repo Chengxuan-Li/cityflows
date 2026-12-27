@@ -9,6 +9,7 @@ import { roofRegion } from '../../src/render3d/roof-finish';
 import { mapPalettes } from '../../src/render/style';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
 import { cacheClear, cacheGet, cacheKey, cachePut, cacheStats } from './cache';
+import { buildDetail, type DetailLayer, type DetailStats } from './detail';
 import {
   GROUND_CELLS,
   groundMesh,
@@ -46,6 +47,26 @@ export interface BuildJob {
   useCache: boolean;
   texturePx: number;
 }
+
+/** The near detail of a tile already drawn: streets, the graded ground, trees and the rest, by
+ * the app's own generators (detail.ts). */
+export interface DetailJob {
+  type: 'detail';
+  id: number;
+  tile: TileId;
+  sheets: Sheets;
+  layers: DetailLayer[];
+  cells: number;
+  landCover: boolean;
+  crowns: 'model' | 'kit';
+}
+
+export type DetailTimes = DetailStats & {
+  /** Waiting for the tiles and the heights, and decoding them. */
+  fetchMs: number;
+  decodeMs: number;
+  assembleMs: number;
+};
 
 export interface Packed {
   attributes: Record<string, { array: ArrayBufferView; itemSize: number; normalized: boolean }>;
@@ -143,7 +164,14 @@ const baseTiles = remembered<Base>(6);
 const loadBase = (tile: TileId) =>
   baseTiles(tileKey(tile), async () => {
     const data = await request('base', tile);
-    const empty: Base = { landCover: [], land: [], landUse: [], water: [], boxes: new Map() };
+    const empty: Base = {
+      landCover: [],
+      land: [],
+      landUse: [],
+      water: [],
+      infrastructure: [],
+      boxes: new Map(),
+    };
     if (!data) return empty;
     return timed(() => {
       const tiled = readTile(data);
@@ -152,9 +180,16 @@ const loadBase = (tile: TileId) =>
         land: decodeLayer(tiled, 'land', tile),
         landUse: decodeLayer(tiled, 'land_use', tile),
         water: decodeLayer(tiled, 'water', tile),
+        infrastructure: decodeLayer(tiled, 'infrastructure', tile),
         boxes: new Map(),
       };
-      for (const layer of [base.landCover, base.land, base.landUse, base.water])
+      for (const layer of [
+        base.landCover,
+        base.land,
+        base.landUse,
+        base.water,
+        base.infrastructure,
+      ])
         for (const feature of layer) base.boxes.set(feature, bboxOf(feature.geometry));
       return base;
     });
@@ -175,8 +210,27 @@ function baseFor(base: Base, tile: TileId): BaseLayers {
     land: base.land.filter(within),
     landUse: base.landUse.filter(within),
     water: base.water.filter(within),
+    infrastructure: base.infrastructure.filter(within),
   };
 }
+
+interface Streets {
+  segments: RawFeature[];
+  connectors: RawFeature[];
+}
+const streetTiles = remembered<Streets>(6);
+const loadStreets = (tile: TileId) =>
+  streetTiles(tileKey(tile), async () => {
+    const data = await request('transportation', tile);
+    if (!data) return { segments: [], connectors: [] };
+    return timed(() => {
+      const tiled = readTile(data);
+      return {
+        segments: decodeLayer(tiled, 'segment', tile),
+        connectors: decodeLayer(tiled, 'connector', tile),
+      };
+    });
+  });
 
 // Heights: Mapterhorn's z12 tiles, 512 pixels of 32 units, Terrarium-encoded.
 const RASTER = 512,
@@ -488,9 +542,66 @@ async function build(job: BuildJob) {
   }
 }
 
+async function detail(job: DetailJob) {
+  const start = performance.now();
+  const { tile } = job;
+  const frame = tileFrame(tile);
+  const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
+  const decodedBefore = decoded;
+  const [own, base, streets] = await Promise.all([
+    loadBuildings(tile),
+    loadBase(parent),
+    loadStreets(tile),
+    loadHeights(tile),
+  ]);
+  const neighbours = await Promise.all(
+    neighboursNeeded(tile, own).map(([dx, dy]) =>
+      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
+        buildings: [],
+        parts: [],
+      })),
+    ),
+  );
+  const decodeMs = decoded - decodedBefore;
+  const fetchMs = performance.now() - start - decodeMs;
+  const assembling = performance.now();
+  const assembled = assembleBuildings(frame, own, neighbours, job.sheets);
+  const assembleMs = performance.now() - assembling;
+  const layers = baseFor(base, tile);
+  const built = buildDetail(
+    frame,
+    {
+      segments: streets.segments,
+      connectors: streets.connectors,
+      land: layers.land,
+      landUse: layers.landUse,
+      water: layers.water,
+      infrastructure: layers.infrastructure,
+      landCover: layers.landCover,
+    },
+    assembled.features,
+    heightAt,
+    { layers: job.layers, cells: job.cells, landCover: job.landCover, crowns: job.crowns },
+  );
+  const stats: DetailTimes = { ...built.stats, fetchMs, decodeMs, assembleMs };
+  post(
+    {
+      type: 'detail',
+      id: job.id,
+      tile,
+      layer: built.layer,
+      offset: built.offset,
+      density: built.density,
+      stats,
+    },
+    [...built.transfer, ...(built.density ? [built.density.data.buffer as ArrayBuffer] : [])],
+  );
+}
+
 self.onmessage = async (event: MessageEvent) => {
   const message = event.data as
     | BuildJob
+    | DetailJob
     | { type: 'cache'; op: 'clear' | 'stats'; id: number }
     | { type: 'have'; id: number; data?: ArrayBuffer };
   if (message.type === 'have') {
@@ -500,6 +611,7 @@ self.onmessage = async (event: MessageEvent) => {
   }
   try {
     if (message.type === 'build') await build(message);
+    else if (message.type === 'detail') await detail(message);
     else if (message.op === 'clear') {
       await cacheClear();
       post({ type: 'cache', id: message.id, stats: await cacheStats() });

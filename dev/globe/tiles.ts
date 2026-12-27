@@ -5,14 +5,17 @@ import {
   BufferGeometry,
   Color,
   ConeGeometry,
+  DataTexture,
   DoubleSide,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
+  LinearFilter,
   LinearMipmapLinearFilter,
   Matrix4,
   Mesh,
   MeshLambertMaterial,
+  RedFormat,
   SRGBColorSpace,
   Texture,
   type Material,
@@ -35,7 +38,10 @@ import {
 import { regionTouches, sheetKey, type Sheets } from './sheets';
 import { cacheHas, cacheKey } from './cache';
 import { Fetcher } from './fetcher';
-import type { BuildJob, Packed, TileStats } from './worker';
+import { detailLayers, type Density, type DetailLayer } from './detail';
+import type { PackedLayer } from './pack';
+import { unpack, type Unpacked } from './unpack';
+import type { BuildJob, DetailJob, DetailTimes, Packed, TileStats } from './worker';
 
 const EARTH_M = 2 * Math.PI * 6378137;
 const GROUND_N = 65;
@@ -82,6 +88,29 @@ export interface Settings {
   far: number;
   useCache: boolean;
   workers: number;
+  /** How many of the tiles nearest the camera's target get the near detail (detail.ts): streets,
+   * the graded ground, trees and the rest. 0: none. */
+  detail: number;
+  /** The layers of it that are built. */
+  layers: DetailLayer[];
+  /** Cells of its terrain grid along a tile's side. */
+  cells: number;
+  /** Satellite land cover under it, where OSM maps nothing. */
+  landCover: boolean;
+  /** The model city's lobed crowns, or the plain kits'. */
+  crowns: 'model' | 'kit';
+}
+
+/** The near detail of a tile as it is drawn. */
+interface Detail {
+  group: Group;
+  unpacked: Unpacked;
+  stats: DetailTimes;
+  density?: Density;
+  /** Milliseconds on the main thread to make its objects. */
+  unpackMs: number;
+  /** From the moment it was asked for. */
+  doneMs: number;
 }
 
 interface Layer {
@@ -94,6 +123,13 @@ interface Layer {
   heights?: Float32Array;
   stats?: TileStats;
   sheets: string;
+  detail?: Detail;
+  /** The near detail: asked for, being built, or failed. */
+  detailState?: 'queued' | 'building' | 'failed';
+  /** What a failed build measured before it stopped. */
+  detailStats?: DetailTimes;
+  detailAsked?: number;
+  detailError?: string;
 }
 
 interface Slot {
@@ -152,6 +188,13 @@ export class Tiles {
   private readonly workers: Worker[] = [];
   private readonly busy = new Map<Worker, number>();
   private readonly jobs = new Map<number, Slot>();
+  private readonly detailJobs = new Map<number, { slot: Slot; layer: Layer }>();
+  /** The layers of the near detail that are shown. */
+  readonly shown = new Set<DetailLayer>(detailLayers);
+  /** The built density under the detail tiles, one grid for the style pass's lawns. */
+  density?: { texture: DataTexture; rect: [number, number, number, number] };
+  onDensity: () => void = () => {};
+  private densityDirty = false;
   private nextJob = 1;
   readonly fetcher: Fetcher;
   private readonly walls: Material;
@@ -162,6 +205,8 @@ export class Tiles {
   private oy = 0;
   private m0 = 1;
   private centre: TileId = { z: 14, x: 0, y: 0 };
+  /** Units of the camera's target. */
+  private target: [number, number] = [0, 0];
   /** False until a place is chosen: nothing is asked for before. */
   private entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
@@ -225,7 +270,11 @@ export class Tiles {
     for (const [key, slot] of this.slots) {
       const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
       if (distance > far + 1) this.drop(key);
+      // The near detail stays while the tile is near, and goes when it is not.
+      else if (distance > near && slot.layer?.detail) this.dropDetail(slot.layer);
     }
+    this.target = [ux, uy];
+    this.trimDetail();
     const apart = (key: string) => {
       const [, tx, ty] = key.split('/').map(Number);
       return Math.max(Math.abs(tx! - centre.x), Math.abs(ty! - centre.y));
@@ -298,14 +347,79 @@ export class Tiles {
     this.onChange();
   }
 
+  /** The tiles that get the near detail: the nearest to the camera's target. */
+  private detailWanted() {
+    const [ux, uy] = this.target;
+    const apart = (slot: Slot) => Math.hypot(slot.frame.cx - ux, slot.frame.cy - uy);
+    return [...this.slots.values()]
+      .filter((slot) => slot.detail === 'near')
+      .sort((a, b) => apart(a) - apart(b))
+      .slice(0, this.settings.detail);
+  }
+
+  /** Lets go of the near detail of tiles that fell behind: those wanted keep theirs, and two
+   * more, so that a camera that moves back and forth does not build a tile twice. */
+  private trimDetail() {
+    const [ux, uy] = this.target;
+    const apart = (slot: Slot) => Math.hypot(slot.frame.cx - ux, slot.frame.cy - uy);
+    const keep = this.settings.detail ? this.settings.detail + 2 : 0;
+    [...this.slots.values()]
+      .filter((slot) => slot.layer?.detail)
+      .sort((a, b) => apart(a) - apart(b))
+      .slice(keep)
+      .forEach((slot) => this.dropDetail(slot.layer!));
+  }
+
+  /** How many tiles get the near detail, from now on. */
+  setDetail(count: number) {
+    this.settings.detail = count;
+    for (const slot of this.slots.values())
+      if (slot.layer?.detailState === 'failed') slot.layer.detailState = undefined;
+    this.trimDetail();
+    if (count === 0)
+      for (const slot of this.slots.values()) if (slot.layer?.detail) this.dropDetail(slot.layer);
+    this.pump();
+    this.onChange();
+  }
+
   private pump() {
     const queued = [...this.slots.values()]
       .filter((slot) => slot.state === 'queued')
       .sort((a, b) => this.rank(a) - this.rank(b));
+    // The near detail waits for every tile's own view.
+    const details = queued.length
+      ? []
+      : this.detailWanted().filter(
+          (slot) =>
+            slot.state === 'complete' &&
+            slot.layer &&
+            !slot.layer.detail &&
+            (slot.layer.detailState ?? 'queued') === 'queued',
+        );
     for (const worker of this.workers) {
       if (this.busy.has(worker)) continue;
       const slot = queued.shift();
-      if (!slot) return;
+      if (!slot) {
+        const next = details.shift();
+        if (!next?.layer) return;
+        const id = this.nextJob++;
+        next.layer.detailState = 'building';
+        next.layer.detailAsked = performance.now();
+        this.detailJobs.set(id, { slot: next, layer: next.layer });
+        this.busy.set(worker, id);
+        const job: DetailJob = {
+          type: 'detail',
+          id,
+          tile: next.tile,
+          sheets: this.sheets,
+          layers: this.settings.layers,
+          cells: this.settings.cells,
+          landCover: this.settings.landCover,
+          crowns: this.settings.crowns,
+        };
+        worker.postMessage(job);
+        continue;
+      }
       const id = this.nextJob++;
       slot.state = 'building';
       slot.job = id;
@@ -336,8 +450,11 @@ export class Tiles {
   private received(
     worker: Worker,
     message: {
-      type: 'first' | 'complete' | 'error' | 'cache' | 'need';
+      type: 'first' | 'complete' | 'error' | 'cache' | 'need' | 'detail';
       id: number;
+      layer?: PackedLayer;
+      offset?: { x: number; y: number };
+      density?: Density;
       theme?: string;
       tile?: TileId;
       buildings?: Packed;
@@ -355,6 +472,31 @@ export class Tiles {
     },
   ) {
     if (message.type === 'cache') return;
+    // A worker's own requests ('need') count ids of their own: only a result ends a detail job.
+    const detailed =
+      message.type === 'detail' || message.type === 'error'
+        ? this.detailJobs.get(message.id)
+        : undefined;
+    if (detailed) {
+      this.detailJobs.delete(message.id);
+      if (this.busy.get(worker) === message.id) this.busy.delete(worker);
+      const { slot, layer } = detailed;
+      const current = this.slots.get(tileKey(slot.tile)) === slot && slot.layer === layer;
+      const stats = message.stats as unknown as DetailTimes | undefined;
+      if (message.type === 'detail' && current && message.layer && stats) {
+        this.attach(slot, layer, message.layer, message.offset!, stats, message.density);
+        layer.detailState = undefined;
+      } else if (current) {
+        layer.detailState = 'failed';
+        layer.detailError =
+          message.message ?? stats?.errors.join('; ') ?? 'no detail for this tile';
+        if (stats) layer.detailStats = stats;
+        console.error('detail', tileKey(slot.tile), layer.detailError);
+      }
+      this.pump();
+      this.onChange();
+      return;
+    }
     if (message.type === 'need') {
       // A worker asks for a tile of an archive: a copy, since other workers may ask for it too.
       void this.fetcher
@@ -471,6 +613,130 @@ export class Tiles {
     return layer;
   }
 
+  /** The near detail from a worker, drawn in place of the tile's painted ground, plain trees and
+   * first buildings where it brings its own. */
+  private attach(
+    slot: Slot,
+    layer: Layer,
+    packed: PackedLayer,
+    offset: { x: number; y: number },
+    stats: DetailTimes,
+    density: Density | undefined,
+  ) {
+    const start = performance.now();
+    const unpacked = unpack(packed);
+    const group = new Group();
+    group.position.set(offset.x, 0, offset.y);
+    for (const [name, part] of unpacked.layers) {
+      part.visible = this.shown.has(name as DetailLayer);
+      group.add(part);
+    }
+    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
+    layer.group.add(group);
+    layer.detail = {
+      group,
+      unpacked,
+      stats,
+      density,
+      unpackMs: performance.now() - start,
+      doneMs: performance.now() - (layer.detailAsked ?? start),
+    };
+    this.applyDetail(layer);
+    if (density) this.densityDirty = true;
+    void slot;
+  }
+
+  /** What the detail replaces is hidden while the layer that replaces it shows. */
+  private applyDetail(layer: Layer) {
+    const has = (name: DetailLayer) =>
+      Boolean(layer.detail?.unpacked.layers.has(name) && this.shown.has(name));
+    for (const [name, part] of layer.detail?.unpacked.layers ?? [])
+      part.visible = this.shown.has(name as DetailLayer);
+    if (layer.ground) layer.ground.visible = !has('ground');
+    if (layer.buildings) layer.buildings.visible = !has('buildings');
+    for (const mesh of layer.trees) mesh.visible = !has('trees');
+  }
+
+  /** Shows or hides a layer of the near detail in every tile. */
+  show(name: DetailLayer, on: boolean) {
+    if (on) this.shown.add(name);
+    else this.shown.delete(name);
+    for (const slot of this.slots.values())
+      for (const layer of [slot.layer, slot.before]) if (layer) this.applyDetail(layer);
+    this.onChange();
+  }
+
+  private dropDetail(layer: Layer) {
+    const detail = layer.detail;
+    layer.detailState = undefined;
+    if (!detail) return;
+    for (const object of detail.unpacked.elements.keys()) this.parts.delete(object);
+    detail.group.removeFromParent();
+    detail.unpacked.dispose();
+    layer.detail = undefined;
+    this.applyDetail(layer);
+    if (detail.density) this.densityDirty = true;
+  }
+
+  /** One density grid over the detail tiles, for the style pass (4 m cells, as the app's). */
+  private mergeDensity() {
+    this.densityDirty = false;
+    const tiles = [...this.slots.values()].flatMap((slot) =>
+      slot.layer?.detail?.density
+        ? [{ slot, layer: slot.layer, d: slot.layer.detail.density }]
+        : [],
+    );
+    this.density?.texture.dispose();
+    this.density = undefined;
+    if (tiles.length) {
+      const cellM = 4;
+      let minX = Infinity,
+        minZ = Infinity,
+        maxX = -Infinity,
+        maxZ = -Infinity;
+      const placed = tiles.map(({ layer, d }) => {
+        const k = layer.group.scale.x;
+        const x0 = layer.group.position.x + (layer.detail!.group.position.x + d.rect[0]) * k,
+          z0 = layer.group.position.z + (layer.detail!.group.position.z + d.rect[1]) * k;
+        const w = k / d.rect[2],
+          h = k / d.rect[3];
+        minX = Math.min(minX, x0);
+        minZ = Math.min(minZ, z0);
+        maxX = Math.max(maxX, x0 + w);
+        maxZ = Math.max(maxZ, z0 + h);
+        return { d, x0, z0, w, h };
+      });
+      const cols = Math.ceil((maxX - minX) / cellM),
+        rows = Math.ceil((maxZ - minZ) / cellM);
+      const data = new Uint8Array(cols * rows);
+      for (const { d, x0, z0, w, h } of placed) {
+        const c0 = Math.round((x0 - minX) / cellM),
+          r0 = Math.round((z0 - minZ) / cellM);
+        const cs = Math.round(w / cellM),
+          rs = Math.round(h / cellM);
+        for (let r = 0; r < rs; r++) {
+          const sr = Math.min(d.height - 1, Math.floor(((r + 0.5) / rs) * d.height));
+          for (let c = 0; c < cs; c++) {
+            const sc = Math.min(d.width - 1, Math.floor(((c + 0.5) / cs) * d.width));
+            const at = (r0 + r) * cols + c0 + c;
+            if (r0 + r < rows && c0 + c < cols)
+              data[at] = Math.max(data[at]!, d.data[sr * d.width + sc]!);
+          }
+        }
+      }
+      const texture = new DataTexture(data, cols, rows, RedFormat);
+      texture.magFilter = texture.minFilter = LinearFilter;
+      texture.needsUpdate = true;
+      this.density = { texture, rect: [minX, minZ, 1 / (cols * cellM), 1 / (rows * cellM)] };
+    }
+    this.onDensity();
+  }
+
+  /** Called once a frame: work that waits for several tiles to settle. */
+  tick() {
+    if (this.densityDirty) this.mergeDensity();
+  }
+
   private setTexture(layer: Layer, bitmap: ImageBitmap) {
     const material = layer.ground?.material as MeshLambertMaterial | undefined;
     if (!material) return bitmap.close();
@@ -536,6 +802,7 @@ export class Tiles {
   }
 
   private dispose(layer: Layer) {
+    this.dropDetail(layer);
     layer.group.removeFromParent();
     layer.buildings?.geometry.dispose();
     layer.ground?.geometry.dispose();
@@ -658,7 +925,13 @@ export class Tiles {
       touched: regionTouches(this.sheets.region, slot.tile),
       stats: slot.layer?.stats,
       error: slot.error,
+      detailState: slot.layer?.detail ? 'done' : slot.layer?.detailState,
+      detailStats: slot.layer?.detail?.stats ?? slot.layer?.detailStats,
+      detailUnpackMs: slot.layer?.detail?.unpackMs,
+      detailDoneMs: slot.layer?.detail?.doneMs,
+      detailError: slot.layer?.detailError,
     }));
+    const wanted = this.detailWanted();
     const done = (
       which: 'firstAt' | 'completeAt',
       filter: (t: (typeof tiles)[number]) => boolean,
@@ -680,6 +953,11 @@ export class Tiles {
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
       pending: this.pending(),
+      /** Tiles whose near detail is still to come. */
+      detailPending: wanted.filter(
+        (slot) => !slot.layer?.detail && slot.layer?.detailState !== 'failed',
+      ).length,
+      detailWanted: wanted.length,
       lastChange: this.lastChange,
     };
   }
