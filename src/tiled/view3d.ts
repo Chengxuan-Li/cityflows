@@ -62,6 +62,17 @@ import { decodeLayerTile, type LayerManifest } from './layers/format';
 import { createGround } from './layers/terrain/view';
 import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
 import { layerViews } from './layers/views';
+import { aircraftLabelAnchors } from './layers/aircraft/view';
+import { sceneLabels } from './layers/labels/view';
+import { trainLabelAnchors } from './layers/trains/view';
+import { Occupancy } from '../render/labels';
+import { Projector } from '../render3d/labels';
+import type { VehicleLabelKind } from '../render/vehicle-describe';
+import {
+  VehicleLabelLayout,
+  type PlacedVehicleLabel,
+  type VehicleAnchor,
+} from '../render/vehicle-labels';
 import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
 import {
@@ -529,6 +540,9 @@ export function createView3d(
   controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // A drag or turn in progress: the labels are not placed meanwhile (labels.ts `setInteracting`).
   let held = false;
+  /** TASK-594: the vehicle labels' layout, and whether something hides each labelled vehicle. */
+  const vehicleLayout = new VehicleLabelLayout();
+  const vehicleSight = new Map<string, { atMs: number; hidden: boolean }>();
   controls.addEventListener('start', () => (held = true));
   controls.addEventListener('end', () => (held = false));
   // The owner's own pan, turn or zoom ends the following.
@@ -2251,6 +2265,54 @@ export function createView3d(
     getView,
     /** The viewer's Look settings at a simulated time and place (look.ts `setVisual`). */
     setVisual: look.setVisual,
+    /** TASK-594: the vehicle labels of `kinds` for the frame just drawn (the trains and aircraft
+     * the layers posed), clear of the map's labels placed above them and of each other; none
+     * hidden by a building or deck (tested at most every 200 ms a vehicle). */
+    vehicleLabels(kinds: ReadonlySet<VehicleLabelKind>, now: number): PlacedVehicleLabel[] {
+      if (!kinds.size) {
+        vehicleLayout.clear();
+        return [];
+      }
+      const view = { camera, width: canvas.clientWidth, height: canvas.clientHeight };
+      const p = new Projector(view);
+      const labels = sceneLabels(scene);
+      const anchors: VehicleAnchor[] = [];
+      const add = (
+        key: string,
+        kind: VehicleLabelKind,
+        text: string,
+        x: number,
+        y: number,
+        z: number,
+      ) => {
+        if (!kinds.has(kind) || !p.project(x, z, y)) return;
+        const sx = p.sx,
+          sy = p.sy,
+          mpp = p.depth / p.focal;
+        let seen = vehicleSight.get(key);
+        if (!seen || now - seen.atMs > 200) {
+          seen = { atMs: now, hidden: !!labels?.hides(p, x, z, y) };
+          vehicleSight.set(key, seen);
+        }
+        if (!seen.hidden) anchors.push({ key, kind, text, x: sx, y: sy, mpp });
+      };
+      for (const a of trainLabelAnchors) add(a.key, a.kind, a.text, a.x, a.y, a.z);
+      for (const a of aircraftLabelAnchors) add(a.key, 'aircraft', a.text, a.x, a.y, a.z);
+      if (vehicleSight.size > 4 * anchors.length + 256)
+        for (const [key, seen] of vehicleSight)
+          if (now - seen.atMs > 2000) vehicleSight.delete(key);
+      return vehicleLayout.place(
+        anchors,
+        labels?.obstacles(view) ?? new Occupancy(),
+        view,
+        now,
+        held,
+      );
+    },
+    /** TASK-594: forgets the vehicle labels (the 2D map shown). */
+    clearVehicleLabels() {
+      vehicleLayout.clear();
+    },
     stats(): View3dStats {
       const kinds = { near: { shown: 0, kept: 0, gz: 0 }, far: { shown: 0, kept: 0, gz: 0 } };
       const byLayer: View3dStats['layers'] = {};

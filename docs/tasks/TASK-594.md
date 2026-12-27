@@ -59,6 +59,25 @@ can be turned on/off each type individually and has built in label overlap/colli
   default and kept for the session like the other label layers. No label layer has a URL
   parameter, so these have none either.
 
+## The tiled view (A2 port, `task/594-vehicle-labels-a2`)
+
+- **Trains** (`tiled/layers/trains/view.ts`): each posed train's middle car, where it is drawn
+  (not in a tunnel, at least 1.2 px long), carries the label.
+  - Its kind comes from its GTFS category: ICE, IC, EC, NJ, FLX, RE and RB are Train, S is
+    S-Bahn, U is Metro and Tram is Tram.
+  - Its text is the feed's line and destination ("S8 → Offenbach(Main)Ost", "U4 → Bockenheimer
+    Warte", "Tram 11 → Zuckschwerdtstraße"). A tram's bare line number gets "Tram", and the local
+    feed's town prefix ("F ", "OF ", "FF ") is dropped.
+- **Aircraft** (`tiled/layers/aircraft/view.ts`): each aircraft drawn as a model carries its
+  registration and phase. FRA's replay files carry no flight codes, origins or destinations, so the
+  label cannot name them.
+- **Layout** (`tiled/view3d.ts` `vehicleLabels`): the same layout as the app's, clear of the
+  tiled labels' icons and higher-ranked names (`sceneLabels(scene).obstacles`). Vehicles hidden
+  by the tiles' buildings and decks are dropped, and no new label shows while the camera is held.
+  The chips sit over the 3D canvas (`tiled/view.ts`, `tiled/app.tsx`); the tiled 2D map has none.
+- **Switches**: the tiled interface gets the Show page with the Vehicle labels group alone
+  (`top-bar.tsx`, `layers.tsx`).
+
 ## Not done
 
 - Buses: a bus's line is not in the snapshot (only `inspect` of one vehicle gives it), so naming

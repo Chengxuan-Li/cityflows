@@ -11,6 +11,7 @@ import { Aircraft3D } from '../../../render3d/aircraft';
 import { AircraftModels } from '../../../render3d/aircraft-models';
 import { GroundVehicles3D } from '../../../render3d/ground-vehicles';
 import type { AircraftPose } from '../../../render/types';
+import { describeAircraft } from '../../../render/vehicle-describe';
 import { aircraftTypes } from '../../../schema/aircraft';
 import { aircraftStates } from '../../../sim/aircraft';
 import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
@@ -110,6 +111,17 @@ function farMarkers() {
 
 const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
 
+/** TASK-594: the aircraft drawn as models this frame, for their labels: where each is drawn
+ * (world x, y up, z, over its fuselage) and its registration and phase. The replay's files carry
+ * no flight codes. */
+export const aircraftLabelAnchors: {
+  key: string;
+  text: string;
+  x: number;
+  y: number;
+  z: number;
+}[] = [];
+
 /** What the scripts read of the replay (`window.cityflowsTiled.airport()`). */
 export interface AirportStats {
   timeS: number | null;
@@ -158,6 +170,8 @@ function create(ctx: LayerViewContext) {
   };
   let casting = false;
   let lightOn = 0;
+  /** TASK-594: the aircraft given to `Aircraft3D` last, for their labels. */
+  let modelled: AircraftPose[] = [];
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };
   void ctx
@@ -211,6 +225,7 @@ function create(ctx: LayerViewContext) {
       stats.frameMs += (performance.now() - startMs - stats.frameMs) * 0.05;
     },
     dispose() {
+      aircraftLabelAnchors.length = 0;
       root.removeFromParent();
       markers.geometry.dispose();
       markers.material.dispose();
@@ -292,6 +307,18 @@ function create(ctx: LayerViewContext) {
     vehicles!.setPixelScale(scale);
     vehicles!.animate(t - updated.t, dtS, true);
     stats.levels = aircraft!.levels();
+    aircraftLabelAnchors.length = 0;
+    for (const pose of modelled) {
+      const at = aircraft!.positionOf(pose.id);
+      if (at)
+        aircraftLabelAnchors.push({
+          key: `aircraft:${pose.id}`,
+          text: describeAircraft(pose).text,
+          x: at.x,
+          y: at.y + elevationM + 6,
+          z: at.z,
+        });
+    }
   }
 
   /** The jet bridges' file, read once; drawn from the next frame. */
@@ -410,6 +437,7 @@ function create(ctx: LayerViewContext) {
     stats.models = drawn.length;
     stats.bridges = bridges && { ...bridges.counts(t), drawn: bridges.group.visible };
     aircraft!.update(drawn, t, speed);
+    modelled = drawn;
     vehicles!.update(10 >= VEHICLE_PX * scale * distance ? ground : [], poses, t, speed);
   }
 }

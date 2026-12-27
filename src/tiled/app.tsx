@@ -13,6 +13,7 @@ import { withShortcut } from '../ui/shortcuts';
 import { SidePanel } from '../ui/side-panel';
 import { useAppStore } from '../ui/store';
 import { TopBar } from '../ui/top-bar';
+import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
 import {
   createTiledView,
@@ -124,6 +125,7 @@ export function TiledMap({
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3dRef = useRef<HTMLCanvasElement>(null);
+  const vehicleLabelsRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<TiledView | null>(null);
   /** While the cars are not shown: why (outside their window, or a seek running). */
   const [carsOff, setCarsOff] = useState<string | null>(null);
@@ -139,6 +141,7 @@ export function TiledMap({
     const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode, {
       demo: false,
       dayS,
+      vehicleLabels: vehicleLabelsRef.current!,
     });
     setView(view);
     let live = true;
@@ -162,9 +165,12 @@ export function TiledMap({
     // TASK-583: the light follows the day clock until the viewer picks a time of day.
     view.setVisual(pageLight(useVisual.getState().visual));
     const unVisual = useVisual.subscribe((state) => view.setVisual(pageLight(state.visual)));
-    // Fit region (the F key, the corner's button): the store counts the requests.
+    // Fit region (the F key, the corner's button): the store counts the requests. TASK-594: the
+    // vehicle labels' switches (Show).
+    view.setVehicleLabels(shownVehicleLabels(getState().layers));
     const unFit = subscribe((state, before) => {
       if (state.fitRequest !== before.fitRequest) view.fit();
+      if (state.layers !== before.layers) view.setVehicleLabels(shownVehicleLabels(state.layers));
     });
     const timer = setInterval(() => {
       const s = view.stats();
@@ -215,6 +221,7 @@ export function TiledMap({
         tabIndex={mode === '3d' ? 0 : -1}
         style={{ position: 'absolute', inset: 0 }}
       />
+      <div ref={vehicleLabelsRef} className="map-vehicle-labels" hidden={mode !== '3d'} />
       {status.loading && !status.error && (
         <p className="building-3d" role="status">
           Loading the region…

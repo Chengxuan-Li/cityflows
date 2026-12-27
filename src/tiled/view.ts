@@ -1,4 +1,6 @@
 import { lonLatToLocal, type LonLat } from '../geo/projection';
+import type { VehicleLabelKind } from '../render/vehicle-describe';
+import { VehicleLabelChips } from '../ui/vehicle-labels';
 import type { Vec2 } from '../geo/vec2';
 import { cellMapColours, colourCells, punctualityColours } from '../render/debug-geometry';
 import {
@@ -129,8 +131,11 @@ export function createTiledView(
   base: string,
   atS: number,
   initialMode: ViewMode,
-  options: { demo: boolean; dayS?: number } = { demo: true },
+  options: { demo: boolean; dayS?: number; vehicleLabels?: HTMLElement } = { demo: true },
 ) {
+  // TASK-594: the vehicle labels' chips over the 3D view, of the kinds the viewer shows.
+  const vehicleChips = options.vehicleLabels && new VehicleLabelChips(options.vehicleLabels);
+  let vehicleKinds: ReadonlySet<VehicleLabelKind> = new Set();
   const ctx = canvas.getContext('2d')!;
   const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   const post = (message: ToWorker) => worker.postMessage(message);
@@ -836,7 +841,12 @@ export function createTiledView(
         demo,
         hulls,
       });
+      vehicleChips?.update(view3d!.vehicleLabels(vehicleKinds, now));
       return;
+    }
+    if (vehicleChips) {
+      vehicleChips.clear();
+      view3d?.clearVehicleLabels();
     }
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = BACKGROUND;
@@ -977,6 +987,10 @@ export function createTiledView(
       return day.timeS;
     },
     setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
+    /** TASK-594: the kinds of vehicle labelled in the 3D view. */
+    setVehicleLabels(kinds: ReadonlySet<VehicleLabelKind>) {
+      vehicleKinds = kinds;
+    },
     /** The viewer's Look settings for the 3D view (look.ts `setVisual`), at the traffic's time. */
     setVisual(next: VisualSettings) {
       visual = next;

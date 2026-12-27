@@ -25,6 +25,8 @@ import {
   type FormationOf,
 } from '../../../render3d/train-kit';
 import { builtVariant, type TrainVariantId } from '../../../render3d/train-variants';
+import { describedText, type VehicleLabelKind } from '../../../render/vehicle-describe';
+import type { TrainCategory } from '../../../importers/gtfs/gtfs';
 import { gunzip } from '../../format';
 import type { LayerFrame, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { setBoardSource } from './boards';
@@ -101,6 +103,33 @@ export const trainsStats: TrainsStats = {
   frameMs: 0,
   heads: [],
 };
+
+/** TASK-594: each train's label kind by its category. */
+const labelKind: Record<TrainCategory, VehicleLabelKind> = {
+  ICE: 'train',
+  IC: 'train',
+  EC: 'train',
+  NJ: 'train',
+  FLX: 'train',
+  RE: 'train',
+  RB: 'train',
+  S: 'sbahn',
+  U: 'metro',
+  Tram: 'tram',
+};
+/** TASK-594: a stop as a label names it: without the local feed's town prefix ("F Hausen"). */
+const labelPlace = (name: string) => name.replace(/^(?:F|FF|OF) (?=\S)/, '');
+
+/** TASK-594: the trains posed this frame for their labels: the middle car drawn, over its roof
+ * (world x, y up, z), with the train's line and destination. */
+export const trainLabelAnchors: {
+  key: string;
+  kind: VehicleLabelKind;
+  text: string;
+  x: number;
+  y: number;
+  z: number;
+}[] = [];
 
 declare global {
   interface Window {
@@ -235,6 +264,22 @@ function create(ctx: LayerViewContext): LayerView {
   const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   /** Per train (trip) and car, whether it was drawn near (for the level's hysteresis). */
   const wasNear = new Map<number, number>();
+  /** TASK-594: each trip's label text. */
+  const labelText = new Map<number, string>();
+  const textOf = (trip: number, category: TrainCategory) => {
+    let text = labelText.get(trip);
+    if (text === undefined) {
+      const ix = model!.index;
+      const kind = labelKind[category];
+      const line = ix.meta.lines[ix.tripLine[trip]!]?.trim() || null;
+      const dest = ix.meta.places[ix.tripDest[trip]!]?.trim();
+      // A tram's line is its number alone in the feeds.
+      const named = kind === 'tram' && line && /^\d/.test(line) ? `Tram ${line}` : line;
+      text = describedText(kind, named, dest ? labelPlace(dest) : null);
+      labelText.set(trip, text);
+    }
+    return text;
+  };
 
   function frame(frame: LayerFrame) {
     const t0 = performance.now();
@@ -258,6 +303,7 @@ function create(ctx: LayerViewContext): LayerView {
     light();
     const time = frame.dayTimeS;
     for (const m of variants.values()) m.body.count = m.gear.count = m.far.count = 0;
+    trainLabelAnchors.length = 0;
     if (!model || time === null || time === undefined) return;
     if (frame.nowMs - wantedAt >= WANT_MS) {
       wantedAt = frame.nowMs;
@@ -348,6 +394,15 @@ function create(ctx: LayerViewContext): LayerView {
             middle.z + shift * e[2]!,
           );
         }
+        if (j === n >> 1)
+          trainLabelAnchors.push({
+            key: `train:${train.trip}`,
+            kind: labelKind[train.category],
+            text: textOf(train.trip, train.category),
+            x: middle.x,
+            y: middle.y + 4,
+            z: middle.z,
+          });
         let mesh = isNear ? meshes.body : meshes.far;
         if (mesh.count >= meshes.capacity) {
           grow(meshes, meshes.capacity * 2);
@@ -399,6 +454,7 @@ function create(ctx: LayerViewContext): LayerView {
     frame,
     dispose() {
       disposed = true;
+      trainLabelAnchors.length = 0;
       setBoardSource(null);
       for (const m of variants.values()) {
         for (const mesh of [m.body, m.gear, m.far]) {
