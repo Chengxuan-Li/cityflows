@@ -170,18 +170,21 @@ function chooser(places: readonly DemandPlace[], kinds: readonly PlaceKind[], sc
   };
 }
 
-/** An hour by `weights` from `earliestS` on (the share of an hour after it counted), then a time
- * in it; null when no weight is left before `latestS`. */
+/** A bin of the day by `weights` (24 hours, or TASK-590 any number of equal bins: 96 quarter
+ * hours) from `earliestS` on (the share of a bin after it counted), then a time in it; null when no
+ * weight is left before `latestS`. */
 function drawTime(weights: readonly number[], earliestS: number, latestS: number, random: Random) {
+  const n = weights.length;
+  const B = DAY_S / n;
   const w = (h: number) =>
-    (weights[h]! * Math.max(0, Math.min((h + 1) * H, latestS) - Math.max(h * H, earliestS))) / H;
+    (weights[h]! * Math.max(0, Math.min((h + 1) * B, latestS) - Math.max(h * B, earliestS))) / B;
   let total = 0;
-  for (let h = 0; h < 24; h++) total += w(h);
+  for (let h = 0; h < n; h++) total += w(h);
   if (!(total > 0)) return null;
   let u = random.uniform(0, total);
   let h = 0;
-  while (h < 23 && (u -= w(h)) >= 0) h++;
-  return random.uniform(Math.max(h * H, earliestS), Math.min((h + 1) * H, latestS));
+  while (h < n - 1 && (u -= w(h)) >= 0) h++;
+  return random.uniform(Math.max(h * B, earliestS), Math.min((h + 1) * B, latestS));
 }
 
 const drawKey = <K extends string>(shares: Readonly<Record<K, number>>, random: Random): K => {

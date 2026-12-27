@@ -190,7 +190,9 @@ export function encodeDaySlice(k: number, startS: number, entries: readonly Slic
 }
 
 /** A slice as the replay reads it: each trip's sub-route with its roads' start in covered time
- * (`cum`, from the network's free-flow times), its keyframes in seconds from the slice's start. */
+ * (`cum`, from the network's free-flow times), its keyframes in seconds from the slice's start.
+ * TASK-590: the times in single precision (a slice's are under a few hours, kept to tenths: off by
+ * under a millisecond), half the memory of a slice of the peak at a 15 % share. */
 export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
   if (file.kind !== DAY_SLICE_KIND) throw new Error(`Not a day's slice: ${file.kind}`);
   const meta = file.meta as { slice: number; startS: number; count: number };
@@ -207,7 +209,7 @@ export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
   const n = meta.count;
   const ff = network.roadFreeFlowS;
   const id = new Int32Array(n);
-  const lagS = new Float64Array(n);
+  const lagS = new Float32Array(n);
   const roadOffsets = new Uint32Array(n + 1);
   const keyOffsets = new Uint32Array(n + 1);
   for (let i = 0; i < n; i++) {
@@ -218,7 +220,7 @@ export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
   }
   const roads = new Int32Array(roadOffsets[n]!);
   /** Each road's start in covered time from its sub-route's start; one more a trip (its end). */
-  const cum = new Float64Array(roadOffsets[n]! + n);
+  const cum = new Float32Array(roadOffsets[n]! + n);
   const rr = varintReader(a.roads);
   let lastRoad = 0;
   for (let i = 0; i < n; i++) {
@@ -231,8 +233,8 @@ export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
     }
     cum[roadOffsets[i + 1]! + i] = sum;
   }
-  const t = new Float64Array(keyOffsets[n]!);
-  const c = new Float64Array(keyOffsets[n]!);
+  const t = new Float32Array(keyOffsets[n]!);
+  const c = new Float32Array(keyOffsets[n]!);
   const tr = varintReader(a.times);
   const cr = varintReader(a.covered);
   for (let i = 0; i < n; i++) {
