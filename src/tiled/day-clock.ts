@@ -13,6 +13,8 @@
  *   run has ended), the clock holds while the car run is moved there (`seek`), then follows it.
  *   Within `sameS` of the car run's time it takes that time instead.
  * - Before the traffic is in (no window or no snapshot yet) it holds; without traffic it runs.
+ * - TASK-587: a window of the whole day (a day's replay, day.ts) is the car run's at every time:
+ *   the clock follows it across midnight, where both wrap.
  */
 
 export const DAY_S = 86_400;
@@ -35,8 +37,15 @@ export interface CarClock {
   seek: number;
 }
 
+/** TASK-587: the window is the whole day (the car run wraps at midnight with the clock). */
+export const wholeDay = (w: CarWindow | null) => !!w && w.endS - w.startS >= DAY_S;
+
 export const inWindow = (w: CarWindow | null, timeS: number) =>
-  !!w && timeS >= w.startS && timeS < w.endS;
+  wholeDay(w) || (!!w && timeS >= w.startS && timeS < w.endS);
+
+/** How far `a` is from `b` on the clock: the shorter way round in a whole day's window. */
+const apart = (w: CarWindow | null, a: number, b: number) =>
+  wholeDay(w) ? Math.min(wrapDay(a - b), wrapDay(b - a)) : Math.abs(a - b);
 
 /** How far past the latest snapshot the clock runs while the cars play, wall ms. */
 const LEAD_MS = 150;
@@ -68,7 +77,7 @@ export function createDayClock(startS: number, nowMs: number) {
     const runS = playing ? (speed * Math.max(0, nowMs - atMs)) / 1000 : 0;
     atMs = nowMs;
     if (runS <= 0) return;
-    const toStart = window ? wrapDay(window.startS - timeS) : Infinity;
+    const toStart = window && !wholeDay(window) ? wrapDay(window.startS - timeS) : Infinity;
     timeS = toStart > 0 && toStart <= runS ? window!.startS : wrapDay(timeS + runS);
   }
 
@@ -120,11 +129,13 @@ export function createDayClock(startS: number, nowMs: number) {
       }
       if (mode === 'car') {
         let t = car!.timeS;
+        const whole = wholeDay(window);
         if (car!.playing) {
           t += (car!.speed * Math.min(Math.max(0, car!.ageMs), LEAD_MS)) / 1000;
-          if (t < timeS && timeS - t < car!.speed * 0.3) t = timeS;
+          const behind = whole ? wrapDay(timeS - t) : timeS - t;
+          if (behind > 0 && behind < car!.speed * 0.3) t = timeS;
         }
-        timeS = Math.min(t, window!.endS);
+        timeS = whole ? wrapDay(t) : Math.min(t, window!.endS);
         atMs = nowMs;
         if (inWindow(window, timeS)) return { timeS, cars: true, carPlaying: playing, seek: null };
         // The run's end: on alone from here.
@@ -133,7 +144,7 @@ export function createDayClock(startS: number, nowMs: number) {
       }
       advance(nowMs, window);
       if (!inWindow(window, timeS)) return { timeS, cars: false, carPlaying: false, seek: null };
-      if (Math.abs(car!.timeS - timeS) <= sameS(speed)) {
+      if (apart(window, car!.timeS, timeS) <= sameS(speed)) {
         mode = 'car';
         timeS = car!.timeS;
         return { timeS, cars: true, carPlaying: playing, seek: null };

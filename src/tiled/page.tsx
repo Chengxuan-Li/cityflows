@@ -208,7 +208,12 @@ export function TiledPage({
         </div>
         {s?.error && <div style={{ color: '#c41e3a' }}>{s.error}</div>}
         {s?.traffic === false && <div>No traffic</div>}
-        {s?.seeking && <div>Running the car traffic to {clock(s.dayTimeS).slice(0, 5)}</div>}
+        {s?.seeking && (
+          <div>
+            {s.day ? 'Loading the car traffic at' : 'Running the car traffic to'}{' '}
+            {clock(s.dayTimeS).slice(0, 5)}
+          </div>
+        )}
         {s && !s.cars && !s.seeking && s.startS !== null && s.endS !== null && (
           <div>
             Car traffic runs {clock(s.startS).slice(0, 5)}-{clock(s.endS).slice(0, 5)} only

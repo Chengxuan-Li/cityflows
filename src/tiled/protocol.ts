@@ -15,7 +15,10 @@ export type ToWorker =
   /** TASK-577: the run at `timeS` (within the core's window), as the day clock asks: on from where
    * it is when that is later, else a new run warmed up to it. `id` comes back in the snapshots. */
   | { type: 'seek'; timeS: number; id: number }
-  | { type: 'hash'; id: number };
+  | { type: 'hash'; id: number }
+  /** TASK-587: a day's slice file (`day/<k>.bin.gz`, gzipped) the worker asked for, read by the
+   * page from its source. */
+  | { type: 'slice'; slice: number; file: ArrayBuffer };
 
 export interface CoreLayoutMessage {
   type: 'core';
@@ -32,6 +35,8 @@ export interface CoreLayoutMessage {
   neighbours: Int32Array;
   hullOffsets: Uint32Array;
   hullXy: Float32Array;
+  /** TASK-587: a day's traffic (day.ts): its slices (`startS` 0, `endS` 24 h), else null. */
+  day: { sliceS: number; slices: number } | null;
 }
 
 export interface SnapshotMessage {
@@ -46,6 +51,8 @@ export interface SnapshotMessage {
   records: CoreRecords;
   /** TASK-577: the last seek made (its `id`; 0 before any). */
   seek: number;
+  /** TASK-587: a day's slices decoded in the worker and their size (MB of arrays), else null. */
+  slices: { loaded: number[]; decodedMB: number } | null;
 }
 
 export type ToPage =
@@ -53,4 +60,6 @@ export type ToPage =
   | SnapshotMessage
   | { type: 'ready'; warmUpMs: number; timeS: number }
   | { type: 'hash'; id: number; hash: number; timeS: number }
+  /** TASK-587: the day's slices the worker needs, the most wanted first. */
+  | { type: 'want'; slices: number[] }
   | { type: 'error'; message: string };

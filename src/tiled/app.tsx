@@ -35,8 +35,9 @@ import '../ui/app.css';
  * (page.tsx) instead, with its counters and the demo camera.
  *
  * TASK-577: the run controls drive the day clock (day-clock.ts), which the top bar's clock shows;
- * the car traffic runs a window of it (the morning peak). `&day=HH:MM` starts the day there, and
- * the Time of day slider in the map's corner moves it.
+ * the car traffic runs a window of it (the morning peak), or the whole day (TASK-587, a day's
+ * traffic). `&day=HH:MM` starts the day there, and the Time of day slider in the map's corner
+ * moves it.
  */
 
 type State = ReturnType<typeof useAppStore.getState>;
@@ -168,11 +169,14 @@ export function TiledMap({
     const timer = setInterval(() => {
       const s = view.stats();
       setState({ run: runOf(s), gpu: s.view3d?.gpu ?? null });
+      // TASK-587: a day's traffic shows at every time; a seek there reads the time's slice.
       const off =
         s.cars || s.startS === null || s.endS === null
           ? null
           : s.seeking
-            ? `Running the car traffic to ${hhmm(s.dayTimeS)}…`
+            ? s.day
+              ? `Loading the car traffic at ${hhmm(s.dayTimeS)}…`
+              : `Running the car traffic to ${hhmm(s.dayTimeS)}…`
             : `Car traffic runs ${hhmm(s.startS)}–${hhmm(s.endS)} only`;
       setCarsOff((was) => (was === off ? was : off));
       // A release without traffic (its geometry alone) has no clock to wait for.

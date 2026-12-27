@@ -112,6 +112,15 @@ export interface TiledStats {
   error: string | null;
   /** Whether the tiles carry traffic (null until known). */
   traffic: boolean | null;
+  /** TASK-587: a day's traffic (day.ts): its slice length, the slices decoded in the worker and
+   * their size, and the slice files read and their bytes; null for a run of a window. */
+  day: {
+    sliceS: number;
+    loaded: number[];
+    decodedMB: number;
+    fetched: number;
+    bytes: number;
+  } | null;
 }
 
 export function createTiledView(
@@ -143,6 +152,9 @@ export function createTiledView(
   let puppetCount = 0;
   let dotsDrawn = 0;
   const hashes = new Map<number, (hash: number) => void>();
+  /** TASK-587: the day's slice files being read, and those read and their bytes. */
+  const slicesReading = new Set<number>();
+  const sliceFiles = { fetched: 0, bytes: 0 };
   let nextHash = 1;
   const pauseWaits: { timeS: number; resolve: () => void }[] = [];
   let mode: ViewMode = '2d';
@@ -368,6 +380,25 @@ export function createTiledView(
       case 'hash':
         hashes.get(message.id)?.(message.hash);
         hashes.delete(message.id);
+        break;
+      case 'want':
+        // TASK-587: the day's slices, read from the source and handed over as the core was.
+        for (const k of message.slices) {
+          if (slicesReading.has(k)) continue;
+          slicesReading.add(k);
+          void fetchBytes(`day/${k}.bin.gz`)
+            .then(
+              (gz) => {
+                sliceFiles.fetched++;
+                sliceFiles.bytes += gz.byteLength;
+                const whole = gz.byteOffset === 0 && gz.byteLength === gz.buffer.byteLength;
+                const file = (whole ? gz.buffer : gz.slice().buffer) as ArrayBuffer;
+                worker.postMessage({ type: 'slice', slice: k, file } satisfies ToWorker, [file]);
+              },
+              (e: unknown) => (error = `day/${k}.bin.gz: ${String(e)}`),
+            )
+            .finally(() => slicesReading.delete(k));
+        }
         break;
       case 'error':
         error = message.message;
@@ -907,6 +938,14 @@ export function createTiledView(
         view3d: v3,
         error: error ?? view3d?.error() ?? null,
         traffic,
+        day: layout?.day
+          ? {
+              sliceS: layout.day.sliceS,
+              loaded: snapshot?.slices?.loaded ?? [],
+              decodedMB: snapshot?.slices?.decodedMB ?? 0,
+              ...sliceFiles,
+            }
+          : null,
       };
     },
     requestOrder: () => ({ map: mapLoader.requestOrder(), cells: cellLoader.requestOrder() }),

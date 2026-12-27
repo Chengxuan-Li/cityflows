@@ -749,7 +749,9 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     path === 'manifest.json' ||
     path === 'core.bin.gz' ||
     path.startsWith('map/') ||
-    path.startsWith('cells/');
+    path.startsWith('cells/') ||
+    // TASK-587: a day's slices.
+    path.startsWith('day/');
 
   return {
     async json<T>(path: string) {
