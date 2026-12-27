@@ -49,6 +49,17 @@ import { mapPalettes, markingThemes, style, type MapPalette } from '../render/st
 import { FrameDemand, renderContinuously } from '../render/frame-demand';
 import { boundsOf, frameView, type Bounds } from '../render/camera';
 import {
+  carried,
+  chaseAzimuth,
+  FollowLabels,
+  followPanPx,
+  followSnapM,
+  glideLeft,
+  sameFollow,
+  type FollowPose,
+  type FollowTarget,
+} from '../render/follow';
+import {
   defaultLayers,
   type CityGeometry,
   type Pick,
@@ -130,7 +141,7 @@ import { LevelCrossings3D } from './level-crossings';
 import { noLevelCrossings } from '../render/level-crossings';
 import { displaySource, noFurniture, placeStationFurniture } from '../render/station-furniture';
 import { noTramStops, placeTramStops } from '../render/tram-stops';
-import { trainTimetable } from '../network/trains';
+import { trainTimetable, type TrainPose } from '../network/trains';
 import { plannedTrains, railTimetable } from '../network/trams';
 import { paintedCity } from '../render/road-paint';
 import { Labels3D, loadLabelAtlas } from './labels';
@@ -309,8 +320,24 @@ export class Scene3D {
   private apron: Apron3D | undefined;
   /** Wind turbines (turbines.ts), shown with the surroundings. */
   private turbines: Turbines3D | undefined;
-  private followed: number | null = null;
-  private followFrom: Vector3 | null = null;
+  /** TASK-593: the vehicle the camera follows: the lag of the glide onto it (null before its
+   * first frame), whether in the chase view, the labels' pacing and its pose in the last frame. */
+  private followed: {
+    target: FollowTarget;
+    chase: boolean;
+    lag: Vector3 | null;
+    labels: FollowLabels;
+    pose: FollowPose | null;
+    lastMs: number;
+    panPx: number;
+  } | null = null;
+  /** The user's pan (or a callout's flight) took the camera from the followed vehicle. */
+  private followLeft = false;
+  /** The labels are held for the follow (`FollowLabels.hold`), and placed at the next frame. */
+  private followHold = false;
+  private followPlace = false;
+  /** The user holds the camera (the controls' start to end). */
+  private userHolds = false;
   private aircraftFrameMs = performance.now();
   private stations: Stations3D | undefined;
   private tramStops: TramStops3D | undefined;
@@ -322,6 +349,11 @@ export class Scene3D {
   /** TASK-454: as `Scene.setStatefulTrains`. */
   statefulTrains = false;
   private selectedTrain: string | null = null;
+  /** The trains as last posed (TASK-593: a followed train in a tunnel is not drawn). */
+  private trainPoses: TrainPose[] = [];
+  /** The moment those poses are of (a snapshot's, or the shown one), and the shown moment. */
+  private trainPosesS = 0;
+  private trainShownS = 0;
   private railSelection: string | undefined;
   private source: CityGeometry | undefined;
   private geometry: ReturnType<typeof buildGeometry> | undefined;
@@ -558,9 +590,13 @@ export class Scene3D {
     this.controls.addEventListener('start', () => {
       this.flight = undefined;
       // No label placement while the camera is held (labels.ts `setInteracting`).
+      this.userHolds = true;
       this.labels.setInteracting(true);
     });
-    this.controls.addEventListener('end', () => this.labels.setInteracting(false));
+    this.controls.addEventListener('end', () => {
+      this.userHolds = false;
+      this.labels.setInteracting(this.followHold);
+    });
     this.controls.minPolarAngle = (5 * Math.PI) / 180;
     this.controls.maxPolarAngle = maxPolarAngle;
     this.controls.minDistance = 10;
@@ -2356,6 +2392,7 @@ export class Scene3D {
   }
   /** Eases the camera over to `centre`, near enough to see the place, keeping pitch and bearing. */
   flyTo(centre: Vec2) {
+    if (this.followed) this.followLeft = true;
     const from = this.getView();
     this.flight = {
       from,
@@ -2760,14 +2797,137 @@ export class Scene3D {
     );
   }
 
-  /** TASK-301: keeps the camera on an aircraft (null: stops). Orbiting and zooming still work;
-   * a pan offsets the view from it. */
-  follow(id: number | null) {
-    if (id === this.followed) return;
-    this.followed = id;
-    this.followFrom = null;
-    this.canvas.dataset.follow = id === null ? '' : String(id);
+  /** TASK-593 (TASK-301): keeps the camera on a vehicle (null: stops), `chase`: behind it. Called
+   * each frame; a new vehicle is glided onto from where the view is. Orbiting and zooming turn and
+   * close on it (zoom to the cursor is off meanwhile); a pan ends it (`takeFollowLeft`). */
+  follow(target: FollowTarget | null, chase = false) {
+    if (target && this.followed && sameFollow(target, this.followed.target)) {
+      if (chase !== this.followed.chase) this.invalidate();
+      this.followed.chase = chase;
+      return;
+    }
+    if (!target && !this.followed) return;
+    this.followed = target && {
+      target,
+      chase,
+      lag: null,
+      labels: new FollowLabels(),
+      pose: null,
+      lastMs: NaN,
+      panPx: 0,
+    };
+    this.followLeft = false;
+    this.followHold = this.followPlace = false;
+    this.labels.setInteracting(this.userHolds);
+    this.controls.zoomToCursor = !target;
+    this.canvas.dataset.follow = target ? String(target.id) : '';
     this.invalidate();
+  }
+
+  /** The followed vehicle as the last frame drew it; null while it is not drawn. */
+  get followPose() {
+    return this.followed?.pose ?? null;
+  }
+
+  /** Whether the user took the camera from the followed vehicle since the last call. */
+  takeFollowLeft() {
+    const left = this.followLeft;
+    this.followLeft = false;
+    return left;
+  }
+
+  /** Where the frame draws `target` (after its vehicles are posed), or null. A car the frame did
+   * not pose is at its snapshot place on the ground; a train in a tunnel (not drawn) at its
+   * centre on the ground. */
+  private followPoseOf(target: FollowTarget): FollowPose | null {
+    const ground = (x: number, y: number) => this.geometry?.heights.terrain.groundAt(x, y) ?? 0;
+    if (target.kind === 'aircraft') return this.aircraft?.poseOf(target.id) ?? null;
+    if (target.kind === 'train') {
+      const pose = this.trainPoses.find((p) => p.id === target.id);
+      const drawn =
+        this.trains?.poseOf(target.id) ??
+        (pose && {
+          ...pose.centre,
+          heightM: ground(pose.centre.x, pose.centre.y),
+          heading: pose.cars[0]?.heading ?? 0,
+          speedMps: pose.speedMps,
+        });
+      return drawn ? carried(drawn, this.trainShownS - this.trainPosesS) : null;
+    }
+    const snapshot = this.vehicles.poses.snapshot;
+    const i = snapshot ? snapshot.id.subarray(0, snapshot.count).indexOf(target.id) : -1;
+    if (i < 0) return null;
+    const instance = this.vehicles.instanceOf(target.id);
+    if (instance < 0) {
+      const x = snapshot!.x[i]!,
+        y = snapshot!.y[i]!;
+      return {
+        x,
+        y,
+        heightM: ground(x, y),
+        heading: snapshot!.heading[i]!,
+        speedMps: snapshot!.speed[i]!,
+      };
+    }
+    this.vehicles.mesh.getMatrixAt(instance, this.followMatrix);
+    const e = this.followMatrix.elements;
+    return {
+      x: e[12]!,
+      y: e[14]!,
+      heightM: e[13]!,
+      heading: Math.atan2(e[2]!, e[0]!),
+      speedMps: snapshot!.speed[i]!,
+    };
+  }
+  private readonly followMatrix = new Matrix4();
+
+  /** Moves the camera with the followed vehicle, at its place in this frame: the glide's lag
+   * shrinks, the user's distance, pitch and bearing are kept (in the chase view the bearing turns
+   * behind the vehicle while the user does not hold the camera), and the labels are paced. */
+  private applyFollow(now: number) {
+    const f = this.followed!;
+    const dtS = Number.isFinite(f.lastMs) ? Math.min(0.1, (now - f.lastMs) / 1000) : 0;
+    f.lastMs = now;
+    const pose = (f.pose = this.followPoseOf(f.target));
+    if (!pose) return;
+    const target = this.controls.target;
+    const at = new Vector3(pose.x, pose.heightM, pose.y);
+    if (!f.lag) f.lag = target.clone().sub(at);
+    else {
+      f.lag.multiplyScalar(glideLeft(dtS));
+      if (f.lag.length() < followSnapM) f.lag.set(0, 0, 0);
+    }
+    const next = at.add(f.lag);
+    const offset = this.camera.position.clone().sub(target);
+    let turned = false;
+    if (f.chase && !this.userHolds) {
+      const across = Math.hypot(offset.x, offset.z),
+        azimuth = Math.atan2(offset.z, offset.x);
+      const turn = chaseAzimuth(azimuth, pose.heading, dtS);
+      if (Math.abs(turn - azimuth) * across > 1e-3) {
+        offset.set(across * Math.cos(turn), offset.y, across * Math.sin(turn));
+        turned = true;
+      }
+    }
+    const carried = next.distanceToSquared(target) > 1e-8;
+    if (carried || turned) {
+      target.copy(next);
+      this.camera.position.copy(next).add(offset);
+      if (turned) this.camera.lookAt(target);
+      this.camera.updateMatrixWorld();
+      this.invalidate();
+    }
+    if (f.lag.lengthSq() > 0) this.invalidate();
+    const metresPerPx =
+      (2 * offset.length() * Math.tan((this.camera.fov * Math.PI) / 360)) /
+      Math.max(1, this.canvas.clientHeight);
+    const { hold, place } = f.labels.frame(now, carried || turned, next.x, next.z, metresPerPx);
+    if (hold !== this.followHold) this.labels.setInteracting(this.userHolds || hold);
+    this.followHold = hold;
+    if (place) {
+      this.followPlace = true;
+      this.invalidate();
+    }
   }
 
   private animateAircraft(elapsedS: number, advancing: boolean, playing: boolean) {
@@ -2787,34 +2947,34 @@ export class Scene3D {
       if (import.meta.env.MODE === 'test')
         this.canvas.dataset.groundVehicles = JSON.stringify(ground.report());
     }
-    if (this.followed === null) return;
-    const at = aircraft.positionOf(this.followed);
-    if (!at) {
-      this.follow(null);
-      return;
-    }
-    const from = this.followFrom ?? this.controls.target;
-    if (at.distanceToSquared(from) > 1e-8) {
-      const delta = at.clone().sub(from);
-      this.camera.position.add(delta);
-      this.controls.target.add(delta);
-      this.invalidate();
-    }
-    this.followFrom = at.clone();
   }
 
   /** `motionTimeS` (TASK-523): the moment the moving things are shown at, between snapshots. */
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     if (this.flight) this.fly(renderStart);
+    // TASK-593: a pan moves the controls' target off the followed vehicle (rotation and zoom,
+    // with zoom to the cursor off, leave it); a few pixels of it end the follow.
+    const followFrom = this.followed && !this.followLeft ? this.controls.target.clone() : null;
     this.controls.update();
+    if (followFrom) {
+      const offsetM = this.camera.position.distanceTo(this.controls.target);
+      const metresPerPx =
+        (2 * offsetM * Math.tan((this.camera.fov * Math.PI) / 360)) /
+        Math.max(1, this.canvas.clientHeight);
+      this.followed!.panPx += followFrom.distanceTo(this.controls.target) / metresPerPx;
+      if (this.followed!.panPx > followPanPx) this.followLeft = true;
+    }
     this.setSignals(timeS);
     // Timetabled trains at the shown moment, so they glide between the clock's ticks.
     const trainTimeS = playing ? motionTimeS : timeS;
+    this.trainShownS = trainTimeS;
     if (this.city?.rail && this.trains && this.railVisible && this.trainTimeS !== trainTimeS) {
       const snapshot = this.vehicles.poses.snapshot;
       const poses = snapshot?.rail?.trains ?? plannedTrains(this.city.rail, trainTimeS).poses();
       this.trains.update(poses, this.belowGround, this.selectedTrain);
+      this.trainPoses = poses;
+      this.trainPosesS = snapshot?.rail?.trains ? snapshot.timeS : trainTimeS;
       this.stations?.update(trainTimeS, displaySource(snapshot?.rail, this.statefulTrains));
       this.canvas.dataset.trains = String(poses.length);
       this.canvas.dataset.trams = String(poses.filter((p) => p.kind === 'tram').length);
@@ -2842,15 +3002,19 @@ export class Scene3D {
     const now = performance.now();
     // Labels settle by the clock (60 ms and two animation frames still), so a test capture's two
     // frames could straddle the settling: a capture places them at once instead.
+    // TASK-593: while a vehicle carries the camera, `applyFollow` asks for its placements.
+    const followPlace = this.followPlace;
+    this.followPlace = false;
     if (
       this.labels.update(
         { camera: this.camera, width: this.canvas.clientWidth, height: this.canvas.clientHeight },
         now,
-        import.meta.env.MODE === 'test' && this.capture !== null,
+        (import.meta.env.MODE === 'test' && this.capture !== null) || followPlace,
       )
     ) {
       this.invalidate();
       this.updateLabelDataset();
+      this.followed?.labels.placed(now, this.controls.target.x, this.controls.target.z);
     }
     if (
       this.basemap &&
@@ -2940,6 +3104,8 @@ export class Scene3D {
         this.vehicleDetail,
         this.camera,
       );
+    // TASK-593: the camera moves with the followed vehicle once every moving thing is posed.
+    if (this.followed) this.applyFollow(now);
     const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
     if (index >= 0) {

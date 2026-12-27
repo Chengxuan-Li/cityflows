@@ -82,7 +82,7 @@ export function createVehicleLayer() {
 type VehicleLayer = ReturnType<typeof createVehicleLayer>;
 
 /** Where a vehicle not drawn (far outside the view) is put: off any view. */
-const offView = -1e7;
+export const offView = -1e7;
 
 export class Vehicles {
   private readonly atlas = vehicleTextures();
