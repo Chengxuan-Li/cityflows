@@ -142,6 +142,13 @@ export interface LayerVisibility {
   stationNames: boolean;
   /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
   callouts: boolean;
+  /** TASK-594: labels on moving vehicles, one switch a kind (src/render/vehicle-labels.ts), off by
+   * default. */
+  trainLabels: boolean;
+  sbahnLabels: boolean;
+  metroLabels: boolean;
+  tramLabels: boolean;
+  aircraftLabels: boolean;
   boundary: boolean;
   /** 3D only, off by default (src/render/overlays.ts): bus lines, road speeds, parking, building
    * use and the airport's refs. */
@@ -189,6 +196,11 @@ export const defaultLayers: LayerVisibility = {
   stopNames: true,
   stationNames: true,
   callouts: true,
+  trainLabels: false,
+  sbahnLabels: false,
+  metroLabels: false,
+  tramLabels: false,
+  aircraftLabels: false,
   boundary: true,
   lineOverlay: false,
   speedOverlay: false,

@@ -91,6 +91,8 @@ export class Trains3D {
   private levelOf: Uint8Array[] = [];
   private levelAt = new Uint16Array(0);
   private picked: TrainPose[] = [];
+  /** TASK-594: each drawn train's middle car, at its roof: where its label hangs. */
+  readonly anchors: { pose: TrainPose; x: number; y: number; h: number }[] = [];
   /** Per train, its cars' levels; dropped when the train is gone. */
   private readonly levels = new Map<string, { generation: number; levels: Uint8Array }>();
   private generation = 0;
@@ -201,6 +203,7 @@ export class Trains3D {
     this.generation++;
     this.count = 0;
     this.picked.length = 0;
+    this.anchors.length = 0;
     for (const m of this.variants) m.total = 0;
     for (const train of trains) {
       const route = this.timetable.routes[train.route]!,
@@ -233,6 +236,7 @@ export class Trains3D {
         this.levels.set(train.id, entry);
       }
       entry.generation = this.generation;
+      const drawnFrom = this.count;
       for (let k = 0; k < train.cars.length; k++) {
         const car = train.cars[k]!;
         // TASK-132: only a tunnel hides a train; covered track stays at grade inside its building.
@@ -286,6 +290,16 @@ export class Trains3D {
         this.levelAt[i] = travel;
         this.picked.push(train);
         meshes.total++;
+      }
+      if (this.count > drawnFrom) {
+        const m = this.matrices,
+          i = 16 * ((drawnFrom + this.count - 1) >> 1);
+        this.anchors.push({
+          pose: train,
+          x: m[i + 12]!,
+          y: m[i + 14]!,
+          h: m[i + 13]! + meshes.formation.variant.heightM,
+        });
       }
     }
     this.levelOf.length = this.count;

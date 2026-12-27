@@ -206,7 +206,9 @@ import { smoothFacadeNormals } from './facade-normals';
 import { FacadeSeams, seamCells } from './facade-seams';
 import { opaqueOrder, redrawLater } from './draw-order';
 import { clearFocusTiles, setFocusTiles } from './focus-tiles';
-import { Labels3D, loadLabelAtlas, type PreparedLabels } from './labels';
+import { Labels3D, loadLabelAtlas, Projector, type PreparedLabels } from './labels';
+import { describeAircraft, describeTrain, type VehicleLabelKind } from '../render/vehicle-describe';
+import type { VehicleAnchor } from '../render/vehicle-labels';
 import { boundaryLine } from './boundary';
 import { Overlays3D } from './overlays';
 import type { LabelLayers } from '../render/labels';
@@ -702,6 +704,11 @@ const CITY_PART_AFTER: Record<string, number> = {
   labels: 11,
 };
 
+/** TASK-594: how often a labelled vehicle is tested for something hiding it from the camera. */
+const hiddenCheckMs = 200;
+/** An aircraft's label hangs from this far over its drawn origin, about its fuselage's top. */
+const aircraftLabelLiftM = 6;
+
 export class Scene3D {
   private readonly scene = new Scene();
   private readonly demand = new FrameDemand();
@@ -775,6 +782,8 @@ export class Scene3D {
   private power: PowerMeshes | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
+  /** TASK-594: whether something hides each labelled vehicle, and when that was tested. */
+  private readonly vehicleSight = new Map<string, { atMs: number; hidden: boolean }>();
   /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
   private trackDetail: TrackDetail3D | undefined;
   private aircraft: Aircraft3D | undefined;
@@ -5711,6 +5720,72 @@ export class Scene3D {
       x: ((p.x + 1) * this.canvas.clientWidth) / 2,
       y: ((1 - p.y) * this.canvas.clientHeight) / 2,
     };
+  }
+  /** TASK-594: the trains and aircraft drawn for the camera just drawn whose kind is in `kinds`,
+   * on screen, each with its words and metres per pixel at it; none hidden by a building or deck
+   * (tested at most every `hiddenCheckMs` a vehicle). */
+  vehicleLabelAnchors(kinds: ReadonlySet<VehicleLabelKind>, nowMs: number): VehicleAnchor[] {
+    const result: VehicleAnchor[] = [];
+    if (!kinds.size) return result;
+    const p = new Projector({
+      camera: this.camera,
+      width: this.canvas.clientWidth,
+      height: this.canvas.clientHeight,
+    });
+    const add = (
+      key: string,
+      kind: VehicleLabelKind,
+      text: string,
+      x: number,
+      y: number,
+      h: number,
+    ) => {
+      if (!p.project(x, y, h)) return;
+      const sx = p.sx,
+        sy = p.sy,
+        mpp = p.depth / p.focal;
+      let seen = this.vehicleSight.get(key);
+      if (!seen || nowMs - seen.atMs > hiddenCheckMs) {
+        seen = { atMs: nowMs, hidden: this.labels.hides(p, x, y, h) };
+        this.vehicleSight.set(key, seen);
+      }
+      if (!seen.hidden) result.push({ key, kind, text, x: sx, y: sy, mpp });
+    };
+    const rail = this.city?.rail;
+    if (rail && this.trains && this.railVisible)
+      for (const { pose, x, y, h } of this.trains.anchors) {
+        const words = describeTrain(rail, this.city!.transit, pose);
+        if (kinds.has(words.kind)) add(`train:${pose.id}`, words.kind, words.text, x, y, h);
+      }
+    if (this.aircraft && kinds.has('aircraft'))
+      for (const pose of this.vehicles.poses.snapshot?.aircraft ?? []) {
+        const at = this.aircraft.positionOf(pose.id);
+        if (at)
+          add(
+            `aircraft:${pose.id}`,
+            'aircraft',
+            describeAircraft(pose).text,
+            at.x,
+            at.z,
+            at.y + aircraftLabelLiftM,
+          );
+      }
+    if (this.vehicleSight.size > 4 * result.length + 256)
+      for (const [key, seen] of this.vehicleSight)
+        if (nowMs - seen.atMs > 10 * hiddenCheckMs) this.vehicleSight.delete(key);
+    return result;
+  }
+  /** TASK-594: what the vehicle labels keep clear of, for the camera just drawn. */
+  vehicleLabelObstacles() {
+    return this.labels.obstacles({
+      camera: this.camera,
+      width: this.canvas.clientWidth,
+      height: this.canvas.clientHeight,
+    });
+  }
+  /** TASK-594: whether the user holds the camera (a drag or turn in progress). */
+  get cameraHeld() {
+    return this.labels.held;
   }
   vehicleToScreen(id: number) {
     // TASK-523: null for a car the last frame did not draw (far outside the view).
