@@ -45,8 +45,13 @@ airport layer from far would cost its 12.8 MB and its apron's thousand meshes fo
 
 ## Costs (FRA)
 
-Measured in TASK-589.md: the airfield's tiles' bytes, its draw calls (one for the runways, one for
-the taxiways and one for the lights in each tile that has them) and the frame times against the base.
+- **airfield:** 4 tiles, 203 kB gzip in the pack's coarse group. In the page: 1.8 MB of geometry,
+  19 k triangles and 10.5 k light instances. One draw call each for the runways, the taxiways and
+  the lights of a tile that has them: 9 at night, 6 by day.
+- **airport@3:** 16 tiles, 13.2 MB gzip, against 18 tiles and 12.85 MB before. The draped paint
+  gzips less well, and the two tiles that held only lights are gone.
+- **Frame times** at far poses were not slower, measured back to back against the base
+  (TASK-589.md).
 
 ## Left open
 
