@@ -25,8 +25,8 @@ trains standing on the same track at once; and the legs of every category, S, U 
 | Finding | Numbers |
 |---|---|
 | Trains calling once in the region were never in the day | 140 of 320 ICE (ICE 11, 20, 22 Fulda - Frankfurt Hbf - Mannheim; ICE 42, 43, 47 at the airport only; ICE 82/TGV Paris), all 7 EC/ECE, 4 of 10 NJ/EN; 7 to 8 long-distance trains in the region at 08:00 instead of 15 |
-| RB and RE standing in Frankfurt Hbf's S-Bahn station below the hall | 100 RB and 39 RE calls at Frankfurt(Main)Hbf in the tunnel (not drawn) |
-| ICE at the airport in the Regionalbahnhof, RE in the Fernbahnhof | 13 ICE and 1 IC calls at Fernbf drawn underground at the Regionalbahnhof; 32 RE calls at Regionalbf drawn at the Fernbahnhof |
+| RB and RE standing in Frankfurt Hbf's S-Bahn station below the hall | 130 RB and 41 RE calls at Frankfurt(Main)Hbf in the tunnel (not drawn) |
+| ICE at the airport in the Regionalbahnhof, RE in the Fernbahnhof | 13 ICE and 1 IC calls at Fernbf drawn underground at the Regionalbahnhof; 32 RE, 2 RB and 3 ICE calls at Regionalbf drawn at the Fernbahnhof |
 | Frankfurt Hbf's platforms crowded out of the candidates | capped at 40, 16 of them the S-Bahn station's and many pieces of one platform track: 7 of its platforms were candidates, those named `Bstg. 12/13` never |
 | Trains standing mid-platform at termini | middle at the platform's middle: Frankfurt Hbf 169 m median from the station's point (340 m p95), Wiesbaden Hbf 204 m (405 m p95) |
 | Legs faster than the train can run | RB 918 of 17,525 legs over 160 km/h (up to 266), RE 427 of 3,594 (up to 266), S 2,463 over 140 (up to 247): a dwell was taken from legs as if every train ran 288 km/h |

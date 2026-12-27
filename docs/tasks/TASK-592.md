@@ -13,7 +13,7 @@ the gtfs.de timetable of 2027-01-19 found:
 - **Through trains missing.** A trip calling once in the region was never read: 140 of 320 ICE
   (Fulda - Frankfurt Hbf - Mannheim, the airport-only ICE 42, 43, 47, the Paris ICE and TGV), all
   7 EC and 4 of 10 night trains. At 08:00 the region had 7 long-distance trains instead of 15.
-- **Wrong part of the station.** 139 RB and RE calls at Frankfurt Hbf stood in the S-Bahn station
+- **Wrong part of the station.** 171 RB and RE calls at Frankfurt Hbf stood in the S-Bahn station
   below the hall (not drawn); 13 ICE at the airport stood in the Regionalbahnhof, 32 RE at the
   Fernbahnhof. Only 7 of Frankfurt Hbf's 12 OSM platforms were candidates for its trains.
 - **Termini.** Trains stood with their middle at the platform's middle, not at the buffer stops
