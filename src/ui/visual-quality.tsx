@@ -146,7 +146,9 @@ const weatherLabels: Record<WeatherPreset, string> = {
   partlyCloudy: 'Partly cloudy',
   overcast: 'Overcast',
   rain: 'Rain',
+  afterRain: 'After rain',
   snow: 'Snow',
+  afterSnow: 'After snow',
   fog: 'Fog',
 };
 const kelvins = [2000, 2500, 3500, 4500, 5500, 6500, 8000, 10000];

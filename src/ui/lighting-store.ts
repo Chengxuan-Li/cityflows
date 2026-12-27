@@ -14,8 +14,10 @@ import {
   qualityPresets,
   restyle,
   styleLooks,
+  weatherPresets,
   type QualityPreset,
   type VisualSettings,
+  type WeatherPreset,
 } from '../render/lighting';
 import { featureEnabled, tiledRegion } from './features';
 
@@ -68,6 +70,23 @@ export function loadVisual(storage: Storage | undefined): VisualSettings {
   }
 }
 
+/** TASK-595: the weather `&weather=` names in the address (a preset's name, in any case, with or
+ * without hyphens: `afterRain`, `after-rain`), or null. */
+export function weatherFromUrl(search: string): WeatherPreset | null {
+  const name = new URLSearchParams(search).get('weather');
+  if (!name) return null;
+  const key = name.replace(/[-_\s]/g, '').toLowerCase();
+  return weatherPresets.find((w) => w.toLowerCase() === key) ?? null;
+}
+
+/** The settings with the address's weather for this visit (stored with the viewer's next
+ * change). */
+function withUrlWeather(settings: VisualSettings): VisualSettings {
+  if (typeof location === 'undefined') return settings;
+  const weather = weatherFromUrl(location.search);
+  return weather ? { ...settings, weather } : settings;
+}
+
 export function saveVisual(storage: Storage | undefined, settings: VisualSettings) {
   try {
     storage?.setItem(visualKey, JSON.stringify({ ...settings, version: visualVersion }));
@@ -105,7 +124,7 @@ export const useVisual = create<{
   quality: QualityPreset | null;
   setQuality: (preset: QualityPreset) => void;
 }>((set, get) => ({
-  visual: loadVisual(browserStorage()),
+  visual: withUrlWeather(loadVisual(browserStorage())),
   offlineConfirmed: false,
   quality: loadQuality(browserStorage()),
   setQuality: (quality) => {

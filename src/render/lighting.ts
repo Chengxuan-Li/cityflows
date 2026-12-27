@@ -63,14 +63,18 @@ export const fogHeightRange = { min: 5, max: 5000 } as const;
 /** TASK-512: the 3D view's water: TASK-488's flat surface, or reflective with waves. */
 export type WaterLook = 'flat' | 'reflective';
 export const waterLooks: readonly WaterLook[] = ['flat', 'reflective'];
-/** TASK-511: the 3D view's weather (src/render3d/weather.ts); visual only. */
-export type WeatherPreset = 'clear' | 'partlyCloudy' | 'overcast' | 'rain' | 'snow' | 'fog';
+/** TASK-511: the 3D view's weather (src/render3d/weather.ts); visual only. TASK-595: "after rain"
+ * and "after snow", a clearing sky over wet or snowy ground. */
+export type WeatherPreset =
+  'clear' | 'partlyCloudy' | 'overcast' | 'rain' | 'afterRain' | 'snow' | 'afterSnow' | 'fog';
 export const weatherPresets: readonly WeatherPreset[] = [
   'clear',
   'partlyCloudy',
   'overcast',
   'rain',
+  'afterRain',
   'snow',
+  'afterSnow',
   'fog',
 ];
 /** Each weather's meteorological visibility, m (the reasons are in src/render3d/weather.ts), here
@@ -80,7 +84,11 @@ export const weatherVisibilityM: Record<WeatherPreset, number> = {
   partlyCloudy: 15_000,
   overcast: 6_000,
   rain: 5_000,
+  // Rain washes the air: behind a front the "very good" band, 20 to 50 km.
+  afterRain: 25_000,
   snow: 1_500,
+  // Cold clear air over snow: the "good" band, 10 to 20 km.
+  afterSnow: 15_000,
   fog: 600,
 };
 

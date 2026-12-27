@@ -158,17 +158,20 @@ export const surfaceTimes = {
   meltS: 120,
 };
 
-/** Where the surfaces settle under `weather`: rain wets and fills the puddles; the snow lying is
- * `snowCover` (1 in the snow preset). */
-export function surfaceTarget(weather: Pick<Weather, 'precipitation' | 'snowCover'>): SurfaceState {
-  const rain = weather.precipitation === 'rain' ? 1 : 0;
+/** Where the surfaces settle under `weather`: rain wets and fills the puddles, and so does the
+ * water an "after rain" leaves lying (`wetCover`, TASK-595); the snow lying is `snowCover` (1 in
+ * the snow presets). */
+export function surfaceTarget(
+  weather: Pick<Weather, 'precipitation' | 'snowCover' | 'wetCover'>,
+): SurfaceState {
+  const rain = weather.precipitation === 'rain' ? 1 : (weather.wetCover ?? 0);
   return { wet: rain, puddles: rain, snow: weather.snowCover };
 }
 
 /** The surfaces `dtS` seconds on, moving toward `weather`'s at `surfaceTimes`' rates. */
 export function stepSurfaces(
   state: SurfaceState,
-  weather: Pick<Weather, 'precipitation' | 'snowCover'>,
+  weather: Pick<Weather, 'precipitation' | 'snowCover' | 'wetCover'>,
   dtS: number,
 ): SurfaceState {
   const target = surfaceTarget(weather);
@@ -178,7 +181,12 @@ export function stepSurfaces(
   return {
     wet: toward(state.wet, target.wet, t.wetS, t.dryS),
     puddles: toward(state.puddles, target.puddles, t.puddlesS, t.drainS),
-    snow: toward(state.snow, target.snow, t.snowS, target.wet > 0 ? t.meltS / 3 : t.meltS),
+    snow: toward(
+      state.snow,
+      target.snow,
+      t.snowS,
+      weather.precipitation === 'rain' ? t.meltS / 3 : t.meltS,
+    ),
   };
 }
 

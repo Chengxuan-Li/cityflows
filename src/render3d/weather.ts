@@ -84,6 +84,33 @@ export const weatherOf: Record<WeatherPreset, Weather> = {
     windMs: 3,
     snowCover: 1,
   },
+  // TASK-595: the hour after a front's rain: the deck breaks into cumulus in
+  // cooler, washed air, the paving still wet and its puddles full.
+  afterRain: {
+    ...fairWeather,
+    sky: cieSkies[10],
+    visibilityM: weatherVisibilityM.afterRain,
+    blue: 0.95,
+    clearness: 0.55,
+    // Post-frontal cumulus (4 oktas): a lower base than a fair day's (moist air, a small dew-point
+    // spread) and deeper, mediocris to congestus.
+    clouds: { genus: 'cumulus', cover: 4 / 8, baseM: 800, thicknessM: 1_100 },
+    // Beaufort 4: the wind behind a front.
+    windMs: 6,
+    windFromDeg: 280,
+    wetCover: 1,
+  },
+  // TASK-595: the clear cold day after snow: a few cumulus (2 oktas), the snow lying.
+  afterSnow: {
+    ...fairWeather,
+    sky: cieSkies[12],
+    visibilityM: weatherVisibilityM.afterSnow,
+    blue: 1,
+    clearness: 0.7,
+    clouds: { genus: 'cumulus', cover: 2 / 8, baseM: 900, thicknessM: 400 },
+    windMs: 2,
+    snowCover: 1,
+  },
   fog: {
     ...fairWeather,
     // The sky seen through fog is an even glow.

@@ -76,14 +76,16 @@ describe('V511 weather presets', () => {
   test('rain falls at 9 m/s, snow at 1 m/s; only snow leaves the season its cover hook', () => {
     expect(weatherOf.rain.precipitation).toBe('rain');
     expect(weatherOf.snow.precipitation).toBe('snow');
-    for (const w of ['clear', 'partlyCloudy', 'overcast', 'fog'] as const)
+    for (const w of ['clear', 'partlyCloudy', 'overcast', 'afterRain', 'afterSnow', 'fog'] as const)
       expect(weatherOf[w].precipitation).toBeNull();
     expect(falls.rain.speedMs).toBe(9);
     expect(falls.snow.speedMs).toBe(1);
     // The streak is the drop's path over the eye's 0.1 s.
     expect(falls.rain.speedMs * falls.rain.streakS).toBeCloseTo(0.9);
     expect(weatherOf.snow.snowCover).toBe(1);
-    for (const w of weatherPresets.filter((w) => w !== 'snow'))
+    // TASK-595: after snow keeps it lying.
+    expect(weatherOf.afterSnow.snowCover).toBe(1);
+    for (const w of weatherPresets.filter((w) => w !== 'snow' && w !== 'afterSnow'))
       expect(weatherOf[w].snowCover).toBe(0);
   });
 });
