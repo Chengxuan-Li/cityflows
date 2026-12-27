@@ -502,6 +502,7 @@ export function MapView() {
     const vehicleLabels = new VehicleLabelChips(vehicleLabelsRef.current!);
     const vehicleLayout = new VehicleLabelLayout();
     let vehicleLabelsIn: '2d' | '3d' | null = null;
+    let vehicleLabelMs = 0;
 
     async function mount() {
       // Strict Mode can dispose the first effect before the renderer is initialized.
@@ -1348,6 +1349,7 @@ export function MapView() {
         const labelView = shown3D ? '3d' : !active3D ? '2d' : null;
         if (labelView !== vehicleLabelsIn || !labelKinds.size) vehicleLayout.clear();
         vehicleLabelsIn = labelView;
+        const labelsStart = performance.now();
         if (labelKinds.size && labelView)
           vehicleLabels.update(
             vehicleLayout.place(
@@ -1361,6 +1363,11 @@ export function MapView() {
             ),
           );
         else vehicleLabels.clear();
+        // Test builds: the labels' own work a frame, a moving mean in milliseconds.
+        if (import.meta.env.MODE === 'test') {
+          vehicleLabelMs += (performance.now() - labelsStart - vehicleLabelMs) * 0.05;
+          vehicleLabelsRef.current!.dataset.ms = vehicleLabelMs.toFixed(3);
+        }
         // TASK-523: about twelve snapshots a second at most. The worker answers between steps
         // now, and each answer takes its time from the stepping; the motion in between is
         // carried on at the speed the snapshots show.
