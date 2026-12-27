@@ -22,6 +22,8 @@ import {
   placePattern,
   resolveClashes,
   stopMatcher,
+  terminusStands,
+  uncouple,
   type Candidate,
   type PatternGroup,
   type PatternStop,
@@ -44,7 +46,7 @@ import {
 //   ... bench/a2-trains.ts place --rail <dir of units' rail> --day <day.json.gz> --out <dir>
 //   ... bench/a2-trains.ts release --from <release root> --trains <place's out dir> --to <new root>
 //
-// `gtfs`: the rail, underground and tram trips of the service day `--date` that call at least twice
+// `gtfs`: the rail, underground and tram trips of the service day `--date` that call at least once
 // in the region's box, with their stops (and the stops' parents).
 
 const args = process.argv.slice(2);
@@ -152,7 +154,9 @@ async function gtfs() {
         const stop = stops.get(c.stop)!;
         return inBox(stop.lat, stop.lon);
       }).length;
-      if (inside < 2) continue;
+      // A trip calling once in the region runs through it (an ICE from Fulda to Mannheim calling at
+      // Frankfurt Hbf alone): it enters and leaves by the network's edge (TASK-592).
+      if (inside < 1 || trip.calls.length < 2) continue;
       kept++;
       day.trips.push(trip);
       for (const c of trip.calls) {
@@ -196,18 +200,30 @@ function place() {
   );
   const day = readJsonGz<GtfsDay>(dayFile);
   const stops = new Map(day.stops.map((s) => [s.id, s]));
+  // Portions running coupled are drawn as one train (TASK-592).
+  const allTrips = day.trips;
+  const coupled = uncouple(allTrips, (id) => stops.get(id)!.name);
+  day.trips = coupled.trips;
+  console.info(
+    `coupled: ${coupled.cut} trips run ${coupled.legs} legs coupled to another train; ${allTrips.length} trips as ${day.trips.length}`,
+  );
   const local = new Map(
     day.stops.map((s) => [s.id, lonLatToLocal(geo, { lon: s.lon, lat: s.lat })]),
   );
   const candidates = stopMatcher(net, units);
   const candidateCache = new Map<string, Candidate[]>();
-  const candidatesOf = (stop: string, mode: GtfsTrip['mode']) => {
-    const key = `${mode}|${stop}`;
+  /** A train other than the S-Bahn takes one candidate a platform track (TASK-592). */
+  const candidatesOf = (stop: string, mode: GtfsTrip['mode'], category: GtfsTrip['category']) => {
+    const perTrack = mode === 'rail' && category !== 'S';
+    const key = `${mode}|${perTrack}|${stop}`;
     let c = candidateCache.get(key);
     if (!c) {
       const s = stops.get(stop)!,
         p = local.get(stop)!;
-      candidateCache.set(key, (c = candidates({ id: s.id, name: s.name, x: p.x, y: p.y }, mode)));
+      candidateCache.set(
+        key,
+        (c = candidates({ id: s.id, name: s.name, x: p.x, y: p.y }, mode, { perTrack })),
+      );
     }
     return c;
   };
@@ -231,9 +247,11 @@ function place() {
     // The calls, and where the train enters or leaves the network toward a call off it.
     const stopsOf: PatternStop[] = [];
     const off = (i: number) =>
-      i >= 0 && i < trip.calls.length && !candidatesOf(trip.calls[i]!.stop, trip.mode).length;
+      i >= 0 &&
+      i < trip.calls.length &&
+      !candidatesOf(trip.calls[i]!.stop, trip.mode, trip.category).length;
     trip.calls.forEach((c, i) => {
-      const candidates = candidatesOf(c.stop, trip.mode);
+      const candidates = candidatesOf(c.stop, trip.mode, trip.category);
       const edge = (call: number, kind: 'in' | 'out') => {
         const toward = local.get(trip.calls[call]!.stop)!;
         const key = `${trip.mode}|${c.stop}|${trip.calls[call]!.stop}`;
@@ -269,7 +287,8 @@ function place() {
   // The report: stops and trips placed.
   const report = {
     date: day.date,
-    trips: day.trips.length,
+    trips: allTrips.length,
+    coupled: { trips: coupled.cut, legs: coupled.legs },
     patterns: patterns.size,
     byCategory: {} as Record<
       string,
@@ -353,6 +372,11 @@ function place() {
   );
   console.info(JSON.stringify(report.byCategory));
 
+  // Trains stand longer at termini where their platform track is free (TASK-592).
+  const stands = terminusStands(resolved.groups);
+  console.info(
+    `termini: ${stands.size} trips stand longer, ${Math.round([...stands.values()].reduce((s, x) => s + x.before + x.after, 0) / 3600)} h in all`,
+  );
   const files_ = trainsFiles(
     net,
     units,
@@ -364,6 +388,7 @@ function place() {
       origin: grid.origin,
       tileM: size,
     },
+    stands,
   );
   const input = files_.index;
   const raw = encodeIndex(input);

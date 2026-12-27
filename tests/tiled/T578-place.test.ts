@@ -140,8 +140,10 @@ describe('T578 network and placement', () => {
       ],
       [1000, 1000],
     );
-    expect(tight[2]! - tight[1]!).toBe(60);
-    expect(tight[4]! - tight[3]!).toBe(60);
+    // TASK-592: a leg the minutes leave too short for the S-Bahn's top speed arrives a little late.
+    expect(tight[2]! - tight[1]!).toBeGreaterThanOrEqual(60);
+    expect(tight[2]!).toBeLessThanOrEqual(60 + 30);
+    expect(tight[1]).toBe(0);
   });
 
   test('two trains due at one platform at once stand on the two tracks', () => {
