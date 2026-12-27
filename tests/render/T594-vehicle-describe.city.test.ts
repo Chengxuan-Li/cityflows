@@ -9,6 +9,7 @@ import { limit } from '../timeouts';
 
 const words = async (id: string) => {
   const result = compile((await openBundled(id)).city);
+  if (!result.ok) throw new Error(`${id} does not compile`);
   const { rail, transit } = result.compiled;
   return routeWords(rail!, transit);
 };
