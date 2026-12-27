@@ -96,6 +96,9 @@ function liveTraffic(core: Core, openS: number): Traffic {
   };
 }
 
+/** TASK-590: between two parts of a slice's decoding, room for the page's messages and the tick. */
+const YIELD_MS = 15;
+
 /** A day's replay (TASK-587) from clock time `openS`, its slices asked of the page. TASK-590: a
  * slice read ahead (the next) is decoded a part at a time between the ticks (some 12 ms at once),
  * not in one go (a third of a second at the morning's peak at a 15 % share, the snapshots
@@ -119,7 +122,7 @@ function dayTraffic(network: DayNetwork, openS: number, taken: () => void) {
       if (step.done) return put(k, step.value);
     }
   }
-  /** Some 12 ms of the slices' decoding, then again after a tick's turn. */
+  /** Some 12 ms of the slices' decoding, then again after `YIELD_MS`. */
   function work() {
     working = false;
     const until = performance.now() + 12;
@@ -136,7 +139,7 @@ function dayTraffic(network: DayNetwork, openS: number, taken: () => void) {
     }
     if (decoding.size && !working) {
       working = true;
-      setTimeout(work, 0);
+      setTimeout(work, YIELD_MS);
     }
   }
   function want() {
@@ -201,7 +204,7 @@ function dayTraffic(network: DayNetwork, openS: number, taken: () => void) {
         taken();
       } else if (!working) {
         working = true;
-        setTimeout(work, 0);
+        setTimeout(work, YIELD_MS);
       }
     },
     counts() {
