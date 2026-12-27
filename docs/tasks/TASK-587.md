@@ -40,7 +40,20 @@ timetables and aircraft movements at FRA".
 - **The day clock** (`day-clock.ts`): a window of the whole day is the car run's at every time,
   wrapping with it. The "Car traffic runs … only" notice cannot show for such a pack; a seek says
   "Loading the car traffic at HH:MM…" while its slice comes.
-- **Trains and aircraft** were checked on the same clock across midnight (the note).
+- **Trains** already wrap (checked). **Aircraft** did not: `bench/fra-flight-day.ts --wrap 3` runs
+  FRA's day 3 hours past 24:00 and writes the clock's hours 00 to 02 from that run, so the evening's
+  aircraft go on past midnight; their one seam is at 03:00, in the curfew (the note, T11).
+
+## Build
+
+```
+node --max-old-space-size=110000 --experimental-strip-types --import ./bench/register.ts   bench/region-traffic.ts --place a2-joined --project-dir <scratch>/a2/projects   --zones E:/cityflows-data/osm/a2-boundary-parts-261215.geojson   --real-population 4000000 --share 0.05   --calibration-from <main checkout>/dist-tiles/luebeck-region/core.bin.gz   --day --passes 4 --workers 36 --parallel-compile 8 --out <dir> --name a2-day
+node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts   bench/fra-flight-day.ts --project <scratch>/a2/projects/z11-1072-694 --out <day dir>   --seed 2 --daily 850 --rederive-codes --wrap 3
+node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts   bench/fra-jet-bridges.ts --project <scratch>/a2/projects/z11-1072-694   --airport <day dir>/airport --rederive-codes
+```
+
+`--batch 250` would keep the 36 routing workers busy in the passes (by the hour, a bin's trips
+make few batches of 1,000).
 
 ## Tests
 
