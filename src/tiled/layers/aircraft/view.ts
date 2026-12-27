@@ -142,6 +142,11 @@ function create(ctx: LayerViewContext) {
   let elevationM = 0;
   let groundVersion = -1;
   let lastMs = 0;
+  let lastPoses: {
+    timeS: number | null;
+    aircraft: AircraftPose[];
+    vehicles: GroundVehiclePose[];
+  } = { timeS: null, aircraft: [], vehicles: [] };
   const stats: AirportStats = {
     timeS: null,
     hour: null,
@@ -199,8 +204,28 @@ function create(ctx: LayerViewContext) {
   // The scripts' handle on the replay's figures.
   const hook = () => {
     const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
-    if (w.cityflowsTiled && !w.cityflowsTiled.airport)
+    if (w.cityflowsTiled && !w.cityflowsTiled.airport) {
       w.cityflowsTiled.airport = () => ({ ...stats });
+      // TASK-591: the poses last given to the drawing classes (the clock's, from the hour file).
+      w.cityflowsTiled.airportPoses = () => ({
+        timeS: lastPoses.timeS,
+        aircraft: lastPoses.aircraft.map((p) => ({
+          reg: p.registration,
+          type: p.typeId,
+          x: p.x,
+          y: p.y,
+          heading: p.heading,
+          state: p.state,
+        })),
+        vehicles: lastPoses.vehicles.map(({ id, kind, x, y, heading }) => ({
+          id,
+          kind,
+          x,
+          y,
+          heading,
+        })),
+      });
+    }
   };
 
   return {
@@ -400,6 +425,7 @@ function create(ctx: LayerViewContext) {
     stats.aircraft = poses.length;
     stats.airborne = airborne;
     stats.vehicles = ground.length;
+    lastPoses = { timeS: t, aircraft: poses, vehicles: ground };
     // Models only for the aircraft that would show as more than a dot; vehicles only near.
     const v = ctx.camera.matrixWorldInverse.elements;
     const drawn = poses.filter((p) => {
