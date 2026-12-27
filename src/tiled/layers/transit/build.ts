@@ -28,8 +28,8 @@ import { transitOf, type Transit } from './prepare';
  *   here), the catenary, the level crossings, the stations' and tram stops' furniture (as data: the
  *   page makes them with their boards' canvases);
  * - `airport` (ground grid): the airside paving, the apron (masts, boards, glazing; no jet bridges
- *   since TASK-586: the airport replay, layers/aircraft, draws them docking) and the airfield's
- *   lights.
+ *   since TASK-586: the airport replay, layers/aircraft, draws them docking) and the stands'
+ *   floodlight pools (since TASK-589 the lights are the `airfield` layer's).
  */
 
 interface Cut {
@@ -149,40 +149,11 @@ function makeCut(ctx: LayerBuildContext, t: Transit): Cut {
   return { rail, near, airport, chunks };
 }
 
-/** The airfield's lights (airfield-lights.ts): each halo's centre, size and tint, and the stands'
- * floodlight pools, by tile. */
+/** The stands' floodlight pools (airfield-lights.ts), by tile. TASK-589 (format 3): the lights
+ * themselves are the `airfield` layer's (layers/airfield), coloured by the runways in use, drawn at
+ * every level; before, each tile held its halos (instance set `halos`), runway lights unlit. */
 function addLights(tiles: TileSet, lights: NonNullable<Transit['airfieldLights']>) {
-  const inner = lights as unknown as {
-    halos: { centres: { array: Float32Array }; tints: { array: Float32Array } };
-    pools: InstancedMesh;
-  };
-  const centres = inner.halos.centres.array,
-    tints = inner.halos.tints.array;
-  const byKey = new Map<string, number[]>();
-  for (let i = 0; i < lights.lights.length; i++) {
-    const key = tiles.keyOf(centres[i * 4]!, centres[i * 4 + 2]!);
-    let list = byKey.get(key);
-    if (!list) byKey.set(key, (list = []));
-    list.push(i);
-  }
-  for (const [key, list] of byKey) {
-    const corner = tiles.cornerOf(key);
-    const cs = new Float32Array(list.length * 4),
-      tint = new Uint8Array(list.length * 3);
-    list.forEach((i, at) => {
-      cs[at * 4] = centres[i * 4]! - corner.x;
-      cs[at * 4 + 1] = centres[i * 4 + 1]!;
-      cs[at * 4 + 2] = centres[i * 4 + 2]! - corner.z;
-      cs[at * 4 + 3] = centres[i * 4 + 3]!;
-      for (let k = 0; k < 3; k++)
-        tint[at * 3 + k] = Math.round(Math.max(0, Math.min(1, tints[i * 3 + k]!)) * 255);
-    });
-    tiles.get(key).content.instances!.halos = {
-      cs: { array: cs, itemSize: 4 },
-      t: { array: tint, itemSize: 3 },
-    };
-  }
-  const pools = inner.pools;
+  const pools = (lights as unknown as { pools: InstancedMesh }).pools;
   const matrix = new Matrix4(),
     color = new Color();
   for (let i = 0; i < pools.count; i++) {
@@ -326,6 +297,7 @@ const grid = (set: (cut: Cut) => TileSet, name: string, near: boolean): LayerBui
 export const builders: LayerBuilder[] = [
   grid((c) => c.rail, 'rail', false),
   grid((c) => c.near, 'rail-near', true),
-  // TASK-586: format 2 has no jet bridges (prepare.ts); the airport replay draws them.
-  { ...grid((c) => c.airport, 'airport', false), format: 2 },
+  // TASK-586: format 2 has no jet bridges (prepare.ts); the airport replay draws them. TASK-589:
+  // format 3 has its markings on the ground and no lights (the `airfield` layer has them).
+  { ...grid((c) => c.airport, 'airport', false), format: 3 },
 ];
