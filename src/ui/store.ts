@@ -26,6 +26,7 @@ import type { Project } from '../project/types';
 import type { Pick as MapPick, VehicleSnapshot } from '../render/types';
 import { defaultLayers, type LayerVisibility } from '../render/types';
 import { placeHue } from '../render/style';
+import { followTargetOf, sameFollow, type FollowTarget } from '../render/follow';
 import type { VisualSettings } from '../render/lighting';
 import type {
   Command,
@@ -278,9 +279,18 @@ interface AppState {
   beginView3D: () => void;
   run: Run | null;
   selection: MapPick | null;
-  /** TASK-301: the aircraft the camera follows while it stays selected. */
-  followAircraft: number | null;
-  setFollowAircraft: (id: number | null) => void;
+  /** TASK-593 (TASK-301): the vehicle the camera follows while it stays selected (`followedOf`).
+   * Selecting another vehicle moves the follow to it; selecting anything else ends it. */
+  follow: FollowTarget | null;
+  /** The chase view (3D): the camera turns behind the followed vehicle's heading. */
+  followChase: boolean;
+  /** Why the follow last ended by itself ("Car 12 arrived"), until the next selection. */
+  followNote: string | null;
+  /** The followed vehicle's speed as last drawn, in m/s; null before the first frame. */
+  followSpeed: number | null;
+  startFollow: (target: FollowTarget) => void;
+  stopFollow: (note?: string) => void;
+  setFollowChase: (chase: boolean) => void;
   selectedRoads: RoadId[];
   selectRoads: (roads: RoadId[]) => void;
   vehicle: VehicleDetail | null;
@@ -377,6 +387,10 @@ function initialView(): AppState['viewMode'] {
     return '2d';
   return matchMedia('(pointer: coarse), (max-width: 600px)').matches ? '2d' : '3d';
 }
+
+/** TASK-593: the vehicle the camera follows: the follow while its vehicle is selected. */
+export const followedOf = (state: Pick<AppState, 'follow' | 'selection'>) =>
+  state.follow && sameFollow(state.follow, state.selection) ? state.follow : null;
 
 export const useAppStore = create<AppState>((set, get, store) => {
   const signalEpochs = new Map<string, number>();
@@ -1360,8 +1374,16 @@ export const useAppStore = create<AppState>((set, get, store) => {
     session: null,
     run: null,
     selection: null,
-    followAircraft: null,
-    setFollowAircraft: (followAircraft) => set({ followAircraft }),
+    follow: null,
+    followChase: false,
+    followNote: null,
+    followSpeed: null,
+    startFollow: (follow) => {
+      if (!sameFollow(follow, get().selection)) get().select(follow);
+      set({ follow, followNote: null, followSpeed: null });
+    },
+    stopFollow: (note) => set({ follow: null, followNote: note ?? null, followSpeed: null }),
+    setFollowChase: (followChase) => set({ followChase }),
     selectedRoads: [],
     selectRoads: (roads) => {
       const compiled = get().session?.compiled;
@@ -1449,7 +1471,11 @@ export const useAppStore = create<AppState>((set, get, store) => {
     },
     error: null,
     select: (selection) =>
-      set({
+      set((state) => ({
+        // TASK-593: a follow moves on to another vehicle selected, and ends with anything else.
+        follow: followedOf(state) && followTargetOf(selection),
+        followNote: null,
+        followSpeed: null,
         selection,
         selectedRoads: [],
         vehicle: null,
@@ -1457,7 +1483,7 @@ export const useAppStore = create<AppState>((set, get, store) => {
         personId: null,
         person: null,
         rejectedEdit: [],
-      }),
+      })),
     toggleDiagnostics: () => set(({ diagnosticsOpen }) => ({ diagnosticsOpen: !diagnosticsOpen })),
     commit: (command) =>
       edit(
@@ -1766,6 +1792,8 @@ declare global {
       drawnSnapshot?: () => VehicleSnapshot | null;
       parkedCars?: () => ParkedCarsSnapshot | null;
       vehicleToScreen?: (id: number) => Vec2 | null;
+      /** TASK-593: where the last frame drew the followed vehicle, in CSS pixels; null: none. */
+      followedToScreen?: () => Vec2 | null;
       /** TASK-301: where an aircraft is drawn in 3D, in CSS pixels. */
       aircraftToScreen?: (id: number) => Vec2 | null;
       capture3D?: () => Promise<string[]>;

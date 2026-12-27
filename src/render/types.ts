@@ -6,6 +6,7 @@ import type { Vec2 } from '../geo/vec2';
 import type { TrainPose, TrainStatus } from '../network/trains';
 import type { AircraftVisualPose } from '../sim/aircraft-motion';
 import type { GroundVehiclePose } from '../sim/ground-vehicles';
+import type { FollowPose, FollowTarget } from './follow';
 
 export interface RoadDifference {
   id: string;
@@ -226,7 +227,9 @@ export const defaultLayers: LayerVisibility = {
 };
 
 export interface Scene {
-  aircraftPosition(id: number): Vec2 | undefined;
+  /** TASK-593: where a vehicle is drawn in this frame (after `animateVehicles`); null while it
+   * is not drawn. */
+  followPose(target: FollowTarget): FollowPose | null;
   readonly ready: Promise<void>;
   readonly camera: Camera;
   setActive(active: boolean): void;

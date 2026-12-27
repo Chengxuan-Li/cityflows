@@ -2,6 +2,7 @@ import type { CompiledCity } from '../../network';
 import type { City } from '../../schema';
 import type { VehicleCellDetail, VehicleDetail } from '../../sim/types';
 import { useAppStore } from '../store';
+import { FollowSwitch } from '../follow-panel';
 
 /** Why a vehicle is not moving, read from its state and position; the engine reports no reason. */
 function waitingReason(detail: VehicleDetail, compiled: CompiledCity): string | null {
@@ -122,6 +123,7 @@ export function VehicleInspector({
   return (
     <>
       <h2>Vehicle {id}</h2>
+      <FollowSwitch target={{ kind: 'vehicle', id }} />
       {detail ? (
         <dl className="details">
           <dt>Class</dt>

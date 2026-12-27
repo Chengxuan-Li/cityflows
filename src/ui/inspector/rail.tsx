@@ -1,5 +1,6 @@
 import type { Place } from '../../schema';
 import { useAppStore } from '../store';
+import { FollowSwitch } from '../follow-panel';
 import { clock, duration, trainHeldText, trainKind } from './train-words';
 import { Fragment, useEffect, useState } from 'react';
 import type { CompiledCity } from '../../network';
@@ -126,6 +127,7 @@ export function TrainInspector({ id, route }: { id: string; route: number }) {
           </>
         )}
       </dl>
+      {train && <FollowSwitch target={{ kind: 'train', id, route }} />}
       {load?.riders.map((person) => (
         <button
           key={person}

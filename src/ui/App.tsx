@@ -27,6 +27,7 @@ import { LoadingScreen } from './loading-screen';
 import { MapView } from './map-view';
 import { Tour } from './onboarding';
 import { MapCorners } from './run-bar';
+import { FollowPanel } from './follow-panel';
 import { SidePanel } from './side-panel';
 import { ToolOptions } from './tool-options';
 import { focusTrace, useAppStore } from './store';
@@ -293,6 +294,7 @@ function AppContent() {
       <main className="map-view" aria-label="Map">
         <MapView />
         <MapCorners />
+        <FollowPanel />
         <LoadingScreen />
         {error && (
           <div className="map-error" role="alert">
