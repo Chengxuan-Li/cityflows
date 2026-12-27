@@ -58,9 +58,18 @@ Seen in the tiled view at the jet-bridge probe's poses and closer, by day and at
   each piece's own walls from its own base to under its roof (`buildingPieces`,
   `buildingHeights`), none on canopies or structures. Panes are laid along each wall run
   (`wallRuns`), a whole number to the run, split where a facet ends.
-- **Data**: the FRA unit (z11-1072-694) rebuilt: `3d`, `far`, `roofs` and `airport` archives
-  changed (`coarse` and the rest are the same bytes). Pack `11-1072-694.d0594193cbfb4b05`; the far
-  join made again for the pack's 59 far tiles. Test root `a2/r2/588/tiles/a2-lite`.
+- **Roof plant and an empty add.** Terminal roofs carry plant as an office's (`rooftops.ts`
+  `plantKinds`); a focus without props no longer calls `group.add()` with nothing (three warned
+  on the terminal tiles, whose guessed roofs and their chimneys are gone).
+- **Data**: the FRA unit (z11-1072-694) rebuilt with `--builder 5d71c3761742c9fa`: the `3d`,
+  `far`, `roofs` and `airport` archives changed, the rest (`coarse` included) are the same bytes.
+  Pack `11-1072-694.b4c710f0acc10534`; the far join made again for the pack's far tiles (55 of 59
+  derived anew): `join/far.59705d134bb97c9e.pmtiles`. Test root `a2/r2/588/tiles/a2-lite`
+  (release `bf1d75f5dbf6e3bb`).
+- **City mode** changes where an airport section has terminals: Heathrow, London City, Zurich
+  and Boston Logan (2, 2, 34 and 13 buildings marked; Heathrow has one tagged `terminal` already). Lübeck, Munich, Freiburg,
+  York, Philadelphia and Sindelfingen have no airport section and no `building=terminal`: nothing
+  marked, nothing changes.
 
 ## Tests
 
