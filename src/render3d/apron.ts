@@ -11,22 +11,22 @@ import {
   MeshLambertMaterial,
   Object3D,
 } from 'three';
-import { boxOf, pointInPolygon } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { AirsideGraph } from '../network/airside';
 import {
   apronLayout,
   bridgeSize,
   cabBack,
-  closed,
   JetBridgeStates,
   type BridgePose,
   type JetBridge,
 } from '../render/apron';
 import type { AircraftPose } from '../render/types';
-import { buildingHeightM } from '../render/building-height';
+import { TERMINAL, terminalBuildings } from '../render/terminals';
 import type { Airport } from '../schema/airport';
 import type { City } from '../schema/city';
+import { wallRuns } from './context';
+import { buildingHeights, buildingPieces } from './roofs';
 
 // TASK-315: jet bridges, floodlight masts, stand guidance boards and terminal glazing in 3D.
 // Every box-shaped part shares one instanced mesh and every round one another (instance colours
@@ -55,93 +55,38 @@ const DRUM_HEIGHT_M = 3.3;
 const BRIDGE_BOXES = 8;
 const POST_SPACING_M = 15;
 
-/** Glass on each terminal building's facades, from just above the apron to below its roof. */
+/** Glass on each terminal building's facades, from just above the apron to below its roof.
+ *
+ * TASK-588: the terminals are render/terminals.ts's (`terminalBuildings`: tagged a terminal, a
+ * hall within a terminal area, a station hall joined to one). The glass follows
+ * each piece's own walls (roofs.ts `buildingPieces`, `buildingHeights`), from its own base, not
+ * the outline's height: Terminal 3's pier H carries the control tower's 69 m, and its glass rose
+ * that high round the whole pier. Canopies and structures (the tower) get none. The panes are laid
+ * along each wall run (context.ts `wallRuns`), a whole number of them to the run and split where
+ * a facet ends, so a curved wall of short facets is glazed all along (facets under 3 m had none). */
 export function terminalGlazing(
   airport: Airport,
   context: City['context'],
   groundAt: (x: number, y: number) => number,
 ) {
-  // TASK-357: a corner off a terminal's box (grown by the half metre) is off the terminal too.
-  const terminals = Object.values(airport.terminals).map((t) => {
-    const ring = closed(t.rings[0]!);
-    const { minX, minY, maxX, maxY } = boxOf(ring);
-    return {
-      ring,
-      box: { minX: minX - 0.5, minY: minY - 0.5, maxX: maxX + 0.5, maxY: maxY + 0.5 },
-    };
-  });
   const positions: number[] = [];
-  for (const feature of context?.features ?? []) {
-    if (feature.kind !== 'area' || feature.class !== 'building') continue;
-    const ring = feature.rings[0]!;
-    // A terminal's building: most of its outline within half a metre of the terminal's.
-    const within = ({ ring: t, box }: (typeof terminals)[number]) =>
-      ring.filter(
-        (p) =>
-          p.x >= box.minX &&
-          p.x <= box.maxX &&
-          p.y >= box.minY &&
-          p.y <= box.maxY &&
-          pointInPolygon(p, t, 0.5),
-      ).length >=
-      ring.length * 0.8;
-    if (!terminals.some(within)) continue;
-    const heightM = buildingHeightM(feature);
-    if (heightM < 4) continue;
-    const base = Math.min(...ring.map((p) => groundAt(p.x, p.y)));
-    // Panes a storey high between floor slabs, mullions about every 2.2 m: the wall shows between.
-    const storeys = Math.max(1, Math.round((heightM - 1.5) / 4));
-    const storeyM = (heightM - 1.5 - 0.8) / storeys;
-    let area = 0;
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!,
-        b = ring[(i + 1) % ring.length]!;
-      area += a.x * b.y - b.x * a.y;
-    }
-    // Out from the wall by the ring's winding (the shoelace sign), 12 cm.
-    const sign = area > 0 ? 1 : -1;
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i]!,
-        b = ring[(i + 1) % ring.length]!;
-      const length = Math.hypot(b.x - a.x, b.y - a.y);
-      if (length < 3) continue;
-      const nx = (sign * (b.y - a.y) * 0.12) / length,
-        ny = (sign * -(b.x - a.x) * 0.12) / length;
-      // Wound so the front face looks out: left of the edge as written when `area` < 0.
-      const [p, q] = area > 0 ? [b, a] : [a, b];
-      const panes = Math.max(1, Math.round(length / 2.2));
-      for (let k = 0; k < panes; k++) {
-        const t0 = (k + 0.04) / panes,
-          t1 = (k + 0.96) / panes;
-        const px = p.x + (q.x - p.x) * t0 + nx,
-          py = p.y + (q.y - p.y) * t0 + ny;
-        const qx = p.x + (q.x - p.x) * t1 + nx,
-          qy = p.y + (q.y - p.y) * t1 + ny;
-        for (let f = 0; f < storeys; f++) {
-          const low = base + 0.8 + f * storeyM,
-            high = low + storeyM - 0.35;
-          positions.push(
-            px,
-            low,
-            py,
-            qx,
-            low,
-            qy,
-            qx,
-            high,
-            qy,
-            px,
-            low,
-            py,
-            qx,
-            high,
-            qy,
-            px,
-            high,
-            py,
-          );
-        }
-      }
+  for (const feature of terminalBuildings(context?.features ?? [], airport)) {
+    if (feature.kind !== 'area' || feature.class !== 'building' || feature.sub !== TERMINAL)
+      continue;
+    const outline = feature.rings[0]!;
+    const base = Math.min(...outline.map((p) => groundAt(p.x, p.y)));
+    for (const piece of buildingPieces(feature)) {
+      const sub = piece.sub ?? '';
+      if (unglazed.has(sub) || sub.startsWith('structure_')) continue;
+      const { wallM } = buildingHeights(piece);
+      const low = piece === feature ? 0 : Math.min(piece.minHeightM ?? 0, wallM);
+      // Panes a storey high between floor slabs (about 4 m), from 0.8 m over the piece's base to
+      // 1.5 m under its roof, mullions about every 2.2 m: the wall shows between.
+      const span = wallM - low - 1.5;
+      if (span - 0.8 < 1.5) continue;
+      const storeys = Math.max(1, Math.round(span / 4));
+      const storeyM = (span - 0.8) / storeys;
+      glazeRing(piece.rings[0]!, base + low + 0.8, storeys, storeyM, positions);
     }
   }
   if (!positions.length) return null;
@@ -151,6 +96,73 @@ export function terminalGlazing(
   );
   geometry.computeVertexNormals();
   return geometry;
+}
+
+/** Canopies and carports: no walls to glaze. */
+const unglazed = new Set(['roof', 'carport', 'canopy']);
+
+/** A closed ring's panes (`terminalGlazing`), `storeys` rows from `from` up, out 12 cm. */
+function glazeRing(
+  ring: readonly Vec2[],
+  from: number,
+  storeys: number,
+  storeyM: number,
+  positions: number[],
+) {
+  let area = 0;
+  for (let i = 0; i + 1 < ring.length; i++)
+    area += ring[i]!.x * ring[i + 1]!.y - ring[i + 1]!.x * ring[i]!.y;
+  // Out from the wall by the ring's winding (the shoelace sign), 12 cm.
+  const sign = area > 0 ? 1 : -1;
+  const runs = wallRuns(ring);
+  let distance = 0;
+  for (let i = 0; i + 1 < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[i + 1]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const [runStart, runL] = runs[i]!;
+    const u0 = distance - runStart;
+    distance += length;
+    if (length < 0.05) continue;
+    const panes = Math.max(1, Math.round(runL / 2.2)),
+      w = runL / panes;
+    const nx = (sign * (b.y - a.y) * 0.12) / length,
+      ny = (sign * -(b.x - a.x) * 0.12) / length;
+    for (let k = Math.max(0, Math.floor(u0 / w)); k * w < u0 + length && k < panes; k++) {
+      // The pane's share of this facet, as fractions along it.
+      const t0 = (Math.max((k + 0.04) * w, u0) - u0) / length,
+        t1 = (Math.min((k + 0.96) * w, u0 + length) - u0) / length;
+      if (t1 - t0 < 0.01) continue;
+      const p = { x: a.x + (b.x - a.x) * t0 + nx, y: a.y + (b.y - a.y) * t0 + ny },
+        q = { x: a.x + (b.x - a.x) * t1 + nx, y: a.y + (b.y - a.y) * t1 + ny };
+      // Wound so the front face looks out: left of the edge as written when `area` < 0.
+      const [l, r] = area > 0 ? [q, p] : [p, q];
+      for (let f = 0; f < storeys; f++) {
+        const lo = from + f * storeyM,
+          hi = lo + storeyM - 0.35;
+        positions.push(
+          l.x,
+          lo,
+          l.y,
+          r.x,
+          lo,
+          r.y,
+          r.x,
+          hi,
+          r.y,
+          l.x,
+          lo,
+          l.y,
+          r.x,
+          hi,
+          r.y,
+          l.x,
+          hi,
+          l.y,
+        );
+      }
+    }
+  }
 }
 
 export class Apron3D {

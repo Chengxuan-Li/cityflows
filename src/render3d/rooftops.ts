@@ -25,6 +25,7 @@ import {
 } from './facade-style';
 import { accessoryRadiusM } from './guessed-roofs';
 import { buildingSeed } from '../render/lighting';
+import { TERMINAL } from '../render/terminals';
 import { solarShare, type FinishName, type RoofRegion } from './roof-finish';
 import { buildingPieces, tagTopM } from './roofs';
 import { finish } from './steps';
@@ -280,7 +281,16 @@ export interface ModelRoofInfo {
  * 1,200 m² or more, other non-residential roofs of 3,000 m² or more. A plant room on most, one
  * air-handling unit per 2,500 m² (up to four), a pair of cooling towers per 6,000 m² on offices,
  * malls and the larger sheds. Undefined for any other roof. */
-const plantKinds = new Set(['office', 'retail', 'commercial', 'mall', 'supermarket', 'hospital']);
+/** TASK-588: an airport terminal's roof carries plant as an office block's does. */
+const plantKinds = new Set([
+  'office',
+  'retail',
+  'commercial',
+  'mall',
+  'supermarket',
+  'hospital',
+  TERMINAL,
+]);
 const homeKinds = new Set([
   'apartments',
   'residential',
@@ -1269,7 +1279,8 @@ export function* rooftopPropsSteps(
   const meshes = [blocks, tanks, caps, ...(signs ? [...boards, ...blades, ...stacks] : [])]
     .filter((b) => b.matrices.length)
     .map((b) => b.mesh());
-  group.add(...meshes);
+  // (A focus without props, a terminal's roofs alone, adds nothing: `add()` warns.)
+  if (meshes.length) group.add(...meshes);
   const lit = [...boards, ...blades, ...stacks].map((b) => b.material);
   return {
     group,

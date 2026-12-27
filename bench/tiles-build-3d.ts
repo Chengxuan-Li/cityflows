@@ -10,6 +10,7 @@ import { compileOpened } from '../src/project/fit-connectors';
 import { openProject } from '../src/project/open';
 import { tileFocus, TILE_M } from '../src/render/focus';
 import { withRoundaboutIslands } from '../src/render/islands';
+import { withTerminals } from '../src/render/terminals';
 import { paintedCity } from '../src/render/road-paint';
 import { mapPalettes } from '../src/render/style';
 import type { CityGeometry } from '../src/render/types';
@@ -90,7 +91,11 @@ export async function open(place: string, dir = `fixtures/projects/${place}`) {
   const detail = openingDetail(Object.values(opened.project.city.nodes).map(({ pos }) => pos));
   const { city, validation } = compileOpened(opened.project.city, undefined, { detail });
   if (!validation.ok) throw new Error(JSON.stringify(validation.diagnostics.slice(0, 3)));
-  return { compiled: createEditor(city, validation).compiled, source: withRoundaboutIslands(city) };
+  // TASK-588: the source as the scene draws it, its airport's terminal buildings marked.
+  return {
+    compiled: createEditor(city, validation).compiled,
+    source: withTerminals(withRoundaboutIslands(city)),
+  };
 }
 
 /** Each thing of the place by its middle (or point): road surfaces, nodes and context features. */

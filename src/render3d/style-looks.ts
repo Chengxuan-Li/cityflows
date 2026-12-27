@@ -1046,8 +1046,11 @@ const modelFacadeKinds = `
       litCol = mix(${vec(0xffd49a)}, ${vec(0xeef2f4)}, step(0.55, ptone)) * (0.75 + 0.3 * ptone);
     } else if (fk < 2.5) {
       // Curtain wall: a transom at each floor slab and one over the spandrel glass, mullions
-      // every bay; each pane a slightly different tone, some catching the sky.
-      float split = 0.24;
+      // every bay; each pane a slightly different tone, some catching the sky. TASK-588: an
+      // airport terminal's (facade-style.ts styleBits.terminal) is glazed floor to ceiling in a
+      // paler glass, and lit nearly all through after dark.
+      bool term = mod(floor(sCode / 8388608.0), 2.0) > 0.5;
+      float split = term ? 0.0 : 0.24;
       float tw = 0.06 / pz, tw2 = 0.025 / pz, mw = 0.03 / bw;
       float tr = max(1.0 - smoothstep(tw - 0.5 * er, tw + 0.5 * er, min(fl, 1.0 - fl)),
                      1.0 - smoothstep(tw2 - 0.5 * er, tw2 + 0.5 * er, abs(fl - split)));
@@ -1055,14 +1058,14 @@ const modelFacadeKinds = `
       pane = mix((1.0 - tr) * (1.0 - ml), (1.0 - 2.0 * (tw + tw2)) * (1.0 - 2.0 * mw), farB);
       float vision = mix(step(split, fl), 1.0 - split, far);
       float pt = mix(cfHash2(vec2(storey * 2.0 + step(split, fl), floor(bu) + vFacade.z * 1.618) + fv * 31.0), 0.45, farB);
-      winCol = mix(${vec(0x2b3845)}, ${vec(0x41566a)}, pt);
+      winCol = term ? mix(${vec(0x3e5163)}, ${vec(0x5d7385)}, pt) : mix(${vec(0x2b3845)}, ${vec(0x41566a)}, pt);
       winCol = mix(winCol, ${vec(0x9fb3c3)}, 0.4 * mix(step(0.9, pt), 0.1, farB));
       float sheen = smoothstep(0.5, 1.0, sin(vWindowInfo.x * 0.05 + y * 0.035 + fv * 6.0));
       winCol += ${vec(0x18222c)} * (0.4 * smoothstep(0.0, 80.0, y) + 0.5 * sheen);
       winCol *= mix(0.7, 1.0, vision);
-      float share = (0.75 + 0.5 * fh) * 0.42 * lights;
+      float share = (term ? 0.92 : (0.75 + 0.5 * fh) * 0.42) * lights;
       litw = vision * mix(step(cell, share), share, farB);
-      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, step(0.62, fract(cell * 31.7))) * (0.7 + 0.35 * ptone);
+      litCol = mix(${vec(0xffcf8c)}, ${vec(0xe6edf2)}, step(term ? 0.4 : 0.62, fract(cell * 31.7))) * (0.7 + 0.35 * ptone);
     } else {
       // Stone office: large punched windows in a stone face, set back in a reveal (the head
       // and a jamb in shadow), a light sill under each; stone courses 0.6 m; a darker ground

@@ -1,4 +1,5 @@
 import { Color } from 'three';
+import { TERMINAL } from '../render/terminals';
 import type { City, RoofShape } from '../schema';
 import { industrialKinds, isBigBox, type Age } from './facade-style';
 import { tagTopM } from './roofs';
@@ -116,6 +117,8 @@ const bareFlatWeights = Object.fromEntries(
     Object.fromEntries(Object.entries(w).filter(([name]) => name !== 'green')),
   ]),
 ) as Record<RoofRegion, Weights>;
+/** TASK-588: a terminal's flat roof: a pale membrane or standing-seam metal, never gravel or green. */
+const terminalWeights: Weights = { membrane: 0.55, ribbed: 0.45 };
 /** Mansards are slate or zinc; lean-tos, sheds' metal or felt. */
 const mansardWeights: Weights = { slate: 0.55, metal: 0.3, tile: 0.15 };
 const skillionWeights: Weights = { metal: 0.45, bitumen: 0.2, concrete: 0.15, tile: 0.2 };
@@ -255,6 +258,7 @@ export function greenRoofOf(
 ): 'extensive' | 'intensive' | undefined {
   const material = piece.roof?.material;
   const shed = industrialKinds.has(piece.sub ?? '') || isBigBox(piece.sub, areaM2, 10);
+  if (!material && piece.sub === TERMINAL) return undefined;
   if (material) {
     if (mappedFinish(material, false) !== 'green') return undefined;
   } else if (
@@ -398,6 +402,7 @@ export function roofFinish(
           roofHash(seed, 1),
         )
       : undefined) ??
+    (!pitched && piece.sub === TERMINAL ? pick(terminalWeights, roofHash(seed, 1)) : undefined) ??
     pick(
       (!pitched ? theme?.flat : shape === 'mansard' ? theme?.mansard : theme?.pitched) ??
         (!pitched

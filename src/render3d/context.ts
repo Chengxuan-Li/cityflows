@@ -48,6 +48,7 @@ import {
   type MapPalette,
 } from '../render/style';
 import { buildingRingHash, buildingSeed, lampColors, windowLitGlsl } from '../render/lighting';
+import { TERMINAL } from '../render/terminals';
 import {
   cropRings,
   drape,
@@ -131,6 +132,9 @@ export function facadeKind(
   commercialLand: boolean,
   variant: number,
 ): FacadeKind {
+  // TASK-588: an airport terminal (render/terminals.ts) is a curtain wall, its glazing floor to
+  // ceiling (facade-style.ts `styleBits.terminal`).
+  if (sub === TERMINAL) return 'curtain';
   if (churchKinds.has(sub ?? '')) return sub === 'chapel' || areaM2 < 180 ? 'chapel' : 'church';
   const office =
     officeKinds.has(sub ?? '') ||

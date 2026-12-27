@@ -1,6 +1,7 @@
 import { BufferGeometry, Color, Float32BufferAttribute, Group, Mesh, type Material } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { buildingSeed } from '../render/lighting';
+import { TERMINAL } from '../render/terminals';
 import type { City, RoofShape } from '../schema';
 import type { RoofSource } from './context';
 import {
@@ -121,6 +122,8 @@ export function guessRoof(
 ) {
   if (mappedRoofShape(piece.roof) || verdict?.roof === 'flat' || verdict?.roof === 'mapped') return;
   const sub = piece.sub ?? '';
+  // TASK-588: a terminal's roof is flat, its low annexes' too (far.ts asks without a verdict).
+  if (sub === TERMINAL) return;
   const heightM = tagTopM(piece);
   if (piece.rings.length !== 1)
     return verdict ? courtyardRoof(piece, region, verdict.age, heightM) : undefined;

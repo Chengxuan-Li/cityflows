@@ -1,5 +1,6 @@
 import { Color } from 'three';
 import type { Vec2 } from '../geo/vec2';
+import { TERMINAL } from '../render/terminals';
 import type { City, RoofShape } from '../schema';
 import type { RoofRegion } from './roof-finish';
 import type { ThemeFacade } from './themes';
@@ -55,6 +56,9 @@ export const styleBits = {
    * a themed wall is neither. */
   themed: 4194304,
   theme: 16384,
+  /** TASK-588: an airport terminal (render/terminals.ts): the curtain wall glazed floor to
+   * ceiling, lit through after dark. Its facade kind is `curtain` (context.ts `facadeKind`). */
+  terminal: 8388608,
 } as const;
 
 /** The street storey: none (as the storeys above), shopfronts under a fascia, or a darker stone
@@ -252,6 +256,8 @@ export function ageOf(
   region: RoofRegion = 'neutral',
 ): Age {
   const sub = outline.sub ?? '';
+  // TASK-588: a terminal is glass and steel, new whatever its finish.
+  if (sub === TERMINAL) return 'modern';
   const shed = industrialKinds.has(sub);
   if (bareKinds.has(sub) && !shed) return 'none';
   const mapped = piece.material ? mappedMaterial(piece.material) : undefined;
@@ -323,29 +329,31 @@ export function wallFinish(
   const v = facadeHash(outline.seed, 8);
   const palette: Palette = mapped
     ? mappedPalette(mapped, region)
-    : shed
-      ? age === 'old'
-        ? region === 'slate'
-          ? v < 0.5
-            ? 'brickStock'
-            : 'brickRed'
-          : region === 'shingle'
-            ? 'brickUs'
-            : 'brickRed'
-        : age === 'modern'
-          ? 'shedNew'
-          : v < 0.55
-            ? 'shedMetal'
-            : 'shedPanel'
-      : isBigBox(outline.sub, outline.areaM2, outline.heightM)
-        ? 'boxClad'
-        : flats
-          ? 'flatsBase'
-          : house && age === 'modern'
-            ? pick({ houseRender: 0.5, houseTimber: 0.3, houseCement: 0.2 }, v)
-            : panels
-              ? 'panel'
-              : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
+    : outline.sub === TERMINAL
+      ? 'glass'
+      : shed
+        ? age === 'old'
+          ? region === 'slate'
+            ? v < 0.5
+              ? 'brickStock'
+              : 'brickRed'
+            : region === 'shingle'
+              ? 'brickUs'
+              : 'brickRed'
+          : age === 'modern'
+            ? 'shedNew'
+            : v < 0.55
+              ? 'shedMetal'
+              : 'shedPanel'
+        : isBigBox(outline.sub, outline.areaM2, outline.heightM)
+          ? 'boxClad'
+          : flats
+            ? 'flatsBase'
+            : house && age === 'modern'
+              ? pick({ houseRender: 0.5, houseTimber: 0.3, houseCement: 0.2 }, v)
+              : panels
+                ? 'panel'
+                : pick(house ? houses[region] : blocks[region], facadeHash(outline.seed, 2));
   const list = colours[palette];
   const colour =
     (piece.colour ? mutedMapped(piece.colour) : undefined) ??
@@ -423,6 +431,8 @@ export function apartmentStyleOf(outline: Outline, age: Age): ApartmentStyle | u
  * and the balconies on them agree. */
 export function storeyClass(outline: Outline, office: boolean, age: Age, flats: boolean) {
   const u = facadeHash(outline.seed, 16);
+  // TASK-588: a terminal's storeys are tall: 4.2 m.
+  if (outline.sub === TERMINAL) return 7;
   if (office) return 5;
   if (flats) return 1 + Math.floor(u * 2);
   if (age === 'old') return 4 + Math.floor(u * 3);
@@ -727,7 +737,8 @@ const bareKinds = new Set([
  * rest that people live or work in. */
 export function groundOf(outline: Outline): Ground {
   const sub = outline.sub ?? 'yes';
-  if (bareKinds.has(sub)) return 'none';
+  // TASK-588: a terminal's glazing runs down to the apron.
+  if (bareKinds.has(sub) || sub === TERMINAL) return 'none';
   // TASK-546: a retail box draws its own entrance and fascia.
   if (isBigBox(sub, outline.areaM2, outline.heightM)) return 'none';
   if (shopKinds.has(sub)) return 'shop';
@@ -761,7 +772,7 @@ export function buildingVerdict(
   const flats = apartmentStyleOf(outline, age);
   const roof: RoofCall = mappedRoofShape(piece.roof)
     ? 'mapped'
-    : flats
+    : flats || outline.sub === TERMINAL
       ? 'flat'
       : age === 'modern' && houseKinds.has(outline.sub ?? '')
         ? 'modern'
@@ -864,6 +875,7 @@ export function wallStyle(
   if (houseKinds.has(outline.sub ?? '')) code += styleBits.house;
   if (hasShutters(outline, age, region)) code += styleBits.shutters;
   if (industrialKinds.has(outline.sub ?? '')) code += styleBits.industrial;
+  if (outline.sub === TERMINAL) code += styleBits.terminal;
   if (flats)
     code +=
       styleBits.apartment +
