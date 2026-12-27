@@ -224,22 +224,25 @@ export function placeCars(
   }
   // The snapshot's first frame: every record grouped by tile, and placed if its tile's box may
   // show (each tile's box looked at once).
-  const boxShows = new Map<RoadLines, boolean>();
+  // One look-up a record: its tile's list and whether its box may show.
+  const byTile = new Map<RoadLines, { list: number[]; may: boolean }>();
+  let last: RoadLines | null = null;
+  let entry: { list: number[]; may: boolean } | undefined;
   for (let i = 0; i < records.count && n < record.length; i++) {
     const road = records.road[i]!;
     const tile = roadTile[road];
     if (!tile) continue;
-    if (groups) {
-      const list = groups.get(tile);
-      if (list) list.push(i);
-      else groups.set(tile, [i]);
+    if (tile !== last) {
+      entry = byTile.get(tile);
+      if (!entry) {
+        entry = { list: [], may: !lines || !showsBox || showsBox(boxOf(lines, tile)) };
+        byTile.set(tile, entry);
+        groups?.set(tile, entry.list);
+      }
+      last = tile;
     }
-    if (skip?.[i]) continue;
-    if (lines && showsBox) {
-      let may = boxShows.get(tile);
-      if (may === undefined) boxShows.set(tile, (may = showsBox(boxOf(lines, tile))));
-      if (!may) continue;
-    }
+    if (groups) entry!.list.push(i);
+    if (skip?.[i] || !entry!.may) continue;
     place(i, road, tile);
   }
   if (lines && groups) lines.groups = groups;
