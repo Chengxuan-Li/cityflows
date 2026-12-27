@@ -382,13 +382,15 @@ function TiledFollowPanel({ ridden }: { ridden: { name: string; detail: string |
         </>
       ) : (
         <>
-          <button
-            className="map-button"
-            title="Follow with the camera"
-            onClick={() => getState().startFollow(selected)}
-          >
-            Follow
-          </button>
+          {(view3D || selected.kind === 'vehicle') && (
+            <button
+              className="map-button"
+              title="Follow with the camera"
+              onClick={() => getState().startFollow(selected)}
+            >
+              Follow
+            </button>
+          )}
           <CloseButton label="Close" onClick={() => getState().select(null)} />
         </>
       )}
