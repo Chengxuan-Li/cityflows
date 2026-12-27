@@ -22,7 +22,7 @@ import {
   type JetBridge,
 } from '../render/apron';
 import type { AircraftPose } from '../render/types';
-import { terminalTest } from '../render/terminals';
+import { TERMINAL, terminalBuildings } from '../render/terminals';
 import type { Airport } from '../schema/airport';
 import type { City } from '../schema/city';
 import { wallRuns } from './context';
@@ -57,8 +57,8 @@ const POST_SPACING_M = 15;
 
 /** Glass on each terminal building's facades, from just above the apron to below its roof.
  *
- * TASK-588: the terminals are render/terminals.ts's (`terminalTest`: a building marked
- * `terminal`, a station hall on the aerodrome, a hall within a terminal area). The glass follows
+ * TASK-588: the terminals are render/terminals.ts's (`terminalBuildings`: tagged a terminal, a
+ * hall within a terminal area, a station hall joined to one). The glass follows
  * each piece's own walls (roofs.ts `buildingPieces`, `buildingHeights`), from its own base, not
  * the outline's height: Terminal 3's pier H carries the control tower's 69 m, and its glass rose
  * that high round the whole pier. Canopies and structures (the tower) get none. The panes are laid
@@ -69,11 +69,10 @@ export function terminalGlazing(
   context: City['context'],
   groundAt: (x: number, y: number) => number,
 ) {
-  const isTerminal = terminalTest(airport);
   const positions: number[] = [];
-  for (const feature of context?.features ?? []) {
-    if (feature.kind !== 'area' || feature.class !== 'building') continue;
-    if (!isTerminal(feature.sub, feature.rings[0]!)) continue;
+  for (const feature of terminalBuildings(context?.features ?? [], airport)) {
+    if (feature.kind !== 'area' || feature.class !== 'building' || feature.sub !== TERMINAL)
+      continue;
     const outline = feature.rings[0]!;
     const base = Math.min(...outline.map((p) => groundAt(p.x, p.y)));
     for (const piece of buildingPieces(feature)) {

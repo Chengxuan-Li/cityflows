@@ -1,4 +1,4 @@
-import { boxOf, pointInPolygon } from '../geo/polyline';
+import { boxOf, pointInPolygon, segmentDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
 import type { City, ContextFeature } from '../schema';
 import type { Airport } from '../schema/airport';
@@ -7,16 +7,22 @@ import type { Airport } from '../schema/airport';
  * TASK-588: an airport's terminal buildings, by one rule, so the 3D view draws every concourse
  * as a terminal (a flat roof, a glass facade, lit through at night) whatever its `building` tag.
  * A building is a terminal where
- * - it is tagged `building=terminal`, anywhere;
- * - it is tagged `building=transportation` or `train_station` and stands within an aerodrome's
- *   outline (FRA's Terminal 1 piers and Terminal 2 carry no `aeroway=terminal`);
+ * - it is tagged `building=terminal`;
  * - most of its outline lies within one of the airport's terminal areas (`aeroway=terminal` or
- *   `building=terminal`, importers/osm/airport.ts), unless its tag says it is something else
- *   (a canopy, a car park, a hangar, a control tower, a house: `hallKinds` lists the tags taken).
+ *   `building=terminal`, importers/osm/airport.ts), unless its tag says it is something else (a
+ *   canopy, a car park, a hangar, a control tower, a house: `hallKinds` lists the tags taken);
+ * - it is a station hall (`building=transportation` or `train_station`) within `JOIN_M` of a
+ *   terminal area or of a building so found, step by step: FRA's Terminal 1 piers and Terminal 2
+ *   carry no `aeroway=terminal` but stand against those that do. (Zurich tags its airside
+ *   workshops and huts `transportation` too, away from the terminals: they stay as they are.)
+ * - it is a hall mostly within a terminal building so found (an outline mapped twice).
  * Its `sub` becomes `terminal`, and so does that of each of its parts tagged as nothing in
  * particular (`yes`): a part's own kind (a tower, a canopy) stays.
  */
 export const TERMINAL = 'terminal';
+/** How near a station hall stands to the terminal to be part of it: the importer's terminal
+ * groups' reach (`terminalGroupM`). */
+export const JOIN_M = 30;
 
 const stationKinds = new Set(['transportation', 'train_station']);
 /** The tags a building within a terminal area may carry and still be the terminal's hall. */
@@ -36,7 +42,8 @@ const hallKinds = new Set([
 const partKinds = new Set(['yes', 'building']);
 
 type Area = Extract<ContextFeature, { kind: 'area' }>;
-type Region = { ring: Vec2[]; box: ReturnType<typeof boxOf> };
+type Box = ReturnType<typeof boxOf>;
+type Region = { ring: Vec2[]; box: Box };
 
 const closed = (ring: readonly Vec2[]) =>
   ring.length && (ring[0]!.x !== ring.at(-1)!.x || ring[0]!.y !== ring.at(-1)!.y)
@@ -46,68 +53,76 @@ const region = (ring: readonly Vec2[]): Region => {
   const r = closed(ring);
   return { ring: r, box: boxOf(r) };
 };
-const inBox = (p: Vec2, { box }: Region, pad = 0) =>
-  p.x >= box.minX - pad && p.x <= box.maxX + pad && p.y >= box.minY - pad && p.y <= box.maxY + pad;
-
-/** The middle of an outline (the mean of its corners, the closing one once). */
-function middle(ring: readonly Vec2[]): Vec2 {
-  const n =
-    ring.length -
-    (ring.length > 1 && ring[0]!.x === ring.at(-1)!.x && ring[0]!.y === ring.at(-1)!.y ? 1 : 0);
-  let x = 0,
-    y = 0;
-  for (let i = 0; i < n; i++) [x, y] = [x + ring[i]!.x, y + ring[i]!.y];
-  return { x: x / n, y: y / n };
-}
+const apart = (a: Box, b: Box, pad: number) =>
+  a.maxX < b.minX - pad || a.minX > b.maxX + pad || a.maxY < b.minY - pad || a.minY > b.maxY + pad;
 
 /** Whether most of an outline's corners lie within one of `areas` (a metre's grace: outlines and
  * areas are drawn apart), so a curved pier whose middle lies off its own floor still counts. */
-function mostlyWithin(ring: readonly Vec2[], areas: readonly Region[]) {
-  const corners = closed(ring).slice(0, -1);
-  const own = boxOf(corners);
+function mostlyWithin(own: Region, areas: readonly Region[]) {
+  const corners = own.ring.slice(0, -1);
   return areas.some((a) => {
-    if (own.maxX < a.box.minX - 1 || own.minX > a.box.maxX + 1) return false;
-    if (own.maxY < a.box.minY - 1 || own.minY > a.box.maxY + 1) return false;
+    if (apart(own.box, a.box, 1)) return false;
     let within = 0;
-    for (const p of corners) if (inBox(p, a, 1) && pointInPolygon(p, a.ring, 1)) within++;
+    for (const p of corners)
+      if (!apart({ minX: p.x, minY: p.y, maxX: p.x, maxY: p.y }, a.box, 1))
+        if (pointInPolygon(p, a.ring, 1)) within++;
     return within * 2 > corners.length;
   });
 }
 
-/** The rule's test of one building (its `sub` and outer ring), from the airport's terminal areas
- * and aerodrome outline. */
-export function terminalTest(airport: Pick<Airport, 'terminals' | 'boundary'> | undefined) {
-  const areas = Object.values(airport?.terminals ?? {}).map((t) => region(t.rings[0]!));
-  const [outer, ...holes] = (airport?.boundary ?? []).map(region);
-  const onAerodrome = (p: Vec2) =>
-    !!outer &&
-    inBox(p, outer) &&
-    pointInPolygon(p, outer.ring) &&
-    !holes.some((h) => inBox(p, h) && pointInPolygon(p, h.ring, 0));
-  return (sub: string | undefined, ring: readonly Vec2[]) => {
-    const kind = sub ?? 'yes';
-    if (kind === TERMINAL) return true;
-    if (stationKinds.has(kind) && onAerodrome(middle(ring))) return true;
-    return hallKinds.has(kind) && areas.length > 0 && mostlyWithin(ring, areas);
-  };
+/** Whether two closed rings come within `gap` metres of each other. */
+function near(a: Region, b: Region, gap: number) {
+  if (apart(a.box, b.box, gap)) return false;
+  const reach = (from: Vec2[], to: Vec2[]) =>
+    from.some((p) => to.some((q, i) => i > 0 && segmentDistance(p, to[i - 1]!, q) <= gap));
+  return reach(a.ring, b.ring) || reach(b.ring, a.ring);
 }
 
 /** `features` with the terminal buildings' (and their plain parts') `sub` set to `terminal`; the
- * same array where there are none. A building of `hallKinds` mostly within a terminal building
- * so found is one too (an outline mapped twice, a hall inside a concourse). */
+ * same array where there are none. */
 export function terminalBuildings(
   features: readonly ContextFeature[],
-  airport: Pick<Airport, 'terminals' | 'boundary'> | undefined,
+  airport: Pick<Airport, 'terminals'> | undefined,
 ): readonly ContextFeature[] {
-  const isTerminal = terminalTest(airport);
-  const building = (f: ContextFeature): f is Area => f.kind === 'area' && f.class === 'building';
-  const found = features.map((f) => building(f) && isTerminal(f.sub, f.rings[0]!));
-  const halls = features.flatMap((f, i) => (found[i] ? [region((f as Area).rings[0]!)] : []));
-  if (!halls.length) return features;
+  const areas = Object.values(airport?.terminals ?? {}).map((t) => region(t.rings[0]!));
+  const outlines = new Map<number, Region>();
+  const own = (i: number) => {
+    let r = outlines.get(i);
+    if (!r) outlines.set(i, (r = region((features[i] as Area).rings[0]!)));
+    return r;
+  };
+  const isBuilding = (f: ContextFeature): f is Area => f.kind === 'area' && f.class === 'building';
+  const found = new Set<number>();
+  features.forEach((f, i) => {
+    if (!isBuilding(f)) return;
+    const kind = f.sub ?? 'yes';
+    if (kind === TERMINAL || (areas.length && hallKinds.has(kind) && mostlyWithin(own(i), areas)))
+      found.add(i);
+  });
+  // The station halls joined to the terminal, a step at a time.
+  const stations = features.flatMap((f, i) =>
+    isBuilding(f) && stationKinds.has(f.sub ?? '') && !found.has(i) ? [i] : [],
+  );
+  let reached = [...areas, ...[...found].map(own)];
+  while (reached.length) {
+    const next: Region[] = [];
+    for (const i of stations) {
+      if (found.has(i) || !reached.some((r) => near(own(i), r, JOIN_M))) continue;
+      found.add(i);
+      next.push(own(i));
+    }
+    reached = next;
+  }
+  if (!found.size) return features;
+  // Halls mostly within a terminal building (an outline mapped twice, a hall in a concourse).
+  const halls = [...found].map(own);
+  features.forEach((f, i) => {
+    if (!isBuilding(f) || found.has(i) || !hallKinds.has(f.sub ?? 'yes')) return;
+    if (mostlyWithin(own(i), halls)) found.add(i);
+  });
   let changed = false;
   const out = features.map((f, i) => {
-    if (!building(f)) return f;
-    if (!found[i] && !(hallKinds.has(f.sub ?? 'yes') && mostlyWithin(f.rings[0]!, halls))) return f;
+    if (!found.has(i) || !isBuilding(f)) return f;
     if (f.sub === TERMINAL && !f.parts?.some((p) => partKinds.has(p.sub ?? ''))) return f;
     changed = true;
     const marked: Area = { ...f, sub: TERMINAL };
@@ -122,7 +137,7 @@ export function terminalBuildings(
  * has none. The 3D view's source as drawn, beside `withRoundaboutIslands`. */
 const markedCache = new WeakMap<readonly ContextFeature[], readonly ContextFeature[]>();
 export function withTerminals<
-  T extends { context?: City['context']; airport?: Pick<Airport, 'terminals' | 'boundary'> },
+  T extends { context?: City['context']; airport?: Pick<Airport, 'terminals'> },
 >(source: T): T {
   const features = source.context?.features;
   if (!features) return source;

@@ -31,10 +31,8 @@ const building = (sub: string, ring: Vec2[], more: Partial<Area> = {}): Area => 
   rings: [ring],
   ...more,
 });
-/** An aerodrome 2 km square round the origin, a terminal area over x 0..400, y 0..60 (open, as
- * the schema keeps it). */
-const airport: Pick<Airport, 'terminals' | 'boundary'> = {
-  boundary: [box(-1000, -1000, 1000, 1000).slice(0, -1)],
+/** A terminal area over x 0..400, y 0..60 (open, as the schema keeps it). */
+const airport: Pick<Airport, 'terminals'> = {
   terminals: {
     'tm:1': { id: 'tm:1', rings: [box(0, 0, 400, 60).slice(0, -1)], group: 0 } as Terminal,
   },
@@ -42,28 +40,33 @@ const airport: Pick<Airport, 'terminals' | 'boundary'> = {
 const marked = (features: ContextFeature[], a = airport) =>
   (terminalBuildings(features, a) as Area[]).map((f) => f.sub);
 
-test('the rule marks terminals by tag, by aerodrome and by terminal area, and nothing else', () => {
+test('the rule marks terminals by tag, by terminal area and by joining one, and nothing else', () => {
   const features: ContextFeature[] = [
-    // A pier tagged transportation (FRA's Terminal 1), off the terminal area but on the aerodrome.
-    building('transportation', box(-300, 200, -100, 230)),
+    // Piers tagged transportation (FRA's Terminal 1 and 2): one 29 m off the terminal area, the
+    // next 30 m off that one.
+    building('transportation', box(-300, 20, -29, 50)),
+    building('transportation', box(-600, 20, -330, 50)),
     // A concourse tagged nothing in particular, within the terminal area.
     building('yes', box(10, 10, 390, 50)),
-    // building=terminal far from any airport section's aerodrome.
+    // building=terminal far from the airport.
     building('terminal', box(5000, 5000, 5100, 5040)),
-    // A station hall off the aerodrome: a railway station stays a station.
+    // Station halls away from the terminal: a railway station, an airside workshop (Zurich's).
     building('transportation', box(3000, 0, 3100, 40)),
+    building('transportation', box(-300, 200, -100, 230)),
     // Within the terminal area but tagged as something else: a car park, a canopy, a house.
     building('parking', box(20, 20, 60, 40)),
     building('roof', box(100, 20, 140, 40)),
     building('house', box(200, 20, 210, 30)),
-    // On the aerodrome but neither a station hall nor in a terminal area: a hangar, an office.
-    building('hangar', box(500, 500, 600, 560)),
-    building('yes', box(-500, -500, -450, -470)),
+    // Beside the terminal but neither a station hall nor within it: a hangar, an office.
+    building('hangar', box(0, 70, 100, 130)),
+    building('yes', box(410, 0, 450, 30)),
   ];
   expect(marked(features)).toEqual([
     'terminal',
     'terminal',
     'terminal',
+    'terminal',
+    'transportation',
     'transportation',
     'parking',
     'roof',
@@ -71,11 +74,13 @@ test('the rule marks terminals by tag, by aerodrome and by terminal area, and no
     'hangar',
     'yes',
   ]);
-  // A city without an airport: only the tag counts.
+  // A city without an airport section: only the tag counts (and halls joined to such a building).
   expect(marked(features, { terminals: {} })).toEqual([
+    'transportation',
     'transportation',
     'yes',
     'terminal',
+    'transportation',
     'transportation',
     'parking',
     'roof',
@@ -113,10 +118,10 @@ test('a curved pier counts by most of its outline, its plain parts with it, its 
   expect(out!.sub).toBe('terminal');
   expect(out!.parts!.map((p) => p.sub)).toEqual(['structure_tower', 'terminal', 'roof']);
   // An outline mapped twice, once as a plain building with a courtyard: it goes with the hall.
-  const twice = building('yes', box(-300, 200, -100, 230), {
-    rings: [box(-300, 200, -100, 230), box(-250, 210, -150, 220)],
+  const twice = building('yes', box(-300, 20, -29, 50), {
+    rings: [box(-300, 20, -29, 50), box(-250, 30, -150, 40)],
   });
-  expect(marked([building('transportation', box(-300, 200, -100, 230)), twice])).toEqual([
+  expect(marked([building('transportation', box(-300, 20, -29, 50)), twice])).toEqual([
     'terminal',
     'terminal',
   ]);
