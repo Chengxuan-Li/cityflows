@@ -354,8 +354,11 @@ function TiledFollowPanel({ ridden }: { ridden: { name: string; detail: string |
         </strong>
         {ridden?.detail && <span> {ridden.detail}</span>}
       </span>
-      {speedMps !== null && ridden && (
-        <span className="follow-speed">{speedWords(selected, speedMps)}</span>
+      {note ? (
+        <span className="follow-speed">{note}</span>
+      ) : (
+        speedMps !== null &&
+        ridden && <span className="follow-speed">{speedWords(selected, speedMps)}</span>
       )}
       {following ? (
         <>
