@@ -1,0 +1,346 @@
+import { createRandom, type Random } from '../geo/random';
+import type { Vec2 } from '../geo/vec2';
+import type { DemandConfig, Person, PlaceKind, TripRequest } from '../schema';
+import type { DemandPlace } from './regional';
+import type { Served } from './served';
+import { tripVehicle } from './vehicle';
+
+/**
+ * TASK-587 (docs/decisions/2026-12-26-day-traffic.md): a whole weekday of car trips for the
+ * regional persons (regional.ts: each with a home and a work place). Synthetic, as the morning
+ * peak it extends: the same persons, now with the trips of their whole day by purpose.
+ *
+ * - **Work.** A share of the persons goes to work today, leaving home at an hour drawn from
+ *   `workOut`, and back after a full-time or a part-time day. On the way some drop a child at a
+ *   school (escort), and on the way home some stop to shop or for an errand.
+ * - **Evenings.** Some workers go out again after they are home (leisure).
+ * - **The others** (not at work today, or with no work place) make one or two home-based tours:
+ *   shopping, errands, leisure or escort, each leaving at an hour drawn from its purpose's profile
+ *   while they are at home.
+ * - **Places.** A purpose's place is drawn among the places of its kinds by attraction times
+ *   `exp(-d / scaleM)` from where the person is, within `4 scaleM` (a 2 km grid's squares); a leg
+ *   no car can serve drops the tour, or for a stop or an escort the stop alone.
+ * - **Times.** A chained leg leaves after the one before arrives (straight distance times 1.35 at
+ *   `speedMps`, plus 3 minutes) and the stay. A trip after midnight is a trip of the same day's
+ *   night (its departure taken modulo 24 hours): the day repeats.
+ *
+ * Every draw is on the person's own stream (`day:<person id>`), so a person's trips do not depend
+ * on the others. Every trip is a car trip: the persons are the morning pack's drivers (99.7 % of
+ * them drove there).
+ */
+
+export const DAY_S = 86_400;
+const H = 3600;
+
+export type DayPurpose = 'work' | 'home' | 'escort' | 'shopping' | 'errand' | 'leisure';
+type OutPurpose = Exclude<DayPurpose, 'work' | 'home'>;
+
+/**
+ * Weekday trips by the hour they start (0 to 23), a share of the day's trips (all purposes and
+ * modes). Shaped on the weekday curve of the German national travel survey, Mobilität in
+ * Deutschland 2017 (infas, DLR, IVT and infas 360 for the BMVI, Ergebnisbericht, 2018/2019: the
+ * trips by starting time over a weekday): low at night, a morning peak at 7 to 8, a plateau over
+ * the middle of the day, and the day's peak at 16 to 18, falling through the evening. Hand-shaped
+ * to that curve, not its published values; the day model below is tuned to it (T587).
+ */
+export const WEEKDAY_PROFILE: readonly number[] = [
+  0.4, 0.2, 0.1, 0.1, 0.3, 1.2, 3.8, 8.0, 6.6, 5.4, 5.6, 6.0, 6.6, 6.4, 6.2, 7.0, 8.0, 8.2, 6.8,
+  4.6, 3.0, 2.0, 1.2, 0.6,
+];
+
+export interface PurposeParams {
+  kinds: readonly PlaceKind[];
+  scaleM: number;
+  /** Hourly weights (0 to 23) of the hour its tour leaves home. */
+  hours: readonly number[];
+  /** The stay there, uniform, seconds. */
+  stayS: readonly [number, number];
+}
+
+export interface DayParams {
+  /** Of the persons with a work place, the share at work today. */
+  worksShare: number;
+  /** Hourly weights of the hour a worker leaves home. */
+  workOut: readonly number[];
+  /** The working day (leaving home to leaving work): full-time, else part-time; clamped. */
+  fullTimeShare: number;
+  fullTimeS: { meanS: number; sdS: number };
+  partTimeS: { meanS: number; sdS: number };
+  workS: readonly [number, number];
+  /** Workers: an escort on the way to work, a stop on the way home (shopping, else an errand),
+   * and going out in the evening (leisure). */
+  escortShare: number;
+  stopShare: number;
+  stopShopping: number;
+  eveningShare: number;
+  /** Workers: a trip out from work and back in the working day (business, lunch, an errand),
+   * leaving at an hour of `fromWork` at least an hour after arriving and before leaving. */
+  fromWorkShare: number;
+  fromWork: readonly number[];
+  /** The others: the chance of a first and of a second home-based tour, and its purpose. */
+  homeTours: readonly [number, number];
+  homePurpose: Readonly<Record<OutPurpose, number>>;
+  purposes: Readonly<Record<OutPurpose, PurposeParams>>;
+  /** A chained leg's travel estimate: straight distance x 1.35 at this speed, plus 180 s. */
+  speedMps: number;
+}
+
+// prettier-ignore
+export const DEFAULT_DAY: DayParams = {
+  worksShare: 0.8,
+  workOut: [0.05, 0.02, 0.02, 0.1, 0.8, 6, 18, 25, 21, 11, 5, 2.5, 1.5, 1.2, 1, 0.6, 0.3, 0.2, 0.1, 0.1, 0.1, 0.2, 0.2, 0.1],
+  fullTimeShare: 0.72,
+  fullTimeS: { meanS: 9 * H, sdS: 0.9 * H },
+  partTimeS: { meanS: 5 * H, sdS: 1 * H },
+  workS: [3 * H, 11 * H],
+  escortShare: 0.1,
+  stopShare: 0.25,
+  stopShopping: 0.6,
+  eveningShare: 0.2,
+  fromWorkShare: 0.3,
+  fromWork: [0, 0, 0, 0, 0, 0, 0, 0, 1, 3, 5, 7, 9, 8, 6, 5, 3, 1, 0, 0, 0, 0, 0, 0],
+  homeTours: [0.92, 0.55],
+  homePurpose: { shopping: 0.38, errand: 0.27, leisure: 0.25, escort: 0.1 },
+  purposes: {
+    // Morning drop-offs and early-afternoon pick-ups.
+    escort: { kinds: ['school'], scaleM: 2500, stayS: [120, 600],
+      hours: [0, 0, 0, 0, 0, 0, 2, 40, 8, 1, 1, 2, 10, 14, 8, 6, 4, 2, 0, 0, 0, 0, 0, 0] },
+    shopping: { kinds: ['retail'], scaleM: 3000, stayS: [900, 3600],
+      hours: [0, 0, 0, 0, 0, 0, 0.5, 3, 6, 9, 11, 11, 9, 8, 8, 9, 10, 10, 8, 5, 2, 0.5, 0, 0] },
+    errand: { kinds: ['retail', 'other'], scaleM: 4000, stayS: [600, 4800],
+      hours: [0, 0, 0, 0, 0, 0, 1, 4, 9, 12, 12, 11, 8, 7, 9, 10, 9, 7, 4, 2, 1, 0, 0, 0] },
+    leisure: { kinds: ['other', 'retail'], scaleM: 6000, stayS: [1800, 2 * H],
+      hours: [0, 0, 0, 0, 0, 0, 0, 0.5, 2, 4, 5, 5, 5, 5, 6, 7, 9, 11, 11, 8, 4, 2, 0.5, 0.2] },
+  },
+  speedMps: 11,
+};
+
+/** A trip of the day: its purpose is the activity it goes to. */
+export interface DayTrip {
+  personId: string;
+  from: number;
+  to: number;
+  /** Seconds since midnight, from 0 to under 24 hours (the day repeats). */
+  departS: number;
+  purpose: DayPurpose;
+}
+
+const GRID_M = 2000;
+
+/** The places of a purpose's kinds by 2 km square, and a draw near a point. */
+function chooser(places: readonly DemandPlace[], kinds: readonly PlaceKind[], scaleM: number) {
+  const squares = new Map<string, number[]>();
+  places.forEach((p, i) => {
+    if (!kinds.includes(p.kind as PlaceKind) || !((p.attraction ?? 0) > 0)) return;
+    const key = `${Math.floor(p.centroid.x / GRID_M)}:${Math.floor(p.centroid.y / GRID_M)}`;
+    const list = squares.get(key);
+    if (list) list.push(i);
+    else squares.set(key, [i]);
+  });
+  const reach = Math.ceil((4 * scaleM) / GRID_M);
+  const ids: number[] = [];
+  const sums: number[] = [];
+  return (at: Vec2, random: Random, not: readonly number[]) => {
+    ids.length = 0;
+    sums.length = 0;
+    let total = 0;
+    const gx = Math.floor(at.x / GRID_M),
+      gy = Math.floor(at.y / GRID_M);
+    for (let j = gy - reach; j <= gy + reach; j++)
+      for (let i = gx - reach; i <= gx + reach; i++)
+        for (const k of squares.get(`${i}:${j}`) ?? []) {
+          if (not.includes(k)) continue;
+          const c = places[k]!.centroid;
+          const d = Math.hypot(c.x - at.x, c.y - at.y);
+          if (d > 4 * scaleM) continue;
+          total += places[k]!.attraction! * Math.exp(-d / scaleM);
+          ids.push(k);
+          sums.push(total);
+        }
+    if (!(total > 0)) return -1;
+    const u = random.uniform(0, total);
+    let low = 0,
+      high = sums.length - 1;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (u < sums[mid]!) high = mid;
+      else low = mid + 1;
+    }
+    return ids[low]!;
+  };
+}
+
+/** An hour by `weights` from `earliestS` on (the share of an hour after it counted), then a time
+ * in it; null when no weight is left before `latestS`. */
+function drawTime(weights: readonly number[], earliestS: number, latestS: number, random: Random) {
+  const w = (h: number) =>
+    (weights[h]! * Math.max(0, Math.min((h + 1) * H, latestS) - Math.max(h * H, earliestS))) / H;
+  let total = 0;
+  for (let h = 0; h < 24; h++) total += w(h);
+  if (!(total > 0)) return null;
+  let u = random.uniform(0, total);
+  let h = 0;
+  while (h < 23 && (u -= w(h)) >= 0) h++;
+  return random.uniform(Math.max(h * H, earliestS), Math.min((h + 1) * H, latestS));
+}
+
+const drawKey = <K extends string>(shares: Readonly<Record<K, number>>, random: Random): K => {
+  const keys = Object.keys(shares).sort() as K[];
+  let u = random.uniform(
+    0,
+    keys.reduce((s, k) => s + shares[k], 0),
+  );
+  for (const k of keys) if ((u -= shares[k]) < 0) return k;
+  return keys.at(-1)!;
+};
+
+/**
+ * The day's trips of `persons` (the regional persons, `places` in compiled order as
+ * `demandPlaces` gives them), by person, each person's in order.
+ */
+export function dayTrips(
+  places: readonly DemandPlace[],
+  persons: readonly Pick<Person, 'id' | 'homePlaceId' | 'workPlaceId'>[],
+  served: Served,
+  seed: number,
+  params: DayParams = DEFAULT_DAY,
+): DayTrip[] {
+  const index = new Map(places.map((p, i) => [p.id, i]));
+  const purposes = Object.keys(params.purposes) as OutPurpose[];
+  const choose = Object.fromEntries(
+    purposes.map((k) => [k, chooser(places, params.purposes[k].kinds, params.purposes[k].scaleM)]),
+  ) as Record<OutPurpose, ReturnType<typeof chooser>>;
+  const random = createRandom(seed).derive('day');
+  const travelS = (a: number, b: number) => {
+    const p = places[a]!.centroid,
+      q = places[b]!.centroid;
+    return 180 + (1.35 * Math.hypot(p.x - q.x, p.y - q.y)) / params.speedMps;
+  };
+  const stay = (purpose: OutPurpose, r: Random) => r.uniform(...params.purposes[purpose].stayS);
+  const out: DayTrip[] = [];
+  for (const person of persons) {
+    const r = random.derive(person.id);
+    const home = index.get(person.homePlaceId)!;
+    const work = person.workPlaceId === null ? -1 : index.get(person.workPlaceId)!;
+    const trips: DayTrip[] = [];
+    const leg = (from: number, to: number, departS: number, purpose: DayPurpose) =>
+      trips.push({ personId: person.id, from, to, departS, purpose });
+    const ok = (from: number, to: number) =>
+      served(places[from]!.id, places[to]!.id, from === home);
+    const gateway = places[home]!.kind === 'gateway';
+    /** A home-based tour leaving at the purpose's hours between `earliestS` and `latestS`; the
+     * time it is back, or null when none was made. */
+    const tour = (purpose: OutPurpose, earliestS: number, latestS: number) => {
+      const at = choose[purpose](places[home]!.centroid, r, [home, work]);
+      if (at < 0 || !ok(home, at) || !ok(at, home)) return null;
+      const leaveS = drawTime(params.purposes[purpose].hours, earliestS, latestS, r);
+      if (leaveS === null) return null;
+      const backS = leaveS + travelS(home, at) + stay(purpose, r);
+      leg(home, at, leaveS, purpose);
+      leg(at, home, backS, 'home');
+      return backS + travelS(at, home);
+    };
+    const working =
+      work >= 0 && ok(home, work) && ok(work, home) && (gateway || r.next() < params.worksShare);
+    if (working) {
+      const leaveS = drawTime(params.workOut, 0, DAY_S, r)!;
+      let at = home;
+      let t = leaveS;
+      if (!gateway && r.next() < params.escortShare) {
+        const school = choose.escort(places[home]!.centroid, r, [home, work]);
+        if (school >= 0 && ok(home, school) && ok(school, work)) {
+          leg(home, school, t, 'escort');
+          t += travelS(home, school) + stay('escort', r);
+          at = school;
+        }
+      }
+      leg(at, work, t, 'work');
+      const fullTime = r.next() < params.fullTimeShare;
+      const { meanS, sdS } = fullTime ? params.fullTimeS : params.partTimeS;
+      const dayS = Math.min(params.workS[1], Math.max(params.workS[0], r.normal(meanS, sdS)));
+      let homeS = leaveS + dayS;
+      if (!gateway && r.next() < params.fromWorkShare) {
+        const arrivedS = t + travelS(at, work);
+        const outS = drawTime(params.fromWork, arrivedS + H, homeS - H, r);
+        const to = choose.errand(places[work]!.centroid, r, [home, work]);
+        if (outS !== null && to >= 0 && ok(work, to) && ok(to, work)) {
+          leg(work, to, outS, 'errand');
+          leg(
+            to,
+            work,
+            Math.min(homeS - 600, outS + travelS(work, to) + stay('errand', r)),
+            'work',
+          );
+        }
+      }
+      if (!gateway && r.next() < params.stopShare) {
+        const purpose = r.next() < params.stopShopping ? 'shopping' : 'errand';
+        const stop = choose[purpose](places[home]!.centroid, r, [home, work]);
+        if (stop >= 0 && ok(work, stop) && ok(stop, home)) {
+          leg(work, stop, homeS, purpose);
+          homeS += travelS(work, stop) + stay(purpose, r);
+          leg(stop, home, homeS, 'home');
+          homeS += travelS(stop, home);
+        } else {
+          leg(work, home, homeS, 'home');
+          homeS += travelS(work, home);
+        }
+      } else {
+        leg(work, home, homeS, 'home');
+        homeS += travelS(work, home);
+      }
+      if (!gateway && r.next() < params.eveningShare) tour('leisure', homeS + 1800, DAY_S);
+    } else if (!gateway) {
+      let freeS = 0;
+      for (const chance of params.homeTours) {
+        if (r.next() >= chance) break;
+        const back = tour(drawKey(params.homePurpose, r), freeS, DAY_S);
+        if (back === null) break;
+        freeS = back + 1800;
+      }
+    }
+    for (const trip of trips)
+      out.push({ ...trip, departS: ((trip.departS % DAY_S) + DAY_S) % DAY_S });
+  }
+  return out;
+}
+
+/** The day's trips as the schedule's car trips (`scheduleTrips`' shape), sorted by departure
+ * then id. */
+export function dayTripRequests(
+  places: readonly DemandPlace[],
+  trips: readonly DayTrip[],
+  demand: DemandConfig,
+): TripRequest[] {
+  const count = new Map<string, number>();
+  return trips
+    .map((trip) => {
+      const k = (count.get(trip.personId) ?? 0) + 1;
+      count.set(trip.personId, k);
+      const id = `${trip.personId}:day:${k}`;
+      const from = places[trip.from]!.id,
+        to = places[trip.to]!.id;
+      return {
+        id,
+        personId: trip.personId,
+        originPlaceId: from,
+        destinationPlaceId: to,
+        departS: trip.departS,
+        mode: 'car' as const,
+        legs: [{ mode: 'car' as const, fromPlaceId: from, toPlaceId: to }],
+        ...tripVehicle(id, demand, 'local', 'car'),
+      };
+    })
+    .sort((a, b) => a.departS - b.departS || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+}
+
+/** The share of `departures` (seconds of the day) starting in each hour, 0 to 23. */
+export function hourlyShares(departures: Iterable<number>) {
+  const counts = new Array<number>(24).fill(0);
+  let n = 0;
+  for (const s of departures) {
+    counts[Math.floor((((s % DAY_S) + DAY_S) % DAY_S) / H)]!++;
+    n++;
+  }
+  return counts.map((c) => (n ? c / n : 0));
+}

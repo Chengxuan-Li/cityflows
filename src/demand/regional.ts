@@ -54,6 +54,8 @@ export interface DemandPlace {
   centroid: Vec2;
   population: number;
   jobs: number;
+  /** The place's weight for visits other than work (TASK-587's day, day.ts). */
+  attraction?: number;
 }
 
 function ringBox(rings: DemandZone['rings']) {
@@ -380,6 +382,7 @@ export function demandPlaces(city: City, compiled: CompiledCity): DemandPlace[] 
       centroid: p.centroid,
       population: place.population,
       jobs: place.jobs,
+      attraction: place.attraction,
     };
   });
 }
