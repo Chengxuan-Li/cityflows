@@ -270,6 +270,19 @@ export function encodeDaySlice(
  * TASK-590: the times in single precision (a slice's are under a few hours, kept to tenths: off by
  * under a millisecond), half the memory of a slice of the peak at a 15 % share. */
 export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
+  const steps = decodeDaySliceSteps(file, network);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/**
+ * TASK-590: `decodeDaySlice` a part at a time, yielding after each `entries` trips: a slice of the
+ * morning at a 15 % share (some 115,000 trips, 7 million roads) takes a third of a second to
+ * decode, which the worker spreads over its ticks for the slice it reads ahead.
+ */
+export function* decodeDaySliceSteps(file: TiledFile, network: DayNetwork, entries = 8000) {
   if (file.kind !== DAY_SLICE_KIND) throw new Error(`Not a day's slice: ${file.kind}`);
   const meta = file.meta as { slice: number; startS: number; count: number; turns?: boolean };
   const a = arraysOf(file, {
@@ -307,6 +320,7 @@ export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
   let lastFirst = 0;
   let k = 0;
   for (let i = 0; i < n; i++) {
+    if (i % entries === entries - 1) yield;
     let sum = 0;
     for (let r = roadOffsets[i]!; r < roadOffsets[i + 1]!; r++) {
       if (!turned) lastRoad += unzig(rr.next());
@@ -328,6 +342,7 @@ export function decodeDaySlice(file: TiledFile, network: DayNetwork) {
   const tr = varintReader(a.times);
   const cr = varintReader(a.covered);
   for (let i = 0; i < n; i++) {
+    if (i % (4 * entries) === 4 * entries - 1) yield;
     let tt = 0;
     let cc = 0;
     for (let k = keyOffsets[i]!; k < keyOffsets[i + 1]!; k++) {

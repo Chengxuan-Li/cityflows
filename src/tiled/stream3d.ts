@@ -165,9 +165,9 @@ export function placeCars(
   /** Whether a car at (x, z) may show (the view's frustum): the others are left out. */
   shows?: (x: number, z: number) => boolean,
   /** TASK-590: the places kept for these records (`CarLines`), and whether any car in a box
-   * (min x, min z, max x, max z) may show: with both, a frame after a snapshot's first looks only
-   * at the records of the tiles whose box may show. A tile loaded since the snapshot's first frame
-   * has its cars with the next snapshot. */
+   * (min x, min z, max x, max z) may show: with both, a car is placed only if its tile's box may
+   * show, and a frame after a snapshot's first looks only at the records of those tiles. A tile
+   * loaded since the snapshot's first frame has its cars with the next snapshot. */
   lines?: CarLines,
   showsBox?: (box: Float64Array) => boolean,
 ) {
@@ -222,6 +222,9 @@ export function placeCars(
     }
     return n;
   }
+  // The snapshot's first frame: every record grouped by tile, and placed if its tile's box may
+  // show (each tile's box looked at once).
+  const boxShows = new Map<RoadLines, boolean>();
   for (let i = 0; i < records.count && n < record.length; i++) {
     const road = records.road[i]!;
     const tile = roadTile[road];
@@ -232,6 +235,11 @@ export function placeCars(
       else groups.set(tile, [i]);
     }
     if (skip?.[i]) continue;
+    if (lines && showsBox) {
+      let may = boxShows.get(tile);
+      if (may === undefined) boxShows.set(tile, (may = showsBox(boxOf(lines, tile))));
+      if (!may) continue;
+    }
     place(i, road, tile);
   }
   if (lines && groups) lines.groups = groups;

@@ -4,7 +4,7 @@ import { createCoreRunner, type CoreRecords, type CoreRunner } from './core-run'
 import {
   DAY_NETWORK_KIND,
   decodeDayNetwork,
-  decodeDaySlice,
+  decodeDaySliceSteps,
   recordsHash,
   sliceAt,
   sliceRecords,
@@ -96,22 +96,71 @@ function liveTraffic(core: Core, openS: number): Traffic {
   };
 }
 
-/** A day's replay (TASK-587) from clock time `openS`, its slices asked of the page. */
-function dayTraffic(network: DayNetwork, openS: number) {
+/** A day's replay (TASK-587) from clock time `openS`, its slices asked of the page. TASK-590: a
+ * slice read ahead (the next) is decoded a part at a time between the ticks (some 12 ms at once),
+ * not in one go (a third of a second at the morning's peak at a 15 % share, the snapshots
+ * stopped meanwhile); the time's own slice at once. `taken` is told when a slice decoded so is
+ * in. */
+function dayTraffic(network: DayNetwork, openS: number, taken: () => void) {
   const { sliceS, slices: count, trips, departedBefore, doneBefore } = network.meta;
   let timeS = wrapDay(openS);
   const slices = new Map<number, { slice: DaySlice; cursor: Parameters<typeof sliceRecords>[3] }>();
   const asked = new Set<number>();
+  const decoding = new Map<number, Generator<void, DaySlice>>();
+  let working = false;
   let cached: ReturnType<typeof sliceRecords> | null = null;
   const kOf = () => sliceAt(timeS, sliceS);
+  /** Decodes slice `k`'s rest now. */
+  function finish(k: number) {
+    const steps = decoding.get(k)!;
+    decoding.delete(k);
+    for (;;) {
+      const step = steps.next();
+      if (step.done) return put(k, step.value);
+    }
+  }
+  /** Some 12 ms of the slices' decoding, then again after a tick's turn. */
+  function work() {
+    working = false;
+    const until = performance.now() + 12;
+    for (const [k, steps] of decoding) {
+      while (performance.now() < until) {
+        const step = steps.next();
+        if (!step.done) continue;
+        decoding.delete(k);
+        put(k, step.value);
+        taken();
+        break;
+      }
+      if (performance.now() >= until) break;
+    }
+    if (decoding.size && !working) {
+      working = true;
+      setTimeout(work, 0);
+    }
+  }
   function want() {
     const k = kOf();
     const wanted = [k, (k + 1) % count];
     for (const key of [...slices.keys()]) if (!wanted.includes(key)) slices.delete(key);
     for (const key of [...asked]) if (!wanted.includes(key)) asked.delete(key);
-    const missing = wanted.filter((key) => !slices.has(key) && !asked.has(key));
+    for (const key of [...decoding.keys()]) if (!wanted.includes(key)) decoding.delete(key);
+    if (decoding.has(k)) finish(k);
+    const missing = wanted.filter(
+      (key) => !slices.has(key) && !asked.has(key) && !decoding.has(key),
+    );
     for (const key of missing) asked.add(key);
     if (missing.length) post({ type: 'want', slices: missing });
+  }
+  function put(k: number, slice: DaySlice) {
+    asked.delete(k);
+    const n = slice.count;
+    slices.set(k, {
+      slice,
+      cursor: { key: new Int32Array(n), road: new Int32Array(n), atS: -Infinity },
+    });
+    cached = null;
+    want();
   }
   function at() {
     if (cached) return cached;
@@ -124,7 +173,7 @@ function dayTraffic(network: DayNetwork, openS: number) {
     want();
   };
   want();
-  const traffic: Traffic & { take(k: number, slice: DaySlice): void } = {
+  const traffic: Traffic & { take(k: number, steps: Generator<void, DaySlice>): void } = {
     get timeS() {
       return timeS;
     },
@@ -142,15 +191,18 @@ function dayTraffic(network: DayNetwork, openS: number) {
     },
     seek: moveTo,
     restart: () => moveTo(openS),
-    take(k, slice) {
+    /** A slice the page read: the time's decoded at once (and `taken` told), another a part
+     * at a time. */
+    take(k, steps) {
       asked.delete(k);
-      const n = slice.count;
-      slices.set(k, {
-        slice,
-        cursor: { key: new Int32Array(n), road: new Int32Array(n), atS: -Infinity },
-      });
-      cached = null;
-      want();
+      decoding.set(k, steps);
+      if (k === kOf()) {
+        finish(k);
+        taken();
+      } else if (!working) {
+        working = true;
+        setTimeout(work, 0);
+      }
     },
     counts() {
       const k = kOf();
@@ -257,11 +309,7 @@ function handle(message: ToWorker) {
     case 'slice': {
       const k = message.slice;
       void readTiled(new Uint8Array(message.file)).then(
-        (file) => {
-          day!.take(k, decodeDaySlice(file, network!));
-          if (!started && day!.ready()) ready();
-          else if (started) send();
-        },
+        (file) => day!.take(k, decodeDaySliceSteps(file, network!)),
         (error: unknown) => post({ type: 'error', message: `day/${k}.bin.gz: ${String(error)}` }),
       );
       return;
@@ -323,7 +371,10 @@ async function start(file: ArrayBuffer, fetchedMs: number, atS: number) {
   readyFromMs = performance.now();
   if (network) {
     // TASK-587: the opening time is the clock's (the window is the day); its slice opens it.
-    traffic = day = dayTraffic(network, atS);
+    traffic = day = dayTraffic(network, atS, () => {
+      if (!started && day!.ready()) ready();
+      else if (started) send();
+    });
     return;
   }
   // TASK-577: an opening time outside the run's window (the day clock's, `&day`) opens at its start.
