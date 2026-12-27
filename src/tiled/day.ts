@@ -319,21 +319,36 @@ export function* decodeDaySliceSteps(file: TiledFile, network: DayNetwork, entri
   let lastRoad = 0;
   let lastFirst = 0;
   let k = 0;
+  const turns = turned?.turns;
+  const start = succ?.start;
+  const to = succ?.to;
   for (let i = 0; i < n; i++) {
     if (i % entries === entries - 1) yield;
     let sum = 0;
-    for (let r = roadOffsets[i]!; r < roadOffsets[i + 1]!; r++) {
-      if (!turned) lastRoad += unzig(rr.next());
-      else if (r === roadOffsets[i]) lastRoad = lastFirst += unzig(rr.next());
-      else {
-        const t = turned.turns[k++]!;
-        lastRoad = t === ESCAPE ? er!.next() : succ!.to[succ!.start[lastRoad]! + t]!;
+    const r0 = roadOffsets[i]!,
+      r1 = roadOffsets[i + 1]!;
+    if (!turns) {
+      for (let r = r0; r < r1; r++) {
+        lastRoad += unzig(rr.next());
+        roads[r] = lastRoad;
+        cum[r + i] = sum;
+        sum += ff[lastRoad]!;
       }
-      roads[r] = lastRoad;
-      cum[r + i] = sum;
-      sum += ff[lastRoad]!;
+    } else if (r1 > r0) {
+      // The first road, then each turn (the loop the slices of a 15 % share spend their time in).
+      lastRoad = lastFirst += unzig(rr.next());
+      roads[r0] = lastRoad;
+      cum[r0 + i] = 0;
+      sum = ff[lastRoad]!;
+      for (let r = r0 + 1; r < r1; r++) {
+        const t = turns[k++]!;
+        lastRoad = t === ESCAPE ? er!.next() : to![start![lastRoad]! + t]!;
+        roads[r] = lastRoad;
+        cum[r + i] = sum;
+        sum += ff[lastRoad]!;
+      }
     }
-    cum[roadOffsets[i + 1]! + i] = sum;
+    cum[r1 + i] = sum;
   }
   if (turned && (k !== turned.turns.length || !er!.done()))
     throw new Error('Day slice: turns left over');
