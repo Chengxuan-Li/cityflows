@@ -1,3 +1,4 @@
+import { builders as airfield } from './airfield/build';
 import { builders as decks } from './decks/build';
 import { builders as ground } from './ground/build';
 import { builders as groundRaster } from './ground/raster';
@@ -26,6 +27,7 @@ export const layerBuilders: LayerBuilder[] = [
   ...vegetation,
   ...street,
   ...transit,
+  ...airfield,
   ...roofs,
   ...labels,
   ...decks,

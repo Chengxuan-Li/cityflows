@@ -73,6 +73,11 @@ function build(ctx: LayerBuildContext) {
   const airsideMarkings = source.airport
     ? finish(buildMarkingsSteps(city, source, heights, nowhere))
     : undefined;
+  // TASK-589: on terrain the airside's paint is draped relative to the ground at its own height,
+  // -2 mm, which is above sea level, not above the ground (markings.ts): it lay some 100 m under
+  // Frankfurt's paving. Each vertex is raised by the ground's surface there, as the paving is
+  // draped (geometry.ts `buildAirside`), so the paint lies 8 mm over the runways.
+  if (airsideMarkings && heights.terrain.grid) liftOntoGround(airsideMarkings, heights);
   let apron: Object3D | undefined;
   let airfieldLights: AirfieldLights3D | undefined;
   if (city.airside) {
@@ -109,6 +114,20 @@ function build(ctx: LayerBuildContext) {
   };
 }
 export type Transit = ReturnType<typeof build>;
+
+/** TASK-589: raises every vertex of `geometry` (the airside's paint of a focus nowhere: no road's)
+ * by the terrain's surface under it. */
+export function liftOntoGround(
+  geometry: import('three').BufferGeometry,
+  heights: LayerBuildContext['heights'],
+) {
+  const p = geometry.getAttribute('position');
+  for (let i = 0; i < p.count; i++)
+    p.setY(i, p.getY(i) + heights.terrain.surfaceAt(p.getX(i), p.getZ(i)));
+  p.needsUpdate = true;
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+}
 
 const built = new WeakMap<LayerBuildContext, Transit>();
 /** The place's transit, built on first call for this context. */

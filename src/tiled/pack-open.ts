@@ -1,4 +1,5 @@
 import { COARSE_LAYER } from './coarse';
+import { AIRFIELD } from './layers/airfield/tile';
 import { decodeHeader, FIRST_BYTES, type RangeReader } from './pmtiles';
 
 /**
@@ -17,9 +18,15 @@ import { decodeHeader, FIRST_BYTES, type RangeReader } from './pmtiles';
 export type ArchiveGroup = 'near' | 'detail' | 'coarse';
 export const OPEN_BUNDLE_KIND = 'cityflows-pack-open';
 
-/** The group an archive opens with (release.ts): the near layers', the coarse stand-ins', the rest. */
+/** The group an archive opens with (release.ts): the near layers', the coarse stand-ins', the rest.
+ * TASK-589: the airfields (layers/airfield) open with the coarse levels, as they are drawn from as
+ * far: a few tens of kB a pack that has an airport. */
 export function archiveGroup(layer: string, grid: string | undefined): ArchiveGroup {
-  return layer === COARSE_LAYER ? 'coarse' : grid === 'near' ? 'near' : 'detail';
+  return layer === COARSE_LAYER || layer === AIRFIELD
+    ? 'coarse'
+    : grid === 'near'
+      ? 'near'
+      : 'detail';
 }
 
 export interface OpenEntry {

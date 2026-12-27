@@ -188,6 +188,11 @@ export interface LayerViewModule {
   /** A layer this one draws instead: where the tiles have both, the other is not read (`&trees=full`
    * reads the other and not this one: view3d.ts). */
   replaces?: string;
+  /** TASK-589: a ground-grid layer wanted and shown at every level, the coarse levels' too, in view
+   * or not (its tiles few and small: the airfields, layers/airfield). Its archive should open with
+   * the coarse levels (pack-open.ts `archiveGroup`), or the view learns of its tiles only where a
+   * pack's detailed levels opened. */
+  everyLevel?: boolean;
   create(ctx: LayerViewContext): LayerView;
 }
 
