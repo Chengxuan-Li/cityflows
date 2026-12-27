@@ -33,7 +33,11 @@ import {
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
 //     [--air 20] [--wind HH:MM/FROM/KT ...]
-//     [--rederive-codes]
+//     [--rederive-codes] [--wrap 3]
+// --wrap H (TASK-587, docs/decisions/2026-12-26-day-traffic.md): the run goes on H hours past
+// 24:00 (the schedule's carry-outs parked through the night), and the clock's hours before H are
+// written from it, a day later: the evening goes on past midnight with the same aircraft and
+// vehicles, and the day's one seam is at H, in the curfew (as the cars' at 03:00).
 // --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
 // (repeatable), to run the other configuration for part of the day. --rederive-codes: the inferred
 // stand and taxi edge codes again by today's rules (`derivedAirsideCodes`, as the editor does), for
@@ -51,6 +55,7 @@ const out = flag('out');
 if (!projectDir || !out) throw new Error('Expected --project <unit dir> and --out <dir>');
 const seed = Number(flag('seed') ?? 1);
 const hours = Number(flag('hours') ?? 24);
+const wrapH = Number(flag('wrap') ?? 0);
 const airM = Number(flag('air') ?? 20) * 1000;
 const winds = all('wind').map((w) => {
   const [clock, from, kt] = w.split('/');
@@ -265,7 +270,7 @@ function sample(timeS: number) {
   return { aircraft: poses.length, vehicles: vehiclePoses.length, stuck5 };
 }
 
-const endS = hours * 3600;
+const endS = (hours + wrapH) * 3600;
 let windAt = 0;
 let last = { aircraft: 0, vehicles: 0, stuck5: 0 };
 for (let step = 0; step <= endS * 10; step++) {
@@ -392,6 +397,7 @@ const run: AircraftManifestRun = {
   vehicleKeys: finishedVehicles.reduce((n, t) => n + t.keys.length, 0),
   wallS: elapsed(),
   winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
+  ...(wrapH ? { wrapS: wrapH * 3600 } : {}),
 };
 const dir = `${out}/airport`;
 mkdirSync(dir, { recursive: true });
@@ -406,8 +412,19 @@ const manifest: AirportManifest = {
 finishedPlanes.sort((a, b) => a.id - b.id);
 finishedVehicles.sort((a, b) => a.id - b.id || a.slot - b.slot);
 // Hours past the day's end (a climb-out drawn on past 24:00) are not written: the page wraps.
+// TASK-587: with --wrap, the hours before it are the run's a day later (its keys a day earlier).
+const dayEarlier = <T extends { keys: { t: number }[] }>(tracks: T[]) =>
+  tracks.map((track) => ({ ...track, keys: track.keys.map((k) => ({ ...k, t: k.t - 86400 })) }));
+const nextPlanes = wrapH ? dayEarlier(finishedPlanes) : [];
+const nextVehicles = wrapH ? dayEarlier(finishedVehicles) : [];
 for (let hour = 0; hour < 24; hour++) {
-  const bytes = encodeHour(hour, origin, finishedPlanes, finishedVehicles);
+  const next = hour < wrapH;
+  const bytes = encodeHour(
+    hour,
+    origin,
+    next ? nextPlanes : finishedPlanes,
+    next ? nextVehicles : finishedVehicles,
+  );
   if (!bytes) continue;
   const gz = gzipSync(bytes, { level: 9 });
   const name = String(hour).padStart(2, '0');

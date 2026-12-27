@@ -394,6 +394,14 @@ export function createCoreRunner(core: Core, observer?: CoreObserver) {
         entering: entering.length,
       };
     },
+    /** TASK-587: each trip on the road now with the free-flow time it has covered along its
+     * route (as `records()` places it) and whether it waits (at an exit or to enter a cell), for
+     * the day's replay built offline (day.ts). */
+    sample(each: (id: number, coveredS: number, waiting: boolean) => void) {
+      const nowS = time();
+      for (const id of onRoad)
+        each(id, place(id, nowS).coveredS, phase[id] === ENTERING || model.waiting[id] === 1);
+    },
     /** Each trip's arrival time (NaN until it arrives). Read only. */
     arrivals: arrivalS as Readonly<Float64Array>,
     records(): CoreRecords {

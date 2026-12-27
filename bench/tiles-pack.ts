@@ -751,7 +751,8 @@ async function release(
         f === 'manifest.json' ||
         f === 'core.bin.gz' ||
         f.startsWith('map/') ||
-        f.startsWith('cells/'),
+        f.startsWith('cells/') ||
+        f.startsWith('day/'),
     );
     if (!list.includes('core.bin.gz')) throw new Error(`${trafficDir}: no core.bin.gz`);
     const hash = sha256(
