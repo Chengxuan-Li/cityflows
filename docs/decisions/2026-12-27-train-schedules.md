@@ -130,6 +130,14 @@ Frankfurt Hbf's S7 kept above ground). U-Bahn and trams keep their placement; th
 by 0.1 and 0.2 s on average (at most 5 and 25 s), and where a stop is shared a tram or U-Bahn waits
 behind another in other places than before (the clashes are found at the new times).
 
+Frame times (the page at 1600 by 900, 2 px/m, pitch 55, 08:00, the live release and the test
+root alternating, the GPU shared with other agents), medians in ms: Frankfurt Hbf 26.9, 28.5,
+26.6 before against 24.9, 27.6, 29.0 after; Offenbach Hbf 28.6, 41.0, 32.5 against 29.6, 39.5,
+30.2; Frankfurt West 25.0, 26.0 against 24.9, 25.1 (two more pairs; the first three were 27.5,
+29.5, 36.9 against 30.1, 30.0, 41.4 while another job loaded the GPU). Frames over 50 ms came in
+runs of both. The layer's own work is 0.7 to 1.1 ms a frame in both; downloads at Frankfurt Hbf
+1.21 MB against 1.17 MB.
+
 ## Left open
 
 - The free feeds have no platform codes: platforms are the placement's. Frankfurt Hbf's 316 ICE calls
