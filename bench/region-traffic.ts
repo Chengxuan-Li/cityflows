@@ -782,6 +782,13 @@ async function main() {
     console.info(
       `pass ${pass}: ${ks.length} routed in ${routeS.toFixed(1)} s (${entry.routesPerS}/s, ${searches} batches), run ${last.runS.toFixed(1)} s: ${last.metrics.done} of ${last.metrics.trips} done by ${untilS / 3600} h, travel mean ${last.metrics.meanTravelS} s, p90 ${last.metrics.p90TravelS} s, mean factor ${entry.meanFactor}`,
     );
+    // TASK-590: the cars on the road at their most (and at 07:45 and 17:30 of a day's run), and
+    // the most waiting at once.
+    const most = Math.max(0, ...last.onRoadBy);
+    const atQ = (s: number) => last!.onRoadBy[Math.round((s - scenario.startS) / 900) - 1] ?? 0;
+    console.info(
+      `  on the road: at most ${most} (${((last.onRoadBy.indexOf(most) + 1) * 900 + scenario.startS) / 3600} h)${day ? `, ${atQ(7.75 * 3600)} at 07:45, ${atQ(17.5 * 3600)} at 17:30` : ''}; waiting at most ${Math.max(0, ...last.waitingBy)}`,
+    );
     sampleRss();
   }
   lap('assign');
@@ -821,6 +828,8 @@ async function main() {
       source: input!.meta.source,
     };
     const { cell, byAirside } = input!.roads;
+    // TASK-590: the slices name a route's roads by turns along the routes' graph.
+    const successors = { start: net.edgeStart, to: net.edgeTo };
     add(
       'core.bin.gz',
       encodeDayNetwork({
@@ -829,11 +838,12 @@ async function main() {
         recordCell: Int32Array.from(cell, (c, r) => (c >= 0 && !byAirside[r] ? c : -1)),
         neighbours: input!.cells.neighbours,
         hulls: input!.cells.hulls,
+        successors,
       }),
     );
     let keyframes = 0;
     sliced.entries.forEach((entries, k) => {
-      add(`day/${k}.bin.gz`, encodeDaySlice(k, k * sliceS, entries));
+      add(`day/${k}.bin.gz`, encodeDaySlice(k, k * sliceS, entries, successors));
       for (const e of entries) keyframes += e.t.length;
     });
     const purposes: Record<string, number> = {};
