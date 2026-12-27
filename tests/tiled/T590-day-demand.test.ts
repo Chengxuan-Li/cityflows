@@ -65,12 +65,12 @@ const correlation = (a: readonly number[], b: readonly number[]) => {
 
 describe('TASK-590 the day demand at 15 %', () => {
   it('T590-commute the car commute peaks in the morning; the rest of the day is as before', () => {
-    const out = commuteOut(0.7, 7.4, 0.6);
+    const out = commuteOut(0.75, 7.4, 0.55);
     expect(out).toHaveLength(96);
     expect(out.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
-    // Its quarter hour at most is 07:15 to 07:30; 07:00 to 08:00 holds nearly half of it.
+    // Its quarter hour at most is 07:15 to 07:30; 07:00 to 08:00 holds over half of it.
     expect(out.indexOf(Math.max(...out))).toBe(29);
-    expect(out.slice(28, 32).reduce((a, b) => a + b, 0)).toBeGreaterThan(0.45);
+    expect(out.slice(28, 32).reduce((a, b) => a + b, 0)).toBeGreaterThan(0.5);
     // With no core it is the hourly weights before, a quarter of each hour's to each quarter.
     const total = SPREAD_WORK_OUT.reduce((a, b) => a + b, 0);
     commuteOut(0, 7.4, 0.55).forEach((v, k) =>
