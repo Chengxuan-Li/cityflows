@@ -4,6 +4,17 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { readState, writeState } from '../../bench/state-cache';
 import {
+  commuteOut,
+  DEFAULT_DAY,
+  dayTrips,
+  hourlyShares,
+  SPREAD_DAY,
+  SPREAD_WORK_OUT,
+  WEEKDAY_PROFILE,
+} from '../../src/demand/day';
+import type { DemandPlace } from '../../src/demand/regional';
+import { createRandom } from '../../src/geo/random';
+import {
   decodeDayNetwork,
   decodeDaySlice,
   encodeDayNetwork,
@@ -14,12 +25,84 @@ import {
 import { decodeTiled } from '../../src/tiled/format';
 import { createCarLines, placeCars, type RoadLines } from '../../src/tiled/stream3d';
 
-// TASK-590 (docs/decisions/2026-12-27-day-demand.md): the state cache in parts.
+// TASK-590 (docs/decisions/2026-12-27-day-demand.md): the day's car commute with its peak, the
+// state cache in parts, the slices in turns and the 3D cars kept by snapshot and tile.
 
 const dir = mkdtempSync(join(tmpdir(), 't590-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
+/** TASK-587's plain region of 40 km (T587): 2,000 places, 20,000 persons. */
+function region() {
+  const r = createRandom(5);
+  const kinds = ['residential', 'work', 'retail', 'school', 'other'] as const;
+  const places: DemandPlace[] = Array.from({ length: 2000 }, (_, i) => ({
+    id: `p:${i}`,
+    kind: kinds[i % 5]!,
+    centroid: { x: r.uniform(0, 40000), y: r.uniform(0, 40000) },
+    population: 100,
+    jobs: 50,
+    attraction: 10,
+  }));
+  const persons = Array.from({ length: 20000 }, (_, i) => ({
+    id: `person:${i}`,
+    homePlaceId: `p:${5 * (i % 400)}`,
+    workPlaceId: `p:${5 * ((i * 7) % 400) + 1}`,
+  }));
+  return { places, persons };
+}
+
+const correlation = (a: readonly number[], b: readonly number[]) => {
+  const mean = (v: readonly number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+  const [ma, mb] = [mean(a), mean(b)];
+  let [num, da, db] = [0, 0, 0];
+  a.forEach((x, i) => {
+    num += (x - ma) * (b[i]! - mb);
+    da += (x - ma) ** 2;
+    db += (b[i]! - mb) ** 2;
+  });
+  return num / Math.sqrt(da * db);
+};
+
 describe('TASK-590 the day demand at 15 %', () => {
+  it('T590-commute the car commute peaks in the morning; the rest of the day is as before', () => {
+    const out = commuteOut(0.8, 7.4, 0.55);
+    expect(out).toHaveLength(96);
+    expect(out.reduce((a, b) => a + b, 0)).toBeCloseTo(1, 9);
+    // Its quarter hour at most is 07:15 to 07:30; 07:00 to 08:00 holds most of it.
+    expect(out.indexOf(Math.max(...out))).toBe(29);
+    expect(out.slice(28, 32).reduce((a, b) => a + b, 0)).toBeGreaterThan(0.5);
+    // With no core it is the hourly weights before, a quarter of each hour's to each quarter.
+    const total = SPREAD_WORK_OUT.reduce((a, b) => a + b, 0);
+    commuteOut(0, 7.4, 0.55).forEach((v, k) =>
+      expect(v).toBeCloseTo(SPREAD_WORK_OUT[Math.floor(k / 4)]! / total / 4, 12),
+    );
+    expect(DEFAULT_DAY.workOut).toEqual(out);
+    expect({
+      ...DEFAULT_DAY,
+      workOut: SPREAD_DAY.workOut,
+      fullTimeS: SPREAD_DAY.fullTimeS,
+    }).toEqual(SPREAD_DAY);
+
+    const { places, persons } = region();
+    const spread = dayTrips(places, persons, () => true, 1, SPREAD_DAY);
+    const day = dayTrips(places, persons, () => true, 1);
+    // The same persons make nearly as many trips (a tour fits the day or not by its times).
+    expect(Math.abs(day.length / spread.length - 1)).toBeLessThan(0.02);
+    const shares = hourlyShares(day.map((t) => t.departS));
+    const profile = WEEKDAY_PROFILE.map((v) => v / WEEKDAY_PROFILE.reduce((a, b) => a + b, 0));
+    // The morning's hour is the day's, well above the survey's; the way home makes the afternoon's
+    // the second; the middle of the day and the night keep their shape.
+    expect(shares.indexOf(Math.max(...shares))).toBe(7);
+    expect(shares[7]).toBeGreaterThan(0.12);
+    const afternoon = Math.max(...shares.slice(15, 19));
+    expect(afternoon).toBeGreaterThan(Math.max(...shares.slice(10, 14)));
+    expect(shares.slice(0, 5).reduce((a, b) => a + b, 0)).toBeLessThan(0.03);
+    expect(correlation(shares, profile)).toBeGreaterThan(0.8);
+    // A person's day is still the person's alone.
+    const alone = dayTrips(places, [persons[77]!], () => true, 1);
+    expect(alone).toEqual(day.filter((t) => t.personId === persons[77]!.id));
+  });
+
   it('T590-state the state cache comes back whole, long arrays, maps and records in chunks', () => {
     const lanes = Array.from({ length: 45_001 }, (_, i) => ({
       idx: i,
