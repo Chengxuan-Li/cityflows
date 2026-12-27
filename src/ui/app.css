@@ -107,6 +107,13 @@
   --ui-warning: #9a6700;
   --ui-error: #c5221f;
   --ui-scrim: rgb(255 255 255 / 92%);
+  /* TASK-594: the vehicle labels' bars, the 2D map's train colours (render/layers/trains.ts); the
+     map keeps its vehicles' colours in both appearances. */
+  --vehicle-train: #607e99;
+  --vehicle-sbahn: #bc4647;
+  --vehicle-metro: #3f6ab5;
+  --vehicle-tram: #438b99;
+  --vehicle-aircraft: #7a5fa6;
   color-scheme: light;
   --font: 'Geist', Arimo, Arial, sans-serif;
   --text: 13px;
@@ -3404,6 +3411,87 @@ a.menu-item:hover {
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+}
+
+/* TASK-594: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
+   leader like the callouts, a bar in the kind's colour; they fade in and never take the pointer. */
+.map-vehicle-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.map-vehicle-label {
+  position: absolute;
+  top: 0;
+  left: 0;
+  will-change: transform;
+  animation: map-vehicle-label-in 160ms ease-out;
+}
+
+.map-vehicle-label[hidden] {
+  display: none;
+}
+
+@keyframes map-vehicle-label-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .map-vehicle-label {
+    animation: none;
+  }
+}
+
+.map-vehicle-leader {
+  position: absolute;
+  left: -0.5px;
+  width: 1px;
+  background: var(--ui-text-secondary);
+}
+
+.map-vehicle-chip {
+  position: absolute;
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  border: 1px solid var(--ui-border-subtle);
+  color: var(--ui-text-primary);
+  background: var(--ui-scrim);
+  font: 600 10px/16px var(--font-mono);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.map-vehicle-bar {
+  flex: none;
+  width: 4px;
+  background: var(--vehicle-train);
+}
+
+.map-vehicle-label[data-kind='sbahn'] .map-vehicle-bar {
+  background: var(--vehicle-sbahn);
+}
+
+.map-vehicle-label[data-kind='metro'] .map-vehicle-bar {
+  background: var(--vehicle-metro);
+}
+
+.map-vehicle-label[data-kind='tram'] .map-vehicle-bar {
+  background: var(--vehicle-tram);
+}
+
+.map-vehicle-label[data-kind='aircraft'] .map-vehicle-bar {
+  background: var(--vehicle-aircraft);
+}
+
+.map-vehicle-text {
+  overflow: hidden;
+  padding: 0 5px;
+  text-overflow: ellipsis;
 }
 
 /* Plan v2 step 7: the parking overlay's TAKEN/TOTAL chips, centred on their garages and lots. */

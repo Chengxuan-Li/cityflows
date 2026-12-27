@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Scene3D } from '../render3d/scene';
 import { CalloutLayer } from './callouts';
+import { VehicleLabelChips } from './vehicle-labels';
 import { ParkingChips } from './parking-chips';
 import { modelOverlays } from '../render/overlays';
 import type { VisualSettings } from '../render/lighting';
@@ -10,6 +11,7 @@ import type { Vec2 } from '../geo/vec2';
 import { boundsOf, type Bounds } from '../render/camera';
 import { MotionClock } from '../render/motion-clock';
 import { labelLayersOf } from '../render/labels';
+import { shownVehicleLabels, VehicleLabelLayout } from '../render/vehicle-labels';
 import { createScene } from '../render/scene';
 import { mapPalettes, style, placeHue } from '../render/style';
 import type { ParkedCarsSnapshot, Pick, Scene, VehicleSnapshot } from '../render/types';
@@ -468,6 +470,7 @@ export function MapView() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const canvas3DRef = useRef<HTMLCanvasElement>(null);
   const calloutsRef = useRef<HTMLDivElement>(null);
+  const vehicleLabelsRef = useRef<HTMLDivElement>(null);
   const parkingRef = useRef<HTMLDivElement>(null);
   // TASK-529: the 2D map shows while a city opens, also one opening in 3D (or its 3D view builds).
   const mode = useAppStore((state) => (state.opening ? '2d' : state.viewMode));
@@ -495,6 +498,10 @@ export function MapView() {
     // Plan v2 step 5: the 3D view's callouts; a click flies the camera to the place.
     const callouts = new CalloutLayer(calloutsRef.current!, (centre) => three?.flyTo(centre));
     const parkingChips = new ParkingChips(parkingRef.current!);
+    // TASK-594: the moving vehicles' labels, laid out on each frame drawn, in 2D and 3D.
+    const vehicleLabels = new VehicleLabelChips(vehicleLabelsRef.current!);
+    const vehicleLayout = new VehicleLabelLayout();
+    let vehicleLabelsIn: '2d' | '3d' | null = null;
 
     async function mount() {
       // Strict Mode can dispose the first effect before the renderer is initialized.
@@ -1336,6 +1343,24 @@ export function MapView() {
             three!.spotToScreen(spot),
           );
         else parkingChips.clear();
+        // TASK-594: the vehicle labels on the frame just drawn, clear of the names placed for it.
+        const labelKinds = shownVehicleLabels(getState().layers);
+        const labelView = shown3D ? '3d' : !active3D ? '2d' : null;
+        if (labelView !== vehicleLabelsIn || !labelKinds.size) vehicleLayout.clear();
+        vehicleLabelsIn = labelView;
+        if (labelKinds.size && labelView)
+          vehicleLabels.update(
+            vehicleLayout.place(
+              labelView === '3d'
+                ? three!.vehicleLabelAnchors(labelKinds, now)
+                : view.vehicleLabelAnchors(labelKinds),
+              labelView === '3d' ? three!.vehicleLabelObstacles() : view.vehicleLabelObstacles(),
+              { width: canvas.clientWidth, height: canvas.clientHeight },
+              now,
+              labelView === '3d' && three!.cameraHeld,
+            ),
+          );
+        else vehicleLabels.clear();
         // TASK-523: about twelve snapshots a second at most. The worker answers between steps
         // now, and each answer takes its time from the stepping; the motion in between is
         // carried on at the speed the snapshots show.
@@ -1485,6 +1510,7 @@ export function MapView() {
       />
       <div ref={parkingRef} className="map-parking-chips" hidden={mode !== '3d'} />
       <div ref={calloutsRef} className="map-callouts" hidden={mode !== '3d'} />
+      <div ref={vehicleLabelsRef} className="map-vehicle-labels" />
     </>
   );
 }
