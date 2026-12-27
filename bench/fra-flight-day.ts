@@ -33,11 +33,16 @@ import {
 //   node --max-old-space-size=16000 --experimental-strip-types --import ./bench/register.ts \
 //     bench/fra-flight-day.ts --project <unit dir> --out <dir> [--seed 1] [--daily N] [--hours 24]
 //     [--air 20] [--wind HH:MM/FROM/KT ...]
-//     [--rederive-codes] [--wrap 3]
+//     [--rederive-codes] [--wrap 3] [--cyclic]
 // --wrap H (TASK-587, docs/decisions/2026-12-26-day-traffic.md): the run goes on H hours past
 // 24:00 (the schedule's carry-outs parked through the night), and the clock's hours before H are
 // written from it, a day later: the evening goes on past midnight with the same aircraft and
 // vehicles, and the day's one seam is at H, in the curfew (as the cars' at 03:00).
+// --cyclic (TASK-591, docs/decisions/2026-12-27-fra-night-seam.md; with --wrap): the day repeats,
+// so the seam at H is none. Each overnight carry-out is its pair's carry-in a day later (its
+// registration, the night on the carry-in's stand at the start), the day's delayed movements still
+// go in the curfew, no tug stands at a nose from the start, and a vehicle stuck 10 minutes leaves.
+// The manifest's `run.seam` compares the run at H with the run at 24 h + H.
 // --daily: fixed-wing movements in place of the airport profile's. --wind: the wind from that time
 // (repeatable), to run the other configuration for part of the day. --rederive-codes: the inferred
 // stand and taxi edge codes again by today's rules (`derivedAirsideCodes`, as the editor does), for
@@ -56,6 +61,8 @@ if (!projectDir || !out) throw new Error('Expected --project <unit dir> and --ou
 const seed = Number(flag('seed') ?? 1);
 const hours = Number(flag('hours') ?? 24);
 const wrapH = Number(flag('wrap') ?? 0);
+const cyclic = args.includes('--cyclic');
+if (cyclic && !wrapH) throw new Error('--cyclic needs --wrap: the clock hours before it');
 const airM = Number(flag('air') ?? 20) * 1000;
 const winds = all('wind').map((w) => {
   const [clock, from, kt] = w.split('/');
@@ -117,12 +124,16 @@ if (daily !== undefined) {
 console.info(`${elapsed()} s: ${icao} compiled, ${graph.stands.length} stands`);
 
 const fleet = createAircraftFleet(graph, seed);
-const operations = createFlightOperations(fleet, seed, 0);
-const ground = createGroundVehicles(result.compiled, {
-  snapshot: () => fleet.snapshot(),
-  movementSpace: () => fleet.movementSpace(),
-  drainTurnarounds: () => operations.drainTurnarounds(),
-});
+const operations = createFlightOperations(fleet, seed, 0, undefined, cyclic ? { cyclic: {} } : {});
+const ground = createGroundVehicles(
+  result.compiled,
+  {
+    snapshot: () => fleet.snapshot(),
+    movementSpace: () => fleet.movementSpace(),
+    drainTurnarounds: () => operations.drainTurnarounds(),
+  },
+  cyclic ? { startTugs: false, stuckLeaveS: 600 } : {},
+);
 console.info(`${elapsed()} s: operations ready, ${operations.metrics().scheduled} movements`);
 
 // Positions from the middle of the first runway (the page places the heights above the ground
@@ -270,6 +281,19 @@ function sample(timeS: number) {
   return { aircraft: poses.length, vehicles: vehiclePoses.length, stuck5 };
 }
 
+// TASK-591: the apron at the seam, at the run's H and at 24 h + H, for `run.seam`.
+type SeamPose = { reg: string; type: string; x: number; y: number; heading: number };
+const seamAt = () => ({
+  aircraft: fleet.snapshot().map((p): SeamPose => {
+    const v = p.visual ?? p;
+    return { reg: p.registration, type: p.typeId, x: v.x, y: v.y, heading: v.heading };
+  }),
+  vehicles: ground.snapshot().map((v) => ({ id: v.id, kind: v.kind, x: v.x, y: v.y })),
+});
+let seamStart: ReturnType<typeof seamAt> | null = null;
+let seamEnd: ReturnType<typeof seamAt> | null = null;
+let lastMovementS = 0;
+
 const endS = (hours + wrapH) * 3600;
 let windAt = 0;
 let last = { aircraft: 0, vehicles: 0, stuck5: 0 };
@@ -280,7 +304,13 @@ for (let step = 0; step <= endS * 10; step++) {
   operations.step(timeS);
   fleet.step(timeS);
   ground.step(timeS);
-  if (step % 10 === 0) last = sample(timeS);
+  if (step % 10 === 0) {
+    const m = fleet.metrics();
+    if (m.landed !== lastLanded || m.departed !== lastDeparted) lastMovementS = timeS;
+    last = sample(timeS);
+  }
+  if (wrapH && step === wrapH * 36_000) seamStart = seamAt();
+  if (wrapH && step === endS * 10) seamEnd = seamAt();
   if (step % 36_000 === 0 && step > 0) {
     const row = {
       hour: timeS / 3600,
@@ -370,6 +400,48 @@ for (const track of finishedPlanes) {
   }
 }
 
+/** TASK-591: whether the apron at 24 h + H is the apron at H: the same registrations, each
+ * within 1 m and 0.02 rad of where it was, and the same vehicles. */
+function seamFigures() {
+  if (!seamStart || !seamEnd) return undefined;
+  const before = new Map(seamEnd.aircraft.map((p) => [p.reg, p]));
+  let same = 0,
+    maxMoveM = 0,
+    maxTurnRad = 0;
+  const moved: string[] = [];
+  for (const p of seamStart.aircraft) {
+    const q = before.get(p.reg);
+    if (!q) continue;
+    const d = Math.hypot(p.x - q.x, p.y - q.y);
+    const turn = Math.abs(
+      Math.atan2(Math.sin(p.heading - q.heading), Math.cos(p.heading - q.heading)),
+    );
+    maxMoveM = Math.max(maxMoveM, d);
+    maxTurnRad = Math.max(maxTurnRad, turn);
+    if (d <= 1 && turn <= 0.02 && p.type === q.type) same++;
+    else moved.push(p.reg);
+  }
+  const startRegs = new Set(seamStart.aircraft.map((p) => p.reg));
+  return {
+    atS: wrapH * 3600,
+    aircraftEnd: seamEnd.aircraft.length,
+    aircraftStart: seamStart.aircraft.length,
+    same,
+    maxMoveM: Math.round(maxMoveM * 1000) / 1000,
+    maxTurnRad: Math.round(maxTurnRad * 10000) / 10000,
+    moved,
+    onlyAtEnd: seamEnd.aircraft
+      .filter((p) => !startRegs.has(p.reg))
+      .map((p) => `${p.reg} ${p.type}`),
+    onlyAtStart: seamStart.aircraft
+      .filter((p) => !before.has(p.reg))
+      .map((p) => `${p.reg} ${p.type}`),
+    vehiclesEnd: seamEnd.vehicles.length,
+    vehiclesStart: seamStart.vehicles.length,
+    lastMovementS,
+  };
+}
+
 const flights = operations.metrics();
 const run: AircraftManifestRun = {
   seed,
@@ -398,6 +470,7 @@ const run: AircraftManifestRun = {
   wallS: elapsed(),
   winds: winds.map(({ timeS, wind }) => ({ timeS, ...wind })),
   ...(wrapH ? { wrapS: wrapH * 3600 } : {}),
+  ...(cyclic ? { cyclic: true, seam: seamFigures() } : {}),
 };
 const dir = `${out}/airport`;
 mkdirSync(dir, { recursive: true });

@@ -4977,9 +4977,13 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     alternateStands?: (from: number) => Iterable<number>;
     /** TASK-376: refuse a stand whose way in an aircraft stands parked across. */
     clearWayIn?: boolean;
+    /** TASK-591: the aircraft's registration in place of the one its id draws (an overnight
+     * carry-out that is a carry-in a day later). */
+    registration?: string;
   }): AircraftResult {
     const craft = newCraft(input.typeId);
     if (typeof craft === 'string') return { ok: false, reason: craft };
+    if (input.registration) craft.registration = input.registration;
     if (craft.type.performance.kind !== 'fixedWing')
       return { ok: false, reason: 'a helicopter lands on a helipad' };
     const found = findEnd(input.runwayEnd);

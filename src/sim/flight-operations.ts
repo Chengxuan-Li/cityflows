@@ -5,6 +5,7 @@ import {
   londonCitySchedule,
   type FlightScheduleInput,
   type ScheduledFlight,
+  type ScheduleProfile,
 } from '../demand/flight-schedule';
 import { aircraftCodes, aircraftTurnaroundMinutes, aircraftTypes } from '../schema/aircraft';
 import type { StandKind } from '../schema/airport';
@@ -137,6 +138,13 @@ export interface FlightOperationsOptions {
   runways?: Pick<RunwayConfigurationInput, 'configurations' | 'concepts'>;
   /** The wind at the start; the prevailing 240 degrees at 8 kt by default. */
   wind?: AirportWind;
+  /** TASK-591 (docs/decisions/2026-12-27-fra-night-seam.md): a day that repeats, for a run
+   * replayed day after day (bench/fra-flight-day.ts --cyclic). Each overnight carry-out is its
+   * pair's carry-in a day later: it lands with the carry-in's registration and spends the night
+   * on the stand the carry-in stood on at the start. The day's delayed movements still go after a
+   * closing concept (the curfew) starts, up to `lateUntilS` past it; the runways close once the
+   * last has gone. Off by default: every other run is as before. */
+  cyclic?: { lateUntilS?: number };
 }
 
 interface Turn {
@@ -163,6 +171,13 @@ interface Turn {
   wasHeld?: boolean;
   leftStand?: number;
   dispatchS: number;
+  /** TASK-591 (`cyclic`): a carry-in's stand at the start; a carry-out's pair (its carry-in). */
+  startStand?: number;
+  carryIn?: Turn;
+  /** TASK-591: a carry-out's tow to its night stand (or out of a cycle's way: `nightTowTo`),
+   * planned for this time. */
+  nightTowS?: number;
+  nightTowTo?: number[];
 }
 
 interface EndPair {
@@ -256,12 +271,33 @@ export function createFlightOperations(
     const windOut = windChanged && (!configuration || !chooser.admits(configuration, wind));
     windChanged = false;
     if (now === concept && !windOut) return;
-    concept = now;
     const next = chooser.choose(timeOfDay(timeS), wind);
+    // TASK-591: a closing waits for the day's delayed movements (the concept is looked at again
+    // each second until it closes).
+    if (!next && configuration && cyclic && lateMovements(timeS)) {
+      closingS ??= timeS;
+      if (timeS - closingS < (cyclic.lateUntilS ?? 3 * 3600)) return;
+    }
+    closingS = undefined;
+    concept = now;
     if ((next?.id ?? null) === (configuration?.id ?? null)) return;
     configuration = next;
     lastOpen = next ?? lastOpen;
     fleet.setRunwayConfiguration(next, timeS);
+  }
+
+  const cyclic = options.cyclic;
+  let closingS: number | undefined;
+  /** TASK-591: an arrival of the day still to come or land, or a departure of the day still on
+   * the ground. */
+  function lateMovements(timeS: number) {
+    for (const turn of active) {
+      const { phase, flight } = turn;
+      if (phase === 'scheduled' || phase === 'holding' || phase === 'arriving') {
+        if (inDay(flight.arrivalS) && flight.arrivalS <= timeS + 3600) return true;
+      } else if (phase !== 'done' && phase !== 'diverted' && inDay(flight.departureS)) return true;
+    }
+    return false;
   }
 
   /** The compatible runway ends for this stand and type, ordered by taxi distance. */
@@ -545,9 +581,14 @@ export function createFlightOperations(
         flight.overnight &&
         flight.standKind !== 'remote' &&
         flight.departureS - startS > returnLeadS;
-      const candidates = overnight
+      let candidates = overnight
         ? [...findStands(turn, ['remote']), ...maintenanceStands(turn), ...regular]
         : regular;
+      // TASK-591: a carry-out that parks on a stand of its own kind for the night lands for its
+      // night stand first.
+      const night = carryIn ? undefined : nightStand(turn);
+      if (night !== undefined && graph.stands[night]!.kind === flight.standKind)
+        candidates = [night, ...candidates.filter((idx) => idx !== night)];
       // TASK-376: an arrival is first given a stand whose way in no aircraft stands parked
       // across, and only with none such one that it would wait for.
       const passes = !carryIn && fleet.clearWayIn ? [true, false] : [false];
@@ -566,6 +607,9 @@ export function createFlightOperations(
                 stand,
                 clearWayIn,
                 alternateStands: (from) => alternateStands(turn, from),
+                ...(turn.carryIn?.id !== undefined && {
+                  registration: fleet.registrationOf(turn.carryIn.id),
+                }),
               });
           if (!result.ok) continue;
           turn.id = result.id;
@@ -636,12 +680,30 @@ export function createFlightOperations(
   ): { targets: number[]; service: 'away' | 'done'; overnight: boolean } | null {
     const { flight } = turn;
     const remote = findStands(turn, ['remote']);
+    const night = nightStand(turn);
     if (
       flight.overnight &&
       flight.standKind !== 'remote' &&
       flight.departureS - timeS > returnLeadS * 2
-    )
+    ) {
+      // TASK-591: a carry-out goes to its night stand first, and stays on it if it is there; it
+      // leaves the other pairs' night stands to them while another is free.
+      if (night !== undefined) {
+        if (turn.stand === night) return null;
+        const others = nightStands();
+        const own = [...remote, ...maintenanceStands(turn)].filter((idx) => idx !== night);
+        return {
+          targets: [
+            night,
+            ...own.filter((idx) => !others.has(idx)),
+            ...own.filter((idx) => others.has(idx)),
+          ],
+          service: 'away',
+          overnight: true,
+        };
+      }
       return { targets: [...remote, ...maintenanceStands(turn)], service: 'away', overnight: true };
+    }
     if (flight.maintenance && flight.departureS - timeS > returnLeadS)
       return { targets: maintenanceStands(turn), service: 'away', overnight: false };
     if ((!flight.overnight && flight.departureS - timeS > returnLeadS * 2) || flight.irregularTow)
@@ -651,6 +713,81 @@ export function createFlightOperations(
         overnight: false,
       };
     return null;
+  }
+
+  /** TASK-591 (`cyclic`): a carry-out's night stand, where its carry-in stood at the start. */
+  function nightStand(turn: Turn) {
+    return turn.carryIn?.startStand;
+  }
+  let nightSet: Set<number> | undefined;
+  function nightStands() {
+    nightSet ??= new Set(
+      turns.flatMap((t) => (t.carryIn?.startStand === undefined ? [] : [t.carryIn.startStand])),
+    );
+    return nightSet;
+  }
+  const curfew = (profile as ScheduleProfile).curfew;
+  const curfewS = curfew?.startS;
+  /** TASK-591: in the curfew, a carry-out parked away from its night stand is towed there (with
+   * a tug, on the tow's notice) once the stand is free. Carry-outs that each stand on the next
+   * one's night stand, round to the first, wait for each other: the first of them (by id) is
+   * towed to a free stand that is no one's night stand, and the others then go in turn. */
+  function positionForNight(timeS: number) {
+    if (curfewS !== undefined) {
+      const clock = timeOfDay(timeS);
+      const end = curfew!.endS;
+      const inCurfew =
+        curfewS < end ? clock >= curfewS && clock < end : clock >= curfewS || clock < end;
+      if (!inCurfew) return;
+    }
+    for (const turn of active) {
+      const night = nightStand(turn);
+      if (night === undefined || turn.phase !== 'parked' || turn.id === undefined) continue;
+      if (turn.stand === night || turn.service === 'back') {
+        turn.nightTowS = undefined;
+        continue;
+      }
+      if (turn.nightTowS !== undefined) {
+        // Planned: towed at its time, tried again each second while its tug waits (30 min).
+        if (timeS < turn.nightTowS) continue;
+        if (tow(turn, turn.nightTowTo ?? [night])) {
+          turn.nightTowS = undefined;
+          // Off its arrival stand it waits for tomorrow's departure, as one towed away for it.
+          if (turn.service === 'out') {
+            turn.service = 'away';
+            turn.returnS = turn.flight.departureS - returnLeadS;
+          }
+        } else if (timeS - turn.nightTowS > 1800) turn.nightTowS = undefined;
+        continue;
+      }
+      if (standAvailable(turn, night)) turn.nightTowTo = [night];
+      else if (firstOfCycle(turn)) {
+        const others = nightStands();
+        turn.nightTowTo = nearest(turn.stand, standsFor(turn.flight.typeId)).filter(
+          (idx) => !others.has(idx) && idx !== turn.stand && standAvailable(turn, idx),
+        );
+        if (!turn.nightTowTo.length) continue;
+      } else continue;
+      turn.nightTowS = timeS + towNoticeS;
+      planTow(turn, turn.nightTowS);
+    }
+  }
+
+  /** TASK-591: whether a carry-out heads a cycle of parked carry-outs each on the next one's
+   * night stand (it has the lowest id of them). */
+  function firstOfCycle(turn: Turn) {
+    let at = turn;
+    for (let n = 0; n < 64; n++) {
+      const night = nightStand(at);
+      if (night === undefined) return false;
+      const next = byId.get(fleet.standOccupant(night));
+      if (!next || next === at || next.phase !== 'parked' || next.nightTowS !== undefined)
+        return false;
+      if (next === turn) return true;
+      if (next.id! < turn.id!) return false;
+      at = next;
+    }
+    return false;
   }
 
   /** TASK-356: a turn to be towed away as it parks is announced when its arrival is released
@@ -810,6 +947,7 @@ export function createFlightOperations(
     for (const turn of parked) {
       if (turn.phase === 'parked' && turn.service === 'out') serviceStand(turn, timeS);
     }
+    if (cyclic) positionForNight(timeS);
     holding = [...active].filter(({ phase }) => phase === 'holding').length;
     const occupied = graph.stands.reduce(
       (n, { idx }) => n + Number(fleet.standOccupant(idx) >= 0),
@@ -856,7 +994,38 @@ export function createFlightOperations(
   for (const turn of turns) {
     if (turn.flight.arrivalS >= startS || turn.flight.departureS < startS) continue;
     active.add(turn);
-    if (requestArrival(turn, true)) onBlock(turn, startS, false);
+    if (requestArrival(turn, true)) {
+      turn.startStand = turn.stand;
+      onBlock(turn, startS, false);
+    }
+  }
+  // TASK-591: each overnight carry-out with its carry-in: the same turn a day earlier (the
+  // schedule lists each overnight turn twice, a day apart), else, where a day's pacing moved the
+  // times (London City), the carry-in of its type nearest in time.
+  if (cyclic) {
+    const carryIns = turns.filter(
+      (t) => t.flight.overnight && t.startStand !== undefined && t.startStand >= 0,
+    );
+    const carryOuts = turns
+      .filter(
+        ({ flight }) => flight.overnight && inDay(flight.arrivalS) && !inDay(flight.departureS),
+      )
+      .sort((a, b) => a.flight.arrivalS - b.flight.arrivalS);
+    const apart = (c: Turn, t: Turn) =>
+      Math.abs(c.flight.arrivalS + dayS - t.flight.arrivalS) +
+      Math.abs(c.flight.departureS + dayS - t.flight.departureS);
+    for (const turn of carryOuts) {
+      let best = -1;
+      for (const [i, c] of carryIns.entries())
+        if (
+          c.flight.typeId === turn.flight.typeId &&
+          (best < 0 || apart(c, turn) < apart(carryIns[best]!, turn))
+        )
+          best = i;
+      if (best < 0) continue;
+      turn.carryIn = carryIns[best];
+      carryIns.splice(best, 1);
+    }
   }
 
   return {

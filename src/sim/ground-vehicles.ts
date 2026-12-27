@@ -843,6 +843,8 @@ export interface GroundVehicleMetrics {
   queueRelief: number;
   /** Visits put back in the dispatch queue after yielding in a traffic cycle. */
   queueRetries: number;
+  /** TASK-591 (`stuckLeaveS`): vehicles that left the simulation after standing still that long. */
+  stuckLeft: number;
   /** Dropped visits by cause: no room at the stand for the position (`no-room`), no way to the
    * stand (`no-way`), or the cause that stopped the vehicle getting there. */
   droppedBy: Record<string, number>;
@@ -912,7 +914,25 @@ function delayCause(vehicle: Vehicle) {
   return cause === 'driving' ? (vehicle.delayedBy ?? vehicle.visit?.cause ?? cause) : cause;
 }
 
-export function createGroundVehicles(compiled: CompiledCity, source: GroundVehicleSource) {
+/** TASK-591 (docs/decisions/2026-12-27-fra-night-seam.md): for a day replayed day after day
+ * (bench/fra-flight-day.ts --cyclic), where the night must be as calm at the run's end as at its
+ * start. Off by default. */
+export interface GroundVehicleOptions {
+  /** No tug placed at the nose of an aircraft parked at the start (TASK-356): its tug comes as
+   * any other's. Default true. */
+  startTugs?: boolean;
+  /** A vehicle standing still this long away from its position (`stuck`) leaves the simulation,
+   * as one held off by another does after 15 s. Default: never. */
+  stuckLeaveS?: number;
+}
+
+export function createGroundVehicles(
+  compiled: CompiledCity,
+  source: GroundVehicleSource,
+  options: GroundVehicleOptions = {},
+) {
+  const startTugs = options.startTugs ?? true;
+  const stuckLeaveS = options.stuckLeaveS ?? Infinity;
   const graph = compiled.airside!;
   const network: ServiceNetwork | null = serviceNetwork(compiled);
   const vehicles: Vehicle[] = [];
@@ -957,6 +977,7 @@ export function createGroundVehicles(compiled: CompiledCity, source: GroundVehic
     cleared: 0,
     queueRelief: 0,
     queueRetries: 0,
+    stuckLeft: 0,
     droppedBy: {} as Record<string, number>,
     missingTugsBy: {} as Record<string, number>,
     lateTugsBy: {} as Record<string, number>,
@@ -1492,7 +1513,7 @@ export function createGroundVehicles(compiled: CompiledCity, source: GroundVehic
         const access = network!.stands[turn.stand]!;
         const plan = depotWays(turn.access ?? access)[0]?.plan;
         const leadS = (plan?.lengthM ?? 0) / 6 + 60;
-        const placed = turn.atStart && visit.slot === 'tug';
+        const placed = startTugs && turn.atStart && visit.slot === 'tug';
         if (timeS < visit.arriveS - leadS && !placed) continue;
         const pose = byId.get(turn.aircraft);
         // TASK-356: the tug for a tow as the aircraft parks goes while it is still in the air,
@@ -2536,6 +2557,12 @@ export function createGroundVehicles(compiled: CompiledCity, source: GroundVehic
           ? vehicles.find((o) => o.id === vehicle.blockedBy)
           : undefined;
       if (held && waited > (blocker && blocker.phase !== 'serving' ? 90 : 15)) {
+        withdraw(vehicle);
+        continue;
+      }
+      // TASK-591: stuck (a hold no rule orders, as a junction's in a jam): it leaves.
+      if (vehicle.stoppedS > 0 && waited > stuckLeaveS) {
+        counts.stuckLeft++;
         withdraw(vehicle);
         continue;
       }
