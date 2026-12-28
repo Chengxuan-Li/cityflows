@@ -21,8 +21,7 @@ import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
 import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
 import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
-import { lonLatToUnit, unitToLonLat } from './overture';
-import { metresPerUnit, shiftCamera, sightOf, type Shift } from './scene-frame';
+import { geoOf, sceneOf, shiftCamera, sightOf, type Shift } from './scene-frame';
 import type { Tiles } from './tiles';
 
 export type Look = 'model' | 'plain';
@@ -227,24 +226,18 @@ export class View implements Side {
   /** The camera over the Earth, its distance in true metres at its target. */
   at(): GeoPose {
     const { x, z, distance, pitch, bearing } = this.pose();
-    const [ux, uy] = this.tiles.toUnit(x, z);
-    const { lon, lat } = unitToLonLat(ux, uy);
-    const units = this.tiles.toUnit(x + distance, z)[0] - ux;
-    return { lon, lat, distance: units * metresPerUnit(lat), pitch, bearing };
+    return { ...geoOf(this.tiles, x, z, distance), pitch, bearing };
   }
 
   /** Sets the camera over the Earth. A place out of sight of the tiles that are held is entered. */
   goTo(pose: GeoPose) {
     const { tiles } = this;
-    const [ux, uy] = lonLatToUnit(pose.lon, pose.lat);
-    let at = tiles.toScene(ux, uy);
+    let at = sceneOf(tiles, pose);
     if (Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
       tiles.enter(pose.lon, pose.lat);
-      at = tiles.toScene(ux, uy);
+      at = sceneOf(tiles, pose);
     }
-    const units = pose.distance / metresPerUnit(pose.lat);
-    const distance = tiles.toScene(ux + units, uy).x - at.x;
-    this.look(at.x, at.z, distance, pose.pitch, pose.bearing);
+    this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);
   }
 
   private resize() {

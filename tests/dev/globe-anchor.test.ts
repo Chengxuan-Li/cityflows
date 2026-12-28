@@ -25,6 +25,8 @@ import {
 import {
   ANCHOR_RANGE_M,
   SceneFrame,
+  geoOf,
+  sceneOf,
   shiftCamera,
   shiftPoint,
   sightOf,
@@ -159,6 +161,48 @@ describe('the anchor follows the camera', () => {
     expect(frame).toEqual(before);
     expect(gap(second, shiftPoint(shift, first))).toBeLessThan(MM);
     expect(second.scale / first.scale).toBeCloseTo(shift.scale, 12);
+  });
+});
+
+describe('scene metres and true metres at the target', () => {
+  // On the ground: the great circle between two places, metres.
+  const apart = (a: { lon: number; lat: number }, b: { lon: number; lat: number }) => {
+    const rad = Math.PI / 180;
+    const h =
+      Math.sin(((b.lat - a.lat) * rad) / 2) ** 2 +
+      Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(((b.lon - a.lon) * rad) / 2) ** 2;
+    return 2 * 6378137 * Math.asin(Math.sqrt(h));
+  };
+
+  it('states a distance in true metres, with the target north of the anchor', () => {
+    const scene = anchored(7.8522, 47.9959);
+    const [x, z] = [4000, -19000];
+    const geo = geoOf(scene, x, z, 1000);
+    const from = unitToLonLat(...scene.toUnit(x, z));
+    expect(geo.lon).toBeCloseTo(from.lon, 12);
+    expect(geo.lat).toBeCloseTo(from.lat, 12);
+    // A scene metre is less than a true one there.
+    expect(geo.distance).toBeLessThan(997);
+    const beside = unitToLonLat(...scene.toUnit(x + 1000, z));
+    expect(geo.distance).toBeCloseTo(apart(from, beside), 3);
+  });
+
+  it('goes back to the scene, north and south of the anchor', () => {
+    const scene = anchored(7.8522, 47.9959);
+    for (const z of [-19000, 0, 19000]) {
+      const back = sceneOf(scene, geoOf(scene, 4000, z, 1000));
+      expect(gap(back, { x: 4000, z })).toBeLessThan(MM);
+      expect(back.distance).toBeCloseTo(1000, 6);
+    }
+  });
+
+  it('gives the same distance over the Earth after the anchor moved', () => {
+    const scene = anchored(7.8522, 47.9959);
+    const before = geoOf(scene, 4000, -21000, 1000);
+    const shift = scene.follow(4000, -21000)!;
+    const after = geoOf(scene, 0, 0, 1000 * shift.scale);
+    expect(after.lat).toBeCloseTo(before.lat, 10);
+    expect(after.distance).toBeCloseTo(before.distance, 6);
   });
 });
 
@@ -341,6 +385,79 @@ describe('the hand-over', () => {
     handover.update(10 + FADE_MS);
     expect(state.shown).toEqual(['view']);
     expect(view.element.style).toEqual(clean);
+  });
+
+  it('is not kept waiting by the end of a damped pan', () => {
+    const { view, globe, state, handover } = setUp('view', 1000);
+    handover.update(0);
+    // 5 km to the north, less by 12 % a frame, as the controls damp it.
+    const at = (frame: number) => ({
+      ...view.pose,
+      distance: 160_000,
+      lat: 48 - (5000 / 111_320) * 0.88 ** frame,
+    });
+    const last = { frame: 0, went: 0 };
+    let shownAt = 0;
+    for (let frame = 1; frame < 300 && !shownAt; frame++) {
+      view.pose = at(frame);
+      // The map is complete half a second after the last time it was set.
+      if (globe.went !== last.went) Object.assign(last, { frame, went: globe.went });
+      globe.ready = globe.went > 0 && frame - last.frame > 30;
+      handover.update(frame * 16);
+      if (state.shown.length) shownAt = frame * 16;
+    }
+    expect(shownAt).toBeGreaterThan(0);
+    expect(shownAt).toBeLessThan(WAIT_MS);
+    // What was set last is where the camera is, to a quarter of a pixel (0.0002 of the distance).
+    expect(Math.abs(globe.pose.lat - view.pose.lat) * 111_320).toBeLessThan(0.0002 * 160_000);
+  });
+
+  it('follows a change that shows', () => {
+    const changes = [
+      { lon: 7.851 },
+      { lat: 48.001 },
+      { distance: 160_100 },
+      { pitch: 38.05 },
+      { bearing: 20.05 },
+    ];
+    for (const change of changes) {
+      const { view, globe, handover } = setUp('view', 1000);
+      handover.update(0);
+      view.pose = { ...view.pose, distance: 160_000 };
+      handover.update(16);
+      view.pose = { ...view.pose, ...change };
+      handover.update(32);
+      expect(globe.pose).toEqual(view.pose);
+    }
+  });
+
+  it('is called off by a place that is entered during the fade', () => {
+    const { view, globe, state, handover } = setUp('view', 1000);
+    handover.update(0);
+    view.pose = { ...view.pose, distance: 160_000 };
+    globe.ready = true;
+    handover.update(1);
+    handover.update(1 + FADE_MS / 2);
+    view.pose = { ...view.pose, lon: 2.35, lat: 48.85, distance: 900 };
+    handover.update(1 + FADE_MS / 2 + 16);
+    expect(view.element.style).toEqual(clean);
+    expect(globe.element.style).toEqual(clean);
+    handover.update(5000);
+    expect(state.shown).toEqual([]);
+  });
+
+  it('is called off by a region being drawn during the fade', () => {
+    const { view, globe, state, handover } = setUp('globe', 160_000);
+    handover.update(0);
+    globe.pose = { ...globe.pose, distance: 100_000 };
+    view.ready = true;
+    handover.update(1);
+    handover.update(1 + FADE_MS / 2);
+    state.held = true;
+    handover.update(1 + FADE_MS / 2 + 16);
+    expect(view.element.style).toEqual(clean);
+    handover.update(5000);
+    expect(state.shown).toEqual([]);
   });
 
   it('does not wait for ever', () => {

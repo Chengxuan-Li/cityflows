@@ -53,6 +53,23 @@ export function shiftCamera(by: Shift, target: Point, camera: Point) {
   };
 }
 
+/** What turns scene metres into units and back: a `SceneFrame`, or the tiles that hold one. */
+type Frame = Pick<SceneFrame, 'toScene' | 'toUnit'>;
+
+/** A point of the scene over the Earth, and a distance there in true metres. */
+export function geoOf(frame: Frame, x: number, z: number, distance: number) {
+  const [ux, uy] = frame.toUnit(x, z);
+  const { lon, lat } = unitToLonLat(ux, uy);
+  return { lon, lat, distance: (frame.toUnit(x + distance, z)[0] - ux) * metresPerUnit(lat) };
+}
+
+/** The reverse of `geoOf`. */
+export function sceneOf(frame: Frame, geo: { lon: number; lat: number; distance: number }) {
+  const [ux, uy] = lonLatToUnit(geo.lon, geo.lat);
+  const { x, z } = frame.toScene(ux, uy);
+  return { x, z, distance: frame.toScene(ux + geo.distance / metresPerUnit(geo.lat), uy).x - x };
+}
+
 /** What the camera sees to from a distance to its target: its near and far planes, and how many
  * times further than in a street view the air reaches (the visibility and height of the fog). */
 export const sightOf = (distance: number) => ({

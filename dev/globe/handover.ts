@@ -95,12 +95,23 @@ export interface Side {
   goTo(pose: GeoPose): void;
 }
 
-const same = (a: GeoPose, b: GeoPose) =>
-  a.lon === b.lon &&
-  a.lat === b.lat &&
-  a.distance === b.distance &&
-  a.pitch === b.pitch &&
-  a.bearing === b.bearing;
+/** How far a camera may be from another and still show the same picture: an angle seen from it, in
+ * radians, a quarter of a pixel in a view 900 pixels high. The end of a damped pan changes the pose
+ * by less for seconds, and a side that is set again each time would never be ready. */
+const STILL = 0.0002;
+
+const same = (a: GeoPose, b: GeoPose) => {
+  const turn = (from: number, to: number) => Math.abs(2 * Math.sin(((to - from) * rad) / 2));
+  /** The Earth's radius, in distances of the camera. */
+  const radius = EARTH_M / (2 * Math.PI) / a.distance;
+  return (
+    turn(a.lon, b.lon) * Math.cos(a.lat * rad) * radius <= STILL &&
+    turn(a.lat, b.lat) * radius <= STILL &&
+    Math.abs(a.distance - b.distance) <= STILL * a.distance &&
+    turn(a.pitch, b.pitch) <= STILL &&
+    turn(a.bearing, b.bearing) <= STILL
+  );
+};
 
 export interface HandoverOptions {
   view: Side;
@@ -141,7 +152,8 @@ export class Handover {
     const { move } = this;
     const turnedBack =
       move.from === 'view' ? pose.distance < VIEW_BELOW_M : pose.distance > GLOBE_ABOVE_M;
-    if (move.fadeAt === undefined && (turnedBack || held)) return this.clear();
+    // Also during the fade: a place entered from the panel, or a region being drawn, ends it.
+    if (turnedBack || held) return this.clear();
     const next = move.to === 'view' ? view : globe;
     if (!move.pose || !same(move.pose, pose)) {
       next.goTo(pose);
