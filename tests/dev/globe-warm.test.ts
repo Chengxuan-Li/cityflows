@@ -10,9 +10,11 @@ import {
   MeshBasicMaterial,
   MeshDepthMaterial,
   MeshLambertMaterial,
+  Scene,
   ShaderLib,
   ShaderMaterial,
   Texture,
+  type BufferGeometry,
   type Material,
   type Object3D,
 } from 'three';
@@ -21,6 +23,7 @@ import { Packer } from '../../dev/globe/pack';
 import { paintedWalls, plainRow, rowTexture, townLook } from '../../dev/globe/palette';
 import { HOUSE_SIDES, refined, sharesOf } from '../../dev/globe/coarse';
 import { WORLD, type RawFeature } from '../../dev/globe/overture';
+import { programRows } from '../../dev/globe/panel';
 import { worldSheet } from '../../dev/globe/sheets';
 import { TileLayers, globeTown } from '../../dev/globe/tile-layer';
 import { unpack } from '../../dev/globe/unpack';
@@ -28,6 +31,7 @@ import {
   nearSamples,
   programKey,
   Registry,
+  stageOf,
   tileSamples,
   WAIT_MS,
   Warm,
@@ -1146,5 +1150,42 @@ describe('a tile in the scene', () => {
     for (const [object, element] of near.elements) parts.set(object, element);
     expect(await warm.whenReady(near.layers.get('buildings')!)).toBe('ready');
     expect(samples.length).toBe(count);
+  });
+
+  it('knows the kinds of cliffs and waterworks, as those of Burkheim have them', () => {
+    const keys = new Set(
+      nearSamples().map(({ object, element }) =>
+        programKey(object, (object as Mesh<BufferGeometry, Material>).material, element),
+      ),
+    );
+    for (const known of [
+      'MeshLambert normals colour colour-alpha blended',
+      'MeshLambert furniture normals colour CF_ROCK=',
+      'MeshLambert furniture normals colour CF_ROCK= CF_SCREE=',
+    ])
+      expect(keys).toContain(known);
+    // The part of a weir under the water, by the app's own shader.
+    expect(
+      [...keys].filter((name) => /^shader:\w+ colour blended no-fog$/.test(name)),
+    ).toHaveLength(1);
+  });
+
+  it('tells when the browser cannot say what is ready', () => {
+    const { warm } = setup();
+    expect(warm.report().parallel).toBe(true);
+    for (const has of [true, false]) {
+      const stage = stageOf({
+        renderer: { info: { programs: [] }, extensions: { has: () => has } } as never,
+        scene: new Scene(),
+        styles: { prepare: () => Promise.resolve() } as never,
+        parts: new Map(),
+        styled: () => true,
+      });
+      const programs = new Warm(stage).report();
+      expect(programs.parallel).toBe(has);
+      const row = programRows(programs);
+      expect(row.includes('readiness unknown: this browser cannot tell')).toBe(!has);
+      expect(row.includes('kinds ready')).toBe(has);
+    }
   });
 });

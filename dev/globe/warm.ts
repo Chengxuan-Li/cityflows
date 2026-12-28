@@ -37,6 +37,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { hashText } from '../../src/geo/seed';
+import { mapPalettes } from '../../src/render/style';
 import { blendBands, buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { crownTwins, leafy } from '../../src/render3d/crowns';
 import { styleBits } from '../../src/render3d/facade-style';
@@ -46,6 +47,8 @@ import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { thinPaint } from '../../src/render3d/markings';
 import { element as elementIds, looks, vec, type Element } from '../../src/render3d/style-looks';
 import { elementOf, type StylePass } from '../../src/render3d/style-pass';
+import { buildWaterworks } from '../../src/render3d/waterworks';
+import type { ContextFeature } from '../../src/schema';
 import { Packer } from './pack';
 import type { TileLayers } from './tile-layer';
 import { unpack } from './unpack';
@@ -620,6 +623,9 @@ export interface Stage {
   prepare(object: Object3D): Promise<unknown>;
   /** The programs the renderer holds now. */
   programs(): number;
+  /** Whether the browser can tell when a program is ready. Where it cannot, three.js takes every
+   * program for ready at once, and the first frame that draws with one waits for it. */
+  parallel?(): boolean;
   /** How built up the ground is (`Tiles.density`), for the lawns of residential land while a
    * stand-in draws it; without it they are drawn as paving. */
   density?(): { texture: Texture; rect: [number, number, number, number] } | undefined;
@@ -715,7 +721,12 @@ export class Warm {
   }
 
   report() {
-    return { ...this.registry.report(), programs: this.stage.programs() };
+    return {
+      ...this.registry.report(),
+      programs: this.stage.programs(),
+      /** False: what is said to be ready was only asked for (`Stage.parallel`). */
+      parallel: this.stage.parallel?.() ?? true,
+    };
   }
 
   /** What the style pass draws `object` as; nothing where it does not draw. */
@@ -843,7 +854,7 @@ export class Warm {
 
 /** The stage of a view: its renderer, and the style pass that draws its scene. */
 export function stageOf(view: {
-  renderer: Pick<WebGLRenderer, 'info'>;
+  renderer: Pick<WebGLRenderer, 'info' | 'extensions'>;
   scene: Scene;
   styles: Pick<StylePass, 'prepare'>;
   parts: Map<Object3D, Element>;
@@ -859,6 +870,7 @@ export function stageOf(view: {
     prepare: (object) =>
       styles.prepare(object, scene, styled() ? 'model' : 'standard', { roots: parts }),
     programs: () => renderer.info.programs?.length ?? 0,
+    parallel: () => renderer.extensions.has('KHR_parallel_shader_compile'),
   };
 }
 
@@ -910,10 +922,10 @@ export function tileSamples(
 
 /** The plain kinds of the near detail, by what they are drawn as: `both` sides, vertex `colour`,
  * `instanced`, `tinted` instances, a `map`, a shadow (`cast`) and so on. The common
- * ones of Freiburg, Zurich and Boston, read off with `programKey`; cliffs and waterworks are not in. */
+ * ones of Freiburg, Zurich and Boston, and the cliffs of Burkheim, read off with `programKey`. */
 const nearKinds: readonly [Element, ...string[]][] = [
   ['rail', 'both colour', 'both colour map', 'instanced', 'basic both colour bare', 'line bare'],
-  ['deck', 'both cast', 'both colour cast', 'instanced cast', 'basic both bare'],
+  ['deck', 'both cast', 'both colour cast', 'instanced cast', 'basic both bare', 'colour4 blended'],
   ['road', 'both', 'both map'],
   ['walk', 'both', ''],
   ['marking', 'both', 'both colour', 'colour4 hash'],
@@ -929,6 +941,8 @@ const nearKinds: readonly [Element, ...string[]][] = [
     'instanced tinted rock cast',
     'instanced basic both map cutout',
     'line colour bare',
+    'colour rock cast',
+    'colour rock scree',
   ],
   ['tree', 'instanced tinted colour cast', 'instanced tinted colour both cast'],
 ];
@@ -966,6 +980,8 @@ export function nearSamples(): Sample[] {
       if (has.has('map')) (material as MeshLambertMaterial).map = blank;
       if (has.has('hash')) material.alphaHash = true;
       if (has.has('rock')) material.defines = { CF_ROCK: '' };
+      if (has.has('scree')) material.defines!.CF_SCREE = '';
+      if (has.has('blended')) material.transparent = true;
       if (has.has('cutout')) Object.assign(material, { transparent: true, alphaTest: 0.1 });
       put(element, material, traits);
     }
@@ -992,6 +1008,17 @@ export function nearSamples(): Sample[] {
     'instanced tinted colour cast',
     leafy(new MeshDepthMaterial({ depthPacking: RGBADepthPacking }), false, true, true),
   );
+  // A weir, whose part under the water has a shader of its own.
+  const weir: ContextFeature = {
+    kind: 'line',
+    class: 'weir',
+    line: [
+      { x: 0, y: 0 },
+      { x: 0, y: 30 },
+    ],
+  };
+  const works = buildWaterworks([weir], () => 0, mapPalettes.light);
+  if (works) add(works.group, 'deck');
   // Round and conical trees, in leaf and bare.
   for (const bare of [false, true]) {
     const trees = new Group();

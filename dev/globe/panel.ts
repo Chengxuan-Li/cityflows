@@ -139,7 +139,7 @@ export const placeSection = (app: PanelApp): Section => ({
 /** The shader programs: how many there are, and what did not go as it should (warm.ts `report`). */
 export const programRows = (programs: Report['programs']) => {
   if (!programs) return '';
-  const { kinds, ready, waiting, standIns, coldStandIns, failed, notAhead } = programs;
+  const { kinds, ready, waiting, standIns, coldStandIns, failed, notAhead, parallel } = programs;
   const said = [
     [waiting, 'wait for theirs'],
     [standIns, 'drawn by stand-ins'],
@@ -148,14 +148,20 @@ export const programRows = (programs: Report['programs']) => {
     [notAhead.length, 'kinds were not known ahead'],
   ] as const;
   const rest = said.filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
-  return `<tr><td>Shader programs</td><td>${programs.programs} (${ready} of ${kinds} kinds ready)${rest.length ? `; ${rest.join('; ')}` : ''}</td></tr>`;
+  return `<tr><td>Shader programs</td><td>${programs.programs} (${parallel ? `${ready} of ${kinds} kinds ready` : `${kinds} kinds; readiness unknown: this browser cannot tell`})${rest.length ? `; ${rest.join('; ')}` : ''}</td></tr>`;
 };
 
-/** What stands for the near detail's trees (clumps.ts). */
-const treeRow = (trees: Report['trees']) => {
-  const n = (step: 'model-crown' | 'low-crown' | 'clump') => trees[step].toLocaleString();
-  return `<tr><td>Near trees</td><td>${n('model-crown')} model crowns, ${n('low-crown')} low crowns, ${n('clump')} clumps</td></tr>`;
-};
+/** What stands for the near detail's trees (clumps.ts), by tile: with the trees in the clumps, all that
+ * it has. */
+export const treeRows = (tiles: Pick<Report['tiles'][number], 'tile' | 'detailTrees'>[]) =>
+  tiles
+    .flatMap(({ tile, detailTrees }) => {
+      if (!detailTrees) return [];
+      const n = (step: 'model-crown' | 'low-crown' | 'clump' | 'gathered') =>
+        detailTrees[step].toLocaleString('en');
+      return `<tr><td>Near trees of ${esc(tile)}</td><td>${n('model-crown')} model crowns, ${n('low-crown')} low crowns, ${n('clump')} clumps of ${n('gathered')} trees</td></tr>`;
+    })
+    .join('');
 
 /** How long the tiles took and what they hold. */
 export const tilesSection = (app: PanelApp): Section => ({
@@ -178,7 +184,7 @@ export const tilesSection = (app: PanelApp): Section => ({
       <tr><td>Trees</td><td>${sum('trees').toLocaleString()}</td></tr>
       <tr><td>Triangles, buffers</td><td>${(sum('triangles') / 1e6).toFixed(2)} M, ${mb(sum('bytes'))}</td></tr>
       ${programRows(report.programs)}
-      ${treeRow(report.trees)}
+      ${treeRows(report.tiles)}
       <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
     </table>`;
   },
