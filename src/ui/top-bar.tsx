@@ -87,7 +87,7 @@ const pageIcons: Record<PanelPage, IconName> = {
  *  tab bar at the foot of the screen. */
 function PanelTabs() {
   const panel = useAppStore((state) => state.panel);
-  // A tiled region (features.ts) has Look, and Show for its vehicle labels (TASK-594): the other
+  // A tiled region (features.ts) has Look, and Show for its vehicle labels (TASK-711): the other
   // pages' layers and data are a project's.
   const pages: PanelPage[] = tiledRegion
     ? ['look', 'show']

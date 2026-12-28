@@ -14,7 +14,7 @@ import { SidePanel } from '../ui/side-panel';
 import { followedOf, useAppStore } from '../ui/store';
 import { followTargetOf } from '../render/follow';
 import { CloseButton } from '../ui/controls';
-import { followEndWords, speedWords } from '../ui/vehicle-words';
+import { followEndWords, speedWords } from '../render/vehicle-describe';
 import { TopBar } from '../ui/top-bar';
 import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
@@ -172,7 +172,7 @@ export function TiledMap({
     // TASK-583: the light follows the day clock until the viewer picks a time of day.
     view.setVisual(pageLight(useVisual.getState().visual));
     const unVisual = useVisual.subscribe((state) => view.setVisual(pageLight(state.visual)));
-    // Fit region (the F key, the corner's button): the store counts the requests. TASK-594: the
+    // Fit region (the F key, the corner's button): the store counts the requests. TASK-711: the
     // vehicle labels' switches (Show).
     view.setVehicleLabels(shownVehicleLabels(getState().layers));
     const unFit = subscribe((state, before) => {

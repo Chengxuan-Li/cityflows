@@ -1,13 +1,16 @@
 import type { AirsideGraph, CompiledCity } from '../network';
 import type { RailGraph } from '../network/rail';
 import type { TrainPose } from '../network/trains';
-import { railTimetable } from '../network/trams';
-import type { AircraftState } from '../sim/types';
+import { plannedTrains, railTimetable } from '../network/trams';
+import type { City } from '../schema';
+import { aircraftTypes } from '../schema/aircraft';
+import type { AircraftState, VehicleDetail } from '../sim/types';
 import { bareRegistration, flightIdentity } from '../demand/flight-identity';
+import type { FollowTarget } from './follow';
 import { lineBadge, type LineBadge } from './line-badges';
 
 /**
- * TASK-594: what the map knows of a moving vehicle, in a few words, for the vehicle labels
+ * TASK-711: what the map knows of a moving vehicle, in a few words, for the vehicle labels
  * (`vehicle-labels.ts`) and anything else that names a vehicle.
  *
  * A train is named by its line's badge (`line-badges.ts`: [S8], [T17], in the line's colour) and
@@ -18,6 +21,9 @@ import { lineBadge, type LineBadge } from './line-badges';
  * the runway or stand where the sim knows it, and the airport it comes from or goes to. The flight
  * day is synthetic, so its airline, flight numbers and other airports are generated
  * (`demand/flight-identity.ts`).
+ *
+ * The follow panel (TASK-710, `ui/follow-panel.tsx`) says the same words of the vehicle it follows
+ * (`describeFollowed`), and names a road vehicle, which has no label, as its inspector does.
  */
 export type VehicleLabelKind = 'train' | 'sbahn' | 'metro' | 'tram' | 'aircraft';
 export const vehicleLabelKinds: readonly VehicleLabelKind[] = [
@@ -282,7 +288,7 @@ export function airportWords(airside: AirsideGraph | undefined): AirportWords {
 const identities = new Map<string, ReturnType<typeof flightIdentity>>();
 
 /** An aircraft, by its flight's callsign and registration, and what it does and from or to
- * where. A registration of bare letters (a replay made before TASK-594) is given its airline's
+ * where. A registration of bare letters (a replay made before TASK-711) is given its airline's
  * series. */
 export function describeAircraft(
   pose: {
@@ -341,4 +347,107 @@ export function trainLabelKinds(
   transit?: CompiledCity['transit'],
 ): Set<VehicleLabelKind> {
   return new Set(rail ? routeWords(rail, transit).map((w) => w.kind) : []);
+}
+
+/** TASK-711 (TASK-710): a vehicle as the follow panel names it: a train's or an aircraft's label
+ * words, or a road vehicle's ("Bus 52" next stop, "Car 12" to its destination). */
+export interface VehicleWords extends VehicleLabelContent {
+  /** The vehicle in a few words, for a note ("S8 to Wiesbaden Hbf left the city", "DLH401 left
+   * the area", "Car 12 arrived"). */
+  name: string;
+  /** More, where there is room: an aircraft's type ("Airbus A320"). */
+  more?: string | null;
+}
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** A train's or an aircraft's label words as the follow panel's: its name is the badge's text (or
+ * the kind, for a line without a name) and the destination, or the aircraft's first line. */
+export function wordsOf(words: VehicleDescription, more: string | null = null): VehicleWords {
+  const { badge, text, aside, detail } = words;
+  if (words.kind === 'aircraft') return { badge, text, aside, detail, name: text, more };
+  const what = words.line && badge ? badge.text : vehicleKindWords[words.kind];
+  const name = words.destination ? `${what} to ${words.destination}` : what;
+  return { badge, text, aside, detail, name, more };
+}
+
+/** A road vehicle: a bus by its line and next stop, else its class and id and where it goes.
+ * `detail`: its inspection (null before it comes, or another vehicle's). */
+export function describeRoadVehicle(
+  id: number,
+  detail: VehicleDetail | null,
+  places: City['places'],
+): VehicleWords {
+  const words = (text: string, more: string | null): VehicleWords => ({
+    text,
+    detail: more,
+    name: text,
+  });
+  if (!detail || detail.id !== id) return words(`Vehicle ${id}`, null);
+  if (detail.bus)
+    return words(
+      `Bus ${detail.bus.lineName}`,
+      detail.bus.nextStop ? `next stop ${detail.bus.nextStop}` : 'out of service',
+    );
+  const to = places[detail.destinationPlace]?.name;
+  return words(`${capital(detail.vehicleClass)} ${id}`, to ? `to ${to}` : null);
+}
+
+/** What `describeFollowed` reads of a run's snapshot (`VehicleSnapshot`). */
+export interface FollowedSnapshot {
+  timeS: number;
+  rail?: { trains: TrainPose[] };
+  aircraft?: readonly (Parameters<typeof describeAircraft>[0] & { id: number; typeId: string })[];
+}
+
+/** The vehicle the camera follows in the city view, in the words its label has: a train from the
+ * run's snapshot (or the timetable at its time), an aircraft from the snapshot's poses. Without
+ * the snapshot (or once it no longer has the vehicle): what the route or the target says. */
+export function describeFollowed(
+  target: FollowTarget,
+  compiled: Pick<CompiledCity, 'rail' | 'transit' | 'airside'>,
+  city: Pick<City, 'places'>,
+  known: { detail?: VehicleDetail | null; snapshot?: FollowedSnapshot | null } = {},
+): VehicleWords {
+  const { snapshot } = known;
+  if (target.kind === 'aircraft') {
+    const pose = snapshot?.aircraft?.find((a) => a.id === target.id);
+    if (!pose) return { text: 'Aircraft', name: 'Aircraft' };
+    const type = aircraftTypes.find((t) => t.id === pose.typeId)?.name ?? null;
+    return wordsOf(describeAircraft(pose, airportWords(compiled.airside)), type);
+  }
+  if (target.kind === 'train') {
+    const rail = compiled.rail;
+    const words = rail ? routeWords(rail, compiled.transit)[target.route] : undefined;
+    if (!rail || !words) return { text: 'Train', name: 'Train' };
+    const trains = snapshot
+      ? (snapshot.rail?.trains ?? plannedTrains(rail, snapshot.timeS).poses())
+      : [];
+    const pose = trains.find((t) => t.id === target.id && t.route === target.route);
+    if (pose) return wordsOf(describeTrain(rail, compiled.transit, pose));
+    return wordsOf({
+      kind: words.kind,
+      line: words.line,
+      destination: words.out,
+      badge: words.badge,
+      text: words.out ?? vehicleKindWords[words.kind],
+    });
+  }
+  return describeRoadVehicle(target.id, known.detail ?? null, city.places);
+}
+
+/** The speed as the inspectors give it: knots for an aircraft, else km/h. */
+export const speedWords = (target: FollowTarget, speedMps: number) =>
+  target.kind === 'aircraft'
+    ? `${Math.round(speedMps * 1.944)} kt`
+    : `${Math.round(speedMps * 3.6)} km/h`;
+
+/** Why a follow ended by itself: the vehicle is no longer in the run. `name`: `VehicleWords.name`;
+ * `state`: a road vehicle's last state, where known. */
+export function followEndWords(name: string, target: FollowTarget, state?: string | null) {
+  if (target.kind === 'aircraft') return `${name} left the area`;
+  if (target.kind === 'train') return `${name} left the city`;
+  if (state === 'completed') return `${name} arrived`;
+  if (state === 'in_lot') return `${name} parked`;
+  return `${name} left the map`;
 }

@@ -4,7 +4,7 @@ import { compile } from '../../src/network';
 import { routeWords } from '../../src/render/vehicle-describe';
 import { limit } from '../timeouts';
 
-// TASK-594: the words of the bundled cities' trains: the kind by route and track, the plan's line
+// TASK-711: the words of the bundled cities' trains: the kind by route and track, the plan's line
 // name, and the last stop in the map as the destination.
 
 const words = async (id: string) => {
@@ -15,7 +15,7 @@ const words = async (id: string) => {
 };
 
 test(
-  'T594 bundled trains: S-Bahn and trams in Freiburg, metros on subway and light rail tracks',
+  'T711 bundled trains: S-Bahn and trams in Freiburg, metros on subway and light rail tracks',
   async () => {
     const freiburg = await words('freiburg');
     expect(freiburg.filter((w) => w.kind === 'sbahn')).toHaveLength(5);

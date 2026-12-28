@@ -11,7 +11,7 @@ import {
 import { describeAircraft } from '../../src/render/vehicle-describe';
 import { describedTrain, plainLabel } from '../../src/render/vehicle-describe';
 
-// TASK-594: the FRA replay's aircraft labels read their flight and runway from the track, and the
+// TASK-711: the FRA replay's aircraft labels read their flight and runway from the track, and the
 // A2 trains' labels are a Rhine-Main line badge and the destination.
 
 const st = (name: (typeof aircraftStates)[number]) => aircraftStates.indexOf(name);
@@ -37,7 +37,7 @@ const runways: ReplayRunway[] = [
   { ax: 0, ay: 500, bx: 0, by: -3500, widthM: 45, ends: ['36', '18'] },
 ];
 
-test('T594 replay: the flight of a taxi by what came before or follows it', () => {
+test('T711 replay: the flight of a taxi by what came before or follows it', () => {
   const landed = [
     key(0, 'approach'),
     key(60, 'landing-roll'),
@@ -54,7 +54,7 @@ test('T594 replay: the flight of a taxi by what came before or follows it', () =
   expect(movementAt([key(0, 'tow')], 0)).toBeUndefined();
 });
 
-test('T594 replay: the runway rolled or flown along, by its heading; none where none fits', () => {
+test('T711 replay: the runway rolled or flown along, by its heading; none where none fits', () => {
   expect(runwayAlong(runways, 1000, 5, 0, false)).toBe('07C');
   expect(runwayAlong(runways, 1000, 5, Math.PI, false)).toBe('25C');
   // On final for 25C, 8 km east of its threshold and 100 m off the line.
@@ -72,7 +72,7 @@ test('T594 replay: the runway rolled or flown along, by its heading; none where 
   expect(runwayAt([], keys, 0, keys[0]!, 'departure')).toBeNull();
 });
 
-test('T594 replay words: FRA aircraft and the A2 trains', () => {
+test('T711 replay words: FRA aircraft and the A2 trains', () => {
   const words = describeAircraft(
     {
       id: 41,

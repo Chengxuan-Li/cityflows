@@ -1,7 +1,7 @@
 import { aircraftTypes, type AircraftClass } from '../schema/aircraft';
 
 /**
- * TASK-594: who flies an aircraft of the synthetic flight day, and where from or to. The schedules
+ * TASK-711: who flies an aircraft of the synthetic flight day, and where from or to. The schedules
  * (`flight-schedule.ts`) are synthetic and name no airline, flight or route, so each aircraft is
  * given a plausible identity, the same on every run: an airline that flies its type and serves the
  * airport (its share there roughly as in a real day), a flight number for its arrival and one for
@@ -548,7 +548,7 @@ export interface FlightIdentity {
   departure: FlightLeg;
 }
 
-/** Whether a registration is the bare letters the sim drew before TASK-594 ("ZZKT"). */
+/** Whether a registration is the bare letters the sim drew before TASK-711 ("ZZKT"). */
 export const bareRegistration = (registration: string) => /^[A-Z]{4}$/.test(registration);
 
 /** The identity of aircraft `id` of type `typeId` at the airport `icao`, with the letters the

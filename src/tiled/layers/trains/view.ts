@@ -110,7 +110,7 @@ export const trainsStats: TrainsStats = {
   heads: [],
 };
 
-/** TASK-594: each train's label kind by its category. */
+/** TASK-711: each train's label kind by its category. */
 const labelKind: Record<TrainCategory, Exclude<VehicleLabelKind, 'aircraft'>> = {
   ICE: 'train',
   IC: 'train',
@@ -123,10 +123,10 @@ const labelKind: Record<TrainCategory, Exclude<VehicleLabelKind, 'aircraft'>> = 
   U: 'metro',
   Tram: 'tram',
 };
-/** TASK-594: a stop as a label names it: without the local feed's town prefix ("F Hausen"). */
+/** TASK-711: a stop as a label names it: without the local feed's town prefix ("F Hausen"). */
 const labelPlace = (name: string) => name.replace(/^(?:F|FF|OF) (?=\S)/, '');
 
-/** TASK-594: the trains posed this frame for their labels: the middle car drawn, over its roof
+/** TASK-711: the trains posed this frame for their labels: the middle car drawn, over its roof
  * (world x, y up, z), with the train's words: its line's badge (the feed has no route colours, so
  * the published Rhine-Main colours, `render/line-badges.ts`) and its destination. */
 export const trainLabelAnchors: (VehicleDescription & {
@@ -274,7 +274,7 @@ function create(ctx: LayerViewContext): LayerView {
   const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   /** Per train (trip) and car, whether it was drawn near (for the level's hysteresis). */
   const wasNear = new Map<number, number>();
-  /** TASK-594: each trip's words. */
+  /** TASK-711: each trip's words. */
   const labelWords = new Map<number, VehicleDescription>();
   const wordsOf = (trip: number, category: TrainCategory) => {
     let words = labelWords.get(trip);

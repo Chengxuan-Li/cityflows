@@ -175,7 +175,7 @@ class LabelHub {
 
 const hubs = new WeakMap<Scene, { hub: LabelHub; users: number }>();
 
-/** TASK-594: the labels drawn in `scene` (for the vehicle labels' overlap rule), if any. */
+/** TASK-711: the labels drawn in `scene` (for the vehicle labels' overlap rule), if any. */
 export const sceneLabels = (scene: Scene): Labels3D | undefined => hubs.get(scene)?.hub.labels;
 
 function hubFor(ctx: LayerViewContext) {

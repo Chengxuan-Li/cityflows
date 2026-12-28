@@ -115,7 +115,7 @@ const dayTime = (frame: LayerFrame) => frame.dayTimeS ?? null;
 const TAXI = aircraftStates.indexOf('taxi');
 const HOLDING = aircraftStates.indexOf('holding');
 
-/** TASK-594: the aircraft drawn as models this frame, for their labels: where each is drawn
+/** TASK-711: the aircraft drawn as models this frame, for their labels: where each is drawn
  * (world x, y up, z, over its fuselage) and its words: its flight's callsign and registration
  * (`demand/flight-identity.ts`, from its id and type: the files carry no flights), its phase and
  * runway, and the airport at the other end (`flight-words.ts` reads the flight and runway from its
@@ -178,11 +178,11 @@ function create(ctx: LayerViewContext): LayerView {
   };
   let casting = false;
   let lightOn = 0;
-  /** TASK-594: the aircraft given to `Aircraft3D` last, for their labels. */
+  /** TASK-711: the aircraft given to `Aircraft3D` last, for their labels. */
   let modelled: AircraftPose[] = [];
   /** Every aircraft posed last (for the scripts' `airportFlights`). */
   let replayed: AircraftPose[] = [];
-  /** TASK-594: each aircraft's flight and runway, as read at its keyframe `i` of `keys`. */
+  /** TASK-711: each aircraft's flight and runway, as read at its keyframe `i` of `keys`. */
   const flights = new Map<
     number,
     {
@@ -238,7 +238,7 @@ function create(ctx: LayerViewContext): LayerView {
     const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
     if (w.cityflowsTiled && !w.cityflowsTiled.airport)
       w.cityflowsTiled.airport = () => ({ ...stats });
-    // TASK-594: what the labels read: the airfield's runways and each aircraft's flight.
+    // TASK-711: what the labels read: the airfield's runways and each aircraft's flight.
     if (w.cityflowsTiled && !w.cityflowsTiled.airportFlights)
       w.cityflowsTiled.airportFlights = () => ({
         runways: [...replayRunways.values()],
@@ -413,7 +413,7 @@ function create(ctx: LayerViewContext): LayerView {
     for (const track of file?.aircraft ?? []) {
       const k = aircraftAt(track.keys, t);
       if (!k) continue;
-      // TASK-594: its flight and runway, read again as it passes a keyframe.
+      // TASK-711: its flight and runway, read again as it passes a keyframe.
       const i = keyIndex(track.keys, t);
       let flight = flights.get(track.id);
       if (

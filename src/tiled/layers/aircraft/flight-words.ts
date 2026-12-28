@@ -2,7 +2,7 @@ import { aircraftStates, type AircraftState } from '../../../sim/aircraft';
 import type { AircraftKey } from './format';
 
 /**
- * TASK-594: what the FRA replay's files say of an aircraft's flight, for its label. The hour files
+ * TASK-711: what the FRA replay's files say of an aircraft's flight, for its label. The hour files
  * (format 1) keep each aircraft's id, type, registration and its keyframes (time, position, heading,
  * state), not its flight, stand or runway; the replay knows the hour's whole track, so these are
  * read from the track around the clock:

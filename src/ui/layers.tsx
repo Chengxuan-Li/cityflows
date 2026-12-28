@@ -81,7 +81,7 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     title: 'Labels',
     layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
   },
-  // TASK-594: labels on the moving trains and aircraft, a switch a kind, off by default.
+  // TASK-711: labels on the moving trains and aircraft, a switch a kind, off by default.
   {
     key: 'vehicleLabels',
     title: 'Vehicle labels',
@@ -144,7 +144,7 @@ function useAvailable(): (layer: Layer) => boolean {
     () => trainLabelKinds(session?.compiled.rail, session?.compiled.transit),
     [session],
   );
-  // TASK-594: a tiled region (no project) shows its trains' and aircraft's labels alone.
+  // TASK-711: a tiled region (no project) shows its trains' and aircraft's labels alone.
   if (tiledRegion) return (key) => vehicleLabelLayerKeys.has(key);
   return (key) =>
     (key !== 'basemap' || Boolean(city?.geo)) &&

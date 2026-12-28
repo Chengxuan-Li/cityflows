@@ -140,7 +140,7 @@ export function createTiledView(
     onPick?: (target: FollowTarget | null) => void;
   } = { demo: true },
 ) {
-  // TASK-594: the vehicle labels' chips over the 3D view, of the kinds the viewer shows.
+  // TASK-711: the vehicle labels' chips over the 3D view, of the kinds the viewer shows.
   const vehicleChips = options.vehicleLabels && new VehicleLabelChips(options.vehicleLabels);
   let vehicleKinds: ReadonlySet<VehicleLabelKind> = new Set();
   const ctx = canvas.getContext('2d')!;
@@ -1048,7 +1048,7 @@ export function createTiledView(
       return day.timeS;
     },
     setDemoCamera: (pose: DemoCameraPose | null) => demo?.set(pose),
-    /** TASK-594: the kinds of vehicle labelled in the 3D view. */
+    /** TASK-711: the kinds of vehicle labelled in the 3D view. */
     setVehicleLabels(kinds: ReadonlySet<VehicleLabelKind>) {
       vehicleKinds = kinds;
     },

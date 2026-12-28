@@ -529,7 +529,7 @@ export const airfieldView: LayerViewModule = {
             'airfield-taxiways',
           );
         ribbon(runwayGeometry(extra.runways ?? []), runwayMaterial, 'airfield-runways');
-        // TASK-594: each runway's centreline in world metres, for the aircraft labels' runway.
+        // TASK-711: each runway's centreline in world metres, for the aircraft labels' runway.
         for (const rw of extra.runways ?? []) {
           const n = rw.points.length;
           if (n < 6) continue;

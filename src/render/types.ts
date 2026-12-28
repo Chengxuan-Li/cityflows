@@ -74,7 +74,7 @@ export interface AircraftPose {
   runwayEnd: string | null;
   /** Airside edges ahead on its legs. */
   route: number[];
-  /** TASK-594: the flight it is on (`sim/aircraft.ts` `AircraftPoseSnapshot.movement`). */
+  /** TASK-711: the flight it is on (`sim/aircraft.ts` `AircraftPoseSnapshot.movement`). */
   movement?: 'arrival' | 'departure';
 }
 
@@ -145,7 +145,7 @@ export interface LayerVisibility {
   stationNames: boolean;
   /** 3D only: callouts for landmarks and key places, and the dashed edge of the imported area. */
   callouts: boolean;
-  /** TASK-594: labels on moving vehicles, one switch a kind (src/render/vehicle-labels.ts), off by
+  /** TASK-711: labels on moving vehicles, one switch a kind (src/render/vehicle-labels.ts), off by
    * default. */
   trainLabels: boolean;
   sbahnLabels: boolean;

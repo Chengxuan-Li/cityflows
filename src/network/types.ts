@@ -383,7 +383,7 @@ export interface CTransitLine {
   id: string;
   name: string;
   mode: TransitMode;
-  /** TASK-594: the line's colour in the plan, where it has one (`Line.color`). */
+  /** TASK-711: the line's colour in the plan, where it has one (`Line.color`). */
   color?: string;
   vehicleType: number; // -1 if missing
   depot: number; // -1 without one

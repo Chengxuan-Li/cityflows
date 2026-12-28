@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { button, pageErrors, panelTab, toggleLayers } from './helpers';
 
-// TASK-594: labels on the moving trains, trams and aircraft, a switch a kind in Show, Vehicle
+// TASK-711: labels on the moving trains, trams and aircraft, a switch a kind in Show, Vehicle
 // labels: off by default, shown in 2D and 3D, never over each other, following their vehicles.
 
 const hauptbahnhof = { x: -345, y: -289 };
@@ -78,7 +78,7 @@ async function vehicleSwitch(page: Page, label: string, on: boolean) {
     .setChecked(on);
 }
 
-test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of each other', async ({
+test('T711 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of each other', async ({
   page,
 }, info) => {
   test.setTimeout(300_000);
@@ -173,7 +173,7 @@ test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of ea
   expect(errors).toEqual([]);
 });
 
-test('T594 synthetic airport: aircraft labels name the registration and the phase', async ({
+test('T711 synthetic airport: aircraft labels name the registration and the phase, as the follow panel does', async ({
   page,
 }) => {
   test.setTimeout(180_000);
@@ -192,7 +192,7 @@ test('T594 synthetic airport: aircraft labels name the registration and the phas
   const pose = await page.evaluate(async () => {
     const aircraft = (await window.cityflows!.snapshot!()).aircraft!;
     const a = aircraft.find((a) => !a.airborne) ?? aircraft[0]!;
-    return { x: a.x, y: a.y };
+    return { id: a.id, x: a.x, y: a.y };
   });
   await page.evaluate((centre) => window.cityflows!.setView3D!(centre, 1.5, 45, 0), pose);
   await expect
@@ -200,5 +200,23 @@ test('T594 synthetic airport: aircraft labels name the registration and the phas
     .toContainEqual(expect.stringMatching(/^[A-Z]{3}\d+[A-Z]{0,2} \S+ \/ [A-Z][a-z]/));
   // No label has the old bar in its kind's colour; a line badge is filled in its line's colour.
   expect(await page.locator('.map-vehicle-bar').count()).toBe(0);
+
+  // Followed, the panel over the map says what its label says (TASK-710's panel).
+  const at = (await page.evaluate((id) => window.cityflows!.aircraftToScreen!(id), pose.id))!;
+  const box = (await view.boundingBox())!;
+  await page.mouse.click(box.x + at.x, box.y + at.y);
+  const inspector = page.getByRole('region', { name: 'Aircraft inspector' });
+  await inspector.getByRole('switch', { name: 'Follow with camera' }).check();
+  const followed = Number(await view.getAttribute('data-follow'));
+  const panel = page.getByRole('region', { name: 'Following' }).locator('.follow-what');
+  await expect(panel).toHaveAttribute('data-words', /\S/);
+  await expect
+    .poll(async () => {
+      const label = (await chips(page))[0]!.find((chip) => chip.key === `aircraft:${followed}`);
+      return label && label.text === (await panel.getAttribute('data-words'));
+    })
+    .toBe(true);
+  await page.keyboard.press('Escape');
+  await expect(view).toHaveAttribute('data-follow', '');
   expect(errors).toEqual([]);
 });

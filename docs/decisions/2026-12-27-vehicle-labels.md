@@ -1,4 +1,4 @@
-# Vehicle labels (TASK-594)
+# Vehicle labels (TASK-711)
 
 Lead, 2026-12-27, for the owner's request: labels on trains, trams, S-Bahn, metro and aircraft,
 a switch a kind, with the label system's overlap handling. D4 was revised and D7 to D10 added for
@@ -176,3 +176,14 @@ The bar in the kind's colour is gone, with its `--vehicle-*` tokens: the badge s
 its own colours, and a kind's colour would compete with it. The chip keeps the scrim, a 1 px border
 and a 3 px radius like the badge. The 1 px leader stays: it ties a chip to its vehicle when the
 chip sits off to one side.
+
+## D11 One description for the labels and the follow panel (round 6)
+
+TASK-710 (follow a vehicle) had its own words for the panel (`ui/vehicle-words.ts`: "S-Bahn to
+...", "Aircraft D-AIZB"), written beside this task's `render/vehicle-describe.ts`. Two modules
+would say different things of one vehicle: the panel "S-Bahn to Ostbahnhof", the label "[S8]
+Wiesbaden Hbf" (the panel took the route's last stop, the label the last stop in the direction the
+train runs). The shared module is `render/vehicle-describe.ts`: the renderers call it, and it
+needs nothing of the interface. `describeFollowed` gives the panel the label's words for a train
+or an aircraft, and the inspector's words for a road vehicle, which has no label. The PR is
+stacked on TASK-710's because both edit the panel's words.

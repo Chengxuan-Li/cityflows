@@ -548,7 +548,7 @@ export function createView3d(
   controls.enableDamping = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   // A drag or turn in progress: the labels are not placed meanwhile (labels.ts `setInteracting`).
   let held = false;
-  /** TASK-594: the vehicle labels' layout, and whether something hides each labelled vehicle. */
+  /** TASK-711: the vehicle labels' layout, and whether something hides each labelled vehicle. */
   const vehicleLayout = new VehicleLabelLayout();
   const vehicleSight = new Map<string, { atMs: number; hidden: boolean }>();
   controls.addEventListener('start', () => (held = true));
@@ -2458,7 +2458,7 @@ export function createView3d(
     getView,
     /** The viewer's Look settings at a simulated time and place (look.ts `setVisual`). */
     setVisual: look.setVisual,
-    /** TASK-594: the vehicle labels of `kinds` for the frame just drawn (the trains and aircraft
+    /** TASK-711: the vehicle labels of `kinds` for the frame just drawn (the trains and aircraft
      * the layers posed), clear of the map's labels placed above them and of each other; none
      * hidden by a building or deck (tested at most every 200 ms a vehicle). */
     vehicleLabels(kinds: ReadonlySet<VehicleLabelKind>, now: number): PlacedVehicleLabel[] {
@@ -2495,7 +2495,7 @@ export function createView3d(
         held,
       );
     },
-    /** TASK-594: forgets the vehicle labels (the 2D map shown). */
+    /** TASK-711: forgets the vehicle labels (the 2D map shown). */
     clearVehicleLabels() {
       vehicleLayout.clear();
     },

@@ -3447,6 +3447,35 @@ a.menu-item:hover {
   text-overflow: ellipsis;
 }
 
+/* TASK-711: the followed vehicle in its label's words: a train's line badge as the label's
+   (`.map-vehicle-badge`), an aircraft's registration and what it does quieter after its callsign. */
+.map-follow .follow-badge {
+  display: inline-block;
+  box-sizing: border-box;
+  margin-right: 6px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font: 700 11px/14px var(--font-mono);
+  vertical-align: 1px;
+}
+
+.map-follow .follow-aside,
+.map-follow .follow-detail {
+  color: var(--ui-text-secondary);
+}
+
+.map-follow .follow-aside {
+  font-family: var(--font-mono);
+}
+
+/* A narrow map keeps the callsign and what the aircraft does; its registration goes. */
+@media (max-width: 600px) {
+  .map-follow .follow-aside {
+    display: none;
+  }
+}
+
 .map-follow .follow-speed {
   color: var(--ui-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -3475,7 +3504,7 @@ a.menu-item:hover {
   pointer-events: none;
 }
 
-/* TASK-594: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
+/* TASK-711: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
    leader like the callouts: a train's line badge in the line's own colours and its destination,
    or an aircraft's callsign and registration over what it does. They fade in and never take the
    pointer. */
