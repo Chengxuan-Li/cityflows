@@ -1,6 +1,8 @@
 # TASK-710: Follow a vehicle with the camera
 
 Round 5 (lead, 2026-12-27). Decision note: `docs/decisions/2026-12-27-follow-vehicle.md`.
+Numbered TASK-593 when written; renumbered 710 because the globe line's TASK-593 (refs, seeds and
+sources) holds that number (Frankfurt tasks use 700-799 from round 6).
 
 Owner: "allow user to follow a vehicle (this change should go to main first ... then merge to this
 work)".
