@@ -375,6 +375,12 @@ export function factsOfUnit(
   const within = (list: readonly RawFeature[]) =>
     list.filter((feature) => meets(bboxOf(feature.geometry), region.near) || goesAlong(feature));
   const joints = new Set(facts.connectors.map(({ geometry }) => String(geometry[0]?.[0])));
+  // The importer puts a joint of a footbridge on the ground if a path on the ground meets it.
+  const onFootbridges = new Set(
+    facts.segments
+      .filter(({ props }) => isFootbridge(props))
+      .flatMap(({ geometry }) => geometry.flatMap((line) => line.map(String))),
+  );
   const segments = facts.segments.flatMap((segment) => {
     const { geometry, props } = segment;
     const box = bboxOf(geometry);
@@ -388,9 +394,9 @@ export function factsOfUnit(
         if (i < line.length - 1 && !joints.has(String(line[i]))) continue;
         const piece = line.slice(from, i + 1);
         const edges = piece.slice(1).map((to, k) => bboxOf([[piece[k]!, to]]));
-        const wanted = edges.some(
-          (edge) => meets(edge, region.near) || (wheeled && followed(edge)),
-        );
+        const along =
+          wheeled || [piece[0]!, piece.at(-1)!].some((end) => onFootbridges.has(String(end)));
+        const wanted = edges.some((edge) => meets(edge, region.near) || (along && followed(edge)));
         if (wanted && open) runs.at(-1)!.push(...piece.slice(1));
         else if (wanted) runs.push(piece);
         open = wanted;

@@ -622,6 +622,50 @@ describe('a deck over the line with a junction on it', () => {
     expect(Math.abs(wet![1]! - wet![0]!)).toBeLessThan(0.02);
   });
 
+  // The importer puts a joint of a footbridge on the ground where a path on the ground meets it.
+  it.each([
+    ['on flat ground', [-1000, -500, 100], false, false],
+    ['over a river in a valley', [-700, -400, 100], true, true],
+    ['over a dry valley', [-700, -400, -200, 100], true, false],
+  ])(
+    'has one height there on both sides where a path meets a footbridge past the margin, %s',
+    (_, deck, valley, wet) => {
+      const town = streetsRound(CORNER);
+      const joints = [-1300, ...deck, 950].map((x) => at(x, -1100));
+      joints.slice(1).forEach((end, i) =>
+        town.lines.push({
+          id: `w9${i + 1}`,
+          points: [joints[i]!, end],
+          kind: 'footway',
+          ...(i > 0 && i < deck.length && { levels: '[{"value":1}]' }),
+        }),
+      );
+      const path = [at(deck[1]!, -1100), at(deck[1]!, -1400)];
+      town.lines.push({ id: 'w99', points: path, kind: 'footway' });
+      town.nodes.push(...joints, path[1]!);
+      const river: RawFeature = {
+        id: 'gers-w80',
+        type: 3,
+        geometry: [[at(-600, -1300), at(-420, -1300), at(-420, -900), at(-600, -900)]],
+        crosses: false,
+        props: { class: 'river', sources: source('w80'), source_tags: '{"natural":"water"}' },
+      };
+      const ground: HeightAt = (x) =>
+        280 - (valley ? 4 * Math.max(0, 1 - Math.abs(x - at(-300)[0]) / 300) : 0);
+      const [west, east] = FOUR.slice(0, 2).map((tile, i) =>
+        highest(
+          town,
+          { tile },
+          ground,
+          at(i ? 0.02 : -0.02, -1100),
+          { water: wet ? [river] : [] },
+          true,
+        )!,
+      );
+      expect(Math.abs(east! - west!)).toBeLessThan(0.02);
+    },
+  );
+
   it.each([
     [640, true],
     [900, false],
