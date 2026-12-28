@@ -205,8 +205,9 @@ export function describeTrain(
 }
 
 /** What an aircraft is doing, in a few words, with the runway or stand where they are known
- * ("On final RWY 25R", "Taxiing to RWY 18", "Taxiing to stand B23"); `room` characters at most,
- * leaving out the stand, then the runway, where it would not fit. */
+ * ("On final RWY 25R", "Taxiing to RWY 18", "Taxiing to stand B23"); `room` characters at most:
+ * where it would not fit, a shorter word keeps the runway ("Rollout RWY 25C"), and the stand, then
+ * the runway, is left out. */
 export function aircraftStatus(
   pose: {
     state: string;
@@ -227,20 +228,24 @@ export function aircraftStatus(
       case 'flare':
         return [rwy && `Landing ${rwy}`, 'Landing'];
       case 'landing-roll':
-        return [rwy && `Landing roll ${rwy}`, 'Landing roll'];
+        return [rwy && `Landing roll ${rwy}`, rwy && `Rollout ${rwy}`, 'Landing roll'];
       case 'go-around':
-        return [rwy && `Going around ${rwy}`, 'Going around'];
+        return [rwy && `Going around ${rwy}`, rwy && `Go-around ${rwy}`, 'Going around'];
       case 'taxi':
         if (arriving)
           return [pose.stand ? `Taxiing to stand ${pose.stand}` : null, 'Taxiing to stand'];
         if (departing) return [rwy && `Taxiing to ${rwy}`, 'Taxiing out'];
         return ['Taxiing'];
       case 'holding':
-        return [departing && rwy ? `Holding short ${rwy}` : null, 'Holding'];
+        return [
+          departing && rwy ? `Holding short ${rwy}` : null,
+          departing && rwy ? `Holding ${rwy}` : null,
+          'Holding',
+        ];
       case 'line-up':
         return [rwy && `Lining up ${rwy}`, 'Lining up'];
       case 'takeoff-roll':
-        return [rwy && `Take-off roll ${rwy}`, 'Take-off roll'];
+        return [rwy && `Take-off roll ${rwy}`, rwy && `Take-off ${rwy}`, 'Take-off roll'];
       case 'rotation':
         return [rwy && `Taking off ${rwy}`, 'Taking off'];
       case 'parked':

@@ -344,6 +344,13 @@ test('T594 aircraft: a callsign, a registration of its airline, what it does, fr
   expect(aircraftStatus({ state: 'taxi', movement: 'arrival', stand: 'V155' }, 18)).toBe(
     'Taxiing to stand',
   );
+  // A shorter word keeps the runway beside the other airport.
+  expect(
+    describeAircraft(
+      { ...pose, state: 'landing-roll', movement: 'arrival', runwayEnd: '25C' },
+      { icao: 'EDDF' },
+    ).detail,
+  ).toBe(`Rollout RWY 25C · from ${fra[7]!.arrival.airport}`);
   expect(aircraftStatus({ state: 'climb', movement: 'departure' })).toBe('Climbing out');
   expect(aircraftStatus({ state: 'pushback', movement: 'departure' })).toBe('Pushback');
 });
