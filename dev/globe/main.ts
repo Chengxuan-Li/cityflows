@@ -11,6 +11,7 @@ import { View } from './view';
 import { Globe } from './globe';
 import { Flight } from './flight';
 import { Handover } from './handover';
+import { NearMark } from './near-mark';
 import { shiftPoint } from './scene-frame';
 import { explainSection } from './explain';
 import { patchSet, patchText, readPatchFile, type PatchFile } from './patches';
@@ -57,6 +58,10 @@ const settings = {
   block: params.get('block') === 'quarter' ? ('quarter' as const) : ('tile' as const),
 };
 
+const mark = new NearMark(sessionStorage);
+// Left in order: nothing to tell the next load.
+addEventListener('pagehide', () => mark.set(undefined));
+
 const state: PanelState = {
   sheets: { world: structuredClone(worldSheet) },
   mode: 'globe',
@@ -64,6 +69,7 @@ const state: PanelState = {
   cacheText: '',
   patchFiles: [],
   refusedPatches: [],
+  endedAt: mark.left,
 };
 const tiles = new Tiles(state.sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -174,6 +180,7 @@ for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
     element.addEventListener(type, endFlight, { capture: true, passive: true });
 
 view.onFrame = (now) => {
+  mark.set(tiles.nearBuilding());
   flight.follow(now);
   if (handsOver) {
     handover.update(now);

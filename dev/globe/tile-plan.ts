@@ -397,7 +397,7 @@ export class TilePlan<M, W> {
      * that waits only for facts from beside its tile, which may not come, or for its turn while
      * another is being built (queue.ts `startJobs`). */
     this.holding = [];
-    const nearBuilds = [...this.jobs.values()].some(({ key }) => key.startsWith('N '));
+    const nearBuilds = this.nearBuilding() !== undefined;
     let room = this.settings.select === 'rings' ? Infinity : WINDOW;
     // It is drawn over the tile's own view, which a tile out of view has in a later turn.
     const under = new Set(
@@ -729,6 +729,13 @@ export class TilePlan<M, W> {
     // A selection is due: what it will want is not known yet.
     if (this.moved || this.again) complete = Math.max(1, complete);
     return { first, complete, near };
+  }
+
+  /** The tile whose near detail a worker is on, also where the job was cancelled and has not stopped. */
+  nearBuilding() {
+    for (const { key } of this.jobs.values())
+      if (key.startsWith('N ')) return key.slice(2).split('|')[0];
+    return undefined;
   }
 
   /** The near detail of every tile that is to have it by the settings, the nearest first: also of those

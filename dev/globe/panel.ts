@@ -5,6 +5,7 @@ import { detailLayers, type DetailLayer } from './detail';
 import { esc } from './esc';
 import type { Picked } from './explain';
 import type { Globe } from './globe';
+import { endedLine } from './near-mark';
 import type { PatchFile } from './patches';
 import type { StoreCounts } from './stored';
 import { places, regions } from './places';
@@ -34,6 +35,8 @@ export interface PanelState {
   /** The patch files in force, and why others were not taken. */
   patchFiles: readonly PatchFile[];
   refusedPatches: readonly string[];
+  /** The tile the last visit was building near detail for when it ended, not in order (near-mark.ts). */
+  endedAt?: string;
 }
 
 /** What main.ts lends the sections. */
@@ -277,7 +280,7 @@ export const detailSection = (app: PanelApp): Section => ({
       tile.detailState === 'done' && tile.detailStats ? [tile] : [],
     );
     const failed = report.near.filter(({ state }) => state === 'failed');
-    const missing = nearLine(report);
+    const lines = [nearLine(report), endedLine(app.state.endedAt)].filter(Boolean);
     const ms: Record<string, number> = {},
       bytes: Record<string, number> = {},
       triangles: Record<string, number> = {};
@@ -308,7 +311,7 @@ export const detailSection = (app: PanelApp): Section => ({
       <tr><td>All of it, a tile</td><td>${fmt(total / n)}</td><td></td></tr>
       <tr><td>Slowest tile, asked to drawn</td><td>${fmt(slowest || undefined)}</td><td></td></tr>
     </table>
-    ${missing && `<p><b>${esc(missing)}</b></p>`}`;
+    ${lines.map((line) => `<p><b>${esc(line)}</b></p>`).join('')}`;
   },
   on(event) {
     if (event.type !== 'change') return;

@@ -461,6 +461,9 @@ export class Tiles {
     return worker;
   }
 
+  /** The tile whose near detail a worker is on, if one is. */
+  nearBuilding = () => this.plan.nearBuilding();
+
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
     const sources =
