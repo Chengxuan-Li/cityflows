@@ -54,6 +54,19 @@ tiled core", "The cuts" 1 and 3 to 6, "Formats and versions", "The release"). So
 
 ## Checked outside the repository
 
-`E:\cl_github\cityflows-scratch\a2\r2\702`: the golden inputs encoded by a2's encoders, and one
-real file of each kind from the live release (`a2\online\tiles\a2-lite`, read only) decoded by
-this copy and by a2's, compared. Results: (filled in when run).
+Scripts and their output in `E:/cl_github/cityflows-scratch/a2/r2/702` (no A2 data in git):
+
+- `golden-compare.mjs`: the 17 golden cases encoded by this copy and by `claude/a2-round2` at
+  `2fcfa04f` (its `coarse-ground.ts` for `shrinkGround`): all 17 byte-identical, the hashes those
+  the test pins.
+- `live-decode.mjs`: the live release (`a2/online/tiles/a2-lite`, release `84476f91d5113708`,
+  read only): every hosted archive of the packs round the A2 origin (`11/1073/693`) and FRA
+  (`11/1072/694`), and the join's coarse levels, far tiles with their roofs, tree clumps and place
+  names. 347 checks, all the same: each archive's header, metadata and tiles read by both readers;
+  each tile decoded by both (container, near and far 3D tiles, every layer, coarse tiles, terrain
+  heights sampled at 200 points, the opening bundles, 3,924 place names and their candidates); 65
+  tiles of 31 kinds (near 3D, far 3D with and without roofs, every layer) encoded again by this copy
+  from what it decoded, giving the stored bytes; and the release read through each copy's source
+  (Frankfurt's traffic, trains and airport registered on this one): its frame, nine tiles and side
+  files, the traffic manifest, credits, coarse levels and tiles, place names and the 479 near
+  entries of the 3D manifest both had opened.
