@@ -15,8 +15,11 @@ import { builderVersion, optionsOf } from './tiles-pool';
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-units.ts \
 //     --projects <dir of units> --out <dir> [--root <dir>] [--place a2] [--parallel 6]
 //     [--worker-gb 30] [--workers <per unit>] [--osm-date 2026-12-15] [--only z11-1077-692,...]
+//     [--layers <list>] [--heap-gb <GB>]
 // --worker-gb: the memory a unit's process (or each of its workers) is counted at; --workers: a
 // pool for each unit's steps (its parent opens the unit too while the unit's facts are not cached).
+// --layers: the layers' step builds these (bench/tiles-build-layers.ts --layers), as the default
+// set and the optional `vegetation-lite`, so that each unit is packed once with all of them.
 
 const node = process.execPath;
 
@@ -72,7 +75,9 @@ async function main() {
     .sort((a, b) => b.size - a.size);
   mkdirSync(root, { recursive: true });
   const perUnit = Number(option('workers') ?? 0);
-  const heap = `--max-old-space-size=${Math.round(workerGB * 1024 * 1.2)}`;
+  // --heap-gb: the processes' heap limit (a cap, not what they are counted at), 1.2 x --worker-gb
+  // unless given: a unit's parent opens the whole unit, more than a worker's share on the largest.
+  const heap = `--max-old-space-size=${Math.round(Number(option('heap-gb') ?? workerGB * 1.2) * 1024)}`;
   const common = (unit: (typeof units)[number]) => [
     '--project',
     unit.dir,
@@ -108,7 +113,14 @@ async function main() {
         await new Promise((r) => setTimeout(r, 10_000));
       try {
         await run([...script('tiles-build-3d.ts'), ...common(unit)], `${unit.name} 3d`);
-        await run([...script('tiles-build-layers.ts'), ...common(unit)], `${unit.name} layers`);
+        await run(
+          [
+            ...script('tiles-build-layers.ts'),
+            ...common(unit),
+            ...(option('layers') ? ['--layers', option('layers')!] : []),
+          ],
+          `${unit.name} layers`,
+        );
         // One pack at a time: each adds its shard to the root's packs/latest.json.
         const pack = () =>
           run(
