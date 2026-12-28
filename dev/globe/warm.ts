@@ -39,6 +39,7 @@ import {
 import { hashText } from '../../src/geo/seed';
 import { blendBands, buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { crownTwins, leafy } from '../../src/render3d/crowns';
+import { styleBits } from '../../src/render3d/facade-style';
 import { grassUniforms } from '../../src/render3d/grass';
 import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { thinPaint } from '../../src/render3d/markings';
@@ -229,8 +230,9 @@ const short = (text: string) => (text.length > 40 ? hashText(text).toString(36) 
  * draws the object as; without one the material draws as it is.
  *
  * Not in it, since the globe has one case of each: which UV set a map reads (`Texture.channel`; all
- * read the first), and `userData.coverBands` (the ground of the near detail has it and no other
- * material of that kind does; it changes blending, which is the mesh's state, not its program).
+ * read the first), and `userData.coverBands`. That one does change the program: the style pass gives
+ * such a material its own blending, and three then compiles it as not opaque. Only the ground of the
+ * near detail has it, whose own shader sets its key apart already.
  * Meshes with morph targets are not supported: nothing here tells them from those without.
  */
 export function programKey(object: Object3D, material: Material, element?: Element): string {
@@ -471,11 +473,23 @@ bool cfGlazed() {
   return vWindowInfo.z > 0.0
     && (floor(vFacade.x + 0.01) == 2.0 || mod(floor(vStyle.y / 2.0), 8.0) == 7.0);
 }
+// How high up the wall it is drawn as: above the street's shade. A retail box and a new hall have a
+// band of colour along the top (\`modelBigBox\`, \`modelIndustrialWall\`): theirs is their cladding's
+// height, under the band and over the box's entrance.
+float cfWallHeight() {
+  bool box = mod(floor(vStyle.y / ${styleBits.bigBox.toFixed(1)}), 2.0) > 0.5;
+  bool hall = mod(floor(vStyle.y / ${styleBits.industrial.toFixed(1)}), 2.0) > 0.5
+    && mod(floor(vStyle.y / ${styleBits.age.toFixed(1)}), 4.0) == 3.0;
+  if (vFacade.y <= 0.0 || !(box || hall)) return 9.1;
+  return min(4.5, vFacade.y - clamp(0.2 * vFacade.y, 1.0, 1.8) - 0.35);
+}
 #define vFacade (cfGlazed() ? vec4(0.0, vFacade.yzw) : vFacade)
 #define vStyle (cfGlazed() ? vec2(${paneRgb565.toFixed(1)}, 4.0) : vStyle)
+// No windows; a point off the joints of the wall patterns.
+#define vWindowInfo vec3(0.63, cfWallHeight(), 0.0)
+#else
+#define vWindowInfo vec3(0.0)
 #endif
-// No windows; a point off the joints of every wall pattern, above the street's shade.
-#define vWindowInfo vec3(0.63, 9.1, 0.0)
 `;
 
 /** The walls without their window grid: the same shader and colours with the windows' varying held
@@ -592,13 +606,37 @@ export interface Stage {
   density?(): { texture: Texture; rect: [number, number, number, number] } | undefined;
 }
 
+/** Changes to objects that last while anyone wants them: two groups may wait on one object. */
+class Changes {
+  private readonly made = new Map<Object3D, { owners: number; undo(): void }>();
+
+  has(object: Object3D) {
+    return this.made.has(object);
+  }
+
+  /** `make` changes the object, the first time, and returns what undoes it. */
+  begin(object: Object3D, make: () => () => void) {
+    const change = this.made.get(object);
+    if (change) change.owners++;
+    else this.made.set(object, { owners: 1, undo: make() });
+  }
+
+  end(object: Object3D) {
+    const change = this.made.get(object);
+    if (!change || --change.owners) return;
+    this.made.delete(object);
+    change.undo();
+  }
+}
+
 /** The programs of one page. Make one after the view, and hand it to the tiles. */
 export class Warm {
   private readonly registry = new Registry();
   /** What the objects that a stand-in draws are otherwise drawn with, and as. */
   private readonly replaced = new Map<Object3D, { material: AnyMaterial; element?: Element }>();
-  /** The casters that cast nothing for now, and for how many reasons. */
-  private readonly held = new Map<Object3D, number>();
+  /** The objects not drawn with their own surface for now, and the casters that cast nothing. */
+  private readonly swapped = new Changes();
+  private readonly held = new Changes();
   /** Shadow materials for the casters without their own, by what their program depends on. */
   private readonly depths = new Map<string, Material>();
 
@@ -691,7 +729,7 @@ export class Warm {
         compile: () => this.compile(sampleOf(object, keeperOf(depth))),
         standIn: () => this.hold(object),
         own: () => {
-          this.release(object);
+          this.held.end(object);
           this.changed();
         },
       });
@@ -700,18 +738,11 @@ export class Warm {
 
   /** Keeps a caster from casting until each `hold` has its `release`. */
   private hold(object: Object3D) {
-    const reasons = this.held.get(object) ?? 0;
-    if (!reasons && !object.castShadow) return;
-    this.held.set(object, reasons + 1);
-    object.castShadow = false;
-  }
-
-  private release(object: Object3D) {
-    const reasons = this.held.get(object);
-    if (!reasons) return;
-    if (reasons > 1) return void this.held.set(object, reasons - 1);
-    this.held.delete(object);
-    object.castShadow = true;
+    if (!object.castShadow && !this.held.has(object)) return;
+    this.held.begin(object, () => {
+      object.castShadow = false;
+      return () => (object.castShadow = true);
+    });
   }
 
   private surface(object: Drawn, material: AnyMaterial, element?: Element) {
@@ -719,11 +750,15 @@ export class Warm {
     const own = material as Material as ShaderMaterial;
     const instances = object.geometry as { isInstancedBufferGeometry?: true };
     if (own.isShaderMaterial || instances.isInstancedBufferGeometry) {
-      const { mask } = object.layers;
       return {
-        standIn: () => object.layers.disableAll(),
+        standIn: () =>
+          this.swapped.begin(object, () => {
+            const { mask } = object.layers;
+            object.layers.disableAll();
+            return () => (object.layers.mask = mask);
+          }),
         own: () => {
-          object.layers.mask = mask;
+          this.swapped.end(object);
           this.changed();
         },
       };
@@ -732,15 +767,20 @@ export class Warm {
       // No shadow meanwhile: three draws it from the side and the map of the material in place, and a
       // stand-in's would be another program than the one compiled.
       standIn: () => {
-        this.replaced.set(object, { material, element });
-        object.material = standInOf(material, object, element, this.stage.density);
+        this.swapped.begin(object, () => {
+          this.replaced.set(object, { material, element });
+          object.material = standInOf(material, object, element, this.stage.density);
+          return () => {
+            this.replaced.delete(object);
+            object.material.dispose();
+            object.material = material;
+          };
+        });
         this.hold(object);
       },
       own: () => {
-        if (!this.replaced.delete(object)) return;
-        object.material.dispose();
-        object.material = material;
-        this.release(object);
+        this.swapped.end(object);
+        this.held.end(object);
         this.changed();
       },
     };
