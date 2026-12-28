@@ -134,7 +134,7 @@ class Compiler {
 }
 
 /** `east`: how far the camera's target is moved, metres; `back`: how far the camera is west of it. */
-const seen = (lon: number, lat: number, east = 0, back = 0, heightM = 500) => {
+const seen = (lon: number, lat: number, east = 0, back = 0, heightM = 50) => {
   const [x, uy] = lonLatToUnit(lon, lat);
   const ux = x + east / HERE.mPerUnit;
   return {
@@ -494,8 +494,13 @@ describe('the trees of the near detail', () => {
     tiles.root.traverseVisible((o) => {
       const mesh = o as InstancedMesh;
       const [kind] = mesh.name.split('-');
-      if (!mesh.isInstancedMesh || !['tree', 'crowns', 'low', 'clumps'].includes(kind!)) return;
-      const step = kind === 'low' ? 'low-crown' : kind === 'clumps' ? 'clump' : 'model-crown';
+      if (!mesh.isInstancedMesh || !['tree', 'crowns', 'low', 'plants', 'clumps'].includes(kind!))
+        return;
+      const step = ['low', 'plants'].includes(kind!)
+        ? 'low-crown'
+        : kind === 'clumps'
+          ? 'clump'
+          : 'model-crown';
       for (let i = 0; i < mesh.count; i++)
         found.push({
           step,
@@ -510,7 +515,7 @@ describe('the trees of the near detail', () => {
     return counts;
   };
   const standInsOf = (tiles: Tiles) =>
-    [...tiles.parts.keys()].filter(({ name }) => /^(tree|crowns|low|clumps)-/.test(name));
+    [...tiles.parts.keys()].filter(({ name }) => /^(tree|crowns|low|plants|clumps)-/.test(name));
   const gone = (objects: readonly Object3D[]) => {
     const went = new Set<Object3D>();
     for (const object of objects)
@@ -550,7 +555,7 @@ describe('the trees of the near detail', () => {
     expect(steps(tiles)).toEqual({ 'low-crown': 25 });
   });
 
-  it('count those near the camera as near, however far it looks', async () => {
+  it('go by the camera, not by what it looks at', async () => {
     const { tiles } = open(new Compiler());
     tiles.enter(...FREIBURG);
     tiles.see(seen(...FREIBURG, 0, 1800, 120));
@@ -559,6 +564,11 @@ describe('the trees of the near detail', () => {
     sendPart('trees', planted(stand(-1700)), 'tree');
     await frames(tiles, 4);
     expect(steps(tiles)).toEqual({ 'model-crown': 25 });
+    // And those at its target, 1.8 km off, as far.
+    sendPart('trees', planted(stand(0)), 'tree');
+    await frames(tiles, 4);
+    expect(steps(tiles)['model-crown']).toBeUndefined();
+    expect(steps(tiles)['clump']).toBeGreaterThan(0);
   });
 
   it('change as the camera moves, once the programs are ready, and the old ones go', async () => {

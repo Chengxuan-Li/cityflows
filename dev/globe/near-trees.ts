@@ -3,22 +3,23 @@
 // on the main thread, and again as the camera moves.
 import { Group, InstancedMesh, type Object3D } from 'three';
 import type { Element } from '../../src/render3d/style-looks';
-import { CLUMP_M, standInTrees, type Eye, type TreePlace, type TreeStandIns } from './clumps';
+import {
+  CLUMP_BELT,
+  CLUMP_REACH_M,
+  standInTrees,
+  type Eye,
+  type TreePlace,
+  type TreeStandIns,
+} from './clumps';
 import { TREE_MARGIN_M, treeBands } from './levels';
 import { NEAR_WAIT_MS, type Programs } from './programs';
 import { releaseAfterUpload } from './unpack';
 
-/** Where the camera and its target are, in units. */
-export interface Seen {
-  target: { ux: number; uy: number };
-  camera: Eye;
-}
-
 const isTree = (object: Object3D): object is InstancedMesh =>
   (object as InstancedMesh).isInstancedMesh && /^(tree|crowns)-/.test(object.name);
 
-/** Past this from the camera and its target all trees are clumps, whatever they were. */
-const ALL_CLUMPS_M = treeBands.clump.from + TREE_MARGIN_M + 2 * CLUMP_M;
+/** Past this from the camera all stands are clumps, whatever they were. */
+const ALL_CLUMPS_M = treeBands.clump.from * (1 + CLUMP_BELT) + TREE_MARGIN_M + CLUMP_REACH_M;
 
 export class NearTrees {
   /** What is drawn. */
@@ -36,20 +37,20 @@ export class NearTrees {
   static from(
     objects: Object3D,
     place: TreePlace,
-    seen: Seen,
+    eye: Eye,
     parts: Map<Object3D, Element>,
     programs?: Programs,
   ): NearTrees | undefined {
     const trees: InstancedMesh[] = [];
     objects.traverse((object) => void (isTree(object) && trees.push(object)));
-    return trees.length ? new NearTrees(trees, place, seen, parts, programs) : undefined;
+    return trees.length ? new NearTrees(trees, place, eye, parts, programs) : undefined;
   }
 
   private constructor(
     trees: readonly InstancedMesh[],
     private readonly place: TreePlace,
     /** Where the camera was when what is drawn, or is to be, was chosen. */
-    private seen: Seen,
+    private eye: Eye,
     /** What each object is drawn as (tiles.ts). */
     private readonly parts: Map<Object3D, Element>,
     private readonly programs?: Programs,
@@ -72,31 +73,28 @@ export class NearTrees {
       uy: frame.cy + ((minY + maxY) / 2 + offset.y) / frame.mPerUnit,
       reachM: Math.hypot(maxX - minX, maxY - minY) / 2,
     };
-    this.held = this.make(seen);
+    this.held = this.make(eye);
     this.group.add(this.held.group);
   }
 
-  /** How many trees, low crowns and clumps are drawn. */
+  /** What is drawn: model crowns, low crowns and clumps, and how many trees the clumps stand for. */
   get counts() {
-    return this.held.counts;
+    return { ...this.held.counts, gathered: this.held.gathered };
   }
 
-  /** Metres the camera or its target moved since the trees were chosen, if that may change them. */
-  due({ target, camera }: Seen): number {
+  /** Metres the camera moved since the trees were chosen, if that may change them. */
+  due(eye: Eye): number {
     const { frame } = this.place;
     const apart = (a: { ux: number; uy: number }, b: { ux: number; uy: number }) =>
       Math.hypot(a.ux - b.ux, a.uy - b.uy) * frame.mPerUnit;
-    const was = this.seen;
-    const moved = Math.max(
-      apart(target, was.target),
-      Math.hypot(apart(camera, was.camera), camera.heightM - was.camera.heightM),
-    );
+    const was = this.eye;
+    const moved = Math.hypot(apart(eye, was), eye.heightM - was.heightM);
     if (moved < TREE_MARGIN_M) return 0;
-    const far = (seen: Seen) =>
-      Math.min(apart(this.middle, seen.target), apart(this.middle, seen.camera)) -
-        this.middle.reachM >
-      ALL_CLUMPS_M;
-    return far(was) && far({ target, camera }) ? 0 : moved;
+    const far = (from: Eye) => {
+      const across = Math.max(0, apart(this.middle, from) - this.middle.reachM);
+      return Math.hypot(across, from.heightM) > ALL_CLUMPS_M;
+    };
+    return far(was) && far(eye) ? 0 : moved;
   }
 
   /** New ones are on their way into the scene. */
@@ -106,10 +104,10 @@ export class NearTrees {
 
   /** Chooses again. What is drawn stays until the programs of what takes its place are ready;
    * `changed` is called then. */
-  follow(seen: Seen, changed: () => void) {
-    this.seen = seen;
+  follow(eye: Eye, changed: () => void) {
+    this.eye = eye;
     if (this.next) this.letGo(this.next);
-    const next = (this.next = this.make(seen, this.held));
+    const next = (this.next = this.make(eye, this.held));
     const swap = () => {
       if (this.next !== next) return;
       this.next = undefined;
@@ -132,14 +130,8 @@ export class NearTrees {
     this.letGo(this.held);
   }
 
-  private make({ target, camera }: Seen, before?: TreeStandIns) {
-    const made = standInTrees(
-      this.source,
-      this.place,
-      [target.ux, target.uy],
-      before?.choice,
-      camera,
-    );
+  private make(eye: Eye, before?: TreeStandIns) {
+    const made = standInTrees(this.source, this.place, eye, before?.choice);
     for (const mesh of made.group.children as InstancedMesh[]) {
       this.parts.set(mesh, 'tree');
       // Each has instances of its own, which nothing reads again.

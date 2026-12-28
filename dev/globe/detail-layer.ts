@@ -16,7 +16,8 @@ import {
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
-import { NearTrees, type Seen } from './near-trees';
+import { NearTrees } from './near-trees';
+import { extentOf, type Eye } from './clumps';
 import type { TileFrame } from './overture';
 import type { Programs } from './programs';
 import type { Layer } from './tile-layer';
@@ -110,8 +111,8 @@ export class DetailLayers {
   ) {}
 
   /** A part from a worker as objects. Nothing of it shows yet: it is to `join`, or be let go of
-   * (`discard`). `frame`: the tile's; `seen`: where the camera is, for the trees. */
-  make(layer: Layer, message: PartMessage, frame: TileFrame, seen: Seen): NearPart {
+   * (`discard`). `frame`: the tile's; `eye`: where the camera is, for the trees. */
+  make(layer: Layer, message: PartMessage, frame: TileFrame, eye: Eye): NearPart {
     const start = performance.now();
     const { id, name, block, blocks, place, bytes, density, atMs } = message;
     const unpacked = unpack(message.layer);
@@ -130,8 +131,9 @@ export class DetailLayers {
       {
         frame: { ...frame, mPerUnit: mPerUnit / place.scale },
         offset: { x: place.x / place.scale, y: place.y / place.scale },
+        own: extentOf(frame, block, blocks),
       },
-      seen,
+      eye,
       this.parts,
       this.programs(),
     );
@@ -216,27 +218,28 @@ export class DetailLayers {
 
   /** Has the trees follow the camera: called once a frame. One part's are chosen again in a frame,
    * those first for which the camera moved most. */
-  followTrees(layers: readonly Layer[], seen: Seen, now: number, changed: () => void) {
+  followTrees(layers: readonly Layer[], eye: Eye, now: number, changed: () => void) {
     if (now < this.treesFrom) return;
     let most = 0,
       next: NearTrees | undefined;
     for (const trees of this.treesOf(layers)) {
-      const moved = trees.due(seen);
+      const moved = trees.due(eye);
       if (moved > most) [most, next] = [moved, trees];
     }
     if (!next) return;
     const start = performance.now();
-    next.follow(seen, changed);
+    next.follow(eye, changed);
     this.treesFrom = now + TREES_REST * (performance.now() - start);
   }
 
-  /** How many trees are drawn as what, and the parts of which they are to change (`due`). */
-  treesDrawn(layers: readonly Layer[], seen: Seen) {
-    const sum = { 'model-crown': 0, 'low-crown': 0, clump: 0, due: 0 };
+  /** How many trees are drawn as model crowns and low crowns, the clumps and the trees `gathered` in
+   * them, and the parts of which the trees are to change (`due`). */
+  treesDrawn(layers: readonly Layer[], eye: Eye) {
+    const sum = { 'model-crown': 0, 'low-crown': 0, clump: 0, gathered: 0, due: 0 };
     for (const trees of this.treesOf(layers)) {
-      for (const step of ['model-crown', 'low-crown', 'clump'] as const)
+      for (const step of ['model-crown', 'low-crown', 'clump', 'gathered'] as const)
         sum[step] += trees.counts[step];
-      if (trees.changing || trees.due(seen)) sum.due++;
+      if (trees.changing || trees.due(eye)) sum.due++;
     }
     return sum;
   }

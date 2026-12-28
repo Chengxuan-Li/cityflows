@@ -35,16 +35,16 @@ const step = <Name extends string>(
   metres?: Band,
 ): Step<Name> => ({ step: name, levels: { from, to }, ...(metres && { metres }) });
 
-/** The trees of the near detail by distance (clumps.ts): a tile is 1.6 km wide in Germany, so its
- * far part is too far off for what its near part needs. */
+/** The trees of the near detail by their distance from the camera (clumps.ts): a tile is 1.6 km wide in
+ * Germany, so its far part is too far off for what its near part needs. */
 export const treeBands = {
   'model-crown': { from: 0, to: 300 },
   'low-crown': { from: 300, to: 900 },
   clump: { from: 900, to: Infinity },
 } satisfies Record<string, Band>;
 
-/** A tree or a clump stays what it is until the camera's target is this far past the edge of its
- * band, metres, so that a target that moves to and fro does not make it flicker. */
+/** A tree or a clump stays what it is until the camera is this far past the edge of its band,
+ * metres, so that a camera that moves to and fro does not make it flicker. */
 export const TREE_MARGIN_M = 50;
 
 /** The chains. Two steps may share a level: a box stands on the tint, which also carries the

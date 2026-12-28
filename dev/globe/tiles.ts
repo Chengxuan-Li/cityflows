@@ -15,7 +15,7 @@ import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import type { Seen } from './near-trees';
+import type { Eye } from './clumps';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PatchSet } from './patches';
 import { NEAR_WAIT_MS, type Programs } from './programs';
@@ -195,8 +195,8 @@ export class Tiles {
   readonly fetcher: Fetcher;
   private readonly scene = new SceneFrame();
   private target = { ux: 0, uy: 0 };
-  /** Where the camera and its target are, for the trees of the near detail. */
-  private seen: Seen = { target: this.target, camera: { ux: 0, uy: 0, heightM: 0 } };
+  /** Where the camera is, for the trees of the near detail. */
+  private eye: Eye = { ux: 0, uy: 0, heightM: 0 };
   /** False until a place is chosen: nothing is asked for before. */
   entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
@@ -317,7 +317,7 @@ export class Tiles {
   see(view: PlanView) {
     if (!this.entered) return;
     this.target = view.target;
-    this.seen = { target: view.target, camera: view.camera };
+    this.eye = view.camera;
     this.plan.see(view);
   }
 
@@ -329,7 +329,7 @@ export class Tiles {
     if (this.joined) this.onChange();
     this.paintNext();
     if (this.details.refresh(() => this.inScene())) this.onDensity();
-    this.details.followTrees(this.inScene(), this.seen, now, () => this.onChange());
+    this.details.followTrees(this.inScene(), this.eye, now, () => this.onChange());
   }
 
   private inScene() {
@@ -658,7 +658,7 @@ export class Tiles {
     if (!layer || lost) return;
     const { rules } = slot;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
-    const part = this.details.make(layer, message, this.frameOf(slot), this.seen);
+    const part = this.details.make(layer, message, this.frameOf(slot), this.eye);
     this.stage(
       slot,
       {
@@ -1030,6 +1030,7 @@ export class Tiles {
             made?.detail &&
             [...made.detail.parts.values()].reduce((sum, { unpackMs }) => sum + unpackMs, 0),
           detailDoneMs: made?.detail?.doneMs,
+          detailTrees: made?.detail && this.details.treesDrawn([made], this.eye),
           detailError: near && this.plan.failureOf(near),
         },
       ];
@@ -1060,7 +1061,7 @@ export class Tiles {
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
       /** The near detail's trees by what stands for them. */
-      trees: this.details.treesDrawn(this.inScene(), this.seen),
+      trees: this.details.treesDrawn(this.inScene(), this.eye),
       /** The shader programs that were compiled for the look that is drawn (warm.ts `report`). */
       programs: this.programs?.report(),
       /** What each level holds, and how much coarser than its rule the load makes the view. */

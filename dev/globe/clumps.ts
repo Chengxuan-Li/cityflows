@@ -1,5 +1,5 @@
 // Prototype (not for main): what stands for the near detail's trees away from the camera. The model
-// crown (some 860 triangles) is drawn within a distance of the camera's target only; beyond it a
+// crown (some 860 triangles) is drawn within a distance of the camera only; beyond it a
 // tree is a low crown of the same outline, and beyond that a wood is clumps, one for the trees
 // round each point of a jittered lattice (`treeBands`, levels.ts). The clumps are learnt from
 // Frankfurt's far tier, src/tiled/layers/clumps/build.ts on origin/claude/a2-round2.
@@ -19,13 +19,20 @@ import {
 import { latticeUnit } from '../../src/geo/seed';
 import type { Vec2 } from '../../src/geo/vec2';
 import { TREE_MARGIN_M, treeBands } from './levels';
-import { WORLD, tileFrame, type TileFrame, type Unit } from './overture';
+import { WORLD, tileFrame, type TileFrame } from './overture';
 
 /** The lattice's step, metres. */
 export const CLUMP_M = 28;
-/** Plants lower than this (vines, heath, low scrub) are left out where woods are clumps: they are a
- * pixel or two there, and the ground's own colour shows them. */
+/** Plants lower than this (vines, heath, low scrub) are low crowns in the clumps' band too: they stand
+ * in rows on bare ground, which nothing else would colour. Past the model crowns' band they cast no
+ * shadow: it would be a pixel or two, and a hillside of vines is some 50,000 plants. */
 const LEAST_HEIGHT_M = 2.5;
+/** A lattice point's trees become a clump this share nearer or farther than the band's edge, by a hash
+ * of the point, so that the edge is a loose belt and no line. */
+export const CLUMP_BELT = 0.15;
+/** A tree is within this of its lattice point, metres, also where the nearest is its neighbour
+ * unit's. */
+export const CLUMP_REACH_M = 2.5 * CLUMP_M;
 /** A stand has this many trees at least, and its crowns cover this share of the clump that would
  * take their place. Trees that stand apart (a park's, a garden's) stay single low crowns. */
 const STAND_TREES = 3,
@@ -50,18 +57,38 @@ export interface LatticePoint {
   key: string;
   ux: number;
   uy: number;
+  /** 0 to 1, a hash of its place. */
+  chance: number;
 }
 
-/** The point of the clumps' lattice nearest to a point of the world. It depends on nothing else, so
- * two tiles agree along their edge. */
-export function latticePoint(ux: number, uy: number): LatticePoint {
+/** The ground of a unit of near detail (a tile, or a quarter of it), units. */
+export interface Extent {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+/** That of a tile, or of one of its four quarters (`quarterAt`, quarters.ts). */
+export function extentOf({ tile }: TileFrame, block = 0, blocks = 1): Extent {
+  const span = WORLD / 2 ** tile.z / (blocks === 1 ? 1 : 2);
+  const minX = tile.x * (WORLD / 2 ** tile.z) + (block & 1) * span,
+    minY = tile.y * (WORLD / 2 ** tile.z) + (block >> 1) * span;
+  return { minX, minY, maxX: minX + span, maxY: minY + span };
+}
+const holds = ({ minX, minY, maxX, maxY }: Extent, x: number, y: number) =>
+  x >= minX && x < maxX && y >= minY && y < maxY;
+
+/** The point of the clumps' lattice nearest to a point of the world, of those on `own` ground. So each
+ * point gathers trees for one unit alone, and there are as many clumps along the edge of two units as
+ * inside them. */
+export function latticePoint(ux: number, uy: number, own?: Extent): LatticePoint {
   const belt = Math.floor(uy / BELT);
   const step = stepOf(belt),
     top = belt * BELT,
     rows = Math.ceil(BELT / step);
   const column = Math.floor(ux / step),
     row = Math.floor((uy - top) / step);
-  let best: LatticePoint | undefined,
+  let best: { x: number; y: number; c: number; line: number } | undefined,
     nearest = Infinity;
   for (let r = Math.max(0, row - 1); r <= Math.min(rows - 1, row + 1); r++)
     for (let c = column - 1; c <= column + 1; c++) {
@@ -69,13 +96,15 @@ export function latticePoint(ux: number, uy: number): LatticePoint {
       const line = belt * BELT + r;
       const x = (c + 0.15 + 0.7 * latticeUnit(c, line, 1)) * step,
         y = top + (r + 0.15 + 0.7 * latticeUnit(c, line, 2)) * step;
-      const apart = (x - ux) ** 2 + (y - uy) ** 2;
+      // One of the neighbour's only where there is none of its own.
+      const apart = (x - ux) ** 2 + (y - uy) ** 2 + (own && !holds(own, x, y) ? WORLD : 0);
       if (apart < nearest) {
         nearest = apart;
-        best = { key: `${c}/${line}`, ux: x, uy: y };
+        best = { x, y, c, line };
       }
     }
-  return best!;
+  const { x, y, c, line } = best!;
+  return { key: `${c}/${line}`, ux: x, uy: y, chance: latticeUnit(c, line, 3) };
 }
 
 /** A shape turned round the y axis: rings of `sides` points from the bottom up, each turned half a
@@ -282,13 +311,17 @@ const clumpShape = () =>
 export interface TreePlace {
   frame: TileFrame;
   offset: Vec2;
+  /** The ground of the unit the trees are of; without it they gather to any point of the lattice. */
+  own?: Extent;
 }
 
 export interface TreeStandIns {
   /** What to draw in place of the trees given. */
   group: Group;
-  /** Instances of each step. */
+  /** Trees drawn as model crowns and as low crowns, and the clumps. */
   counts: Record<keyof typeof treeBands, number>;
+  /** The trees that the clumps stand for: with the two kinds of crowns, all there are. */
+  gathered: number;
   /** What was chosen, for the next call on the same trees. */
   choice: TreeChoice;
   /** Frees what was made for `group`: its meshes and low crowns. The model crowns' geometry and all
@@ -373,22 +406,20 @@ export interface Eye {
   heightM: number;
 }
 
-/** The trees under `vegetation` by their distance from the camera's target (`target`, units), or from
- * the camera itself (`eye`) where that is less: a long flat view passes over trees that are close to
- * the camera and far from what it looks at. Near they are as they are, then low crowns, then clumps. `vegetation` is the group of `buildVegetation`
- * once `crownTwins` chose what shows, and stays as it is; the crowns are found by their names there,
- * and what else is in the group is left out. With the choice of the call `before` on the same trees,
- * what is within `TREE_MARGIN_M` of the edge of its band stays as it was.
+/** The trees under `vegetation` by their distance from the camera (`eye`), which is to say by their size
+ * on the screen: near it as they are, then low crowns, then clumps. `vegetation` is the group of
+ * `buildVegetation` once `crownTwins` chose what shows, and stays as it is; the crowns are found by their
+ * names there, and what else is in the group is left out. With the choice of the call `before` on the
+ * same trees, what is within `TREE_MARGIN_M` of the edge of its band stays as it was.
  *
- * A clump has its trees' mean colour, but one tree's green under the style pass: `leafy` takes half
- * of the green's range from a hash of where the instance stands, so clumps differ in tint from one to
- * the next where a wood seen from there is even. Their mean green would take a shader of their own. */
+ * A clump has its trees' mean colour, but one tree's green under the style pass:
+ * `leafy` takes half of the green's range from a hash of where the instance stands. Their mean green
+ * would take a shader of their own. */
 export function standInTrees(
   vegetation: Object3D,
-  { frame, offset }: TreePlace,
-  target: Unit,
+  { frame, offset, own }: TreePlace,
+  eye: Eye,
   before?: TreeChoice,
-  eye?: Eye,
 ): TreeStandIns {
   const sources: InstancedMesh[] = [];
   vegetation.traverseVisible((object) => {
@@ -400,19 +431,15 @@ export function standInTrees(
   // to the GPU (unpack.ts).
   const lowShapes = sources.map((mesh) => lowCrown(mesh.geometry));
   const near = sources.map(() => new Instances()),
-    low = sources.map(() => new Instances());
+    low = sources.map(() => new Instances()),
+    plants = sources.map(() => new Instances());
   const copy = (to: Instances[], source: number, i: number) => {
     const { instanceMatrix, instanceColor } = sources[source]!;
     for (let k = 0; k < 16; k++) to[source]!.matrices.push(instanceMatrix.array[i * 16 + k]!);
     for (let k = 0; k < 3; k++) to[source]!.colours.push(instanceColor?.array[i * 3 + k] ?? 1);
   };
   const metresFrom = (ux: number, uy: number) =>
-    Math.min(
-      Math.hypot(ux - target[0], uy - target[1]) * frame.mPerUnit,
-      eye
-        ? Math.hypot((ux - eye.ux) * frame.mPerUnit, (uy - eye.uy) * frame.mPerUnit, eye.heightM)
-        : Infinity,
-    );
+    Math.hypot((ux - eye.ux) * frame.mPerUnit, (uy - eye.uy) * frame.mPerUnit, eye.heightM);
   const total = sources.reduce((sum, mesh) => sum + mesh.count, 0);
   const was = before?.near.length === total ? before : undefined;
   const choice = { near: new Uint8Array(total), clumps: new Set<string>() };
@@ -420,6 +447,8 @@ export function standInTrees(
   const edge = (metres: number, inside: boolean | undefined) =>
     inside === undefined ? metres : metres + (inside ? TREE_MARGIN_M : -TREE_MARGIN_M);
   const stands = new Map<string, Stand>();
+  /** Nearer than this no tree can be of a clump. */
+  const leastClump = treeBands.clump.from * (1 - CLUMP_BELT) - TREE_MARGIN_M - CLUMP_REACH_M;
 
   let tree = -1;
   sources.forEach((mesh, source) => {
@@ -438,21 +467,26 @@ export function standInTrees(
         copy(near, source, i);
         continue;
       }
+      if (m[o + 5]! < LEAST_HEIGHT_M) {
+        copy(plants, source, i);
+        continue;
+      }
       // By the lattice's point, not the tree: a stand is a clump as a whole or not at all, so a
-      // clump keeps its shape as the target moves. A tree is within 40 m of its point.
-      const least = treeBands.clump.from - TREE_MARGIN_M - 2 * CLUMP_M;
-      const point = metres > least && latticePoint(ux, uy);
+      // clump keeps its shape as the camera moves.
+      const point = metres > leastClump && latticePoint(ux, uy, own);
       if (
         !point ||
         metresFrom(point.ux, point.uy) <
-          edge(treeBands.clump.from, was && !was.clumps.has(point.key))
+          edge(
+            treeBands.clump.from * (1 + CLUMP_BELT * (2 * point.chance - 1)),
+            was && !was.clumps.has(point.key),
+          )
       ) {
         copy(low, source, i);
         continue;
       }
       choice.clumps.add(point.key);
       const height = m[o + 5]!;
-      if (height < LEAST_HEIGHT_M) continue;
       let stand = stands.get(point.key);
       if (!stand) {
         stand = {
@@ -498,6 +532,8 @@ export function standInTrees(
 
   // A clump is drawn as the trees that make up most of it: broadleaves, or conifers.
   const clumps = { broad: new Instances(), needle: new Instances() };
+  let clumpCount = 0,
+    gathered = 0;
   for (const stand of stands.values()) {
     const w = stand.weight;
     const x = stand.x / w,
@@ -523,6 +559,8 @@ export function standInTrees(
     const height = stand.height / w;
     const tall = height + 0.25 * (stand.tallest - height);
     const into = stand.needle > w / 2 ? clumps.needle : clumps.broad;
+    clumpCount++;
+    gathered += stand.trees.length;
     // It leans with the ground its trees stand on, as the plane through their feet does. A level one
     // is half buried on a steep hillside, and bare steps show between the rows of them.
     const { alongX, alongZ } = slopeOf(vxx, vzz, vxz, stand.xy / w - x * y, stand.zy / w - z * y);
@@ -534,14 +572,20 @@ export function standInTrees(
   }
 
   const group = new Group();
-  const counts = { 'model-crown': 0, 'low-crown': 0, clump: 0 };
+  const counts = { 'model-crown': 0, 'low-crown': 0, clump: clumpCount };
   sources.forEach((mesh, source) => {
-    const [full, plain] = [near[source]!, low[source]!];
+    const [full, plain, lowest] = [near[source]!, low[source]!, plants[source]!];
     if (full.count) group.add(full.mesh(mesh.name, mesh.geometry, mesh));
     if (plain.count)
       group.add(plain.mesh(mesh.name.replace(/^(tree|crowns)/, 'low'), lowShapes[source]!, mesh));
     counts['model-crown'] += full.count;
-    counts['low-crown'] += plain.count;
+    if (lowest.count) {
+      const name = mesh.name.replace(/^(tree|crowns)/, 'plants');
+      const drawn = lowest.mesh(name, lowShapes[source]!, mesh);
+      drawn.castShadow = false;
+      group.add(drawn);
+    }
+    counts['low-crown'] += plain.count + lowest.count;
   });
   for (const [kind, made] of Object.entries(clumps)) {
     if (!made.count) continue;
@@ -549,11 +593,11 @@ export function standInTrees(
     const alike = sources.filter((mesh) => isNeedle(mesh) === (kind === 'needle'));
     const like = alike.find((mesh) => mesh.name.startsWith('crowns-')) ?? alike[0]!;
     group.add(made.mesh(`clumps-${kind}`, clumpShape(), like));
-    counts.clump += made.count;
   }
   return {
     group,
     counts,
+    gathered,
     choice,
     dispose() {
       const theirs = new Set(sources.map((mesh) => mesh.geometry));
