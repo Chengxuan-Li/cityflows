@@ -717,7 +717,14 @@ export function buildDetail(
     const walls = geometry.context.detailedBuildings;
     if (walls.getAttribute('normal')) {
       stage('buildings: walls and roofs on graded ground', () => smoothFacadeNormals(walls));
-      packer.add('buildings', mesh(walls, material, true), undefined, 'building');
+      const walled = mesh(walls, material, true);
+      // Only the tile's buildings carry their source's ref: a city wall's comes from an id made for
+      // the importer (osm.ts), and an elevator shaft has none.
+      const refs = new Set(buildings.map((feature) => feature.ref));
+      walled.userData.sources = geometry.context.sources.detailed.map(({ ref, start, count }) =>
+        refs.has(ref) ? { ref, start, count } : { start, count },
+      );
+      packer.add('buildings', walled, undefined, 'building');
     }
     const works = worksBuildings(features);
     const guessed = attempt('buildings: guessed roofs and accessories', () =>

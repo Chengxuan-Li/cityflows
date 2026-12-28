@@ -31,6 +31,7 @@ import { paintUniforms } from '../../src/render3d/markings';
 import { waterUniforms } from '../../src/render3d/water-shader';
 import { skyUniforms } from '../../src/render3d/effects';
 import type { Element } from '../../src/render3d/style-looks';
+import { setIds } from './ids';
 import type { BufferRef, PackedAttribute, PackedLayer, PackedMaterial } from './pack';
 
 /** Uniforms the app's modules keep one of and update as they draw: a material from the worker
@@ -212,6 +213,12 @@ export function unpack(packed: PackedLayer): Unpacked {
     object.frustumCulled = o.culled;
     if (o.depth !== undefined) object.customDepthMaterial = materials[o.depth]!;
     if (o.element) elements.set(object, o.element as Element);
+    if (o.ids)
+      setIds(object, {
+        unit: o.ids.unit,
+        refs: packed.refs,
+        ranges: view(o.ids.ranges) as Uint32Array,
+      });
     let group = layers.get(o.layer);
     if (!group) {
       group = new Group();
