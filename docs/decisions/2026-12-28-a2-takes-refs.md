@@ -67,8 +67,13 @@ headed to main as a whole; it is the Frankfurt line on the basis.
 ## Consequences
 
 - Every seeded verdict in Frankfurt's bake changes (the spec's list), with or without refs in the
-  unit projects; the tuft and crop patterns change as above. The live A2 packs keep drawing with
-  their old bytes until rebuilt; the tuft tiles in particular need a rebake, as the view's tuft
-  positions follow the new hash.
+  unit projects; the tuft and crop patterns change as above.
+- **This page cannot draw the live packs' `vegetation-lite` tiles, nor the live page new ones.** The
+  view regrows each grove from its cell with `groveDensity`, whose value noise now hashes with
+  `latticeUnit`: against a tile baked with the sine hash the regrown grove's shrubs no longer match
+  the tile's flags and the view throws (`L:vegetation-lite:<tile>: TypeError ... 'pos'`, the
+  tile's trees missing). The tuft tiles and clumps also follow the new hashes in the view. So the
+  page from this branch and a release rebuilt with it go live together, under a root of their own
+  (the rebuild plan), never one without the other.
 - The trial of one unit and the plan for the whole rebuild are outside the repository (TASK-706's
   output folder).
