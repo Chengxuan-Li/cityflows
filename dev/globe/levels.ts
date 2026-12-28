@@ -16,14 +16,32 @@ export const inRange = (level: Level, { from, to }: LevelRange) => {
   return at >= levelOrder.indexOf(from) && at <= levelOrder.indexOf(to);
 };
 
+/** Metres from the camera's target on the ground, `from` included and `to` not. */
+export interface Band {
+  from: number;
+  to: number;
+}
+
 interface Step<Name extends string> {
   step: Name;
   levels: LevelRange;
+  /** Where in a tile of the level it is drawn; everywhere, where nothing is said. */
+  metres?: Band;
 }
-const step = <Name extends string>(name: Name, from: Level, to: Level = from): Step<Name> => ({
-  step: name,
-  levels: { from, to },
-});
+const step = <Name extends string>(
+  name: Name,
+  from: Level,
+  to: Level = from,
+  metres?: Band,
+): Step<Name> => ({ step: name, levels: { from, to }, ...(metres && { metres }) });
+
+/** The trees of the near detail by distance (clumps.ts): a tile is 1.6 km wide in Germany, so its
+ * far part is too far off for what its near part needs. */
+export const treeBands = {
+  'model-crown': { from: 0, to: 300 },
+  'low-crown': { from: 300, to: 900 },
+  clump: { from: 900, to: Infinity },
+} satisfies Record<string, Band>;
 
 /** The chains. Two steps may share a level: a box stands on the tint, which also carries the
  * buildings too small for a box. */
@@ -35,9 +53,11 @@ export const standIns = {
     step('built-up-tint', 'L2', 'L5'),
   ],
   tree: [
-    step('model-crown', 'N'),
+    step('model-crown', 'N', 'N', treeBands['model-crown']),
+    step('low-crown', 'N', 'N', treeBands['low-crown']),
+    step('clump', 'N', 'N', treeBands.clump),
     step('blob', 'L1', 'L1-plain'),
-    // Nothing builds clumps yet: until then the canopy tint alone shows woods at L2.
+    // Nothing builds clumps at L2 yet: until then the canopy tint alone shows woods there.
     step('clump', 'L2'),
     step('canopy-tint', 'L2', 'L5'),
   ],
