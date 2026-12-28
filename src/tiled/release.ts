@@ -132,7 +132,7 @@ export interface ReleaseFile {
     string,
     { grid: GridKind; zoom: number; level: number; group?: ArchiveGroup; class?: number }
   >;
-  /** What the 3D tiles' manifest names (as bench/tiles-build-3d.ts writes it). */
+  /** What the 3D tiles' manifest names (as the 3D tiles' build writes it). */
   meshes: { kinds: { near: string; far: string }; near: string[]; far: string[] };
   /** The views' grid: the near tiles' zoom (z15 blocks), its first tile (on the z14 grid), its size
    * in near tiles and its corner in the frame. */
@@ -148,7 +148,7 @@ export interface ReleaseFile {
     path: string;
     sha256: string;
     complete: boolean;
-    /** Its opening bundles by group, in its folder (pack-open.ts; bench/tiles-pack.ts
+    /** Its opening bundles by group, in its folder (pack-open.ts; the packer's
      * `--open-bundles`); a release without them opens each archive by its own requests. */
     open?: Partial<Record<ArchiveGroup, string>>;
   }[];
@@ -164,7 +164,7 @@ export interface ReleaseFile {
     } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
     placeNames?: { path: string; sha256: string; names: number } | null;
-    /** Far layers derived from the packs' tiles (bench/tiles-far-derive.ts), by layer, an
+    /** Far layers derived from the packs' tiles (a pack step of the join), by layer, an
      * archive each: `vegetation-far` (the tree clumps), and `far` (the far tiles with their roofs'
      * colours), read in place of a pack's tile wherever it has one. */
     layers?: Record<string, { path: string; sha256: string; tiles: number }>;
@@ -219,7 +219,7 @@ function extensionOf(extensions: readonly Extension[], path: string) {
   return null;
 }
 
-/** The archive's metadata, as bench/tiles-pack.ts writes it. */
+/** The archive's metadata, as the packer writes it. */
 interface ArchiveMeta {
   layer: string;
   grid: GridKind;
