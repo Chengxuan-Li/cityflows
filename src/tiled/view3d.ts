@@ -56,7 +56,7 @@ import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
 import { gunzip } from './format';
-import { decodeTile3d, MATERIAL_ATTRIBUTES, toBufferGeometry, type MeshKind } from './geometry3d';
+import { decodeTile3d, MATERIAL_ATTRIBUTES, type MeshKind } from './geometry3d';
 import type { DensityView, RoadHeightsView } from './layers/decks/view';
 import { decodeLayerTile, type LayerManifest } from './layers/format';
 import { createGround } from './layers/terrain/view';
@@ -64,14 +64,12 @@ import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers
 import { layerViews } from './layers/views';
 import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
+import { toBufferGeometry } from './three-adapter';
+import { carMatrix, createCarLines, placeCars, shareOnLine } from './cars';
 import {
-  carMatrix,
   distanceToSquare,
   farCovered,
-  createCarLines,
-  placeCars,
   quantiles,
-  shareOnLine,
   tilesByPriority,
   type TileSquare,
 } from './stream3d';
