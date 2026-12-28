@@ -250,6 +250,22 @@ const KERB_M = 10;
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
+/** Takes out the places the importer makes of land use for the simulation's demand (buildings.ts), and
+ * the garages it makes up for them. A mapped car park that one of them owns stays, as nobody's. */
+export function dropLandUsePlaces(city: City) {
+  const gone = new Set<string>();
+  for (const { id, provenance } of Object.values(city.places))
+    if (provenance.inferred?.includes('footprintCoverage')) {
+      delete city.places[id];
+      gone.add(id);
+    }
+  for (const facility of Object.values(city.parking ?? {})) {
+    if (facility.placeId === null || !gone.has(facility.placeId)) continue;
+    if (facility.provenance.inferred?.includes('implicitGarage')) delete city.parking![facility.id];
+    else facility.placeId = null;
+  }
+}
+
 type Imported = ReturnType<typeof importOsmData>;
 const problemOf = (result: Imported) =>
   result.ok ? undefined : result.diagnostics.findLast((d) => d.severity === 'error');
@@ -496,6 +512,8 @@ function* blockParts(
     yield;
     if (!imported.ok) return imported;
     const { city } = imported;
+    // They are drawn over street blocks that depend on where the block's edge falls: not alike beside it.
+    dropLandUsePlaces(city);
     furnish(city);
     let compiled = stage('core: network compile', () => compile(city));
     if (!compiled.ok) {

@@ -1,7 +1,7 @@
 import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
-import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
+import { buildDetail, dropLandUsePlaces, type DetailOptions } from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
@@ -948,4 +948,92 @@ describe('the trees on steep ground', () => {
     expect(stats.errors).toEqual([]);
     expect(stats.counts.trees).toBe(treeCap);
   }, 60_000);
+});
+
+describe('the places the importer makes of land use', () => {
+  const [cx, cy] = MIDDLE;
+  const area = (id: string, tags: object, [w, n, e, s]: readonly number[]): RawFeature => ({
+    ...{ id: `gers-${id}`, type: 3, crosses: false },
+    geometry: [
+      [
+        [cx + w!, cy + n!],
+        [cx + e!, cy + n!],
+        [cx + e!, cy + s!],
+        [cx + w!, cy + s!],
+      ],
+    ],
+    props: { sources: source(id), source_tags: JSON.stringify(tags) },
+  });
+  // The middle of the first lies in a closed block of streets, that of the second in none.
+  const homes = area('w80', { landuse: 'residential' }, [-300, -190, 200, 100]);
+  const shops = area('w81', { landuse: 'retail' }, [1200, 1200, 1500, 1500]);
+  const school = area('w82', { amenity: 'school' }, [300, 50, 600, 350]);
+  // Round a yard: the importer makes a place of a car park only where it has no hole.
+  const deck = area(
+    'r83',
+    { amenity: 'parking', parking: 'underground', access: 'private', capacity: '40' },
+    [-250, -150, -150, -100],
+  );
+  const yard = area('r83', {}, [-220, -135, -180, -115]).geometry[0]!.reverse();
+  const garage = { ...deck, geometry: [...deck.geometry, yard] };
+  const town = streetsRound(MIDDLE);
+  const base = { landUse: [homes, shops, school], infrastructure: [garage] };
+
+  it('are taken out, and the car parks they own stay, as nobody’s', () => {
+    const { city } = imported(town, { tile: here }, base);
+    const kinds = () =>
+      Object.values(city.places)
+        .map(({ kind }) => kind)
+        .filter((kind) => kind !== 'gateway' && kind !== 'parking')
+        .sort();
+    const garages = () => Object.values(city.parking ?? {}).filter(({ kind }) => kind === 'garage');
+    const others = () => Object.values(city.parking ?? {}).length - garages().length;
+    expect(kinds()).toEqual(['residential', 'retail', 'school']);
+    const mapped = garages().find(({ provenance }) => provenance.source === 'osm')!;
+    expect(city.places[mapped.placeId!]!.kind).toBe('residential');
+    expect(garages().length).toBeGreaterThan(1);
+    const along = others();
+
+    dropLandUsePlaces(city);
+    expect(kinds()).toEqual(['school']);
+    // Those made up for the places are gone with them, or the city would not compile.
+    expect(garages()).toEqual([mapped]);
+    expect(mapped.placeId).toBeNull();
+    expect(others()).toBe(along);
+    expect(compile(city).ok).toBe(true);
+  });
+
+  it('are not drawn, neither their own outline nor the street block’s; a school is', () => {
+    const frame = tileFrame(here);
+    const { parts, stats } = buildDetail(frame, factsFor(town, here, base), [], slope, options);
+    expect(stats.errors).toEqual([]);
+    const triangles: Triangle[] = [];
+    for (const { layer, place } of parts)
+      for (const group of unpack(structuredClone(layer)).layers.values())
+        group.traverse((object) => {
+          if (!(object instanceof Mesh) || object.name !== 'places') return;
+          const { position } = object.geometry.attributes;
+          const { index } = object.geometry;
+          const at = (i: number) => {
+            const v = index ? index.getX(i) : i;
+            return {
+              x: frame.cx + (position!.getX(v) * place.scale + place.x) / frame.mPerUnit,
+              y: frame.cy + (position!.getZ(v) * place.scale + place.y) / frame.mPerUnit,
+            };
+          };
+          for (let i = 0; i < (index?.count ?? position!.count); i += 3)
+            triangles.push([at(i), at(i + 1), at(i + 2)]);
+        });
+    /** How much of the ground round a place such a surface covers. */
+    const share = (x: number, y: number) => {
+      const seen = covered(triangles, [cx + x, cy + y], 20, 2);
+      return seen.filter(Boolean).length / seen.length;
+    };
+    // In the plot and its block, in the plot alone, in the block alone; the shops; the school.
+    expect(share(-50, -60)).toBe(0);
+    expect(share(-50, 60)).toBe(0);
+    expect(share(215, -100)).toBe(0);
+    expect(share(1350, 1350)).toBe(0);
+    expect(share(450, 200)).toBe(1);
+  });
 });
