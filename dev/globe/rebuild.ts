@@ -218,6 +218,21 @@ export function drawnBy(
   });
 }
 
+/** What new rules and patches make of a tile that is held: nothing of another shape, some of its
+ * buildings (their places in `picks`), or all of it. A coarse tile does not tell its buildings: it has no
+ * `picks`. */
+export function changeOf(
+  frame: TileFrame,
+  { uses, picks }: { uses?: Uses; picks?: readonly (Asked & Pick<Drawn, 'drawn'>)[] },
+  ruling: Ruling,
+): 'none' | 'tile' | number[] {
+  const reach = uses ? reachOf(uses, frame.tile, ruling) : 'tile';
+  if (reach === 'none' || reach === 'paint') return 'none';
+  if (reach === 'tile' || !picks) return 'tile';
+  const changed = changedBy(picks, drawnBy(frame, picks, ruling));
+  return changed.length ? changed : 'none';
+}
+
 /** The places in the list of the buildings that have another shape than they had; with `paint`, also
  * of those that have other colours. */
 export function changedBy(

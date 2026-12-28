@@ -40,7 +40,7 @@ export interface NearPart {
   /** Without anything in it: the tile has nothing of this layer. */
   readonly empty: boolean;
   readonly bytes: number;
-  readonly density?: Density;
+  density?: Density;
   /** Milliseconds: from the start of its job until it was made, on the main thread to make its
    * objects, and from the moment the near detail was asked for until it joined. */
   readonly atMs: number;
@@ -155,13 +155,24 @@ export class DetailLayers {
    * near detail goes, and what the tile drew itself is hidden (`apply`). Until here both are as they
    * were, so nothing is ever bare. `asked`: when the near detail was, on the page's clock.
    *
-   * The caller waits for the shader programs of `part.group` first (tiles.ts `stage`). */
-  join(layer: Layer, part: NearPart, asked: number) {
+   * The caller waits for the shader programs of `part.group` first (tiles.ts `stage`). `edit`: only some
+   * layers are made anew (near-rebuild.ts). The density comes with none of those, and goes over; and the
+   * part that is replaced goes to what the tile was `before`. */
+  join(layer: Layer, part: NearPart, asked: number, edit?: { before: () => Layer | undefined }) {
     const { detail } = layer;
     if (!detail?.waiting.delete(part)) return;
-    for (const [key, old] of [...detail.parts])
-      if (key === keyOf(part) || (old.name === part.name && old.blocks !== part.blocks))
-        this.release(detail, key);
+    for (const [key, old] of [...detail.parts]) {
+      if (key !== keyOf(part) && (old.name !== part.name || old.blocks === part.blocks)) continue;
+      const before = edit?.before();
+      if (edit) part.density ??= old.density;
+      if (before) {
+        detail.parts.delete(key);
+        (before.detail ??= nothingYet()).parts.set(key, old);
+        before.group.add(old.group);
+        old.group.updateMatrixWorld(true);
+        part.group.userData.replaces = true;
+      } else this.release(detail, key);
+    }
     detail.parts.set(keyOf(part), part);
     layer.group.add(part.group);
     part.group.updateMatrixWorld(true);
@@ -186,9 +197,13 @@ export class DetailLayers {
   }
 
   /** All parts of a job have joined: what an older one left, of layers the new one has none of,
-   * goes. */
-  finish(layer: Layer, job: number, stats: DetailTimes, asked: number) {
+   * goes. After an `edit` it stays, and with it what was measured of it. */
+  finish(layer: Layer, job: number, stats: DetailTimes, asked: number, edit = false) {
     const detail = (layer.detail ??= nothingYet());
+    if (edit && detail.stats) {
+      detail.stats = { ...detail.stats, uses: stats.uses };
+      return this.apply(layer);
+    }
     for (const [key, part] of [...detail.parts]) if (part.job !== job) this.release(detail, key);
     detail.stats = stats;
     detail.doneMs = performance.now() - asked;

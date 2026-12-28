@@ -403,7 +403,9 @@ export const changeSection = (app: PanelApp): Section => ({
   html({ lastChange: change }) {
     if (!change) return '';
     const { view } = app;
-    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles; ${change.kept} tiles were left alone. Redrawn in ${fmt(change.ms)}.</p>
+    const { inPlace, layers } = change;
+    const alone = inPlace + layers && ` (${inPlace + layers} of them in their buildings alone)`;
+    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles${alone || ''}; ${change.kept} tiles were left alone. Redrawn in ${fmt(change.ms)}.</p>
     <p class="row"><label>Before <input type="range" min="0" max="1" step="0.01" data-do="split" value="${view.split}"/> After</label></p>`;
   },
   on(event) {

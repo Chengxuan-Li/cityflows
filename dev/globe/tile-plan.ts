@@ -537,9 +537,17 @@ export class TilePlan<M, W> {
     if (near && !near.arrived && (level === 'N' || level === 'L1')) this.takeBack(near);
   }
 
-  /** What came of a tile cannot be used: it is made once more. */
-  redo(slot: Slot<M>) {
+  /** New rules that leave what a tile is made into as it is: it stands for them too. Called before
+   * `setRules`. */
+  keep(slot: Slot<M>, rules: string) {
+    for (const piece of this.staging.drop(slot.name)) piece.discard?.();
+    Object.assign(slot, { rules, madeWith: rules, arrived: true, state: 'complete' });
+  }
+
+  /** What came of a tile cannot be used: it is made once more, of other things if `anew`. */
+  redo(slot: Slot<M>, anew = false) {
     Object.assign(slot, { arrived: false, state: 'queued' });
+    if (anew) slot.sources = undefined;
     this.offering = true;
   }
 

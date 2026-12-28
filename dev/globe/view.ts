@@ -433,7 +433,7 @@ export class View implements Side {
       // Left of the cut: the tiles as they were. A tile the change left alone has no "before"
       // and shows on both sides.
       tiles.beforeRoot.visible = true;
-      const hidden = tiles.root.children.filter((group) => group.userData.replaces);
+      const hidden = tiles.replacing();
       for (const group of hidden) group.visible = false;
       renderer.setScissor(0, 0, cut, size.y);
       this.draw();

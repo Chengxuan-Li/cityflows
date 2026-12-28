@@ -14,6 +14,7 @@ import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
 import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
+import type { RebuildJob, RebuiltMessage } from './job-rebuild';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import type { Eye } from './clumps';
@@ -32,8 +33,10 @@ import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
 import { NEAR_WAIT_MS, type Programs } from './programs';
+import { nearEdit, type NearEdit } from './near-rebuild';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
+import { changeOf } from './rebuild';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import {
@@ -55,7 +58,7 @@ import {
   type StoreMessage,
   type StoreNews,
 } from './stored';
-import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
+import { GROUND_N, TileLayers, type Dressed, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
 import type { HaveMessage, NeedMessage } from './worker-data';
@@ -93,7 +96,19 @@ type Message =
       patches?: TileReport;
     })
   | PartMessage
-  | DetailMessage;
+  | DetailMessage
+  | RebuiltMessage;
+
+/** What of a tile an edit rebuilds (`settle`), by the rules of the key `rules`, and nothing else of it:
+ * buildings of its own view, or layers of its near detail. */
+interface Edit {
+  rules: string;
+  /** The view that it is for: with another in its place all is built. */
+  layer: Layer;
+  /** Buildings, by their places in the view's list. */
+  changed?: number[];
+  near?: NearEdit;
+}
 
 /** What came of a near detail so far: from which job, for which view of the tile it is over, and
  * whether a part found that view gone. */
@@ -266,10 +281,13 @@ export class Tiles {
   /** Fires whenever a tile arrives or changes. */
   onChange: () => void = () => {};
   /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone, and those
-   * of the last that were only painted anew. */
+   * of the last that were only painted anew. Of the tiles rebuilt, those so far of which only some
+   * buildings were made and put in place, and those of which only the layer of buildings was made. */
   lastChange?: {
     buildings: number;
     tiles: number;
+    inPlace: number;
+    layers: number;
     kept: number;
     painted: number;
     startedAt: number;
@@ -277,6 +295,8 @@ export class Tiles {
   };
   /** The tiles of that change whose new view is still to come, by slot name. */
   private changing = new Set<string>();
+  /** The tiles that are to be built anew in part. */
+  private readonly edits = new WeakMap<TileSlot, Edit>();
   /** Tiles that are held in colours of older rules, the next to be painted first, and the rule change
    * since which each is. */
   private unpainted: { slot: TileSlot; since: number }[] = [];
@@ -406,6 +426,7 @@ export class Tiles {
     this.paintNext();
     if (this.details.refresh(() => this.inScene())) this.onDensity();
     this.details.followTrees(this.inScene(), this.eye, now, () => this.onChange());
+    this.matchBefore();
   }
 
   private inScene() {
@@ -431,7 +452,27 @@ export class Tiles {
         this.beforeRoot.add(layer.group);
       } else this.beforeRoot.remove(layer.group);
     }
+    this.matchBefore();
     this.onChange();
+  }
+
+  /** What is left of a view of which only a part was made anew is shown where the new part is. */
+  private matchBefore() {
+    for (const [name, layer] of this.before) {
+      const now = this.plan.slots.get(name)?.made;
+      // One that was replaced whole stands for itself.
+      if (!now || layer.ground) continue;
+      this.details.turn(layer, Boolean(now.detail?.on));
+      if (layer.buildings) layer.buildings.visible = now.buildings?.visible ?? false;
+    }
+  }
+
+  /** What is drawn now and has something in `beforeRoot` that it replaced: whole tiles and parts of
+   * them. */
+  replacing(): Object3D[] {
+    return this.root.children
+      .flatMap((group) => [group, ...group.children])
+      .filter(({ userData, visible }) => userData.replaces && visible);
   }
 
   /** The layers that are held as they are now. */
@@ -462,7 +503,9 @@ export class Tiles {
   }
 
   /** What a tile is made of; nothing if the browser has it stored. */
-  private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
+  private sourcesFor(slot: TileSlot): Source[] | Promise<Source[]> {
+    const { tile, level } = slot;
+    if (this.editOf(slot)?.changed) return [{ theme: 'buildings', tile }];
     const sources =
       zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile, level);
     if (!this.settings.useCache) return sources;
@@ -512,10 +555,17 @@ export class Tiles {
   private measuredIn = (tile: TileId) =>
     childrenOf(tile).map((child) => this.known.get(tileKey(child))?.built);
 
-  private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
+  private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob | RebuildJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
     const patches = this.patchesAt(tile, level);
+    const edit = this.editOf(slot);
+    if (edit?.changed) {
+      const { changed, layer } = edit;
+      const detail = level === 'L1' ? 'near' : 'far';
+      const table = this.layers.tableOf(layer);
+      return { type: 'rebuild', id, tile, detail, sheets, patches, changed, table };
+    }
     if (level === 'N')
       return {
         type: 'detail',
@@ -526,6 +576,7 @@ export class Tiles {
         release: settings.release,
         useCache: settings.useCache,
         ...this.nearOptions(tile),
+        ...(edit?.near && { only: edit.near }),
       };
     if (zoomOf(level) < 14) {
       const children = level === 'L2' ? this.childrenHere(tile) : {};
@@ -586,7 +637,11 @@ export class Tiles {
   }
 
   private take(slot: TileSlot, message: Exclude<Message, NeedMessage | StoreMessage>) {
-    if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
+    if (message.type === 'error') {
+      // What was to be a part of it is built whole: that may go well, or fails as it ever did.
+      if (this.edits.delete(slot)) this.plan.redo(slot, true);
+      else this.plan.fail(slot, message.message, message.late);
+    } else if (message.type === 'rebuilt') this.takeRebuilt(slot, message);
     else if (message.type === 'part') this.takePart(slot, message);
     else if (message.type === 'detail') this.takeDetail(slot, message);
     else if (message.type === 'first') this.takeFirst(slot, message);
@@ -694,6 +749,89 @@ export class Tiles {
     this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
 
+  /** The edit that a tile's next job, or the one it has, is for. */
+  private editOf(slot: TileSlot) {
+    const edit = this.edits.get(slot);
+    return edit?.rules === slot.rules && edit.layer === slot.made ? edit : undefined;
+  }
+
+  /** Buildings of a tile's own view that were made anew: put in the place of what they were, or all of
+   * them in the place of all. The rest of the tile stays, and with it its near detail. */
+  private takeRebuilt(slot: TileSlot, message: RebuiltMessage) {
+    const { rules } = slot;
+    const edit = this.editOf(slot);
+    if (!edit) return this.plan.redo(slot, true);
+    const { layer } = edit;
+    const { replacement, buildings } = message;
+    const dressed = buildings && this.layers.dress(buildings);
+    const letGo = () => dressed && this.layers.undress(dressed);
+    this.stage(
+      slot,
+      {
+        geometry: message.bytes ?? 0,
+        textures: 0,
+        join: () => {
+          // Rules of its shape have changed since: another job is for those.
+          if (slot.rules !== rules || slot.made !== layer) return letGo();
+          // It would end by writing what the buildings were.
+          if (this.inPaint?.layer === layer) this.inPaint = undefined;
+          const { lastChange } = this;
+          for (const { at, pick } of message.picks) {
+            if (lastChange && layer.picks[at]!.drawn !== pick.drawn) lastChange.buildings++;
+            layer.picks[at] = pick;
+          }
+          if (replacement) this.layers.putIn(layer, replacement);
+          else if (dressed) this.keepBuildings(slot, layer, dressed, message);
+          if (lastChange) lastChange[replacement ? 'inPlace' : 'layers']++;
+          layer.uses = message.uses;
+          this.patched.set(layer, message.patches);
+          this.edits.delete(slot);
+          slot.madeWith = rules;
+          slot.firstAt = performance.now();
+          this.paint(slot, layer);
+          this.plan.complete(slot, rules);
+          this.settleChange(slot.name);
+        },
+        discard: letGo,
+      },
+      dressed ? [dressed.buildings] : [],
+    );
+  }
+
+  /** Draws a tile with other buildings, and keeps those it had for the before-and-after view. */
+  private keepBuildings(
+    slot: TileSlot,
+    layer: Layer,
+    dressed: Dressed,
+    { bytes = 0, triangles = 0 }: RebuiltMessage,
+  ) {
+    const old = this.layers.swap(layer, dressed);
+    const before = this.beforeOf(slot, layer);
+    // What it was before the change is there already.
+    if (before.buildings || before.ground) this.dispose(old);
+    else {
+      const { buildings, painting, rows, surfaces } = old;
+      Object.assign(before, { buildings, painting, rows, surfaces });
+      if (buildings) before.group.add(buildings);
+    }
+    dressed.buildings.userData.replaces = true;
+    this.details.apply(layer);
+    const held = this.plan.budget.held(slot.name);
+    if (!layer.stats) return;
+    this.plan.weigh(slot, held + bytes - layer.stats.bytes);
+    layer.stats = { ...layer.stats, bytes, triangles };
+  }
+
+  /** What is kept of what a tile's own view was before the last change. */
+  private beforeOf(slot: TileSlot, layer: Layer) {
+    let before = this.before.get(slot.name);
+    if (!before) {
+      this.before.set(slot.name, (before = this.layers.bare(layer)));
+      if (this.plan.drawn.has(slot.name)) this.beforeRoot.add(before.group);
+    }
+    return before;
+  }
+
   /** A coarse tile, all at once. */
   private takeCoarse(slot: TileSlot, message: TileResult) {
     const { rules } = slot;
@@ -785,6 +923,10 @@ export class Tiles {
     const part = this.details.make(layer, message, this.frameOf(slot), this.eye);
     const made = this.sent.get(slot);
     if (made) this.partShows.set(part, { ...made, rules });
+    const own = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
+    const edit = this.editOf(slot) && {
+      before: () => (own && part.name === 'buildings' ? this.beforeOf(own, layer) : undefined),
+    };
     this.stage(
       slot,
       {
@@ -793,7 +935,7 @@ export class Tiles {
         join: () => {
           if (!arrival.drawn) this.plan.ready(slot, layer, rules);
           arrival.drawn = true;
-          this.details.join(layer, part, asked);
+          this.details.join(layer, part, asked, edit);
         },
         discard: () => this.details.discard(layer, part),
       },
@@ -801,13 +943,16 @@ export class Tiles {
       { over: layer, waitMs: NEAR_WAIT_MS },
     );
     // With what is still drawn of an older one. Last: tiles may go for it, this one too.
-    this.plan.weigh(slot, this.details.bytesOf(layer), this.details.bytesOf(layer, message.id));
+    const soFar = edit ? undefined : this.details.bytesOf(layer, message.id);
+    this.plan.weigh(slot, this.details.bytesOf(layer), soFar);
   }
 
   /** The end of a near detail's job. It is complete once all its parts have joined, which come before
    * this in the same line. */
   private takeDetail(slot: TileSlot, { id, stats }: DetailMessage) {
+    const edit = this.editOf(slot);
     if (!stats.ok) {
+      if (this.edits.delete(slot)) return this.plan.redo(slot, true);
       this.detailStats.set(slot.name, stats);
       return this.plan.fail(slot, stats.errors.join('; ') || 'no detail for this tile');
     }
@@ -821,12 +966,17 @@ export class Tiles {
       textures: 0,
       join: () => {
         if (!arrival.drawn) this.plan.ready(slot, layer, rules);
-        this.details.finish(layer, id, stats, asked);
+        this.details.finish(layer, id, stats, asked, edit !== undefined);
+        if (edit) {
+          this.edits.delete(slot);
+          this.nearStands(slot, layer, rules);
+          this.plan.weigh(slot, this.details.bytesOf(layer));
+        }
         this.plan.complete(slot, rules);
       },
     };
     this.stage(slot, piece, [], { over: layer });
-    this.plan.weigh(slot, this.details.bytesOf(layer, id));
+    if (!edit) this.plan.weigh(slot, this.details.bytesOf(layer, id));
   }
 
   /** A tile's new view takes the place of the one it had. */
@@ -937,8 +1087,81 @@ export class Tiles {
     this.onChange();
   }
 
-  /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
-   * then; the others keep their geometry, and are painted anew where their colours changed. Those
+  /** What of a near detail was not made anew is as the rules of the key `rules` have it. */
+  private nearStands({ tile }: TileSlot, { detail }: Layer, rules: string) {
+    const ruling = this.rulingAt(tile);
+    for (const part of detail?.parts.values() ?? []) this.partShows.set(part, { ...ruling, rules });
+  }
+
+  /** Finds what the rules and patches now in force change of the tiles that are held. By what each was
+   * built by (rebuild.ts), and by its buildings' facts, a tile stands as it is (`TilePlan.keep`), or is
+   * given an `Edit`; the plan has all others built whole. */
+  private settle() {
+    const slots = [...this.plan.slots.values()];
+    /** The tile's key now, if there is anything to find out. */
+    const asked = (slot: TileSlot) => {
+      const { tile, level, made, madeWith, partly } = slot;
+      const rules = this.rulesOf(tile, level);
+      // The job under way is for these very rules.
+      if (this.edits.get(slot)?.rules === rules && slot.rules === rules) return undefined;
+      this.edits.delete(slot);
+      if (!made || partly || madeWith === undefined) return undefined;
+      if (madeWith !== rules) return { layer: made, rules };
+      if (slot.rules !== rules) this.plan.keep(slot, rules);
+      return undefined;
+    };
+    for (const slot of slots) {
+      const { tile, level } = slot;
+      const change = level === 'N' ? undefined : asked(slot);
+      if (!change) continue;
+      const { layer, rules } = change;
+      const sheets = sheetsAt(this.sheets, level),
+        patches = this.patchesAt(tile, level)?.patches;
+      const picks = level === 'L1' || level === 'L1-plain' ? layer.picks : undefined;
+      const built = { uses: layer.uses, picks };
+      const changed = changeOf(this.frameOf(slot), built, { sheets, patches });
+      if (changed === 'none') this.plan.keep(slot, rules);
+      else if (changed !== 'tile') this.edits.set(slot, { rules, layer, changed });
+    }
+    // The near detail goes with its tile's own view where all of that is built.
+    for (const slot of slots) {
+      const change = slot.level === 'N' ? asked(slot) : undefined;
+      if (!change) continue;
+      const { layer, rules } = change,
+        { tile } = slot;
+      const own = this.plan.slots.get(nameOf({ tile, level: 'L1' }));
+      const stays = own && own.made === layer && !own.partly;
+      if (!stays || !(this.edits.has(own) || own.madeWith === this.rulesOf(tile, 'L1'))) continue;
+      const near = this.nearChange(slot, layer);
+      if (near) {
+        if (near !== 'all') this.edits.set(slot, { rules, layer, near });
+        continue;
+      }
+      this.plan.keep(slot, rules);
+      this.nearStands(slot, layer, rules);
+    }
+  }
+
+  /** What of a near detail the rules and patches in force change: nothing if undefined. */
+  private nearChange(slot: TileSlot, { detail, picks }: Layer): NearEdit | 'all' | undefined {
+    if (!detail?.stats?.uses) return 'all';
+    const { tile } = slot;
+    const near = ({ sheets, patches }: Ruling) => ({ sheets: sheetsAt(sheets, 'N'), patches });
+    const parts = [...detail.parts.values()].filter(({ name }) => name === 'buildings');
+    const was = (block: number) => {
+      const part = parts.find((part) => part.block === block);
+      const shows = part && this.partShows.get(part);
+      return shows && near(shows);
+    };
+    const now = near({ sheets: this.sheets, patches: this.patchesAt(tile, 'N')?.patches });
+    const edit = nearEdit(this.frameOf(slot), detail.stats, picks, was, now);
+    const layers = edit?.layers.filter((name) => this.settings.layers.includes(name));
+    return edit && layers?.length ? { ...edit, layers } : undefined;
+  }
+
+  /** New rules: of the tiles whose key changed what the change reaches is built again (`settle`), and
+   * what they drew is drawn until then; the rest keeps its geometry, and is painted anew where its
+   * colours changed. Those
    * that have waited for that through more changes come first, or quick edits would leave the last
    * tiles as they are for good; one that is being painted is finished first, for the same reason.
    * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
@@ -951,6 +1174,7 @@ export class Tiles {
     this.patches = patches;
     const change = ++this.changes;
     this.epoch = performance.now();
+    this.settle();
     const { changed, kept } = this.plan.setRules();
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
@@ -968,6 +1192,7 @@ export class Tiles {
     this.lastChange = {
       buildings: 0,
       tiles: changed.length,
+      ...{ inPlace: 0, layers: 0 },
       kept: kept.length,
       painted: held.length,
       startedAt: this.epoch,
@@ -988,7 +1213,8 @@ export class Tiles {
   clearBefore() {
     for (const layer of this.before.values()) this.dispose(layer);
     this.before.clear();
-    for (const layer of this.made()) layer.group.userData.replaces = false;
+    for (const { group } of this.made())
+      for (const object of [group, ...group.children]) object.userData.replaces = false;
   }
 
   get hasBefore() {

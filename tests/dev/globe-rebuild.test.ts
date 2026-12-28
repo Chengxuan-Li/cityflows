@@ -6,6 +6,7 @@ import { heldBoxes, townOf, townUses } from '../../dev/globe/coarse';
 import { tileFrame, tileKey, type TileId } from '../../dev/globe/overture';
 import type { PatchValues } from '../../dev/globe/patches';
 import {
+  changeOf,
   changedBy,
   drawnBy,
   joinUses,
@@ -228,6 +229,23 @@ describe('the objects an edit changes', () => {
     const same = edits['a height as the rule has it']!;
     expect(reachOf(uses, here, same)).toBe('object');
     expect(changedBy(picks, drawnBy(frame, picks, same))).toEqual([]);
+  });
+
+  it('decides what a held tile is given: nothing, those buildings, or all', () => {
+    const { picks, uses } = madeBy(before);
+    const change = (after: Ruling, held: Parameters<typeof changeOf>[1] = { uses, picks }) =>
+      changeOf(frame, held, after);
+    expect(change(before)).toBe('none');
+    expect(change(edits.colours!)).toBe('none');
+    expect(change(edits['a height as the rule has it']!)).toBe('none');
+    expect(change(edits['patched floors']!)).toEqual([0]);
+    expect(change(edits['a region']!)).toBe('tile');
+    // A coarse tile does not tell its buildings, and one without a record tells nothing.
+    expect(change(edits['patched floors']!, { uses })).toBe('tile');
+    expect(change(before, { picks })).toBe('tile');
+    // Nothing stands in a tile without buildings, whatever is patched near it.
+    const none = madeBy(before, { buildings: [], parts: [] });
+    expect(change(edits['patched floors']!, none)).toBe('none');
   });
 
   it('says why again, as the tile would be told by the worker', () => {

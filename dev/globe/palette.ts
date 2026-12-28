@@ -1,6 +1,6 @@
 // Prototype (not for main): the colours of a tile's walls and roofs, as rows of a small texture. A
 // vertex carries the number of its row and no colour, so a rule or a patch that only paints
-// (sheets.ts `colourOnly`) changes rows and leaves the geometry as it is.
+// (rebuild.ts `Reach`) changes rows and leaves the geometry as it is.
 //
 // Each piece of a building (`buildingPieces`) has two rows, its walls' and its roof's. A row holds
 // what the app bakes into its vertices (src/render3d/context.ts): the plain look's colour, and the
@@ -369,7 +369,7 @@ export function paintingOf(
 const STEP = 32;
 
 /** Paints a tile by other rules and patches, in place; the shapes they would give are not looked at
- * (`colourOnly` says whether that is all right). `sheets` as they hold at the tile's level
+ * (tiles.ts sees to that: it paints a tile once it stands for the shapes in force). `sheets` as they hold at the tile's level
  * (`sheetsAt`), `key` their `paintKey`. `picks`, if given, are the tile's: they tell from then on
  * why each building has the colours it has. Gives how many of those are drawn otherwise than before.
  *
