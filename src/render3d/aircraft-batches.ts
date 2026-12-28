@@ -98,7 +98,6 @@ export class AircraftBatches {
         mesh.frustumCulled = false;
         mesh.matrixAutoUpdate = false;
         mesh.castShadow = this.casting;
-        if (material.userData.depth) mesh.customDepthMaterial = material.userData.depth;
         this.group.add(mesh);
         return mesh;
       });

@@ -1,14 +1,5 @@
-import {
-  Box3,
-  Mesh,
-  MeshLambertMaterial,
-  Quaternion,
-  Raycaster,
-  ShaderMaterial,
-  Vector3,
-} from 'three';
+import { Box3, Mesh, Quaternion, Raycaster, ShaderMaterial, Vector3 } from 'three';
 import { expect, it } from 'vitest';
-import { aircraftLivery } from '../../src/render/aircraft-livery';
 import {
   aircraftLayout,
   boardingDoor,
@@ -97,19 +88,6 @@ it.each(aircraftTypes)('$name has catalogue extents and the parts of its class',
   expect(landing).toHaveLength(helicopter ? 1 : 2);
 });
 
-it('changes the accent without recolouring the neutral fuselage', () => {
-  const type = aircraftTypes[0]!;
-  const first = buildAircraftMesh(type, 0xac3834);
-  const second = buildAircraftMesh(type, 0x31657f);
-  function colour(root: typeof first.root, part: string) {
-    const mesh = root.getObjectByName(part) as Mesh<never, MeshLambertMaterial>;
-    return mesh.material.color.getHex();
-  }
-  expect(colour(first.root, 'fin')).toBe(0xac3834);
-  expect(colour(second.root, 'fin')).toBe(0x31657f);
-  expect(colour(first.root, 'fuselage')).toBe(colour(second.root, 'fuselage'));
-});
-
 it.each(['A20N', 'AT76', 'EC45'])(
   'preserves %s silhouette and moving parts when batching',
   (id) => {
@@ -153,7 +131,7 @@ it.each(['A20N', 'AT76', 'EC45'])(
 );
 
 // TASK-315: per-type parts and dimensions: doors, windscreen, wingtip devices, fan faces,
-// flap-track and wing-to-body fairings, boarding-door sills, and the livery bands.
+// flap-track and wing-to-body fairings, and boarding-door sills.
 const sills: Record<AircraftClass, [number, number]> = {
   double_decker: [4.7, 5.6],
   widebody: [4.5, 5.6],
@@ -167,7 +145,7 @@ it.each(aircraftTypes)('$name: doors, windscreen, tips, fans, fairings and sill'
   const layout = aircraftLayout(type);
   const helicopter = type.class === 'helicopter';
   const jet = !helicopter && type.class !== 'propeller';
-  const { root } = buildAircraftMesh(type, aircraftLivery('G-ABCD'));
+  const { root } = buildAircraftMesh(type);
   const parts = (name: string) => root.children.filter((c) => c.name === name);
   const fans = root.children
     .filter(({ name }) => name === 'engine')
@@ -208,44 +186,6 @@ it.each(aircraftTypes)('$name: doors, windscreen, tips, fans, fairings and sill'
   expect(bridgeable(type)).toBe(
     type.class !== 'propeller' && type.class !== 'private' && !helicopter,
   );
-});
-
-it.each([
-  ['tail', 0],
-  ['cheatline', 2],
-  ['belly', 1],
-  ['tailcone', 1],
-  ['crown', 1],
-] as const)('paints the %s scheme in %i bands besides the belly', (style, bands) => {
-  const livery = { style, tail: 0x1f3f78, trim: null, engines: 0x1f3f78, belly: 0xc9ced4 };
-  const { root } = buildAircraftMesh(
-    aircraftTypes.find((t) => t.id === 'A20N')!,
-    livery,
-  );
-  const painted = root.children.filter((c) => c.name === 'livery') as Mesh<
-    never,
-    MeshLambertMaterial
-  >[];
-  expect(painted.filter((m) => m.material.color.getHex() === 0x1f3f78)).toHaveLength(bands);
-  expect(painted.filter((m) => m.material.color.getHex() === 0xc9ced4)).toHaveLength(1);
-  const engine = root.children.find((c) => c.name === 'engine')!.children[0] as Mesh<
-    never,
-    MeshLambertMaterial
-  >;
-  expect(engine.material.color.getHex()).toBe(0x1f3f78);
-  expect(
-    (root.getObjectByName('fin') as Mesh<never, MeshLambertMaterial>).material.color.getHex(),
-  ).toBe(0x1f3f78);
-});
-
-it('gives every registration one of the schemes, the same each time', () => {
-  const seen = new Set<string>();
-  for (let i = 0; i < 400; i++) {
-    const livery = aircraftLivery(`G-${i.toString(36).toUpperCase().padStart(4, 'A')}`);
-    expect(aircraftLivery(`G-${i.toString(36).toUpperCase().padStart(4, 'A')}`)).toBe(livery);
-    seen.add(JSON.stringify(livery));
-  }
-  expect(seen.size).toBe(10);
 });
 
 it('holds the main axle on the runway as the batched nose gear lifts and steers', () => {

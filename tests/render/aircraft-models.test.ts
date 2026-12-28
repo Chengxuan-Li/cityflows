@@ -19,15 +19,13 @@ import { gearBudget, gearLayout, tyreBands } from '../../src/render3d/aircraft-m
 import {
   AircraftModels,
   lodPixels,
-  liveryStyles,
   modelBody,
   modelGear,
   modelInfo,
-  paintOf,
-  paintSlot,
   selectLod,
   type AircraftModel,
 } from '../../src/render3d/aircraft-models';
+import { paintPart } from '../../src/render3d/aircraft-paint';
 import { aircraftTypes } from '../../src/schema/aircraft';
 import { fixedWingGearStations } from '../../src/sim/aircraft-motion';
 import { cabinSpan, cabinWindows } from '../../bench/aircraft-models';
@@ -181,21 +179,23 @@ it('docks the jet bridge at the real fuselage side', async () => {
   }
 });
 
-it('paints the livery onto the fuselage, fin and engines', async () => {
+it('gives every painted part of the body its code, without the cast strips and doors', async () => {
   const model = await load('B738');
-  // TASK-359: one body per level for every livery, each vertex painted per style.
+  // TASK-359: one body per level for every livery.
   const body = modelBody(model, 0);
   expect(modelBody(model, 0)).toBe(body);
-  const codes = body.getAttribute('liveryCode');
-  for (const style of liveryStyles) {
-    const slots = new Set<number>();
-    for (let i = 0; i < codes.count; i++) slots.add(paintOf(codes.getX(i), style));
-    expect(slots.has(paintSlot.tail)).toBe(true);
-    expect(slots.has(paintSlot.engines)).toBe(true);
-    // Pinstripes are cast strips, painted only in the styles that have them.
-    expect(slots.has(paintSlot.trim)).toBe(style !== 'crown' && style !== 'tail');
-  }
-  expect(model.lods[0]!.parts.some((p) => p.name === 'band-cheatline')).toBe(true);
+  const codes = body.getAttribute('paintPart');
+  const counts = new Map<number, number>();
+  for (let i = 0; i < codes.count; i++)
+    counts.set(codes.getX(i), (counts.get(codes.getX(i)) ?? 0) + 1);
+  const vertices = (name: string) =>
+    model.lods[0]!.parts.find((p) => p.name === name)!.geometry.index!.count;
+  for (const name of ['hull', 'wing', 'tail', 'engine'] as const)
+    expect(counts.get(paintPart[name])).toBe(vertices(name));
+  const cast = model.lods[0]!.parts.filter((p) => /^band-|^cd3d8dd$/.test(p.name));
+  expect(cast.length).toBeGreaterThan(1);
+  const all = model.lods[0]!.parts.reduce((sum, p) => sum + p.geometry.index!.count, 0);
+  expect(codes.count).toBe(all - cast.reduce((sum, p) => sum + p.geometry.index!.count, 0));
 });
 
 it('switches levels by on-screen size, with hysteresis', () => {

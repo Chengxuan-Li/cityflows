@@ -22,10 +22,11 @@ import {
   type ShaderMaterial,
 } from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { hull, plainLivery, type AircraftLivery } from '../render/aircraft-livery';
 import { aircraftLayout, type WingtipKind } from '../render/aircraft-outline';
+import { hull } from '../render/livery-schemes';
 import type { AircraftType } from '../schema/aircraft';
 import { fixedWingGearStations } from '../sim/aircraft-motion';
+import { paintPart, type PaintPart } from './aircraft-paint';
 
 type Point = [x: number, y: number, z: number];
 type Layout = ReturnType<typeof aircraftLayout>;
@@ -103,12 +104,17 @@ export function batchAircraftMesh(mesh: AircraftMesh, outline: ShaderMaterial) {
       if (outlined.has(part.name || part.parent!.name)) rim.push(geometry.clone());
       const { r, g, b } = part.material.color;
       const colors = new Float32Array(count * 3);
+      const code = (part.material.userData.paintPart as PaintPart | undefined) ?? paintPart.own;
       for (let i = 0; i < colors.length; i += 3) {
         colors[i] = r;
         colors[i + 1] = g;
         colors[i + 2] = b;
       }
       geometry.setAttribute('color', new Float32BufferAttribute(colors, 3));
+      geometry.setAttribute(
+        'paintPart',
+        new Float32BufferAttribute(new Float32Array(count).fill(code), 1),
+      );
       body.push(geometry);
       part.removeFromParent();
     }
@@ -189,8 +195,7 @@ function mirrored(mesh: Mesh) {
 }
 
 /** A patch of the fuselage skin between `x0` and `x1` and section angles `a0` to `a1` (0 on
- * top, positive to starboard), lifted by `lift` of the section radii: livery bands, doors and
- * the windscreen. Wrapping past +-pi joins under the belly. Samples fall on the fuselage's own
+ * top, positive to starboard), lifted by `lift` of the section radii: doors and the windscreen. Wrapping past +-pi joins under the belly. Samples fall on the fuselage's own
  * stations and section vertices, so each facet lies just outside the facet below it. */
 function skin(layout: Layout, x0: number, x1: number, a0: number, a1: number, lift: number) {
   const xs = [x0, ...layout.body.map((s) => s.x).filter((x) => x > x0 && x < x1), x1];
@@ -224,52 +229,6 @@ function arcOf(layout: Layout, x: number, low: number, high: number) {
   const { y, height } = layout.bodyAt(x);
   const angle = (h: number) => Math.acos(Math.min(1, Math.max(-1, (h - y) / height)));
   return [angle(high), angle(low)] as const;
-}
-
-/** Bands of the scheme on a white fuselage; fractions of the length from the tail. */
-function liveryBands(
-  layout: Layout,
-  length: number,
-  livery: AircraftLivery,
-  paint: (color: number) => MeshLambertMaterial,
-) {
-  const bands: Mesh[] = [];
-  const L = (f: number) => f * length;
-  // The light belly lies under the scheme's own bands where they overlap.
-  const band = (x0: number, x1: number, a0: number, a1: number, color: number, both = true) => {
-    const lift = color === livery.belly ? 1.008 : 1.012;
-    const right = new Mesh(skin(layout, L(x0), L(x1), a0, a1, lift), paint(color));
-    right.name = 'livery';
-    bands.push(right);
-    if (both) {
-      const left = mirrored(right);
-      left.name = 'livery';
-      bands.push(left);
-    }
-  };
-  const around = (x0: number, x1: number, a: number, color: number, top: boolean) =>
-    band(x0, x1, top ? -a : a, top ? a : 2 * Math.PI - a, color, false);
-  if (livery.belly !== null) around(-0.42, 0.43, 2.02, livery.belly, false);
-  switch (livery.style) {
-    case 'cheatline':
-      band(-0.44, 0.395, 1.45, 1.58, livery.tail);
-      if (livery.trim !== null) band(-0.42, 0.39, 1.62, 1.665, livery.trim);
-      break;
-    case 'belly':
-      around(-0.45, 0.47, 1.8, livery.tail, false);
-      if (livery.trim !== null) band(-0.43, 0.45, 1.7, 1.75, livery.trim);
-      break;
-    case 'tailcone':
-      around(-0.5, -0.27, 1.45, livery.tail, true);
-      if (livery.trim !== null) band(-0.27, 0.395, 1.5, 1.555, livery.trim);
-      break;
-    case 'crown':
-      around(-0.36, 0.395, 1.02, livery.tail, true);
-      break;
-    case 'tail':
-      break;
-  }
-  return bands;
 }
 
 /** Interpolates the wing planform at `z` metres from the centreline. */
@@ -1013,14 +972,11 @@ function lightMounts(type: AircraftType, layout: Layout): AircraftLightMounts {
   };
 }
 
-/** A procedural model centred along its length, with +X forward and Y = 0 at ground level. A
- * number paints the plain scheme of that tail colour. The model has no pose: callers place and
- * tilt `root` (TASK-314 owns the attitude). */
-export function buildAircraftMesh(
-  type: AircraftType,
-  scheme: AircraftLivery | number = 0x31657f,
-): AircraftMesh {
-  const livery = typeof scheme === 'number' ? plainLivery(scheme) : scheme;
+/** A procedural model centred along its length, with +X forward and Y = 0 at ground level. Its
+ * materials show a plain white and teal scheme; drawn by the batches, the parts they mark
+ * (`paintPart`) take a livery. The model has no pose: callers place and tilt `root` (TASK-314 owns
+ * the attitude). */
+export function buildAircraftMesh(type: AircraftType): AircraftMesh {
   const layout = aircraftLayout(type);
   const { body, radius, bodyY, wing, tailplane, fin, engines, rotorX, rotorY } = layout;
   const { lengthM: length, spanM: span, class: category } = type;
@@ -1034,13 +990,20 @@ export function buildAircraftMesh(
     if (!material) paints.set(color, (material = new MeshLambertMaterial({ color })));
     return material;
   };
+  const painted = (part: PaintPart, color: number) => {
+    const material = new MeshLambertMaterial({ color });
+    material.userData.paintPart = part;
+    return material;
+  };
+  const accent = 0x31657f;
+  const skinPaint = painted(paintPart.body, hull);
   const metal = paint(0xb8c1ca);
   const glass = paint(0x233747);
   const rubber = paint(0x252b31);
   const blades = paint(0x4d5964);
   const fan = paint(0x2f353c);
   const exhaust = paint(0x6c757e);
-  const seam = paint(0xd3d8dd);
+  const seam = painted(paintPart.door, 0xd3d8dd);
   const named = <T extends Object3D>(object: T, name: string) => {
     object.name = name;
     return object;
@@ -1055,18 +1018,18 @@ export function buildAircraftMesh(
           tip(body[0]!),
           tip(body.at(-1)!),
         ),
-        paint(hull),
+        skinPaint,
       ),
       'fuselage',
     ),
   );
-  for (const band of liveryBands(layout, length, livery, paint)) root.add(band);
   if (wing.length) {
     root.add(named(liftingSurface(wing, metal), 'wings'));
     if (layout.tip !== 'none' && layout.tip !== 'raked') {
       const tips = new Group();
+      const tipPaint = painted(paintPart.tip, accent);
       for (const geometry of wingtip(layout.tip, layout, span / 2)) {
-        const right = new Mesh(geometry, paint(livery.tail));
+        const right = new Mesh(geometry, tipPaint);
         tips.add(mirrored(right), right);
       }
       root.add(named(tips, 'winglets'));
@@ -1090,7 +1053,7 @@ export function buildAircraftMesh(
           [fin.baseX - fin.baseChord * 0.33, fin.baseY, 0],
           [fin.tipX - fin.tipChord * 0.33, fin.tipY, 0],
         ),
-        paint(livery.tail),
+        painted(paintPart.fin, accent),
       ),
       'fin',
     ),
@@ -1146,7 +1109,6 @@ export function buildAircraftMesh(
       root.add(named(fairing, 'fairing'), named(mirrored(fairing), 'fairing'));
     }
   // The wing-to-body fairing under a low wing; the ATR carries its main gear in side sponsons.
-  const belly = paint(livery.belly ?? hull);
   if (jet && wing.length && wing[0]!.y < bodyY) {
     const { x, chord } = wing[0]!;
     const y = bodyY - radius * 0.5;
@@ -1163,7 +1125,7 @@ export function buildAircraftMesh(
             [x + chord * 0.05, y, 0],
             [x - chord * 1.1, y, 0],
           ),
-          belly,
+          skinPaint,
         ),
         'fairing',
       ),
@@ -1180,12 +1142,13 @@ export function buildAircraftMesh(
         [length * 0.09, 0, 0],
         [length * -0.18, 0, 0],
       ),
-      belly,
+      skinPaint,
     );
     sponson.position.set(0, bodyY - radius * 0.62, radius * 0.78);
     root.add(named(sponson, 'fairing'), named(mirrored(sponson), 'fairing'));
   }
 
+  const enginePaint = painted(paintPart.engine, hull);
   const propellers: Group[] = [];
   for (const engine of engines) {
     const { x, y, z, length, radius: r, propRadius } = engine;
@@ -1205,7 +1168,7 @@ export function buildAircraftMesh(
           [-half, 0, 0],
           [half, 0, 0],
         ),
-        paint(livery.engines),
+        enginePaint,
       ),
     );
     if (propRadius) {
