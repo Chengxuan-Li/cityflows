@@ -1,0 +1,274 @@
+// Prototype (not for main): a tile's own view as three.js objects. The buildings, the painted
+// ground and the plain trees a worker sends (job-build.ts), made, changed and let go of.
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  ConeGeometry,
+  DoubleSide,
+  Group,
+  IcosahedronGeometry,
+  InstancedMesh,
+  LinearMipmapLinearFilter,
+  Matrix4,
+  Mesh,
+  MeshLambertMaterial,
+  SRGBColorSpace,
+  Texture,
+  type Material,
+  type Object3D,
+} from 'three';
+import { buildingMaterial } from '../../src/render3d/context';
+import { mapPalettes } from '../../src/render/style';
+import { latticeUnit } from '../../src/geo/seed';
+import { looks, vec, type Element } from '../../src/render3d/style-looks';
+import type { Pick } from './assemble';
+import type { Detail } from './detail-layer';
+import type { Placement } from './scene-frame';
+import type { DetailTimes, Packed, TileStats } from './worker';
+
+/** Points of a layer's `heights` along a tile's side. */
+export const GROUND_N = 65;
+
+/** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
+const GROUND_ELEMENT: Element = 'other';
+
+// The ground is painted in a pale map palette (ground.ts). In a drawn style (`CF_DRAWN`, which
+// style-pass.ts defines in its variants) the paint is taken to the Model city's palette: greens to
+// its lawn, darker where the paint is (woods), blues to its water, and the rest darkened so that
+// open land reads as its stone ground and a carriageway as its asphalt. Snow stays white.
+const model = looks.model.palette;
+const groundGrade = `
+#ifdef CF_DRAWN
+{
+  vec3 c = diffuseColor.rgb;
+  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float green = smoothstep(0.02, 0.08, c.g - max(c.r, c.b));
+  float blue = smoothstep(0.03, 0.10, c.b - c.r) * (1.0 - green) * (1.0 - smoothstep(0.72, 0.84, lum));
+  vec3 at = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
+  float grain = cfNoise(at.xz / 28.0) * 0.6 + cfNoise(at.xz / 7.0) * 0.4;
+  vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
+  vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
+  diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
+}
+#endif`;
+
+function groundMaterial() {
+  const material = new MeshLambertMaterial({ color: 0xffffff });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <map_fragment>',
+      `#include <map_fragment>${groundGrade}`,
+    );
+  };
+  material.customProgramCacheKey = () => 'globe-ground';
+  return material;
+}
+
+/** What is drawn for a tile. */
+export interface Layer {
+  group: Group;
+  buildings?: Mesh;
+  ground?: Mesh;
+  texture?: Texture;
+  trees: InstancedMesh[];
+  picks: Pick[];
+  heights?: Float32Array;
+  stats?: TileStats;
+  sheets: string;
+  detail?: Detail;
+  /** The near detail: asked for, being built, or failed. */
+  detailState?: 'queued' | 'building' | 'failed';
+  /** What a failed build measured before it stopped. */
+  detailStats?: DetailTimes;
+  detailAsked?: number;
+  detailError?: string;
+}
+
+/** What a worker sends of a tile's own view. */
+export interface TileResult {
+  buildings?: Packed;
+  ground?: {
+    positions: Float32Array;
+    normals: Float32Array;
+    uvs: Float32Array;
+    indices: Uint16Array;
+  };
+  bitmap?: ImageBitmap;
+  picks?: Pick[];
+  stats?: TileStats;
+}
+
+const tmp = new Matrix4();
+
+function geometryOf(packed: Packed) {
+  const geometry = new BufferGeometry();
+  for (const [name, a] of Object.entries(packed.attributes))
+    geometry.setAttribute(
+      name,
+      new BufferAttribute(a.array as Float32Array, a.itemSize, a.normalized),
+    );
+  if (packed.index) geometry.setIndex(new BufferAttribute(packed.index as Uint32Array, 1));
+  geometry.computeBoundingSphere();
+  geometry.computeBoundingBox();
+  return geometry;
+}
+
+/** Once a buffer is on the GPU its copy in memory is let go. */
+function releaseAfterUpload(geometry: BufferGeometry) {
+  const release = function (this: BufferAttribute) {
+    (this as unknown as { array: unknown }).array = new Float32Array(0);
+  };
+  for (const attribute of Object.values(geometry.attributes)) {
+    const before = (attribute as BufferAttribute).onUploadCallback as (() => void) | undefined;
+    (attribute as BufferAttribute).onUpload(function (this: BufferAttribute) {
+      before?.call(this);
+      release.call(this);
+    });
+  }
+  geometry.index?.onUpload(release);
+}
+
+export class TileLayers {
+  private readonly walls: Material;
+  private readonly crowns = [new IcosahedronGeometry(1, 0), new ConeGeometry(0.55, 1.6, 6)];
+  private readonly crownMaterial = new MeshLambertMaterial({ color: 0xffffff });
+
+  /** `parts` is told what each mesh is drawn as (tiles.ts). */
+  constructor(private readonly parts: Map<Object3D, Element>) {
+    const walls = buildingMaterial(mapPalettes.light.buildings.window);
+    walls.side = DoubleSide;
+    this.walls = walls;
+    this.crowns[0]!.translate(0, 0.75, 0);
+    this.crowns[1]!.translate(0, 0.8, 0);
+  }
+
+  /** A tile's first view, placed in the scene. `replaces`: it follows a rule change, and what was
+   * drawn before is kept for the before-and-after view. `sheets` is its key (sheets.ts). */
+  make(message: TileResult, at: Placement, replaces: boolean, sheets: string): Layer {
+    const group = new Group();
+    group.position.set(at.x, 0, at.z);
+    group.scale.set(at.scale, 1, at.scale);
+    group.updateMatrixWorld(true);
+    group.userData.replaces = replaces;
+    const layer: Layer = {
+      group,
+      trees: [],
+      picks: message.picks ?? [],
+      stats: message.stats,
+      sheets,
+    };
+    if (message.ground) {
+      const geometry = new BufferGeometry();
+      geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
+      geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
+      geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
+      geometry.setAttribute('normal', new BufferAttribute(message.ground.normals, 3));
+      layer.heights = new Float32Array(GROUND_N * GROUND_N);
+      for (let i = 0; i < layer.heights.length; i++)
+        layer.heights[i] = message.ground.positions[i * 3 + 1]!;
+      layer.ground = new Mesh(geometry, groundMaterial());
+      // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
+      layer.ground.frustumCulled = false;
+      layer.ground.receiveShadow = true;
+      this.parts.set(layer.ground, GROUND_ELEMENT);
+      group.add(layer.ground);
+      if (message.bitmap) this.setTexture(layer, message.bitmap);
+    }
+    // A tile without buildings has an empty geometry: no mesh.
+    if (message.buildings?.attributes.normal) {
+      const geometry = geometryOf(message.buildings);
+      // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
+      // drawn once whatever the view, and culled again from then on.
+      geometry.computeBoundingSphere();
+      const mesh = new Mesh(geometry, this.walls);
+      mesh.frustumCulled = false;
+      (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
+      releaseAfterUpload(geometry);
+      mesh.castShadow = mesh.receiveShadow = true;
+      this.parts.set(mesh, 'building');
+      layer.buildings = mesh;
+      group.add(layer.buildings);
+    }
+    return layer;
+  }
+
+  setTexture(layer: Layer, bitmap: ImageBitmap) {
+    const material = layer.ground?.material as MeshLambertMaterial | undefined;
+    if (!material) return bitmap.close();
+    const old = layer.texture;
+    const texture = new Texture(bitmap);
+    texture.colorSpace = SRGBColorSpace;
+    texture.flipY = false;
+    texture.anisotropy = 8;
+    texture.minFilter = LinearMipmapLinearFilter;
+    texture.generateMipmaps = true;
+    texture.needsUpdate = true;
+    // The bitmap's copy in memory goes once the GPU has it.
+    texture.onUpdate = () => bitmap.close();
+    material.map = texture;
+    material.needsUpdate = true;
+    layer.texture = texture;
+    old?.dispose();
+  }
+
+  /** The plain trees of a tile, in place of those it had. */
+  plant(layer: Layer, trees: Float32Array) {
+    for (const mesh of layer.trees) {
+      layer.group.remove(mesh);
+      this.parts.delete(mesh);
+      mesh.dispose();
+    }
+    layer.trees = [];
+    const count = trees.length / 5;
+    const byKind = [0, 0];
+    for (let i = 0; i < count; i++) byKind[trees[i * 5 + 4]!]!++;
+    const colour = new Color();
+    for (const kind of [0, 1]) {
+      if (!byKind[kind]) continue;
+      const mesh = new InstancedMesh(this.crowns[kind]!, this.crownMaterial, byKind[kind]!);
+      let n = 0;
+      for (let i = 0; i < count; i++) {
+        if (trees[i * 5 + 4] !== kind) continue;
+        const height = trees[i * 5 + 3]!;
+        const width = kind ? height * 0.42 : height * 0.5;
+        tmp.makeScale(width, kind ? height / 1.6 : height * 0.62, width);
+        tmp.setPosition(
+          trees[i * 5]!,
+          trees[i * 5 + 1]! + (kind ? 0 : height * 0.12),
+          trees[i * 5 + 2]!,
+        );
+        mesh.setMatrixAt(n, tmp);
+        const shade = latticeUnit(
+          Math.round(trees[i * 5]! * 10),
+          Math.round(trees[i * 5 + 2]! * 10),
+        );
+        if (kind) colour.setHSL(0.36 + 0.04 * shade, 0.3, 0.27 + 0.07 * shade);
+        else colour.setHSL(0.25 + 0.07 * shade, 0.34, 0.36 + 0.1 * shade);
+        mesh.setColorAt(n++, colour);
+      }
+      mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+      mesh.computeBoundingSphere();
+      mesh.castShadow = true;
+      this.parts.set(mesh, 'tree');
+      layer.group.add(mesh);
+      layer.trees.push(mesh);
+    }
+  }
+
+  /** Lets go of everything a tile drew but its near detail (detail-layer.ts), which goes first. */
+  dispose(layer: Layer) {
+    layer.group.removeFromParent();
+    layer.buildings?.geometry.dispose();
+    layer.ground?.geometry.dispose();
+    (layer.ground?.material as Material | undefined)?.dispose();
+    layer.texture?.dispose();
+    for (const mesh of layer.trees) {
+      this.parts.delete(mesh);
+      mesh.dispose();
+    }
+    if (layer.ground) this.parts.delete(layer.ground);
+    if (layer.buildings) this.parts.delete(layer.buildings);
+  }
+}

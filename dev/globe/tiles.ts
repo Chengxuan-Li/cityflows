@@ -1,85 +1,20 @@
 // Prototype (not for main): the tiles round the camera. Asks the workers for them nearest first,
 // places each in the session's frame, hands its buffers to the GPU and drops what falls behind.
-import {
-  BufferAttribute,
-  BufferGeometry,
-  Color,
-  ConeGeometry,
-  DataTexture,
-  DoubleSide,
-  Group,
-  IcosahedronGeometry,
-  InstancedMesh,
-  LinearFilter,
-  LinearMipmapLinearFilter,
-  Matrix4,
-  Mesh,
-  MeshLambertMaterial,
-  RedFormat,
-  SRGBColorSpace,
-  Texture,
-  type Material,
-  type Object3D,
-} from 'three';
-import { buildingMaterial } from '../../src/render3d/context';
-import { mapPalettes } from '../../src/render/style';
-import { latticeUnit } from '../../src/geo/seed';
-import { looks, vec, type Element } from '../../src/render3d/style-looks';
-import type { Pick } from './assemble';
-import {
-  EXTENT,
-  WORLD,
-  lonLatToUnit,
-  tileFrame,
-  tileKey,
-  type TileFrame,
-  type TileId,
-} from './overture';
+// Which tiles: select.ts. In what order: queue.ts. What is drawn: tile-layer.ts, detail-layer.ts.
+import { Group, type Object3D } from 'three';
+import type { Element } from '../../src/render3d/style-looks';
+import { EXTENT, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import { regionTouches, sheetKey, type Sheets } from './sheets';
 import { cacheHas, cacheKey } from './cache';
 import { Fetcher } from './fetcher';
-import { detailLayers, type Density, type DetailLayer } from './detail';
+import type { Density, DetailLayer } from './detail';
+import { DetailLayers } from './detail-layer';
 import type { PackedLayer } from './pack';
-import { unpack, type Unpacked } from './unpack';
-import type { BuildJob, DetailJob, DetailTimes, Packed, TileStats } from './worker';
-
-const EARTH_M = 2 * Math.PI * 6378137;
-const GROUND_N = 65;
-
-/** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
-const GROUND_ELEMENT: Element = 'other';
-
-// The ground is painted in a pale map palette (ground.ts). In a drawn style (`CF_DRAWN`, which
-// style-pass.ts defines in its variants) the paint is taken to the Model city's palette: greens to
-// its lawn, darker where the paint is (woods), blues to its water, and the rest darkened so that
-// open land reads as its stone ground and a carriageway as its asphalt. Snow stays white.
-const model = looks.model.palette;
-const groundGrade = `
-#ifdef CF_DRAWN
-{
-  vec3 c = diffuseColor.rgb;
-  float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  float green = smoothstep(0.02, 0.08, c.g - max(c.r, c.b));
-  float blue = smoothstep(0.03, 0.10, c.b - c.r) * (1.0 - green) * (1.0 - smoothstep(0.72, 0.84, lum));
-  vec3 at = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
-  float grain = cfNoise(at.xz / 28.0) * 0.6 + cfNoise(at.xz / 7.0) * 0.4;
-  vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
-  vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
-  diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
-}
-#endif`;
-
-function groundMaterial() {
-  const material = new MeshLambertMaterial({ color: 0xffffff });
-  material.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <map_fragment>',
-      `#include <map_fragment>${groundGrade}`,
-    );
-  };
-  material.customProgramCacheKey = () => 'globe-ground';
-  return material;
-}
+import { Queue, workOf } from './queue';
+import { SceneFrame } from './scene-frame';
+import { byDistance, select } from './select';
+import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
+import type { BuildJob, DetailJob, DetailTimes } from './worker';
 
 export interface Settings {
   release: string;
@@ -101,37 +36,6 @@ export interface Settings {
   crowns: 'model' | 'kit';
 }
 
-/** The near detail of a tile as it is drawn. */
-interface Detail {
-  group: Group;
-  unpacked: Unpacked;
-  stats: DetailTimes;
-  density?: Density;
-  /** Milliseconds on the main thread to make its objects. */
-  unpackMs: number;
-  /** From the moment it was asked for. */
-  doneMs: number;
-}
-
-interface Layer {
-  group: Group;
-  buildings?: Mesh;
-  ground?: Mesh;
-  texture?: Texture;
-  trees: InstancedMesh[];
-  picks: Pick[];
-  heights?: Float32Array;
-  stats?: TileStats;
-  sheets: string;
-  detail?: Detail;
-  /** The near detail: asked for, being built, or failed. */
-  detailState?: 'queued' | 'building' | 'failed';
-  /** What a failed build measured before it stopped. */
-  detailStats?: DetailTimes;
-  detailAsked?: number;
-  detailError?: string;
-}
-
 interface Slot {
   tile: TileId;
   frame: TileFrame;
@@ -149,64 +53,25 @@ interface Slot {
   error?: string;
 }
 
-const tmp = new Matrix4();
-
-function geometryOf(packed: Packed) {
-  const geometry = new BufferGeometry();
-  for (const [name, a] of Object.entries(packed.attributes))
-    geometry.setAttribute(
-      name,
-      new BufferAttribute(a.array as Float32Array, a.itemSize, a.normalized),
-    );
-  if (packed.index) geometry.setIndex(new BufferAttribute(packed.index as Uint32Array, 1));
-  geometry.computeBoundingSphere();
-  geometry.computeBoundingBox();
-  return geometry;
-}
-
-/** Once a buffer is on the GPU its copy in memory is let go. */
-function releaseAfterUpload(geometry: BufferGeometry) {
-  const release = function (this: BufferAttribute) {
-    (this as unknown as { array: unknown }).array = new Float32Array(0);
-  };
-  for (const attribute of Object.values(geometry.attributes)) {
-    const before = (attribute as BufferAttribute).onUploadCallback as (() => void) | undefined;
-    (attribute as BufferAttribute).onUpload(function (this: BufferAttribute) {
-      before?.call(this);
-      release.call(this);
-    });
-  }
-  geometry.index?.onUpload(release);
-}
-
 export class Tiles {
   readonly root = new Group();
   readonly beforeRoot = new Group();
   /** What each mesh is drawn as in the app's drawn styles (style-pass.ts `StyleParts`). */
   readonly parts = new Map<Object3D, Element>();
   private readonly slots = new Map<string, Slot>();
-  private readonly workers: Worker[] = [];
-  private readonly busy = new Map<Worker, number>();
+  private readonly queue = new Queue<Worker>();
   private readonly jobs = new Map<number, Slot>();
   private readonly detailJobs = new Map<number, { slot: Slot; layer: Layer }>();
+  private readonly layers = new TileLayers(this.parts);
+  private readonly details = new DetailLayers(this.parts);
   /** The layers of the near detail that are shown. */
-  readonly shown = new Set<DetailLayer>(detailLayers);
-  /** The built density under the detail tiles, one grid for the style pass's lawns. */
-  density?: { texture: DataTexture; rect: [number, number, number, number] };
+  readonly shown = this.details.shown;
   onDensity: () => void = () => {};
-  private densityDirty = false;
-  private nextJob = 1;
   readonly fetcher: Fetcher;
-  private readonly walls: Material;
-  private readonly crowns = [new IcosahedronGeometry(1, 0), new ConeGeometry(0.55, 1.6, 6)];
-  private readonly crownMaterial = new MeshLambertMaterial({ color: 0xffffff });
-  /** Units of the session's origin, and metres to a unit there. */
-  private ox = 0;
-  private oy = 0;
-  private m0 = 1;
+  private readonly scene = new SceneFrame();
   private centre: TileId = { z: 14, x: 0, y: 0 };
-  /** Units of the camera's target. */
-  private target: [number, number] = [0, 0];
+  /** The camera's target in units, and the rings round it, as of the last `moveTo`. */
+  private view = { ux: 0, uy: 0, near: 0, far: 0 };
   /** False until a place is chosen: nothing is asked for before. */
   private entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
@@ -220,24 +85,23 @@ export class Tiles {
     public sheets: Sheets,
     readonly settings: Settings,
   ) {
-    const walls = buildingMaterial(mapPalettes.light.buildings.window);
-    walls.side = DoubleSide;
-    this.walls = walls;
-    this.crowns[0]!.translate(0, 0.75, 0);
-    this.crowns[1]!.translate(0, 0.8, 0);
     this.fetcher = new Fetcher(settings.release);
     for (let i = 0; i < settings.workers; i++) {
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
       worker.onmessage = (event) => this.received(worker, event.data);
-      this.workers.push(worker);
+      this.queue.workers.push(worker);
     }
+  }
+
+  /** The built density under the detail tiles, one grid for the style pass's lawns. */
+  get density() {
+    return this.details.density;
   }
 
   /** Starts a session at a place: the origin of the scene's frame. */
   enter(lon: number, lat: number) {
     for (const key of [...this.slots.keys()]) this.drop(key);
-    [this.ox, this.oy] = lonLatToUnit(lon, lat);
-    this.m0 = (EARTH_M / WORLD) * Math.cos((lat * Math.PI) / 180);
+    this.scene.anchor(lon, lat);
     this.epoch = performance.now();
     this.lastChange = undefined;
     this.entered = true;
@@ -246,10 +110,10 @@ export class Tiles {
 
   /** The scene's x and z of a unit. */
   toScene(ux: number, uy: number) {
-    return { x: (ux - this.ox) * this.m0, z: (uy - this.oy) * this.m0 };
+    return this.scene.toScene(ux, uy);
   }
   toUnit(x: number, z: number): [number, number] {
-    return [this.ox + x / this.m0, this.oy + z / this.m0];
+    return this.scene.toUnit(x, z);
   }
 
   /** Asks for the tiles round a point of the scene and drops those far from it. */
@@ -259,32 +123,20 @@ export class Tiles {
     const centre = { z: 14, x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
     this.centre = centre;
     const { near, far } = this.settings;
-    const wanted = new Map<string, 'near' | 'far'>();
-    for (let dy = -far; dy <= far; dy++)
-      for (let dx = -far; dx <= far; dx++) {
-        const tile = { z: 14, x: centre.x + dx, y: centre.y + dy };
-        if (tile.y < 0 || tile.y >= 2 ** 14) continue;
-        tile.x = ((tile.x % 2 ** 14) + 2 ** 14) % 2 ** 14;
-        wanted.set(tileKey(tile), Math.max(Math.abs(dx), Math.abs(dy)) <= near ? 'near' : 'far');
-      }
     for (const [key, slot] of this.slots) {
       const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
       if (distance > far + 1) this.drop(key);
       // The near detail stays while the tile is near, and goes when it is not.
-      else if (distance > near && slot.layer?.detail) this.dropDetail(slot.layer);
+      else if (distance > near && slot.layer?.detail) this.details.drop(slot.layer);
     }
-    this.target = [ux, uy];
+    this.view = { ux, uy, near, far };
     this.trimDetail();
-    const apart = (key: string) => {
-      const [, tx, ty] = key.split('/').map(Number);
-      return Math.max(Math.abs(tx! - centre.x), Math.abs(ty! - centre.y));
-    };
-    // The tile under the camera first: the requests of a view share one connection.
-    for (const [key, detail] of [...wanted].sort((a, b) => apart(a[0]) - apart(b[0]))) {
+    for (const { tile, level } of this.wanted()) {
+      if (level === 'N') continue; // Asked for when a worker is free (`pump`).
+      const detail = level === 'L1' ? 'near' : 'far';
+      const key = tileKey(tile);
       const slot = this.slots.get(key);
       if (!slot) {
-        const [z, tx, ty] = key.split('/').map(Number);
-        const tile = { z: z!, x: tx!, y: ty! };
         // A near tile is asked for now, unless it is in the cache and needs nothing from the
         // network. A far tile is asked for when a worker starts on it, so that it does not take
         // bandwidth from the first view.
@@ -347,27 +199,32 @@ export class Tiles {
     this.onChange();
   }
 
+  /** What the view wants (select.ts), given the tiles that are held. */
+  private wanted() {
+    const full = [...this.slots.values()].filter((slot) => slot.detail === 'near');
+    return select({
+      ...this.view,
+      detail: this.settings.detail,
+      full: full.map((slot) => slot.tile),
+    });
+  }
+
   /** The tiles that get the near detail: the nearest to the camera's target. */
   private detailWanted() {
-    const [ux, uy] = this.target;
-    const apart = (slot: Slot) => Math.hypot(slot.frame.cx - ux, slot.frame.cy - uy);
-    return [...this.slots.values()]
-      .filter((slot) => slot.detail === 'near')
-      .sort((a, b) => apart(a) - apart(b))
-      .slice(0, this.settings.detail);
+    return this.wanted().flatMap(({ tile, level }) => {
+      const slot = level === 'N' ? this.slots.get(tileKey(tile)) : undefined;
+      return slot?.detail === 'near' ? [slot] : [];
+    });
   }
 
   /** Lets go of the near detail of tiles that fell behind: those wanted keep theirs, and two
    * more, so that a camera that moves back and forth does not build a tile twice. */
   private trimDetail() {
-    const [ux, uy] = this.target;
-    const apart = (slot: Slot) => Math.hypot(slot.frame.cx - ux, slot.frame.cy - uy);
     const keep = this.settings.detail ? this.settings.detail + 2 : 0;
-    [...this.slots.values()]
-      .filter((slot) => slot.layer?.detail)
-      .sort((a, b) => apart(a) - apart(b))
+    const held = [...this.slots.values()].filter((slot) => slot.layer?.detail);
+    byDistance(held, this.view.ux, this.view.uy)
       .slice(keep)
-      .forEach((slot) => this.dropDetail(slot.layer!));
+      .forEach((slot) => this.details.drop(slot.layer!));
   }
 
   /** How many tiles get the near detail, from now on. */
@@ -377,40 +234,23 @@ export class Tiles {
       if (slot.layer?.detailState === 'failed') slot.layer.detailState = undefined;
     this.trimDetail();
     if (count === 0)
-      for (const slot of this.slots.values()) if (slot.layer?.detail) this.dropDetail(slot.layer);
+      for (const slot of this.slots.values()) if (slot.layer?.detail) this.details.drop(slot.layer);
     this.pump();
     this.onChange();
   }
 
   private pump() {
-    const queued = [...this.slots.values()]
-      .filter((slot) => slot.state === 'queued')
-      .sort((a, b) => this.rank(a) - this.rank(b));
-    // The near detail waits for every tile's own view.
-    const details = queued.length
-      ? []
-      : this.detailWanted().filter(
-          (slot) =>
-            slot.state === 'complete' &&
-            slot.layer &&
-            !slot.layer.detail &&
-            (slot.layer.detailState ?? 'queued') === 'queued',
-        );
-    for (const worker of this.workers) {
-      if (this.busy.has(worker)) continue;
-      const slot = queued.shift();
-      if (!slot) {
-        const next = details.shift();
-        if (!next?.layer) return;
-        const id = this.nextJob++;
-        next.layer.detailState = 'building';
-        next.layer.detailAsked = performance.now();
-        this.detailJobs.set(id, { slot: next, layer: next.layer });
-        this.busy.set(worker, id);
+    const work = workOf([...this.slots.values()], this.centre, () => this.detailWanted());
+    this.queue.pump(work, (worker, id, { type, slot }) => {
+      if (type === 'detail') {
+        const layer = slot.layer!;
+        layer.detailState = 'building';
+        layer.detailAsked = performance.now();
+        this.detailJobs.set(id, { slot, layer });
         const job: DetailJob = {
           type: 'detail',
           id,
-          tile: next.tile,
+          tile: slot.tile,
           sheets: this.sheets,
           layers: this.settings.layers,
           cells: this.settings.cells,
@@ -418,13 +258,11 @@ export class Tiles {
           crowns: this.settings.crowns,
         };
         worker.postMessage(job);
-        continue;
+        return;
       }
-      const id = this.nextJob++;
       slot.state = 'building';
       slot.job = id;
       this.jobs.set(id, slot);
-      this.busy.set(worker, id);
       const job: BuildJob = {
         type: 'build',
         id,
@@ -436,20 +274,12 @@ export class Tiles {
         texturePx: slot.detail === 'near' ? 2048 : 1024,
       };
       worker.postMessage(job);
-    }
-  }
-
-  private rank(slot: Slot) {
-    const distance = Math.max(
-      Math.abs(slot.tile.x - this.centre.x),
-      Math.abs(slot.tile.y - this.centre.y),
-    );
-    return distance + (slot.detail === 'far' ? 10 : 0);
+    });
   }
 
   private received(
     worker: Worker,
-    message: {
+    message: TileResult & {
       type: 'first' | 'complete' | 'error' | 'cache' | 'need' | 'detail';
       id: number;
       layer?: PackedLayer;
@@ -457,17 +287,7 @@ export class Tiles {
       density?: Density;
       theme?: string;
       tile?: TileId;
-      buildings?: Packed;
-      ground?: {
-        positions: Float32Array;
-        normals: Float32Array;
-        uvs: Float32Array;
-        indices: Uint16Array;
-      };
-      bitmap?: ImageBitmap;
-      picks?: Pick[];
       trees?: Float32Array;
-      stats?: TileStats;
       message?: string;
     },
   ) {
@@ -479,12 +299,12 @@ export class Tiles {
         : undefined;
     if (detailed) {
       this.detailJobs.delete(message.id);
-      if (this.busy.get(worker) === message.id) this.busy.delete(worker);
+      this.queue.done(worker, message.id);
       const { slot, layer } = detailed;
       const current = this.slots.get(tileKey(slot.tile)) === slot && slot.layer === layer;
       const stats = message.stats as unknown as DetailTimes | undefined;
       if (message.type === 'detail' && current && message.layer && stats) {
-        this.attach(slot, layer, message.layer, message.offset!, stats, message.density);
+        this.details.attach(layer, message.layer, message.offset!, stats, message.density);
         layer.detailState = undefined;
       } else if (current) {
         layer.detailState = 'failed';
@@ -512,7 +332,7 @@ export class Tiles {
     const finished = message.type !== 'first';
     if (finished) {
       this.jobs.delete(message.id);
-      if (this.busy.get(worker) === message.id) this.busy.delete(worker);
+      this.queue.done(worker, message.id);
     }
     // A tile dropped or asked for again while it was being built: its result is not used.
     if (!slot || slot.job !== message.id) {
@@ -526,7 +346,13 @@ export class Tiles {
       console.error('tile', tileKey(slot.tile), message.message);
     } else if (message.type === 'first') {
       const previous = slot.layer;
-      slot.layer = this.layerOf(slot, message);
+      slot.layer = this.layers.make(
+        message,
+        this.scene.place(slot.frame),
+        Boolean(slot.before),
+        sheetKey(this.sheets, slot.tile),
+      );
+      this.root.add(slot.layer.group);
       if (previous) this.dispose(previous);
       slot.state = 'first';
       slot.firstAt = performance.now();
@@ -536,8 +362,8 @@ export class Tiles {
           if (was.get(pick.ref) !== pick.drawn) this.lastChange.buildings++;
       }
     } else if (slot.layer) {
-      if (message.bitmap) this.setTexture(slot.layer, message.bitmap);
-      if (message.trees) this.plant(slot, slot.layer, message.trees);
+      if (message.bitmap) this.layers.setTexture(slot.layer, message.bitmap);
+      if (message.trees) this.layers.plant(slot.layer, message.trees);
       slot.layer.stats = message.stats;
       slot.state = 'complete';
       slot.completeAt = performance.now();
@@ -548,272 +374,24 @@ export class Tiles {
     this.onChange();
   }
 
-  private layerOf(
-    slot: Slot,
-    message: {
-      buildings?: Packed;
-      ground?: {
-        positions: Float32Array;
-        normals: Float32Array;
-        uvs: Float32Array;
-        indices: Uint16Array;
-      };
-      bitmap?: ImageBitmap;
-      picks?: Pick[];
-      stats?: TileStats;
-    },
-  ): Layer {
-    const group = new Group();
-    const centre = this.toScene(slot.frame.cx, slot.frame.cy);
-    const k = this.m0 / slot.frame.mPerUnit;
-    group.position.set(centre.x, 0, centre.z);
-    group.scale.set(k, 1, k);
-    group.updateMatrixWorld(true);
-    group.userData.replaces = Boolean(slot.before);
-    const layer: Layer = {
-      group,
-      trees: [],
-      picks: message.picks ?? [],
-      stats: message.stats,
-      sheets: sheetKey(this.sheets, slot.tile),
-    };
-    if (message.ground) {
-      const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
-      geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
-      geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
-      geometry.setAttribute('normal', new BufferAttribute(message.ground.normals, 3));
-      layer.heights = new Float32Array(GROUND_N * GROUND_N);
-      for (let i = 0; i < layer.heights.length; i++)
-        layer.heights[i] = message.ground.positions[i * 3 + 1]!;
-      layer.ground = new Mesh(geometry, groundMaterial());
-      // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
-      layer.ground.frustumCulled = false;
-      layer.ground.receiveShadow = true;
-      this.parts.set(layer.ground, GROUND_ELEMENT);
-      group.add(layer.ground);
-      if (message.bitmap) this.setTexture(layer, message.bitmap);
-    }
-    // A tile without buildings has an empty geometry: no mesh.
-    if (message.buildings?.attributes.normal) {
-      const geometry = geometryOf(message.buildings);
-      // A tile outside the camera's view is not drawn, so its buffers would stay in memory: it is
-      // drawn once whatever the view, and culled again from then on.
-      geometry.computeBoundingSphere();
-      const mesh = new Mesh(geometry, this.walls);
-      mesh.frustumCulled = false;
-      (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
-      releaseAfterUpload(geometry);
-      mesh.castShadow = mesh.receiveShadow = true;
-      this.parts.set(mesh, 'building');
-      layer.buildings = mesh;
-      group.add(layer.buildings);
-    }
-    this.root.add(group);
-    return layer;
-  }
-
-  /** The near detail from a worker, drawn in place of the tile's painted ground, plain trees and
-   * first buildings where it brings its own. */
-  private attach(
-    slot: Slot,
-    layer: Layer,
-    packed: PackedLayer,
-    offset: { x: number; y: number },
-    stats: DetailTimes,
-    density: Density | undefined,
-  ) {
-    const start = performance.now();
-    const unpacked = unpack(packed);
-    const group = new Group();
-    group.position.set(offset.x, 0, offset.y);
-    for (const [name, part] of unpacked.layers) {
-      part.visible = this.shown.has(name as DetailLayer);
-      group.add(part);
-    }
-    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
-    layer.group.add(group);
-    layer.detail = {
-      group,
-      unpacked,
-      stats,
-      density,
-      unpackMs: performance.now() - start,
-      doneMs: performance.now() - (layer.detailAsked ?? start),
-    };
-    this.applyDetail(layer);
-    if (density) this.densityDirty = true;
-    void slot;
-  }
-
-  /** What the detail replaces is hidden while the layer that replaces it shows. */
-  private applyDetail(layer: Layer) {
-    const has = (name: DetailLayer) =>
-      Boolean(layer.detail?.unpacked.layers.has(name) && this.shown.has(name));
-    for (const [name, part] of layer.detail?.unpacked.layers ?? [])
-      part.visible = this.shown.has(name as DetailLayer);
-    if (layer.ground) layer.ground.visible = !has('ground');
-    if (layer.buildings) layer.buildings.visible = !has('buildings');
-    for (const mesh of layer.trees) mesh.visible = !has('trees');
-  }
-
   /** Shows or hides a layer of the near detail in every tile. */
   show(name: DetailLayer, on: boolean) {
     if (on) this.shown.add(name);
     else this.shown.delete(name);
     for (const slot of this.slots.values())
-      for (const layer of [slot.layer, slot.before]) if (layer) this.applyDetail(layer);
+      for (const layer of [slot.layer, slot.before]) if (layer) this.details.apply(layer);
     this.onChange();
-  }
-
-  private dropDetail(layer: Layer) {
-    const detail = layer.detail;
-    layer.detailState = undefined;
-    if (!detail) return;
-    for (const object of detail.unpacked.elements.keys()) this.parts.delete(object);
-    detail.group.removeFromParent();
-    detail.unpacked.dispose();
-    layer.detail = undefined;
-    this.applyDetail(layer);
-    if (detail.density) this.densityDirty = true;
-  }
-
-  /** One density grid over the detail tiles, for the style pass (4 m cells, as the app's). */
-  private mergeDensity() {
-    this.densityDirty = false;
-    const tiles = [...this.slots.values()].flatMap((slot) =>
-      slot.layer?.detail?.density
-        ? [{ slot, layer: slot.layer, d: slot.layer.detail.density }]
-        : [],
-    );
-    this.density?.texture.dispose();
-    this.density = undefined;
-    if (tiles.length) {
-      const cellM = 4;
-      let minX = Infinity,
-        minZ = Infinity,
-        maxX = -Infinity,
-        maxZ = -Infinity;
-      const placed = tiles.map(({ layer, d }) => {
-        const k = layer.group.scale.x;
-        const x0 = layer.group.position.x + (layer.detail!.group.position.x + d.rect[0]) * k,
-          z0 = layer.group.position.z + (layer.detail!.group.position.z + d.rect[1]) * k;
-        const w = k / d.rect[2],
-          h = k / d.rect[3];
-        minX = Math.min(minX, x0);
-        minZ = Math.min(minZ, z0);
-        maxX = Math.max(maxX, x0 + w);
-        maxZ = Math.max(maxZ, z0 + h);
-        return { d, x0, z0, w, h };
-      });
-      const cols = Math.ceil((maxX - minX) / cellM),
-        rows = Math.ceil((maxZ - minZ) / cellM);
-      const data = new Uint8Array(cols * rows);
-      for (const { d, x0, z0, w, h } of placed) {
-        const c0 = Math.round((x0 - minX) / cellM),
-          r0 = Math.round((z0 - minZ) / cellM);
-        const cs = Math.round(w / cellM),
-          rs = Math.round(h / cellM);
-        for (let r = 0; r < rs; r++) {
-          const sr = Math.min(d.height - 1, Math.floor(((r + 0.5) / rs) * d.height));
-          for (let c = 0; c < cs; c++) {
-            const sc = Math.min(d.width - 1, Math.floor(((c + 0.5) / cs) * d.width));
-            const at = (r0 + r) * cols + c0 + c;
-            if (r0 + r < rows && c0 + c < cols)
-              data[at] = Math.max(data[at]!, d.data[sr * d.width + sc]!);
-          }
-        }
-      }
-      const texture = new DataTexture(data, cols, rows, RedFormat);
-      texture.magFilter = texture.minFilter = LinearFilter;
-      texture.needsUpdate = true;
-      this.density = { texture, rect: [minX, minZ, 1 / (cols * cellM), 1 / (rows * cellM)] };
-    }
-    this.onDensity();
   }
 
   /** Called once a frame: work that waits for several tiles to settle. */
   tick() {
-    if (this.densityDirty) this.mergeDensity();
-  }
-
-  private setTexture(layer: Layer, bitmap: ImageBitmap) {
-    const material = layer.ground?.material as MeshLambertMaterial | undefined;
-    if (!material) return bitmap.close();
-    const old = layer.texture;
-    const texture = new Texture(bitmap);
-    texture.colorSpace = SRGBColorSpace;
-    texture.flipY = false;
-    texture.anisotropy = 8;
-    texture.minFilter = LinearMipmapLinearFilter;
-    texture.generateMipmaps = true;
-    texture.needsUpdate = true;
-    // The bitmap's copy in memory goes once the GPU has it.
-    texture.onUpdate = () => bitmap.close();
-    material.map = texture;
-    material.needsUpdate = true;
-    layer.texture = texture;
-    old?.dispose();
-  }
-
-  private plant(slot: Slot, layer: Layer, trees: Float32Array) {
-    for (const mesh of layer.trees) {
-      layer.group.remove(mesh);
-      this.parts.delete(mesh);
-      mesh.dispose();
-    }
-    layer.trees = [];
-    const count = trees.length / 5;
-    const byKind = [0, 0];
-    for (let i = 0; i < count; i++) byKind[trees[i * 5 + 4]!]!++;
-    const colour = new Color();
-    for (const kind of [0, 1]) {
-      if (!byKind[kind]) continue;
-      const mesh = new InstancedMesh(this.crowns[kind]!, this.crownMaterial, byKind[kind]!);
-      let n = 0;
-      for (let i = 0; i < count; i++) {
-        if (trees[i * 5 + 4] !== kind) continue;
-        const height = trees[i * 5 + 3]!;
-        const width = kind ? height * 0.42 : height * 0.5;
-        tmp.makeScale(width, kind ? height / 1.6 : height * 0.62, width);
-        tmp.setPosition(
-          trees[i * 5]!,
-          trees[i * 5 + 1]! + (kind ? 0 : height * 0.12),
-          trees[i * 5 + 2]!,
-        );
-        mesh.setMatrixAt(n, tmp);
-        const shade = latticeUnit(
-          Math.round(trees[i * 5]! * 10),
-          Math.round(trees[i * 5 + 2]! * 10),
-        );
-        if (kind) colour.setHSL(0.36 + 0.04 * shade, 0.3, 0.27 + 0.07 * shade);
-        else colour.setHSL(0.25 + 0.07 * shade, 0.34, 0.36 + 0.1 * shade);
-        mesh.setColorAt(n++, colour);
-      }
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-      mesh.computeBoundingSphere();
-      mesh.castShadow = true;
-      this.parts.set(mesh, 'tree');
-      layer.group.add(mesh);
-      layer.trees.push(mesh);
-    }
-    void slot;
+    const layers = () => [...this.slots.values()].flatMap((slot) => slot.layer ?? []);
+    if (this.details.refresh(layers)) this.onDensity();
   }
 
   private dispose(layer: Layer) {
-    this.dropDetail(layer);
-    layer.group.removeFromParent();
-    layer.buildings?.geometry.dispose();
-    layer.ground?.geometry.dispose();
-    (layer.ground?.material as Material | undefined)?.dispose();
-    layer.texture?.dispose();
-    for (const mesh of layer.trees) {
-      this.parts.delete(mesh);
-      mesh.dispose();
-    }
-    if (layer.ground) this.parts.delete(layer.ground);
-    if (layer.buildings) this.parts.delete(layer.buildings);
+    this.details.drop(layer);
+    this.layers.dispose(layer);
   }
 
   private drop(key: string) {
@@ -964,8 +542,8 @@ export class Tiles {
 
   cache(op: 'clear' | 'stats') {
     return new Promise<{ tiles: number; bytes: number }>((resolve) => {
-      const worker = this.workers[0]!;
-      const id = this.nextJob++;
+      const worker = this.queue.workers[0]!;
+      const id = this.queue.nextId();
       const listen = (event: MessageEvent) => {
         if (event.data?.type !== 'cache' || event.data.id !== id) return;
         worker.removeEventListener('message', listen);
