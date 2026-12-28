@@ -40,6 +40,7 @@ import { hashText } from '../../src/geo/seed';
 import { blendBands, buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { crownTwins, leafy } from '../../src/render3d/crowns';
 import { styleBits } from '../../src/render3d/facade-style';
+import { paneRgb565 } from './palette';
 import { grassUniforms } from '../../src/render3d/grass';
 import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { thinPaint } from '../../src/render3d/markings';
@@ -466,7 +467,6 @@ const isWalls = (material: Material) =>
 // quick walls draw it as a rendered wall in the panes' mean colour, a little lighter since a pane
 // shines by itself: curtain walls (`vFacade.x` 2) and walls with a glass finish (7, in `vStyle.y`;
 // facade-style.ts), where they have windows.
-const paneRgb565 = 0x6bb2; // 0x6b7594
 const quickWindows = `
 #ifdef CF_DRAWN
 bool cfGlazed() {

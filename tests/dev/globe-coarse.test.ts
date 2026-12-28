@@ -2,11 +2,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assembleBuildings, type TileBuildings } from '../../dev/globe/assemble';
 import {
+  LEAST_URBAN,
   PICTURE_PX,
   RASTER,
+  REFINE_FROM,
+  SHARE_PX,
   boxMesh,
   boxesOf,
-  builtUp,
+  builtGround,
+  builtOnUrban,
   closeSea,
   coarseErrorM,
   coarseGround,
@@ -18,11 +22,14 @@ import {
   heldBoxes,
   keepsBox,
   linesFor,
+  missingAt,
   pixelU,
   rasterZoomOf,
   rastersFor,
+  refined,
+  sharesOf,
   surfaceOf,
-  tintPicture,
+  townOf,
   type CoarseLevel,
   type LayerLike,
   type Segment,
@@ -32,6 +39,7 @@ import {
   EXTENT,
   WORLD,
   tileFrame,
+  unitToLonLat,
   type RawFeature,
   type TileId,
   type Unit,
@@ -40,8 +48,10 @@ import { zoomOf } from '../../dev/globe/select';
 import { sheetKey, sheetsAt, worldSheet, type Region, type Sheets } from '../../dev/globe/sheets';
 import { coarse, type CoarseResult } from '../../dev/globe/job-coarse';
 import type { TileResult } from '../../dev/globe/tile-layer';
-import { buildContext } from '../../src/render3d/context';
-import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
+import { terrainGrid } from '../../dev/globe/ground';
+import { buildingMesh } from '../../dev/globe/job-build';
+import { repaint, townLook } from '../../dev/globe/palette';
+import { createTerrain } from '../../src/render3d/terrain';
 
 /** What the job's loaders (worker-data.ts) give and what it posts. */
 const worker = vi.hoisted(() => ({
@@ -341,47 +351,220 @@ describe('the sea', () => {
   });
 });
 
-describe('the built-up tint', () => {
+describe('the built-up ground', () => {
   const px = pixelU(tile);
-  // Ten pixels by five, from pixel (20, 30), with a hole of two by two.
+  // 12 of the picture's pixels by 10, from pixel (20, 32), with a hole of four by four.
   const block = polygon([
-    square(x0 + 20 * px, y0 + 30 * px, 10 * px, 5 * px),
-    square(x0 + 22 * px, y0 + 31 * px, 2 * px),
+    square(x0 + 20 * px, y0 + 32 * px, 12 * px, 10 * px),
+    square(x0 + 24 * px, y0 + 32 * px, 4 * px),
   ]);
+  const at = (c: number, r: number, w: number, h = w, props = {}) =>
+    polygon([square(x0 + c * px, y0 + r * px, w * px, h * px)], props);
+  const urban = (c: number, r: number, w: number, h = w) => at(c, r, w, h, { subtype: 'urban' });
+  const open = { landCover: [], water: [] };
+  /** Of the pixel over the picture's (c, r). */
+  const channel = (shares: Uint8Array, c: number, r: number) => {
+    const wide = PICTURE_PX / SHARE_PX;
+    const i = (Math.floor(r / wide) * SHARE_PX + Math.floor(c / wide)) * 2;
+    return [...shares.subarray(i, i + 2)];
+  };
 
   it('covers the footprints and nothing else', () => {
-    const built = builtUp(tile, [block], []);
-    for (let r = 0; r < PICTURE_PX; r++)
-      for (let c = 0; c < PICTURE_PX; c++) {
-        const inside = c >= 20 && c < 30 && r >= 30 && r < 35,
-          hole = c >= 22 && c < 24 && r >= 31 && r < 33;
-        if (built[r * PICTURE_PX + c] !== (inside && !hole ? 255 : 0))
-          throw new Error(`pixel ${c}, ${r}: ${built[r * PICTURE_PX + c]}`);
+    const { shares } = sharesOf(tile, [block], open);
+    for (let r = 0; r < PICTURE_PX; r += 4)
+      for (let c = 0; c < PICTURE_PX; c += 4) {
+        const inside = c >= 20 && c < 32 && r >= 32 && r < 44,
+          hole = c === 24 && r === 32;
+        const found = String(channel(shares, c, r));
+        // The block ends half way down its last pixels.
+        if (found !== (inside && !hole ? (r === 40 ? '128,0' : '255,0') : '0,0'))
+          throw new Error(`pixel ${c}, ${r}: ${found}`);
       }
   });
 
   it('is partial where a footprint covers part of a pixel', () => {
-    const half = polygon([square(x0 + 40 * px, y0 + 40 * px, px / 2, px)]);
-    expect(builtUp(tile, [half], [])[40 * PICTURE_PX + 40]).toBe(128);
+    const { shares } = sharesOf(tile, [at(40, 40, 1, 4)], open);
+    expect(channel(shares, 40, 40)).toEqual([64, 0]);
   });
 
-  it('is fainter over urban land cover, and full where a footprint lies in it', () => {
-    const urban = polygon([square(x0, y0, 100 * px)]);
-    const built = builtUp(tile, [block], [urban]);
-    const open = built[5 * PICTURE_PX + 5]!;
-    expect(open).toBeGreaterThan(0);
-    expect(open).toBeLessThan(255);
-    expect(built[32 * PICTURE_PX + 28]).toBe(255);
-    expect(built[200 * PICTURE_PX + 200]).toBe(0);
+  it('weighs little beside the tile, whose budget it shares', () => {
+    const { shares } = sharesOf(tile, [block], open);
+    // A tile without it: a picture of 256 pixels with its smaller copies, and a ground.
+    expect((shares.byteLength * 4) / 3).toBeLessThan(700e3 / 50);
   });
 
-  it('takes the picture to the roofs by its share', () => {
-    const pixels = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
-    tintPicture(pixels, new Uint8Array([0, 255, 128]));
-    expect([...pixels.slice(0, 4)]).toEqual([0, 0, 0, 255]);
-    expect(pixels[4]).toBeGreaterThan(200);
-    expect(pixels[8]! / pixels[4]!).toBeCloseTo(0.5, 1);
-    expect([pixels[7], pixels[11]]).toEqual([255, 255]);
+  it('knows its urban cover, off the water by its polygons', () => {
+    const base = {
+      landCover: [urban(0, 0, 64, 32), at(70, 0, 20, 20, { subtype: 'forest' })],
+      water: [at(16, 0, 16, 32, { subtype: 'river' })],
+    };
+    const cellar = at(2, 2, 4, 4, { is_underground: true });
+    const { shares, urban: town, own } = sharesOf(tile, [at(48, 0, 32, 16), cellar], base);
+    expect(channel(shares, 8, 8)).toEqual([0, 255]);
+    expect(channel(shares, 20, 8)).toEqual([0, 0]);
+    expect(channel(shares, 50, 8)).toEqual([255, 255]);
+    expect(channel(shares, 75, 8)).toEqual([255, 0]);
+    // Of the first square, 64 pixels by 64: 48 by 32 are urban and dry, 16 by 16 of them built on.
+    expect(town.slice(0, 2)).toEqual([0.375, 0]);
+    expect(own.slice(0, 2)).toEqual([0.0625, 0]);
+  });
+
+  describe('what its footprints leave out', () => {
+    const at14 = { z: 14, x: tile.x * 4, y: tile.y * 4 };
+    const base = { landCover: [urban(0, 0, 48, 64)], water: [] };
+    const large = at(4, 4, 16),
+      small = at(32, 8, 8);
+
+    it('is what the sheets say, by the scope of each square', () => {
+      const world: Sheets = { world: worldSheet };
+      expect(missingAt(tile, world)).toEqual(
+        new Array<number>(16).fill(worldSheet['urban.built-missing']),
+      );
+      // A region over the west half of the tile.
+      const corner = (dx: number, dy: number): [number, number] => {
+        const { lon, lat } = unitToLonLat(x0 + dx * 256 * px, y0 + dy * 256 * px);
+        return [lon, lat];
+      };
+      const region: Region = {
+        name: 'west',
+        polygon: [corner(0, 0), corner(0.5, 0), corner(0.5, 1), corner(0, 1)],
+        sheet: { 'urban.built-missing': 0.3 },
+      };
+      const of = worldSheet['urban.built-missing'];
+      const row = [0.3, 0.3, of, of];
+      expect(missingAt(tile, { ...world, region })).toEqual([...row, ...row, ...row, ...row]);
+      const fine: Region = {
+        ...region,
+        levels: { 'urban.built-missing': { from: 'N', to: 'L1' } },
+      };
+      expect(missingAt(tile, sheetsAt({ ...world, region: fine }, 'L2'))).toEqual(
+        missingAt(tile, world),
+      );
+    });
+
+    it('is measured where a zoom-14 tile is known', () => {
+      const facts = sharesOf(tile, [large], base);
+      const missing = new Array<number>(16).fill(0.17);
+      const measured = [builtOnUrban(at14, [large, small], base)];
+      const found = refined({ ...facts, missing }, measured);
+      expect(found[0]).toBeCloseTo(64 / (48 * 64), 9);
+      expect(found.slice(1)).toEqual(missing.slice(1));
+      // The same buildings at both zooms: nothing is missing.
+      expect(refined({ ...facts, missing }, [builtOnUrban(at14, [large], base)])[0]).toBe(0);
+      // Nothing is known: the sheets hold. No urban ground: there is nothing to say of it.
+      expect(refined({ ...facts, missing }, [])).toEqual(missing);
+      expect(refined({ ...facts, missing }, [undefined, 0.2])).toEqual(missing);
+    });
+
+    it('stays as the sheets have it where a town barely reaches into the square', () => {
+      // Zoom 13 has a town where zoom 12 has a trace of one: 1 % of the square is urban, and 8 % of it
+      // is urban with a building on it.
+      const facts = (urban: number) => ({ urban: [urban], own: [0], missing: [0.14] });
+      expect(refined(facts(0.01), [0.08])).toEqual([0.14]);
+      expect(refined(facts(LEAST_URBAN * 0.99), [0.08])).toEqual([0.14]);
+      expect(refined(facts(0.4), [0.08])[0]).toBeCloseTo(0.2, 9);
+    });
+
+    it('stays as the sheets have it where the measured is next to it', () => {
+      const facts = { urban: [1], own: [0.1], missing: [0.17] };
+      expect(refined(facts, [0.27 + REFINE_FROM * 0.9])).toEqual([0.17]);
+      expect(refined(facts, [0.27 + REFINE_FROM * 1.1])[0]).toBeGreaterThan(0.17);
+      expect(refined(facts, [2])).toEqual([1]);
+      expect(refined(facts, [0])).toEqual([0]);
+    });
+  });
+
+  describe('what its towns look like', () => {
+    const frame = tileFrame(tile);
+    const house = (id: string, side: number, colour: string, dx: number, dy = 3000, height = 9) =>
+      polygon([square(x0 + dx, y0 + dy, side)], { height, id, roof_color: colour }, id);
+    /** `count` alike, apart from each other. */
+    const houses = (count: number, side: number, colour: string, dy: number, height?: number) =>
+      Array.from({ length: count }, (_, i) =>
+        house(
+          `${colour}-${dy}-${i}`,
+          side,
+          colour,
+          3000 + (i % 32) * 400,
+          dy + Math.floor(i / 32) * 400,
+          height,
+        ),
+      );
+    const world: Sheets = { world: worldSheet };
+    const roofOf = (own: RawFeature[], sheets = world, of = frame) =>
+      townLook(townOf(of, own, sheets)).plainRoof;
+    const [RED, BLUE] = ['#cc2222', '#2222cc'];
+    const between = (a: number[], b: number[], t: number) =>
+      a.map((v, i) => v * (1 - t) + b[i]! * t);
+    const near = (a: number[], b: number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i]!, 2));
+
+    it('has the mean of the roofs by their area', () => {
+      const mixed = [...houses(40, 300, RED, 3000), ...houses(40, 100, BLUE, 9000)];
+      const [r, b] = [roofOf(houses(80, 200, RED, 3000)), roofOf(houses(80, 200, BLUE, 3000))];
+      near(roofOf(mixed), between(r, b, 0.1));
+    });
+
+    it('is that of the region’s houses where it has no buildings, the same in each tile', () => {
+      const other = tileFrame({ ...tile, x: tile.x + 1 });
+      expect(townLook(townOf(other, [], world))).toEqual(townLook(townOf(frame, [], world)));
+      expect(townLook(townOf(frame, [], world)).sides).toBeCloseTo(4 / Math.PI, 1);
+      // Another region has other roofs.
+      const boston = tileFrame({ z: 12, x: 1239, y: 1514 });
+      const roof = (of: typeof frame) => townLook(townOf(of, [], world)).roof;
+      expect(roof(boston)).not.toEqual(roof(frame));
+      for (const [z, x, y] of [
+        [10, 533, 355],
+        [8, 133, 88],
+        [6, 33, 22],
+      ] as const)
+        expect(townLook(townOf(tileFrame({ z, x, y }), [], world)).sides).toBeGreaterThan(1);
+    });
+
+    it('goes over to them as its buildings get few', () => {
+      // As large as the region's: each counts for one.
+      const side = worldSheet['height.default'] / frame.mPerUnit;
+      const [all, none] = [roofOf(houses(64, side, RED, 3000)), roofOf([])];
+      // The region's houses differ, and half of them are not quite the mean of all.
+      const half = roofOf(houses(32, side, RED, 3000));
+      between(all, none, 0.5).forEach((v, i) => expect(Math.abs(half[i]! - v)).toBeLessThan(0.05));
+    });
+
+    it('tells how much of their sides is seen', () => {
+      const sidesOf = (height: number) =>
+        townLook(townOf(frame, houses(64, 200, RED, 3000, height), world)).sides;
+      // A square is 4 / pi times its side broad on the mean.
+      const side = 200 * frame.mPerUnit;
+      expect(sidesOf(20)).toBeCloseTo((20 * 4) / Math.PI / side, 3);
+      expect(sidesOf(40)).toBeCloseTo(2 * sidesOf(20), 6);
+    });
+
+    it('follows a rule for colours without the footprints', () => {
+      const own = Array.from({ length: 400 }, (_, i) =>
+        polygon([square(x0 + 3000 + i * 120, y0 + 3000, 60)], { height: 8 }, `h${i}`),
+      );
+      const green: Sheets = {
+        world: { ...worldSheet, 'roof.colour': { '#118833': 1 }, 'wall.colour': { '#118833': 1 } },
+      };
+      // Of its own, and where it has none.
+      for (const list of [own, []]) {
+        const town = townOf(frame, list, world, 'a');
+        expect(town.painting.buildings.length).toBeLessThanOrEqual(256);
+        const before = townLook(town);
+        repaint(town.painting, [], green, 'b');
+        const after = townLook(town);
+        for (const part of ['roof', 'wall', 'plainRoof'] as const)
+          expect(after[part]).not.toEqual(before[part]);
+        expect(after).toEqual(townLook(townOf(frame, list, green, 'b')));
+      }
+    });
+
+    it('is of no use to open land', () => {
+      const forest = { landCover: [at(0, 0, 99, 99, { subtype: 'forest' })], water: [] };
+      expect(builtGround(frame, [], forest, world)).toBeUndefined();
+      expect(
+        builtGround(frame, [], { landCover: [urban(0, 0, 9)], water: [] }, world),
+      ).toBeDefined();
+    });
   });
 });
 
@@ -615,17 +798,18 @@ describe('building boxes', () => {
   it('has the attributes of the plain buildings of L1, and faces out', () => {
     const list = boxes([building('long', 60, 12, 9), building('tower', 12, 12, 45, 300)]);
     const mesh = boxMesh(list, () => 100);
-    const plain = buildContext(
-      assembleBuildings(
-        tileFrame(child),
-        { buildings: [building('b', 60, 12, 9)], parts: [] },
+    const at = tileFrame(child);
+    const one = { buildings: [building('b', 60, 12, 9)], parts: [] };
+    const plain = buildingMesh(
+      at,
+      assembleBuildings(at, one, [], { world: worldSheet }),
+      createTerrain(
+        terrainGrid(at, () => 100),
         [],
-        {
-          world: worldSheet,
-        },
-      ).features,
-    ).buildings;
-    smoothFacadeNormals(plain);
+      ),
+      'far',
+      '',
+    ).packed;
     expect(
       Object.fromEntries(Object.entries(mesh.attributes).map(([name, a]) => [name, a.itemSize])),
     ).toEqual(
@@ -680,9 +864,11 @@ describe('the same input twice', () => {
       );
       const boxes = boxMesh(boxesOf(features, coarseErrorM(frame)), surfaceOf(frame, heights));
       const ground = coarseGround(frame, heights);
-      const built = builtUp(tile, [raw], [polygon([square(x0, y0, 77.3 * px)])]);
-      const pixels = new Uint8ClampedArray(PICTURE_PX ** 2 * 4).fill(200);
-      tintPicture(pixels, built);
+      const base = {
+        landCover: [polygon([square(x0, y0, 77.3 * px)], { subtype: 'urban' })],
+        water: [],
+      };
+      const built = builtGround(frame, [raw], base, { world: worldSheet })!;
       return [
         ...Object.values(boxes.attributes).map((a) => a.array),
         boxes.index!,
@@ -690,8 +876,9 @@ describe('the same input twice', () => {
         ground.normals,
         ground.uvs,
         ground.indices,
-        built,
-        pixels,
+        built.shares,
+        new Float64Array([...built.urban, ...built.own, ...built.missing]),
+        built.town.painting.texels,
       ].map((view) =>
         Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('base64'),
       );
@@ -705,7 +892,7 @@ describe('the same input twice', () => {
 describe('the job', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('makes the same ground whether or not it holds zoom-14 tiles', async () => {
+  const stubCanvas = () => {
     // A canvas that notes what is painted, in place of the browser's.
     class Canvas {
       log: unknown[] = [];
@@ -722,11 +909,22 @@ describe('the job', () => {
           set: (_, name, value) => log.push([name, value]) > 0,
         });
       }
-      transferToImageBitmap() {
-        return this.log;
-      }
     }
     vi.stubGlobal('OffscreenCanvas', Canvas);
+    vi.stubGlobal('createImageBitmap', ({ log }: Canvas) => Promise.resolve(log));
+  };
+  const emptyBase = {
+    landCover: [] as RawFeature[],
+    land: [],
+    landUse: [],
+    water: [] as RawFeature[],
+    infrastructure: [],
+    kept: 0,
+    skipped: 0,
+  };
+
+  it('makes the same ground whether or not it holds zoom-14 tiles', async () => {
+    stubCanvas();
     const px = pixelU(tile);
     const town = polygon([square(x0, y0, 90 * px)], { subtype: 'urban' });
     worker.base = {
@@ -749,8 +947,10 @@ describe('the job', () => {
       return worker.posted[0] as CoarseResult;
     };
     const without = await run(),
+      // Not the building that the tile itself has: a taller one, and one that it leaves out.
       withTile = await run([
         polygon([square(x0 + 3000, y0 + 3000, 200, 90)], { height: 30, id: 'b' }, 'b'),
+        polygon([square(x0 + 3600, y0 + 3000, 150)], { height: 8, id: 'c' }, 'c'),
       ]);
     expect(without.buildings).toBeUndefined();
     expect(withTile.buildings).toBeDefined();
@@ -758,6 +958,29 @@ describe('the job', () => {
     expect(withTile.ground).toEqual(without.ground);
     expect((withTile.bitmap as unknown as unknown[]).length).toBeGreaterThan(10);
     expect(withTile.bitmap).toEqual(without.bitmap);
+    expect(without.built!.shares.some((share) => share > 0)).toBe(true);
+    expect(withTile.built).toEqual(without.built);
+  });
+
+  it('gives towns a look where a level has no footprints', async () => {
+    stubCanvas();
+    for (const [level, z] of [
+      ['L3', 10],
+      ['L4', 8],
+      ['L5', 6],
+    ] as const) {
+      const far = { z, x: tile.x >> (12 - z), y: tile.y >> (12 - z) };
+      const span = WORLD / 2 ** z;
+      const town = polygon([square(far.x * span, far.y * span, span / 2)], { subtype: 'urban' });
+      worker.base = { ...emptyBase, landCover: [town] };
+      worker.footprints = [];
+      worker.posted = [];
+      await coarse({ type: 'coarse', id: 1, tile: far, level, sheets: { world: worldSheet } });
+      const { built } = worker.posted[0] as CoarseResult;
+      expect(built!.urban.slice(0, 4)).toEqual([1, 1, 0, 0]);
+      expect(built!.missing[0]).toBe(worldSheet['urban.built-missing']);
+      expect(built!.town.painting.buildings.length).toBeGreaterThan(30);
+    }
   });
 });
 

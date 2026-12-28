@@ -513,11 +513,14 @@ describe('a tile with patches', () => {
       terrainGrid(frame, () => 280),
       [],
     );
-    const bytes = (detail: 'near' | 'far', set?: PatchValues) => {
-      const { features } = assemble(set ? [patch('osm:way/1', set)] : []);
-      const { packed } = buildingMesh(frame, features, terrain, detail);
+    const bytes = (detail: 'near' | 'far', set?: PatchValues, which?: 'vertices' | 'rows') => {
+      const assembled = assemble(set ? [patch('osm:way/1', set)] : []);
+      const { packed } = buildingMesh(frame, assembled, terrain, detail, '');
+      // The vertices, and the rows of their colours.
+      const arrays = Object.values(packed.attributes).map(({ array }) => array);
+      const rows = [packed.painting!.texels];
       return Buffer.concat(
-        Object.values(packed.attributes).map(({ array: a }) =>
+        [...(which === 'rows' ? [] : arrays), ...(which === 'vertices' ? [] : rows)].map((a) =>
           Buffer.from(a.buffer as ArrayBuffer, a.byteOffset, a.byteLength),
         ),
       );
@@ -530,10 +533,19 @@ describe('a tile with patches', () => {
         expect(bytes('near', { ...roof, ...set }).equals(bytes('near', roof))).toBe(false);
       });
     }
-    it('with the height alone, as plain blocks', () => {
-      const plain = bytes('far');
-      const shown = allSeven.filter((set) => !bytes('far', set).equals(plain));
-      expect(shown).toEqual([{ height: 25 }]);
+    it('with the height alone in the vertices of plain blocks, and with all else in their colours', () => {
+      const shown = (which: 'vertices' | 'rows') => {
+        const plain = bytes('far', undefined, which);
+        return allSeven.filter((set) => !bytes('far', set, which).equals(plain));
+      };
+      expect(shown('vertices')).toEqual([{ height: 25 }]);
+      expect(shown('rows').map((set) => Object.keys(set)[0])).toEqual([
+        'levels',
+        'roofShape',
+        'roofColour',
+        'wallColour',
+        'wallMaterial',
+      ]);
     });
   });
 });

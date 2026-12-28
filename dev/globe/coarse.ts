@@ -5,19 +5,30 @@
 // a2-round2): the 64 by 64 cells, the picture's pixel as the level's error, the rule that keeps a
 // box, the smallest box round an outline and the roads by class. Frankfurt reads its own baked
 // tiles; this reads Overture's.
-import { Color } from 'three';
-import { mapPalettes } from '../../src/render/style';
+import { roofRegion } from '../../src/render3d/roof-finish';
 import { buildingPieces, tagTopM } from '../../src/render3d/roofs';
 import type { ContextAreaFeature } from '../../src/schema/city';
-import { GROUND_CELLS, groundMesh, type HeightAt } from './ground';
+import { GROUND_CELLS, groundMesh, type BaseLayers, type HeightAt } from './ground';
 import type { Packed } from './job-build';
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
 import { stepsAt } from './levels';
+import {
+  NO_ROW,
+  paintedBuildings,
+  paintingOf,
+  rowArray,
+  rowsAfter,
+  type PaintedBuilding,
+  type Painting,
+  type Town,
+} from './palette';
 import {
   EXTENT,
   WORLD,
   bboxOf,
   tileKey,
+  tileOfUnit,
+  unitToLonLat,
   type Props,
   type RawFeature,
   type TileFrame,
@@ -25,7 +36,7 @@ import {
   type Unit,
 } from './overture';
 import type { Level } from './select';
-import type { Sheets } from './sheets';
+import { scopeAt, type Sheets } from './sheets';
 
 export type CoarseLevel = Extract<Level, 'L2' | 'L3' | 'L4' | 'L5'>;
 
@@ -268,13 +279,23 @@ export function closeSea(water: readonly RawFeature[]): RawFeature[] {
   return [...water, line];
 }
 
-// --- The built-up tint ----------------------------------------------------------------------
+// --- The built-up ground ----------------------------------------------------------------------
+//
+// The ground of a coarse tile goes to the look of its towns by the share that is built on. It has two
+// layers. The base is made of the tile's own facts and the sheets alone: the ground its footprints
+// cover, and over its urban land cover, off the water, a share for the buildings that coarse tiles
+// leave out (the sheets' `urban.built-missing`). The refinement puts a measured share in place of that
+// one in the squares whose zoom-14 tile is known (`refined`). The page does it, by numbers of the
+// shader, so nothing that is made or stored for a tile depends on what else is held.
 
 /** Points a pixel's side is sampled at. */
 const SUB = 4;
-/** How much of the roofs' colour urban land cover takes where no footprint is known. Overture
- * leaves out the small buildings of a coarse tile first, then all of them. */
-const URBAN_SHARE = 0.4;
+/** Squares along a tile's side, each with its own missing share: at L2 a zoom-14 tile each. */
+export const SQUARES = 4;
+/** How many pixels a side the built shares have: a quarter of the picture's, some 100 m at `L2`.
+ * They count against the budget of the coarse tiles (budget.ts): as large as the picture, or half
+ * as large, they took so much of it that a view of 50 km was drawn from coarser tiles. */
+export const SHARE_PX = PICTURE_PX / 4;
 
 /** Marks the sample points inside a polygon (even-odd), row by row. */
 function fill(
@@ -312,48 +333,226 @@ function fill(
   }
 }
 
-/** How built up each pixel of a tile's picture is, 0 to 255: the share its footprints cover, and
- * over urban land cover `URBAN_SHARE` at least. */
-export function builtUp(
-  tile: TileId,
-  footprints: readonly RawFeature[],
-  urban: readonly RawFeature[],
-): Uint8Array {
+/** The points of a tile, `side` along it, that lie in the polygons of `features`. */
+function pointsIn(tile: TileId, features: readonly RawFeature[], side: number) {
   const span = spanOf(tile),
-    side = PICTURE_PX * SUB;
-  const shareOf = (features: readonly RawFeature[]) => {
-    const points = new Uint8Array(side * side);
-    for (const feature of features)
-      if (feature.type === 3)
-        fill(points, side, feature.geometry, tile.x * span, tile.y * span, side / span);
-    const share = new Uint8Array(PICTURE_PX * PICTURE_PX);
-    for (let r = 0; r < PICTURE_PX; r++)
-      for (let c = 0; c < PICTURE_PX; c++) {
-        let count = 0;
-        for (let sr = 0; sr < SUB; sr++)
-          for (let sc = 0; sc < SUB; sc++) count += points[(r * SUB + sr) * side + c * SUB + sc]!;
-        share[r * PICTURE_PX + c] = Math.round((255 * count) / (SUB * SUB));
-      }
-    return share;
-  };
-  const built = shareOf(footprints),
-    town = shareOf(urban);
-  for (let i = 0; i < built.length; i++)
-    built[i] = Math.max(built[i]!, Math.round(town[i]! * URBAN_SHARE));
-  return built;
+    points = new Uint8Array(side * side);
+  for (const { type, geometry } of features)
+    if (type === 3) fill(points, side, geometry, tile.x * span, tile.y * span, side / span);
+  return points;
 }
 
-const roofs = mapPalettes.light.buildings.flatRoof;
+const areaOf = ({ geometry }: RawFeature) => {
+  let sum = 0;
+  for (const ring of geometry)
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++)
+      sum += ring[j]![0] * ring[i]![1] - ring[i]![0] * ring[j]![1];
+  return Math.abs(sum) / 2;
+};
+const standing = (feature: RawFeature) =>
+  feature.type === 3 && feature.props.is_underground !== true;
+const isUrban = (feature: RawFeature) => feature.props.subtype === 'urban';
 
-/** Takes a picture (RGBA) to the roofs' colour by the share that is built up. */
-export function tintPicture(pixels: Uint8ClampedArray, built: Uint8Array) {
-  const roof = [(roofs >> 16) & 255, (roofs >> 8) & 255, roofs & 255];
-  for (let i = 0; i < built.length; i++) {
-    const share = built[i]! / 255;
-    if (!share) continue;
-    for (let ch = 0; ch < 3; ch++)
-      pixels[i * 4 + ch] = pixels[i * 4 + ch]! * (1 - share) + roof[ch]! * share;
+type Cover = Pick<BaseLayers, 'landCover' | 'water'>;
+
+/** The base of a coarse tile's built-up ground, which its shader (tile-layer.ts) reads. */
+export interface BuiltGround {
+  tile: TileId;
+  /** Two numbers a pixel of its picture, 0 to 255: how much of it the tile's footprints cover, and how
+   * much is urban land cover off the water. */
+  shares: Uint8Array;
+  /** By square, row by row: how much of its ground is such urban cover, and how much is that and
+   * under the tile's own footprints too. */
+  urban: number[];
+  own: number[];
+  /** By square: the share of the urban cover that is built on and not among the footprints, by the
+   * sheets (`missingAt`). */
+  missing: number[];
+  /** What the towns look like. */
+  town: Town;
+}
+
+/** The part of the base that comes from the facts alone. */
+export function sharesOf(tile: TileId, footprints: readonly RawFeature[], base: Cover) {
+  const side = PICTURE_PX * SUB;
+  const covered = pointsIn(tile, footprints.filter(standing), side),
+    town = pointsIn(tile, base.landCover.filter(isUrban), side),
+    wet = pointsIn(tile, base.water, side);
+  const points = side / SHARE_PX;
+  const counts = new Array<number>(SHARE_PX * SHARE_PX * 2).fill(0);
+  const urban = new Array<number>(SQUARES ** 2).fill(0),
+    own = new Array<number>(SQUARES ** 2).fill(0);
+  const square = side / SQUARES;
+  for (let r = 0; r < side; r++)
+    for (let c = 0; c < side; c++) {
+      const i = r * side + c,
+        pixel = (Math.floor(r / points) * SHARE_PX + Math.floor(c / points)) * 2,
+        at = Math.floor(r / square) * SQUARES + Math.floor(c / square);
+      counts[pixel]! += covered[i]!;
+      if (!town[i] || wet[i]) continue;
+      counts[pixel + 1]!++;
+      urban[at]!++;
+      own[at]! += covered[i]!;
+    }
+  const ofSquare = (count: number) => count / square ** 2;
+  return {
+    shares: Uint8Array.from(counts, (count) => Math.round((255 * count) / points ** 2)),
+    urban: urban.map(ofSquare),
+    own: own.map(ofSquare),
+  };
+}
+
+/** How much of a zoom-14 tile's ground is urban land cover off the water with a building on it: what
+ * `refined` measures a coarse tile's square by. */
+export function builtOnUrban(tile: TileId, buildings: readonly RawFeature[], base: Cover) {
+  const side = (PICTURE_PX * SUB) / SQUARES;
+  const covered = pointsIn(tile, buildings.filter(standing), side),
+    town = pointsIn(tile, base.landCover.filter(isUrban), side),
+    wet = pointsIn(tile, base.water, side);
+  let count = 0;
+  for (let i = 0; i < covered.length; i++) if (covered[i] && town[i] && !wet[i]) count++;
+  return count / side ** 2;
+}
+
+/** The sheets' `urban.built-missing` in each square of a tile, at its middle. `sheets` as they hold
+ * at the tile's level. */
+export function missingAt(tile: TileId, sheets: Sheets): number[] {
+  const span = spanOf(tile);
+  return Array.from({ length: SQUARES ** 2 }, (_, i) => {
+    const { lon, lat } = unitToLonLat(
+      (tile.x + ((i % SQUARES) + 0.5) / SQUARES) * span,
+      (tile.y + (Math.floor(i / SQUARES) + 0.5) / SQUARES) * span,
+    );
+    return scopeAt(sheets, lon, lat).sheet['urban.built-missing'];
+  });
+}
+
+/** A measured share takes the place of the sheets' where the two are at least this far apart: less
+ * than that is hardly seen (about one unit of CIELAB). */
+export const REFINE_FROM = 0.02;
+/** A square with less urban cover than this is left to the sheets: a twentieth, as in what they were
+ * measured by. The measured comes from the zoom-13 land cover, and where zoom 12 has only a trace
+ * of a town that zoom 13 has more of, the one over the other would make that trace all roofs. */
+export const LEAST_URBAN = 0.05;
+
+/** The missing shares by square, with the measured in place of the sheets' where the square's
+ * zoom-14 tile is known: `measured` has its `builtOnUrban`. It is worked out from the base each time,
+ * so it is the same whatever was known before. */
+export function refined(
+  { urban, own, missing }: Pick<BuiltGround, 'urban' | 'own' | 'missing'>,
+  measured: readonly (number | undefined)[],
+): number[] {
+  return missing.map((share, i) => {
+    const built = measured[i];
+    if (built === undefined || urban[i]! < LEAST_URBAN) return share;
+    const found = Math.min(1, Math.max(0, (built - own[i]!) / urban[i]!));
+    return Math.abs(found - share) < REFINE_FROM ? share : found;
+  });
+}
+
+/** Buildings that speak for a tile's towns: as many of its own are taken at most, and where it has
+ * fewer, houses of its region make up the number. */
+const SAMPLES = 256,
+  LEAST = 64;
+
+/** What a house as long and as broad as it is high shows from the side, to its footprint (`sideOf`). */
+export const HOUSE_SIDES = 4 / Math.PI;
+/** Houses as the sheets and the region have them where the map says nothing. Their one measure is
+ * the sheets' height: they are as long and as broad as they are high. The same in every tile of a
+ * region, so that neighbours without buildings agree. */
+function regionHouses({ cx, cy, mPerUnit }: TileFrame, sheets: Sheets, count: number) {
+  const { lon, lat } = unitToLonLat(cx, cy);
+  const side = scopeAt(sheets, lon, lat).sheet['height.default'] / mPerUnit;
+  return Array.from({ length: count }, (_, i): RawFeature => {
+    // Apart from each other, round the tile's middle.
+    const x = cx + ((i % 8) - 4) * 2 * side,
+      y = cy + (Math.floor(i / 8) - 4) * 2 * side;
+    const ring: Unit[] = [
+      [x, y],
+      [x + side, y],
+      [x + side, y + side],
+      [x, y + side],
+    ];
+    return { id: `region-house-${i}`, type: 3, props: {}, geometry: [ring], crosses: false };
+  });
+}
+
+/** What the towns of a tile look like, by its own footprints: every so many square metres of them one
+ * is taken, in the order they come. The sheets give them their colours, so `repaint` moves the town
+ * too. */
+export function townOf(
+  frame: TileFrame,
+  footprints: readonly RawFeature[],
+  sheets: Sheets,
+  key = '',
+): Town {
+  const { tile } = frame,
+    down = 14 - tile.z;
+  const own = footprints.filter((feature) => {
+    if (!standing(feature)) return false;
+    const box = bboxOf(feature.geometry);
+    const home = tileOfUnit((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
+    return home.x >> down === tile.x && home.y >> down === tile.y && areaOf(feature) > 0;
+  });
+  const all = [...own, ...regionHouses(frame, sheets, Math.max(0, LEAST - own.length))].map(
+    (feature) => ({ feature, area: areaOf(feature) }),
+  );
+  const step = all.reduce((sum, { area }) => sum + area, 0) / SAMPLES;
+  const taken = new Map<string, { feature: RawFeature; times: number }>();
+  let sum = 0;
+  for (const { feature, area } of all) {
+    const times = Math.floor((sum + area) / step + 0.5) - Math.floor(sum / step + 0.5);
+    sum += area;
+    if (!times) continue;
+    const same = taken.get(feature.id);
+    if (same) same.times += times;
+    // It is drawn here, wherever its other pieces are.
+    else taken.set(feature.id, { feature: { ...feature, crosses: false }, times });
   }
+  const buildings = [...taken.values()].map(({ feature }) => feature);
+  const assembled = assembleBuildings(frame, { buildings, parts: [] }, [], sheets);
+  const outlines = new Map<string, number>();
+  for (const { gers } of assembled.picks) outlines.set(gers, (outlines.get(gers) ?? 0) + 1);
+  const painted = paintedBuildings(frame, assembled);
+  return {
+    painting: paintingOf(key, roofRegion(undefined, frame.origin), painted),
+    weights: assembled.picks.map(({ gers }) => taken.get(gers)!.times / outlines.get(gers)!),
+    sides: assembled.features.map(sideOf),
+  };
+}
+
+/** The base of a tile's built-up ground; nothing where it has neither footprints nor urban cover. */
+export function builtGround(
+  frame: TileFrame,
+  footprints: readonly RawFeature[],
+  base: Cover,
+  sheets: Sheets,
+  key = '',
+): BuiltGround | undefined {
+  const { tile } = frame;
+  const facts = sharesOf(tile, footprints, base);
+  if (!facts.shares.some((share) => share > 0)) return undefined;
+  return {
+    tile,
+    ...facts,
+    missing: missingAt(tile, sheets),
+    town: townOf(frame, footprints, sheets, key),
+  };
+}
+
+/** A building seen from the side, on the mean over all sides, to its footprint: an outline is as
+ * broad as its length round over pi, where it is convex. */
+function sideOf(feature: ContextAreaFeature) {
+  const ring = feature.rings[0]!;
+  let round = 0,
+    area = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[j]!,
+      b = ring[i]!;
+    round += Math.hypot(b.x - a.x, b.y - a.y);
+    area += (a.x * b.y - b.x * a.y) / 2;
+  }
+  return (tagTopM(feature) * round) / Math.PI / Math.max(1, Math.abs(area));
 }
 
 // --- Heights and the ground mesh ------------------------------------------------------------
@@ -497,6 +696,8 @@ export interface Box {
   /** Over the ground. */
   bottomM: number;
   topM: number;
+  /** The row of its walls' colour (palette.ts); its roof's is the next. */
+  row?: number;
 }
 
 /** Whether a level of error `errorM` keeps a box. */
@@ -545,27 +746,34 @@ function boxRound(ring: readonly { x: number; y: number }[]) {
 
 /** The boxes of buildings that a level of error `errorM` keeps; a building mapped in parts gives
  * a box a part. */
-export function boxesOf(features: readonly ContextAreaFeature[], errorM: number): Box[] {
-  const boxes: Box[] = [];
+export const boxesOf = (features: readonly ContextAreaFeature[], errorM: number): Box[] =>
+  piecesKept(features, errorM).map(({ box }) => box);
+
+function piecesKept(features: readonly ContextAreaFeature[], errorM: number) {
+  /** `piece`: its place among the building's pieces. */
+  const kept: { feature: ContextAreaFeature; piece: number; box: Box }[] = [];
   for (const feature of features)
-    for (const piece of buildingPieces(feature)) {
+    for (const [i, piece] of buildingPieces(feature).entries()) {
       const topM = tagTopM(piece);
       // As the app builds it: an outline stands on the ground, a part on its own minimum height.
       const bottomM = piece === feature ? 0 : Math.min(piece.minHeightM ?? 0, topM);
       const round = boxRound(piece.rings[0]!);
       if (!round || !keepsBox(round.long, topM - bottomM, errorM)) continue;
       const { x, y, ux, uy, long, short } = round;
-      boxes.push({ x, y, ux, uy, long, short, bottomM, topM });
+      kept.push({ feature, piece: i, box: { x, y, ux, uy, long, short, bottomM, topM } });
     }
-  return boxes;
+  return kept;
 }
 
-/** The boxes of the zoom-14 tiles below a coarse tile that are held, in the coarse tile's frame. A
- * building that reaches into a tile that is not held is left out: only a piece of it is known. */
+/** The boxes of the zoom-14 tiles below a coarse tile that are held, in the coarse tile's frame, and
+ * the rows of their colours: each box has those of its building, as in the building's own tile. A
+ * building that reaches into a tile that is not held is left out: only a piece of it is known.
+ * `key`: the `paintKey` of the sheets. */
 export function heldBoxes(
   frame: TileFrame,
   held: (tile: TileId) => TileBuildings | undefined,
   sheets: Sheets,
+  key = '',
 ) {
   const { tile } = frame,
     across = 2 ** (14 - tile.z);
@@ -598,7 +806,8 @@ export function heldBoxes(
     return [...tiles.values()];
   };
   const children: TileId[] = [],
-    boxes: Box[] = [];
+    boxes: Box[] = [],
+    painted: PaintedBuilding[] = [];
   for (let dy = 0; dy < across; dy++)
     for (let dx = 0; dx < across; dx++) {
       const child = { z: 14, x: tile.x * across + dx, y: tile.y * across + dy };
@@ -613,22 +822,33 @@ export function heldBoxes(
         return tiles !== undefined;
       });
       // The frame's tile says which buildings are the child's; its metres are the coarse tile's.
-      const { features } = assembleBuildings(
-        { ...frame, tile: child },
+      const at = { ...frame, tile: child };
+      const assembled = assembleBuildings(
+        at,
         { ...own, buildings },
         [...others.values()].map((other) => held(other)!),
         sheets,
       );
-      boxes.push(...boxesOf(features, coarseErrorM(frame)));
+      const kept = piecesKept(assembled.features, coarseErrorM(frame));
+      const painters = paintedBuildings(at, assembled, {
+        first: rowsAfter(painted),
+        keep: new Set(kept.map(({ feature }) => feature)),
+      });
+      const rows = new Map(painters.map(({ ref, first }) => [ref, first]));
+      for (const { feature, piece, box } of kept)
+        boxes.push({ ...box, row: rows.get(feature.ref!)! + 2 * piece });
+      painted.push(...painters);
     }
-  return { children, boxes };
+  const region = roofRegion(undefined, frame.origin);
+  const painting: Painting = { ...paintingOf(key, region, painted), plain: true };
+  return { children, boxes, painting };
 }
 
 /** Corners of a box as drawn: four walls and a roof. */
 const BOX_VERTICES = 20;
 
-/** Boxes as one mesh, with the attributes of L1's plain buildings (buildContext's `buildings` and
- * `smoothFacadeNormals`), so that the same material draws them. */
+/** Boxes as one mesh, with the attributes of L1's plain buildings (job-build.ts `buildingMesh`), so that
+ * the same material draws them. */
 export function boxMesh(
   boxes: readonly Box[],
   surfaceAt: (x: number, y: number) => number,
@@ -636,23 +856,26 @@ export function boxMesh(
   const count = boxes.length * BOX_VERTICES;
   const positions = new Float32Array(count * 3),
     normals = new Int8Array(count * 3),
-    colours = new Uint8Array(count * 3);
+    // How high over its building's foot a corner is (job-build.ts `measureHeights`), in a byte: the
+    // shade it is for ends far below 255 m.
+    heights = new Uint8Array(count * 3),
+    rows = rowArray(
+      count,
+      boxes.reduce((most, { row = NO_ROW }) => Math.max(most, row + 2), 0),
+    );
   const index =
     count > 65535 ? new Uint32Array(boxes.length * 30) : new Uint16Array(boxes.length * 30);
-  const bytes = (hex: number) => new Color(hex).toArray().map((v) => Math.round(v * 255));
-  const { building, buildingEdge } = mapPalettes.light.context;
-  const roof = bytes(building),
-    wall = bytes(buildingEdge);
   let vertex = 0,
     at = 0;
-  const quad = (points: number[][], normal: number[], colour: number[]) => {
+  const quad = (points: number[][], normal: number[], row: number, footM: number) => {
     for (const p of points) {
       positions.set(p, vertex * 3);
+      heights[vertex * 3 + 1] = Math.min(255, Math.max(0, Math.round(p[1]! - footM)));
       normals.set(
         normal.map((v) => Math.round(v * 127)),
         vertex * 3,
       );
-      colours.set(colour, vertex * 3);
+      rows[vertex] = row;
       vertex++;
     }
     const a = vertex - 4;
@@ -660,7 +883,7 @@ export function boxMesh(
     at += 6;
   };
   for (const box of boxes) {
-    const { x, y, ux, uy } = box,
+    const { x, y, ux, uy, row: wall = NO_ROW } = box,
       lx = (ux * box.long) / 2,
       ly = (uy * box.long) / 2,
       sx = (-uy * box.short) / 2,
@@ -694,12 +917,14 @@ export function boxMesh(
         ],
         outward[i]!,
         wall,
+        base,
       );
     });
     quad(
       [0, 3, 2, 1].map((i) => [corners[i]![0], top, corners[i]![1]]),
       [0, 1, 0],
-      roof,
+      wall + 1,
+      base,
     );
   }
   const zeros = (itemSize: number) => ({
@@ -711,9 +936,8 @@ export function boxMesh(
     attributes: {
       position: { array: positions, itemSize: 3, normalized: false },
       normal: { array: normals, itemSize: 3, normalized: true },
-      color: { array: colours, itemSize: 3, normalized: true },
-      uv: zeros(2),
-      windowInfo: zeros(3),
+      row: { array: rows, itemSize: 1, normalized: false },
+      windowInfo: { array: heights, itemSize: 3, normalized: false },
       windowSeed: zeros(1),
       facade: zeros(4),
       smoothNormal: { array: normals.slice(), itemSize: 3, normalized: true },

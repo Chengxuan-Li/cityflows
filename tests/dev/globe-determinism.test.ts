@@ -54,9 +54,10 @@ describe('two builds of a tile', () => {
   const ownView = (tile: TileId, detail: 'near' | 'far') => {
     const { own, facts, heightAt } = town(tile);
     const frame = tileFrame(tile);
-    const { features, picks } = assembleBuildings(frame, own, [], { world: worldSheet });
+    const assembled = assembleBuildings(frame, own, [], { world: worldSheet });
+    const { picks } = assembled;
     const terrain = createTerrain(terrainGrid(frame, heightAt), []);
-    const { packed } = buildingMesh(frame, features, terrain, detail);
+    const { packed } = buildingMesh(frame, assembled, terrain, detail, '');
     const mask = new Uint8ClampedArray(64 * 64 * 4).fill(255, 0, 64 * 64);
     const { trees } = plantTrees(frame, mask, 64, facts.land, terrain.groundAt, 44, 9000);
     const ground = groundMesh(frame, terrain.groundAt);
