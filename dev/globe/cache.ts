@@ -43,45 +43,65 @@ const result = <T>(request: IDBRequest<T>) =>
     request.onerror = () => reject(request.error);
   });
 
-export async function cacheGet<T>(key: string): Promise<T | undefined> {
+/** A transaction that ends with the signal: one that is left open holds up every other worker's
+ * for as long as this one runs without a pause. */
+function begin(
+  db: IDBDatabase,
+  stores: string | string[],
+  mode: IDBTransactionMode,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const tx = db.transaction(stores, mode);
+  signal?.addEventListener('abort', () => {
+    try {
+      tx.abort();
+    } catch {
+      // It is over already.
+    }
+  });
+  return tx;
+}
+
+export async function cacheGet<T>(key: string, signal?: AbortSignal): Promise<T | undefined> {
   try {
-    const db = await open();
-    return await result(db.transaction('tiles').objectStore('tiles').get(key) as IDBRequest<T>);
+    const tx = begin(await open(), 'tiles', 'readonly', signal);
+    return await result(tx.objectStore('tiles').get(key) as IDBRequest<T>);
   } catch {
     return undefined;
   }
 }
 
 /** Whether a tile is stored, without reading it. */
-export async function cacheHas(key: string) {
+export async function cacheHas(key: string, signal?: AbortSignal) {
   try {
-    const db = await open();
-    return (await result(db.transaction('index').objectStore('index').count(key))) > 0;
+    const tx = begin(await open(), 'index', 'readonly', signal);
+    return (await result(tx.objectStore('index').count(key))) > 0;
   } catch {
     return false;
   }
 }
 
-export async function cachePut(key: string, value: unknown, bytes: number) {
+export async function cachePut(key: string, value: unknown, bytes: number, signal?: AbortSignal) {
   try {
     const db = await open();
-    const tx = db.transaction(['tiles', 'index'], 'readwrite');
+    const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
     tx.objectStore('tiles').put(value, key);
     tx.objectStore('index').put({ key, stored: Date.now(), bytes });
     await done(tx);
-    await evict(db);
+    await evict(db, signal);
   } catch {
     // A full or forbidden store: the tile is generated again next time.
   }
 }
 
-async function evict(db: IDBDatabase) {
+async function evict(db: IDBDatabase, signal?: AbortSignal) {
   const rows = (await result(
-    db.transaction('index').objectStore('index').index('stored').getAll(),
+    begin(db, 'index', 'readonly', signal).objectStore('index').index('stored').getAll(),
   )) as { key: string; stored: number; bytes: number }[];
   let total = rows.reduce((sum, row) => sum + row.bytes, 0);
   if (total <= LIMIT_BYTES) return;
-  const tx = db.transaction(['tiles', 'index'], 'readwrite');
+  const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
   for (const row of rows) {
     if (total <= LIMIT_BYTES * 0.8) break;
     tx.objectStore('tiles').delete(row.key);

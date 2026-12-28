@@ -67,6 +67,33 @@ describe('the ground without some of its cells', () => {
     expect(new Set(drawn.values())).toEqual(new Set([16 * 16 * 2]));
   });
 
+  it.each([
+    ['corners', 0b1001_0000_0000_1001],
+    ['the north edge', 0b0000_0000_0000_1111],
+    ['the west edge', 0b0001_0001_0001_0001],
+    ['all but one corner', 0b0111_1111_1111_1111],
+    ['the middle', 0b0000_0110_0110_0000],
+    ['all', 0xffff],
+  ])('is right at the edges too: without %s', (_, mask) => {
+    const out = (row: number, column: number) => Boolean((mask >> (4 * row + column)) & 1);
+    const triangles = cut(mask);
+    const cells = triangles.filter(flat).map(cellOf);
+    for (let i = 0; i < 16; i++)
+      expect(cells.filter((cell) => cell === i)).toHaveLength((mask >> i) & 1 ? 0 : 16 * 16 * 2);
+    // A skirt stands wherever a cell that is drawn borders on none: one left out, or the outside.
+    let borders = 0;
+    for (let row = 0; row < 4; row++)
+      for (let column = 0; column < 4; column++)
+        for (const [r, c] of [
+          [row - 1, column],
+          [row + 1, column],
+          [row, column - 1],
+          [row, column + 1],
+        ] as const)
+          if (!out(row, column) && (r < 0 || c < 0 || r > 3 || c > 3 || out(r, c))) borders++;
+    expect(triangles.filter((t) => !flat(t))).toHaveLength(borders * 16 * 2);
+  });
+
   it('has a skirt on every side of a cell that is left out, facing it', () => {
     // Row 1, column 2.
     const cell = { row: 1, column: 2 };

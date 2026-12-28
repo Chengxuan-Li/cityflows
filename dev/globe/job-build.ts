@@ -161,7 +161,7 @@ export async function build(job: BuildJob) {
   const frame = tileFrame(tile);
   const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
   if (job.useCache) {
-    const hit = await inTime(cacheGet<Stored>(key), STORE_MS, undefined);
+    const hit = await inTime((signal) => cacheGet<Stored>(key, signal), STORE_MS, undefined);
     if (hit) {
       const bitmap = await createImageBitmap(hit.texture);
       await checkpoint(job.id);
@@ -346,19 +346,18 @@ export async function build(job: BuildJob) {
   stats.completeMs = since();
   // Stored before the page hears that the job is done. It gives this worker its next job at once,
   // and while that runs without a pause nothing here can close the store: every other worker's
-  // reads would wait for it.
+  // reads would wait for it. Whatever goes wrong with it, the tile is made.
   if (job.useCache && whole && kept && groundKept) {
-    const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
-    const stored: Stored = {
-      buildings: kept,
-      ground: groundKept,
-      picks: assembled.picks,
-      trees: planted.trees,
-      texture,
-      stats,
+    const [buildings, ground] = [kept, groundKept];
+    const { picks } = assembled,
+      { trees } = planted;
+    const store = async (signal: AbortSignal) => {
+      const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
+      const stored: Stored = { buildings, ground, picks, trees, texture, stats };
+      const storedBytes = bytes + texture.size + trees.byteLength + 60000;
+      await cachePut(key, stored, storedBytes, signal);
     };
-    const storedBytes = bytes + texture.size + planted.trees.byteLength + 60000;
-    await inTime(cachePut(key, stored, storedBytes), STORE_MS, undefined);
+    await inTime(store, STORE_MS, undefined);
   }
   post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
     bitmap,

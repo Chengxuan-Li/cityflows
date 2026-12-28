@@ -62,6 +62,14 @@ const texturePx = (level: Level) => (level === 'L1' ? 2048 : level === 'L1-plain
 /** The levels whose tiles have ground, the finest first. */
 const grounds: readonly Level[] = ['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5'];
 
+/** A click finds buildings to this distance, metres: farther out the globe takes over (handover.ts). */
+const PICK_M = 200_000;
+/** Nothing that is built stands higher over the ground, metres; and no ground is higher. */
+const TALLEST_M = 400;
+const HIGHEST_M = 9000;
+/** How a click's ray goes on over ground that nothing holds, metres. */
+const NO_GROUND_STEP_M = 20;
+
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
 /** A coarse tile is made again for the boxes of this many more of its children. */
@@ -181,6 +189,7 @@ export class Tiles {
         this.settleChange(name);
         this.onChange();
       },
+      dropped: (name) => this.settleChange(name),
     });
   }
 
@@ -303,7 +312,9 @@ export class Tiles {
     const rules = sheetKey(sheetsAt(this.sheets, level), tile);
     const detail = level === 'L1' ? 'near' : 'far';
     const key = cacheKey(release, tile, detail, texturePx(level), rules);
-    return inTime(cacheHas(key), STORE_MS, false).then((has) => (has ? [] : sources));
+    return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
+      has ? [] : sources,
+    );
   }
 
   /** The zoom-14 tiles in one whose buildings are at hand. */
@@ -384,6 +395,7 @@ export class Tiles {
 
   /** A tile's first view: its buildings on the ground. */
   private takeFirst(slot: TileSlot, message: TileResult) {
+    const { rules } = slot;
     const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
     this.plan.stage(slot, {
       geometry: message.stats?.bytes ?? 0,
@@ -391,15 +403,17 @@ export class Tiles {
       join: () => {
         // The anchor may have moved since.
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
-        this.replace(slot, this.plan.ready(slot, layer), layer);
+        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
       },
       discard: () => this.dispose(layer),
     });
     this.arriving.set(slot, layer);
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
   }
 
   /** A coarse tile, all at once. */
   private takeCoarse(slot: TileSlot, message: TileResult) {
+    const { rules } = slot;
     const frame = this.frameOf(slot),
       errorM = (message.stats as CoarseStats).errorM;
     const layer = this.layers.make(message, this.scene.place(frame), {
@@ -411,8 +425,8 @@ export class Tiles {
       textures: textureBytes(texturePx(slot.level)),
       join: () => {
         this.layers.place(layer, this.scene.place(frame));
-        this.replace(slot, this.plan.ready(slot, layer), layer);
-        this.plan.complete(slot);
+        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        this.plan.complete(slot, rules);
       },
       discard: () => this.dispose(layer),
     });
@@ -424,6 +438,7 @@ export class Tiles {
     slot: TileSlot,
     { bitmap, trees, stats }: TileResult & { trees?: Float32Array },
   ) {
+    const { rules } = slot;
     const layer = this.arriving.get(slot);
     this.arriving.delete(slot);
     if (!layer) {
@@ -438,7 +453,7 @@ export class Tiles {
         if (trees) this.layers.plant(layer, trees);
         this.details.apply(layer);
         layer.stats = stats;
-        this.plan.complete(slot);
+        this.plan.complete(slot, rules);
       },
       discard: () => bitmap?.close(),
     });
@@ -454,12 +469,15 @@ export class Tiles {
     }
     const under = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
     if (!under?.made || under.madeWith !== under.rules) return this.plan.redo(slot);
+    const { rules } = slot;
     const layer = under.made;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
     const names = this.details.attach(layer, packed, offset, stats, density, asked);
+    // New rules may bring another while the layers of this one wait to join.
+    const { detail } = layer;
     if (!names.length) {
-      this.plan.ready(slot, layer);
-      this.plan.complete(slot);
+      this.plan.ready(slot, layer, rules);
+      this.plan.complete(slot, rules);
     }
     let bytes = 0;
     names.forEach((name, i) => {
@@ -469,12 +487,17 @@ export class Tiles {
         geometry,
         textures: 0,
         join: () => {
-          if (i === 0) this.plan.ready(slot, layer);
+          if (layer.detail !== detail) return;
+          if (i === 0) this.plan.ready(slot, layer, rules);
           this.details.join(layer, name);
-          if (i === names.length - 1) this.plan.complete(slot);
+          if (i === names.length - 1) this.plan.complete(slot, rules);
         },
         // Once the first has joined, the plan lets go of the whole itself.
-        ...(i === 0 && { discard: () => this.details.drop(layer) }),
+        ...(i === 0 && {
+          discard: () => {
+            if (layer.detail === detail) this.details.drop(layer);
+          },
+        }),
       });
     });
     this.plan.weigh(slot, bytes);
@@ -483,9 +506,6 @@ export class Tiles {
   /** A tile's new view takes the place of the one it had. */
   private replace(slot: TileSlot, was: Layer | undefined, now: Layer) {
     if (was) {
-      // The near detail went with what it was drawn over.
-      const near = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'N' }));
-      if (near?.made === was) near.made = undefined;
       if (this.changing.has(slot.name)) {
         const old = this.before.get(slot.name);
         if (old) this.dispose(old);
@@ -508,7 +528,8 @@ export class Tiles {
     this.sheets = sheets;
     this.epoch = performance.now();
     const { changed, kept } = this.plan.setRules();
-    this.changing = new Set(changed);
+    // Those that went meanwhile will not show it.
+    this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
     this.lastChange = {
       buildings: 0,
       tiles: changed.length,
@@ -628,21 +649,34 @@ export class Tiles {
     return undefined;
   }
 
-  /** The building a ray meets first: stepped along the ray, 2 m at a time, over the footprints (the
-   * meshes' own arrays are gone once the GPU has them). With its ref, and where it is in each mesh
-   * that draws it (ids.ts). */
+  /** The building a ray meets first: stepped along the ray, from where it comes to within
+   * `TALLEST_M` of the ground down to the ground, over the footprints (the meshes' own arrays are
+   * gone once the GPU has them). With its ref, and where it is in each mesh that draws it (ids.ts). */
   pick(
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },
   ) {
-    for (let t = 5; t < 6000; t += 2) {
+    // 2 m a step, and farther out about a third of a pixel's width.
+    let step: number;
+    for (let t = 5; t < PICK_M; t += step) {
+      step = Math.max(2, t * 0.0003);
       const x = origin.x + direction.x * t,
         y = origin.y + direction.y * t,
         z = origin.z + direction.z * t;
       const ground = this.groundAt(x, z);
-      if (ground === undefined) continue;
+      if (ground === undefined) {
+        step = Math.max(step, NO_GROUND_STEP_M);
+        continue;
+      }
       if (y < ground - 1) return undefined;
-      if (y > ground + 400) continue;
+      const above = y - ground - TALLEST_M;
+      if (above > 0) {
+        if (direction.y >= 0 && y > HIGHEST_M + TALLEST_M) return undefined;
+        // Neither the ray nor the ground is steeper than 45 degrees and straight up: half of what
+        // is between them is surely clear.
+        step = Math.max(step, above / 2);
+        continue;
+      }
       const [ux, uy] = this.toUnit(x, z);
       const home = { x: Math.floor(wrapUnit(ux) / EXTENT), y: Math.floor(uy / EXTENT) };
       // A building may be drawn by the tile next door.

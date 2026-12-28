@@ -27,10 +27,14 @@ const EXPECTED_BYTES: Readonly<Record<Level, number>> = {
 
 /** The most the factor can be; 1 is no change. */
 const FACTOR_MOST = 8;
-/** The factor comes down only once the wanted bytes are under this share of the budget, and then
- * by at most a tenth a selection, so that it does not swing. */
+/** The factor goes by steps of a tenth, so that where it comes to rest does not hang on where it
+ * came from. */
+const FACTOR_STEP = 1.1;
+const STEPS = Math.ceil(Math.log(FACTOR_MOST) / Math.log(FACTOR_STEP));
+const factorAt = (step: number) => Math.min(FACTOR_MOST, FACTOR_STEP ** step);
+/** While the camera moves the factor comes down only once the wanted bytes are under this share of
+ * the budget, a step a selection, so that it does not swing. */
 const SLACK = 0.6;
-const FACTOR_FALL = 0.9;
 
 /** Tiles whose sizes are remembered after they are let go. */
 const REMEMBERED = 1000;
@@ -55,23 +59,25 @@ export class Budget {
   private wanted: readonly BudgetTile[] = [];
   /** The keys that must stay: those wanted, and those drawn until the wanted ones are ready. */
   private kept = new Set<string>();
-  private load = 1;
-  /** Less than this was too little for the view as it is: without it the factor would come down at
-   * rest, find the view too heavy and go up again, for ever. */
-  private floor = 1;
+  /** Of the factor (`factorAt`). */
+  private step = 0;
+  /** This factor was too little for the view as it is, 0 if none was: without it the factor would
+   * come down, find the view too heavy and go up again, for ever. */
+  private failed = 0;
 
   constructor(private readonly limits = BUDGET_BYTES) {}
 
   /** The factor for the next selection, 1 to 8: it multiplies the error a tile may have on screen,
    * so that fewer and coarser tiles are wanted. */
   get factor() {
-    return this.load;
+    return factorAt(this.step);
   }
 
   /** A selection was made with `factor`: what it wants, the most important first, and the keys of
    * tiles that are still drawn although not wanted. Call it once for each selection, since the
-   * factor is corrected by what the selection came to. Returns the keys to let go of. */
-  want(tiles: readonly BudgetTile[], drawn: Iterable<string> = []): string[] {
+   * factor is corrected by what the selection came to. `rests`: the camera stands, and the factor
+   * comes down by `rest` alone. Returns the keys to let go of. */
+  want(tiles: readonly BudgetTile[], drawn: Iterable<string> = [], rests = false): string[] {
     this.wanted = tiles;
     this.kept = new Set(drawn);
     for (const { key } of tiles) this.kept.add(key);
@@ -82,8 +88,26 @@ export class Budget {
       this.tiles.delete(key);
       this.tiles.set(key, held);
     }
-    this.steer();
+    this.steer(rests);
     return this.evict();
+  }
+
+  /** While the camera stands: takes the least factor that fits the view, found by trying.
+   * `selected`: what would be wanted with a factor. */
+  rest(selected: (factor: number) => readonly BudgetTile[]) {
+    const fits = (step: number) => this.shareOf(selected(factorAt(step))) <= 1;
+    let least = 0;
+    while (least < this.step && factorAt(least) <= this.failed) least++;
+    // Too much as it is: `want` sees to it.
+    if (least === this.step || !fits(this.step)) return;
+    while (least < this.step) {
+      const middle = (least + this.step) >> 1;
+      if (fits(middle)) this.step = middle;
+      else {
+        this.failed = factorAt(middle);
+        least = middle + 1;
+      }
+    }
   }
 
   /** A tile came to hold `bytes` in all, or its bytes changed. Returns the keys to let go of. */
@@ -91,17 +115,17 @@ export class Budget {
     this.tiles.delete(key);
     this.tiles.set(key, { level, bytes });
     // What the view comes to is known better now.
-    if (this.sizes.get(key) !== bytes) this.floor = 1;
+    if (this.sizes.get(key) !== bytes) this.failed = 0;
     this.sizes.delete(key);
     this.sizes.set(key, bytes);
     if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
     return this.evict();
   }
 
-  /** The view changed, a little (`share` of the floor stays) or altogether (0): the factor may be
-   * lower than the last view needed. */
+  /** The view changed, a little (`share` of what failed still counts) or altogether (0): the factor
+   * may be lower than the last view needed. */
   loosen(share: number) {
-    this.floor = Math.max(1, this.floor * share);
+    this.failed *= share;
   }
 
   /** A tile was let go for another reason than the budget. */
@@ -115,7 +139,7 @@ export class Budget {
     this.sizes.clear();
     this.wanted = [];
     this.kept.clear();
-    this.load = this.floor = 1;
+    this.step = this.failed = 0;
   }
 
   /** How many of the tiles that would get the near detail fit its budget, counted from the first
@@ -149,15 +173,28 @@ export class Budget {
     const group = () => ({ held: 0, wantedHeld: 0, wanted: 0 });
     const sums = { N: group(), L1: group(), coarse: group() };
     for (const { level, bytes } of this.tiles.values()) sums[groupOf(level)].held += bytes;
+    for (const { key, level } of this.wanted)
+      sums[groupOf(level)].wantedHeld += this.tiles.get(key)?.bytes ?? 0;
+    const wanted = this.bytesIn(this.wanted);
+    for (const name of ['N', 'L1', 'coarse'] as const) sums[name].wanted = wanted[name];
+    return sums;
+  }
+
+  /** What tiles come to by group, as last seen or as expected. */
+  private bytesIn(tiles: readonly BudgetTile[]) {
+    const sums: Record<Group, number> = { N: 0, L1: 0, coarse: 0 };
     const expected = new Map<Level, number>();
-    for (const { key, level } of this.wanted) {
-      const sum = sums[groupOf(level)];
-      const held = this.tiles.get(key)?.bytes;
-      if (held !== undefined) sum.wantedHeld += held;
+    for (const { key, level } of tiles) {
       if (!expected.has(level)) expected.set(level, this.expected(level));
-      sum.wanted += this.sizes.get(key) ?? expected.get(level)!;
+      sums[groupOf(level)] += this.sizes.get(key) ?? expected.get(level)!;
     }
     return sums;
+  }
+
+  /** What tiles come to as a share of the budget that is the tightest for them. */
+  private shareOf(tiles: readonly BudgetTile[]) {
+    const { L1, coarse } = this.bytesIn(tiles);
+    return Math.max(L1 / this.limits.L1, coarse / this.limits.coarse);
   }
 
   /** The mean of the tiles of a level that are held, with the table's figure as one of them. */
@@ -174,15 +211,14 @@ export class Budget {
 
   /** The wanted tiles were chosen with the factor as it is, so it is corrected, not set. Their
    * number falls with about the square of it, as the area seen at a given detail does. */
-  private steer() {
-    const sums = this.report();
-    const share = Math.max(
-      sums.L1.wanted / this.limits.L1,
-      sums.coarse.wanted / this.limits.coarse,
-    );
-    if (share > 1) this.floor = this.load = Math.min(FACTOR_MOST, this.load * Math.sqrt(share));
-    else if (share < SLACK)
-      this.load = Math.max(this.floor, this.load * Math.max(FACTOR_FALL, Math.sqrt(share)));
+  private steer(rests: boolean) {
+    const share = this.shareOf(this.wanted);
+    if (share > 1) {
+      this.failed = this.factor;
+      const more = Math.ceil(Math.log(Math.sqrt(share)) / Math.log(FACTOR_STEP));
+      this.step = Math.min(STEPS, this.step + Math.max(1, more));
+    } else if (!rests && share < SLACK && this.step && factorAt(this.step - 1) > this.failed)
+      this.step--;
   }
 
   private evict() {

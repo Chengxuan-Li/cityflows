@@ -55,7 +55,7 @@ export class DetailLayers {
   /** `parts` is told what each object is drawn as (tiles.ts). */
   constructor(private readonly parts: Map<Object3D, Element>) {}
 
-  /** The near detail from a worker, drawn in place of the tile's painted ground, plain trees and
+  /** The near detail from a worker, in place of any the tile had, and drawn in place of the tile's painted ground, plain trees and
    * first buildings where it brings its own. Nothing of it shows yet: gives the names of its layers,
    * for `join`. `asked`: when, on the page's clock. */
   attach(
@@ -66,6 +66,7 @@ export class DetailLayers {
     density: Density | undefined,
     asked: number,
   ) {
+    this.drop(layer);
     const start = performance.now();
     const unpacked = unpack(packed);
     const group = new Group();

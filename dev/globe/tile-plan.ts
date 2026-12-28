@@ -47,6 +47,9 @@ const FRAME_MS = 33;
 const MOST_GOES = 8;
 /** A tile whose job fails this often is left alone. */
 const TRIES = 4;
+/** Frames further apart than this: the page was hidden or the computer slept, and what a worker did
+ * meanwhile, or did not, says nothing. */
+const SLEPT_MS = 5000;
 
 export interface PlanSettings {
   /** `rings`: the first rule, a fixed square of tiles in memory without a limit. */
@@ -103,6 +106,8 @@ export interface PlanHost<M, W> {
   draw(drawn: ReadonlyMap<string, DrawnSlot<M>>): void;
   /** A job failed or was stopped, for the tile of this name. */
   failed(name: string, reason: string): void;
+  /** A tile is let go of, whether it was made or not. */
+  dropped(name: string): void;
 }
 
 export interface DrawnSlot<M> {
@@ -212,10 +217,12 @@ export class TilePlan<M, W> {
   reconsider() {
     this.again = true;
     this.selectedAt = -Infinity;
+    this.budget.loosen(0);
   }
 
   /** Called once a frame with the page's clock. True when what is drawn may look different. */
   tick(now: number) {
+    if (now - this.tickedAt > SLEPT_MS) for (const job of this.jobs.values()) job.heard = now;
     this.watch(now);
     const goes = Math.round(Math.min(MOST_GOES, Math.max(1, (now - this.tickedAt) / FRAME_MS)));
     this.tickedAt = now;
@@ -229,14 +236,14 @@ export class TilePlan<M, W> {
     return joined.length > 0;
   }
 
-  private rule(): Choice {
+  private rule(factor = this.budget.factor): Choice {
     const { near, far, detail } = this.settings;
     // A tile out of the near ring keeps its full view, and no near detail is begun there.
     const full = (tile: TileId) => this.slots.has(nameOf({ tile, level: 'L1' }));
     if (this.settings.select === 'rings') return ringRule(this.view!, { near, far, detail }, full);
     return levelRule(this.view!, {
       previous: this.choice.previous,
-      factor: this.budget.factor,
+      factor,
       near,
       detail,
       full,
@@ -249,28 +256,36 @@ export class TilePlan<M, W> {
   private select(now: number) {
     if (!this.view) return;
     this.selectedAt = now;
-    if (this.moved) this.budget.loosen(FLOOR_KEPT);
+    const moves = this.moved;
+    if (moves) this.budget.loosen(FLOOR_KEPT);
     this.moved = this.again = false;
     // Near detail that is drawn and no longer wanted may go: its tile is drawn without it.
     const drawn = [...this.drawn.keys()].filter((name) => !name.startsWith('N '));
+    const keysOf = (choice: Choice) =>
+      choice.asks.map((ask) => ({ key: nameOf(ask), level: ask.level }));
+    if (!moves) this.budget.rest((factor) => keysOf(this.rule(factor)));
     let factor: number, keys: { key: string; level: Level }[];
-    // Too much was wanted: again at once with a larger factor. It comes down at rest (`tick`).
+    // Too much was wanted: again at once with a larger factor.
     for (let n = 0; ; n++) {
       factor = this.budget.factor;
       this.choice = this.rule();
-      keys = this.choice.asks.map((ask) => ({ key: nameOf(ask), level: ask.level }));
-      for (const name of this.budget.want(keys, drawn)) this.drop(name);
+      keys = keysOf(this.choice);
+      for (const name of this.budget.want(keys, drawn, !moves)) this.drop(name);
+      if (this.budget.factor > factor) this.again = true;
       if (this.budget.factor <= factor || n === 4) break;
     }
-    this.again = this.budget.factor !== factor;
+    // Whether less would do is found out once the camera stands.
+    if (moves && this.budget.factor > 1) this.again = true;
     const { asks } = this.choice;
     for (const ask of asks) this.hold(ask, now);
     const asked = new Set(keys.map(({ key }) => key));
     for (const slot of [...this.slots.values()]) {
       if (asked.has(slot.name)) continue;
-      // Its job, if it has one, is cancelled (`offer`): what it made so far can still be drawn.
-      if (!slot.arrived && !slot.made && !this.staging.waits(slot.name)) this.drop(slot.name);
-      else if (!slot.arrived && slot.made) slot.state = 'first';
+      // Its job, if it has one, is cancelled (`offer`). What it made so far is kept only while it is
+      // drawn: it will never be complete.
+      if (slot.arrived) continue;
+      if (slot.made && this.drawn.has(slot.name)) slot.state = 'first';
+      else this.drop(slot.name);
     }
     if (this.settings.select === 'rings') this.fallBehind();
     this.improve();
@@ -281,7 +296,7 @@ export class TilePlan<M, W> {
   /** Once all else is done, a tile that would come out better is made again, one at a time. */
   private improve() {
     const slots = this.choice.asks.map((ask) => this.slots.get(nameOf(ask)));
-    if (slots.some((slot) => slot && slot.state !== 'complete' && slot.state !== 'failed')) return;
+    if (slots.some((slot) => slot && this.comes(slot))) return;
     const slot = slots.find((slot) => slot?.state === 'complete' && this.host.better(slot));
     if (slot) Object.assign(slot, { arrived: false, state: 'first', sources: undefined });
   }
@@ -333,6 +348,7 @@ export class TilePlan<M, W> {
    * for those wanted. Gives the tiles that are wanted, by whether the change reaches them. */
   setRules() {
     this.versions.clear();
+    this.budget.loosen(0);
     const changed: string[] = [],
       kept: string[] = [];
     for (const ask of this.choice.asks) {
@@ -359,7 +375,7 @@ export class TilePlan<M, W> {
       room = this.settings.select === 'rings' ? Infinity : WINDOW;
     for (const ask of this.choice.asks) {
       const slot = this.slots.get(nameOf(ask));
-      if (!slot || slot.arrived || slot.state === 'failed') continue;
+      if (!slot || slot.arrived || !this.comes(slot)) continue;
       const known = this.offered.has(slot.name);
       if (!known && (room <= 0 || (nearWaits && ask.turn > turns.near))) continue;
       room--;
@@ -440,19 +456,35 @@ export class TilePlan<M, W> {
     this.staging.add({ key: slot.name, ...piece });
   }
 
-  /** A tile can be drawn: called as its first piece joins. Gives what it was before. */
-  ready(slot: Slot<M>, made: M): M | undefined {
+  /** A tile can be drawn: called as its first piece joins, with the rules it was asked with. Gives
+   * what it was before. */
+  ready(slot: Slot<M>, made: M, rules = slot.rules): M | undefined {
     const before = slot.made;
     slot.made = made;
-    slot.madeWith = slot.rules;
+    slot.madeWith = rules;
+    this.drawing = true;
+    if (slot.level === 'L1' && before !== undefined) this.uncover(slot.tile);
+    // The rules changed, or its job failed, since it was made: it is to be made again.
+    if (rules !== slot.rules || slot.state === 'failed') return before;
     if (slot.state !== 'complete') slot.state = 'first';
     slot.firstAt = performance.now();
-    this.drawing = true;
     return before;
   }
 
-  /** A tile is all there: called as its last piece joins. */
-  complete(slot: Slot<M>) {
+  /** The near detail of a tile went with the view of it that it was drawn over: made again. */
+  private uncover(tile: TileId) {
+    const near = this.slots.get(nameOf({ tile, level: 'N' }));
+    if (!near) return;
+    near.made = undefined;
+    this.budget.release(near.name);
+    for (const piece of this.staging.drop(near.name)) piece.discard?.();
+    if (near.arrived) Object.assign(near, { arrived: false, state: 'queued' });
+    this.again = true;
+  }
+
+  /** A tile is all there: called as its last piece joins, with the rules it was asked with. */
+  complete(slot: Slot<M>, rules = slot.rules) {
+    if (rules !== slot.rules) return;
     slot.state = 'complete';
     slot.completeAt = performance.now();
     this.failures.delete(keyOf(slot));
@@ -495,6 +527,13 @@ export class TilePlan<M, W> {
       if (key.startsWith('N ') && !stuck) this.failures.delete(key);
   }
 
+  /** Whether more of a tile is to come. Not of one that failed, nor of the near detail of one: it
+   * cannot begin, and must hold nothing else back. */
+  private comes({ state, level, tile }: Slot<M>) {
+    if (state === 'complete' || state === 'failed') return false;
+    return level !== 'N' || this.slots.get(nameOf({ tile, level: 'L1' }))?.state !== 'failed';
+  }
+
   private retryDue(now: number) {
     for (const slot of this.slots.values())
       if (slot.state === 'failed' && (this.failures.get(keyOf(slot))?.at ?? 0) <= now) return true;
@@ -528,6 +567,7 @@ export class TilePlan<M, W> {
     slot.made = undefined;
     this.slots.delete(name);
     this.budget.release(name);
+    this.host.dropped(name);
     this.drawing = this.offering = true;
   }
 
@@ -610,7 +650,7 @@ export class TilePlan<M, W> {
       near = 0;
     for (const ask of this.choice.asks) {
       const slot = this.slots.get(nameOf(ask));
-      const coming = slot?.state !== 'complete' && slot?.state !== 'failed';
+      const coming = !slot || this.comes(slot);
       if (ask.level === 'N') near += Number(coming);
       else complete += Number(coming);
     }
