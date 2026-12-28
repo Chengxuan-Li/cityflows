@@ -65,6 +65,10 @@ const tiles = new Tiles(state.sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
 const view = new View(canvas, tiles);
 if (params.get('look') === 'plain') view.setLook('plain');
+// The shader programs are compiled in the background from here on, before any tile comes; what joins
+// the scene waits for its own.
+tiles.programs = view.programs;
+void view.warmUp();
 const divider = document.querySelector<HTMLElement>('#divider')!;
 const marker = new Mesh(
   new SphereGeometry(3, 16, 12),
@@ -341,7 +345,9 @@ const api = {
     !handover.moving &&
     tiles.pending().complete === 0 &&
     tiles.report().detailPending === 0 &&
-    tiles.running() === 0,
+    tiles.running() === 0 &&
+    view.programs.report().waiting === 0 &&
+    view.chosenLook === view.style,
   settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;

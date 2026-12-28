@@ -388,10 +388,11 @@ describe('the registry', () => {
     expect(registry.report().standIns).toBe(0);
   });
 
-  it('takes a program that fails as ready, and says so once', async () => {
+  it('waits no longer for a program that fails, and draws its stand-in for good', async () => {
     const said = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { compiler, registry, part, join } = setup();
-    const tile = join({}, [part('a', 'walls'), part('b', 'walls')]);
+    const { compiler, registry, drawn, part, join } = setup();
+    const owner = {};
+    const tile = join(owner, [part('a', 'walls'), part('b', 'walls')]);
     // One that throws before anything is asked of the GPU.
     const thrown = new TypeError('no such map');
     const other = join({}, [
@@ -404,13 +405,19 @@ describe('the registry', () => {
     ]);
     await vi.advanceTimersByTimeAsync(10);
     await compiler.fail('walls');
-    expect([tile.joined, other.joined]).toEqual(['ready', 'ready']);
-    join({}, [part('d', 'walls'), part('e', 'road')]);
-    await vi.advanceTimersByTimeAsync(10);
+    expect([tile.joined, other.joined]).toEqual(['stand-in', 'stand-in']);
+    const later = join({}, [part('d', 'walls'), part('e', 'road')]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS * 2);
+    expect(later.joined).toBe('stand-in');
+    expect(new Set(Object.values(drawn))).toEqual(new Set(['stand-in']));
+    expect(Object.keys(drawn).sort()).toEqual(['a', 'b', 'c', 'd', 'e']);
     expect(said).toHaveBeenCalledTimes(2);
     expect(said).toHaveBeenCalledWith(expect.stringContaining('road'), thrown);
     expect(said).toHaveBeenCalledWith(expect.stringContaining('walls'), new Error('no program'));
-    expect(registry.report()).toMatchObject({ kinds: 2, ready: 2, failed: 2 });
+    expect(registry.report()).toMatchObject({ kinds: 2, ready: 2, failed: 2, waiting: 0 });
+    // It takes its own back to be let go of.
+    registry.forget(owner);
+    expect(drawn).toMatchObject({ a: 'own', b: 'own', c: 'stand-in' });
     said.mockRestore();
   });
 

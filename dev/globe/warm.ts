@@ -69,20 +69,25 @@ export interface Part {
   standInKey?: string;
 }
 
-/** How a tile may join: with its own materials, with stand-ins for those still compiling, or not at
- * all, since it was dropped meanwhile. */
+/** How a tile may join: with its own materials, with stand-ins for those still compiling or that could
+ * not be compiled, or not at all, since it was dropped meanwhile. */
 export type Joined = 'ready' | 'stand-in' | 'dropped';
 
 interface Join {
   /** The parts whose program is still to come. */
   missing: Set<Part>;
+  /** Those whose program could not be compiled: their stand-ins draw them for good. */
+  broken: Set<Part>;
   /** The wait is over: the missing parts are drawn by stand-ins. */
   late: boolean;
   drop(): void;
 }
 
 export class Registry {
-  private readonly kinds = new Map<string, { ready: boolean; done: Promise<void> }>();
+  private readonly kinds = new Map<
+    string,
+    { ready: boolean; broken: boolean; done: Promise<void> }
+  >();
   private readonly queue: (() => void)[] = [];
   private asking = false;
   private readonly joins = new Map<object, Join>();
@@ -94,14 +99,14 @@ export class Registry {
     return this.kinds.get(key)?.ready ?? false;
   }
 
-  /** Compiles a kind, the first time it is asked for. A kind that fails counts as ready, so that no
-   * tile waits for ever: its program is then compiled as it is first drawn, which holds up a frame.
-   * That is logged here and counted in the report. (An error in the shader's own text does not end
-   * here: three.js reports it and goes on.) */
+  /** Compiles a kind, the first time it is asked for. Of a kind that fails nothing more is awaited, so
+   * that no tile waits for ever. What threw here would throw again in every frame that draws it, so
+   * its stand-in stays (`whenReady`). That is logged here and counted in the report. (An error in the
+   * shader's own text does not end here: three.js reports it and goes on.) */
   ask(key: string, compile: () => Promise<unknown>): Promise<void> {
     const known = this.kinds.get(key);
     if (known) return known.done;
-    const kind = { ready: false, done: Promise.resolve() };
+    const kind = { ready: false, broken: false, done: Promise.resolve() };
     kind.done = new Promise<void>((resolve) => {
       const finish = () => {
         kind.ready = true;
@@ -109,6 +114,7 @@ export class Registry {
       };
       const fail = (error: unknown) => {
         this.failed++;
+        kind.broken = true;
         console.error(`globe: not compiled ahead: ${key}`, error);
         finish();
       };
@@ -131,24 +137,30 @@ export class Registry {
     });
   }
 
-  /** Resolves when every part's program is ready, or after `WAIT_MS` with stand-ins for those that
+  /** Resolves when every part's program is ready, or after `waitMs` with stand-ins for those that
    * are not; each of these takes its own material back as its program arrives. */
-  whenReady(owner: object, parts: readonly Part[]): Promise<Joined> {
+  whenReady(owner: object, parts: readonly Part[], waitMs = WAIT_MS): Promise<Joined> {
     this.forget(owner);
-    const missing = new Set(parts.filter((part) => !this.ready(part.key)));
+    const missing = new Set(
+      parts.filter(({ key }) => !this.ready(key) || this.kinds.get(key)!.broken),
+    );
     if (!missing.size) return Promise.resolve('ready');
     return new Promise((resolve) => {
+      const broken = new Set<Part>();
       const end = (joined: Joined) => {
         clearTimeout(timer);
-        this.joins.delete(owner);
+        if (joined === 'dropped' || !broken.size) this.joins.delete(owner);
         resolve(joined);
       };
       const join: Join = {
         missing,
+        broken,
         late: false,
         drop: () => {
           if (join.late) for (const part of missing) part.own();
+          for (const part of broken) part.own();
           missing.clear();
+          broken.clear();
           end('dropped');
         },
       };
@@ -158,14 +170,17 @@ export class Registry {
           this.coldStandIns++;
         for (const part of missing) part.standIn();
         resolve('stand-in');
-      }, WAIT_MS);
+      }, waitMs);
       this.joins.set(owner, join);
       for (const part of [...missing]) {
         if (!this.kinds.has(part.key)) this.notAhead.push(part.key);
         void this.ask(part.key, () => part.compile()).then(() => {
           if (!missing.delete(part)) return;
-          if (join.late) part.own();
-          if (!missing.size) end('ready');
+          if (this.kinds.get(part.key)!.broken) {
+            if (!join.late) part.standIn();
+            broken.add(part);
+          } else if (join.late) part.own();
+          if (!missing.size) end(broken.size ? 'stand-in' : 'ready');
         });
       }
     });
@@ -178,17 +193,21 @@ export class Registry {
 
   report() {
     let ready = 0,
+      waiting = 0,
       standIns = 0;
     for (const kind of this.kinds.values()) if (kind.ready) ready++;
-    for (const join of this.joins.values()) if (join.late) standIns += join.missing.size;
+    for (const { missing, late } of this.joins.values()) {
+      if (missing.size) waiting++;
+      if (late) standIns += missing.size;
+    }
     return {
       /** Kinds asked for, and those of them whose program is ready. */
       kinds: this.kinds.size,
       ready,
-      /** Those that threw as they were asked for: compiled as they are drawn. */
+      /** Those that threw as they were asked for: stand-ins draw what has them. */
       failed: this.failed,
-      /** Tiles whose programs are not all ready, and the parts of them drawn by a stand-in. */
-      waiting: this.joins.size,
+      /** Tiles whose programs are not all ready, and the parts of them drawn by a stand-in till then. */
+      waiting,
       standIns,
       /** Joins with a stand-in whose own program was not ready: the frame waited for it. */
       coldStandIns: this.coldStandIns,
@@ -658,8 +677,9 @@ export class Warm {
   }
 
   /** Resolves when `object`, with all under it, may join the scene (`Joined`). Its objects are in
-   * `stage.parts` by then. The caller adds it, unless it was dropped. */
-  whenReady(object: Object3D): Promise<Joined> {
+   * `stage.parts` by then. The caller adds it, unless it was dropped. `waitMs`: how long it may wait
+   * before stand-ins draw it. */
+  whenReady(object: Object3D, waitMs = WAIT_MS): Promise<Joined> {
     this.forget(object);
     const parts: Part[] = [];
     object.traverse((o) => {
@@ -671,7 +691,7 @@ export class Warm {
       this.shareDepth(o);
       parts.push(...own);
     });
-    return this.registry.whenReady(object, parts);
+    return this.registry.whenReady(object, parts, waitMs);
   }
 
   /** Before `object` is let go of, or changed as a whole: its wait ends and its own materials are

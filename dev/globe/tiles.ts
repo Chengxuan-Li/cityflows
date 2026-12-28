@@ -17,6 +17,7 @@ import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PatchSet } from './patches';
+import type { Programs } from './programs';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
@@ -155,8 +156,15 @@ export class Tiles {
   readonly parts = new Map<Object3D, Element>();
   private readonly plan: TilePlan<Layer, Worker>;
   private readonly workers: Worker[];
-  private readonly layers = new TileLayers(this.parts);
+  /** The shader programs that whatever joins the scene waits for (`stage`). Set before the first place
+   * is entered; without them nothing waits. */
+  programs?: Programs;
+  private readonly layers = new TileLayers(this.parts, () => this.programs);
   private readonly details = new DetailLayers(this.parts);
+  /** What of a tile waits for its programs, in the order it came (`stage`). */
+  private readonly lines = new WeakMap<TileSlot, object[]>();
+  /** Something joined the scene in this frame. */
+  private joined = false;
   /** By slot name. */
   private readonly before = new Map<string, Layer>();
   private readonly frames = new WeakMap<TileSlot, TileFrame>();
@@ -312,7 +320,9 @@ export class Tiles {
   /** Called once a frame with the page's clock: what waits to join the scene, and work that waits
    * for several tiles to settle. */
   tick(now: number) {
-    if (this.plan.tick(now)) this.onChange();
+    this.joined = false;
+    this.plan.tick(now);
+    if (this.joined) this.onChange();
     this.paintNext();
     if (this.details.refresh(() => this.made().filter(({ group }) => group.parent === this.root)))
       this.onDensity();
@@ -470,26 +480,84 @@ export class Tiles {
     );
   }
 
+  // --- What joins the scene ---------------------------------------------------------------------
+
+  /** Has a piece of a tile join the scene in one of the next frames, once the shader programs of its
+   * `objects` are ready and all that came before it of the tile has joined. Till then the plan does
+   * not know that it is there, so what it is to replace stays drawn; and the plan has it let go of
+   * like any other piece that waits for its frame, since it takes its turn again in each. `over`: the
+   * tile's own view that a near detail is drawn over. The plan takes all pieces of a frame out of its
+   * line before the first joins, so it does not find those that are to go with a view that is replaced
+   * in the same frame: each looks for itself. */
+  private stage(
+    slot: TileSlot,
+    piece: { geometry: number; textures: number; join: () => void; discard?: () => void },
+    objects: readonly Object3D[] = [],
+    { over }: { over?: Layer } = {},
+  ) {
+    const { programs } = this;
+    const gone = () => over !== undefined && this.under(slot, false) !== over;
+    const whole = {
+      ...piece,
+      join: () => {
+        if (gone()) return piece.discard?.();
+        this.joined = true;
+        piece.join();
+      },
+    };
+    let line = this.lines.get(slot);
+    if (!line) this.lines.set(slot, (line = []));
+    let ready = !programs || !objects.length;
+    if (ready && !line.length) return this.plan.stage(slot, whole);
+    if (!ready)
+      void Promise.all(objects.map((object) => programs!.whenReady(object))).then(
+        () => (ready = true),
+        (error: unknown) => {
+          console.error('shader programs', slot.name, error);
+          ready = true;
+        },
+      );
+    const place = {};
+    line.push(place);
+    const leave = () => line.splice(line.indexOf(place), 1);
+    const discard = () => {
+      leave();
+      piece.discard?.();
+    };
+    const wait = () => {
+      if (gone()) return discard();
+      if (!ready || line[0] !== place)
+        return this.plan.stage(slot, { geometry: 0, textures: 0, join: wait, discard });
+      leave();
+      this.plan.stage(slot, whole);
+    };
+    wait();
+  }
+
   /** A tile's first view: its buildings on the ground. */
   private takeFirst(slot: TileSlot, message: TileResult) {
     const { rules } = slot;
     const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
-    this.plan.stage(slot, {
-      geometry: message.stats?.bytes ?? 0,
-      textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
-      join: () => {
-        // The anchor may have moved since.
-        this.layers.place(layer, this.scene.place(this.frameOf(slot)));
-        this.paint(slot, layer);
-        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
-        const built = message.stats?.builtOnUrban;
-        if (built === undefined) return;
-        this.known.set(tileKey(slot.tile), { tile: slot.tile, built });
-        keepNearest(this.known, this.target, KNOWN_MOST);
-        this.refine(slot.tile);
+    this.stage(
+      slot,
+      {
+        geometry: message.stats?.bytes ?? 0,
+        textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
+        join: () => {
+          // The anchor may have moved since.
+          this.layers.place(layer, this.scene.place(this.frameOf(slot)));
+          this.paint(slot, layer);
+          this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+          const built = message.stats?.builtOnUrban;
+          if (built === undefined) return;
+          this.known.set(tileKey(slot.tile), { tile: slot.tile, built });
+          keepNearest(this.known, this.target, KNOWN_MOST);
+          this.refine(slot.tile);
+        },
+        discard: () => this.dispose(layer),
       },
-      discard: () => this.dispose(layer),
-    });
+      [layer.group],
+    );
     this.arriving.set(slot, layer);
     this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
@@ -503,18 +571,22 @@ export class Tiles {
       sideM: frame.sideM,
       depthM: Math.max(LEAST_SKIRT_M, errorM),
     });
-    this.plan.stage(slot, {
-      geometry: message.stats!.bytes,
-      textures: textureBytes(texturePx(slot.level)),
-      join: () => {
-        this.layers.place(layer, this.scene.place(frame));
-        this.paint(slot, layer);
-        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
-        if (slot.level === 'L2') this.refine(slot.tile);
-        this.plan.complete(slot, rules);
+    this.stage(
+      slot,
+      {
+        geometry: message.stats!.bytes,
+        textures: textureBytes(texturePx(slot.level)),
+        join: () => {
+          this.layers.place(layer, this.scene.place(frame));
+          this.paint(slot, layer);
+          this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+          if (slot.level === 'L2') this.refine(slot.tile);
+          this.plan.complete(slot, rules);
+        },
+        discard: () => this.dispose(layer),
       },
-      discard: () => this.dispose(layer),
-    });
+      [layer.group],
+    );
     this.plan.weigh(slot, this.layers.bytesOf(message.stats, slot.level, texturePx(slot.level)));
   }
 
@@ -530,25 +602,34 @@ export class Tiles {
       bitmap?.close();
       return this.plan.redo(slot);
     }
-    this.plan.stage(slot, {
-      geometry: trees ? trees.length * 15 : 0,
-      textures: bitmap ? textureBytes(texturePx(slot.level)) : 0,
-      join: () => {
-        if (bitmap) this.layers.setTexture(layer, bitmap);
-        if (trees) this.layers.plant(layer, trees);
-        this.details.apply(layer);
-        layer.stats = stats;
-        this.plan.complete(slot, rules);
+    const grown = trees ? this.layers.grow(trees) : [];
+    this.stage(
+      slot,
+      {
+        geometry: trees ? trees.length * 15 : 0,
+        textures: bitmap ? textureBytes(texturePx(slot.level)) : 0,
+        join: () => {
+          if (bitmap) this.layers.setTexture(layer, bitmap);
+          if (trees) this.layers.plant(layer, grown);
+          this.details.apply(layer);
+          layer.stats = stats;
+          this.plan.complete(slot, rules);
+        },
+        discard: () => {
+          bitmap?.close();
+          this.layers.fell(grown);
+        },
       },
-      discard: () => bitmap?.close(),
-    });
+      grown,
+    );
     this.plan.weigh(slot, this.layers.bytesOf(stats, slot.level, texturePx(slot.level), trees));
   }
 
-  /** The tile's own view a near detail is drawn over, if it is as the rules now have it. */
-  private under(slot: TileSlot) {
+  /** The tile's own view a near detail is drawn over, if it is as the rules now have it (or
+   * whatever it is). */
+  private under(slot: TileSlot, current = true) {
     const under = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
-    return under?.madeWith === under?.rules ? under?.made : undefined;
+    return !current || under?.madeWith === under?.rules ? under?.made : undefined;
   }
 
   private arrivalOf(slot: TileSlot, job: number) {
@@ -570,16 +651,21 @@ export class Tiles {
     const { rules } = slot;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
     const part = this.details.make(layer, message);
-    this.plan.stage(slot, {
-      geometry: part.bytes,
-      textures: 0,
-      join: () => {
-        if (!arrival.drawn) this.plan.ready(slot, layer, rules);
-        arrival.drawn = true;
-        this.details.join(layer, part, asked);
+    this.stage(
+      slot,
+      {
+        geometry: part.bytes,
+        textures: 0,
+        join: () => {
+          if (!arrival.drawn) this.plan.ready(slot, layer, rules);
+          arrival.drawn = true;
+          this.details.join(layer, part, asked);
+        },
+        discard: () => this.details.discard(layer, part),
       },
-      discard: () => this.details.discard(layer, part),
-    });
+      [],
+      { over: layer },
+    );
     // With what is still drawn of an older one. Last: tiles may go for it, this one too.
     this.plan.weigh(slot, this.details.bytesOf(layer), this.details.bytesOf(layer, message.id));
   }
@@ -596,7 +682,7 @@ export class Tiles {
     if (!layer || lost) return this.plan.redo(slot);
     const { rules } = slot;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
-    this.plan.stage(slot, {
+    const piece = {
       geometry: 0,
       textures: 0,
       join: () => {
@@ -604,7 +690,8 @@ export class Tiles {
         this.details.finish(layer, id, stats, asked);
         this.plan.complete(slot, rules);
       },
-    });
+    };
+    this.stage(slot, piece, [], { over: layer });
     this.plan.weigh(slot, this.details.bytesOf(layer, id));
   }
 
@@ -923,6 +1010,8 @@ export class Tiles {
           completeAt: slot.completeAt === undefined ? undefined : slot.completeAt - this.epoch,
           touched: regionTouches(this.sheets.region, tile),
           stats: made?.stats,
+          /** How many shader programs it is drawn with, its near detail and its shadows included. */
+          programs: made && this.programs?.programsOf(made.group),
           error: this.plan.failureOf(slot),
           detailState: near && (done ? 'done' : near.state === 'first' ? 'building' : near.state),
           detailStats: made?.detail?.stats ?? this.detailStats.get(`N ${tileKey(tile)}`),
@@ -962,6 +1051,8 @@ export class Tiles {
       detailPending: this.plan.pending().near,
       detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
+      /** The shader programs that were compiled for the look that is drawn (warm.ts `report`). */
+      programs: this.programs?.report(),
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
       factor: this.plan.budget.factor,

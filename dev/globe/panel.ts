@@ -104,8 +104,8 @@ export const placeSection = (app: PanelApp): Section => ({
     <p class="muted">${where}</p>
     <p class="row">
       <label>Look <select data-do="look">
-        <option value="model" ${view.style === 'model' ? 'selected' : ''}>Model city</option>
-        <option value="plain" ${view.style === 'plain' ? 'selected' : ''}>Plain</option>
+        <option value="model" ${view.chosenLook === 'model' ? 'selected' : ''}>Model city</option>
+        <option value="plain" ${view.chosenLook === 'plain' ? 'selected' : ''}>Plain</option>
       </select></label>
     </p>`;
   },
@@ -121,7 +121,8 @@ export const placeSection = (app: PanelApp): Section => ({
       }
     }
     if (event.type !== 'change') return;
-    if (action === 'look') view.setLook(target.value === 'plain' ? 'plain' : 'model');
+    if (action === 'look')
+      void view.changeLook(target.value === 'plain' ? 'plain' : 'model').then(app.render);
     if (action === 'place' && target.value) {
       const chosen = places[Number(target.value)]!;
       state.place = chosen;
@@ -134,6 +135,21 @@ export const placeSection = (app: PanelApp): Section => ({
     }
   },
 });
+
+/** The shader programs: how many there are, and what did not go as it should (warm.ts `report`). */
+export const programRows = (programs: Report['programs']) => {
+  if (!programs) return '';
+  const { kinds, ready, waiting, standIns, coldStandIns, failed, notAhead } = programs;
+  const said = [
+    [waiting, 'wait for theirs'],
+    [standIns, 'drawn by stand-ins'],
+    [coldStandIns, 'joined before their stand-ins were ready'],
+    [failed, 'kinds failed'],
+    [notAhead.length, 'kinds were not known ahead'],
+  ] as const;
+  const rest = said.filter(([count]) => count).map(([count, what]) => `${count} ${what}`);
+  return `<tr><td>Shader programs</td><td>${programs.programs} (${ready} of ${kinds} kinds ready)${rest.length ? `; ${rest.join('; ')}` : ''}</td></tr>`;
+};
 
 /** How long the tiles took and what they hold. */
 export const tilesSection = (app: PanelApp): Section => ({
@@ -155,6 +171,7 @@ export const tilesSection = (app: PanelApp): Section => ({
       <tr><td>Buildings</td><td>${sum('buildings').toLocaleString()} (${sum('osm').toLocaleString()} with an OSM id)</td></tr>
       <tr><td>Trees</td><td>${sum('trees').toLocaleString()}</td></tr>
       <tr><td>Triangles, buffers</td><td>${(sum('triangles') / 1e6).toFixed(2)} M, ${mb(sum('bytes'))}</td></tr>
+      ${programRows(report.programs)}
       <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
     </table>`;
   },

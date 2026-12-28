@@ -45,6 +45,7 @@ import {
   type Painting,
 } from './palette';
 import type { PlacedPatch } from './patches';
+import type { Programs } from './programs';
 import type { Level } from './select';
 import type { Sheets } from './sheets';
 
@@ -243,8 +244,12 @@ export class TileLayers {
   private readonly crowns = [new IcosahedronGeometry(1, 0), new ConeGeometry(0.55, 1.6, 6)];
   private readonly crownMaterial = new MeshLambertMaterial({ color: 0xffffff });
 
-  /** `parts` is told what each mesh is drawn as (tiles.ts). */
-  constructor(private readonly parts: Map<Object3D, Element>) {
+  /** `parts` is told what each mesh is drawn as (tiles.ts). `programs`: those that what is made here
+   * waits for before it joins the scene, where it does. */
+  constructor(
+    private readonly parts: Map<Object3D, Element>,
+    private readonly programs: () => Programs | undefined = () => undefined,
+  ) {
     this.crowns[0]!.translate(0, 0.75, 0);
     this.crowns[1]!.translate(0, 0.8, 0);
   }
@@ -398,8 +403,11 @@ export class TileLayers {
   }
 
   setTexture(layer: Layer, bitmap: ImageBitmap) {
-    const material = layer.ground?.material as MeshLambertMaterial | undefined;
-    if (!material) return bitmap.close();
+    const { ground } = layer;
+    if (!ground) return bitmap.close();
+    // A stand-in reads it from there too (warm.ts).
+    const material = (this.programs()?.materialOf(ground) ??
+      ground.material) as MeshLambertMaterial;
     const old = layer.texture;
     const texture = new Texture(bitmap);
     texture.colorSpace = SRGBColorSpace;
@@ -417,13 +425,25 @@ export class TileLayers {
   }
 
   /** The plain trees of a tile, in place of those it had. */
-  plant(layer: Layer, trees: Float32Array) {
-    for (const mesh of layer.trees) {
-      layer.group.remove(mesh);
+  plant(layer: Layer, trees: Float32Array | InstancedMesh[]) {
+    this.fell(layer.trees);
+    layer.trees = trees instanceof Float32Array ? this.grow(trees) : trees;
+    for (const mesh of layer.trees) layer.group.add(mesh);
+  }
+
+  /** Lets go of plain trees, planted or not. */
+  fell(trees: readonly InstancedMesh[]) {
+    for (const mesh of trees) {
+      this.programs()?.forget(mesh);
+      mesh.removeFromParent();
       this.parts.delete(mesh);
       mesh.dispose();
     }
-    layer.trees = [];
+  }
+
+  /** The plain trees of a tile as meshes, for `plant`. */
+  grow(trees: Float32Array) {
+    const grown: InstancedMesh[] = [];
     const count = trees.length / 5;
     const byKind = [0, 0];
     for (let i = 0; i < count; i++) byKind[trees[i * 5 + 4]!]!++;
@@ -456,13 +476,15 @@ export class TileLayers {
       mesh.computeBoundingSphere();
       mesh.castShadow = true;
       this.parts.set(mesh, 'tree');
-      layer.group.add(mesh);
-      layer.trees.push(mesh);
+      grown.push(mesh);
     }
+    return grown;
   }
 
   /** Lets go of everything a tile drew but its near detail (detail-layer.ts), which goes first. */
   dispose(layer: Layer) {
+    // Its own materials are back in place then, to be let go of.
+    this.programs()?.forget(layer.group);
     layer.group.removeFromParent();
     layer.buildings?.geometry.dispose();
     (layer.buildings?.material as Material | undefined)?.dispose();
@@ -472,10 +494,7 @@ export class TileLayers {
     (layer.ground?.material as Material | undefined)?.dispose();
     layer.texture?.dispose();
     if (layer.built) layer.townColours?.globeShares.value.dispose();
-    for (const mesh of layer.trees) {
-      this.parts.delete(mesh);
-      mesh.dispose();
-    }
+    this.fell(layer.trees);
     if (layer.ground) this.parts.delete(layer.ground);
     if (layer.buildings) this.parts.delete(layer.buildings);
   }
