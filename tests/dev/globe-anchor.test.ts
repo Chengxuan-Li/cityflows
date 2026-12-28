@@ -1,7 +1,7 @@
 // Prototype (not for main): the anchor that follows the camera (dev/globe/scene-frame.ts) and the
 // hand-over between the 3D view and the globe (dev/globe/handover.ts).
 import { describe, expect, it } from 'vitest';
-import { flightPath } from '../../dev/globe/flight';
+import { Flight, flightPath } from '../../dev/globe/flight';
 import {
   FADE_MS,
   GLOBE_ABOVE_M,
@@ -476,6 +476,68 @@ describe('a flight over the globe', () => {
     handover.update(16 + FADE_MS);
     expect(handover.moving).toBe(false);
     expect(mode).toBe('view');
+  });
+});
+
+describe('a button during a flight', () => {
+  const freiburg = { lon: 7.8522, lat: 47.9959 };
+  const paris = { lon: 2.35, lat: 48.85, distance: 900, pitch: 38, bearing: 20 };
+  /** The page as main.ts has it, with sides that are ready at once. */
+  const page = (from: number, mode: Mode) => {
+    const side = () => {
+      const made = {
+        element: { style: { display: '', opacity: '', pointerEvents: '' } },
+        ready: true,
+        pose: { ...freiburg, distance: from, pitch: 38, bearing: 0 } as GeoPose,
+        at: () => made.pose,
+        goTo: (pose: GeoPose) => void (made.pose = { ...pose }),
+      };
+      return made;
+    };
+    const sides = { view: side(), globe: side() };
+    const state = { mode, shown: [] as Mode[] };
+    const show = (next: Mode) => {
+      state.mode = next;
+      state.shown.push(next);
+    };
+    const handover = new Handover({ ...sides, mode: () => state.mode, show });
+    const flight = new Flight({ ...sides, mode: () => state.mode, show, handover });
+    let now = 0;
+    const run = (ms: number) => {
+      for (const end = now + ms; now < end; now += 16) {
+        flight.follow(now);
+        handover.update(now);
+        flight.settle();
+      }
+    };
+    run(32);
+    return { sides, state, flight, run };
+  };
+
+  it('ends it, and shows the side it names from then on', () => {
+    // On the way up, and on the way down to the place.
+    for (const share of [0.2, 0.8]) {
+      const { sides, state, flight, run } = page(900, 'view');
+      flight.begin(paris);
+      run(flightPath(sides.view.at(), paris).ms * share);
+      expect(flight.on).toBe(true);
+      flight.press('globe');
+      expect(flight.on).toBe(false);
+      expect(state.mode).toBe('globe');
+      const at = { ...sides.globe.pose };
+      run(20_000);
+      expect(state.mode).toBe('globe');
+      expect(sides.globe.pose).toEqual(at);
+    }
+  });
+
+  it('is not what the hand-over does: the flight goes on over both its changes', () => {
+    const { sides, state, flight, run } = page(900, 'view');
+    flight.begin(paris);
+    run(20_000);
+    expect(state.shown).toEqual(['globe', 'view']);
+    expect(sides.view.pose).toEqual(paris);
+    expect(flight.on).toBe(false);
   });
 });
 

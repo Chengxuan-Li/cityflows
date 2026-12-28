@@ -8,8 +8,8 @@ import { detailLayers, type DetailLayer } from './detail';
 import { Tiles } from './tiles';
 import { View } from './view';
 import { Globe } from './globe';
-import { flightPath } from './flight';
-import { Handover, type GeoPose } from './handover';
+import { Flight } from './flight';
+import { Handover } from './handover';
 import { shiftPoint } from './scene-frame';
 import { regions } from './places';
 import {
@@ -121,7 +121,7 @@ const handover = new Handover({
   show: (mode) => {
     if (mode === 'view') {
       // The place the camera came down to. A flight has set its own, with its name.
-      if (!flight) {
+      if (!flight.on) {
         const { lon, lat } = view.at();
         state.place = { lon, lat };
       }
@@ -157,17 +157,12 @@ function keepMapAhead(now: number) {
   globe.goTo(pose);
 }
 
-/** The camera's flight to a place, on whichever side shows. */
-let flight: { path: ReturnType<typeof flightPath>; from?: number } | undefined;
+const flight = new Flight({ view, globe, mode: () => state.mode, show, handover });
+const endFlight = () => flight.end();
 function flyTo(lon: number, lat: number, name?: string) {
   state.place = { lon, lat, name };
-  const side = state.mode === 'view' ? view : globe;
-  const to: GeoPose = { lon, lat, ...opening() };
-  flight = { path: flightPath(side.at(), to) };
+  flight.begin({ lon, lat, ...opening() });
   render();
-}
-function endFlight() {
-  flight = undefined;
 }
 // Whoever takes the camera has it.
 for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
@@ -175,20 +170,12 @@ for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
     element.addEventListener(type, endFlight, { capture: true, passive: true });
 
 view.onFrame = (now) => {
-  const side = state.mode;
-  let share = 0;
-  if (flight) {
-    flight.from ??= now;
-    share = (now - flight.from) / flight.path.ms;
-    (side === 'view' ? view : globe).goTo(flight.path.at(share));
-    handover.follow(flight.path, share);
-  }
+  flight.follow(now);
   if (handsOver) {
     handover.update(now);
     keepMapAhead(now);
   }
-  // The last pose is held until the 3D view shows it, if it is to come.
-  if (share >= 1 && (side === 'view' || (state.mode === side && !handover.moving))) endFlight();
+  flight.settle();
 };
 view.onShift = (by) => {
   const { x, z } = shiftPoint(by, marker.position);
@@ -232,7 +219,8 @@ const app: PanelApp = {
   view,
   globe,
   render,
-  show,
+  // A button of the panel: it ends a flight, which would change the side again.
+  show: (side) => flight.press(side),
   enter,
   flyTo: handsOver ? flyTo : undefined,
   apply,
@@ -341,7 +329,7 @@ const api = {
   /** Every tile drawn and every near detail in (or failed), and the camera and the side that shows
    * are where they are to stay. */
   settled: () =>
-    !flight &&
+    !flight.on &&
     !handover.moving &&
     tiles.pending().complete === 0 &&
     tiles.report().detailPending === 0 &&
