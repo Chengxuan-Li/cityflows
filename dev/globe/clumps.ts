@@ -14,6 +14,7 @@ import {
   Group,
   InstancedBufferAttribute,
   InstancedMesh,
+  Vector3,
   type Object3D,
 } from 'three';
 import { latticeUnit } from '../../src/geo/seed';
@@ -285,26 +286,44 @@ export function lowCrown(model: BufferGeometry): BufferGeometry {
 
 const grey = (shade: number): [number, number, number] => [shade, shade, shade];
 const wide = (radius: number) => () => radius;
-let humps: BufferGeometry | undefined;
-/** A clump: three humps of 12 triangles together one unit in radius, the tallest one unit tall, dark
- * towards the ground, so that a wood keeps a canopy of light tops and dark gaps. Their foot is a
- * little under the ground of the clump's middle, for a slope. */
-const clumpShape = () =>
-  (humps ??= geometryOf(
-    ...[1, 0.93, 0.86].map((top, k) => {
-      const angle = ((k + 0.2) / 3) * 2 * Math.PI;
-      return turned(
-        4,
-        [
-          { y: -0.1, radius: wide(0.68), shade: grey(0.35) },
-          { y: top - 0.32, radius: wide(0.55), shade: grey(0.68) },
-        ],
-        { y: top, shade: grey(1) },
-        undefined,
-        { x: Math.cos(angle) * 0.46, y: Math.sin(angle) * 0.46 },
-      );
-    }),
-  ));
+let hump: BufferGeometry | undefined;
+/** A clump is three humps of 12 triangles, each an instance of its own that stands on the ground under
+ * it, so that a clump follows a hillside. (One shape that leans with the slope is lit wrongly: the
+ * leaves' shader lights a crown as an egg over its foot, and takes all that is lower for its shaded
+ * underside.) A hump is about one unit in radius and one tall. Its foot goes deep under the ground, for
+ * the lower side of a slope.
+ *
+ * A hump is as wide as a few crowns, so its lit and its shaded side show from where those of single
+ * crowns run into one green. Its flanks are light and its normals look up for that, by as much as gives
+ * a wood 3 km away the mean colour and nearly the contrast of its single trees. */
+function humpShape() {
+  if (hump) return hump;
+  hump = geometryOf(
+    turned(
+      4,
+      [
+        { y: -1, radius: wide(1.15), shade: grey(0.8) },
+        { y: 0.65, radius: wide(0.86), shade: grey(1.1) },
+      ],
+      { y: 1, shade: grey(1) },
+    ),
+  );
+  const normal = hump.getAttribute('normal');
+  const n = new Vector3();
+  for (let i = 0; i < normal.count; i++) {
+    n.fromBufferAttribute(normal, i);
+    n.y += HUMP_UP;
+    n.normalize();
+    normal.setXYZ(i, n.x, n.y, n.z);
+  }
+  return hump;
+}
+/** How much of straight up is added to a hump's normals, of their own length. */
+const HUMP_UP = 2;
+/** The humps of a clump: how tall each is, and how far from its middle and how wide, of its radius. */
+const HUMPS = [1, 0.93, 0.86],
+  HUMP_OUT = 0.46,
+  HUMP_WIDE = 0.68;
 
 /** Where the frame the trees stand in lies: the tile's, and what the detail's own is off it
  * (`offset`, detail.ts). */
@@ -325,7 +344,7 @@ export interface TreeStandIns {
   /** What was chosen, for the next call on the same trees. */
   choice: TreeChoice;
   /** Frees what was made for `group`: its meshes and low crowns. The model crowns' geometry and all
-   * materials belong to the trees given, and the clumps' one shape stays for every tile. A later
+   * materials belong to the trees given, and the humps' one shape stays for every tile. A later
    * call may share the low crowns: they are uploaded again when they are next drawn. */
   dispose(): void;
 }
@@ -357,7 +376,7 @@ interface Stand {
   colour: [number, number, number];
 }
 
-/** The steepest a clump leans. */
+/** The steepest ground a clump is laid on. */
 const MOST_SLOPE = 1;
 /** Trees spread less than this to one side, as in a row, do not say how the ground lies there
  * (metres; it is added to their variance). */
@@ -412,7 +431,7 @@ export interface Eye {
  * names there, and what else is in the group is left out. With the choice of the call `before` on the
  * same trees, what is within `TREE_MARGIN_M` of the edge of its band stays as it was.
  *
- * A clump has its trees' mean colour, but one tree's green under the style pass:
+ * A clump has its trees' mean colour, but each of its humps one tree's green under the style pass:
  * `leafy` takes half of the green's range from a hash of where the instance stands. Their mean green
  * would take a shader of their own. */
 export function standInTrees(
@@ -561,14 +580,22 @@ export function standInTrees(
     const into = stand.needle > w / 2 ? clumps.needle : clumps.broad;
     clumpCount++;
     gathered += stand.trees.length;
-    // It leans with the ground its trees stand on, as the plane through their feet does. A level one
-    // is half buried on a steep hillside, and bare steps show between the rows of them.
+    const colour = stand.colour.map((sum) => sum / w);
+    // Each hump stands on the plane through the trees' feet.
     const { alongX, alongZ } = slopeOf(vxx, vzz, vxz, stand.xy / w - x * y, stand.zy / w - z * y);
-    const riseA = (alongX * c + alongZ * s) * a,
-      riseB = (alongZ * c - alongX * s) * b;
-    into.matrices.push(c * a, riseA, s * a, 0, 0, tall, 0, 0, -s * b, riseB, c * b, 0);
-    into.matrices.push(x, y, z, 1);
-    into.colours.push(...stand.colour.map((sum) => sum / w));
+    HUMPS.forEach((share, k) => {
+      const angle = ((k + 0.2) / HUMPS.length) * 2 * Math.PI;
+      const outA = Math.cos(angle) * HUMP_OUT * a,
+        outB = Math.sin(angle) * HUMP_OUT * b;
+      const dx = outA * c - outB * s,
+        dz = outA * s + outB * c;
+      const wideA = HUMP_WIDE * a,
+        wideB = HUMP_WIDE * b;
+      into.matrices.push(c * wideA, 0, s * wideA, 0, 0, tall * share, 0, 0);
+      into.matrices.push(-s * wideB, 0, c * wideB, 0);
+      into.matrices.push(x + dx, y + alongX * dx + alongZ * dz, z + dz, 1);
+      into.colours.push(...colour);
+    });
   }
 
   const group = new Group();
@@ -592,7 +619,7 @@ export function standInTrees(
     // The painted leaves of a crown twin where there is one: a palm, and a bare tree, has none.
     const alike = sources.filter((mesh) => isNeedle(mesh) === (kind === 'needle'));
     const like = alike.find((mesh) => mesh.name.startsWith('crowns-')) ?? alike[0]!;
-    group.add(made.mesh(`clumps-${kind}`, clumpShape(), like));
+    group.add(made.mesh(`clumps-${kind}`, humpShape(), like));
   }
   return {
     group,
@@ -603,7 +630,7 @@ export function standInTrees(
       const theirs = new Set(sources.map((mesh) => mesh.geometry));
       for (const mesh of group.children as InstancedMesh[]) {
         mesh.dispose();
-        if (mesh.geometry !== humps && !theirs.has(mesh.geometry)) mesh.geometry.dispose();
+        if (mesh.geometry !== hump && !theirs.has(mesh.geometry)) mesh.geometry.dispose();
       }
     },
   };

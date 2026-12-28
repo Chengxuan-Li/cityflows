@@ -297,17 +297,21 @@ describe('clumps', () => {
   it('stand for a wood, about one to a lattice cell, where its trees stand', () => {
     const { group: made, counts } = far();
     const clumps = drawn(made, 'clumps-');
-    expect(clumps).toHaveLength(counts.clump);
+    // Each is three humps.
+    expect(clumps).toHaveLength(3 * counts.clump);
     const cells = (side / CLUMP_M) ** 2;
     expect(counts.clump).toBeGreaterThan(cells * 0.8);
     expect(counts.clump).toBeLessThan(cells * 1.4);
     expect(counts['low-crown']).toBeLessThan(trees.length * 0.02);
-    for (const mesh of meshesOf(made)) expect(triangles(mesh.geometry)).toBeLessThanOrEqual(40);
+    for (const mesh of meshesOf(made))
+      expect(triangles(mesh.geometry)).toBeLessThanOrEqual(
+        mesh.name.startsWith('clumps-') ? 12 : 40,
+      );
     const heights = trees.map((t) => t.heightM);
     for (const { x, y, z, matrix } of clumps) {
-      expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(side / 2 + 3);
-      expect(y).toBeCloseTo(ground({ x, y: z }), 1);
-      expect(matrix[5]).toBeGreaterThanOrEqual(Math.min(...heights));
+      expect(Math.max(Math.abs(x), Math.abs(z))).toBeLessThan(side / 2 + 6);
+      expect(Math.abs(y - ground({ x, y: z }))).toBeLessThan(0.2);
+      expect(matrix[5]).toBeGreaterThanOrEqual(Math.min(...heights) * 0.85);
       expect(matrix[5]).toBeLessThanOrEqual(Math.max(...heights));
     }
     // Together they close the canopy.
@@ -320,7 +324,7 @@ describe('clumps', () => {
     expect(area / side ** 2).toBeLessThan(1.8);
   });
 
-  it('lean with a hillside, so that no bare steps show between them', () => {
+  it('stand upright on a hillside, each hump on the ground under it', () => {
     // Steep, as the terraced hills at Burkheim are.
     const hill = (p: Vec2) => 200 + p.x * 0.3 - p.y * 0.5;
     const { group: made } = standInTrees(
@@ -328,24 +332,26 @@ describe('clumps', () => {
       { frame, offset },
       eyeAt({ x: 5000, y: 0 }),
     );
-    const clumps = drawn(made, 'clumps-');
-    expect(clumps.length).toBeGreaterThan(100);
-    // The foot of each, at its edge either way: as far over the ground as in its middle.
-    let most = 0;
-    for (const { matrix: m } of clumps)
-      for (const [x, z] of [
-        [0.7, 0],
-        [-0.7, 0],
-        [0, 0.7],
-        [0, -0.7],
-      ] as const) {
-        const at = {
-          x: m[0]! * x + m[8]! * z + m[12]!,
-          y: m[2]! * x + m[10]! * z + m[14]!,
-        };
-        most = Math.max(most, Math.abs(m[1]! * x + m[9]! * z + m[13]! - hill(at)));
+    const { geometry } = meshesOf(made).find((mesh) => mesh.name.startsWith('clumps-'))!;
+    geometry.computeBoundingBox();
+    const { min, max } = geometry.boundingBox!;
+    const foot = min.y,
+      out = max.x;
+    expect(drawn(made, 'clumps-').length).toBeGreaterThan(300);
+    for (const { x, y, z, matrix: m } of drawn(made, 'clumps-')) {
+      // The leaves' shader takes a crown's lighting from its upright axis, and three its normals from
+      // axes at right angles.
+      expect([m[1], m[4], m[6], m[9]]).toEqual([0, 0, 0, 0]);
+      expect(m[0]! * m[8]! + m[2]! * m[10]!).toBeCloseTo(0, 3);
+      expect(Math.abs(y - hill({ x, y: z }))).toBeLessThan(1);
+      // No bare step shows: the corners of its foot are in the ground.
+      for (let k = 0; k < 4; k++) {
+        const c = out * Math.cos((k * Math.PI) / 2),
+          s = out * Math.sin((k * Math.PI) / 2);
+        const rim = { x: x + m[0]! * c + m[8]! * s, y: z + m[2]! * c + m[10]! * s };
+        expect(y + foot * m[5]!).toBeLessThan(hill(rim) + 0.5);
       }
-    expect(most).toBeLessThan(1.5);
+    }
   });
 
   it('are the same from wherever they are seen', () => {
@@ -476,7 +482,7 @@ describe('the lattice', () => {
         .flatMap(({ clumps }) => clumps)
         .filter(({ across }) => Math.abs(across - at) < 2 * CLUMP_M);
       return {
-        count: found.length,
+        count: found.length / 3,
         cover: found.reduce((sum, { area }) => sum + area, 0) / (4 * CLUMP_M * 1200),
       };
     };
