@@ -108,6 +108,17 @@ the two runs of each case are given in turn.
   ms a frame. At Zurich, up to 8 frames in 15 s took over 50 ms, on main as well as with the labels
   off or on; Munich had none. No two labels overlapped in any frame.
 
+The restyle (badges, two-line aircraft chips, no bar) against the first version, back to back on
+test builds at the same poses, labels on, 1600 × 900, playing; the median frame interval of two
+runs each:
+
+- Freiburg Hauptbahnhof, 3D at 1.6 px/m, 3 labels: before 5.9 and 6.0 ms, after 5.9 and 6.8 ms.
+  The labels' own work: 0.11 ms a frame before, 0.11 and 0.15 ms after.
+- Zurich airport's apron, 1 px/m, 5 two-line aircraft labels: before 9.6 and 9.7 ms, after 9.5
+  and 9.3 ms. The labels' own work: 0.11 to 0.13 ms before, 0.15 to 0.18 ms after.
+- One frame of about 0.5 s in each Zurich run, before as after, comes as the view starts to play;
+  no two labels overlapped in any frame.
+
 ## Contract changes (additive)
 
 - `AircraftPoseSnapshot.movement` and `render/types.ts` `AircraftPose.movement` (optional):
