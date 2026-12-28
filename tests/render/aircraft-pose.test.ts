@@ -74,13 +74,13 @@ test('keeps the nose on a 90-degree centreline turn while the main gear tracks i
   const curve = sampleArc({ x: 0, y: radiusM }, radiusM, -Math.PI / 2, Math.PI / 2);
   const path = aircraftPath([{ x: -100, y: 0 }, ...curve, { x: 30, y: 150 }]);
   const taxi = taxiProfile(path, performance);
-  const { noseX, mainX } = fixedWingGearStations(aircraft.lengthM);
+  const { noseX, mainX } = fixedWingGearStations(aircraft);
   let previousHeading = 0;
   let previousMain: { x: number; y: number } | undefined;
   let greatestSteer = 0;
   for (let t = 0; t < taxi.durationS; t += 0.05) {
     const motion = taxi.sample(t);
-    const pose = groundAttitude(path, motion.stationM, aircraft.lengthM, false);
+    const pose = groundAttitude(path, motion.stationM, aircraft, false);
     const x = pose.x + noseX * Math.cos(pose.heading);
     const y = pose.y + noseX * Math.sin(pose.heading);
     const wheelbase = noseX - mainX;
@@ -112,8 +112,8 @@ test('steers with the same body orientation when the nose follows a turn in reve
   const curve = sampleArc({ x: 0, y: 30 }, 30, -Math.PI / 2, Math.PI / 2);
   const path = aircraftPath([{ x: -100, y: 0 }, ...curve, { x: 30, y: 150 }]);
   const reverse = aircraftPath(path.points.toReversed());
-  const outbound = groundAttitude(path, 118, aircraft.lengthM, false);
-  const pushback = groundAttitude(reverse, path.lengthM - 118, aircraft.lengthM, true);
+  const outbound = groundAttitude(path, 118, aircraft, false);
+  const pushback = groundAttitude(reverse, path.lengthM - 118, aircraft, true);
   expect(pushback.x).toBeCloseTo(outbound.x, 8);
   expect(pushback.y).toBeCloseTo(outbound.y, 8);
   expect(pushback.heading).toBeCloseTo(outbound.heading, 8);
@@ -130,12 +130,12 @@ test('settles into its stop pose after a short lead-in and retraces it on pushba
   const centreM = path.lengthM - aircraft.lengthM / 2;
   // TASK-320: the body's centre and heading at the stop, as the simulation parks it.
   const stand = { pos: { x: 0, y: 21 - aircraft.lengthM / 2 }, heading: Math.PI / 2, centreM };
-  const parked = groundAttitude(path, centreM, aircraft.lengthM, false, stand);
+  const parked = groundAttitude(path, centreM, aircraft, false, stand);
   expect(parked.x).toBeCloseTo(0);
   expect(parked.y).toBeCloseTo(21 - aircraft.lengthM / 2);
   expect(parked.heading).toBeCloseTo(Math.PI / 2);
   expect(parked.steering).toBe(0);
-  const leaving = groundAttitude(reverse, reverse.lengthM - centreM, aircraft.lengthM, true, {
+  const leaving = groundAttitude(reverse, reverse.lengthM - centreM, aircraft, true, {
     ...stand,
     centreM: reverse.lengthM - centreM,
   });

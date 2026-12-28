@@ -4370,7 +4370,9 @@ and one row of panes per deck (A380 both decks, 747-8 upper deck on the hump) is
 skin at the real size and frame pitch (`cabinWindows`), straight along the cabin and clear of the
 doors (LOD1: one band per row and side); a business jet keeps its source's glass. The landing
 gear of a type with a real model is `buildAircraftGear` (`render3d/aircraft-mesh.ts`): a table
-of real tracks, bogies and tyres (`gearTable`) at TASK-307's stations and ground contact, legs
+of real tracks, bogies and tyres (`gearTable`) at the sim's stations (`fixedWingGearStations`:
+per type, the main and body gear after the real wheelbase, moved where a model has no wing or
+nacelle there; the nose gear at 0.34 of the length, which stop marks and tugs use), legs
 reaching the level's own underside (`modelGear` casts up from the ground), near (oleos, links,
 braces, bogies, tyres with hubs, doors, within 4,000 triangles) and middle (struts and wheel
 blocks) versions built once per type and level and drawn in the aircraft's existing gear

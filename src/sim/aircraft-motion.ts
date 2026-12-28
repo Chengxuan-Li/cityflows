@@ -1,6 +1,6 @@
 import { cumulativeLengths, headingAtDistance, pointAtDistance } from '../geo/polyline';
 import type { Vec2 } from '../geo/vec2';
-import type { FixedWingPerformance, HelicopterPerformance } from '../schema/aircraft';
+import type { AircraftType, FixedWingPerformance, HelicopterPerformance } from '../schema/aircraft';
 
 export interface AircraftPath {
   points: readonly Vec2[];
@@ -87,9 +87,46 @@ export function goAroundAttitude(
   };
 }
 
-/** Longitudinal gear stations in the model's frame, measured from its centre. */
-export function fixedWingGearStations(lengthM: number) {
-  return { noseX: 0.34 * lengthM, mainX: -0.08 * lengthM };
+/** Main (wing) gear stations, metres ahead of the middle of the catalogue length, and the body
+ * gear's: half the length, less the nose to the nose gear, less the wheelbase. "~" marks a figure
+ * that is approximate (remembered or scaled off a drawing, not read from a document).
+ * Wheelbases: A380 28.61 m to the wing gear, 31.88 m to the body gear (Airbus AC A380, 7-2-0);
+ * A350-900 28.67 and A330-300 25.38 (Airbus type pages); A320neo 12.64, its nose 5.07 (Airbus
+ * AC A320, 2-2-0); 747-8 28.12 and 31.19, 777-300ER 31.22, 737-800 15.60 (USACE TSC 13-3, from
+ * Boeing's planning documents); CRJ900 17.3 (Bombardier CSP C-020). ~787-9 25.83, ~A321neo 16.91.
+ * Nose to nose gear: ~A380 4.97, ~747-8 7.75, ~777 5.89, ~A350 4.6, ~A330 6.67, ~787 5.9,
+ * ~A321 5.07, ~737 3.99, ~CRJ900 2.2. The A220, E-Jets, turboprops and business jets are
+ * approximate throughout. Moved to where the drawn model has something to carry the leg: 787-9
+ * (~-0.3 by the figures) and A330-300 (~-0.2) to their middle level's wing,
+ * A320neo by 0.1 m, and ATR 72 (~1.1) to its model's open wheel bay. */
+const mainGear: Readonly<Record<string, { mainX: number; bodyX?: number }>> = {
+  A388: { mainX: 2.8, bodyX: -0.5 },
+  B748: { mainX: 2.3, bodyX: -0.8 },
+  B77W: { mainX: -0.15 },
+  A359: { mainX: 0.1 },
+  A333: { mainX: 0.3 },
+  B789: { mainX: 0.1 },
+  A20N: { mainX: 1.2 },
+  A21N: { mainX: 0.3 },
+  B738: { mainX: 0.15 },
+  BCS3: { mainX: 0.7 },
+  E190: { mainX: 1 },
+  E175: { mainX: 1.1 },
+  CRJ9: { mainX: -1.4 },
+  AT76: { mainX: 1.6 },
+  DH8D: { mainX: 0.8 },
+  SF34: { mainX: 1.1 },
+  C25C: { mainX: -0.7 },
+  PC24: { mainX: -0.7 },
+  GLF6: { mainX: -1.8 },
+};
+
+/** Longitudinal gear stations in the model's frame, measured from its centre. The nose gear is at
+ * one share of the length: stop marks, tugs and ground vehicles are placed by it. A helicopter's
+ * wheels stay at a share of the length too. */
+export function fixedWingGearStations({ id, lengthM }: Pick<AircraftType, 'id' | 'lengthM'>) {
+  const { mainX, bodyX } = mainGear[id] ?? { mainX: -0.08 * lengthM };
+  return { noseX: 0.34 * lengthM, mainX, bodyX };
 }
 
 /** Follow the centreline with the nose wheel and let the main gear track inside the turn.
@@ -97,11 +134,11 @@ export function fixedWingGearStations(lengthM: number) {
 export function groundAttitude(
   path: AircraftPath,
   centreM: number,
-  lengthM: number,
+  type: Pick<AircraftType, 'id' | 'lengthM'>,
   reverse: boolean,
   stop?: { pos: Vec2; heading: number; centreM: number },
 ) {
-  const { noseX, mainX } = fixedWingGearStations(lengthM);
+  const { noseX, mainX } = fixedWingGearStations(type);
   const wheelbase = noseX - mainX;
   const direction = reverse ? -1 : 1;
   const noseM = Math.max(0, Math.min(path.lengthM, centreM + direction * noseX));
