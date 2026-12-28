@@ -24,8 +24,25 @@ export interface Sheet {
   'roof.shape': Partial<Record<RoofChoice, number>>;
   /** From this footprint up, a building with no mapped shape has a flat roof. */
   'roof.flat-above-m2': number;
+  /** The shares of the colours (`#rrggbb`) of roofs with no mapped colour; absent, the app's own
+   * palette holds. This and the two below only paint (`paintRules`). */
+  'roof.colour'?: Partial<Record<string, number>>;
+  /** The same for walls. */
+  'wall.colour'?: Partial<Record<string, number>>;
+  /** The shares of the materials of walls with no mapped one, by OSM's names (`brick`). */
+  'wall.material'?: Partial<Record<string, number>>;
 }
 export type Property = keyof Sheet;
+
+/** The values that paint a building and leave its shape alone, and the rule that fills each. */
+export const paintRules = {
+  roofColour: 'roof.colour',
+  wallColour: 'wall.colour',
+  wallMaterial: 'wall.material',
+} as const satisfies Partial<Record<keyof PatchValues, Property>>;
+export type PaintValue = keyof typeof paintRules;
+const paintValues = Object.keys(paintRules) as PaintValue[];
+const paints = new Set<string>([...paintValues, ...Object.values(paintRules)]);
 
 export interface Region {
   name: string;
@@ -186,6 +203,57 @@ export function sheetKey(sheets: Sheets, tile: TileId) {
   return hashOf(text);
 }
 
+const pickKeys = <T extends object>(record: T, paint: boolean) =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => paints.has(key) === paint)) as T;
+
+/** The sheets without the rules that only paint. */
+function withoutPaint({ world, region }: Sheets): Sheets {
+  if (!region) return { world: pickKeys(world, false) };
+  const { levels, ...rest } = region;
+  const left = pickKeys(levels ?? {}, false);
+  return {
+    world: pickKeys(world, false),
+    region: {
+      ...rest,
+      sheet: pickKeys(region.sheet, false),
+      ...(Object.keys(left).length > 0 && { levels: left }),
+    },
+  };
+}
+
+/** `sheetKey` of all but the rules that only paint: while it stays, so does a tile's geometry. */
+export const shapeKey = (sheets: Sheets, tile: TileId) => sheetKey(withoutPaint(sheets), tile);
+
+/** The version of the rules that only paint, as a tile sees them. */
+export function paintKey({ world, region }: Sheets, tile: TileId) {
+  const own = regionTouches(region, tile) && region;
+  return hashOf(
+    stable(pickKeys(world, true)) +
+      (own ? stable([own.name, own.polygon]) + stable(pickKeys(own.sheet, true)) : ''),
+  );
+}
+
+/** What a tile's buildings are resolved from. */
+export interface Ruling {
+  sheets: Sheets;
+  patches?: readonly PlacedPatch[];
+}
+
+/** Whether an edit changes colours and wall materials and nothing else, so that the tiles' own views
+ * and boxes keep their geometry and are painted anew (palette.ts `repaint`). False where nothing
+ * changed. The near detail has its colours in its geometry and is built again all the same. */
+export function colourOnly(before: Ruling, after: Ruling): boolean {
+  const patchesOf = ({ patches = [] }: Ruling) =>
+    patches.flatMap((patch) => {
+      const set = pickKeys(patch.set, false);
+      return Object.keys(set).length ? [stable({ ...patch, set })] : [];
+    });
+  const shapeOf = (ruling: Ruling) =>
+    [stable(withoutPaint(ruling.sheets)), ...patchesOf(ruling)].join('|');
+  const all = ({ sheets, patches = [] }: Ruling) => [sheets, ...patches].map(stable).join('|');
+  return shapeOf(before) === shapeOf(after) && all(before) !== all(after);
+}
+
 /** One option by its share. Each option races with its own number for the building (the smallest
  * `-ln(u) / share` wins), so a changed share moves only buildings into or out of that option: no
  * third option's buildings change, as they would with ranges laid end to end. */
@@ -231,34 +299,24 @@ export interface Resolved {
    * height: patched floors, or the mapped ones where a patch gave the height the map lacks. */
   levels?: number;
   roofShape: string;
-  /** These have no rule yet: patched, else mapped, else absent. */
+  /** It has no rule yet: patched, else mapped, else absent. */
   roofHeightM?: number;
+  /** These three only paint (`resolvePaint`); absent, the app's own palette holds. */
   roofColour?: string;
   wallColour?: string;
   wallMaterial?: string;
-  /** Height and roof shape are always explained, the other properties where a patch sets them, and
-   * mapped floors where they stand under a patched height. */
+  /** Height and roof shape are always explained, the other properties where a patch sets them, those
+   * that only paint where a rule does too, and mapped floors where they stand under a patched height. */
   why: { height: Why; roof: Why } & Partial<
     Record<Exclude<keyof PatchValues, 'height' | 'roofShape'>, Why>
   >;
 }
 
-const round = (n: number) => String(Math.round(n * 10) / 10);
-const metres = (n: number) => `${round(n)} m`;
-
-/** A building's drawn values: a patch's, else the map's, else a rule's. `patches` are those of this
- * building, a later one winning over an earlier (patches.ts, `PatchSet.at`). */
-export function resolve(
-  facts: BuildingFacts,
-  ref: string,
-  areaM2: number,
-  scope: Scope,
-  patches: readonly PlacedPatch[] = [],
-): Resolved {
-  const { sheet, from } = scope;
-  /** What the patches set a property to, over the reason it would have without them; undefined
-   * where none sets it. */
-  const patched = <K extends keyof PatchValues>(
+/** What `patches` set a property to, over the reason it would have without them; undefined where
+ * none sets it. */
+const patchedBy =
+  (patches: readonly PlacedPatch[]) =>
+  <K extends keyof PatchValues>(
     key: K,
     without: Why | undefined,
     show: (value: NonNullable<PatchValues[K]>) => string = String,
@@ -278,8 +336,58 @@ export function resolve(
     const lost = [...others.map(({ why }) => why), ...(without ? [without] : [])];
     return { value: won.value, why: { ...won.why, ...(lost.length && { lost }) } };
   };
-  const mapped = (value: string | undefined): Why | undefined =>
-    value === undefined ? undefined : { value, source: 'mapped' };
+const mapped = (value: string | undefined): Why | undefined =>
+  value === undefined ? undefined : { value, source: 'mapped' };
+
+export type Paint = Partial<Record<PaintValue, string>>;
+
+/** The part of `resolve` that only paints: a colour or a material a patch sets, else the map's, else
+ * a rule's. `why` tells of those a patch or a rule set. */
+export function resolvePaint(
+  facts: BuildingFacts,
+  ref: string,
+  { sheet, from }: Scope,
+  patches: readonly PlacedPatch[] = [],
+): { paint: Paint; why: Partial<Record<PaintValue, Why>> } {
+  const patched = patchedBy(patches);
+  const paint: Paint = {},
+    why: Partial<Record<PaintValue, Why>> = {};
+  const stated: Paint = {
+    roofColour: facts.roofColour,
+    wallColour: facts.colour,
+    wallMaterial: facts.material,
+  };
+  for (const key of paintValues) {
+    const rule = paintRules[key],
+      shares = sheet[rule];
+    let without = mapped(stated[key]);
+    if (!without && shares) {
+      const drawn = draw(seedOfRef(ref), rule, shares);
+      if (drawn !== undefined) without = { value: drawn, source: 'rule', rule, scope: from[rule] };
+    }
+    const own = patched(key, without);
+    const value = own?.value ?? without?.value;
+    if (value !== undefined) paint[key] = value;
+    const reason = own?.why ?? (without?.source === 'rule' ? without : undefined);
+    if (reason) why[key] = reason;
+  }
+  return { paint, why };
+}
+
+const round = (n: number) => String(Math.round(n * 10) / 10);
+const metres = (n: number) => `${round(n)} m`;
+
+/** A building's drawn values: a patch's, else the map's, else a rule's. `patches` are those of this
+ * building, a later one winning over an earlier (patches.ts, `PatchSet.at`). */
+export function resolve(
+  facts: BuildingFacts,
+  ref: string,
+  areaM2: number,
+  scope: Scope,
+  patches: readonly PlacedPatch[] = [],
+): Resolved {
+  const { sheet, from } = scope;
+  const patched = patchedBy(patches);
 
   const patchedFloors = patched('levels', mapped(facts.levels?.toString()));
   const floors = patchedFloors?.value ?? facts.levels;
@@ -334,25 +442,19 @@ export function resolve(
     mapped(facts.roofHeightM === undefined ? undefined : metres(facts.roofHeightM)),
     metres,
   );
-  const roofColour = patched('roofColour', mapped(facts.roofColour));
-  const wallColour = patched('wallColour', mapped(facts.colour));
-  const wallMaterial = patched('wallMaterial', mapped(facts.material));
+  const { paint, why: paintWhy } = resolvePaint(facts, ref, scope, patches);
   return {
     heightM,
     levels,
     roofShape: patchedShape?.value ?? roofShape,
     roofHeightM: roofHeight?.value ?? facts.roofHeightM,
-    roofColour: roofColour?.value ?? facts.roofColour,
-    wallColour: wallColour?.value ?? facts.colour,
-    wallMaterial: wallMaterial?.value ?? facts.material,
+    ...paint,
     why: {
       height: patchedHeight?.why ?? height,
       roof: patchedShape?.why ?? roof,
       ...(floorsWhy && { levels: floorsWhy }),
       ...(roofHeight && { roofHeight: roofHeight.why }),
-      ...(roofColour && { roofColour: roofColour.why }),
-      ...(wallColour && { wallColour: wallColour.why }),
-      ...(wallMaterial && { wallMaterial: wallMaterial.why }),
+      ...paintWhy,
     },
   };
 }
@@ -367,16 +469,31 @@ export function countChanges(
   return changed;
 }
 
-/** Only a patch changes the values after the first three, so they are named where one did. */
+const named = <K extends string>(why: Partial<Record<K, Why>>, keys: readonly K[]) =>
+  keys.flatMap((key) => {
+    const own = why[key];
+    return own ? [`${key}=${own.value}`] : [];
+  });
+/** Only a patch, and for what paints a rule, changes the values after the first three, so they are
+ * named where one did. */
 export const drawnAs = ({ why, ...r }: Resolved) =>
   [
     r.heightM ?? '',
     r.levels ?? '',
     r.roofShape,
-    ...(['roofHeight', 'roofColour', 'wallColour', 'wallMaterial'] as const).flatMap((key) => {
-      const patched = why[key];
-      return patched ? [`${key}=${patched.value}`] : [];
-    }),
+    ...named(why, ['roofHeight']),
+    ...named(why, paintValues),
   ].join('|');
+/** How a building is drawn (`drawnAs`) and why, with other reasons for its paint. */
+export const paintedAs = (
+  was: { drawn: string; why: Resolved['why'] },
+  why: Partial<Record<PaintValue, Why>>,
+) => ({
+  drawn: [
+    ...was.drawn.split('|').filter((part) => !paints.has(part.split('=')[0]!)),
+    ...named(why, paintValues),
+  ].join('|'),
+  why: { ...pickKeys(was.why, false), ...why },
+});
 
 export { EXTENT };

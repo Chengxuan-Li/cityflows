@@ -20,7 +20,7 @@ import type { PackedLayer } from './pack';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
-import { regionTouches, sheetKey, sheetsAt, type Sheets } from './sheets';
+import { paintKey, regionTouches, shapeKey, sheetKey, sheetsAt, type Sheets } from './sheets';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -149,10 +149,20 @@ export class Tiles {
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
   onChange: () => void = () => {};
-  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone. */
-  lastChange?: { buildings: number; tiles: number; kept: number; startedAt: number; ms?: number };
+  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone, and those
+   * of the last that were only painted anew. */
+  lastChange?: {
+    buildings: number;
+    tiles: number;
+    kept: number;
+    painted: number;
+    startedAt: number;
+    ms?: number;
+  };
   /** The tiles of that change whose new view is still to come, by slot name. */
   private changing = new Set<string>();
+  /** Tiles that are held in colours of older rules: one is painted anew each frame. */
+  private unpainted: TileSlot[] = [];
 
   constructor(
     public sheets: Sheets,
@@ -166,7 +176,7 @@ export class Tiles {
       fetch: (source, signal) => this.fetcher.fetch(source, signal),
       cached: ({ theme, tile }) => this.fetcher.has(theme, tile),
       sources: (slot) => this.sourcesFor(slot),
-      rules: (tile, level) => sheetKey(sheetsAt(this.sheets, level), tile),
+      rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
         worker.postMessage(this.jobOf(slot, id));
@@ -204,6 +214,7 @@ export class Tiles {
     this.epoch = performance.now();
     this.lastChange = undefined;
     this.changing.clear();
+    this.unpainted = [];
     this.entered = true;
   }
 
@@ -250,6 +261,7 @@ export class Tiles {
    * for several tiles to settle. */
   tick(now: number) {
     if (this.plan.tick(now)) this.onChange();
+    this.paintNext();
     if (this.details.refresh(() => this.made().filter(({ group }) => group.parent === this.root)))
       this.onDensity();
   }
@@ -309,7 +321,7 @@ export class Tiles {
     const sources = sourcesOf(tile);
     const { release, useCache } = this.settings;
     if (level === 'N' || !useCache) return sources;
-    const rules = sheetKey(sheetsAt(this.sheets, level), tile);
+    const rules = this.rulesOf(tile, level);
     const detail = level === 'L1' ? 'near' : 'far';
     const key = cacheKey(release, tile, detail, texturePx(level), rules);
     return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
@@ -403,6 +415,7 @@ export class Tiles {
       join: () => {
         // The anchor may have moved since.
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
+        this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
       },
       discard: () => this.dispose(layer),
@@ -425,6 +438,7 @@ export class Tiles {
       textures: textureBytes(texturePx(slot.level)),
       join: () => {
         this.layers.place(layer, this.scene.place(frame));
+        this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
         this.plan.complete(slot, rules);
       },
@@ -522,18 +536,52 @@ export class Tiles {
 
   // --- The rules --------------------------------------------------------------------------------
 
+  /** The version of the rules a tile is built by. Colours are rows of a texture (palette.ts), so the
+   * rules that only paint are in it for the near detail alone, whose colours are in its vertices. */
+  private rulesOf(tile: TileId, level: Level) {
+    return (level === 'N' ? sheetKey : shapeKey)(sheetsAt(this.sheets, level), tile);
+  }
+
+  /** Paints a tile by the rules in force, if it is not: a tile that was stored or asked for under
+   * others may not be. Gives how many of its buildings are drawn otherwise than before. */
+  private paint({ tile, level }: TileSlot, layer: Layer) {
+    const sheets = sheetsAt(this.sheets, level),
+      key = paintKey(sheets, tile);
+    if (!layer.painting || layer.painting.key === key) return 0;
+    return this.layers.repaint(layer, sheets, key);
+  }
+
+  private paintNext() {
+    const slot = this.unpainted.shift();
+    if (!slot) return;
+    if (slot.made && this.plan.slots.get(slot.name) === slot) {
+      const changed = this.paint(slot, slot.made);
+      if (this.lastChange && this.plan.drawn.has(slot.name)) this.lastChange.buildings += changed;
+    }
+    this.settleChange('');
+    this.onChange();
+  }
+
   /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
-   * then; the others stay as they are. */
+   * then; the others keep their geometry, and are painted anew where their colours changed. */
   setSheets(sheets: Sheets) {
     this.sheets = sheets;
     this.epoch = performance.now();
     const { changed, kept } = this.plan.setRules();
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
+    const held = [...this.plan.slots.values()].filter(({ tile, level, made, rules, madeWith }) => {
+      const key = made?.painting?.key;
+      if (level === 'N' || key === undefined || rules !== madeWith) return false;
+      return key !== paintKey(sheetsAt(sheets, level), tile);
+    });
+    const { drawn } = this.plan;
+    this.unpainted = held.sort((a, b) => Number(drawn.has(b.name)) - Number(drawn.has(a.name)));
     this.lastChange = {
       buildings: 0,
       tiles: changed.length,
       kept: kept.length,
+      painted: held.length,
       startedAt: this.epoch,
     };
     this.settleChange('');
@@ -543,7 +591,8 @@ export class Tiles {
   /** A tile of the last rule change shows its new view, or never will. */
   private settleChange(name: string) {
     this.changing.delete(name);
-    if (this.lastChange && this.lastChange.ms === undefined && !this.changing.size)
+    const over = !this.changing.size && !this.unpainted.length;
+    if (this.lastChange && this.lastChange.ms === undefined && over)
       this.lastChange.ms = performance.now() - this.lastChange.startedAt;
   }
 

@@ -23,6 +23,7 @@ import {
   rastersFor,
   surfaceOf,
   tintPicture,
+  townColour,
   type CoarseLevel,
   type LayerLike,
   type Segment,
@@ -40,8 +41,9 @@ import { zoomOf } from '../../dev/globe/select';
 import { sheetKey, sheetsAt, worldSheet, type Region, type Sheets } from '../../dev/globe/sheets';
 import { coarse, type CoarseResult } from '../../dev/globe/job-coarse';
 import type { TileResult } from '../../dev/globe/tile-layer';
-import { buildContext } from '../../src/render3d/context';
-import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
+import { terrainGrid } from '../../dev/globe/ground';
+import { buildingMesh } from '../../dev/globe/job-build';
+import { createTerrain } from '../../src/render3d/terrain';
 
 /** What the job's loaders (worker-data.ts) give and what it posts. */
 const worker = vi.hoisted(() => ({
@@ -365,6 +367,16 @@ describe('the built-up tint', () => {
     expect(builtUp(tile, [half], [])[40 * PICTURE_PX + 40]).toBe(128);
   });
 
+  it('has the roofs of its part of the world', () => {
+    const [tile, shingle] = [townColour('tile'), townColour('shingle')];
+    const red = ([r, , b]: readonly number[]) => r! / b!;
+    expect(red(tile)).toBeGreaterThan(red(shingle));
+    // As dark as roofs and the shade between them.
+    for (const colour of [tile, shingle])
+      for (const v of colour) expect(v > 0.05 && v < 0.3).toBe(true);
+    expect(townColour('tile')).toEqual(tile);
+  });
+
   it('is fainter over urban land cover, and full where a footprint lies in it', () => {
     const urban = polygon([square(x0, y0, 100 * px)]);
     const built = builtUp(tile, [block], [urban]);
@@ -381,7 +393,15 @@ describe('the built-up tint', () => {
     expect([...pixels.slice(0, 4)]).toEqual([0, 0, 0, 255]);
     expect(pixels[4]).toBeGreaterThan(200);
     expect(pixels[8]! / pixels[4]!).toBeCloseTo(0.5, 1);
-    expect([pixels[7], pixels[11]]).toEqual([255, 255]);
+    // The share is in the alpha, for the drawn styles.
+    expect([pixels[7], pixels[11]]).toEqual([128, 191]);
+  });
+
+  it('leaves the water in a town as it is', () => {
+    const river = [0x9c, 0xc3, 0xdf, 255],
+      pixels = new Uint8ClampedArray(river);
+    tintPicture(pixels, new Uint8Array([180]));
+    expect([...pixels]).toEqual(river);
   });
 });
 
@@ -615,17 +635,18 @@ describe('building boxes', () => {
   it('has the attributes of the plain buildings of L1, and faces out', () => {
     const list = boxes([building('long', 60, 12, 9), building('tower', 12, 12, 45, 300)]);
     const mesh = boxMesh(list, () => 100);
-    const plain = buildContext(
-      assembleBuildings(
-        tileFrame(child),
-        { buildings: [building('b', 60, 12, 9)], parts: [] },
+    const at = tileFrame(child);
+    const one = { buildings: [building('b', 60, 12, 9)], parts: [] };
+    const plain = buildingMesh(
+      at,
+      assembleBuildings(at, one, [], { world: worldSheet }),
+      createTerrain(
+        terrainGrid(at, () => 100),
         [],
-        {
-          world: worldSheet,
-        },
-      ).features,
-    ).buildings;
-    smoothFacadeNormals(plain);
+      ),
+      'far',
+      '',
+    ).packed;
     expect(
       Object.fromEntries(Object.entries(mesh.attributes).map(([name, a]) => [name, a.itemSize])),
     ).toEqual(
@@ -722,11 +743,9 @@ describe('the job', () => {
           set: (_, name, value) => log.push([name, value]) > 0,
         });
       }
-      transferToImageBitmap() {
-        return this.log;
-      }
     }
     vi.stubGlobal('OffscreenCanvas', Canvas);
+    vi.stubGlobal('createImageBitmap', ({ log }: Canvas) => Promise.resolve(log));
     const px = pixelU(tile);
     const town = polygon([square(x0, y0, 90 * px)], { subtype: 'urban' });
     worker.base = {

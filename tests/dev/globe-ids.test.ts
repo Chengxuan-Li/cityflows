@@ -166,7 +166,7 @@ describe('the buildings of a tile’s own view', () => {
   const terrain = createTerrain(terrainGrid(frame, slope), []);
   for (const detail of ['near', 'far'] as const)
     it(`name the building of every vertex (${detail})`, () => {
-      const { geometry, packed } = buildingMesh(frame, assembled.features, terrain, detail);
+      const { geometry, packed } = buildingMesh(frame, assembled, terrain, detail, '');
       const count = geometry.getAttribute('position').count;
       const table = packed.ids!;
       expect(geometry.index).toBeNull();

@@ -20,8 +20,9 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
+import { paintedBuildings, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
-import { sheetKey, sheetsAt, type Sheets } from './sheets';
+import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 import {
   baseFor,
   decodedMs,
@@ -50,6 +51,8 @@ export interface Packed {
   index?: ArrayBufferView;
   /** The building each vertex was made from (ids.ts). */
   ids?: IdTable;
+  /** What the numbers of the attribute `row` stand for: the colours of its walls and roofs. */
+  painting?: Painting;
 }
 
 export interface TileStats {
@@ -104,22 +107,25 @@ function pack(geometry: BufferGeometry, sources: readonly SourceRange[]): Packed
   };
 }
 
-/** A tile's buildings as one mesh, and that mesh packed with the table of its buildings. `near`:
- * walls with windows and roofs as they are shaped; `far`: plain blocks. */
+/** A tile's buildings (`assembleBuildings`) as one mesh, and that mesh packed with the table of its
+ * buildings and the rows of their colours (palette.ts), painted by the rules of `key` (`paintKey`).
+ * `near`: walls with windows and roofs as they are shaped; `far`: plain blocks. */
 export function buildingMesh(
   frame: TileFrame,
-  features: readonly ContextAreaFeature[],
+  assembled: { features: readonly ContextAreaFeature[]; picks: readonly Pick[] },
   terrain: Terrain,
   detail: 'near' | 'far',
+  key: string,
 ) {
+  const region = roofRegion(undefined, frame.origin);
   const context = buildContext(
-    features,
+    assembled.features,
     terrain,
     false,
     mapPalettes.light,
     undefined,
     false,
-    roofRegion(undefined, frame.origin),
+    region,
     false,
   );
   const near = detail === 'near';
@@ -130,14 +136,23 @@ export function buildingMesh(
   // thread, after the buffers here are released).
   // A tile without buildings has an empty geometry.
   if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
-  const { sources } = context;
-  return { geometry, packed: pack(geometry, near ? sources.detailed : sources.buildings) };
+  const sources = near ? context.sources.detailed : context.sources.buildings;
+  const packed = pack(geometry, sources);
+  if (geometry.getAttribute('normal')) {
+    const buildings = paintedBuildings(frame, assembled, { roofs: context.roofs });
+    packed.painting = paintingOf(key, region, buildings);
+    takeColours(packed.attributes, sources, packed.painting, !near);
+  }
+  return { geometry, packed };
 }
 
 const buffersOf = (packed: Packed) => [
   ...Object.values(packed.attributes).map((a) => a.array.buffer as ArrayBuffer),
   ...(packed.index ? [packed.index.buffer as ArrayBuffer] : []),
   ...(packed.ids ? [packed.ids.ranges.buffer as ArrayBuffer] : []),
+  ...(packed.painting
+    ? [packed.painting.texels.buffer as ArrayBuffer, packed.painting.fixed.buffer as ArrayBuffer]
+    : []),
 ];
 
 const copyOf = (packed: Packed): Packed => {
@@ -149,6 +164,13 @@ const copyOf = (packed: Packed): Packed => {
     ),
     ...(packed.index && { index: copy(packed.index) }),
     ...(packed.ids && { ids: { ...packed.ids, ranges: copy(packed.ids.ranges) } }),
+    ...(packed.painting && {
+      painting: {
+        ...packed.painting,
+        texels: copy(packed.painting.texels),
+        fixed: copy(packed.painting.fixed),
+      },
+    }),
   };
 };
 
@@ -159,7 +181,7 @@ export async function build(job: BuildJob) {
   const { tile, release, detail } = job;
   const sheets = sheetsAt(job.sheets, detail === 'near' ? 'L1' : 'L1-plain');
   const frame = tileFrame(tile);
-  const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
+  const key = cacheKey(release, tile, detail, job.texturePx, shapeKey(sheets, tile));
   if (job.useCache) {
     const hit = await inTime((signal) => cacheGet<Stored>(key, signal), STORE_MS, undefined);
     if (hit) {
@@ -237,7 +259,13 @@ export async function build(job: BuildJob) {
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
   await checkpoint(job.id);
-  const { geometry, packed: buildings } = buildingMesh(frame, assembled.features, terrain, detail);
+  const { geometry, packed: buildings } = buildingMesh(
+    frame,
+    assembled,
+    terrain,
+    detail,
+    paintKey(sheets, tile),
+  );
   const buildMs = lap();
   await checkpoint(job.id);
 

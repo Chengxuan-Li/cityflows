@@ -1,6 +1,7 @@
 // Prototype (not for main): the job that makes a coarse tile (levels L2 to L5): a ground mesh, a
 // painted picture for it and, at L2, boxes for the larger buildings. One message, in the shape of
 // a tile's own view (tile-layer.ts, `TileResult`).
+import { roofRegion } from '../../src/render3d/roof-finish';
 import type { Pick } from './assemble';
 import { checkpoint } from './cancel';
 import {
@@ -17,6 +18,7 @@ import {
   pixelU,
   surfaceOf,
   tintPicture,
+  townColour,
   type CoarseLevel,
 } from './coarse';
 import { land, paintGround, paintRoads, type groundMesh } from './ground';
@@ -24,7 +26,7 @@ import type { Packed, TileStats } from './job-build';
 import { stepsAt } from './levels';
 import { WORLD, tileFrame, type TileId } from './overture';
 import { zoomOf } from './select';
-import { sheetsAt, type Sheets } from './sheets';
+import { paintKey, sheetsAt, type Sheets } from './sheets';
 import {
   decodedBytes,
   decodedMs,
@@ -71,6 +73,8 @@ export interface CoarseResult {
   buildings?: Packed;
   ground: ReturnType<typeof groundMesh>;
   bitmap: ImageBitmap;
+  /** The colour of its built-up ground in a drawn style (`townColour`). */
+  town: readonly [number, number, number];
   /** None: a box is not picked. */
   picks: Pick[];
   stats: CoarseStats;
@@ -113,12 +117,15 @@ export async function coarse(job: CoarseJob) {
   const ground = coarseGround(frame, heights);
   const terrainMs = lap();
 
-  const { children, boxes } = stepsAt('building', level).includes('box')
-    ? heldBoxes(frame, heldBuildings, sheetsAt(job.sheets, level))
+  const sheets = sheetsAt(job.sheets, level);
+  const { children, boxes, painting } = stepsAt('building', level).includes('box')
+    ? heldBoxes(frame, heldBuildings, sheets, paintKey(sheets, tile))
     : { children: [], boxes: [] };
   const assembleMs = lap();
   await checkpoint(job.id);
-  const buildings = boxes.length ? boxMesh(boxes, surfaceOf(frame, heights)) : undefined;
+  const buildings: Packed | undefined = boxes.length
+    ? { ...boxMesh(boxes, surfaceOf(frame, heights)), painting }
+    : undefined;
   const buildMs = lap();
 
   const canvas = new OffscreenCanvas(PICTURE_PX, PICTURE_PX);
@@ -143,12 +150,14 @@ export async function coarse(job: CoarseJob) {
     frame,
     roads.filter((line) => !isRail(line)),
   );
-  const bitmap = canvas.transferToImageBitmap();
+  // Its alpha is no transparency (`tintPicture`): the colours stay as they are.
+  const bitmap = await createImageBitmap(canvas, { premultiplyAlpha: 'none' });
   const groundMs = lap();
 
   const buffers = [
     ...(buildings ? Object.values(buildings.attributes).map((a) => a.array.buffer) : []),
     ...(buildings?.index ? [buildings.index.buffer] : []),
+    ...(buildings?.painting ? [buildings.painting.texels.buffer] : []),
     ground.positions.buffer,
     ground.normals.buffer,
     ground.uvs.buffer,
@@ -188,6 +197,7 @@ export async function coarse(job: CoarseJob) {
     ...(buildings && { buildings }),
     ground,
     bitmap,
+    town: townColour(roofRegion(undefined, frame.origin)),
     picks: [],
     stats,
   };

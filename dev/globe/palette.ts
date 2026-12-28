@@ -1,0 +1,565 @@
+// Prototype (not for main): the colours of a tile's walls and roofs, as rows of a small texture. A
+// vertex carries the number of its row and no colour, so a rule or a patch that only paints
+// (sheets.ts `colourOnly`) changes rows and leaves the geometry as it is.
+//
+// Each piece of a building (`buildingPieces`) has two rows, its walls' and its roof's. A row holds
+// what the app bakes into its vertices (src/render3d/context.ts): the plain look's colour, and the
+// Model look's wall style or roof finish. They are worked out here from a few facts of the piece,
+// with the app's own rules, in the worker and on the page alike; `takeColours` checks them against
+// what was baked. No DOM.
+import {
+  Color,
+  DataTexture,
+  FloatType,
+  NearestFilter,
+  RGBAFormat,
+  type IUniform,
+  type Material,
+} from 'three';
+import { featureSeed } from '../../src/geo/seed';
+import { facadeKinds, footprint, outlineFacts, type SourceRange } from '../../src/render3d/context';
+import { isElevator } from '../../src/render3d/elevators';
+import {
+  apartmentStyleOf,
+  builtShare,
+  buildingVerdict,
+  packStyleX,
+  penthouseOf,
+  styleBits,
+  wallMaterials,
+  wallStyle,
+  type Outline,
+} from '../../src/render3d/facade-style';
+import {
+  finishes,
+  roofFinish,
+  terraceFinish,
+  type RoofRegion,
+} from '../../src/render3d/roof-finish';
+import { buildingHeights, buildingPieces, tagTopM } from '../../src/render3d/roofs';
+import { mapPalettes, style } from '../../src/render/style';
+import type { ContextAreaFeature, RoofShape } from '../../src/schema/city';
+import type { Pick as Picked } from './assemble';
+import type { Packed } from './job-build';
+import { unitToLonLat, type BuildingFacts, type TileFrame } from './overture';
+import type { PlacedPatch } from './patches';
+import { paintedAs, resolvePaint, scopeAt, type Paint, type Sheets } from './sheets';
+
+/** Row 0 says that a vertex has no row: its own colours hold, as in the near detail. */
+export const NO_ROW = 0;
+/** The one row of every plinth. */
+export const PLINTH_ROW = 1;
+const FIRST_ROW = 2;
+/** Rows side by side in the texture. */
+export const ROWS_ACROSS = 512;
+
+/** What the colours of a piece depend on, besides what paints it. */
+interface PaintedPiece {
+  /** A mapped part's own colour and material, which win over its building's. */
+  own?: { colour?: string; material?: string };
+  sub?: string;
+  levels?: number;
+  heightM?: number;
+  minHeightM?: number;
+  /** As mapped or by rule; its colour only where the piece is a mapped part. */
+  roof?: ContextAreaFeature['roof'];
+  /** As built: `flat` where the asked shape found no room. */
+  shape: RoofShape;
+  areaM2: number;
+  /** Which way its longest wall runs, as a fraction of a half turn. */
+  axis: number;
+  /** A roof on posts: it has no walls. */
+  canopy?: true;
+  /** It stands on another piece, so it has no street storey. */
+  raised?: true;
+  /** A penthouse fits on it, should its walls be a new block's. */
+  penthouse?: true;
+}
+
+/** A building's part in a `Painting`: plain data, sent and stored with the tile. */
+export interface PaintedBuilding {
+  ref: string;
+  /** The first of its rows: a wall row and a roof row a piece, in the order of `pieces`. */
+  first: number;
+  /** What the map says of it, where its scope is asked for (longitude and latitude), and the paint
+   * it has now: what its rows are worked out from again after an edit. */
+  facts: BuildingFacts;
+  at: [number, number];
+  paint: Paint;
+  /** `featureSeed`. */
+  seed: number;
+  /** As `facade.x` carries it. */
+  kind: number;
+  outline: Outline;
+  pieces: PaintedPiece[];
+}
+
+/** The rows of a tile, and what they are worked out from. */
+export interface Painting {
+  /** `paintKey` of the rules it is painted by. */
+  key: string;
+  region: RoofRegion;
+  buildings: PaintedBuilding[];
+  /** The rows after the buildings': colours found in the mesh that no building's row holds, for
+   * example an elevator shaft's. An edit does not reach them. */
+  fixed: Float32Array;
+  /** Four numbers a row; what they mean is said at `rowShader`. */
+  texels: Float32Array;
+}
+
+const palette = mapPalettes.light;
+const hexOf = (hex: number, times: number) => new Color(hex).multiplyScalar(times).getHex();
+const plinthTexel = [
+  packStyleX(0x8d8981, 0, 0),
+  styleBits.valid + styleBits.material * wallMaterials.stone + styleBits.mappedFinish,
+  -(hexOf(palette.context.buildingEdge, 0.55) + 1),
+  0,
+];
+
+// --- The facts ------------------------------------------------------------------------------
+
+/** What `buildContext` says of a piece it built (`roofs`). */
+interface Built {
+  outline: ContextAreaFeature;
+  roof: ContextAreaFeature;
+  topM: number;
+  wallM?: number;
+}
+
+function longAxis(ring: readonly { x: number; y: number }[]) {
+  let best = 0,
+    angle = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i]!,
+      b = ring[(i + 1) % ring.length]!;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length > best) [best, angle] = [length, Math.atan2(b.y - a.y, b.x - a.x)];
+  }
+  const t = angle / Math.PI;
+  return t - Math.floor(t);
+}
+
+function pieceOf(
+  feature: ContextAreaFeature,
+  piece: ContextAreaFeature,
+  part: ContextAreaFeature | undefined,
+  outline: Outline,
+  built: Built | undefined,
+): PaintedPiece {
+  const { sub, levels, heightM, minHeightM } = piece;
+  const canopy = sub === 'roof';
+  const asked = piece.roof?.shape ?? 'flat';
+  const pitched =
+    asked !== 'flat' &&
+    (built && !canopy
+      ? built.topM > (built.wallM ?? 0)
+      : buildingHeights(built?.roof ?? piece).roofM > 0);
+  const shape = pitched ? asked : 'flat';
+  const block =
+    piece === feature && !canopy && shape === 'flat' && apartmentStyleOf(outline, 'modern');
+  const roof = piece.roof && { ...piece.roof };
+  if (roof && !part) delete roof.colour;
+  return {
+    ...(part && {
+      own: {
+        ...(part.colour && { colour: part.colour }),
+        ...(part.material && { material: part.material }),
+      },
+    }),
+    ...(sub !== undefined && { sub }),
+    ...(levels !== undefined && { levels }),
+    ...(heightM !== undefined && { heightM }),
+    ...(minHeightM !== undefined && { minHeightM }),
+    ...(roof && { roof }),
+    shape,
+    areaM2: footprint(piece.rings[0]!).areaM2,
+    axis: longAxis(piece.rings[0]!),
+    ...(canopy && { canopy }),
+    ...(piece !== feature && (minHeightM ?? (canopy ? 3 : 0)) > 1 && { raised: true }),
+    ...(block && penthouseOf(piece.rings, tagTopM(piece), block) && { penthouse: true }),
+  };
+}
+
+/** The buildings of a tile as their rows need them, numbered from row `first` in the order they are
+ * given: the same facts give a ref the same rows. `picks` go with `features`, one each. `roofs`: what
+ * `buildContext` made of them, which saves working out the roofs' shapes. `keep` says which of the
+ * features have rows at all; the others only count for how built up their neighbourhood is. */
+export function paintedBuildings(
+  frame: TileFrame,
+  { features, picks }: { features: readonly ContextAreaFeature[]; picks: readonly Picked[] },
+  {
+    first = FIRST_ROW,
+    roofs = [],
+    keep,
+  }: { first?: number; roofs?: readonly Built[]; keep?: ReadonlySet<ContextAreaFeature> } = {},
+): PaintedBuilding[] {
+  const built = builtShare(features.map(({ rings }) => footprint(rings[0]!)));
+  let row = first,
+    next = 0;
+  return features.flatMap((feature, i) => {
+    if (keep && !keep.has(feature)) return [];
+    const pieces = buildingPieces(feature) as ContextAreaFeature[];
+    const { kind, outline } = outlineFacts(feature, pieces, [], built);
+    let minX = Infinity,
+      maxX = -Infinity,
+      minY = Infinity,
+      maxY = -Infinity;
+    for (const { x, y } of feature.rings[0]!) {
+      minX = Math.min(minX, x);
+      maxX = Math.max(maxX, x);
+      minY = Math.min(minY, y);
+      maxY = Math.max(maxY, y);
+    }
+    const { lon, lat } = unitToLonLat(
+      frame.cx + (minX + maxX) / 2 / frame.mPerUnit,
+      frame.cy + (minY + maxY) / 2 / frame.mPerUnit,
+    );
+    const building: PaintedBuilding = {
+      ref: feature.ref!,
+      first: row,
+      facts: picks[i]!.facts,
+      at: [lon, lat],
+      paint: {
+        ...(feature.roof?.colour && { roofColour: feature.roof.colour }),
+        ...(feature.colour && { wallColour: feature.colour }),
+        ...(feature.material && { wallMaterial: feature.material }),
+      },
+      seed: featureSeed(feature),
+      kind,
+      outline,
+      pieces: pieces.map((piece, k) => {
+        // An elevator has a shaft in place of a roof, and is not among `roofs`.
+        const own =
+          isElevator(piece) || roofs[next]?.outline !== feature ? undefined : roofs[next++];
+        return pieceOf(feature, piece, feature.parts?.[k] as ContextAreaFeature, outline, own);
+      }),
+    };
+    row += 2 * pieces.length;
+    return [building];
+  });
+}
+
+/** The row after a list's last. */
+export const rowsAfter = (buildings: readonly PaintedBuilding[]) => {
+  const last = buildings.at(-1);
+  return last ? last.first + 2 * last.pieces.length : FIRST_ROW;
+};
+
+/** The rows of a building, by its ref: its walls' and its roof's, a piece each. */
+export const rowsOf = ({ buildings }: Painting, ref: string) =>
+  buildings
+    .filter((building) => building.ref === ref)
+    .flatMap(({ first, pieces }) =>
+      pieces.map((_, i) => ({ wall: first + 2 * i, roof: first + 2 * i + 1 })),
+    );
+
+// --- The colours ----------------------------------------------------------------------------
+
+const muted = (colour: string, base: number) =>
+  new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
+const listed = (colours: Record<string, number>, material: string | undefined) =>
+  material !== undefined && Object.hasOwn(colours, material) ? colours[material] : undefined;
+const officeOf = (kind: number) =>
+  Math.floor(kind) >= facadeKinds.ribbon && Math.floor(kind) <= facadeKinds.stone;
+
+/** The wall and the roof texel of a piece, as `buildContext` bakes them. */
+function paintPiece(
+  { kind, seed, outline, paint }: PaintedBuilding,
+  piece: PaintedPiece,
+  region: RoofRegion,
+) {
+  const { own, shape, areaM2, axis, canopy } = piece;
+  const colour = own?.colour ?? paint.wallColour,
+    material = own?.material ?? paint.wallMaterial;
+  const roof: PaintedPiece['roof'] =
+    piece.roof &&
+    (own || !paint.roofColour ? piece.roof : { ...piece.roof, colour: paint.roofColour });
+  // Of the outline only the area is read, and the longest wall, which is put right below.
+  const ring = [
+    { x: 0, y: 0 },
+    { x: areaM2, y: 0 },
+    { x: areaM2, y: 1 },
+    { x: 0, y: 1 },
+  ];
+  const facts = {
+    ...piece,
+    rings: [ring],
+    ...(colour !== undefined && { colour }),
+    ...(material !== undefined && { material }),
+    ...(roof && { roof }),
+  };
+  const { context, buildings } = palette;
+  const wallColour = colour
+    ? muted(colour, context.building)
+    : (listed(buildings.walls, material) ?? hexOf(context.building, 0.96 + (seed % 9) / 100));
+  const plainRoof = shape === 'flat' ? buildings.flatRoof : buildings.pitchedRoof;
+  const roofColour = roof?.colour
+    ? muted(roof.colour, plainRoof)
+    : (listed(buildings.roofs, roof?.material) ?? plainRoof);
+
+  const verdict = buildingVerdict(outline, facts, region);
+  const walls = wallStyle(outline, facts, !!piece.raised, region, officeOf(kind), verdict);
+  const wall = [...walls, -(wallColour + 1), kind];
+  if (canopy || Math.floor(kind) >= facadeKinds.church)
+    return { wall, roof: [0, kind, roofColour + 1, 0] };
+  const terrace = piece.penthouse && !!verdict.flats?.penthouse;
+  const { finish, ...finished } = terrace
+    ? terraceFinish(ring, outline.seed)
+    : roofFinish(facts, shape, region, outline.seed, verdict.age);
+  const along = finish === 'deck' || (finish === 'ribbed' && shape === 'flat');
+  const tone = along ? axis : finished.tone;
+  return { wall, roof: [finishes[finish], finished.colour, roofColour + 1, tone] };
+}
+
+/** Works out every row but the fixed ones, which it keeps. */
+function paintRows({ buildings, region, fixed }: Pick<Painting, 'buildings' | 'region' | 'fixed'>) {
+  const after = rowsAfter(buildings);
+  const texels = new Float32Array(after * 4 + fixed.length);
+  texels.set(plinthTexel, PLINTH_ROW * 4);
+  for (const building of buildings)
+    building.pieces.forEach((piece, i) => {
+      const { wall, roof } = paintPiece(building, piece, region);
+      texels.set([...wall, ...roof], (building.first + 2 * i) * 4);
+    });
+  texels.set(fixed, after * 4);
+  return texels;
+}
+
+/** Buildings painted as their facts say. `key`: the `paintKey` of the rules the facts come from. */
+export function paintingOf(
+  key: string,
+  region: RoofRegion,
+  buildings: PaintedBuilding[],
+): Painting {
+  const facts = { region, buildings, fixed: new Float32Array(0) };
+  return { key, ...facts, texels: paintRows(facts) };
+}
+
+/** Paints a tile by other rules and patches, in place; the shapes they would give are not looked at
+ * (`colourOnly` says whether that is all right). `sheets` as they hold at the tile's level
+ * (`sheetsAt`), `key` their `paintKey`. `picks`, if given, are the tile's: they tell from then on
+ * why each building has the colours it has. Gives how many of those are drawn otherwise than before. */
+export function repaint(
+  painting: Painting,
+  picks: readonly Picked[],
+  sheets: Sheets,
+  key: string,
+  patches: readonly PlacedPatch[] = [],
+): number {
+  const patchesOf = new Map<string, PlacedPatch[]>();
+  for (const patch of patches) {
+    const list = patchesOf.get(patch.ref);
+    if (list) list.push(patch);
+    else patchesOf.set(patch.ref, [patch]);
+  }
+  let changed = 0;
+  painting.buildings.forEach((building, i) => {
+    const { ref, facts, at } = building;
+    // One object's outlines are told apart by a number after its ref (assemble.ts).
+    const own = patchesOf.get(ref.replace(/#\d+$/, ''));
+    const { paint, why } = resolvePaint(facts, ref, scopeAt(sheets, ...at), own);
+    building.paint = paint;
+    const pick = picks[i];
+    if (pick?.ref !== ref) return;
+    const now = paintedAs(pick, why);
+    if (now.drawn !== pick.drawn) changed++;
+    Object.assign(pick, now);
+  });
+  painting.key = key;
+  painting.texels = paintRows(painting);
+  return changed;
+}
+
+// --- The vertices ---------------------------------------------------------------------------
+
+/** Row numbers for `count` vertices, in as few bytes as hold them. */
+export const rowArray = (count: number, rows: number) =>
+  rows > 0x10000 ? new Uint32Array(count) : new Uint16Array(count);
+
+/** Takes the baked colours out of a tile's buildings and gives each vertex its row instead. `sources`
+ * say which building made which vertices, in the order the app builds them: for each piece its roof,
+ * then its walls, and at the end all plinths. `plain`: the blocks of `buildContext`'s `buildings`,
+ * whose colours say only what is top and what is side. */
+export function takeColours(
+  attributes: Packed['attributes'],
+  sources: readonly SourceRange[],
+  painting: Painting,
+  plain: boolean,
+) {
+  const of = (name: string) => attributes[name]!.array as Float32Array;
+  const [colour, uv, facade] = [of('color'), of('uv'), of('facade')];
+  const { texels } = painting;
+  const count = colour.length / 3,
+    after = texels.length / 4;
+  const rows = new Uint32Array(count);
+  const byRef = new Map<string, number[]>(),
+    canopies = new Set<number>();
+  for (const { ref, first, pieces } of painting.buildings) {
+    let list = byRef.get(ref);
+    if (!list) byRef.set(ref, (list = []));
+    pieces.forEach(({ canopy }, i) => {
+      list.push(first + 2 * i);
+      if (canopy) canopies.add(first + 2 * i);
+    });
+  }
+  const fixed: number[] = [],
+    fixedRows = new Map<string, number>();
+  const texel = new Float32Array(4),
+    mixed = new Color();
+  /** What is baked at a vertex, as a texel. */
+  const read = (i: number) => {
+    const hex = mixed.fromArray(colour, i * 3).getHex() + 1;
+    const [kind, finish, tint, tone] = facade.subarray(i * 4, i * 4 + 4) as unknown as number[];
+    if (uv[i * 2 + 1]! > 0) texel.set([uv[i * 2]!, uv[i * 2 + 1]!, -hex, kind!]);
+    else texel.set(finish ? [finish, tint!, hex, tone!] : [0, kind!, hex, 0]);
+  };
+  const holds = (row: number) => {
+    for (let k = 0; k < 4; k++) if (texels[row * 4 + k] !== texel[k]) return false;
+    return true;
+  };
+  const fix = () => {
+    const name = texel.join();
+    let row = fixedRows.get(name);
+    if (row === undefined) {
+      row = after + fixed.length / 4;
+      fixedRows.set(name, row);
+      fixed.push(...texel);
+    }
+    return row;
+  };
+  const same = (list: Float32Array, size: number, i: number, from = 0) => {
+    for (let k = from; k < size; k++)
+      if (list[i * size + k] !== list[(i - 1) * size + k]) return false;
+    return true;
+  };
+  const { building: top, buildingEdge: side } = palette.context;
+
+  for (const { ref, start, count: length } of sources) {
+    const walls = (ref !== undefined && byRef.get(ref)) || [];
+    let piece = 0,
+      wasWall = false,
+      row = NO_ROW;
+    for (let i = start; i < start + length; i++) {
+      const isWall = uv[i * 2 + 1]! > 0;
+      if (i > start && same(colour, 3, i) && same(uv, 2, i) && (isWall || same(facade, 4, i))) {
+        rows[i] = row;
+        continue;
+      }
+      read(i);
+      if (plain) {
+        // A block: its two ends, then its sides; the next one begins with ends again.
+        const hex = Math.abs(texel[2]!) - 1;
+        if (hex === top) {
+          if (wasWall) piece++;
+          row = walls[piece] === undefined ? fix() : walls[piece]! + 1;
+          // A canopy's block has the colour of its roof all round.
+        } else if (hex === side)
+          row =
+            walls[piece] === undefined
+              ? fix()
+              : walls[piece]! + Number(canopies.has(walls[piece]!));
+        else row = PLINTH_ROW;
+        wasWall = hex === side;
+      } else {
+        const offset = isWall ? 0 : 1;
+        // Past a piece's walls the next piece begins.
+        let at = wasWall && !isWall ? piece + 1 : piece;
+        while (at < walls.length && !holds(walls[at]! + offset)) at++;
+        if (at < walls.length) {
+          piece = at;
+          row = walls[at]! + offset;
+        } else row = holds(PLINTH_ROW) ? PLINTH_ROW : fix();
+        wasWall = isWall;
+      }
+      rows[i] = row;
+    }
+  }
+
+  // A finish is in the row too: what is left of it here would be a second copy.
+  if (!plain)
+    for (let i = 0; i < count; i++) if (!(uv[i * 2 + 1]! > 0)) facade.fill(0, i * 4 + 1, i * 4 + 4);
+  if (fixed.length) {
+    painting.fixed = new Float32Array(fixed);
+    painting.texels = paintRows(painting);
+  }
+  const array = rowArray(count, after + fixed.length / 4);
+  array.set(rows);
+  delete attributes.color;
+  delete attributes.uv;
+  attributes.row = { array, itemSize: 1, normalized: false };
+}
+
+// --- The material ---------------------------------------------------------------------------
+
+/** The rows as a texture, or one empty row for what has none. It holds `painting.texels` as they are
+ * now: after `repaint` it is made again. */
+export function rowTexture(painting?: Painting): DataTexture {
+  const rows = painting ? painting.texels.length / 4 : 1;
+  const width = painting ? ROWS_ACROSS : 1,
+    height = Math.ceil(rows / width);
+  const data = new Float32Array(width * height * 4);
+  if (painting) data.set(painting.texels);
+  const texture = new DataTexture(data, width, height, RGBAFormat, FloatType);
+  texture.magFilter = texture.minFilter = NearestFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+// A row, by its third number, which is a colour (0xRRGGBB) and one more:
+//   over 0    a roof: its finish, the finish's colour, the plain look's colour, the finish's tone;
+//             with finish 0 the second number is the facade kind (`facade.x`);
+//   under 0   walls: their style (the two numbers of `uv`), the plain look's colour, the kind;
+//   0         no row: the vertex's own attributes hold.
+// The style pass (style-pass.ts) reads `uv` and `facade` right after `begin_vertex`: from there on
+// they are what the row says. A mesh without the attribute reads any number for it, and the texture
+// of one row gives that row for each.
+const rowShader = `
+attribute float row;
+uniform highp sampler2D paintRows;
+vec4 cfRow;
+vec4 cfRowAt(float n) {
+  int at = int(n + 0.5);
+  ivec2 last = textureSize(paintRows, 0) - 1;
+  return texelFetch(paintRows, min(ivec2(at % ${ROWS_ACROSS}, at / ${ROWS_ACROSS}), last), 0);
+}
+vec3 cfRowColour(float n) {
+  vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0;
+  return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+}
+vec2 cfRowStyle(vec2 baked) {
+  return cfRow.z == 0.0 ? baked : cfRow.z < 0.0 ? cfRow.xy : vec2(0.0);
+}
+vec4 cfRowFacade(vec4 baked) {
+  if (cfRow.z == 0.0) return baked;
+  if (cfRow.z < 0.0) return vec4(baked.x > 0.0 ? baked.x : cfRow.w, baked.yzw);
+  return cfRow.x > 0.0 ? vec4(baked.x, cfRow.xyw) : vec4(cfRow.y, 0.0, 0.0, 0.0);
+}
+`;
+
+/** Makes the app's walls and roofs (`buildingMaterial`) read their colours from `rows`. All such
+ * materials have one program. */
+export function paintedWalls<M extends Material>(material: M, rows: IUniform<DataTexture>): M {
+  const key = material.customProgramCacheKey();
+  const app = material.onBeforeCompile;
+  material.onBeforeCompile = (shader, renderer) => {
+    app.call(material, shader, renderer);
+    shader.uniforms.paintRows = rows;
+    shader.vertexShader =
+      rowShader +
+      shader.vertexShader
+        .replace(
+          '#include <color_vertex>',
+          `#include <color_vertex>
+cfRow = cfRowAt(row);
+if (cfRow.z != 0.0) vColor.rgb = cfRowColour(abs(cfRow.z) - 1.0);`,
+        )
+        .replace(
+          '#include <begin_vertex>',
+          `#define uv cfRowStyle(uv)
+#define facade cfRowFacade(facade)
+#include <begin_vertex>`,
+        );
+  };
+  material.customProgramCacheKey = () => `${key} rows`;
+  return material;
+}

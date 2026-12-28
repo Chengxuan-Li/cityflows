@@ -18,6 +18,7 @@ import {
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Packer } from '../../dev/globe/pack';
+import { paintedWalls, rowTexture } from '../../dev/globe/palette';
 import { TileLayers } from '../../dev/globe/tile-layer';
 import { unpack } from '../../dev/globe/unpack';
 import {
@@ -489,7 +490,7 @@ describe('the program key', () => {
   });
 
   it('is one for the walls of a tile and those of its near detail', () => {
-    const own = buildingMaterial();
+    const own = paintedWalls(buildingMaterial(), { value: rowTexture() });
     const packed = new Packer().add('buildings', new Mesh(box, buildingMaterial(0x123456)));
     const mesh = unpack(packed.done().layer).layers.get('buildings')!.children[0] as Mesh;
     const near = mesh.material as Material;
@@ -828,11 +829,13 @@ describe('a tile in the scene', () => {
       const grade = readGlsl(
         shader.fragmentShader
           .replace('#include <map_fragment>', '')
+          .replace('uniform vec3 globeTown;', '')
           .replace(/vec2 at = .*;/, 'vec2 at = vec2(0.0);'),
         ['CF_DRAWN'],
       );
       for (const colour of colours) {
-        const scope: Scope = { ...flat, diffuseColor: [...colour, 1] };
+        // Open ground: only a coarse tile's picture says in its alpha that it is built up.
+        const scope: Scope = { ...flat, globeTown: [0, 0, 0], diffuseColor: [...colour, 1] };
         grade(scope);
         const graded = (scope.diffuseColor as number[]).slice(0, 3);
         near(drawn(colour, 0), graded, colour.join(' '));
