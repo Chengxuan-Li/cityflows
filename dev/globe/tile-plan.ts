@@ -379,11 +379,18 @@ export class TilePlan<M, W> {
     /** The near detail is to start before a worker is given anything of a later turn. */
     let nearWaits = false,
       room = this.settings.select === 'rings' ? Infinity : WINDOW;
+    // It is drawn over the tile's own view, which a tile out of view has in a later turn.
+    const under = new Set(
+      this.choice.asks
+        .filter(({ turn }) => turn === turns.near)
+        .map(({ tile }) => nameOf({ tile, level: 'L1' })),
+    );
     for (const ask of this.choice.asks) {
       const slot = this.slots.get(nameOf(ask));
       if (!slot || slot.arrived || !this.comes(slot)) continue;
       const known = this.offered.has(slot.name);
-      if (!known && (room <= 0 || (nearWaits && ask.turn > turns.near))) continue;
+      if (!known && (room <= 0 || (nearWaits && ask.turn > turns.near && !under.has(slot.name))))
+        continue;
       room--;
       if (ask.turn === turns.near && slot.state !== 'building') nearWaits = true;
       if (slot.sources === undefined) this.findSources(slot);

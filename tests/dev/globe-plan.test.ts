@@ -377,6 +377,21 @@ describe('the levels', () => {
     expect(last).toBeGreaterThan(near);
   });
 
+  it('make the tile under a near detail out of view before the rest that is', async () => {
+    const { plan, log, settle } = world({ select: 'levels', detail: 2 }, { N: 40e6 });
+    // Close to the ground and looking up the street: the second nearest tile lies behind.
+    plan.see(viewOf([7.8522, 47.992], 300, 60));
+    await settle();
+    const nears = log.started.filter((name) => name.startsWith('N '));
+    expect(nears).toHaveLength(2);
+    const under = nears.map((name) => log.started.indexOf(name.replace('N ', 'L1 ')));
+    expect(Math.min(...under)).toBeGreaterThanOrEqual(0);
+    // Nothing is left waiting, and the near details still come before what only stands in.
+    expect([...plan.slots.values()].filter(({ state }) => state === 'queued')).toEqual([]);
+    const over = log.started.findIndex((name) => name.startsWith('L5 '));
+    expect(over).toBeGreaterThan(log.started.indexOf(nears[1]!));
+  });
+
   it('make a tile again, once and when all else is done, that would come out better', async () => {
     const { plan, log, better, settle } = world({ select: 'levels' });
     plan.see(viewOf(FREIBURG, 900));
