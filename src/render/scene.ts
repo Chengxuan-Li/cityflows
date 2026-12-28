@@ -255,10 +255,10 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   debugProjector(): DebugProjector;
   /** TASK-400: the last frame's draw calls and triangles, and the GPU's textures and buffers. */
   debugStats(): { calls: number; triangles: number; textures: number; buffers: number };
-  /** TASK-594: the trains and aircraft drawn whose kind is in `kinds`, on screen, with their
+  /** TASK-711: the trains and aircraft drawn whose kind is in `kinds`, on screen, with their
    *  words and the map's metres per pixel. */
   vehicleLabelAnchors(kinds: ReadonlySet<VehicleLabelKind>): VehicleAnchor[];
-  /** TASK-594: what the vehicle labels keep clear of: the names shown that rank above them. */
+  /** TASK-711: what the vehicle labels keep clear of: the names shown that rank above them. */
   vehicleLabelObstacles(): Occupancy;
 } {
   const app = new Application();

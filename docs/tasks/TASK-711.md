@@ -1,6 +1,8 @@
-# TASK-594: Labels on moving trains, trams and aircraft, a switch a kind
+# TASK-711: Labels on moving trains, trams and aircraft, a switch a kind
 
 Round 5 (lead, 2026-12-27), a main task. Decision note: `docs/decisions/2026-12-27-vehicle-labels.md`.
+Numbered TASK-594 when written; renumbered 711 because the globe line uses 579-593 and Frankfurt
+tasks use 700-799 from round 6.
 
 Owner: "allow train, tram, s-bahn, metro and aircraft popup display as a part of label system that
 can be turned on/off each type individually and has built in label overlap/collision handling".
@@ -135,7 +137,7 @@ runs each:
 
 ## Tests
 
-- `tests/render/T594-vehicle-labels.test.ts` (unit), besides the layout:
+- `tests/render/T711-vehicle-labels.test.ts` (unit), besides the layout:
   - A train is its badge and destination with no arrow; badges' names (generated, numeric,
     operators'), published and conventional colours, a line's own colour over the plan's default,
     and every published badge's text at 3:1 or better.
@@ -153,9 +155,9 @@ runs each:
     hysteresis.
   - No new label shows while the camera is held.
   - The texts, and a tram to buffers: its last stop out as destination, then its first stop back.
-- `tests/render/T594-vehicle-describe.city.test.ts` (city tier): the kinds, lines and destinations
+- `tests/render/T711-vehicle-describe.city.test.ts` (city tier): the kinds, lines and destinations
   of Freiburg's, Philadelphia's and London City's routes.
-- `tests/e2e/T594-vehicle-labels.spec.ts`:
+- `tests/e2e/T711-vehicle-labels.spec.ts`:
   - Freiburg: only the city's kinds are offered, all off. With S-Bahn and Trams on, near the
     Hauptbahnhof in 3D, labels show. Over 120 frames they never overlap, each follows its vehicle
     without a gap, and the texts read "[Sn] …" or "[Tn] …", with no arrow.

@@ -346,7 +346,7 @@ export interface AircraftPoseSnapshot {
   runwayEnd: string | null;
   /** Airside edges ahead of it on its current and planned legs. */
   route: number[];
-  /** TASK-594: the flight it is on: its arrival (approach, landing, taxi to its stand) or its
+  /** TASK-711: the flight it is on: its arrival (approach, landing, taxi to its stand) or its
    * departure (at the stand, pushback, taxi out, take-off and climb); absent while towed. */
   movement?: 'arrival' | 'departure';
 }
@@ -974,7 +974,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
   const radius = (craft: Craft) => fixedWing(craft).minTurnRadiusM;
   const isRunwayNode = (node: number) => node >= 0 && graph.nodes[node]!.runways.length > 0;
 
-  /** TASK-594: a registration of the airline the aircraft is given (`flightIdentity`), in its
+  /** TASK-711: a registration of the airline the aircraft is given (`flightIdentity`), in its
    * country's series, with four letters drawn for it. */
   function registration(id: number, typeId: string) {
     const letters = Array.from({ length: 4 }, (_, i) =>
@@ -6838,7 +6838,7 @@ export function createAircraftFleet(graph: AirsideGraph, seed: number) {
     return { aircraft, waits: markRings(waits) };
   }
 
-  /** TASK-594: the flight an aircraft is on (`AircraftPoseSnapshot.movement`). */
+  /** TASK-711: the flight an aircraft is on (`AircraftPoseSnapshot.movement`). */
   function movementOf(craft: Craft, state: AircraftState): { movement?: 'arrival' | 'departure' } {
     if (state === 'tow' || craft.towing) return {};
     if (craft.mode === 'parked' || craft.mode === 'waiting') return { movement: 'departure' };

@@ -3406,7 +3406,7 @@ a.menu-item:hover {
   pointer-events: none;
 }
 
-/* TASK-594: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
+/* TASK-711: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
    leader like the callouts: a train's line badge in the line's own colours and its destination,
    or an aircraft's callsign and registration over what it does. They fade in and never take the
    pointer. */

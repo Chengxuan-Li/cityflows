@@ -1628,12 +1628,12 @@ export class Labels3D {
     return this.placedCallouts;
   }
 
-  /** TASK-594: whether the camera is held (`setInteracting`). */
+  /** TASK-711: whether the camera is held (`setInteracting`). */
   get held() {
     return this.interacting;
   }
 
-  /** TASK-594: whether the buildings or the road decks hide a point from the projector's eye. */
+  /** TASK-711: whether the buildings or the road decks hide a point from the projector's eye. */
   hides(p: Projector, x: number, y: number, h: number) {
     return (
       (this.buildingsShown && this.buildings.blocked(p.eye, x, y, h)) ||
@@ -1641,7 +1641,7 @@ export class Labels3D {
     );
   }
 
-  /** TASK-594: what the vehicle labels keep clear of, on screen for the camera in `view`: the
+  /** TASK-711: what the vehicle labels keep clear of, on screen for the camera in `view`: the
    * icons, the callouts and the names that rank above them (stations, places and the major
    * streets' names; minor streets and landforms may lie under a vehicle's label). Each was placed
    * for the camera it settled at and is moved with its anchor since. */

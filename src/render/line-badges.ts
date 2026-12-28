@@ -1,5 +1,5 @@
 /**
- * TASK-594: a transit line's badge, a rounded box with its name in the line's colour ([S8],
+ * TASK-711: a transit line's badge, a rounded box with its name in the line's colour ([S8],
  * [RB61], [T17], [U4]), as the operators' maps and departure boards show it.
  *
  * Its colour is the line's own where the data has one (a feed's `route_color`, or a plan line's

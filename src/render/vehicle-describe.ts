@@ -7,7 +7,7 @@ import { bareRegistration, flightIdentity } from '../demand/flight-identity';
 import { lineBadge, type LineBadge } from './line-badges';
 
 /**
- * TASK-594: what the map knows of a moving vehicle, in a few words, for the vehicle labels
+ * TASK-711: what the map knows of a moving vehicle, in a few words, for the vehicle labels
  * (`vehicle-labels.ts`) and anything else that names a vehicle.
  *
  * A train is named by its line's badge (`line-badges.ts`: [S8], [T17], in the line's colour) and
@@ -282,7 +282,7 @@ export function airportWords(airside: AirsideGraph | undefined): AirportWords {
 const identities = new Map<string, ReturnType<typeof flightIdentity>>();
 
 /** An aircraft, by its flight's callsign and registration, and what it does and from or to
- * where. A registration of bare letters (a replay made before TASK-594) is given its airline's
+ * where. A registration of bare letters (a replay made before TASK-711) is given its airline's
  * series. */
 export function describeAircraft(
   pose: {

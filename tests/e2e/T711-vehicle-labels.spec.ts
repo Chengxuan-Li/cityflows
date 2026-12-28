@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { button, pageErrors, panelTab, toggleLayers } from './helpers';
 
-// TASK-594: labels on the moving trains, trams and aircraft, a switch a kind in Show, Vehicle
+// TASK-711: labels on the moving trains, trams and aircraft, a switch a kind in Show, Vehicle
 // labels: off by default, shown in 2D and 3D, never over each other, following their vehicles.
 
 const hauptbahnhof = { x: -345, y: -289 };
@@ -78,7 +78,7 @@ async function vehicleSwitch(page: Page, label: string, on: boolean) {
     .setChecked(on);
 }
 
-test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of each other', async ({
+test('T711 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of each other', async ({
   page,
 }, info) => {
   test.setTimeout(300_000);
@@ -173,7 +173,7 @@ test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of ea
   expect(errors).toEqual([]);
 });
 
-test('T594 synthetic airport: aircraft labels name the registration and the phase', async ({
+test('T711 synthetic airport: aircraft labels name the registration and the phase', async ({
   page,
 }) => {
   test.setTimeout(180_000);

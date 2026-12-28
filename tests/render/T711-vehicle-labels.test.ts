@@ -21,7 +21,7 @@ import { compileRail } from '../../src/network/rail';
 import { railTimetable } from '../../src/network/trams';
 import { trainPoseAt } from '../../src/network/trains';
 
-// TASK-594: vehicle labels laid out every frame: clear of what was placed before them and of each
+// TASK-711: vehicle labels laid out every frame: clear of what was placed before them and of each
 // other, stable from frame to frame (a slot kept while free, a delay to show, a hold after hiding),
 // capped by the view's area and by distance.
 
@@ -57,7 +57,7 @@ function run(
   return placed;
 }
 
-describe('T594 vehicle label layout', () => {
+describe('T711 vehicle label layout', () => {
   test('a label shows once its vehicle has had a free slot for showMs, then follows it', () => {
     const layout = new VehicleLabelLayout();
     const frames = run(layout, 40, (i) => [train('a', 400 + 3 * i, 500)]);
@@ -198,7 +198,7 @@ describe('T594 vehicle label layout', () => {
   });
 });
 
-test('T594 a train is its line badge and destination, with no arrow', () => {
+test('T711 a train is its line badge and destination, with no arrow', () => {
   const s8 = describedTrain('sbahn', 'S8', 'Wiesbaden Hbf', { region: 'rhein-main' });
   expect(plainLabel(s8)).toBe('[S8] Wiesbaden Hbf');
   expect(s8.badge).toMatchObject({ text: 'S8', background: '#7fc31c' });
@@ -213,7 +213,7 @@ test('T594 a train is its line badge and destination, with no arrow', () => {
     expect(plainLabel(words)).not.toContain('→');
 });
 
-test('T594 line badges: the names, published colours, and readable text', () => {
+test('T711 line badges: the names, published colours, and readable text', () => {
   // The plan's generated names, a feed's tram number, and the operators' own names.
   expect(badgeText('tram', 'Tram 7')).toBe('T7');
   expect(badgeText('sbahn', 'Train 2')).toBe('S2');
@@ -281,7 +281,7 @@ test('T594 line badges: the names, published colours, and readable text', () => 
   }
 });
 
-test('T594 aircraft: a callsign, a registration of its airline, what it does, from or to where', () => {
+test('T711 aircraft: a callsign, a registration of its airline, what it does, from or to where', () => {
   // Frankfurt: mostly Lufthansa, whose registrations are German; the same on every call.
   const fra = Array.from({ length: 400 }, (_, i) =>
     flightIdentity({ icao: 'EDDF', id: i + 1, typeId: i % 3 ? 'A20N' : 'A359', letters: 'ZZKT' }),
@@ -355,7 +355,7 @@ test('T594 aircraft: a callsign, a registration of its airline, what it does, fr
   expect(aircraftStatus({ state: 'pushback', movement: 'departure' })).toBe('Pushback');
 });
 
-test('T594 a tram to buffers goes to its last stop out, then back to its first', () => {
+test('T711 a tram to buffers goes to its last stop out, then back to its first', () => {
   const { city } = buildCity('Trams', 1);
   city.rail = { nodes: {}, tracks: {}, platforms: {}, tramStops: {} };
   for (let i = 0; i < 4; i++) {

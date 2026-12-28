@@ -8,7 +8,7 @@ import {
 } from './vehicle-describe';
 
 /**
- * TASK-594: labels on moving vehicles (trains, S-Bahn, metro, trams and aircraft), laid out on
+ * TASK-711: labels on moving vehicles (trains, S-Bahn, metro, trams and aircraft), laid out on
  * screen every frame. A label is a chip held above its vehicle on a short leader: a train's line
  * badge and destination on one line, an aircraft's callsign and registration over what it does
  * on two (`VehicleLabelContent`). It is laid out in the

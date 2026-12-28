@@ -80,7 +80,7 @@ const groups: { key: string; title: string; layers: Layer[] }[] = [
     title: 'Labels',
     layers: ['roadNames', 'placeNames', 'stopNames', 'stationNames', 'callouts', 'boundary'],
   },
-  // TASK-594: labels on the moving trains and aircraft, a switch a kind, off by default.
+  // TASK-711: labels on the moving trains and aircraft, a switch a kind, off by default.
   {
     key: 'vehicleLabels',
     title: 'Vehicle labels',

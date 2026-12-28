@@ -91,7 +91,7 @@ export class Trains3D {
   private levelOf: Uint8Array[] = [];
   private levelAt = new Uint16Array(0);
   private picked: TrainPose[] = [];
-  /** TASK-594: each drawn train's middle car, at its roof: where its label hangs. */
+  /** TASK-711: each drawn train's middle car, at its roof: where its label hangs. */
   readonly anchors: { pose: TrainPose; x: number; y: number; h: number }[] = [];
   /** Per train, its cars' levels; dropped when the train is gone. */
   private readonly levels = new Map<string, { generation: number; levels: Uint8Array }>();

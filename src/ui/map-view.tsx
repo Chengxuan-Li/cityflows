@@ -498,7 +498,7 @@ export function MapView() {
     // Plan v2 step 5: the 3D view's callouts; a click flies the camera to the place.
     const callouts = new CalloutLayer(calloutsRef.current!, (centre) => three?.flyTo(centre));
     const parkingChips = new ParkingChips(parkingRef.current!);
-    // TASK-594: the moving vehicles' labels, laid out on each frame drawn, in 2D and 3D.
+    // TASK-711: the moving vehicles' labels, laid out on each frame drawn, in 2D and 3D.
     const vehicleLabels = new VehicleLabelChips(vehicleLabelsRef.current!);
     const vehicleLayout = new VehicleLabelLayout();
     let vehicleLabelsIn: '2d' | '3d' | null = null;
@@ -1344,7 +1344,7 @@ export function MapView() {
             three!.spotToScreen(spot),
           );
         else parkingChips.clear();
-        // TASK-594: the vehicle labels on the frame just drawn, clear of the names placed for it.
+        // TASK-711: the vehicle labels on the frame just drawn, clear of the names placed for it.
         const labelKinds = shownVehicleLabels(getState().layers);
         const labelView = shown3D ? '3d' : !active3D ? '2d' : null;
         if (labelView !== vehicleLabelsIn || !labelKinds.size) vehicleLayout.clear();

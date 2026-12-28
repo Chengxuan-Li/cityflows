@@ -230,7 +230,7 @@ export const cityParts = [
   'labels',
 ];
 
-/** TASK-594: how often a labelled vehicle is tested for something hiding it from the camera. */
+/** TASK-711: how often a labelled vehicle is tested for something hiding it from the camera. */
 const hiddenCheckMs = 200;
 /** An aircraft's label hangs from this far over its drawn origin, about its fuselage's top. */
 const aircraftLabelLiftM = 6;
@@ -308,7 +308,7 @@ export class Scene3D {
   private power: PowerMeshes | undefined;
   private overheadVisible = true;
   private trains: Trains3D | undefined;
-  /** TASK-594: whether something hides each labelled vehicle, and when that was tested. */
+  /** TASK-711: whether something hides each labelled vehicle, and when that was tested. */
   private readonly vehicleSight = new Map<string, { atMs: number; hidden: boolean }>();
   /** 3D track near the camera, over the rail paint (`track-detail.ts`). */
   private trackDetail: TrackDetail3D | undefined;
@@ -2666,7 +2666,7 @@ export class Scene3D {
       y: ((1 - p.y) * this.canvas.clientHeight) / 2,
     };
   }
-  /** TASK-594: the trains and aircraft drawn for the camera just drawn whose kind is in `kinds`,
+  /** TASK-711: the trains and aircraft drawn for the camera just drawn whose kind is in `kinds`,
    * on screen, each with its words and metres per pixel at it; none hidden by a building or deck
    * (tested at most every `hiddenCheckMs` a vehicle). */
   vehicleLabelAnchors(kinds: ReadonlySet<VehicleLabelKind>, nowMs: number): VehicleAnchor[] {
@@ -2712,7 +2712,7 @@ export class Scene3D {
         if (nowMs - seen.atMs > 10 * hiddenCheckMs) this.vehicleSight.delete(key);
     return result;
   }
-  /** TASK-594: what the vehicle labels keep clear of, for the camera just drawn. */
+  /** TASK-711: what the vehicle labels keep clear of, for the camera just drawn. */
   vehicleLabelObstacles() {
     return this.labels.obstacles({
       camera: this.camera,
@@ -2720,7 +2720,7 @@ export class Scene3D {
       height: this.canvas.clientHeight,
     });
   }
-  /** TASK-594: whether the user holds the camera (a drag or turn in progress). */
+  /** TASK-711: whether the user holds the camera (a drag or turn in progress). */
   get cameraHeld() {
     return this.labels.held;
   }

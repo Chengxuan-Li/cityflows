@@ -1,7 +1,7 @@
 import type { PlacedVehicleLabel } from '../render/vehicle-labels';
 
 /**
- * TASK-594: the vehicle labels as interface chips over the map, as the callouts are
+ * TASK-711: the vehicle labels as interface chips over the map, as the callouts are
  * (`callouts.ts`): a train's line badge (in the line's colour) and destination, or an aircraft's
  * callsign and registration over what it does, held over the vehicle on a leader.
  * The layout places them every frame (`VehicleLabelLayout`); here each placed label keeps its
