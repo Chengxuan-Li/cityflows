@@ -297,8 +297,7 @@ describe('clumps', () => {
   it('stand for a wood, about one to a lattice cell, where its trees stand', () => {
     const { group: made, counts } = far();
     const clumps = drawn(made, 'clumps-');
-    // Each is three humps.
-    expect(clumps).toHaveLength(3 * counts.clump);
+    expect(clumps).toHaveLength(counts.clump);
     const cells = (side / CLUMP_M) ** 2;
     expect(counts.clump).toBeGreaterThan(cells * 0.8);
     expect(counts.clump).toBeLessThan(cells * 1.4);
@@ -324,7 +323,7 @@ describe('clumps', () => {
     expect(area / side ** 2).toBeLessThan(1.8);
   });
 
-  it('stand upright on a hillside, each hump on the ground under it', () => {
+  it('stand upright on a hillside, each on the ground under it', () => {
     // Steep, as the terraced hills at Burkheim are.
     const hill = (p: Vec2) => 200 + p.x * 0.3 - p.y * 0.5;
     const { group: made } = standInTrees(
@@ -352,6 +351,25 @@ describe('clumps', () => {
         expect(y + foot * m[5]!).toBeLessThan(hill(rim) + 0.5);
       }
     }
+  });
+
+  it('are no lumps: each stands for a few trees, as wide as those together and in their mean colour', () => {
+    const { group: made, counts, gathered } = far();
+    expect(gathered / counts.clump).toBeLessThan(6);
+    // Crowns of 3 m radius.
+    for (const { matrix: m } of drawn(made, 'clumps-'))
+      expect(Math.hypot(m[0]!, m[2]!)).toBeLessThan(3 * 6);
+    const sum = (list: Drawn[], of: (one: Drawn) => number) =>
+      list.reduce((all, one) => all + of(one), 0);
+    const area = ({ matrix: m }: Drawn) => Math.hypot(m[0]!, m[2]!) ** 2;
+    const clumps = drawn(made, 'clumps-'),
+      singles = drawn(made, 'low-');
+    for (const k of [0, 1, 2]) {
+      const mean = (list: Drawn[]) =>
+        sum(list, (one) => area(one) * one.colour[k]!) / sum(list, area);
+      expect(mean(clumps) / mean(drawn(group))).toBeCloseTo(1, 1);
+    }
+    expect(clumps.length + singles.length).toBeGreaterThan(trees.length / 6);
   });
 
   it('are the same from wherever they are seen', () => {
@@ -484,7 +502,7 @@ describe('the lattice', () => {
         .flatMap(({ clumps }) => clumps)
         .filter(({ across }) => Math.abs(across - at) < 2 * CLUMP_M);
       return {
-        count: found.length / 3,
+        count: found.length,
         cover: found.reduce((sum, { area }) => sum + area, 0) / (4 * CLUMP_M * 1200),
       };
     };
@@ -517,20 +535,20 @@ describe('the lattice', () => {
   it('would have two clumps for each cell on the edge if units did not know their ground', () => {
     const { twice, edge, inside } = overEdge(...([pairs[0][1], pairs[0][2]] as const), false);
     expect(twice).toBeGreaterThan(30);
-    expect(edge.count / inside.count).toBeGreaterThan(1.15);
+    expect(edge.count / inside.count).toBeGreaterThan(1.05);
   });
 
-  it('has its points about 28 m apart at any latitude, jittered', () => {
+  it('has its points about 12 m apart at any latitude, jittered', () => {
     for (const y of [2000, 5688, 8192, 11000]) {
       const at = tileFrame({ z: 14, x: 8537, y });
       const found = new Set<string>();
-      const span = 560 / at.mPerUnit,
+      const span = 240 / at.mPerUnit,
         step = span / 200;
       for (let i = 0; i < 200; i++)
         for (let j = 0; j < 200; j++)
           found.add(latticePoint(at.cx + i * step, at.cy + j * step).key);
-      expect(Math.sqrt(560 ** 2 / found.size)).toBeGreaterThan(24);
-      expect(Math.sqrt(560 ** 2 / found.size)).toBeLessThan(30);
+      expect(Math.sqrt(240 ** 2 / found.size)).toBeGreaterThan(10.5);
+      expect(Math.sqrt(240 ** 2 / found.size)).toBeLessThan(13);
     }
   });
 });
