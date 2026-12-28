@@ -45,7 +45,7 @@ change should go to main first ... then merge to this work)".
    note that says why where the run knows ("Car 12 arrived", "parked", "left the map"; a train
    "left the city", an aircraft "left the area").
 9. **Words in one place.** `src/ui/vehicle-words.ts` says what a vehicle is and where it goes, for
-   the follow panel and for TASK-594's vehicle labels to share.
+   the follow panel and for TASK-711's vehicle labels to share.
 
 ## Contract
 
