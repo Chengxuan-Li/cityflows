@@ -4,7 +4,7 @@ import { CloseButton, Switch } from './controls';
 import { followedOf, useAppStore } from './store';
 import { speedWords, vehicleWords } from './vehicle-words';
 
-/** TASK-593: the inspector's switch that has the camera follow the selected vehicle. */
+/** TASK-710: the inspector's switch that has the camera follow the selected vehicle. */
 export function FollowSwitch({ target }: { target: FollowTarget }) {
   const following = useAppStore((s) => followedOf(s) !== null);
   return (
@@ -23,7 +23,7 @@ export function FollowSwitch({ target }: { target: FollowTarget }) {
 /** How long the note of a follow that ended by itself stays. */
 const noteMs = 6000;
 
-/** TASK-593: over the map's top while the camera follows a vehicle: what it is, where it goes,
+/** TASK-710: over the map's top while the camera follows a vehicle: what it is, where it goes,
  * its speed, the chase view (3D) and Stop; after the vehicle left the run, why, for a moment. */
 export function FollowPanel() {
   const followed = useAppStore(followedOf);

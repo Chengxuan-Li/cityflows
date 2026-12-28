@@ -1,4 +1,4 @@
-# TASK-593: Follow a vehicle with the camera
+# TASK-710: Follow a vehicle with the camera
 
 Round 5 (lead, 2026-12-27). Decision note: `docs/decisions/2026-12-27-follow-vehicle.md`.
 
@@ -50,7 +50,7 @@ work)".
 
 ## Tests
 
-`tests/render/T593-follow.test.ts`:
+`tests/render/T710-follow.test.ts`:
 
 - The glide converges at the same rate at 30, 60 and 240 fps and never overshoots; the chase turn
   takes the short way round and is frame-rate independent.
@@ -60,7 +60,7 @@ work)".
 - `followTargetOf` and `sameFollow`: what can be followed, and a selection copied after an edit
   is the same vehicle.
 
-`tests/e2e/T593-follow-vehicle.spec.ts` (light set): on the 5 × 5 grid, a car picked in 2D is
+`tests/e2e/T710-follow-vehicle.spec.ts` (light set): on the 5 × 5 grid, a car picked in 2D is
 followed (the map keeps it centred while it drives at ×5), the panel names it, a drag stops the
 follow; followed again in 3D, it stays centred, Escape stops it and keeps the selection; then
 followed to the end of its trip, which ends the follow with a note.

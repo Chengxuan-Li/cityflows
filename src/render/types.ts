@@ -227,7 +227,7 @@ export const defaultLayers: LayerVisibility = {
 };
 
 export interface Scene {
-  /** TASK-593: where a vehicle is drawn in this frame (after `animateVehicles`); null while it
+  /** TASK-710: where a vehicle is drawn in this frame (after `animateVehicles`); null while it
    * is not drawn. */
   followPose(target: FollowTarget): FollowPose | null;
   readonly ready: Promise<void>;

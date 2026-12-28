@@ -225,7 +225,7 @@ interface AppState {
   beginView3D: () => void;
   run: Run | null;
   selection: MapPick | null;
-  /** TASK-593 (TASK-301): the vehicle the camera follows while it stays selected (`followedOf`).
+  /** TASK-710 (TASK-301): the vehicle the camera follows while it stays selected (`followedOf`).
    * Selecting another vehicle moves the follow to it; selecting anything else ends it. */
   follow: FollowTarget | null;
   /** The chase view (3D): the camera turns behind the followed vehicle's heading. */
@@ -286,7 +286,7 @@ function initialView(): AppState['viewMode'] {
   return matchMedia('(pointer: coarse), (max-width: 600px)').matches ? '2d' : '3d';
 }
 
-/** TASK-593: the vehicle the camera follows: the follow while its vehicle is selected. */
+/** TASK-710: the vehicle the camera follows: the follow while its vehicle is selected. */
 export const followedOf = (state: Pick<AppState, 'follow' | 'selection'>) =>
   state.follow && sameFollow(state.follow, state.selection) ? state.follow : null;
 
@@ -1005,7 +1005,7 @@ export const useAppStore = create<AppState>((set, get) => {
     error: null,
     select: (selection) =>
       set((state) => ({
-        // TASK-593: a follow moves on to another vehicle selected, and ends with anything else.
+        // TASK-710: a follow moves on to another vehicle selected, and ends with anything else.
         follow: followedOf(state) && followTargetOf(selection),
         followNote: null,
         followSpeed: null,
@@ -1281,7 +1281,7 @@ declare global {
       drawnSnapshot?: () => VehicleSnapshot | null;
       parkedCars?: () => ParkedCarsSnapshot | null;
       vehicleToScreen?: (id: number) => Vec2 | null;
-      /** TASK-593: where the last frame drew the followed vehicle, in CSS pixels; null: none. */
+      /** TASK-710: where the last frame drew the followed vehicle, in CSS pixels; null: none. */
       followedToScreen?: () => Vec2 | null;
       /** TASK-301: where an aircraft is drawn in 3D, in CSS pixels. */
       aircraftToScreen?: (id: number) => Vec2 | null;

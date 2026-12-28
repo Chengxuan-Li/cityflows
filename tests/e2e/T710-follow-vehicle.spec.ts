@@ -9,7 +9,7 @@ import {
   setSpeed,
 } from './helpers';
 
-// TASK-593: a car picked on the map is followed by the camera in 2D and 3D: the map keeps it in
+// TASK-710: a car picked on the map is followed by the camera in 2D and 3D: the map keeps it in
 // the middle of the part the panels leave visible, the panel over the map names it, a drag or
 // Escape stops the follow (the car stays selected), and the end of its trip ends the follow with
 // a note.
@@ -44,7 +44,7 @@ async function centring(page: Page, id: number) {
   }, id);
 }
 
-test('T593 a car is followed in 2D and 3D, and a drag, Escape or its arrival stops it', async ({
+test('T710 a car is followed in 2D and 3D, and a drag, Escape or its arrival stops it', async ({
   page,
 }, testInfo) => {
   test.setTimeout(240_000);

@@ -231,7 +231,7 @@ const all: AppCommand[] = [
     id: 'clearSelection',
     group: 'Edit',
     name: 'Clear selection',
-    // TASK-593: Escape first stops following, keeping the vehicle selected.
+    // TASK-710: Escape first stops following, keeping the vehicle selected.
     label: (s) => (followedOf(s) ? 'Stop following' : 'Clear selection'),
     enabled: (s) => s.selection !== null,
     run: () => (followedOf(store()) ? store().stopFollow() : store().select(null)),

@@ -402,7 +402,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
   let city: CompiledCity | undefined;
   let trainPoses: TrainPose[] = [];
   let trainTimeS = 0;
-  /** TASK-593: the moment `trainPoses` are of (a snapshot's or `trainTimeS`), and the shown one. */
+  /** TASK-710: the moment `trainPoses` are of (a snapshot's or `trainTimeS`), and the shown one. */
   let trainPosesS = 0;
   let shownS = 0;
   let statefulTrains = false;
