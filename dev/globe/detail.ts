@@ -973,14 +973,17 @@ function* blockParts(
     const kept = placed.trees.filter((t) =>
       clear(t.pos, t.crownM / 2, t.source === 'osm' || t.source === 'row'),
     );
+    // The banks get what the block itself leaves of the app's most trees, and are planted in it alone:
+    // those of its margin would take it all in steep country.
+    const planted = placed.trees.filter((t) => t.source !== 'osm' && inBlock(t.pos)).length;
     const banks =
       attempt('trees: placement', () =>
         slopeTrees(
           terrain,
           features,
-          clear,
+          (p, radius) => inBlock(p) && clear(p, radius),
           kept,
-          Math.max(0, treeCap - (placed.trees.length - placed.counts.osm)),
+          Math.max(0, treeCap - planted),
         ),
       ) ?? [];
     // Only the block's own: what stands past its edge is the next one's to plant.

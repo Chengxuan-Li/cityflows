@@ -95,7 +95,7 @@ const FOLLOWED_M = 20;
  * the quarters at Shinjuku's east edge had one of 4.5 m, and the whole tiles none. */
 const STRUCTURE_M = 800;
 /** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
-const MOST_M = 3500;
+export const MOST_M = 3500;
 /** An area wider than this both ways, metres, is land: no street is built by it. */
 const LAND_M = 60;
 

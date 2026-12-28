@@ -1,21 +1,29 @@
 // Prototype (not for main): where a tile's edge cuts a wood, the wood goes on. The app plants an area
 // up to its outline as to a wood's real margin: no crown reaches over it, and a row of shrubs stands
 // behind it. Along the edge of a tile that shows as a thin dark line through the wood.
+//
+// A tile is imported with a margin of its neighbours' ground (seams.ts). Of large areas it has only what
+// lies in the tile, cut at the edge: those are drawn on past it here. Small ones and strips come whole
+// and reach past the edge by themselves; they are left as they are. What is planted in the margin is
+// the neighbour's, and is not to cost the tile a tree.
 import type { Vec2 } from '../../src/geo/vec2';
 import type { CompiledCity } from '../../src/network';
 import type { CStrip } from '../../src/network/types';
 import { landCoverOf } from '../../src/render/land-cover';
+import { clip } from '../../src/importers/osm/buildings';
 import type { CityGeometry } from '../../src/render/types';
 import { placeTreesParts } from '../../src/render/vegetation';
 import type { ContextFeature } from '../../src/schema';
+import { MOST_M } from './seams';
 
 /** So far past the edge the outline goes, metres: more than the widest crown and the shrubs' row. */
 const PAST_M = 8;
 /** An outline's point is on the edge within this, metres: the importer lays the tile out by its own
  * projection. */
 const ON_EDGE_M = 0.5;
-/** The bands in which nothing is planted go so far past the edge, metres. */
-const BAND_M = 50;
+/** The bands in which nothing is planted go to here, metres from the tile's middle: past all that a tile
+ * reads. */
+const BAND_TO_M = 2 * MOST_M;
 
 const plus = (p: Vec2, q: Vec2): Vec2 => ({ x: p.x + q.x, y: p.y + q.y });
 const rectangle = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [
@@ -33,7 +41,7 @@ const areaOf = (ring: readonly Vec2[]) =>
 function ringPastEdge(ring: Vec2[], toTile: (p: Vec2) => Vec2, half: number): Vec2[] {
   const points = ring.slice(0, -1);
   const past = (value: number) =>
-    Math.abs(value) > half - ON_EDGE_M ? Math.sign(value) * PAST_M : 0;
+    Math.abs(Math.abs(value) - half) < ON_EDGE_M ? Math.sign(value) * PAST_M : 0;
   const on = points.map((p) => {
     const { x, y } = toTile(p);
     return { x: past(x), y: past(y) };
@@ -57,6 +65,17 @@ function ringPastEdge(ring: Vec2[], toTile: (p: Vec2) => Vec2, half: number): Ve
   return [...kept, kept[0]!];
 }
 
+/** How much of an area lies past the edge, square metres. */
+function areaPastEdge(rings: readonly Vec2[][], toTile: (p: Vec2) => Vec2, half: number) {
+  const tile = { min: { x: -half, y: -half }, max: { x: half, y: half } };
+  const [outer, ...holes] = rings.map((ring) => {
+    const own = ring.map(toTile),
+      inside = clip(own.slice(0, -1), tile);
+    return areaOf(own) - (inside.length ? areaOf([...inside, inside[0]!]) : 0);
+  });
+  return Math.max(0, outer! - holes.reduce((sum, hole) => sum + hole, 0));
+}
+
 /** The features with each planted area that ends at the tile's edge drawn on past it, for the app to
  * plant without a margin there. Rows are left as they are: they go by the outline, as those that are
  * drawn on the ground do. `half`: of the tile's side, in the frame that `toTile` leads to, whose
@@ -74,16 +93,16 @@ export function plantedPastEdge(
     if ((!type?.cover && !type?.edge) || type.cover?.kind === 'rows') return feature;
     const outline = feature.rings[0]!;
     const ring = ringPastEdge(outline, toTile, half);
-    if (ring === outline) return feature;
     const rings = [ring, ...feature.rings.slice(1)];
-    if (closed) {
-      // An area gets its trees by its size, and all of them come to stand inside the tile: a hole as
-      // large as what was added, far from all of it, keeps their number.
-      const side = Math.sqrt(Math.max(0, areaOf(ring) - areaOf(outline)));
-      const far = Math.max(...ring.map(({ x }) => x)) + BAND_M;
+    // An area gets its trees by its size, and all of them come to stand inside the tile: a hole as large
+    // as what lies past the edge, far from all of it, keeps their number.
+    const lost = closed ? areaPastEdge(rings, toTile, half) : 0;
+    if (lost > 0) {
+      const side = Math.sqrt(lost);
+      const far = Math.max(...ring.map(({ x }) => x)) + side;
       const { y } = ring[0]!;
       rings.push(rectangle(far, y, far + side, y + side));
-    }
+    } else if (ring === outline) return feature;
     const grown = { ...feature, rings };
     // What grows on a field goes by its outline.
     return landCoverOf(grown)?.type === type ? grown : feature;
@@ -94,7 +113,7 @@ export function plantedPastEdge(
  * alone. They are kerbside parking to it: no tree of its own stands there, but a crown may hang over
  * it and a mapped tree may stand in it. */
 function closedPastEdge(city: CompiledCity, toOwn: (p: Vec2) => Vec2, half: number): CompiledCity {
-  const to = half + BAND_M;
+  const to = BAND_TO_M;
   const band = (...box: [number, number, number, number]) =>
     // Of a strip the placement reads the outline and nothing else.
     ({ polygon: rectangle(...box).map(toOwn) }) as CStrip;

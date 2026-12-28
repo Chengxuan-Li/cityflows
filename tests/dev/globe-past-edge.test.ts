@@ -101,6 +101,80 @@ describe('a wood cut by the edge of its tile', () => {
   }, 60_000);
 });
 
+describe('what a tile knows of its neighbours’ ground', () => {
+  /** The tile's trees that are not mapped: those the app counts. */
+  const counted = (trees: ReturnType<typeof plant>) =>
+    trees.filter(({ source }) => source !== 'osm').length;
+  const row = (ref: string, line: Vec2[]): ContextFeature => ({
+    ...{ kind: 'line', class: 'tree_row', ref },
+    line,
+    spacingM: 3,
+  });
+
+  it('takes no tree from it where the app stops at its most trees', () => {
+    // The app plants from the middle out: the wood in the corner is the last, after those past the edge.
+    const corner = area({ ref: 'way/3' }, 900, half, -half, -900);
+    const woods = [area({}, -half, half, 0, half), area({ ref: 'way/2' }, -900, 900, -190, -10)];
+    // Avenues that lie past the edge or lead over it, and small woods there.
+    const past = 1120;
+    const beside: ContextFeature[] = [
+      ...[1, 2, 3].map((i) =>
+        row(`way/${10 + i}`, [
+          { x: half + 25 * i, y: -past },
+          { x: half + 25 * i, y: past },
+        ]),
+      ),
+      row('way/20', [
+        { x: 700, y: -5 },
+        { x: past, y: -5 },
+      ]),
+      ...[-900, -200, 400].map((y, i) =>
+        area({ ref: `way/${30 + i}` }, half + 55, past, y, y + 600),
+      ),
+    ];
+    const alone = plant([...woods, corner]),
+      trees = plant([...woods, corner, ...beside]);
+    expect(counted(alone)).toBeGreaterThan(treeCap * 0.95);
+    // The avenue over the edge has 101 trees in the tile, some in the place of others.
+    expect(Math.abs(counted(trees) - counted(alone))).toBeLessThan(150);
+    const last = (of: typeof trees) => of.filter(({ pos }) => pos.x > 900 && pos.y < -900).length;
+    expect(last(alone)).toBeGreaterThan(200);
+    expect(last(trees)).toBe(last(alone));
+    // Those of the avenue over the edge stand where the other tile has them, up to the edge.
+    const avenue = trees.filter(({ source, pos }) => source === 'row' && pos.y === -5);
+    expect(avenue).toHaveLength(101);
+    for (const { pos } of avenue) expect((pos.x - 700) % 3).toBeCloseTo(0, 6);
+  }, 60_000);
+
+  it('plants a small wood that goes on past the edge as it is', () => {
+    const wood = area({}, half - 50, half + 30);
+    expect(grown([wood])[0]).toBe(wood);
+    const trees = plant([wood]);
+    const strip = (from: number, to: number) =>
+      trees.filter(({ pos }) => half - pos.x >= from && half - pos.x < to).length / (to - from);
+    expect(Math.abs(strip(0, 5) / strip(5, 40) - 1)).toBeLessThan(0.3);
+  });
+
+  it('gives its part in the tile the trees of that part, where nothing can stand past the edge', () => {
+    const net = ({ rings }: Area) =>
+      rings
+        .map((ring) =>
+          Math.abs(
+            ring.slice(1).reduce((s, q, i) => s + ring[i]!.x * q.y - ring[i]!.y * q.x, 0) / 2,
+          ),
+        )
+        .reduce((outer, hole) => outer - hole);
+    // A tenth of it is a clearing past the edge.
+    const wood = area({}, half - 50, half + 30, 0, 100);
+    const clearing = area({}, half + 5, half + 25, 20, 60).rings[0]!;
+    const list = [wood, { ...wood, rings: [...wood.rings, clearing] }, area({}, 700, half, 0, 100)];
+    const [plain, cleared, cut] = plantedPastEdge(list, (p) => p, half, true) as Area[];
+    expect(net(plain!)).toBeCloseTo(50 * 100, 3);
+    expect(net(cleared!)).toBeCloseTo(50 * 100, 3);
+    expect(net(cut!)).toBeCloseTo(300 * 100, 3);
+  });
+});
+
 describe('what grows past the edge', () => {
   it('is the side on it alone, corners included', () => {
     const [{ rings }] = grown([area({}, 700, half, 200, half)]) as [Area];

@@ -8,6 +8,7 @@ import {
   lonLatToUnit,
   parentsOf,
   tileFrame,
+  tileOfUnit,
   unitToLonLat,
   type RawFeature,
   type TileId,
@@ -33,6 +34,7 @@ import { importOsmData } from '../../src/importers/osm/index';
 import { compile } from '../../src/network/compile';
 import { gradeProfiles, profileHeightAt, roadStation } from '../../src/network/heights';
 import { drawnRings } from '../../src/render/layers/nodes';
+import { treeCap } from '../../src/render/vegetation';
 
 const here = { z: 14, x: 8549, y: 5695 };
 /** The tile and those east, south and south-east of it, which meet in one point. */
@@ -929,4 +931,21 @@ describe('a mast on the roof of a building of the tile beside it', () => {
     // Its colours are of no matter there.
     expect(top(flat(10), { wallColour: '#112233' })).toBe(low);
   });
+});
+
+describe('the trees on steep ground', () => {
+  it('are as many as the app plants at most, all of them on the tile’s own ground', () => {
+    // As large a tile as there is, all of it a bank of 34 degrees: the app stops at its most trees.
+    const tile = tileOfUnit(...lonLatToUnit(-71.97, -13.52));
+    const frame = tileFrame(tile);
+    const middle: Unit = [(tile.x + 0.5) * EXTENT, (tile.y + 0.5) * EXTENT];
+    const bank: HeightAt = (ux) =>
+      3000 + (2 / 3) * Math.abs(((((ux * frame.mPerUnit) % 400) + 400) % 400) - 200);
+    const { stats } = buildDetail(frame, factsFor(streetsRound(middle), tile), [], bank, {
+      ...options,
+      layers: ['trees'],
+    });
+    expect(stats.errors).toEqual([]);
+    expect(stats.counts.trees).toBe(treeCap);
+  }, 60_000);
 });
