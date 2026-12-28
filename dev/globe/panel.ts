@@ -275,12 +275,16 @@ export const detailSection = (app: PanelApp): Section => ({
           `<option value="${count}" ${settings.detail === count ? 'selected' : ''}>${count ? `the ${count} nearest tile${count > 1 ? 's' : ''}` : 'no tile'}</option>`,
       )
       .join('')}</select></label></p>`;
-    if (!settings.detail) return `<h2>Near detail</h2>${choice}`;
+    // Before all else: it must be seen without scrolling.
+    const lines = [endedLine(app.state.endedAt), settings.detail ? nearLine(report) : '']
+      .filter(Boolean)
+      .map((line) => `<p><b>${esc(line)}</b></p>`);
+    const head = `<h2>Near detail</h2>${lines.join('')}${choice}`;
+    if (!settings.detail) return head;
     const done = report.tiles.flatMap((tile) =>
       tile.detailState === 'done' && tile.detailStats ? [tile] : [],
     );
     const failed = report.near.filter(({ state }) => state === 'failed');
-    const lines = [nearLine(report), endedLine(app.state.endedAt)].filter(Boolean);
     const ms: Record<string, number> = {},
       bytes: Record<string, number> = {},
       triangles: Record<string, number> = {};
@@ -297,7 +301,7 @@ export const detailSection = (app: PanelApp): Section => ({
     const n = Math.max(1, done.length);
     const total = done.reduce((sum, tile) => sum + tile.detailStats!.totalMs, 0);
     const slowest = Math.max(0, ...done.map((tile) => tile.detailDoneMs ?? 0));
-    return `<h2>Near detail</h2>${choice}
+    return `${head}
     <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}${report.detailWanted < settings.detail ? `; ${settings.detail} were asked for, and no more are near enough or fit the memory set aside` : ''}. Times are a tile's average in a worker.</p>
     <table>
       <tr><td>Shared work (import, network, heights)</td><td>${fmt((ms.core ?? 0) / n)}</td><td></td></tr>
@@ -310,8 +314,7 @@ export const detailSection = (app: PanelApp): Section => ({
         .join('')}
       <tr><td>All of it, a tile</td><td>${fmt(total / n)}</td><td></td></tr>
       <tr><td>Slowest tile, asked to drawn</td><td>${fmt(slowest || undefined)}</td><td></td></tr>
-    </table>
-    ${lines.map((line) => `<p><b>${esc(line)}</b></p>`).join('')}`;
+    </table>`;
   },
   on(event) {
     if (event.type !== 'change') return;

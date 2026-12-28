@@ -2,6 +2,7 @@
 // built (dev/globe/near-mark.ts).
 import { describe, expect, it } from 'vitest';
 import { NearMark, endedLine } from '../../dev/globe/near-mark';
+import { detailSection, type PanelApp } from '../../dev/globe/panel';
 
 /** The storage of a tab, which outlives the page's process. */
 function tab() {
@@ -58,5 +59,21 @@ describe('the mark of a near detail that is being built', () => {
     expect(endedLine('14/14549/6451')).toBe(
       'The last visit ended while the near detail of 14/14549/6451 was being built. If the page went away by itself, it had probably run out of memory.',
     );
+  });
+
+  it('stands at the head of its section, also when near detail is off', () => {
+    const near = [{ tile: '14/14549/6451', state: 'failed', reason: 'no answer' }];
+    const report = { near, tiles: [], detailWanted: 1 } as unknown as Parameters<
+      ReturnType<typeof detailSection>['html']
+    >[0];
+    const section = (detail: number) =>
+      detailSection({
+        state: { mode: 'view', endedAt: '14/14549/6451' },
+        settings: { detail, layers: [] },
+      } as unknown as PanelApp).html(report);
+    for (const line of [endedLine('14/14549/6451'), 'No near detail on 14/14549/6451: no answer.'])
+      expect(section(1).indexOf(line)).toBeGreaterThan(0);
+    expect(section(1).indexOf('The last visit')).toBeLessThan(section(1).indexOf('<select'));
+    expect(section(0)).toContain('The last visit');
   });
 });
