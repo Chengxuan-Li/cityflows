@@ -16,6 +16,7 @@ import {
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
+import { lightGround } from '../../dev/globe/layout';
 import {
   EXTENT,
   lonLatToUnit,
@@ -310,7 +311,7 @@ class FakeWorker {
     if (job.type === 'detail')
       return void FakeWorker.details.push({ worker: this, job: job as unknown as DetailJob });
     if (job.type === 'coarse') {
-      const ground = groundMesh(tileFrame(job.tile), () => GROUND_M);
+      const ground = lightGround(groundMesh(tileFrame(job.tile), () => GROUND_M));
       const stats = { bytes: 1000, errorM: 5 };
       const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
       return queueMicrotask(() => this.send(data));
@@ -326,7 +327,9 @@ class FakeWorker {
       itemSize: 3,
       normalized: false,
     });
-    const { positions, normals, uvs, indices } = groundMesh(tileFrame(job.tile), () => GROUND_M);
+    const { positions, normals, uvs, indices } = lightGround(
+      groundMesh(tileFrame(job.tile), () => GROUND_M),
+    );
     const stats = { bytes: 1000, buildings: 1, cache: 'miss' };
     queueMicrotask(() => {
       this.send({

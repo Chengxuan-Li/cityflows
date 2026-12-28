@@ -1,13 +1,12 @@
 import { InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
-import { buildDetail, walksNear, type DetailOptions } from '../../dev/globe/detail';
+import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
   lonLatToUnit,
   tileFrame,
-  unitToLonLat,
   type RawFeature,
   type TileId,
   type Unit,
@@ -24,11 +23,9 @@ import {
 } from '../../dev/globe/seams';
 import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
-import { lonLatToLocal } from '../../src/geo/projection';
 import { importOsmData } from '../../src/importers/osm/index';
 import { compile } from '../../src/network/compile';
 import { gradeProfiles, profileHeightAt, roadStation } from '../../src/network/heights';
-import { walkGeometry } from '../../src/render/walk-geometry';
 import { drawnRings } from '../../src/render/layers/nodes';
 
 const here = { z: 14, x: 8549, y: 5695 };
@@ -465,26 +462,6 @@ describe('a grid of streets over four units', () => {
       expect(wrong.missing / asphalt, 'missing').toBeLessThan(2e-4);
     });
   }
-});
-
-describe('the walks near a unit', () => {
-  it('are drawn as with all the others there', () => {
-    const { city: made } = imported(streetsRound(CORNER), { tile: here });
-    const compiled = compile(made);
-    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
-    const city = compiled.compiled;
-    // The tile lies north-west of the corner: half of what it imports there is past its edges.
-    const { x, y } = lonLatToLocal(made.geo!, unitToLonLat(...CORNER));
-    const limits = { minX: -Infinity, minY: -Infinity, maxX: x, maxY: y };
-    const near = { ...city, walk: walksNear(city.walk, limits) };
-    const shapes = walkGeometry(city, made);
-    const fewer = walkGeometry(near, made);
-    expect(fewer.length).toBeLessThan(0.9 * shapes.length);
-    const inside = (list: typeof shapes) =>
-      list.filter(({ polygons }) => polygons.flat().some((p) => p.x <= x && p.y <= y));
-    expect(inside(fewer).length).toBeGreaterThan(20);
-    expect(inside(fewer)).toEqual(inside(shapes));
-  });
 });
 
 describe('a street that climbs over the line', () => {

@@ -244,7 +244,7 @@ function gridLine(at: number, origin: number, cellM: number, count: number, side
   return origin + Math.min(count - 1, Math.max(0, n)) * cellM;
 }
 
-/** What the block draws of a kerb or a path lies within this of its line, metres. */
+/** What is drawn of a kerb lies within this of its line, metres. */
 const NEAR_M = 10;
 const meets = (points: readonly Vec2[], { minX, minY, maxX, maxY }: Limits, by: number) => {
   const box = boxOf(points);
@@ -252,20 +252,6 @@ const meets = (points: readonly Vec2[], { minX, minY, maxX, maxY }: Limits, by: 
     box.maxX >= minX - by && box.minX <= maxX + by && box.maxY >= minY - by && box.minY <= maxY + by
   );
 };
-/** The walks a block can draw, and those they join. The rest stay in their places, by which others
- * find them, as walks of a kind that is not drawn (walk-geometry.ts). */
-export function walksNear({ nodes, links, ...rest }: CompiledCity['walk'], limits: Limits) {
-  const kept = new Set<number>();
-  for (const { line, from, to } of links)
-    if (meets(line, limits, NEAR_M))
-      for (const n of [from, to]) for (const i of nodes[n]!.links) kept.add(i);
-  return {
-    ...rest,
-    nodes,
-    links: links.map((link) => (kept.has(link.idx) ? link : { ...link, kind: 'access' as const })),
-  };
-}
-
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
@@ -602,7 +588,7 @@ function* blockParts(
     yield;
   }
   const geo = source.geo!;
-  const city = { ...paintedCity(compiledCity) };
+  const city = paintedCity(compiledCity);
   source = stage('buildings: unlabelled garages', () => withUnlabelledGarages(source));
   const rendered = withRoundaboutIslands(source);
   const features = rendered.context?.features ?? [];
@@ -662,8 +648,6 @@ function* blockParts(
       break;
     }
     early.context = { ...rendered.context, features: [] };
-    // Their heights hang together; to draw them all takes a second.
-    if (took.length === 1) city.walk = walksNear(city.walk, limits);
     yield;
   }
   const last = took.length - 1;
