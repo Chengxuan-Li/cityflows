@@ -55,23 +55,23 @@ import { createGlowOverlay, nightGlow } from './night-glow';
 import { punctualityBand } from '../sim/debug-snapshot';
 import type { TiledDemoCamera } from './demo';
 import { placePuppets, type CellDetail, type MapTile } from './detail';
-import { gunzip } from './format';
-import { decodeTile3d, MATERIAL_ATTRIBUTES, toBufferGeometry, type MeshKind } from './geometry3d';
+import { MATERIAL_ATTRIBUTES, type MeshKind } from './geometry3d';
 import type { DensityView, RoadHeightsView } from './layers/decks/view';
-import { decodeLayerTile, type LayerManifest } from './layers/format';
+import type { LayerManifest } from './layers/format';
+import type { LayerTile } from './layers/tile';
 import { createGround } from './layers/terrain/view';
 import type { LayerFrame, LayerView, LayerViewModule, StyleRole } from './layers/types';
 import { layerViews } from './layers/views';
 import { createLook, type Look, type LookStyle } from './look';
 import type { SnapshotMessage } from './protocol';
+import { toBufferGeometry } from './three-adapter';
+import { createTileDecoder, type TileDecoder } from './tile-decoder';
+import type { DecodeMs } from './tile-protocol';
+import { carMatrix, createCarLines, placeCars, shareOnLine } from './cars';
 import {
-  carMatrix,
   distanceToSquare,
   farCovered,
-  createCarLines,
-  placeCars,
   quantiles,
-  shareOnLine,
   tilesByPriority,
   type TileSquare,
 } from './stream3d';
@@ -293,9 +293,22 @@ export interface View3dStats {
     /** Near building meshes drawn with the quick program, waiting for the full one. */
     quick: number;
   };
-  /** The main thread's work a tile: gunzip (awaited, streamed) and the decode and meshes after
-   * it (one synchronous piece), ms. */
-  decode: { tiles: number; gunzipMs: number; buildMs: number; buildMaxMs: number };
+  /** A tile's decode (TASK-709: in the page's decode workers, tile-decoder.ts), ms a tile: the
+   * worker's gunzip and decode (`inline`: tiles decoded on the main thread, the pool's fallback),
+   * then the main thread's GPU objects from what it handed back (one synchronous piece, `buildMs`,
+   * its longest `buildMaxMs`); and the pool's state. */
+  decode: {
+    tiles: number;
+    gunzipMs: number;
+    decodeMs: number;
+    buildMs: number;
+    buildMaxMs: number;
+    inline: number;
+    /** The terrain's heights tiles (the ground's, not counted above): those decoded, ms a tile in
+     * the worker, and how many on the main thread. */
+    heights: { tiles: number; gunzipMs: number; decodeMs: number; inline: number };
+    pool: ReturnType<TileDecoder['stats']>;
+  };
   /** Phase D: each layer with a manifest, its tiles shown and kept, their gz MB, the GPU bytes of
    * those kept (geometry, and a view's textures), and the triangles its shown tiles draw. */
   layers: Record<
@@ -489,8 +502,16 @@ function dynamic<T extends Mesh | LineSegments>(object: T) {
 export function createView3d(
   canvas: HTMLCanvasElement,
   sourceReady: Promise<TileSource>,
-  options: { onOwnerInput: () => void },
+  options: {
+    onOwnerInput: () => void;
+    /** The page's tile decoder (tile-decoder.ts), shared by its views; one of its own without. */
+    decoder?: TileDecoder;
+  },
 ) {
+  // TASK-709: the tiles' files are gunzipped and decoded in the page's decode workers (the near,
+  // far and layer tiles here, the coarse levels in coarse-view.ts, the raster ground's full
+  // classes in its view); the GPU objects are made here from what they hand back.
+  const decoder = options.decoder ?? createTileDecoder();
   // With a stencil, as the scene's (the ground skips the lowered water by it).
   // The discrete GPU on a laptop with two, as the app's 3D view asks (render3d/scene.ts).
   const renderer = new WebGLRenderer({
@@ -844,7 +865,17 @@ export function createView3d(
   let farSquares: TileSquare[] = [];
   const boxOf = new Map<string, Box3>();
   let error: string | null = null;
-  const decode = { tiles: 0, gunzipMs: 0, buildMs: 0, buildMaxMs: 0 };
+  const decode = { tiles: 0, gunzipMs: 0, decodeMs: 0, buildMs: 0, buildMaxMs: 0, inline: 0 };
+  /** The terrain's heights tiles, decoded for the ground (layers/terrain/view.ts). */
+  const heightsDecode = { tiles: 0, gunzipMs: 0, decodeMs: 0, inline: 0 };
+  const decoded = (ms: DecodeMs, inline: boolean, buildMs: number) => {
+    decode.tiles++;
+    decode.gunzipMs += ms.gunzip;
+    decode.decodeMs += ms.decode;
+    if (inline) decode.inline++;
+    decode.buildMs += buildMs;
+    decode.buildMaxMs = Math.max(decode.buildMaxMs, buildMs);
+  };
   /** Each tile's way into the scene, ms: decoding, its programs' preparation, waiting to join,
    * and in all (from its bytes' arrival). */
   const joins: [number, number, number, number][] = [];
@@ -918,16 +949,34 @@ export function createView3d(
 
   // The ground's height (layers/terrain): until a point's heights are in, the middle of the 3D
   // tiles' heights.
-  const ground = createGround(sourceReady, () => {
-    const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
-    return range ? (range[0] + range[1]) / 2 : null;
-  });
+  // Its tiles decoded in the page's decode workers (the TASK-704 follow-up), counted apart from the
+  // drawn tiles' (no GPU objects to build).
+  const ground = createGround(
+    sourceReady,
+    () => {
+      const range = manifest?.heightRange?.near ?? manifest?.heightRange?.far;
+      return range ? (range[0] + range[1]) / 2 : null;
+    },
+    {
+      decoder: {
+        async decode(kind, bytes, options) {
+          const got = await decoder.decode(kind, bytes, options);
+          heightsDecode.tiles++;
+          heightsDecode.gunzipMs += got.ms.gunzip;
+          heightsDecode.decodeMs += got.ms.decode;
+          if (got.inline) heightsDecode.inline++;
+          return got;
+        },
+      },
+    },
+  );
   const groundOf = (x: number, z: number) => ground.at(x, z);
 
   // Large regions: a release's coarse levels (coarse-view.ts), and where the detailed ones show.
   const coarse = createCoarseView({
     scene,
     sourceReady,
+    decoder,
     grid: () => source?.grid ?? null,
     tag: (o) => look.tag(o),
     untag: (o) => look.untag(o),
@@ -1017,6 +1066,7 @@ export function createView3d(
         overlay: look.overlay,
         placeNames: () => sourceReady.then((s) => s.placeNames()),
         files: (path, priority) => sourceReady.then((s) => s.bytes(path, priority)),
+        decoder,
         tag: (o, role) => look.tag(o, role),
       }),
       manifest: null,
@@ -1085,14 +1135,10 @@ export function createView3d(
     inScene.has(`L:ground:${key}`) && wantedLayers.has(`L:ground:${key}`);
 
   /** A layer tile's objects and their geometry bytes. */
-  function layerTile(key: string, raw: Uint8Array, gzBytes: Uint8Array): Tile3d {
+  function layerTile(key: string, decoded: LayerTile, gz: number): Tile3d {
     const name = key.slice(2, key.indexOf(':', 2));
     const state = layers.get(name)!;
-    const decoded = decodeLayerTile(raw);
     decoded.tileM = state.manifest!.tileM;
-    // The raster ground keeps its bytes to make its full textures anew (raster-view.ts).
-    if (name === GROUND_RASTER) decoded.gz = gzBytes;
-    const gz = gzBytes.byteLength;
     const objects = state.view.objects(decoded);
     // Its part in the drawn style, by its roots' `userData.styleRole`.
     for (const o of objects) look.tag(o);
@@ -1149,7 +1195,8 @@ export function createView3d(
     capBytes: BUDGET_BYTES,
     keepBytes: KEEP_BYTES,
     maxInFlight: IN_FLIGHT,
-    load: async (key) => {
+    load: async (key, signal) => {
+      const priority = () => priorityOfKey.get(key) ?? Infinity;
       if (key.startsWith('L:')) {
         const at = key.indexOf(':', 2);
         const name = key.slice(2, at),
@@ -1157,37 +1204,47 @@ export function createView3d(
         const path = `layers/${name}/${tileKey}.bin.gz`;
         // On terrain its objects are made on the ground: the heights under it first.
         const [gz] = await Promise.all([
-          source!.bytes(path, () => priorityOfKey.get(key) ?? Infinity),
+          source!.bytes(path, priority),
           ground.ready(layerSquare(layers.get(name)!.manifest!, tileKey)),
         ]);
         const t0 = performance.now();
-        const raw = await gunzip(gz);
+        const gzLength = gz.byteLength;
+        // The bytes are handed to the worker (never read here after); the raster ground keeps its
+        // file to make its full textures anew (raster-view.ts), handed back with the tile.
+        const {
+          value,
+          ms,
+          gz: kept,
+          inline,
+        } = await decoder.decode('layer', gz, {
+          priority,
+          signal,
+          keepGz: name === GROUND_RASTER,
+        });
+        if (kept) value.gz = kept;
         const t1 = performance.now();
-        const tile = layerTile(key, raw, gz);
+        const tile = layerTile(key, value, gzLength);
         tile.arrived = t0;
-        const t2 = performance.now();
-        decode.tiles++;
-        decode.gunzipMs += t1 - t0;
-        decode.buildMs += t2 - t1;
-        decode.buildMaxMs = Math.max(decode.buildMaxMs, t2 - t1);
+        decoded(ms, inline, performance.now() - t1);
         return { value: tile, bytes: tile.bytes };
       }
       const isFar = key.startsWith('f:');
       const name = key.slice(2);
-      const gz = await source!.bytes(
-        `${isFar ? 'far' : '3d'}/${name}.bin.gz`,
-        () => priorityOfKey.get(key) ?? Infinity,
-      );
+      const gz = await source!.bytes(`${isFar ? 'far' : '3d'}/${name}.bin.gz`, priority);
       const t0 = performance.now();
-      const raw = await gunzip(gz);
+      const gzLength = gz.byteLength;
+      const { value, ms, inline } = await decoder.decode(isFar ? 'far3d' : 'near3d', gz, {
+        priority,
+        signal,
+      });
       const t1 = performance.now();
-      const { meta, meshes, piers } = decodeTile3d(raw);
+      const { meta, meshes, piers } = value;
       const tile: Tile3d = {
         key,
         far: isFar,
         meshes: [],
         bytes: 0,
-        gz: gz.byteLength,
+        gz: gzLength,
         triangles: 0,
         ready: false,
         arrived: t0,
@@ -1201,25 +1258,16 @@ export function createView3d(
       ][]) {
         const kind = materials[name];
         if (!kind || !plain) continue;
-        const geometry = toBufferGeometry(plain);
-        // Its bounds from the tile's (no pass over the positions), from the tile's corner.
-        if (box) {
-          geometry.boundingBox = new Box3(
-            new Vector3(box.min[0] - meta.origin.x, box.min[1], box.min[2] - meta.origin.z),
-            new Vector3(box.max[0] - meta.origin.x, box.max[1], box.max[2] - meta.origin.z),
-          );
-          geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
-          // The far buildings' ridges rise in the shader (far.ts): a few metres more.
-          if (isFar) geometry.boundingSphere.radius += 30;
-        }
-        for (const attribute of [...Object.values(geometry.attributes), geometry.index!]) {
+        // Its bounds from the tile's (no pass over the positions), from the tile's corner; the
+        // far buildings' ridges rise in the shader (far.ts): a few metres more. The arrays leave
+        // once uploaded (as the scene's far layer's; empty, their counts kept): the budget counts
+        // them as the GPU holds them.
+        const geometry = toBufferGeometry(plain, {
+          ...(box && { bounds: { box, origin: meta.origin, pad: isFar ? 30 : 0 } }),
+          release: true,
+        });
+        for (const attribute of [...Object.values(geometry.attributes), geometry.index!])
           tile.bytes += attribute.array.byteLength;
-          // The arrays leave once uploaded (as the scene's far layer's): the budget counts them
-          // as the GPU holds them.
-          (attribute as BufferAttribute).onUpload(function (this: { array: unknown }) {
-            this.array = null;
-          });
-        }
         tile.triangles += plain.index.length / 3;
         const mesh = new Mesh(geometry, kind.material);
         mesh.name = name;
@@ -1259,11 +1307,7 @@ export function createView3d(
         tile.triangles += 12 * count;
         tile.meshes.push(mesh);
       }
-      const t2 = performance.now();
-      decode.tiles++;
-      decode.gunzipMs += t1 - t0;
-      decode.buildMs += t2 - t1;
-      decode.buildMaxMs = Math.max(decode.buildMaxMs, t2 - t1);
+      decoded(ms, inline, performance.now() - t1);
       return { value: tile, bytes: tile.bytes };
     },
     onLoad: (_, tile) => {
@@ -2417,8 +2461,17 @@ export function createView3d(
         decode: {
           tiles: decode.tiles,
           gunzipMs: round(decode.gunzipMs / Math.max(1, decode.tiles)),
+          decodeMs: round(decode.decodeMs / Math.max(1, decode.tiles)),
           buildMs: round(decode.buildMs / Math.max(1, decode.tiles)),
           buildMaxMs: round(decode.buildMaxMs),
+          inline: decode.inline,
+          heights: {
+            tiles: heightsDecode.tiles,
+            gunzipMs: round(heightsDecode.gunzipMs / Math.max(1, heightsDecode.tiles)),
+            decodeMs: round(heightsDecode.decodeMs / Math.max(1, heightsDecode.tiles)),
+            inline: heightsDecode.inline,
+          },
+          pool: decoder.stats(),
         },
         layers: byLayer,
         packs: source?.stats() ?? null,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { latticeUnit } from '../../../geo/seed';
 import type { Tree } from '../../../render/vegetation';
 import { CLUMP_M, clumpsOf, packClumps } from './build';
 import { unpackClumps } from './pack';
@@ -18,10 +19,7 @@ describe('far tree clumps', () => {
     const trees: Tree[] = [];
     // A 300 m square wood, a tree every 5 m, a third of them conifers (by a hash).
     for (let x = 100; x < 400; x += 5)
-      for (let z = 600; z < 900; z += 5) {
-        const h = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
-        trees.push(tree(x, z, h - Math.floor(h) < 1 / 3));
-      }
+      for (let z = 600; z < 900; z += 5) trees.push(tree(x, z, latticeUnit(x, z) < 1 / 3));
     const clumps = clumpsOf(trees, () => 1.5, origin, SIZE);
     const cells = (300 / CLUMP_M) ** 2;
     expect(clumps.length).toBeGreaterThan(cells * 0.8);

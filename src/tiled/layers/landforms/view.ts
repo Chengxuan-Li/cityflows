@@ -1,7 +1,7 @@
 import { Color, Group, Mesh, SRGBColorSpace, type Object3D } from 'three';
 import { groundTier, setGroundTier } from '../../../render3d/ground-depth';
 import { rockMaterial, rockShapes } from '../../../render3d/landforms';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import { levelled, shared } from '../levels';
 import type { LayerTile, LayerViewModule } from '../types';
 import { LANDFORMS } from './tile';

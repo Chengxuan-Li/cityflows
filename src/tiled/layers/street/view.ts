@@ -23,7 +23,7 @@ import type { cityHeights } from '../../../render3d/heights';
 import { buildStreet } from '../../../render3d/street';
 import { buildWalkSignals } from '../../../render3d/walkers';
 import { groundFootprint } from '../../../render3d/water';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import { wetLamps } from '../../wet-lamps';
 import type { LayerTile, LayerView, LayerViewModule, StyleRole } from '../types';
 import { instancedFrom, type InstanceAttributes } from './instances';

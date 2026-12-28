@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -151,10 +152,7 @@ export const cropReach: Record<QualityPreset | 'custom', { radiusM: number; budg
   cinematic: { radiusM: 200, budget: 100000 },
 };
 
-const hash2 = (x: number, y: number) => {
-  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return v - Math.floor(v);
-};
+const hash2 = (x: number, y: number) => latticeUnit(x, y);
 
 /** Blades and stalks: finer than a pixel soonest, so lit as the ground and toned toward it. */
 const thin = (shape: Shape) => shape === 'tuft' || shape === 'sprout' || shape === 'stalk';
@@ -462,7 +460,10 @@ function scanRow(
   for (let k = 0; k + 1 < n; k += 2) {
     const from = Math.max(crossings[k]!, fu - half),
       to = Math.min(crossings[k + 1]!, fu + half);
-    for (let u = Math.ceil(from / alongM) * alongM; u < to; u += alongM) {
+    // TASK-706: each plant's place along the row a product, not a running sum: `hash2` hashes the
+    // float's bits, and a sum started elsewhere (round another focus) ends a rounding apart.
+    for (let q = Math.ceil(from / alongM); q * alongM < to; q++) {
+      const u = q * alongM;
       const jitterU = u + (hash2(u, v) - 0.5) * 0.5 * alongM;
       const jitterV = v + (hash2(v, u) - 0.5) * 0.12 * step;
       const x = c * jitterU - s * jitterV,

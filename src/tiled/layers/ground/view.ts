@@ -14,7 +14,7 @@ import { groundMaterial } from '../../../render3d/context';
 import { flatOrder, groundTier, setGroundTier } from '../../../render3d/ground-depth';
 import { skipTrench } from '../../../render3d/tunnels';
 import { skipWater } from '../../../render3d/water';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import { seasonalGround } from '../../season';
 import type { LayerTile, LayerViewContext, LayerViewModule, StyleRole } from '../types';
 

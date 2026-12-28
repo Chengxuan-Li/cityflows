@@ -20,15 +20,20 @@ import {
 import type { WebGLProgramParametersWithUniforms } from 'three';
 import { lampColors } from '../render/lighting';
 import { style } from '../render/style';
-import { CELLS, COARSE_LEVELS, coarseTile, ROAD_WIDTH_M, type CoarseTile } from './coarse';
-import { GROUND_TEX, ROOF_SEEN } from './coarse-ground';
-import { gunzip } from './format';
+import {
+  CELLS,
+  COARSE_LEVELS,
+  GROUND_TEX,
+  ROAD_WIDTH_M,
+  ROOF_SEEN,
+  type CoarseTile,
+} from './coarse';
 import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
-import { decodeLayerTile } from './layers/format';
 import type { StyleRole } from './layers/types';
 import { priorityOf, type TileSource } from './release';
 import { nightGlow, nightGlowGlsl } from './night-glow';
 import { seasonalGround } from './season';
+import type { TileDecoder } from './tile-decoder';
 import { createLoader } from './tiles';
 import { distanceTo, LEVEL_ERROR_M, LodState, screenErrorPx, type LodCamera } from './lod';
 
@@ -619,6 +624,8 @@ function makeMaterials() {
 export function createCoarseView(options: {
   scene: Scene;
   sourceReady: Promise<TileSource>;
+  /** The page's tile decoder (tile-decoder.ts): the coarse tiles decoded in its workers. */
+  decoder: TileDecoder;
   grid: () => GlobalGrid | null;
   /** The look: tags each object's part, and compiles its programs before it joins. */
   tag: (object: Object3D) => void;
@@ -657,12 +664,16 @@ export function createCoarseView(options: {
     cap: Infinity,
     capBytes: BUDGET_BYTES,
     maxInFlight: IN_FLIGHT,
-    load: async (key) => {
+    load: async (key, signal) => {
       const [z, x, y] = key.split('/').map(Number) as [number, number, number];
       // First of the page's tile requests (release.ts priorityOf: a few kB each, the view's first
       // picture), nearest first; dropped once unwanted.
-      const gz = await source!.coarseTile(z, x, y, () => priority.get(key) ?? Infinity);
-      const tile = coarseTile(decodeLayerTile(await gunzip(gz)));
+      const wanted = () => priority.get(key) ?? Infinity;
+      const gz = await source!.coarseTile(z, x, y, wanted);
+      const { value: tile } = await options.decoder.decode('coarse', gz, {
+        priority: wanted,
+        signal,
+      });
       const { root, bytes, ground, chunks, extras } = objects(tile, materials);
       const loaded: Loaded = {
         tile: { z: tile.z, corner: tile.corner, size: tile.size },

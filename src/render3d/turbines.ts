@@ -1,3 +1,4 @@
+import { featureSeed, unit } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -67,12 +68,6 @@ const bladeChord = 0.04;
 /** The narrowest the parts are drawn, in pixels either side of each surface. */
 const minPx = 0.45;
 
-/** A position hash in [0, 1), for each turbine's phase and yaw jitter. */
-function hash(x: number, z: number, salt: number) {
-  const s = Math.sin(x * 12.9898 + z * 78.233 + salt * 37.719) * 43758.5453;
-  return s - Math.floor(s);
-}
-
 /** The turbines among `features`, seated on `groundAt`. */
 export function turbineSites(
   features: readonly ContextFeature[],
@@ -100,8 +95,9 @@ export function turbineSites(
         baseY,
         hubM,
         rotorM,
-        phase: hash(x, y, 1) * 2 * Math.PI,
-        jitterRad: ((hash(x, y, 2) * 6 - 3) * Math.PI) / 180,
+        // TASK-593: by the turbine's seed (its `ref`, else its position).
+        phase: unit(featureSeed(f), 1) * 2 * Math.PI,
+        jitterRad: ((unit(featureSeed(f), 2) * 6 - 3) * Math.PI) / 180,
       },
     ];
   });

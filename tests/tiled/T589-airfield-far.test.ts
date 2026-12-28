@@ -17,6 +17,7 @@ import {
 } from '../../src/tiled/layers/airfield/view';
 import { liftOntoGround } from '../../src/tiled/layers/transit/prepare';
 import { layerViews } from '../../src/tiled/layers/views';
+import { EVERY_LEVEL, EVERY_LEVEL_GROUP } from '../../src/tiled/extensions';
 import { archiveGroup } from '../../src/tiled/pack-open';
 import { setup } from '../sim/fixtures';
 
@@ -44,16 +45,19 @@ function facesUp(g: BufferGeometry) {
 
 describe('the airfield layer reaches every level', () => {
   test('its archive opens with the coarse levels; the others as before', () => {
-    expect(archiveGroup('airfield', 'ground')).toBe('coarse');
-    expect(archiveGroup('coarse', undefined)).toBe('coarse');
-    expect(archiveGroup('airport', 'ground')).toBe('detail');
-    expect(archiveGroup('rail-near', 'near')).toBe('near');
+    // TASK-709: the set the packer and the page pass to the shared core (extensions.ts).
+    expect(archiveGroup('airfield', 'ground', EVERY_LEVEL_GROUP)).toBe('coarse');
+    expect(archiveGroup('coarse', undefined, EVERY_LEVEL_GROUP)).toBe('coarse');
+    expect(archiveGroup('airport', 'ground', EVERY_LEVEL_GROUP)).toBe('detail');
+    expect(archiveGroup('rail-near', 'near', EVERY_LEVEL_GROUP)).toBe('near');
   });
   test('its view is wanted at every level and is one of the views', () => {
     expect(airfieldView.everyLevel).toBe(true);
     expect(airfieldView.grid).toBe('ground');
     expect(layerViews).toContain(airfieldView);
     expect(layerViews.filter((v) => v.everyLevel)).toEqual([airfieldView]);
+    // The packer's and the page's set names the views drawn at every level.
+    expect(EVERY_LEVEL).toEqual(layerViews.filter((v) => v.everyLevel).map((v) => v.name));
   });
 });
 

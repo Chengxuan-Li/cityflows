@@ -9,7 +9,7 @@ import type { PlainMesh } from './geometry3d';
  * gables on the small houses the map leaves flat (the `roofs` layer). From the far tier the city
  * then read pale where the near one is red and slate.
  *
- * A pack step (bench/tiles-far-derive.ts) gives each far building's vertices the roof found under
+ * A pack step of the join gives each far building's vertices the roof found under
  * its middle in its near tiles (the highest up-facing face of the 3D tile's detailed buildings or
  * of the `roofs` layer's guessed roofs there): two attributes, Uint8 each,
  * - `farRoof`: the roof's finish (its `facade.y`, 0 for none) and its colour (`facade.z`, sRGB

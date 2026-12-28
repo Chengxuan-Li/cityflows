@@ -2,7 +2,7 @@ import type { CSignal } from '../network';
 import { signalStateAt } from '../network/signals';
 import { PUPPET_CAP, packPuppets, type PuppetEntry } from '../sim/puppets';
 import type { CellDetailMeta, MapTileMeta } from './build';
-import { arraysOf, CELL_KIND, MAP_KIND, type TiledFile } from './format';
+import { arraysOf, type TiledFile } from './format';
 
 /**
  * Tiled region, phase B: what the page makes of the tiles it loads, for display only. A map tile
@@ -12,6 +12,11 @@ import { arraysOf, CELL_KIND, MAP_KIND, type TiledFile } from './format';
  * movement, held at the stop line while the movement's signal is not green in the package's fixed
  * program at the clock time, or while the record waits at its exit.
  */
+
+/** The kinds of the map tiles and the cells' detail packages (`build.ts` writes them; Frankfurt's
+ * traffic files, kept out of the shared container format.ts since TASK-709). */
+export const MAP_KIND = 'cityflows-tiled-map';
+export const CELL_KIND = 'cityflows-tiled-cell';
 
 /** Cumulative lengths of the polylines `offsets` cut from `xy`, one per point. */
 function cumulative(offsets: Uint32Array, xy: Float32Array) {

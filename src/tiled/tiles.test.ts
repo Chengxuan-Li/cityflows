@@ -239,3 +239,105 @@ test('a key the queue drops is asked for again only on the next want, never in a
   expect(loader.has('a')).toBe(true);
   expect(loads).toBe(2);
 });
+
+/** A task that runs until released, or fails once its signal aborts (as a fetch does). */
+function abortable(started: string[], release: Map<string, () => void>, key: string) {
+  return (signal: AbortSignal) =>
+    new Promise<string>((resolve, reject) => {
+      started.push(key);
+      release.set(key, () => resolve(key));
+      signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')));
+    });
+}
+
+test('the fetch queue cancels a running request no longer wanted; its place frees as it ends', async () => {
+  const queue = createFetchQueue(2);
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  const priority = new Map([
+    ['a', 1],
+    ['b', 2],
+    ['c', 3],
+  ]);
+  const signals = new Map<string, AbortSignal>();
+  const a = queue.run(
+    () => priority.get('a')!,
+    (signal) => {
+      signals.set('a', signal);
+      return abortable(started, release, 'a')(signal);
+    },
+  );
+  // `b` does not heed its signal: it runs on and holds its place.
+  const b = queue.run(
+    () => priority.get('b')!,
+    (signal) => {
+      signals.set('b', signal);
+      return new Promise<string>((resolve) => {
+        started.push('b');
+        release.set('b', () => resolve('b'));
+      });
+    },
+  );
+  const c = queue.run(() => priority.get('c')!, abortable(started, release, 'c'));
+  expect(started).toEqual(['a', 'b']);
+  // A frame's priorities: `a` and `b` no longer wanted.
+  priority.set('a', Infinity);
+  priority.set('b', Infinity);
+  queue.pump();
+  expect(signals.get('a')!.aborted && signals.get('b')!.aborted).toBe(true);
+  await expect(a).rejects.toBeInstanceOf(Skipped);
+  await Promise.resolve();
+  // `a`'s place went to `c`; `b`'s is held until it ends, and its answer still counts.
+  expect(started).toEqual(['a', 'b', 'c']);
+  expect(queue.stats()).toMatchObject({ active: 2, waiting: 0 });
+  release.get('b')!();
+  await expect(b).resolves.toBe('b');
+  // A wanted request is never cancelled.
+  queue.pump();
+  release.get('c')!();
+  await expect(c).resolves.toBe('c');
+  expect(queue.stats()).toEqual({ active: 0, waiting: 0, bytes: 0 });
+});
+
+test('a failure of a running request that was not cancelled stays a failure', async () => {
+  const queue = createFetchQueue(1);
+  const run = queue.run(
+    () => 1,
+    () => Promise.reject(new Error('503')),
+  );
+  await expect(run).rejects.toThrow('503');
+});
+
+test('the loader cancels a load a new want no longer names, and asks again once wanted', async () => {
+  const started: string[] = [];
+  const release = new Map<string, () => void>();
+  const signals = new Map<string, AbortSignal>();
+  const loader = createLoader<string>({
+    cap: 10,
+    maxInFlight: 2,
+    load: async (key, signal) => {
+      signals.set(key, signal);
+      return { value: await abortable(started, release, key)(signal), bytes: 1 };
+    },
+  });
+  loader.want(['a', 'b', 'c']);
+  expect(started).toEqual(['a', 'b']);
+  // The view moved: `a` is no longer wanted and is cancelled; `c` takes its place.
+  loader.want(['b', 'c']);
+  expect(signals.get('a')!.aborted).toBe(true);
+  expect(signals.get('b')!.aborted).toBe(false);
+  for (let k = 0; k < 10; k++) await Promise.resolve();
+  expect(started).toEqual(['a', 'b', 'c']);
+  expect(loader.has('a') || loader.failed('a') || loader.hasSkipped()).toBe(false);
+  expect(loader.stats()).toMatchObject({ inFlight: 2, cancelled: 1, failed: 0 });
+  release.get('b')!();
+  release.get('c')!();
+  for (let k = 0; k < 10; k++) await Promise.resolve();
+  // Wanted again: asked for again at once.
+  loader.want(['a', 'b', 'c']);
+  expect(started).toEqual(['a', 'b', 'c', 'a']);
+  release.get('a')!();
+  for (let k = 0; k < 10; k++) await Promise.resolve();
+  expect(loader.get('a')).toBe('a');
+  expect(loader.requestOrder()).toEqual(['a', 'b', 'c', 'a']);
+});

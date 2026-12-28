@@ -1,15 +1,13 @@
-import { COARSE_LAYER } from './coarse';
-import { AIRFIELD } from './layers/airfield/tile';
 import { decodeHeader, FIRST_BYTES, type RangeReader } from './pmtiles';
 
 /**
  * Tiled region, Stage 1: a pack's openings in one file a group. Opening an archive reads its first
  * bytes (header and root directory, `FIRST_BYTES`) and its metadata (pmtiles.ts `openArchive`): a
  * request or two for each of a pack's ~27 archives, most of a view's requests, and what a rate
- * limited host (r2.dev) refuses first. bench/tiles-pack.ts `--open-bundles` writes, next to each
- * pack's archives, one file a group (`open-<group>.<hash>.bin`, named in the release's
- * `packs[].open`) holding those bytes of every archive of the group it hosts; the page reads it in
- * one request and opens the group's archives from it, their tiles still read from the archives.
+ * limited host (r2.dev) refuses first. The packer writes, next to each pack's archives, one file a
+ * group (`open-<group>.<hash>.bin`, named in the release's `packs[].open`) holding those bytes of
+ * every archive of the group it hosts; the page reads it in one request and opens the group's
+ * archives from it, their tiles still read from the archives.
  *
  * Layout: a little-endian Uint32 (the index's length), the index (JSON, `OpenIndex`), then the
  * parts' bytes one after another.
@@ -19,14 +17,15 @@ export type ArchiveGroup = 'near' | 'detail' | 'coarse';
 export const OPEN_BUNDLE_KIND = 'cityflows-pack-open';
 
 /** The group an archive opens with (release.ts): the near layers', the coarse stand-ins', the rest.
- * TASK-589: the airfields (layers/airfield) open with the coarse levels, as they are drawn from as
- * far: a few tens of kB a pack that has an airport. */
-export function archiveGroup(layer: string, grid: string | undefined): ArchiveGroup {
-  return layer === COARSE_LAYER || layer === AIRFIELD
-    ? 'coarse'
-    : grid === 'near'
-      ? 'near'
-      : 'detail';
+ * `everyLevel` names the layers that open with the coarse levels: the coarse stand-ins themselves
+ * and any layer drawn from as far (Frankfurt's airfields, a few tens of kB a pack that has an
+ * airport). The packer and the page must pass the same set. */
+export function archiveGroup(
+  layer: string,
+  grid: string | undefined,
+  everyLevel: ReadonlySet<string>,
+): ArchiveGroup {
+  return everyLevel.has(layer) ? 'coarse' : grid === 'near' ? 'near' : 'detail';
 }
 
 export interface OpenEntry {
@@ -98,12 +97,12 @@ export function decodeOpenBundle(bytes: Uint8Array) {
      * archive's size, as a host answers a range past its end), else from `fallback`. */
     reader(name: string, fallback: RangeReader): RangeReader {
       const entry = archives.get(name)!;
-      return (offset, length) => {
+      return (offset, length, signal) => {
         const end = Math.min(offset + length, entry.size);
         for (const [o, l, at] of entry.parts)
           if (offset >= o && end <= o + l)
             return Promise.resolve(data.subarray(at + offset - o, at + end - o));
-        return fallback(offset, length);
+        return fallback(offset, length, signal);
       };
     },
   };

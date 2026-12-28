@@ -1,6 +1,5 @@
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { gunzip } from './format';
 import {
   decodeDirectory,
   encodeDirectory,
@@ -29,10 +28,13 @@ function bytesOf(seed: number, length: number) {
 /** The archive read by ranges from its bytes, counting the reads. */
 async function open(archive: Uint8Array) {
   const reads: [number, number][] = [];
-  const opened = await openArchive(async (offset, length) => {
-    reads.push([offset, length]);
-    return archive.slice(offset, Math.min(archive.length, offset + length));
-  }, gunzip);
+  const opened = await openArchive(
+    async (offset, length) => {
+      reads.push([offset, length]);
+      return archive.slice(offset, Math.min(archive.length, offset + length));
+    },
+    async (bytes) => gunzipSync(bytes),
+  );
   return { opened, reads };
 }
 

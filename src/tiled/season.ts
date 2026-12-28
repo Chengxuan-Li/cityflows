@@ -412,10 +412,12 @@ vec2 cfStand(vec2 xz) {
 }
 `;
 
-/** `standGlsl`'s noise in JS (for the tests). */
+/** `standGlsl`'s noise in JS (for the tests). TASK-706: it keeps the shader's sine hash, which it
+ * must equal (the GLSL noises keep theirs, TASK-593); T593-hash lets a line marked as a mirror of a
+ * GLSL function in its file through. */
 function standNoise(px: number, py: number) {
   const hash = (x: number, y: number) => {
-    const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+    const v = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453; // GLSL mirror: cfStandHash
     return v - Math.floor(v);
   };
   const ix = Math.floor(px),

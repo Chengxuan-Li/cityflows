@@ -9,6 +9,7 @@ import {
   PACK_KIND,
   RELEASE_KIND,
   RELEASE_VERSION,
+  type Extension,
   type PackFile,
   type ReleaseFile,
 } from '../../src/tiled/release';
@@ -17,7 +18,22 @@ import {
 // tile host is asked for once. The page's readers all go through the one source (release.ts): the
 // traffic's core (read for the worker), the packs' and the join's archives, and the layers' side
 // files (`LayerViewContext.files`: the trains' and the airport's), which their views let go of and
-// ask for again.
+// ask for again. The traffic, trains and airport are registered as Frankfurt registers them
+// (release.ts `Extension`): its release (version 2) names their folders `join.traffic`, `.trains`
+// and `.airport`.
+
+const EXTENSIONS: Extension[] = [
+  {
+    name: 'traffic',
+    mount: '',
+    isPath: (p) => p === 'manifest.json' || p === 'core.bin.gz' || /^(map|cells|day)\//.test(p),
+    credits: 'manifest.json',
+  },
+  // A2's whole day of both is some 6.6 MB (the airport's 24 hours 3.1 MB, the trains' 501
+  // geometry tiles 3.4 MB): 8 MB kept between them.
+  { name: 'trains', mount: 'trains/', priorityClass: 4, keepBytes: 4e6 },
+  { name: 'airport', mount: 'airport/', priorityClass: 2, keepBytes: 4e6 },
+];
 
 const gzip = (b: Uint8Array) => new Uint8Array(gzipSync(b));
 const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
@@ -172,6 +188,7 @@ describe('T584: each byte range once a session', () => {
     const { files, corner, geoKeys, hours, near, far } = release();
     const asked = host(files);
     const source = await openSource(BASE);
+    for (const ext of EXTENSIONS) source.register(ext);
     // The page's start: the core for the worker, the traffic's manifest, the camera's packs.
     expect(await source.bytes('core.bin.gz')).toEqual(files.get('traffic/t/core.bin.gz'));
     await source.json('manifest.json');

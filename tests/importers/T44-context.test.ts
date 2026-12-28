@@ -374,14 +374,17 @@ unitTest(
           { x: 0, y: 0 },
           { x: 20, y: 0 },
         ],
+        ref: 'osm:way/5',
       },
       {
+        // The second run of the same way, past its missing node: one ref for both (TASK-593).
         kind: 'line',
         class: 'rail',
         line: [
           { x: 20, y: 20 },
           { x: 0, y: 20 },
         ],
+        ref: 'osm:way/5',
       },
     ]);
   },

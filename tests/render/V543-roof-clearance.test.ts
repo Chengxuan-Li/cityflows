@@ -29,8 +29,9 @@ const load = (city: string) =>
   JSON.parse(readFileSync(`fixtures/projects/${city}.cityflows.json`, 'utf8')).city.context
     .features as Features[number][];
 
-/** Two convex polygons on the plan (x, z) come within `gap` of each other. */
-function polygonsMeet(a: { x: number; z: number }[], b: { x: number; z: number }[], gap: number) {
+type Plan = { x: number; z: number }[];
+/** Two convex polygons on the plan (x, z) overlap: no edge of either separates them. */
+function polygonsOverlap(a: Plan, b: Plan) {
   for (const poly of [a, b])
     for (let i = 0; i < poly.length; i++) {
       const p = poly[i]!,
@@ -38,12 +39,35 @@ function polygonsMeet(a: { x: number; z: number }[], b: { x: number; z: number }
       const l = Math.hypot(q.x - p.x, q.z - p.z);
       if (l < 1e-9) continue;
       const n = { x: -(q.z - p.z) / l, z: (q.x - p.x) / l };
-      const span = (s: typeof a) => s.map((v) => v.x * n.x + v.z * n.z);
+      const span = (s: Plan) => s.map((v) => v.x * n.x + v.z * n.z);
       const [sa, sb] = [span(a), span(b)];
-      if (Math.min(...sa) > Math.max(...sb) + gap - 1e-9) return false;
-      if (Math.min(...sb) > Math.max(...sa) + gap - 1e-9) return false;
+      if (Math.min(...sa) > Math.max(...sb) || Math.min(...sb) > Math.max(...sa)) return false;
     }
   return true;
+}
+/** Two convex polygons on the plan come within `gap` of each other: they overlap, or a corner of
+ * one lies nearer than `gap` to an edge of the other. TASK-593: the distance itself. Until then
+ * this compared the spans along the edges' normals with the gap, which calls two corners 0.22 m
+ * apart nearer than 0.19 m when no edge faces the other polygon squarely. */
+function polygonsMeet(a: Plan, b: Plan, gap: number) {
+  if (polygonsOverlap(a, b)) return true;
+  const toEdge = (v: Plan[number], p: Plan[number], q: Plan[number]) => {
+    const dx = q.x - p.x,
+      dz = q.z - p.z;
+    const t = Math.max(
+      0,
+      Math.min(1, ((v.x - p.x) * dx + (v.z - p.z) * dz) / (dx * dx + dz * dz || 1)),
+    );
+    return Math.hypot(v.x - p.x - t * dx, v.z - p.z - t * dz);
+  };
+  for (const [from, to] of [
+    [a, b],
+    [b, a],
+  ] as const)
+    for (const v of from)
+      for (let i = 0; i < to.length; i++)
+        if (toEdge(v, to[i]!, to[(i + 1) % to.length]!) < gap - 1e-9) return true;
+  return false;
 }
 
 describe('TASK-543 roof clearance', () => {
@@ -109,5 +133,18 @@ describe('TASK-543 roof clearance', () => {
     // Turned a quarter: 1 m half-width against 2 m.
     expect(itemsOverlap(box(0, 0), box(2.9, Math.PI / 2), 0)).toBe(true);
     expect(itemsOverlap(box(0, 0), box(3.1, Math.PI / 2), 0)).toBe(false);
+    const square = (x: number, z: number, turn = 0): Plan =>
+      [0, 1, 2, 3].map((k) => ({
+        x: x + Math.SQRT1_2 * Math.cos(turn + Math.PI / 4 + (k * Math.PI) / 2),
+        z: z + Math.SQRT1_2 * Math.sin(turn + Math.PI / 4 + (k * Math.PI) / 2),
+      }));
+    // Unit squares side by side, 0.25 m apart.
+    expect(polygonsMeet(square(0, 0), square(1.25, 0), 0.2)).toBe(false);
+    expect(polygonsMeet(square(0, 0), square(1.25, 0), 0.3)).toBe(true);
+    expect(polygonsMeet(square(0, 0), square(0.9, 0), 0)).toBe(true);
+    // Corner to corner on the diagonal, 0.25 m apart: the distance, not the spans along x and z.
+    const d = 1 + 0.25 * Math.SQRT1_2;
+    expect(polygonsMeet(square(0, 0), square(d, d), 0.2)).toBe(false);
+    expect(polygonsMeet(square(0, 0), square(d, d), 0.3)).toBe(true);
   });
 });

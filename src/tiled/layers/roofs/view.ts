@@ -11,7 +11,7 @@ import {
   type Object3D,
 } from 'three';
 import { buildingMaterial } from '../../../render3d/context';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import type { LayerTile, LayerViewModule, StyleRole } from '../types';
 import { PROP_SETS, propGeometry } from './props';
 

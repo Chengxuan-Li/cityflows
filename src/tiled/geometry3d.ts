@@ -1,4 +1,3 @@
-import { BufferAttribute, BufferGeometry } from 'three';
 import { decodeTiled, encodeTiled, type TiledArray, type TiledFile } from './format';
 
 /**
@@ -22,7 +21,9 @@ import { decodeTiled, encodeTiled, type TiledArray, type TiledFile } from './for
  *   unchanged, in order. The index is stored a byte plane after another (all its values' low
  *   bytes, then the next ones'): gzip finds the slowly rising numbers there, a third of their size.
  *
- * The decoder needs no three; `toBufferGeometry` makes a mesh's geometry for the browser.
+ * Neither the encoder nor the decoder needs three: a mesh is given and returned as plain arrays
+ * (`MeshSource`, which a three `BufferGeometry` is by its fields; `PlainMesh`). three-adapter.ts
+ * makes a decoded mesh's geometry for the browser and cuts a far layer into tiles.
  */
 
 export const TILE3D_KIND = 'cityflows-tiled-3d';
@@ -99,16 +100,12 @@ export interface Tile3dMeta {
   box?: { min: [number, number, number]; max: [number, number, number] };
 }
 
-/** A geometry's attributes and index as plain arrays (a three BufferGeometry, or one decoded). */
+/** A geometry's attributes and index as plain arrays: a three BufferGeometry (by its fields:
+ * `attributes`, `index`), or one decoded. */
 export interface MeshSource {
   attributes: Record<string, { array: ArrayLike<number>; itemSize: number; normalized: boolean }>;
   index: { array: ArrayLike<number> } | null;
 }
-
-const asSource = (geometry: BufferGeometry): MeshSource => ({
-  attributes: geometry.attributes as unknown as MeshSource['attributes'],
-  index: geometry.index,
-});
 
 function quantised(
   name: string,
@@ -235,15 +232,14 @@ export function encodeTile3d(
   kind: typeof TILE3D_KIND | typeof FAR3D_KIND,
   tile: [number, number],
   origin: { x: number; z: number },
-  meshes: Partial<Record<MeshKind, BufferGeometry | MeshSource>>,
+  meshes: Partial<Record<MeshKind, MeshSource>>,
   piers: readonly { x: number; y: number; height: number; base: number }[] = [],
 ): { bytes: Uint8Array; meta: Tile3dMeta } {
   const arrays: Record<string, TiledArray> = {};
   const meta: Tile3dMeta = { origin, tile, meshes: {}, piers: piers.length };
   const min: [number, number, number] = [Infinity, Infinity, Infinity],
     max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
-  for (const [name, geometry] of Object.entries(meshes)) {
-    const source = geometry instanceof BufferGeometry ? asSource(geometry) : geometry;
+  for (const [name, source] of Object.entries(meshes)) {
     if (!source?.attributes.position?.array.length) continue;
     const mesh = welded(source, origin);
     const p = mesh.attributes.position!.array;
@@ -300,78 +296,4 @@ export function decodeTile3d(file: TiledFile | Uint8Array) {
     meshes,
     piers: piers instanceof Float32Array ? piers : new Float32Array(0),
   };
-}
-
-/** A decoded mesh as a three geometry, its positions from the tile's corner (place the mesh there). */
-export function toBufferGeometry(mesh: PlainMesh): BufferGeometry {
-  const geometry = new BufferGeometry();
-  for (const [name, { array, itemSize, normalized }] of Object.entries(mesh.attributes))
-    geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
-  geometry.setIndex(new BufferAttribute(mesh.index, 1));
-  return geometry;
-}
-
-/**
- * The far layer (far.ts) cut into tiles of `sizeM` from `origin`: each prism and ribbon to the
- * tile its middle (`farCentre`, which every vertex of it carries) lies in, its triangles in order.
- * Keys are `<c>-<r>`.
- */
-export function cutFarLayer(
-  far: { buildings: BufferGeometry; roads: BufferGeometry },
-  origin: { x: number; z: number },
-  sizeM: number,
-) {
-  const tiles = new Map<
-    string,
-    { tile: [number, number]; meshes: Partial<Record<MeshKind, MeshSource>> }
-  >();
-  for (const [kind, geometry] of [
-    ['farBuildings', far.buildings],
-    ['farRoads', far.roads],
-  ] as const) {
-    const centre = geometry.getAttribute('farCentre');
-    const index = geometry.index!.array;
-    const stride = centre.itemSize;
-    const c = centre.array;
-    const groups = new Map<string, number[]>();
-    for (let t = 0; t < index.length; t += 3) {
-      const v = index[t]!;
-      const col = Math.floor((c[v * stride]! - origin.x) / sizeM),
-        row = Math.floor((c[v * stride + 1]! - origin.z) / sizeM);
-      const key = `${col}-${row}`;
-      let list = groups.get(key);
-      if (!list) {
-        groups.set(key, (list = []));
-        if (!tiles.has(key)) tiles.set(key, { tile: [col, row], meshes: {} });
-      }
-      list.push(index[t]!, index[t + 1]!, index[t + 2]!);
-    }
-    for (const [key, list] of groups) {
-      // The tile's vertices, in the order its triangles first use them.
-      const local = new Map<number, number>();
-      const order: number[] = [];
-      const triangles = new Uint32Array(list.length);
-      list.forEach((v, k) => {
-        let n = local.get(v);
-        if (n === undefined) {
-          local.set(v, (n = order.length));
-          order.push(v);
-        }
-        triangles[k] = n;
-      });
-      const attributes: MeshSource['attributes'] = {};
-      for (const [name, a] of Object.entries(geometry.attributes)) {
-        const out = new (a.array.constructor as new (n: number) => Float32Array)(
-          order.length * a.itemSize,
-        );
-        order.forEach((v, n) => {
-          for (let k = 0; k < a.itemSize; k++)
-            out[n * a.itemSize + k] = a.array[v * a.itemSize + k]!;
-        });
-        attributes[name] = { array: out, itemSize: a.itemSize, normalized: a.normalized };
-      }
-      tiles.get(key)!.meshes[kind] = { attributes, index: { array: triangles } };
-    }
-  }
-  return tiles;
 }

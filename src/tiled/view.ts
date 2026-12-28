@@ -1,4 +1,4 @@
-import { lonLatToLocal, type LonLat } from '../geo/projection';
+import type { LonLat } from '../geo/projection';
 import type { Vec2 } from '../geo/vec2';
 import { cellMapColours, colourCells, punctualityColours } from '../render/debug-geometry';
 import {
@@ -24,7 +24,8 @@ import {
 } from './detail';
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
-import { openSource } from './release';
+import { openA2Source } from './extensions';
+import { createTileDecoder } from './tile-decoder';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
 import { createView3d, type View3d, type View3dStats } from './view3d';
 
@@ -246,8 +247,12 @@ export function createTiledView(
     onError: (key, e) => (error = `cells/${key}: ${String(e)}`),
   });
 
-  // The tiles' files: a place's folder or a release (release.ts), the same paths either way.
-  const sourceReady = openSource(base);
+  // The tiles' files: a place's folder or a release (release.ts), the same paths either way; the
+  // traffic, trains and airport registered on it (extensions.ts).
+  const sourceReady = openA2Source(base);
+  // TASK-709: the page's one tile decoder (tile-decoder.ts: a pool of decode workers, made as
+  // tiles come), shared by the 3D view's near, far, layer and coarse tiles.
+  const decoder = createTileDecoder();
   const fetchBytes = async (path: string) => (await sourceReady).bytes(path);
 
   // A release without traffic (a preview, a region's geometry alone) opens with the view free:
@@ -263,13 +268,14 @@ export function createTiledView(
   };
   void sourceReady
     .then((source) => {
-      traffic = source.traffic;
-      origin = source.frame?.origin;
+      traffic = source.joined('traffic');
+      const id = source.frame?.id;
+      origin = id?.kind === 'local-mercator' ? id.origin : source.frame?.toLonLat({ x: 0, y: 0 });
       // `&look=<lon>,<lat>` opens a release's view there (a part of a region), with traffic too:
       // the demo camera then tours without the view following it.
       const look = new URLSearchParams(globalThis.location?.search ?? '').get('look')?.split(',');
       if (look?.length === 2 && source.frame && Number.isFinite(Number(look[0])))
-        lookAt = lonLatToLocal(source.frame, { lon: Number(look[0]), lat: Number(look[1]) });
+        lookAt = source.frame.fromLonLat({ lon: Number(look[0]), lat: Number(look[1]) });
       if (!traffic) {
         lookThere(lookAt ?? { x: 0, y: 0 });
         return null;
@@ -889,7 +895,10 @@ export function createTiledView(
     if (next === mode) return;
     const following = !!demo?.followBounds();
     if (next === '3d') {
-      view3d ??= createView3d(canvas3d, sourceReady, { onOwnerInput: () => demo?.stopFollowing() });
+      view3d ??= createView3d(canvas3d, sourceReady, {
+        onOwnerInput: () => demo?.stopFollowing(),
+        decoder,
+      });
       if (!following) view3d.setView({ x: view.cx, y: view.cy }, view.scale, 55, 0);
     } else if (view3d && !following) {
       const { centre, zoom } = view3d.getView();

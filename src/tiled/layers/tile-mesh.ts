@@ -5,7 +5,7 @@ import {
   type BufferAttribute,
   type Material,
 } from 'three';
-import { toBufferGeometry } from '../geometry3d';
+import { toBufferGeometry } from '../three-adapter';
 import type { LayerTile, StyleRole } from './types';
 
 /**

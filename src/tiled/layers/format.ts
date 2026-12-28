@@ -1,7 +1,6 @@
-import { BufferGeometry } from 'three';
 import { decodeTiled, encodeTiled, type TiledArray } from '../format';
-import { planes, unplanes, welded, type MeshSource, type PlainMesh } from '../geometry3d';
-import type { LayerTile, LayerTileContent } from './types';
+import { planes, unplanes, welded, type PlainMesh } from '../geometry3d';
+import type { LayerTile, LayerTileContent } from './tile';
 
 /**
  * Tiled region, phase D: a layer's tile file in the tiled format (kind `cityflows-tiled-layer`).
@@ -31,11 +30,6 @@ export interface LayerTileMeta {
   box?: { min: [number, number, number]; max: [number, number, number] };
 }
 
-const asSource = (geometry: BufferGeometry): MeshSource => ({
-  attributes: geometry.attributes as unknown as MeshSource['attributes'],
-  index: geometry.index,
-});
-
 /** A layer tile's file (before gzip), or null when the content holds nothing. */
 export function encodeLayerTile(
   layer: string,
@@ -48,8 +42,7 @@ export function encodeLayerTile(
   const min: [number, number, number] = [Infinity, Infinity, Infinity],
     max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
   let any = false;
-  for (const [name, geometry] of Object.entries(content.meshes ?? {})) {
-    const source = geometry instanceof BufferGeometry ? asSource(geometry) : geometry;
+  for (const [name, source] of Object.entries(content.meshes ?? {})) {
     if (!source?.attributes.position?.array.length) continue;
     const mesh = welded(source, origin);
     const p = mesh.attributes.position!.array;

@@ -1,6 +1,6 @@
-import { GROUND_TEX, shrinkGround } from './coarse-ground';
+import { COARSE_LAYER } from './format';
 import { sizeAt, type GlobalGrid } from './grid';
-import type { LayerTile, LayerTileContent } from './layers/types';
+import type { LayerTile, LayerTileContent } from './layers/tile';
 
 /**
  * Large regions, Stage 1: the coarse levels, stand-ins for viewing a region from high up. A coarse
@@ -15,8 +15,9 @@ import type { LayerTile, LayerTileContent } from './layers/types';
  * from the units' inputs: each z13 tile from its quarter of a z12 tile (`splitCoarse`, its heights
  * and its picture from the pack's z14 tiles), a z11 tile from its two by two z12 tiles, a z10 from
  * its four by four z12, a z9 from its two by two z10 and a z8 from its four by four z10
- * (`mergeCoarse`). The join adds a picture of the ground to each (coarse-ground.ts), finer than the
- * cells, which the view draws where a tile has one.
+ * (`mergeCoarse`). The join adds a picture of the ground to each (`GROUND_TEX` texels a side,
+ * finer than the cells: painted by the build from the detailed levels' tiles, taken down for the
+ * coarser levels by `shrinkGround`), which the view draws where a tile has one.
  *
  * Each level has a geometric error (`coarseErrorM`): its picture's texel, the finest of what it
  * draws (its cells are four texels; the buildings it leaves out are smaller than it). A view that
@@ -26,9 +27,37 @@ import type { LayerTile, LayerTileContent } from './layers/types';
  * parent takes over); the picture carries the rest as their roofs' colours.
  */
 
-export const COARSE_LAYER = 'coarse';
+export { COARSE_LAYER };
 /** The raster's cells a side. */
 export const CELLS = 64;
+/** The ground picture's texels a side. */
+export const GROUND_TEX = 256;
+
+/** Linear light as an sRGB byte, to a multiple of 4 (a third less to gzip, below what shows). */
+export const srgb = (v: number) =>
+  Math.min(
+    252,
+    (Math.round(
+      255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(0, v), 1 / 2.4) - 0.055),
+    ) +
+      2) &
+      ~3,
+  );
+/** An sRGB byte's linear light. */
+export const LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
+  const c = i / 255;
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+});
+/** An sRGB hex colour as linear numbers. */
+export const linearOf = (hex: number) =>
+  [LINEAR[(hex >> 16) & 255]!, LINEAR[(hex >> 8) & 255]!, LINEAR[hex & 255]!] as const;
+
+/** The far roads' and the roofs' colours as the picture shows them against the detailed levels
+ * (gains in linear light, flat and pitched roofs), fitted by the build that paints the picture
+ * (Frankfurt's coarse-ground.ts; docs/decisions/2026-12-20-large-regions-plan.md); the view draws
+ * the coarse levels' boxes with the roofs' too. */
+export const ROAD_GAIN = [0.725, 0.761, 0.503] as const;
+export const ROOF_SEEN = { flat: [0.354, 0.365, 0.295], pitched: [0.329, 0.266, 0.189] } as const;
 
 /** What a unit's build puts in its z12 tiles (coarse-build.ts): buildings at least `areaM2` or
  * `heightM` tall. The join thins them to each level's (`keepsBox`). */
@@ -81,7 +110,7 @@ export interface CoarseTile {
   heights: Float32Array;
   /** CELLS² cells' RGBA, row by row. */
   colours: Uint8Array;
-  /** The join's picture of the ground (coarse-ground.ts): GROUND_TEX² RGBA (sRGB, and the water's
+  /** The join's picture of the ground: GROUND_TEX² RGBA (sRGB, and the water's
    * share), row by row. */
   ground?: Uint8Array;
   buildings: {
@@ -421,4 +450,41 @@ export function splitCoarse(
     ...(ground && { ground }),
     ...parts.done(),
   };
+}
+
+/** A coarser tile's picture from its children's (`f` by `f` of them, at zoom + 1 or + 2: `children`
+ * those that exist, at their place `i`, `j`), each taken down `f` times (the mean in linear light);
+ * where a child is missing, the cell's colour of the coarser tile (`cells`). */
+export function shrinkGround(
+  children: readonly { i: number; j: number; ground: Uint8Array }[],
+  cells: Uint8Array,
+  f = 4,
+): Uint8Array {
+  const n = GROUND_TEX,
+    part = n / f;
+  const out = new Uint8Array(n * n * 4);
+  const done = new Uint8Array(n * n);
+  for (const { i, j, ground } of children)
+    for (let r = 0; r < part; r++)
+      for (let c = 0; c < part; c++) {
+        const t = (j * part + r) * n + i * part + c;
+        for (let ch = 0; ch < 4; ch++) {
+          let s = 0;
+          for (let dr = 0; dr < f; dr++)
+            for (let dc = 0; dc < f; dc++) {
+              const v = ground[4 * ((f * r + dr) * n + f * c + dc) + ch]!;
+              s += ch < 3 ? LINEAR[v]! : v;
+            }
+          out[4 * t + ch] = ch < 3 ? srgb(s / (f * f)) : Math.round(s / (f * f));
+        }
+        done[t] = 1;
+      }
+  for (let t = 0; t < n * n; t++) {
+    if (done[t]) continue;
+    const r = Math.floor(t / n),
+      c = t % n;
+    const cell = 4 * (Math.floor((r * CELLS) / n) * CELLS + Math.floor((c * CELLS) / n));
+    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 4 * t);
+  }
+  return out;
 }

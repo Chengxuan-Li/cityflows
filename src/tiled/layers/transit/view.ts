@@ -22,7 +22,7 @@ import { buildPools } from '../../../render3d/lights';
 import { displayRefreshS, Stations3D } from '../../../render3d/stations';
 import { grain, sleeperBox, trackLod } from '../../../render3d/track-detail';
 import { TramStops3D } from '../../../render3d/tram-stops';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { liveBoard } from '../trains/boards';
 import type { TransitExtra } from './parts';

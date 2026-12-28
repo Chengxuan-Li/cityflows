@@ -4,13 +4,16 @@ import { describe, expect, it } from 'vitest';
 import { grid3d } from '../../bench/tiles-build-3d';
 import { importOsmCached } from '../../bench/city-cache';
 import { compile } from '../../src/network';
-import { TILE_M } from '../../src/render/focus';
+import { focusAround, focusSource, TILE_M, tileFocus } from '../../src/render/focus';
+import { treeContext } from '../../src/render/street';
 import { paintedCity } from '../../src/render/road-paint';
 import { mapPalettes } from '../../src/render/style';
 import { cityHeights } from '../../src/render3d/heights';
 import { groundCover } from '../../src/render3d/ground-cover';
 import { treeDetailM } from '../../src/render3d/vegetation';
-import { vegetationClearance } from '../../src/render/vegetation';
+import { hedgeStepOf, placeTreesSteps, vegetationClearance } from '../../src/render/vegetation';
+import { finish } from '../../src/render3d/steps';
+import type { CityGeometry } from '../../src/render/types';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerTile, LayerViewContext } from '../../src/tiled/layers/types';
 import {
@@ -93,7 +96,67 @@ const meshes = (roots: Object3D[]) => {
   return out;
 };
 
+/** TASK-706: the trees `placeTreesSteps` places round tile (i, j) of `source`, as the vegetation
+ * layer's builder asks for them (build.ts `placedTrees`): the tile's focus, each feature's index in
+ * the place's list, the place's hedge spacing, and the tile's square with 100 m round it. */
+function placedRound(source: CityGeometry, i: number, j: number) {
+  const ctx = context();
+  const { own, ...focus } = tileFocus(ctx.origin, i, j, TILE_M) as ReturnType<typeof tileFocus> & {
+    own: { minX: number; minY: number; maxX: number; maxY: number };
+  };
+  const index = new Map((source.context?.features ?? []).map((f, k) => [f, k]));
+  const list = treeContext(focusSource(source, focus));
+  const wide = focusSource(source, focusAround(focus.centre)).context?.features ?? [];
+  const within = {
+    minX: own.minX - 100,
+    minY: own.minY - 100,
+    maxX: own.maxX + 100,
+    maxY: own.maxY + 100,
+  };
+  const placed = finish(
+    placeTreesSteps(ctx.painted, list, focus, {
+      index: (list.context?.features ?? []).map((f) => index.get(f) ?? -1),
+      hedgeStep: hedgeStepOf(
+        treeContext({ ...source, context: { features: wide } }).context!.features,
+      ),
+      within,
+    }),
+  );
+  return { own, trees: placed.trees };
+}
+
 describe('tiled region, phase D: vegetation', () => {
+  it(
+    'TASK-706 vegetation: two tiles place the same trees along their shared edge, seeded by ref or by ring',
+    () => {
+      const ctx = context();
+      const { i, j } = middle();
+      const stripped: CityGeometry = {
+        ...ctx.source,
+        context: {
+          ...ctx.source.context!,
+          features: ctx.source.context!.features.map((f) => ({ ...f, ref: undefined })),
+        },
+      };
+      expect(ctx.source.context!.features.filter((f) => f.ref).length).toBeGreaterThan(1000);
+      for (const source of [ctx.source, stripped]) {
+        const a = placedRound(source, i, j),
+          b = placedRound(source, i + 1, j);
+        const edge = a.own.maxX;
+        // Clear of either placement's own bounds (100 m past its square), by more than a tree's
+        // reach on the others (8 m).
+        const strip = (t: Tree) => Math.abs(t.pos.x - edge) < 80;
+        const key = (t: Tree) =>
+          [t.pos.x, t.pos.y, t.heightM, t.crownM, t.leafType, t.source].join(',');
+        const left = a.trees.filter(strip).map(key).sort(),
+          right = b.trees.filter(strip).map(key).sort();
+        expect(left.length).toBeGreaterThan(20);
+        expect(right).toEqual(left);
+      }
+    },
+    limit(120_000),
+  );
+
   it(
     'TASK-D vegetation: a tile keeps the trees in its square and draws them as the app does',
     () => {

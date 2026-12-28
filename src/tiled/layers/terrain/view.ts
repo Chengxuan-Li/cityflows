@@ -1,9 +1,9 @@
 import { gunzip } from '../../format';
 import type { TileSource } from '../../release';
 import { distanceToSquare } from '../../stream3d';
+import type { HeightsBlock } from '../../tile-protocol';
 import { createLoader } from '../../tiles';
 import { decodeLayerTile, type LayerManifest } from '../format';
-import type { TiledGround } from '../types';
 import { GroundHeights, TERRAIN_HEIGHTS, type HeightsExtra, type HeightsTile } from './heights';
 
 /**
@@ -13,7 +13,20 @@ import { GroundHeights, TERRAIN_HEIGHTS, type HeightsExtra, type HeightsTile } f
  * and any a drawn tile waits for (`ready`). Until a point's own tile is in, its height is the
  * nearest tile's, or `fallback`'s (the 3D tiles' height range); a flat place (no layer, or one
  * without tiles) is at 0 everywhere, as before.
+ *
+ * With a decoder (`GroundOptions.decoder`: the page's tile decoder, tile-decoder.ts) a tile's file
+ * is gunzipped and decoded in its workers, and a request no longer wanted is cancelled there too;
+ * without one, on the main thread. The heights are the same either way.
  */
+
+/** The ground's height under a point, world metres: the terrain's (layer `terrain-heights`) on a
+ * place with terrain, 0 on a flat one. `version` grows whenever a height may have changed (a
+ * heights tile came or went), so what was placed on the ground can be placed again. A layer's
+ * view is given it (its app's view contract). */
+export interface TiledGround {
+  at(x: number, z: number): number;
+  readonly version: number;
+}
 
 /** The heights tiles kept at most, and fetched at once. */
 const KEPT = 64;
@@ -31,10 +44,35 @@ export interface TiledGroundSource extends TiledGround {
   error(): string | null;
 }
 
+/** A heights tile's block from its gzipped file, on the main thread. */
+async function heightsHere(gz: Uint8Array, path: string): Promise<HeightsBlock> {
+  const tile = decodeLayerTile(await gunzip(gz));
+  const h = tile.instances.heights?.h?.array;
+  if (!(h instanceof Int16Array)) throw new Error(`${path}: no heights`);
+  return { ...(tile.extra as HeightsExtra), h };
+}
+
+/** What the ground needs of a tile decoder: tile-decoder.ts `TileDecoder` is one. */
+export interface GroundDecoder {
+  decode(
+    kind: 'heights',
+    bytes: Uint8Array,
+    options: { priority?: () => number; signal?: AbortSignal },
+  ): Promise<{ value: HeightsBlock }>;
+}
+
+export interface GroundOptions {
+  /** Decodes the heights tiles; without one, they decode here. The bytes each read of the source
+   * gives are handed over (a worker's transfer detaches them): its own bytes, as a fetch's. */
+  decoder?: GroundDecoder;
+}
+
 export function createGround(
   sourceReady: Promise<TileSource>,
   fallback: () => number | null,
+  options: GroundOptions = {},
 ): TiledGroundSource {
+  const { decoder } = options;
   let terrain: boolean | null = null;
   let heights: GroundHeights | null = null;
   let manifest: LayerManifest | null = null;
@@ -64,7 +102,7 @@ export function createGround(
   const loader = createLoader<HeightsTile>({
     cap: KEPT,
     maxInFlight: IN_FLIGHT,
-    load: async (key) => {
+    load: async (key, signal) => {
       const path = `layers/${TERRAIN_HEIGHTS}/${key}.bin.gz`;
       const source = await sourceReady;
       // First of all the page's requests: what a drawn tile waits for, then nearest the target.
@@ -73,10 +111,11 @@ export function createGround(
         const s = squares.find((q) => q.key === key);
         return around.includes(key) && s ? distanceToSquare(s, at.x, at.z) : Infinity;
       };
-      const tile = decodeLayerTile(await gunzip(await source.bytes(path, priority)));
-      const extra = tile.extra as HeightsExtra;
-      const h = tile.instances.heights?.h?.array;
-      if (!(h instanceof Int16Array)) throw new Error(`${path}: no heights`);
+      const gz = await source.bytes(path, priority);
+      // With a decoder, in its workers (tile-protocol.ts `heights`: the same block and checks).
+      const { h, ...extra } = decoder
+        ? (await decoder.decode('heights', gz, { priority, signal })).value
+        : await heightsHere(gz, path);
       const [c, r] = key.split('-').map(Number) as [number, number];
       const m = manifest!;
       const minX = m.origin.x + c * m.tileM,

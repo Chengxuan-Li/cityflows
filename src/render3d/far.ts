@@ -284,8 +284,9 @@ export function* buildFarLayerSteps(
       const low = piece === feature ? 0 : Math.min(piece.minHeightM ?? 0, total);
       const ridge = ridgeOf(piece, ring, total);
       const eave = ridge && !ridge.guessed ? total - ridge.roofM : total;
-      colour.setHex(buildingColour(piece, palette, (feature as Area).rings[0]));
-      const seed = buildingSeed(piece.rings[0]!);
+      colour.setHex(buildingColour(piece, palette, feature as Area));
+      // TASK-706: the near walls' seed (context.ts `facade`), from the piece's ref.
+      const seed = buildingSeed(piece);
       const windows = farWindows(base, hasWindows(piece, eave - low));
       const vertex = (p: Vec2, y: number, rise = 0) =>
         buildings.vertex(p.x, base + y, p.y, centre, colour, rise, windows, seed, facade);

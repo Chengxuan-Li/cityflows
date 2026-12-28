@@ -23,7 +23,7 @@ import {
   type SliceEntry,
 } from '../../src/tiled/day';
 import { decodeTiled } from '../../src/tiled/format';
-import { createCarLines, placeCars, type RoadLines } from '../../src/tiled/stream3d';
+import { createCarLines, placeCars, type RoadLines } from '../../src/tiled/cars';
 
 // TASK-590 (docs/decisions/2026-12-27-day-demand.md): the day's car commute with its peak, the
 // state cache in parts, the slices in turns and the 3D cars kept by snapshot and tile.

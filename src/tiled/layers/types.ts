@@ -1,42 +1,23 @@
-import type {
-  BufferGeometry,
-  Object3D,
-  PerspectiveCamera,
-  Scene,
-  Vector3,
-  WebGLRenderer,
-} from 'three';
+import type { Object3D, PerspectiveCamera, Scene, Vector3, WebGLRenderer } from 'three';
 import type { MapStyle } from '../../render/lighting';
 import type { MapPalette } from '../../render/style';
 import type { Element } from '../../render3d/style-looks';
-import type { TiledArray } from '../format';
-import type { MeshSource, PlainMesh } from '../geometry3d';
 import type { PlaceName } from '../place-names';
+import type { TileDecoder } from '../tile-decoder';
+import type { LayerGrid, LayerTile, LayerTileContent } from './tile';
+
+// TASK-709: the tile's contract (grids, a tile's content, a decoded tile, the cache name) is the
+// shared core's (layers/tile.ts, docs/decisions/2026-12-28-shared-basis.md cut 5); the build and
+// view contracts below are Frankfurt's.
+export { layerCacheName, type LayerGrid, type LayerTile, type LayerTileContent } from './tile';
 
 /**
  * Tiled region, phase D (docs/decisions/2026-12-20-tiled-region.md): the 3D view's other kinds
  * (ground, water, trees, furniture, rail, the airside, roofs, labels) as layers. A layer is built
  * offline into tiles of its own (`build`) and drawn by the tiled 3D view from them (`view`); the
- * two halves meet only in the tile files, so the page never imports a builder.
- *
- * Grids (all on the 3D grid's corner, `3d-manifest.json` `origin`):
- * - `near`: 500 m tiles, keys `<i>_<j>`, wanted and shown as the near 3D tiles are (within 2 km of
- *   the target while the camera is within 5 km);
- * - `far`: 2 km tiles, keys `<c>-<r>`, wanted and shown as the far layer's tiles are (out to the
- *   horizon, hidden where every near tile under them is shown);
- * - `ground`: 2 km tiles, keys `<c>-<r>`, every one within reach wanted and shown, near tiles or
- *   not (the ground under everything).
+ * two halves meet only in the tile files, so the page never imports a builder. The grids:
+ * layers/tile.ts `LayerGrid`.
  */
-export type LayerGrid = 'near' | 'far' | 'ground';
-
-/** What a layer's tile holds: meshes (welded and quantised as the 3D tiles' are, positions from
- * the tile's corner), instance arrays (as given: Float32 or smaller, the layer's own layout) and a
- * JSON value of its own (labels' text, a lamp's kind, ...). */
-export interface LayerTileContent {
-  meshes?: Record<string, BufferGeometry | MeshSource>;
-  instances?: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
-  extra?: unknown;
-}
 
 /** What a builder is given: the place opened, compiled and painted as the page's 3D view has it. */
 export interface LayerBuildContext {
@@ -84,30 +65,6 @@ export interface LayerBuilder {
   tile(ctx: LayerBuildContext, i: number, j: number): LayerTileContent | null;
 }
 
-/** A layer's name in the build cache's key: with its tiles' format when it declares one. */
-export const layerCacheName = (builder: { name: string; format?: number }) =>
-  builder.format ? `${builder.name}@${builder.format}` : builder.name;
-
-/** A layer tile as the page decodes it. */
-export interface LayerTile {
-  layer: string;
-  /** `<i>_<j>` (near) or `<c>-<r>` (far, ground). */
-  key: string;
-  /** Its corner, world x and z: add it to its meshes' positions (place the meshes there). */
-  origin: { x: number; z: number };
-  /** Its side, metres, from its layer's manifest (set by the page; 500 or 2,000 on a place's own
-   * grid, the global grid's L0 or L1 side in a release, src/tiled/grid.ts). */
-  tileM?: number;
-  meshes: Record<string, PlainMesh>;
-  instances: Record<string, Record<string, { array: TiledArray; itemSize: number }>>;
-  extra: unknown;
-  /** The box of its meshes, world metres, y up (absent without meshes). */
-  box?: { min: [number, number, number]; max: [number, number, number] };
-  /** The tile's file as fetched (gzip), set by the page for the raster ground (`ground/raster-view.ts`),
-   * which keeps it to make its full textures anew. */
-  gz?: Uint8Array;
-}
-
 /** The look a layer draws in (`src/tiled/look.ts` keeps it): the style's palette and light. */
 export interface TiledLook {
   /** The style chosen (the Look page's in the app's interface). */
@@ -147,9 +104,12 @@ export interface LayerViewContext {
   /** TASK-578: a file of the tile host's (release.ts `TileSource.bytes`: the release's
    * `join.trains` files as `trains/...`, TASK-579 its `join.airport` files as `airport/...`), its
    * request in the page's one queue by `priority`. TASK-584: those two folders' files are read once
-   * a session and kept (release.ts `SIDE_FILE_BYTES`), so a view may let go of what it decoded and
+   * a session and kept (extensions.ts `SIDE_FILE_BYTES`), so a view may let go of what it decoded and
    * ask again. */
   files?: (path: string, priority?: () => number) => Promise<Uint8Array>;
+  /** TASK-709: the page's tile decoder (tile-decoder.ts), for a view that decodes a tile's file
+   * again (the raster ground's full classes); a view makes one of its own without. */
+  decoder?: TileDecoder;
   /** TASK-578/579: tags an object the view adds to the scene itself with its part in the drawn
    * style (look.ts `tag`). */
   tag?: (object: Object3D, role: StyleRole) => void;

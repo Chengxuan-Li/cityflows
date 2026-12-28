@@ -1,12 +1,10 @@
-import type { PointCandidate } from '../render/labels';
-
 /**
  * Large regions: the names a map of the region shows from high up, the settlements (OSM
  * `place=city` to `hamlet`), the summits (`natural=peak` with a height) and the railway stations
  * (`railway=station` or `halt`, but the underground's and the like), from the release's
- * pinned OSM snapshot. The join writes them once for the whole release (bench/tiles-pack.ts
- * `--place-names`, a file in the release's `join`); the tiled 3D view labels them with the app's
- * 3D labels (layers/labels/view.ts), lying on the ground like the others, but at a size on screen
+ * pinned OSM snapshot. The join writes them once for the whole release (a gzipped JSON file in the
+ * release's `join`: `join.placeNames`); a tiled 3D view labels them with the app's 3D labels
+ * (`placeNameCandidates`), lying on the ground like the others, but at a size on screen
  * of their own (`emPx`) and over a band of map scales for each kind (px a metre at the label's own
  * depth, so in a tilted view the far ground shows the larger places), as a printed map's names:
  * a city's from the whole region down to its districts, a district's or a village's from a few
@@ -102,8 +100,21 @@ export function placeNamesOf(
   );
 }
 
+/** A name as a point label's candidate (render/labels.ts `PointCandidate`, by its fields). */
+export interface PlaceNameCandidate {
+  kind: 'station' | 'place' | 'landform';
+  text: string;
+  style: 'station' | 'place';
+  rank: number;
+  key: string;
+  pos: { x: number; y: number };
+  minZoom: number;
+  maxZoom: number;
+  emPx: number;
+}
+
 /** The names as the 3D labels' candidates, placed before every other label. */
-export function placeNameCandidates(names: readonly PlaceName[]): PointCandidate[] {
+export function placeNameCandidates(names: readonly PlaceName[]): PlaceNameCandidate[] {
   return names.map((n, i) => {
     const k = PLACE_NAME_KINDS[n.kind];
     return {

@@ -16,7 +16,7 @@ import { availableParallelism } from 'node:os';
 import process from 'node:process';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { localToLonLat, lonLatToLocal } from '../src/geo/projection';
+import { localToLonLat, lonLatToLocal, type GeoReference } from '../src/geo/projection';
 import { parseOsm } from '../src/importers/osm/parse';
 import {
   CELLS,
@@ -24,22 +24,23 @@ import {
   coarseLevels,
   coarseTile,
   COARSE_LAYER,
+  linearOf,
   mergeCoarse,
+  ROAD_GAIN,
+  ROOF_SEEN,
+  shrinkGround,
   splitCoarse,
   thinCoarse,
   type CoarseTile,
 } from '../src/tiled/coarse';
 import { gunzip, TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
-  linearOf,
   paintGround,
-  ROAD_GAIN,
-  ROOF_SEEN,
-  shrinkGround,
   WATER_SEEN,
   type GroundClasses,
   type GroundTriangles,
 } from '../src/tiled/coarse-ground';
+import { EVERY_LEVEL_GROUP } from '../src/tiled/extensions';
 import { decodeTile3d, FAR3D_KIND, NEAR_MESHES, TILE3D_KIND } from '../src/tiled/geometry3d';
 import {
   BLOCK_ZOOM,
@@ -76,6 +77,8 @@ import {
   PACK_KIND,
   RELEASE_KIND,
   RELEASE_VERSION,
+  type FileFrame,
+  type JoinEntry,
   type PackFile,
   type ReleaseFile,
 } from '../src/tiled/release';
@@ -415,11 +418,11 @@ async function joinCoarse(root: string, packs: { path: string }[], files: PackFi
   }
   const square = (t: CoarseTile) => tileSquare(grid, t.z, t.x, t.y);
   const l8 = levels[8];
-  const sw = localToLonLat(files[0]!.frame, {
+  const sw = localToLonLat(localOf(files[0]!.frame), {
       x: Math.min(...l8.map((t) => square(t).minX)),
       y: Math.max(...l8.map((t) => square(t).maxY)),
     }),
-    ne = localToLonLat(files[0]!.frame, {
+    ne = localToLonLat(localOf(files[0]!.frame), {
       x: Math.max(...l8.map((t) => square(t).maxX)),
       y: Math.min(...l8.map((t) => square(t).minY)),
     });
@@ -475,7 +478,7 @@ function joinPlaceNames(
     squares.some((q) => x >= q.minX && x < q.maxX && y >= q.minY && y < q.maxY);
   const names = placeNamesOf(
     osm.node,
-    (lon, lat) => lonLatToLocal(frame, { lon, lat }),
+    (lon, lat) => lonLatToLocal(localOf(frame), { lon, lat }),
     box,
   ).filter((n) => inShard(n.pos[0], n.pos[1]));
   const bytes = gzip(new TextEncoder().encode(JSON.stringify(names)));
@@ -650,6 +653,14 @@ function filesOf(dir: string): string[] {
     .sort();
 }
 
+/** A pack's or release's frame as the packer writes it: the unit's local frame as its import's
+ * `GeoReference` (release version 2; release.ts `FileFrame`). */
+function localOf(frame: FileFrame): GeoReference {
+  if (frame.kind !== undefined)
+    throw new Error(`frame ${frame.kind}: the packer writes local ones`);
+  return frame;
+}
+
 /** The release's frame: the packs' origin and scale (they agree), their boxes together, and no
  * unit's own boundary or surroundings. */
 function releaseFrame(frames: PackFile['frame'][]): PackFile['frame'] {
@@ -690,7 +701,11 @@ function openBundles(root: string, path: string, file: PackFile) {
     const parts = openingRanges(first.bytes, first.size).map(
       ([offset, length]) => [offset, readRange(at, offset, length).bytes] as [number, Uint8Array],
     );
-    (groups[archiveGroup(name, a.grid)] ??= {})[name] = { file: a.file, size: first.size, parts };
+    (groups[archiveGroup(name, a.grid, EVERY_LEVEL_GROUP)] ??= {})[name] = {
+      file: a.file,
+      size: first.size,
+      parts,
+    };
   }
   const names: Partial<Record<ArchiveGroup, string>> = {};
   for (const [group, archives] of Object.entries(groups) as [ArchiveGroup, typeof groups.near][]) {
@@ -726,7 +741,7 @@ async function release(
   const first = files[0]!;
   for (const [what, of] of [
     // The frame is its origin and scale; each unit's own box, boundary and counts differ.
-    ['frame', (f: PackFile) => JSON.stringify([f.frame.origin, f.frame.scale])],
+    ['frame', (f: PackFile) => JSON.stringify([localOf(f.frame).origin, localOf(f.frame).scale])],
     ['builder version', (f: PackFile) => f.builder],
     ['OSM snapshot', (f: PackFile) => String(f.osm.snapshot)],
     ['tile format', (f: PackFile) => String(f.format)],
@@ -744,7 +759,7 @@ async function release(
       if (a !== b && within(a, b))
         throw new Error(`Packs overlap: ${keyOf(a)} lies in ${keyOf(b)}`);
 
-  let traffic: ReleaseFile['join']['traffic'] = null;
+  let traffic: JoinEntry | null = null;
   if (trafficDir) {
     const list = filesOf(trafficDir).filter(
       (f) =>

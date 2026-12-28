@@ -12,7 +12,7 @@ import { builders } from '../../src/tiled/layers/decks/build';
 import { views, type DensityView, type RoadHeightsView } from '../../src/tiled/layers/decks/view';
 import { decodeLayerTile, encodeLayerTile } from '../../src/tiled/layers/format';
 import type { LayerBuildContext, LayerViewContext } from '../../src/tiled/layers/types';
-import { placeCars, shareOnLine } from '../../src/tiled/stream3d';
+import { placeCars, shareOnLine } from '../../src/tiled/cars';
 import { limit } from '../timeouts';
 
 // Tiled region, phase D (look): the look's data layers (src/tiled/layers/decks) built on Lübeck's

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import type { PointCandidate } from '../render/labels';
 import { placeNameCandidates, placeNamesOf } from './place-names';
 
 // Large regions: the region's place names. Settlements and high summits inside the box, bigger
@@ -70,5 +71,12 @@ describe('tiled region: place names', () => {
     expect(peak!.kind).toBe('landform');
     expect(low!.minZoom).toBeCloseTo(peak!.minZoom * 8);
     expect(city!.emPx).toBeGreaterThan(peak!.emPx!);
+  });
+
+  it("gives the app's point labels' candidates, by their fields", () => {
+    const candidates: PointCandidate[] = placeNameCandidates([
+      { name: 'Stadt', kind: 'city', pos: [1, 2], size: 700_000 },
+    ]);
+    expect(candidates[0]).toMatchObject({ kind: 'place', style: 'place', pos: { x: 1, y: 2 } });
   });
 });

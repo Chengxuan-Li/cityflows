@@ -1,3 +1,4 @@
+import { latticeUnit } from '../geo/seed';
 import {
   BufferGeometry,
   Color,
@@ -30,10 +31,20 @@ interface P {
   y: number;
 }
 
-export const hash2 = (x: number, y: number) => {
-  const v = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
-  return v - Math.floor(v);
-};
+/** TASK-593: a lattice hash, no sine. TASK-706: exported, as Frankfurt's tuft tiles place their
+ * tufts with it at bake time and in the view (tiled/layers/vegetation/tufts.ts): both change
+ * together, and tuft tiles baked with the sine hash before need a rebake. */
+export const hash2 = (x: number, y: number) => latticeUnit(x, y);
+/** TASK-706: the jittered point of cell (`k`, `m`) of a lattice of side `step`, hashed by the
+ * cell's indices rather than its corner's float (a bit hash tells apart corners that a sum and a
+ * product reach a rounding apart): every grid that reaches the cell (an area's, the open ground's,
+ * a tile's mask, tiled/layers/vegetation/tufts.ts) puts its point at the same place. */
+export function latticePoint(k: number, m: number, step: number, salt = 0) {
+  return {
+    x: k * step + latticeUnit(k, m, salt + 1) * step,
+    y: m * step + latticeUnit(k, m, salt + 2) * step,
+  };
+}
 /** Smooth value noise, 0 to 1. */
 export function valueNoise(x: number, y: number) {
   const ix = Math.floor(x),
@@ -203,25 +214,25 @@ export function* groundCoverSteps(
       inside(ring, p) &&
       !holes.some((h) => inside(h, p));
     const on = (p: P, r: number) => within(p) && clear(p, r);
-    // The grid as laid over the whole area (each point at the sum that reaches it, so the same
-    // jitter), but no point made where none can fall within `radiusM`: a large field's grid is
-    // millions of points (TASK-523: most of a pan's memory churn).
+    // The lattice's cells over the whole area (`latticePoint`), but no point made where none can
+    // fall within `radiusM`: a large field's grid is millions of points (TASK-523: most of a pan's
+    // memory churn).
     const far = (g: number, at: number, cell: number) => Math.abs(g - at) > radiusM + cell;
-    for (let gx = Math.floor(minX / step) * step; gx < maxX; gx += step) {
-      if (far(gx, focus.x, step)) continue;
-      for (let gy = Math.floor(minY / step) * step; gy < maxY; gy += step) {
-        if (far(gy, focus.y, step)) continue;
-        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+    for (let k = Math.floor(minX / step); k * step < maxX; k++) {
+      if (far(k * step, focus.x, step)) continue;
+      for (let m = Math.floor(minY / step); m * step < maxY; m++) {
+        if (far(m * step, focus.y, step)) continue;
+        const p = latticePoint(k, m, step);
         if (within(p))
           tuftSpots.push({ ...p, d: Math.hypot(p.x - focus.x, p.y - focus.y), meadow });
       }
       yield;
     }
-    for (let gx = Math.floor(minX / coarse) * coarse; gx < maxX; gx += coarse) {
-      if (far(gx, focus.x, coarse)) continue;
-      for (let gy = Math.floor(minY / coarse) * coarse; gy < maxY; gy += coarse) {
-        if (far(gy, focus.y, coarse)) continue;
-        const p = { x: gx + hash2(gx + 1, gy) * coarse, y: gy + hash2(gy - 5, gx + 2) * coarse };
+    for (let k = Math.floor(minX / coarse); k * coarse < maxX; k++) {
+      if (far(k * coarse, focus.x, coarse)) continue;
+      for (let m = Math.floor(minY / coarse); m * coarse < maxY; m++) {
+        if (far(m * coarse, focus.y, coarse)) continue;
+        const p = latticePoint(k, m, coarse, 2);
         const r = hash2(p.x * 3.7, p.y * 1.9);
         const g = groveDensity(p.x, p.y);
         // Thickets at the groves' edges, an understorey under them, a lone shrub now and then.
@@ -276,10 +287,10 @@ export function* groundCoverSteps(
           !a.f.rings.slice(1).some((h) => inside(h, p)),
       );
     const near = areas.filter((a) => a.d < openM);
-    for (let gx = Math.floor((focus.x - openM) / step) * step; gx < focus.x + openM; gx += step) {
+    for (let k = Math.floor((focus.x - openM) / step); k * step < focus.x + openM; k++) {
       yield;
-      for (let gy = Math.floor((focus.y - openM) / step) * step; gy < focus.y + openM; gy += step) {
-        const p = { x: gx + hash2(gx, gy) * step, y: gy + hash2(gy + 7, gx - 3) * step };
+      for (let m = Math.floor((focus.y - openM) / step); m * step < focus.y + openM; m++) {
+        const p = latticePoint(k, m, step);
         const d = Math.hypot(p.x - focus.x, p.y - focus.y);
         if (d > openM || !openAt(p.x, p.y)) continue;
         if (near.length && inGreen(p)) continue;
