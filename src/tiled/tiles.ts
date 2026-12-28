@@ -2,7 +2,9 @@
  * Tiled region, phase B: which tiles the page asks for and keeps. The map tiles in a view, nearest
  * its middle first; and a loader that keeps at most a few requests in flight, the wanted ones
  * first in the order given, and holds what it loaded in a least-recently-used cache. Pure but for
- * the `load` it is given (the page's fetch), so a test drives it with its own.
+ * the `load` it is given (the page's fetch), so a test drives it with its own. A request in flight
+ * that is no longer wanted is cancelled through the `AbortSignal` its task or load is given (a
+ * task or load that does not heed it runs on, as before).
  */
 
 export interface Grid {
@@ -42,7 +44,7 @@ export function tilesInView(grid: Grid, view: Bounds, exists: ReadonlySet<string
   return out.map((t) => t.key);
 }
 
-/** A request the fetch queue dropped: no longer wanted when its turn came. */
+/** A request the fetch queue dropped: no longer wanted when its turn came, or cancelled in flight. */
 export class Skipped extends Error {
   constructor() {
     super('skipped');
@@ -56,7 +58,9 @@ export class Skipped extends Error {
  * (`Skipped`). With its size (bytes, where known), it starts only while the bytes in flight stay
  * within `bytesFor` its priority (no more for a worse one), or nothing else is in flight: a large
  * tile wanted first is not slowed by others sharing the link, and a link is kept free for the
- * better requests still to come.
+ * better requests still to come. A running task whose priority reads as Infinity when the queue
+ * pumps is cancelled: its `signal` aborts, and if it then fails it ends as `Skipped`. Its place
+ * frees when it settles, so the cap holds for tasks that do not heed the signal.
  */
 export function createFetchQueue(
   maxInFlight: number,
@@ -68,9 +72,12 @@ export function createFetchQueue(
     start: () => void;
     skip: () => void;
   }[] = [];
+  const running = new Set<{ priority: () => number; cancel: AbortController }>();
   let active = 0,
     activeBytes = 0;
   function pump() {
+    for (const r of running)
+      if (!r.cancel.signal.aborted && r.priority() === Infinity) r.cancel.abort();
     while (active < maxInFlight && waiting.length) {
       let best = -1,
         bestP = Infinity;
@@ -92,30 +99,41 @@ export function createFetchQueue(
     }
   }
   return {
-    run<T>(priority: () => number, task: () => Promise<T>, size = 0): Promise<T> {
+    run<T>(
+      priority: () => number,
+      task: (signal: AbortSignal) => Promise<T>,
+      size = 0,
+    ): Promise<T> {
       return new Promise<T>((resolve, reject) => {
         waiting.push({
           priority,
           size,
           skip: () => reject(new Skipped()),
           start: () => {
-            let running: Promise<T>;
+            const self = { priority, cancel: new AbortController() };
+            running.add(self);
+            let going: Promise<T>;
             try {
-              running = task();
+              going = task(self.cancel.signal);
             } catch (e) {
-              running = Promise.reject(e as Error);
+              going = Promise.reject(e as Error);
             }
-            void running.then(resolve, reject).finally(() => {
-              active--;
-              activeBytes -= size;
-              pump();
-            });
+            void going
+              .then(resolve, (e: unknown) =>
+                reject(self.cancel.signal.aborted ? new Skipped() : (e as Error)),
+              )
+              .finally(() => {
+                running.delete(self);
+                active--;
+                activeBytes -= size;
+                pump();
+              });
           },
         });
         pump();
       });
     },
-    /** Reorders what waits (a frame's new priorities). */
+    /** Reorders what waits (a frame's new priorities) and cancels what runs no longer wanted. */
     pump,
     stats: () => ({ active, waiting: waiting.length, bytes: activeBytes }),
   };
@@ -136,7 +154,9 @@ export interface Loaded<T> {
  * tiles alone are past `capBytes` (a camera turning in one place) keeps that many of those it
  * turned from, which it would otherwise drop at once and fetch and build again on turning back. A failed load is kept out of the cache and reported (`failed`), and asked for again
  * while still wanted after a pause that doubles with each failure (`RETRY_MS`): a host's passing
- * failure (a rate limit, a dropped connection) must not leave a tile out for the page's life.
+ * failure (a rate limit, a dropped connection) must not leave a tile out for the page's life. A
+ * load in flight whose key a `want` no longer names is cancelled (its `signal` aborts); if it then
+ * fails it is neither kept nor counted as failed, and is asked for again once wanted.
  */
 export const RETRY_MS = { first: 4000, most: 120000 };
 export function createLoader<T>(options: {
@@ -144,7 +164,7 @@ export function createLoader<T>(options: {
   capBytes?: number;
   keepBytes?: number;
   maxInFlight: number;
-  load: (key: string) => Promise<Loaded<T>>;
+  load: (key: string, signal: AbortSignal) => Promise<Loaded<T>>;
   onLoad?: (key: string, value: T) => void;
   onEvict?: (key: string, value: T) => void;
   onError?: (key: string, error: unknown) => void;
@@ -153,7 +173,8 @@ export function createLoader<T>(options: {
   const capBytes = options.capBytes ?? Infinity;
   const keepBytes = options.keepBytes ?? 0;
   const cache = new Map<string, Loaded<T>>();
-  const inFlight = new Set<string>();
+  /** The keys in flight, each with its cancel. */
+  const inFlight = new Map<string, AbortController>();
   /** Each failed key: its failures and when it may be asked for again (ms, performance.now). */
   const failed = new Map<string, { n: number; at: number }>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,7 +183,8 @@ export function createLoader<T>(options: {
    * no longer wanted was dropped and asked for in a loop of promise callbacks that never let the
    * page's other work run (a release with the coarse levels at every zoom froze its page). */
   const skipped = new Set<string>();
-  let retried = 0;
+  let retried = 0,
+    cancelled = 0;
   let wanted: string[] = [];
   let wantedSet = new Set<string>();
   let requested = 0;
@@ -197,10 +219,11 @@ export function createLoader<T>(options: {
         continue;
       }
       if (fail) retried++;
-      inFlight.add(key);
+      const cancel = new AbortController();
+      inFlight.set(key, cancel);
       requested++;
       order.push(key);
-      load(key).then(
+      load(key, cancel.signal).then(
         (loaded) => {
           inFlight.delete(key);
           failed.delete(key);
@@ -212,8 +235,10 @@ export function createLoader<T>(options: {
         },
         (error: unknown) => {
           inFlight.delete(key);
+          // Cancelled (no longer wanted): asked for again as soon as it is wanted.
+          if (cancel.signal.aborted) cancelled++;
           // Skipped (no longer wanted when its turn came): asked for again when wanted next.
-          if (error instanceof Skipped) skipped.add(key);
+          else if (error instanceof Skipped) skipped.add(key);
           else {
             const n = (failed.get(key)?.n ?? 0) + 1;
             // A failure asking again cannot mend (a missing file) is not asked again.
@@ -242,6 +267,7 @@ export function createLoader<T>(options: {
       skipped.clear();
       wanted = keys.slice();
       wantedSet = new Set(wanted);
+      for (const [key, cancel] of inFlight) if (!wantedSet.has(key)) cancel.abort();
       // The wanted ones are the most recently used, the nearest last.
       for (let i = wanted.length - 1; i >= 0; i--) {
         const hit = cache.get(wanted[i]!);
@@ -266,6 +292,7 @@ export function createLoader<T>(options: {
       requested,
       failed: failed.size,
       retried,
+      cancelled,
     }),
     /** Every key requested, in the order the requests went. */
     requestOrder: () => order.slice(),
