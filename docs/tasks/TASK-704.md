@@ -78,3 +78,27 @@ gzipped each): `DecompressionStream` inflating in one task, 30 to 48 ms of it in
 messages (`HandlePostMessage`, the clone's deserialising) and the geometries; its longest tasks
 are the heap's sweeps of the arrays the bench drops at once (93 ms of the 205 in the mixed batch),
 which a view holding its tiles meets when it lets them go; the longest other task is 5.1 ms.
+
+## Follow-up (round 6, after TASK-709)
+
+TASK-709 put Frankfurt's page on these files and found two things for the core.
+
+- **The terrain heights through the decoder.** `layers/terrain/view.ts` `createGround` takes an
+  optional `decoder` (`GroundOptions`; a `GroundDecoder` is anything with
+  `decode('heights', bytes, { priority, signal })`, as `TileDecoder` has). With one, a heights
+  tile's file goes to the workers with the tile's priority and the loader's `AbortSignal`: a tile no
+  longer wanted is cancelled there, and asked for again once wanted. The bytes a read gives are
+  handed over (a source gives each read its own, as a fetch does). Without one it decodes on the
+  main thread as before. The heights are the same either way: the protocol's `heights` kind decodes
+  the same block with the same checks.
+- **The import check names the core's files.** `core-imports.test.ts` lists the core's files
+  (`CORE`, every file of `src/tiled` on this branch; each must exist): a core file may import only
+  files on that list, `geo/projection` for its types, and `three` only in `three-adapter.ts`. On
+  Frankfurt's line its own files sit beside the core's in `src/tiled`, and the old rule ("imports
+  only `src/tiled`") let a core file import one of them. A new core file joins the list.
+- Tests (`src/tiled/layers/terrain/view.test.ts`): the same heights tiles, byte for byte on their
+  arrays, and the same samples without a decoder, through the decoder's fallback and through two
+  workers that clone and transfer as `postMessage` does; the priority and signal handed to the
+  decoder (a tile a drawn square waits for first); a tile cancelled in the worker while it decodes
+  (the worker answers `dropped`, no error, the ground keeps its stand-in) and read again once
+  wanted; a file that does not decode reported as the ground's error, as without a decoder.
