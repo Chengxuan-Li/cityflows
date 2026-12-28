@@ -246,7 +246,7 @@ export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   });
 
 /** The building footprints of a coarse tile, from a pixel of its picture up. */
-const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(4);
+const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(12);
 export const loadFootprints = (job: number, tile: TileId) =>
   footprintTiles(tileKey(tile), async () => {
     const data = await request(job, 'buildings', tile);

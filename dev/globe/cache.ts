@@ -10,7 +10,7 @@ import type { BufferRef, PackedLayer } from './pack';
 import type { Level } from './select';
 
 /** Bump when the generator's output changes. */
-export const GENERATOR = 'g6';
+export const GENERATOR = 'g7';
 /** The tiles unused for longest go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
 

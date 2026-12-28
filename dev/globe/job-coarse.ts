@@ -1,7 +1,6 @@
 // Prototype (not for main): the job that makes a coarse tile (levels L2 to L5): a ground mesh, a
 // painted picture for it and, at L2, boxes for the larger buildings. One message, in the shape of
 // a tile's own view (tile-layer.ts, `TileResult`).
-import { roofRegion } from '../../src/render3d/roof-finish';
 import type { Pick } from './assemble';
 import { checkpoint } from './cancel';
 import {
@@ -14,17 +13,19 @@ import {
   coarseHeights,
   coarseLevels,
   heldBoxes,
+  leftOut,
   linesFor,
   pixelU,
   surfaceOf,
-  tintPicture,
-  townColour,
+  shareInAlpha,
+  townOf,
   type CoarseLevel,
 } from './coarse';
 import { land, paintGround, paintRoads, type groundMesh } from './ground';
 import type { Packed, TileStats } from './job-build';
 import { stepsAt } from './levels';
-import { WORLD, tileFrame, type TileId } from './overture';
+import { paintingBytes, type Town } from './palette';
+import { WORLD, tileFrame, tileKey, type TileId } from './overture';
 import { zoomOf } from './select';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import {
@@ -49,6 +50,9 @@ export interface CoarseJob {
   /** The zoom-14 tiles in it whose buildings the page has at hand: read before the boxes are made,
    * so that they do not depend on which worker makes the tile. Only an `L2` tile has any. */
   children?: readonly TileId[];
+  /** Zoom-14 tiles along its outside that are at hand too, as are the footprints of the coarse tiles
+   * they are in: they say what this one's footprints leave out where it has no children. */
+  around?: readonly TileId[];
 }
 
 export interface CoarseStats extends TileStats {
@@ -73,8 +77,8 @@ export interface CoarseResult {
   buildings?: Packed;
   ground: ReturnType<typeof groundMesh>;
   bitmap: ImageBitmap;
-  /** The colour of its built-up ground in a drawn style (`townColour`). */
-  town: readonly [number, number, number];
+  /** Buildings that its built-up ground takes its look from; absent where it knows of none. */
+  town?: Town;
   /** None: a box is not picked. */
   picks: Pick[];
   stats: CoarseStats;
@@ -99,9 +103,20 @@ export async function coarse(job: CoarseJob) {
     loadCoarseHeights(tile),
   ]);
   // A box more or less: one that cannot be read is left out.
-  await Promise.all(
-    (job.children ?? []).map((child) => loadBuildings(job.id, child).catch(() => undefined)),
+  const around = job.around ?? [];
+  const homes = new Map(
+    around.map(({ x, y }) => {
+      const home = { z: tile.z, x: x >> (14 - tile.z), y: y >> (14 - tile.z) };
+      return [tileKey(home), home];
+    }),
   );
+  const none = { features: [], skipped: 0 };
+  const [others] = await Promise.all([
+    Promise.all([...homes.values()].map((home) => loadFootprints(job.id, home).catch(() => none))),
+    ...[...(job.children ?? []), ...around].map((child) =>
+      loadBuildings(job.id, child).catch(() => undefined),
+    ),
+  ]);
   await checkpoint(job.id);
   const decodeMs = decodedMs() - before.ms,
     fetchMs = since() - decodeMs;
@@ -117,10 +132,19 @@ export async function coarse(job: CoarseJob) {
   const ground = coarseGround(frame, heights);
   const terrainMs = lap();
 
-  const sheets = sheetsAt(job.sheets, level);
+  const sheets = sheetsAt(job.sheets, level),
+    key = paintKey(sheets, tile);
   const { children, boxes, painting } = stepsAt('building', level).includes('box')
-    ? heldBoxes(frame, heldBuildings, sheets, paintKey(sheets, tile))
+    ? heldBoxes(frame, heldBuildings, sheets, key)
     : { children: [], boxes: [] };
+  const footprintsOf = (list: readonly TileId[]) =>
+    list.map((child) => ({ tile: child, footprints: heldBuildings(child)?.buildings ?? [] }));
+  const held = footprintsOf(children);
+  const missing = leftOut(
+    [...held, ...footprintsOf(around)],
+    [footprints, ...others].flatMap(({ features }) => features),
+  );
+  const town = townOf(frame, footprints.features, held, missing, sheets, key);
   const assembleMs = lap();
   await checkpoint(job.id);
   const buildings: Packed | undefined = boxes.length
@@ -136,10 +160,6 @@ export async function coarse(job: CoarseJob) {
   ctx.fillStyle = land;
   ctx.fillRect(0, 0, PICTURE_PX, PICTURE_PX);
   paintGround(painter, frame, { ...base, water: closeSea(base.water) });
-  const picture = ctx.getImageData(0, 0, PICTURE_PX, PICTURE_PX);
-  const urban = base.landCover.filter((feature) => feature.props.subtype === 'urban');
-  tintPicture(picture.data, builtUp(tile, footprints.features, urban));
-  ctx.putImageData(picture, 0, 0);
   const roads = linesFor(level, tile, lines.segments, lines.seen);
   const isRail = (line: (typeof roads)[number]) => line.props.subtype === 'rail';
   ctx.globalAlpha = RAIL_SHARE;
@@ -150,19 +170,24 @@ export async function coarse(job: CoarseJob) {
     frame,
     roads.filter((line) => !isRail(line)),
   );
-  // Its alpha is no transparency (`tintPicture`): the colours stay as they are.
+  const picture = ctx.getImageData(0, 0, PICTURE_PX, PICTURE_PX);
+  shareInAlpha(picture.data, builtUp(tile, footprints.features, held, missing.each, base.water));
+  ctx.putImageData(picture, 0, 0);
+  // Its alpha is no transparency: the colours stay as they are.
   const bitmap = await createImageBitmap(canvas, { premultiplyAlpha: 'none' });
   const groundMs = lap();
 
   const buffers = [
     ...(buildings ? Object.values(buildings.attributes).map((a) => a.array.buffer) : []),
     ...(buildings?.index ? [buildings.index.buffer] : []),
-    ...(buildings?.painting ? [buildings.painting.texels.buffer] : []),
     ground.positions.buffer,
     ground.normals.buffer,
     ground.uvs.buffer,
     ground.indices.buffer,
   ] as ArrayBuffer[];
+  const paintings = [buildings?.painting, town?.painting].filter(
+    (painting) => painting !== undefined,
+  );
   const stats: CoarseStats = {
     level,
     errorM: coarseErrorM(frame),
@@ -186,7 +211,9 @@ export async function coarse(job: CoarseJob) {
     other: 0,
     datasets: {},
     triangles: boxes.length * 10,
-    bytes: buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0),
+    bytes:
+      buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0) +
+      paintings.reduce((sum, painting) => sum + paintingBytes(painting), 0),
     segments: roads.reduce((sum, road) => sum + road.geometry.length, 0),
   };
   const result: CoarseResult = {
@@ -197,9 +224,10 @@ export async function coarse(job: CoarseJob) {
     ...(buildings && { buildings }),
     ground,
     bitmap,
-    town: townColour(roofRegion(undefined, frame.origin)),
+    ...(town && { town }),
     picks: [],
     stats,
   };
-  post(result, [bitmap, ...buffers]);
+  const texels = paintings.map((painting) => painting.texels.buffer as ArrayBuffer);
+  post(result, [bitmap, ...buffers, ...texels]);
 }

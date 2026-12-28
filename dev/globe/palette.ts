@@ -96,6 +96,8 @@ export interface PaintedBuilding {
 
 /** The rows of a tile, and what they are worked out from. */
 export interface Painting {
+  /** Its walls have no windows: plain blocks and boxes (`paintedWalls`). */
+  plain?: true;
   /** `paintKey` of the rules it is painted by. */
   key: string;
   region: RoofRegion;
@@ -255,6 +257,19 @@ export const rowsOf = ({ buildings }: Painting, ref: string) =>
 
 // --- The colours ----------------------------------------------------------------------------
 
+/** The mean colour of a glass wall's panes in the Model look. */
+const paneColour = 0x6b7594;
+/** The colour in the first number of a wall's style (`packStyleX`). */
+const hexOfStyle = (x: number) => {
+  const rgb = x % 65536;
+  const [r, g, b] = [rgb >> 11, (rgb >> 5) & 63, rgb & 31];
+  return (
+    (Math.round((r * 255) / 31) << 16) |
+    (Math.round((g * 255) / 63) << 8) |
+    Math.round((b * 255) / 31)
+  );
+};
+
 const muted = (colour: string, base: number) =>
   new Color(base).lerp(new Color(colour), style.buildings.taggedColourStrength).getHex();
 const listed = (colours: Record<string, number>, material: string | undefined) =>
@@ -264,7 +279,8 @@ const officeOf = (kind: number) =>
 
 /** The wall and the roof texel of a piece, as `buildContext` bakes them. */
 function paintPiece(
-  { kind, seed, outline, paint }: PaintedBuilding,
+  { kind, seed, outline }: PaintedBuilding,
+  paint: Paint,
   piece: PaintedPiece,
   region: RoofRegion,
 ) {
@@ -311,17 +327,34 @@ function paintPiece(
   return { wall, roof: [finishes[finish], finished.colour, roofColour + 1, tone] };
 }
 
-/** Works out every row but the fixed ones, which it keeps. */
-function paintRows({ buildings, region, fixed }: Pick<Painting, 'buildings' | 'region' | 'fixed'>) {
+type Facts = Pick<Painting, 'buildings' | 'region' | 'fixed'>;
+
+/** The rows that no building has; the buildings' are still to be painted. */
+function bareRows({ buildings, fixed }: Facts) {
   const after = rowsAfter(buildings);
   const texels = new Float32Array(after * 4 + fixed.length);
   texels.set(plinthTexel, PLINTH_ROW * 4);
-  for (const building of buildings)
-    building.pieces.forEach((piece, i) => {
-      const { wall, roof } = paintPiece(building, piece, region);
-      texels.set([...wall, ...roof], (building.first + 2 * i) * 4);
-    });
   texels.set(fixed, after * 4);
+  return texels;
+}
+
+/** Writes a building's rows. */
+function paintBuilding(
+  texels: Float32Array,
+  building: PaintedBuilding,
+  paint: Paint,
+  region: RoofRegion,
+) {
+  building.pieces.forEach((piece, i) => {
+    const { wall, roof } = paintPiece(building, paint, piece, region);
+    texels.set([...wall, ...roof], (building.first + 2 * i) * 4);
+  });
+}
+
+function paintRows(facts: Facts) {
+  const texels = bareRows(facts);
+  for (const building of facts.buildings)
+    paintBuilding(texels, building, building.paint, facts.region);
   return texels;
 }
 
@@ -335,46 +368,155 @@ export function paintingOf(
   return { key, ...facts, texels: paintRows(facts) };
 }
 
+/** Buildings painted between two pauses of `repaintSteps`. */
+const STEP = 32;
+
 /** Paints a tile by other rules and patches, in place; the shapes they would give are not looked at
  * (`colourOnly` says whether that is all right). `sheets` as they hold at the tile's level
  * (`sheetsAt`), `key` their `paintKey`. `picks`, if given, are the tile's: they tell from then on
- * why each building has the colours it has. Gives how many of those are drawn otherwise than before. */
-export function repaint(
+ * why each building has the colours it has. Gives how many of those are drawn otherwise than before.
+ *
+ * It pauses after every few buildings, so that the work can go over several frames. Nothing of the
+ * painting or the picks changes before the last step, which changes all of it. */
+export function* repaintSteps(
   painting: Painting,
   picks: readonly Picked[],
   sheets: Sheets,
   key: string,
   patches: readonly PlacedPatch[] = [],
-): number {
+): Generator<void, number> {
   const patchesOf = new Map<string, PlacedPatch[]>();
   for (const patch of patches) {
     const list = patchesOf.get(patch.ref);
     if (list) list.push(patch);
     else patchesOf.set(patch.ref, [patch]);
   }
-  let changed = 0;
-  painting.buildings.forEach((building, i) => {
+  const { buildings, region } = painting;
+  const texels = bareRows(painting);
+  const resolved: ReturnType<typeof resolvePaint>[] = [];
+  for (const building of buildings) {
     const { ref, facts, at } = building;
     // One object's outlines are told apart by a number after its ref (assemble.ts).
     const own = patchesOf.get(ref.replace(/#\d+$/, ''));
-    const { paint, why } = resolvePaint(facts, ref, scopeAt(sheets, ...at), own);
+    const made = resolvePaint(facts, ref, scopeAt(sheets, ...at), own);
+    paintBuilding(texels, building, made.paint, region);
+    if (resolved.push(made) % STEP === 0) yield;
+  }
+  let changed = 0;
+  buildings.forEach((building, i) => {
+    const { paint, why } = resolved[i]!;
     building.paint = paint;
     const pick = picks[i];
-    if (pick?.ref !== ref) return;
+    if (pick?.ref !== building.ref) return;
     const now = paintedAs(pick, why);
     if (now.drawn !== pick.drawn) changed++;
     Object.assign(pick, now);
   });
   painting.key = key;
-  painting.texels = paintRows(painting);
+  // The texture reads these very numbers (`rowTexture`).
+  painting.texels.set(texels);
   return changed;
 }
 
+/** `repaintSteps`, all at once. */
+export function repaint(...args: Parameters<typeof repaintSteps>): number {
+  const steps = repaintSteps(...args);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value;
+}
+
+/** Buildings that speak for all those of a tile's towns (coarse.ts `townOf`). */
+export interface Town {
+  painting: Painting;
+  /** How much of the tile's footprints each of them stands for. */
+  weights: number[];
+  /** What each shows from the side, on the mean over all sides, to its footprint. */
+  sides: number[];
+}
+type Rgb = [number, number, number];
+
+/** What a town looks like from afar, on the mean over its buildings (linear colours). */
+export interface TownLook {
+  /** Its roofs by their area and its walls by theirs, as the Model look draws them. */
+  roof: Rgb;
+  wall: Rgb;
+  /** Its roofs in the plain look. */
+  plainRoof: Rgb;
+  /** Its walls seen from the side, to its footprints. */
+  sides: number;
+}
+
+const meanOf = (parts: readonly { hex: number; share: number }[]) => {
+  const sum: Rgb = [0, 0, 0],
+    colour = new Color();
+  let all = 0;
+  for (const { hex, share } of parts) {
+    colour
+      .setHex(hex)
+      .toArray()
+      .forEach((v, ch) => (sum[ch]! += v * share));
+    all += share;
+  }
+  return sum.map((v) => v / (all || 1)) as Rgb;
+};
+
+export function townLook({ painting, weights, sides }: Town): TownLook {
+  const { buildings, texels } = painting;
+  const pieces = buildings.flatMap(({ first, pieces: { length } }, i) =>
+    Array.from({ length }, (_, k) => {
+      const at = (first + 2 * k) * 4;
+      const [styleX, style, wall] = texels.subarray(at, at + 3) as unknown as Rgb;
+      const [finish, tint, roof] = texels.subarray(at + 4, at + 7) as unknown as Rgb;
+      const share = weights[i]! / length;
+      const material = Math.floor(style / styleBits.material) % 8;
+      return {
+        share,
+        side: share * sides[i]!,
+        roof: finish > 0 ? tint : roof - 1,
+        plainRoof: roof - 1,
+        wall:
+          material === wallMaterials.glass
+            ? paneColour
+            : material > 0
+              ? hexOfStyle(styleX)
+              : Math.abs(wall) - 1,
+      };
+    }),
+  );
+  const total = (of: 'share' | 'side') => pieces.reduce((sum, piece) => sum + piece[of], 0);
+  return {
+    roof: meanOf(pieces.map(({ roof: hex, share }) => ({ hex, share }))),
+    wall: meanOf(pieces.map(({ wall: hex, side: share }) => ({ hex, share }))),
+    plainRoof: meanOf(pieces.map(({ plainRoof: hex, share }) => ({ hex, share }))),
+    sides: total('side') / (total('share') || 1),
+  };
+}
+
+/** About how many bytes plain data takes in memory, by how V8 keeps it with compressed pointers: a
+ * head and a word a field, and its numbers that are no small integers and its texts beside it. */
+function weightOf(value: unknown): number {
+  if (typeof value === 'string') return 12 + value.length;
+  if (typeof value === 'number')
+    return Number.isInteger(value) && Math.abs(value) < 2 ** 30 ? 0 : 12;
+  if (typeof value !== 'object' || value === null) return 0;
+  const list = Array.isArray(value);
+  let bytes = list ? 24 : 12;
+  for (const own of list ? (value as unknown[]) : Object.values(value)) bytes += 4 + weightOf(own);
+  return bytes;
+}
+
+/** Bytes a painting holds for as long as its tile does: the rows, on the GPU and in memory, and the
+ * facts they are worked out from (estimated). */
+export const paintingBytes = ({ texels, buildings }: Painting) =>
+  2 * texels.byteLength + weightOf(buildings);
+
 // --- The vertices ---------------------------------------------------------------------------
 
-/** Row numbers for `count` vertices, in as few bytes as hold them. */
+/** Row numbers for `count` vertices, in as few bytes as hold them. Never 32-bit integers: three.js
+ * binds those as such, and the shader reads a float, which holds every row below 2 ** 24. */
 export const rowArray = (count: number, rows: number) =>
-  rows > 0x10000 ? new Uint32Array(count) : new Uint16Array(count);
+  rows > 0x10000 ? new Float32Array(count) : new Uint16Array(count);
 
 /** Takes the baked colours out of a tile's buildings and gives each vertex its row instead. `sources`
  * say which building made which vertices, in the order the app builds them: for each piece its roof,
@@ -491,14 +633,17 @@ export function takeColours(
 
 // --- The material ---------------------------------------------------------------------------
 
-/** The rows as a texture, or one empty row for what has none. It holds `painting.texels` as they are
- * now: after `repaint` it is made again. */
+/** The rows as a texture, or one empty row for what has none. `painting.texels` is from then on a
+ * view of the texture's own numbers: after `repaint` the texture only needs to be sent again. */
 export function rowTexture(painting?: Painting): DataTexture {
   const rows = painting ? painting.texels.length / 4 : 1;
   const width = painting ? ROWS_ACROSS : 1,
     height = Math.ceil(rows / width);
   const data = new Float32Array(width * height * 4);
-  if (painting) data.set(painting.texels);
+  if (painting) {
+    data.set(painting.texels);
+    painting.texels = data.subarray(0, painting.texels.length);
+  }
   const texture = new DataTexture(data, width, height, RGBAFormat, FloatType);
   texture.magFilter = texture.minFilter = NearestFilter;
   texture.needsUpdate = true;
@@ -513,10 +658,32 @@ export function rowTexture(painting?: Painting): DataTexture {
 // The style pass (style-pass.ts) reads `uv` and `facade` right after `begin_vertex`: from there on
 // they are what the row says. A mesh without the attribute reads any number for it, and the texture
 // of one row gives that row for each.
+//
+// Walls without windows (`paintPlain`): the Model look takes a glass wall's colour from its panes, and
+// draws a retail box's and a hall's band against the wall's height, which plain walls do not say. So
+// a glass wall is drawn as a rendered one in the panes' mean colour, as the quick walls are (warm.ts),
+// and a box and a hall in their cladding alone.
+/** The mean colour of a glass wall's panes as a wall's style has it. */
+export const paneRgb565 = packStyleX(paneColour, 0, 0);
+const float = (n: number) => n.toFixed(1);
+/** What it makes of `cfRow`; globe-warm.test.ts runs it. */
+export const plainRow = `
+vec4 cfPlainRow() {
+  if (cfRow.z >= 0.0) return cfRow;
+  if (floor(cfRow.w + 0.01) == 2.0 || mod(floor(cfRow.y / 2.0), 8.0) == 7.0)
+    return vec4(${float(paneRgb565)}, 4.0, cfRow.z, 0.0);
+  float code = cfRow.y;
+  code -= ${float(styleBits.bigBox)} * mod(floor(code / ${float(styleBits.bigBox)}), 2.0);
+  code -= ${float(styleBits.industrial)} * mod(floor(code / ${float(styleBits.industrial)}), 2.0);
+  return vec4(cfRow.x, code, cfRow.zw);
+}
+`;
 const rowShader = `
 attribute float row;
 uniform highp sampler2D paintRows;
+uniform float paintPlain;
 vec4 cfRow;
+${plainRow}
 vec4 cfRowAt(float n) {
   int at = int(n + 0.5);
   ivec2 last = textureSize(paintRows, 0) - 1;
@@ -537,13 +704,18 @@ vec4 cfRowFacade(vec4 baked) {
 `;
 
 /** Makes the app's walls and roofs (`buildingMaterial`) read their colours from `rows`. All such
- * materials have one program. */
-export function paintedWalls<M extends Material>(material: M, rows: IUniform<DataTexture>): M {
+ * materials have one program. `plain`: the walls have no windows. */
+export function paintedWalls<M extends Material>(
+  material: M,
+  rows: IUniform<DataTexture>,
+  plain = false,
+): M {
   const key = material.customProgramCacheKey();
   const app = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     app.call(material, shader, renderer);
     shader.uniforms.paintRows = rows;
+    shader.uniforms.paintPlain = { value: Number(plain) };
     shader.vertexShader =
       rowShader +
       shader.vertexShader
@@ -551,6 +723,7 @@ export function paintedWalls<M extends Material>(material: M, rows: IUniform<Dat
           '#include <color_vertex>',
           `#include <color_vertex>
 cfRow = cfRowAt(row);
+if (paintPlain > 0.5) cfRow = cfPlainRow();
 if (cfRow.z != 0.0) vColor.rgb = cfRowColour(abs(cfRow.z) - 1.0);`,
         )
         .replace(

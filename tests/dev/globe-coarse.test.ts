@@ -17,13 +17,14 @@ import {
   heightField,
   heldBoxes,
   keepsBox,
+  leftOut,
   linesFor,
   pixelU,
   rasterZoomOf,
   rastersFor,
+  shareInAlpha,
   surfaceOf,
-  tintPicture,
-  townColour,
+  townOf,
   type CoarseLevel,
   type LayerLike,
   type Segment,
@@ -43,6 +44,7 @@ import { coarse, type CoarseResult } from '../../dev/globe/job-coarse';
 import type { TileResult } from '../../dev/globe/tile-layer';
 import { terrainGrid } from '../../dev/globe/ground';
 import { buildingMesh } from '../../dev/globe/job-build';
+import { repaint, townLook } from '../../dev/globe/palette';
 import { createTerrain } from '../../src/render3d/terrain';
 
 /** What the job's loaders (worker-data.ts) give and what it posts. */
@@ -367,41 +369,155 @@ describe('the built-up tint', () => {
     expect(builtUp(tile, [half], [])[40 * PICTURE_PX + 40]).toBe(128);
   });
 
-  it('has the roofs of its part of the world', () => {
-    const [tile, shingle] = [townColour('tile'), townColour('shingle')];
-    const red = ([r, , b]: readonly number[]) => r! / b!;
-    expect(red(tile)).toBeGreaterThan(red(shingle));
-    // As dark as roofs and the shade between them.
-    for (const colour of [tile, shingle])
-      for (const v of colour) expect(v > 0.05 && v < 0.3).toBe(true);
-    expect(townColour('tile')).toEqual(tile);
-  });
+  const children = 4,
+    child = (dx: number, dy: number): TileId => ({
+      z: 14,
+      x: tile.x * children + dx,
+      y: tile.y * children + dy,
+    });
+  /** The mean share of a square of pixels, 0 to 1. */
+  const mean = (built: Uint8Array, c0: number, r0: number, size: number) => {
+    let sum = 0;
+    for (let r = r0; r < r0 + size; r++)
+      for (let c = c0; c < c0 + size; c++) sum += built[r * PICTURE_PX + c]!;
+    return sum / 255 / size ** 2;
+  };
 
-  it('is fainter over urban land cover, and full where a footprint lies in it', () => {
-    const urban = polygon([square(x0, y0, 100 * px)]);
-    const built = builtUp(tile, [block], [urban]);
-    const open = built[5 * PICTURE_PX + 5]!;
-    expect(open).toBeGreaterThan(0);
-    expect(open).toBeLessThan(255);
+  it('is that of the finer footprints where a zoom-14 tile is held', () => {
+    // The tile itself has one building there; the zoom-14 tile has two.
+    const small = polygon([square(x0 + 40 * px, y0 + 40 * px, 4 * px)]);
+    const held = [{ tile: child(0, 0), footprints: [block, small] }];
+    const built = builtUp(tile, [block], held);
+    expect(built[42 * PICTURE_PX + 42]).toBe(255);
     expect(built[32 * PICTURE_PX + 28]).toBe(255);
-    expect(built[200 * PICTURE_PX + 200]).toBe(0);
+    expect(built[50 * PICTURE_PX + 50]).toBe(0);
   });
 
-  it('takes the picture to the roofs by its share', () => {
-    const pixels = new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255]);
-    tintPicture(pixels, new Uint8Array([0, 255, 128]));
-    expect([...pixels.slice(0, 4)]).toEqual([0, 0, 0, 255]);
-    expect(pixels[4]).toBeGreaterThan(200);
-    expect(pixels[8]! / pixels[4]!).toBeCloseTo(0.5, 1);
-    // The share is in the alpha, for the drawn styles.
-    expect([pixels[7], pixels[11]]).toEqual([128, 191]);
+  const at = (c: number, r: number, size: number, key?: number) => ({
+    ...polygon([square(x0 + c * px, y0 + r * px, size * px)]),
+    ...(key !== undefined && { key }),
+  });
+  const large = [at(20, 20, 8, 1), at(100, 20, 8, 2)];
+
+  it('counts what coarse tiles leave out where a zoom-14 tile tells, by the number of a building', () => {
+    const small = at(40, 40, 4, 3);
+    // Ids are no help: a coarse tile's buildings have none of Overture's.
+    const held = [{ tile: child(0, 0), footprints: [{ ...large[0]!, id: 'gers' }, small] }];
+    expect(leftOut(held, large)).toEqual({ features: [small], each: (4 * px) ** 2 });
+    expect(leftOut([], large)).toEqual({ features: [], each: 0 });
+    // Nothing of the tile itself is known there: no telling how much it leaves out.
+    expect(leftOut([{ tile: child(0, 0), footprints: [small] }], large).each).toBe(0);
   });
 
-  it('leaves the water in a town as it is', () => {
-    const river = [0x9c, 0xc3, 0xdf, 255],
-      pixels = new Uint8ClampedArray(river);
-    tintPicture(pixels, new Uint8Array([180]));
-    expect([...pixels]).toEqual(river);
+  it('adds what the tile leaves out round what it has, and fades with distance', () => {
+    const held = [{ tile: child(0, 0), footprints: [large[0]!, at(40, 40, 8, 3)] }];
+    const built = builtUp(tile, large, held, (8 * px) ** 2);
+    expect(built[24 * PICTURE_PX + 104]).toBe(255);
+    const around = [mean(built, 96, 16, 16), mean(built, 112, 16, 16), mean(built, 150, 20, 30)];
+    expect(around[0]).toBeGreaterThan(around[1]!);
+    expect(around[1]).toBeGreaterThan(around[2]!);
+    expect(around[2]).toBe(0);
+    // Not where all is known.
+    expect(mean(built, 0, 0, 64)).toBeCloseTo((2 * 64) / 64 ** 2, 3);
+    // Nothing is known of what is left out: nothing is added.
+    expect(mean(builtUp(tile, large), 64, 0, 64)).toBeCloseTo(64 / 64 ** 2, 3);
+  });
+
+  it('adds as much round a hall as round a house, however large the hall is', () => {
+    const added = (size: number) => {
+      const own = [at(100, 100, size, 1)];
+      const [some, none] = [(4 * px) ** 2, 0].map((each) => builtUp(tile, own, [], each));
+      return some!.reduce((sum, v, i) => sum + (none![i]! < 255 ? v - none![i]! : 0), 0);
+    };
+    const house = added(2);
+    expect(house).toBeGreaterThan(0);
+    // A hall hides what falls on itself, and no more is added for its size.
+    expect(added(8)).toBeLessThanOrEqual(house);
+    expect(added(8)).toBeGreaterThan(house / 2);
+  });
+
+  it('spreads nothing over water, by its polygons, whatever its colour', () => {
+    const river = polygon([square(x0 + 110 * px, y0, 6 * px, 60 * px)], { subtype: 'river' });
+    const built = builtUp(tile, large, [], (8 * px) ** 2, [river]);
+    expect(mean(built, 110, 20, 6)).toBe(0);
+    expect(mean(built, 117, 20, 6)).toBeGreaterThan(0);
+  });
+
+  it('is in the alpha, whatever the colour is', () => {
+    // Land, wetland, snow, a road.
+    const colours = [
+      [230, 225, 215],
+      [0xbc, 0xd3, 0xc6],
+      [240, 245, 250],
+      [201, 199, 194],
+    ];
+    const pixels = new Uint8ClampedArray(colours.flatMap((colour) => [...colour, 255]));
+    shareInAlpha(pixels, new Uint8Array([0, 255, 128, 255]));
+    colours.forEach((colour, i) => expect([...pixels.slice(i * 4, i * 4 + 3)]).toEqual(colour));
+    expect([3, 7, 11, 15].map((i) => pixels[i])).toEqual([255, 128, 191, 128]);
+  });
+
+  describe('what its towns look like', () => {
+    const frame = tileFrame(tile);
+    const house = (id: string, side: number, colour: string, dx: number, height = 9) =>
+      polygon([square(x0 + dx, y0 + 3000, side)], { height, id, roof_color: colour }, id);
+    const world: Sheets = { world: worldSheet };
+    const none = leftOut([], []);
+    const roofOf = (hex: string) =>
+      townLook(townOf(frame, [house('one', 200, hex, 3000)], [], none, world)!).plainRoof;
+    const [RED, BLUE] = ['#cc2222', '#2222cc'];
+
+    it('has the mean of the roofs by their area', () => {
+      const own = [house('r', 300, RED, 3000), house('b', 100, BLUE, 9000)];
+      const { plainRoof } = townLook(townOf(frame, own, [], none, world)!);
+      const [r, b] = [roofOf(RED), roofOf(BLUE)];
+      plainRoof.forEach((v, ch) => expect(v).toBeCloseTo(0.9 * r[ch]! + 0.1 * b[ch]!, 2));
+    });
+
+    it('takes a held tile’s buildings for the tile’s own there', () => {
+      const held = [{ tile: child(0, 0), footprints: [house('b', 200, BLUE, 3000)] }];
+      const town = townOf(frame, [house('r', 200, RED, 3000)], held, none, world)!;
+      expect(townLook(town).plainRoof).toEqual(roofOf(BLUE));
+    });
+
+    it('counts the buildings that are left out by how much is', () => {
+      const missing = { features: [house('b', 200, BLUE, 60_000)], each: 200 ** 2 };
+      const { plainRoof } = townLook(
+        townOf(frame, [house('r', 200, RED, 3000)], [], missing, world)!,
+      );
+      const [r, b] = [roofOf(RED), roofOf(BLUE)];
+      plainRoof.forEach((v, ch) => expect(v).toBeCloseTo((r[ch]! + b[ch]!) / 2, 2));
+    });
+
+    it('tells how much of their sides is seen', () => {
+      const sidesOf = (height: number) =>
+        townLook(townOf(frame, [house('one', 200, RED, 3000, height)], [], none, world)!).sides;
+      // A square is 4 / pi times its side broad on the mean.
+      const side = 200 * frame.mPerUnit;
+      expect(sidesOf(20)).toBeCloseTo((20 * 4) / Math.PI / side, 3);
+      expect(sidesOf(40)).toBeCloseTo(2 * sidesOf(20), 6);
+    });
+
+    it('follows a rule for colours without the footprints', () => {
+      const open = Array.from({ length: 400 }, (_, i) =>
+        polygon([square(x0 + 3000 + i * 120, y0 + 3000, 60)], { height: 8 }, `h${i}`),
+      );
+      const green: Sheets = {
+        world: { ...worldSheet, 'roof.colour': { '#118833': 1 }, 'wall.colour': { '#118833': 1 } },
+      };
+      const town = townOf(frame, open, [], none, world, 'a')!;
+      expect(town.painting.buildings.length).toBeLessThanOrEqual(256);
+      const before = townLook(town);
+      repaint(town.painting, [], green, 'b');
+      const after = townLook(town);
+      for (const part of ['roof', 'wall', 'plainRoof'] as const)
+        expect(after[part]).not.toEqual(before[part]);
+      expect(after).toEqual(townLook(townOf(frame, open, [], none, green, 'b')!));
+    });
+
+    it('is nothing where the tile knows no building', () => {
+      expect(townOf(frame, [], [], none, world)).toBeUndefined();
+    });
   });
 });
 
@@ -701,9 +817,12 @@ describe('the same input twice', () => {
       );
       const boxes = boxMesh(boxesOf(features, coarseErrorM(frame)), surfaceOf(frame, heights));
       const ground = coarseGround(frame, heights);
-      const built = builtUp(tile, [raw], [polygon([square(x0, y0, 77.3 * px)])]);
+      const held = [{ tile: home, footprints: [raw, polygon([square(x0, y0, 77.3 * px)])] }];
+      const missing = leftOut(held, [raw]);
+      const built = builtUp(tile, [raw], held, missing.each);
       const pixels = new Uint8ClampedArray(PICTURE_PX ** 2 * 4).fill(200);
-      tintPicture(pixels, built);
+      shareInAlpha(pixels, built);
+      const town = townOf(frame, [raw], held, missing, { world: worldSheet })!;
       return [
         ...Object.values(boxes.attributes).map((a) => a.array),
         boxes.index!,
@@ -713,6 +832,7 @@ describe('the same input twice', () => {
         ground.indices,
         built,
         pixels,
+        town.painting.texels,
       ].map((view) =>
         Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString('base64'),
       );
@@ -726,7 +846,7 @@ describe('the same input twice', () => {
 describe('the job', () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it('makes the same ground whether or not it holds zoom-14 tiles', async () => {
+  it('makes the same ground of the same footprints, its own or those of a zoom-14 tile', async () => {
     // A canvas that notes what is painted, in place of the browser's.
     class Canvas {
       log: unknown[] = [];

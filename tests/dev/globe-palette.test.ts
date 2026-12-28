@@ -13,7 +13,10 @@ import {
   PLINTH_ROW,
   ROWS_ACROSS,
   paintedWalls,
+  paintingBytes,
   repaint,
+  repaintSteps,
+  rowArray,
   rowTexture,
   rowsOf,
   type Painting,
@@ -354,6 +357,11 @@ describe('an edit that only paints', () => {
     const taller = { world: { ...worldSheet, 'height.default': 14 } };
     expect(paintKey(taller, tile)).toBe(paintKey(world, tile));
     expect(shapeKey(taller, tile)).not.toBe(shapeKey(world, tile));
+    // A patch that paints, and one that only shapes.
+    expect(paintKey(world, tile, patches)).not.toBe(paintKey(world, tile));
+    const other = patch('house-3', { wallColour: '#112234' });
+    expect(paintKey(world, tile, [other])).not.toBe(paintKey(world, tile, [patches[0]!]));
+    expect(paintKey(world, tile, [patch('house-3', { height: 20 })])).toBe(paintKey(world, tile));
   });
 });
 
@@ -398,6 +406,54 @@ describe('the boxes of a coarse tile', () => {
   });
 });
 
+describe('painting over several frames', () => {
+  it('changes nothing before its last step', () => {
+    const { painting, picks } = build('far');
+    const before = structuredClone({ painting, picks });
+    const steps = repaintSteps(painting, picks, repainted, 'other');
+    let count = 0;
+    let step = steps.next();
+    for (; !step.done; step = steps.next(), count++) expect({ painting, picks }).toEqual(before);
+    expect(count).toBeGreaterThan(3);
+    expect(step.value).toBeGreaterThan(0);
+    expect(painting.key).toBe('other');
+    expect(painting.texels).toEqual(build('far', repainted).painting.texels);
+  });
+
+  it('counts the facts that a tile keeps for it', () => {
+    const { painting } = build('far');
+    const facts = paintingBytes(painting) - 2 * painting.texels.byteLength;
+    expect(facts / painting.buildings.length).toBeGreaterThan(200);
+    expect(facts / painting.buildings.length).toBeLessThan(2000);
+  });
+});
+
+describe('the numbers of the rows', () => {
+  it('are of a type that the shader reads as a float, however many there are', () => {
+    expect(rowArray(3, 0x10000)).toBeInstanceOf(Uint16Array);
+    // three.js binds 32-bit integers as integers, which a float attribute does not match.
+    const many = rowArray(3, 0x10001);
+    expect(many).toBeInstanceOf(Float32Array);
+    many[0] = 0x123457;
+    expect(many[0]).toBe(0x123457);
+  });
+});
+
+describe('the heights of plain walls', () => {
+  it('go from the foot of the building to its top', () => {
+    const { packed } = build('far');
+    const info = packed.attributes.windowInfo!.array as Float32Array;
+    const range = rangeOf(packed.ids!, refOf('tower'));
+    const ys = range.flatMap(({ start, count }) =>
+      Array.from({ length: count }, (_, i) => info[(start + i) * 3 + 1]!),
+    );
+    expect(Math.min(...ys)).toBe(0);
+    expect(Math.max(...ys)).toBeGreaterThanOrEqual(60);
+    // It still has no windows.
+    expect(info.every((v, i) => i % 3 === 1 || v === 0)).toBe(true);
+  });
+});
+
 describe('the material that reads the rows', () => {
   const written = (material: MeshLambertMaterial) => {
     const { vertexShader, fragmentShader } = ShaderLib.lambert;
@@ -432,6 +488,30 @@ describe('the material that reads the rows', () => {
     expect([blank.width, blank.height, ...(blank.data as Float32Array)]).toEqual([
       1, 1, 0, 0, 0, 0,
     ]);
+  });
+
+  it('keeps one copy of the rows in memory, and paints in it', () => {
+    const { painting } = build('near');
+    const texture = rowTexture(painting);
+    const data = texture.image.data as Float32Array;
+    expect(painting.texels.buffer).toBe(data.buffer);
+    repaint(painting, [], repainted, 'other');
+    expect(painting.texels.buffer).toBe(data.buffer);
+    expect([...data.subarray(0, painting.texels.length)]).toEqual([
+      ...build('near', repainted).painting.texels,
+    ]);
+  });
+
+  it('is told that a plain block has no windows', () => {
+    const layers = new TileLayers(new Map());
+    const plainOf = (detail: 'near' | 'far') => {
+      const { buildings } = layers.make(
+        { buildings: build(detail).packed },
+        { x: 0, z: 0, scale: 1 },
+      );
+      return written(buildings!.material as MeshLambertMaterial).uniforms.paintPlain;
+    };
+    expect([plainOf('near'), plainOf('far')]).toEqual([{ value: 0 }, { value: 1 }]);
   });
 
   it('is shared by the near detail’s walls, whose colours stay in their vertices', () => {

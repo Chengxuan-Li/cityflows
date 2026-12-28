@@ -17,6 +17,7 @@ import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PackedLayer } from './pack';
+import type { PatchSet } from './patches';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
@@ -70,9 +71,12 @@ const HIGHEST_M = 9000;
 /** How a click's ray goes on over ground that nothing holds, metres. */
 const NO_GROUND_STEP_M = 20;
 
+/** How long tiles are painted anew in a frame, milliseconds: it ends with the step that passes it. */
+const PAINT_MS = 4;
+
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
-/** A coarse tile is made again for the boxes of this many more of its children. */
+/** A coarse tile is made again for this many more of its children, or of the tiles round it. */
 const MORE_CHILDREN = 4;
 
 /** The zoom-14 tiles in a coarser one. */
@@ -125,7 +129,7 @@ export class Tiles {
   private readonly frames = new WeakMap<TileSlot, TileFrame>();
   /** The first view a job sent, for what it sends after it. */
   private readonly arriving = new WeakMap<TileSlot, Layer>();
-  /** How many of its children's buildings a coarse tile was made with. */
+  /** How many zoom-14 tiles' buildings a coarse tile was made with. */
   private readonly children = new WeakMap<TileSlot, number>();
   /** Page clock, by slot name: when its near detail was asked of a worker. */
   private readonly detailAsked = new Map<string, number>();
@@ -161,8 +165,16 @@ export class Tiles {
   };
   /** The tiles of that change whose new view is still to come, by slot name. */
   private changing = new Set<string>();
-  /** Tiles that are held in colours of older rules: one is painted anew each frame. */
-  private unpainted: TileSlot[] = [];
+  /** Tiles that are held in colours of older rules, the next to be painted first, and the rule change
+   * since which each is. */
+  private unpainted: { slot: TileSlot; since: number }[] = [];
+  /** The one that is being painted, over several frames. */
+  private inPaint?: { slot: TileSlot; layer: Layer; steps: Generator<void, number> };
+  private changes = 0;
+
+  /** The patches in force. The page passes none yet, and no job is told of them: only what they
+   * paint shows. */
+  private patches?: PatchSet;
 
   constructor(
     public sheets: Sheets,
@@ -182,9 +194,13 @@ export class Tiles {
         worker.postMessage(this.jobOf(slot, id));
       },
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
-      better: (slot) =>
-        slot.level === 'L2' &&
-        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
+      better: (slot) => {
+        if (slot.level !== 'L2') return false;
+        const had = this.children.get(slot) ?? 0,
+          now = this.childrenHere(slot.tile).length + this.aroundHere(slot.tile).length;
+        // The first one tells what the tile's own footprints leave out (coarse.ts `leftOut`).
+        return now >= had + (had ? MORE_CHILDREN : 1);
+      },
       renew: (worker) => this.renewWorker(worker),
       discard: (slot, layer) => {
         if (slot.level === 'N') return this.details.drop(layer);
@@ -215,6 +231,7 @@ export class Tiles {
     this.lastChange = undefined;
     this.changing.clear();
     this.unpainted = [];
+    this.inPaint = undefined;
     this.entered = true;
   }
 
@@ -334,6 +351,23 @@ export class Tiles {
     return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
   }
 
+  /** Those along its outside, where the coarse tile they are in is at hand as well. */
+  private aroundHere(tile: TileId) {
+    const down = 14 - tile.z,
+      n = 2 ** down,
+      x0 = tile.x * n - 1,
+      y0 = tile.y * n - 1;
+    const edge = [0, n + 1];
+    return Array.from({ length: (n + 2) ** 2 }, (_, i) => [i % (n + 2), Math.floor(i / (n + 2))])
+      .filter(([dx, dy]) => edge.includes(dx!) || edge.includes(dy!))
+      .map(([dx, dy]) => ({ z: 14, x: x0 + dx!, y: y0 + dy! }))
+      .filter(
+        ({ x, y }) =>
+          this.fetcher.has('buildings', { z: 14, x, y }) &&
+          this.fetcher.has('buildings', { z: tile.z, x: x >> down, y: y >> down }),
+      );
+  }
+
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
@@ -349,9 +383,10 @@ export class Tiles {
         crowns: settings.crowns,
       };
     if (zoomOf(level) < 14) {
-      const children = level === 'L2' ? this.childrenHere(tile) : [];
-      this.children.set(slot, children.length);
-      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
+      const children = level === 'L2' ? this.childrenHere(tile) : [],
+        around = level === 'L2' ? this.aroundHere(tile) : [];
+      this.children.set(slot, children.length + around.length);
+      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children, around };
     }
     return {
       type: 'build',
@@ -542,41 +577,76 @@ export class Tiles {
     return (level === 'N' ? sheetKey : shapeKey)(sheetsAt(this.sheets, level), tile);
   }
 
-  /** Paints a tile by the rules in force, if it is not: a tile that was stored or asked for under
-   * others may not be. Gives how many of its buildings are drawn otherwise than before. */
-  private paint({ tile, level }: TileSlot, layer: Layer) {
+  /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */
+  private paintSteps({ tile, level }: TileSlot, layer: Layer) {
     const sheets = sheetsAt(this.sheets, level),
-      key = paintKey(sheets, tile);
-    if (!layer.painting || layer.painting.key === key) return 0;
-    return this.layers.repaint(layer, sheets, key);
+      patches = this.patches?.at(tile).patches ?? [],
+      key = paintKey(sheets, tile, patches);
+    const now = this.layers.paintedBy(layer);
+    if (now === undefined || now === key) return undefined;
+    return this.layers.repaint(layer, sheets, key, patches);
   }
 
+  /** Paints a tile that joins, all at once: it may have been stored or asked for under other rules. */
+  private paint(slot: TileSlot, layer: Layer) {
+    const steps = this.paintSteps(slot, layer);
+    while (steps && !steps.next().done);
+  }
+
+  /** Goes on painting the tiles that wait for it, for `PAINT_MS` of a frame. */
   private paintNext() {
-    const slot = this.unpainted.shift();
-    if (!slot) return;
-    if (slot.made && this.plan.slots.get(slot.name) === slot) {
-      const changed = this.paint(slot, slot.made);
-      if (this.lastChange && this.plan.drawn.has(slot.name)) this.lastChange.buildings += changed;
-    }
+    if (!this.inPaint && !this.unpainted.length) return;
+    const end = performance.now() + PAINT_MS;
+    const here = (slot: TileSlot, layer: Layer) =>
+      this.plan.slots.get(slot.name) === slot && slot.made === layer;
+    let finished = false;
+    do {
+      if (!this.inPaint) {
+        const next = this.unpainted.shift();
+        if (!next) break;
+        const { slot } = next,
+          layer = slot.made;
+        const steps = layer && here(slot, layer) ? this.paintSteps(slot, layer) : undefined;
+        finished ||= !steps;
+        if (steps) this.inPaint = { slot, layer: layer!, steps };
+        continue;
+      }
+      const { slot, layer, steps } = this.inPaint;
+      const step = here(slot, layer) ? steps.next() : undefined;
+      if (step && !step.done) continue;
+      this.inPaint = undefined;
+      finished = true;
+      if (step?.done && this.lastChange && this.plan.drawn.has(slot.name))
+        this.lastChange.buildings += step.value;
+    } while (performance.now() < end);
+    if (!finished) return;
     this.settleChange('');
     this.onChange();
   }
 
   /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
-   * then; the others keep their geometry, and are painted anew where their colours changed. */
-  setSheets(sheets: Sheets) {
+   * then; the others keep their geometry, and are painted anew where their colours changed. Those
+   * that have waited for that through more changes come first, or quick edits would leave the last
+   * tiles as they are for good; one that is being painted is finished first, for the same reason. */
+  setSheets(sheets: Sheets, patches = this.patches) {
     this.sheets = sheets;
+    this.patches = patches;
+    const change = ++this.changes;
     this.epoch = performance.now();
     const { changed, kept } = this.plan.setRules();
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
-    const held = [...this.plan.slots.values()].filter(({ tile, level, made, rules, madeWith }) => {
-      const key = made?.painting?.key;
-      if (level === 'N' || key === undefined || rules !== madeWith) return false;
-      return key !== paintKey(sheetsAt(sheets, level), tile);
+    const waited = new Map(this.unpainted.map(({ slot, since }) => [slot, since]));
+    const held = [...this.plan.slots.values()].filter((slot) => {
+      const { level, made, rules, madeWith } = slot;
+      if (level === 'N' || !made || rules !== madeWith) return false;
+      return slot === this.inPaint?.slot || this.paintSteps(slot, made) !== undefined;
     });
     const { drawn } = this.plan;
-    this.unpainted = held.sort((a, b) => Number(drawn.has(b.name)) - Number(drawn.has(a.name)));
+    const hidden = ({ slot }: { slot: TileSlot }) => Number(!drawn.has(slot.name));
+    this.unpainted = held
+      .map((slot) => ({ slot, since: waited.get(slot) ?? change }))
+      .sort((a, b) => a.since - b.since || hidden(a) - hidden(b));
     this.lastChange = {
       buildings: 0,
       tiles: changed.length,
@@ -591,7 +661,7 @@ export class Tiles {
   /** A tile of the last rule change shows its new view, or never will. */
   private settleChange(name: string) {
     this.changing.delete(name);
-    const over = !this.changing.size && !this.unpainted.length;
+    const over = !this.changing.size && !this.unpainted.length && !this.inPaint;
     if (this.lastChange && this.lastChange.ms === undefined && over)
       this.lastChange.ms = performance.now() - this.lastChange.startedAt;
   }

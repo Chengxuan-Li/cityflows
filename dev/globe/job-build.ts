@@ -20,7 +20,7 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import { paintedBuildings, paintingOf, takeColours, type Painting } from './palette';
+import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 import {
@@ -107,6 +107,19 @@ function pack(geometry: BufferGeometry, sources: readonly SourceRange[]): Packed
   };
 }
 
+/** Says how high over its building's foot each corner of a plain block is, which the app says of walls
+ * with windows only: the Model look shades a wall toward the street by it, and one that says nothing
+ * is as dark all the way up as at its foot. */
+function measureHeights(attributes: Packed['attributes'], sources: readonly SourceRange[]) {
+  const position = attributes.position!.array as Float32Array,
+    info = attributes.windowInfo!.array as Float32Array;
+  for (const { start, count } of sources) {
+    let foot = Infinity;
+    for (let i = start; i < start + count; i++) foot = Math.min(foot, position[i * 3 + 1]!);
+    for (let i = start; i < start + count; i++) info[i * 3 + 1] = position[i * 3 + 1]! - foot;
+  }
+}
+
 /** A tile's buildings (`assembleBuildings`) as one mesh, and that mesh packed with the table of its
  * buildings and the rows of their colours (palette.ts), painted by the rules of `key` (`paintKey`).
  * `near`: walls with windows and roofs as they are shaped; `far`: plain blocks. */
@@ -140,7 +153,8 @@ export function buildingMesh(
   const packed = pack(geometry, sources);
   if (geometry.getAttribute('normal')) {
     const buildings = paintedBuildings(frame, assembled, { roofs: context.roofs });
-    packed.painting = paintingOf(key, region, buildings);
+    packed.painting = { ...paintingOf(key, region, buildings), ...(!near && { plain: true }) };
+    if (!near) measureHeights(packed.attributes, sources);
     takeColours(packed.attributes, sources, packed.painting, !near);
   }
   return { geometry, packed };
@@ -283,7 +297,11 @@ export async function build(job: BuildJob) {
   const firstBitmap = await createImageBitmap(canvas);
   const groundMs = lap();
 
-  const bytes = buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0);
+  const { painting } = buildings;
+  const bytes =
+    buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0) +
+    // Its rows are among the buffers already, once.
+    (painting ? paintingBytes(painting) - painting.texels.byteLength : 0);
   const stats: TileStats = {
     cache: 'miss',
     firstMs: since(),

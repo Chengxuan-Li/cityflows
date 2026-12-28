@@ -224,12 +224,22 @@ function withoutPaint({ world, region }: Sheets): Sheets {
 /** `sheetKey` of all but the rules that only paint: while it stays, so does a tile's geometry. */
 export const shapeKey = (sheets: Sheets, tile: TileId) => sheetKey(withoutPaint(sheets), tile);
 
-/** The version of the rules that only paint, as a tile sees them. */
-export function paintKey({ world, region }: Sheets, tile: TileId) {
+/** The version of the rules and patches that only paint, as a tile sees them. `patches`: those that
+ * touch the tile (patches.ts `PatchSet.at`). */
+export function paintKey(
+  { world, region }: Sheets,
+  tile: TileId,
+  patches: readonly PlacedPatch[] = [],
+) {
   const own = regionTouches(region, tile) && region;
+  const painting = patches.flatMap((patch) => {
+    const set = pickKeys(patch.set, true);
+    return Object.keys(set).length ? [stable({ ...patch, set })] : [];
+  });
   return hashOf(
     stable(pickKeys(world, true)) +
-      (own ? stable([own.name, own.polygon]) + stable(pickKeys(own.sheet, true)) : ''),
+      (own ? stable([own.name, own.polygon]) + stable(pickKeys(own.sheet, true)) : '') +
+      painting.join(''),
   );
 }
 

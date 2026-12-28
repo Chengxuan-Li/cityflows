@@ -18,7 +18,7 @@ import {
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Packer } from '../../dev/globe/pack';
-import { paintedWalls, rowTexture } from '../../dev/globe/palette';
+import { paintedWalls, plainRow, rowTexture } from '../../dev/globe/palette';
 import { TileLayers } from '../../dev/globe/tile-layer';
 import { unpack } from '../../dev/globe/unpack';
 import {
@@ -32,7 +32,7 @@ import {
   type Stage,
 } from '../../dev/globe/warm';
 import { buildingMaterial } from '../../src/render3d/context';
-import { styleBits, wallMaterials } from '../../src/render3d/facade-style';
+import { packStyleX, styleBits, wallMaterials } from '../../src/render3d/facade-style';
 import { grassUniforms } from '../../src/render3d/grass';
 import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { looks, type Element } from '../../src/render3d/style-looks';
@@ -829,17 +829,88 @@ describe('a tile in the scene', () => {
       const grade = readGlsl(
         shader.fragmentShader
           .replace('#include <map_fragment>', '')
-          .replace('uniform vec3 globeTown;', '')
           .replace(/vec2 at = .*;/, 'vec2 at = vec2(0.0);'),
         ['CF_DRAWN'],
       );
       for (const colour of colours) {
         // Open ground: only a coarse tile's picture says in its alpha that it is built up.
-        const scope: Scope = { ...flat, globeTown: [0, 0, 0], diffuseColor: [...colour, 1] };
+        const scope: Scope = { ...flat, diffuseColor: [...colour, 1] };
         grade(scope);
         const graded = (scope.diffuseColor as number[]).slice(0, 3);
         near(drawn(colour, 0), graded, colour.join(' '));
       }
+    });
+
+    const walls = readGlsl(base.building!(palette, { ...part, windowed: true, e: 'building' }));
+    /** A wall's own colour in the look, with the varyings that the look sees. */
+    const colour = (seen: Scope) => {
+      const scope: Scope = {
+        ...flat,
+        fwidth: () => 0.001,
+        vColor: [0.8, 0.8, 0.8],
+        vDioramaSeed: 12,
+        sw: [1, 0, 0],
+        wp: [3, 3, 3],
+        q: [3, 3],
+        styleNight: 0,
+        styleBuildingSat: 1,
+        styleBuildingHue: 0,
+        cfHueSat: own,
+        base: [0, 0, 0],
+        litCol: [1, 1, 1],
+        winCol: [0, 0, 0],
+        ...Object.fromEntries(['sh', 'pane', 'litw', 'win'].map((name) => [name, 0])),
+        ...seen,
+      };
+      return walls(scope).base as number[];
+    };
+
+    it('draws plain blocks of glass in the colour of their panes, and halls in their cladding', () => {
+      const plain = readGlsl(plainRow);
+      /** The colour of a plain block's wall, by its row (palette.ts), as the shader draws it. */
+      const drawn = (row: number[], asPlain = true) => {
+        const scope = plain({ cfRow: row });
+        const [x, y, , kind] = asPlain ? (scope.cfPlainRow as () => number[])() : row;
+        return colour({
+          vStyle: [x!, y!],
+          vFacade: [kind!, 0, 0, 0],
+          vWindowInfo: [0, 12, 0],
+        });
+      };
+      const light = ([r, g, b]: number[]) => 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+      const pane = new MeshLambertMaterial({ color: 0x6b7594 }).color;
+      const grey = packStyleX(0x808080, 0, 0);
+      const glass = styleBits.valid + styleBits.material * wallMaterials.glass;
+      const glazed = {
+        'a curtain wall': [0, 0, -1, 2],
+        'a curtain wall of the other tone': [0, 0, -1, 2.8],
+        'a glass finish': [grey, glass, -1, 0],
+        'a glass finish of the map': [grey, glass + styleBits.mappedFinish, -1, 0],
+      };
+      for (const [name, row] of Object.entries(glazed)) {
+        const [r, g, b] = drawn(row);
+        for (const [is, of] of [
+          [r, pane.r],
+          [g, pane.g],
+          [b, pane.b],
+        ] as const)
+          expect(Math.abs(is! / of - 1), name).toBeLessThan(0.1);
+      }
+      // What it was: the frame between the panes.
+      expect(light(drawn(glazed['a glass finish'], false))).toBeLessThan(light(pane.toArray()) / 4);
+      const metal = styleBits.valid + styleBits.material * wallMaterials.metal;
+      const clad = drawn([grey, metal, -1, 0]);
+      for (const bits of [
+        styleBits.bigBox,
+        styleBits.bigBox + styleBits.accent,
+        styleBits.industrial,
+      ])
+        expect(drawn([grey, metal + bits, -1, 0])).toEqual(clad);
+      // The rest is as it was, roofs too.
+      const brick = [grey, styleBits.valid + styleBits.material * wallMaterials.brick, -1, 0.3];
+      expect(drawn(brick)).toEqual(drawn(brick, false));
+      const roof = [3, 0x445566, 7, 0.5];
+      expect((plain({ cfRow: roof }).cfPlainRow as () => number[])()).toEqual(roof);
     });
 
     it('draws a big box and a new hall in their cladding, not in their band', async () => {
@@ -847,7 +918,6 @@ describe('a tile in the scene', () => {
       const shader = { ...ShaderLib.lambert, uniforms: {} };
       quick.onBeforeCompile(shader as never, undefined as never);
       const [windows] = /#ifdef CF_DRAWN[\s\S]*?#else/.exec(shader.fragmentShader)!;
-      const look = readGlsl(base.building!(palette, { ...part, windowed: true, e: 'building' }));
       const functions = readGlsl(windows, ['CF_DRAWN']);
       const macros = [...windows.split('#else')[0]!.matchAll(/#define (\w+) (.*)/g)].map(
         ([, name, value]) => [name!, readGlsl(`vec4 seen = ${value};`)] as const,
@@ -857,28 +927,6 @@ describe('a tile in the scene', () => {
       const kinds = [styleBits.industrial + 3 * styleBits.age];
       for (let brand = 0; brand < 8; brand++)
         kinds.push(styleBits.bigBox + brand * styleBits.accent);
-      /** The wall's colour, with the varyings that the look sees. */
-      const colour = (seen: Scope) => {
-        const scope: Scope = {
-          ...flat,
-          fwidth: () => 0.001,
-          vColor: [0.8, 0.8, 0.8],
-          vDioramaSeed: 12,
-          sw: [1, 0, 0],
-          wp: [3, 3, 3],
-          q: [3, 3],
-          styleNight: 0,
-          styleBuildingSat: 1,
-          styleBuildingHue: 0,
-          cfHueSat: own,
-          base: [0, 0, 0],
-          litCol: [1, 1, 1],
-          winCol: [0, 0, 0],
-          ...Object.fromEntries(['sh', 'pane', 'litw', 'win'].map((name) => [name, 0])),
-          ...seen,
-        };
-        return look(scope).base as number[];
-      };
       for (const kind of kinds)
         for (let wall = 4.5; wall < 16; wall += 0.5) {
           // A run without the entrance.

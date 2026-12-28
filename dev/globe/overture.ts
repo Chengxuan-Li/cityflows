@@ -73,8 +73,10 @@ export const toLocal = (frame: TileFrame, [ux, uy]: Unit) => ({
 });
 
 export interface RawFeature {
-  /** Overture's id (GERS). */
+  /** Overture's id (GERS). A coarse tile's building has none: its number then. */
   id: string;
+  /** Its number in the vector tile, the same at every zoom. */
+  key?: number;
   /** 1 point, 2 line, 3 polygon. */
   type: number;
   props: Props;
@@ -106,6 +108,7 @@ export function decodeLayer(tile: VectorTile, name: string, id: TileId): RawFeat
     const props = feature.properties as Props;
     out.push({
       id: String(props.id ?? feature.id ?? `${name}-${i}`),
+      ...(feature.id !== undefined && { key: feature.id }),
       type: feature.type,
       props,
       geometry,

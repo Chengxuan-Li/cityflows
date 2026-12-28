@@ -31,7 +31,14 @@ import type { Detail } from './detail-layer';
 import { setIds } from './ids';
 import type { Placement } from './scene-frame';
 import type { Packed, TileStats } from './job-build';
-import { paintedWalls, repaint, rowTexture, type Painting } from './palette';
+import {
+  paintedWalls,
+  repaintSteps,
+  rowTexture,
+  townLook,
+  type Painting,
+  type Town,
+} from './palette';
 import type { PlacedPatch } from './patches';
 import type { Sheets } from './sheets';
 
@@ -46,10 +53,39 @@ const GROUND_ELEMENT: Element = 'other';
 // The ground is painted in a pale map palette (ground.ts). In a drawn style (`CF_DRAWN`, which
 // style-pass.ts defines in its variants) the paint is taken to the Model city's palette: greens to
 // its lawn, darker where the paint is (woods), blues to its water, and the rest darkened so that
-// open land reads as its stone ground and a carriageway as its asphalt. Snow stays white. Built-up
-// ground, by the share in a coarse picture's alpha (coarse.ts `tintPicture`), has the town's colour.
+// open land reads as its stone ground and a carriageway as its asphalt. Snow stays white. In both
+// looks built-up ground goes to the colour of the town's roofs by the share in a coarse picture's
+// alpha (coarse.ts `shareInAlpha`).
 const model = looks.model.palette;
+// Towns as they are seen from afar. The roofs take the share the buildings cover. Of the ground
+// between them some lies in the buildings' shadows and some is hidden by their walls: for buildings
+// that stand anywhere, the chance to see past them is exp(-side / tan(angle)), with the walls' side
+// view to the ground's area. The light is the Model look's own (style-looks.ts `modelShade`).
+const globeTown = `
+uniform vec3 globeRoof, globeWall, globePlainRoof;
+uniform float globeSides;
+#ifdef CF_DRAWN
+vec3 globeTown(vec3 ground, float built) {
+  vec3 eye = normalize((styleCamera * vec4(vViewPosition, 0.0)).xyz);
+  vec3 sun = normalize((styleCamera * vec4(styleSunView, 0.0)).xyz);
+  float side = built * globeSides;
+  float thrown = side * length(sun.xz) / max(sun.y, 0.05) + 1e-4;
+  float shadow = 1.0 - exp(-thrown);
+  float hidden = 1.0 - exp(-side * length(eye.xz) / max(eye.y, 0.05));
+  vec3 sky = styleSkyFill * vec3(0.8, 0.88, 1.0) * mix(0.95, 0.42, styleHdr);
+  vec3 beam = styleSunColour * mix(1.12, 2.8, styleHdr);
+  vec3 open = sky + beam * max(sun.y, 0.05);
+  // The sun on the walls that face the eye, on the mean, where no other building keeps it off.
+  float turn = acos(clamp(dot(sun.xz, eye.xz) / max(length(sun.xz) * length(eye.xz), 1e-4), -1.0, 1.0));
+  float facing = length(sun.xz) * ((3.14159 - turn) * cos(turn) + sin(turn)) / 4.0 * shadow / thrown;
+  // A wall sees half the sky.
+  vec3 wall = globeWall * (0.71 * sky + beam * facing) / open;
+  return mix(mix(ground * mix(vec3(1.0), sky / open, shadow), wall, hidden), globeRoof, built);
+}
+#endif
+`;
 const groundGrade = `
+float globeBuilt = clamp((1.0 - diffuseColor.a) * 255.0 / 127.0, 0.0, 1.0);
 #ifdef CF_DRAWN
 {
   vec3 c = diffuseColor.rgb;
@@ -60,25 +96,37 @@ const groundGrade = `
   float grain = cfNoise(at / 28.0) * 0.6 + cfNoise(at / 7.0) * 0.4;
   vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
   vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
-  plain = mix(plain, globeTown, clamp((1.0 - diffuseColor.a) * 255.0 / 127.0, 0.0, 1.0));
+  if (globeBuilt > 0.0) plain = globeTown(plain, globeBuilt);
   diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
 }
+#else
+diffuseColor.rgb = mix(diffuseColor.rgb, globePlainRoof, globeBuilt);
 #endif`;
 
-function groundMaterial(town: readonly [number, number, number] = [0, 0, 0]) {
+/** What the towns of a tile look like (`townLook`), as the ground's shader reads it. */
+interface TownColours {
+  globeRoof: { value: Vector3 };
+  globeWall: { value: Vector3 };
+  globePlainRoof: { value: Vector3 };
+  globeSides: { value: number };
+}
+
+function groundMaterial() {
   const material = new MeshLambertMaterial({ color: 0xffffff });
-  const globeTown = { value: new Vector3(...town) };
+  const colours: TownColours = {
+    globeRoof: { value: new Vector3() },
+    globeWall: { value: new Vector3() },
+    globePlainRoof: { value: new Vector3() },
+    globeSides: { value: 0 },
+  };
   material.onBeforeCompile = (shader) => {
-    shader.uniforms.globeTown = globeTown;
-    shader.fragmentShader =
-      'uniform vec3 globeTown;\n' +
-      shader.fragmentShader.replace(
-        '#include <map_fragment>',
-        `#include <map_fragment>${groundGrade}`,
-      );
+    Object.assign(shader.uniforms, colours);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('void main() {', `${globeTown}void main() {`)
+      .replace('#include <map_fragment>', `#include <map_fragment>${groundGrade}`);
   };
   material.customProgramCacheKey = () => 'globe-ground';
-  return material;
+  return { material, colours };
 }
 
 /** What is drawn for a tile. */
@@ -88,6 +136,10 @@ export interface Layer {
   /** The colours of `buildings`, and the texture that holds them. */
   painting?: Painting;
   rows?: { value: DataTexture };
+  /** Of a coarse tile with footprints: buildings of its towns, which the built-up ground takes its
+   * look from, and what its shader reads of them. */
+  town?: Town;
+  townColours?: TownColours;
   ground?: Mesh;
   texture?: Texture;
   trees: InstancedMesh[];
@@ -110,8 +162,8 @@ export interface TileResult {
     indices: Uint16Array;
   };
   bitmap?: ImageBitmap;
-  /** Of a coarse tile: what built-up ground looks like in a drawn style (coarse.ts `townColour`). */
-  town?: readonly [number, number, number];
+  /** Of a coarse tile: buildings that its built-up ground takes its look from (coarse.ts `townOf`). */
+  town?: Town;
   picks?: Pick[];
   stats?: TileStats;
 }
@@ -179,7 +231,11 @@ export class TileLayers {
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
-      layer.ground = new Mesh(geometry, groundMaterial(message.town));
+      const { material, colours } = groundMaterial();
+      layer.ground = new Mesh(geometry, material);
+      layer.townColours = colours;
+      layer.town = message.town;
+      this.colourTown(layer);
       if (cut) layer.cuts!.push({ mesh: layer.ground, cut: cut.cut });
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
       layer.ground.frustumCulled = false;
@@ -199,7 +255,7 @@ export class TileLayers {
       layer.rows = { value: rowTexture(layer.painting) };
       const walls = buildingMaterial(mapPalettes.light.buildings.window);
       walls.side = DoubleSide;
-      const mesh = new Mesh(geometry, paintedWalls(walls, layer.rows));
+      const mesh = new Mesh(geometry, paintedWalls(walls, layer.rows, layer.painting?.plain));
       mesh.frustumCulled = false;
       (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
       if (coarse) {
@@ -230,14 +286,36 @@ export class TileLayers {
     }
   }
 
-  /** Paints a tile's buildings by other rules (palette.ts `repaint`): its geometry stays. Gives how
-   * many of its buildings are drawn otherwise than before. */
-  repaint(layer: Layer, sheets: Sheets, key: string, patches?: readonly PlacedPatch[]) {
+  /** Paints a tile's buildings and its built-up ground by other rules, a few buildings at a step
+   * (palette.ts `repaintSteps`): its geometry and its picture stay. Gives how many of its buildings
+   * are drawn otherwise than before. */
+  *repaint(
+    layer: Layer,
+    sheets: Sheets,
+    key: string,
+    patches?: readonly PlacedPatch[],
+  ): Generator<void, number> {
+    // The buildings last: `paintedBy` tells by them.
+    if (layer.town) {
+      yield* repaintSteps(layer.town.painting, [], sheets, key, patches);
+      this.colourTown(layer);
+    }
     if (!layer.painting || !layer.rows) return 0;
-    const changed = repaint(layer.painting, layer.picks, sheets, key, patches);
-    layer.rows.value.dispose();
-    layer.rows.value = rowTexture(layer.painting);
+    const changed = yield* repaintSteps(layer.painting, layer.picks, sheets, key, patches);
+    layer.rows.value.needsUpdate = true;
     return changed;
+  }
+
+  /** The `paintKey` a tile is painted by; undefined for one that has nothing to paint. */
+  paintedBy = ({ painting, town }: Layer) => (painting ?? town?.painting)?.key;
+
+  private colourTown({ town, townColours }: Layer) {
+    if (!town || !townColours) return;
+    const { roof, wall, plainRoof, sides } = townLook(town);
+    townColours.globeRoof.value.set(...roof);
+    townColours.globeWall.value.set(...wall);
+    townColours.globePlainRoof.value.set(...plainRoof);
+    townColours.globeSides.value = sides;
   }
 
   /** Puts a tile where the scene's anchor has it now (scene-frame.ts `place`). */
