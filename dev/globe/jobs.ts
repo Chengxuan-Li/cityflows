@@ -2,6 +2,7 @@
 // one. A new job is a file of its own and a line here.
 import { cacheClear, cacheStats } from './cache';
 import { build } from './job-build';
+import { coarse } from './job-coarse';
 import { detail } from './job-detail';
 import { post } from './worker-data';
 
@@ -18,4 +19,9 @@ async function cache(job: CacheJob) {
 }
 
 /** Each job posts its own results; one that throws is answered with an `error` (worker.ts). */
-export const jobs: { [type: string]: (job: never) => Promise<void> } = { build, detail, cache };
+export const jobs: { [type: string]: (job: never) => Promise<void> } = {
+  build,
+  detail,
+  coarse,
+  cache,
+};

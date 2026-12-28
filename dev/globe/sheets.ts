@@ -3,7 +3,9 @@
 // facts leave open: a mapped height, floor count or roof shape is never overridden.
 import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
+import { inRange, type LevelRange } from './levels';
 import { EXTENT, WORLD, lonLatToUnit, type BuildingFacts, type TileId } from './overture';
+import type { Level } from './select';
 
 export const roofChoices = ['flat', 'gabled', 'hipped', 'pyramidal', 'mansard'] as const;
 export type RoofChoice = (typeof roofChoices)[number];
@@ -28,6 +30,8 @@ export interface Region {
   /** Longitude and latitude, open ring. */
   polygon: [number, number][];
   sheet: Partial<Sheet>;
+  /** The levels at which a rule of `sheet` holds; one that is not named holds at all of them. */
+  levels?: Partial<Record<Property, LevelRange>>;
 }
 
 export interface Sheets {
@@ -63,6 +67,21 @@ const outbuildings = new Set([
   'sty',
   'cowshed',
 ]);
+
+/** The sheets as they hold at a level: the region's rules whose range leaves it out are gone, so
+ * the world's hold there. What reads sheets, `sheetKey` included, takes these. */
+export function sheetsAt(sheets: Sheets, level: Level): Sheets {
+  const { region } = sheets;
+  if (!region?.levels) return sheets;
+  const { levels, ...rest } = region;
+  const sheet = Object.fromEntries(
+    Object.entries(region.sheet).filter(([key]) => {
+      const range = levels[key as Property];
+      return !range || inRange(level, range);
+    }),
+  );
+  return { ...sheets, region: { ...rest, sheet } };
+}
 
 const insideRing = (lon: number, lat: number, ring: readonly [number, number][]) => {
   let hit = false;
