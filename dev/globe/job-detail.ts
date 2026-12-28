@@ -3,11 +3,12 @@
 import { assembleBuildings } from './assemble';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
-import { EXTENT, tileFrame, tileKey, type TileId } from './overture';
+import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import {
   NetworkFailure,
+  Refused,
   decodedMs,
   heightAt,
   loadBase,
@@ -67,12 +68,6 @@ const LOOK_MS = 25;
  * stage and not all that comes before the first part. */
 const SILENT_MS = 5000;
 
-/** A tile and the eight beside it, itself first. No row lies past a pole; past the date line the
- * units would not go on, so there the margin ends as well. */
-const around = ({ z, x, y }: TileId): TileId[] =>
-  [0, -1, 1]
-    .flatMap((dy) => [0, -1, 1].map((dx) => ({ z, x: x + dx, y: y + dy })))
-    .filter((at) => Math.min(at.x, at.y) >= 0 && Math.max(at.x, at.y) < 2 ** z);
 /** The tiles a box of units lies on. */
 const under = ([west, north, east, south]: Box, z: number): TileId[] => {
   const tiles: TileId[] = [];
@@ -81,9 +76,6 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
       tiles.push({ z, x, y });
   return tiles;
 };
-/** The base has no zoom 14. */
-const over = ({ z, x, y }: TileId): TileId => ({ z: z - 1, x: x >> 1, y: y >> 1 });
-
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
   const start = performance.now();
@@ -99,21 +91,22 @@ export async function detail(job: DetailJob) {
   // The tile and the eight beside it, for the margin it is imported with (seams.ts). All of them must
   // come: without the facts of its margin a tile would be another one than with them. Where an archive
   // has no tile the loader gives an empty one, which is an answer like any other.
-  const tiles = around(tile);
-  const parents = [...new Map(tiles.map(over).map((at) => [`${at.x}/${at.y}`, at])).values()];
+  const tiles = tilesRound(tile);
   const all = <T>(list: readonly TileId[], load: (job: number, at: TileId) => Promise<T>) =>
     Promise.all(
       list.map(async (at) => {
         try {
           return { tile: at, ...(await load(job.id, at)) };
         } catch (cause) {
+          // One that came and cannot be read is no better the next time.
+          if (!(cause instanceof Refused)) throw cause;
           throw new NetworkFailure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
         }
       }),
     );
   const [buildings, bases, streets] = await Promise.all([
     all(tiles, loadBuildings),
-    all(parents, loadBase),
+    all(parentsOf(tiles), loadBase),
     all(tiles, loadStreets),
     loadHeights(tile),
   ]);

@@ -1,16 +1,18 @@
 import { InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
-import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
+import { buildDetail, walksNear, type DetailOptions } from '../../dev/globe/detail';
 import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
   lonLatToUnit,
   tileFrame,
+  unitToLonLat,
   type RawFeature,
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
+import type { HeightAt } from '../../dev/globe/ground';
 import { joinLines, joinStreets } from '../../dev/globe/join';
 import {
   boundsRound,
@@ -22,9 +24,11 @@ import {
 } from '../../dev/globe/seams';
 import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
+import { lonLatToLocal } from '../../src/geo/projection';
 import { importOsmData } from '../../src/importers/osm/index';
 import { compile } from '../../src/network/compile';
 import { gradeProfiles, profileHeightAt, roadStation } from '../../src/network/heights';
+import { walkGeometry } from '../../src/render/walk-geometry';
 import { drawnRings } from '../../src/render/layers/nodes';
 
 const here = { z: 14, x: 8549, y: 5695 };
@@ -227,7 +231,41 @@ const options: DetailOptions = {
   landCover: false,
   crowns: 'kit',
 };
+const ASPHALT = 'acb0b3';
 const slope = (ux: number, uy: number) => 280 + (ux - CORNER[0]) / 200 + 6 * Math.sin(uy / 700);
+
+/** The highest asphalt a unit draws at a place, metres; nothing where it draws none. */
+function highest(town: Town, tile: TileId, ground: HeightAt, [px, py]: Unit) {
+  const frame = tileFrame(tile);
+  const { parts, stats } = buildDetail(frame, factsFor(town, tile), [], ground, options);
+  expect(stats.errors).toEqual([]);
+  let top: number | undefined;
+  for (const { layer, place } of parts)
+    for (const group of unpack(structuredClone(layer)).layers.values())
+      group.traverse((object) => {
+        if (!(object instanceof Mesh) || object instanceof InstancedMesh) return;
+        const { color } = object.material as { color?: { getHexString(): string } };
+        if (color?.getHexString() !== ASPHALT) return;
+        const { position } = object.geometry.attributes;
+        const { index } = object.geometry;
+        const at = (i: number) => {
+          const v = index ? index.getX(i) : i;
+          return {
+            x: frame.cx + (position!.getX(v) * place.scale + place.x) / frame.mPerUnit - px,
+            y: frame.cy + (position!.getZ(v) * place.scale + place.y) / frame.mPerUnit - py,
+            z: position!.getY(v),
+          };
+        };
+        for (let i = 0; i < (index?.count ?? position?.count ?? 0); i += 3) {
+          const [a, b, c] = [at(i), at(i + 1), at(i + 2)];
+          const all = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+          const [u, v, w] = [b.x * c.y - c.x * b.y, c.x * a.y - a.x * c.y, a.x * b.y - b.x * a.y];
+          if (!all || Math.min(u / all, v / all, w / all) < 0) continue;
+          top = Math.max(top ?? -Infinity, (u * a.z + v * b.z + w * c.z) / all);
+        }
+      });
+  return top;
+}
 
 type Triangle = [Vec2, Vec2, Vec2];
 /** The triangles a unit draws, by colour, on the ground in units; and how many things stand there. */
@@ -360,7 +398,6 @@ describe('a grid of streets over four units', () => {
     }
   });
 
-  const ASPHALT = 'acb0b3';
   const [reach, step] = [740, 0.5];
   /** Every half unit (20 cm) round the point where the units meet, whether one unit that holds the whole town
    * draws asphalt there. */
@@ -430,6 +467,26 @@ describe('a grid of streets over four units', () => {
   }
 });
 
+describe('the walks near a unit', () => {
+  it('are drawn as with all the others there', () => {
+    const { city: made } = imported(streetsRound(CORNER), { tile: here });
+    const compiled = compile(made);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.diagnostics));
+    const city = compiled.compiled;
+    // The tile lies north-west of the corner: half of what it imports there is past its edges.
+    const { x, y } = lonLatToLocal(made.geo!, unitToLonLat(...CORNER));
+    const limits = { minX: -Infinity, minY: -Infinity, maxX: x, maxY: y };
+    const near = { ...city, walk: walksNear(city.walk, limits) };
+    const shapes = walkGeometry(city, made);
+    const fewer = walkGeometry(near, made);
+    expect(fewer.length).toBeLessThan(0.9 * shapes.length);
+    const inside = (list: typeof shapes) =>
+      list.filter(({ polygons }) => polygons.flat().some((p) => p.x <= x && p.y <= y));
+    expect(inside(fewer).length).toBeGreaterThan(20);
+    expect(inside(fewer)).toEqual(inside(shapes));
+  });
+});
+
 describe('a street that climbs over the line', () => {
   it('has one height there on both sides', () => {
     // From a raised street 400 m west of the line, which the margin of the unit in the east does not
@@ -464,6 +521,50 @@ describe('a street that climbs over the line', () => {
     expect(west![0]).toBeGreaterThan(0.5);
     expect(east!.length).toBe(west!.length);
     west!.forEach((z, i) => expect(east![i]).toBeCloseTo(z, 1));
+  });
+});
+
+describe('a deck over the line with a junction on it', () => {
+  const at = (x: number, y = -750): Unit => [CORNER[0] + x, CORNER[1] + y];
+  /** On the ground to 400 m west of the line, then raised to 240 m east of it. A second deck leaves it
+   * 40 m west of the line, and there is a joint past the margin of the unit in the east. */
+  const withDeck = () => {
+    const town = streetsRound(CORNER);
+    const levels = '[{"value":1}]';
+    const joints = [-1300, -1000, -500, -100, 600, 950].map((x) => at(x));
+    const side = [at(-100), at(-100, -900), at(-100, -1300)];
+    joints.slice(1).forEach((to, i) => {
+      const raised = i > 0 && i < 4;
+      town.lines.push({
+        id: `w6${i}`,
+        points: [joints[i]!, to],
+        ...(raised && { levels }),
+      });
+    });
+    town.lines.push({ id: 'w66', points: side.slice(0, 2), levels });
+    town.lines.push({ id: 'w67', points: side.slice(1) });
+    town.nodes.push(...joints, ...side.slice(1));
+    return town;
+  };
+  /** As high as `m` round a point 400 m west of the line, down to nothing 200 m from it. */
+  const hill =
+    (m: number, x = -1000) =>
+    (ux: number, uy: number) =>
+      m * Math.max(0, 1 - Math.hypot(ux - at(x)[0], uy - at(x)[1]) / 500);
+  const grounds: Record<string, HeightAt> = {
+    'flat ground': () => 280,
+    'a hill of 5 m at its far end': (x, y) => 280 + hill(5)(x, y),
+    'a hill of 10 m at its far end': (x, y) => 280 + hill(10)(x, y),
+    'a hill, and a valley under it': (x, y) => 280 + hill(10)(x, y) - hill(4, 0)(x, y),
+    'a valley of 8 m under it': (x, y) => 280 - hill(8, 0)(x, y),
+  };
+  it.each(Object.keys(grounds))('has one height there on both sides, over %s', (name) => {
+    const town = withDeck();
+    const [west, east] = FOUR.slice(0, 2).map((tile, i) =>
+      highest(town, tile, grounds[name]!, at(i ? 0.02 : -0.02)),
+    );
+    expect(west!).toBeGreaterThan(grounds[name]!(...at(0)) + 2);
+    expect(Math.abs(east! - west!)).toBeLessThan(0.02);
   });
 });
 

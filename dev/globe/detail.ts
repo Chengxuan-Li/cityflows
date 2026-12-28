@@ -92,7 +92,16 @@ import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { cutObject, middleOf, quarterAt } from './quarters';
-import { boundsRound, boxOf, boxOfUnit, factsOfUnit, holds, settled, type Box } from './seams';
+import {
+  boundsRound,
+  boxOf,
+  boxOfUnit,
+  factsOfUnit,
+  holds,
+  settled,
+  type Box,
+  type Limits,
+} from './seams';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -159,6 +168,9 @@ export interface DetailPart {
   /** The block it is of, and how many there are: the tile (0 of 1), or a quarter of it (`quarterAt`). */
   block: number;
   blocks: number;
+  /** The second part of its layer, which comes besides the first: of the streets, all but the
+   * carriageway, its paint and the crossings. */
+  rest?: true;
   layer: PackedLayer;
   transfer: Transferable[];
   place: PartPlace;
@@ -232,6 +244,28 @@ function gridLine(at: number, origin: number, cellM: number, count: number, side
   return origin + Math.min(count - 1, Math.max(0, n)) * cellM;
 }
 
+/** What the block draws of a kerb or a path lies within this of its line, metres. */
+const NEAR_M = 10;
+const meets = (points: readonly Vec2[], { minX, minY, maxX, maxY }: Limits, by: number) => {
+  const box = boxOf(points);
+  return (
+    box.maxX >= minX - by && box.minX <= maxX + by && box.maxY >= minY - by && box.minY <= maxY + by
+  );
+};
+/** The walks a block can draw, and those they join. The rest stay in their places, by which others
+ * find them, as walks of a kind that is not drawn (walk-geometry.ts). */
+export function walksNear({ nodes, links, ...rest }: CompiledCity['walk'], limits: Limits) {
+  const kept = new Set<number>();
+  for (const { line, from, to } of links)
+    if (meets(line, limits, NEAR_M))
+      for (const n of [from, to]) for (const i of nodes[n]!.links) kept.add(i);
+  return {
+    ...rest,
+    nodes,
+    links: links.map((link) => (kept.has(link.idx) ? link : { ...link, kind: 'access' as const })),
+  };
+}
+
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
@@ -284,7 +318,7 @@ export function* detailParts(
     };
     let step = next();
     for (; !step.done; step = next()) {
-      if (step.value) made++;
+      if (step.value && !step.value.rest) made++;
       yield step.value;
     }
     stats.totalMs = performance.now() - started;
@@ -568,7 +602,7 @@ function* blockParts(
     yield;
   }
   const geo = source.geo!;
-  const city = paintedCity(compiledCity);
+  const city = { ...paintedCity(compiledCity) };
   source = stage('buildings: unlabelled garages', () => withUnlabelledGarages(source));
   const rendered = withRoundaboutIslands(source);
   const features = rendered.context?.features ?? [];
@@ -628,6 +662,8 @@ function* blockParts(
       break;
     }
     early.context = { ...rendered.context, features: [] };
+    // Their heights hang together; to draw them all takes a second.
+    if (took.length === 1) city.walk = walksNear(city.walk, limits);
     yield;
   }
   const last = took.length - 1;
@@ -688,18 +724,7 @@ function* blockParts(
     };
   };
 
-  // Rail and tunnels are made first: they open the ground.
-  // A track goes on past the edge, maybe to a bridge far off: it is fine only where it rises.
-  const rail = stage('rail: tracks and structures', () =>
-    buildRail(city, rendered, heights, { wholeWhereLevel: true }),
-  );
-  openGround(terrain, rail.openedGround);
-  yield;
-  const tunnels = stage('bridges: tunnels', () => buildTunnels(city, heights, rail.heights));
-  const mapped = asMapped(source);
-  const hasRoads = Object.keys(source.roads ?? {}).length > 0;
-  yield;
-
+  // What is driven on is ready, and goes ahead of what takes longer.
   if (wanted.has('streets')) {
     const packer = packing();
     const asphalt = lambert(style.asphalt);
@@ -723,7 +748,23 @@ function* blockParts(
     places.name = 'places';
     setGroundTier(places.material, groundTier.places);
     packer.add('streets', cut(places), undefined, 'place');
-    yield;
+    yield part('streets', packer);
+  }
+
+  // Rail and tunnels are made before the rest: they open the ground.
+  // A track goes on past the edge, maybe to a bridge far off: it is fine only where it rises.
+  const rail = stage('rail: tracks and structures', () =>
+    buildRail(city, rendered, heights, { wholeWhereLevel: true }),
+  );
+  openGround(terrain, rail.openedGround);
+  yield;
+  const tunnels = stage('bridges: tunnels', () => buildTunnels(city, heights, rail.heights));
+  const mapped = asMapped(source);
+  const hasRoads = Object.keys(source.roads ?? {}).length > 0;
+  yield;
+
+  if (wanted.has('streets')) {
+    const packer = packing();
     const walk = yield* attemptAll('streets: footpaths', () =>
       buildWalkParts(city, rendered, heights, tunnels.rings),
     );
@@ -761,12 +802,13 @@ function* blockParts(
       const kerbs = yield* attemptAll('streets: kerbs', () => placeStreetParts(city, mapped, []));
       if (kerbs)
         attempt('streets: kerbs', () => {
-          const shape = buildCurbs(kerbs.curbs, city, heights);
+          const near = kerbs.curbs.filter(({ points }) => meets(points, limits, NEAR_M));
+          const shape = buildCurbs(near, city, heights);
           // As `buildStreet` makes them: without the shadows on them.
           packer.add('streets', cut(new Mesh(shape, lambertOneSided(KERB_COLOUR))));
         });
     }
-    yield part('streets', packer);
+    yield { ...part('streets', packer), rest: true };
   }
 
   // The ground: the terrain mesh cut to the block, with the land cover cut into it.

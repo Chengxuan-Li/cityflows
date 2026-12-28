@@ -61,12 +61,15 @@ export interface HaveMessage {
   refused?: string;
 }
 
+/** A tile did not come: its fetch failed, or it is no longer wanted. */
+export class Refused extends Error {}
+
 /** The main thread's answer to a request. */
 export function answered({ id, data, refused }: HaveMessage) {
   const asked = waiting.get(id);
   waiting.delete(id);
   if (refused === undefined) asked?.resolve(data);
-  else asked?.reject(new Error(refused));
+  else asked?.reject(new Refused(refused));
 }
 
 /** Milliseconds this worker has spent decoding tiles, and the bytes of those tiles, unpacked. */

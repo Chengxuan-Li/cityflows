@@ -16,7 +16,14 @@ import {
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
-import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
+import {
+  EXTENT,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  type TileId,
+  type Unit,
+} from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import { middleOf, nearestFirst, quarterAt } from '../../dev/globe/quarters';
 import { settled } from '../../dev/globe/seams';
@@ -46,21 +53,26 @@ const loads = vi.hoisted(() => ({
   /** The street tiles that were asked for, and those that do not come. */
   streets: [] as TileId[],
   fails: (() => false) as (tile: TileId) => boolean,
+  /** Whether they came, but cannot be read. */
+  broken: false,
+  Refused: undefined as (new (why: string) => Error) | undefined,
   /** Those the archive does not have. */
   empty: (() => false) as (tile: TileId) => boolean,
 }));
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
   const made = () => town({ z: 14, x: 8549, y: 5695 });
+  const real = await original<typeof import('../../dev/globe/worker-data')>();
+  loads.Refused = real.Refused;
   return {
-    ...(await original<object>()),
+    ...real,
     loadBuildings: (_: number, tile: TileId) =>
       Promise.resolve(tile.x === 8549 ? made().own : { buildings: [], parts: [] }),
     loadBase: () => Promise.resolve(made().facts),
     loadStreets: (_: number, tile: TileId) => {
       loads.streets.push(tile);
       return loads.fails(tile)
-        ? Promise.reject(new Error('no net'))
+        ? Promise.reject(loads.broken ? new Error('unreadable') : new loads.Refused!('no net'))
         : Promise.resolve(loads.empty(tile) ? { segments: [], connectors: [] } : made().facts);
     },
     baseFor: (base: object) => base,
@@ -82,6 +94,8 @@ const { NetworkFailure } = await import('../../dev/globe/worker-data');
 
 const here = { z: 14, x: 8549, y: 5695 };
 const ORDER = ['streets', 'ground', 'buildings', 'water', 'trees'];
+/** The layers as they come: the streets in two parts. */
+const SENT = ['streets', ...detailLayers];
 const options: DetailOptions = {
   layers: detailLayers,
   cells: 160,
@@ -111,7 +125,8 @@ describe('the parts of a tile’s near detail', () => {
     const { frame, facts, features, heightAt } = townAt(here);
     const steps = [...detailParts(frame, facts, features, heightAt, options)];
     const parts = steps.filter((step): step is DetailPart => Boolean(step));
-    expect(parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(parts.map(({ name }) => name)).toEqual(SENT);
+    expect(parts.flatMap(({ rest }, i) => (rest ? [i] : []))).toEqual([1]);
     expect(detailLayers.slice(0, 5)).toEqual(ORDER);
     for (const { name, layer } of parts)
       for (const object of layer.objects) expect(object.layer).toBe(name);
@@ -124,7 +139,7 @@ describe('the parts of a tile’s near detail', () => {
     const layers: DetailLayer[] = ['water', 'streets'];
     const { parts, stats } = buildDetail(frame, facts, features, heightAt, { ...options, layers });
     expect(stats.errors).toEqual([]);
-    expect(parts.map(({ name }) => name)).toEqual(['streets', 'water']);
+    expect(parts.map(({ name }) => name)).toEqual(['streets', 'streets', 'water']);
   });
 });
 
@@ -139,7 +154,7 @@ describe('what a tile costs', () => {
     const { triangles } = stats.sizes.ground!;
     expect(triangles).toBeGreaterThan(160 * 160 * 1.5);
     expect(triangles).toBeLessThan(60_000);
-    expect(parts.map(({ name }) => name)).toEqual(layers);
+    expect(parts.map(({ name }) => name)).toEqual(['streets', ...layers]);
   });
 
   it('its stages add up to the time it took', () => {
@@ -172,9 +187,9 @@ describe('the job', () => {
   it('posts each part when it is ready, and the measurements last', async () => {
     await run(1);
     const sent = posted as Sent[];
-    expect(sent.map(({ type }) => type)).toEqual([...detailLayers.map(() => 'part'), 'detail']);
+    expect(sent.map(({ type }) => type)).toEqual([...SENT.map(() => 'part'), 'detail']);
     const parts = sent.slice(0, -1) as PartMessage[];
-    expect(parts.map(({ name }) => name)).toEqual([...detailLayers]);
+    expect(parts.map(({ name }) => name)).toEqual(SENT);
     const times = parts.map(({ atMs }) => atMs);
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
@@ -215,6 +230,16 @@ describe('the job', () => {
     expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
   });
 
+  it('fails for good on a tile beside its own that cannot be read', async () => {
+    loads.fails = (tile) => tile.x === here.x + 1 && tile.y === here.y;
+    loads.broken = true;
+    const failure = await run(9).catch((error: unknown) => error);
+    Object.assign(loads, { fails: () => false, broken: false });
+    expect(failure).not.toBeInstanceOf(NetworkFailure);
+    expect(String(failure)).toContain('unreadable');
+    expect(posted).toEqual([]);
+  });
+
   it('stops between two stages once it is cancelled', async () => {
     const push = Array.prototype.push.bind(posted);
     // The page's message comes while the job is on what follows the ground.
@@ -230,9 +255,9 @@ describe('the job', () => {
     await expect(run(2)).rejects.toThrow('job 2 cancelled');
     Reflect.deleteProperty(posted, 'push');
     const names = (posted as PartMessage[]).map(({ name }) => name);
-    expect(names.slice(0, 2)).toEqual(['streets', 'ground']);
+    expect(names.slice(0, 3)).toEqual(['streets', 'streets', 'ground']);
     // The one it was on may be done before the job looks; no other.
-    expect(sent).toBeGreaterThanOrEqual(2);
+    expect(sent).toBeGreaterThanOrEqual(3);
     expect(names.length).toBeLessThanOrEqual(sent + 1);
     expect((posted as Sent[]).every(({ type }) => type === 'part')).toBe(true);
     expect(isCancelled(2)).toBe(false);
@@ -246,7 +271,11 @@ describe('the job', () => {
     };
     await expect(run(4)).rejects.toThrow('job 4 cancelled');
     Reflect.deleteProperty(posted, 'push');
-    expect((posted as PartMessage[]).map(({ name }) => name)).toEqual(['streets', 'ground']);
+    expect((posted as PartMessage[]).map(({ name }) => name)).toEqual([
+      'streets',
+      'streets',
+      'ground',
+    ]);
   });
 
   it('stops before its first part too', async () => {
@@ -382,7 +411,8 @@ const nearOnly = (height: number): Sheets => ({
   },
 });
 
-async function page(more: Partial<Settings> = {}) {
+/** `asked`: is told of each tile that is fetched. */
+async function page(more: Partial<Settings> = {}, asked: string[] = []) {
   const tiles = new Tiles(
     nearOnly(10),
     {
@@ -401,7 +431,10 @@ async function page(more: Partial<Settings> = {}) {
     },
     () => new FakeWorker() as unknown as Worker,
   );
-  tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  tiles.fetcher.fetch = ({ theme, tile }) => {
+    asked.push(`${theme}/${tileKey(tile)}`);
+    return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  };
   tiles.enter(...FREIBURG);
   tiles.see(seen(...FREIBURG));
   await frames(tiles);
@@ -478,6 +511,38 @@ describe('on the page', () => {
       'decor',
     ]);
     expect(tiles.report().detailPending).toBe(0);
+  });
+
+  it('the second part of the streets joins the first, and each takes the place of its own', async () => {
+    const tiles = await page();
+    sendPart('streets', 'streets:1');
+    sendPart('streets', 'rest:1', { rest: true });
+    sendPart('ground', 'ground:1');
+    sendEnd();
+    await frames(tiles, 5);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:1', 'streets:1']);
+    // With other rules: the old kerbs lie at the new carriageway until theirs come.
+    tiles.setSheets(nearOnly(20));
+    await frames(tiles, 3);
+    sendPart('streets', 'streets:2');
+    await frames(tiles, 2);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:1', 'streets:2']);
+    sendPart('streets', 'rest:2', { rest: true });
+    await frames(tiles, 2);
+    expect(drawn(tiles).names).toEqual(['ground:1', 'rest:2', 'streets:2']);
+  });
+
+  it('what the near detail reads is asked for ahead, after what the tile itself is made of', async () => {
+    const asked: string[] = [];
+    await page({}, asked);
+    const own = ['buildings/14/8549/5695', 'base/13/4274/2847', 'transportation/14/8549/5695'];
+    expect(asked.slice(0, 3)).toEqual(own);
+    const of = (theme: string) => asked.filter((key) => key.startsWith(theme));
+    // Each once; the base is a zoom coarser.
+    expect(new Set(asked).size).toBe(asked.length);
+    expect(
+      [of('buildings/14'), of('transportation/14'), of('base/13')].map((l) => l.length),
+    ).toEqual([9, 9, 4]);
   });
 
   it('a layer that never came keeps the tile’s own', async () => {
@@ -854,7 +919,7 @@ describe('the quarters of a tile', () => {
   it('are built one after the other, in the order asked for', () => {
     expect(quarters.stats.errors).toEqual([]);
     expect(quarters.parts.map(({ name, block }) => `${block} ${name}`)).toEqual(
-      [3, 0, 1, 2].flatMap((block) => layers.map((name) => `${block} ${name}`)),
+      [3, 0, 1, 2].flatMap((block) => ['streets', ...layers].map((name) => `${block} ${name}`)),
     );
     expect(quarters.parts.every(({ blocks }) => blocks === 4)).toBe(true);
   });
@@ -901,7 +966,7 @@ describe('the quarters of a tile', () => {
   });
 
   it('draw every street once', () => {
-    const one = areaOf(partsOf('streets', whole)[0]!);
+    const one = total(partsOf('streets', whole), areaOf);
     expect(one).toBeGreaterThan(5000);
     expect(total(partsOf('streets'), areaOf) / one).toBeCloseTo(1, 2);
   });

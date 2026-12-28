@@ -25,6 +25,8 @@ export interface NearPart {
   readonly name: DetailLayer;
   readonly block: number;
   readonly blocks: number;
+  /** The second part of its layer. */
+  readonly rest?: true;
   /** The job that made it. */
   readonly job: number;
   readonly group: Group;
@@ -70,7 +72,8 @@ function layUnder(ground: Mesh, under: boolean) {
   ground.updateMatrixWorld();
 }
 
-const keyOf = ({ name, block, blocks }: NearPart) => `${name} ${block}/${blocks}`;
+const keyOf = ({ name, block, blocks, rest }: NearPart) =>
+  `${name}${rest ? ' (rest)' : ''} ${block}/${blocks}`;
 
 /** A mesh's `onBeforeRender` is code, and does not come out of the worker. The power lines' wires
  * (power-wires.ts) take the size of the picture that is being drawn from theirs, and without it each
@@ -97,7 +100,7 @@ export class DetailLayers {
    * (`discard`). */
   make(layer: Layer, message: PartMessage): NearPart {
     const start = performance.now();
-    const { id, name, block, blocks, place, bytes, density, atMs } = message;
+    const { id, name, block, blocks, rest, place, bytes, density, atMs } = message;
     const unpacked = unpack(message.layer);
     const group = new Group();
     group.position.set(place.x, 0, place.y);
@@ -107,7 +110,7 @@ export class DetailLayers {
       group.add(objects);
     }
     const part = {
-      ...{ name, block, blocks, job: id, group, unpacked, bytes, density, atMs },
+      ...{ name, block, blocks, rest, job: id, group, unpacked, bytes, density, atMs },
       empty: unpacked.layers.size === 0,
       unpackMs: performance.now() - start,
     };

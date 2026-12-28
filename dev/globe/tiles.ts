@@ -15,7 +15,16 @@ import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
+import {
+  EXTENT,
+  WORLD,
+  parentsOf,
+  tileFrame,
+  tileKey,
+  tilesRound,
+  type TileFrame,
+  type TileId,
+} from './overture';
 import type { PatchSet } from './patches';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
@@ -135,12 +144,16 @@ const coarseSourcesOf = (tile: TileId, level: CoarseLevel): Source[] => {
   ];
 };
 
-/** What a zoom-14 tile's own view and its near detail read. */
-const sourcesOf = (tile: TileId): Source[] => [
-  { theme: 'buildings', tile },
-  { theme: 'base', tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 } },
-  { theme: 'transportation', tile },
-];
+/** What a zoom-14 tile's own view reads, and its near detail: that of the tiles beside it too, for its
+ * margin (job-detail.ts). */
+const sourcesOf = (tile: TileId, level: Level): Source[] => {
+  const tiles = level === 'N' ? tilesRound(tile) : [tile];
+  return [
+    ...tiles.map((at) => ({ theme: 'buildings', tile: at })),
+    ...parentsOf(tiles).map((at) => ({ theme: 'base', tile: at })),
+    ...tiles.map((at) => ({ theme: 'transportation', tile: at })),
+  ];
+};
 
 /** The skirts between a coarse tile and the finer ones in it go at least this deep, metres. */
 const LEAST_SKIRT_M = 40;
@@ -370,7 +383,7 @@ export class Tiles {
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
     if (zoomOf(level) < 14) return coarseSourcesOf(tile, level as CoarseLevel);
-    const sources = sourcesOf(tile);
+    const sources = sourcesOf(tile, level);
     const { release, useCache } = this.settings;
     if (level === 'N' || !useCache) return sources;
     const rules = this.rulesOf(tile, level);
