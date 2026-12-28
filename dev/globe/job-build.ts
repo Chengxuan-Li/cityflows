@@ -1,0 +1,318 @@
+// Prototype (not for main): the job that makes a tile's own view. First the buildings on simple
+// ground (the first view); then the roads painted on the ground and the trees.
+import type { BufferAttribute, BufferGeometry } from 'three';
+import { buildContext } from '../../src/render3d/context';
+import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
+import { createTerrain } from '../../src/render3d/terrain';
+import { roofRegion } from '../../src/render3d/roof-finish';
+import { mapPalettes } from '../../src/render/style';
+import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
+import { cacheGet, cacheKey, cachePut } from './cache';
+import {
+  groundMesh,
+  paintGround,
+  paintRegion,
+  paintRoads,
+  plantTrees,
+  terrainGrid,
+} from './ground';
+import { EXTENT, decodeLayer, readTile, tileFrame, type TileId } from './overture';
+import { sheetKey, type Sheets } from './sheets';
+import {
+  baseFor,
+  decodedMs,
+  heightAt,
+  loadBase,
+  loadBuildings,
+  loadHeights,
+  post,
+  request,
+} from './worker-data';
+
+export interface BuildJob {
+  type: 'build';
+  id: number;
+  tile: TileId;
+  /** `near`: walls with windows, a finer ground texture, every tree. `far`: plain blocks. */
+  detail: 'near' | 'far';
+  sheets: Sheets;
+  release: string;
+  useCache: boolean;
+  texturePx: number;
+}
+
+export interface Packed {
+  attributes: Record<string, { array: ArrayBufferView; itemSize: number; normalized: boolean }>;
+  index?: ArrayBufferView;
+}
+
+export interface TileStats {
+  cache: 'hit' | 'miss';
+  /** Milliseconds, from the job's start in the worker. */
+  firstMs: number;
+  completeMs?: number;
+  fetchMs: number;
+  decodeMs: number;
+  assembleMs: number;
+  terrainMs: number;
+  buildMs: number;
+  groundMs: number;
+  /** Waiting for the roads' tile after the first view, and decoding and painting it. */
+  roadsWaitMs?: number;
+  roadsMs?: number;
+  treesMs?: number;
+  buildings: number;
+  parts: number;
+  joined: number;
+  osm: number;
+  other: number;
+  datasets: Record<string, number>;
+  triangles: number;
+  bytes: number;
+  segments?: number;
+  trees?: number;
+}
+
+interface Stored {
+  buildings: Packed;
+  ground: ReturnType<typeof groundMesh>;
+  picks: Pick[];
+  trees: Float32Array;
+  texture: Blob;
+  stats: TileStats;
+}
+
+function pack(geometry: BufferGeometry): Packed {
+  const attributes: Packed['attributes'] = {};
+  for (const [name, attribute] of Object.entries(geometry.attributes)) {
+    const a = attribute as BufferAttribute;
+    attributes[name] = { array: a.array, itemSize: a.itemSize, normalized: a.normalized };
+  }
+  return { attributes, ...(geometry.index && { index: geometry.index.array }) };
+}
+
+const buffersOf = (packed: Packed) => [
+  ...Object.values(packed.attributes).map((a) => a.array.buffer as ArrayBuffer),
+  ...(packed.index ? [packed.index.buffer as ArrayBuffer] : []),
+];
+
+const copyOf = (packed: Packed): Packed => {
+  const copy = <T extends ArrayBufferView>(view: T) =>
+    new (view.constructor as new (b: ArrayBuffer) => T)((view.buffer as ArrayBuffer).slice(0));
+  return {
+    attributes: Object.fromEntries(
+      Object.entries(packed.attributes).map(([name, a]) => [name, { ...a, array: copy(a.array) }]),
+    ),
+    ...(packed.index && { index: copy(packed.index) }),
+  };
+};
+
+/** Makes a tile's own view and posts it in two steps, `first` and `complete`. */
+export async function build(job: BuildJob) {
+  const start = performance.now();
+  const since = () => performance.now() - start;
+  const { tile, sheets, release, detail } = job;
+  const frame = tileFrame(tile);
+  const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
+  if (job.useCache) {
+    const hit = await cacheGet<Stored>(key);
+    if (hit) {
+      const bitmap = await createImageBitmap(hit.texture);
+      const stats: TileStats = {
+        ...hit.stats,
+        cache: 'hit',
+        firstMs: since(),
+        completeMs: since(),
+      };
+      post(
+        {
+          type: 'first',
+          id: job.id,
+          tile,
+          buildings: hit.buildings,
+          ground: hit.ground,
+          bitmap,
+          picks: hit.picks,
+          stats,
+        },
+        [bitmap, ...buffersOf(hit.buildings), hit.ground.positions.buffer as ArrayBuffer],
+      );
+      post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats }, [
+        hit.trees.buffer as ArrayBuffer,
+      ]);
+      return;
+    }
+  }
+
+  // Everything the tile needs from the network, at once; the roads are used after the first view.
+  const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
+  const decodedBefore = decodedMs();
+  const roads = request('transportation', tile);
+  const [own, base] = await Promise.all([loadBuildings(tile), loadBase(parent), loadHeights(tile)]);
+  const neighbours = await Promise.all(
+    neighboursNeeded(tile, own).map(([dx, dy]) =>
+      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
+        buildings: [],
+        parts: [],
+      })),
+    ),
+  );
+  const decodeMs = decodedMs() - decodedBefore;
+  // Waiting for the network (and for tiles another job is decoding).
+  const fetchMs = since() - decodeMs;
+
+  let mark = performance.now();
+  const lap = () => {
+    const now = performance.now(),
+      took = now - mark;
+    mark = now;
+    return took;
+  };
+  const assembled = assembleBuildings(frame, own, neighbours, sheets);
+  const assembleMs = lap();
+  const grid = terrainGrid(frame, heightAt);
+  const terrain = createTerrain(grid, []);
+  const mesh = groundMesh(frame, terrain.groundAt);
+  const terrainMs = lap();
+  const context = buildContext(
+    assembled.features,
+    terrain,
+    false,
+    mapPalettes.light,
+    undefined,
+    false,
+    roofRegion(undefined, frame.origin),
+    false,
+  );
+  const geometry = detail === 'near' ? context.detailedBuildings : context.buildings;
+  (detail === 'near' ? context.buildings : context.detailedBuildings).dispose();
+  context.ground.dispose();
+  // The Model city look lights curved walls by these (style-pass.ts would add them on the main
+  // thread, after the buffers here are released).
+  // A tile without buildings has an empty geometry.
+  if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
+  const buildings = pack(geometry);
+  const buildMs = lap();
+
+  const k = job.texturePx / EXTENT;
+  const canvas = new OffscreenCanvas(job.texturePx, job.texturePx);
+  const painter = {
+    ctx: canvas.getContext('2d')!,
+    k,
+    x0: tile.x * EXTENT,
+    y0: tile.y * EXTENT,
+  };
+  const layers = baseFor(base, tile);
+  paintGround(painter, frame, layers);
+  paintRegion(painter, frame, sheets.region);
+  const firstBitmap = await createImageBitmap(canvas);
+  const groundMs = lap();
+
+  const bytes = buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0);
+  const stats: TileStats = {
+    cache: 'miss',
+    firstMs: since(),
+    fetchMs,
+    decodeMs,
+    assembleMs,
+    terrainMs,
+    buildMs,
+    groundMs,
+    buildings: assembled.counts.buildings,
+    parts: assembled.counts.parts,
+    joined: assembled.counts.joined,
+    osm: assembled.counts.osm,
+    other: assembled.counts.other,
+    datasets: assembled.datasets,
+    triangles: Math.round((geometry.index?.count ?? geometry.getAttribute('position').count) / 3),
+    bytes,
+  };
+  const kept = job.useCache ? copyOf(buildings) : undefined;
+  const groundKept = job.useCache
+    ? { ...mesh, positions: mesh.positions.slice(), normals: mesh.normals.slice() }
+    : undefined;
+  post(
+    {
+      type: 'first',
+      id: job.id,
+      tile,
+      buildings,
+      ground: mesh,
+      bitmap: firstBitmap,
+      picks: assembled.picks,
+      stats,
+    },
+    [
+      firstBitmap,
+      ...buffersOf(buildings),
+      mesh.positions.buffer as ArrayBuffer,
+      mesh.normals.buffer as ArrayBuffer,
+    ],
+  );
+
+  // After the first view: roads on the ground, then trees.
+  mark = performance.now();
+  const got = await roads.catch(() => undefined);
+  stats.roadsWaitMs = lap();
+  const segments = got ? decodeLayer(readTile(got), 'segment', tile) : [];
+  stats.segments = paintRoads(painter, frame, segments);
+  paintRegion(painter, frame, sheets.region);
+  const bitmap = await createImageBitmap(canvas);
+  stats.roadsMs = lap();
+
+  const maskPx = 512;
+  const maskCanvas = new OffscreenCanvas(maskPx, maskPx);
+  const mask = {
+    ctx: maskCanvas.getContext('2d', { willReadFrequently: true })!,
+    k: maskPx / EXTENT,
+    x0: painter.x0,
+    y0: painter.y0,
+  };
+  paintGround(mask, frame, layers, true);
+  paintRoads(mask, frame, segments, true);
+  mask.ctx.fillStyle = '#000';
+  const half = frame.sideM / 2,
+    toPx = maskPx / frame.sideM;
+  for (const feature of assembled.features) {
+    mask.ctx.beginPath();
+    feature.rings[0]!.forEach((p, i) =>
+      i
+        ? mask.ctx.lineTo((p.x + half) * toPx, (p.y + half) * toPx)
+        : mask.ctx.moveTo((p.x + half) * toPx, (p.y + half) * toPx),
+    );
+    mask.ctx.fill();
+    mask.ctx.lineWidth = 3;
+    mask.ctx.strokeStyle = '#000';
+    mask.ctx.stroke();
+  }
+  const planted = plantTrees(
+    frame,
+    mask.ctx.getImageData(0, 0, maskPx, maskPx).data,
+    maskPx,
+    layers.land,
+    terrain.groundAt,
+    detail === 'near' ? 22 : 44,
+    detail === 'near' ? 30000 : 9000,
+  );
+  stats.treesMs = lap();
+  stats.trees = planted.trees.length / 5;
+  stats.completeMs = since();
+  const treesKept = job.useCache ? planted.trees.slice() : undefined;
+  post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
+    bitmap,
+    planted.trees.buffer as ArrayBuffer,
+  ]);
+
+  if (job.useCache && kept && groundKept && treesKept) {
+    const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
+    const stored: Stored = {
+      buildings: kept,
+      ground: groundKept,
+      picks: assembled.picks,
+      trees: treesKept,
+      texture,
+      stats,
+    };
+    await cachePut(key, stored, bytes + texture.size + treesKept.byteLength + 60000);
+  }
+}
