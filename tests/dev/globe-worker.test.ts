@@ -2,6 +2,7 @@
 // that did not come are told from facts that cannot be drawn, since only the first are asked again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TileId } from '../../dev/globe/overture';
+import { IDLE_MS } from '../../dev/globe/sweep';
 
 vi.mock('../../dev/globe/jobs', async () => {
   const { loadBuildings, loadCoarseHeights } = await import('../../dev/globe/worker-data');
@@ -15,6 +16,12 @@ vi.mock('../../dev/globe/jobs', async () => {
     },
   };
 });
+
+const swept = vi.hoisted(() => ({ times: 0 }));
+vi.mock('../../dev/globe/sweep', async (original) => ({
+  ...(await original<object>()),
+  sweep: () => void swept.times++,
+}));
 
 const posted: { type: string; id: number; message: string; late: boolean }[] = [];
 const scope = {
@@ -83,5 +90,26 @@ describe('the tiles a worker has decoded', () => {
   it('are not kept once it is over', async () => {
     expect(await asks(0)).toBe(1);
     expect(await asks(0)).toBe(1);
+  });
+});
+
+describe('the garbage of a worker', () => {
+  it('is collected once it has had no job for a moment, and once only', async () => {
+    vi.useFakeTimers();
+    try {
+      await vi.advanceTimersByTimeAsync(10_000);
+      swept.times = 0;
+      await run('broken');
+      await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
+      expect(swept.times).toBe(0);
+      // Another job came in time.
+      await run('broken');
+      await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
+      expect(swept.times).toBe(0);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(swept.times).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

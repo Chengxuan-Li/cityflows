@@ -9,6 +9,7 @@ import { nowhereIn } from './pack';
 import type { TilePatches } from './patches';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
+import { sweep } from './sweep';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
 import {
   NetworkFailure,
@@ -182,6 +183,7 @@ async function factsOf(job: DetailJob, start: number, alive: () => void) {
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
   forgetTiles();
+  sweep();
   return { facts, features: assembled.features, beside, fetchMs, decodeMs, assembleMs };
 }
 
@@ -196,6 +198,8 @@ export async function detail(job: DetailJob) {
   if (keys && (await postStored(job, keys, start))) return;
   const kept: KeptPart[] = [];
 
+  // What the worker's last job left would lie under all that follows.
+  sweep();
   let heard = start;
   /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
   const alive = () => {

@@ -544,7 +544,7 @@ export class RequestQueue<T extends TileRequest, W> {
         continue;
       }
       if (this.options.mayStart && !this.options.mayStart(item)) continue;
-      let worker = free[0]!;
+      let worker: W = free[0]!;
       if (item.level === 'N') {
         near = true;
         // What the last one left is not collected before that worker needs the room, or is long idle.
