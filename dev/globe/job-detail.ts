@@ -1,12 +1,12 @@
 // Prototype (not for main): the job that makes the near detail of a tile already drawn, and sends
 // each layer of it as soon as it is there.
-import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
+import { assembleBuildings } from './assemble';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
-import { tileFrame, type TileId } from './overture';
+import { EXTENT, tileFrame, type TileId } from './overture';
+import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import {
-  baseFor,
   decodedMs,
   heightAt,
   loadBase,
@@ -61,45 +61,73 @@ export type DetailTimes = DetailStats & {
  * than that is worth. */
 const LOOK_MS = 25;
 
+/** A tile and the eight beside it, itself first. No row lies past a pole; past the date line the
+ * units would not go on, so there the margin ends as well. */
+const around = ({ z, x, y }: TileId): TileId[] =>
+  [0, -1, 1]
+    .flatMap((dy) => [0, -1, 1].map((dx) => ({ z, x: x + dx, y: y + dy })))
+    .filter((at) => Math.min(at.x, at.y) >= 0 && Math.max(at.x, at.y) < 2 ** z);
+/** The tiles a box of units lies on. */
+const under = ([west, north, east, south]: Box, z: number): TileId[] => {
+  const tiles: TileId[] = [];
+  for (let y = Math.floor(north / EXTENT); y <= Math.floor(south / EXTENT); y++)
+    for (let x = Math.floor(west / EXTENT); x <= Math.floor(east / EXTENT); x++)
+      tiles.push({ z, x, y });
+  return tiles;
+};
+/** The base has no zoom 14. */
+const over = ({ z, x, y }: TileId): TileId => ({ z: z - 1, x: x >> 1, y: y >> 1 });
+const noBase: Awaited<ReturnType<typeof loadBase>> = {
+  landCover: [],
+  land: [],
+  landUse: [],
+  water: [],
+  infrastructure: [],
+  boxes: new Map(),
+};
+
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
   const start = performance.now();
   const { tile } = job;
   const frame = tileFrame(tile);
-  const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
-  const [own, base, streets] = await Promise.all([
-    loadBuildings(job.id, tile),
-    loadBase(job.id, parent),
-    loadStreets(job.id, tile),
+  // The tile and the eight beside it, for the margin it is imported with (seams.ts). One that does not
+  // come leaves the margin without its facts; the tile's own must.
+  const tiles = around(tile);
+  const parents = [...new Map(tiles.map(over).map((at) => [`${at.x}/${at.y}`, at])).values()];
+  const all = <T>(list: readonly TileId[], load: (at: TileId) => Promise<T>, none: T) =>
+    Promise.all(
+      list.map(async (at, i) => ({
+        tile: at,
+        ...(await (i ? load(at).catch(() => none) : load(at))),
+      })),
+    );
+  const [buildings, bases, streets] = await Promise.all([
+    all(tiles, (at) => loadBuildings(job.id, at), { buildings: [], parts: [] }),
+    all(parents, (at) => loadBase(job.id, at), noBase),
+    all(tiles, (at) => loadStreets(job.id, at), { segments: [], connectors: [] }),
     loadHeights(tile),
   ]);
-  const neighbours = await Promise.all(
-    neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
-        (): TileBuildings => ({ buildings: [], parts: [] }),
-      ),
-    ),
-  );
+  await checkpoint(job.id);
+  const joining = performance.now();
+  const facts = factsRound(frame, streets, bases);
+  const region = regionOf(frame, facts);
+  const joinMs = performance.now() - joining;
+  // The ground under all that is imported: where no height is loaded it would lie at the sea's level.
+  await Promise.all(under(region.read, tile.z).map(loadHeights));
   const decodeMs = decodedMs() - decodedBefore;
-  const fetchMs = performance.now() - start - decodeMs;
+  const fetchMs = performance.now() - start - decodeMs - joinMs;
   await checkpoint(job.id);
   const assembling = performance.now();
-  const assembled = assembleBuildings(frame, own, neighbours, sheetsAt(job.sheets, 'N'));
-  const assembleMs = performance.now() - assembling;
+  const sheets = sheetsAt(job.sheets, 'N');
+  const assembled = assembleBuildings(frame, buildings[0]!, buildings.slice(1), sheets);
+  const beside = buildingsBeside(frame, buildings, region, sheets);
+  const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
-  const layers = baseFor(base, tile);
   const steps = detailParts(
     frame,
-    {
-      segments: streets.segments,
-      connectors: streets.connectors,
-      land: layers.land,
-      landUse: layers.landUse,
-      water: layers.water,
-      infrastructure: layers.infrastructure,
-      landCover: layers.landCover,
-    },
+    facts,
     assembled.features,
     heightAt,
     {
@@ -109,6 +137,7 @@ export async function detail(job: DetailJob) {
       crowns: job.crowns,
       quarters: job.quarters,
     },
+    beside,
   );
   let looked = performance.now();
   let step = steps.next();

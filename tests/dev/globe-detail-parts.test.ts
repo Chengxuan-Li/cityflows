@@ -18,7 +18,8 @@ import { idsOf, rangesOf } from '../../dev/globe/ids';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
-import { middleOf, nearestFirst, ownsStreet, quarterAt, settled } from '../../dev/globe/quarters';
+import { middleOf, nearestFirst, quarterAt } from '../../dev/globe/quarters';
+import { ownsStreet, settled } from '../../dev/globe/seams';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { STUCK_MS } from '../../dev/globe/tile-plan';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
@@ -40,7 +41,12 @@ vi.mock('../../src/render3d/water', async (original) => {
     },
   };
 });
-const loads = vi.hoisted(() => ({ heights: () => Promise.resolve() }));
+const loads = vi.hoisted(() => ({
+  heights: () => Promise.resolve(),
+  /** The street tiles that were asked for, and those that do not come. */
+  streets: [] as TileId[],
+  fails: (() => false) as (tile: TileId) => boolean,
+}));
 vi.mock('../../dev/globe/worker-data', async (original) => {
   const { town } = await import('./globe-town');
   const made = () => town({ z: 14, x: 8549, y: 5695 });
@@ -49,7 +55,12 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     loadBuildings: (_: number, tile: TileId) =>
       Promise.resolve(tile.x === 8549 ? made().own : { buildings: [], parts: [] }),
     loadBase: () => Promise.resolve(made().facts),
-    loadStreets: () => Promise.resolve(made().facts),
+    loadStreets: (_: number, tile: TileId) => {
+      loads.streets.push(tile);
+      return loads.fails(tile)
+        ? Promise.reject(new Error('no net'))
+        : Promise.resolve(made().facts);
+    },
     baseFor: (base: object) => base,
     loadHeights: () => loads.heights(),
     heightAt: made().heightAt,
@@ -140,6 +151,18 @@ describe('the job', () => {
     expect([...times].sort((a, b) => a - b)).toEqual(times);
     expect(times[0]).toBeLessThan(times.at(-1)!);
     expect((sent.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('reads the streets of the tiles beside its own, and does without those that do not come', async () => {
+    const own = (tile: TileId) => tile.x === here.x && tile.y === here.y;
+    loads.streets.length = 0;
+    loads.fails = (tile) => !own(tile);
+    await run(5);
+    expect(loads.streets).toHaveLength(9);
+    expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+    loads.fails = own;
+    await expect(run(6)).rejects.toThrow('no net');
+    loads.fails = () => false;
   });
 
   it('stops between two stages once it is cancelled', async () => {

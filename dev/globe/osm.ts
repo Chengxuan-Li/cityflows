@@ -227,6 +227,9 @@ const coverTags: Record<string, Tags> = {
 };
 
 export interface OsmOptions {
+  /** The ground whose features are taken, in units: west, north, east, south. Without it the tile and a
+   * margin. */
+  box?: readonly [number, number, number, number];
   /** Also the land cover from satellite, as the lowest layer. */
   landCover?: boolean;
 }
@@ -240,10 +243,12 @@ export function tileOsm(
 ): { data: OsmData; counts: OsmCounts } {
   const { tile } = frame;
   const margin = 96;
-  const x0 = tile.x * EXTENT - margin,
-    y0 = tile.y * EXTENT - margin,
-    x1 = x0 + EXTENT + 2 * margin,
-    y1 = y0 + EXTENT + 2 * margin;
+  const [x0, y0, x1, y1] = options.box ?? [
+    tile.x * EXTENT - margin,
+    tile.y * EXTENT - margin,
+    (tile.x + 1) * EXTENT + margin,
+    (tile.y + 1) * EXTENT + margin,
+  ];
   const reaches = (geometry: Unit[][]) => {
     const box = bboxOf(geometry);
     return box.maxX >= x0 && box.minX <= x1 && box.maxY >= y0 && box.minY <= y1;

@@ -6,7 +6,8 @@
 // `Scene3D.buildCity` calls them (src/render3d/scene.ts), without what follows the camera or the
 // clock.
 //
-// A tile can also be built in quarters, the nearest first (quarters.ts).
+// A tile is imported with a margin round it and draws what is its own (seams.ts). It can also be built
+// in quarters, the nearest first (quarters.ts).
 import {
   BoxGeometry,
   BufferGeometry,
@@ -90,19 +91,17 @@ import type { HeightAt } from './ground';
 import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
+import { cutObject, middleOf, quarterAt, trianglesAt, trianglesOf } from './quarters';
 import {
+  boundsRound,
   boxOf,
-  cutObject,
-  factsIn,
-  middleOf,
-  quarterAt,
-  readBox,
+  boxOfUnit,
+  factsOfUnit,
+  holds,
   settled,
   streetShare,
-  trianglesAt,
   type Box,
-  type Limits,
-} from './quarters';
+} from './seams';
 import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
@@ -179,6 +178,9 @@ export interface DetailPart {
 
 // --- The build ----------------------------------------------------------------------------------
 
+/** Cells of the terrain grid past what it is made for. */
+const GRID_MARGIN = 3;
+
 /** The app's terrain grid over a box of the tile (its cells: west, north, east, south) and a margin,
  * its nodes on a lattice every tile shares (so two tiles agree along their edge), in the frame at
  * `place`. */
@@ -189,7 +191,7 @@ function detailTerrain(
   place: PartPlace,
   [west, north, east, south]: Box,
 ): NonNullable<City['terrain']> {
-  const margin = 3;
+  const margin = GRID_MARGIN;
   const cellU = EXTENT / cells,
     cellM = frame.sideM / cells,
     cols = east - west + 2 * margin + 1,
@@ -242,14 +244,17 @@ const brief = (result: Imported) => {
 /** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
  * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
  * layer that failed is left out; of a tile in quarters, it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
+ * `facts` reach past the tile's edge (seams.ts `factsRound`), as far as they are at hand.
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
- * would read, so a sheet's rules decide them here too. */
+ * would read, so a sheet's rules decide them here too. Those `beside` the tile, in the same frame,
+ * are not drawn: the streets' ground is level round them. */
 export function* detailParts(
   frame: TileFrame,
   facts: TileFacts,
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
+  beside: readonly ContextAreaFeature[] = [],
 ): Generator<DetailPart | undefined, DetailStats> {
   const stats: DetailStats = {
     ok: false,
@@ -262,7 +267,7 @@ export function* detailParts(
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
     let made = 0;
-    const steps = blockParts(frame, facts, buildings, heightAt, options, quarter, stats);
+    const steps = blockParts(frame, facts, buildings, heightAt, options, beside, quarter, stats);
     let step = steps.next();
     for (; !step.done; step = steps.next()) {
       if (step.value) made++;
@@ -302,6 +307,7 @@ function* blockParts(
   buildings: readonly ContextAreaFeature[],
   heightAt: HeightAt,
   options: DetailOptions,
+  beside: readonly ContextAreaFeature[],
   quarter: number | undefined,
   stats: DetailStats,
 ): Generator<DetailPart | undefined, boolean> {
@@ -340,19 +346,13 @@ function* blockParts(
     }
   }
 
-  // The block. Its edges with the tile's other blocks are where the tile's middle lines are; on the
-  // tile's own edge it draws what the whole tile would.
+  // The block's own ground, and what is read round it.
   const { tile } = frame;
   const [tx, ty] = [tile.x * EXTENT, tile.y * EXTENT];
-  let own: Box = [tx, ty, tx + EXTENT, ty + EXTENT],
-    read = own,
-    near = facts;
-  if (quarter !== undefined) {
-    const [x, y] = [tx + (quarter & 1) * (EXTENT / 2), ty + (quarter >> 1) * (EXTENT / 2)];
-    own = [x, y, x + EXTENT / 2, y + EXTENT / 2];
-    read = readBox(frame, facts, own);
-    near = factsIn(facts, read);
-  }
+  const own = boxOfUnit(tile, quarter);
+  const { facts: near, read } = stage('core: facts with a margin', () =>
+    factsOfUnit(frame, facts, quarter),
+  );
   const cornersOf = ([west, north, east, south]: Box): [number, number][] => {
     const nw = unitToLonLat(west, north),
       se = unitToLonLat(east, south);
@@ -366,7 +366,7 @@ function* blockParts(
 
   // Facts to a city.
   const osm = stage('core: facts as OSM data', () =>
-    tileOsm(frame, near, { landCover: options.landCover }),
+    tileOsm(frame, near, { landCover: options.landCover, box: read }),
   );
   const sum = stats.osm as unknown as Record<string, number> | undefined;
   if (sum) for (const [name, n] of Object.entries(osm.counts)) sum[name]! += n as number;
@@ -374,17 +374,9 @@ function* blockParts(
   yield;
   // The block as a box, not a ring: a ring's import removes the minor streets it cuts back to
   // their junctions (TASK-198), which would leave a gap along every tile's edge.
-  const corners = cornersOf(read);
-  const lons = corners.map((corner) => corner[0]),
-    lats = corners.map((corner) => corner[1]);
   const importOptions = {
     importerVersion: 'globe-prototype',
-    bbox: [Math.min(...lons), Math.min(...lats), Math.max(...lons), Math.max(...lats)] as [
-      number,
-      number,
-      number,
-      number,
-    ],
+    bbox: boundsRound(frame, read),
     terrain: false,
     // Only the simulation needs these: bus lines are not drawn, and the city is compiled below.
     busStops: false,
@@ -419,8 +411,7 @@ function* blockParts(
     ...toLocal(frame, [read[0], read[1]]),
     to: toLocal(frame, [read[2], read[3]]),
   };
-  const houses = buildings.filter((feature) => {
-    if (quarter === undefined) return true;
+  const houses = [...buildings, ...beside].filter((feature) => {
     const box = boxOf(feature.rings[0]!);
     return (
       box.maxX >= reach.x && box.minX <= reach.to.x && box.maxY >= reach.y && box.minY <= reach.to.y
@@ -434,7 +425,7 @@ function* blockParts(
       '© OpenStreetMap contributors, Overture Maps Foundation (https://docs.overturemaps.org/attribution)';
     place = {
       ...toLocal(frame, lonLatToUnit(geo.origin.lon, geo.origin.lat)),
-      scale: quarter === undefined ? 1 : frame.scale / geo.scale,
+      scale: frame.scale / geo.scale,
     };
     city.terrain = stage('core: terrain grid', () =>
       detailTerrain(frame, heightAt, options.cells, place, [
@@ -517,7 +508,7 @@ function* blockParts(
       return false;
     }
     const [west, south, east, north] = geo.bbox;
-    const ring = corners.map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
+    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
     const positions = new Map(osm.data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
     source = {
       schemaVersion: 3,
@@ -563,31 +554,36 @@ function* blockParts(
   const features = rendered.context?.features ?? [];
   const palette = mapPalettes.light;
 
-  // What of it this block draws.
-  const drawnBuildings = houses.filter(
+  // What of it this block draws. A place in units, of a point of the block's own frame.
+  const toWorld = (p: Vec2) => {
+    const { x, y } = toTile(p);
+    return { x: frame.cx + x / frame.mPerUnit, y: frame.cy + y / frame.mPerUnit };
+  };
+  const inUnit = (place: Vec2) => holds(own, place);
+  const inBlock = (p: Vec2) => inUnit(settled(toWorld(p)));
+  const drawnBuildings = buildings.filter(
     (feature) => quarter === undefined || quarterAt(middleOf(feature)) === quarter,
   );
   const refs = new Set(drawnBuildings.map((feature) => feature.ref));
-  /** Without the buildings the tile's other blocks draw. */
+  /** The buildings the block draws, and of what else makes walls (a city wall) what has its middle
+   * in it. */
   const drawnFeatures = <T extends ContextFeature>(list: readonly T[]) =>
-    quarter === undefined
-      ? list
-      : list.filter((f) => !(f.kind === 'area' && f.class === 'building') || refs.has(f.ref));
-  /** Of a point of the tile's frame, and of the block's own. */
-  const inQuarter = (p: Vec2) => quarter === undefined || quarterAt(p) === quarter;
-  const inBlock = (p: Vec2) => inQuarter(settled(toTile(p)));
-  const middle = toOwn({ x: 0, y: 0 });
-  const limits: Limits = {
-    minX: quarter !== undefined && quarter & 1 ? middle.x : -Infinity,
-    minY: quarter !== undefined && quarter >> 1 ? middle.y : -Infinity,
-    maxX: quarter === undefined || quarter & 1 ? Infinity : middle.x,
-    maxY: quarter === undefined || quarter >> 1 ? Infinity : middle.y,
-  };
-  const cut = <T extends Object3D>(object: T): T =>
-    quarter === undefined ? object : (cutObject(object, limits, inBlock) as T);
-  const inShare = quarter === undefined ? inBlock : streetShare(city, toTile, inQuarter);
-  const ofStreets = (geometry: BufferGeometry) =>
-    quarter === undefined ? geometry : trianglesAt(geometry, inShare);
+    list.filter((f) => {
+      if (f.kind === 'area' && f.class === 'building') return refs.has(f.ref);
+      const { minX, minY, maxX, maxY } = boxOf(
+        f.kind === 'point' ? [f.pos] : f.kind === 'area' ? f.rings[0]! : f.line,
+      );
+      return inBlock({ x: (minX + maxX) / 2, y: (minY + maxY) / 2 });
+    });
+  const [northWest, southEast] = [
+    toOwn(toLocal(frame, [own[0], own[1]])),
+    toOwn(toLocal(frame, [own[2], own[3]])),
+  ];
+  const limits = boxOf([northWest, southEast]);
+  const cut = <T extends Object3D>(object: T): T => cutObject(object, limits, inBlock) as T;
+  const share = streetShare(city, toWorld, inUnit);
+  // Paint, kerbs and decks go piece by piece, each with the street it is on.
+  const ofStreets = (geometry: BufferGeometry) => trianglesAt(geometry, share.at);
 
   // Roads and heights: one generator in the app, timed between its yields (after the heights; then
   // its last five: junctions, places and signals, context, draped surfaces, markings). The heights
@@ -623,12 +619,6 @@ function* blockParts(
     terrain = heights.terrain;
   const groundAt = (x: number, y: number) => terrain.groundAt(x, y);
 
-  const half = frame.sideM / 2;
-  const inTile = (p: Vec2) => {
-    const { x, y } = toTile(p);
-    return Math.abs(x) <= half && Math.abs(y) <= half && inBlock(p);
-  };
-
   const elements = new Map<Object3D, string>();
   const lambert = (colour: number) => new MeshLambertMaterial({ color: colour, side: DoubleSide });
   const mesh = (shape: BufferGeometry, material: Material, shadow = false) => {
@@ -637,7 +627,11 @@ function* blockParts(
     made.castShadow = shadow;
     return made;
   };
-  const density = attempt('greenery: built density', () => builtDensity(features));
+  // Of the tile's own buildings: it is a picture of the tile's ground.
+  const others = new Set(beside.map(({ ref }) => ref));
+  const density = attempt('greenery: built density', () =>
+    builtDensity(features.filter((f) => !(f.kind === 'area' && others.has(f.ref)))),
+  );
   const texture = density?.texture.image as
     { data: Uint8Array; width: number; height: number } | undefined;
   let sent = 0;
@@ -682,7 +676,7 @@ function* blockParts(
     const packer = new Packer();
     const asphalt = lambert(style.asphalt);
     asphalt.map = surfaceTexture('asphalt');
-    packer.add('streets', mesh(ofStreets(geometry.surfaces), asphalt));
+    packer.add('streets', mesh(trianglesOf(geometry.surfaces, share), asphalt));
     const paint = new MeshLambertMaterial({
       color: 0xffffff,
       side: DoubleSide,
@@ -753,12 +747,12 @@ function* blockParts(
   // The ground: the terrain mesh cut to the block, with the land cover cut into it.
   if (wanted.has('ground')) {
     const ring = cornersOf(own).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-    const grid = rendered.terrain!;
+    const beyond = GRID_MARGIN * rendered.terrain!.cellM;
     const bounds = {
-      minX: grid.originM.x,
-      minY: grid.originM.y,
-      maxX: grid.originM.x + (grid.cols - 1) * grid.cellM,
-      maxY: grid.originM.y + (grid.rows - 1) * grid.cellM,
+      minX: limits.minX - beyond,
+      minY: limits.minY - beyond,
+      maxX: limits.maxX + beyond,
+      maxY: limits.maxY + beyond,
     };
     const ground = attempt('ground: mesh, cut to the tile', () =>
       clipGround(groundMesh(terrain, bounds, -0.04), ring),
@@ -919,7 +913,7 @@ function* blockParts(
         ),
       ) ?? [];
     // Only the block's own: what stands past its edge is the next one's to plant.
-    trees = kept.concat(banks).filter((tree) => inTile(tree.pos));
+    trees = kept.concat(banks).filter((tree) => inBlock(tree.pos));
     count('trees', trees.length);
     yield;
   }
@@ -948,7 +942,7 @@ function* blockParts(
     elements.set(tunnels.mouths, 'other');
     packer.add('bridges', cut(tunnels.group), elements);
     packer.add('bridges', mesh(ofStreets(geometry.slabs), lambert(0x899b99), true));
-    const standing = geometry.piers.filter((pier) => quarter === undefined || inShare(pier));
+    const standing = geometry.piers.filter(share.at);
     if (standing.length) {
       const transform = new Object3D();
       const piers = new InstancedMesh(
@@ -1003,7 +997,7 @@ function* blockParts(
     }
     const groves = attempt('greenery: groves', () => {
       const grown = groveTrees(features, centre, extent, clear, density?.at, trees).filter((tree) =>
-        inTile(tree.pos),
+        inBlock(tree.pos),
       );
       count('groveTrees', grown.length);
       const vegetation = buildVegetation(grown, (p) => terrain.groundAt(p.x, p.y), look);

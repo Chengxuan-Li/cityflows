@@ -1,9 +1,10 @@
-// Prototype (not for main): a tile's near detail in quarters (zoom-15 tiles): which there are, what is
-// imported for one, and what of it the quarter draws. Buildings, roads and junctions are drawn whole,
+// Prototype (not for main): a tile's near detail in quarters (zoom-15 tiles): which there are, in what
+// order they are built, and how the meshes a block made are cut to it. What a block imports, and which
+// streets it draws, is seams.ts's: the same rule for a tile and for a quarter. Buildings are drawn whole,
 // by the quarter their middle lies in; trees, lamps and the like by the one they stand in; the rest
 // (ground, water, paths, rails) is cut along the edge. detail.ts builds a block, whole tile or quarter,
 // with these.
-import Flatbush from 'flatbush';
+import { areaD } from 'clipper2-ts';
 import {
   BufferAttribute,
   BufferGeometry,
@@ -12,34 +13,20 @@ import {
   InstancedMesh,
   Mesh,
   Object3D,
+  ShapeUtils,
+  Vector2,
   Vector3,
   type TypedArray,
 } from 'three';
-import {
-  cumulativeLengths,
-  nearestOnPolyline,
-  pointAtDistance,
-  pointInPolygon,
-} from '../../src/geo/polyline';
+import { pointInPolygon } from '../../src/geo/polyline';
 import type { Vec2 } from '../../src/geo/vec2';
-import { drivableClass } from '../../src/importers/osm/filter';
-import type { CompiledCity } from '../../src/network';
-import { drawnRings } from '../../src/render/layers/nodes';
 import type { ContextAreaFeature } from '../../src/schema/city';
-import type { TileFacts } from './osm';
-import { EXTENT, bboxOf, type RawFeature, type TileFrame, type TileId } from './overture';
+import { EXTENT, type TileId } from './overture';
+import { boxOf, type Limits, type StreetShare } from './seams';
 
 /** The quarter of a tile a point of the tile's frame lies in: 0 north-west, 1 north-east, 2 south-
  * west, 3 south-east. Each point lies in one, those past the tile's edge too. */
 export const quarterAt = (p: Vec2) => Number(p.x >= 0) + 2 * Number(p.y >= 0);
-
-/** A point of the tile's frame to the centimetre. Two quarters import the same street round origins
- * of their own, and its middle comes out up to a tenth of a millimetre apart: rounded, one that lies
- * on the line between them is the same number for both. */
-export const settled = ({ x, y }: Vec2): Vec2 => ({
-  x: Math.round(x * 100) / 100,
-  y: Math.round(y * 100) / 100,
-});
 
 /** A tile's quarters as they are built: that nearest to the camera's target first. */
 export function nearestFirst(tile: TileId, target: { ux: number; uy: number }): number[] {
@@ -55,192 +42,6 @@ export function nearestFirst(tile: TileId, target: { ux: number; uy: number }): 
 export function middleOf({ rings }: Pick<ContextAreaFeature, 'rings'>): Vec2 {
   const box = boxOf(rings[0]!);
   return { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
-}
-
-export const boxOf = (points: readonly Vec2[]) => {
-  const box = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity };
-  for (const { x, y } of points) {
-    if (x < box.minX) box.minX = x;
-    if (y < box.minY) box.minY = y;
-    if (x > box.maxX) box.maxX = x;
-    if (y > box.maxY) box.maxY = y;
-  }
-  return box;
-};
-
-/** Units: west, north, east, south. */
-export type Box = [number, number, number, number];
-
-/** A quarter is imported with the tile's facts to this far past its edge, metres. What the importer
- * does to a street depends on what is near it: roads are pushed apart by up to 30 m, junctions join
- * over 30 m, and a lamp, a kerb or a tree looks at the streets a few tens of metres round it. */
-const QUARTER_MARGIN_M = 120;
-/** And to this far past the end of a street that crosses the edge, for the junction it ends at. */
-const JUNCTION_M = 40;
-
-/** The streets a tile's importer makes, as the boxes round them: from one junction of streets to the
- * next. Where a path meets a street, and where one segment goes on as another, the street goes on. */
-function streetBoxes({ segments, connectors }: TileFacts) {
-  const joints = new Set(connectors.map(({ geometry }) => String(geometry[0]?.[0])));
-  /** The pieces between two connectors, and by connector those that end there. */
-  const pieces: { box: Limits; ends: [string, string] }[] = [];
-  const at = new Map<string, number[]>();
-  for (const { props, geometry } of segments) {
-    const tag = { highway: String(props.class) };
-    if (props.subtype !== 'road' || !drivableClass({ tag } as never)) continue;
-    for (const line of geometry) {
-      let from = 0;
-      for (let i = 1; i < line.length; i++) {
-        if (i < line.length - 1 && !joints.has(String(line[i]))) continue;
-        const ends: [string, string] = [String(line[from]), String(line[i])];
-        for (const end of ends) at.set(end, [...(at.get(end) ?? []), pieces.length]);
-        pieces.push({ box: bboxOf([line.slice(from, i + 1)]), ends });
-        from = i;
-      }
-    }
-  }
-  const boxes: Limits[] = [];
-  const seen = new Set<number>();
-  pieces.forEach((_, first) => {
-    if (seen.has(first)) return;
-    seen.add(first);
-    const box = { ...pieces[first]!.box };
-    const open = [first];
-    for (const n of open) {
-      const piece = pieces[n]!;
-      box.minX = Math.min(box.minX, piece.box.minX);
-      box.minY = Math.min(box.minY, piece.box.minY);
-      box.maxX = Math.max(box.maxX, piece.box.maxX);
-      box.maxY = Math.max(box.maxY, piece.box.maxY);
-      for (const end of piece.ends) {
-        const here = at.get(end)!;
-        if (here.length !== 2) continue;
-        for (const next of here)
-          if (!seen.has(next)) {
-            seen.add(next);
-            open.push(next);
-          }
-      }
-    }
-    boxes.push(box);
-  });
-  return boxes;
-}
-
-/** What is imported for a quarter: the quarter, its margin, and the whole of every street that
- * reaches over its edge, so that both quarters see the same street with the same middle. Never more
- * than the tile. */
-export function readBox(frame: TileFrame, facts: TileFacts, own: Box): Box {
-  const { tile, mPerUnit } = frame;
-  const reach = QUARTER_MARGIN_M / mPerUnit,
-    past = JUNCTION_M / mPerUnit;
-  const box: Box = [own[0] - reach, own[1] - reach, own[2] + reach, own[3] + reach];
-  for (const { minX, minY, maxX, maxY } of streetBoxes(facts)) {
-    if (maxX < own[0] || minX > own[2] || maxY < own[1] || minY > own[3]) continue;
-    box[0] = Math.min(box[0], minX - past);
-    box[1] = Math.min(box[1], minY - past);
-    box[2] = Math.max(box[2], maxX + past);
-    box[3] = Math.max(box[3], maxY + past);
-  }
-  const [x, y] = [tile.x * EXTENT, tile.y * EXTENT];
-  return [
-    Math.max(box[0], x),
-    Math.max(box[1], y),
-    Math.min(box[2], x + EXTENT),
-    Math.min(box[3], y + EXTENT),
-  ];
-}
-
-/** The facts that reach a box (`tileOsm` keeps to the tile, with the same margin). */
-export function factsIn(facts: TileFacts, [x0, y0, x1, y1]: Box): TileFacts {
-  const margin = 96;
-  const within = (list: RawFeature[]) =>
-    list.filter(({ geometry }) => {
-      const box = bboxOf(geometry);
-      return (
-        box.maxX >= x0 - margin &&
-        box.minX <= x1 + margin &&
-        box.maxY >= y0 - margin &&
-        box.minY <= y1 + margin
-      );
-    });
-  return Object.fromEntries(
-    Object.entries(facts).map(([name, list]) => [name, within(list as RawFeature[])]),
-  ) as unknown as TileFacts;
-}
-
-/** Whether a block draws a road or a junction of the city it imported: each is drawn whole, by one
- * block. `toTile` takes a point of the city's frame to the tile's, and `inBlock` says whether a point
- * of the tile's frame lies in the block, so that every block decides from the same numbers
- * (`settled`). The rule: where its middle lies, a road's halfway along its line, a junction's where its
- * nodes are on average (with the roads inside it).
- *
- * The one place that decides it. To join streets across the edges of tiles, replace this function:
- * whatever it says, the surface, the paint, the crossings, the kerbs and the deck of the item follow
- * (`streetShare`). Two blocks agree only where they import the same city round the item. */
-export function ownsStreet(
-  city: CompiledCity,
-  item: { road: number } | { node: number },
-  toTile: (p: Vec2) => Vec2,
-  inBlock: (p: Vec2) => boolean,
-): boolean {
-  const lies = (p: Vec2) => inBlock(settled(toTile(p)));
-  const road = 'road' in item ? city.roads[item.road]! : undefined;
-  const node = 'node' in item ? city.nodes[item.node]! : undefined;
-  const group = (road ?? node)!.group;
-  if (group !== undefined) {
-    const at = city.groups![group]!.nodes.map((n) => city.nodes[n]!.pos);
-    return lies({
-      x: at.reduce((sum, p) => sum + p.x, 0) / at.length,
-      y: at.reduce((sum, p) => sum + p.y, 0) / at.length,
-    });
-  }
-  if (node) return lies(node.pos);
-  const lengths = cumulativeLengths(road!.reference);
-  return lies(pointAtDistance(road!.reference, lengths, lengths.at(-1)! / 2));
-}
-
-/** A kerb or a line at the edge of a street belongs to the street this near to it, metres. */
-const BESIDE_M = 6;
-
-/** Whether what lies at a point of a street's surface is the block's to draw: as the road or the
- * junction it is part of (`ownsStreet`). */
-export function streetShare(
-  city: CompiledCity,
-  toTile: (p: Vec2) => Vec2,
-  inBlock: (p: Vec2) => boolean,
-) {
-  const items: { ring: Vec2[]; own: boolean; order: number }[] = [];
-  const add = (ring: readonly Vec2[], own: boolean) => {
-    if (ring.length < 3) return;
-    const box = boxOf(ring);
-    // Where two overlap (a bridge over a street) every block must choose the same.
-    const order = (box.minX + box.maxX) * 1e4 + box.minY + box.maxY;
-    items.push({ ring: [...ring, ring[0]!], own, order });
-  };
-  for (const node of city.nodes)
-    for (const ring of drawnRings(city, node))
-      add(ring, ownsStreet(city, { node: node.idx }, toTile, inBlock));
-  for (const road of city.roads)
-    add(road.surface, ownsStreet(city, { road: road.idx }, toTile, inBlock));
-  const lies = (p: Vec2) => inBlock(settled(toTile(p)));
-  if (!items.length) return lies;
-  const index = new Flatbush(items.length);
-  for (const { ring } of items) {
-    const { minX, minY, maxX, maxY } = boxOf(ring);
-    index.add(minX, minY, maxX, maxY);
-  }
-  index.finish();
-  return (p: Vec2) => {
-    let best: (typeof items)[number] | undefined,
-      away = BESIDE_M;
-    for (const i of index.search(p.x - away, p.y - away, p.x + away, p.y + away)) {
-      const item = items[i]!;
-      const d = pointInPolygon(p, item.ring) ? 0 : nearestOnPolyline(item.ring, p).away;
-      if (d < away || (best && d === away && item.order < best.order)) [best, away] = [item, d];
-    }
-    return best ? best.own : lies(p);
-  };
 }
 
 /** A geometry of the triangles in `index`, and of the vertices they use. `extra` vertices follow those
@@ -294,7 +95,50 @@ export function trianglesAt(geometry: BufferGeometry, keep: (p: Vec2) => boolean
   return remade(geometry, index);
 }
 
-export type Limits = ReturnType<typeof boxOf>;
+/** The parts of a geometry's triangles that `share` gives, seen from above. A triangle over the line
+ * between two owners is cut along it. */
+export function trianglesOf(geometry: BufferGeometry, share: StreetShare) {
+  const { position } = geometry.attributes;
+  if (!position?.count) return geometry;
+  const list = geometry.index;
+  const index: number[] = [];
+  const extra: { of: number[]; by: number[] }[] = [];
+  for (let i = 0; i < (list?.count ?? position.count); i += 3) {
+    const of = [0, 1, 2].map((k) => list?.getX(i + k) ?? i + k);
+    const [a, b, c] = of.map((v) => ({ x: position.getX(v), y: position.getZ(v) })) as [
+      Vec2,
+      Vec2,
+      Vec2,
+    ];
+    const twice = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    // One that stands upright has no area to cut.
+    const mine =
+      Math.abs(twice) < 1e-6
+        ? share.at({ x: (a.x + b.x + c.x) / 3, y: (a.y + b.y + c.y) / 3 })
+        : share.of([a, b, c]);
+    if (mine === true) index.push(...of);
+    if (typeof mine === 'boolean') continue;
+    const holes = mine.filter((ring) => areaD(ring) < 0);
+    for (const outer of mine.filter((ring) => areaD(ring) > 0)) {
+      const closed = [...outer, outer[0]!];
+      const inner = holes.filter((hole) => pointInPolygon(hole[0]!, closed));
+      const corners = [outer, ...inner].flat().map((p) => {
+        const v = ((p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)) / twice,
+          w = ((b.x - a.x) * (p.y - a.y) - (p.x - a.x) * (b.y - a.y)) / twice;
+        return position.count + extra.push({ of, by: [1 - v - w, v, w] }) - 1;
+      });
+      const flat = (ring: readonly Vec2[]) => ring.map(({ x, y }) => new Vector2(x, y));
+      for (const [p, q, r] of ShapeUtils.triangulateShape(flat(outer), inner.map(flat)) as [
+        number,
+        number,
+        number,
+      ][])
+        // The new triangles turn as Clipper's outlines do; they must face as the old one did.
+        index.push(corners[p]!, corners[twice > 0 ? q : r]!, corners[twice > 0 ? r : q]!);
+    }
+  }
+  return remade(geometry, index, extra);
+}
 
 /** A geometry (y up) cut at the sides of a box, seen from above. */
 function trianglesIn(geometry: BufferGeometry, limits: Limits) {
