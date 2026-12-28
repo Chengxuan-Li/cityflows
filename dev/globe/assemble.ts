@@ -1,16 +1,19 @@
 // Prototype (not for main): one tile's buildings as CityFlows context features. Pieces a tile edge
 // cut are joined by id, each building is drawn by one tile only, and a sheet fills what the tiles
-// leave open. No DOM, no three.js.
+// leave open. No DOM.
 import type { BuildingPart, ContextAreaFeature, RoofShape } from '../../src/schema/city';
 import type { Vec2 } from '../../src/geo/vec2';
+import { mappedRoofShape } from '../../src/render3d/facade-style';
 import {
   EXTENT,
   bboxOf,
   factsOf,
   joinPieces,
+  lonLatToUnit,
   ownerOf,
   polygonsOf,
   refOf,
+  tileKey,
   toLocal,
   unitToLonLat,
   type BuildingFacts,
@@ -19,6 +22,14 @@ import {
   type TileId,
   type Unit,
 } from './overture';
+import {
+  anchorTile,
+  touches,
+  type AppliedPatch,
+  type PatchReport,
+  type PlacedPatch,
+  type UnmatchedPatch,
+} from './patches';
 import { drawnAs, resolve, scopeAt, type Resolved, type Sheets } from './sheets';
 
 export interface TileBuildings {
@@ -87,13 +98,96 @@ const roofOf = (facts: BuildingFacts, shape: string): ContextAreaFeature['roof']
   ...(facts.roofDirectionDeg !== undefined && { directionDeg: facts.roofDirectionDeg }),
 });
 
+const sameTile = (a: TileId, b: TileId) => a.x === b.x && a.y === b.y;
+
+const drawable = (raw: RawFeature) => raw.type === 3 && raw.props.is_underground !== true;
+
+/** Whether a building goes on past a tile's eight neighbours, so that this tile does not know the
+ * whole of it. */
+function outgrows({ x, y }: TileId, polygons: Unit[][][]) {
+  const box = bboxOf(polygons.flat());
+  return (
+    box.minX < (x - 1) * EXTENT ||
+    box.minY < (y - 1) * EXTENT ||
+    box.maxX > (x + 2) * EXTENT ||
+    box.maxY > (y + 2) * EXTENT
+  );
+}
+
+/** The facts of a building whose roof a patch made flat, without what a flat roof cannot have: the
+ * app takes one with a height or with tiles for a roof of no known shape, and guesses. */
+function withFlatRoof(facts: BuildingFacts): BuildingFacts {
+  const flat = { ...facts };
+  delete flat.roofHeightM;
+  if (!mappedRoofShape(roofOf(flat, 'flat'))) delete flat.roofMaterial;
+  return flat;
+}
+
+/** The building nearest to a place, and metres from the place to its outline, 0 inside. */
+function nearestTo(
+  [lon, lat]: [number, number],
+  buildings: readonly RawFeature[],
+  { mPerUnit }: TileFrame,
+): UnmatchedPatch['nearest'] {
+  const [x, y] = lonLatToUnit(lon, lat);
+  let nearest: RawFeature | undefined,
+    least = Infinity;
+  for (const raw of buildings) {
+    if (!drawable(raw)) continue;
+    let inside = false,
+      units = Infinity;
+    for (const ring of raw.geometry)
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const [ax, ay] = ring[j]!,
+          [bx, by] = ring[i]!;
+        const dx = bx - ax,
+          dy = by - ay;
+        const along = ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1);
+        const t = Math.min(1, Math.max(0, along));
+        units = Math.min(units, Math.hypot(ax + t * dx - x, ay + t * dy - y));
+        if (ay > y !== by > y && x < (dx * (y - ay)) / dy + ax) inside = !inside;
+      }
+    if (inside) units = 0;
+    if (units < least) {
+      least = units;
+      nearest = raw;
+    }
+  }
+  return (
+    nearest && {
+      ref: refOf(nearest.props, nearest.id).ref,
+      distanceM: Math.round(least * mPerUnit * 10) / 10,
+    }
+  );
+}
+
+/** A tile's buildings, drawn as the facts, the sheets and the patches say.
+ *
+ * A patch is applied here, once a building's pieces are joined and its one tile is known, so it
+ * holds for the whole building wherever its pieces lie. It goes to the building with its ref; the
+ * tile that draws that building need not be the one that holds the anchor, so a tile is given the
+ * patches anchored in its neighbours too (`PatchSet.at`), and ignores those from farther away. A
+ * patch with no object is reported by the tile that holds the anchor. */
 export function assembleBuildings(
   frame: TileFrame,
   own: TileBuildings,
   neighbours: readonly TileBuildings[],
   sheets: Sheets,
+  patches: readonly PlacedPatch[] = [],
 ) {
   const { tile } = frame;
+  const patchesOf = new Map<string, PlacedPatch[]>();
+  for (const patch of patches) {
+    if (!touches(patch, tile)) continue;
+    const list = patchesOf.get(patch.ref);
+    if (list) list.push(patch);
+    else patchesOf.set(patch.ref, [patch]);
+  }
+  const applied = new Map<PlacedPatch, AppliedPatch['parts']>(),
+    /** Patches whose object has a piece in this tile's data, whichever tile draws it. */
+    matched = new Set<PlacedPatch>(),
+    /** Those whose building this tile does not know the whole of, with what it draws of it. */
+    tooLarge = new Map<PlacedPatch, RawFeature>();
   const elsewhere = new Map<string, Unit[][][]>();
   const partsOf = new Map<string, Map<string, { feature: RawFeature; pieces: Unit[][][] }>>();
   const addPart = (feature: RawFeature) => {
@@ -121,12 +215,15 @@ export function assembleBuildings(
   const counts = { buildings: 0, parts: 0, joined: 0, elsewhere: 0, osm: 0, other: 0 };
   const datasets: Record<string, number> = {};
   for (const raw of own.buildings) {
-    if (raw.type !== 3 || raw.props.is_underground === true) continue;
+    if (!drawable(raw)) continue;
     let polygons = polygonsOf(raw.geometry);
+    const source = refOf(raw.props, raw.id);
+    const found = patchesOf.get(source.ref) ?? [];
+    for (const patch of found) matched.add(patch);
     if (raw.crosses) {
       const pieces = [...polygons, ...(elsewhere.get(raw.id) ?? [])];
       const owner = ownerOf(pieces);
-      if (owner.x !== tile.x || owner.y !== tile.y) {
+      if (!sameTile(owner, tile)) {
         counts.elsewhere++;
         continue;
       }
@@ -134,9 +231,10 @@ export function assembleBuildings(
         polygons = joinPieces(pieces);
         counts.joined++;
       }
+      if (found.length && outgrows(tile, polygons))
+        for (const patch of found) tooLarge.set(patch, { ...raw, geometry: polygons.flat() });
     }
     const facts = factsOf(raw.props);
-    const source = refOf(raw.props, raw.id);
     datasets[source.dataset] = (datasets[source.dataset] ?? 0) + 1;
     counts[source.osm ? 'osm' : 'other']++;
     polygons.forEach((polygon, index) => {
@@ -149,22 +247,29 @@ export function assembleBuildings(
       const box = bboxOf(polygon);
       const centre = unitToLonLat((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
       const scope = scopeAt(sheets, centre.lon, centre.lat);
-      const resolved = resolve(facts, ref, areaM2, scope);
+      const resolved = resolve(facts, ref, areaM2, scope, found);
+      const drawn = {
+        ...facts,
+        roofHeightM: resolved.roofHeightM,
+        roofColour: resolved.roofColour,
+      };
+      const madeFlat = resolved.why.roof.source === 'patch' && resolved.roofShape === 'flat';
       const feature: ContextAreaFeature = {
         kind: 'area',
         class: 'building',
         rings,
         ref,
         sub: facts.sub ?? 'yes',
-        roof: roofOf(facts, resolved.roofShape),
+        roof: roofOf(madeFlat ? withFlatRoof(drawn) : drawn, resolved.roofShape),
         ...(resolved.heightM !== undefined && { heightM: resolved.heightM }),
         ...(resolved.levels !== undefined && { levels: resolved.levels }),
         ...(facts.minHeightM !== undefined && { minHeightM: facts.minHeightM }),
-        ...(facts.colour && { colour: facts.colour }),
-        ...(facts.material && { material: facts.material }),
+        ...(resolved.wallColour && { colour: resolved.wallColour }),
+        ...(resolved.wallMaterial && { material: resolved.wallMaterial }),
       };
       const wholeM = resolved.heightM ?? (resolved.levels ?? 1) * 3 + 4;
       const parts: BuildingPart[] = [];
+      let ownHeight = 0;
       if (index === 0)
         for (const { feature: part, pieces } of partsOf.get(raw.id)?.values() ?? []) {
           if (part.props.is_underground === true) continue;
@@ -177,6 +282,7 @@ export function assembleBuildings(
               partFacts.heightM === undefined && partFacts.levels !== undefined
                 ? (partFacts.levels * scope.sheet['storey.height']) / 3
                 : undefined;
+            if (partFacts.heightM !== undefined || levels !== undefined) ownHeight++;
             parts.push({
               rings: partRings,
               ref: `${refOf(part.props, part.id, 'building_part').ref}${joined.length > 1 ? `#${n}` : ''}`,
@@ -194,6 +300,9 @@ export function assembleBuildings(
         feature.parts = parts;
         counts.parts += parts.length;
       }
+      for (const patch of found)
+        if (parts.length) applied.set(patch, { total: parts.length, ownHeight });
+        else if (!applied.has(patch)) applied.set(patch, undefined);
       features.push(feature);
       counts.buildings++;
       const outer = rings[0]!;
@@ -230,5 +339,28 @@ export function assembleBuildings(
       });
     });
   }
-  return { features, picks, counts, datasets };
+  const report: PatchReport = {
+    applied: [...applied].map(([{ file, ref, anchor }, parts]) => ({
+      file: file.id,
+      ref,
+      anchor,
+      ...(parts && { parts }),
+    })),
+    unmatched: [],
+  };
+  for (const patch of patches) {
+    const stretch = tooLarge.get(patch);
+    if (!stretch && (matched.has(patch) || !sameTile(anchorTile(patch), tile))) continue;
+    const { file, ref, anchor } = patch;
+    const nearest = nearestTo(anchor, stretch ? [stretch] : own.buildings, frame);
+    report.unmatched.push({
+      file: file.id,
+      ref,
+      anchor,
+      tile: tileKey(tile),
+      reason: stretch ? 'too-large' : 'no-object',
+      ...(nearest && { nearest }),
+    });
+  }
+  return { features, picks, counts, datasets, patches: report };
 }
