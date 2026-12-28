@@ -9,10 +9,6 @@ import {
   buildDetail,
   detailLayers,
   detailParts,
-  middleOf,
-  nearestFirst,
-  ownsStreet,
-  quarterAt,
   type DetailLayer,
   type DetailOptions,
   type DetailPart,
@@ -22,6 +18,7 @@ import { idsOf, rangesOf } from '../../dev/globe/ids';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
+import { middleOf, nearestFirst, ownsStreet, quarterAt } from '../../dev/globe/quarters';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { STUCK_MS } from '../../dev/globe/tile-plan';
 import { Tiles, type Settings } from '../../dev/globe/tiles';

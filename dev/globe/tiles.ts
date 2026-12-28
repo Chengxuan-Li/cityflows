@@ -7,7 +7,7 @@ import { textureBytes } from './budget';
 import { cacheHas, cacheKey } from './cache';
 import { cancelMessage } from './cancel';
 import { coarseLevels, type CoarseLevel } from './coarse';
-import { nearestFirst, type DetailLayer } from './detail';
+import type { DetailLayer } from './detail';
 import { DetailLayers, type NearPart } from './detail-layer';
 import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
@@ -16,6 +16,7 @@ import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-d
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
+import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
