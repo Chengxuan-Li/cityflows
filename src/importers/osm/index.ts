@@ -614,6 +614,7 @@ export function importOsmData(
     return fail('osm_invalid_city', `${issue.path.join('.')}: ${issue.message}`);
   }
   mark('validation');
+  if (options.finalCompile === false) return { ok: true, city, diagnostics };
   const final = compileDroppingParking(city, diagnostics);
   geo.source.inferredCount = [
     ...Object.values(city.nodes),

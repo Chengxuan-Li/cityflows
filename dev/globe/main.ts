@@ -50,6 +50,8 @@ const settings = {
   cells: number('cells', 160),
   landCover: params.get('cover') === '1',
   crowns: params.get('crowns') === 'kit' ? ('kit' as const) : ('model' as const),
+  // `quarter`: a tile's near detail is built in four blocks, the nearest first.
+  block: params.get('block') === 'quarter' ? ('quarter' as const) : ('tile' as const),
 };
 
 const state: PanelState = {
