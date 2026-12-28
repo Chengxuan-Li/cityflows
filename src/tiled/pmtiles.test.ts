@@ -28,10 +28,13 @@ function bytesOf(seed: number, length: number) {
 /** The archive read by ranges from its bytes, counting the reads. */
 async function open(archive: Uint8Array) {
   const reads: [number, number][] = [];
-  const opened = await openArchive(async (offset, length) => {
-    reads.push([offset, length]);
-    return archive.slice(offset, Math.min(archive.length, offset + length));
-  }, async (bytes) => gunzipSync(bytes));
+  const opened = await openArchive(
+    async (offset, length) => {
+      reads.push([offset, length]);
+      return archive.slice(offset, Math.min(archive.length, offset + length));
+    },
+    async (bytes) => gunzipSync(bytes),
+  );
   return { opened, reads };
 }
 
