@@ -3,6 +3,7 @@
 import {
   BoxGeometry,
   DoubleSide,
+  FrontSide,
   Group,
   InstancedMesh,
   Mesh,
@@ -137,12 +138,56 @@ describe('the registry', () => {
     expect(registry.report().standIns).toBe(0);
   });
 
-  it('takes a program that fails as ready: the tile is drawn as without the registry', async () => {
-    const { compiler, part, join } = setup();
-    const tile = join({}, [part('a', 'walls')]);
-    await vi.advanceTimersByTimeAsync(0);
+  it('takes a program that fails as ready, and says so once', async () => {
+    const said = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { compiler, registry, part, join } = setup();
+    const tile = join({}, [part('a', 'walls'), part('b', 'walls')]);
+    // One that throws before anything is asked of the GPU.
+    const thrown = new TypeError('no such map');
+    const other = join({}, [
+      {
+        ...part('c', 'road'),
+        compile: () => {
+          throw thrown;
+        },
+      },
+    ]);
+    await vi.advanceTimersByTimeAsync(10);
     await compiler.fail('walls');
-    expect(tile.joined).toBe('ready');
+    expect([tile.joined, other.joined]).toEqual(['ready', 'ready']);
+    join({}, [part('d', 'walls'), part('e', 'road')]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(said).toHaveBeenCalledTimes(2);
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('road'), thrown);
+    expect(said).toHaveBeenCalledWith(expect.stringContaining('walls'), new Error('no program'));
+    expect(registry.report()).toMatchObject({ kinds: 2, ready: 2, failed: 2 });
+    said.mockRestore();
+  });
+
+  it('counts the joins whose stand-in has no program yet either', async () => {
+    const { compiler, registry, part, join } = setup();
+    void registry.ask('quick', () => compiler.compile('quick'));
+    void registry.ask('flat', () => compiler.compile('flat'));
+    await vi.advanceTimersByTimeAsync(10);
+    await compiler.finish('quick');
+    join({}, [{ ...part('a', 'walls'), standInKey: 'quick' }, part('b', 'shadow')]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(registry.report().coldStandIns).toBe(0);
+    join({}, [
+      { ...part('c', 'road'), standInKey: 'flat' },
+      { ...part('d', 'walk'), standInKey: 'flat' },
+    ]);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(registry.report().coldStandIns).toBe(1);
+  });
+
+  it('lists the kinds first met when a tile asked to join', async () => {
+    const { compiler, registry, part, join } = setup();
+    void registry.ask('walls', () => compiler.compile('walls'));
+    join({}, [part('a', 'walls'), part('b', 'cliff'), part('c', 'cliff')]);
+    join({}, [part('d', 'cliff')]);
+    await vi.advanceTimersByTimeAsync(10);
+    expect(registry.report().notAhead).toEqual(['cliff']);
   });
 
   it('forgets a dropped tile: it never joins, and gets its own materials back', async () => {
@@ -213,7 +258,8 @@ describe('the program key', () => {
 });
 
 describe('a tile in the scene', () => {
-  const setup = () => {
+  /** `soon`: the samples whose programs are ready as soon as they are asked for. */
+  const setup = (soon: (sample: Object3D) => boolean = () => false) => {
     const samples: Object3D[] = [];
     let finish: (() => void)[] = [];
     const parts = new Map<Object3D, Element>();
@@ -225,6 +271,7 @@ describe('a tile in the scene', () => {
       prepare: (sample) => {
         samples.push(sample);
         seen.push(parts.get(sample));
+        if (soon(sample)) return Promise.resolve();
         return new Promise((done) => finish.push(() => done(undefined)));
       },
     };
@@ -291,6 +338,71 @@ describe('a tile in the scene', () => {
     expect(changed).toHaveBeenCalled();
   });
 
+  it('casts no shadow while a stand-in draws the surface, though the shadow is ready', async () => {
+    // three draws a shadow from the side and the map of the material in place: a stand-in's are
+    // others, and would be another program.
+    const isShadow = (sample: Object3D) =>
+      (sample as Mesh).material instanceof MeshDepthMaterial ||
+      (sample as Mesh).material instanceof ShaderMaterial;
+    const { warm, parts, settle } = setup(isShadow);
+    const { group, mesh, material } = tile(parts);
+    material.side = FrontSide;
+    const walls = new Mesh(new BoxGeometry(), buildingMaterial());
+    walls.castShadow = true;
+    parts.set(walls, 'building');
+    group.add(walls);
+    const plain = new Mesh(new BoxGeometry(), new MeshLambertMaterial());
+    parts.set(plain, 'road');
+    group.add(plain);
+    const joined = warm.whenReady(group);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    expect(await joined).toBe('stand-in');
+    expect(mesh.material).not.toBe(material);
+    expect([mesh.castShadow, walls.castShadow]).toEqual([false, false]);
+    // Held back, the shadows still count among what the tile is drawn with.
+    expect(warm.programsOf(group)).toBe(5);
+    await settle();
+    expect(mesh.material).toBe(material);
+    expect([mesh.castShadow, walls.castShadow, plain.castShadow]).toEqual([true, true, false]);
+  });
+
+  it('casts again only when both the surface and the shadow are ready', async () => {
+    const { warm, parts, samples } = setup();
+    const done: (() => void)[] = [];
+    warm.stage.prepare = (sample) => {
+      samples.push(sample);
+      return new Promise((resolve) => done.push(() => resolve(undefined)));
+    };
+    const { group, mesh, material } = tile(parts);
+    void warm.whenReady(group);
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    const surface = samples.findIndex(
+      (sample) => (sample as Mesh).material instanceof MeshLambertMaterial,
+    );
+    done[surface]!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mesh.material).toBe(material);
+    expect(mesh.castShadow).toBe(false);
+    for (const finish of done) finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(mesh.castShadow).toBe(true);
+  });
+
+  it('counts the programs of an object without changing it', () => {
+    const { warm, parts } = setup();
+    const { group, mesh, material } = tile(parts);
+    const own = new MeshDepthMaterial();
+    const other = new Mesh(mesh.geometry, material);
+    other.castShadow = true;
+    other.customDepthMaterial = own;
+    parts.set(other, 'road');
+    group.add(other);
+    expect(warm.programsOf(group)).toBe(2);
+    expect(mesh.customDepthMaterial).toBeUndefined();
+    expect(own.map).toBeNull();
+    expect(own.side).toBe(new MeshDepthMaterial().side);
+  });
+
   it('draws walls without their windows meanwhile, in the style they have', async () => {
     const { warm, parts, settle } = setup();
     const walls = buildingMaterial();
@@ -304,10 +416,32 @@ describe('a tile in the scene', () => {
     expect(quick).not.toBe(walls);
     const shader = { ...ShaderLib.lambert, uniforms: {} };
     quick.onBeforeCompile(shader as never, undefined as never);
-    expect(shader.fragmentShader).toContain('#define vWindowInfo vec3(0.0)');
+    expect(shader.fragmentShader).toContain('#define vWindowInfo vec3(');
     expect(programKey(mesh, quick, 'building')).not.toBe(programKey(mesh, walls, 'building'));
     await settle();
     expect(mesh.material).toBe(walls);
+  });
+
+  it('draws the ground meanwhile in the colours of the look, by one program', async () => {
+    const { warm, parts } = setup();
+    const density = {
+      texture: new Texture(),
+      rect: [1, 2, 3, 4] as [number, number, number, number],
+    };
+    warm.stage.density = () => density;
+    const material = new MeshLambertMaterial();
+    const standIns = (['surroundings', 'place', 'road'] as const).map((element) => {
+      const mesh = new Mesh(new BoxGeometry(), material);
+      parts.set(mesh, element);
+      void warm.whenReady(mesh);
+      return mesh;
+    });
+    await vi.advanceTimersByTimeAsync(WAIT_MS);
+    const drawn = standIns.map((mesh) => mesh.material as Material as ShaderMaterial);
+    expect(new Set(drawn.map(({ uniforms }) => uniforms.cfGround!.value)).size).toBe(3);
+    expect(new Set(drawn.map((m) => m.vertexShader + m.fragmentShader)).size).toBe(1);
+    expect(drawn[0]!.uniforms.cfDensity!.value).toBe(density.texture);
+    expect(drawn[0]!.uniforms.cfDensityRect!.value.toArray()).toEqual(density.rect);
   });
 
   it('leaves out what only its own shader can place, until that is ready', async () => {

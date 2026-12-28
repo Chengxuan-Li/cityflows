@@ -30,6 +30,7 @@ import {
   ShaderMaterial,
   UniformsLib,
   UniformsUtils,
+  Vector4,
   type Object3D,
   type Scene,
   type Texture,
@@ -38,8 +39,10 @@ import {
 import { hashText } from '../../src/geo/seed';
 import { blendBands, buildingMaterial, groundMaterial } from '../../src/render3d/context';
 import { crownTwins, leafy } from '../../src/render3d/crowns';
+import { grassUniforms } from '../../src/render3d/grass';
+import { COVER_SURFACE, coverUniforms } from '../../src/render3d/land-cover';
 import { thinPaint } from '../../src/render3d/markings';
-import { element as elementIds, type Element } from '../../src/render3d/style-looks';
+import { element as elementIds, looks, vec, type Element } from '../../src/render3d/style-looks';
 import { elementOf, type StylePass } from '../../src/render3d/style-pass';
 import { Packer } from './pack';
 import type { TileLayers } from './tile-layer';
@@ -60,6 +63,8 @@ export interface Part {
   standIn(): void;
   /** Draws it with the program again. */
   own(): void;
+  /** The program that `standIn` draws with, where it needs one. */
+  standInKey?: string;
 }
 
 /** How a tile may join: with its own materials, with stand-ins for those still compiling, or not at
@@ -79,13 +84,18 @@ export class Registry {
   private readonly queue: (() => void)[] = [];
   private asking = false;
   private readonly joins = new Map<object, Join>();
+  private failed = 0;
+  private coldStandIns = 0;
+  private readonly notAhead: string[] = [];
 
   ready(key: string) {
     return this.kinds.get(key)?.ready ?? false;
   }
 
-  /** Compiles a kind, the first time it is asked for. A kind that fails counts as ready: three.js
-   * reports the error as it draws, and no tile waits for ever. */
+  /** Compiles a kind, the first time it is asked for. A kind that fails counts as ready, so that no
+   * tile waits for ever: its program is then compiled as it is first drawn, which holds up a frame.
+   * That is logged here and counted in the report. (An error in the shader's own text does not end
+   * here: three.js reports it and goes on.) */
   ask(key: string, compile: () => Promise<unknown>): Promise<void> {
     const known = this.kinds.get(key);
     if (known) return known.done;
@@ -95,7 +105,12 @@ export class Registry {
         kind.ready = true;
         resolve();
       };
-      this.queue.push(() => void new Promise((run) => run(compile())).then(finish, finish));
+      const fail = (error: unknown) => {
+        this.failed++;
+        console.error(`globe: not compiled ahead: ${key}`, error);
+        finish();
+      };
+      this.queue.push(() => void new Promise((run) => run(compile())).then(finish, fail));
     });
     this.kinds.set(key, kind);
     this.step();
@@ -137,16 +152,20 @@ export class Registry {
       };
       const timer = setTimeout(() => {
         join.late = true;
+        if ([...missing].some(({ standInKey }) => standInKey && !this.ready(standInKey)))
+          this.coldStandIns++;
         for (const part of missing) part.standIn();
         resolve('stand-in');
       }, WAIT_MS);
       this.joins.set(owner, join);
-      for (const part of [...missing])
+      for (const part of [...missing]) {
+        if (!this.kinds.has(part.key)) this.notAhead.push(part.key);
         void this.ask(part.key, () => part.compile()).then(() => {
           if (!missing.delete(part)) return;
           if (join.late) part.own();
           if (!missing.size) end('ready');
         });
+      }
     });
   }
 
@@ -164,9 +183,16 @@ export class Registry {
       /** Kinds asked for, and those of them whose program is ready. */
       kinds: this.kinds.size,
       ready,
+      /** Those that threw as they were asked for: compiled as they are drawn. */
+      failed: this.failed,
       /** Tiles whose programs are not all ready, and the parts of them drawn by a stand-in. */
       waiting: this.joins.size,
       standIns,
+      /** Joins with a stand-in whose own program was not ready: the frame waited for it. */
+      coldStandIns: this.coldStandIns,
+      /** Kinds that nobody asked for before a tile wanted to join with them: the lists of kinds
+       * below lack them. */
+      notAhead: [...this.notAhead],
     };
   }
 }
@@ -201,6 +227,11 @@ const short = (text: string) => (text.length > 40 ? hashText(text).toString(36) 
  * shadows, tone curve, colour space, fog) is the scene's, the same for every object of a frame.
  * Colours, textures, opacity and other uniforms are not in it. `element` is what the style pass
  * draws the object as; without one the material draws as it is.
+ *
+ * Not in it, since the globe has one case of each: which UV set a map reads (`Texture.channel`; all
+ * read the first), and `userData.coverBands` (the ground of the near detail has it and no other
+ * material of that kind does; it changes blending, which is the mesh's state, not its program).
+ * Meshes with morph targets are not supported: nothing here tells them from those without.
  */
 export function programKey(object: Object3D, material: Material, element?: Element): string {
   const { geometry, instanceColor } = object as Drawn;
@@ -218,7 +249,6 @@ export function programKey(object: Object3D, material: Material, element?: Eleme
   const flags: Record<string, unknown> = {
     instanced,
     tinted: instanced && instanceColor,
-    morph: Object.keys(geometry.morphAttributes).length,
     normals,
     colour: m.vertexColors,
     'colour-alpha': m.vertexColors && colour?.itemSize === 4,
@@ -311,9 +341,38 @@ function sampleOf(object: Drawn, material: Material): Object3D {
   return sample;
 }
 
+// The ground is not drawn in its own colours in the Model look but in the look's, by the kind of
+// surface: `groundIn` says which of the grounds a material is.
+const model = looks.model.palette;
+const ownColours = 0,
+  nearGround = 1,
+  paintedGround = 2,
+  place = 3;
+function groundIn(source: Material, element?: Element) {
+  if (element === 'surroundings') return nearGround;
+  if (element === 'place') return place;
+  // tile-layer.ts `groundMaterial`.
+  return element && source.customProgramCacheKey() === 'globe-ground' ? paintedGround : ownColours;
+}
+
+/** The Model look's lawn without its patches (style-looks.ts `modelLawn`). */
+function lawnColour() {
+  const { x, y, z } = grassUniforms.grassLush.value;
+  const light = (r: number, g: number, b: number) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  const grass = new Color(model.grass);
+  const level = light(grass.r, grass.g, grass.b);
+  const scale = level / Math.max(light(x, y, z), 1e-3);
+  return new Color(level, level, level).lerp(new Color(x * scale, y * scale, z * scale), 0.78);
+}
+
 const standInVertex = `
 attribute vec4 color;
-uniform float cfTinted;
+attribute float surfaceIndex;
+uniform vec3 cfColour, cfLawn;
+uniform sampler2D landCoverTable;
+uniform float cfTinted, cfGround;
+varying float vHomes;
+varying vec2 vWorld;
 varying vec3 vColour;
 varying vec3 vFacing;
 varying vec2 vAt;
@@ -329,6 +388,21 @@ void main() {
   #ifdef USE_INSTANCING_COLOR
     vColour *= instanceColor;
   #endif
+  vColour *= cfColour;
+  vHomes = 0.0;
+  vWorld = (modelMatrix * at).xz;
+  if (cfGround == ${place.toFixed(1)}) vColour = mix(${vec(model.ground)}, vColour, 0.55);
+  if (cfGround == ${nearGround.toFixed(1)}) {
+    // As style-looks.ts has it (\`surroundings\` of the Model look): grass by its surface or its
+    // colour, land cover in its kind's colour, and water; the rest is bare ground.
+    float green = smoothstep(0.02, 0.06, vColour.g - max(vColour.r, vColour.b));
+    float blue = smoothstep(0.02, 0.07, vColour.b - vColour.r) * (1.0 - green);
+    green = max(green, step(0.5, surfaceIndex) * step(surfaceIndex, 2.5));
+    vColour = mix(mix(${vec(model.ground)}, cfLawn, green), ${vec(model.water)}, blue);
+    vHomes = step(4.5, surfaceIndex) * step(surfaceIndex, 5.5);
+    if (surfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)})
+      vColour = texelFetch(landCoverTable, ivec2(1, int(surfaceIndex - ${(COVER_SURFACE - 0.5).toFixed(1)})), 0).rgb;
+  }
   vFacing = normalMatrix * facing;
   vAt = uv;
   gl_Position = projectionMatrix * modelViewMatrix * at;
@@ -336,14 +410,33 @@ void main() {
 const standInFragment = `
 #include <common>
 #include <lights_pars_begin>
-uniform vec3 cfColour;
 uniform sampler2D cfMap;
-uniform float cfLit;
-uniform float cfAlpha;
+uniform float cfLit, cfAlpha, cfGround;
+uniform vec3 cfLawn;
+uniform sampler2D cfDensity;
+uniform vec4 cfDensityRect;
+varying float vHomes;
+varying vec2 vWorld;
 varying vec3 vColour;
 varying vec3 vFacing;
 varying vec2 vAt;
 void main() {
+  vec3 c = vColour * texture2D(cfMap, vAt).rgb;
+  if (vHomes > 0.5 && cfDensityRect.z > 0.0) {
+    // Residential land: lawn where it is open (style-looks.ts \`openGround\`, \`cfBuilt\`).
+    vec2 cell = (vWorld - cfDensityRect.xy) * cfDensityRect.zw;
+    float built = cell == clamp(cell, 0.0, 1.0) ? texture2D(cfDensity, cell).r : 0.0;
+    c = mix(c, cfLawn, 1.0 - smoothstep(0.45, 0.62, built));
+  }
+  if (cfGround == ${paintedGround.toFixed(1)}) {
+    // As tile-layer.ts has it (\`groundGrade\`), without its grain.
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float green = smoothstep(0.02, 0.08, c.g - max(c.r, c.b));
+    float blue = smoothstep(0.03, 0.10, c.b - c.r) * (1.0 - green) * (1.0 - smoothstep(0.72, 0.84, lum));
+    vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
+    vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * 0.82;
+    c = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
+  }
   vec3 light = vec3(PI);
   if (cfLit > 0.5) {
     vec3 n = normalize(vFacing) * (gl_FrontFacing ? 1.0 : -1.0);
@@ -355,7 +448,7 @@ void main() {
       light += directionalLights[0].color * max(dot(n, directionalLights[0].direction), 0.0);
     #endif
   }
-  gl_FragColor = vec4(cfColour * vColour * texture2D(cfMap, vAt).rgb * light * RECIPROCAL_PI, cfAlpha);
+  gl_FragColor = vec4(c * light * RECIPROCAL_PI, cfAlpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -367,6 +460,24 @@ const white = new Color(0xffffff);
 const isWalls = (material: Material) =>
   (material.userData as { lights?: { windowShare?: unknown } }).lights?.windowShare !== undefined;
 
+// A glass wall is all window grid in the Model look: its panes, not its wall, give its colour. The
+// quick walls draw it as a rendered wall in the panes' mean colour, a little lighter since a pane
+// shines by itself: curtain walls (`vFacade.x` 2) and walls with a glass finish (7, in `vStyle.y`;
+// facade-style.ts), where they have windows.
+const paneRgb565 = 0x6bb2; // 0x6b7594
+const quickWindows = `
+#ifdef CF_DRAWN
+bool cfGlazed() {
+  return vWindowInfo.z > 0.0
+    && (floor(vFacade.x + 0.01) == 2.0 || mod(floor(vStyle.y / 2.0), 8.0) == 7.0);
+}
+#define vFacade (cfGlazed() ? vec4(0.0, vFacade.yzw) : vFacade)
+#define vStyle (cfGlazed() ? vec2(${paneRgb565.toFixed(1)}, 4.0) : vStyle)
+#endif
+// No windows; a point off the joints of every wall pattern, above the street's shade.
+#define vWindowInfo vec3(0.63, 9.1, 0.0)
+`;
+
 /** The walls without their window grid: the same shader and colours with the windows' varying held
  * constant, so that the compiler drops what hangs on it (view3d.ts `quickBuildings`). */
 function quickWalls(walls: Material): Material {
@@ -375,10 +486,7 @@ function quickWalls(walls: Material): Material {
   quick.onBeforeCompile = (shader, renderer) => {
     walls.onBeforeCompile(shader, renderer);
     const windows = 'varying vec3 vWindowInfo;\n';
-    shader.fragmentShader = shader.fragmentShader.replace(
-      windows,
-      `${windows}#define vWindowInfo vec3(0.0)\n`,
-    );
+    shader.fragmentShader = shader.fragmentShader.replace(windows, `${windows}${quickWindows}`);
   };
   quick.customProgramCacheKey = () => `${key} quick`;
   return quick;
@@ -387,12 +495,30 @@ function quickWalls(walls: Material): Material {
 /** Walls get their quick likeness. Anything else, a material that draws `source`'s colour and map
  * under the scene's sun and sky, without shadows or patterns: its few programs are short. In a drawn style it carries the element in its alpha, as the
  * style's own materials do, and the style pass leaves it as it is. */
-function standInOf(source: AnyMaterial, object: Drawn, element?: Element): Material {
+function standInOf(
+  source: AnyMaterial,
+  object: Drawn,
+  element?: Element,
+  density: Stage['density'] = () => undefined,
+): Material {
   if (isWalls(source)) return quickWalls(source);
   const covers = !source.transparent || element === 'surroundings';
   const material = new ShaderMaterial({
     uniforms: {
       ...UniformsUtils.clone(UniformsLib.lights),
+      ...coverUniforms(),
+      cfGround: { value: groundIn(source, element) },
+      cfLawn: { value: lawnColour() },
+      cfDensity: {
+        get value(): Texture {
+          return density()?.texture ?? blank;
+        },
+      },
+      cfDensityRect: {
+        get value() {
+          return new Vector4(...(density()?.rect ?? [0, 0, 0, 0]));
+        },
+      },
       cfColour: { value: source.color ?? white },
       // Read at each draw: a tile's painted ground may arrive while the stand-in shows.
       cfMap: {
@@ -410,6 +536,8 @@ function standInOf(source: AnyMaterial, object: Drawn, element?: Element): Mater
   return Object.assign(material, {
     vertexShader: standInVertex,
     fragmentShader: standInFragment,
+    // What geometry without these attributes reads.
+    defaultAttributeValues: { ...material.defaultAttributeValues, surfaceIndex: [0] },
     lights: true,
     // One program for all, whatever the material's own switches.
     side: DoubleSide,
@@ -431,6 +559,18 @@ const shadowSide = (material: Material) =>
   material.shadowSide ??
   (material.side === DoubleSide ? DoubleSide : material.side === BackSide ? FrontSide : BackSide);
 
+/** What three's shadow pass draws a caster with: its own depth material or a plain one, with the side
+ * and the map of the material it is drawn with. A caster whose material is cut out by its alpha gets
+ * three's own copy, which compiles as it is first drawn. */
+function depthOf(object: Drawn, material: AnyMaterial): Material | undefined {
+  const side = shadowSide(material);
+  const given = (object as Mesh).customDepthMaterial;
+  if (given)
+    return Object.assign(Object.create(given) as Material, { side, map: material.map ?? null });
+  if (material.alphaToCoverage || material.alphaTest > 0) return undefined;
+  return new MeshDepthMaterial({ side, map: material.map ? blank : null });
+}
+
 /** An object whose programs are wanted ahead, and what the style pass draws it as. */
 export interface Sample {
   object: Object3D;
@@ -447,6 +587,9 @@ export interface Stage {
   prepare(object: Object3D): Promise<unknown>;
   /** The programs the renderer holds now. */
   programs(): number;
+  /** How built up the ground is (`Tiles.density`), for the lawns of residential land while a
+   * stand-in draws it; without it they are drawn as paving. */
+  density?(): { texture: Texture; rect: [number, number, number, number] } | undefined;
 }
 
 /** The programs of one page. Make one after the view, and hand it to the tiles. */
@@ -454,8 +597,10 @@ export class Warm {
   private readonly registry = new Registry();
   /** What the objects that a stand-in draws are otherwise drawn with, and as. */
   private readonly replaced = new Map<Object3D, { material: AnyMaterial; element?: Element }>();
+  /** The casters that cast nothing for now, and for how many reasons. */
+  private readonly held = new Map<Object3D, number>();
   /** Shadow materials for the casters without their own, by what their program depends on. */
-  private readonly depths = new Map<string, MeshDepthMaterial>();
+  private readonly depths = new Map<string, Material>();
 
   /** `changed` is called when a stand-in gives way: the view draws again. */
   constructor(
@@ -469,7 +614,7 @@ export class Warm {
       drawable(sample.object),
     );
     for (const { object, element } of drawn)
-      void this.askStandIn(object, this.elementOf(object, element));
+      this.askStandIn(object, this.elementOf(object, element));
     const parts = drawn.flatMap(({ object, element }) => this.partsOf(object, element));
     await Promise.all(parts.map((part) => this.registry.ask(part.key, () => part.compile())));
   }
@@ -482,8 +627,10 @@ export class Warm {
     object.traverse((o) => {
       if (!drawable(o)) return;
       const own = this.partsOf(o);
-      if (own.some((part) => !this.registry.ready(part.key)))
-        void this.askStandIn(o, this.elementOf(o));
+      const surface = own[0]!;
+      if (!this.registry.ready(surface.key))
+        surface.standInKey = this.askStandIn(o, this.elementOf(o));
+      this.shareDepth(o);
       parts.push(...own);
     });
     return this.registry.whenReady(object, parts);
@@ -536,19 +683,35 @@ export class Warm {
         ...this.surface(object, material, element),
       },
     ];
-    // An object that waits with a stand-in casts no shadow, but will.
-    const depth = object.castShadow && (object as Mesh).isMesh && this.depthOf(object, material);
+    const casts = (object as Mesh).isMesh && (object.castShadow || this.held.has(object));
+    const depth = casts && depthOf(object, material);
     if (depth)
       parts.push({
         key: this.key(`shadow ${programKey(object, depth)}`),
         compile: () => this.compile(sampleOf(object, keeperOf(depth))),
-        standIn: () => (object.castShadow = false),
+        standIn: () => this.hold(object),
         own: () => {
-          object.castShadow = true;
+          this.release(object);
           this.changed();
         },
       });
     return parts;
+  }
+
+  /** Keeps a caster from casting until each `hold` has its `release`. */
+  private hold(object: Object3D) {
+    const reasons = this.held.get(object) ?? 0;
+    if (!reasons && !object.castShadow) return;
+    this.held.set(object, reasons + 1);
+    object.castShadow = false;
+  }
+
+  private release(object: Object3D) {
+    const reasons = this.held.get(object);
+    if (!reasons) return;
+    if (reasons > 1) return void this.held.set(object, reasons - 1);
+    this.held.delete(object);
+    object.castShadow = true;
   }
 
   private surface(object: Drawn, material: AnyMaterial, element?: Element) {
@@ -566,48 +729,44 @@ export class Warm {
       };
     }
     return {
+      // No shadow meanwhile: three draws it from the side and the map of the material in place, and a
+      // stand-in's would be another program than the one compiled.
       standIn: () => {
         this.replaced.set(object, { material, element });
-        object.material = standInOf(material, object, element);
+        object.material = standInOf(material, object, element, this.stage.density);
+        this.hold(object);
       },
       own: () => {
         if (!this.replaced.delete(object)) return;
         object.material.dispose();
         object.material = material;
+        this.release(object);
         this.changed();
       },
     };
   }
 
-  /** The material a caster's shadow is drawn with, set as three's shadow pass sets it. One without
-   * its own gets one of a few shared here: three's single one for all changes its program with the
-   * kind of mesh drawn, and compiles by what came first. A caster whose material is cut out by its
-   * alpha keeps three's own copy, which compiles as it is first drawn. */
-  private depthOf(object: Drawn, material: AnyMaterial): Material | undefined {
-    const side = shadowSide(material);
-    const given = (object as Mesh).customDepthMaterial as MeshDepthMaterial | undefined;
-    if (given) {
-      given.side = side;
-      given.map = material.map ?? null;
-      return given;
-    }
-    if (material.alphaToCoverage || material.alphaTest > 0) return undefined;
-    const map = material.map ? blank : null;
-    const made = new MeshDepthMaterial({ side, map });
-    const name = programKey(object, made);
-    const depth = this.depths.get(name) ?? made;
-    this.depths.set(name, depth);
-    (object as Mesh).customDepthMaterial = depth;
-    return depth;
+  /** Gives a caster without a shadow material of its own one of a few shared here: three's single
+   * one for all changes its program with the kind of mesh drawn, and compiles by what came first. */
+  private shareDepth(object: Drawn) {
+    const mesh = object as Mesh;
+    if (!mesh.isMesh || !mesh.castShadow || mesh.customDepthMaterial) return;
+    const depth = depthOf(object, this.materialOf(object) as AnyMaterial);
+    if (!depth) return;
+    const name = programKey(object, depth);
+    const shared = this.depths.get(name) ?? depth;
+    this.depths.set(name, shared);
+    mesh.customDepthMaterial = shared;
   }
 
-  private askStandIn(object: Drawn, element?: Element) {
+  /** Asks for the program of an object's stand-in, and names it; none where it has no stand-in. */
+  private askStandIn(object: Drawn, element?: Element): string | undefined {
     const material = this.materialOf(object) as AnyMaterial;
-    if ((material as Material as ShaderMaterial).isShaderMaterial) return;
-    const standIn = standInOf(material, object, element);
-    return this.registry.ask(this.key(`stand-in ${programKey(object, standIn, element)}`), () =>
-      this.compile(sampleOf(object, keeperOf(standIn)), element),
-    );
+    if ((material as Material as ShaderMaterial).isShaderMaterial) return undefined;
+    const standIn = standInOf(material, object, element, this.stage.density);
+    const key = this.key(`stand-in ${programKey(object, standIn, element)}`);
+    void this.registry.ask(key, () => this.compile(sampleOf(object, keeperOf(standIn)), element));
+    return key;
   }
 
   private compile(sample: Object3D, element?: Element): Promise<unknown> {
@@ -630,11 +789,13 @@ export function stageOf(view: {
   parts: Map<Object3D, Element>;
   /** Whether the style pass draws (`View.style` is `model`). */
   styled(): boolean;
+  density?: Stage['density'];
 }): Stage {
-  const { renderer, scene, styles, parts, styled } = view;
+  const { renderer, scene, styles, parts, styled, density } = view;
   return {
     parts,
     styled,
+    density,
     prepare: (object) =>
       styles.prepare(object, scene, styled() ? 'model' : 'standard', { roots: parts }),
     programs: () => renderer.info.programs?.length ?? 0,
