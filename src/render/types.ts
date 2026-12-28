@@ -73,6 +73,8 @@ export interface AircraftPose {
   runwayEnd: string | null;
   /** Airside edges ahead on its legs. */
   route: number[];
+  /** TASK-594: the flight it is on (`sim/aircraft.ts` `AircraftPoseSnapshot.movement`). */
+  movement?: 'arrival' | 'departure';
 }
 
 /** TASK-170: the signals as the run drives them: each node's phase (-1 without a signal) and
