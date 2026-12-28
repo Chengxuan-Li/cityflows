@@ -509,6 +509,31 @@ describe('what goes wrong with the browser’s store', () => {
   });
 });
 
+describe('Clear', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('has the page forget the kept buildings once the store is empty, and not before', async () => {
+    emptyStore();
+    const tiles = await tilesAt(...FREIBURG, { useCache: true }, 0, [], true);
+    const { facts } = tiles as unknown as { facts: { has(tile: Tile): boolean } };
+    const home = tileOfUnit(...lonLatToUnit(...FREIBURG));
+    await tiles.fetcher.get('buildings', home);
+    await settle(tiles);
+    expect(facts.has(home)).toBe(true);
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const cleared = tiles.cache('clear');
+    const [{ id }] = send.mock.calls.at(-1) as unknown as [{ id: number }];
+    send.mockRestore();
+    expect(facts.has(home)).toBe(true);
+    (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
+      undefined,
+      { type: 'cache', id, stats: { tiles: 0, bytes: 0 } },
+    );
+    expect(await cleared).toEqual({ tiles: 0, bytes: 0 });
+    expect(facts.has(home)).toBe(false);
+  });
+});
+
 describe('a change of the rules', () => {
   const sheets = { world: { ...structuredClone(worldSheet), 'height.default': 14 } };
 

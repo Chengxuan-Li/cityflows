@@ -1327,8 +1327,12 @@ export class Tiles {
   }
 
   cache(op: 'clear' | 'stats') {
-    if (op === 'clear') this.facts?.forget();
-    return new Promise<CacheStats>((done) => {
+    return new Promise<CacheStats>((answer) => {
+      const done = (stats: CacheStats) => {
+        // Not before: until then a job may still store what goes with the rest.
+        if (op === 'clear') this.facts?.forget();
+        answer(stats);
+      };
       const id = this.nextCacheAsk++;
       const worker = this.workers[0]!;
       this.cacheAsks.set(id, { worker, op, done });

@@ -6,7 +6,7 @@ import { cacheHas, contentKey } from './cache';
 import type { Kept, Keeper } from './fetcher';
 import { inTime } from './in-time';
 import { tileKey, type TileId } from './overture';
-import { storeBytes, storedBytes, used } from './stored';
+import { refused, storeBytes, storedBytes, used } from './stored';
 
 /** The key of a tile's buildings: the release alone says what they are. */
 const factsKey = (release: string, tile: TileId) =>
@@ -25,9 +25,15 @@ async function unzipped(bytes: Uint8Array<ArrayBuffer>) {
   return new Response(stream).arrayBuffer();
 }
 
+/** Bytes gzipped, as the archive has its tiles. */
+const zipped = (bytes: ArrayBuffer) =>
+  new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer();
+
 export class FactStore implements Keeper {
   private readonly there = new Set<string>();
   private readonly looked = new Set<string>();
+  /** Those that were there when the store was emptied, and were not used since. */
+  private gone = new Set<string>();
 
   /** `heard` is called when there may be news of the store (stored.ts `takeNews`). */
   constructor(
@@ -40,21 +46,30 @@ export class FactStore implements Keeper {
     return this.there.has(tileKey(tile));
   }
 
-  /** Asks the browser which tiles it has; each once, since what is kept later is known here. */
+  /** Asks the browser which tiles it has; each once, since what is kept later is known here. One that it
+   * takes too long over is asked for again the next time. */
   async look(tiles: readonly TileId[]) {
     const fresh = tiles.filter((tile) => !this.looked.has(tileKey(tile)));
     for (const tile of fresh) this.looked.add(tileKey(tile));
+    let late = false;
     await Promise.all(
       fresh.map(async (tile) => {
         const key = await factsKey(this.release, tile);
-        if (key && (await inTime((signal) => cacheHas(key, signal), LOOK_MS, false)))
-          this.there.add(tileKey(tile));
+        if (!key) return;
+        const has = await inTime((signal) => cacheHas(key, signal), LOOK_MS, undefined);
+        if (has) this.there.add(tileKey(tile));
+        if (has !== undefined) return;
+        late = true;
+        this.looked.delete(tileKey(tile));
+        refused(`looking for buildings took longer than ${LOOK_MS / 1000} s`);
       }),
     );
+    if (late) this.heard();
   }
 
   /** The store was emptied. */
   forget() {
+    this.gone = new Set([...this.gone, ...this.there]);
     this.there.clear();
   }
 
@@ -77,6 +92,15 @@ export class FactStore implements Keeper {
 
   write(theme: string, tile: TileId, packed?: ArrayBuffer) {
     if (theme === 'buildings' && tile.z === 14 && !this.has(tile)) void this.keep(tile, packed);
+  }
+
+  /** What the page still has in its memory is kept once more after the store was emptied: the tiles that
+   * are made of it are stored again too. */
+  again(theme: string, tile: TileId, data?: ArrayBuffer) {
+    if (theme !== 'buildings' || !this.gone.delete(tileKey(tile)) || this.has(tile)) return;
+    void (data ? zipped(data) : Promise.resolve(undefined)).then((packed) =>
+      this.keep(tile, packed),
+    );
   }
 
   private async keep(tile: TileId, packed?: ArrayBuffer) {

@@ -99,4 +99,61 @@ describe('the buildings of a zoom-14 tile', () => {
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(memory.stores.get('index')!.rows.size).toBe(0);
   });
+
+  it('are looked for again where the browser took too long to say, which is counted', async () => {
+    const first = await visit();
+    await first.fetcher.get('buildings', tile);
+    await vi.waitFor(() => expect(first.keeper.has(tile)).toBe(true));
+    takeNews();
+    const heard = vi.fn();
+    const keeper = new FactStore(release, heard);
+    memory.hangs = true;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const late = setInterval(() => vi.advanceTimersByTime(100), 1);
+    await keeper.look([tile, none]);
+    clearInterval(late);
+    vi.useRealTimers();
+    memory.hangs = false;
+    expect(keeper.has(tile)).toBe(false);
+    expect(heard).toHaveBeenCalled();
+    expect(takeNews()).toMatchObject({
+      refused: 2,
+      causes: ['looking for buildings took longer than 1 s'],
+    });
+    await keeper.look([tile, none]);
+    expect([keeper.has(tile), keeper.has(none)]).toEqual([true, false]);
+    // One that was told apart is not looked for a second time.
+    memory.stores.get('index')!.rows.clear();
+    await keeper.look([tile, none]);
+    expect(keeper.has(tile)).toBe(true);
+    expect(takeNews()).toBeUndefined();
+  });
+
+  it('are kept again after the store was emptied, once they are used, from what is at hand', async () => {
+    const { keeper, fetcher, asked } = await visit();
+    await fetcher.get('buildings', tile);
+    await fetcher.get('buildings', none);
+    await vi.waitFor(() => expect(keeper.has(none) && keeper.has(tile)).toBe(true));
+    await cacheClear();
+    keeper.forget();
+    expect(keeper.has(tile)).toBe(false);
+    expect(memory.stores.get('index')!.rows.size).toBe(0);
+    takeNews();
+    expect(text(await fetcher.get('buildings', tile))).toBe('buildings of a tile');
+    await fetcher.fetch({ theme: 'buildings', tile }, new AbortController().signal);
+    await fetcher.get('buildings', none);
+    await vi.waitFor(() => expect(keeper.has(none) && keeper.has(tile)).toBe(true));
+    // Each once, and nothing is asked for again.
+    expect(takeNews()).toMatchObject({ stored: 2, refused: 0 });
+    expect(asked).toEqual([tile.x, none.x]);
+    const second = await visit();
+    expect(text(await second.fetcher.get('buildings', tile))).toBe('buildings of a tile');
+    expect(await second.fetcher.get('buildings', none)).toBeUndefined();
+    expect(second.asked).toEqual([]);
+    // Zipped, as the archive has them.
+    const [zipped] = [...memory.stores.get('tiles')!.rows.values()].filter(
+      (row) => (row as Uint8Array).byteLength > 0,
+    ) as Uint8Array[];
+    expect([zipped![0], zipped![1]]).toEqual([0x1f, 0x8b]);
+  });
 });
