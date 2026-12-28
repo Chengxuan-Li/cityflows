@@ -42,7 +42,12 @@ import { boxOf, type Box } from '../geo/polyline';
 import { drawStations } from './layers/stations';
 import { createLabelLayer } from './layers/labels';
 import { labelCandidates, labelLayersOf, Occupancy } from './labels';
-import { describeAircraft, describeTrain, type VehicleLabelKind } from './vehicle-describe';
+import {
+  airportWords,
+  describeAircraft,
+  describeTrain,
+  type VehicleLabelKind,
+} from './vehicle-describe';
 import type { VehicleAnchor } from './vehicle-labels';
 import { trackGrade } from '../network/rail';
 import { drawTramStops } from './layers/tram-stops';
@@ -1630,7 +1635,7 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           const car = cars[(cars.length - 1) >> 1];
           if (!car) continue;
           const at = camera.worldToScreen(car);
-          result.push({ key: `train:${pose.id}`, kind: words.kind, text: words.text, ...at, mpp });
+          result.push({ ...words, key: `train:${pose.id}`, ...at, mpp });
         }
       if (kinds.has('aircraft'))
         for (const { pose } of aircraftTracks.values()) {
@@ -1645,8 +1650,8 @@ export function createScene(canvas: HTMLCanvasElement): Scene & {
           )
             continue;
           const at = camera.worldToScreen(pose.visual);
-          const text = describeAircraft(pose).text;
-          result.push({ key: `aircraft:${pose.id}`, kind: 'aircraft', text, ...at, mpp });
+          const words = describeAircraft(pose, airportWords(city?.airside));
+          result.push({ ...words, key: `aircraft:${pose.id}`, ...at, mpp });
         }
       return result;
     },

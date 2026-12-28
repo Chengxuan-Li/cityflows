@@ -2,7 +2,8 @@ import type { PlacedVehicleLabel } from '../render/vehicle-labels';
 
 /**
  * TASK-594: the vehicle labels as interface chips over the map, as the callouts are
- * (`callouts.ts`): a bar in the kind's colour and the text, held over the vehicle on a leader.
+ * (`callouts.ts`): a train's line badge (in the line's colour) and destination, or an aircraft's
+ * callsign and registration over what it does, held over the vehicle on a leader.
  * The layout places them every frame (`VehicleLabelLayout`); here each placed label keeps its
  * element while it shows, moved to its vehicle's point each frame at sub-pixel steps, and a new
  * one fades in.
@@ -39,9 +40,28 @@ export class VehicleLabelChips {
         this.items.set(label.key, item);
       }
       const slot = `${label.dx}/${label.dy}/${label.width}`;
-      if (item.text !== label.text) {
-        item.text = label.text;
-        item.chip.querySelector('.map-vehicle-text')!.textContent = label.text;
+      const badge = label.badge;
+      const words = `${badge ? `${badge.text}|${badge.background}|${badge.color}|${badge.border}` : ''}/${label.text}/${label.aside ?? ''}/${label.detail ?? ''}`;
+      if (item.text !== words) {
+        item.text = words;
+        const [badgeEl, textEl, asideEl, detailEl] = ['badge', 'text', 'aside', 'detail'].map(
+          (part) => item.chip.querySelector<HTMLElement>(`.map-vehicle-${part}`)!,
+        ) as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
+        badgeEl.hidden = !badge;
+        if (badge) {
+          badgeEl.textContent = badge.text;
+          Object.assign(badgeEl.style, {
+            background: badge.background,
+            color: badge.color,
+            borderColor: badge.border,
+          });
+        }
+        textEl.textContent = label.text;
+        asideEl.hidden = !label.aside;
+        asideEl.textContent = label.aside ?? '';
+        detailEl.hidden = !label.detail;
+        detailEl.textContent = label.detail ?? '';
+        item.chip.classList.toggle('two-lines', !!label.detail);
       }
       if (item.key !== slot) {
         item.key = slot;
@@ -82,11 +102,14 @@ export class VehicleLabelChips {
     leader.className = 'map-vehicle-leader';
     const chip = document.createElement('span');
     chip.className = 'map-vehicle-chip';
-    const bar = document.createElement('span');
-    bar.className = 'map-vehicle-bar';
-    const text = document.createElement('span');
-    text.className = 'map-vehicle-text';
-    chip.append(bar, text);
+    const span = (name: string) => {
+      const part = document.createElement('span');
+      part.className = `map-vehicle-${name}`;
+      return part;
+    };
+    const line = span('line');
+    line.append(span('badge'), span('text'), span('aside'));
+    chip.append(line, span('detail'));
     element.append(leader, chip);
     return element;
   }

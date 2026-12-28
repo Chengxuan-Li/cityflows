@@ -1,16 +1,23 @@
-import type { CompiledCity } from '../network';
+import type { AirsideGraph, CompiledCity } from '../network';
 import type { RailGraph } from '../network/rail';
 import type { TrainPose } from '../network/trains';
 import { railTimetable } from '../network/trams';
 import type { AircraftState } from '../sim/types';
+import { bareRegistration, flightIdentity } from '../demand/flight-identity';
+import { lineBadge, type LineBadge } from './line-badges';
 
 /**
- * TASK-594: what the map knows of a moving vehicle, in a few words: its kind, its line and where
- * it goes, for the vehicle labels (`vehicle-labels.ts`) and anything else that names a vehicle.
- * A train's line is the operations plan's line name where the plan drives it, else its kind; its
- * destination is the last stop of its route inside the map in the direction it runs (the plan's
- * services are synthetic: they never claim a mapped route's terminus outside the extract). An
- * aircraft is named by its registration and phase: the bundled airports' flights have no codes.
+ * TASK-594: what the map knows of a moving vehicle, in a few words, for the vehicle labels
+ * (`vehicle-labels.ts`) and anything else that names a vehicle.
+ *
+ * A train is named by its line's badge (`line-badges.ts`: [S8], [T17], in the line's colour) and
+ * the last stop of its route inside the map in the direction it runs (the plan's services are
+ * synthetic: they never claim a mapped route's terminus outside the extract).
+ *
+ * An aircraft is named by its flight's callsign and its registration, and what it does: its phase,
+ * the runway or stand where the sim knows it, and the airport it comes from or goes to. The flight
+ * day is synthetic, so its airline, flight numbers and other airports are generated
+ * (`demand/flight-identity.ts`).
  */
 export type VehicleLabelKind = 'train' | 'sbahn' | 'metro' | 'tram' | 'aircraft';
 export const vehicleLabelKinds: readonly VehicleLabelKind[] = [
@@ -21,14 +28,36 @@ export const vehicleLabelKinds: readonly VehicleLabelKind[] = [
   'aircraft',
 ];
 
-export interface VehicleDescription {
-  kind: VehicleLabelKind;
-  /** The line's name, or the registration of an aircraft; null where the vehicle has none. */
-  line: string | null;
-  /** Where it goes (a train) or what it does (an aircraft); null where nothing is known. */
-  destination: string | null;
+/** What a label shows. */
+export interface VehicleLabelContent {
+  /** A transit line's badge, before the text. */
+  badge?: LineBadge | null;
+  /** The first line: a train's destination, an aircraft's callsign (or registration). */
   text: string;
+  /** After the text, quieter: an aircraft's registration under its callsign. */
+  aside?: string | null;
+  /** A second line: what an aircraft does, and from or to where. */
+  detail?: string | null;
 }
+
+export interface VehicleDescription extends VehicleLabelContent {
+  kind: VehicleLabelKind;
+  /** The line's name, or an aircraft's callsign (else its registration); null where none. */
+  line: string | null;
+  /** Where it goes (a train), or the airport at the other end of a flight; null where unknown. */
+  destination: string | null;
+  badge: LineBadge | null;
+}
+
+/** The most characters a label's line holds (a badge's included). */
+export const labelLineChars = 30;
+
+/** A label's words on one line, as the tests and scripts read it: "[S8] Wiesbaden Hbf",
+ * "DLH401 D-AIMA / On final RWY 25R · from JFK". */
+export const plainLabel = (c: VehicleLabelContent) =>
+  [[c.badge ? `[${c.badge.text}]` : null, c.text, c.aside].filter(Boolean).join(' '), c.detail]
+    .filter(Boolean)
+    .join(' / ');
 
 export const vehicleKindWords: Record<VehicleLabelKind, string> = {
   train: 'Train',
@@ -60,18 +89,34 @@ export const aircraftStateLabels: Record<AircraftState, string> = {
   'vertical-descent': 'Landing',
 };
 
-/** A label's text: the line (or the kind's word) and where it goes. */
-export const describedText = (kind: VehicleLabelKind, line: string | null, to: string | null) => {
-  const name = line ?? vehicleKindWords[kind];
-  return to ? (kind === 'aircraft' ? `${name} · ${to}` : `${name} → ${to}`) : name;
-};
+/** A train's label: its line's badge (or none) and where it goes. */
+export function describedTrain(
+  kind: Exclude<VehicleLabelKind, 'aircraft'>,
+  line: string | null,
+  to: string | null,
+  badge: Parameters<typeof lineBadge>[2] = {},
+): VehicleDescription {
+  const shownBadge = lineBadge(kind, line, badge);
+  return {
+    kind,
+    line,
+    destination: to,
+    badge: shownBadge,
+    text: to ?? vehicleKindWords[kind],
+    aside: null,
+    detail: null,
+  };
+}
 
 /** A route runs as a metro where most of its length is on subway or light rail tracks. */
 const metroTracks = new Set(['subway', 'light_rail']);
 
 interface RouteWords {
-  kind: VehicleLabelKind;
+  kind: Exclude<VehicleLabelKind, 'aircraft'>;
   line: string | null;
+  /** The line's colour in the plan, where it has one. */
+  colour: string | null;
+  badge: LineBadge;
   /** The destination out and, for a route that turns at buffers, back. */
   out: string | null;
   back: string | null;
@@ -100,7 +145,7 @@ export function routeWords(
     let metro = 0;
     for (const s of route.sections)
       if (metroTracks.has(rail.tracks[s.track]!.kind)) metro += s.endM - s.startM;
-    const kind: VehicleLabelKind =
+    const kind: RouteWords['kind'] =
       route.kind === 'tram'
         ? 'tram'
         : metro > route.lengthM / 2
@@ -115,9 +160,12 @@ export function routeWords(
     const turn = route.turnaroundS;
     const outward =
       turn === undefined ? route.stops : route.stops.filter((s) => s.arrivalS <= turn);
+    const name = line?.name.trim() || null;
     return {
       kind,
-      line: line?.name.trim() || null,
+      line: name,
+      colour: line?.color ?? null,
+      badge: lineBadge(kind, name, { colour: line?.color }),
       out: outward.at(-1)?.name ?? null,
       back: turn === undefined ? null : (route.stops.at(-1)?.name ?? null),
     };
@@ -149,22 +197,136 @@ export function describeTrain(
     kind: words.kind,
     line: words.line,
     destination,
-    text: describedText(words.kind, words.line, destination),
+    badge: words.badge,
+    text: destination ?? vehicleKindWords[words.kind],
+    aside: null,
+    detail: null,
   };
 }
 
-/** An aircraft, by its registration and what it does. */
-export function describeAircraft(pose: {
-  registration: string;
-  state: string;
-}): VehicleDescription {
-  const phase = aircraftStateLabels[pose.state as AircraftState] ?? null;
-  const line = pose.registration.trim() || null;
+/** What an aircraft is doing, in a few words, with the runway or stand where they are known
+ * ("On final RWY 25R", "Taxiing to RWY 18", "Taxiing to stand B23"); `room` characters at most,
+ * leaving out the stand, then the runway, where it would not fit. */
+export function aircraftStatus(
+  pose: {
+    state: string;
+    movement?: 'arrival' | 'departure';
+    runwayEnd?: string | null;
+    stand?: string | null;
+  },
+  room = labelLineChars,
+): string {
+  const state = pose.state as AircraftState;
+  const rwy = pose.runwayEnd ? `RWY ${pose.runwayEnd}` : null;
+  const arriving = pose.movement === 'arrival';
+  const departing = pose.movement === 'departure';
+  const options: (string | null)[] = (() => {
+    switch (state) {
+      case 'approach':
+        return [rwy && `On final ${rwy}`, 'On approach'];
+      case 'flare':
+        return [rwy && `Landing ${rwy}`, 'Landing'];
+      case 'landing-roll':
+        return [rwy && `Landing roll ${rwy}`, 'Landing roll'];
+      case 'go-around':
+        return [rwy && `Going around ${rwy}`, 'Going around'];
+      case 'taxi':
+        if (arriving)
+          return [pose.stand ? `Taxiing to stand ${pose.stand}` : null, 'Taxiing to stand'];
+        if (departing) return [rwy && `Taxiing to ${rwy}`, 'Taxiing out'];
+        return ['Taxiing'];
+      case 'holding':
+        return [departing && rwy ? `Holding short ${rwy}` : null, 'Holding'];
+      case 'line-up':
+        return [rwy && `Lining up ${rwy}`, 'Lining up'];
+      case 'takeoff-roll':
+        return [rwy && `Take-off roll ${rwy}`, 'Take-off roll'];
+      case 'rotation':
+        return [rwy && `Taking off ${rwy}`, 'Taking off'];
+      case 'parked':
+        return [pose.stand ? `At stand ${pose.stand}` : null, 'Parked'];
+      default:
+        return [aircraftStateLabels[state] ?? pose.state];
+    }
+  })();
+  const fits = options.filter((o): o is string => !!o);
+  return fits.find((o) => o.length <= room) ?? fits.at(-1)!;
+}
+
+/** An airport's words: its ICAO code and its stands' names (`AirsideGraph`). */
+export interface AirportWords {
+  icao?: string | null;
+  /** A stand's name ("B23") from its id. */
+  standRef?: (id: string) => string | undefined;
+}
+
+const airportsWords = new WeakMap<AirsideGraph, AirportWords>();
+
+/** The words of a compiled airside: its ICAO code and its stands' names. */
+export function airportWords(airside: AirsideGraph | undefined): AirportWords {
+  if (!airside) return {};
+  let words = airportsWords.get(airside);
+  if (!words) {
+    const refs = new Map(airside.stands.map((s) => [s.id, s.ref]));
+    words = { icao: airside.icao ?? null, standRef: (id) => refs.get(id) };
+    airportsWords.set(airside, words);
+  }
+  return words;
+}
+
+const identities = new Map<string, ReturnType<typeof flightIdentity>>();
+
+/** An aircraft, by its flight's callsign and registration, and what it does and from or to
+ * where. A registration of bare letters (a replay made before TASK-594) is given its airline's
+ * series. */
+export function describeAircraft(
+  pose: {
+    id?: number;
+    registration: string;
+    typeId?: string;
+    state: string;
+    movement?: 'arrival' | 'departure';
+    runwayEnd?: string | null;
+    stand?: string | null;
+  },
+  airport: AirportWords = {},
+): VehicleDescription {
+  const raw = pose.registration.trim();
+  let identity: ReturnType<typeof flightIdentity> | null = null;
+  if (pose.id !== undefined && pose.typeId) {
+    const key = `${airport.icao ?? ''}|${pose.id}|${pose.typeId}|${raw}`;
+    identity = identities.get(key) ?? null;
+    if (!identity) {
+      if (identities.size > 4096) identities.clear();
+      identity = flightIdentity({
+        icao: airport.icao,
+        id: pose.id,
+        typeId: pose.typeId,
+        letters: bareRegistration(raw) ? raw : '',
+      });
+      identities.set(key, identity);
+    }
+  }
+  const registration = identity && bareRegistration(raw) ? identity.registration : raw;
+  const leg =
+    identity && pose.movement
+      ? pose.movement === 'arrival'
+        ? identity.arrival
+        : identity.departure
+      : null;
+  const callsign = leg?.callsign ?? null;
+  const other = leg?.airport ?? null;
+  const towards = other ? ` · ${pose.movement === 'arrival' ? 'from' : 'to'} ${other}` : '';
+  const stand = pose.stand ? (airport.standRef?.(pose.stand) ?? null) : null;
+  const status = aircraftStatus({ ...pose, stand }, labelLineChars - towards.length);
   return {
     kind: 'aircraft',
-    line,
-    destination: phase,
-    text: describedText('aircraft', line, phase),
+    line: callsign ?? (registration || null),
+    destination: other,
+    badge: null,
+    text: callsign ?? registration,
+    aside: callsign ? registration : null,
+    detail: status + towards,
   };
 }
 

@@ -1,10 +1,17 @@
 import type { Occupancy } from './labels';
 import type { LayerVisibility } from './types';
-import { vehicleLabelKinds, type VehicleLabelKind } from './vehicle-describe';
+import {
+  labelLineChars,
+  vehicleLabelKinds,
+  type VehicleLabelContent,
+  type VehicleLabelKind,
+} from './vehicle-describe';
 
 /**
  * TASK-594: labels on moving vehicles (trains, S-Bahn, metro, trams and aircraft), laid out on
- * screen every frame. A label is a chip held above its vehicle on a short leader, in the
+ * screen every frame. A label is a chip held above its vehicle on a short leader: a train's line
+ * badge and destination on one line, an aircraft's callsign and registration over what it does
+ * on two (`VehicleLabelContent`). It is laid out in the
  * callouts' manner (`callout-layout.ts`), and takes part in the map's overlap rule: it keeps
  * clear of what was placed before it in `occupied` (the icons, the callouts and the names above
  * it in rank) and of the other vehicle labels; the names below it (minor streets, landforms) are
@@ -32,10 +39,9 @@ export const vehicleLabelLayers = {
 export const shownVehicleLabels = (layers: LayerVisibility) =>
   new Set(vehicleLabelKinds.filter((kind) => layers[vehicleLabelLayers[kind]]));
 
-export interface VehicleAnchor {
+export interface VehicleAnchor extends VehicleLabelContent {
   key: string;
   kind: VehicleLabelKind;
-  text: string;
   /** The vehicle's point on screen, in pixels. */
   x: number;
   y: number;
@@ -48,10 +54,9 @@ export interface VehicleSlot {
   side: 'centre' | 'right' | 'left';
 }
 
-export interface PlacedVehicleLabel {
+export interface PlacedVehicleLabel extends VehicleLabelContent {
   key: string;
   kind: VehicleLabelKind;
-  text: string;
   /** The vehicle's point on screen this frame. */
   x: number;
   y: number;
@@ -66,13 +71,16 @@ export interface PlacedVehicleLabel {
 }
 
 export const vehicleLabelRules = {
+  /** A chip of one line, and of two (an aircraft's). */
   heightPx: 18,
-  /** Geist Mono at 10 px, 0.02 em apart: 6.2 px a character; a 4 px bar of the kind's colour,
-   * and 5 px either side of the text and a 1 px border. */
+  twoLineHeightPx: 30,
+  /** Geist Mono at 10 px, 0.02 em apart: 6.2 px a character; 5 px either side of the text and a
+   * 1 px border. A line badge has 3 px either side of its name and 4 px after it. */
   charPx: 6.2,
   padPx: 6,
-  barPx: 4,
-  maxChars: 30,
+  badgePadPx: 3,
+  badgeGapPx: 4,
+  maxChars: labelLineChars,
   leaders: [12, 26, 40],
   sides: ['centre', 'right', 'left'] as const,
   /** The leader reaches a chip off to one side this far in from its end. */
@@ -99,17 +107,50 @@ const slots: VehicleSlot[] = r.leaders.flatMap((leaderPx) =>
 const sameSlot = (a: VehicleSlot, b: VehicleSlot) => a.leaderPx === b.leaderPx && a.side === b.side;
 const kindRank = new Map(vehicleLabelKinds.map((k, i) => [k, i]));
 
-/** The text as the chip shows it: shortened to `maxChars` with an ellipsis. */
-export function vehicleLabelText(text: string) {
-  const chars = Array.from(text.trim());
-  return chars.length > r.maxChars ? `${chars.slice(0, r.maxChars - 1).join('')}…` : chars.join('');
+const chars = (text: string | null | undefined) => (text ? Array.from(text).length : 0);
+
+/** `text` shortened to `max` characters with an ellipsis. */
+const shorten = (text: string, max: number) => {
+  const all = Array.from(text.trim());
+  return all.length > max ? `${all.slice(0, Math.max(1, max - 1)).join('')}…` : all.join('');
+};
+
+/** The content as the chip shows it: each line shortened to `maxChars` (a badge's name counted
+ * on its line) with an ellipsis. */
+export function vehicleLabelText(content: VehicleLabelContent): VehicleLabelContent {
+  const badge = content.badge ?? null;
+  const asideChars = content.aside ? chars(content.aside) + 1 : 0;
+  const room = r.maxChars - (badge ? chars(badge.text) + 1 : 0) - asideChars;
+  return {
+    badge,
+    text: shorten(content.text, Math.max(4, room)),
+    aside: content.aside ?? null,
+    detail: content.detail ? shorten(content.detail, r.maxChars) : null,
+  };
 }
 
-export const vehicleLabelWidth = (text: string) =>
-  Math.ceil(2 * r.padPx + r.barPx + Array.from(text).length * r.charPx);
+/** A chip's width and height for its content (as `vehicleLabelText` shortened it). */
+export function vehicleLabelSize(content: VehicleLabelContent) {
+  const badge = content.badge
+    ? chars(content.badge.text) * r.charPx + 2 * r.badgePadPx + r.badgeGapPx
+    : 0;
+  const first =
+    badge + (chars(content.text) + (content.aside ? chars(content.aside) + 1 : 0)) * r.charPx;
+  const second = chars(content.detail) * r.charPx;
+  return {
+    width: Math.ceil(2 * r.padPx + Math.max(first, second)),
+    height: content.detail ? r.twoLineHeightPx : r.heightPx,
+  };
+}
 
 /** The chip's box for a vehicle at (x, y) and a slot: [minX, minY, maxX, maxY] on screen. */
-export function vehicleSlotBox(x: number, y: number, width: number, slot: VehicleSlot) {
+export function vehicleSlotBox(
+  x: number,
+  y: number,
+  width: number,
+  slot: VehicleSlot,
+  height: number = r.heightPx,
+) {
   const left =
     slot.side === 'centre'
       ? x - width / 2
@@ -117,7 +158,7 @@ export function vehicleSlotBox(x: number, y: number, width: number, slot: Vehicl
         ? x - r.insetPx
         : x - width + r.insetPx;
   const bottom = y - slot.leaderPx;
-  return [left, bottom - r.heightPx, left + width, bottom];
+  return [left, bottom - height, left + width, bottom];
 }
 
 interface Tracked {
@@ -188,14 +229,14 @@ export class VehicleLabelLayout {
         if (!held && placed.length < cap) this.pending = true;
         continue;
       }
-      const text = vehicleLabelText(anchor.text);
-      const width = vehicleLabelWidth(text);
+      const content = vehicleLabelText(anchor);
+      const { width, height } = vehicleLabelSize(content);
       const order = state.slot
         ? [state.slot, ...slots.filter((s) => !sameSlot(s, state.slot!))]
         : slots;
       let free: { slot: VehicleSlot; box: number[]; leader: number[] } | null = null;
       for (const slot of order) {
-        const box = vehicleSlotBox(anchor.x, anchor.y, width, slot);
+        const box = vehicleSlotBox(anchor.x, anchor.y, width, slot, height);
         const chip = [
           box[0]! - r.paddingPx,
           box[1]! - r.paddingPx,
@@ -223,16 +264,16 @@ export class VehicleLabelLayout {
       state.slot = free.slot;
       occupied.add(free.box);
       occupied.add(free.leader);
-      const box = vehicleSlotBox(anchor.x, anchor.y, width, free.slot);
+      const box = vehicleSlotBox(anchor.x, anchor.y, width, free.slot, height);
       placed.push({
         key: anchor.key,
         kind: anchor.kind,
-        text,
+        ...content,
         x: anchor.x,
         y: anchor.y,
         slot: free.slot,
         width,
-        height: r.heightPx,
+        height,
         dx: box[0]! - anchor.x,
         dy: box[1]! - anchor.y,
         shownAt: state.shownAt!,
