@@ -11,6 +11,7 @@ import type { Box } from '../../../render/focus';
 import {
   growth,
   hash2,
+  latticePoint,
   TUFT_BUDGET,
   tuftGeometry,
   tuftStep,
@@ -57,12 +58,7 @@ export function tuftGrid(own: Box): TuftGrid {
 
 /** Where the tuft of cell (k, m) stands (ground-cover.ts's jitter). */
 export function tuftAt(k: number, m: number) {
-  const gx = k * TUFT_STEP,
-    gy = m * TUFT_STEP;
-  return {
-    x: gx + hash2(gx, gy) * TUFT_STEP,
-    y: gy + hash2(gy + 7, gx - 3) * TUFT_STEP,
-  };
+  return latticePoint(k, m, TUFT_STEP);
 }
 
 /** The masks of the tufts `tufts` holds (as `groundCoverSteps` made them) in the square `own`:
