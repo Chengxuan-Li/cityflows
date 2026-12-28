@@ -3,12 +3,13 @@
 // and for whole views changes the rules and moves the camera.
 //   node bench/globe-measure.mjs <out.json> <reps> <tiles|views|all|again> [query]
 // `again` skips the rule changes and enters each place a third time, with the workers running.
-// Needs the dev server on port 5173.
+// Uses the server at GLOBE_URL (bench/globe-with-server.mjs sets it), else the dev server on port 5173.
 import { chromium } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 
 const [out, repsText = '3', which = 'all', query = ''] = process.argv.slice(2);
 const reps = Number(repsText);
+const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 
 const n = 2 ** 14;
 const centreOf = (x, y) => ({
@@ -121,7 +122,7 @@ for (const scenario of scenarios) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
     const page = await context.newPage();
     page.on('pageerror', (error) => console.log('page error:', String(error).slice(0, 300)));
-    const url = `http://localhost:5173/dev/globe.html?lat=${scenario.lat}&lon=${scenario.lon}&dist=1400&pitch=32${
+    const url = `${base}/dev/globe.html?lat=${scenario.lat}&lon=${scenario.lon}&dist=1400&pitch=32${
       scenario.query ? `&${scenario.query}` : ''
     }${query ? `&${query}` : ''}`;
     const row = { name: scenario.name, kind: scenario.kind, rep, url };

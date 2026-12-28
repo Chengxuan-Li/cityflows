@@ -2,11 +2,15 @@
 // saves a picture and the page's own timings.
 //   node bench/globe-shots.mjs <out-dir> <query> "name|lon|lat|dist|pitch|bearing[|region|sheet[|split]]" ...
 // `region` is a preset's id (dev/globe/places.ts) and `sheet` the JSON of its rules.
-// Needs the dev server on port 5173.
+// Pictures of this worktree: run it through bench/globe-with-server.mjs. By itself it uses the server
+// at GLOBE_URL, else the dev server on port 5173. GLOBE_SHOT_PREFIX, for example `before-`, is put
+// before every file name.
 import { chromium } from '@playwright/test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 
 const [out, query = '', ...shots] = process.argv.slice(2);
+const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
+const prefix = process.env.GLOBE_SHOT_PREFIX ?? '';
 mkdirSync(out, { recursive: true });
 const browser = await chromium.launch({
   channel: 'chromium',
@@ -33,7 +37,7 @@ for (const shot of shots) {
       .replace(/^-|-$/g, '');
   if (name.startsWith('far:')) {
     // The far view: MapLibre's globe at a zoom (given in the place of the distance).
-    await page.goto('http://localhost:5173/dev/globe.html');
+    await page.goto(`${base}/dev/globe.html`);
     await page.waitForFunction(() => window.globe?.globe.map.loaded(), null, { timeout: 120000 });
     await page.evaluate(
       ([lon, lat, zoom]) => window.globe.globe.map.jumpTo({ center: [lon, lat], zoom }),
@@ -45,11 +49,11 @@ for (const shot of shots) {
       polling: 500,
     });
     await page.waitForTimeout(2500);
-    await page.locator('#map').screenshot({ path: `${out}/${slugOf(name.slice(4))}.png` });
+    await page.locator('#map').screenshot({ path: `${out}/${prefix}${slugOf(name.slice(4))}.png` });
     console.log(`${name}: saved`);
     continue;
   }
-  const url = `http://localhost:5173/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&name=${encodeURIComponent(name)}${region ? `&region=${region}` : ''}${query ? `&${query}` : ''}`;
+  const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&name=${encodeURIComponent(name)}${region ? `&region=${region}` : ''}${query ? `&${query}` : ''}`;
   await page.goto(url);
   await page.waitForFunction(
     () => window.globe?.idle() && window.globe.report().tiles.length > 0,
@@ -100,12 +104,12 @@ for (const shot of shots) {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-  await page.locator('#view').screenshot({ path: `${out}/${slug}.png` });
+  await page.locator('#view').screenshot({ path: `${out}/${prefix}${slug}.png` });
   results.push({ name, slug, url, held, ...report });
   const r = report.report;
   console.log(
     `${name}: first view centre ${Math.round(r.firstViewCentreMs)} ms, near ${Math.round(r.firstViewNearMs)} ms, complete ${Math.round(r.completeAllMs)} ms, ${r.tiles.length} tiles, gpu ${report.gpu}`,
   );
 }
-writeFileSync(`${out}/report.json`, JSON.stringify(results, null, 1));
+writeFileSync(`${out}/${prefix}report.json`, JSON.stringify(results, null, 1));
 await browser.close();
