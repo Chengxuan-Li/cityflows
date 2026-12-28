@@ -140,16 +140,17 @@ export function railElevation(
   return heights.terrain.groundAt(p.x, p.y) + railHeightAt(rail, track, s);
 }
 
-/** Vertex-colour triangles with face normals, for the structures' meshes. */
+/** Vertex-colour triangles with face normals, for the structures' meshes. Outside the JS heap
+ * (`Floats`), as the paint: a large city's take blocks of 50 MB and more. */
 class Builder {
-  readonly positions: number[] = [];
-  readonly colors: number[] = [];
+  readonly positions = new Floats();
+  readonly colors = new Floats();
   private readonly color = new Color();
   triangle(a: number[], b: number[], c: number[], hex: number) {
     this.color.setHex(hex);
     for (const v of [a, b, c]) {
-      this.positions.push(v[0]!, v[1]!, v[2]!);
-      this.colors.push(this.color.r, this.color.g, this.color.b);
+      this.positions.push3(v[0]!, v[1]!, v[2]!);
+      this.colors.push3(this.color.r, this.color.g, this.color.b);
     }
   }
   quad(a: number[], b: number[], c: number[], d: number[], hex: number) {
@@ -179,8 +180,8 @@ class Builder {
   }
   mesh(material: MeshLambertMaterial) {
     const geometry = new BufferGeometry()
-      .setAttribute('position', new Float32BufferAttribute(this.positions, 3))
-      .setAttribute('color', new Float32BufferAttribute(this.colors, 3));
+      .setAttribute('position', new Float32BufferAttribute(this.positions.array(), 3))
+      .setAttribute('color', new Float32BufferAttribute(this.colors.array(), 3));
     geometry.computeVertexNormals();
     return new Mesh(geometry, material);
   }
@@ -1405,7 +1406,10 @@ function buildStructures(
   tubeMesh.name = 'rail-tubes';
   // Face normals, for the ground's light; no colour: the ground's cover colours it (scene.ts).
   const earthworks = earth.positions.length
-    ? new BufferGeometry().setAttribute('position', new Float32BufferAttribute(earth.positions, 3))
+    ? new BufferGeometry().setAttribute(
+        'position',
+        new Float32BufferAttribute(earth.positions.array(), 3),
+      )
     : undefined;
   earthworks?.computeVertexNormals();
   // The flat ground skips the footprint by a stencil (TASK-488); terrain is cut open over it, as
