@@ -9,7 +9,8 @@ import type { createEngine } from '../sim/engine';
 import { signalControllers } from '../sim/signals';
 import { COMPLETED, DRIVING, FAILED, IN_LOT, QUEUED_DESTINATION } from '../sim/vehicle';
 import type { CoreInput, CoreMeta } from './core';
-import { CELL_KIND, encodeTiled, MAP_KIND } from './format';
+import { CELL_KIND, MAP_KIND } from './detail';
+import { encodeTiled } from './format';
 
 export { CELL_KIND, MAP_KIND };
 
