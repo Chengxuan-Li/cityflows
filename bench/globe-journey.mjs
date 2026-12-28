@@ -34,6 +34,8 @@ const definitions = {
   uncoveredShare:
     'of the pixels below the horizon, those no geometry covers, from a plain draw over a key colour. Should be zero',
   nearestUncoveredM: 'ground distance from the camera to the nearest of them',
+  factor:
+    'how many times larger an error on screen the tiles may have than their rule asks, so that they fit the memory budget: 1 to 8, null when the page does not say',
   doubles:
     'pairs of drawn tiles of which one lies inside the other, in a cell that the other does not leave out (`mask`). Should be zero',
 };
@@ -371,7 +373,7 @@ const state = (page) =>
       mode === 'globe' ? centre && { lon: centre.lng, lat: centre.lat } : g.centreLonLat?.();
     const camera = pose && g.view.camera?.position;
     const ground = camera && g.tiles?.groundAt?.(camera.x, camera.z);
-    const tiles = g.report?.().tiles;
+    const { tiles, factor } = g.report?.() ?? {};
     const count = (key) => {
       const counts = {};
       for (const tile of tiles) counts[key(tile)] = (counts[key(tile)] ?? 0) + 1;
@@ -418,6 +420,7 @@ const state = (page) =>
         nearDetail: tiles.filter((tile) => tile.detailState === 'done').length,
         nearDetailFailed: tiles.filter((tile) => tile.detailState === 'failed').length,
         doubles,
+        factor: Number.isFinite(factor) ? Number(factor.toFixed(2)) : null,
       },
     };
   });
