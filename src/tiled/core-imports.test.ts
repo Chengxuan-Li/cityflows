@@ -5,16 +5,17 @@ import { expect, test } from 'vitest';
 
 /**
  * The tiled core is shared by the apps that draw tiles (docs/decisions/2026-12-28-shared-basis.md):
- * a file of it imports only the core, and `geo/projection` for its types. A package is allowed
- * only where this list names it.
+ * a file of it (`CORE`) imports only files of the core, and `geo/projection` for its types. A
+ * package is allowed only where this list names it.
  */
 const PACKAGES: Record<string, readonly string[]> = {
   // Cut 6: the formats are three-free; a view makes its geometries here.
   'three-adapter.ts': ['three'],
 };
 
-/** The core's files (main's src/tiled). An app that keeps its own files beside them (Frankfurt's
- * line, TASK-709) checks these: a core file imports only core files. */
+/** The core's files, by name: on main every file of src/tiled. An app that keeps its own files
+ * beside them (Frankfurt's line, TASK-709) checks the same list: a core file may not import one of
+ * the app's. Each must exist; a new core file joins the list. */
 const CORE = new Set([
   'coarse.ts',
   'far-roofs.ts',
@@ -68,7 +69,7 @@ function importsOf(source: string) {
   return out;
 }
 
-test('the tiled core imports nothing outside itself but the types of geo/projection', () => {
+test('a core file imports only core files, and the types of geo/projection', () => {
   const bad: string[] = [];
   const nameOf = (file: string) => relative(here, file).replaceAll('\\', '/');
   const core = files(here).filter((file) => CORE.has(nameOf(file)));
