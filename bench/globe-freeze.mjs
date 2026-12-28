@@ -34,9 +34,23 @@
 // Every answer brings what joined the scene and which calls were slow since the last one, so a page that
 // never answers again, or crashes, has told all up to its last answer. What it did in the gap it did not
 // come back from is not known: `inIt` of that gap is then 'calls unknown', which is not "no slow call".
+//
+// A page whose process is gone looks like one that is stuck: when V8 runs out of memory the browser
+// tells nobody that the page crashed, and nothing ever answers. So the processes are watched as well,
+// and `crash` says what the browser's own crash report has: the thread, and V8's last words. All
+// threads of a page share one V8 heap of 4 GB, that of the page and of its workers together.
 import { chromium } from '@playwright/test';
 import { execFileSync, spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { availableParallelism, freemem, tmpdir, totalmem } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -401,11 +415,19 @@ function spentIn(profile, from, to) {
     .map(([id, us]) => ({ ms: Math.round(us / 1000), stack: stackOf(id) }));
 }
 
-/** The heaps of the page's workers, asked through a session of the page. A worker answers between two
+/** The JS heaps of the page and of its workers, asked through a session of the page. A worker answers between two
  * stages of its work. */
 async function workersOf(side) {
   const workers = new Map();
   const peaks = new Map();
+  let page;
+  const heapOf = (used) => ({
+    usedMB: mb(used.usedSize),
+    totalMB: mb(used.totalSize),
+    buffersMB: mb(used.backingStorageSize ?? 0),
+  });
+  const written = ({ usedMB, totalMB, buffersMB } = {}) =>
+    usedMB === undefined ? undefined : `${usedMB}/${totalMB}/${buffersMB}`;
   side.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
     if (targetInfo.type === 'worker') workers.set(sessionId, {});
   });
@@ -413,11 +435,7 @@ async function workersOf(side) {
   side.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
     const { result: used } = JSON.parse(message);
     if (used?.usedSize === undefined || !workers.has(sessionId)) return;
-    const now = {
-      usedMB: mb(used.usedSize),
-      totalMB: mb(used.totalSize),
-      buffersMB: mb(used.backingStorageSize ?? 0),
-    };
+    const now = heapOf(used);
     workers.set(sessionId, now);
     const peak = peaks.get(sessionId) ?? { usedMB: 0, totalMB: 0, buffersMB: 0 };
     for (const key of Object.keys(now)) peak[key] = Math.max(peak[key], now[key]);
@@ -429,11 +447,13 @@ async function workersOf(side) {
   let asks = 0;
   return {
     peaks: () => [...peaks.values()],
-    now: () =>
-      [...workers.values()].map(({ usedMB, buffersMB }) =>
-        usedMB === undefined ? undefined : mb((usedMB + buffersMB) * 1e6),
-      ),
+    /** The page's heap, then each worker's. */
+    now: () => [page, ...workers.values()].map(written),
     ask: () => {
+      side
+        .send('Runtime.getHeapUsage')
+        .then((used) => (page = heapOf(used)))
+        .catch(() => {});
       for (const sessionId of workers.keys())
         side
           .send('Target.sendMessageToTarget', {
@@ -447,10 +467,11 @@ async function workersOf(side) {
 
 /** The columns of the timeline: MB, but for the time and the faults. The faults of the page's process so
  * far, and those of them that waited for the disk; what the whole machine has read from disk for faults
- * since the visit began, whoever asked. After these the heap of each worker with its buffers. */
+ * since the visit began, whoever asked. After these the page and each of its workers: JS heap used,
+ * JS heap held for it, and its buffers, which are outside that heap. */
 const COLUMNS = [
   ...['ms', 'rendererWorkingSet', 'rendererPrivate', 'gpuPrivate', 'machineFree'],
-  ...['rendererFaults', 'rendererHardFaults', 'machinePagesInMB'],
+  ...['rendererFaults', 'rendererHardFaults', 'machinePagesInMB', 'pageHeap'],
 ];
 const [HARD, PAGES_IN] = [
   COLUMNS.indexOf('rendererHardFaults'),
@@ -458,7 +479,7 @@ const [HARD, PAGES_IN] = [
 ];
 
 /** Every half second the memory of the browser's processes, until `end`. */
-function sample({ at, started, processes, memory, workers }) {
+function sample({ at, started, processes, memory, workers, pulse, lost }) {
   const seen = {
     timeline: [],
     peak: {},
@@ -470,6 +491,8 @@ function sample({ at, started, processes, memory, workers }) {
   const known = new Set();
   const hardFaults = new Map();
   let gpu,
+    page,
+    goneMs,
     firstPagesIn,
     sampling = true;
   const meet = async (fresh) => {
@@ -495,9 +518,19 @@ function sample({ at, started, processes, memory, workers }) {
     const gpus = idsOf(list.filter(({ type }) => type === 'GPU'));
     if (gpu !== undefined && gpus.length && !gpus.includes(gpu)) seen.gpuRestarts++;
     if (!gpus.includes(gpu)) gpu = gpus[0] ?? gpu;
+    // The page's process is the largest of its kind. Gone, and no answer after it, it crashed.
+    if (page !== undefined && !idsOf(list).includes(page)) {
+      goneMs ??= at();
+      if (pulse.answeredMs > goneMs) page = goneMs = undefined;
+      else if (at() - goneMs > 1500) lost();
+    }
     await meet(list.filter(({ id }) => !known.has(id)));
     const { processes: held, pagesIn } = await memory.of(idsOf(list));
     firstPagesIn ??= pagesIn;
+    const pages = idsOf(list.filter(({ type }) => type === 'renderer'));
+    const sizeOf = (id) => held[id]?.workingSet ?? 0;
+    if (goneMs === undefined && pages.some(sizeOf))
+      page = pages.reduce((a, b) => (sizeOf(b) > sizeOf(a) ? b : a));
     const free = mb(freemem());
     seen.freeMB = Math.min(seen.freeMB, free);
     workers.ask();
@@ -549,7 +582,7 @@ function sample({ at, started, processes, memory, workers }) {
 }
 
 /** Asks the page again and again until it has settled (and `stay` is over), is given up, or is gone. */
-async function heartbeat({ at, cdp, side, processes, gone }) {
+async function heartbeat({ at, cdp, side, processes, gone, pulse }) {
   const kept = { joined: [], slow: [], lost: [] };
   const gaps = [];
   let beats = 0,
@@ -606,6 +639,7 @@ async function heartbeat({ at, cdp, side, processes, gone }) {
     if (typeof answer === 'string') ended = answer;
     else {
       beats++;
+      pulse.answeredMs = answer.answeredMs;
       const { now, heap = 0, joined = [], slow = [], lost, settled, answeredMs } = answer;
       if (now !== undefined) zero = Math.min(zero, answeredMs - now);
       kept.joined.push(...joined);
@@ -651,6 +685,46 @@ function told(gap, { kept, zero }, { timeline }, spent) {
       ? kept.slow.filter(({ at, ms }) => at + ms > from && at < pageNow)
       : 'calls unknown',
     profile: known ? spent?.(from, pageNow) : undefined,
+  };
+}
+
+/** What the browser's own report of a crash says: which thread, with which code (0xe0000008 is Chromium's
+ * for "out of memory"), and what V8 said last. A minidump: a list of streams, of which 6 is the
+ * exception and 24 the threads' names. */
+function crashIn(folder) {
+  const reports = join(folder, 'Crashpad', 'reports');
+  if (!existsSync(reports)) return undefined;
+  const [last] = readdirSync(reports)
+    .filter((name) => name.endsWith('.dmp'))
+    .map((name) => join(reports, name))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+  if (!last) return undefined;
+  const dump = readFileSync(last);
+  const streams = new Map();
+  for (let i = 0; i < dump.readUInt32LE(8); i++) {
+    const at = dump.readUInt32LE(12) + 12 * i;
+    streams.set(dump.readUInt32LE(at), dump.readUInt32LE(at + 8));
+  }
+  const exception = streams.get(6),
+    names = streams.get(24);
+  const id = exception && dump.readUInt32LE(exception);
+  let thread;
+  for (let i = 0; names && i < dump.readUInt32LE(names); i++) {
+    const at = names + 4 + 12 * i;
+    if (dump.readUInt32LE(at) !== id) continue;
+    const text = Number(dump.readBigUInt64LE(at + 4));
+    thread = dump.toString('utf16le', text + 4, text + 4 + dump.readUInt32LE(text));
+  }
+  const words = dump.toString('latin1');
+  return {
+    thread,
+    code: exception && `0x${dump.readUInt32LE(exception + 8).toString(16)}`,
+    v8: /V8 javascript OOM \([^)]*\)/.exec(words)?.[0],
+    collections: [
+      ...new Set(
+        words.match(/Mark-Compact (\(reduce\) )?[\d.]+ \([\d.]+\) -> [^\n]{0,160}requested/g),
+      ),
+    ].slice(-3),
   };
 }
 
@@ -717,11 +791,12 @@ async function visit(folder, name) {
   try {
     const page = context.pages()[0] ?? (await context.newPage());
     let crashed = false;
+    let lost;
     const gone = new Promise((done) => {
-      const over = () => {
+      const over = (lost = () => {
         crashed = true;
         done('gone');
-      };
+      });
       page.on('crash', over);
       page.on('close', over);
     });
@@ -758,9 +833,11 @@ async function visit(folder, name) {
 
     const started = Date.now();
     const at = () => Date.now() - started;
-    const sampler = sample({ at, started, processes, memory, workers });
+    /** What the heartbeat tells the sampler: when the page answered last. */
+    const pulse = { answeredMs: 0 };
+    const sampler = sample({ at, started, processes, memory, workers, pulse, lost });
     await page.goto(url, { waitUntil: 'commit' });
-    const beating = await heartbeat({ at, cdp, side, processes, gone });
+    const beating = await heartbeat({ at, cdp, side, processes, gone, pulse });
     const { kept, gaps, beats, heapPeak, settledMs, frozen } = beating;
     const answers = !frozen && !crashed;
 
@@ -800,6 +877,7 @@ async function visit(folder, name) {
       gaveUp: (settledMs === undefined && !crashed) || undefined,
       frozen: frozen || undefined,
       crashed: crashed || undefined,
+      crash: crashed ? crashIn(folder) : undefined,
       beats,
       stalls: toldGaps.filter(({ awayMs }) => awayMs >= STALL_MS).length,
       longestGapMs: Math.max(0, ...toldGaps.map(({ awayMs }) => awayMs)),
