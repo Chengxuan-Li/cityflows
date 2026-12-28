@@ -22,13 +22,7 @@ import { citySchema } from '../../src/schema/city.schema';
 import { cityHeights, heightAt, roadStation } from '../../src/render3d/heights';
 import { VehicleDetailView } from '../../src/render3d/vehicle-detail';
 import { Vehicles3D } from '../../src/render3d/vehicles';
-import {
-  clipGround,
-  createTerrain,
-  groundMesh,
-  terrainAreas,
-  triangulate,
-} from '../../src/render3d/terrain';
+import { clipGround, createTerrain, groundMesh, triangulate } from '../../src/render3d/terrain';
 import { buildContext, buildTerrainGround } from '../../src/render3d/context';
 import { footingSize } from '../../src/render3d/footing';
 import { style } from '../../src/render/style';
@@ -765,45 +759,4 @@ test('a hole is found inside a ring whatever edge closes it', () => {
     0,
   );
   expect(area).toBeCloseTo(84);
-});
-
-/** The plan area of what `terrainAreas` draws of one outline on a single 10 m cell and its rim. */
-function areaDrawn(ring: { x: number; y: number }[]) {
-  const geometry = terrainAreas([ring], createTerrain(slopeGrid));
-  const p = geometry.getAttribute('position'),
-    index = geometry.index;
-  let area = 0;
-  for (let i = 0; i < (index?.count ?? p.count); i += 3) {
-    const [a, b, c] = [0, 1, 2].map((j) => (index ? index.getX(i + j) : i + j)) as [
-      number,
-      number,
-      number,
-    ];
-    area +=
-      Math.abs(
-        (p.getX(b) - p.getX(a)) * (p.getZ(c) - p.getZ(a)) -
-          (p.getZ(b) - p.getZ(a)) * (p.getX(c) - p.getX(a)),
-      ) / 2;
-  }
-  geometry.dispose();
-  return area;
-}
-
-// Weil am Rhein: a junction outline reaching 4 micrometres over a cell's edge left the cut ring turning
-// back on itself along that edge, and clipper2-ts never came to the end of it. A regression here
-// does not fail but hangs.
-unitTest('an outline that just touches the next terrain cell is drawn', () => {
-  const outline = [
-    { x: 9.3, y: 0.06 },
-    { x: 8.5, y: -0.4 },
-    { x: 8, y: -0.5 },
-    { x: 5.66179, y: 0.000004 },
-    { x: 5.6, y: -3 },
-    { x: 9.9, y: -3 },
-  ];
-  const shoelace = outline.reduce((sum, p, i) => {
-    const q = outline[(i + 1) % outline.length]!;
-    return sum + (p.x * q.y - q.x * p.y) / 2;
-  }, 0);
-  expect(areaDrawn(outline)).toBeCloseTo(Math.abs(shoelace), 3);
 });

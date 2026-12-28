@@ -456,7 +456,8 @@ function gridPieces(
     }
 }
 
-/** Sutherland-Hodgman: the part of a convex ring where the distance is not negative. */
+/** Sutherland-Hodgman: the part of a ring where the distance is not negative. A concave ring's
+ * parts stay joined by slivers along the line of the cut (see `withoutTurns`). */
 function clipRing(ring: readonly Vec2[], distance: (p: Vec2) => number) {
   const result: Vec2[] = [];
   for (let i = 0; i < ring.length; i++) {
@@ -474,11 +475,12 @@ function clipRing(ring: readonly Vec2[], distance: (p: Vec2) => number) {
 }
 
 /** A ring whose stretches of constant y never turn back on themselves: one that does keeps only its
- * two ends, which bound the same area; any other ring is returned as it is. `clipRing` leaves such
- * a stretch along the cell's edge where an outline crosses it more than once, and clipper2-ts
- * 2.0.1-18 can go round it for ever: its `doHorizontalClosed` keeps the direction of the
- * stretch's first edge. Compared at the 5 decimals the union rounds to. */
-function withoutTurns(ring: Vec2[]) {
+ * two ends, which bound the same area; any other ring is returned as it is. For every outline cut
+ * to a box before a boolean operation: the cut leaves such a stretch along the box's edge where the
+ * outline crosses it more than once, and clipper2-ts 2.0.1-18 can go round it for ever, as its
+ * `doHorizontalClosed` keeps the direction of the stretch's first edge. Compared at the 5 decimals
+ * those operations round to. */
+export function withoutTurns(ring: Vec2[]) {
   const n = ring.length;
   const units = (v: number) => Math.round(v * 1e5);
   const level = (i: number) => units(ring[i % n]!.y);
@@ -547,6 +549,7 @@ export function cropRings(
     cut = clipRing(cut, (p) => x1 - p.x);
     cut = clipRing(cut, (p) => p.y - y0);
     cut = clipRing(cut, (p) => y1 - p.y);
+    cut = withoutTurns(cut);
     return cut.length >= 3 ? [cut] : [];
   });
 }
