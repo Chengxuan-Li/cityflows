@@ -67,7 +67,9 @@ that goes to main).
   root, five poses at 07:50, 12:30, 17:30 and 22:30, the run paused a minute on; this branch
   twice. Of 20 pictures, 10 are identical pixel for pixel between the builds and the rest differ
   by a mean of at most 0.21 (0-255) and 0.28 % of the pixels; two runs of this branch differ by up
-  to 2.56 and 3.3 % (a street label shown in one run, not in the other). Every count is the same:
+  to 2.56 and 3.3 % (at street level by day one run drew the Hauptwache's place label, metres
+  high, and placed the street labels otherwise: the labels' timing, not the build). Every count is
+  the same:
   tiles in the scene by kind, each layer's triangles, cars, puppets, trains running and posed,
   aircraft; only the renderer's last-frame triangle count moves, by a few, as it does between two
   runs of one build. No page error but one 404 in both (and FRA's banner from the live packs'
@@ -75,7 +77,6 @@ that goes to main).
 - **Load and panning** (`probe/load-pan.mjs`): four cold loads each, alternating, then 30 s of
   panning at 1.5 px a metre: the same requests and bytes; the longest main-thread task the same
   (about 285-300 ms, a frame of the view, not the decode); more frames during a fast pan.
-
 
 ## Tests
 
