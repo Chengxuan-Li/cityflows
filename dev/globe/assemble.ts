@@ -59,6 +59,8 @@ export interface Pick {
   areaM2: number;
   /** How many of its parts have a height or floors of their own. */
   ownHeight: number;
+  /** How many of those have floors alone, so that a rule says how high they are; absent for none. */
+  partFloors?: number;
 }
 
 /** The neighbours a tile needs to complete the buildings its edges cut, as offsets. */
@@ -276,7 +278,8 @@ export function assembleBuildings(
       };
       const wholeM = resolved.heightM ?? (resolved.levels ?? 1) * 3 + 4;
       const parts: BuildingPart[] = [];
-      let ownHeight = 0;
+      let ownHeight = 0,
+        partFloors = 0;
       if (index === 0)
         for (const { feature: part, pieces } of partsOf.get(raw.id)?.values() ?? []) {
           if (part.props.is_underground === true) continue;
@@ -290,6 +293,7 @@ export function assembleBuildings(
                 ? (partFacts.levels * scope.sheet['storey.height']) / 3
                 : undefined;
             if (partFacts.heightM !== undefined || levels !== undefined) ownHeight++;
+            if (levels !== undefined) partFloors++;
             parts.push({
               rings: partRings,
               ref: `${refOf(part.props, part.id, 'building_part').ref}${joined.length > 1 ? `#${n}` : ''}`,
@@ -341,10 +345,11 @@ export function assembleBuildings(
         facts,
         why: resolved.why,
         ...(scope.region && { scope: scope.region }),
-        drawn: drawnAs(resolved),
+        drawn: drawnAs(resolved, partFloors ? scope.sheet['storey.height'] : undefined),
         parts: parts.length,
         areaM2,
         ownHeight,
+        ...(partFloors && { partFloors }),
       });
     });
   }

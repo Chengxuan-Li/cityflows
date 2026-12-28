@@ -26,8 +26,9 @@ import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
+import { usesOf, type Uses } from './rebuild';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
+import { generatorsOf, mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -100,6 +101,7 @@ interface Stored {
   ground: LightGround;
   picks: Pick[];
   patches: TileReport;
+  uses: Uses;
   trees: Float32Array;
   texture: Blob;
   stats: TileStats;
@@ -234,7 +236,7 @@ export async function build(job: BuildJob) {
   const key = job.useCache ? await viewKey(level, tile, job, job.texturePx) : undefined;
   if (key) {
     const ready = await storedTile(key, async (hit: Stored) => {
-      mustHave(hit, 'buildings', 'ground', 'picks', 'patches', 'trees', 'stats');
+      mustHave(hit, 'buildings', 'ground', 'picks', 'patches', 'uses', 'trees', 'stats');
       const bitmap = await createImageBitmap(hit.texture);
       return { hit, bitmap, transfer: transferOf([bitmap, hit.buildings, hit.ground]) };
     });
@@ -257,6 +259,7 @@ export async function build(job: BuildJob) {
           bitmap,
           picks: hit.picks,
           patches: hit.patches,
+          uses: hit.uses,
           stats,
         },
         transfer,
@@ -308,6 +311,7 @@ export async function build(job: BuildJob) {
   const { patches, hash } = job.patches ?? { patches: [], hash: '' };
   const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);
   const patched: TileReport = { hash, ...assembled.patches };
+  const uses = usesOf(frame, assembled.picks, { sheets, patches }, generatorsOf(level));
   const assembleMs = lap();
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
@@ -377,6 +381,7 @@ export async function build(job: BuildJob) {
       bitmap: firstBitmap,
       picks: assembled.picks,
       patches: patched,
+      uses,
       stats,
     },
     [
@@ -454,6 +459,7 @@ export async function build(job: BuildJob) {
         ground: groundKept,
         picks,
         patches: patched,
+        uses,
         trees: treesKept,
         texture,
         stats,

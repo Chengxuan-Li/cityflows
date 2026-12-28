@@ -429,6 +429,8 @@ export interface Town {
   weights: number[];
   /** What each shows from the side, on the mean over all sides, to its footprint. */
   sides: number[];
+  /** Their footprints, square metres. */
+  areas: number[];
 }
 type Rgb = [number, number, number];
 

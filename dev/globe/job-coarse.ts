@@ -14,6 +14,7 @@ import {
   coarseHeights,
   coarseLevels,
   heldBoxes,
+  townUses,
   linesFor,
   missingAt,
   pixelU,
@@ -29,8 +30,9 @@ import { paintingBytes, repaint } from './palette';
 import { WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import { zoomOf } from './select';
 import type { TilePatches } from './patches';
+import { joinUses, usesOf, type Uses } from './rebuild';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { mustHave, storeTile, storedTile, used, viewKey } from './stored';
+import { generatorsOf, mustHave, storeTile, storedTile, used, viewKey } from './stored';
 import {
   decodedBytes,
   decodedMs,
@@ -86,6 +88,7 @@ export interface CoarseResult {
   built?: BuiltGround;
   /** None: a box is not picked. */
   picks: Picked[];
+  uses: Uses;
   stats: CoarseStats;
 }
 
@@ -245,9 +248,9 @@ export async function coarse(job: CoarseJob) {
   await checkpoint(job.id);
   const lap = stopwatch();
   // The boxes alone read finer tiles: the ground is the tile's own.
-  const { children, boxes, painting } = stepsAt('building', level).includes('box')
+  const { children, boxes, painting, uses } = stepsAt('building', level).includes('box')
     ? heldBoxes(frame, (child) => facts.get(tileKey(child)), sheets, paint, patches)
-    : { children: [], boxes: [] };
+    : { children: [], boxes: [], uses: [] };
   const buildings: Packed | undefined = boxes.length
     ? { ...boxMesh(boxes, surfaceOf(frame, heights)), painting }
     : undefined;
@@ -295,6 +298,11 @@ export async function coarse(job: CoarseJob) {
     bitmap,
     ...(built && { built }),
     picks: [],
+    uses: joinUses(
+      usesOf(frame, [], { sheets, patches }, generatorsOf(level)),
+      ...(built ? townUses(frame, built.town, sheets) : []),
+      ...uses,
+    ),
     stats,
   };
   post(result, transferOf(result));

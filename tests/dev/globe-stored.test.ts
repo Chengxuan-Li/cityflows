@@ -9,6 +9,7 @@ import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-
 import type { TileId } from '../../dev/globe/overture';
 import { unitToLonLat } from '../../dev/globe/overture';
 import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
+import type { Uses } from '../../dev/globe/rebuild';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { MemoryDb } from './globe-memory-db';
 import './globe-town';
@@ -391,6 +392,23 @@ describe('a tile with patches', () => {
     expect(known.cache).toBe('hit');
     expect(first(known).patches).toMatchObject({ unmatched: [{ ref: 'osm:way/99' }] });
     expect((await visit(own())).cache).toBe('hit');
+  });
+
+  it('is read back for a patch that only paints: the page paints it (palette.ts)', async () => {
+    await visit(own());
+    const painted = await visit(own({ patches: patched({ roofColour: '#112233' }, here) }));
+    expect(painted.cache).toBe('hit');
+  });
+
+  it('says what it was built by, stored or not (rebuild.ts)', async () => {
+    const usesOf = ({ messages }: Visit) => messages[0]!.uses as Uses;
+    const made = usesOf(await visit(own()));
+    expect(made.classes).toMatchObject({ house: 30, garage: 1 });
+    expect(made.generators).toMatchObject({ view: versions.view, facts: versions.facts });
+    expect(usesOf(await visit(own()))).toEqual(made);
+    const coarseOnes = usesOf(await visit(far()));
+    expect(coarseOnes.generators).toMatchObject({ coarse: versions.coarse });
+    expect(coarseOnes.classes.house).toBeGreaterThan(0);
   });
 
   it('is one tile of the store at a coarse level, whose boxes alone are patched', async () => {

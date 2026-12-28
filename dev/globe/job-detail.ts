@@ -6,6 +6,7 @@ import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
 import type { TilePatches } from './patches';
+import { nearUses, type NearUses } from './near-rebuild';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
@@ -65,6 +66,7 @@ export type DetailTimes = DetailStats & {
   fetchMs: number;
   decodeMs: number;
   assembleMs: number;
+  uses: NearUses;
 };
 
 /** A part as the browser keeps it. `offset` tells the store where the layer's frame starts (cache.ts
@@ -92,7 +94,7 @@ async function postStored(job: DetailJob, keys: readonly string[], start: number
   const units = await Promise.all(
     keys.map((key) =>
       storedTile(key, ({ parts, stats }: Stored) => {
-        mustHave(stats, 'ok', 'errors');
+        mustHave(stats, 'ok', 'errors', 'uses');
         const messages = parts.map(({ layer, about }) => {
           mustHave(layer, 'buffers', 'geometries', 'textures');
           mustHave(about, 'name', 'place', 'block');
@@ -185,9 +187,10 @@ export async function detail(job: DetailJob) {
   await checkpoint(job.id);
   const assembling = performance.now();
   const sheets = sheetsAt(job.sheets, 'N');
-  const patches = job.patches?.patches;
+  const patches = job.patches?.patches ?? [];
   const assembled = assembleBuildings(frame, buildings[0]!, buildings.slice(1), sheets, patches);
   const beside = buildingsBeside(frame, buildings, region, sheets, patches);
+  const uses = nearUses(frame, assembled.picks, beside.picks, { sheets, patches }, !!job.quarters);
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
   const steps = detailParts(
@@ -202,7 +205,7 @@ export async function detail(job: DetailJob) {
       crowns: job.crowns,
       quarters: job.quarters,
     },
-    beside,
+    beside.features,
   );
   let looked = performance.now();
   let step = steps.next();
@@ -227,7 +230,8 @@ export async function detail(job: DetailJob) {
     await checkpoint(job.id);
     looked = performance.now();
   }
-  const stats: DetailTimes = { ...step.value, cache: 'miss', fetchMs, decodeMs, assembleMs };
+  const times = { fetchMs, decodeMs, assembleMs };
+  const stats: DetailTimes = { ...step.value, cache: 'miss', ...times, uses };
 
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
   // that lacks a layer is not: it may come out whole the next time.
