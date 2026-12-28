@@ -258,6 +258,26 @@ describe('a tile whose programs are not ready', () => {
     expect(plain.has(layerOf(tiles)!.buildings!)).toBe(true);
   });
 
+  it('is known to show the rules it was made by, where they change while it waits', async () => {
+    const compiler = new Compiler();
+    compiler.holds = () => true;
+    const { tiles } = open(compiler, { detail: 0 });
+    const by = (height: number) =>
+      ({ world: { ...worldSheet, 'height.default': height } }) as Sheets;
+    tiles.setSheets(by(21));
+    await enter(tiles);
+    // The next one is asked for, and does not come yet.
+    const answer = vi.spyOn(FakeWorker.prototype, 'postMessage').mockImplementation(() => {});
+    tiles.setSheets(by(33));
+    await frames(tiles, 4);
+    await compiler.release();
+    await frames(tiles, 4);
+    const layer = layerOf(tiles)!;
+    expect(layer.group.parent).toBe(tiles.root);
+    expect(tiles['shows'].get(layer)?.sheets.world['height.default']).toBe(21);
+    answer.mockRestore();
+  });
+
   it('is let go of when it is dropped before it joins', async () => {
     const compiler = new Compiler();
     compiler.holds = () => true;
