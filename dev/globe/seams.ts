@@ -89,8 +89,9 @@ const FOLLOWED_M = 20;
  * structure its height at once (src/render3d/heights.ts `bridgeSpans`): but only at junctions this near
  * the unit, metres. Without a bound the motorways over Shinjuku bring in all of nine tiles, and the
  * import takes 40 % longer. Two units agree at their edge on a structure whose junctions both reach;
- * one that branches further off can have a step there. */
-const STRUCTURE_M = 500;
+ * one that branches further off can have a step there. With 500 m the quarters at Shinjuku's east edge
+ * had one of 4.5 m, and the whole tiles none. */
+const STRUCTURE_M = 800;
 /** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
 const MOST_M = 3500;
 /** An area wider than this both ways, metres, is land: no street is built by it. */

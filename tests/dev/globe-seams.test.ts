@@ -20,6 +20,7 @@ import {
   factsRound,
   holds,
   settled,
+  regionOf,
 } from '../../dev/globe/seams';
 import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
@@ -542,6 +543,25 @@ describe('a deck over the line with a junction on it', () => {
     );
     expect(west!).toBeGreaterThan(grounds[name]!(...at(0)) + 2);
     expect(Math.abs(east! - west!)).toBeLessThan(0.02);
+  });
+
+  it.each([
+    [640, true],
+    [900, false],
+  ])('is followed past a junction %i m from the unit: %s', (metres, goesOn) => {
+    const town = streetsRound(CORNER);
+    const levels = '[{"value":1}]';
+    const x = Math.round(metres / tileFrame(FOUR[0]!).mPerUnit);
+    const deck = [at(-300), at(x), at(x + 300)];
+    const branch = [at(x), at(x, -450)];
+    town.lines.push({ id: 'w70', points: deck.slice(0, 2), levels });
+    town.lines.push({ id: 'w71', points: deck.slice(1) });
+    town.lines.push({ id: 'w72', points: branch, levels });
+    town.nodes.push(...deck, branch[1]!);
+    const { along } = regionOf(tileFrame(FOUR[0]!), factsFor(town, FOUR[0]!));
+    const reads = ([px, py]: Unit) => along.some((box) => holds(box, { x: px, y: py }));
+    expect(reads(at(x - 50))).toBe(true);
+    expect(reads(at(x, -600))).toBe(goesOn);
   });
 });
 
