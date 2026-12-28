@@ -4,6 +4,10 @@ Round 5 (lead, 2026-12-27), a main task. Decision note: `docs/decisions/2026-12-
 Numbered TASK-594 when written; renumbered 711 because the globe line uses 579-593 and Frankfurt
 tasks use 700-799 from round 6.
 
+**Stacked on TASK-710** (follow a vehicle, branch `task/593-follow-vehicle`): this branch merges
+it, so that the follow panel and the labels share one description of a vehicle (below, "One
+description"). TASK-710 goes first; this PR then shows only its own changes.
+
 Owner: "allow train, tram, s-bahn, metro and aircraft popup display as a part of label system that
 can be turned on/off each type individually and has built in label overlap/collision handling".
 
@@ -91,6 +95,22 @@ corner rectangle with realistic (like real conditions) coloring".
   S-Bahn, Metro, Trams and Aircraft, each shown only where the city has that kind. They are off by
   default and kept for the session like the other label layers. No label layer has a URL
   parameter, so these have none either.
+- **One description** (round 6): the follow panel (TASK-710) names the vehicle it follows in its
+  label's words, from the same module (`render/vehicle-describe.ts`). TASK-710's
+  `ui/vehicle-words.ts` is gone; its road-vehicle words, speed and end-of-follow notes moved there
+  unchanged.
+  - `describeFollowed` describes the followed train from the run's snapshot (or the timetable at
+    its time) with `describeTrain`, and an aircraft from the snapshot's pose with
+    `describeAircraft`: the badge, the destination, the callsign, the registration and what it
+    does are the label's. A road vehicle, which has no label, keeps its inspector's words ("Bus 52
+    next stop ...", "Car 12 to ...").
+  - `map-view.tsx` gives the panel these words four times a second (`followWords` in the store),
+    so an aircraft's phase and runway change in the panel as on its label.
+  - The panel (`FollowWhat`) shows the badge in the line's colours, the text, the registration
+    quieter (left out on a phone-wide map) and what the aircraft does. The aircraft's type is the
+    title. `data-words` holds the words as `plainLabel` writes them, for the scripts.
+  - The end-of-follow note names a train by its badge and destination ("S8 to Wiesbaden Hbf left
+    the city") and an aircraft by its callsign.
 
 ## Measured
 
@@ -155,6 +175,8 @@ runs each:
     hysteresis.
   - No new label shows while the camera is held.
   - The texts, and a tram to buffers: its last stop out as destination, then its first stop back.
+  - The follow panel's words for a train (out and back), a train gone from the snapshot, an
+    aircraft (with its type) and a road vehicle: the label's words, by `plainLabel` and badge.
 - `tests/render/T711-vehicle-describe.city.test.ts` (city tier): the kinds, lines and destinations
   of Freiburg's, Philadelphia's and London City's routes.
 - `tests/e2e/T711-vehicle-labels.spec.ts`:
@@ -164,4 +186,4 @@ runs each:
   - Switching Trams off leaves S-Bahn labels only, and all off leaves none. The 2D map labels its
     vehicles too.
   - The synthetic airport: an aircraft label reads "callsign registration / phase …", and no
-    label has the old bar.
+    label has the old bar. Followed, the panel's words are its label's.
