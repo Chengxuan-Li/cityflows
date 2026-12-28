@@ -3,6 +3,7 @@ import type { MapStyle } from '../../render/lighting';
 import type { MapPalette } from '../../render/style';
 import type { Element } from '../../render3d/style-looks';
 import type { PlaceName } from '../place-names';
+import type { TileDecoder } from '../tile-decoder';
 import type { LayerGrid, LayerTile, LayerTileContent } from './tile';
 
 // TASK-709: the tile's contract (grids, a tile's content, a decoded tile, the cache name) is the
@@ -106,6 +107,9 @@ export interface LayerViewContext {
    * a session and kept (extensions.ts `SIDE_FILE_BYTES`), so a view may let go of what it decoded and
    * ask again. */
   files?: (path: string, priority?: () => number) => Promise<Uint8Array>;
+  /** TASK-709: the page's tile decoder (tile-decoder.ts), for a view that decodes a tile's file
+   * again (the raster ground's full classes); a view makes one of its own without. */
+  decoder?: TileDecoder;
   /** TASK-578/579: tags an object the view adds to the scene itself with its part in the drawn
    * style (look.ts `tag`). */
   tag?: (object: Object3D, role: StyleRole) => void;

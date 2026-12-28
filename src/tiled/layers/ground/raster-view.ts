@@ -28,9 +28,8 @@ import {
   unpredictHeights,
   type RasterExtra,
 } from './raster-format';
-import { gunzip } from '../../format';
 import { seasonalGround } from '../../season';
-import { decodeLayerTile } from '../format';
+import { createTileDecoder } from '../../tile-decoder';
 import { earthworksLook, meshOf } from './view';
 
 /**
@@ -513,6 +512,7 @@ function rasterView(): LayerViewModule {
     name: GROUND_RASTER,
     grid: 'ground',
     create(ctx: LayerViewContext) {
+      const decoder = ctx.decoder ?? createTileDecoder();
       const green = new Color(ctx.look.palette.context.green);
       const earthworks = earthworksLook();
       /** The tiles' groups in the scene, with their squares, heights and levels. */
@@ -553,7 +553,7 @@ function rasterView(): LayerViewModule {
         };
         // Far off, the coarse level only (its full one made when the camera comes near), if the
         // tile's bytes are kept to make it from.
-        const gz = tile.gz;
+        let gz = tile.gz;
         const startCoarse = !!gz && distance(box) >= COARSE_M;
         const coarseClasses = classTexture(tile, extra, true);
         let fullClasses = startCoarse ? null : classTexture(tile, extra, false);
@@ -641,11 +641,15 @@ function rasterView(): LayerViewModule {
           refine() {
             if (state.making || !gz) return;
             state.making = true;
-            void gunzip(gz).then(
-              (raw) => {
+            // Decoded again in the page's decode workers: the bytes go there and come back with the
+            // tile (they are not read here meanwhile), kept for the next time it comes near.
+            const file = gz;
+            gz = undefined;
+            void decoder.decode('layer', file, { keepGz: true }).then(
+              ({ value: again, gz: back }) => {
+                gz = back;
                 state.making = false;
                 if (released || !state.coarse) return;
-                const again = decodeLayerTile(raw);
                 fullClasses = classTexture(again, again.extra as RasterExtra, false);
                 uploads.unshift(fullClasses.texture);
                 state.show(false);

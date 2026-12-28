@@ -25,6 +25,7 @@ import {
 import { readTiled } from './format';
 import type { CoreLayoutMessage, SnapshotMessage, ToPage, ToWorker } from './protocol';
 import { openA2Source } from './extensions';
+import { createTileDecoder } from './tile-decoder';
 import { createLoader, tilesInView, type Bounds, type Grid } from './tiles';
 import { createView3d, type View3d, type View3dStats } from './view3d';
 
@@ -249,6 +250,9 @@ export function createTiledView(
   // The tiles' files: a place's folder or a release (release.ts), the same paths either way; the
   // traffic, trains and airport registered on it (extensions.ts).
   const sourceReady = openA2Source(base);
+  // TASK-709: the page's one tile decoder (tile-decoder.ts: a pool of decode workers, made as
+  // tiles come), shared by the 3D view's near, far, layer and coarse tiles.
+  const decoder = createTileDecoder();
   const fetchBytes = async (path: string) => (await sourceReady).bytes(path);
 
   // A release without traffic (a preview, a region's geometry alone) opens with the view free:
@@ -891,7 +895,10 @@ export function createTiledView(
     if (next === mode) return;
     const following = !!demo?.followBounds();
     if (next === '3d') {
-      view3d ??= createView3d(canvas3d, sourceReady, { onOwnerInput: () => demo?.stopFollowing() });
+      view3d ??= createView3d(canvas3d, sourceReady, {
+        onOwnerInput: () => demo?.stopFollowing(),
+        decoder,
+      });
       if (!following) view3d.setView({ x: view.cx, y: view.cy }, view.scale, 55, 0);
     } else if (view3d && !following) {
       const { centre, zoom } = view3d.getView();
