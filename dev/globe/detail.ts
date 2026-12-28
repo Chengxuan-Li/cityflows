@@ -85,6 +85,7 @@ import type { HeightAt } from './ground';
 import { tileOsm, tileRing, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
+import { withSkirt } from './skirt';
 
 // The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
 treeSeedOwn.value = 1;
@@ -673,7 +674,7 @@ export function buildDetail(
       blendBands(material);
       material.transparent = false;
       material.depthWrite = true;
-      const surroundings = mesh(cover.opaque, material);
+      const surroundings = mesh(withSkirt(cover.opaque, ring), material);
       surroundings.renderOrder = 3;
       packer.add('ground', surroundings, undefined, 'surroundings');
     }
