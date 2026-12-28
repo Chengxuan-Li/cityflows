@@ -20,16 +20,21 @@ import { firstVisual, sceneLight } from '../../src/render/lighting';
 import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
 import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
+import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
+import { lonLatToUnit, unitToLonLat } from './overture';
+import { metresPerUnit, shiftCamera, sightOf, type Shift } from './scene-frame';
 import type { Tiles } from './tiles';
 
 export type Look = 'model' | 'plain';
 /** The app's first-visit settings: the Model city in its own light. */
 const visual = firstVisual;
 const PLAIN_SKY = 0xcfe1ee;
+/** The plain look's haze in a street view: where it begins and where it hides all, metres. */
+const PLAIN_HAZE = [3500, 16000] as const;
 
-export class View {
+export class View implements Side {
   readonly scene = new Scene();
-  readonly camera = new PerspectiveCamera(42, 1, 4, 90000);
+  readonly camera = new PerspectiveCamera(FOV_DEG, 1, 4, 90000);
   readonly renderer: WebGLRenderer;
   readonly controls: MapControls;
   /** 0 to 1: the share of the width that shows the state before the last rule change. */
@@ -38,10 +43,12 @@ export class View {
   private grounded = false;
   private lastTile = '';
   frames = 0;
+  /** Called at the start of every frame, also while the canvas is hidden, with the page's clock. */
+  onFrame: (now: number) => void = () => {};
   style: Look = 'model';
   private readonly sun = new DirectionalLight();
   private readonly sky = new HemisphereLight();
-  private readonly haze = new Fog(PLAIN_SKY, 3500, 16000);
+  private readonly haze = new Fog(PLAIN_SKY, ...PLAIN_HAZE);
   private readonly light = sceneLight(visual, 12 * 3600);
   private readonly styles: StylePass;
 
@@ -90,7 +97,8 @@ export class View {
     this.controls.dampingFactor = 0.12;
     this.controls.maxPolarAngle = Math.PI * 0.47;
     this.controls.minDistance = 30;
-    this.controls.maxDistance = 9000;
+    // Beyond the hand-over to the globe (handover.ts), so that the camera can cross it.
+    this.controls.maxDistance = 2 * GLOBE_ABOVE_M;
     this.controls.screenSpacePanning = false;
     this.controls.addEventListener('change', () => (this.dirty = true));
     tiles.onChange = () => this.changed();
@@ -100,7 +108,7 @@ export class View {
     };
     new ResizeObserver(() => this.resize()).observe(canvas);
     this.resize();
-    this.renderer.setAnimationLoop(() => this.frame());
+    this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
   /** The Model city as the app draws it, or the flat light the prototype began with. */
@@ -138,6 +146,24 @@ export class View {
     sun.target.updateMatrixWorld();
   }
 
+  /** The near and far planes and the air, for the camera's distance to its target. */
+  private aimSight() {
+    const { camera, haze, styles } = this;
+    const { near, far, air } = sightOf(camera.position.distanceTo(this.controls.target));
+    if (camera.near !== near || camera.far !== far) {
+      camera.near = near;
+      camera.far = far;
+      camera.updateProjectionMatrix();
+    }
+    haze.near = PLAIN_HAZE[0] * air;
+    haze.far = PLAIN_HAZE[1] * air;
+    styles.fog = {
+      ...styles.fog,
+      visibilityM: fairWeather.visibilityM * visual.fogDistance * air,
+      heightM: visual.fogHeight * air,
+    };
+  }
+
   private draw() {
     const { renderer, scene, camera } = this;
     if (this.style === 'model' && this.styles.style === 'model')
@@ -163,7 +189,8 @@ export class View {
 
   /** Sets the camera by its target (scene x and z), distance, pitch and bearing. */
   look(x: number, z: number, distance: number, pitchDeg: number, bearingDeg: number) {
-    const pitch = (pitchDeg * Math.PI) / 180,
+    // Just short of straight down, where the camera's offset would hold no bearing.
+    const pitch = (Math.min(89.99, pitchDeg) * Math.PI) / 180,
       bearing = (bearingDeg * Math.PI) / 180;
     const y = this.tiles.groundAt(x, z) ?? this.controls.target.y;
     this.controls.target.set(x, y, z);
@@ -175,6 +202,49 @@ export class View {
     this.controls.update();
     this.tiles.moveTo(x, z);
     this.dirty = true;
+  }
+
+  /** Follows the scene's anchor after it moved (scene-frame.ts `SceneFrame.follow`): the camera and
+   * its target go with the ground, so nothing moves on screen. */
+  shift(by: Shift) {
+    const { camera, controls } = this;
+    const moved = shiftCamera(by, controls.target, camera.position);
+    controls.target.copy(moved.target);
+    camera.position.copy(moved.camera);
+    this.lastTile = '';
+    this.dirty = true;
+  }
+
+  get element() {
+    return this.canvas;
+  }
+
+  /** Every tile that is wanted shows something. */
+  get ready() {
+    return this.tiles.pending().first === 0;
+  }
+
+  /** The camera over the Earth, its distance in true metres at its target. */
+  at(): GeoPose {
+    const { x, z, distance, pitch, bearing } = this.pose();
+    const [ux, uy] = this.tiles.toUnit(x, z);
+    const { lon, lat } = unitToLonLat(ux, uy);
+    const units = this.tiles.toUnit(x + distance, z)[0] - ux;
+    return { lon, lat, distance: units * metresPerUnit(lat), pitch, bearing };
+  }
+
+  /** Sets the camera over the Earth. A place out of sight of the tiles that are held is entered. */
+  goTo(pose: GeoPose) {
+    const { tiles } = this;
+    const [ux, uy] = lonLatToUnit(pose.lon, pose.lat);
+    let at = tiles.toScene(ux, uy);
+    if (Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
+      tiles.enter(pose.lon, pose.lat);
+      at = tiles.toScene(ux, uy);
+    }
+    const units = pose.distance / metresPerUnit(pose.lat);
+    const distance = tiles.toScene(ux + units, uy).x - at.x;
+    this.look(at.x, at.z, distance, pose.pitch, pose.bearing);
   }
 
   private resize() {
@@ -200,8 +270,9 @@ export class View {
     this.dirty = true;
   }
 
-  private frame() {
+  private frame(now: number) {
     this.controls.update();
+    this.onFrame(now);
     const target = this.controls.target;
     const key = `${Math.floor(target.x / 200)}/${Math.floor(target.z / 200)}`;
     if (key !== this.lastTile) {
@@ -224,6 +295,7 @@ export class View {
     const { renderer, tiles } = this;
     // Road paint thins with the pixels it covers (markings.ts).
     renderer.getDrawingBufferSize(paintUniforms.paintViewport.value);
+    this.aimSight();
     this.aimSun();
     const size = renderer.getSize(new Vector2());
     const cut = tiles.hasBefore ? Math.round(size.x * this.split) : 0;
