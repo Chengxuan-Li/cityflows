@@ -16,6 +16,7 @@ import {
 } from 'three';
 import { LiveTiles, shared } from '../levels';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule } from '../types';
+import { latticeUnit } from '../../../geo/seed';
 import { treeKits, type Season } from '../../../render/lighting';
 import type { Tree } from '../../../render/vegetation';
 import { treeKit, treeTones } from '../../../render3d/vegetation';
@@ -282,12 +283,11 @@ function clumpsView(ctx: LayerViewContext): LayerView {
         s.set(c.a, c.depth / 2, c.b);
         mesh.setMatrixAt(i, m.compose(p, q, s));
         // Its conifer share, a shade lighter or darker by its place, and where its broadleaves
-        // stand between their yellower and redder tones.
-        const h = Math.sin(c.x * 12.9898 + c.z * 78.233) * 43758.5453;
-        const v = Math.sin(c.x * 39.3468 + c.z * 11.135) * 24634.6345;
+        // stand between their yellower and redder tones. TASK-706: by the basis's lattice hash of
+        // where it stands (geo/seed.ts), no sine.
         colours[i * 3] = c.needle;
-        colours[i * 3 + 1] = 0.9 + 0.2 * (h - Math.floor(h));
-        colours[i * 3 + 2] = v - Math.floor(v);
+        colours[i * 3 + 1] = 0.9 + 0.2 * latticeUnit(c.x, c.z, 1);
+        colours[i * 3 + 2] = latticeUnit(c.x, c.z, 2);
       });
       mesh.instanceColor = new InstancedBufferAttribute(colours, 3);
       mesh.computeBoundingSphere();

@@ -1,4 +1,4 @@
-import { mix32 } from '../../../render/lighting';
+import { mix32 } from '../../../geo/seed';
 import type { Tree } from '../../../render/vegetation';
 import { groundByte, type Packed } from '../vegetation/pack';
 import { QUARTER, type Clump } from './pack';

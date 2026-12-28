@@ -122,12 +122,22 @@ test('T593 no sine hash is left in the TypeScript under src', () => {
           ? [join(dir, entry.name)]
           : [],
     );
-  const found = files('src').flatMap((file) =>
-    readFileSync(file, 'utf8')
+  // TASK-706: the GLSL noises keep their sine hashes (TASK-593), and so does a JS mirror of one,
+  // which must equal its shader (src/tiled/season.ts `standNoise`, for the tests): such a line is
+  // marked `// GLSL mirror: <function>`, and that GLSL function must stand in the same file.
+  const mirror = (text: string, line: string) => {
+    const name = /\/\/ GLSL mirror: (\w+)\r?$/.exec(line)?.[1];
+    return name !== undefined && text.includes(`float ${name}(`);
+  };
+  const found = files('src').flatMap((file) => {
+    const text = readFileSync(file, 'utf8');
+    return text
       .split('\n')
       .flatMap((line, i) =>
-        line.includes('Math.sin(') && line.includes('43758') ? [`${file}:${i + 1}`] : [],
-      ),
-  );
+        line.includes('Math.sin(') && line.includes('43758') && !mirror(text, line)
+          ? [`${file}:${i + 1}`]
+          : [],
+      );
+  });
   expect(found).toEqual([]);
 });
