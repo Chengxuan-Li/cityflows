@@ -123,12 +123,27 @@ the two runs of each case are given in turn.
   (not in a tunnel, at least 1.2 px long), carries the label.
   - Its kind comes from its GTFS category: ICE, IC, EC, NJ, FLX, RE and RB are Train, S is
     S-Bahn, U is Metro and Tram is Tram.
-  - Its text is the feed's line and destination ("S8 → Offenbach(Main)Ost", "U4 → Bockenheimer
-    Warte", "Tram 11 → Zuckschwerdtstraße"). A tram's bare line number gets "Tram", and the local
-    feed's town prefix ("F ", "OF ", "FF ") is dropped.
-- **Aircraft** (`tiled/layers/aircraft/view.ts`): each aircraft drawn as a model carries its
-  registration and phase. FRA's replay files carry no flight codes, origins or destinations, so the
-  label cannot name them.
+  - Its label is the feed's line as a badge and the destination, with no arrow: [S8]
+    Offenbach(Main)Ost, [U4] Bockenheimer Warte, [T11] Zuckschwerdtstraße, [ICE 4] Flensburg. A
+    tram's bare number takes a T, and the local feed's town prefix ("F ", "OF ", "FF ") is dropped.
+    The DELFI feed has no route colours, so the badges take the Rhine-Main operators' published
+    colours (decision D7): S1 to S9, U1 to U9, Frankfurt's trams 11 to 21, RMV's RB and RE lines;
+    DB red for ICE, IC and EC, grey for the other regional lines.
+- **Aircraft** (`tiled/layers/aircraft/view.ts`, `flight-words.ts`): each aircraft drawn as a
+  model carries its callsign and registration over its phase, runway and other airport ("DLH1136
+  D-AIRS / Take-off roll RWY 25L · to AMS", "DLH2664 D-AJLE / Taxiing to RWY 18 · to BER").
+  - The airline, callsigns, other airports and registration come from `flightIdentity` with the
+    aircraft's id and type, as the sim now gives them; the replay's bare four letters ("ZZKT")
+    get the airline's series (D-AIZK). The live day files need no rebuild.
+  - The flight (arrival or departure) is read from the states before and after the clock in the
+    hour's track; a taxi the file cannot place keeps the previous hour's, else shows the
+    registration and "Taxiing" alone.
+  - The runway is the airfield tiles' (`airfield/view.ts` adds each tile's runways to
+    `replayRunways`): the one rolled along or whose extended centreline is flown, or for a taxi
+    out the one its later take-off roll uses. None where nothing fits. The stand is not in the
+    files, so "Taxiing to stand" and "Parked" have no stand name.
+  - `window.cityflowsTiled.airportFlights()` gives the scripts the runways and each posed
+    aircraft's flight and runway.
 - **Layout** (`tiled/view3d.ts` `vehicleLabels`): the same layout as the app's, clear of the
   tiled labels' icons and higher-ranked names (`sceneLabels(scene).obstacles`). Vehicles hidden
   by the tiles' buildings and decks are dropped, and no new label shows while the camera is held.

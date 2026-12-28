@@ -177,6 +177,8 @@ function create(ctx: LayerViewContext) {
   let lightOn = 0;
   /** TASK-594: the aircraft given to `Aircraft3D` last, for their labels. */
   let modelled: AircraftPose[] = [];
+  /** Every aircraft posed last (for the scripts' `airportFlights`). */
+  let replayed: AircraftPose[] = [];
   /** TASK-594: each aircraft's flight and runway, as read at its keyframe `i` of `keys`. */
   const flights = new Map<
     number,
@@ -231,11 +233,11 @@ function create(ctx: LayerViewContext) {
     const w = window as unknown as { cityflowsTiled?: Record<string, unknown> };
     if (w.cityflowsTiled && !w.cityflowsTiled.airport)
       w.cityflowsTiled.airport = () => ({ ...stats });
-    // TASK-594: what the labels read: the airfield's runways and each modelled aircraft's flight.
+    // TASK-594: what the labels read: the airfield's runways and each aircraft's flight.
     if (w.cityflowsTiled && !w.cityflowsTiled.airportFlights)
       w.cityflowsTiled.airportFlights = () => ({
         runways: [...replayRunways.values()],
-        aircraft: modelled.map(({ id, x, y, heading, state, movement, runwayEnd }) => ({
+        aircraft: replayed.map(({ id, x, y, heading, state, movement, runwayEnd }) => ({
           id,
           x,
           y,
@@ -495,6 +497,7 @@ function create(ctx: LayerViewContext) {
     stats.bridges = bridges && { ...bridges.counts(t), drawn: bridges.group.visible };
     aircraft!.update(drawn, t, speed);
     modelled = drawn;
+    replayed = poses;
     vehicles!.update(10 >= VEHICLE_PX * scale * distance ? ground : [], poses, t, speed);
   }
 }
