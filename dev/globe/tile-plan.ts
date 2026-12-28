@@ -29,8 +29,8 @@ import {
 } from './tile-rule';
 
 /** A job whose worker says nothing for this long, while it waits for nothing from the page, is
- * stuck. The near detail of a dense town tile, the longest there is, takes about 10 s, and it says
- * nothing meanwhile; a busy machine can make that three times as long. */
+ * stuck. Each part of a near detail counts as a word. The longest silence is before its first: about
+ * 7 s in a dense town, 25 s in the densest there is; a busy machine can make that twice as long. */
 export const STUCK_MS = 60_000;
 /** Selections are at least this far apart while the camera moves, and while it rests. */
 const MOVING_MS = 100;
