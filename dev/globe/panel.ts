@@ -39,6 +39,8 @@ export interface PanelApp {
   render(): void;
   show(mode: 'globe' | 'view'): void;
   enter(lon: number, lat: number, name?: string): void;
+  /** Flies to a place and on into the 3D view; absent while the page keeps to one side. */
+  flyTo?(lon: number, lat: number, name?: string): void;
   apply(): void;
   setRegion(region: Region | undefined): void;
   refreshCache(): Promise<void>;
@@ -122,10 +124,13 @@ export const placeSection = (app: PanelApp): Section => ({
     if (action === 'look') view.setLook(target.value === 'plain' ? 'plain' : 'model');
     if (action === 'place' && target.value) {
       const chosen = places[Number(target.value)]!;
-      globe.flyTo(chosen.lon, chosen.lat, 13);
       state.place = chosen;
       if (state.mode === 'view') app.enter(chosen.lon, chosen.lat, chosen.name);
-      else app.render();
+      else if (app.flyTo) app.flyTo(chosen.lon, chosen.lat, chosen.name);
+      else {
+        globe.flyTo(chosen.lon, chosen.lat, 13);
+        app.render();
+      }
     }
   },
 });

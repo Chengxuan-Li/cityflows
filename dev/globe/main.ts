@@ -8,6 +8,9 @@ import { detailLayers, type DetailLayer } from './detail';
 import { Tiles } from './tiles';
 import { View } from './view';
 import { Globe } from './globe';
+import { flightPath } from './flight';
+import { Handover, type GeoPose } from './handover';
+import { shiftPoint } from './scene-frame';
 import { regions } from './places';
 import {
   Panel,
@@ -82,15 +85,104 @@ function show(next: 'globe' | 'view') {
   render();
 }
 
+/** The camera of a place that is entered. */
+const opening = () => ({
+  distance: number('dist', 900),
+  pitch: number('pitch', 38),
+  bearing: number('bearing', 20),
+});
+
 function enter(lon: number, lat: number, name?: string) {
+  endFlight();
   state.place = { lon, lat, name };
   state.explained = '';
   marker.visible = false;
   tiles.clearBefore();
   tiles.enter(lon, lat);
-  view.reset(number('dist', 900), number('pitch', 38), number('bearing', 20));
+  const { distance, pitch, bearing } = opening();
+  view.reset(distance, pitch, bearing);
   show('view');
 }
+
+// Far out the globe takes the 3D view's place, and the reverse. `handover=0` keeps the side that
+// was chosen, for pictures of one side at the other's distance.
+const handsOver = params.get('handover') !== '0';
+const handover = new Handover({
+  view,
+  globe,
+  mode: () => state.mode,
+  show: (mode) => {
+    if (mode === 'view') {
+      // The place the camera came down to. A flight has set its own, with its name.
+      if (!flight) {
+        const { lon, lat } = view.at();
+        state.place = { lon, lat };
+      }
+      state.explained = '';
+      marker.visible = false;
+    }
+    show(mode);
+  },
+  // Only the globe has a region drawn on it: "Enter 3D here" may leave the drawing unfinished.
+  held: () => state.mode === 'globe' && globe.drawing,
+});
+
+/** Beyond this distance the map is made ready under the 3D view: its first tiles take seconds. */
+const MAP_AHEAD_M = 60_000;
+/** The pause between two poses it is given, milliseconds. */
+const MAP_AHEAD_MS = 1000;
+let mapAhead: { at: number; pose: string } | undefined;
+function keepMapAhead(now: number) {
+  // While a hand-over runs it sets both sides itself.
+  if (state.mode !== 'view' || view.element.style.display === 'block') return;
+  const pose = view.at();
+  if (pose.distance < MAP_AHEAD_M) {
+    if (mapAhead) globe.element.style.display = '';
+    mapAhead = undefined;
+    return;
+  }
+  const text = Object.values(pose)
+    .map((value) => value.toPrecision(5))
+    .join(' ');
+  if (mapAhead && (now - mapAhead.at < MAP_AHEAD_MS || mapAhead.pose === text)) return;
+  mapAhead = { at: now, pose: text };
+  globe.element.style.display = 'block';
+  globe.goTo(pose);
+}
+
+/** The camera's flight to a place, on whichever side shows. */
+let flight: { path: ReturnType<typeof flightPath>; from?: number } | undefined;
+function flyTo(lon: number, lat: number, name?: string) {
+  state.place = { lon, lat, name };
+  const side = state.mode === 'view' ? view : globe;
+  const to: GeoPose = { lon, lat, ...opening() };
+  flight = { path: flightPath(side.at(), to) };
+  render();
+}
+function endFlight() {
+  flight = undefined;
+}
+// Whoever takes the camera has it.
+for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
+  for (const type of ['pointerdown', 'wheel', 'keydown'])
+    element.addEventListener(type, endFlight, { capture: true, passive: true });
+
+view.onFrame = (now) => {
+  if (flight) {
+    flight.from ??= now;
+    const share = (now - flight.from) / flight.path.ms;
+    (state.mode === 'view' ? view : globe).goTo(flight.path.at(share));
+    // The last pose is held until the 3D view shows it.
+    if (share >= 1 && state.mode === 'view') endFlight();
+  }
+  if (!handsOver) return;
+  handover.update(now);
+  keepMapAhead(now);
+};
+view.onShift = (by) => {
+  const { x, z } = shiftPoint(by, marker.position);
+  marker.position.set(x, marker.position.y, z);
+};
 
 function setRegion(region: Region | undefined) {
   state.sheets = { ...state.sheets, region };
@@ -131,6 +223,7 @@ const app: PanelApp = {
   render,
   show,
   enter,
+  flyTo: handsOver ? flyTo : undefined,
   apply,
   setRegion,
   refreshCache,
@@ -214,8 +307,11 @@ const api = {
   tiles,
   view,
   globe,
+  /** The side the page shows. */
+  mode: () => state.mode,
   report: () => tiles.report(),
   enter,
+  flyTo,
   show,
   apply,
   setSheets(next: Sheets) {

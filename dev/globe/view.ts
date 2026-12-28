@@ -53,6 +53,8 @@ export class View implements Side {
   private dirty = true;
   private grounded = false;
   frames = 0;
+  /** Called when the scene's anchor moved, for what else stands in the scene. */
+  onShift: (by: Shift) => void = () => {};
   /** Called at the start of every frame, also while the canvas is hidden, with the page's clock. */
   onFrame: (now: number) => void = () => {};
   style: Look = 'model';
@@ -253,8 +255,9 @@ export class View implements Side {
   goTo(pose: GeoPose) {
     const { tiles } = this;
     let at = sceneOf(tiles, pose);
-    if (Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
+    if (!tiles.entered || Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
       tiles.enter(pose.lon, pose.lat);
+      this.grounded = false;
       at = sceneOf(tiles, pose);
     }
     this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);
@@ -290,10 +293,10 @@ export class View implements Side {
   }
 
   private changed() {
-    // The first ground under the target lifts the camera to it.
+    // The first ground under the target lifts the camera to it, and so does each finer one.
     const target = this.controls.target;
     const ground = this.tiles.groundAt(target.x, target.z);
-    if (ground !== undefined && !this.grounded) {
+    if (ground !== undefined && (!this.grounded || Math.abs(ground - target.y) > 0.01)) {
       this.grounded = true;
       const lift = ground - target.y;
       target.y += lift;
@@ -305,8 +308,13 @@ export class View implements Side {
 
   private frame(now: number) {
     this.controls.update();
+    const { target } = this.controls;
+    const shift = this.tiles.follow(target.x, target.z);
+    if (shift) {
+      this.shift(shift);
+      this.onShift(shift);
+    }
     this.onFrame(now);
-    const target = this.controls.target;
     this.see();
     if (this.grounded) {
       const ground = this.tiles.groundAt(target.x, target.z);

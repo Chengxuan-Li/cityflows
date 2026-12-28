@@ -602,7 +602,10 @@ export class TilePlan<M, W> {
 
   /** Wanted tiles with nothing drawn for them; tiles still on their way; near detail likewise. */
   pending() {
-    const first = this.bare.filter((name) => this.slots.get(name)?.state !== 'failed').length;
+    // Before the first selection for a view, nothing is known to be drawn for it.
+    const first = this.unseen
+      ? 1
+      : this.bare.filter((name) => this.slots.get(name)?.state !== 'failed').length;
     let complete = 0,
       near = 0;
     for (const ask of this.choice.asks) {
@@ -614,6 +617,11 @@ export class TilePlan<M, W> {
     // A selection is due: what it will want is not known yet.
     if (this.moved || this.again) complete = Math.max(1, complete);
     return { first, complete, near };
+  }
+
+  /** Whether no selection was made for the view, or one near it. */
+  private get unseen() {
+    return !this.view || this.selectedAt === -Infinity;
   }
 
   /** The tiles that are asked for, by name. */

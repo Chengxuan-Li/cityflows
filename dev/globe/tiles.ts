@@ -18,7 +18,7 @@ import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PackedLayer } from './pack';
 import type { Source } from './queue';
-import { SceneFrame } from './scene-frame';
+import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import { regionTouches, sheetKey, sheetsAt, type Sheets } from './sheets';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
@@ -136,7 +136,7 @@ export class Tiles {
   private readonly scene = new SceneFrame();
   private target = { ux: 0, uy: 0 };
   /** False until a place is chosen: nothing is asked for before. */
-  private entered = false;
+  entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
@@ -198,6 +198,22 @@ export class Tiles {
     this.entered = true;
   }
 
+  /** Moves the scene's anchor to the camera's target once that is far from it (scene-frame.ts), and
+   * places all that is held again. The caller shifts what it has in the scene by what this gives,
+   * before the next picture. */
+  follow(x: number, z: number): Shift | undefined {
+    const shift = this.scene.follow(x, z);
+    if (!shift) return undefined;
+    for (const slot of this.plan.slots.values()) {
+      const at = this.scene.place(this.frameOf(slot));
+      if (slot.made && slot.level !== 'N') this.layers.place(slot.made, at);
+      const before = this.before.get(slot.name);
+      if (before) this.layers.place(before, at);
+    }
+    this.details.moved();
+    return shift;
+  }
+
   /** The scene's x and z of a unit. */
   toScene(ux: number, uy: number) {
     return this.scene.toScene(ux, uy);
@@ -225,7 +241,8 @@ export class Tiles {
    * for several tiles to settle. */
   tick(now: number) {
     if (this.plan.tick(now)) this.onChange();
-    if (this.details.refresh(() => this.made())) this.onDensity();
+    if (this.details.refresh(() => this.made().filter(({ group }) => group.parent === this.root)))
+      this.onDensity();
   }
 
   /** The tiles drawn from now on, and which cells each leaves out. */

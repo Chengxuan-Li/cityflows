@@ -78,6 +78,7 @@ export class DetailLayers {
   turn(layer: Layer, on: boolean) {
     if (!layer.detail || layer.detail.on === on) return;
     layer.detail.on = on;
+    if (layer.detail.density) this.densityDirty = true;
     this.apply(layer);
   }
 
@@ -122,7 +123,7 @@ export class DetailLayers {
   private mergeDensity(layers: readonly Layer[]) {
     this.densityDirty = false;
     const tiles = layers.flatMap((layer) =>
-      layer.detail?.density ? [{ layer, d: layer.detail.density }] : [],
+      layer.detail?.on && layer.detail.density ? [{ layer, d: layer.detail.density }] : [],
     );
     this.density?.texture.dispose();
     this.density = undefined;
