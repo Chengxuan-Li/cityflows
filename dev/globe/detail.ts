@@ -875,7 +875,10 @@ function* blockParts(
       drawnBuildings.length > 0 &&
       attempt('buildings: walls and roofs on graded ground', () => {
         const context = { ...rendered.context, features: [...drawnFeatures(features)] };
-        const made = buildMapContext(city, { ...rendered, context }, heights, true, palette);
+        const drawn = { ...rendered, context };
+        // Else the footpaths, 120 MB at Shinjuku, are computed again, and the first ones kept.
+        copiedFrom(drawn, asMapped(rendered));
+        const made = buildMapContext(city, drawn, heights, true, palette);
         if (made.detailedBuildings.getAttribute('normal'))
           smoothFacadeNormals(made.detailedBuildings);
         return made;
