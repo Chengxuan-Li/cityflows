@@ -7,7 +7,7 @@ import { detailLayers, type Density, type DetailLayer } from './detail';
 import type { PackedLayer } from './pack';
 import type { Layer } from './tile-layer';
 import { unpack, type Unpacked } from './unpack';
-import type { DetailTimes } from './worker';
+import type { DetailTimes } from './job-detail';
 
 /** The near detail of a tile as it is drawn. */
 export interface Detail {
@@ -19,6 +19,10 @@ export interface Detail {
   unpackMs: number;
   /** From the moment it was asked for. */
   doneMs: number;
+  /** The layers that have joined the scene; the rest wait for a frame of their own. */
+  joined: Set<DetailLayer>;
+  /** False while the tile is to be drawn without it. */
+  on: boolean;
 }
 
 export class DetailLayers {
@@ -32,22 +36,21 @@ export class DetailLayers {
   constructor(private readonly parts: Map<Object3D, Element>) {}
 
   /** The near detail from a worker, drawn in place of the tile's painted ground, plain trees and
-   * first buildings where it brings its own. */
+   * first buildings where it brings its own. Nothing of it shows yet: gives the names of its layers,
+   * for `join`. `asked`: when, on the page's clock. */
   attach(
     layer: Layer,
     packed: PackedLayer,
     offset: { x: number; y: number },
     stats: DetailTimes,
     density: Density | undefined,
+    asked: number,
   ) {
     const start = performance.now();
     const unpacked = unpack(packed);
     const group = new Group();
     group.position.set(offset.x, 0, offset.y);
-    for (const [name, part] of unpacked.layers) {
-      part.visible = this.shown.has(name as DetailLayer);
-      group.add(part);
-    }
+    for (const part of unpacked.layers.values()) group.add(part);
     for (const [object, element] of unpacked.elements) this.parts.set(object, element);
     layer.group.add(group);
     layer.detail = {
@@ -56,18 +59,40 @@ export class DetailLayers {
       stats,
       density,
       unpackMs: performance.now() - start,
-      doneMs: performance.now() - (layer.detailAsked ?? start),
+      doneMs: performance.now() - asked,
+      joined: new Set(),
+      on: true,
     };
     this.apply(layer);
     if (density) this.densityDirty = true;
+    return [...unpacked.layers.keys()] as DetailLayer[];
+  }
+
+  /** A layer of the near detail joins the scene, and what it replaces leaves it. */
+  join(layer: Layer, name: DetailLayer) {
+    layer.detail?.joined.add(name);
+    this.apply(layer);
+  }
+
+  /** Draws a tile with its near detail or without it. */
+  turn(layer: Layer, on: boolean) {
+    if (!layer.detail || layer.detail.on === on) return;
+    layer.detail.on = on;
+    this.apply(layer);
+  }
+
+  /** The tiles moved with the scene's anchor: the density goes with them. */
+  moved() {
+    this.densityDirty = true;
   }
 
   /** What the detail replaces is hidden while the layer that replaces it shows. */
   apply(layer: Layer) {
+    const { detail } = layer;
     const has = (name: DetailLayer) =>
-      Boolean(layer.detail?.unpacked.layers.has(name) && this.shown.has(name));
-    for (const [name, part] of layer.detail?.unpacked.layers ?? [])
-      part.visible = this.shown.has(name as DetailLayer);
+      Boolean(detail?.on && detail.joined.has(name) && this.shown.has(name));
+    for (const [name, part] of detail?.unpacked.layers ?? [])
+      part.visible = has(name as DetailLayer);
     if (layer.ground) layer.ground.visible = !has('ground');
     if (layer.buildings) layer.buildings.visible = !has('buildings');
     for (const mesh of layer.trees) mesh.visible = !has('trees');
@@ -76,7 +101,6 @@ export class DetailLayers {
   /** Lets go of a tile's near detail; what it replaced shows again. */
   drop(layer: Layer) {
     const detail = layer.detail;
-    layer.detailState = undefined;
     if (!detail) return;
     for (const object of detail.unpacked.elements.keys()) this.parts.delete(object);
     detail.group.removeFromParent();

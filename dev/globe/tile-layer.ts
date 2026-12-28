@@ -23,12 +23,16 @@ import { mapPalettes } from '../../src/render/style';
 import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
+import { textureBytes } from './budget';
 import type { Detail } from './detail-layer';
+import { setIds } from './ids';
 import type { Placement } from './scene-frame';
-import type { DetailTimes, Packed, TileStats } from './worker';
+import type { Packed, TileStats } from './job-build';
 
 /** Points of a layer's `heights` along a tile's side. */
 export const GROUND_N = 65;
+/** A ground mesh: its corners and skirts at 32 bytes, and the triangles' indices. */
+const GROUND_BYTES = (GROUND_N * GROUND_N + 4 * GROUND_N) * 32 + 26112 * 2;
 
 /** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
 const GROUND_ELEMENT: Element = 'other';
@@ -75,14 +79,7 @@ export interface Layer {
   picks: Pick[];
   heights?: Float32Array;
   stats?: TileStats;
-  sheets: string;
   detail?: Detail;
-  /** The near detail: asked for, being built, or failed. */
-  detailState?: 'queued' | 'building' | 'failed';
-  /** What a failed build measured before it stopped. */
-  detailStats?: DetailTimes;
-  detailAsked?: number;
-  detailError?: string;
 }
 
 /** What a worker sends of a tile's own view. */
@@ -143,21 +140,16 @@ export class TileLayers {
     this.crowns[1]!.translate(0, 0.8, 0);
   }
 
-  /** A tile's first view, placed in the scene. `replaces`: it follows a rule change, and what was
-   * drawn before is kept for the before-and-after view. `sheets` is its key (sheets.ts). */
-  make(message: TileResult, at: Placement, replaces: boolean, sheets: string): Layer {
+  /** A tile's first view, placed in the scene. */
+  make(message: TileResult, at: Placement): Layer {
     const group = new Group();
-    group.position.set(at.x, 0, at.z);
-    group.scale.set(at.scale, 1, at.scale);
-    group.updateMatrixWorld(true);
-    group.userData.replaces = replaces;
     const layer: Layer = {
       group,
       trees: [],
       picks: message.picks ?? [],
       stats: message.stats,
-      sheets,
     };
+    this.place(layer, at);
     if (message.ground) {
       const geometry = new BufferGeometry();
       geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
@@ -187,10 +179,25 @@ export class TileLayers {
       releaseAfterUpload(geometry);
       mesh.castShadow = mesh.receiveShadow = true;
       this.parts.set(mesh, 'building');
+      if (message.buildings.ids) setIds(mesh, message.buildings.ids);
       layer.buildings = mesh;
       group.add(layer.buildings);
     }
     return layer;
+  }
+
+  /** Puts a tile where the scene's anchor has it now (scene-frame.ts `place`). */
+  place({ group }: Layer, at: Placement) {
+    group.position.set(at.x, 0, at.z);
+    group.scale.set(at.scale, 1, at.scale);
+    group.updateMatrixWorld(true);
+  }
+
+  /** What a tile's own view holds on the GPU: its buildings and ground, its picture with the smaller
+   * copies, and its trees (a matrix and a colour each). */
+  bytesOf(stats: TileStats | undefined, texturePx: number, trees?: Float32Array) {
+    const planted = trees ? (trees.length / 5) * 76 : 0;
+    return (stats?.bytes ?? 0) + GROUND_BYTES + textureBytes(texturePx) + planted;
   }
 
   setTexture(layer: Layer, bitmap: ImageBitmap) {

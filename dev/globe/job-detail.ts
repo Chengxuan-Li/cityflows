@@ -1,8 +1,9 @@
 // Prototype (not for main): the job that makes the near detail of a tile already drawn.
 import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
+import { checkpoint } from './cancel';
 import { buildDetail, type DetailLayer, type DetailStats } from './detail';
 import { tileFrame, type TileId } from './overture';
-import type { Sheets } from './sheets';
+import { sheetsAt, type Sheets } from './sheets';
 import {
   baseFor,
   decodedMs,
@@ -42,24 +43,26 @@ export async function detail(job: DetailJob) {
   const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
   const [own, base, streets] = await Promise.all([
-    loadBuildings(tile),
-    loadBase(parent),
-    loadStreets(tile),
+    loadBuildings(job.id, tile),
+    loadBase(job.id, parent),
+    loadStreets(job.id, tile),
     loadHeights(tile),
   ]);
   const neighbours = await Promise.all(
     neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
-        buildings: [],
-        parts: [],
-      })),
+      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
+        (): TileBuildings => ({ buildings: [], parts: [] }),
+      ),
     ),
   );
   const decodeMs = decodedMs() - decodedBefore;
   const fetchMs = performance.now() - start - decodeMs;
+  await checkpoint(job.id);
   const assembling = performance.now();
-  const assembled = assembleBuildings(frame, own, neighbours, job.sheets);
+  const assembled = assembleBuildings(frame, own, neighbours, sheetsAt(job.sheets, 'N'));
   const assembleMs = performance.now() - assembling;
+  // The last chance: what follows is one long stage.
+  await checkpoint(job.id);
   const layers = baseFor(base, tile);
   const built = buildDetail(
     frame,

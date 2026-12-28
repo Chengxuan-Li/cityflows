@@ -8,6 +8,7 @@ import { roofRegion } from '../../src/render3d/roof-finish';
 import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
+import { checkpoint } from './cancel';
 import { cacheGet, cacheKey, cachePut } from './cache';
 import {
   groundMesh,
@@ -19,7 +20,7 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
-import { sheetKey, type Sheets } from './sheets';
+import { sheetKey, sheetsAt, type Sheets } from './sheets';
 import {
   baseFor,
   decodedMs,
@@ -151,13 +152,15 @@ const copyOf = (packed: Packed): Packed => {
 export async function build(job: BuildJob) {
   const start = performance.now();
   const since = () => performance.now() - start;
-  const { tile, sheets, release, detail } = job;
+  const { tile, release, detail } = job;
+  const sheets = sheetsAt(job.sheets, detail === 'near' ? 'L1' : 'L1-plain');
   const frame = tileFrame(tile);
   const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
   if (job.useCache) {
     const hit = await cacheGet<Stored>(key);
     if (hit) {
       const bitmap = await createImageBitmap(hit.texture);
+      await checkpoint(job.id);
       const stats: TileStats = {
         ...hit.stats,
         cache: 'hit',
@@ -187,16 +190,28 @@ export async function build(job: BuildJob) {
   // Everything the tile needs from the network, at once; the roads are used after the first view.
   const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
-  const roads = request('transportation', tile);
-  const [own, base] = await Promise.all([loadBuildings(tile), loadBase(parent), loadHeights(tile)]);
+  /** False once something the tile is made of could not be read: it is drawn, and not stored. */
+  let whole = true;
+  const roads = request(job.id, 'transportation', tile).catch(() => {
+    whole = false;
+    return undefined;
+  });
+  const [own, base] = await Promise.all([
+    loadBuildings(job.id, tile),
+    loadBase(job.id, parent),
+    loadHeights(tile),
+  ]);
   const neighbours = await Promise.all(
     neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
-        buildings: [],
-        parts: [],
-      })),
+      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
+        (): TileBuildings => {
+          whole = false;
+          return { buildings: [], parts: [] };
+        },
+      ),
     ),
   );
+  await checkpoint(job.id);
   const decodeMs = decodedMs() - decodedBefore;
   // Waiting for the network (and for tiles another job is decoding).
   const fetchMs = since() - decodeMs;
@@ -210,12 +225,15 @@ export async function build(job: BuildJob) {
   };
   const assembled = assembleBuildings(frame, own, neighbours, sheets);
   const assembleMs = lap();
+  await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
   const terrain = createTerrain(grid, []);
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
+  await checkpoint(job.id);
   const { geometry, packed: buildings } = buildingMesh(frame, assembled.features, terrain, detail);
   const buildMs = lap();
+  await checkpoint(job.id);
 
   const k = job.texturePx / EXTENT;
   const canvas = new OffscreenCanvas(job.texturePx, job.texturePx);
@@ -275,13 +293,15 @@ export async function build(job: BuildJob) {
 
   // After the first view: roads on the ground, then trees.
   mark = performance.now();
-  const got = await roads.catch(() => undefined);
+  const got = await roads;
+  await checkpoint(job.id);
   stats.roadsWaitMs = lap();
   const segments = got ? decodeLayer(readTile(got), 'segment', tile) : [];
   stats.segments = paintRoads(painter, frame, segments);
   paintRegion(painter, frame, sheets.region);
   const bitmap = await createImageBitmap(canvas);
   stats.roadsMs = lap();
+  await checkpoint(job.id);
 
   const maskPx = 512;
   const maskCanvas = new OffscreenCanvas(maskPx, maskPx);
@@ -326,7 +346,7 @@ export async function build(job: BuildJob) {
     planted.trees.buffer as ArrayBuffer,
   ]);
 
-  if (job.useCache && kept && groundKept && treesKept) {
+  if (job.useCache && whole && kept && groundKept && treesKept) {
     const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
     const stored: Stored = {
       buildings: kept,

@@ -40,7 +40,6 @@ export class View implements Side {
   split = 0;
   private dirty = true;
   private grounded = false;
-  private lastTile = '';
   frames = 0;
   /** Called at the start of every frame, also while the canvas is hidden, with the page's clock. */
   onFrame: (now: number) => void = () => {};
@@ -181,7 +180,6 @@ export class View implements Side {
       Math.cos(bearing) * Math.cos(pitch) * distance,
     );
     this.grounded = false;
-    this.lastTile = '';
     this.controls.update();
     this.dirty = true;
   }
@@ -199,7 +197,7 @@ export class View implements Side {
       z + Math.cos(bearing) * Math.cos(pitch) * distance,
     );
     this.controls.update();
-    this.tiles.moveTo(x, z);
+    this.see();
     this.dirty = true;
   }
 
@@ -210,7 +208,6 @@ export class View implements Side {
     const moved = shiftCamera(by, controls.target, camera.position);
     controls.target.copy(moved.target);
     camera.position.copy(moved.camera);
-    this.lastTile = '';
     this.dirty = true;
   }
 
@@ -240,6 +237,24 @@ export class View implements Side {
     this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);
   }
 
+  /** Tells the tiles what the camera sees. */
+  private see() {
+    const { camera, controls, tiles, canvas } = this;
+    const { x, y, z } = camera.position,
+      { target } = controls;
+    const [ux, uy] = tiles.toUnit(target.x, target.z);
+    const [cx, cy] = tiles.toUnit(x, z);
+    tiles.see({
+      camera: { ux: cx, uy: cy, heightM: y - target.y },
+      target: { ux, uy, heightM: 0 },
+      fovDeg: camera.fov,
+      aspect: camera.aspect,
+      // Not the pixels drawn: more of those (`scale`) must not ask for more tiles.
+      heightPx: canvas.clientHeight || 900,
+      farM: sightOf(camera.position.distanceTo(target)).far,
+    });
+  }
+
   private resize() {
     const { clientWidth: width, clientHeight: height } = this.canvas;
     if (!width || !height) return;
@@ -267,11 +282,7 @@ export class View implements Side {
     this.controls.update();
     this.onFrame(now);
     const target = this.controls.target;
-    const key = `${Math.floor(target.x / 200)}/${Math.floor(target.z / 200)}`;
-    if (key !== this.lastTile) {
-      this.lastTile = key;
-      this.tiles.moveTo(target.x, target.z);
-    }
+    this.see();
     if (this.grounded) {
       const ground = this.tiles.groundAt(target.x, target.z);
       if (ground !== undefined && Math.abs(ground - target.y) > 0.5) {
@@ -281,7 +292,7 @@ export class View implements Side {
         this.dirty = true;
       }
     }
-    this.tiles.tick();
+    this.tiles.tick(now);
     if (!this.dirty) return;
     this.dirty = false;
     this.frames++;

@@ -32,6 +32,8 @@ const number = (name: string, fallback: number) =>
 
 const settings = {
   release: params.get('release') ?? '2026-12-16.0',
+  // `rings`: the first rule, a fixed square of tiles round the target.
+  select: 'rings' as const,
   near: number('near', 1),
   far: number('far', 2),
   useCache: params.get('cache') !== '0',
@@ -229,7 +231,8 @@ const api = {
   },
   idle: () => tiles.pending().complete === 0,
   /** Every tile drawn and every near detail in (or failed). */
-  settled: () => tiles.pending().complete === 0 && tiles.report().detailPending === 0,
+  settled: () =>
+    tiles.pending().complete === 0 && tiles.report().detailPending === 0 && tiles.running() === 0,
   settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;

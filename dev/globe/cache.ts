@@ -4,7 +4,7 @@
 import { tileKey, type TileId } from './overture';
 
 /** Bump when the generator's output changes. */
-export const GENERATOR = 'g4';
+export const GENERATOR = 'g5';
 /** Oldest tiles go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
 
