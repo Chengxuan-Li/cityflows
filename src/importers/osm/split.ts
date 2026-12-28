@@ -661,6 +661,9 @@ export function mergeShortRoads(
         ),
       }));
       if (pairs.some(({ matches }) => matches.length !== 1)) continue;
+      // Two roads arriving side by side that both continue in one leave another road out without a
+      // partner (the way back to where they came from): the node is a junction and stays.
+      if (new Set(pairs.map(({ matches }) => matches[0])).size < pairs.length) continue;
       for (const { a, matches } of pairs) {
         const b = matches[0]!;
         const group =
