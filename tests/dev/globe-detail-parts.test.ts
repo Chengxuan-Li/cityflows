@@ -40,6 +40,8 @@ vi.mock('../../src/render3d/water', async (original) => {
   };
 });
 const loads = vi.hoisted(() => ({
+  /** What the job asked for again, and how much it had posted by then. */
+  signs: [] as [theme: string, posted: number][],
   heights: () => Promise.resolve(),
   /** The street tiles that were asked for, and those that do not come. */
   streets: [] as TileId[],
@@ -65,6 +67,10 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
     loadHeights: () => loads.heights(),
     heightAt: made().heightAt,
     decodedMs: () => 0,
+    request: (_job: number, theme: string) => {
+      loads.signs.push([theme, posted.length]);
+      return Promise.reject(new Error('refused'));
+    },
     post: (message: unknown, transfer: Transferable[] = []) =>
       posted.push(
         structuredClone(message, { transfer: transfer.filter((t) => t instanceof ArrayBuffer) }),
@@ -182,6 +188,19 @@ describe('the job', () => {
     await run(5);
     loads.empty = () => false;
     expect(new Set(loads.streets.map(({ x, y }) => `${x}/${y}`)).size).toBe(9);
+    expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
+  });
+
+  it('lets the page hear of it before its first part, however long the stages take', async () => {
+    // Each look at the clock finds it two seconds on.
+    let now = 0;
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => (now += 2000));
+    loads.signs.length = 0;
+    await run(30);
+    clock.mockRestore();
+    // After the fetch, after the import, and after the compile.
+    expect(loads.signs.filter(([, before]) => before === 0).length).toBeGreaterThanOrEqual(3);
+    // A refused one costs nothing.
     expect((posted.at(-1) as DetailMessage).stats).toMatchObject({ ok: true, errors: [] });
   });
 

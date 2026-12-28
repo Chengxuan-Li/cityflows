@@ -15,6 +15,7 @@ import {
   loadHeights,
   loadStreets,
   post,
+  request,
 } from './worker-data';
 
 /** The near detail of a tile already drawn: streets, the graded ground, trees and the rest, by
@@ -61,6 +62,10 @@ export type DetailTimes = DetailStats & {
  * once this long has passed since it last did, milliseconds: the app's generators pause more often
  * than that is worth. */
 const LOOK_MS = 25;
+/** Between two stages the page hears of the job once it has been silent this long, milliseconds: it
+ * ends a worker after a minute without a word (tile-plan.ts `STUCK_MS`), so that this measures a
+ * stage and not all that comes before the first part. */
+const SILENT_MS = 5000;
 
 /** A tile and the eight beside it, itself first. No row lies past a pole; past the date line the
  * units would not go on, so there the margin ends as well. */
@@ -85,6 +90,12 @@ export async function detail(job: DetailJob) {
   const { tile } = job;
   const frame = tileFrame(tile);
   const decodedBefore = decodedMs();
+  let heard = start;
+  /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
+  const alive = () => {
+    heard = performance.now();
+    request(job.id, 'transportation', tile).catch(() => undefined);
+  };
   // The tile and the eight beside it, for the margin it is imported with (seams.ts). All of them must
   // come: without the facts of its margin a tile would be another one than with them. Where an archive
   // has no tile the loader gives an empty one, which is an answer like any other.
@@ -115,6 +126,7 @@ export async function detail(job: DetailJob) {
   await Promise.all(under(region.read, tile.z).map(loadHeights));
   const decodeMs = decodedMs() - decodedBefore;
   const fetchMs = performance.now() - start - decodeMs - joinMs;
+  alive();
   await checkpoint(job.id);
   const assembling = performance.now();
   const sheets = sheetsAt(job.sheets, 'N');
@@ -152,7 +164,9 @@ export async function detail(job: DetailJob) {
         ...transfer,
         ...(part.density ? [part.density.data.buffer as ArrayBuffer] : []),
       ]);
+      heard = performance.now();
     } else if (performance.now() - looked < LOOK_MS) continue;
+    if (performance.now() - heard > SILENT_MS) alive();
     await checkpoint(job.id);
     looked = performance.now();
   }
