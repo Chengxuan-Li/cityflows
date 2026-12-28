@@ -13,6 +13,7 @@ import {
   NetworkFailure,
   Refused,
   decodedMs,
+  forgetTiles,
   heightAt,
   loadBase,
   loadBuildings,
@@ -132,24 +133,13 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
       tiles.push({ z, x, y });
   return tiles;
 };
-/** Makes a tile's near detail and posts it. */
-export async function detail(job: DetailJob) {
-  const start = performance.now();
+
+/** Reads what a near detail is made of. A function of its own, so that the decoded tiles are let go of
+ * once what is needed of them is joined: the generators then have the room to themselves. */
+async function factsOf(job: DetailJob, start: number, alive: () => void) {
   const { tile } = job;
   const frame = tileFrame(tile);
-
-  // The browser's store, first.
-  const keys = job.useCache ? await nearKeys(tile, job, job) : undefined;
-  if (keys && (await postStored(job, keys, start))) return;
-  const kept: KeptPart[] = [];
-
   const decodedBefore = decodedMs();
-  let heard = start;
-  /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
-  const alive = () => {
-    heard = performance.now();
-    request(job.id, 'transportation', tile).catch(() => undefined);
-  };
   // The tile and the eight beside it, for the margin it is imported with (seams.ts). All of them must
   // come: without the facts of its margin a tile would be another one than with them. Where an archive
   // has no tile the loader gives an empty one, which is an answer like any other.
@@ -190,10 +180,32 @@ export async function detail(job: DetailJob) {
   const beside = buildingsBeside(frame, buildings, region, sheets, patches);
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
+  forgetTiles();
+  return { facts, features: assembled.features, beside, fetchMs, decodeMs, assembleMs };
+}
+
+/** Makes a tile's near detail and posts it. */
+export async function detail(job: DetailJob) {
+  const start = performance.now();
+  const { tile } = job;
+  const frame = tileFrame(tile);
+
+  // The browser's store, first.
+  const keys = job.useCache ? await nearKeys(tile, job, job) : undefined;
+  if (keys && (await postStored(job, keys, start))) return;
+  const kept: KeptPart[] = [];
+
+  let heard = start;
+  /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
+  const alive = () => {
+    heard = performance.now();
+    request(job.id, 'transportation', tile).catch(() => undefined);
+  };
+  const { facts, features, beside, ...took } = await factsOf(job, start, alive);
   const steps = detailParts(
     frame,
     facts,
-    assembled.features,
+    features,
     heightAt,
     {
       layers: job.layers,
@@ -227,7 +239,7 @@ export async function detail(job: DetailJob) {
     await checkpoint(job.id);
     looked = performance.now();
   }
-  const stats: DetailTimes = { ...step.value, cache: 'miss', fetchMs, decodeMs, assembleMs };
+  const stats: DetailTimes = { ...step.value, cache: 'miss', ...took };
 
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
   // that lacks a layer is not: it may come out whole the next time.

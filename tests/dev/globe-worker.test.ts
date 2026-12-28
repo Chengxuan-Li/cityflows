@@ -1,12 +1,14 @@
 // Prototype (not for main): how the worker answers a job that failed (dev/globe/worker.ts). Heights
 // that did not come are told from facts that cannot be drawn, since only the first are asked again.
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../dev/globe/jobs', async () => {
-  const { loadCoarseHeights } = await import('../../dev/globe/worker-data');
+  const { loadBuildings, loadCoarseHeights } = await import('../../dev/globe/worker-data');
   return {
     jobs: {
       heights: ({ tile }: { tile: { z: number; x: number; y: number } }) => loadCoarseHeights(tile),
+      buildings: ({ id, tile }: { id: number; tile: { z: number; x: number; y: number } }) =>
+        loadBuildings(id, tile),
       broken: () => Promise.reject(new TypeError('no such ring')),
     },
   };
@@ -49,4 +51,36 @@ it.each<[string, () => Promise<Response>]>([
 
 it('does not say so of facts that cannot be drawn', async () => {
   expect(await run('broken')).toMatchObject({ type: 'error', late: false });
+});
+
+describe('the tiles a worker has decoded', () => {
+  /** Reads the buildings of a tile, and says whether the worker asked the page for them. */
+  const asks = async (x: number) => {
+    const id = ++next;
+    const done = scope.onmessage({ data: { type: 'buildings', id, tile: { z: 14, x, y: 0 } } });
+    await vi.waitFor(() => new Promise((resolve) => setTimeout(resolve)));
+    const need = posted.find(({ type }) => type === 'need');
+    posted.length = 0;
+    if (need) await scope.onmessage({ data: { type: 'have', id: need.id } });
+    await done;
+    return Boolean(need);
+  };
+
+  it('are kept for the next job, as many as two near details of tiles side by side read', async () => {
+    for (let x = 0; x < 12; x++) expect(await asks(x)).toBe(true);
+    expect(await asks(0)).toBe(false);
+    expect(await asks(100)).toBe(true);
+    // The one not read for longest went.
+    expect(await asks(1)).toBe(true);
+    expect(await asks(0)).toBe(false);
+  });
+
+  it('are dropped when the page says so', async () => {
+    expect(await asks(200)).toBe(true);
+    expect(await asks(200)).toBe(false);
+    await scope.onmessage({ data: { type: 'forget' } });
+    expect(await asks(200)).toBe(true);
+    // No job was meant: nothing is answered.
+    expect(posted).toEqual([]);
+  });
 });

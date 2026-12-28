@@ -85,16 +85,31 @@ const timed = <T>(data: ArrayBuffer, work: () => T): T => {
   return result;
 };
 
-/** A small cache of decoded tiles: neighbours are asked for again by the next tile. */
+/** What `forgetTiles` empties. */
+const memories: Map<string, unknown>[] = [];
+/** Lets go of every decoded tile: a dense one takes tens of MB of the JavaScript heap, which all
+ * threads of a page share, and a near detail that is being built needs the room. The page has the tiles
+ * at hand still; the heights are outside that heap and stay. A job under way keeps what it has read. */
+export const forgetTiles = () => {
+  for (const memory of memories) memory.clear();
+};
+/** To a worker: it lets go of its decoded tiles (`forgetTiles`). No answer comes. */
+export interface ForgetMessage {
+  type: 'forget';
+}
+
+/** A small cache of decoded tiles: neighbours are asked for again by the next tile. The limits are what
+ * jobs need: every worker holds that many, for as long as it lives. */
 function remembered<T>(limit: number) {
   const map = new Map<string, Promise<T>>();
+  memories.push(map);
   return (key: string, make: () => Promise<T>) => {
     let value = map.get(key);
     if (value) {
       map.delete(key);
     } else {
       const made = make();
-      made.catch(() => map.delete(key));
+      made.catch(() => map.get(key) === made && map.delete(key));
       value = made;
       if (map.size >= limit) map.delete(map.keys().next().value!);
     }
@@ -103,7 +118,9 @@ function remembered<T>(limit: number) {
   };
 }
 
-const buildingTiles = remembered<TileBuildings>(48);
+/** A tile and those beside it are nine, and the next tile beside it reads six of them again. */
+const ROUND = 12;
+const buildingTiles = remembered<TileBuildings>(ROUND);
 export const loadBuildings = (job: number, tile: TileId) =>
   buildingTiles(tileKey(tile), async () => {
     const data = await request(job, 'buildings', tile);
@@ -118,7 +135,8 @@ export const loadBuildings = (job: number, tile: TileId) =>
   });
 
 type Base = BaseLayers & { boxes: Map<RawFeature, ReturnType<typeof bboxOf>> };
-const baseTiles = remembered<Base>(6);
+/** Four are over a tile and the eight beside it. */
+const baseTiles = remembered<Base>(4);
 export const loadBase = (job: number, tile: TileId) =>
   baseTiles(tileKey(tile), async () => {
     const data = await request(job, 'base', tile);
@@ -176,8 +194,7 @@ interface Streets {
   segments: RawFeature[];
   connectors: RawFeature[];
 }
-/** The near detail of a tile reads nine (job-detail.ts), and the next tile beside it six of them again. */
-const streetTiles = remembered<Streets>(12);
+const streetTiles = remembered<Streets>(ROUND);
 export const loadStreets = (job: number, tile: TileId) =>
   streetTiles(tileKey(tile), async () => {
     const data = await request(job, 'transportation', tile);
@@ -194,8 +211,8 @@ export const loadStreets = (job: number, tile: TileId) =>
 // The coarse levels (coarse.ts): tiles at other zooms, only what a level draws of each.
 
 /** The base layers of a coarse tile, without what is smaller than a pixel of its picture or does
- * not say what it is. */
-const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(4);
+ * not say what it is. Kept for when the same tile is made again, as its footprints are. */
+const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(1);
 export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   coarseBases(tileKey(tile), async () => {
     const base = {
@@ -237,7 +254,7 @@ export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   });
 
 /** The building footprints of a coarse tile, from a pixel of its picture up. */
-const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(4);
+const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(1);
 export const loadFootprints = (job: number, tile: TileId) =>
   footprintTiles(tileKey(tile), async () => {
     const data = await request(job, 'buildings', tile);
@@ -257,7 +274,8 @@ const ancestor = ({ z, x, y }: TileId, zoom: number): TileId => ({
   y: y >> (z - zoom),
 });
 
-const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(4);
+/** One has the lines of many coarse tiles, which are asked for one after the other. */
+const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(2);
 const keyTiles = remembered<ReturnType<typeof segmentKeys>>(6);
 /** What `linesFor` reads for a tile: the segments, and the numbers of those in the coarser tiles
  * that tell their class. */
