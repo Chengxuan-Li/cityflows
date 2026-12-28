@@ -20,6 +20,7 @@
 // that won, until nothing is left. No DOM.
 import { storeyM } from '../../src/render3d/roofs';
 import { roofMadeFlat, withFlatRoof } from './assemble';
+import { esc } from './esc';
 import type { BuildingFacts, MapSource } from './overture';
 import type { Section } from './panel';
 import type { AppliedPatch, PatchHeader, PatchValues, PlacedPatch } from './patches';
@@ -493,14 +494,6 @@ export interface Picked {
   /** The tile that draws it. */
   tile?: string;
 }
-
-/** Text from the map or a patch file, safe between tags and in an attribute. panel.ts has the same
- * as `esc`; importing it would load the page's near detail with this file, in a worker too. */
-const esc = (text: unknown) =>
-  String(text).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
-  );
 
 const sourceText = ({ dataset, record, confidence }: Partial<MapSource>) =>
   [

@@ -28,6 +28,7 @@ import { stepsAt } from './levels';
 import { paintingBytes, repaint } from './palette';
 import { WORLD, tileFrame, type TileFrame, type TileId } from './overture';
 import { zoomOf } from './select';
+import type { TilePatches } from './patches';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import { storeTile, storedTile, used, viewKey } from './stored';
 import {
@@ -49,6 +50,8 @@ export interface CoarseJob {
   tile: TileId;
   level: CoarseLevel;
   sheets: Sheets;
+  /** Those of the zoom-14 tiles in it. */
+  patches?: TilePatches;
   release: string;
   useCache: boolean;
   /** The zoom-14 tiles in it whose buildings the page has at hand: read before the boxes are made,
@@ -123,7 +126,7 @@ const stopwatch = () => {
 };
 
 /** Makes a coarse tile but for its boxes, and its picture on a canvas. */
-async function make(job: CoarseJob, frame: TileFrame, sheets: Sheets, key: string) {
+async function make(job: CoarseJob, frame: TileFrame, sheets: Sheets) {
   const { id, tile, level } = job;
   const lap = stopwatch(),
     before = { ms: decodedMs(), bytes: decodedBytes() };
@@ -139,7 +142,7 @@ async function make(job: CoarseJob, frame: TileFrame, sheets: Sheets, key: strin
   const heights = coarseHeights(tile, heightAt);
   const ground = lightGround(coarseGround(frame, heights));
   const terrainMs = lap();
-  const built = builtGround(frame, footprints.features, base, sheets, key);
+  const built = builtGround(frame, footprints.features, base, sheets, paintKey(sheets, tile));
   const assembleMs = lap();
   await checkpoint(id);
 
@@ -185,14 +188,17 @@ export async function coarse(job: CoarseJob) {
   if (tile.z !== zoomOf(level)) throw new Error(`${level} is not made of zoom ${tile.z}`);
   const frame = tileFrame(tile);
   const sheets = sheetsAt(job.sheets, level),
-    paint = paintKey(sheets, tile);
+    patches = job.patches?.patches ?? [],
+    paint = paintKey(sheets, tile, patches);
   const key = job.useCache ? await viewKey(level, tile, job, PICTURE_PX) : undefined;
   const hit = key ? await storedTile<Stored>(key) : undefined;
-  const made = hit ? undefined : await make(job, frame, sheets, paint);
+  const made = hit ? undefined : await make(job, frame, sheets);
   const { heights, ground, built, stats: ownStats } = hit ?? made!.own;
-  if (hit && built && built.town.painting.key !== paint) {
-    // Stored under other colours. The page paints a tile that joins too, but looks at its boxes.
-    repaint(built.town.painting, [], sheets, paint);
+  const kept = key && made ? structuredClone(made.own) : undefined;
+  if (built && built.town.painting.key !== paint) {
+    // Stored under other colours, or to be painted by patches, as the page paints a tile it holds.
+    // It would paint one that joins too, but looks at the boxes for how that is painted.
+    repaint(built.town.painting, [], sheets, paint, patches);
     built.missing = missingAt(tile, sheets);
   }
 
@@ -204,7 +210,7 @@ export async function coarse(job: CoarseJob) {
   const lap = stopwatch();
   // The boxes alone read finer tiles: the ground is the tile's own.
   const { children, boxes, painting } = stepsAt('building', level).includes('box')
-    ? heldBoxes(frame, heldBuildings, sheets, paint)
+    ? heldBoxes(frame, heldBuildings, sheets, paint, patches)
     : { children: [], boxes: [] };
   const buildings: Packed | undefined = boxes.length
     ? { ...boxMesh(boxes, surfaceOf(frame, heights)), painting }
@@ -255,7 +261,6 @@ export async function coarse(job: CoarseJob) {
     picks: [],
     stats,
   };
-  const kept = key && made ? structuredClone(made.own) : undefined;
   post(result, transferOf(result));
   if (hit) await used(key!);
   else if (key && kept)

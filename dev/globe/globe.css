@@ -105,6 +105,9 @@ body[data-mode='globe'] #map::after {
   color: #777;
   margin: 4px 0;
 }
+#panel .listed {
+  overflow-wrap: anywhere;
+}
 .result {
   background: #fff3e8;
   border: 1px solid #f0cfae;

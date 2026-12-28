@@ -16,6 +16,7 @@ import {
 import { inTime } from './in-time';
 import type { DetailOptions } from './detail';
 import type { TileId } from './overture';
+import type { TilePatches } from './patches';
 import { zoomOf, type Level } from './select';
 import { nearKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 
@@ -23,7 +24,7 @@ import { nearKey, shapeKey, sheetsAt, type Sheets } from './sheets';
  * not raised gives a tile as older code made it. */
 export const versions = {
   /** What is read of a map object: overture.ts `factsOf`, assemble.ts and its `Pick`. */
-  facts: '1',
+  facts: '2',
   /** How buffers are laid out, and all that is not named here. */
   layout: GENERATOR,
   /** A tile's own view (job-build.ts). */
@@ -39,14 +40,17 @@ export interface Basis {
   release: string;
   /** The page's, not yet as they hold at the level. */
   sheets: Sheets;
+  /** Those that touch the tile; none without it. */
+  patches?: TilePatches;
 }
 
 /** The key of a tile's own view, or of a coarse tile. Colours are rows of a texture that are painted
- * anew (palette.ts), so the rules that only paint are not in it. */
+ * anew (palette.ts), so the rules that only paint are not in it. Nor are a coarse tile's patches: only
+ * its boxes have their shapes, and those are not stored. */
 export function viewKey(
   level: Exclude<Level, 'N'>,
   tile: TileId,
-  { release, sheets }: Basis,
+  { release, sheets, patches }: Basis,
   texturePx: number,
 ) {
   const { facts, layout, view, coarse } = versions;
@@ -63,7 +67,7 @@ export function viewKey(
       three: REVISION,
       texturePx: String(texturePx),
     },
-    patches: '',
+    patches: zoomOf(level) < 14 ? '' : (patches?.hash ?? ''),
   });
 }
 
@@ -72,7 +76,7 @@ export function viewKey(
  * Undefined where there can be none. */
 export async function nearKeys(
   tile: TileId,
-  { release, sheets }: Basis,
+  { release, sheets, patches }: Basis,
   { layers, cells, landCover, crowns, quarters }: DetailOptions,
 ): Promise<string[] | undefined> {
   const { facts, layout, detail } = versions;
@@ -96,7 +100,7 @@ export async function nearKeys(
           landCover: String(landCover),
           crowns,
         },
-        patches: '',
+        patches: patches?.hash ?? '',
       }),
     ),
   );

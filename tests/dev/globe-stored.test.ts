@@ -7,6 +7,8 @@ import type { BuildJob, Packed } from '../../dev/globe/job-build';
 import type { CoarseJob } from '../../dev/globe/job-coarse';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import type { TileId } from '../../dev/globe/overture';
+import { unitToLonLat } from '../../dev/globe/overture';
+import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { MemoryDb } from './globe-memory-db';
 import './globe-town';
@@ -269,6 +271,64 @@ describe('a tile’s own view', () => {
   });
 });
 
+/** Patches on one of the town's houses. */
+const patched = (set: PatchValues, tile: TileId, ref = 'osm:way/200') => {
+  const { lon, lat } = unitToLonLat(here.x * 4096 + 2250, here.y * 4096 + 1716);
+  const header = { id: 'a', licence: 'CC0-1.0', credit: 'A', source: 'B', date: '2026-12-01' };
+  const patches = [{ ref, anchor: [lon, lat], set }];
+  return patchSet([readPatchFile(JSON.stringify({ header, patches }))]).at(tile);
+};
+
+describe('a tile with patches', () => {
+  type Picks = { ref: string; topM: number; facts: object }[];
+  const first = ({ messages }: Visit) =>
+    messages[0] as unknown as { picks: Picks; patches: { hash: string; applied: object[] } };
+
+  it('is made anew for each set of patches, and keeps what became of them', async () => {
+    await visit(own());
+    const patches = patched({ height: 25 }, here);
+    const made = await visit(own({ patches }));
+    expect(made.cache).toBe('miss');
+    expect(first(made).picks.find(({ ref }) => ref === 'osm:way/200')).toMatchObject({ topM: 25 });
+    const again = await visit(own({ patches }));
+    expect(again.cache).toBe('hit');
+    expect(first(again).patches).toEqual(first(made).patches);
+    expect(first(again).patches).toMatchObject({
+      hash: patches.hash,
+      applied: [{ file: 'a', ref: 'osm:way/200' }],
+      unmatched: [],
+    });
+    expect((await visit(own({ patches: patched({ height: 26 }, here) }))).cache).toBe('miss');
+    // A patch that finds nothing is one of the tile's, too.
+    const lost = patched({ height: 26 }, here, 'osm:way/99');
+    await visit(own({ patches: lost }));
+    const known = await visit(own({ patches: lost }));
+    expect(known.cache).toBe('hit');
+    expect(first(known).patches).toMatchObject({ unmatched: [{ ref: 'osm:way/99' }] });
+    expect((await visit(own())).cache).toBe('hit');
+  });
+
+  it('is one tile of the store at a coarse level, whose boxes alone are patched', async () => {
+    worker.held = true;
+    const top = ({ messages }: Visit) => {
+      const { array } = (messages[0]!.buildings as Packed).attributes.position!;
+      return Math.max(...(array as Float32Array).filter((_, i) => i % 3 === 1));
+    };
+    const plain = await visit(far());
+    const tall = await visit(far({ patches: patched({ height: 200 }, over) }));
+    expect(tall.cache).toBe('hit');
+    expect(top(tall)).toBeGreaterThan(top(plain) + 100);
+    // Read from the store or made, a patch that paints gives the same.
+    const patches = patched({ roofColour: '#112233' }, over);
+    const stored = await visit(far({ patches }));
+    await cache.cacheClear();
+    const made = await visit(far({ patches }));
+    expect([stored.cache, made.cache]).toEqual(['hit', 'miss']);
+    expect(stored.messages).toEqual(made.messages);
+    expect(stored.messages).not.toEqual(plain.messages);
+  });
+});
+
 describe('a coarse tile', () => {
   const boxesOf = ({ messages }: Visit) =>
     (messages[0]!.buildings as Packed | undefined)?.attributes.position!.array.byteLength;
@@ -381,6 +441,8 @@ describe('the near detail', () => {
       { landCover: true },
       { crowns: 'model' },
       { layers: ['streets'] },
+      { patches: patched({ height: 25 }, here) },
+      { patches: patched({ roofColour: '#112233' }, here) },
     ];
     for (const other of others) expect((await run(near(other))).stats.cache).toBe('miss');
     versions.detail = 'next';

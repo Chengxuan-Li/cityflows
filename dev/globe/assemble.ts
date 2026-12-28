@@ -55,6 +55,10 @@ export interface Pick {
   scope?: string;
   drawn: string;
   parts: number;
+  /** Of the footprint. */
+  areaM2: number;
+  /** How many of its parts have a height or floors of their own. */
+  ownHeight: number;
 }
 
 /** The neighbours a tile needs to complete the buildings its edges cut, as offsets. */
@@ -339,6 +343,8 @@ export function assembleBuildings(
         ...(scope.region && { scope: scope.region }),
         drawn: drawnAs(resolved),
         parts: parts.length,
+        areaM2,
+        ownHeight,
       });
     });
   }

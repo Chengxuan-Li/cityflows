@@ -5,6 +5,7 @@ import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
 import { tileFrame, type TileId } from './overture';
+import type { TilePatches } from './patches';
 import { sheetsAt, type Sheets } from './sheets';
 import { nearKeys, storeTile, storedTile, used } from './stored';
 import {
@@ -26,6 +27,8 @@ export interface DetailJob {
   id: number;
   tile: TileId;
   sheets: Sheets;
+  /** Those that touch the tile. */
+  patches?: TilePatches;
   release: string;
   useCache: boolean;
   layers: DetailLayer[];
@@ -138,7 +141,8 @@ export async function detail(job: DetailJob) {
   const fetchMs = performance.now() - start - decodeMs;
   await checkpoint(job.id);
   const assembling = performance.now();
-  const assembled = assembleBuildings(frame, own, neighbours, sheetsAt(job.sheets, 'N'));
+  const sheets = sheetsAt(job.sheets, 'N');
+  const assembled = assembleBuildings(frame, own, neighbours, sheets, job.patches?.patches);
   const assembleMs = performance.now() - assembling;
   await checkpoint(job.id);
   const layers = baseFor(base, tile);

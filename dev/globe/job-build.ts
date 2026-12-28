@@ -24,6 +24,8 @@ import { RefList, tableOf, type IdTable } from './ids';
 import { lightGround, lighten } from './layout';
 import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
+import type { TileReport } from './patch-report';
+import type { TilePatches } from './patches';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
 import { storeTile, storedTile, used, viewKey } from './stored';
 import {
@@ -44,6 +46,8 @@ export interface BuildJob {
   /** `near`: walls with windows, a finer ground texture, every tree. `far`: plain blocks. */
   detail: 'near' | 'far';
   sheets: Sheets;
+  /** Those that touch the tile. */
+  patches?: TilePatches;
   release: string;
   useCache: boolean;
   texturePx: number;
@@ -95,6 +99,7 @@ interface Stored {
   buildings: Packed;
   ground: LightGround;
   picks: Pick[];
+  patches: TileReport;
   trees: Float32Array;
   texture: Blob;
   stats: TileStats;
@@ -247,6 +252,7 @@ export async function build(job: BuildJob) {
           ground: hit.ground,
           bitmap,
           picks: hit.picks,
+          patches: hit.patches,
           stats,
         },
         transferOf([bitmap, hit.buildings, hit.ground]),
@@ -296,7 +302,9 @@ export async function build(job: BuildJob) {
     mark = now;
     return took;
   };
-  const assembled = assembleBuildings(frame, own, neighbours, sheets);
+  const { patches, hash } = job.patches ?? { patches: [], hash: '' };
+  const assembled = assembleBuildings(frame, own, neighbours, sheets, patches);
+  const patched: TileReport = { hash, ...assembled.patches };
   const assembleMs = lap();
   await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
@@ -309,7 +317,7 @@ export async function build(job: BuildJob) {
     assembled,
     terrain,
     detail,
-    paintKey(sheets, tile),
+    paintKey(sheets, tile, patches),
   );
   const buildMs = lap();
   await checkpoint(job.id);
@@ -365,6 +373,7 @@ export async function build(job: BuildJob) {
       ground: mesh,
       bitmap: firstBitmap,
       picks: assembled.picks,
+      patches: patched,
       stats,
     },
     [
@@ -429,7 +438,9 @@ export async function build(job: BuildJob) {
     const [buildings, ground] = [kept, groundKept];
     await storeTile(key, tile, async (): Promise<Stored> => {
       const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
-      return { buildings, ground, picks: assembled.picks, trees: planted.trees, texture, stats };
+      const { picks } = assembled,
+        { trees } = planted;
+      return { buildings, ground, picks, patches: patched, trees, texture, stats };
     });
   }
   post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [

@@ -11,14 +11,16 @@ import { Globe } from './globe';
 import { flightPath } from './flight';
 import { Handover, type GeoPose } from './handover';
 import { shiftPoint } from './scene-frame';
+import { esc } from './esc';
+import { patchSet, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
   buildingSection,
   changeSection,
   detailSection,
-  esc,
   mb,
+  patchesSection,
   placeSection,
   regionSection,
   rulesSection,
@@ -60,6 +62,8 @@ const state: PanelState = {
   mode: 'globe',
   editing: 'world',
   cacheText: '',
+  patchFiles: [],
+  refusedPatches: [],
 };
 const tiles = new Tiles(state.sheets, settings);
 const canvas = document.querySelector<HTMLCanvasElement>('#view')!;
@@ -213,6 +217,69 @@ async function refreshCache() {
   render();
 }
 
+// --- Patch files (patches.ts) ---
+
+/** Puts patch files in the place of those in force. */
+function setPatches(files: readonly PatchFile[]) {
+  const set = patchSet(files);
+  state.patchFiles = set.files;
+  state.refusedPatches = [];
+  // Whom the files name is said where the map's sources are.
+  document.querySelector('#patch-credit')!.textContent = set.files
+    .map(({ header }) => ` · ${header.credit} (${header.licence})`)
+    .join('');
+  tiles.clearBefore();
+  // The sheets the tiles have: the panel's may hold an edit that is not applied.
+  tiles.setSheets(tiles.sheets, set);
+  render();
+}
+
+/** Reads patch files and adds them to those in force. One that is refused changes nothing, and the
+ * panel says why. */
+async function readPatches(sources: readonly { name: string; text(): Promise<string> }[]) {
+  const refused: string[] = [];
+  const read = await Promise.all(
+    sources.map(async ({ name, text }) => {
+      try {
+        return [readPatchFile(await text())];
+      } catch (error) {
+        refused.push(`${name.slice(0, 80)}: ${(error as Error).message}`);
+        return [];
+      }
+    }),
+  );
+  const files = read.flat();
+  if (files.length) setPatches([...state.patchFiles, ...files]);
+  state.refusedPatches = refused;
+  render();
+}
+
+/** A patch file is waited for no longer than this, milliseconds. */
+const PATCHES_MS = 10_000;
+const patchesAt = (url: string) => ({
+  name: url,
+  text: async () => {
+    const response = await fetch(url, {
+      credentials: 'omit',
+      signal: AbortSignal.timeout(PATCHES_MS),
+    });
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return response.text();
+  },
+});
+
+const hasFiles = (event: DragEvent) => event.dataTransfer?.types.includes('Files') ?? false;
+document.addEventListener('dragover', (event) => {
+  if (hasFiles(event)) event.preventDefault();
+});
+document.addEventListener('drop', (event) => {
+  if (!hasFiles(event)) return;
+  event.preventDefault();
+  void readPatches(
+    [...event.dataTransfer!.files].map((file) => ({ name: file.name, text: () => file.text() })),
+  );
+});
+
 /** Moves the cut between before and after. */
 function setSplit(share: number) {
   view.split = share;
@@ -234,6 +301,7 @@ const app: PanelApp = {
   apply,
   setRegion,
   refreshCache,
+  setPatches,
   setSplit,
 };
 // The panel, top to bottom.
@@ -245,6 +313,7 @@ const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   rulesSection(app),
   changeSection(app),
   regionSection(app),
+  patchesSection(app),
   buildingSection(app),
 ]);
 
@@ -358,6 +427,8 @@ if (regionParam) {
   globe.showRegion(state.sheets.region?.polygon);
   if (state.sheets.region) state.editing = 'region';
 }
+// The tiles are asked for once the patches are here, or every patched one would be built twice.
+if (params.has('patches')) await readPatches(params.getAll('patches').map(patchesAt));
 if (params.has('lat') && params.has('lon'))
   enter(number('lon', 0), number('lat', 0), params.get('name') ?? undefined);
 else show('globe');

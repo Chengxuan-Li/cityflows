@@ -542,6 +542,59 @@ describe('the ground of a coarse tile', () => {
   });
 });
 
+describe('a patch that changes a shape', () => {
+  const tall = (height: number): PatchFile => ({
+    header: { id: 'a', date: '2026-12-01' } as unknown as PatchFile['header'],
+    patches: [{ ref: REF, anchor: [...FREIBURG], set: { height } }],
+    rejected: [],
+  });
+  const home = tileOfUnit(...lonLatToUnit(...FREIBURG));
+  /** The jobs that are sent for a change, by kind, with their tiles. */
+  const jobsOf = async (tiles: Tiles, change: () => void) => {
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    change();
+    await settle(tiles);
+    const jobs = send.mock.calls.map(
+      ([job]) => job as unknown as { type: string; tile: Tile; patches?: { hash: string } },
+    );
+    send.mockRestore();
+    return jobs;
+  };
+
+  it('has its tile and the eight round it built again, and no other', async () => {
+    const tiles = await tilesAt(...FREIBURG, { far: 2, detail: 1 });
+    const { sheets } = tiles;
+    const jobs = await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([tall(30)])));
+    const built = jobs.filter(({ type }) => type === 'build');
+    expect(tiles.lastChange).toMatchObject({ tiles: 9, kept: 16 });
+    expect(built).toHaveLength(9);
+    for (const { tile } of built)
+      expect(Math.max(Math.abs(tile.x - home.x), Math.abs(tile.y - home.y))).toBeLessThanOrEqual(1);
+    expect(new Set(jobs.map(({ patches }) => patches?.hash)).size).toBe(1);
+    expect(jobs[0]!.patches!.hash).toMatch(/^[0-9a-f]{8}$/);
+    // The near detail too, once.
+    expect(jobs.filter(({ type }) => type === 'detail')).toHaveLength(1);
+    // The same patches once more reach nothing.
+    expect(await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([tall(30)])))).toEqual([]);
+    // Taken away, they are built as they were.
+    const back = await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([])));
+    expect(back.filter(({ type }) => type === 'build')).toHaveLength(9);
+    expect(back.every(({ patches }) => patches === undefined)).toBe(true);
+    expect(tiles.report().patches).toBeUndefined();
+  });
+
+  it('reaches the coarse tiles that have boxes, and none of those farther out', async () => {
+    const tiles = await tilesAt(...FREIBURG, { select: 'levels' }, 1500);
+    const jobs = await jobsOf(tiles, () => tiles.setSheets(tiles.sheets, patchSet([tall(30)])));
+    const coarse = jobs.filter(({ type }) => type === 'coarse');
+    expect(coarse.length).toBeGreaterThan(0);
+    for (const { tile } of coarse) expect(tile.z).toBe(12);
+    const near = ({ x, y }: Tile) =>
+      Math.max(Math.abs(x - (home.x >> 2)), Math.abs(y - (home.y >> 2))) <= 1;
+    expect(coarse.every(({ tile }) => near(tile))).toBe(true);
+  });
+});
+
 describe('a change of colours alone', () => {
   const blue: Sheets = { world: { ...worldSheet, 'roof.colour': { '#2255cc': 1 } } };
   /** What draws each tile's buildings: its geometry, and its rows. */
@@ -662,6 +715,8 @@ describe('a change of colours alone', () => {
     expect(FakeWorker.jobs).toHaveLength(9);
     const { pick } = clickMiddle(tiles, ...FREIBURG)!;
     expect(pick.why.roofColour).toMatchObject({ value: '#112233', source: 'patch' });
+    const told = () => tiles.report().patches;
+    expect(told()).toMatchObject({ applied: [{ file: 'a', ref: REF }], unmatched: [], waiting: 0 });
     // And a tile that is held when a patch comes, without a job.
     const other = structuredClone(file);
     other.patches[0]!.set.roofColour = '#332211';
@@ -671,6 +726,12 @@ describe('a change of colours alone', () => {
     expect(clickMiddle(tiles, ...FREIBURG)!.pick.why.roofColour).toMatchObject({
       value: '#332211',
       source: 'patch',
+    });
+    other.patches[0]!.ref = 'way/77';
+    tiles.setSheets(taller, patchSet([other]));
+    expect(told()).toMatchObject({
+      applied: [],
+      unmatched: [{ ref: 'way/77', provisional: false }],
     });
   });
 

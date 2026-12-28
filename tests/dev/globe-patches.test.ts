@@ -20,6 +20,8 @@ import {
   wholeReport,
   type PatchValues,
 } from '../../dev/globe/patches';
+import { overviewOf, reportOf } from '../../dev/globe/patch-report';
+import { patchesSection, type PanelApp, type Report } from '../../dev/globe/panel';
 import { drawnAs, resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
 import { mappedRoofShape } from '../../src/render3d/facade-style';
 import { createTerrain } from '../../src/render3d/terrain';
@@ -547,5 +549,104 @@ describe('a tile with patches', () => {
         'wallMaterial',
       ]);
     });
+  });
+});
+
+describe('the report of all tiles', () => {
+  const around = [-1, 0, 1].flatMap((dy) =>
+    [-1, 0, 1].map((dx): TileId => ({ z: 14, x: here.x + dx, y: here.y + dy })),
+  );
+  const same = (a: TileId, b: TileId) => a.x === b.x && a.y === b.y;
+  /** What the tiles say of patches: `here` has building 1, and the tile east of it building 6. */
+  const overview = (patches: unknown[], tiles: TileId[]) => {
+    const set = patchSet([fileOf(patches)]);
+    const held = (tile: TileId) =>
+      same(tile, here)
+        ? tileOf(building(1, [100, 100, 100, 60]))
+        : same(tile, east)
+          ? tileOf(building(6, [300, 100, 120, 60], {}, east))
+          : tileOf();
+    const reports = tiles.map(
+      (tile) =>
+        assembleBuildings(tileFrame(tile), held(tile), [], sheets, set.at(tile).patches).patches,
+    );
+    return overviewOf(set, reports, (tile) => tiles.some((t) => same(t, tile)));
+  };
+  // Its building is in the tile east of its anchor.
+  const missing = patch('osm:way/6', { height: 14 }, at(EXTENT - 20, 130));
+
+  it('calls a patch without a building provisional until the tiles round its anchor are built', () => {
+    expect(overview([missing], [])).toMatchObject({ applied: [], unmatched: [], waiting: 1 });
+    expect(overview([missing], [here])).toMatchObject({
+      applied: [],
+      unmatched: [{ ref: 'osm:way/6', provisional: true }],
+      waiting: 0,
+    });
+    // It was in the tile next door.
+    expect(overview([missing], [here, east])).toMatchObject({
+      applied: [{ ref: 'osm:way/6' }],
+      unmatched: [],
+      waiting: 0,
+    });
+    const none = patch('osm:way/77', { height: 14 });
+    expect(overview([none], around.slice(1)).unmatched[0]).toMatchObject({ provisional: true });
+    expect(overview([none], around).unmatched).toMatchObject([
+      { ref: 'osm:way/77', provisional: false, nearest: { ref: 'osm:way/1' } },
+    ]);
+  });
+
+  it('is the same of a tile that was only painted anew', () => {
+    const frame = tileFrame(here);
+    const own: TileBuildings = {
+      buildings: [
+        building(1, [100, 100, 100, 60], { height: 9 }),
+        building(2, [400, 100, 100, 60], { height: 9 }),
+      ],
+      parts: [
+        building(11, [100, 100, 40, 60], { height: 20, building_id: 'gers-1' }),
+        building(12, [140, 100, 30, 60], { building_id: 'gers-1' }),
+      ],
+    };
+    const paint: PatchValues = { roofColour: '#112233' };
+    const set = patchSet([
+      fileOf([
+        patch('osm:way/1', paint),
+        patch('osm:way/2', paint, at(450, 130)),
+        patch('osm:way/77', paint, at(560, 130)),
+        patch('osm:way/78', paint, at(60, 130, east)),
+      ]),
+    ]).at(here);
+    const { picks } = assembleBuildings(frame, own, [], sheets);
+    const { patches } = assembleBuildings(frame, own, [], sheets, set.patches);
+    expect(patches.applied).toHaveLength(2);
+    expect(patches.unmatched).toHaveLength(1);
+    expect(reportOf(frame, picks, set)).toEqual({ hash: set.hash, ...patches });
+  });
+
+  const panel = (patches: unknown[], tiles: TileId[], refused: string[] = []) => {
+    const patchFiles = patches.length
+      ? [fileOf(patches, { credit: '<img src=x onerror="alert(1)">', source: 'https://a.example' })]
+      : [];
+    const app = { state: { patchFiles, refusedPatches: refused } } as unknown as PanelApp;
+    return patchesSection(app).html({
+      patches: patches.length ? overview(patches, tiles) : undefined,
+    } as Report);
+  };
+  it('is in the panel, with what may still change', () => {
+    expect(panel([missing], [here])).toMatch(/osm:way\/6: provisional/);
+    expect(panel([patch('osm:way/77', { height: 14 })], around)).toMatch(
+      /osm:way\/77: no building with this ref at its anchor; the nearest is osm:way\/1/,
+    );
+    expect(panel([missing, { ref: 'way/<b>' }], [here])).toMatch(
+      /1 not valid.*Entry 2, way\/&lt;b&gt;/s,
+    );
+  });
+  it('shows what a file says as text, and no link', () => {
+    const html = panel([missing], [here], ['<b>.json: Patch file refused']);
+    expect(html).toContain('&lt;img src=x onerror=&quot;alert(1)&quot;&gt;');
+    expect(html).toContain('&lt;b&gt;.json: Patch file refused');
+    expect(html).not.toMatch(/<img|<a |href|<b>\.json/);
+    expect(html).toContain('https://a.example');
+    expect(panel([], [])).toMatch(/Drop a patch file/);
   });
 });

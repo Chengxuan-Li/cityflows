@@ -16,7 +16,8 @@ import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-d
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
-import type { PatchSet } from './patches';
+import { overviewOf, reportOf, type TileReport } from './patch-report';
+import type { PatchSet, TilePatches } from './patches';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
@@ -53,7 +54,12 @@ type Message =
   | NeedMessage
   | { type: 'cancelled' | 'cache'; id: number }
   | { type: 'error'; id: number; message: string; late: boolean }
-  | (TileResult & { type: 'first' | 'complete' | 'coarse'; id: number; trees?: Float32Array })
+  | (TileResult & {
+      type: 'first' | 'complete' | 'coarse';
+      id: number;
+      trees?: Float32Array;
+      patches?: TileReport;
+    })
   | PartMessage
   | DetailMessage;
 
@@ -212,9 +218,11 @@ export class Tiles {
   private inPaint?: { slot: TileSlot; layer: Layer; steps: Generator<void, number> };
   private changes = 0;
 
-  /** The patches in force. The page passes none yet, and no job is told of them: only what they
-   * paint shows. */
+  /** The patches in force, and what became of them in each view of a zoom-14 tile. */
   private patches?: PatchSet;
+  private readonly patched = new WeakMap<Layer, TileReport>();
+  /** `patchesAt`, by tile key, for the patches in force. */
+  private touching = new Map<string, TilePatches | undefined>();
 
   constructor(
     public sheets: Sheets,
@@ -378,7 +386,9 @@ export class Tiles {
 
   /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
   private async isStored(tile: TileId, level: Level) {
-    const basis = { release: this.settings.release, sheets: this.sheets };
+    const { sheets } = this,
+      patches = this.patchesAt(tile);
+    const basis = { release: this.settings.release, sheets, patches };
     const keys =
       level === 'N'
         ? await nearKeys(tile, basis, this.nearOptions(tile))
@@ -414,12 +424,14 @@ export class Tiles {
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
+    const patches = this.patchesAt(tile);
     if (level === 'N')
       return {
         type: 'detail',
         id,
         tile,
         sheets,
+        patches,
         release: settings.release,
         useCache: settings.useCache,
         ...this.nearOptions(tile),
@@ -434,6 +446,7 @@ export class Tiles {
         tile,
         level: level as CoarseLevel,
         sheets,
+        patches,
         release,
         useCache,
         children,
@@ -445,6 +458,7 @@ export class Tiles {
       tile,
       detail: level === 'L1' ? 'near' : 'far',
       sheets,
+      patches,
       release: settings.release,
       useCache: settings.useCache,
       texturePx: texturePx(level),
@@ -492,9 +506,10 @@ export class Tiles {
   }
 
   /** A tile's first view: its buildings on the ground. */
-  private takeFirst(slot: TileSlot, message: TileResult) {
+  private takeFirst(slot: TileSlot, message: TileResult & { patches?: TileReport }) {
     const { rules } = slot;
     const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
+    if (message.patches) this.patched.set(layer, message.patches);
     this.plan.stage(slot, {
       geometry: message.stats?.bytes ?? 0,
       textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
@@ -651,13 +666,47 @@ export class Tiles {
   /** The version of the rules a tile is built by. Colours are rows of a texture (palette.ts), so the
    * rules that only paint are in it for the near detail alone, whose colours are in its vertices. */
   private rulesOf(tile: TileId, level: Level) {
-    return (level === 'N' ? nearKey : shapeKey)(sheetsAt(this.sheets, level), tile);
+    const sheets = sheetsAt(this.sheets, level);
+    // Of coarse tiles only the boxes have a shape that a patch can change.
+    const shaped = zoomOf(level) === 14 || level === 'L2';
+    const patches = shaped ? this.patchesAt(tile)?.patches : undefined;
+    return (level === 'N' ? nearKey : shapeKey)(sheets, tile, patches);
+  }
+
+  /** The patches that touch a tile; undefined where there are none. */
+  private patchesAt(tile: TileId) {
+    const key = tileKey(tile);
+    if (!this.touching.has(key)) {
+      const patches = this.patches?.at(tile);
+      this.touching.set(key, patches?.hash ? patches : undefined);
+    }
+    return this.touching.get(key);
+  }
+
+  /** What became of the patches so far: undefined without any. */
+  private patchOverview() {
+    if (!this.patches?.files.length) return undefined;
+    const reports: TileReport[] = [],
+      built = new Set<string>();
+    for (const slot of this.plan.slots.values()) {
+      const { tile, level, made, rules, madeWith } = slot;
+      if (!made || rules !== madeWith || (level !== 'L1' && level !== 'L1-plain')) continue;
+      built.add(tileKey(tile));
+      const patches = this.patchesAt(tile);
+      if (!patches) continue;
+      let report = this.patched.get(made);
+      // Made under other patches, which only painted it otherwise.
+      if (report?.hash !== patches.hash)
+        this.patched.set(made, (report = reportOf(this.frameOf(slot), made.picks, patches)));
+      reports.push(report);
+    }
+    return overviewOf(this.patches, reports, (tile) => built.has(tileKey(tile)));
   }
 
   /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */
   private paintSteps({ tile, level }: TileSlot, layer: Layer) {
     const sheets = sheetsAt(this.sheets, level),
-      patches = this.patches?.at(tile).patches ?? [],
+      patches = this.patchesAt(tile)?.patches ?? [],
       key = paintKey(sheets, tile, patches);
     const now = this.layers.paintedBy(layer);
     if (now === undefined || now === key) return undefined;
@@ -708,6 +757,7 @@ export class Tiles {
    * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
   setSheets(sheets: Sheets, patches = this.patches) {
     this.sheets = sheets;
+    if (patches !== this.patches) this.touching = new Map();
     this.patches = patches;
     const change = ++this.changes;
     this.epoch = performance.now();
@@ -986,6 +1036,8 @@ export class Tiles {
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
       factor: this.plan.budget.factor,
+      /** What became of the patches. */
+      patches: this.patchOverview(),
     };
   }
 
