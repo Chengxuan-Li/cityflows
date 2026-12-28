@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import {
-  explain,
+  explain as explainWith,
   explainSection,
   lostReasons,
   type Candidate,
@@ -52,6 +52,17 @@ const osm = { provider: 'osm', dataset: 'OpenStreetMap', record_id: 'w104321754@
 const mapped = (props: Props, ...others: Record<string, unknown>[]) =>
   factsOf({ ...props, sources: JSON.stringify([{ property: '', ...osm }, ...others]) });
 const ref = 'osm:way/104321754';
+const noParts = { total: 0, ownHeight: 0 };
+type Asked = Parameters<typeof explainWith>;
+/** Of a building with no parts, unless they are given. */
+const explain = (
+  facts: Asked[0],
+  ref: string,
+  areaM2: number,
+  scope: Asked[3],
+  patches: Asked[4] = [],
+  parts: Asked[5] = noParts,
+) => explainWith(facts, ref, areaM2, scope, patches, parts);
 
 const header = {
   id: 'freiburg-roofs',
@@ -99,6 +110,7 @@ describe('explain', () => {
       areaM2: 120,
       scope: 'Freiburg',
       source: { dataset: 'OpenStreetMap', record: 'w104321754@7' },
+      parts: noParts,
     });
 
     expect(properties.height).toEqual({
@@ -344,11 +356,13 @@ describe('an explanation and the drawn building', () => {
     [3, 100],
     [4, 40],
   ] as const)
-    it(`agree in every value, at ${storey} m a storey and ${width} units wide`, () =>
-      agree(storey, width));
+    it(`agree in every value, at ${storey} m a storey and ${width} units wide`, () => {
+      agree(storey, width);
+    });
 
-  const seen = new Set<string>();
+  /** Compares them for every mix, and gives the reasons met. */
   function agree(storey: number, width: number) {
+    const seen = new Set<string>();
     const sheets: Sheets = { world: { ...worldSheet, 'storey.height': storey }, region };
     const scope = scopeAt(sheets, ...anchor);
     const areaM2 = width * 60 * tileFrame(here).mPerUnit ** 2;
@@ -417,9 +431,11 @@ describe('an explanation and the drawn building', () => {
           if (lostCode) seen.add(lostCode);
         }
     }
+    return seen;
   }
 
   it('meet every reason of the closed set, and no other', () => {
+    const seen = new Set([...agree(3, 40), ...agree(3, 100)]);
     expect([...seen].sort()).toEqual(Object.keys(lostReasons).sort());
   });
 
@@ -454,17 +470,24 @@ describe('a building mapped in parts', () => {
     crosses: false,
   });
   /** What is drawn of the building and its one part over all of it, and the explanation. */
-  const drawn = (props: Props, part: Props, set: PatchValues = { wallColour: '#ffd200' }) => {
+  const drawn = (
+    props: Props,
+    part: Props,
+    set: PatchValues = { wallColour: '#ffd200' },
+    storey = 3,
+  ) => {
+    const sheets: Sheets = { world: { ...worldSheet, 'storey.height': storey } };
+    const scope = scopeAt(sheets, ...anchor);
     const own = {
       buildings: [raw(props)],
       parts: [{ ...raw({ ...part, building_id: 'g' }), id: 'p' }],
     };
     const patches = placed(fileOf(set));
-    const built = assembleBuildings(tileFrame(here), own, [], { world: worldSheet }, patches);
+    const built = assembleBuildings(tileFrame(here), own, [], sheets, patches);
     const { facts } = built.picks[0]!;
     return {
       pieces: buildingPieces(built.features[0]! as Parameters<typeof buildingPieces>[0]),
-      explanation: explain(facts, ref, 868, world, patches, built.patches.applied[0]!.parts),
+      explanation: explain(facts, ref, 868, scope, patches, built.patches.applied[0]!.parts),
     };
   };
 
@@ -479,11 +502,47 @@ describe('a building mapped in parts', () => {
     });
   });
 
-  it('says nothing of parts where there are none', () => {
+  it('says so where there are none, and marks no property', () => {
     const explanation = explain({ heightM: 9 }, ref, 100, world);
-    expect(explanation).not.toHaveProperty('parts');
+    expect(explanation.parts).toEqual({ total: 0, ownHeight: 0 });
     for (const property of Object.values(explanation.properties))
       expect(property).not.toHaveProperty('onParts');
+  });
+
+  it('says so where the parts are not known, everywhere', () => {
+    const explanation = explainWith({ heightM: 20 }, ref, 100, world, [], undefined);
+    expect(explanation.parts).toBe('not-known');
+    for (const property of Object.values(explanation.properties))
+      expect(property.onParts).toBe('not-known');
+    expect(JSON.parse(JSON.stringify(explanation))).toEqual(explanation);
+    // @ts-expect-error Leaving the parts out does not compile.
+    expect(explainWith({ heightM: 20 }, ref, 100, world, []).parts).toBe('not-known');
+  });
+
+  for (const storey of [3, 4])
+    it(`says what a part gets of floors, at ${storey} m a storey`, () => {
+      const { pieces, explanation } = drawn({ num_floors: 5 }, {}, undefined, storey);
+      const { height, levels } = explanation.properties;
+      expect(height).toMatchObject({ value: 5 * storey, onParts: 'unless-own' });
+      expect(height.partsGet!.value).toBe(5 * storey + 4);
+      expect(pieces[0]!.heightM).toBe(height.partsGet!.value);
+      // The floors reach the part as that height, and not as floors.
+      expect(levels.onParts).toBe('unless-own');
+      expect(levels.partsGet!.value).toBeNull();
+      expect(pieces[0]!.levels).toBeUndefined();
+      expect(drawn({ num_floors: 6 }, {}, undefined, storey).pieces[0]!.heightM).toBe(
+        6 * storey + 4,
+      );
+      // A part with floors of its own takes neither.
+      const own = drawn({ num_floors: 5 }, { num_floors: 2 }, undefined, storey).explanation;
+      for (const { onParts, partsGet } of [own.properties.height, own.properties.levels])
+        expect([onParts, partsGet]).toEqual(['not-used', undefined]);
+    });
+
+  it('has nothing to add where the height is known', () => {
+    const { pieces, explanation } = drawn({ height: 20 }, {});
+    expect(pieces[0]!.heightM).toBe(20);
+    expect(explanation.properties.height).not.toHaveProperty('partsGet');
   });
 
   it('goes by the count for the height', () => {
@@ -567,6 +626,17 @@ describe('the section', () => {
     expect(html).toContain('a patch wins over the map');
     expect(html).toMatch(/3 parts \(1 with a mapped height or floors\)/);
     expect(html).toContain('not on its parts');
+  });
+
+  it('says in words that the parts are not known, and what a part gets of floors', () => {
+    const unknown = explainWith({ heightM: 9 }, ref, 100, world, [], undefined);
+    expect(explainSection(() => ({ explanation: unknown })).html(report)).toMatch(
+      /not known whether it is mapped in parts/,
+    );
+    const floors = explain({ levels: 5 }, ref, 100, world, [], { total: 2, ownHeight: 1 });
+    expect(explainSection(() => ({ explanation: floors })).html(report)).toMatch(/get 19 m/);
+    const whole = explain({ heightM: 9 }, ref, 100, world);
+    expect(explainSection(() => ({ explanation: whole })).html(report)).not.toMatch(/parts/);
   });
 
   it('says where a tile kept no sources', () => {

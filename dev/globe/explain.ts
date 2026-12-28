@@ -103,12 +103,14 @@ export interface ExplainedProperty {
   from: Candidate['kind'];
   /** What the generator gets where that is not `value`, and why. */
   given?: { value: number; note: string };
-  /** Only of a building mapped in parts, and then always: what its parts do with the value.
+  /** What the parts of the building do with the value; absent only of a building with no parts.
    * `not-used`: none is drawn with it, each has its own or, for a roof, a flat one. `unless-own`:
-   * a part that has its own is drawn with that, and the others with this one (a height that comes
-   * from floors with 4 m more, for the roof). In both cases the value may still show where no part
-   * covers the building. */
-  onParts?: 'not-used' | 'unless-own';
+   * a part that has its own is drawn with that, and the others with this one, or with what
+   * `partsGet` says. In both cases the value may still show where no part covers the building.
+   * `not-known`: `explain` was not told of the parts, so the value may not be on screen. */
+  onParts?: 'not-used' | 'unless-own' | 'not-known';
+  /** What a part with none of its own gets where that is not `value`, and why; null for nothing. */
+  partsGet?: { value: number | null; note: string };
   candidates: Candidate[];
 }
 
@@ -128,9 +130,10 @@ export interface Explanation {
   scope: string;
   /** Where the outline comes from. */
   source?: Omit<MapSource, 'property'>;
-  /** Of a building mapped in parts: how many, and how many with a height or floors of their own.
-   * The parts are drawn in place of the building, and are not explained here. */
-  parts?: Parts;
+  /** How many parts the building is mapped in, and how many have a height or floors of their own;
+   * 0 and 0 where it has none. The parts are drawn in place of the building, and are not explained
+   * here. `not-known` where `explain` was not told. */
+  parts: Parts | 'not-known';
   properties: Record<keyof PatchValues, ExplainedProperty> &
     Partial<Record<MapOnly, ExplainedProperty>>;
 }
@@ -223,8 +226,8 @@ const mapOnly = [
   'minHeight',
 ] as const satisfies readonly MapOnly[];
 
-/** What `assemble.ts` and the builder give a part from its building where it has none itself. */
-const inherited: readonly string[] = ['height', 'wallColour', 'wallMaterial'];
+/** What a part takes from its building where it has none itself, beside the height. */
+const inherited: readonly string[] = ['wallColour', 'wallMaterial'];
 
 const show = (value: Value, unit: Row['unit']) =>
   unit && typeof value === 'number'
@@ -371,8 +374,9 @@ function property(
  * own facts, the ref, the footprint and the scope at the middle of the building's box. `patches`
  * may be a tile's whole list (`PatchSet.at`).
  *
- * `parts` counts the parts of a building mapped in parts, as `AppliedPatch.parts` does; without it
- * the explanation takes the building for one with none.
+ * `parts` counts the building's parts, 0 and 0 for one with none. It must be said: `undefined` is for
+ * a caller that does not know, and the explanation then says so. `AppliedPatch.parts` is undefined
+ * for a building with none, so it does not serve here as it is.
  *
  * It explains the values the generator is given. What it makes of them is not told here: a colour
  * is muted; a pitched roof that does not fit its outline is built flat; and the near detail takes a
@@ -383,8 +387,8 @@ export function explain(
   ref: string,
   areaM2: number,
   scope: Scope,
-  patches: readonly PlacedPatch[] = [],
-  parts?: Parts,
+  patches: readonly PlacedPatch[],
+  parts: Parts | undefined,
 ): Explanation {
   const object = ref.replace(/#\d+$/, '');
   const first: Asked = { facts, scope, patches: patches.filter((patch) => patch.ref === object) };
@@ -442,12 +446,29 @@ export function explain(
       value: Math.round(drawn.levels * 100) / 100,
       note: `the builder counts storeys of ${storeyM} m, and the sheet has ${scope.sheet['storey.height']} m a storey`,
     };
-  if (parts)
-    for (const [key, found] of Object.entries(properties))
-      found.onParts =
-        !inherited.includes(key) || (key === 'height' && parts.ownHeight === parts.total)
-          ? 'not-used'
-          : 'unless-own';
+  if (!parts) for (const found of Object.values(properties)) found.onParts = 'not-known';
+  else if (parts.total > 0) {
+    const someInherit = parts.ownHeight < parts.total;
+    // Without a height, floors make that of the parts too (assemble.ts, `wholeM`).
+    const fromFloors = drawn.heightM === undefined;
+    for (const [key, found] of Object.entries(properties)) {
+      const reaches =
+        key === 'height'
+          ? someInherit
+          : key === 'levels'
+            ? someInherit && fromFloors
+            : inherited.includes(key);
+      found.onParts = reaches ? 'unless-own' : 'not-used';
+    }
+    if (someInherit && fromFloors) {
+      const { height, levels } = properties;
+      height!.partsGet = {
+        value: Math.round(((drawn.levels ?? 1) * storeyM + 4) * 100) / 100,
+        note: 'the height of the floors, and 4 m for the roof',
+      };
+      levels!.partsGet = { value: null, note: 'only the height that the floors make' };
+    }
+  }
 
   const whole = facts.sources?.find(({ property }) => !property);
   return {
@@ -457,7 +478,7 @@ export function explain(
     areaM2: Math.round(areaM2 * 10) / 10,
     scope: scope.region ?? 'world',
     ...(whole && { source: whole }),
-    ...(parts && { parts }),
+    parts: parts ?? 'not-known',
     properties: properties as Explanation['properties'],
   };
 }
@@ -520,16 +541,36 @@ function patchHtml({ id, credit, licence, date, source, evidence, confidence }: 
 /** The page's own classes (globe.css); a patch has none yet. */
 const classes = { map: 'mapped', patch: 'patch', rule: 'rule', default: 'muted' };
 
-const partsText = { 'not-used': 'not on its parts', 'unless-own': 'a part may have its own' };
+/** Said of each value; that the parts are not known is said once, below them. */
+const partsText = {
+  'not-used': ' (not on its parts)',
+  'unless-own': ' (a part may have its own)',
+  'not-known': '',
+};
+
+function partsHtml(parts: Explanation['parts']) {
+  if (parts === 'not-known')
+    return '<p class="muted">It is not known whether it is mapped in parts. If it is, they are drawn in place of the building, and these values may not be on screen.</p>';
+  const { total, ownHeight } = parts;
+  if (!total) return '';
+  return `<p class="muted">Mapped in ${total} part${total > 1 ? 's' : ''} (${ownHeight} with a mapped height or floors). The parts are drawn in place of the building, each with a roof of its own; the values here are the building's, and each says what the parts do with it.</p>`;
+}
 
 function propertyHtml(label: string, property: ExplainedProperty) {
-  const { text, from, given, onParts, candidates } = property;
+  const { text, unit, from, given, onParts, partsGet, candidates } = property;
   const muted = (words: string) => `<span class="muted">${esc(words)}</span>`;
   const winner = candidates.find(({ won }) => won)!;
   const lines = [
-    `<b>${esc(text)}</b>${onParts ? ` ${muted(`(${partsText[onParts]})`)}` : ''}`,
+    `<b>${esc(text)}</b>${onParts ? muted(partsText[onParts]) : ''}`,
     `<span class="${classes[from]}">${esc(originText(winner))}</span>`,
     ...(given ? [muted(`The generator gets ${given.value}: ${given.note}.`)] : []),
+    ...(partsGet
+      ? [
+          muted(
+            `Parts with none of their own get ${partsGet.value === null ? '' : `${show(partsGet.value, unit)}: `}${partsGet.note}.`,
+          ),
+        ]
+      : []),
     ...candidates
       .filter(({ won, value }) => !won && value !== null)
       .map((other) =>
@@ -580,7 +621,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
     </table>
     ${[...patches].join('')}
     ${open.length ? `<p class="muted">Stated nowhere, so chosen by the generator: ${open.map(({ label }) => label.toLowerCase()).join(', ')}.</p>` : ''}
-    ${parts ? `<p class="muted">Mapped in ${parts.total} part${parts.total > 1 ? 's' : ''} (${parts.ownHeight} with a mapped height or floors). The parts are drawn in place of the building, each with a roof of its own; the values here are the building's, and each says what the parts do with it.</p>` : ''}</div>`;
+    ${partsHtml(parts)}</div>`;
   },
   on() {},
 });
