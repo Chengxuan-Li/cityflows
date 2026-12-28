@@ -355,7 +355,7 @@ export async function build(job: BuildJob) {
       const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
       const stored: Stored = { buildings, ground, picks, trees, texture, stats };
       const storedBytes = bytes + texture.size + trees.byteLength + 60000;
-      await cachePut(key, stored, storedBytes, signal);
+      await cachePut(key, stored, storedBytes, undefined, signal);
     };
     await inTime(store, STORE_MS, undefined);
   }

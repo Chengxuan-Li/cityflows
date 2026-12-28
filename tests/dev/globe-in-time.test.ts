@@ -59,7 +59,7 @@ describe('a store that another worker holds', () => {
     const asks = [
       inTime<unknown>((signal) => cacheGet('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cacheHas('a', signal), 100, 'none'),
-      inTime<unknown>((signal) => cachePut('a', {}, 1, signal), 100, 'none'),
+      inTime<unknown>((signal) => cachePut('a', {}, 1, undefined, signal), 100, 'none'),
     ];
     await vi.advanceTimersByTimeAsync(50);
     expect(begun.map(({ aborted }) => aborted)).toEqual([false, false, false]);
@@ -71,7 +71,7 @@ describe('a store that another worker holds', () => {
   it('is not written to after that', async () => {
     const begun = locked();
     const { cachePut } = await import('../../dev/globe/cache');
-    await cachePut('a', {}, 1, AbortSignal.abort());
+    await cachePut('a', {}, 1, undefined, AbortSignal.abort());
     expect(begun).toEqual([]);
   });
 });

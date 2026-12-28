@@ -358,6 +358,7 @@ export function terrainAreas(rings: Vec2[][], terrain: Terrain) {
           ring = clipRing(ring, (p) => right - p.x);
           ring = clipRing(ring, (p) => p.y - y);
           ring = clipRing(ring, (p) => bottom - p.y);
+          ring = withoutTurns(ring);
           return ring.length >= 3 ? [ring] : [];
         });
         if (!nearby.length) continue;
@@ -455,7 +456,8 @@ function gridPieces(
     }
 }
 
-/** Sutherland-Hodgman: the part of a convex ring where the distance is not negative. */
+/** Sutherland-Hodgman: the part of a ring where the distance is not negative. A concave ring's
+ * parts stay joined by slivers along the line of the cut (see `withoutTurns`). */
 function clipRing(ring: readonly Vec2[], distance: (p: Vec2) => number) {
   const result: Vec2[] = [];
   for (let i = 0; i < ring.length; i++) {
@@ -470,6 +472,39 @@ function clipRing(ring: readonly Vec2[], distance: (p: Vec2) => number) {
     }
   }
   return result;
+}
+
+/** A ring whose stretches of constant y never turn back on themselves: one that does keeps only its
+ * two ends, which bound the same area; any other ring is returned as it is. For every outline cut
+ * to a box before a boolean operation: the cut leaves such a stretch along the box's edge where the
+ * outline crosses it more than once, and clipper2-ts 2.0.1-18 can go round it for ever, as its
+ * `doHorizontalClosed` keeps the direction of the stretch's first edge. Compared at the 5 decimals
+ * those operations round to. */
+export function withoutTurns(ring: Vec2[]) {
+  const n = ring.length;
+  const units = (v: number) => Math.round(v * 1e5);
+  const level = (i: number) => units(ring[i % n]!.y);
+  let start = 0;
+  while (start < n && level(start) === level(start + n - 1)) start++;
+  if (start === n) return ring;
+  const result: Vec2[] = [];
+  let turned = false;
+  for (let i = start, end: number; i < start + n; i = end + 1) {
+    end = i;
+    let right = false,
+      left = false;
+    while (end + 1 < start + n && level(end + 1) === level(i)) {
+      const step = units(ring[(end + 1) % n]!.x) - units(ring[end % n]!.x);
+      if (step > 0) right = true;
+      if (step < 0) left = true;
+      end++;
+    }
+    if (right && left) {
+      turned = true;
+      result.push(ring[i % n]!, ring[end % n]!);
+    } else for (let j = i; j <= end; j++) result.push(ring[j % n]!);
+  }
+  return turned ? result : ring;
 }
 
 /** A ground triangle within about 3 degrees of the vertical (an excavation bank): its plane is
@@ -514,6 +549,7 @@ export function cropRings(
     cut = clipRing(cut, (p) => x1 - p.x);
     cut = clipRing(cut, (p) => p.y - y0);
     cut = clipRing(cut, (p) => y1 - p.y);
+    cut = withoutTurns(cut);
     return cut.length >= 3 ? [cut] : [];
   });
 }
