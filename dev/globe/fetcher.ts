@@ -103,7 +103,9 @@ export class Fetcher {
       },
       (error: Error) => {
         if (this.tiles.get(key) === held) this.tiles.delete(key);
-        if (!abort.signal.aborted) {
+        // By the error, not the signal: the opening of an archive has no signal, and can fail
+        // after the tile's caller gave up.
+        if (error.name !== 'AbortError') {
           // The library keeps a header or a directory that failed to load, and gives the same
           // failure for ever: the archive is opened again.
           if (this.archives.get(theme) === archive) this.archives.delete(theme);

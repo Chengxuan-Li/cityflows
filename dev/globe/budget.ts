@@ -32,6 +32,9 @@ const FACTOR_MOST = 8;
 const SLACK = 0.6;
 const FACTOR_FALL = 0.9;
 
+/** Tiles whose sizes are remembered after they are let go. */
+const REMEMBERED = 1000;
+
 export interface BudgetTile {
   /** Names what is held; the same tile at two levels has two keys. */
   key: string;
@@ -46,6 +49,9 @@ interface Held {
 /** What is held, by key, the least recently wanted first. */
 export class Budget {
   private readonly held = new Map<string, Held>();
+  /** What each tile came to, kept when it is let go: a tile dropped for its size must not be taken
+   * for a lighter one, wanted again and built again. */
+  private readonly sizes = new Map<string, number>();
   private wanted: readonly BudgetTile[] = [];
   /** The keys that must stay: those wanted, and those drawn until the wanted ones are ready. */
   private kept = new Set<string>();
@@ -81,6 +87,9 @@ export class Budget {
   hold(key: string, level: Level, bytes: number): string[] {
     this.held.delete(key);
     this.held.set(key, { level, bytes });
+    this.sizes.delete(key);
+    this.sizes.set(key, bytes);
+    if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
     return this.evict();
   }
 
@@ -92,19 +101,29 @@ export class Budget {
   /** Nothing is held or wanted any more: a new place. */
   clear() {
     this.held.clear();
+    this.sizes.clear();
     this.wanted = [];
     this.kept.clear();
     this.load = 1;
   }
 
-  /** How many near-detail tiles fit their budget, at least one. The factor does not follow their
-   * bytes: their number is a setting, so a larger factor would coarsen the rest of the view and
-   * hardly lower them. The caller asks for no more than this many. */
-  nearLimit() {
-    return Math.max(1, Math.floor(this.limits.N / this.expected('N')));
+  /** How many of the tiles that would get the near detail fit its budget, counted from the first
+   * (`nearest`: their keys, the nearest first); at least one. The caller wants no more than these.
+   * The factor does not follow their bytes: their number is a setting, so a larger factor would
+   * coarsen the rest of the view and hardly lower them. */
+  nearLimit(nearest: readonly string[]) {
+    const expected = this.expected('N');
+    let bytes = 0,
+      n = 0;
+    for (const key of nearest) {
+      bytes += this.sizes.get(key) ?? expected;
+      if (bytes > this.limits.N) break;
+      n++;
+    }
+    return Math.max(1, n);
   }
 
-  /** Bytes by group: held, held by wanted tiles, and wanted (held or expected). */
+  /** Bytes by group: held, held by wanted tiles, and wanted (as last seen, or expected). */
   report() {
     const group = () => ({ held: 0, wantedHeld: 0, wanted: 0 });
     const sums = { N: group(), L1: group(), coarse: group() };
@@ -114,8 +133,8 @@ export class Budget {
       const sum = sums[groupOf(level)];
       const held = this.held.get(key)?.bytes;
       if (held !== undefined) sum.wantedHeld += held;
-      else if (!expected.has(level)) expected.set(level, this.expected(level));
-      sum.wanted += held ?? expected.get(level)!;
+      if (!expected.has(level)) expected.set(level, this.expected(level));
+      sum.wanted += this.sizes.get(key) ?? expected.get(level)!;
     }
     return sums;
   }

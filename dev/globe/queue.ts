@@ -261,7 +261,7 @@ export class RequestQueue<T extends TileRequest, W> {
   private readonly busy = new Map<W, { id: number; entry?: Entry<T> }>();
   /** Sources that failed: how often, and when to ask again (never, for a final failure). Kept when
    * the tile is dropped, so that a camera that moves does not ask a failing host again at once. */
-  private readonly failed = new Map<string, { n: number; at: number }>();
+  private readonly failed = new Map<string, { n: number; at: number; error: Error }>();
   private loading = 0;
   private loadingBytes = 0;
   private timer?: ReturnType<typeof setTimeout>;
@@ -318,14 +318,19 @@ export class RequestQueue<T extends TileRequest, W> {
     return entry.item;
   }
 
-  /** A source for the job a worker is on: at once if the tile was fetched with it, else fetched with
+  /** A source for job `id` of a worker: at once if the tile was fetched with it, else fetched with
    * the place of its tile. The buffer is shared, so it must be copied before it is transferred.
-   * Fails with `Unwanted` when the job is cancelled, before or while it waits. */
-  need(worker: W, source: Source): Promise<ArrayBuffer | undefined> {
+   * Fails with `Unwanted` if the job is not wanted, or no longer; and with the fetch's own error
+   * after one failure, or at once while that source waits out a pause: the job goes on without it
+   * or fails, but does not hold its worker until the host answers. */
+  need(worker: W, id: number, source: Source): Promise<ArrayBuffer | undefined> {
     const running = this.busy.get(worker);
     const entry = running?.entry;
-    if (!running || !entry) return Promise.reject(new Unwanted());
+    if (running?.id !== id || !entry) return Promise.reject(new Unwanted());
     const key = sourceKey(source);
+    const failure = this.failed.get(key);
+    if (failure && failure.at !== Infinity && failure.at > performance.now())
+      return Promise.reject(failure.error);
     if (![...entry.item.sources, ...entry.asked].some((had) => sourceKey(had) === key)) {
       entry.asked.push(source);
       this.relist();
@@ -333,7 +338,7 @@ export class RequestQueue<T extends TileRequest, W> {
     const load = this.loads.get(key)!;
     if (load.state === 'ready') return Promise.resolve(load.data);
     return new Promise((resolve, reject) => {
-      load.jobs.push({ id: running.id, resolve, reject });
+      load.jobs.push({ id, resolve, reject });
       this.pump();
     });
   }
@@ -437,10 +442,17 @@ export class RequestQueue<T extends TileRequest, W> {
         this.landed(load);
         const n = (this.failed.get(key)?.n ?? 0) + 1;
         const final = (error as { permanent?: boolean } | undefined)?.permanent === true;
-        this.failed.set(key, { n, at: final ? Infinity : performance.now() + retryAfter(n) });
+        const at = final ? Infinity : performance.now() + retryAfter(n);
+        const reason = error instanceof Error ? error : new Error(String(error));
+        this.failed.set(key, { n, at, error: reason });
         this.options.onError?.(load.source, error);
         if (final) return this.ready(load, undefined);
         load.state = 'waiting';
+        // The jobs that asked for it go on; it is tried again only for tiles that are made of it.
+        for (const job of load.jobs.splice(0)) job.reject(reason);
+        for (const entry of this.entries.values())
+          entry.asked = entry.asked.filter((source) => sourceKey(source) !== key);
+        this.relist();
         this.pump();
       },
     );
@@ -486,8 +498,9 @@ export class RequestQueue<T extends TileRequest, W> {
       );
       if (missing.length) {
         const now = performance.now();
-        if (missing.every((source) => (this.failed.get(sourceKey(source))?.at ?? 0) <= now))
-          coming = true;
+        coming ||=
+          item.level !== 'N' &&
+          missing.every((source) => (this.failed.get(sourceKey(source))?.at ?? 0) <= now);
         continue;
       }
       if (this.options.mayStart && !this.options.mayStart(item)) continue;

@@ -27,11 +27,20 @@ export class JobCancelled extends Error {
   }
 }
 
+/** The jobs this worker is on, and those of them that are cancelled. */
+const running = new Set<number>();
 const cancelled = new Set<number>();
-/** A `cancel` message came in. */
-export const cancelJob = (id: number) => void cancelled.add(id);
+/** A job starts. */
+export const jobStarted = (id: number) => void running.add(id);
 /** A job ended, however it did. */
-export const jobEnded = (id: number) => void cancelled.delete(id);
+export function jobEnded(id: number) {
+  running.delete(id);
+  cancelled.delete(id);
+}
+/** A `cancel` message came in. One that crossed the job's last result is ignored. */
+export function cancelJob(id: number) {
+  if (running.has(id)) cancelled.add(id);
+}
 /** Whether a job is cancelled, as far as the messages read so far tell. */
 export const isCancelled = (id: number) => cancelled.has(id);
 

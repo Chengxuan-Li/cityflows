@@ -155,12 +155,49 @@ describe('the factor', () => {
 
   it('is not moved by near detail, whose count is limited instead', () => {
     expect(after('N', 4, 250 * MB)).toBe(1);
+  });
+
+  it('says how many of the nearest tiles fit the near budget, at least one', () => {
     const budget = new Budget();
+    const near = tiles('N', ...count(4)).map((t) => t.key);
+    // Nothing is known of them: two of a town's size.
+    expect(budget.nearLimit(near)).toBe(2);
     budget.want(tiles('N', ...count(4)));
-    for (const t of tiles('N', ...count(4))) budget.hold(t.key, 'N', 40 * MB);
-    expect(budget.nearLimit()).toBeGreaterThanOrEqual(4);
-    for (const t of tiles('N', ...count(4))) budget.hold(t.key, 'N', 900 * MB);
-    expect(budget.nearLimit()).toBe(1);
+    for (const key of near) budget.hold(key, 'N', 40 * MB);
+    expect(budget.nearLimit(near)).toBe(4);
+    budget.hold(near[1]!, 'N', 280 * MB);
+    expect(budget.nearLimit(near)).toBe(1);
+    budget.hold(near[0]!, 'N', 900 * MB);
+    expect(budget.nearLimit(near)).toBe(1);
+  });
+
+  it('builds each near tile once while the camera stands, whatever they come to', () => {
+    const random = seeded(11);
+    const cases = [[120, 200], ...count(200).map(() => count(6).map(() => 5 + random() * 300))];
+    for (const sizes of cases) {
+      const budget = new Budget();
+      const nearest = tiles('N', ...count(sizes.length));
+      const held = new Set<string>();
+      const builds = new Map<string, number>();
+      const limits: number[] = [];
+      for (let selection = 0; selection < 30; selection++) {
+        const limit = budget.nearLimit(nearest.map((t) => t.key));
+        limits.push(limit);
+        const wanted = nearest.slice(0, limit);
+        for (const key of budget.want(wanted)) held.delete(key);
+        for (const { key, level } of wanted) {
+          if (held.has(key)) continue;
+          held.add(key);
+          builds.set(key, (builds.get(key) ?? 0) + 1);
+          for (const gone of budget.hold(key, level, sizes[Number(key.slice(2))]! * MB))
+            held.delete(gone);
+        }
+      }
+      expect(new Set(limits.slice(-10)).size).toBe(1);
+      expect(Math.max(...builds.values())).toBe(1);
+      const { N } = budget.report();
+      if (limits.at(-1)! > 1) expect(N.wanted).toBeLessThanOrEqual(BUDGET_BYTES.N);
+    }
   });
 
   it('starts again with a new place', () => {

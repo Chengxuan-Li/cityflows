@@ -8,6 +8,7 @@ import {
   checkpoint,
   isCancelled,
   jobEnded,
+  jobStarted,
 } from '../../dev/globe/cancel';
 import { Fetcher } from '../../dev/globe/fetcher';
 import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
@@ -362,6 +363,13 @@ describe('RequestQueue', () => {
     expect(started.map((s) => s.key)).toEqual([near.key]);
   });
 
+  it('gives a free worker to near detail that is ready while another waits for its data', () => {
+    const { queue, started } = rig({ workers: ['a'] });
+    const ready = ask('N', at(1), { sources: [] });
+    queue.want([ask('N'), ready], view);
+    expect(started.map((s) => s.key)).toEqual([ready.key]);
+  });
+
   it('waits for what the caller says a job needs first', () => {
     let drawn = false;
     const started: string[] = [];
@@ -411,32 +419,80 @@ describe('RequestQueue', () => {
     queue.want([own], view);
     await sent[0]!.arrive();
     // What the tile was fetched with is at hand.
-    await expect(queue.need('a', own.sources[0]!)).resolves.toBeInstanceOf(ArrayBuffer);
+    const { id } = started[0]!;
+    await expect(queue.need('a', id, own.sources[0]!)).resolves.toBeInstanceOf(ArrayBuffer);
     const neighbour: Source = { theme: 'buildings', tile: at(-1) };
-    const answer = queue.need('a', neighbour);
+    const answer = queue.need('a', id, neighbour);
     expect(names()[1]).toBe(`buildings/${tileKey(at(-1))}`);
     await sent[1]!.arrive();
     await expect(answer).resolves.toBeInstanceOf(ArrayBuffer);
-    expect(queue.finish('a', started[0]!.id)).toBe(own);
+    expect(queue.finish('a', id)).toBe(own);
   });
 
   it('refuses what a cancelled job asks for, and aborts what it waited for', async () => {
-    const { queue, sent } = rig({ workers: ['a'] });
+    const { queue, sent, started } = rig({ workers: ['a'] });
     queue.want([ask('L1', centre, { sources: [] })], view);
     const neighbour: Source = { theme: 'buildings', tile: at(-1) };
-    const answer = queue.need('a', neighbour);
+    const { id } = started[0]!;
+    const answer = queue.need('a', id, neighbour);
     const refused = expect(answer).rejects.toBeInstanceOf(Unwanted);
     queue.want([], view);
     await refused;
     expect(sent[0]!.signal.aborted).toBe(true);
-    await expect(queue.need('a', neighbour)).rejects.toBeInstanceOf(Unwanted);
+    await expect(queue.need('a', id, neighbour)).rejects.toBeInstanceOf(Unwanted);
+    // Nor is a late request of it charged to the job the worker is on by then.
+    queue.finish('a', id);
+    queue.want([ask('L1', at(3), { sources: [] })], view);
+    expect(started).toHaveLength(2);
+    await expect(queue.need('a', id, neighbour)).rejects.toBeInstanceOf(Unwanted);
+    expect(sent).toHaveLength(1);
+  });
+
+  it('answers a job when what it asked for fails, so that no worker is held', async () => {
+    const { queue, sent, names, started } = rig({ workers: ['a', 'b'] });
+    const row = [0, 1, 2].map((k) => ask('L1', at(k), { sources: [] }));
+    const neighbour: Source = { theme: 'buildings', tile: at(-1) };
+    queue.want(row, view);
+    const [a, b] = started.map((s) => s.id);
+    const refused = [queue.need('a', a!, neighbour), queue.need('b', b!, neighbour)].map((need) =>
+      expect(need).rejects.toThrow('500'),
+    );
+    expect(sent).toHaveLength(1);
+    await sent[0]!.fail(new Error('500'));
+    await Promise.all(refused);
+    // Asked again while the host rests: answered at once, without a request.
+    await expect(queue.need('a', a!, neighbour)).rejects.toThrow('500');
+    expect(queue.finish('a', a!)).toBe(row[0]);
+    queue.pump();
+    expect(started[2]!.key).toBe(row[2]!.key);
+    // No tile is made of it, so it is not asked for again by itself.
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(sent).toHaveLength(1);
+    // A tile that is made of it does ask again.
+    queue.want([ask('L1', at(-1))], view);
+    expect(names()).toEqual([1, 2].map(() => `buildings/${tileKey(at(-1))}`));
+  });
+
+  it('goes on asking for a failed source that a tile is made of, after answering the job', async () => {
+    const { queue, sent, started } = rig({ workers: ['a', 'b'] });
+    const shared: Source = { theme: 'buildings', tile: at(1) };
+    queue.want([ask('L1', centre, { sources: [] }), ask('L1', at(1))], view);
+    const refused = expect(queue.need('a', started[0]!.id, shared)).rejects.toThrow('reset');
+    await sent[0]!.fail();
+    await refused;
+    await vi.advanceTimersByTimeAsync(4100);
+    expect(sent).toHaveLength(2);
+    await sent[1]!.arrive();
+    expect(started).toHaveLength(2);
   });
 
   it('refuses a cancelled job even where another tile wants the same source', async () => {
-    const { queue, sent } = rig({ workers: ['a'] });
+    const { queue, sent, started } = rig({ workers: ['a'] });
     const shared: Source = { theme: 'buildings', tile: at(1) };
     queue.want([ask('L1', centre, { sources: [] })], view);
-    const refused = expect(queue.need('a', shared)).rejects.toBeInstanceOf(Unwanted);
+    const refused = expect(queue.need('a', started[0]!.id, shared)).rejects.toBeInstanceOf(
+      Unwanted,
+    );
     queue.want([ask('L1', at(1))], view);
     await refused;
     expect(sent).toHaveLength(1);
@@ -465,6 +521,7 @@ describe('Estimates', () => {
 describe('the cancel signal in a worker', () => {
   it('lets waiting messages in, then ends a cancelled job', async () => {
     vi.useRealTimers();
+    jobStarted(7);
     await expect(checkpoint(7)).resolves.toBeUndefined();
     // The message lands while the job is between two stages.
     const next = checkpoint(7);
@@ -473,6 +530,9 @@ describe('the cancel signal in a worker', () => {
     expect(isCancelled(7)).toBe(true);
     expect(isCancelled(8)).toBe(false);
     jobEnded(7);
+    expect(isCancelled(7)).toBe(false);
+    // A message that crossed the job's last result leaves nothing behind.
+    cancelJob(7);
     expect(isCancelled(7)).toBe(false);
   });
 });
@@ -599,6 +659,22 @@ describe('Fetcher', () => {
     const fetcher = new Fetcher('test');
     faults = ['fail'];
     await expect(fetcher.get('base', tile)).rejects.toThrow('Failed to fetch');
+    expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
+  });
+
+  it('opens an archive again whose opening failed after the only caller gave up', async () => {
+    const fetcher = new Fetcher('test');
+    let failOpening: (error: Error) => void = () => undefined;
+    const served = globalThis.fetch;
+    vi.stubGlobal('fetch', () => new Promise((_resolve, reject) => (failOpening = reject)));
+    const abort = new AbortController();
+    const got = fetcher.get('base', tile, abort.signal);
+    await settle();
+    abort.abort();
+    await expect(got).rejects.toMatchObject({ name: 'AbortError' });
+    failOpening(new TypeError('Failed to fetch'));
+    await settle();
+    vi.stubGlobal('fetch', served);
     expect((await fetcher.get('base', tile))!.byteLength).toBe(5);
   });
 
