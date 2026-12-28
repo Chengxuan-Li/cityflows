@@ -120,8 +120,11 @@ export function refOfHit(
   let at = hit.instanceId;
   if (table.unit === 'vertex') {
     at = hit.vertex;
-    if (at === undefined && typeof hit.faceIndex === 'number')
-      at = object.geometry?.index?.getX(hit.faceIndex * 3) ?? hit.faceIndex * 3;
+    if (at === undefined && typeof hit.faceIndex === 'number') {
+      const index = object.geometry?.index;
+      // An index that is let go of once the GPU has it tells nothing.
+      at = index ? index.getX(hit.faceIndex * 3) : hit.faceIndex * 3;
+    }
   }
   return at === undefined ? undefined : refAt(table, at);
 }

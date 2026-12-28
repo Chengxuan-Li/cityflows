@@ -166,22 +166,21 @@ describe('the buildings of a tile’s own view', () => {
   const terrain = createTerrain(terrainGrid(frame, slope), []);
   for (const detail of ['near', 'far'] as const)
     it(`name the building of every vertex (${detail})`, () => {
-      const { geometry, packed } = buildingMesh(frame, assembled, terrain, detail, '');
-      const count = geometry.getAttribute('position').count;
+      const { packed } = buildingMesh(frame, assembled, terrain, detail, '');
+      const at = packed.attributes.position!.array as Float32Array;
+      const count = at.length / 3;
       const table = packed.ids!;
-      expect(geometry.index).toBeNull();
       expect(table.unit).toBe('vertex');
       expect(tableProblem(table, count)).toBeUndefined();
       expect([...table.refs].sort()).toEqual([...refs].sort());
       // Every vertex lies on the building its range names.
-      const at = geometry.getAttribute('position');
       for (const { ref, start, count: n } of rangesOf(table)) {
         const { box: b } = assembled.picks.find((pick) => pick.ref === ref)!;
         for (let i = start; i < start + n; i++) {
-          expect(at.getX(i)).toBeGreaterThan(b[0] - 1.5);
-          expect(at.getX(i)).toBeLessThan(b[2] + 1.5);
-          expect(at.getZ(i)).toBeGreaterThan(b[1] - 1.5);
-          expect(at.getZ(i)).toBeLessThan(b[3] + 1.5);
+          expect(at[i * 3]).toBeGreaterThan(b[0] - 1.5);
+          expect(at[i * 3]).toBeLessThan(b[2] + 1.5);
+          expect(at[i * 3 + 2]).toBeGreaterThan(b[1] - 1.5);
+          expect(at[i * 3 + 2]).toBeLessThan(b[3] + 1.5);
         }
       }
     });

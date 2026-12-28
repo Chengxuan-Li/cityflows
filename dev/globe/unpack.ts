@@ -35,7 +35,6 @@ import { skyUniforms } from '../../src/render3d/effects';
 import type { Element } from '../../src/render3d/style-looks';
 import { setIds } from './ids';
 import type { BufferRef, PackedAttribute, PackedLayer, PackedMaterial } from './pack';
-import { paintedWalls, rowTexture } from './palette';
 
 /** Uniforms the app's modules keep one of and update as they draw: a material from the worker
  * takes these in place of the copies it came with. */
@@ -69,9 +68,8 @@ const kinds: Record<string, new () => Material> = {
 };
 
 /** The text of the app's walls, and the key three.js knows them by. The tile's first view draws its
- * walls with that material itself (tile-layer.ts), which reads the rows of palette.ts too: with those
- * and under the same key the near detail's walls take the same program, the slowest of all to
- * compile. */
+ * walls with that material too, changed to read a tile's rows and surfaces (palette.ts
+ * `paintedWalls`): that is another program, and each of the two is among the slowest to compile. */
 let walls: { vertex: string; fragment: string; key: string } | undefined;
 function wallsText() {
   if (walls) return walls;
@@ -86,8 +84,6 @@ function wallsText() {
   };
   return walls;
 }
-/** The near detail's walls have their colours in their vertices: rows that say nothing. */
-const noRows = { value: rowTexture() };
 
 export interface Unpacked {
   /** One group a layer. */
@@ -182,7 +178,6 @@ export function unpack(packed: PackedLayer): Unpacked {
       const isWalls = app.vertex === vertex && app.fragment === fragment;
       const own = isWalls ? app.key : `globe-${key}`;
       material.customProgramCacheKey = () => own;
-      if (isWalls) paintedWalls(material, noRows);
     }
     return material;
   });
