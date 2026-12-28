@@ -350,50 +350,103 @@ describe('a flight over the globe', () => {
     freiburg,
     basel: { lon: 7.5886, lat: 47.5596 },
     frankfurt: { lon: 8.6821, lat: 50.1109 },
+    saintMalo: { lon: -2.0257, lat: 48.6493 },
+    zanzibar: { lon: 39.1921, lat: -6.1622 },
+    nepal: { lon: 85.4279, lat: 27.6722 },
     cusco: { lon: -71.9785, lat: -13.5167 },
   };
-  /** The page's frame (main.ts `view.onFrame`), without the page: which side shows at the end. */
-  const fly = (from: number, to: { lon: number; lat: number }, armed: boolean) => {
-    const crossing = new Crossing();
-    let mode: Mode = 'globe';
-    // A button opened the globe here.
-    crossing.next(mode, from);
-    if (armed) crossing.arm(mode);
-    const pose = { ...freiburg, distance: from, pitch: 60, bearing: 0 };
-    const path = flightPath(pose, { ...to, distance: 900, pitch: 38, bearing: 20 });
-    for (let i = 0; i <= 200; i++) {
-      const next = crossing.next(mode, path.at(i / 200).distance);
-      if (next) crossing.arm((mode = next));
+  /** The page's frames (main.ts `view.onFrame`) from a globe that a button opened, with a 3D view
+   * that is ready at once and goes no farther out than 300 km, and a globe that takes its full 2 s. */
+  const fly = (from: number, to: { lon: number; lat: number }) => {
+    const side = (ready: boolean, most: number) => {
+      const made = {
+        element: { style: { display: '', opacity: '', pointerEvents: '' } },
+        ready,
+        pose: { ...freiburg, distance: from, pitch: 60, bearing: 0 } as GeoPose,
+        at: () => made.pose,
+        goTo: (pose: GeoPose) =>
+          void (made.pose = { ...pose, distance: Math.min(most, pose.distance) }),
+      };
+      return made;
+    };
+    const view = side(true, 300_000),
+      globe = side(false, Infinity);
+    const shown: Mode[] = ['globe'];
+    const handover = new Handover({
+      view,
+      globe,
+      mode: () => shown.at(-1)!,
+      show: (next) => shown.push(next),
+    });
+    handover.update(0);
+    const path = flightPath(globe.at(), { ...to, distance: 900, pitch: 38, bearing: 20 });
+    handover.takeOff(path.highestM);
+    /** How far what shows is from where the path is, as a ratio of distances. */
+    let off = 1;
+    for (let now = 16; now < path.ms + WAIT_MS + FADE_MS + 100; now += 16) {
+      const pose = path.at((now - 16) / path.ms);
+      const shows = shown.at(-1) === 'view' ? view : globe;
+      shows.goTo(pose);
+      off = Math.max(off, pose.distance / shows.at().distance);
+      handover.update(now);
     }
-    return mode;
+    return { shown, off, moving: handover.moving };
   };
 
-  it('ends in the 3D view, however near the ground a button opened the globe', () => {
+  it('changes to the 3D view once, wherever a button opened the globe', () => {
+    for (const [name, to] of Object.entries(places))
+      for (const from of [900, 20_000, 62_000, 100_000, 119_000, 140_000, 200_000, 9e6])
+        expect({ name, from, ...fly(from, to) }).toEqual({
+          name,
+          from,
+          shown: ['globe', 'view'],
+          off: 1,
+          moving: false,
+        });
+  });
+
+  it('knows its highest point', () => {
+    const at = { pitch: 38, bearing: 0 };
     for (const to of Object.values(places))
-      for (const from of [900, 62_000, 100_000, 140_000, 9e6])
-        expect(fly(from, to, true)).toBe('view');
-    // What the flight does for it.
-    expect(fly(62_000, places.frankfurt, false)).toBe('globe');
+      for (const [from, end] of [
+        [900, 900],
+        [62_000, 900],
+        [900, 80_000],
+        [9e6, 900],
+      ] as const) {
+        const path = flightPath(
+          { ...freiburg, ...at, distance: from },
+          { ...to, ...at, distance: end },
+        );
+        const most = Math.max(
+          ...Array.from({ length: 2001 }, (_, i) => path.at(i / 2000).distance),
+        );
+        expect(path.highestM / most).toBeCloseTo(1, 4);
+      }
   });
 
   it('is armed by the hand-over, which says while it moves', () => {
     const at = { ...freiburg, distance: 62_000, pitch: 38, bearing: 20 };
-    const side = (ready: boolean) => ({
+    const side = {
       element: { style: { display: '', opacity: '', pointerEvents: '' } },
-      ready,
+      ready: true,
       at: () => at,
       goTo: () => {},
-    });
+    };
     let mode: Mode = 'globe';
     const handover = new Handover({
-      view: side(true),
-      globe: side(true),
+      view: side,
+      globe: side,
       mode: () => mode,
       show: (next) => (mode = next),
     });
     handover.update(0);
     expect(handover.moving).toBe(false);
-    handover.arm();
+    // One that will rise past the globe's height is armed there, on its way.
+    handover.takeOff(GLOBE_ABOVE_M + 1);
+    handover.update(8);
+    expect(handover.moving).toBe(false);
+    handover.takeOff(GLOBE_ABOVE_M);
     handover.update(16);
     expect(handover.moving).toBe(true);
     handover.update(16 + FADE_MS);

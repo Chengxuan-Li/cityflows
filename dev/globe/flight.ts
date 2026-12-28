@@ -21,6 +21,8 @@ export function flightPath(from: GeoPose, to: GeoPose) {
     b = Math.log(to.distance);
   const rise = Math.max(0, Math.log(Math.max(1, way)) - Math.max(a, b));
   const logAt = (s: number) => a + (b - a) * s + rise * 4 * s * (1 - s);
+  /** Where the path is the highest: its distance's logarithm is a parabola. */
+  const top = rise ? Math.min(1, Math.max(0, 0.5 + (b - a) / (8 * rise))) : Number(b > a);
   /** The share of the way that is behind at each step. */
   const behind = [0];
   for (let i = 0; i < STEPS; i++) behind.push(behind[i]! + Math.exp(logAt((i + 0.5) / STEPS)));
@@ -29,6 +31,8 @@ export function flightPath(from: GeoPose, to: GeoPose) {
     return (behind[i]! + (behind[i + 1]! - behind[i]!) * (s * STEPS - i)) / behind[STEPS]!;
   };
   return {
+    /** The camera's largest distance on the way, metres. */
+    highestM: Math.exp(logAt(top)),
     /** Milliseconds: longer the more the picture changes. */
     ms: Math.min(9000, 2500 + 600 * (Math.abs(b - a) + 2 * rise)),
     at(share: number): GeoPose {

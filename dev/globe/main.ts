@@ -158,7 +158,7 @@ function flyTo(lon: number, lat: number, name?: string) {
   const side = state.mode === 'view' ? view : globe;
   const to: GeoPose = { lon, lat, ...opening() };
   flight = { path: flightPath(side.at(), to) };
-  handover.arm();
+  handover.takeOff(flight.path.highestM);
   render();
 }
 function endFlight() {
