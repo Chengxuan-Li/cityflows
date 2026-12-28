@@ -23,6 +23,7 @@ import {
   regionSection,
   rulesSection,
   tilesSection,
+  levelsSection,
   type PanelApp,
   type PanelState,
 } from './panel';
@@ -233,6 +234,7 @@ const app: PanelApp = {
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
   tilesSection(app),
+  levelsSection(app),
   detailSection(app),
   rulesSection(app),
   changeSection(app),

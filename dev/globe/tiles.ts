@@ -701,6 +701,8 @@ export class Tiles {
           /** The level it is drawn at: `N` once its near detail is in. */
           level: done ? ('N' as const) : level,
           drawn: this.plan.drawn.has(slot.name),
+          /** Its cells that finer tiles are drawn in, a bit each (cells.ts); 0: it is drawn whole. */
+          mask: this.plan.drawn.get(slot.name)?.mask ?? 0,
           wanted: wanted.has(slot.name),
           /** It is to be drawn, and not only to stand in for finer tiles. */
           leaf: leaves.has(slot.name),

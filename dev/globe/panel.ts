@@ -164,6 +164,43 @@ export const tilesSection = (app: PanelApp): Section => ({
   },
 });
 
+const levelNames: Record<string, string> = {
+  N: 'Near detail',
+  L1: 'Every building, zoom 14',
+  'L1-plain': 'The same, plainer',
+  L2: 'Zoom 12',
+  L3: 'Zoom 10',
+  L4: 'Zoom 8',
+  L5: 'Zoom 6',
+};
+
+/** What each level of the ground holds, and what the load did to it. */
+export const levelsSection = (app: PanelApp): Section => ({
+  id: 'levels',
+  html({ levels, factor, tiles }) {
+    if (app.state.mode !== 'view') return '';
+    const failed = tiles.filter((tile) => tile.error);
+    return `<h2>Levels</h2>
+    <table class="levels">
+      <tr><td></td><td>wanted</td><td>ready</td><td>drawn</td><td></td></tr>
+      ${levels
+        .filter((row) => row.wanted || row.ready || row.bytes)
+        .map(
+          (row) =>
+            `<tr><td>${levelNames[row.level]}</td><td>${row.wanted}</td><td>${row.ready}</td><td>${row.drawn}</td><td>${mb(row.bytes)}</td></tr>`,
+        )
+        .join('')}
+    </table>
+    <p class="muted">${
+      factor > 1.005
+        ? `Drawn ${factor.toFixed(1)} times coarser than the rule asks, to stay within the memory set aside.`
+        : 'As fine as the rule asks.'
+    }</p>
+    ${failed.map((tile) => `<p class="muted">${tile.level} ${esc(tile.tile)}: ${esc(tile.error)}</p>`).join('')}`;
+  },
+  on() {},
+});
+
 /** The near detail: what each layer cost in the tiles that have it, and a switch for each. */
 export const detailSection = (app: PanelApp): Section => ({
   id: 'detail',
@@ -200,7 +237,7 @@ export const detailSection = (app: PanelApp): Section => ({
     const total = done.reduce((sum, tile) => sum + tile.detailStats!.totalMs, 0);
     const slowest = Math.max(0, ...done.map((tile) => tile.detailDoneMs ?? 0));
     return `<h2>Near detail</h2>${choice}
-    <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}. Times are a tile's average in a worker.</p>
+    <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}${report.detailWanted < settings.detail ? `; ${settings.detail} were asked for, and no more are near enough or fit the memory set aside` : ''}. Times are a tile's average in a worker.</p>
     <table>
       <tr><td>Shared work (import, network, heights)</td><td>${fmt((ms.core ?? 0) / n)}</td><td></td></tr>
       ${detailLayers
