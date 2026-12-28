@@ -121,9 +121,12 @@ export function vehicleLabelText(content: VehicleLabelContent): VehicleLabelCont
   const badge = content.badge ?? null;
   const asideChars = content.aside ? chars(content.aside) + 1 : 0;
   const room = r.maxChars - (badge ? chars(badge.text) + 1 : 0) - asideChars;
+  // A long station name takes the usual short words before it is cut ("Freiburg Hbf").
+  let text = content.text.trim();
+  if (chars(text) > room) text = text.replace(/Hauptbahnhof/g, 'Hbf').replace(/Bahnhof/g, 'Bf');
   return {
     badge,
-    text: shorten(content.text, Math.max(4, room)),
+    text: shorten(text, Math.max(4, room)),
     aside: content.aside ?? null,
     detail: content.detail ? shorten(content.detail, r.maxChars) : null,
   };

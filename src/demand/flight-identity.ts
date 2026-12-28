@@ -491,6 +491,13 @@ const profileOf = (icao: string | null | undefined): AirportProfile => {
   return country ? { ...genericProfile, privateReg: country } : genericProfile;
 };
 
+/** An airline's home continent, by its registrations' country. */
+const continentOfAirline = (a: Airline) =>
+  /^(N|C-)/.test(a.reg._) ? 'NA' : /^(A6|A7|9V|B-|JA|VT)/.test(a.reg._) ? 'AS' : 'EU';
+/** An airport's continent by its ICAO code's first letter, where the code says. */
+const continentOfAirport = (icao: string | null | undefined) =>
+  /^[KCP]/.test(icao ?? '') ? 'NA' : /^[EL]/.test(icao ?? '') ? 'EU' : null;
+
 const classOf = new Map(aircraftTypes.map((t) => [t.id, t.class] as const));
 const longHaul = (cls: AircraftClass | undefined) => cls === 'widebody' || cls === 'double_decker';
 
@@ -574,14 +581,21 @@ export function flightIdentity(input: {
       departure: { callsign: null, airport: elsewhere },
     };
   }
-  // The airline: by its share here, among those that fly the type; any that flies it elsewhere.
-  let candidates = Object.entries(profile.mix).filter(([code]) =>
-    airlines[code]?.types.includes(typeId),
-  );
+  // The airline: by its share here, among those that fly the type (a short-haul one only from
+  // the airport's own continent); else any that flies it.
+  const here = continentOfAirport(icao);
+  const flies = (code: string) => {
+    const a = airlines[code];
+    if (!a?.types.includes(typeId)) return false;
+    return longHaul(cls) || !here || continentOfAirline(a) === here;
+  };
+  let candidates = Object.entries(profile.mix).filter(([code]) => flies(code));
   if (!candidates.length)
-    candidates = Object.entries(genericProfile.mix).filter(([code]) =>
-      airlines[code]?.types.includes(typeId),
-    );
+    candidates = Object.entries(genericProfile.mix).filter(([code]) => flies(code));
+  if (!candidates.length)
+    candidates = Object.entries(airlines)
+      .filter(([code]) => flies(code))
+      .map(([code]) => [code, 1]);
   if (!candidates.length)
     candidates = Object.entries(airlines)
       .filter(([, a]) => a.types.includes(typeId))

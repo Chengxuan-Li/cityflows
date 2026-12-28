@@ -5,16 +5,27 @@ Round 5 (lead, 2026-12-27), a main task. Decision note: `docs/decisions/2026-12-
 Owner: "allow train, tram, s-bahn, metro and aircraft popup display as a part of label system that
 can be turned on/off each type individually and has built in label overlap/collision handling".
 
+Owner, after the first version: "why airicraft has only 4 letter reg? can we 1. remove side emphasis
+bar 2. show callsign, reg, status/destination e.g. BAW01 G-YABC On Final RWY 14R at JFK (just an
+example) 3. Tram and s-bahn etc. should also show line name instead of vehicle name like RBxx;
+remove the arrow; make the line number an icon e.g. [T12] [RB18] [S12] where [ ... ] is a rounded
+corner rectangle with realistic (like real conditions) coloring".
+
 ## Problem
 
 - **Nothing names a moving vehicle on the map.** A train, a tram or an aircraft says what it is
   only in the inspector, after a click. The map's labels name streets, places, stations and stops,
   all of which stand still; they are placed when the camera settles and not while it moves.
+- **The first labels named the vehicle, not the service** ("Tram 17 → Rebstockbad"), with a bar
+  in the kind's colour. An aircraft showed its registration and phase only, and a registration
+  had its country's prefix only at EG*, LS* and K* airports: Frankfurt's read "ZZKT". The flight
+  day is synthetic: no airline, flight number, origin or destination existed anywhere.
 
 ## Change
 
 - **What a vehicle is, in words** (`src/render/vehicle-describe.ts`): `describeTrain` and
-  `describeAircraft` give a vehicle's kind, line and destination and a short text.
+  `describeAircraft` give a vehicle's kind, line and destination and what its label shows
+  (`VehicleLabelContent`: a line badge, a first line, a quieter aside and a second line).
   - A train's kind is its route's: tram, S-Bahn or main line (Train), or Metro where most of the
     route's length is on subway or light rail tracks (Philadelphia's subway, the DLR at London City,
     the Piccadilly line at Heathrow).
@@ -22,8 +33,27 @@ can be turned on/off each type individually and has built in label overlap/colli
     else none. The timetable has one route per plan line, trains first, then trams.
   - Its destination is the last stop of its route inside the map in the direction it runs; a route
     that turns at buffers has one destination out and one back. A train that calls nowhere has none.
-  - An aircraft is named by its registration and phase ("HB-IPPC · Taxiing"). The bundled airports'
-    flights have no codes.
+  - A train's label is its line's badge and its destination, with no arrow: [S1] Freiburg
+    (Breisgau) Hauptbahnhof, [T3] Bertoldsbrunnen. The badge (`src/render/line-badges.ts`) is a
+    rounded box in the line's colour with readable text. Its name is the line's ("S8", "RB61",
+    "U4"; a tram's bare number takes a T: "T17"); the plan's generated names become a letter and
+    number ("Tram 7" T7, an S-Bahn's "Train 2" S2, a metro's M2, any other train's R2). Its
+    colour is the line's own where the data has one, else the published colour of the line in
+    the Rhine-Main area, else its product's conventional colour (decision D7).
+  - An aircraft's label has two lines: its flight's callsign and its registration, then what it
+    does and the airport at the other end: "DLH401 D-AIXQ / On final RWY 25R · from ORD",
+    "SWR1573 HB-JCQ / Taxiing to RWY 28 · to GVA", "DLH846 D-AIXQ / At stand B23 · to ORD".
+    The runway is the sim's (`runwayEnd`) and the stand its name (`ref`); each is left out where
+    it is not known, and the stand where the line would be too long. A towed aircraft has no
+    flight: its registration and "Under tow".
+  - **Airlines, flights and registrations** (`src/demand/flight-identity.ts`, decision D8): each
+    aircraft is given, from its airport, its id and its type, an airline that flies the type and
+    serves the airport (Frankfurt about half Lufthansa, then Condor and some thirty others), the
+    callsigns of its arrival and departure, the airport each comes from or goes to, and a
+    registration in its airline's series (D-AIX.. for a Lufthansa A350, G-.... for British
+    Airways, N...UA for United, HB-J.. for Swiss). Business jets and helicopters have the
+    airport's country's registrations and no callsign. The sim's registrations use it (the four
+    letters drawn as before), and the snapshot says which flight an aircraft is on (`movement`).
   - The aircraft phase words move here from `ui/flight-board-data.ts`, which re-exports them.
 - **The layout** (`src/render/vehicle-labels.ts`, `VehicleLabelLayout`) runs every frame on
   screen. A label is a chip held over its vehicle on a short leader: 12, 26 or 40 px, centred,
@@ -41,9 +71,10 @@ can be turned on/off each type individually and has built in label overlap/colli
   - While the user holds the 3D camera, no new label shows (da3fe374's rule for the map's labels).
     The labels already shown go on following their vehicles.
 - **On screen** (`src/ui/vehicle-labels.ts`, `app.css`): the chips are interface elements over
-  the canvas, as the callouts are. Each has a 4 px bar in its kind's colour (new tokens
-  `--vehicle-*`, checked for 3:1 in both appearances) and Geist Mono text. Chips move every frame
-  at sub-pixel steps, fade in, and never take the pointer.
+  the canvas, as the callouts are: Geist Mono text on the scrim, a line badge where the vehicle
+  has a line, no bar (the `--vehicle-*` tokens are gone). An aircraft's chip has two lines, 30 px
+  high; a train's one, 18 px. The leader stays. Chips move every frame at sub-pixel steps, fade
+  in, and never take the pointer.
 - **3D** (`render3d/scene.ts`, `trains.ts`, `labels.ts`):
   - A train's label hangs over its middle drawn car, at its roof; trains in tunnels are not drawn
     and carry none. An aircraft's label hangs 6 m over its drawn origin.
@@ -77,6 +108,15 @@ the two runs of each case are given in turn.
   ms a frame. At Zurich, up to 8 frames in 15 s took over 50 ms, on main as well as with the labels
   off or on; Munich had none. No two labels overlapped in any frame.
 
+## Contract changes (additive)
+
+- `AircraftPoseSnapshot.movement` and `render/types.ts` `AircraftPose.movement` (optional):
+  `'arrival' | 'departure'`, absent while towed.
+- `CTransitLine.color` (optional): the plan line's colour, compiled from `Line.color`.
+- Registrations change format at every airport (the same drawn letters, the airline's prefix and
+  series); the generic liveries are hashed from the registration, so an aircraft's livery may
+  differ from before. No fixture changes.
+
 ## Not done
 
 - Buses: a bus's line is not in the snapshot (only `inspect` of one vehicle gives it), so naming
@@ -84,7 +124,15 @@ the two runs of each case are given in turn.
 
 ## Tests
 
-- `tests/render/T594-vehicle-labels.test.ts` (unit):
+- `tests/render/T594-vehicle-labels.test.ts` (unit), besides the layout:
+  - A train is its badge and destination with no arrow; badges' names (generated, numeric,
+    operators'), published and conventional colours, a line's own colour over the plan's default,
+    and every published badge's text at 3:1 or better.
+  - Flight identities: Frankfurt is mostly Lufthansa with D-A registrations, British Airways G-,
+    United N...UA; callsigns' form; a based airline's even departures and odd arrivals; each
+    bundled airport's private and helicopter prefixes; the two-line words for an approach, a taxi
+    out and a tow; the runway and stand left out where unknown or too long.
+- The layout:
   - A label shows after `showMs` and follows its vehicle in one slot.
   - Twelve moving vehicles over 600 frames: labels never overlap each other or a taken box.
   - A label moves to a free slot rather than hiding, then keeps that slot.
@@ -99,7 +147,8 @@ the two runs of each case are given in turn.
 - `tests/e2e/T594-vehicle-labels.spec.ts`:
   - Freiburg: only the city's kinds are offered, all off. With S-Bahn and Trams on, near the
     Hauptbahnhof in 3D, labels show. Over 120 frames they never overlap, each follows its vehicle
-    without a gap, and the texts read "Train n → …" or "Tram n → …".
+    without a gap, and the texts read "[Sn] …" or "[Tn] …", with no arrow.
   - Switching Trams off leaves S-Bahn labels only, and all off leaves none. The 2D map labels its
     vehicles too.
-  - The synthetic airport: aircraft labels read "registration · phase".
+  - The synthetic airport: an aircraft label reads "callsign registration / phase …", and no
+    label has the old bar.
