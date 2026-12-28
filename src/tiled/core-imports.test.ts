@@ -8,7 +8,10 @@ import { expect, test } from 'vitest';
  * a file of it imports only the core, and `geo/projection` for its types. A package is allowed
  * only where this list names it.
  */
-const PACKAGES: Record<string, readonly string[]> = {};
+const PACKAGES: Record<string, readonly string[]> = {
+  // Cut 6: the formats are three-free; a view makes its geometries here.
+  'three-adapter.ts': ['three'],
+};
 
 const here = dirname(fileURLToPath(import.meta.url));
 const projection = resolve(here, '../geo/projection');
