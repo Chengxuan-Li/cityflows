@@ -43,6 +43,10 @@ export const treeBands = {
   clump: { from: 900, to: Infinity },
 } satisfies Record<string, Band>;
 
+/** A tree or a clump stays what it is until the camera's target is this far past the edge of its
+ * band, metres, so that a target that moves to and fro does not make it flicker. */
+export const TREE_MARGIN_M = 50;
+
 /** The chains. Two steps may share a level: a box stands on the tint, which also carries the
  * buildings too small for a box. */
 export const standIns = {

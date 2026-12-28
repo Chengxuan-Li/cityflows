@@ -3,18 +3,27 @@ import {
   BoxGeometry,
   Matrix4,
   Vector3,
+  type BufferAttribute,
   type BufferGeometry,
   type InstancedMesh,
+  type Material,
   type Object3D,
 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { CLUMP_M, latticePoint, lowCrown, standInTrees } from '../../dev/globe/clumps';
-import { standIns, treeBands } from '../../dev/globe/levels';
+import {
+  CLUMP_M,
+  latticePoint,
+  lowCrown,
+  standInTrees,
+  type TreeChoice,
+  type TreeStandIns,
+} from '../../dev/globe/clumps';
+import { TREE_MARGIN_M, standIns, treeBands } from '../../dev/globe/levels';
 import { EXTENT, tileFrame, type TileFrame, type Unit } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
-import { firstVisual, treeKits, type TreeKit } from '../../src/render/lighting';
+import { firstVisual, speciesMixes, treeKits, type TreeKit } from '../../src/render/lighting';
 import type { Tree } from '../../src/render/vegetation';
 import { crownTwins } from '../../src/render3d/crowns';
 import { buildVegetation, type TreeLook } from '../../src/render3d/vegetation';
@@ -33,8 +42,8 @@ const offset = { x: 12.5, y: -7.25 };
 const ground = (p: Vec2) => 200 + p.x * 0.05;
 
 /** The trees as the trees stage of detail.ts draws them. */
-function vegetation(trees: readonly Tree[]) {
-  const made = buildVegetation(trees, ground, look);
+function vegetation(trees: readonly Tree[], weights = all) {
+  const made = buildVegetation(trees, ground, { ...look, weights });
   crownTwins(made.group, false).show(true);
   return made.group;
 }
@@ -190,8 +199,73 @@ describe('a tree at each level', () => {
   });
 
   it('leaves the trees it was given as they were', () => {
-    from(300);
+    from(300).dispose();
     expect(drawn(group)).toEqual(model);
+  });
+
+  it('lets go of what it made, and of nothing it was given', () => {
+    const { group: split, dispose } = from(300);
+    const given = new Set<object>(
+      meshesOf(group).flatMap((mesh) => [mesh, mesh.geometry, mesh.material as Material]),
+    );
+    const gone = new Set<object>();
+    for (const mesh of [...meshesOf(group), ...meshesOf(split)])
+      for (const thing of [mesh, mesh.geometry, mesh.material as Material])
+        (thing as BufferGeometry).addEventListener('dispose', () => gone.add(thing));
+    const made = meshesOf(split);
+    dispose();
+    for (const thing of gone) expect(given).not.toContain(thing);
+    for (const mesh of made) {
+      expect(gone).toContain(mesh);
+      if (mesh.name.startsWith('low-') && !given.has(mesh.geometry))
+        expect(gone).toContain(mesh.geometry);
+    }
+  });
+});
+
+describe('a target that moves to and fro', () => {
+  const trees = wood(-150, -150, 300);
+  const group = vegetation(trees);
+  const at = (metres: number, before?: TreeChoice) =>
+    standInTrees(group, { frame, offset }, unitOf(frame, { x: metres, y: 0 }), before);
+  const names = (made: TreeStandIns) =>
+    new Map(drawn(made.group).map((one) => [key(one), one.name]));
+
+  it.each([
+    ['model crown', treeBands['model-crown'].to],
+    ['clump', treeBands.clump.from],
+  ])('does not flip the choice at the edge of the %s', (_, edge) => {
+    const swing = TREE_MARGIN_M * 0.45;
+    const first = at(edge);
+    // Without what was chosen before, the same swing does flip some.
+    expect(names(at(edge + swing))).not.toEqual(names(at(edge - swing)));
+    let before = first.choice;
+    for (const metres of [edge + swing, edge - swing, edge + swing, edge - swing]) {
+      const next = at(metres, before);
+      expect(names(next)).toEqual(names(first));
+      expect(next.counts).toEqual(first.counts);
+      before = next.choice;
+    }
+  });
+
+  it('changes a tree once the target is the margin past the edge, either way', () => {
+    const edge = treeBands['model-crown'].to;
+    const one = vegetation([tree(0, 0)]);
+    const step = (metres: number, before?: TreeChoice) =>
+      standInTrees(one, { frame, offset }, unitOf(frame, { x: metres, y: 0 }), before);
+    const near = step(edge - 1),
+      low = step(edge + 1);
+    expect(near.counts['model-crown']).toBe(1);
+    expect(low.counts['low-crown']).toBe(1);
+    expect(step(edge + TREE_MARGIN_M - 1, near.choice).counts['model-crown']).toBe(1);
+    expect(step(edge + TREE_MARGIN_M + 1, near.choice).counts['low-crown']).toBe(1);
+    expect(step(edge - TREE_MARGIN_M + 1, low.choice).counts['low-crown']).toBe(1);
+    expect(step(edge - TREE_MARGIN_M - 1, low.choice).counts['model-crown']).toBe(1);
+  });
+
+  it('starts afresh when the choice was for other trees', () => {
+    const other = standInTrees(vegetation([tree(0, 0)]), { frame, offset }, unitOf(frame, offset));
+    expect(at(300, other.choice).counts).toEqual(at(300).counts);
   });
 });
 
@@ -243,6 +317,23 @@ describe('clumps', () => {
     expect(at(600).counts['low-crown']).toBe(900);
   });
 
+  it.each(['temperate', 'mediterranean', 'tropical', 'arid'] as const)(
+    "have painted leaves, not the palm's plain ones, in a %s wood",
+    (mix) => {
+      const mixed = vegetation(trees, speciesMixes[mix]);
+      const names = meshesOf(mixed).map((mesh) => mesh.name);
+      expect(names.includes('tree-palm')).toBe(mix !== 'temperate');
+      const { group: made } = standInTrees(
+        mixed,
+        { frame, offset },
+        unitOf(frame, { x: 5000, y: 0 }),
+      );
+      const broad = meshesOf(made).find((mesh) => mesh.name === 'clumps-broad')!;
+      const like = meshesOf(mixed).filter((mesh) => mesh.material === broad.material);
+      expect(like.map((mesh) => mesh.name)).toEqual([expect.stringMatching(/^crowns-/)]);
+    },
+  );
+
   it('are for stands: a lone tree stays itself', () => {
     const lone = vegetation([tree(0, 0), tree(200, 40), tree(320, 90)]);
     const { counts } = standInTrees(lone, { frame, offset }, unitOf(frame, { x: 5000, y: 0 }));
@@ -273,31 +364,52 @@ describe('the lattice', () => {
     }
   });
 
-  it('gathers a wood across a tile edge at the same points from both sides', () => {
-    // One wood over the edge, each tile holding its own part, in its own frame.
-    const west = tileFrame({ z: 14, x: 8537, y: 5688 }),
-      east = tileFrame({ z: 14, x: 8538, y: 5688 });
-    const pointsOf = (at: TileFrame, from: Vec2) => {
-      const points = new Map<string, Unit>();
-      for (let x = ux - 300; x < ux + 300; x += 13)
-        for (let y = west.cy - 300; y < west.cy + 300; y += 13) {
-          if (Math.floor(x / EXTENT) !== at.tile.x) continue;
-          const local = {
-            x: (x - at.cx) * at.mPerUnit - from.x,
-            y: (y - at.cy) * at.mPerUnit - from.y,
-          };
-          const point = latticePoint(...unitOf(at, local, from));
-          points.set(point.key, [point.ux, point.uy]);
-        }
-      return points;
+  it.each([
+    ['east', { z: 14, x: 8538, y: 5688 }],
+    ['south', { z: 14, x: 8537, y: 5689 }],
+  ])('gathers a wood over the edge to the %s at the same points from both sides', (_, tile) => {
+    const home = tileFrame({ z: 14, x: 8537, y: 5688 }),
+      beside = tileFrame(tile);
+    // The middle of the edge between the two, and a wood over it, in units.
+    const middle: Unit = [(home.cx + beside.cx) / 2, (home.cy + beside.cy) / 2];
+    const spots: Unit[] = [];
+    for (let i = -25; i < 25; i++)
+      for (let j = -25; j < 25; j++)
+        spots.push([middle[0] + i * 15 + (j % 3), middle[1] + j * 15 + (i % 4)]);
+    /** A tile's stand-ins for some of the trees, its detail's frame `from` off the tile's own; the
+     * clumps' places in units. */
+    const seen = (at: TileFrame, from: Vec2, own: readonly Unit[]) => {
+      const trees = own.map(([x, y]) =>
+        tree((x - at.cx) * at.mPerUnit - from.x, (y - at.cy) * at.mPerUnit - from.y, {
+          heightM: 15,
+          leafType: 'broadleaved',
+        }),
+      );
+      const made = standInTrees(vegetation(trees), { frame: at, offset: from }, [
+        middle[0] + 9000,
+        middle[1] + 9000,
+      ]);
+      const places = drawn(made.group, 'clumps-').map((c) => unitOf(at, { x: c.x, y: c.z }, from));
+      return { points: made.choice.clumps, places };
     };
-    const a = pointsOf(west, { x: 3, y: 4 }),
-      b = pointsOf(east, { x: -20, y: 9 });
-    const shared = [...a.keys()].filter((k) => b.has(k));
-    // The cells on the edge are gathered from both sides, at one point.
-    expect(shared.length).toBeGreaterThan(5);
-    for (const k of shared) expect(a.get(k)).toEqual(b.get(k));
-    for (const k of shared) expect(Math.abs(a.get(k)![0] - ux)).toBeLessThan(120);
+    const holds = (at: TileFrame) => (spot: Unit) =>
+      Math.floor(spot[0] / EXTENT) === at.tile.x && Math.floor(spot[1] / EXTENT) === at.tile.y;
+    const a = seen(home, { x: 3, y: 4 }, spots.filter(holds(home))),
+      b = seen(beside, { x: -20, y: 9 }, spots.filter(holds(beside)));
+    // The cells on the edge are gathered from both sides.
+    expect([...a.points].filter((point) => b.points.has(point)).length).toBeGreaterThan(5);
+    // The neighbour's trees come to the same clumps when this tile gathers them.
+    const asHome = seen(home, { x: 3, y: 4 }, spots.filter(holds(beside)));
+    expect(asHome.points).toEqual(b.points);
+    expect(asHome.places).toHaveLength(b.places.length);
+    expect(b.places.length).toBeGreaterThan(20);
+    // In no set order: a kit, and so a tree's mesh, goes by its place in the detail's frame.
+    for (const [x, y] of b.places) {
+      const apart = asHome.places.map((place) => Math.hypot(place[0] - x, place[1] - y));
+      expect(Math.min(...apart)).toBeLessThan(0.05);
+    }
+    // The whole wood's points are the two sides' together.
+    expect(seen(home, { x: 3, y: 4 }, spots).points).toEqual(new Set([...a.points, ...b.points]));
   });
 
   it('has its points about 28 m apart at any latitude, jittered', () => {
@@ -344,6 +456,27 @@ describe('packing', () => {
     expect(one.counts.clump).toBeGreaterThan(50);
     expect(two.counts).toEqual(one.counts);
     expect(drawn(two.group)).toEqual(drawn(one.group));
+  });
+
+  it('can be made again once the arrays went to the GPU', () => {
+    const packer = new Packer();
+    packer.add('trees', vegetation(wood(-100, -100, 200)), undefined, 'tree');
+    const there = unpack(packer.done().layer).layers.get('trees')!;
+    const at = (x: number) => standInTrees(there, { frame, offset }, unitOf(frame, { x, y: 0 }));
+    const near = at(0);
+    expect(near.counts['low-crown']).toBe(0);
+    // As three does after an upload. The instances' own arrays are the caller's to keep.
+    for (const { geometry } of meshesOf(there))
+      for (const attribute of [...Object.values(geometry.attributes), geometry.index])
+        (attribute as BufferAttribute | null)?.onUploadCallback();
+    expect(meshesOf(there)[0]!.geometry.getAttribute('position').array).toHaveLength(0);
+    const far = at(550);
+    expect(far.counts['low-crown']).toBe(near.counts['model-crown']);
+    for (const { geometry } of meshesOf(far.group)) {
+      if (geometry.getAttribute('position').array.length === 0) continue; // The palm, as it is.
+      geometry.computeBoundingBox();
+      expect(geometry.boundingBox!.max.y).toBeGreaterThan(0.9);
+    }
   });
 
   it('knows its trees by name, not by what else is in the group', () => {
