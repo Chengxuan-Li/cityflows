@@ -65,8 +65,12 @@ export function shortNormals(normals: Float32Array, fourth?: (vertex: number) =>
 }
 
 /** The same triangles in the same order with an index, and each vertex once that has the same
- * numbers as another of its object. Two objects share none, so that a table's ranges stay whole. */
-export function indexed({ attributes, ids }: Packed): Pick<Packed, 'attributes' | 'index' | 'ids'> {
+ * numbers as another of its object. Two objects share none, so that a table's ranges stay whole.
+ * `hidden`: vertices of triangles that are left out, not 0. */
+export function indexed(
+  { attributes, ids }: Packed,
+  hidden?: Uint8Array,
+): Pick<Packed, 'attributes' | 'index' | 'ids'> {
   const lists = Object.values(attributes).map(({ array, itemSize }) => {
     const numbers = array as Uint16Array<ArrayBuffer>;
     const words = (itemSize * numbers.BYTES_PER_ELEMENT) / 4;
@@ -82,34 +86,42 @@ export function indexed({ attributes, ids }: Packed): Pick<Packed, 'attributes' 
         }
       : { list: numbers, size: itemSize };
   });
-  const count = lists[0]!.list.length / lists[0]!.size,
+  const all = lists[0]!.list.length / lists[0]!.size,
     stride = lists.reduce((sum, { size }) => sum + size, 1);
-  const vertices = new Int32Array(count * stride);
-  const ranges = ids!.ranges;
-  for (let r = 0; r < ranges.length; r += 3)
-    for (let i = ranges[r + 1]!, end = i + ranges[r + 2]!; i < end; i++) vertices[i * stride] = r;
-  let column = 1;
-  for (const { list, size } of lists) {
-    for (let i = 0; i < count; i++)
-      for (let k = 0; k < size; k++) vertices[i * stride + column + k] = list[i * size + k]!;
-    column += size;
+  // The corners of the triangles that stay, and the ranges they are in.
+  const corners = new Uint32Array(all),
+    vertices = new Int32Array(all * stride),
+    ranges = ids!.ranges.slice();
+  let count = 0;
+  for (let r = 0; r < ranges.length; r += 3) {
+    const start = ranges[r + 1]!,
+      end = start + ranges[r + 2]!;
+    ranges[r + 1] = count;
+    for (let i = start; i < end; i++) {
+      if (hidden?.[i]) continue;
+      let at = count * stride;
+      vertices[at++] = r;
+      for (const { list, size } of lists)
+        for (let k = 0; k < size; k++) vertices[at++] = list[i * size + k]!;
+      corners[count++] = i;
+    }
+    ranges[r + 2] = count - ranges[r + 1]!;
   }
-  const { codes, distinct } = repeats(vertices, stride);
+  const { codes, distinct } = repeats(vertices.subarray(0, count * stride), stride);
   const kept = distinct.length / stride;
   // The highest number of 16 bits is no vertex: WebGL takes it for the end of a strip.
   const index = kept > 0xffff ? new Uint32Array(count) : new Uint16Array(count),
-    firsts = new Uint32Array(kept),
-    fewer = ranges.slice();
+    firsts = new Uint32Array(kept);
   let seen = 0;
-  for (let r = 0; r < ranges.length; r += 3) {
-    fewer[r + 1] = seen;
-    for (let i = ranges[r + 1]!, end = i + ranges[r + 2]!; i < end; i++)
+  for (let r = 0, i = 0; r < ranges.length; r += 3) {
+    ranges[r + 1] = seen;
+    for (const end = i + ranges[r + 2]!; i < end; i++)
       if (codes[i]) index[i] = seen - codes[i]!;
       else {
-        firsts[seen] = i;
+        firsts[seen] = corners[i]!;
         index[i] = seen++;
       }
-    fewer[r + 2] = seen - fewer[r + 1]!;
+    ranges[r + 2] = seen - ranges[r + 1]!;
   }
   return {
     attributes: Object.fromEntries(
@@ -124,7 +136,7 @@ export function indexed({ attributes, ids }: Packed): Pick<Packed, 'attributes' 
       }),
     ),
     index,
-    ids: { ...ids!, ranges: fewer },
+    ids: { ...ids!, ranges },
   };
 }
 

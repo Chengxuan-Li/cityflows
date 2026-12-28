@@ -5,6 +5,7 @@ import { buildContext, type SourceRange } from '../../src/render3d/context';
 import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
 import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import { roofRegion } from '../../src/render3d/roof-finish';
+import { buildingPieces } from '../../src/render3d/roofs';
 import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
@@ -132,6 +133,25 @@ function measureHeights(attributes: Packed['attributes'], sources: readonly Sour
   }
 }
 
+/** The vertices, not 0, of the undersides of plain blocks that stand on the ground: their walls and
+ * plinths go down into it all round (context.ts), so nobody sees them. A building of which a piece is
+ * a roof on posts, or begins higher up, keeps its own. */
+function undersides(
+  normal: Float32Array,
+  sources: readonly SourceRange[],
+  features: readonly ContextAreaFeature[],
+) {
+  const stands = ({ sub, minHeightM = 0 }: ContextAreaFeature) => sub !== 'roof' && minHeightM <= 0;
+  const standing = new Set(
+    features.filter((feature) => buildingPieces(feature).every(stands)).map(({ ref }) => ref),
+  );
+  const hidden = new Uint8Array(normal.length / 3);
+  for (const { ref, start, count } of sources)
+    if (standing.has(ref))
+      for (let i = start; i < start + count; i++) hidden[i] = Number(normal[i * 3 + 1]! < -0.99);
+  return hidden;
+}
+
 /** A tile's buildings (`assembleBuildings`) as one mesh, and that mesh packed with the table of its
  * buildings and the rows of their colours (palette.ts), painted by the rules of `key` (`paintKey`).
  * `near`: walls with windows and roofs as they are shaped; `far`: plain blocks. */
@@ -168,7 +188,9 @@ export function buildingMesh(
     packed.painting = paintingOf(key, region, buildings);
     if (!near) measureHeights(packed.attributes, sources);
     takeColours(packed.attributes, sources, packed.painting, !near);
-    return { geometry, packed: { ...packed, ...lighten(packed, !near) } };
+    const normal = geometry.getAttribute('normal').array as Float32Array;
+    const hidden = near ? undefined : undersides(normal, sources, assembled.features);
+    return { geometry, packed: { ...packed, ...lighten(packed, !near, hidden) } };
   }
   return { geometry, packed };
 }
@@ -288,7 +310,7 @@ export async function build(job: BuildJob) {
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
   await checkpoint(job.id);
-  const { geometry, packed: buildings } = buildingMesh(
+  const { packed: buildings } = buildingMesh(
     frame,
     assembled,
     terrain,
@@ -332,7 +354,7 @@ export async function build(job: BuildJob) {
     osm: assembled.counts.osm,
     other: assembled.counts.other,
     datasets: assembled.datasets,
-    triangles: Math.round((geometry.index?.count ?? geometry.getAttribute('position').count) / 3),
+    triangles: ((buildings.index as Uint32Array | undefined)?.length ?? 0) / 3,
     bytes,
     builtOnUrban: builtOnUrban(tile, own.buildings, layers),
   };

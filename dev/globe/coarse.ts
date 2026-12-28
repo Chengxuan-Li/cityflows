@@ -16,6 +16,7 @@ import {
   NO_ROW,
   paintedBuildings,
   paintingOf,
+  plainNormals,
   plainWalls,
   rowsAfter,
   type PaintedBuilding,
@@ -853,8 +854,7 @@ export function boxMesh(
 ): Packed {
   const count = boxes.length * BOX_VERTICES;
   const positions = new Float32Array(count * 3),
-    // Four to a vertex, as the plain buildings have them; the fourth is 0, for no curve.
-    normals = new Int8Array(count * 4),
+    normals = new Float32Array(count * 3),
     // How high over its building's foot a corner is (job-build.ts `measureHeights`), to a metre: the
     // shade it is for ends far below 255 m.
     heights = new Uint8Array(count),
@@ -867,10 +867,7 @@ export function boxMesh(
     for (const p of points) {
       positions.set(p, vertex * 3);
       heights[vertex] = Math.min(255, Math.max(0, Math.round(p[1]! - footM)));
-      normals.set(
-        normal.map((v) => Math.round(v * 127)),
-        vertex * 4,
-      );
+      normals.set(normal, vertex * 3);
       rows[vertex] = row;
       vertex++;
     }
@@ -926,7 +923,7 @@ export function boxMesh(
   return {
     attributes: {
       position: { array: positions, itemSize: 3, normalized: false },
-      normal: { array: normals, itemSize: 4, normalized: true },
+      normal: plainNormals(normals),
       wall: plainWalls(rows, (i) => heights[i]!),
     },
     index,

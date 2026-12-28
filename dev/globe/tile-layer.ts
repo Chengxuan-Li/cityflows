@@ -229,9 +229,8 @@ function geometryOf(packed: Packed) {
       name,
       new BufferAttribute(a.array as Float32Array, a.itemSize, a.normalized),
     );
-  // The same numbers under a second name, for the fourth of each: the shader has three as `normal`.
-  const normal = geometry.getAttribute('normal');
-  if (normal.itemSize === 4) geometry.setAttribute('bend', normal);
+  // The same numbers under a second name, with all four of each (`lighten`): `normal` has three.
+  geometry.setAttribute('bend', geometry.getAttribute('normal'));
   if (packed.index) geometry.setIndex(new BufferAttribute(packed.index as Uint32Array, 1));
   geometry.computeBoundingSphere();
   geometry.computeBoundingBox();

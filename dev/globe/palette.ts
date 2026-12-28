@@ -640,7 +640,8 @@ export function takeColours(
 // whole wall or roof are in a table of the tile's surfaces, a number of it a vertex; those that say
 // nothing are gone.
 //   position   as the app has it: rounded to a centimetre it shows, the heights above all;
-//   normal     four Int16: the normal, and how far the smooth normal is turned from it (`bend`);
+//   normal     four Int16: the normal, and how far the smooth normal is turned from it; of a plain
+//              block, whose faces look sideways, up or down, two: `plainNormals`;
 //   wall       with windows, where on the wall it is (`windowInfo.xy`) as two floats; of a plain
 //              block its row and its height over the building's foot;
 //   surface    with windows alone: its place in `surfaces`.
@@ -648,8 +649,25 @@ export function takeColours(
 /** The most the smooth normal of a wall is turned from its own, radians, which the fourth number of a
  * normal is a share of: `smoothFacadeNormals` takes corners up to 32 degrees for a curve. */
 export const BEND_MOST = 0.6;
+/** The second number of a plain block's normal is that turn as a share of this; over it, the face
+ * looks up, and under its negative, down. */
+export const UPRIGHT = 0.9;
 /** Steps to a metre of a plain block's heights. */
 export const HEIGHT_STEPS = 64;
+
+/** The normals of plain blocks, sideways, up or down, as the way they face (a share of half a turn,
+ * from east by south) and the turn of the smooth normal (`UPRIGHT`). */
+export function plainNormals(normals: ArrayLike<number>, turn?: (vertex: number) => number) {
+  const count = normals.length / 3,
+    array = new Int16Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    const [x, y, z] = [normals[i * 3]!, normals[i * 3 + 1]!, normals[i * 3 + 2]!];
+    const up = Math.abs(y) > 0.5;
+    if (!up) array[i * 2] = Math.round((Math.atan2(z, x) / Math.PI) * 32767);
+    array[i * 2 + 1] = Math.round((up ? Math.sign(y) : (turn?.(i) ?? 0) * UPRIGHT) * 32767);
+  }
+  return { array, itemSize: 2, normalized: true };
+}
 
 /** A plain block's vertices: the row of each, and its height over the building's foot, metres. */
 export function plainWalls(rows: ArrayLike<number>, heights: (vertex: number) => number) {
@@ -664,8 +682,12 @@ export function plainWalls(rows: ArrayLike<number>, heights: (vertex: number) =>
 }
 
 /** Lays a tile's buildings out in as few bytes as draw the same: after `takeColours`, with the
- * smooth normals. `plain` as there. */
-export function lighten({ attributes, ids }: Packed, plain: boolean): Omit<Packed, 'painting'> {
+ * smooth normals. `plain` as there. `hidden`: vertices of triangles that are left out, not 0. */
+export function lighten(
+  { attributes, ids }: Packed,
+  plain: boolean,
+  hidden?: Uint8Array,
+): Omit<Packed, 'painting'> {
   const of = (name: string) => attributes[name]!.array as Float32Array;
   const [normal, smooth, info, row] = ['normal', 'smoothNormal', 'windowInfo', 'row'].map(of) as [
     Float32Array,
@@ -677,13 +699,13 @@ export function lighten({ attributes, ids }: Packed, plain: boolean): Omit<Packe
     const [x, z, u, w] = [normal[i * 3]!, normal[i * 3 + 2]!, smooth[i * 3]!, smooth[i * 3 + 2]!];
     return Math.atan2(x * w - z * u, x * u + z * w) / BEND_MOST;
   };
-  const shape = {
-    position: attributes.position!,
-    normal: { array: shortNormals(normal, turn), itemSize: 4, normalized: true },
-  };
+  const position = attributes.position!;
   if (plain) {
     const wall = plainWalls(row, (i) => info[i * 3 + 1]!);
-    return indexed({ attributes: { ...shape, wall }, ids });
+    return indexed(
+      { attributes: { position, normal: plainNormals(normal, turn), wall }, ids },
+      hidden,
+    );
   }
 
   const count = row.length;
@@ -712,14 +734,18 @@ export function lighten({ attributes, ids }: Packed, plain: boolean): Omit<Packe
   const surface = rowArray(count, distinct.length / 8);
   let seen = 0;
   for (let i = 0; i < count; i++) surface[i] = codes[i] ? seen - codes[i]! : seen++;
-  const packed = indexed({
-    attributes: {
-      ...shape,
-      wall: { array: wall, itemSize: 2, normalized: false },
-      surface: { array: surface, itemSize: 1, normalized: false },
+  const packed = indexed(
+    {
+      attributes: {
+        position,
+        normal: { array: shortNormals(normal, turn), itemSize: 4, normalized: true },
+        wall: { array: wall, itemSize: 2, normalized: false },
+        surface: { array: surface, itemSize: 1, normalized: false },
+      },
+      ids,
     },
-    ids,
-  });
+    hidden,
+  );
   return { ...packed, surfaces };
 }
 
@@ -789,8 +815,8 @@ attribute float surface;
 uniform highp sampler2D paintRows, paintSurfaces;
 uniform float paintPlain;
 vec4 cfRow, cfWall;
-vec3 cfInfo;
-float cfSeed;
+vec3 cfInfo, cfNormal;
+float cfSeed, cfTurn;
 ${plainRow}
 vec4 cfTexel(highp sampler2D table, int at) {
   return texelFetch(table, ivec2(at % ${ROWS_ACROSS}, at / ${ROWS_ACROSS}), 0);
@@ -802,8 +828,14 @@ void cfReadWall() {
     cfInfo = vec3(0.0, wall.y / ${float(HEIGHT_STEPS)}, 0.0);
     cfWall = vec4(0.0);
     cfSeed = 0.0;
+    float way = bend.x * ${Math.PI.toFixed(7)};
+    bool upright = abs(bend.y) > ${UPRIGHT};
+    cfNormal = upright ? vec3(0.0, sign(bend.y), 0.0) : vec3(cos(way), 0.0, sin(way));
+    cfTurn = upright ? 0.0 : bend.y / ${UPRIGHT};
     return;
   }
+  cfNormal = normal;
+  cfTurn = bend.w;
   int at = 2 * int(surface + 0.5);
   vec4 one = cfTexel(paintSurfaces, at);
   cfRow = cfTexel(paintRows, int(one.x + 0.5));
@@ -820,8 +852,8 @@ vec4 cfFacade() {
   return cfRow.x > 0.0 ? vec4(cfWall.x, cfRow.xyw) : vec4(cfRow.y, 0.0, 0.0, 0.0);
 }
 vec3 cfSmoothNormal() {
-  float turn = bend.w * ${BEND_MOST.toFixed(4)}, c = cos(turn), s = sin(turn);
-  return vec3(normal.x * c - normal.z * s, normal.y, normal.z * c + normal.x * s);
+  float turn = cfTurn * ${BEND_MOST.toFixed(4)}, c = cos(turn), s = sin(turn);
+  return vec3(cfNormal.x * c - cfNormal.z * s, cfNormal.y, cfNormal.z * c + cfNormal.x * s);
 }
 `;
 /** The app's attributes, by what stands for them. */
@@ -832,6 +864,7 @@ const stands = {
   // The churches' floodlights, which this page never lights.
   floodInfo: 'vec2(0.0)',
   smoothNormal: 'cfSmoothNormal()',
+  normal: 'cfNormal',
   uv: '(cfRow.z < 0.0 ? cfRow.xy : vec2(0.0))',
 };
 const declared = new RegExp(`attribute \\w+ (?:${Object.keys(stands).join('|')});`, 'g');

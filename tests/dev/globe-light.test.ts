@@ -86,7 +86,11 @@ for (const detail of ['near', 'far'] as const)
 
     it('are drawn where and as the app built them, triangle by triangle', () => {
       const corners = cornersOf(packed);
-      expect(corners).toHaveLength(was.count);
+      // The undersides of plain blocks that stand on the ground are left out, and nothing else.
+      const under = (i: number) => detail === 'far' && was.at('normal', i)[1]! < -0.9;
+      const kept = Array.from({ length: was.count }, (_, i) => i).filter((i) => !under(i));
+      expect(corners).toHaveLength(kept.length);
+      expect(kept.length < was.count).toBe(detail === 'far');
       let [turned, bent, moved, off] = [0, 0, 0, 0];
       const other: number[] = [];
       const foot = new Map<number, number>();
@@ -96,11 +100,12 @@ for (const detail of ['near', 'far'] as const)
         let low = Infinity;
         const first = from;
         while (from < corners.length && ends.has((packed.index as Uint32Array)[from]!))
-          low = Math.min(low, was.at('position', from++)[1]!);
+          low = Math.min(low, was.at('position', kept[from++]!)[1]!);
         for (let i = first; i < from; i++) foot.set(i, low);
       }
-      expect(from).toBe(was.count);
-      corners.forEach((corner, i) => {
+      expect(from).toBe(kept.length);
+      corners.forEach((corner, at) => {
+        const i = kept[at]!;
         // To the bit: a step of a centimetre shows at street level.
         const position = was.at('position', i);
         if (corner.position.some((v, k) => v !== position[k])) moved++;
@@ -108,7 +113,7 @@ for (const detail of ['near', 'far'] as const)
         const smooth = was.at('smoothNormal', i);
         bent = Math.max(bent, degrees(corner.smoothNormal, smooth));
         if (detail === 'far') {
-          off = Math.max(off, Math.abs(corner.windowInfo[1]! - (position[1]! - foot.get(i)!)));
+          off = Math.max(off, Math.abs(corner.windowInfo[1]! - (position[1]! - foot.get(at)!)));
           return;
         }
         const isWall = was.at('uv', i)[1]! > 0;
@@ -118,8 +123,8 @@ for (const detail of ['near', 'far'] as const)
         if (read.some((v, k) => v !== told[k])) other.push(i);
       });
       expect(moved).toBe(0);
-      expect(turned).toBeLessThan(0.0015);
-      expect(bent).toBeLessThan(0.002);
+      expect(turned).toBeLessThan(detail === 'far' ? 0.003 : 0.0015);
+      expect(bent).toBeLessThan(detail === 'far' ? 0.005 : 0.002);
       expect(off).toBeLessThanOrEqual(1 / 128 + 1e-4);
       expect(other).toEqual([]);
       // The tower's light does roll.
@@ -129,7 +134,7 @@ for (const detail of ['near', 'far'] as const)
 
     it('take few bytes, and a vertex that comes again is kept once', () => {
       const near = { position: 12, normal: 8, wall: 8, surface: 2 };
-      const far = { position: 12, normal: 8, wall: 4 };
+      const far = { position: 12, normal: 4, wall: 4 };
       expect(bytesOf(packed)).toEqual(detail === 'near' ? near : far);
       const vertices = (packed.attributes.position!.array as Float32Array).length / 3;
       expect(vertices / was.count).toBeLessThan(0.8);
@@ -200,6 +205,18 @@ for (const detail of ['near', 'far'] as const)
       expect(again).toStrictEqual(packed);
     });
   });
+
+describe('the underside of a plain block', () => {
+  it('stays where it can be seen: under a roof on posts', () => {
+    const { own } = town(tile);
+    const porch = { ...own.buildings[0]!, props: { class: 'roof', height: 8 } };
+    const assembled = assembleBuildings(frame, { buildings: [porch], parts: [] }, [], {
+      world: worldSheet,
+    });
+    const { packed } = buildingMesh(frame, assembled, terrain, 'far', '');
+    expect(cornersOf(packed).some(({ normal }) => normal[1]! < -0.9)).toBe(true);
+  });
+});
 
 describe('an index', () => {
   const of = (count: number) =>

@@ -2,7 +2,7 @@
 // triangles (dev/globe/palette.ts `paintedWalls`), for the tests, in the terms of the app's own
 // attributes (src/render3d/context.ts).
 import type { Packed } from '../../dev/globe/job-build';
-import { BEND_MOST, HEIGHT_STEPS } from '../../dev/globe/palette';
+import { BEND_MOST, HEIGHT_STEPS, UPRIGHT } from '../../dev/globe/palette';
 
 export interface Corner {
   position: number[];
@@ -25,7 +25,13 @@ export function vertexOf({ attributes, surfaces }: Packed, i: number): Corner {
     const most = !normalized ? 1 : list instanceof Int8Array ? 127 : 32767;
     return Array.from(list.subarray(i * itemSize, (i + 1) * itemSize), (v) => v / most);
   };
-  const [x, y, z, bend] = at('normal') as [number, number, number, number];
+  // A plain block's faces: the way it faces, and the turn of the smooth normal, or up or down.
+  const [angle, turned] = at('normal') as [number, number];
+  const plain =
+    Math.abs(turned) > UPRIGHT
+      ? [0, Math.sign(turned), 0, 0]
+      : [Math.cos(angle * Math.PI), 0, Math.sin(angle * Math.PI), turned / UPRIGHT];
+  const [x, y, z, bend] = (surfaces ? at('normal') : plain) as [number, number, number, number];
   const [c, s] = [Math.cos(bend * BEND_MOST), Math.sin(bend * BEND_MOST)];
   const [along, up] = at('wall') as [number, number];
   const shape = {
