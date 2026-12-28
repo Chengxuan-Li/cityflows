@@ -88,7 +88,8 @@ export interface Source {
 }
 const sourceKey = ({ theme, tile }: Source) => `${theme}/${tileKey(tile)}`;
 
-/** What a fetch gives: the data, nothing where there is none, and the bytes it took on the link. */
+/** What a fetch gives: the data, nothing where there is none, and the bytes it took on the link: none
+ * for what the browser had kept, which tells nothing of the size (`Estimates`). */
 export interface Fetched {
   data?: ArrayBuffer;
   bytes: number;
@@ -456,7 +457,7 @@ export class RequestQueue<T extends TileRequest, W> {
         if (abort.signal.aborted) return;
         this.landed(load);
         this.failed.delete(key);
-        if (data) this.estimates.seen(load.source, bytes);
+        if (data && bytes) this.estimates.seen(load.source, bytes);
         this.ready(load, data);
       },
       (error: unknown) => {
