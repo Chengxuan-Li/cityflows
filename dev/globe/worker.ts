@@ -4,7 +4,7 @@
 import { cancelJob, cancelledMessage, isCancelled, jobEnded, jobStarted } from './cancel';
 import { GROUND_CELLS } from './ground';
 import { jobs } from './jobs';
-import { answered, post, type HaveMessage } from './worker-data';
+import { NetworkFailure, answered, post, type HaveMessage } from './worker-data';
 
 export type { BuildJob, Packed, TileStats } from './job-build';
 export type { DetailJob, DetailTimes } from './job-detail';
@@ -26,9 +26,9 @@ self.onmessage = async (event: MessageEvent) => {
     // A cancelled job may also stop on a request that was refused.
     if (isCancelled(message.id)) post(cancelledMessage(message.id));
     else {
-      const { stack, name } = (error ?? {}) as Partial<Error>;
-      // Late: a fetch passed its time limit (worker-data.ts `RASTER_MS`).
-      const late = name === 'TimeoutError';
+      const { stack } = (error ?? {}) as Partial<Error>;
+      // Late: the heights did not come, which says nothing about the tile.
+      const late = error instanceof NetworkFailure;
       post({ type: 'error', id: message.id, message: String(stack ?? error), late });
     }
   } finally {

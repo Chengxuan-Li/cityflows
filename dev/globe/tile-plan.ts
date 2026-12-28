@@ -508,7 +508,7 @@ export class TilePlan<M, W> {
   }
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
-   * facts fail the same way), unless it was only too `late`: something did not answer in time. */
+   * facts fail the same way), unless it was only `late`: the network did not bring what it needs. */
   fail(slot: Slot<M>, reason: string, late = false) {
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;

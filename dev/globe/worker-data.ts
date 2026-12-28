@@ -303,14 +303,29 @@ export async function loadLines(job: number, tile: TileId, level: CoarseLevel) {
 /** A height tile is waited for no longer than this, milliseconds: the page hears nothing meanwhile,
  * and ends a worker that is silent for a minute (tile-plan.ts `STUCK_MS`). */
 const RASTER_MS = 20_000;
+/** The network gave no answer that can be used: too late, cut off, or a server's error. The same job
+ * may well succeed later, so it is worth another try (tile-plan.ts `fail`). */
+export class NetworkFailure extends Error {}
+
+/** The bytes of a height tile, or null where there is none. */
+async function fetchRaster(z: number, x: number, y: number) {
+  try {
+    const response = await fetch(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`, {
+      signal: AbortSignal.timeout(RASTER_MS),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return await response.blob();
+  } catch (cause) {
+    throw new NetworkFailure(`height tile ${z}/${x}/${y}: ${String(cause)}`, { cause });
+  }
+}
+
 /** A height tile, or null where there is none (the open sea). */
 async function readRaster(z: number, x: number, y: number) {
-  const response = await fetch(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`, {
-    signal: AbortSignal.timeout(RASTER_MS),
-  });
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`height tile ${z}/${x}/${y}: ${response.status}`);
-  const bitmap = await createImageBitmap(await response.blob(), {
+  const blob = await fetchRaster(z, x, y);
+  if (!blob) return null;
+  const bitmap = await createImageBitmap(blob, {
     premultiplyAlpha: 'none',
     colorSpaceConversion: 'none',
   });
