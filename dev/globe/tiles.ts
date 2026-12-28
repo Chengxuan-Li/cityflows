@@ -15,14 +15,32 @@ import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
+import {
+  EXTENT,
+  WORLD,
+  tileFrame,
+  tileKey,
+  unitToLonLat,
+  type TileFrame,
+  type TileId,
+} from './overture';
+import { explain, type Picked } from './explain';
 import { overviewOf, reportOf, type TileReport } from './patch-report';
 import type { PatchSet, TilePatches } from './patches';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
-import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
+import {
+  nearKey,
+  paintKey,
+  regionTouches,
+  scopeAt,
+  shapeKey,
+  sheetsAt,
+  type Ruling,
+  type Sheets,
+} from './sheets';
 import { nearKeys, viewKey } from './stored';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
@@ -221,6 +239,8 @@ export class Tiles {
   /** The patches in force, and what became of them in each view of a zoom-14 tile. */
   private patches?: PatchSet;
   private readonly patched = new WeakMap<Layer, TileReport>();
+  /** What a tile shows while it does not yet show the rules and patches in force. */
+  private readonly shows = new WeakMap<Layer, Ruling>();
   /** `patchesAt`, by tile key, for the patches in force. */
   private touching = new Map<string, TilePatches | undefined>();
 
@@ -756,6 +776,9 @@ export class Tiles {
    * tiles as they are for good; one that is being painted is finished first, for the same reason.
    * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
   setSheets(sheets: Sheets, patches = this.patches) {
+    for (const slot of this.plan.slots.values())
+      if (slot.made && this.isUpToDate(slot, slot.made))
+        this.shows.set(slot.made, this.rulingAt(slot.tile));
     this.sheets = sheets;
     if (patches !== this.patches) this.touching = new Map();
     this.patches = patches;
@@ -959,6 +982,53 @@ export class Tiles {
             };
           }
         }
+    }
+    return undefined;
+  }
+
+  private rulingAt(tile: TileId): Ruling {
+    return { sheets: this.sheets, patches: this.patchesAt(tile)?.patches };
+  }
+
+  /** Whether a tile shows the rules and patches in force, colours included. */
+  private isUpToDate(slot: TileSlot, layer: Layer) {
+    return slot.rules === slot.madeWith && !this.paintSteps(slot, layer);
+  }
+
+  /** Why a building that is drawn looks as it does (explain.ts), by its ref; undefined where no tile
+   * with buildings of its own draws it. */
+  explain(ref: string): Picked | undefined {
+    for (const { slot } of this.plan.drawn.values()) {
+      const { tile, level, made } = slot;
+      if (!made || (level !== 'L1' && level !== 'L1-plain')) continue;
+      const pick = made.picks.find((pick) => pick.ref === ref);
+      if (!pick) continue;
+      const shown = this.isUpToDate(slot, made) ? undefined : this.shows.get(made);
+      const { sheets, patches = [] } = shown ?? this.rulingAt(tile);
+      const { cx, cy, mPerUnit } = this.frameOf(slot);
+      const [x0, y0, x1, y1] = pick.box;
+      // The scope the tile took for it (assemble.ts).
+      const { lon, lat } = unitToLonLat(
+        cx + (x0 + x1) / 2 / mPerUnit,
+        cy + (y0 + y1) / 2 / mPerUnit,
+      );
+      const { facts, areaM2, parts, ownHeight, gers, updated } = pick;
+      return {
+        explanation: explain(
+          facts,
+          ref,
+          areaM2,
+          scopeAt(sheetsAt(sheets, level), lon, lat),
+          patches,
+          {
+            total: parts,
+            ownHeight,
+          },
+        ),
+        gers,
+        ...(updated && { updated }),
+        tile: tileKey(tile),
+      };
     }
     return undefined;
   }

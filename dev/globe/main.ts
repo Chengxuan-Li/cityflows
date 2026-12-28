@@ -11,12 +11,11 @@ import { Globe } from './globe';
 import { flightPath } from './flight';
 import { Handover, type GeoPose } from './handover';
 import { shiftPoint } from './scene-frame';
-import { esc } from './esc';
+import { explainSection } from './explain';
 import { patchSet, readPatchFile, type PatchFile } from './patches';
 import { regions } from './places';
 import {
   Panel,
-  buildingSection,
   changeSection,
   detailSection,
   mb,
@@ -58,7 +57,6 @@ const settings = {
 
 const state: PanelState = {
   sheets: { world: structuredClone(worldSheet) },
-  explained: '',
   mode: 'globe',
   editing: 'world',
   cacheText: '',
@@ -102,7 +100,7 @@ const opening = () => ({
 function enter(lon: number, lat: number, name?: string) {
   endFlight();
   state.place = { lon, lat, name };
-  state.explained = '';
+  state.picked = undefined;
   marker.visible = false;
   tiles.clearBefore();
   tiles.enter(lon, lat);
@@ -125,7 +123,7 @@ const handover = new Handover({
         const { lon, lat } = view.at();
         state.place = { lon, lat };
       }
-      state.explained = '';
+      state.picked = undefined;
       marker.visible = false;
     }
     show(mode);
@@ -314,10 +312,12 @@ const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   changeSection(app),
   regionSection(app),
   patchesSection(app),
-  buildingSection(app),
+  explainSection(() => state.picked),
 ]);
 
 function render() {
+  // A new rule or patch shows in the explanation when it shows in the building.
+  if (state.picked) state.picked = tiles.explain(state.picked.explanation.ref) ?? state.picked;
   panel.render(tiles.report());
   divider.hidden = !(state.mode === 'view' && tiles.hasBefore && view.split > 0);
   divider.style.left = `${view.split * canvas.clientWidth}px`;
@@ -331,34 +331,10 @@ canvas.addEventListener('pointerup', (event) => {
   const ray = view.ray(event.clientX, event.clientY);
   const found = tiles.pick(ray.origin, ray.direction);
   if (!found) {
-    state.explained = '';
+    state.picked = undefined;
     marker.visible = false;
   } else {
-    const { pick, tile } = found;
-    const fact = (label: string, value: unknown) =>
-      value === undefined ? '' : `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
-    const why = (label: string, w: (typeof pick.why)['height']) =>
-      `<tr><td>${label}</td><td><b>${esc(w.value)}</b><br/><span class="${w.source}">${
-        w.source === 'mapped'
-          ? 'mapped'
-          : `estimated by the rule <code>${esc(w.rule)}</code>${w.scope ? ` of the sheet “${esc(w.scope)}”` : ''}`
-      }</span></td></tr>`;
-    state.explained = `
-      <table>
-        ${fact('Name', pick.name)}
-        <tr><td>Ref</td><td><code>${esc(pick.ref)}</code></td></tr>
-        <tr><td>Overture id</td><td><code>${esc(pick.gers)}</code></td></tr>
-        ${fact('Source', `${pick.dataset}${pick.updated ? `, object last edited ${pick.updated.slice(0, 10)}` : ''}`)}
-        ${fact('Kind', pick.facts.sub)}
-        ${fact('Mapped floors', pick.facts.levels)}
-        ${fact('Mapped roof height', pick.facts.roofHeightM)}
-        ${fact('Mapped colour', pick.facts.colour)}
-        ${fact('Parts', pick.parts || undefined)}
-        ${why('Height', pick.why.height)}
-        ${why('Roof', pick.why.roof)}
-        ${fact('Scope', pick.scope ?? 'world')}
-        ${fact('Drawn by tile', `${tile.z}/${tile.x}/${tile.y}`)}
-      </table>`;
+    state.picked = tiles.explain(found.ref);
     marker.position.set(found.at.x, found.at.y, found.at.z);
     marker.scale.setScalar(Math.max(0.6, view.pose().distance / 500));
     marker.visible = true;
@@ -387,6 +363,8 @@ const api = {
   /** The side the page shows. */
   mode: () => state.mode,
   report: () => tiles.report(),
+  /** Why a building that is drawn looks as it does, by its ref: data that JSON can hold. */
+  explain: (ref: string) => tiles.explain(ref)?.explanation,
   enter,
   flyTo,
   show,

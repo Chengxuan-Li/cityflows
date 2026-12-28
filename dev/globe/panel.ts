@@ -3,6 +3,7 @@
 // them in order and keeps the state they share.
 import { detailLayers, type DetailLayer } from './detail';
 import { esc } from './esc';
+import type { Picked } from './explain';
 import type { Globe } from './globe';
 import type { PatchFile } from './patches';
 import { places, regions } from './places';
@@ -24,7 +25,8 @@ export interface PanelState {
   sheets: Sheets;
   place?: { lon: number; lat: number; name?: string };
   /** What the building section shows, as HTML. */
-  explained: string;
+  /** The building clicked last, explained. */
+  picked?: Picked;
   mode: 'globe' | 'view';
   /** Which sheet the controls edit. */
   editing: 'region' | 'world';
@@ -416,17 +418,6 @@ export const regionSection = (app: PanelApp): Section => ({
       app.render();
     }
   },
-});
-
-/** The building clicked last: its facts, and where its height and roof came from (main.ts). */
-export const buildingSection = (app: PanelApp): Section => ({
-  id: 'building',
-  html() {
-    const { explained } = app.state;
-    return `<h2>Building</h2>
-    <div class="explain">${explained || '<p class="muted">Click a building in the 3D view.</p>'}</div>`;
-  },
-  on() {},
 });
 
 /** The patch files: whose they are, and what became of each patch. A file is outside data: all of it is

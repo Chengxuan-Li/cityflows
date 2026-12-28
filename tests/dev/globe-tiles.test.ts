@@ -19,7 +19,14 @@ import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
 import { groundMesh } from '../../dev/globe/ground';
 import { lightGround } from '../../dev/globe/layout';
-import { WORLD, lonLatToUnit, tileFrame, tileOfUnit, unitToLonLat } from '../../dev/globe/overture';
+import {
+  WORLD,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  tileOfUnit,
+  unitToLonLat,
+} from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import {
   ANCHOR_RANGE_M,
@@ -120,7 +127,11 @@ class FakeWorker {
           ring: [-h, -h, h, -h, h, h, -h, h],
           topM: 12,
           drawn: '12||flat',
+          facts: { heightM: 12 },
           why: {},
+          parts: 3,
+          areaM2: 400,
+          ownHeight: 2,
         },
       ],
       stats,
@@ -592,6 +603,64 @@ describe('a patch that changes a shape', () => {
     const near = ({ x, y }: Tile) =>
       Math.max(Math.abs(x - (home.x >> 2)), Math.abs(y - (home.y >> 2))) <= 1;
     expect(coarse.every(({ tile }) => near(tile))).toBe(true);
+  });
+});
+
+describe('the explanation of a building', () => {
+  const header = { id: 'a', date: '2026-12-01', credit: 'A. Mapper', licence: 'CC0-1.0' };
+  const file = (set: PatchFile['patches'][number]['set']): PatchFile => ({
+    header: { ...header, source: 'Seen' } as unknown as PatchFile['header'],
+    patches: [{ ref: REF, anchor: [...FREIBURG], set }],
+    rejected: [],
+  });
+
+  it('names the patch file, the map and the parts', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const plain = tiles.explain(clickMiddle(tiles, ...FREIBURG)!.ref)!;
+    expect(plain.explanation).toMatchObject({
+      ref: REF,
+      areaM2: 400,
+      scope: 'world',
+      parts: { total: 3, ownHeight: 2 },
+      properties: { height: { value: 12, from: 'map' } },
+    });
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 30 })]));
+    await settle(tiles);
+    const { explanation, tile } = tiles.explain(REF)!;
+    expect(explanation.properties.height).toMatchObject({ value: 30, from: 'patch' });
+    expect(explanation.properties.height.candidates.find(({ won }) => won)).toMatchObject({
+      kind: 'patch',
+      origin: { id: 'a', credit: 'A. Mapper' },
+    });
+    expect(tile).toBe(tileKey(tileOfUnit(...lonLatToUnit(...FREIBURG))));
+    expect(JSON.parse(JSON.stringify(explanation))).toEqual(explanation);
+    expect(tiles.explain('way/none')).toBeUndefined();
+  });
+
+  it('is that of what is drawn, until the tile is built again', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const height = () => tiles.explain(REF)!.explanation.properties.height.value;
+    FakeWorker.late = [];
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 30 })]));
+    expect(height()).toBe(12);
+    // A second change before the first has shown.
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 40 })]));
+    expect(height()).toBe(12);
+    const held = FakeWorker.late;
+    FakeWorker.late = undefined;
+    held.forEach((deliver) => deliver());
+    await settle(tiles);
+    expect(height()).toBe(40);
+  });
+
+  it('follows a change of colours once it is painted', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const colour = () => tiles.explain(REF)!.explanation.properties.roofColour.from;
+    const before = colour();
+    tiles.setSheets(tiles.sheets, patchSet([file({ roofColour: '#112233' })]));
+    expect(colour()).toBe(before);
+    await settle(tiles);
+    expect(colour()).toBe('patch');
   });
 });
 
