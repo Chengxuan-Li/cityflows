@@ -133,7 +133,7 @@ export function createTiledView(
   options: {
     demo: boolean;
     dayS?: number;
-    /** TASK-593: a click on the 3D view: the vehicle under it, or null. */
+    /** TASK-710: a click on the 3D view: the vehicle under it, or null. */
     onPick?: (target: FollowTarget | null) => void;
   } = { demo: true },
 ) {
@@ -440,7 +440,7 @@ export function createTiledView(
     setView((bounds.minX + bounds.maxX) / 2, (bounds.minY + bounds.maxY) / 2, scale);
   }
   let dragging: { x: number; y: number; cx: number; cy: number } | null = null;
-  /** TASK-593: the car the 2D map follows (trains and aircraft are drawn in 3D only), and
+  /** TASK-710: the car the 2D map follows (trains and aircraft are drawn in 3D only), and
    * whether a drag took the map from it. */
   let follow2d: number | null = null;
   let panned2d = false;
@@ -706,7 +706,7 @@ export function createTiledView(
   }
 
   const point = { x: 0, y: 0, heading: 0 };
-  /** TASK-593: the 2D map centred on car `id` where its record is (its road's line). */
+  /** TASK-710: the 2D map centred on car `id` where its record is (its road's line). */
   function centreOnCar(id: number) {
     const records = day.cars ? snapshot?.records : null;
     const i = records ? records.id.subarray(0, records.count).indexOf(id) : -1;
@@ -900,7 +900,7 @@ export function createTiledView(
     };
   }
 
-  // TASK-593: a click (no drag) on the 3D view picks the vehicle under it.
+  // TASK-710: a click (no drag) on the 3D view picks the vehicle under it.
   let down3d: Vec2 | null = null;
   canvas3d.addEventListener('pointerdown', (e) => {
     down3d = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
@@ -999,7 +999,7 @@ export function createTiledView(
         send({ type: 'hash', id });
       }),
     pauseAt,
-    /** TASK-593: the 3D view follows `target` (null: stops); `chase`: from behind it. */
+    /** TASK-710: the 3D view follows `target` (null: stops); `chase`: from behind it. */
     follow(target: FollowTarget | null, follow: boolean, chase: boolean) {
       follow2d = follow && target?.kind === 'vehicle' ? target.id : null;
       if (follow) panned2d = false;
@@ -1095,7 +1095,7 @@ declare global {
       /** TASK-583: the run's speed, as the speed menu sets it (the scripts may go past its x20). */
       setSpeed: (speed: number) => void;
       stats: () => TiledStats & { requestOrder: { map: string[]; cells: string[] } };
-      /** TASK-593: the vehicle the 3D view draws nearest a canvas point (CSS px), or null; where
+      /** TASK-710: the vehicle the 3D view draws nearest a canvas point (CSS px), or null; where
        * the selected one is drawn and what it is. */
       pickVehicle: (x: number, y: number) => FollowTarget | null;
       followState: () => ReturnType<TiledView['peekFollow']>;

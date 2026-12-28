@@ -539,7 +539,7 @@ export function createView3d(
   let held = false;
   controls.addEventListener('start', () => (held = true));
   controls.addEventListener('end', () => (held = false));
-  // TASK-593: the vehicle the camera follows (follow-camera.ts), the chase view, what the last
+  // TASK-710: the vehicle the camera follows (follow-camera.ts), the chase view, what the last
   // frame drew of it, and why the follow ended (read by `followState`).
   const follower = createCameraFollow(camera, controls);
   let riding: { target: FollowTarget; follow: boolean; chase: boolean } | null = null;
@@ -2049,7 +2049,7 @@ export function createView3d(
   let drawnCars: { matrix: Float32Array; record: Int32Array; n: number }[] = [];
   let drawnRecords: SnapshotMessage['records'] | null = null;
 
-  /** TASK-593: car `id` as the frame shows it: a puppet as drawn, else on its road's line from the
+  /** TASK-710: car `id` as the frame shows it: a puppet as drawn, else on its road's line from the
    * snapshot, carried on to the day clock by its motion between the last two snapshots (they come
    * ten a second); null while not shown, undefined once its trip is over. */
   function carVehicle(input: Frame3d, id: number): TiledVehicle | null | undefined {
@@ -2110,7 +2110,7 @@ export function createView3d(
     return { pose, name: `Car ${id}`, detail: null };
   }
 
-  /** TASK-593: the selected vehicle as this frame draws it, and the camera with it while it is
+  /** TASK-710: the selected vehicle as this frame draws it, and the camera with it while it is
    * followed. */
   function ride(now: number, input: Frame3d, heightPx: number) {
     const target = riding!.target;
@@ -2128,7 +2128,7 @@ export function createView3d(
     if (riding!.follow) follower.move(vehicle.pose, now, riding!.chase, held, heightPx);
   }
 
-  /** TASK-593: the vehicle drawn nearest a screen point (CSS pixels), within a few pixels. */
+  /** TASK-710: the vehicle drawn nearest a screen point (CSS pixels), within a few pixels. */
   function pickVehicle(x: number, y: number): FollowTarget | null {
     let best = null as { target: FollowTarget; px: number } | null;
     for (const { view } of layers.values()) {
@@ -2216,7 +2216,7 @@ export function createView3d(
     toScreen,
     toWorld,
     pickVehicle,
-    /** TASK-593: the selected vehicle (null: none), whether the camera follows it and whether
+    /** TASK-710: the selected vehicle (null: none), whether the camera follows it and whether
      * from behind it. A vehicle newly followed is glided onto from where the view is. */
     follow(target: FollowTarget | null, follow: boolean, chase: boolean) {
       const same =
@@ -2386,7 +2386,7 @@ export function createView3d(
         // The signals and plumes run on the car run's clock while the cars show, else the day's.
         simTimeS: input.cars ? (input.snapshot?.timeS ?? null) : input.dayTimeS,
         dayTimeS: input.dayTimeS,
-        // TASK-593: while a vehicle carries the camera, the labels wait as while it is held, and
+        // TASK-710: while a vehicle carries the camera, the labels wait as while it is held, and
         // are placed now and then (follow-camera.ts).
         held: held || (carriedBy() && follower.hold),
         placeLabels: carriedBy() && follower.takePlace(),

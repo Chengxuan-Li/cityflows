@@ -11,7 +11,7 @@ import {
   sameFollow,
 } from '../../src/render/follow';
 
-// TASK-593: the rules the 2D and 3D views share while the camera follows a vehicle.
+// TASK-710: the rules the 2D and 3D views share while the camera follows a vehicle.
 
 /** The glide's lag after `seconds` stepped at `fps`, from 1. */
 function glide(seconds: number, fps: number) {
@@ -20,7 +20,7 @@ function glide(seconds: number, fps: number) {
   return lag;
 }
 
-test('T593 the glide onto the vehicle is the same at any frame rate and never overshoots', () => {
+test('T710 the glide onto the vehicle is the same at any frame rate and never overshoots', () => {
   for (const seconds of [0.2, 0.5, 1]) {
     const at60 = glide(seconds, 60);
     expect(glide(seconds, 30)).toBeCloseTo(at60, 6);
@@ -33,7 +33,7 @@ test('T593 the glide onto the vehicle is the same at any frame rate and never ov
   expect(glideLeft(0)).toBe(1);
 });
 
-test('T593 the chase view turns behind the heading the short way round, at any frame rate', () => {
+test('T710 the chase view turns behind the heading the short way round, at any frame rate', () => {
   const turn = (azimuth: number, heading: number, seconds: number, fps: number) => {
     for (let k = 0; k < Math.round(seconds * fps); k++)
       azimuth = chaseAzimuth(azimuth, heading, 1 / fps);
@@ -76,7 +76,7 @@ function placements(pxPerS: number, seconds: number, fps: number, stopAfterS = I
   return { placed, held };
 }
 
-test('T593 labels are placed now and then while a vehicle carries the camera, never per frame', () => {
+test('T710 labels are placed now and then while a vehicle carries the camera, never per frame', () => {
   // Fast (600 px/s, faster than still): about once per followLabelMs over 9 s, at 60 and 240 fps.
   const expected = Math.floor(9000 / followLabelMs);
   for (const fps of [60, 240]) {
@@ -96,7 +96,7 @@ test('T593 labels are placed now and then while a vehicle carries the camera, ne
   expect(stopped.placed).toBe(Math.floor(2000 / followLabelMs));
 });
 
-test('T593 what can be followed, and the same vehicle across a copied selection', () => {
+test('T710 what can be followed, and the same vehicle across a copied selection', () => {
   expect(followTargetOf({ kind: 'vehicle', id: 3 })).toEqual({ kind: 'vehicle', id: 3 });
   expect(followTargetOf({ kind: 'train', id: 't:1', route: 2 })?.kind).toBe('train');
   expect(followTargetOf({ kind: 'aircraft', id: 7 })?.kind).toBe('aircraft');

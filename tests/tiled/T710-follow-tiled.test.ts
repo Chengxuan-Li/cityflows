@@ -4,7 +4,7 @@ import { expect, test } from 'vitest';
 import { followLabelMs, type FollowPose } from '../../src/render/follow';
 import { createCameraFollow } from '../../src/tiled/follow-camera';
 
-// TASK-593 (the A2 port): the tiled 3D view's camera following a vehicle.
+// TASK-710 (the A2 port): the tiled 3D view's camera following a vehicle.
 
 const heightPx = 900;
 function rig() {
@@ -24,7 +24,7 @@ const car = (t: number): FollowPose => ({
   speedMps: 10,
 });
 
-test('T593 the tiled camera glides onto the vehicle and keeps the distance, pitch and bearing', () => {
+test('T710 the tiled camera glides onto the vehicle and keeps the distance, pitch and bearing', () => {
   const { camera, controls, follow } = rig();
   for (let k = 0; k <= 4 * 60; k++)
     follow.move(car(k / 60), (1000 * k) / 60, false, false, heightPx);
@@ -38,7 +38,7 @@ test('T593 the tiled camera glides onto the vehicle and keeps the distance, pitc
   expect(follow.hold).toBe(true);
 });
 
-test('T593 the tiled chase view turns behind the heading; a pan ends the follow', () => {
+test('T710 the tiled chase view turns behind the heading; a pan ends the follow', () => {
   const { camera, controls, follow } = rig();
   for (let k = 0; k <= 8 * 60; k++)
     follow.move(car(k / 60), (1000 * k) / 60, true, false, heightPx);
@@ -61,7 +61,7 @@ test('T593 the tiled chase view turns behind the heading; a pan ends the follow'
   expect(follow.panned(heightPx)).toBe(true);
 });
 
-test('T593 the tiled follow asks for the labels now and then, not every frame', () => {
+test('T710 the tiled follow asks for the labels now and then, not every frame', () => {
   const { follow } = rig();
   let asked = 0;
   for (let k = 0; k <= 9 * 60; k++) {

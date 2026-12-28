@@ -271,7 +271,7 @@ function bindPointer(
   /** Traffic cells, the demo camera: a vehicle drawn on the overlay only (a puppet) under the
    *  pointer, picked before the scene's. */
   overlayPick: (screen: Vec2) => Pick | null = () => null,
-  /** TASK-593: a drag began to pan the map. */
+  /** TASK-710: a drag began to pan the map. */
   onPan: () => void = () => {},
 ) {
   const { getState } = useAppStore;
@@ -1178,7 +1178,7 @@ export function MapView() {
         );
       }
 
-      /** TASK-593: the 2D map's follow: the glide's lag (null before its first frame). */
+      /** TASK-710: the 2D map's follow: the glide's lag (null before its first frame). */
       let following2D: { target: FollowTarget; lag: Vec2 | null; lastMs: number } | null = null;
       /** The followed vehicle as the last frame drew it. */
       let followDrawn: FollowPose | null = null;
@@ -1883,7 +1883,7 @@ export function MapView() {
             : Number.isFinite(snapshotTime)
               ? snapshotTime
               : (run?.timeS ?? 0);
-        // TASK-593 (TASK-301): the camera follows the selected vehicle.
+        // TASK-710 (TASK-301): the camera follows the selected vehicle.
         const followed = followedOf(getState());
         if (shown3D) three!.follow(followed, getState().followChase);
         const playing = run?.status === 'playing';
@@ -1963,7 +1963,7 @@ export function MapView() {
         },
         () => tools[getState().tool],
         (screen) => debug.overlayPick(screen, active3D),
-        // TASK-593: a pan takes the map from the followed vehicle.
+        // TASK-710: a pan takes the map from the followed vehicle.
         () => {
           if (followedOf(getState())) getState().stopFollow();
         },

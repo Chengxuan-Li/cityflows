@@ -232,7 +232,7 @@ function create(ctx: LayerViewContext): LayerView {
   const carData = new Float32Array(4);
   const gearData = new Float32Array(8);
   const head: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
-  /** TASK-593: the trains of the last frame (the region's), and the drawn cars' middles (trip, x, y,
+  /** TASK-710: the trains of the last frame (the region's), and the drawn cars' middles (trip, x, y,
    * z), for picking and following. */
   let lastTrains: TrainAt[] = [];
   let lastTime: number | null = null;
@@ -405,7 +405,7 @@ function create(ctx: LayerViewContext): LayerView {
     trainsStats.far = farCars;
   }
 
-  /** TASK-593: a train's trip as a follow target, and back. */
+  /** TASK-710: a train's trip as a follow target, and back. */
   const targetOf = (trip: number): FollowTarget => ({
     kind: 'train',
     id: `trip:${trip}`,

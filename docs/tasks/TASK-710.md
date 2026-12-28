@@ -1,6 +1,8 @@
-# TASK-593: Follow a vehicle with the camera
+# TASK-710: Follow a vehicle with the camera
 
 Round 5 (lead, 2026-12-27). Decision note: `docs/decisions/2026-12-27-follow-vehicle.md`.
+Numbered TASK-710 when written; renumbered 710 because the globe line's TASK-710 (refs, seeds and
+sources) holds that number (Frankfurt tasks use 700-799 from round 6).
 
 Owner: "allow user to follow a vehicle (this change should go to main first ... then merge to this
 work)".
@@ -50,7 +52,7 @@ work)".
 
 ## Tests
 
-`tests/render/T593-follow.test.ts`:
+`tests/render/T710-follow.test.ts`:
 
 - The glide converges at the same rate at 30, 60 and 240 fps and never overshoots; the chase turn
   takes the short way round and is frame-rate independent.
@@ -60,7 +62,7 @@ work)".
 - `followTargetOf` and `sameFollow`: what can be followed, and a selection copied after an edit
   is the same vehicle.
 
-`tests/e2e/T593-follow-vehicle.spec.ts` (light set): on the 5 × 5 grid, a car picked in 2D is
+`tests/e2e/T710-follow-vehicle.spec.ts` (light set): on the 5 × 5 grid, a car picked in 2D is
 followed (the map keeps it centred while it drives at ×5), the panel names it, a drag stops the
 follow; followed again in 3D, it stays centred, Escape stops it and keeps the selection; then
 followed to the end of its trip, which ends the follow with a note.
@@ -85,6 +87,6 @@ The tiled view of Frankfurt Rhine-Main (`?city=a2&tiled`) has no inspector, so a
 - **2D**: the tiled 2D map draws cars only: it keeps a followed car centred (its road line at the
   snapshot); a followed train or aircraft ends with a note when the view switches to 2D.
 
-`tests/tiled/T593-follow-tiled.test.ts`: the tiled camera glides onto a car and keeps its offset,
+`tests/tiled/T710-follow-tiled.test.ts`: the tiled camera glides onto a car and keeps its offset,
 the chase view turns behind it (not while the user holds the camera), a pan of 20 m ends the
 follow and a few centimetres do not, the labels are asked for about once per `followLabelMs`.

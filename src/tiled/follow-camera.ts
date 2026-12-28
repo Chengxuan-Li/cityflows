@@ -10,7 +10,7 @@ import {
 } from '../render/follow';
 
 /**
- * TASK-593 (the A2 port): the tiled 3D view's camera following a vehicle, as the app's 3D view
+ * TASK-710 (the A2 port): the tiled 3D view's camera following a vehicle, as the app's 3D view
  * follows one (render3d/scene.ts `applyFollow`, the rules in render/follow.ts): the camera and its
  * target move with the vehicle at its place in the frame, gliding onto it first; the user's
  * distance, pitch and bearing are kept (the chase view turns the bearing behind its heading while

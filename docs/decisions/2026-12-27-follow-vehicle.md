@@ -1,6 +1,6 @@
 # Following a vehicle with the camera
 
-Date: 2026-12-27. Task: `docs/tasks/TASK-593.md`. Owner: "allow user to follow a vehicle (this
+Date: 2026-12-27. Task: `docs/tasks/TASK-710.md`. Owner: "allow user to follow a vehicle (this
 change should go to main first ... then merge to this work)".
 
 ## Decisions

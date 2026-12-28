@@ -127,7 +127,7 @@ export interface AirportStats {
   bytes: number;
   files: string[];
   error: string | null;
-  /** TASK-593: the aircraft drawn as models: id, world x and z, speed (for the scripts to aim). */
+  /** TASK-710: the aircraft drawn as models: id, world x and z, speed (for the scripts to aim). */
   drawn: [number, number, number, number][];
 }
 
@@ -161,7 +161,7 @@ function create(ctx: LayerViewContext): LayerView {
   };
   let casting = false;
   let lightOn = 0;
-  /** TASK-593: every aircraft's pose at the last update (for following and its words). */
+  /** TASK-710: every aircraft's pose at the last update (for following and its words). */
   let lastPoses = new Map<number, AircraftPose>();
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };

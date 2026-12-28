@@ -633,7 +633,7 @@ export class Aircraft3D {
     return this.models.get(id)?.mesh.root.position ?? null;
   }
 
-  /** TASK-593: where aircraft `id` is drawn, its heading and speed; null when it is not. */
+  /** TASK-710: where aircraft `id` is drawn, its heading and speed; null when it is not. */
   poseOf(id: number): FollowPose | null {
     const model = this.models.get(id);
     if (!model) return null;

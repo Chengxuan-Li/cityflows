@@ -3424,7 +3424,7 @@ a.menu-item:hover {
   text-transform: uppercase;
 }
 
-/* TASK-593: what the camera follows, over the map's top, with Chase (3D) and Stop. */
+/* TASK-710: what the camera follows, over the map's top, with Chase (3D) and Stop. */
 .map-follow {
   position: absolute;
   top: var(--inset);

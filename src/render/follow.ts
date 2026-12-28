@@ -1,4 +1,4 @@
-// TASK-593: the camera following a moving vehicle, in 2D and 3D: what can be followed, the glide
+// TASK-710: the camera following a moving vehicle, in 2D and 3D: what can be followed, the glide
 // onto it, the chase view's turn behind it, and when labels are placed while it carries the
 // camera. The views place the camera; these are the rules they share.
 import type { Pick } from './types';

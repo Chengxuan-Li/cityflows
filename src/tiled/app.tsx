@@ -133,7 +133,7 @@ export function TiledMap({
   const mode = useAppStore((state) => state.viewMode);
   const phone = usePhone();
   const [credits, setCredits] = useState<Credit[]>([]);
-  /** TASK-593: the selected vehicle as the view last drew it. */
+  /** TASK-710: the selected vehicle as the view last drew it. */
   const [ridden, setRidden] = useState<{ name: string; detail: string | null } | null>(null);
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({
     loading: true,
@@ -144,7 +144,7 @@ export function TiledMap({
     const view = createTiledView(canvasRef.current!, canvas3dRef.current!, base, atS, initialMode, {
       demo: false,
       dayS,
-      // TASK-593: a click on a vehicle selects it (the follow panel offers to follow it).
+      // TASK-710: a click on a vehicle selects it (the follow panel offers to follow it).
       onPick: (target) => useAppStore.getState().select(target),
     });
     setView(view);
@@ -172,7 +172,7 @@ export function TiledMap({
     // Fit region (the F key, the corner's button): the store counts the requests.
     const unFit = subscribe((state, before) => {
       if (state.fitRequest !== before.fitRequest) view.fit();
-      // TASK-593: trains and aircraft are drawn (and followed) in the 3D view only.
+      // TASK-710: trains and aircraft are drawn (and followed) in the 3D view only.
       const followed = followedOf(state);
       if (
         state.viewMode === '2d' &&
@@ -181,7 +181,7 @@ export function TiledMap({
         followed.kind !== 'vehicle'
       )
         state.stopFollow('Trains and aircraft are followed in the 3D view');
-      // TASK-593: the selected vehicle, followed or not, and the chase view.
+      // TASK-710: the selected vehicle, followed or not, and the chase view.
       if (
         state.selection !== before.selection ||
         state.follow !== before.follow ||
@@ -190,7 +190,7 @@ export function TiledMap({
         view.follow(followTargetOf(state.selection), followedOf(state) !== null, state.followChase);
     });
     const timer = setInterval(() => {
-      // TASK-593: what the selected vehicle is, its speed, and the end of a follow.
+      // TASK-710: what the selected vehicle is, its speed, and the end of a follow.
       const { ridden, ended } = view.followState();
       const selected = followTargetOf(getState().selection);
       if (ended === 'gone' && selected) {
@@ -313,7 +313,7 @@ export function TiledMap({
   );
 }
 
-/** TASK-593: over the map's top while a vehicle is selected in the 3D view: what it is, where it
+/** TASK-710: over the map's top while a vehicle is selected in the 3D view: what it is, where it
  * goes and its speed, Follow (or Chase and Stop while followed) and Close; after a followed
  * vehicle left the day's service, why, for a moment. As the app's follow panel (ui/follow-panel.tsx),
  * with the words the tiled layers give. */

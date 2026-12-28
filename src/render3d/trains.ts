@@ -391,7 +391,7 @@ export class Trains3D {
     this.lights.value = level;
   }
 
-  /** TASK-593: where train `id` is drawn: the middle of its drawn cars (x east, height, y
+  /** TASK-710: where train `id` is drawn: the middle of its drawn cars (x east, height, y
    * south), its heading and speed; null while none of its cars is drawn. */
   poseOf(id: string): FollowPose | null {
     let n = 0,

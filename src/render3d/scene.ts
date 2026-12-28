@@ -800,7 +800,7 @@ export class Scene3D {
   private apron: Apron3D | undefined;
   /** Wind turbines (turbines.ts), shown with the surroundings. */
   private turbines: Turbines3D | undefined;
-  /** TASK-593: the vehicle the camera follows: the lag of the glide onto it (null before its
+  /** TASK-710: the vehicle the camera follows: the lag of the glide onto it (null before its
    * first frame), whether in the chase view, the labels' pacing and its pose in the last frame. */
   private followed: {
     target: FollowTarget;
@@ -829,7 +829,7 @@ export class Scene3D {
   /** TASK-454: as `Scene.setStatefulTrains`. */
   statefulTrains = false;
   private selectedTrain: string | null = null;
-  /** The trains as last posed (TASK-593: a followed train in a tunnel is not drawn). */
+  /** The trains as last posed (TASK-710: a followed train in a tunnel is not drawn). */
   private trainPoses: TrainPose[] = [];
   /** The moment those poses are of (a snapshot's, or the shown one), and the shown moment. */
   private trainPosesS = 0;
@@ -5858,7 +5858,7 @@ export class Scene3D {
     );
   }
 
-  /** TASK-593 (TASK-301): keeps the camera on a vehicle (null: stops), `chase`: behind it. Called
+  /** TASK-710 (TASK-301): keeps the camera on a vehicle (null: stops), `chase`: behind it. Called
    * each frame; a new vehicle is glided onto from where the view is. Orbiting and zooming turn and
    * close on it (zoom to the cursor is off meanwhile); a pan ends it (`takeFollowLeft`). */
   follow(target: FollowTarget | null, chase = false) {
@@ -6014,7 +6014,7 @@ export class Scene3D {
   render(elapsedS: number, timeS: number, playing: boolean, motionTimeS = timeS) {
     const renderStart = performance.now();
     if (this.flight) this.fly(renderStart);
-    // TASK-593: a pan moves the controls' target off the followed vehicle (rotation and zoom,
+    // TASK-710: a pan moves the controls' target off the followed vehicle (rotation and zoom,
     // with zoom to the cursor off, leave it); a few pixels of it end the follow.
     const followFrom = this.followed && !this.followLeft ? this.controls.target.clone() : null;
     this.controls.update();
@@ -6068,7 +6068,7 @@ export class Scene3D {
     const now = performance.now();
     // Labels settle by the clock (60 ms and two animation frames still), so a test capture's two
     // frames could straddle the settling: a capture places them at once instead.
-    // TASK-593: while a vehicle carries the camera, `applyFollow` asks for its placements.
+    // TASK-710: while a vehicle carries the camera, `applyFollow` asks for its placements.
     const followPlace = this.followPlace;
     this.followPlace = false;
     if (
@@ -6170,7 +6170,7 @@ export class Scene3D {
         this.vehicleDetail,
         this.camera,
       );
-    // TASK-593: the camera moves with the followed vehicle once every moving thing is posed.
+    // TASK-710: the camera moves with the followed vehicle once every moving thing is posed.
     if (this.followed) this.applyFollow(now);
     const index = this.selectedId === null ? -1 : this.vehicles.instanceOf(this.selectedId);
     this.selection.visible = index >= 0;
