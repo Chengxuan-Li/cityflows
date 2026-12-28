@@ -1,0 +1,235 @@
+// Prototype (not for main): how much the tiles may hold, what goes when they hold more, and how
+// much joins the scene in one frame. Learned from Frankfurt's budgets (src/tiled/view3d.ts and the
+// loader of src/tiled/tiles.ts on claude/a2-round2). Counts bytes; knows nothing of three.js.
+import type { Level } from './select';
+
+/** The levels that share a budget. */
+export type Group = 'N' | 'L1' | 'coarse';
+export const groupOf = (level: Level): Group =>
+  level === 'N' ? 'N' : level === 'L1' || level === 'L1-plain' ? 'L1' : 'coarse';
+
+/** Bytes the tiles of a group may hold: geometry and textures, as the GPU has them. */
+export const BUDGET_BYTES: Readonly<Record<Group, number>> = { N: 300e6, L1: 300e6, coarse: 120e6 };
+
+/** What a tile is taken to hold before any of its level is held. `N`: a town's (the bench found 4 MB
+ * on farmland to 296 MB at Zurich main station). `L1`: a 2048 px picture with its smaller copies,
+ * 22 MB, and the prisms; plain, a 1024 px one, 6 MB. Coarse: a 256 px picture and a ground of 64
+ * by 64 cells, with some boxes at `L2`. */
+const EXPECTED_BYTES: Readonly<Record<Level, number>> = {
+  N: 150e6,
+  L1: 40e6,
+  'L1-plain': 12e6,
+  L2: 1.5e6,
+  L3: 1e6,
+  L4: 1e6,
+  L5: 1e6,
+};
+
+/** The most the factor can be; 1 is no change. */
+const FACTOR_MOST = 8;
+/** The factor comes down only once the wanted bytes are under this share of the budget, and then
+ * by at most a tenth a selection, so that it does not swing. */
+const SLACK = 0.6;
+const FACTOR_FALL = 0.9;
+
+/** Tiles whose sizes are remembered after they are let go. */
+const REMEMBERED = 1000;
+
+export interface BudgetTile {
+  /** Names what is held; the same tile at two levels has two keys. */
+  key: string;
+  level: Level;
+}
+
+interface Held {
+  level: Level;
+  bytes: number;
+}
+
+/** What is held, by key, the least recently wanted first. */
+export class Budget {
+  private readonly held = new Map<string, Held>();
+  /** What each tile came to, kept when it is let go: a tile dropped for its size must not be taken
+   * for a lighter one, wanted again and built again. */
+  private readonly sizes = new Map<string, number>();
+  private wanted: readonly BudgetTile[] = [];
+  /** The keys that must stay: those wanted, and those drawn until the wanted ones are ready. */
+  private kept = new Set<string>();
+  private load = 1;
+
+  constructor(private readonly limits = BUDGET_BYTES) {}
+
+  /** The factor for the next selection, 1 to 8: it multiplies the error a tile may have on screen,
+   * so that fewer and coarser tiles are wanted. */
+  get factor() {
+    return this.load;
+  }
+
+  /** A selection was made with `factor`: what it wants, the most important first, and the keys of
+   * tiles that are still drawn although not wanted. Call it once for each selection, since the
+   * factor is corrected by what the selection came to. Returns the keys to let go of. */
+  want(tiles: readonly BudgetTile[], drawn: Iterable<string> = []): string[] {
+    this.wanted = tiles;
+    this.kept = new Set(drawn);
+    for (const { key } of tiles) this.kept.add(key);
+    // The most important is the most recently wanted.
+    for (const key of [...this.kept].reverse()) {
+      const held = this.held.get(key);
+      if (!held) continue;
+      this.held.delete(key);
+      this.held.set(key, held);
+    }
+    this.steer();
+    return this.evict();
+  }
+
+  /** A tile came to hold `bytes` in all, or its bytes changed. Returns the keys to let go of. */
+  hold(key: string, level: Level, bytes: number): string[] {
+    this.held.delete(key);
+    this.held.set(key, { level, bytes });
+    this.sizes.delete(key);
+    this.sizes.set(key, bytes);
+    if (this.sizes.size > REMEMBERED) this.sizes.delete(this.sizes.keys().next().value!);
+    return this.evict();
+  }
+
+  /** A tile was let go for another reason than the budget. */
+  release(key: string) {
+    this.held.delete(key);
+  }
+
+  /** Nothing is held or wanted any more: a new place. */
+  clear() {
+    this.held.clear();
+    this.sizes.clear();
+    this.wanted = [];
+    this.kept.clear();
+    this.load = 1;
+  }
+
+  /** How many of the tiles that would get the near detail fit its budget, counted from the first
+   * (`nearest`: their keys, the nearest first); at least one. The caller wants no more than these.
+   * The factor does not follow their bytes: their number is a setting, so a larger factor would
+   * coarsen the rest of the view and hardly lower them. */
+  nearLimit(nearest: readonly string[]) {
+    const expected = this.expected('N');
+    let bytes = 0,
+      n = 0;
+    for (const key of nearest) {
+      bytes += this.sizes.get(key) ?? expected;
+      if (bytes > this.limits.N) break;
+      n++;
+    }
+    return Math.max(1, n);
+  }
+
+  /** Bytes by group: held, held by wanted tiles, and wanted (as last seen, or expected). */
+  report() {
+    const group = () => ({ held: 0, wantedHeld: 0, wanted: 0 });
+    const sums = { N: group(), L1: group(), coarse: group() };
+    for (const { level, bytes } of this.held.values()) sums[groupOf(level)].held += bytes;
+    const expected = new Map<Level, number>();
+    for (const { key, level } of this.wanted) {
+      const sum = sums[groupOf(level)];
+      const held = this.held.get(key)?.bytes;
+      if (held !== undefined) sum.wantedHeld += held;
+      if (!expected.has(level)) expected.set(level, this.expected(level));
+      sum.wanted += this.sizes.get(key) ?? expected.get(level)!;
+    }
+    return sums;
+  }
+
+  /** The mean of the tiles of a level that are held, with the table's figure as one of them. */
+  private expected(level: Level) {
+    let sum = EXPECTED_BYTES[level],
+      n = 1;
+    for (const held of this.held.values())
+      if (held.level === level) {
+        sum += held.bytes;
+        n++;
+      }
+    return sum / n;
+  }
+
+  /** The wanted tiles were chosen with the factor as it is, so it is corrected, not set. Their
+   * number falls with about the square of it, as the area seen at a given detail does. */
+  private steer() {
+    const sums = this.report();
+    const share = Math.max(
+      sums.L1.wanted / this.limits.L1,
+      sums.coarse.wanted / this.limits.coarse,
+    );
+    if (share > 1) this.load *= Math.sqrt(share);
+    else if (share < SLACK) this.load *= Math.max(FACTOR_FALL, Math.sqrt(share));
+    this.load = Math.min(FACTOR_MOST, Math.max(1, this.load));
+  }
+
+  private evict() {
+    const over = this.report();
+    const gone: string[] = [];
+    for (const [key, { level, bytes }] of this.held) {
+      const group = groupOf(level);
+      if (over[group].held <= this.limits[group] || this.kept.has(key)) continue;
+      over[group].held -= bytes;
+      this.held.delete(key);
+      gone.push(key);
+    }
+    return gone;
+  }
+}
+
+/** Bytes that may join the scene in one frame: the first frame that draws a buffer or a picture
+ * waits for it to reach the GPU. */
+export const STAGE_GEOMETRY_BYTES = 6e6;
+export const STAGE_TEXTURE_BYTES = 8e6;
+
+/** Bytes of a square RGBA texture on the GPU, with its smaller copies (mipmaps) or without. */
+export const textureBytes = (px: number, mipmaps = true) => px * px * 4 * (mipmaps ? 4 / 3 : 1);
+
+/** Something that joins the scene in one go: a mesh, or a tile's picture. */
+export interface Piece {
+  /** The tile it belongs to, by the caller's key. */
+  key: string;
+  geometry: number;
+  textures: number;
+}
+
+/** What is made and waits to join the scene, in the order it came. */
+export class Staging<P extends Piece = Piece> {
+  private waiting: P[] = [];
+
+  get size() {
+    return this.waiting.length;
+  }
+
+  add(piece: P) {
+    this.waiting.push(piece);
+  }
+
+  /** The pieces that join in this frame, within both caps. One that is larger than a cap could
+   * never join within it: it has a frame of its own. */
+  frame(): P[] {
+    let geometry = 0,
+      textures = 0,
+      n = 0;
+    for (const piece of this.waiting) {
+      geometry += piece.geometry;
+      textures += piece.textures;
+      if (n && (geometry > STAGE_GEOMETRY_BYTES || textures > STAGE_TEXTURE_BYTES)) break;
+      n++;
+    }
+    return this.waiting.splice(0, n);
+  }
+
+  /** Whether a tile still has pieces that wait: it is not ready to be drawn in another's place. */
+  waits(key: string) {
+    return this.waiting.some((piece) => piece.key === key);
+  }
+
+  /** Takes out the pieces of a tile that is let go, for the caller to dispose of. */
+  drop(key: string): P[] {
+    const gone = this.waiting.filter((piece) => piece.key === key);
+    this.waiting = this.waiting.filter((piece) => piece.key !== key);
+    return gone;
+  }
+}
