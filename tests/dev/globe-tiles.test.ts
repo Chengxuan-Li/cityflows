@@ -488,7 +488,11 @@ describe('what goes wrong with the browser’s store', () => {
     const hear = (causes: string[]) =>
       (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
         undefined,
-        { type: 'store', id: 1, news: { stored: 0, read: 1, missed: 2, refused: 1, causes } },
+        {
+          type: 'store',
+          id: 1,
+          news: { stored: 0, read: 1, missed: 2, refused: 1, skipped: 1, causes },
+        },
       );
     const { store } = tiles.report();
     for (const cause of ['the disk is full', 'the disk is full', 'too slow', 'the disk is full'])
@@ -499,7 +503,7 @@ describe('what goes wrong with the browser’s store', () => {
     ]);
     expect(tiles.report().store.tiles).toEqual({
       stored: store.tiles.stored,
-      ...{ read: 4, missed: 8, refused: 4, causes: ['the disk is full', 'too slow'] },
+      ...{ read: 4, missed: 8, refused: 4, skipped: 4, causes: ['the disk is full', 'too slow'] },
     });
     warned.mockRestore();
   });

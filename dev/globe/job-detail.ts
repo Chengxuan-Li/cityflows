@@ -8,7 +8,7 @@ import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from '
 import type { TilePatches } from './patches';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
-import { mustHave, nearKeys, storeTile, storedTile, used } from './stored';
+import { mustHave, nearKeys, skipped, storeTile, storedTile, used } from './stored';
 import {
   NetworkFailure,
   Refused,
@@ -231,7 +231,9 @@ export async function detail(job: DetailJob) {
 
   // Stored before the page hears that the tile is complete, and gives this worker its next job. One
   // that lacks a layer is not: it may come out whole the next time.
-  if (keys && stats.ok && !stats.errors.length)
+  const whole = stats.ok && !stats.errors.length;
+  if (keys && !whole) skipped();
+  if (keys && whole)
     for (const [unit, key] of keys.entries())
       await storeTile(key, tile, (): Stored => {
         return { parts: kept.filter(({ about }) => about.block === unit), stats };

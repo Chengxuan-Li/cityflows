@@ -119,6 +119,8 @@ export interface StoreCounts {
   missed: number;
   /** Not stored, or not read although it may be there: the store refused or took too long. */
   refused: number;
+  /** Drawn and deliberately not stored: made without something that may be there the next time. */
+  skipped: number;
 }
 export interface StoreNews extends StoreCounts {
   /** What went wrong, each cause once. */
@@ -130,19 +132,22 @@ export interface StoreMessage {
   id: number;
   news: StoreNews;
 }
-export const noNews = (): StoreNews => ({ stored: 0, read: 0, missed: 0, refused: 0, causes: [] });
+const counts = ['stored', 'read', 'missed', 'refused', 'skipped'] as const;
+export const noNews = (): StoreNews => ({
+  ...{ stored: 0, read: 0, missed: 0, refused: 0, skipped: 0 },
+  causes: [],
+});
 let news = noNews();
 
 /** Adds news to news. */
 export function addNews(to: StoreNews, more: StoreNews) {
-  for (const name of ['stored', 'read', 'missed', 'refused'] as const) to[name] += more[name];
+  for (const name of counts) to[name] += more[name];
   for (const cause of more.causes) if (!to.causes.includes(cause)) to.causes.push(cause);
 }
 /** What happened in this thread since this was last called; undefined if nothing did. A worker sends it
  * to the page, which says each cause once (tiles.ts). */
 export function takeNews(): StoreNews | undefined {
-  const { stored, read, missed, refused, causes } = news;
-  if (!stored && !read && !missed && !refused && !causes.length) return undefined;
+  if (!news.causes.length && !counts.some((name) => news[name])) return undefined;
   const taken = news;
   news = noNews();
   return taken;
@@ -150,10 +155,13 @@ export function takeNews(): StoreNews | undefined {
 function wentWrong(cause: string) {
   if (!news.causes.includes(cause)) news.causes.push(cause);
 }
-function refused(cause: string) {
+/** The store refused, or took too long. */
+export function refused(cause: string) {
   news.refused++;
   wentWrong(cause);
 }
+/** A tile is drawn, and not to be stored: it lacks something. */
+export const skipped = () => void news.skipped++;
 
 /** The browser's store is waited for no longer than this, milliseconds. */
 const STORE_MS = 3000;

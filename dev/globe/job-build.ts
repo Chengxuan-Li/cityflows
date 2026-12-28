@@ -27,7 +27,7 @@ import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId }
 import type { TileReport } from './patch-report';
 import type { TilePatches } from './patches';
 import { paintKey, sheetsAt, type Sheets } from './sheets';
-import { mustHave, storeTile, storedTile, used, viewKey } from './stored';
+import { mustHave, skipped, storeTile, storedTile, used, viewKey } from './stored';
 import {
   baseFor,
   decodedMs,
@@ -444,6 +444,7 @@ export async function build(job: BuildJob) {
     trees.buffer as ArrayBuffer,
   ]);
   // Last: nothing on the page waits for it. This worker's next job does (worker.ts).
+  if (key && !store) skipped();
   if (store)
     await storeTile(key, tile, async (): Promise<Stored> => {
       const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });

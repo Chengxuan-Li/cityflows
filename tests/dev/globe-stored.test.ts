@@ -71,6 +71,16 @@ vi.mock('../../dev/globe/worker-data', async (original) => {
       ),
   };
 });
+vi.mock('../../src/render3d/water', async (original) => {
+  const real = await original<typeof import('../../src/render3d/water')>();
+  return {
+    ...real,
+    buildWater: (...args: Parameters<typeof real.buildWater>) => {
+      if (worker.failing === 'water') throw new Error('no water');
+      return real.buildWater(...args);
+    },
+  };
+});
 const { build } = await import('../../dev/globe/job-build');
 const { coarse } = await import('../../dev/globe/job-coarse');
 const { detail } = await import('../../dev/globe/job-detail');
@@ -326,8 +336,15 @@ describe('a tile’s own view', () => {
   it('is not stored without its roads', async () => {
     worker.failing = 'transportation';
     await visit(own());
+    // The page is told that it is drawn and not stored.
+    expect(takeNews()).toMatchObject({ stored: 0, skipped: 1, refused: 0, causes: [] });
     worker.failing = '';
     expect((await visit(own())).cache).toBe('miss');
+    expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
+    // Without the store there is nothing to say.
+    worker.failing = 'transportation';
+    await visit(own({ useCache: false }));
+    expect(takeNews()).toBeUndefined();
   });
   it('is not stored without what the tile beside it has of a building', async () => {
     worker.lacks = true;
@@ -585,6 +602,16 @@ describe('the near detail', () => {
     expect(await cache.cacheStats()).toMatchObject({ tiles: 0 });
     worker.lacks = false;
     expect((await run(near())).stats.cache).toBe('miss');
+  });
+
+  it('is not stored without one of its layers, and that is counted', async () => {
+    worker.failing = 'water';
+    const { stats } = await run(near());
+    expect(stats.errors).toHaveLength(1);
+    expect(takeNews()).toMatchObject({ stored: 0, skipped: 1, refused: 0, causes: [] });
+    worker.failing = '';
+    expect((await run(near())).stats.cache).toBe('miss');
+    expect(takeNews()).toMatchObject({ stored: 1, skipped: 0 });
   });
 
   it('is there although it cannot be stored', async () => {
