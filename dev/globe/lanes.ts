@@ -1,11 +1,12 @@
 // Prototype (not for main): how many lanes a street has. Overture's tiles carry no lane counts, so
 // the app's importer would give each street its class's default; this table says more where a
-// segment's one-way rule, width, speed limit or subclass does. It is data: a sheet (sheets.ts) sets
-// a row's count for a scope. No DOM, no three.js.
+// segment's one-way rule or width does. It is data: a sheet (sheets.ts) sets a row's count for a
+// scope. No DOM, no three.js.
 //
-// The counts were read from the OSM ways of the repository's extracts (fixtures/osm,
-// fixtures/reference) that carry `lanes`, joined by way id to the segments of the 2026-12-16
-// tiles; "6 of 8" in a reason counts such segments.
+// The counts come from the OSM ways of the repository's extracts (fixtures/osm, fixtures/reference)
+// that carry `lanes`. A reason ends with how many of the ways its row decides have the row's count,
+// each way counted once. A row leaves the importer's default only where it has 20 ways or more.
+import { hashText } from '../../src/geo/seed';
 import type { Props } from './overture';
 import type { Region, Scope, Why } from './sheets';
 
@@ -18,12 +19,9 @@ interface LaneRow {
   /** Overture's classes; every class the importer gives lanes, where nothing is said. */
   classes?: readonly string[];
   link?: true;
-  subclass?: string;
   oneWay?: boolean;
   /** The carriageway is mapped, and narrower than this, metres. */
   belowM?: number;
-  /** The speed limit is mapped, and at least this, km/h. */
-  fromKph?: number;
   lanes: LaneCount;
   reason: string;
 }
@@ -38,128 +36,111 @@ export const laneRows = [
     oneWay: false,
     belowM: 6.5,
     lanes: 'shared',
-    reason: 'a minor two-way street mapped narrower than 6.5 m: one lane for both (31 of 32)',
+    reason: 'a minor two-way street mapped narrower than 6.5 m: one lane for both (34 of 35)',
   },
   {
     rule: 'lanes.one-way.narrow',
+    classes: ['primary', 'secondary', 'tertiary', ...minor],
     oneWay: true,
     belowM: 5,
     lanes: 1,
-    reason: 'mapped narrower than two lanes of 2.5 m, the narrowest the importer reads',
+    reason:
+      'mapped narrower than two lanes of 2.5 m, the narrowest the importer reads: one lane (40 of 40)',
   },
   {
     rule: 'lanes.link',
     link: true,
     lanes: 1,
-    reason: 'a link road: one lane (157 of 199)',
-  },
-  {
-    rule: 'lanes.living-street.two-way',
-    classes: ['living_street'],
-    oneWay: false,
-    lanes: 'shared',
-    reason: 'a living street has no centre line (6 of 8)',
-  },
-  {
-    rule: 'lanes.alley.two-way',
-    classes: ['service'],
-    subclass: 'alley',
-    oneWay: false,
-    lanes: 'shared',
-    reason: 'an alley has room for one lane (3 of 3)',
+    reason: 'a link road: one lane a direction (227 of 341)',
   },
   {
     rule: 'lanes.motorway',
     classes: ['motorway'],
     lanes: 2,
-    reason: 'one carriageway of a motorway: two lanes',
+    reason: 'one carriageway of a motorway: two lanes (60 of 124)',
   },
   {
     rule: 'lanes.trunk.one-way',
     classes: ['trunk'],
     oneWay: true,
     lanes: 2,
-    reason: 'one carriageway of a trunk road: two lanes',
+    reason: 'one carriageway of a trunk road: two lanes (56 of 128)',
   },
   {
     rule: 'lanes.trunk.two-way',
     classes: ['trunk'],
     oneWay: false,
-    lanes: 1,
-    reason: 'a trunk road mapped as one line is not divided: one lane each way (5 of 6)',
+    lanes: 2,
+    reason: 'a trunk road mapped as one line: two lanes each way, as the importer has it (0 of 17)',
   },
   {
     rule: 'lanes.primary.one-way',
     classes: ['primary'],
     oneWay: true,
     lanes: 2,
-    reason: 'a one-way primary street, or half of a divided one: two lanes',
+    reason: 'a one-way primary street, or half of a divided one: two lanes (376 of 812)',
   },
   {
     rule: 'lanes.primary.two-way',
     classes: ['primary'],
     oneWay: false,
     lanes: 1,
-    reason: 'a primary road that is not divided: one lane each way',
+    reason: 'a primary road that is not divided: one lane each way (112 of 191)',
   },
   {
     rule: 'lanes.secondary.one-way',
     classes: ['secondary'],
     oneWay: true,
     lanes: 2,
-    reason: 'a one-way secondary street, or half of a divided one: two lanes',
+    reason: 'a one-way secondary street, or half of a divided one: two lanes (271 of 697)',
   },
   {
     rule: 'lanes.secondary.two-way',
     classes: ['secondary'],
     oneWay: false,
     lanes: 1,
-    reason: 'a secondary road that is not divided: one lane each way',
-  },
-  {
-    rule: 'lanes.tertiary.one-way.fast',
-    classes: ['tertiary'],
-    oneWay: true,
-    fromKph: 40,
-    lanes: 2,
-    reason: 'a one-way tertiary street with a limit of 40 km/h or more: two lanes',
+    reason: 'a secondary road that is not divided: one lane each way (199 of 304)',
   },
   {
     rule: 'lanes.tertiary.one-way',
     classes: ['tertiary'],
     oneWay: true,
-    lanes: 1,
-    reason: 'a one-way tertiary street, slow or with no mapped limit: one lane',
+    lanes: 2,
+    reason: 'a one-way tertiary street, or half of a divided one: two lanes (315 of 535)',
   },
   {
     rule: 'lanes.tertiary.two-way',
     classes: ['tertiary'],
     oneWay: false,
     lanes: 1,
-    reason: 'a tertiary road: one lane each way',
+    reason: 'a tertiary road: one lane each way (165 of 256)',
   },
   {
     rule: 'lanes.residential.one-way',
     classes: ['residential'],
     oneWay: true,
     lanes: 1,
-    reason: 'a one-way residential street: one lane',
+    reason: 'a one-way residential street: one lane (305 of 546)',
   },
   {
     rule: 'lanes.minor.one-way',
     classes: minor,
     oneWay: true,
     lanes: 1,
-    reason: 'a one-way minor street: one lane',
+    reason: 'another one-way minor street: one lane (377 of 549)',
   },
   {
     rule: 'lanes.minor.two-way',
     classes: minor,
     oneWay: false,
     lanes: 1,
-    reason: 'a minor street: one lane each way',
+    reason: 'a minor street: one lane each way (565 of 696)',
   },
 ] as const satisfies readonly LaneRow[];
+
+/** Names the table: it changes when a row does. The world's rows are in no sheet, so `sheetKey`
+ * (sheets.ts) does not cover them: it belongs in the cache key of what is built from them. */
+export const lanesVersion = hashText(JSON.stringify(laneRows)).toString(16).padStart(8, '0');
 
 export type LaneRule = (typeof laneRows)[number]['rule'];
 /** What a sheet can set: a row's count. A row it leaves out keeps the table's. */
@@ -193,9 +174,6 @@ interface Rule {
 interface Access extends Rule {
   access_type?: string;
 }
-interface Speed extends Rule {
-  max_speed?: { value?: number; unit?: string };
-}
 interface Width extends Rule {
   value?: number;
 }
@@ -223,7 +201,9 @@ function rulesAt<T extends Rule>(value: unknown, at: number | undefined): T[] {
 const linkable = new Set(['motorway', 'trunk', 'primary', 'secondary', 'tertiary']);
 const drivable = new Set([...linkable, ...minor]);
 const mappedKeys = ['lanes', 'lanes:forward', 'lanes:backward'];
+/** The most the importer reads. */
 const mostLanes = 32;
+const isCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= mostLanes;
 
 /** The lanes the importer gives a street with no `lanes` tag, both directions together
  * (`roadSpecs`, src/importers/osm/roads.ts). */
@@ -241,7 +221,7 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
 
   const mapped = mappedKeys.flatMap((key): [string, string][] => {
     const n = Number(props[key]);
-    return Number.isInteger(n) && n >= 1 && n <= mostLanes ? [[key, String(n)]] : [];
+    return isCount(n) ? [[key, String(n)]] : [];
   });
   if (mapped.length) {
     const value = mapped.map(([key, n]) => (key === 'lanes' ? n : `${key} ${n}`)).join(', ');
@@ -263,38 +243,36 @@ export function lanesOf(props: Props, scope: LaneScope, at?: number): Lanes | un
         access_type === 'denied' && when?.heading && !when.mode && !when.using && !when.recognized,
     );
   const widthM = rulesAt<Width>(props.width_rules, at)[0]?.value;
-  const speed = rulesAt<Speed>(props.speed_limits, at).find(
-    ({ when, max_speed }) => !when && max_speed?.value,
-  )?.max_speed;
-  const kph = speed?.value && speed.value * (speed.unit === 'mph' ? 1.609344 : 1);
 
   const row = (laneRows as readonly (LaneRow & { rule: LaneRule })[]).find(
     (r) =>
       (!r.classes || r.classes.includes(kind)) &&
-      // A link is not a street of its class: only its own row and the narrow one are for it.
-      (r.link ? link : !link || !r.classes) &&
-      (r.subclass === undefined || r.subclass === subclass) &&
+      // A link is not a street of its class: only its own row is for it.
+      (r.link ?? false) === link &&
       (r.oneWay === undefined || r.oneWay === oneWay) &&
-      (r.belowM === undefined || (!!widthM && widthM < r.belowM)) &&
-      (r.fromKph === undefined || (!!kph && kph >= r.fromKph)),
+      (r.belowM === undefined || (!!widthM && widthM < r.belowM)),
   )!;
-  const lanes = scope.sheet[row.rule] ?? row.lanes;
-  const total = lanes === 'shared' ? 1 : lanes * (oneWay ? 1 : 2);
+  const totalOf = (lanes: LaneCount) => (lanes === 'shared' ? 1 : lanes * (oneWay ? 1 : 2));
+  // A sheet's count that the importer would not read is passed over, as a mapped one is.
+  const set = scope.sheet[row.rule];
+  const holds = set !== undefined && isCount(totalOf(set)) && (set === 'shared' || isCount(set));
+  const lanes = holds ? set : row.lanes;
+  const total = totalOf(lanes);
   return {
     tags: total === importerTotal(kind, link, oneWay) ? {} : { lanes: String(total) },
     why: {
       value: String(lanes),
       source: 'rule',
       rule: row.rule,
-      scope: scope.from[row.rule] ?? 'world',
-      reason: row.reason,
+      scope: (holds && scope.from[row.rule]) || 'world',
+      reason: holds ? `a sheet sets it, where the table says: ${row.reason}` : row.reason,
     },
   };
 }
 
-/** A region as an example of a sheet's own counts. The counts come from the mapped ones of Punggol
- * (one-way streets: residential 2 or 3 lanes, never 1; secondary mostly 3 or 4; tertiary mostly
- * 3) and fit those of Sengkang, whose ways are others, better than the world's do. */
+/** A region as an example of a sheet's own counts, from the mapped one-way streets of Punggol:
+ * residential, 21 ways of 2 lanes, 14 of 3 and 5 of 4; secondary, 7 of 2, 50 of 3 and 38 of more.
+ * Sengkang's, which are other ways, say the same: 45 of 64 have 2, and 20 of 33 have 3. */
 export const singapore: Omit<Region, 'sheet'> & { sheet: Partial<LaneSheet> } = {
   name: 'Singapore (rough)',
   // Drawn by hand: a rough outline of the main island, not a boundary.
@@ -315,6 +293,5 @@ export const singapore: Omit<Region, 'sheet'> & { sheet: Partial<LaneSheet> } = 
   sheet: {
     'lanes.residential.one-way': 2,
     'lanes.secondary.one-way': 3,
-    'lanes.tertiary.one-way.fast': 3,
   },
 };

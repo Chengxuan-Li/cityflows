@@ -22,9 +22,6 @@ const inRegion = (sheet: Partial<Record<LaneRule, number | 'shared'>>) => {
 const oneWay = { access_restrictions: '[{"access_type":"denied","when":{"heading":"backward"}}]' };
 const against = { access_restrictions: '[{"access_type":"denied","when":{"heading":"forward"}}]' };
 const width = (value: number) => ({ width_rules: JSON.stringify([{ value }]) });
-const limit = (value: number, unit = 'km/h') => ({
-  speed_limits: JSON.stringify([{ max_speed: { value, unit } }]),
-});
 const road = (kind: string, ...more: Props[]): Props =>
   Object.assign({ subtype: 'road', class: kind }, ...more) as Props;
 
@@ -34,40 +31,26 @@ describe('the lane table', () => {
     ['one against its line', road('primary', against), 'lanes.primary.one-way', { lanes: '2' }],
     ['a primary road', road('primary'), 'lanes.primary.two-way', {}],
     ['a secondary one', road('secondary', oneWay), 'lanes.secondary.one-way', { lanes: '2' }],
-    [
-      'a faster tertiary one-way street',
-      road('tertiary', oneWay, limit(25, 'mph')),
-      'lanes.tertiary.one-way.fast',
-      { lanes: '2' },
-    ],
-    [
-      'a slow tertiary one-way street',
-      road('tertiary', oneWay, limit(30)),
-      'lanes.tertiary.one-way',
-      {},
-    ],
-    ['a tertiary one with no limit', road('tertiary', oneWay), 'lanes.tertiary.one-way', {}],
+    ['a tertiary one', road('tertiary', oneWay), 'lanes.tertiary.one-way', { lanes: '2' }],
+    ['a tertiary road', road('tertiary'), 'lanes.tertiary.two-way', {}],
     ['half a motorway', road('motorway', oneWay), 'lanes.motorway', {}],
     ['half a trunk road', road('trunk', oneWay), 'lanes.trunk.one-way', {}],
-    ['a trunk road in one piece', road('trunk'), 'lanes.trunk.two-way', { lanes: '2' }],
+    ['a trunk road in one piece', road('trunk'), 'lanes.trunk.two-way', {}],
     ['a residential street', road('residential'), 'lanes.minor.two-way', {}],
     ['a residential one-way street', road('residential', oneWay), 'lanes.residential.one-way', {}],
     ['a narrow one', road('residential', width(5.5)), 'lanes.minor.narrow', { lanes: '1' }],
     ['a wide one', road('residential', width(7)), 'lanes.minor.two-way', {}],
-    ['a living street', road('living_street'), 'lanes.living-street.two-way', { lanes: '1' }],
-    ['an alley', road('service', { subclass: 'alley' }), 'lanes.alley.two-way', { lanes: '1' }],
+    // Too few mapped ones to say that these are shared (task 3D, fix 1).
+    ['a living street', road('living_street'), 'lanes.minor.two-way', {}],
+    ['an alley', road('service', { subclass: 'alley' }), 'lanes.minor.two-way', {}],
     [
       'a primary street too narrow for two lanes',
       road('primary', oneWay, width(4.5)),
       'lanes.one-way.narrow',
       {},
     ],
-    [
-      'half a trunk road as narrow',
-      road('trunk', oneWay, width(4.5)),
-      'lanes.one-way.narrow',
-      { lanes: '1' },
-    ],
+    // No narrow motorway or trunk road has a mapped count: the importer's own stands.
+    ['half a trunk road as narrow', road('trunk', oneWay, width(4.5)), 'lanes.trunk.one-way', {}],
   ];
   it.each(cases)('%s', (_, props, rule, tags) => {
     const found = lanesOf(props, world)!;
@@ -111,6 +94,10 @@ describe('the lane table', () => {
     expect(lanesOf({ subtype: 'rail', class: 'tram' }, world)).toBeUndefined();
   });
 
+  it('says for each row how many mapped streets have its count', () => {
+    for (const { reason } of laneRows) expect(reason).toMatch(/\(\d+ of \d+\)$/);
+  });
+
   it('names each row once', () => {
     expect(new Set(laneRows.map(({ rule }) => rule)).size).toBe(laneRows.length);
   });
@@ -145,6 +132,7 @@ describe('a sheet', () => {
     const found = lanesOf(road('primary', oneWay), scope)!;
     expect(found.tags).toEqual({ lanes: '3' });
     expect(found.why).toMatchObject({ rule: 'lanes.primary.one-way', scope: 'here', value: '3' });
+    expect(found.why.reason).toMatch(/^a sheet sets it/);
     // The other rows stay the world's.
     expect(lanesOf(road('secondary', oneWay), scope)!.why.scope).toBe('world');
   });
@@ -154,6 +142,32 @@ describe('a sheet', () => {
     expect(wide.tags).toEqual({ lanes: '4' });
     const shared = lanesOf(road('residential'), inRegion({ 'lanes.minor.two-way': 'shared' }))!;
     expect(shared.tags).toEqual({ lanes: '1' });
+  });
+
+  it('is passed over where its count is none the importer reads', () => {
+    for (const count of [0, -1, 1.5, 33, NaN]) {
+      const found = lanesOf(road('primary', oneWay), inRegion({ 'lanes.primary.one-way': count }))!;
+      expect(found.tags).toEqual({ lanes: '2' });
+      expect(found.why).toMatchObject({ value: '2', scope: 'world' });
+    }
+    // 17 each way are 34 together, more than the importer takes.
+    const both = lanesOf(road('primary'), inRegion({ 'lanes.primary.two-way': 17 }))!;
+    expect(both).toMatchObject({ tags: {}, why: { value: '1', scope: 'world' } });
+    const most = lanesOf(road('primary'), inRegion({ 'lanes.primary.two-way': 16 }))!;
+    expect(most.tags).toEqual({ lanes: '32' });
+  });
+
+  it('gives Singapore a second lane on one-way residential streets', () => {
+    const scope = scopeAt({ world: worldSheet, region: singapore as Region }, 103.905, 1.405);
+    const found = lanesOf(road('residential', oneWay), scope)!;
+    expect(found.tags).toEqual({ lanes: '2' });
+    expect(found.why).toMatchObject({ rule: 'lanes.residential.one-way', scope: singapore.name });
+    // Its tertiary streets, and two-way residential ones, are the world's.
+    expect(lanesOf(road('tertiary', oneWay), scope)!.why).toMatchObject({
+      value: '2',
+      scope: 'world',
+    });
+    expect(lanesOf(road('residential'), scope)!.tags).toEqual({});
   });
 
   it('gives Singapore a third lane on one-way secondary streets, and not Johor Bahru', () => {
@@ -187,7 +201,6 @@ describe('the importer', () => {
       ],
     ),
     ['service', road('service', { subclass: 'alley' })],
-    ['tertiary', road('tertiary', oneWay, limit(50))],
   ];
   it.each(segments)('draws %s with the lanes the table names', (highway, props) => {
     const { tags, why } = lanesOf(props, world)!;
