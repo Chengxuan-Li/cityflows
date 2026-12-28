@@ -11,7 +11,9 @@ import {
   aircraftStatus,
   describeAircraft,
   describedTrain,
+  describeFollowed,
   describeTrain,
+  followEndWords,
   plainLabel,
 } from '../../src/render/vehicle-describe';
 import { badgeText, contrast, lineBadge } from '../../src/render/line-badges';
@@ -355,7 +357,8 @@ test('T711 aircraft: a callsign, a registration of its airline, what it does, fr
   expect(aircraftStatus({ state: 'pushback', movement: 'departure' })).toBe('Pushback');
 });
 
-test('T711 a tram to buffers goes to its last stop out, then back to its first', () => {
+/** A tram line of three stops' tracks to buffers: Central, then Loop at the buffers. */
+function tramsToBuffers() {
   const { city } = buildCity('Trams', 1);
   city.rail = { nodes: {}, tracks: {}, platforms: {}, tramStops: {} };
   for (let i = 0; i < 4; i++) {
@@ -386,7 +389,11 @@ test('T711 a tram to buffers goes to its last stop out, then back to its first',
   };
   stop('ts:1', 'Central', 'rt:2', 300);
   stop('ts:2', 'Loop', 'rt:3', 520);
-  const rail = compileRail(city)!;
+  return { city, rail: compileRail(city)! };
+}
+
+test('T711 a tram to buffers goes to its last stop out, then back to its first', () => {
+  const { rail } = tramsToBuffers();
   const table = railTimetable(rail),
     d = table.departures.findIndex((d) => table.routes[d.route]!.turnaroundS !== undefined),
     route = table.routes[table.departures[d]!.route]!;
@@ -399,4 +406,62 @@ test('T711 a tram to buffers goes to its last stop out, then back to its first',
     text: 'Loop',
   });
   expect(plainLabel(at(route.turnaroundS! + 60))).toBe('[Tram] Central');
+});
+
+test('T711 the follow panel says of a vehicle what its label says (TASK-710)', () => {
+  const { city, rail } = tramsToBuffers();
+  const table = railTimetable(rail),
+    d = table.departures.findIndex((d) => table.routes[d.route]!.turnaroundS !== undefined),
+    route = table.routes[table.departures[d]!.route]!;
+  const compiled = { rail, transit: undefined, airside: undefined };
+  // A train in the snapshot: its label's words, on its way out and back.
+  for (const ageS of [route.stops[0]!.arrivalS + 1, route.turnaroundS! + 60]) {
+    const pose = trainPoseAt(rail, table, d, 0, ageS)!;
+    const target = { kind: 'train' as const, id: pose.id, route: pose.route };
+    const words = describeFollowed(target, compiled, city, {
+      snapshot: { timeS: ageS, rail: { trains: [pose] } },
+    });
+    expect(plainLabel(words)).toBe(plainLabel(describeTrain(rail, undefined, pose)));
+    expect(words.badge).toEqual(describeTrain(rail, undefined, pose).badge);
+  }
+  const out = trainPoseAt(rail, table, d, 0, route.stops[0]!.arrivalS + 1)!;
+  const target = { kind: 'train' as const, id: out.id, route: out.route };
+  expect(
+    describeFollowed(target, compiled, city, {
+      snapshot: { timeS: 0, rail: { trains: [out] } },
+    }).name,
+  ).toBe('Tram to Loop');
+  // Gone from the snapshot: its route's words out; the note names it so.
+  const gone = describeFollowed(target, compiled, city, { snapshot: { timeS: 0 } });
+  expect(plainLabel(gone)).toBe('[Tram] Loop');
+  expect(followEndWords(gone.name, target)).toBe('Tram to Loop left the city');
+
+  // An aircraft: its callsign, registration and what it does, as its label; its type for room.
+  const pose = {
+    id: 8,
+    typeId: 'A20N',
+    registration: 'ZZKT',
+    state: 'approach',
+    movement: 'arrival' as const,
+    runwayEnd: '25R',
+    stand: null,
+  };
+  const airside = { icao: 'EDDF', stands: [] } as unknown as Parameters<
+    typeof describeFollowed
+  >[1]['airside'];
+  const aircraft = describeFollowed(
+    { kind: 'aircraft', id: 8 },
+    { rail: undefined, transit: undefined, airside },
+    city,
+    { snapshot: { timeS: 0, aircraft: [pose] } },
+  );
+  const label = describeAircraft(pose, { icao: 'EDDF' });
+  expect(plainLabel(aircraft)).toBe(plainLabel(label));
+  expect(aircraft.text).toMatch(/^[A-Z]{3}\d/);
+  expect(aircraft.aside).toBe(label.aside);
+  expect(aircraft.more).toBe('A320neo');
+  expect(aircraft.name).toBe(label.text);
+
+  // A road vehicle (no label) as its inspector names it; before its inspection, by id.
+  expect(describeFollowed({ kind: 'vehicle', id: 12 }, compiled, city).name).toBe('Vehicle 12');
 });

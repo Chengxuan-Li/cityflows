@@ -27,7 +27,7 @@ import {
   type FollowTarget,
 } from '../render/follow';
 import { plannedTrains } from '../network/trams';
-import { followEndWords, vehicleWords } from './vehicle-words';
+import { describeFollowed, followEndWords, plainLabel } from '../render/vehicle-describe';
 import { view3D } from './view3d';
 import { createDrawRoadTool } from './tools/draw-road';
 import { createAirsideTool } from './tools/airside';
@@ -980,18 +980,15 @@ export function MapView() {
         now: number,
       ) {
         if (pose && now - followShown.at >= 250) {
-          const aircraft = latestSnapshot?.aircraft?.find((a) => a.id === target.id) ?? null;
-          followShown = {
-            at: now,
-            speedMps: pose.speedMps,
-            name: vehicleWords(
-              target,
-              session.loadedCompiled,
-              session.project.city,
-              getState().vehicle,
-              aircraft,
-            ).name,
-          };
+          // TASK-711: in its label's words (render/vehicle-describe.ts).
+          const words = describeFollowed(target, session.loadedCompiled, session.project.city, {
+            detail: getState().vehicle,
+            snapshot: latestSnapshot,
+          });
+          followShown = { at: now, speedMps: pose.speedMps, name: words.name };
+          const was = getState().followWords;
+          if (!was || plainLabel(was) !== plainLabel(words) || was.more !== words.more)
+            setState({ followWords: words });
           if (
             Math.abs((getState().followSpeed ?? NaN) - pose.speedMps) > 0.05 ||
             getState().followSpeed === null
@@ -1013,7 +1010,7 @@ export function MapView() {
         if (present) return;
         const name =
           followShown.name ||
-          vehicleWords(target, session.loadedCompiled, session.project.city, null, null).name;
+          describeFollowed(target, session.loadedCompiled, session.project.city).name;
         const end = (state?: string | null) => {
           if (sameFollow(followedOf(getState()), target))
             getState().stopFollow(followEndWords(name, target, state));

@@ -3419,6 +3419,35 @@ a.menu-item:hover {
   text-overflow: ellipsis;
 }
 
+/* TASK-711: the followed vehicle in its label's words: a train's line badge as the label's
+   (`.map-vehicle-badge`), an aircraft's registration and what it does quieter after its callsign. */
+.map-follow .follow-badge {
+  display: inline-block;
+  box-sizing: border-box;
+  margin-right: 6px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font: 700 11px/14px var(--font-mono);
+  vertical-align: 1px;
+}
+
+.map-follow .follow-aside,
+.map-follow .follow-detail {
+  color: var(--ui-text-secondary);
+}
+
+.map-follow .follow-aside {
+  font-family: var(--font-mono);
+}
+
+/* A narrow map keeps the callsign and what the aircraft does; its registration goes. */
+@media (max-width: 600px) {
+  .map-follow .follow-aside {
+    display: none;
+  }
+}
+
 .map-follow .follow-speed {
   color: var(--ui-text-secondary);
   font-variant-numeric: tabular-nums;

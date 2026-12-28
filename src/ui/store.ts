@@ -18,6 +18,7 @@ import type { Pick as MapPick, VehicleSnapshot } from '../render/types';
 import { defaultLayers, type LayerVisibility } from '../render/types';
 import { placeHue } from '../render/style';
 import { followTargetOf, sameFollow, type FollowTarget } from '../render/follow';
+import type { VehicleWords } from '../render/vehicle-describe';
 import type { VisualSettings } from '../render/lighting';
 import type {
   Command,
@@ -234,6 +235,9 @@ interface AppState {
   followNote: string | null;
   /** The followed vehicle's speed as last drawn, in m/s; null before the first frame. */
   followSpeed: number | null;
+  /** TASK-711: the followed vehicle in its label's words, from the snapshot last drawn; null
+   * before the first. */
+  followWords: VehicleWords | null;
   startFollow: (target: FollowTarget) => void;
   stopFollow: (note?: string) => void;
   setFollowChase: (chase: boolean) => void;
@@ -913,11 +917,13 @@ export const useAppStore = create<AppState>((set, get) => {
     followChase: false,
     followNote: null,
     followSpeed: null,
+    followWords: null,
     startFollow: (follow) => {
       if (!sameFollow(follow, get().selection)) get().select(follow);
-      set({ follow, followNote: null, followSpeed: null });
+      set({ follow, followNote: null, followSpeed: null, followWords: null });
     },
-    stopFollow: (note) => set({ follow: null, followNote: note ?? null, followSpeed: null }),
+    stopFollow: (note) =>
+      set({ follow: null, followNote: note ?? null, followSpeed: null, followWords: null }),
     setFollowChase: (followChase) => set({ followChase }),
     selectedRoads: [],
     selectRoads: (roads) => {
@@ -1009,6 +1015,7 @@ export const useAppStore = create<AppState>((set, get) => {
         follow: followedOf(state) && followTargetOf(selection),
         followNote: null,
         followSpeed: null,
+        followWords: null,
         selection,
         selectedRoads: [],
         vehicle: null,
