@@ -34,6 +34,7 @@ import {
   type TileId,
   type Unit,
 } from './overture';
+import type { PlacedPatch } from './patches';
 import type { Level } from './select';
 import { scopeAt, type Sheets } from './sheets';
 
@@ -773,6 +774,7 @@ export function heldBoxes(
   held: (tile: TileId) => TileBuildings | undefined,
   sheets: Sheets,
   key = '',
+  patches: readonly PlacedPatch[] = [],
 ) {
   const { tile } = frame,
     across = 2 ** (14 - tile.z);
@@ -827,6 +829,7 @@ export function heldBoxes(
         { ...own, buildings },
         [...others.values()].map((other) => held(other)!),
         sheets,
+        patches,
       );
       const kept = piecesKept(assembled.features, coarseErrorM(frame));
       const painters = paintedBuildings(at, assembled, {

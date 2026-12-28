@@ -1,7 +1,15 @@
 // Prototype (not for main): the near detail in parts (dev/globe/detail.ts, job-detail.ts,
 // detail-layer.ts). In what order a job makes and sends them, where it can be stopped, what each
 // takes the place of on the page, and how the quarters of a tile share its objects.
-import { BoxGeometry, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, type Object3D } from 'three';
+import {
+  BoxGeometry,
+  CanvasTexture,
+  InstancedMesh,
+  Matrix4,
+  Mesh,
+  MeshBasicMaterial,
+  type Object3D,
+} from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { assembleBuildings } from '../../dev/globe/assemble';
 import { cancelJob, isCancelled, jobEnded, jobStarted } from '../../dev/globe/cancel';
@@ -15,6 +23,7 @@ import {
 } from '../../dev/globe/detail';
 import { groundMesh } from '../../dev/globe/ground';
 import { idsOf, rangesOf } from '../../dev/globe/ids';
+import { lightGround } from '../../dev/globe/layout';
 import type { DetailJob, DetailMessage, PartMessage } from '../../dev/globe/job-detail';
 import { EXTENT, lonLatToUnit, tileFrame, type TileId, type Unit } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
@@ -118,6 +127,8 @@ describe('the job', () => {
     sheets: { world: worldSheet },
     ...options,
     layers: [...detailLayers],
+    release: 'test',
+    useCache: false,
   });
   beforeEach(() => void (posted.length = 0));
   type Sent = PartMessage | DetailMessage;
@@ -208,7 +219,7 @@ class FakeWorker {
     if (job.type === 'detail')
       return void FakeWorker.details.push({ worker: this, job: job as unknown as DetailJob });
     if (job.type === 'coarse') {
-      const ground = groundMesh(tileFrame(job.tile), () => GROUND_M);
+      const ground = lightGround(groundMesh(tileFrame(job.tile), () => GROUND_M));
       const stats = { bytes: 1000, errorM: 5 };
       const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
       return queueMicrotask(() => this.send(data));
@@ -224,13 +235,13 @@ class FakeWorker {
       itemSize: 3,
       normalized: false,
     });
-    const { positions, normals, uvs, indices } = groundMesh(tileFrame(job.tile), () => GROUND_M);
+    const ground = lightGround(groundMesh(tileFrame(job.tile), () => GROUND_M));
     const stats = { bytes: 1000, buildings: 1, cache: 'miss' };
     queueMicrotask(() => {
       this.send({
         type: 'first',
         id: job.id,
-        ground: { positions, normals, uvs, indices },
+        ground,
         buildings: { attributes: { position: packed('position'), normal: packed('normal') } },
         picks: [],
         stats,
@@ -994,5 +1005,59 @@ describe('the quarters of a tile', () => {
       ...['2 ground', '2 water', '2 decor'],
       ...['3 ground', '3 decor'],
     ]);
+  });
+});
+
+describe('a picture that was drawn on a canvas', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is turned as three.js would turn the canvas, and not once more on the page', () => {
+    const calls: unknown[][] = [];
+    const pen = new Proxy(
+      {},
+      {
+        get:
+          (_, name) =>
+          (...args: unknown[]) =>
+            void calls.push([name, ...args.slice(0, 2)]),
+      },
+    );
+    class Canvas {
+      constructor(
+        readonly width: number,
+        readonly height: number,
+      ) {}
+      getContext = () => pen;
+      transferToImageBitmap = () => ({ width: this.width, height: this.height });
+    }
+    vi.stubGlobal('OffscreenCanvas', Canvas);
+    const picture = (flipY: boolean) => {
+      calls.length = 0;
+      const canvas = new Canvas(256, 384);
+      const map = new CanvasTexture(canvas as never);
+      map.flipY = flipY;
+      const packer = new Packer();
+      packer.add('roadworks', new Mesh(new BoxGeometry(), new MeshBasicMaterial({ map })));
+      let texture: { flipY: boolean } | undefined;
+      for (const group of unpack(packer.done().layer).layers.values())
+        group.traverse((object) => {
+          const material = (object as Mesh).material as MeshBasicMaterial | undefined;
+          texture ??= material?.map ?? undefined;
+        });
+      return {
+        draws: calls.map(([name, ...args]) => [name, ...args.filter(Number.isFinite)]),
+        texture,
+      };
+    };
+    const signs = picture(true);
+    expect(signs.draws).toEqual([
+      ['translate', 0, 384],
+      ['scale', 1, -1],
+      ['drawImage', 0],
+    ]);
+    expect(signs.texture!.flipY).toBe(false);
+    const other = picture(false);
+    expect(other.draws).toEqual([['drawImage', 0]]);
+    expect(other.texture!.flipY).toBe(false);
   });
 });

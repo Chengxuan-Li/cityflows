@@ -452,6 +452,16 @@ describe('an explanation and the drawn building', () => {
   });
 });
 
+describe('the panel, of a building that is still drawn by older rules', () => {
+  it('says that it is being rebuilt', () => {
+    const picked = { explanation: explain({ heightM: 9 }, ref, 100, world) };
+    const html = (more: object) =>
+      explainSection(() => ({ ...picked, ...more })).html(undefined as never);
+    expect(html({ rebuilding: true })).toMatch(/Being rebuilt\. This says how it is drawn now/);
+    expect(html({})).not.toMatch(/rebuilt/);
+  });
+});
+
 describe('a building mapped in parts', () => {
   const box = (w: number): Unit[] => {
     const [x, y] = [here.x * EXTENT + 100, here.y * EXTENT + 100];

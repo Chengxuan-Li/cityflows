@@ -239,14 +239,27 @@ function withoutPaint({ world, region }: Sheets, rules = paints): Sheets {
   };
 }
 
-/** `sheetKey` of all but the rules that only paint: while it stays, so does a tile's geometry. */
-export const shapeKey = (sheets: Sheets, tile: TileId) => sheetKey(withoutPaint(sheets), tile);
+/** Patches with those of their values alone that only paint, or with the others alone; one that has
+ * none of them is left out. */
+const partsOf = (patches: readonly PlacedPatch[], paint: boolean) =>
+  patches.flatMap((patch) => {
+    const set = pickKeys(patch.set, paint);
+    return Object.keys(set).length ? [stable({ ...patch, set })] : [];
+  });
+/** What patches add to the key of the sheets: nothing where there are none. */
+const patchKey = (patches: readonly string[]) =>
+  patches.length ? `+${hashOf(patches.join(''))}` : '';
+
+/** `sheetKey` of all but the rules that only paint, and the patches that touch the tile but for what
+ * of them only paints: while it stays, so does a tile's geometry. */
+export const shapeKey = (sheets: Sheets, tile: TileId, patches: readonly PlacedPatch[] = []) =>
+  sheetKey(withoutPaint(sheets), tile) + patchKey(partsOf(patches, false));
 
 /** The rules that only the ground of coarse tiles reads. */
 const coarseOnly = new Set<string>(['urban.built-missing' satisfies Property]);
 /** `sheetKey` for the near detail: its colours are in its geometry, so all but `coarseOnly`. */
-export const nearKey = (sheets: Sheets, tile: TileId) =>
-  sheetKey(withoutPaint(sheets, coarseOnly), tile);
+export const nearKey = (sheets: Sheets, tile: TileId, patches: readonly PlacedPatch[] = []) =>
+  sheetKey(withoutPaint(sheets, coarseOnly), tile) + patchKey(patches.map(stable));
 
 /** The version of the rules and patches that only paint, as a tile sees them. `patches`: those that
  * touch the tile (patches.ts `PatchSet.at`). */
@@ -256,14 +269,10 @@ export function paintKey(
   patches: readonly PlacedPatch[] = [],
 ) {
   const own = regionTouches(region, tile) && region;
-  const painting = patches.flatMap((patch) => {
-    const set = pickKeys(patch.set, true);
-    return Object.keys(set).length ? [stable({ ...patch, set })] : [];
-  });
   return hashOf(
     stable(pickKeys(world, true)) +
       (own ? stable([own.name, own.polygon]) + stable(pickKeys(own.sheet, true)) : '') +
-      painting.join(''),
+      partsOf(patches, true).join(''),
   );
 }
 
@@ -277,13 +286,8 @@ export interface Ruling {
  * and boxes keep their geometry and are painted anew (palette.ts `repaint`). False where nothing
  * changed. The near detail has its colours in its geometry and is built again all the same. */
 export function colourOnly(before: Ruling, after: Ruling): boolean {
-  const patchesOf = ({ patches = [] }: Ruling) =>
-    patches.flatMap((patch) => {
-      const set = pickKeys(patch.set, false);
-      return Object.keys(set).length ? [stable({ ...patch, set })] : [];
-    });
-  const shapeOf = (ruling: Ruling) =>
-    [stable(withoutPaint(ruling.sheets)), ...patchesOf(ruling)].join('|');
+  const shapeOf = ({ sheets, patches = [] }: Ruling) =>
+    [stable(withoutPaint(sheets)), ...partsOf(patches, false)].join('|');
   const all = ({ sheets, patches = [] }: Ruling) => [sheets, ...patches].map(stable).join('|');
   return shapeOf(before) === shapeOf(after) && all(before) !== all(after);
 }

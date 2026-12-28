@@ -20,6 +20,7 @@
 // that won, until nothing is left. No DOM.
 import { storeyM } from '../../src/render3d/roofs';
 import { roofMadeFlat, withFlatRoof } from './assemble';
+import { esc } from './esc';
 import type { BuildingFacts, MapSource } from './overture';
 import type { Section } from './panel';
 import type { AppliedPatch, PatchHeader, PatchValues, PlacedPatch } from './patches';
@@ -492,15 +493,9 @@ export interface Picked {
   updated?: string;
   /** The tile that draws it. */
   tile?: string;
+  /** It is still drawn by older rules or patches, and so explained: what is new is on its way. */
+  rebuilding?: true;
 }
-
-/** Text from the map or a patch file, safe between tags and in an attribute. panel.ts has the same
- * as `esc`; importing it would load the page's near detail with this file, in a worker too. */
-const esc = (text: unknown) =>
-  String(text).replace(
-    /[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!,
-  );
 
 const sourceText = ({ dataset, record, confidence }: Partial<MapSource>) =>
   [
@@ -588,7 +583,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
     if (!picked)
       return `<h2>Building</h2>
     <div class="explain"><p class="muted">Click a building in the 3D view.</p></div>`;
-    const { explanation, gers, updated, tile } = picked;
+    const { explanation, gers, updated, tile, rebuilding } = picked;
     const { ref, name, sub, areaM2, scope, source = {}, parts, properties } = explanation;
     const fact = (label: string, value: unknown) =>
       value === undefined ? '' : `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
@@ -605,6 +600,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
       ),
     );
     return `<h2>Building</h2>
+    ${rebuilding ? '<p class="result">Being rebuilt. This says how it is drawn now, by the rules and patches before the last change.</p>' : ''}
     <div class="explain"><table>
       ${fact('Name', name)}
       ${fact('Ref', ref)}

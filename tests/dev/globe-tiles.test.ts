@@ -19,7 +19,14 @@ import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
 import { groundMesh } from '../../dev/globe/ground';
 import { lightGround } from '../../dev/globe/layout';
-import { WORLD, lonLatToUnit, tileFrame, tileOfUnit, unitToLonLat } from '../../dev/globe/overture';
+import {
+  WORLD,
+  lonLatToUnit,
+  tileFrame,
+  tileKey,
+  tileOfUnit,
+  unitToLonLat,
+} from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import {
   ANCHOR_RANGE_M,
@@ -31,8 +38,10 @@ import {
 import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { nearKeys, viewKey, type Basis } from '../../dev/globe/stored';
 import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
+import { MemoryDb } from './globe-memory-db';
 
 type Tile = { z: number; x: number; y: number };
 
@@ -118,7 +127,11 @@ class FakeWorker {
           ring: [-h, -h, h, -h, h, h, -h, h],
           topM: 12,
           drawn: '12||flat',
+          facts: { heightM: 12 },
           why: {},
+          parts: 3,
+          areaM2: 400,
+          ownHeight: 2,
         },
       ],
       stats,
@@ -225,7 +238,28 @@ async function settle(tiles: Tiles) {
   }
   expect(tiles.pending()).toEqual({ first: 0, complete: 0 });
 }
-async function tilesAt(lon: number, lat: number, more: Partial<Settings> = {}, southM = 0) {
+/** Puts archives of small tiles under a reader, in place of the network's. */
+function serve(fetcher: Fetcher, note: (theme: string, tile: Tile) => void) {
+  const { archives } = fetcher as unknown as { archives: Map<string, unknown> };
+  for (const theme of ['buildings', 'base', 'transportation'])
+    archives.set(theme, {
+      file: { take: () => new ArrayBuffer(8) },
+      tiles: {
+        getZxy: (z: number, x: number, y: number) => {
+          note(theme, { z, x, y });
+          return Promise.resolve({ data: new ArrayBuffer(8) });
+        },
+      },
+    });
+}
+async function tilesAt(
+  lon: number,
+  lat: number,
+  more: Partial<Settings> = {},
+  southM = 0,
+  asked: string[] = [],
+  kept = false,
+) {
   const tiles = new Tiles(
     { world: structuredClone(worldSheet) },
     {
@@ -244,7 +278,13 @@ async function tilesAt(lon: number, lat: number, more: Partial<Settings> = {}, s
     },
     () => new FakeWorker() as unknown as Worker,
   );
-  tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  const note = (theme: string, { z, x, y }: Tile) => asked.push(`${theme} ${z}/${x}/${y}`);
+  if (kept) serve(tiles.fetcher, note);
+  else
+    tiles.fetcher.fetch = ({ theme, tile }) => {
+      note(theme, tile);
+      return Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+    };
   tiles.enter(lon, lat);
   tiles.see(seen(lon, lat, 500, southM));
   await settle(tiles);
@@ -255,6 +295,14 @@ function clickMiddle(tiles: Tiles, lon: number, lat: number) {
   const frame = tileFrame(tileOfUnit(...lonLatToUnit(lon, lat)));
   const { x, z } = tiles.toScene(frame.cx, frame.cy);
   return tiles.pick({ x, y: GROUND_M + 300, z }, { x: 0, y: -1, z: 0 });
+}
+
+/** The browser's store: the module opens it once. */
+const memory = new MemoryDb();
+function emptyStore() {
+  vi.stubGlobal('indexedDB', memory);
+  for (const { rows } of memory.stores.values()) rows.clear();
+  memory.writes = 0;
 }
 
 beforeEach(() => {
@@ -312,6 +360,148 @@ describe('a click on a building', () => {
       }
     // Into the sky.
     expect(tiles.pick({ x, y: 400, z }, { x: 0, y: 0.6, z: 0.8 })).toBeUndefined();
+  });
+});
+
+describe('a tile that the browser has stored', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is asked of a worker at once, and of the network not at all', async () => {
+    emptyStore();
+    const settings = { select: 'levels', detail: 1, useCache: true } as const;
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const asked: string[] = [];
+    const first = await tilesAt(...FREIBURG, settings, 0, asked);
+    expect(asked.length).toBeGreaterThan(5);
+    const jobs = send.mock.calls.map(
+      ([job]) =>
+        job as unknown as Parameters<typeof nearKeys>[2] &
+          Parameters<typeof viewKey>[2] & {
+            type: string;
+            tile: Tile;
+            level: 'L2';
+            detail: string;
+            texturePx?: number;
+            useCache: boolean;
+          },
+    );
+    send.mockRestore();
+    expect(new Set(jobs.map(({ type }) => type))).toEqual(new Set(['build', 'coarse', 'detail']));
+    // The keys that the jobs would store by, from what the page tells them.
+    for (const job of jobs) {
+      expect(job.useCache).toBe(true);
+      const { type, tile, texturePx = 256 } = job;
+      const level = type === 'coarse' ? job.level : job.detail === 'near' ? 'L1' : 'L1-plain';
+      const keys =
+        type === 'detail'
+          ? await nearKeys(tile, job, job)
+          : [await viewKey(level, tile, job, texturePx)];
+      for (const key of keys!) memory.stores.get('index')!.rows.set(key!, { key });
+    }
+    const again: string[] = [];
+    const second = await tilesAt(...FREIBURG, settings, 0, again);
+    expect(again).toEqual([]);
+    const names = (tiles: Tiles) =>
+      tiles.report().tiles.map(({ tile, level }) => `${level} ${tile}`);
+    expect(names(second)).toEqual(names(first));
+  });
+});
+
+describe('the zoom-14 tiles that the boxes of a coarse tile are made of', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  interface Job extends Basis {
+    type: string;
+    tile: Tile;
+    level: 'L2';
+    detail: string;
+    texturePx?: number;
+    children?: Tile[];
+    beside?: Tile[];
+  }
+  /** Opens the page at a place: its jobs, what it fetched, and what each `L2` tile was made of last. */
+  const visit = async (more: Partial<Settings> = {}, southM = 1500) => {
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    const asked: string[] = [];
+    const settings = { select: 'levels', useCache: true, ...more } as const;
+    const tiles = await tilesAt(...FREIBURG, settings, southM, asked, true);
+    // Once all is there, what would come out better is made again, one tile after the other.
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(300);
+      tiles.tick(performance.now());
+    }
+    await settle(tiles);
+    const jobs = send.mock.calls.map(([job]) => job as unknown as Job);
+    send.mockRestore();
+    const made = new Map<string, unknown>();
+    for (const { type, level, tile, children, beside } of jobs)
+      if (type === 'coarse' && level === 'L2') made.set(tileKey(tile), { children, beside });
+    return { tiles, jobs, asked, made };
+  };
+
+  it('are those of the first visit on a second, and nothing is fetched', async () => {
+    emptyStore();
+    const first = await visit();
+    const all = [...first.made.values()] as { children: Tile[]; beside: Tile[] }[];
+    expect(all.some(({ children }) => children.length > 0)).toBe(true);
+    expect(all.some(({ beside }) => beside.length > 0)).toBe(true);
+    // Every one that was fetched, whenever it came.
+    const fetched = new Set(first.asked.filter((name) => name.startsWith('buildings 14/')));
+    const used = new Set(
+      all.flatMap(({ children }) => children.map((tile) => `buildings ${tileKey(tile)}`)),
+    );
+    expect(used).toEqual(fetched);
+    // The jobs' tiles are stored.
+    for (const job of first.jobs) {
+      const { type, detail, tile, texturePx = 256 } = job;
+      const level = type === 'coarse' ? job.level : detail === 'near' ? 'L1' : 'L1-plain';
+      const key = (await viewKey(level, tile, job, texturePx))!;
+      memory.stores.get('index')!.rows.set(key, { key });
+    }
+    const second = await visit();
+    expect(second.asked).toEqual([]);
+    expect(second.made).toEqual(first.made);
+    // At once: no tile is made a second time for them.
+    const names = second.jobs.map(({ type, tile }) => `${type} ${tileKey(tile)}`);
+    expect(new Set(names).size).toBe(names.length);
+    expect(first.tiles.report().store.facts).toMatchObject({ stored: fetched.size, refused: 0 });
+  });
+
+  it('are those at hand alone where nothing is stored', async () => {
+    emptyStore();
+    // Straight down: few enough tiles for the reader to hold them all.
+    const { asked, made } = await visit({ useCache: false }, 0);
+    expect(asked.length).toBeGreaterThan(0);
+    expect([...made.values()].some((of) => (of as { children: Tile[] }).children.length)).toBe(
+      true,
+    );
+    expect(memory.writes).toBe(0);
+  });
+});
+
+describe('what goes wrong with the browser’s store', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('is said once for each cause, and counted', async () => {
+    emptyStore();
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const tiles = await tilesAt(...FREIBURG, { useCache: true });
+    const hear = (causes: string[]) =>
+      (tiles as unknown as { received(worker: unknown, message: unknown): void }).received(
+        undefined,
+        { type: 'store', id: 1, news: { stored: 0, read: 1, missed: 2, refused: 1, causes } },
+      );
+    const { store } = tiles.report();
+    for (const cause of ['the disk is full', 'the disk is full', 'too slow', 'the disk is full'])
+      hear([cause]);
+    expect(warned.mock.calls.map(([text]) => String(text))).toEqual([
+      expect.stringContaining('the disk is full'),
+      expect.stringContaining('too slow'),
+    ]);
+    expect(tiles.report().store.tiles).toEqual({
+      stored: store.tiles.stored,
+      ...{ read: 4, missed: 8, refused: 4, causes: ['the disk is full', 'too slow'] },
+    });
+    warned.mockRestore();
   });
 });
 
@@ -486,6 +676,172 @@ describe('the ground of a coarse tile', () => {
   });
 });
 
+describe('a patch that changes a shape', () => {
+  const tall = (height: number): PatchFile => ({
+    header: { id: 'a', date: '2026-12-01' } as unknown as PatchFile['header'],
+    patches: [{ ref: REF, anchor: [...FREIBURG], set: { height } }],
+    rejected: [],
+  });
+  const home = tileOfUnit(...lonLatToUnit(...FREIBURG));
+  /** The jobs that are sent for a change, by kind, with their tiles. */
+  const jobsOf = async (tiles: Tiles, change: () => void) => {
+    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
+    change();
+    await settle(tiles);
+    const jobs = send.mock.calls.map(
+      ([job]) => job as unknown as { type: string; tile: Tile; patches?: { hash: string } },
+    );
+    send.mockRestore();
+    return jobs;
+  };
+
+  it('has its tile and the eight round it built again, and no other', async () => {
+    const tiles = await tilesAt(...FREIBURG, { far: 2, detail: 1 });
+    const { sheets } = tiles;
+    const jobs = await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([tall(30)])));
+    const built = jobs.filter(({ type }) => type === 'build');
+    expect(tiles.lastChange).toMatchObject({ tiles: 9, kept: 16 });
+    expect(built).toHaveLength(9);
+    for (const { tile } of built)
+      expect(Math.max(Math.abs(tile.x - home.x), Math.abs(tile.y - home.y))).toBeLessThanOrEqual(1);
+    expect(new Set(jobs.map(({ patches }) => patches?.hash)).size).toBe(1);
+    expect(jobs[0]!.patches!.hash).toMatch(/^[0-9a-f]{8}$/);
+    // The near detail too, once.
+    expect(jobs.filter(({ type }) => type === 'detail')).toHaveLength(1);
+    // The same patches once more reach nothing.
+    expect(await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([tall(30)])))).toEqual([]);
+    // Taken away, they are built as they were.
+    const back = await jobsOf(tiles, () => tiles.setSheets(sheets, patchSet([])));
+    expect(back.filter(({ type }) => type === 'build')).toHaveLength(9);
+    expect(back.every(({ patches }) => patches === undefined)).toBe(true);
+    expect(tiles.report().patches).toBeUndefined();
+  });
+
+  it('reaches the coarse tiles that have boxes, and none of those farther out', async () => {
+    const tiles = await tilesAt(...FREIBURG, { select: 'levels' }, 1500);
+    const jobs = await jobsOf(tiles, () => tiles.setSheets(tiles.sheets, patchSet([tall(30)])));
+    const coarse = jobs.filter(({ type }) => type === 'coarse');
+    expect(coarse.length).toBeGreaterThan(0);
+    for (const { tile } of coarse) expect(tile.z).toBe(12);
+    const near = ({ x, y }: Tile) =>
+      Math.max(Math.abs(x - (home.x >> 2)), Math.abs(y - (home.y >> 2))) <= 1;
+    expect(coarse.every(({ tile }) => near(tile))).toBe(true);
+  });
+});
+
+describe('the explanation of a building', () => {
+  const header = { id: 'a', date: '2026-12-01', credit: 'A. Mapper', licence: 'CC0-1.0' };
+  const file = (set: PatchFile['patches'][number]['set']): PatchFile => ({
+    header: { ...header, source: 'Seen' } as unknown as PatchFile['header'],
+    patches: [{ ref: REF, anchor: [...FREIBURG], set }],
+    rejected: [],
+  });
+
+  it('names the patch file, the map and the parts', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const plain = tiles.explain(clickMiddle(tiles, ...FREIBURG)!.ref)!;
+    expect(plain.explanation).toMatchObject({
+      ref: REF,
+      areaM2: 400,
+      scope: 'world',
+      parts: { total: 3, ownHeight: 2 },
+      properties: { height: { value: 12, from: 'map' } },
+    });
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 30 })]));
+    await settle(tiles);
+    const { explanation, tile } = tiles.explain(REF)!;
+    expect(explanation.properties.height).toMatchObject({ value: 30, from: 'patch' });
+    expect(explanation.properties.height.candidates.find(({ won }) => won)).toMatchObject({
+      kind: 'patch',
+      origin: { id: 'a', credit: 'A. Mapper' },
+    });
+    expect(tile).toBe(tileKey(tileOfUnit(...lonLatToUnit(...FREIBURG))));
+    expect(JSON.parse(JSON.stringify(explanation))).toEqual(explanation);
+    expect(tiles.explain('way/none')).toBeUndefined();
+  });
+
+  it('is that of what is drawn, until the tile is built again', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const height = () => tiles.explain(REF)!.explanation.properties.height.value;
+    FakeWorker.late = [];
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 30 })]));
+    expect(height()).toBe(12);
+    // A second change before the first has shown.
+    tiles.setSheets(tiles.sheets, patchSet([file({ height: 40 })]));
+    expect(height()).toBe(12);
+    const held = FakeWorker.late;
+    FakeWorker.late = undefined;
+    held.forEach((deliver) => deliver());
+    await settle(tiles);
+    expect(height()).toBe(40);
+  });
+
+  it('is that of the near detail, which is painted later than the tile under it', async () => {
+    const tiles = await tilesAt(...FREIBURG, { far: 2, detail: 1 });
+    const colour = () => {
+      const { explanation, rebuilding } = tiles.explain(REF)!;
+      return [explanation.properties.roofColour.from, rebuilding];
+    };
+    const [before] = colour();
+    expect(before).not.toBe('patch');
+    expect(colour()).toEqual([before, undefined]);
+    // No worker answers: the tile is painted on the page, its near detail waits to be built.
+    FakeWorker.hangs = true;
+    tiles.setSheets(tiles.sheets, patchSet([file({ roofColour: '#112233' })]));
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      tiles.tick(performance.now());
+    }
+    expect(colour()).toEqual([before, true]);
+    // Without the near detail's buildings, those of the tile are seen.
+    tiles.show('buildings', false);
+    expect(colour()).toEqual(['patch', undefined]);
+    tiles.show('buildings', true);
+    expect(colour()).toEqual([before, true]);
+  });
+
+  it('is that of the rules a tile was made by, where it joins after the next change', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const roof = () => {
+      const { explanation, rebuilding } = tiles.explain(REF)!;
+      const { height, roofColour } = explanation.properties;
+      return [height.value, roofColour.from === 'patch' ? roofColour.value : '', rebuilding];
+    };
+    const late: (() => void)[] = (FakeWorker.late = []);
+    const wait = async (ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        await vi.advanceTimersByTimeAsync(20);
+        tiles.tick(performance.now());
+      }
+    };
+    const change = (height: number, roofColour: string) =>
+      tiles.setSheets(tiles.sheets, patchSet([file({ height, roofColour })]));
+    change(30, '#112233');
+    await wait(5);
+    expect(late.length).toBeGreaterThan(0);
+    // They came and wait to join, one a frame, when the next change is made.
+    late.splice(0).forEach((deliver) => deliver());
+    change(40, '#445566');
+    await wait(40);
+    // What it was made by, colours included.
+    expect(roof()).toEqual([30, '#112233', true]);
+    FakeWorker.late = undefined;
+    late.splice(0).forEach((deliver) => deliver());
+    await settle(tiles);
+    expect(roof()).toEqual([40, '#445566', undefined]);
+  });
+
+  it('follows a change of colours once it is painted', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const colour = () => tiles.explain(REF)!.explanation.properties.roofColour.from;
+    const before = colour();
+    tiles.setSheets(tiles.sheets, patchSet([file({ roofColour: '#112233' })]));
+    expect(colour()).toBe(before);
+    await settle(tiles);
+    expect(colour()).toBe('patch');
+  });
+});
+
 describe('a change of colours alone', () => {
   const blue: Sheets = { world: { ...worldSheet, 'roof.colour': { '#2255cc': 1 } } };
   /** What draws each tile's buildings: its geometry, and its rows. */
@@ -606,6 +962,8 @@ describe('a change of colours alone', () => {
     expect(FakeWorker.jobs).toHaveLength(9);
     const { pick } = clickMiddle(tiles, ...FREIBURG)!;
     expect(pick.why.roofColour).toMatchObject({ value: '#112233', source: 'patch' });
+    const told = () => tiles.report().patches;
+    expect(told()).toMatchObject({ applied: [{ file: 'a', ref: REF }], unmatched: [], waiting: 0 });
     // And a tile that is held when a patch comes, without a job.
     const other = structuredClone(file);
     other.patches[0]!.set.roofColour = '#332211';
@@ -615,6 +973,12 @@ describe('a change of colours alone', () => {
     expect(clickMiddle(tiles, ...FREIBURG)!.pick.why.roofColour).toMatchObject({
       value: '#332211',
       source: 'patch',
+    });
+    other.patches[0]!.ref = 'way/77';
+    tiles.setSheets(taller, patchSet([other]));
+    expect(told()).toMatchObject({
+      applied: [],
+      unmatched: [{ ref: 'way/77', provisional: false }],
     });
   });
 

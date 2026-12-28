@@ -4,24 +4,53 @@
 import { Group, type Object3D } from 'three';
 import type { Element } from '../../src/render3d/style-looks';
 import { textureBytes } from './budget';
-import { cacheHas, cacheKey } from './cache';
+import { cacheHas } from './cache';
 import { cancelMessage } from './cancel';
 import { coarseLevels, type CoarseLevel } from './coarse';
 import type { DetailLayer } from './detail';
 import { DetailLayers, type NearPart } from './detail-layer';
+import { FactStore } from './facts';
 import { Fetcher } from './fetcher';
 import type { BuildJob } from './job-build';
 import type { CoarseJob, CoarseStats } from './job-coarse';
 import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-detail';
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
-import type { PatchSet } from './patches';
+import {
+  EXTENT,
+  WORLD,
+  tileFrame,
+  tileKey,
+  unitToLonLat,
+  type TileFrame,
+  type TileId,
+} from './overture';
+import { explain, type Picked } from './explain';
+import { overviewOf, reportOf, type TileReport } from './patch-report';
+import type { PatchSet, TilePatches } from './patches';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
-import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
+import {
+  nearKey,
+  paintKey,
+  regionTouches,
+  scopeAt,
+  shapeKey,
+  sheetsAt,
+  type Ruling,
+  type Sheets,
+} from './sheets';
+import {
+  addNews,
+  nearKeys,
+  noNews,
+  takeNews,
+  viewKey,
+  type StoreMessage,
+  type StoreNews,
+} from './stored';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -50,9 +79,15 @@ type TileSlot = Slot<Layer>;
 /** What a worker sends: one of its jobs' results, or a request of its own. */
 type Message =
   | NeedMessage
+  | StoreMessage
   | { type: 'cancelled' | 'cache'; id: number }
   | { type: 'error'; id: number; message: string; late: boolean }
-  | (TileResult & { type: 'first' | 'complete' | 'coarse'; id: number; trees?: Float32Array })
+  | (TileResult & {
+      type: 'first' | 'complete' | 'coarse';
+      id: number;
+      trees?: Float32Array;
+      patches?: TileReport;
+    })
   | PartMessage
   | DetailMessage;
 
@@ -109,8 +144,6 @@ const PAINT_MS = 4;
 
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
-/** A coarse tile is made again for this many more of its children: its boxes are theirs. */
-const MORE_CHILDREN = 4;
 
 /** The zoom-14 tiles in a coarser one. */
 const childrenOf = ({ z, x, y }: TileId): TileId[] => {
@@ -120,6 +153,20 @@ const childrenOf = ({ z, x, y }: TileId): TileId[] => {
     x: x * n + (i % n),
     y: y * n + Math.floor(i / n),
   }));
+};
+
+const countOf = ({ children = [], beside = [] }: Pick<CoarseJob, 'children' | 'beside'>) =>
+  children.length + beside.length;
+
+/** The zoom-14 tiles just outside a coarser one, corners included. */
+const roundOf = ({ z, x, y }: TileId): TileId[] => {
+  const n = 2 ** (14 - z);
+  return Array.from({ length: (n + 2) ** 2 }, (_, i) => ({
+    dx: (i % (n + 2)) - 1,
+    dy: Math.floor(i / (n + 2)) - 1,
+  }))
+    .filter(({ dx, dy }) => dx < 0 || dy < 0 || dx === n || dy === n)
+    .map(({ dx, dy }) => ({ z: 14, x: x * n + dx, y: y * n + dy }));
 };
 
 /** What a coarse tile reads (worker-data.ts `loadCoarseBase`, `loadFootprints`, `loadLines`). */
@@ -164,7 +211,7 @@ export class Tiles {
   private readonly arriving = new WeakMap<TileSlot, Layer>();
   /** The parts a near detail's job has sent. */
   private readonly nearing = new WeakMap<TileSlot, Arrival>();
-  /** How many zoom-14 tiles' buildings a coarse tile was made with. */
+  /** How many zoom-14 tiles' buildings a coarse tile was made with (`childrenHere`). */
   private readonly children = new WeakMap<TileSlot, number>();
   /** The known zoom-14 tiles, by key: those that have joined, held or not, and what each says of the
    * ground under it (`TileStats.builtOnUrban`). A number stays when its tile goes, so that the ground
@@ -184,6 +231,10 @@ export class Tiles {
   readonly shown = this.details.shown;
   onDensity: () => void = () => {};
   readonly fetcher: Fetcher;
+  /** The buildings that the browser keeps from one visit to the next; none without its store. */
+  private readonly facts?: FactStore;
+  /** What the jobs and the kept buildings had of the browser's store. */
+  private readonly store = { tiles: noNews(), facts: noNews() };
   private readonly scene = new SceneFrame();
   private target = { ux: 0, uy: 0 };
   /** False until a place is chosen: nothing is asked for before. */
@@ -211,16 +262,29 @@ export class Tiles {
   private inPaint?: { slot: TileSlot; layer: Layer; steps: Generator<void, number> };
   private changes = 0;
 
-  /** The patches in force. The page passes none yet, and no job is told of them: only what they
-   * paint shows. */
+  /** The patches in force, and what became of them in each view of a zoom-14 tile. */
   private patches?: PatchSet;
+  private readonly patched = new WeakMap<Layer, TileReport>();
+  /** What a tile shows while it does not yet show the rules and patches in force. */
+  private readonly shows = new WeakMap<Layer, Ruling>();
+  /** The same of a part of the near detail, with the version of the rules it was made by. */
+  private readonly partShows = new WeakMap<NearPart, Ruling & { rules: string }>();
+  /** By what the last job of a tile makes it. */
+  private readonly sent = new WeakMap<TileSlot, Ruling>();
+  /** `patchesAt`, by tile key, for the patches in force. */
+  private touching = new Map<string, TilePatches | undefined>();
 
   constructor(
     public sheets: Sheets,
     readonly settings: Settings,
     private readonly makeWorker: () => Worker = newWorker,
   ) {
-    this.fetcher = new Fetcher(settings.release);
+    if (settings.useCache)
+      this.facts = new FactStore(settings.release, () => {
+        const news = takeNews();
+        if (news) this.heardOfStore('facts', news);
+      });
+    this.fetcher = new Fetcher(settings.release, undefined, this.facts);
     this.workers = Array.from({ length: settings.workers }, () => this.openWorker());
     this.plan = new TilePlan<Layer, Worker>(settings, {
       workers: this.workers,
@@ -230,12 +294,13 @@ export class Tiles {
       rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
+        this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
       },
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
       better: (slot) =>
         slot.level === 'L2' &&
-        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
+        countOf(this.childrenHere(slot.tile)) > (this.children.get(slot) ?? 0),
       renew: (worker) => this.renewWorker(worker),
       discard: (slot, layer) => {
         if (slot.level === 'N') return this.details.drop(layer);
@@ -369,21 +434,41 @@ export class Tiles {
 
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
-    if (zoomOf(level) < 14) return coarseSourcesOf(tile, level as CoarseLevel);
-    const sources = sourcesOf(tile);
-    const { release, useCache } = this.settings;
-    if (level === 'N' || !useCache) return sources;
-    const rules = this.rulesOf(tile, level);
-    const detail = level === 'L1' ? 'near' : 'far';
-    const key = cacheKey(release, tile, detail, texturePx(level), rules);
-    return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
-      has ? [] : sources,
-    );
+    const sources =
+      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
+    if (!this.settings.useCache) return sources;
+    const looked = level === 'L2' && this.facts?.look([...childrenOf(tile), ...roundOf(tile)]);
+    return Promise.all([this.isStored(tile, level), looked]).then(([has]) => (has ? [] : sources));
   }
 
-  /** The zoom-14 tiles in one whose buildings are at hand. */
-  private childrenHere(tile: TileId) {
-    return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
+  /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
+  private async isStored(tile: TileId, level: Level) {
+    const { sheets } = this,
+      patches = this.patchesAt(tile);
+    const basis = { release: this.settings.release, sheets, patches };
+    const keys =
+      level === 'N'
+        ? await nearKeys(tile, basis, this.nearOptions(tile))
+        : [await viewKey(level, tile, basis, texturePx(level))];
+    const has = (key?: string) =>
+      key !== undefined && inTime((signal) => cacheHas(key, signal), STORE_MS, false);
+    return keys !== undefined && (await Promise.all(keys.map(has))).every(Boolean);
+  }
+
+  private nearOptions(tile: TileId) {
+    const { layers, cells, landCover, crowns, block } = this.settings;
+    const quarters = block === 'quarter' && { quarters: nearestFirst(tile, this.target) };
+    return { layers, cells, landCover, crowns, ...quarters };
+  }
+
+  /** The zoom-14 tiles in a coarse one whose buildings are at hand, and those beside it that their
+   * buildings may reach into. */
+  private childrenHere(tile: TileId): Pick<CoarseJob, 'children' | 'beside'> {
+    const here = (at: TileId) => this.fetcher.has('buildings', at) || !!this.facts?.has(at);
+    const children = childrenOf(tile).filter(here);
+    const touched = ({ x, y }: TileId) =>
+      children.some((child) => Math.abs(child.x - x) <= 1 && Math.abs(child.y - y) <= 1);
+    return { children, beside: roundOf(tile).filter((at) => touched(at) && here(at)) };
   }
 
   /** Tells the coarse ground over a zoom-14 tile, or the coarse tile itself, how much is built on in
@@ -401,22 +486,33 @@ export class Tiles {
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
+    const patches = this.patchesAt(tile);
     if (level === 'N')
       return {
         type: 'detail',
         id,
         tile,
         sheets,
-        layers: settings.layers,
-        cells: settings.cells,
-        landCover: settings.landCover,
-        crowns: settings.crowns,
-        ...(settings.block === 'quarter' && { quarters: nearestFirst(tile, this.target) }),
+        patches,
+        release: settings.release,
+        useCache: settings.useCache,
+        ...this.nearOptions(tile),
       };
     if (zoomOf(level) < 14) {
-      const children = level === 'L2' ? this.childrenHere(tile) : [];
-      this.children.set(slot, children.length);
-      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
+      const children = level === 'L2' ? this.childrenHere(tile) : {};
+      this.children.set(slot, countOf(children));
+      const { release, useCache } = settings;
+      return {
+        type: 'coarse',
+        id,
+        tile,
+        level: level as CoarseLevel,
+        sheets,
+        patches,
+        release,
+        useCache,
+        ...children,
+      };
     }
     return {
       type: 'build',
@@ -424,6 +520,7 @@ export class Tiles {
       tile,
       detail: level === 'L1' ? 'near' : 'far',
       sheets,
+      patches,
       release: settings.release,
       useCache: settings.useCache,
       texturePx: texturePx(level),
@@ -433,6 +530,7 @@ export class Tiles {
   private received(worker: Worker, message: Message) {
     this.plan.heard(worker);
     if (message.type === 'need') return this.answer(worker, message);
+    if (message.type === 'store') return this.heardOfStore('tiles', message.news);
     if (message.type === 'cache') {
       const { stats } = message as unknown as { stats: CacheStats };
       this.cacheAsks.get(message.id)?.done(stats);
@@ -448,7 +546,17 @@ export class Tiles {
     if (!more) this.plan.pump();
   }
 
-  private take(slot: TileSlot, message: Exclude<Message, NeedMessage>) {
+  /** Adds what the browser's store did, and says once of each cause what went wrong. */
+  private heardOfStore(of: 'tiles' | 'facts', news: StoreNews) {
+    const { tiles, facts } = this.store;
+    for (const cause of news.causes)
+      if (![...tiles.causes, ...facts.causes].includes(cause))
+        console.warn(`globe store: ${cause}. Tiles are drawn all the same, and made again.`);
+    addNews(this.store[of], news);
+    this.onChange();
+  }
+
+  private take(slot: TileSlot, message: Exclude<Message, NeedMessage | StoreMessage>) {
     if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
     else if (message.type === 'part') this.takePart(slot, message);
     else if (message.type === 'detail') this.takeDetail(slot, message);
@@ -471,16 +579,21 @@ export class Tiles {
   }
 
   /** A tile's first view: its buildings on the ground. */
-  private takeFirst(slot: TileSlot, message: TileResult) {
+  private takeFirst(slot: TileSlot, message: TileResult & { patches?: TileReport }) {
     const { rules } = slot;
     const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
+    if (message.patches) this.patched.set(layer, message.patches);
+    const made = this.sent.get(slot);
     this.plan.stage(slot, {
       geometry: message.stats?.bytes ?? 0,
       textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
       join: () => {
         // The anchor may have moved since.
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
-        this.paint(slot, layer);
+        // Rules of its shape have changed since: it is drawn as it was made, until the next one.
+        const old = slot.rules === rules ? undefined : made;
+        if (old) this.shows.set(layer, old);
+        this.paint(slot, layer, old);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
         const built = message.stats?.builtOnUrban;
         if (built === undefined) return;
@@ -570,6 +683,8 @@ export class Tiles {
     const { rules } = slot;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
     const part = this.details.make(layer, message);
+    const made = this.sent.get(slot);
+    if (made) this.partShows.set(part, { ...made, rules });
     this.plan.stage(slot, {
       geometry: part.bytes,
       textures: 0,
@@ -630,13 +745,47 @@ export class Tiles {
   /** The version of the rules a tile is built by. Colours are rows of a texture (palette.ts), so the
    * rules that only paint are in it for the near detail alone, whose colours are in its vertices. */
   private rulesOf(tile: TileId, level: Level) {
-    return (level === 'N' ? nearKey : shapeKey)(sheetsAt(this.sheets, level), tile);
+    const sheets = sheetsAt(this.sheets, level);
+    // Of coarse tiles only the boxes have a shape that a patch can change.
+    const shaped = zoomOf(level) === 14 || level === 'L2';
+    const patches = shaped ? this.patchesAt(tile)?.patches : undefined;
+    return (level === 'N' ? nearKey : shapeKey)(sheets, tile, patches);
+  }
+
+  /** The patches that touch a tile; undefined where there are none. */
+  private patchesAt(tile: TileId) {
+    const key = tileKey(tile);
+    if (!this.touching.has(key)) {
+      const patches = this.patches?.at(tile);
+      this.touching.set(key, patches?.hash ? patches : undefined);
+    }
+    return this.touching.get(key);
+  }
+
+  /** What became of the patches so far: undefined without any. */
+  private patchOverview() {
+    if (!this.patches?.files.length) return undefined;
+    const reports: TileReport[] = [],
+      built = new Set<string>();
+    for (const slot of this.plan.slots.values()) {
+      const { tile, level, made, rules, madeWith } = slot;
+      if (!made || rules !== madeWith || (level !== 'L1' && level !== 'L1-plain')) continue;
+      built.add(tileKey(tile));
+      const patches = this.patchesAt(tile);
+      if (!patches) continue;
+      let report = this.patched.get(made);
+      // Made under other patches, which only painted it otherwise.
+      if (report?.hash !== patches.hash)
+        this.patched.set(made, (report = reportOf(this.frameOf(slot), made.picks, patches)));
+      reports.push(report);
+    }
+    return overviewOf(this.patches, reports, (tile) => built.has(tileKey(tile)));
   }
 
   /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */
-  private paintSteps({ tile, level }: TileSlot, layer: Layer) {
-    const sheets = sheetsAt(this.sheets, level),
-      patches = this.patches?.at(tile).patches ?? [],
+  private paintSteps({ tile, level }: TileSlot, layer: Layer, by = this.rulingAt(tile)) {
+    const sheets = sheetsAt(by.sheets, level),
+      patches = by.patches ?? [],
       key = paintKey(sheets, tile, patches);
     const now = this.layers.paintedBy(layer);
     if (now === undefined || now === key) return undefined;
@@ -644,8 +793,8 @@ export class Tiles {
   }
 
   /** Paints a tile that joins, all at once: it may have been stored or asked for under other rules. */
-  private paint(slot: TileSlot, layer: Layer) {
-    const steps = this.paintSteps(slot, layer);
+  private paint(slot: TileSlot, layer: Layer, by?: Ruling) {
+    const steps = this.paintSteps(slot, layer, by);
     while (steps && !steps.next().done);
   }
 
@@ -686,7 +835,11 @@ export class Tiles {
    * tiles as they are for good; one that is being painted is finished first, for the same reason.
    * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
   setSheets(sheets: Sheets, patches = this.patches) {
+    for (const slot of this.plan.slots.values())
+      if (slot.made && this.isUpToDate(slot, slot.made))
+        this.shows.set(slot.made, this.rulingAt(slot.tile));
     this.sheets = sheets;
+    if (patches !== this.patches) this.touching = new Map();
     this.patches = patches;
     const change = ++this.changes;
     this.epoch = performance.now();
@@ -892,6 +1045,74 @@ export class Tiles {
     return undefined;
   }
 
+  private rulingAt(tile: TileId): Ruling {
+    return { sheets: this.sheets, patches: this.patchesAt(tile)?.patches };
+  }
+
+  /** Whether a tile shows the rules and patches in force, colours included. */
+  private isUpToDate(slot: TileSlot, layer: Layer) {
+    return slot.rules === slot.madeWith && !this.paintSteps(slot, layer);
+  }
+
+  /** The older rules and patches that a building of a tile is still drawn by; undefined where those in
+   * force are. The near detail is drawn over the tile's own view, and has its colours in its mesh; a
+   * quarter of it can be older than the next. */
+  private oldRuling(slot: TileSlot, made: Layer, ref: string): Ruling | undefined {
+    const near = this.plan.drawn.get(nameOf({ tile: slot.tile, level: 'N' }))?.slot;
+    const parts = [...(made.detail?.parts.values() ?? [])].filter(
+      ({ name }) => name === 'buildings',
+    );
+    if (near?.made === made && parts.length && this.shown.has('buildings')) {
+      const draws = ({ unpacked }: NearPart) =>
+        [...unpacked.elements.keys()].some((object) => idsOf(object)?.refs.includes(ref));
+      const by = parts.filter(draws);
+      // One that is mapped in parts is there by their refs alone: as the oldest that is drawn.
+      return (by.length ? by : parts)
+        .map((part) => this.partShows.get(part))
+        .find((shows) => shows && shows.rules !== near.rules);
+    }
+    return this.isUpToDate(slot, made) ? undefined : this.shows.get(made);
+  }
+
+  /** Why a building that is drawn looks as it does (explain.ts), by its ref; undefined where no tile
+   * with buildings of its own draws it. */
+  explain(ref: string): Picked | undefined {
+    for (const { slot } of this.plan.drawn.values()) {
+      const { tile, level, made } = slot;
+      if (!made || (level !== 'L1' && level !== 'L1-plain')) continue;
+      const pick = made.picks.find((pick) => pick.ref === ref);
+      if (!pick) continue;
+      const old = this.oldRuling(slot, made, ref);
+      const { sheets, patches = [] } = old ?? this.rulingAt(tile);
+      const { cx, cy, mPerUnit } = this.frameOf(slot);
+      const [x0, y0, x1, y1] = pick.box;
+      // The scope the tile took for it (assemble.ts).
+      const { lon, lat } = unitToLonLat(
+        cx + (x0 + x1) / 2 / mPerUnit,
+        cy + (y0 + y1) / 2 / mPerUnit,
+      );
+      const { facts, areaM2, parts, ownHeight, gers, updated } = pick;
+      return {
+        explanation: explain(
+          facts,
+          ref,
+          areaM2,
+          scopeAt(sheetsAt(sheets, level), lon, lat),
+          patches,
+          {
+            total: parts,
+            ownHeight,
+          },
+        ),
+        gers,
+        ...(updated && { updated }),
+        tile: tileKey(tile),
+        ...(old && { rebuilding: true }),
+      };
+    }
+    return undefined;
+  }
+
   /** What the page and the measurements read. */
   report() {
     const { ux, uy } = this.target;
@@ -965,6 +1186,10 @@ export class Tiles {
       /** What each level holds, and how much coarser than its rule the load makes the view. */
       levels: this.levels(),
       factor: this.plan.budget.factor,
+      /** What was stored, read, missed and refused by the browser's store since the page was opened. */
+      store: structuredClone(this.store),
+      /** What became of the patches. */
+      patches: this.patchOverview(),
     };
   }
 
@@ -987,6 +1212,7 @@ export class Tiles {
   }
 
   cache(op: 'clear' | 'stats') {
+    if (op === 'clear') this.facts?.forget();
     return new Promise<CacheStats>((done) => {
       const id = this.nextCacheAsk++;
       const worker = this.workers[0]!;

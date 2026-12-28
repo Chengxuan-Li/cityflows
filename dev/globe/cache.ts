@@ -2,9 +2,8 @@
 // only. The key names everything the geometry depends on, so a changed rule or a new release is a
 // new key and a revisit of an unchanged tile reads its buffers back.
 //
-// Two interfaces share one store, its limit and its count:
-// - `contentKey`, `tilePut`, `tileGet`: a hash of what the tile depends on, and compact bytes;
-// - `cacheKey`, `cachePut`, `cacheGet`: a key with a version bumped by hand, and buffers as they are.
+// `contentKey` hashes what the tile depends on, `tilePut` and `tileGet` keep it as compact bytes, and
+// `cachePut` and `cacheGet` take any value under any key. The jobs go through stored.ts.
 import { tileFrame, tileKey, type TileId } from './overture';
 import type { BufferRef, PackedLayer } from './pack';
 import { repeats } from './repeats';
@@ -14,14 +13,6 @@ import type { Level } from './select';
 export const GENERATOR = 'g10';
 /** The tiles unused for longest go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
-
-export const cacheKey = (
-  release: string,
-  tile: TileId,
-  detail: string,
-  texturePx: number,
-  sheets: string,
-) => `${release}|${GENERATOR}|${detail}|${texturePx}|${tileKey(tile)}|${sheets}`;
 
 const NAME = 'cityflows-globe-tiles';
 interface Row {
@@ -107,22 +98,32 @@ export async function cacheHas(key: string, signal?: AbortSignal) {
   }
 }
 
+/** What went wrong with the store, in words that are the same each time. */
+export const causeOf = (error: unknown) => {
+  const { name, message } = (error ?? {}) as Partial<Error>;
+  return name || message ? [name, message].filter(Boolean).join(': ') : 'the store gave no reason';
+};
+
+/** Stores a value. It never throws: gives why the value is not stored, and nothing if it is. A full
+ * or forbidden store costs no tile, which is made again the next time. */
 export async function cachePut(
   key: string,
   value: unknown,
   bytes: number,
   limit = LIMIT_BYTES,
   signal?: AbortSignal,
-) {
+): Promise<string | undefined> {
   try {
     const db = await open();
     const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
     tx.objectStore('tiles').put(value, key);
     tx.objectStore('index').put({ key, stored: Date.now(), bytes } satisfies Row);
     await done(tx);
-    await evict(db, limit, signal);
-  } catch {
-    // A full or forbidden store: the tile is generated again next time.
+    // It is stored, whatever becomes of the oldest.
+    await evict(db, limit, signal).catch(() => undefined);
+    return undefined;
+  } catch (error) {
+    return causeOf(error);
   }
 }
 
@@ -208,7 +209,7 @@ export async function tilePut(
   signal?: AbortSignal,
 ) {
   const bytes = await packTile(tile, value);
-  await cachePut(key, bytes, bytes.byteLength, limit, signal);
+  return cachePut(key, bytes, bytes.byteLength, limit, signal);
 }
 
 /** A stored tile, or undefined, and marks it as used. An entry that cannot be read is dropped, so it
@@ -231,7 +232,7 @@ export async function tileGet<T extends object>(
   }
 }
 
-async function cacheDrop(key: string, signal?: AbortSignal) {
+export async function cacheDrop(key: string, signal?: AbortSignal) {
   const tx = begin(await open(), ['tiles', 'index'], 'readwrite', signal);
   tx.objectStore('tiles').delete(key);
   tx.objectStore('index').delete(key);
