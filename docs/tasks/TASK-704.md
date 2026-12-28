@@ -55,7 +55,26 @@ generation worker (`prototype/globe`, `dev/globe/pack.ts`, `unpack.ts`).
 
 ## Measured outside the repository
 
-`E:/cl_github/cityflows-scratch/a2/r2/704`: a page decoding a batch of tiles of the live A2
-release (`a2/online/tiles/a2-lite`, read only) on the main thread and through the pool, in
-Chromium (Playwright, GPU flags): main-thread busy time a tile, the longest main-thread task, the
-total time.
+`E:/cl_github/cityflows-scratch/a2/r2/704` (`bench/main.ts`, `bench.mjs`, `logs/bench.txt`): a page
+built from this branch's `src/tiled` reads 274 tiles of the live A2 release round the origin
+(`a2/online/tiles/a2-lite`, release `84476f91d5113708`, read only; 100 MB gzipped: 40 near 3D, 16
+far 3D, 186 layer tiles, up to 8 of each other layer, 24 coarse, 8 terrain heights), then decodes them on the main
+thread (gunzip, decode, `toBufferGeometry`) and through the pool (4 workers; the decode in the
+worker, `toBufferGeometry` on the main thread), 16 at a time, kind by kind and all together, five
+runs each, alternating, after a warm-up of each. Chromium 1600x900 with the GPU flags, traced: the
+main thread's busy time and longest task from the trace's top-level tasks. Medians:
+
+| batch     | tiles | main busy, main / pool (a tile) | longest task, main / pool (not GC) | total, main / pool |
+| --------- | ----: | ------------------------------- | ---------------------------------- | ------------------ |
+| all       |   274 | 1,941 / 205 ms (7.09 / 0.75)    | 32.4 / 41.9 (5.1) ms               | 1,963 / 793 ms     |
+| near 3D   |    40 | 633 / 58 ms (15.8 / 1.46)       | 22.5 / 34.5 (5.9) ms               | 638 / 254 ms       |
+| layer     |   186 | 1,092 / 104 ms (5.87 / 0.56)    | 32.9 / 23.5 (2.2) ms               | 1,105 / 460 ms     |
+| far 3D    |    16 | 111 / 5.0 ms (6.95 / 0.31)      | 14.9 / 0.6 ms                      | 112 / 43 ms        |
+| coarse    |    24 | 37 / 3.1 ms (1.54 / 0.13)       | 9.4 / 0.5 ms                       | 38 / 18 ms         |
+| heights   |     8 | 6.3 / 1.2 ms (0.79 / 0.15)      | 3.9 / 0.5 ms                       | 6.5 / 4.4 ms       |
+
+On the main thread the longest tasks are the gunzip and the decode of the near tiles (some 1 MB
+gzipped each): `DecompressionStream` inflating in one task, 30 to 48 ms of it in the mixed batch. With the pool the main thread keeps the
+messages (`HandlePostMessage`, the clone's deserialising) and the geometries; its longest tasks
+are the heap's sweeps of the arrays the bench drops at once (93 ms of the 205 in the mixed batch),
+which a view holding its tiles meets when it lets them go; the longest other task is 5.1 ms.
