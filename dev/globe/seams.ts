@@ -171,6 +171,9 @@ export function streetShare(
   const inside = (p: Vec2, { rings }: Item) =>
     rings.filter((ring) => pointInPolygon(p, ring)).length % 2 === 1;
   const among = (p: Vec2, list: readonly Item[]) => {
+    // Inside a unit all agree, wherever the nearest is: most points need no distance.
+    const here = lies(p);
+    if (list.every(({ own }) => own === here)) return here;
     let best: Item | undefined,
       away = BESIDE_M;
     for (const item of list) {
@@ -179,7 +182,7 @@ export function streetShare(
         : Math.min(...item.rings.map((ring) => nearestOnPolyline(ring, p).away));
       if (d < away || (best && d === away && item.order < best.order)) [best, away] = [item, d];
     }
-    return best ? best.own : lies(p);
+    return best ? best.own : here;
   };
   return {
     at: (p) => among(p, near(boxOf([p]))),
