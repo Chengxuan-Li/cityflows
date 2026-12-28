@@ -17,7 +17,7 @@ import { groundTier, setGroundTier } from '../../../render3d/ground-depth';
 import { thinPaint } from '../../../render3d/markings';
 import { fadePaint } from '../../../render3d/track-detail';
 import { surfaceTexture } from '../../../render3d/vegetation';
-import { toBufferGeometry } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import type { LayerTile, StyleRole } from '../types';
 import type { MaterialDesc, PartDesc } from './parts';
 

@@ -22,13 +22,13 @@ import { finish } from '../src/render3d/steps';
 import type { CompiledCity } from '../src/network';
 import { TILED_FORMAT_VERSION } from '../src/tiled/format';
 import {
-  cutFarLayer,
   encodeTile3d,
   FAR3D_KIND,
   NEAR_MESHES,
   TILE3D_KIND,
   type Tile3dMeta,
 } from '../src/tiled/geometry3d';
+import { cutFarLayer } from '../src/tiled/three-adapter';
 import { coarseContent, COARSE_LAYER } from '../src/tiled/coarse';
 import { buildCoarse, coarsePlace, type CoarsePlace } from '../src/tiled/coarse-build';
 import { BLOCK_ZOOM, globalGrid, SHARD_ZOOM, sizeAt, tileAt } from '../src/tiled/grid';

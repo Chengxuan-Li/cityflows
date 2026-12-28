@@ -15,17 +15,16 @@ import { cityHeights } from '../../src/render3d/heights';
 import { finish } from '../../src/render3d/steps';
 import { decodeTiled, encodeTiled, gunzip, gzip } from '../../src/tiled/format';
 import {
-  cutFarLayer,
   decodeTile3d,
   encodeTile3d,
   FAR3D_KIND,
   MATERIAL_ATTRIBUTES,
   NEAR_MESHES,
   TILE3D_KIND,
-  toBufferGeometry,
   type MeshKind,
   type PlainMesh,
 } from '../../src/tiled/geometry3d';
+import { cutFarLayer, toBufferGeometry } from '../../src/tiled/three-adapter';
 import { limit } from '../timeouts';
 
 // Tiled region (docs/decisions/2026-12-20-tiled-region.md), phase C1: Lübeck's old town built a

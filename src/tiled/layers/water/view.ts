@@ -29,7 +29,8 @@ import {
   waterMaterial,
   waterUniforms,
 } from '../../../render3d/water-shader';
-import { toBufferGeometry, type PlainMesh } from '../../geometry3d';
+import type { PlainMesh } from '../../geometry3d';
+import { toBufferGeometry } from '../../three-adapter';
 import { seasonalGround } from '../../season';
 import type { LayerTile, LayerView, LayerViewContext, LayerViewModule, StyleRole } from '../types';
 import {
