@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { plantedPastEdge } from '../../dev/globe/past-edge';
 import { grid5x5 } from '../../src/fixtures/grid5x5';
 import { compile } from '../../src/network';
+import { coverAxis } from '../../src/render/land-cover';
 import { placeTrees } from '../../src/render/vegetation';
 import type { ContextFeature } from '../../src/schema';
 
@@ -28,6 +29,11 @@ const area = (more: Partial<Area>, x0 = 700, x1 = half, y0 = 200, y1 = 800): Are
   ...more,
 });
 const grown = (features: ContextFeature[]) => plantedPastEdge(features, (p) => p, half);
+/** An outline of its own. */
+const shaped = (sub: string, points: [number, number][], ref = 'way/1'): Area => ({
+  ...area({ sub, ref }),
+  rings: [[...points, points[0]!].map(([x, y]) => ({ x, y }))],
+});
 
 describe('a wood cut by the edge of its tile', () => {
   const planted = (features: ContextFeature[]) => {
@@ -70,6 +76,29 @@ describe('what grows past the edge', () => {
       { x: 700, y: 200 },
     ]);
   });
+
+  it.each(['vineyard', 'orchard', 'orchard:meadow', 'plant_nursery'])(
+    'is not a %s, whose rows go by its outline as those drawn on its ground do',
+    (sub) => {
+      for (const degrees of [20, 40, 60]) {
+        const [c, s] = [Math.cos, Math.sin].map((f) => f((degrees * Math.PI) / 180)) as [
+          number,
+          number,
+        ];
+        // A field of 300 m by 120 m, turned, whose end the edge cuts off.
+        const top = 100 + (half - 700) * (s / c);
+        const field = shaped(sub, [
+          [700, 100],
+          [half, top],
+          [half, top + 120 / c],
+          [700 - 120 * s, 100 + 120 * c],
+        ]);
+        const [grew] = grown([field]) as [Area];
+        expect(coverAxis(grew.rings[0]!)).toBe(coverAxis(field.rings[0]!));
+        expect(grew).toBe(field);
+      }
+    },
+  );
 
   it('leaves alone what does not touch the edge, and what is laid out by its outline', () => {
     const others: ContextFeature[] = [

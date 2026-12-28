@@ -25,7 +25,8 @@ export function plantedPastEdge(
     // An allotment site's plots are laid out within its outline.
     if (feature.kind !== 'area' || feature.sub === 'allotments') return feature;
     const type = landCoverOf(feature)?.type;
-    if (!type?.cover && !type?.edge) return feature;
+    // Rows go by the outline, as those that are drawn on the ground do.
+    if ((!type?.cover && !type?.edge) || type.cover?.kind === 'rows') return feature;
     let moved = false;
     const rings = feature.rings.map((ring) =>
       ring.map((p) => {
