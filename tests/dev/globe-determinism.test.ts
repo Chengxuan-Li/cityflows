@@ -75,7 +75,7 @@ describe('two builds of a tile', () => {
       expect([...buffers.keys()].some((path) => path.includes('/buildings/ids/'))).toBe(true);
     });
 
-  const nearDetail = (tile: TileId) => {
+  const nearDetail = (tile: TileId, quarters?: readonly number[]) => {
     const { own, facts, heightAt } = town(tile);
     const frame = tileFrame(tile);
     const { features } = assembleBuildings(frame, own, [], { world: worldSheet });
@@ -85,6 +85,7 @@ describe('two builds of a tile', () => {
       cells: 164,
       landCover: true,
       crowns: 'model',
+      quarters,
     });
     const parts: Omit<DetailPart, 'transfer'>[] = [];
     let step = steps.next();
@@ -109,5 +110,19 @@ describe('two builds of a tile', () => {
     for (const size of Object.values(first.sizes)) expect(size.skipped).toBe(0);
     nearDetail(elsewhere);
     expectSame(first, nearDetail(here));
+  });
+
+  it('give the same bytes for a quarter, whatever the order they are built in', () => {
+    const byBlock = (order: readonly number[]) => {
+      const { parts } = nearDetail(here, order);
+      expect(parts.map(({ block }) => block)).toEqual(
+        order.flatMap((block) => detailLayers.map(() => block)),
+      );
+      return [0, 1, 2, 3].map((block) => parts.filter((part) => part.block === block));
+    };
+    const first = byBlock([0, 1, 2, 3]);
+    expect(first.every((parts) => parts.some(({ bytes }) => bytes > 0))).toBe(true);
+    expectSame(first, byBlock([3, 1, 0, 2]));
+    expectSame(first, byBlock([2, 3, 1, 0]));
   });
 });

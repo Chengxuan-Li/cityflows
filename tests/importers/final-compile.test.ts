@@ -8,6 +8,8 @@ test('the last compile of an import can be left out, and is on by default', () =
   expect(importOsm(xml, { ...options, finalCompile: true })).toEqual(usual);
   const without = importOsm(xml, { ...options, finalCompile: false });
   if (!usual.ok || !without.ok) throw new Error('the fixture does not import');
-  expect(without.city.roads).toEqual(usual.city.roads);
-  expect(without.city.nodes).toEqual(usual.city.nodes);
+  for (const part of ['roads', 'nodes', 'parking', 'places', 'context'] as const) {
+    expect(Object.keys(usual.city[part] ?? {}), part).not.toHaveLength(0);
+    expect(without.city[part], part).toEqual(usual.city[part]);
+  }
 });

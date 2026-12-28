@@ -97,6 +97,7 @@ import {
   middleOf,
   quarterAt,
   readBox,
+  settled,
   streetShare,
   trianglesAt,
   type Box,
@@ -240,7 +241,7 @@ const brief = (result: Imported) => {
 
 /** The near detail of a tile, a part at a time: yields each layer once it is made, in the order of
  * `detailLayers`, and nothing in between where the caller may pause; returns what was measured. A
- * layer that failed is left out. A part's buffers may be handed over before the next step.
+ * layer that failed is left out; of a tile in quarters, it fails the whole (`stats.ok`). A part's buffers may be handed over before the next step.
  * `buildings` are the tile's own (assemble.ts), in the tile's frame: they replace what the importer
  * would read, so a sheet's rules decide them here too. */
 export function* detailParts(
@@ -260,9 +261,21 @@ export function* detailParts(
   };
   const started = performance.now();
   for (const quarter of options.quarters ?? [undefined]) {
-    if (yield* blockParts(frame, facts, buildings, heightAt, options, quarter, stats))
-      stats.ok = true;
+    let made = 0;
+    const steps = blockParts(frame, facts, buildings, heightAt, options, quarter, stats);
+    let step = steps.next();
+    for (; !step.done; step = steps.next()) {
+      if (step.value) made++;
+      yield step.value;
+    }
     stats.totalMs = performance.now() - started;
+    stats.ok = step.value;
+    // What the tile draws itself goes for all its quarters at once, so all must have every layer.
+    if (quarter !== undefined && made < options.layers.length) {
+      stats.errors.push(`quarter ${quarter}: not all of it could be made`);
+      stats.ok = false;
+    }
+    if (!stats.ok) break;
     yield;
   }
   return stats;
@@ -560,7 +573,9 @@ function* blockParts(
     quarter === undefined
       ? list
       : list.filter((f) => !(f.kind === 'area' && f.class === 'building') || refs.has(f.ref));
-  const inBlock = (p: Vec2) => quarter === undefined || quarterAt(toTile(p)) === quarter;
+  /** Of a point of the tile's frame, and of the block's own. */
+  const inQuarter = (p: Vec2) => quarter === undefined || quarterAt(p) === quarter;
+  const inBlock = (p: Vec2) => inQuarter(settled(toTile(p)));
   const middle = toOwn({ x: 0, y: 0 });
   const limits: Limits = {
     minX: quarter !== undefined && quarter & 1 ? middle.x : -Infinity,
@@ -569,8 +584,8 @@ function* blockParts(
     maxY: quarter === undefined || quarter >> 1 ? Infinity : middle.y,
   };
   const cut = <T extends Object3D>(object: T): T =>
-    quarter === undefined ? object : (cutObject(object, limits) as T);
-  const inShare = quarter === undefined ? inBlock : streetShare(city, inBlock);
+    quarter === undefined ? object : (cutObject(object, limits, inBlock) as T);
+  const inShare = quarter === undefined ? inBlock : streetShare(city, toTile, inQuarter);
   const ofStreets = (geometry: BufferGeometry) =>
     quarter === undefined ? geometry : trianglesAt(geometry, inShare);
 

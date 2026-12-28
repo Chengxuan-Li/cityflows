@@ -33,6 +33,14 @@ import { EXTENT, bboxOf, type RawFeature, type TileFrame, type TileId } from './
  * west, 3 south-east. Each point lies in one, those past the tile's edge too. */
 export const quarterAt = (p: Vec2) => Number(p.x >= 0) + 2 * Number(p.y >= 0);
 
+/** A point of the tile's frame to the centimetre. Two quarters import the same street round origins
+ * of their own, and its middle comes out up to a tenth of a millimetre apart: rounded, one that lies
+ * on the line between them is the same number for both. */
+export const settled = ({ x, y }: Vec2): Vec2 => ({
+  x: Math.round(x * 100) / 100,
+  y: Math.round(y * 100) / 100,
+});
+
 /** A tile's quarters as they are built: that nearest to the camera's target first. */
 export function nearestFirst(tile: TileId, target: { ux: number; uy: number }): number[] {
   const away = (quarter: number) => {
@@ -162,8 +170,10 @@ export function factsIn(facts: TileFacts, [x0, y0, x1, y1]: Box): TileFacts {
 }
 
 /** Whether a block draws a road or a junction of the city it imported: each is drawn whole, by one
- * block. `inBlock` says whether a point lies in the block. The rule: where its middle lies, a road's
- * halfway along its line, a junction's where its nodes are on average (with the roads inside it).
+ * block. `toTile` takes a point of the city's frame to the tile's, and `inBlock` says whether a point
+ * of the tile's frame lies in the block, so that every block decides from the same numbers
+ * (`settled`). The rule: where its middle lies, a road's halfway along its line, a junction's where its
+ * nodes are on average (with the roads inside it).
  *
  * The one place that decides it. To join streets across the edges of tiles, replace this function:
  * whatever it says, the surface, the paint, the crossings, the kerbs and the deck of the item follow
@@ -171,21 +181,23 @@ export function factsIn(facts: TileFacts, [x0, y0, x1, y1]: Box): TileFacts {
 export function ownsStreet(
   city: CompiledCity,
   item: { road: number } | { node: number },
+  toTile: (p: Vec2) => Vec2,
   inBlock: (p: Vec2) => boolean,
 ): boolean {
+  const lies = (p: Vec2) => inBlock(settled(toTile(p)));
   const road = 'road' in item ? city.roads[item.road]! : undefined;
   const node = 'node' in item ? city.nodes[item.node]! : undefined;
   const group = (road ?? node)!.group;
   if (group !== undefined) {
     const at = city.groups![group]!.nodes.map((n) => city.nodes[n]!.pos);
-    return inBlock({
+    return lies({
       x: at.reduce((sum, p) => sum + p.x, 0) / at.length,
       y: at.reduce((sum, p) => sum + p.y, 0) / at.length,
     });
   }
-  if (node) return inBlock(node.pos);
+  if (node) return lies(node.pos);
   const lengths = cumulativeLengths(road!.reference);
-  return inBlock(pointAtDistance(road!.reference, lengths, lengths.at(-1)! / 2));
+  return lies(pointAtDistance(road!.reference, lengths, lengths.at(-1)! / 2));
 }
 
 /** A kerb or a line at the edge of a street belongs to the street this near to it, metres. */
@@ -193,7 +205,11 @@ const BESIDE_M = 6;
 
 /** Whether what lies at a point of a street's surface is the block's to draw: as the road or the
  * junction it is part of (`ownsStreet`). */
-export function streetShare(city: CompiledCity, inBlock: (p: Vec2) => boolean) {
+export function streetShare(
+  city: CompiledCity,
+  toTile: (p: Vec2) => Vec2,
+  inBlock: (p: Vec2) => boolean,
+) {
   const items: { ring: Vec2[]; own: boolean; order: number }[] = [];
   const add = (ring: readonly Vec2[], own: boolean) => {
     if (ring.length < 3) return;
@@ -204,9 +220,11 @@ export function streetShare(city: CompiledCity, inBlock: (p: Vec2) => boolean) {
   };
   for (const node of city.nodes)
     for (const ring of drawnRings(city, node))
-      add(ring, ownsStreet(city, { node: node.idx }, inBlock));
-  for (const road of city.roads) add(road.surface, ownsStreet(city, { road: road.idx }, inBlock));
-  if (!items.length) return inBlock;
+      add(ring, ownsStreet(city, { node: node.idx }, toTile, inBlock));
+  for (const road of city.roads)
+    add(road.surface, ownsStreet(city, { road: road.idx }, toTile, inBlock));
+  const lies = (p: Vec2) => inBlock(settled(toTile(p)));
+  if (!items.length) return lies;
   const index = new Flatbush(items.length);
   for (const { ring } of items) {
     const { minX, minY, maxX, maxY } = boxOf(ring);
@@ -221,7 +239,7 @@ export function streetShare(city: CompiledCity, inBlock: (p: Vec2) => boolean) {
       const d = pointInPolygon(p, item.ring) ? 0 : nearestOnPolyline(item.ring, p).away;
       if (d < away || (best && d === away && item.order < best.order)) [best, away] = [item, d];
     }
-    return best ? best.own : inBlock(p);
+    return best ? best.own : lies(p);
   };
 }
 
@@ -277,8 +295,6 @@ export function trianglesAt(geometry: BufferGeometry, keep: (p: Vec2) => boolean
 }
 
 export type Limits = ReturnType<typeof boxOf>;
-const inLimits = ({ minX, minY, maxX, maxY }: Limits, { x, y }: Vec2) =>
-  x >= minX && x < maxX && y >= minY && y < maxY;
 
 /** A geometry (y up) cut at the sides of a box, seen from above. */
 function trianglesIn(geometry: BufferGeometry, limits: Limits) {
@@ -325,9 +341,9 @@ function trianglesIn(geometry: BufferGeometry, limits: Limits) {
   return remade(geometry, index, extra);
 }
 
-/** What of an object and all in it lies in a box: meshes are cut at its sides, instances and lines go
- * by where they stand. */
-export function cutObject(root: Object3D, limits: Limits) {
+/** What of an object and all in it lies in a block: meshes are cut at its sides (`limits`), instances
+ * and lines go by where they stand (`inBlock`, of a point of the object's frame). */
+export function cutObject(root: Object3D, limits: Limits, inBlock: (p: Vec2) => boolean) {
   root.updateMatrixWorld(true);
   const at = new Vector3();
   /** Attributes shared by several meshes (a crown and its shade) stay shared. */
@@ -362,7 +378,7 @@ export function cutObject(root: Object3D, limits: Limits) {
   const list = (n: number, stands: (i: number) => Vector3) =>
     Array.from({ length: n }, (_, i) => i).filter((i) => {
       const { x, z } = stands(i);
-      return inLimits(limits, { x, y: z });
+      return inBlock({ x, y: z });
     });
   root.traverse((object) => {
     const mesh = object as Mesh & InstancedMesh & { isLine?: boolean; isLineSegments?: boolean };
@@ -403,14 +419,14 @@ export function cutObject(root: Object3D, limits: Limits) {
           (position.getX(i) + position.getX(i + 1)) / 2,
           (position.getZ(i) + position.getZ(i + 1)) / 2,
         ];
-        if (inLimits(limits, { x, y })) index.push(i, i + 1);
+        if (inBlock({ x, y })) index.push(i, i + 1);
       }
       mesh.geometry = remade(geometry, index);
     } else {
       geometry.computeBoundingBox();
       const { x, z } = geometry.boundingBox!.getCenter(at).applyMatrix4(world);
       // Not `visible`: what hangs from it goes by its own place.
-      if (!inLimits(limits, { x, y: z })) mesh.geometry = new BufferGeometry();
+      if (!inBlock({ x, y: z })) mesh.geometry = new BufferGeometry();
     }
   });
   return root;
