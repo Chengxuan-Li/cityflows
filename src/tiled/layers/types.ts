@@ -176,11 +176,10 @@ export interface LayerFrame {
 }
 
 /** TASK-710: a vehicle a layer draws, as the view follows it: where the frame draws it, what it is
- * (vehicle-words.ts `VehicleWords`). */
+ * (TASK-711: its label's words, render/vehicle-describe.ts `VehicleWords`). */
 export interface TiledVehicle {
   pose: import('../../render/follow').FollowPose;
-  name: string;
-  detail: string | null;
+  words: import('../../render/vehicle-describe').VehicleWords;
 }
 
 export interface LayerView {

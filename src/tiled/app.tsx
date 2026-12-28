@@ -12,9 +12,15 @@ import { usePhone } from '../ui/phone';
 import { withShortcut } from '../ui/shortcuts';
 import { SidePanel } from '../ui/side-panel';
 import { followedOf, useAppStore } from '../ui/store';
-import { followTargetOf } from '../render/follow';
+import { followTargetOf, type FollowTarget } from '../render/follow';
 import { CloseButton } from '../ui/controls';
-import { followEndWords, speedWords } from '../render/vehicle-describe';
+import {
+  followEndWords,
+  plainLabel,
+  speedWords,
+  type VehicleWords,
+} from '../render/vehicle-describe';
+import { FollowWhat } from '../ui/follow-panel';
 import { TopBar } from '../ui/top-bar';
 import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
@@ -136,7 +142,7 @@ export function TiledMap({
   const phone = usePhone();
   const [credits, setCredits] = useState<Credit[]>([]);
   /** TASK-710: the selected vehicle as the view last drew it. */
-  const [ridden, setRidden] = useState<{ name: string; detail: string | null } | null>(null);
+  const [ridden, setRidden] = useState<VehicleWords | null>(null);
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({
     loading: true,
     error: null,
@@ -205,10 +211,12 @@ export function TiledMap({
         getState().select(null);
         setState({ followNote: note });
       } else if (ended === 'panned' && followedOf(getState())) getState().stopFollow();
+      // TASK-711: in its label's words.
+      const words = ridden?.words ?? null;
       setRidden((was) =>
-        was?.name === ridden?.name && was?.detail === ridden?.detail
+        was && words && plainLabel(was) === plainLabel(words) && was.more === words.more
           ? was
-          : ridden && { name: ridden.name, detail: ridden.detail },
+          : words,
       );
       if (ridden && getState().followSpeed !== ridden.speedMps)
         setState({ followSpeed: ridden.speedMps });
@@ -320,11 +328,22 @@ export function TiledMap({
   );
 }
 
+/** A selected vehicle's words before the view drew it. */
+const before = (selected: FollowTarget): VehicleWords => {
+  const text =
+    selected.kind === 'aircraft'
+      ? 'Aircraft'
+      : selected.kind === 'train'
+        ? 'Train'
+        : `Car ${selected.id}`;
+  return { text, name: text };
+};
+
 /** TASK-710: over the map's top while a vehicle is selected in the 3D view: what it is, where it
  * goes and its speed, Follow (or Chase and Stop while followed) and Close; after a followed
  * vehicle left the day's service, why, for a moment. As the app's follow panel (ui/follow-panel.tsx),
  * with the words the tiled layers give. */
-function TiledFollowPanel({ ridden }: { ridden: { name: string; detail: string | null } | null }) {
+function TiledFollowPanel({ ridden }: { ridden: VehicleWords | null }) {
   const selected = useAppStore((s) => followTargetOf(s.selection));
   const following = useAppStore((s) => followedOf(s) !== null);
   const chase = useAppStore((s) => s.followChase);
@@ -350,17 +369,7 @@ function TiledFollowPanel({ ridden }: { ridden: { name: string; detail: string |
   }
   return (
     <div className="map-follow" role="region" aria-label={following ? 'Following' : 'Vehicle'}>
-      <span className="follow-what">
-        <strong>
-          {ridden?.name ??
-            (selected.kind === 'aircraft'
-              ? 'Aircraft'
-              : selected.kind === 'train'
-                ? 'Train'
-                : `Car ${selected.id}`)}
-        </strong>
-        {ridden?.detail && <span> {ridden.detail}</span>}
-      </span>
+      <FollowWhat words={ridden ?? before(selected)} />
       {note ? (
         <span className="follow-speed">{note}</span>
       ) : (

@@ -11,7 +11,11 @@ import { Aircraft3D } from '../../../render3d/aircraft';
 import { AircraftModels } from '../../../render3d/aircraft-models';
 import { GroundVehicles3D } from '../../../render3d/ground-vehicles';
 import type { AircraftPose } from '../../../render/types';
-import { describeAircraft, type VehicleDescription } from '../../../render/vehicle-describe';
+import {
+  describeAircraft,
+  wordsOf as followWords,
+  type VehicleDescription,
+} from '../../../render/vehicle-describe';
 import { aircraftTypes } from '../../../schema/aircraft';
 import { aircraftStates } from '../../../sim/aircraft';
 import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
@@ -275,8 +279,11 @@ function create(ctx: LayerViewContext): LayerView {
       };
       return {
         pose: { ...pose, heightM: pose.heightM + elevationM },
-        name: `Aircraft ${known.registration}`,
-        detail: aircraftTypes.find((t) => t.id === known.typeId)?.name ?? null,
+        // TASK-711: its label's words, its type where there is room.
+        words: followWords(
+          describeAircraft(known, { icao: manifest?.icao }),
+          aircraftTypes.find((t) => t.id === known.typeId)?.name ?? null,
+        ),
       };
     },
     frame(frame: LayerFrame) {

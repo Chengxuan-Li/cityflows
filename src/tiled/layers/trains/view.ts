@@ -28,6 +28,7 @@ import {
 import { builtVariant, type TrainVariantId } from '../../../render3d/train-variants';
 import {
   describedTrain,
+  wordsOf as followWords,
   type VehicleDescription,
   type VehicleLabelKind,
 } from '../../../render/vehicle-describe';
@@ -498,9 +499,6 @@ function create(ctx: LayerViewContext): LayerView {
         !model.pointAt(train.run, train.headM, at)
       )
         return null;
-      const meta = model.index.meta;
-      const line = meta.lines[model.index.tripLine[train.trip]!] ?? '';
-      const dest = meta.places[model.index.tripDest[train.trip]!];
       return {
         pose: {
           x: at.x,
@@ -509,11 +507,8 @@ function create(ctx: LayerViewContext): LayerView {
           heading: Math.atan2(at.hz ?? 0, at.hx ?? 1),
           speedMps: train.speedMps,
         },
-        name:
-          line.startsWith(train.category) || !line
-            ? line || train.category
-            : `${train.category} ${line}`,
-        detail: dest ? `to ${dest}` : null,
+        // TASK-711: its label's words.
+        words: followWords(wordsOf(train.trip, train.category)),
       };
     },
     dispose() {

@@ -557,7 +557,12 @@ export function createView3d(
   // frame drew of it, and why the follow ended (read by `followState`).
   const follower = createCameraFollow(camera, controls);
   let riding: { target: FollowTarget; follow: boolean; chase: boolean } | null = null;
-  let ridden: { name: string; detail: string | null; speedMps: number } | null = null;
+  let ridden: {
+    name: string;
+    detail: string | null;
+    words: TiledVehicle['words'];
+    speedMps: number;
+  } | null = null;
   let rideEnded: 'gone' | 'panned' | null = null;
   /** A followed car's place at its last two snapshots, for its motion between them. */
   let carTrack: (FollowPose & { timeS: number })[] = [];
@@ -2121,7 +2126,7 @@ export function createView3d(
       },
       input.dayTimeS - snap.timeS,
     );
-    return { pose, name: `Car ${id}`, detail: null };
+    return { pose, words: { text: `Car ${id}`, name: `Car ${id}` } };
   }
 
   /** TASK-710: the selected vehicle as this frame draws it, and the camera with it while it is
@@ -2137,7 +2142,13 @@ export function createView3d(
       }
     if (vehicle === undefined) return stopRide('gone');
     if (!vehicle) return;
-    ridden = { name: vehicle.name, detail: vehicle.detail, speedMps: vehicle.pose.speedMps };
+    const { words } = vehicle;
+    ridden = {
+      name: words.name,
+      detail: words.detail ?? null,
+      words,
+      speedMps: vehicle.pose.speedMps,
+    };
     drawnAt = vehicle.pose;
     if (riding!.follow) follower.move(vehicle.pose, now, riding!.chase, held, heightPx);
   }

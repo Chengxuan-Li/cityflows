@@ -183,6 +183,13 @@ runs each:
   The chips sit over the 3D canvas (`tiled/view.ts`, `tiled/app.tsx`); the tiled 2D map has none.
 - **Switches**: the tiled interface gets the Show page with the Vehicle labels group alone
   (`top-bar.tsx`, `layers.tsx`).
+- **The follow panel** (round 6; TASK-710's port is merged here, as on main): the tiled panel
+  (`app.tsx` `TiledFollowPanel`) shows the selected vehicle in its label's words through the
+  app's `FollowWhat`. The trains layer's `vehicle` gives the train's label description (its
+  badge and destination), the aircraft layer's the aircraft's (callsign, registration, what it
+  does, from or to where; its type as the title); a replayed car stays "Car 63945".
+  `TiledVehicle` (`layers/types.ts`) carries `words` in place of `name` and `detail`; the view's
+  `followState().ridden` keeps `name` and `detail` for the scripts.
 - **Measured on the live release root** (round 4b, `a2-lite`, the page built as RULES.md says,
   1600 × 900, 08:00, playing; the median frame interval of two runs each, off then on):
   - Frankfurt Hbf, 1.5 px/m, 21 trains posed, about 9 labels: off 24.2 and 27.9 ms, on 24.6 and
