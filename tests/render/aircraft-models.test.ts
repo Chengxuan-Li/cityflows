@@ -494,6 +494,40 @@ it.each(gearedLevels)(
   },
 );
 
+it.each(gearedLevels)(
+  '$name level $lod: the stowed nose gear is in the nose',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const parts = airframe(model, lod);
+    const { nose } = modelGear(model, lod);
+    const { noseX } = fixedWingGearStations(type);
+    const read = (name: string, i: number) =>
+      new Vector3().fromBufferAttribute(nose.getAttribute(name), i);
+    let below = 0;
+    let above = 0;
+    for (let i = 0; i < nose.getAttribute('position').count; i += 7) {
+      const turn = read('gearTurn', i);
+      const p = read('position', i)
+        .sub(read('gearPivot', i))
+        .applyAxisAngle(turn.clone().normalize(), turn.length())
+        .add(read('gearPivot', i))
+        .add(read('gearShift', i));
+      // The lowest skin and the highest close by: the models' noses have holes.
+      let low = Infinity;
+      let high = -Infinity;
+      for (const [dx, dz] of around) {
+        low = Math.min(low, underside(parts, p.x + noseX + dx * 0.4, p.z + dz * 0.4) ?? Infinity);
+        high = Math.max(high, topside(parts, p.x + noseX + dx * 0.4, p.z + dz * 0.4) ?? -Infinity);
+      }
+      below = Math.max(below, low - p.y);
+      above = Math.max(above, p.y - high);
+    }
+    expect(below).toBeLessThan(0.1);
+    // The A380's middle level has the top of its nose cut away: nothing there to hide a wheel.
+    if (type.id !== 'A388' || lod === 0) expect(above).toBeLessThan(0.1);
+  },
+);
+
 it('folds the gear inboard, forward or as the type does, without scaling', async () => {
   for (const id of ['A20N', 'B77W', 'DH8D', 'AT76']) {
     const type = aircraftTypes.find((t) => t.id === id)!;
@@ -512,8 +546,10 @@ it('folds the gear inboard, forward or as the type does, without scaling', async
       else expect(turn.getX(i) * Math.sign(pivot.getZ(i))).toBeCloseTo(Math.PI / 2);
     }
     const nose = gear.nose.getAttribute('gearTurn');
-    const legs = Array.from({ length: nose.count }, (_, i) => nose.getZ(i)).filter((z) => z);
-    expect(legs.every((z) => Math.abs(z - Math.PI / 2) < 1e-6)).toBe(true);
+    const noseColor = gear.nose.getAttribute('color');
+    for (let i = 0; i < nose.count; i++)
+      if (Math.abs(noseColor.getX(i) - tyre.r) < 1e-3)
+        expect(nose.getZ(i)).toBeCloseTo(Math.PI / 2);
     expect(type.id).toBe(id);
   }
 });

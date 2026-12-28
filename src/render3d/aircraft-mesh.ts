@@ -855,13 +855,28 @@ function gearPieces(
       const offset = leg.wheelsPerAxle === 1 ? (side || 1) * (w / 2 + oleo * 1.4) : 0;
       // Folding inboard about its top stands each axle's wheels one above the other; the folded
       // leg then shifts in under the fuselage, half sunk in the wing and its lowest tyre just
-      // above the belly a third of the way in from its station. A leg folding fore or aft rises
-      // by a tyre radius into its well (the aft one also moves forward, clear of the nacelle's
-      // tapered end); one sliding up draws in until its tyres are within the fairing.
+      // above the belly a third of the way in from its station. A leg folding aft rises by a tyre
+      // radius into its well and moves forward, clear of the nacelle's tapered end; the nose leg
+      // rises until its tyres clear the skin that curves up ahead of it, and stays within the rear
+      // half of the nose; one sliding up draws in until its tyres are within the fairing.
       const pivot = v(x, top - 0.15, topZ);
       let turn = v(0, 0, quarter),
         shift = v(0, r + 0.1, 0);
-      if (i > 0 && spec.fold === 'aft') [turn, shift] = [v(0, 0, -quarter), v(1.6, r + 0.1, 0)];
+      /** The highest underside over a patch; a hole in the skin does not count. */
+      const skin = (xs: number[], zs: number[]) =>
+        Math.max(
+          under,
+          ...xs
+            .flatMap((dx) => zs.map((dz) => attachY(leg.x + dx, dz)))
+            .filter((y) => y < under + 1),
+        );
+      if (i === 0) {
+        const front = Math.min(pivot.y, (type.lengthM / 2 - leg.x) * 0.55);
+        const half = leg.pair / 2 + w / 2;
+        const clear = skin([front - d, front - r, front], [-half, 0, half]) + r + 0.05;
+        shift = v(front - pivot.y, Math.max(r + 0.1, clear - pivot.y), 0);
+      } else if (i > 0 && spec.fold === 'aft')
+        [turn, shift] = [v(0, 0, -quarter), v(1.6, r + 0.1, 0)];
       else if (i > 0 && spec.fold === 'up') {
         const inward = topZ - z - side * (leg.pair / 2 + w / 2);
         [turn, shift] = [v(0, 0, 0), v(0, attachY(leg.x, 0) + 0.4, inward)];
@@ -907,14 +922,18 @@ function gearPieces(
       pieces.bar(elbow, at(ahead * oleo * 0.6, r + oleo * 0.9), link, gearColors.link, 4);
       const brace = Math.max(0.04, oleo * 0.5);
       if (i === 0) {
-        // Drag brace forward to the nose well.
-        pieces.bar(
-          v(x, knee + span * 0.15, z),
-          v(x + span * 0.55, top, z),
-          brace,
-          gearColors.link,
-          8,
-        );
+        // Drag brace forward to the nose well; it folds flat about its own top.
+        const foot = v(x, knee + span * 0.15, z);
+        const head = v(x + span * 0.55, top, z);
+        const legFold = pieces.fold;
+        pieces.fold = {
+          ...noFold,
+          pivot: head,
+          turn: v(0, 0, -Math.atan((head.y - foot.y) / (head.x - foot.x))),
+          shift: v(shift.x, shift.y, 0),
+        };
+        pieces.bar(foot, head, brace, gearColors.link, 8);
+        pieces.fold = legFold;
       } else {
         // Side brace inboard to the wing or fuselage, or a drag brace forward inside a nacelle.
         // It folds flat against the airframe about its own top; the ATR's slides up with its leg.
@@ -962,15 +981,17 @@ function gearPieces(
         // Nose doors open either side of the well; they close inward over the last third.
         for (const s of [-1, 1]) {
           const dz = s * (leg.pair / 2 + w + 0.12);
+          // Hinged at the highest skin along the door, so it closes inside the airframe.
+          const hinge = skin([-0.2 * d, 0.6 * d, 1.4 * d], [dz]) + 0.03;
           pieces.fold = {
             ...noFold,
-            pivot: v(x, top - 0.15, dz),
+            pivot: v(x, hinge, dz),
             turn: v(s * quarter, 0, 0),
             start: 0.67,
           };
           pieces.box(
             v(x - d * 0.2, top - 0.15 - Math.min(span * 0.4, d * 0.75), dz - 0.015),
-            v(x + d * 1.4, top, dz + 0.015),
+            v(x + d * 1.4, hinge, dz + 0.015),
             gearColors.door,
           );
         }
