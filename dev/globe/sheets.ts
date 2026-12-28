@@ -1,10 +1,12 @@
 // Prototype (not for main): the smallest form of the scoped sheets of note C. A world sheet, and
 // one named region with a polygon that overrides some of its properties. A sheet fills what the
-// facts leave open: a mapped height, floor count or roof shape is never overridden.
+// facts leave open: a mapped height, floor count or roof shape is never overridden by a rule. A
+// patch (patches.ts) wins over both, for the properties it sets.
 import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
 import { inRange, type LevelRange } from './levels';
 import { EXTENT, WORLD, lonLatToUnit, type BuildingFacts, type TileId } from './overture';
+import type { PatchValues, PlacedPatch } from './patches';
 import type { Level } from './select';
 
 export const roofChoices = ['flat', 'gabled', 'hipped', 'pyramidal', 'mansard'] as const;
@@ -203,34 +205,84 @@ export function draw<T extends string>(
 
 export interface Why {
   value: string;
-  /** `mapped`: the tiles state it. `rule`: a sheet filled it, so it is an estimate. */
-  source: 'mapped' | 'rule';
+  /** `patch`: a patch file states it. `mapped`: the tiles state it. `rule`: a sheet filled it, so
+   * it is an estimate. */
+  source: 'patch' | 'mapped' | 'rule';
   rule?: Property;
   scope?: string;
+  /** Of a patch: its file's header (licence, credit, source, date), and what it says of itself. */
+  patch?: Pick<PlacedPatch, 'file' | 'evidence' | 'confidence'>;
+  /** What stands where a patch won: the values it won over, the next best first. */
+  lost?: Why[];
 }
 
 export interface Resolved {
-  /** The whole height, where the building has one mapped or takes the default. */
+  /** The whole height, where the building has one patched or mapped or takes the default. */
   heightM?: number;
-  /** Floors for the app's builder, which takes 3 m a storey and sets the roof on top: the mapped
-   * floors scaled by the sheet's storey height. */
+  /** Floors for the app's builder. Without `heightM` it takes 3 m a storey and sets the roof on
+   * top: the floors scaled by the sheet's storey height. With it, patched floors as they are: the
+   * rows of windows under that height. */
   levels?: number;
   roofShape: string;
-  why: { height: Why; roof: Why };
+  /** These have no rule yet: patched, else mapped, else absent. */
+  roofHeightM?: number;
+  roofColour?: string;
+  wallColour?: string;
+  wallMaterial?: string;
+  /** Height and roof shape are always explained, the other properties where a patch sets them. */
+  why: { height: Why; roof: Why } & Partial<
+    Record<Exclude<keyof PatchValues, 'height' | 'roofShape'>, Why>
+  >;
 }
 
 const round = (n: number) => String(Math.round(n * 10) / 10);
+const metres = (n: number) => `${round(n)} m`;
 
-export function resolve(facts: BuildingFacts, ref: string, areaM2: number, scope: Scope): Resolved {
+/** A building's drawn values: a patch's, else the map's, else a rule's. `patches` are those of this
+ * building, a later one winning over an earlier (patches.ts, `PatchSet.at`). */
+export function resolve(
+  facts: BuildingFacts,
+  ref: string,
+  areaM2: number,
+  scope: Scope,
+  patches: readonly PlacedPatch[] = [],
+): Resolved {
   const { sheet, from } = scope;
+  /** What the patches set a property to, over the reason it would have without them; undefined
+   * where none sets it. */
+  const patched = <K extends keyof PatchValues>(
+    key: K,
+    without: Why | undefined,
+    show: (value: NonNullable<PatchValues[K]>) => string = String,
+  ) => {
+    const found = patches.flatMap(({ set, file, evidence, confidence }) => {
+      const value = set[key];
+      if (value === undefined) return [];
+      const patch = {
+        file,
+        ...(evidence !== undefined && { evidence }),
+        ...(confidence !== undefined && { confidence }),
+      };
+      return [{ value, why: { value: show(value), source: 'patch', patch } satisfies Why }];
+    });
+    const [won, ...others] = found.reverse();
+    if (!won) return undefined;
+    const lost = [...others.map(({ why }) => why), ...(without ? [without] : [])];
+    return { value: won.value, why: { ...won.why, ...(lost.length && { lost }) } };
+  };
+  const mapped = (value: string | undefined): Why | undefined =>
+    value === undefined ? undefined : { value, source: 'mapped' };
+
+  const patchedFloors = patched('levels', mapped(facts.levels?.toString()));
+  const floors = patchedFloors?.value ?? facts.levels;
   let heightM: number | undefined, levels: number | undefined, height: Why;
   if (facts.heightM !== undefined) {
     heightM = facts.heightM;
-    height = { value: `${round(heightM)} m`, source: 'mapped' };
-  } else if (facts.levels !== undefined) {
-    levels = (facts.levels * sheet['storey.height']) / storeyM;
+    height = { value: metres(heightM), source: 'mapped' };
+  } else if (floors !== undefined) {
+    levels = (floors * sheet['storey.height']) / storeyM;
     height = {
-      value: `${facts.levels} floors × ${round(sheet['storey.height'])} m, roof on top`,
+      value: `${floors} floors × ${round(sheet['storey.height'])} m, roof on top`,
       source: 'rule',
       rule: 'storey.height',
       scope: from['storey.height'],
@@ -240,8 +292,12 @@ export function resolve(facts: BuildingFacts, ref: string, areaM2: number, scope
       ? 'height.outbuilding'
       : 'height.default';
     heightM = sheet[rule];
-    height = { value: `${round(heightM)} m`, source: 'rule', rule, scope: from[rule] };
+    height = { value: metres(heightM), source: 'rule', rule, scope: from[rule] };
   }
+  const patchedHeight = patched('height', height, metres);
+  if (patchedHeight) heightM = patchedHeight.value;
+  if (heightM !== undefined) levels = patchedFloors?.value;
+
   let roofShape: string, roof: Why;
   if (facts.roofShape) {
     roofShape = facts.roofShape;
@@ -260,7 +316,34 @@ export function resolve(facts: BuildingFacts, ref: string, areaM2: number, scope
     roofShape = draw(seedOfRef(ref), 'roof.shape', sheet['roof.shape']) ?? 'flat';
     roof = { value: roofShape, source: 'rule', rule: 'roof.shape', scope: from['roof.shape'] };
   }
-  return { heightM, levels, roofShape, why: { height, roof } };
+  const patchedShape = patched('roofShape', roof);
+
+  const roofHeight = patched(
+    'roofHeight',
+    mapped(facts.roofHeightM === undefined ? undefined : metres(facts.roofHeightM)),
+    metres,
+  );
+  const roofColour = patched('roofColour', mapped(facts.roofColour));
+  const wallColour = patched('wallColour', mapped(facts.colour));
+  const wallMaterial = patched('wallMaterial', mapped(facts.material));
+  return {
+    heightM,
+    levels,
+    roofShape: patchedShape?.value ?? roofShape,
+    roofHeightM: roofHeight?.value ?? facts.roofHeightM,
+    roofColour: roofColour?.value ?? facts.roofColour,
+    wallColour: wallColour?.value ?? facts.colour,
+    wallMaterial: wallMaterial?.value ?? facts.material,
+    why: {
+      height: patchedHeight?.why ?? height,
+      roof: patchedShape?.why ?? roof,
+      ...(patchedFloors && { levels: patchedFloors.why }),
+      ...(roofHeight && { roofHeight: roofHeight.why }),
+      ...(roofColour && { roofColour: roofColour.why }),
+      ...(wallColour && { wallColour: wallColour.why }),
+      ...(wallMaterial && { wallMaterial: wallMaterial.why }),
+    },
+  };
 }
 
 /** How many of `after` differ from `before` in what is drawn, by ref. */
@@ -273,6 +356,16 @@ export function countChanges(
   return changed;
 }
 
-export const drawnAs = (r: Resolved) => `${r.heightM ?? ''}|${r.levels ?? ''}|${r.roofShape}`;
+/** Only a patch changes the values after the first three, so they are named where one did. */
+export const drawnAs = ({ why, ...r }: Resolved) =>
+  [
+    r.heightM ?? '',
+    r.levels ?? '',
+    r.roofShape,
+    ...(['roofHeight', 'roofColour', 'wallColour', 'wallMaterial'] as const).flatMap((key) => {
+      const patched = why[key];
+      return patched ? [`${key}=${patched.value}`] : [];
+    }),
+  ].join('|');
 
 export { EXTENT };
