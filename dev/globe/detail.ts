@@ -1165,6 +1165,8 @@ function* blockParts(
           () => new Apron3D(airport, airside, rendered.context, airfieldM, groundAt),
         );
         if (apron) packer.add('airport', cut(apron.group));
+        // It reads the heights of buildings (near-rebuild.ts).
+        count('aprons', 1);
       }
       const lights = attempt(
         'airport: lights',

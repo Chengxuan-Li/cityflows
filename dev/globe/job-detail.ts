@@ -198,7 +198,7 @@ export async function detail(job: DetailJob) {
   const patches = job.patches?.patches ?? [];
   const assembled = assembleBuildings(frame, buildings[0]!, buildings.slice(1), sheets, patches);
   const beside = buildingsBeside(frame, buildings, region, sheets, patches);
-  const uses = nearUses(frame, assembled.picks, beside.picks, { sheets, patches }, !!job.quarters);
+  const uses = nearUses(frame, assembled, beside.picks, { sheets, patches }, !!job.quarters);
   const assembleMs = joinMs + performance.now() - assembling;
   await checkpoint(job.id);
   const steps = detailParts(
