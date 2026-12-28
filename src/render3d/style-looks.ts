@@ -211,6 +211,9 @@ vec3 cfHueSat(vec3 c, float sat, float hue) {
   iq = vec2(cs * iq.x - sn * iq.y, sn * iq.x + cs * iq.y) * sat;
   return max(vec3(y + 0.956 * iq.x + 0.621 * iq.y, y - 0.272 * iq.x - 0.647 * iq.y, y - 1.106 * iq.x + 1.703 * iq.y), 0.0);
 }
+// Added to a point's x and z where a pattern of the ground, the roofs or the trees is taken from
+// them (patternXz): zero, unless the scene's origin moves under a pattern that must not.
+uniform vec2 stylePatternOrigin;
 // How built up the ground is (built-density.ts): a grid over the city, and where it lies.
 uniform sampler2D styleDensity;
 uniform vec4 styleDensityRect;
@@ -379,7 +382,7 @@ const dioramaBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
   // Pitched roofs: slate, a shade lighter or darker block by block; terracotta where the map
   // gives a roof a clearly red colour (the app's default pitched roof is a pale pink-beige).
   else if (sw.y > 0.12) {
-    float rv = fract(sin(dot(floor(wp.xz / 12.0), vec2(12.9898, 78.233))) * 43758.5453);
+    float rv = fract(sin(dot(floor(patternXz / 12.0), vec2(12.9898, 78.233))) * 43758.5453);
     float warm = smoothstep(0.17, 0.3, vColor.r - vColor.b);
     base = mix(${vec(0x40454d)}, ${vec(0x86493a)}, warm) * (0.86 + 0.24 * rv);
   }
@@ -1146,7 +1149,7 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
     if (own) { fa = vWindowInfo.x; fd = vWindowInfo.y; }
     base = rc;
     // Weathering, patchy over several metres.
-    float wpatch = cfNoise(wp.xz * 0.15 + rt * 17.0);
+    float wpatch = cfNoise(patternXz * 0.15 + rt * 17.0);
     if (fin < 3.5 || (fin > 4.5 && fin < 5.5)) {
       // Courses: clay tile, slate, concrete tile, shingle. Rows across the fall line, each half a
       // unit off the one below, the lower edge of each row in its own shadow. k: the unit across,
@@ -1184,16 +1187,16 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
     } else if (fin < 10.5) {
       // Flat: gravel (a fine grain), bitumen (patched sheets), a pale membrane, sedum in two
       // greens with ochre patches.
-      float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + rt) * 0.4;
+      float g = cfNoise(patternXz * 3.1) * 0.6 + cfNoise(patternXz * 0.37 + rt) * 0.4;
       float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
-      if (fin < 7.5) base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
-      else if (fin < 8.5) base *= mix(1.0, 0.94 + 0.12 * g, near) * (0.9 + 0.2 * cfNoise(wp.xz * 0.4 + rt * 7.0));
-      else if (fin < 9.5) base *= 0.96 + 0.08 * cfNoise(wp.xz * 0.3 + rt * 3.0);
+      if (fin < 7.5) base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(patternXz * 0.21));
+      else if (fin < 8.5) base *= mix(1.0, 0.94 + 0.12 * g, near) * (0.9 + 0.2 * cfNoise(patternXz * 0.4 + rt * 7.0));
+      else if (fin < 9.5) base *= 0.96 + 0.08 * cfNoise(patternXz * 0.3 + rt * 3.0);
       else {
         // TASK-544: sedum: a muted green mat, olive and drier patches, the odd rust-red clump
         // where the sedum turns, mottled close up.
-        float m = smoothstep(0.4, 0.75, cfNoise(wp.xz * 0.7 + rt * 13.0));
-        float rust = smoothstep(0.68, 0.86, cfNoise(wp.xz * 1.9 + rt * 29.0));
+        float m = smoothstep(0.4, 0.75, cfNoise(patternXz * 0.7 + rt * 13.0));
+        float rust = smoothstep(0.68, 0.86, cfNoise(patternXz * 1.9 + rt * 29.0));
         vec3 sedum = mix(rc, rc * vec3(1.04, 1.06, 0.86), m);
         sedum = mix(sedum, rc * vec3(1.45, 0.92, 0.82), rust * 0.55);
         base = sedum * mix(1.0, 0.8 + 0.4 * g, near);
@@ -1220,7 +1223,7 @@ const modelRoofFinish = `vec3 rc = vec3(floor(vFacade.z / 65536.0), mod(floor(vF
       // TASK-546: a roof terrace: concrete pavers 0.6 m square, each a shade off, with dark joints;
       // or timber decking, boards 0.145 m wide along the building (the tone) with gaps between.
       if (fin < 15.5) {
-        vec2 pq = wp.xz / 0.6;
+        vec2 pq = patternXz / 0.6;
         float ep = max(fwidth(pq.x), fwidth(pq.y));
         float near = 1.0 - smoothstep(0.15, 0.4, ep);
         vec2 f2 = min(fract(pq), 1.0 - fract(pq));
@@ -1564,10 +1567,10 @@ const modelBuilding: Code = (_p, { windowed }) => `vec3 sv = vColor.rgb;
     ${modelRoofFinish}
   } else if (sw.y > 0.97) {
     // Flat roofs: grey gravel and bitumen, a fine grain near, an even tone far.
-    float g = cfNoise(wp.xz * 3.1) * 0.6 + cfNoise(wp.xz * 0.37 + sh) * 0.4;
+    float g = cfNoise(patternXz * 3.1) * 0.6 + cfNoise(patternXz * 0.37 + sh) * 0.4;
     float near = 1.0 - smoothstep(0.08, 0.3, fwidth(wp.x * 3.1));
     base = glassy > 0.5 ? ${vec(0x41454b)} : fk > 1.5 && fk < 2.5 ? ${vec(0x6a6d72)} : mix(${vec(0xa9a6a0)}, ${vec(0xc8c4bc)}, sh2);
-    base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(wp.xz * 0.21));
+    base *= mix(1.0, 0.9 + 0.2 * g, near) * (0.95 + 0.1 * cfNoise(patternXz * 0.21));
   } else if (sw.y > 0.12${windowed ? ' || (fk > 3.5 && sw.y > 0.025 && vWindowInfo.z <= 0.0)' : ''}) {
     // (A church's spire is steeper than a roof, and still roof rather than wall.)
     // Pitched roofs: tiles in rows across the slope, each row half a tile off the one below, the
@@ -1839,7 +1842,7 @@ const darkBelow = 0.08;
  * rounded volume, darker underneath and warm on top, with fine flakes of leaves painted over it,
  * lighter and yellower toward the sun. */
 const modelLeaves = (p: Palette) => `{
-  float axis = clamp(0.5 * vCfTree.w + 0.75 * cfNoise(vCfTree.xz / 140.0) - 0.12, 0.0, 1.0);
+  float axis = clamp(0.5 * vCfTree.w + 0.75 * cfNoise((vCfTree.xz + stylePatternOrigin) / 140.0) - 0.12, 0.0, 1.0);
   vec3 leaf = CF_LEAF_NEEDLE == 1
     ? mix(vec3(0.14, 0.34, 0.19), vec3(0.2, 0.43, 0.3), axis)
     : axis < 0.5 ? mix(vec3(0.60, 0.70, 0.25), ${vec(p.tree)}, axis * 2.0)
@@ -1880,14 +1883,14 @@ const modelLeaves = (p: Palette) => `{
 /** The model city's lawn colour at wp: the place's grass (grass.ts) at the palette's brightness,
  * a little muted. Declares \`vec3 lawn\`. */
 const modelLawn = (p: Palette, meadow = '0.0') =>
-  `vec3 lawn = grassColour(wp.xz, ${meadow}) * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
+  `vec3 lawn = grassColour(patternXz, ${meadow}) * dot(${vec(p.grass)}, vec3(0.2126, 0.7152, 0.0722))
      / max(dot(grassLush, vec3(0.2126, 0.7152, 0.0722)), 1e-3);
    lawn = mix(vec3(dot(lawn, vec3(0.2126, 0.7152, 0.0722))), lawn, 0.78);`;
 
-/** How open the ground is at xz, 0 to 1: lawn where under about half of the neighbourhood is
+/** How open the ground is at wp, 0 to 1: lawn where under about half of the neighbourhood is
  * built, paving where over about three fifths is, with a ragged edge between. */
-const openGround = (xz: string) =>
-  `(1.0 - smoothstep(0.45, 0.62, cfBuilt(${xz}) + (cfNoise(${xz} / 9.0) - 0.5) * 0.14))`;
+const openGround =
+  '(1.0 - smoothstep(0.45, 0.62, cfBuilt(wp.xz) + (cfNoise(patternXz / 9.0) - 0.5) * 0.14))';
 
 const plainNight = (artificial: number) => artificial;
 
@@ -2309,12 +2312,12 @@ export const looks: Record<DrawnStyle, Look> = {
     },
     base: {
       // Bare ground: stone dust, a fine grain that fades with distance.
-      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(wp.xz * 0.05));
-         base *= mix(1.0, 0.93 + 0.12 * cfNoise(wp.xz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));
+      ground: (p) => `base = ${vec(p.ground)} * (0.95 + 0.08 * cfNoise(patternXz * 0.05));
+         base *= mix(1.0, 0.93 + 0.12 * cfNoise(patternXz * 6.0), 1.0 - smoothstep(0.04, 0.3, length(fwidth(wp.xz))));
          ${modelLawn(p)}
-         base = mix(base, lawn, ${openGround('wp.xz')});`,
+         base = mix(base, lawn, ${openGround});`,
       surroundings: (p, part) =>
-        `${snap(part)} float gv = cfNoise(wp.xz / 28.0) * 0.6 + cfNoise(wp.xz / 7.0) * 0.4;
+        `${snap(part)} float gv = cfNoise(patternXz / 28.0) * 0.6 + cfNoise(patternXz / 7.0) * 0.4;
          vec3 grass = ${vec(p.grass)} * (0.84 + 0.3 * gv);
          #ifdef CF_SURFACES
          // The place's grass (grass.ts), at the palette's brightness.
@@ -2335,13 +2338,13 @@ export const looks: Record<DrawnStyle, Look> = {
          base = mix(mix(${vec(p.ground)}, grass, sGreen), ${vec(p.water)}, sBlue);
          #ifdef CF_SURFACES
          // Paved squares and car parks: concrete slabs.
-         if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, wp.xz, vec2(0.5, 0.5), 0.15);
+         if (vSurfaceIndex > 3.5 && vSurfaceIndex < 4.5) base = cfPavers(base, patternXz, vec2(0.5, 0.5), 0.15);
          // Residential land: lawn and gardens where it is open, paving where it is built up.
-         if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround('wp.xz')});
+         if (vSurfaceIndex > 4.5 && vSurfaceIndex < 5.5) base = mix(base, lawn, ${openGround});
          // Land cover (land-cover.ts): fields, woods, heath and the rest in their model colours,
          // grassy kinds over the place's grass.
          if (vSurfaceIndex > ${(COVER_SURFACE - 0.5).toFixed(1)}) {
-           base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, wp.xz, vCoverAxis);
+           base = cfCoverGround(cfCoverModel(vSurfaceIndex), vSurfaceIndex, patternXz, vCoverAxis);
            sGreen = max(sGreen, step(0.5, cfCoverGrass(vSurfaceIndex)));
          }
          #endif`,
@@ -2378,9 +2381,9 @@ export const looks: Record<DrawnStyle, Look> = {
 `
           : `base = ${vec(p.marking)};`,
       // Asphalt on the roads, small pavers on the walks, as in the reference's streets.
-      road: (p) => `base = cfAsphalt(${vec(p.road)}, wp.xz);`,
-      walk: (p) => `base = cfPavers(${vec(p.walk)}, wp.xz, vec2(0.3, 0.15), 0.6);`,
-      deck: (p) => `base = cfPavers(${vec(p.deck)}, wp.xz, vec2(0.3, 0.3), 0.0);`,
+      road: (p) => `base = cfAsphalt(${vec(p.road)}, patternXz);`,
+      walk: (p) => `base = cfPavers(${vec(p.walk)}, patternXz, vec2(0.3, 0.15), 0.6);`,
+      deck: (p) => `base = cfPavers(${vec(p.deck)}, patternXz, vec2(0.3, 0.3), 0.0);`,
       // A tram's grass bed and grassed earthworks (the rail meshes' green): one even lawn green,
       // no mottle, lit by the sun's height as the lawns are rather than full on (rail paint is
       // unlit).
@@ -2669,6 +2672,7 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     q = abs(sw.y) > 0.6 ? wp.xz : vec2(dot(wp.xz, normalize(vec2(-sw.z, sw.x) + 1e-5)), wp.y);`
         : ''
     }
+    vec2 patternXz = wp.xz + stylePatternOrigin;
     vec3 base = diffuseColor.rgb;
     vec3 col;
     ${
@@ -2705,7 +2709,7 @@ export function fragmentTail(style: DrawnStyle, given: Part) {
     // A land cover band (cover-edges.ts) fades over the ground under it by its alpha, which the
     // blend (style-pass.ts \`coverBlend\`) keeps out of the element; none in a reflection.
     if (styleCoverage > 0.5) { if (vCoverEdge > 0.5) discard; }
-    else gl_FragColor.a = cfCoverFade(vCoverEdge, wp.xz);
+    else gl_FragColor.a = cfCoverFade(vCoverEdge, patternXz);
     #endif`
         : ''
     }

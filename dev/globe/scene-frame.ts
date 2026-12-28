@@ -56,6 +56,19 @@ export function shiftCamera(by: Shift, target: Point, camera: Point) {
   };
 }
 
+/** The size of the square, in metres, that the origin of the ground's patterns is kept in. The noise
+ * has no period (a hash of whole cells), so the patterns change once when the origin wraps, every
+ * 65 km of travel. A larger square would cost the shader's 32-bit floats their centimetres. */
+export const PATTERN_WRAP_M = 65_536;
+
+/** The patterns' origin (style-pass.ts `setPatternOrigin`) after a move of the anchor: the pattern
+ * at the camera's target stays as it is. Further off it slides by the change of scale alone, a few
+ * metres at a kilometre. */
+export function shiftPattern(by: Shift, origin: { x: number; z: number }) {
+  const wrap = (d: number) => d - Math.round(d / PATTERN_WRAP_M) * PATTERN_WRAP_M;
+  return { x: wrap(origin.x + by.x), z: wrap(origin.z + by.z) };
+}
+
 /** What turns scene metres into units and back: a `SceneFrame`, or the tiles that hold one. */
 type Frame = Pick<SceneFrame, 'toScene' | 'toUnit'>;
 

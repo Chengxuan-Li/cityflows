@@ -25,7 +25,7 @@ import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
 import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
 import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
-import { geoOf, sceneOf, shiftCamera, sightOf, type Shift } from './scene-frame';
+import { geoOf, sceneOf, shiftCamera, shiftPattern, sightOf, type Shift } from './scene-frame';
 import type { Tiles } from './tiles';
 
 export type Look = 'model' | 'plain';
@@ -69,6 +69,8 @@ export class View implements Side {
   );
   private readonly light = sceneLight(visual, 12 * 3600);
   private readonly styles: StylePass;
+  /** The origin of the ground's patterns, so that they stay on the ground when the anchor moves. */
+  private pattern = { x: 0, z: 0 };
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -205,6 +207,7 @@ export class View implements Side {
       Math.cos(bearing) * Math.cos(pitch) * distance,
     );
     this.grounded = false;
+    this.setPattern({ x: 0, z: 0 });
     this.controls.update();
     this.dirty = true;
   }
@@ -233,7 +236,13 @@ export class View implements Side {
     const moved = shiftCamera(by, controls.target, camera.position);
     controls.target.copy(moved.target);
     camera.position.copy(moved.camera);
+    this.setPattern(shiftPattern(by, this.pattern));
     this.dirty = true;
+  }
+
+  private setPattern(origin: { x: number; z: number }) {
+    this.pattern = origin;
+    this.styles.setPatternOrigin(origin.x, origin.z);
   }
 
   get element() {
@@ -258,6 +267,7 @@ export class View implements Side {
     if (!tiles.entered || Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
       tiles.enter(pose.lon, pose.lat);
       this.grounded = false;
+      this.setPattern({ x: 0, z: 0 });
       at = sceneOf(tiles, pose);
     }
     this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);

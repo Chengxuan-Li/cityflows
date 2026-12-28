@@ -24,10 +24,12 @@ import {
 } from '../../dev/globe/overture';
 import {
   ANCHOR_RANGE_M,
+  PATTERN_WRAP_M,
   SceneFrame,
   geoOf,
   sceneOf,
   shiftCamera,
+  shiftPattern,
   shiftPoint,
   sightOf,
 } from '../../dev/globe/scene-frame';
@@ -203,6 +205,38 @@ describe('scene metres and true metres at the target', () => {
     const after = geoOf(scene, 0, 0, 1000 * shift.scale);
     expect(after.lat).toBeCloseTo(before.lat, 10);
     expect(after.distance).toBeCloseTo(before.distance, 6);
+  });
+});
+
+describe('the origin of the ground’s patterns', () => {
+  const wrapped = (d: number) => Math.abs(d - Math.round(d / PATTERN_WRAP_M) * PATTERN_WRAP_M);
+
+  it('keeps the pattern at the target when the anchor moves', () => {
+    const scene = anchored(7.8522, 47.9959);
+    const target = { x: 9000, z: -20000 };
+    const origin = { x: 120, z: -340 };
+    const point = scene.toUnit(target.x + 500, target.z - 500);
+    const was = scene.toScene(...point);
+    const shift = scene.follow(target.x, target.z)!;
+    const now = scene.toScene(...point);
+    const next = shiftPattern(shift, origin);
+    expect(next.x).toBeCloseTo(9120, 6);
+    expect(next.z).toBeCloseTo(-20340, 6);
+    // 700 m from the target it slides by the change of scale alone.
+    const slide = { x: now.x + next.x - was.x - origin.x, z: now.z + next.z - was.z - origin.z };
+    expect(Math.hypot(slide.x, slide.z)).toBeLessThan(3);
+  });
+
+  it('stays small however far the camera goes', () => {
+    let origin = { x: 0, z: 0 };
+    let sum = 0;
+    for (let i = 0; i < 200; i++) {
+      origin = shiftPattern({ x: 21000, z: -23000, scale: 1 }, origin);
+      sum += 21000;
+      expect(Math.abs(origin.x)).toBeLessThanOrEqual(PATTERN_WRAP_M / 2);
+      expect(Math.abs(origin.z)).toBeLessThanOrEqual(PATTERN_WRAP_M / 2);
+      expect(wrapped(origin.x - sum)).toBeLessThan(MM);
+    }
   });
 });
 

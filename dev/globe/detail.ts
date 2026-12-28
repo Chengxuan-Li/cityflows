@@ -42,7 +42,7 @@ import {
   buildTerrainGround,
   groundMaterial,
 } from '../../src/render3d/context';
-import { crownTwins } from '../../src/render3d/crowns';
+import { crownTwins, treeSeedOwn } from '../../src/render3d/crowns';
 import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
 import { buildFootbridges } from '../../src/render3d/footbridges';
 import { buildingBase } from '../../src/render3d/footing';
@@ -85,6 +85,9 @@ import type { HeightAt } from './ground';
 import { tileOsm, tileRing, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
+
+// The scene's origin moves (scene-frame.ts): a tree's leaf colour comes from its place in its tile.
+treeSeedOwn.value = 1;
 
 /** The layers of a tile's detail, in the order they are listed and switched. */
 export const detailLayers = [

@@ -597,6 +597,11 @@ export class StylePass {
     this.uniforms.styleDensity.value = texture;
     this.uniforms.styleDensityRect.value.set(...rect);
   }
+  /** Where the looks' ground patterns have their origin, metres, added to a point's x and z. Zero
+   * unless the scene's own origin moves (dev/globe), which would otherwise change every pattern. */
+  setPatternOrigin(x: number, z: number) {
+    this.uniforms.stylePatternOrigin.value.set(x, z);
+  }
   /** How dark the occlusion draws, 0 to 1. */
   occlusionStrength = 0.45;
   bloom = false;
@@ -633,6 +638,7 @@ export class StylePass {
     /** The sun's height: the sine of its elevation. */
     styleSunUp: { value: 1 },
     ...grassUniforms,
+    stylePatternOrigin: { value: new Vector2(0, 0) },
     styleDensity: { value: null as Texture | null },
     styleDensityRect: { value: new Vector4(0, 0, 0, 0) },
     styleBuildingSat: { value: 1 },
