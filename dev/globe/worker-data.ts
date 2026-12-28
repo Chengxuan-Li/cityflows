@@ -87,22 +87,18 @@ const timed = <T>(data: ArrayBuffer, work: () => T): T => {
 
 /** What `forgetTiles` empties. */
 const memories: Map<string, unknown>[] = [];
-/** Lets go of every decoded tile: a dense one takes tens of MB of the JavaScript heap, which all
- * threads of a page share, and a near detail that is being built needs the room. The page has the tiles
- * at hand still; the heights are outside that heap and stay. A job under way keeps what it has read. */
+/** Lets go of every decoded tile: the end of a job does (worker.ts). At Shinjuku a tile of buildings
+ * takes 12 to 30 MB of the JavaScript heap, which all threads of a page share, and 13 to 31 ms to
+ * decode again; the page has it at hand still. A job under way keeps what it has read. */
 export const forgetTiles = () => {
   for (const memory of memories) memory.clear();
 };
-/** To a worker: it lets go of its decoded tiles (`forgetTiles`). No answer comes. */
-export interface ForgetMessage {
-  type: 'forget';
-}
 
-/** A small cache of decoded tiles: neighbours are asked for again by the next tile. The limits are what
- * jobs need: every worker holds that many, for as long as it lives. */
-function remembered<T>(limit: number) {
+/** A small cache, of decoded tiles or, with `forJob` false, of what is outside the JavaScript heap and
+ * stays from one job to the next. */
+function remembered<T>(limit: number, forJob = true) {
   const map = new Map<string, Promise<T>>();
-  memories.push(map);
+  if (forJob) memories.push(map);
   return (key: string, make: () => Promise<T>) => {
     let value = map.get(key);
     if (value) {
@@ -118,8 +114,8 @@ function remembered<T>(limit: number) {
   };
 }
 
-/** A tile and those beside it are nine, and the next tile beside it reads six of them again. */
-const ROUND = 12;
+/** A tile and those beside it. */
+const ROUND = 9;
 const buildingTiles = remembered<TileBuildings>(ROUND);
 export const loadBuildings = (job: number, tile: TileId) =>
   buildingTiles(tileKey(tile), async () => {
@@ -211,7 +207,7 @@ export const loadStreets = (job: number, tile: TileId) =>
 // The coarse levels (coarse.ts): tiles at other zooms, only what a level draws of each.
 
 /** The base layers of a coarse tile, without what is smaller than a pixel of its picture or does
- * not say what it is. Kept for when the same tile is made again, as its footprints are. */
+ * not say what it is. */
 const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(1);
 export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   coarseBases(tileKey(tile), async () => {
@@ -274,8 +270,7 @@ const ancestor = ({ z, x, y }: TileId, zoom: number): TileId => ({
   y: y >> (z - zoom),
 });
 
-/** One has the lines of many coarse tiles, which are asked for one after the other. */
-const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(2);
+const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(1);
 const keyTiles = remembered<ReturnType<typeof segmentKeys>>(6);
 /** What `linesFor` reads for a tile: the segments, and the numbers of those in the coarser tiles
  * that tell their class. */
@@ -349,7 +344,7 @@ async function readRaster(z: number, x: number, y: number) {
   return heights;
 }
 
-const coarseRasters = remembered<{ heights: Float32Array | null }>(12);
+const coarseRasters = remembered<{ heights: Float32Array | null }>(12, false);
 /** The heights a coarse tile's corners read, a pixel to a cell. They are the caller's to keep: no
  * other tile's heights can push them out while it works. */
 export async function loadCoarseHeights(tile: TileId) {

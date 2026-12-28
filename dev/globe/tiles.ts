@@ -58,7 +58,7 @@ import {
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
-import type { ForgetMessage, HaveMessage, NeedMessage } from './worker-data';
+import type { HaveMessage, NeedMessage } from './worker-data';
 
 export interface Settings extends PlanSettings {
   release: string;
@@ -315,12 +315,7 @@ export class Tiles {
       sources: (slot) => this.sourcesFor(slot),
       rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
-        if (slot.level === 'N') {
-          this.detailAsked.set(slot.name, performance.now());
-          // It needs the room that the other workers' decoded tiles take.
-          for (const other of this.workers)
-            if (other !== worker) other.postMessage({ type: 'forget' } satisfies ForgetMessage);
-        }
+        if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
         this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
       },

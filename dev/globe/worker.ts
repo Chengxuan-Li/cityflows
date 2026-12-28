@@ -17,7 +17,6 @@ scope.document ??= { createElement: () => new OffscreenCanvas(1, 1) };
 self.onmessage = async (event: MessageEvent) => {
   const message = event.data as { type: string; id: number };
   if (message.type === 'have') return answered(message as HaveMessage);
-  if (message.type === 'forget') return forgetTiles();
   if (message.type === 'cancel') return cancelJob(message.id);
   jobStarted(message.id);
   try {
@@ -36,6 +35,7 @@ self.onmessage = async (event: MessageEvent) => {
     }
   } finally {
     jobEnded(message.id);
+    forgetTiles();
     const news = takeNews();
     if (news) post({ type: 'store', id: message.id, news } satisfies StoreMessage);
   }

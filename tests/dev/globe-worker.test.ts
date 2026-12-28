@@ -1,14 +1,16 @@
 // Prototype (not for main): how the worker answers a job that failed (dev/globe/worker.ts). Heights
 // that did not come are told from facts that cannot be drawn, since only the first are asked again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TileId } from '../../dev/globe/overture';
 
 vi.mock('../../dev/globe/jobs', async () => {
   const { loadBuildings, loadCoarseHeights } = await import('../../dev/globe/worker-data');
   return {
     jobs: {
       heights: ({ tile }: { tile: { z: number; x: number; y: number } }) => loadCoarseHeights(tile),
-      buildings: ({ id, tile }: { id: number; tile: { z: number; x: number; y: number } }) =>
-        loadBuildings(id, tile),
+      buildings: async ({ id, tiles }: { id: number; tiles: TileId[] }) => {
+        for (const tile of tiles) await loadBuildings(id, tile);
+      },
       broken: () => Promise.reject(new TypeError('no such ring')),
     },
   };
@@ -54,33 +56,32 @@ it('does not say so of facts that cannot be drawn', async () => {
 });
 
 describe('the tiles a worker has decoded', () => {
-  /** Reads the buildings of a tile, and says whether the worker asked the page for them. */
-  const asks = async (x: number) => {
+  const tile = (x: number) => ({ z: 14, x, y: 0 });
+  /** Runs a job that reads the buildings of some tiles, and counts how often the page is asked for one. */
+  const asks = async (...reads: number[]) => {
     const id = ++next;
-    const done = scope.onmessage({ data: { type: 'buildings', id, tile: { z: 14, x, y: 0 } } });
-    await vi.waitFor(() => new Promise((resolve) => setTimeout(resolve)));
-    const need = posted.find(({ type }) => type === 'need');
-    posted.length = 0;
-    if (need) await scope.onmessage({ data: { type: 'have', id: need.id } });
-    await done;
-    return Boolean(need);
+    const done = scope.onmessage({ data: { type: 'buildings', id, tiles: reads.map(tile) } });
+    let over = false;
+    void done.then(() => (over = true));
+    let needs = 0;
+    while (!over) {
+      await new Promise((resolve) => setTimeout(resolve));
+      for (const need of posted.splice(0)) {
+        expect(need.type).toBe('need');
+        needs++;
+        await scope.onmessage({ data: { type: 'have', id: need.id } });
+      }
+    }
+    return needs;
   };
 
-  it('are kept for the next job, as many as two near details of tiles side by side read', async () => {
-    for (let x = 0; x < 12; x++) expect(await asks(x)).toBe(true);
-    expect(await asks(0)).toBe(false);
-    expect(await asks(100)).toBe(true);
-    // The one not read for longest went.
-    expect(await asks(1)).toBe(true);
-    expect(await asks(0)).toBe(false);
+  it('are read once for a job, a tile and all that are beside it', async () => {
+    const round = [0, 1, 2, 3, 4, 5, 6, 7, 8];
+    expect(await asks(...round, ...round)).toBe(9);
   });
 
-  it('are dropped when the page says so', async () => {
-    expect(await asks(200)).toBe(true);
-    expect(await asks(200)).toBe(false);
-    await scope.onmessage({ data: { type: 'forget' } });
-    expect(await asks(200)).toBe(true);
-    // No job was meant: nothing is answered.
-    expect(posted).toEqual([]);
+  it('are not kept once it is over', async () => {
+    expect(await asks(0)).toBe(1);
+    expect(await asks(0)).toBe(1);
   });
 });

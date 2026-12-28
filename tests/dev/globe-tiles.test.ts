@@ -73,7 +73,6 @@ class FakeWorker {
     tile: { z: number; x: number; y: number };
     sheets: Sheets;
   }) {
-    if (job.type === 'forget') return;
     FakeWorker.jobs.push(job.type);
     if (job.type === 'detail') FakeWorker.near.push(job);
     if (FakeWorker.hangs === true || FakeWorker.hangs === job.type) return;
@@ -392,12 +391,9 @@ describe('a tile that the browser has stored', () => {
           },
     );
     send.mockRestore();
-    expect(new Set(jobs.map(({ type }) => type))).toEqual(
-      new Set(['build', 'coarse', 'detail', 'forget']),
-    );
+    expect(new Set(jobs.map(({ type }) => type))).toEqual(new Set(['build', 'coarse', 'detail']));
     // The keys that the jobs would store by, from what the page tells them.
     for (const job of jobs) {
-      if (job.type === 'forget') continue;
       expect(job.useCache).toBe(true);
       const { type, tile, texturePx = 256 } = job;
       const level = type === 'coarse' ? job.level : job.detail === 'near' ? 'L1' : 'L1-plain';
@@ -726,9 +722,9 @@ describe('a patch that changes a shape', () => {
     const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
     change();
     await settle(tiles);
-    const jobs = send.mock.calls
-      .map(([job]) => job as unknown as { type: string; tile: Tile; patches?: { hash: string } })
-      .filter(({ type }) => type !== 'forget');
+    const jobs = send.mock.calls.map(
+      ([job]) => job as unknown as { type: string; tile: Tile; patches?: { hash: string } },
+    );
     send.mockRestore();
     return jobs;
   };
@@ -1169,21 +1165,6 @@ describe('the near detail of two tiles', () => {
       block === 'quarter' ? [0, 1, 2, 3] : undefined,
     );
     expect(tiles.report().near.map(({ state }) => state)).toEqual(['building', 'queued']);
-  });
-
-  it('has the other workers let go of their decoded tiles', async () => {
-    const tiles = await tilesAt(...FREIBURG, { workers: 4 });
-    const send = vi.spyOn(FakeWorker.prototype, 'postMessage');
-    tiles.setDetail(1);
-    await run(tiles, 1);
-    const told = (type: string) =>
-      send.mock.contexts.filter((_, i) => send.mock.calls[i]![0].type === type);
-    const [builder, ...more] = told('detail');
-    const others = told('forget');
-    send.mockRestore();
-    expect(more).toEqual([]);
-    expect(new Set(others).size).toBe(3);
-    expect(others).not.toContain(builder);
   });
 
   it('is said to have failed, with the reason, where its worker fell silent twice', async () => {
