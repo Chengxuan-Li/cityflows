@@ -1,6 +1,6 @@
 // Prototype (not for main): one smooth flight of the camera from where it is to a place, over the
 // globe and into the 3D view alike. The path is plain numbers; the page drives the side it shows.
-import type { GeoPose } from './handover';
+import type { GeoPose, Handover, Mode } from './handover';
 
 const rad = Math.PI / 180;
 const EARTH_R = 6378137;
@@ -58,4 +58,64 @@ export function flightPath(from: GeoPose, to: GeoPose) {
       };
     },
   };
+}
+
+interface Side {
+  at(): GeoPose;
+  goTo(pose: GeoPose): void;
+}
+export interface FlightOptions {
+  view: Side;
+  globe: Side;
+  /** The side the page shows. */
+  mode(): Mode;
+  show(mode: Mode): void;
+  handover: Pick<Handover, 'follow' | 'moving'>;
+}
+
+/** The camera's flight to a place, on whichever side shows. The hand-over changes the side on the
+ * way; a button that shows one ends the flight, as whoever takes the camera does (`press`). */
+export class Flight {
+  private under?: { path: ReturnType<typeof flightPath>; from?: number };
+  /** The side that showed as the frame began, and the share of the flight's time that was gone. */
+  private frame: { side: Mode; share: number } = { side: 'view', share: 0 };
+
+  constructor(private readonly options: FlightOptions) {}
+
+  get on() {
+    return this.under !== undefined;
+  }
+
+  begin(to: GeoPose) {
+    this.under = { path: flightPath(this.options[this.options.mode()].at(), to) };
+  }
+
+  end() {
+    this.under = undefined;
+  }
+
+  /** A button shows a side. */
+  press(side: Mode) {
+    this.end();
+    this.options.show(side);
+  }
+
+  /** Moves the camera: called once a frame, before the hand-over's `update`. */
+  follow(now: number) {
+    const { options, under } = this;
+    this.frame = { side: options.mode(), share: 0 };
+    if (!under) return;
+    under.from ??= now;
+    const share = (this.frame.share = (now - under.from) / under.path.ms);
+    options[this.frame.side].goTo(under.path.at(share));
+    options.handover.follow(under.path, share);
+  }
+
+  /** Ends a flight that is over: called after the hand-over's `update`. The last pose is held until
+   * the 3D view shows it, if it is to come. */
+  settle() {
+    const { side, share } = this.frame;
+    const { mode, handover } = this.options;
+    if (share >= 1 && (side === 'view' || (mode() === side && !handover.moving))) this.end();
+  }
 }

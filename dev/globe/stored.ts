@@ -33,7 +33,7 @@ export const versions = {
   /** Coarse tiles but for their boxes, which are never stored (job-coarse.ts). */
   coarse: '1',
   /** The near detail (detail.ts, and job-detail.ts with what it reads). */
-  detail: '2',
+  detail: '3',
 };
 
 /** What a tile is made from, besides the options of its job. */

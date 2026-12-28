@@ -26,7 +26,10 @@ import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
 import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
 import { geoOf, sceneOf, shiftCamera, shiftPattern, sightOf, type Shift } from './scene-frame';
+import { LookPrograms } from './programs';
+import { TileLayers } from './tile-layer';
 import type { Tiles } from './tiles';
+import { Warm, nearSamples, stageOf, tileSamples, type Sample } from './warm';
 
 export type Look = 'model' | 'plain';
 /** The app's first-visit settings: the Model city in its own light. */
@@ -68,7 +71,12 @@ export class View implements Side {
     new MeshBasicMaterial({ color: PLAIN_SKY, side: BackSide }),
   );
   private readonly light = sceneLight(visual, 12 * 3600);
-  private readonly styles: StylePass;
+  readonly styles: StylePass;
+  /** The shader programs of what is drawn, by look: what joins the scene waits for them. */
+  readonly programs: LookPrograms<Look>;
+  private samples?: Sample[];
+  /** The look that is to be drawn once its programs are ready. */
+  private lookAhead?: Look;
   /** The origin of the ground's patterns, so that they stay on the ground when the anchor moves. */
   private pattern = { x: 0, z: 0 };
 
@@ -109,9 +117,15 @@ export class View implements Side {
       wet: false,
     };
     setSky(this.light, fairWeather);
-    void this.styles
-      .select('model', this.scene, { roots: tiles.parts })
-      .then(() => (this.dirty = true));
+    // Until its own few programs are ready the style pass draws nothing.
+    const started = this.styles.select('model', this.scene, { roots: tiles.parts });
+    const draw = () => (this.dirty = true);
+    void started.then(draw, draw);
+    this.programs = new LookPrograms(
+      () => this.style,
+      (look) => this.warmOf(look),
+      started,
+    );
     this.setLook(this.style);
     this.controls = new MapControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -132,9 +146,73 @@ export class View implements Side {
     this.renderer.setAnimationLoop((now) => this.frame(now));
   }
 
-  /** The Model city as the app draws it, or the flat light the prototype began with. */
+  /** The programs of a look, compiled as it draws whichever look shows. */
+  private warmOf(look: Look) {
+    const { renderer, scene, tiles, styles } = this;
+    return new Warm(
+      stageOf({
+        renderer,
+        scene,
+        styles: {
+          prepare: (...object) => {
+            if (look === this.style) return styles.prepare(...object);
+            // three.js reads the lights, the haze and the tone curve as it is asked, not later.
+            this.lightAs(look);
+            try {
+              return styles.prepare(...object);
+            } finally {
+              this.lightAs(this.style);
+            }
+          },
+        },
+        parts: tiles.parts,
+        styled: () => look === 'model',
+        density: () => tiles.density,
+      }),
+      () => this.redraw(),
+    );
+  }
+
+  /** Compiles the programs of the tiles and of the near detail in the background, before the first of
+   * them comes: called once the look at the start is set. */
+  warmUp() {
+    this.samples ??= [
+      ...tileSamples((parts) => new TileLayers(parts)),
+      ...nearSamples(),
+      { object: this.farGround },
+    ];
+    return this.programs.ahead(this.samples);
+  }
+
+  /** The look that was chosen: the one that is drawn, or that is to be. */
+  get chosenLook(): Look {
+    return this.lookAhead ?? this.style;
+  }
+
+  /** Changes the look once its programs are ready; what is drawn stays as it is until then. */
+  async changeLook(look: Look) {
+    this.lookAhead = look;
+    const { tiles, scene } = this;
+    const objects = () => {
+      // What waits to join is in `parts` alone.
+      const all = new Set(tiles.parts.keys());
+      scene.traverse((object) => void all.add(object));
+      return all;
+    };
+    if (!(await this.programs.change(look, this.samples ?? [], objects))) return;
+    this.lookAhead = undefined;
+    if (look !== this.style) this.setLook(look);
+  }
+
+  /** The Model city as the app draws it, or the flat light the prototype began with: at once. */
   setLook(look: Look) {
     this.style = look;
+    this.lightAs(look);
+    this.dirty = true;
+  }
+
+  /** The lights, the haze and the tone curve of a look. */
+  private lightAs(look: Look) {
     const model = look === 'model';
     const { sun, sky, light } = this;
     sun.color.setHex(model ? light.sunColor : 0xffffff);
@@ -146,7 +224,6 @@ export class View implements Side {
     // The pass draws its own sky and haze.
     this.scene.fog = model ? null : this.haze;
     this.renderer.toneMapping = model ? toneMappings[visual.toneMapping] : NoToneMapping;
-    this.dirty = true;
   }
 
   /** The sun along the look's light, its shadow map round the camera's target (scene.ts). */
