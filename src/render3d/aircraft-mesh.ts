@@ -1007,7 +1007,11 @@ function lightMounts(type: AircraftType, layout: Layout): AircraftLightMounts {
     landing: root
       ? [-1, 1].map((side) => [root.x - type.lengthM * 0.032, root.y, side * type.spanM * 0.105])
       : [[type.lengthM * 0.29, bodyY - radius * 0.72, 0]],
-    taxi: [type.lengthM * (helicopter ? 0.24 : 0.34) + radius * 0.1, radius * 0.62, 0],
+    taxi: [
+      (helicopter ? type.lengthM * 0.24 : fixedWingGearStations(type).noseX) + radius * 0.1,
+      radius * 0.62,
+      0,
+    ],
   };
 }
 

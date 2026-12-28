@@ -18,7 +18,11 @@ it('gives every fixed-wing type main gear under its procedural wing', () => {
   for (const type of aircraftTypes) {
     if (type.class === 'helicopter') continue;
     const { noseX, mainX } = fixedWingGearStations(type);
-    expect(noseX).toBeCloseTo(0.34 * type.lengthM);
+    // Under the flight deck: 5 to 13.5 % of an airliner's length behind the nose, up to 16 % on a
+    // business jet.
+    const overhang = (type.lengthM / 2 - noseX) / type.lengthM;
+    expect(overhang, type.name).toBeGreaterThan(0.04);
+    expect(overhang, type.name).toBeLessThan(type.class === 'private' ? 0.165 : 0.14);
     const { root } = buildAircraftMesh(type);
     root.updateMatrixWorld(true);
     const up = new Raycaster(new Vector3(mainX, 0.05, type.spanM * 0.09), new Vector3(0, 1, 0));

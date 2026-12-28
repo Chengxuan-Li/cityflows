@@ -441,6 +441,21 @@ it.each(gearedLevels)(
 );
 
 it.each(gearedLevels)(
+  '$name level $lod: the nose leg reaches the belly and carries the taxi light',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const { nose } = modelGear(model, lod);
+    const { noseX } = fixedWingGearStations(type);
+    const skin = underside(airframe(model, lod), noseX, 0);
+    expect(skin).toBeDefined();
+    nose.computeBoundingBox();
+    expect(nose.boundingBox!.max.y).toBeGreaterThan(skin!);
+    // The taxi light hangs on the leg.
+    expect(Math.abs(model.info.lights.taxi[0] - noseX)).toBeLessThan(0.2);
+  },
+);
+
+it.each(gearedLevels)(
   '$name level $lod: the stowed main gear is in the airframe',
   async ({ type, lod }) => {
     const model = await load(type.id);

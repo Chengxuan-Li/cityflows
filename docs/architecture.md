@@ -4372,7 +4372,7 @@ doors (LOD1: one band per row and side); a business jet keeps its source's glass
 gear of a type with a real model is `buildAircraftGear` (`render3d/aircraft-mesh.ts`): a table
 of real tracks, bogies and tyres (`gearTable`) at the sim's stations (`fixedWingGearStations`:
 per type, the main and body gear after the real wheelbase, moved where a model has no wing or
-nacelle there; the nose gear at 0.34 of the length, which stop marks and tugs use), legs
+nacelle there; the nose gear by its distance from the nose, which towbars pivot on), legs
 reaching the level's own underside (`modelGear` casts up from the ground), near (oleos, links,
 braces, bogies, tyres with hubs, doors, within 4,000 triangles) and middle (struts and wheel
 blocks) versions built once per type and level and drawn in the aircraft's existing gear
