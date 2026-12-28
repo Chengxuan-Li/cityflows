@@ -55,23 +55,28 @@ describe('a store that another worker holds', () => {
 
   it('has none of our transactions left open once we stop waiting', async () => {
     const begun = locked();
-    const { cacheGet, cacheHas, cachePut } = await import('../../dev/globe/cache');
+    const { cacheGet, cacheHas, cachePut, tileGet, touch } = await import('../../dev/globe/cache');
     const asks = [
       inTime<unknown>((signal) => cacheGet('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cacheHas('a', signal), 100, 'none'),
       inTime<unknown>((signal) => cachePut('a', {}, 1, undefined, signal), 100, 'none'),
+      inTime<unknown>((signal) => touch('a', signal), 100, 'none'),
+      inTime<unknown>((signal) => tileGet('a', signal), 100, 'none'),
     ];
     await vi.advanceTimersByTimeAsync(50);
-    expect(begun.map(({ aborted }) => aborted)).toEqual([false, false, false]);
+    expect(begun.map(({ aborted }) => aborted)).toEqual(asks.map(() => false));
     await vi.advanceTimersByTimeAsync(50);
-    expect(await Promise.all(asks)).toEqual(['none', 'none', 'none']);
-    expect(begun.map(({ aborted }) => aborted)).toEqual([true, true, true]);
+    expect(await Promise.all(asks)).toEqual(asks.map(() => 'none'));
+    expect(begun.map(({ aborted }) => aborted)).toEqual(asks.map(() => true));
   });
 
   it('is not written to after that', async () => {
     const begun = locked();
-    const { cachePut } = await import('../../dev/globe/cache');
-    await cachePut('a', {}, 1, undefined, AbortSignal.abort());
+    const { cachePut, tilePut, touch } = await import('../../dev/globe/cache');
+    const over = AbortSignal.abort();
+    await cachePut('a', {}, 1, undefined, over);
+    await tilePut('a', { z: 14, x: 8549, y: 5695 }, {}, undefined, over);
+    await expect(touch('a', over)).rejects.toThrow();
     expect(begun).toEqual([]);
   });
 });

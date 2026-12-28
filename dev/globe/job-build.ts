@@ -9,7 +9,7 @@ import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
 import { checkpoint } from './cancel';
-import { cacheGet, cacheKey, cachePut } from './cache';
+import { cacheGet, cacheKey, cachePut, touch } from './cache';
 import {
   groundMesh,
   paintGround,
@@ -184,6 +184,8 @@ export async function build(job: BuildJob) {
         },
         [bitmap, ...buffersOf(hit.buildings), hit.ground.positions.buffer as ArrayBuffer],
       );
+      // Before the worker's next job, as the storing of a new tile is.
+      await inTime((signal) => touch(key, signal), STORE_MS, undefined);
       post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats }, [
         hit.trees.buffer as ArrayBuffer,
       ]);
