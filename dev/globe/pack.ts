@@ -14,6 +14,8 @@ import {
   type ShaderMaterial,
   type Texture,
 } from 'three';
+import type { SourceRange } from '../../src/render3d/context';
+import { RefList, tableOf, type IdTable } from './ids';
 
 export interface BufferRef {
   buffer: number;
@@ -85,6 +87,8 @@ export interface PackedObject {
   culled: boolean;
   /** The style pass's element, where the scene names one for it. */
   element?: string;
+  /** The objects it was made from: an `IdTable` (ids.ts) whose refs are the layer's `refs`. */
+  ids?: { unit: IdTable['unit']; ranges: BufferRef };
 }
 
 export interface LayerSize {
@@ -103,6 +107,8 @@ export interface PackedLayer {
   textures: PackedTexture[];
   buffers: ArrayBuffer[];
   sizes: Record<string, LayerSize>;
+  /** The source refs the objects' `ids` number, each once. */
+  refs: string[];
 }
 
 const copied = [
@@ -194,6 +200,7 @@ export class Packer {
   private textures = new Map<Texture, number>();
   private kept = new Set<number>();
   private size: LayerSize = { objects: 0, triangles: 0, bytes: 0, skipped: 0 };
+  private refs = new RefList();
   readonly layer: PackedLayer = {
     objects: [],
     geometries: [],
@@ -201,6 +208,7 @@ export class Packer {
     textures: [],
     buffers: [],
     sizes: {},
+    refs: this.refs.list,
   };
 
   private ref(
@@ -378,7 +386,8 @@ export class Packer {
   }
 
   /** Adds the visible drawables under `root` to a layer. `elements` names the style pass's
-   * element of an object and everything under it; the nearest named ancestor wins. */
+   * element of an object and everything under it; the nearest named ancestor wins. An object whose
+   * generator says what it was made from (`userData.sources`) keeps that as its `ids`. */
   add(layer: string, root: Object3D, elements?: Map<Object3D, string>, element?: string) {
     this.size = this.layer.sizes[layer] ??= { objects: 0, triangles: 0, bytes: 0, skipped: 0 };
     root.updateMatrixWorld(true);
@@ -426,6 +435,15 @@ export class Packer {
               }
               this.size.triangles += each * mesh.count;
             } else if (kind === 'mesh') this.size.triangles += each;
+            const sources = object.userData.sources as SourceRange[] | undefined;
+            if (sources) {
+              const { unit, ranges } = tableOf(
+                sources,
+                kind === 'instanced' ? 'instance' : 'vertex',
+                this.refs,
+              );
+              packed.ids = { unit, ranges: this.ref(ranges) };
+            }
             this.size.objects++;
             this.layer.objects.push(packed);
           } catch {

@@ -1,11 +1,12 @@
 // Prototype (not for main): the job that makes a tile's own view. First the buildings on simple
 // ground (the first view); then the roads painted on the ground and the trees.
 import type { BufferAttribute, BufferGeometry } from 'three';
-import { buildContext } from '../../src/render3d/context';
+import { buildContext, type SourceRange } from '../../src/render3d/context';
 import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
-import { createTerrain } from '../../src/render3d/terrain';
+import { createTerrain, type Terrain } from '../../src/render3d/terrain';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { mapPalettes } from '../../src/render/style';
+import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
 import { cacheGet, cacheKey, cachePut } from './cache';
 import {
@@ -16,7 +17,8 @@ import {
   plantTrees,
   terrainGrid,
 } from './ground';
-import { EXTENT, decodeLayer, readTile, tileFrame, type TileId } from './overture';
+import { RefList, tableOf, type IdTable } from './ids';
+import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { sheetKey, type Sheets } from './sheets';
 import {
   baseFor,
@@ -44,6 +46,8 @@ export interface BuildJob {
 export interface Packed {
   attributes: Record<string, { array: ArrayBufferView; itemSize: number; normalized: boolean }>;
   index?: ArrayBufferView;
+  /** The building each vertex was made from (ids.ts). */
+  ids?: IdTable;
 }
 
 export interface TileStats {
@@ -82,18 +86,53 @@ interface Stored {
   stats: TileStats;
 }
 
-function pack(geometry: BufferGeometry): Packed {
+function pack(geometry: BufferGeometry, sources: readonly SourceRange[]): Packed {
   const attributes: Packed['attributes'] = {};
   for (const [name, attribute] of Object.entries(geometry.attributes)) {
     const a = attribute as BufferAttribute;
     attributes[name] = { array: a.array, itemSize: a.itemSize, normalized: a.normalized };
   }
-  return { attributes, ...(geometry.index && { index: geometry.index.array }) };
+  return {
+    attributes,
+    ...(geometry.index && { index: geometry.index.array }),
+    ids: tableOf(sources, 'vertex', new RefList()),
+  };
+}
+
+/** A tile's buildings as one mesh, and that mesh packed with the table of its buildings. `near`:
+ * walls with windows and roofs as they are shaped; `far`: plain blocks. */
+export function buildingMesh(
+  frame: TileFrame,
+  features: readonly ContextAreaFeature[],
+  terrain: Terrain,
+  detail: 'near' | 'far',
+) {
+  const context = buildContext(
+    features,
+    terrain,
+    false,
+    mapPalettes.light,
+    undefined,
+    false,
+    roofRegion(undefined, frame.origin),
+    false,
+  );
+  const near = detail === 'near';
+  const geometry = near ? context.detailedBuildings : context.buildings;
+  (near ? context.buildings : context.detailedBuildings).dispose();
+  context.ground.dispose();
+  // The Model city look lights curved walls by these (style-pass.ts would add them on the main
+  // thread, after the buffers here are released).
+  // A tile without buildings has an empty geometry.
+  if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
+  const { sources } = context;
+  return { geometry, packed: pack(geometry, near ? sources.detailed : sources.buildings) };
 }
 
 const buffersOf = (packed: Packed) => [
   ...Object.values(packed.attributes).map((a) => a.array.buffer as ArrayBuffer),
   ...(packed.index ? [packed.index.buffer as ArrayBuffer] : []),
+  ...(packed.ids ? [packed.ids.ranges.buffer as ArrayBuffer] : []),
 ];
 
 const copyOf = (packed: Packed): Packed => {
@@ -104,6 +143,7 @@ const copyOf = (packed: Packed): Packed => {
       Object.entries(packed.attributes).map(([name, a]) => [name, { ...a, array: copy(a.array) }]),
     ),
     ...(packed.index && { index: copy(packed.index) }),
+    ...(packed.ids && { ids: { ...packed.ids, ranges: copy(packed.ids.ranges) } }),
   };
 };
 
@@ -174,24 +214,7 @@ export async function build(job: BuildJob) {
   const terrain = createTerrain(grid, []);
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
-  const context = buildContext(
-    assembled.features,
-    terrain,
-    false,
-    mapPalettes.light,
-    undefined,
-    false,
-    roofRegion(undefined, frame.origin),
-    false,
-  );
-  const geometry = detail === 'near' ? context.detailedBuildings : context.buildings;
-  (detail === 'near' ? context.buildings : context.detailedBuildings).dispose();
-  context.ground.dispose();
-  // The Model city look lights curved walls by these (style-pass.ts would add them on the main
-  // thread, after the buffers here are released).
-  // A tile without buildings has an empty geometry.
-  if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
-  const buildings = pack(geometry);
+  const { geometry, packed: buildings } = buildingMesh(frame, assembled.features, terrain, detail);
   const buildMs = lap();
 
   const k = job.texturePx / EXTENT;

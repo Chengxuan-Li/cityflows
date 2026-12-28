@@ -14,7 +14,7 @@ import {
   Vector3,
   type BufferGeometry,
 } from 'three';
-import { wallRuns } from './context';
+import { addRange, wallRuns, type SourceRange } from './context';
 import {
   bigBoxBrand,
   bigBoxEntrance,
@@ -200,6 +200,10 @@ function signTexture(design: number, wide: boolean) {
 export class Batch {
   readonly matrices: Matrix4[] = [];
   readonly colours: Color[] = [];
+  /** The map object that what is added next belongs to; `mesh()` hands the ranges over in its
+   * `userData.sources`. */
+  owner?: string;
+  private readonly sources: SourceRange[] = [];
   constructor(
     readonly geometry: BufferGeometry,
     readonly material: MeshLambertMaterial,
@@ -210,6 +214,7 @@ export class Batch {
     if (tilt) turn.multiply(new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), tilt));
     this.matrices.push(new Matrix4().compose(at, turn, size));
     this.colours.push(new Color(colour ?? 0xffffff));
+    addRange(this.sources, this.owner, 1);
   }
   mesh() {
     const mesh = new InstancedMesh(this.geometry, this.material, Math.max(1, this.matrices.length));
@@ -220,6 +225,7 @@ export class Batch {
     });
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.frustumCulled = false;
+    mesh.userData.sources = this.sources;
     return mesh;
   }
 }
@@ -374,6 +380,7 @@ export function rooftopProps(
   const boards = [0, 1, 2, 3].map((d) => new Batch(box, sign(d, true)));
   const blades = [0, 1].map((d) => new Batch(box, sign(d, false)));
   const stacks = [2, 3].map((d) => new Batch(box, sign(d, false)));
+  const batches = [blocks, tanks, caps, ...boards, ...blades, ...stacks];
   const up = (x: number, y: number, z: number) => new Vector3(x, y, z);
   const plans = new Map<string, RoofPlan>();
 
@@ -544,6 +551,7 @@ export function rooftopProps(
     if (Math.hypot(c.x - focus.x, c.y - focus.y) > radiusM) continue;
     const base = baseAt(feature.rings);
     const seed = buildingSeed(feature);
+    for (const batch of batches) batch.owner = feature.ref;
     for (const piece of buildingPieces(feature as Area)) {
       // TASK-546: in the model city, garages' and sheds' roofs carry the low roofs' kit.
       const outhouse = ['garage', 'garages', 'shed'].includes(piece.sub ?? '');

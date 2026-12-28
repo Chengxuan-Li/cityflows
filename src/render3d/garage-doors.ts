@@ -586,6 +586,8 @@ export function garageDoors(
         access,
         blocked,
       );
+      for (const batch of [reveals, leaves.sectional, leaves.upAndOver])
+        batch.owner = s.outline.ref;
       for (const door of plan) {
         lay(reveals, leaves[door.kind], door, s.base);
         count++;
