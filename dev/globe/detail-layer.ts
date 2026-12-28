@@ -55,9 +55,9 @@ export class DetailLayers {
   /** `parts` is told what each object is drawn as (tiles.ts). */
   constructor(private readonly parts: Map<Object3D, Element>) {}
 
-  /** The near detail from a worker, in place of any the tile had, and drawn in place of the tile's painted ground, plain trees and
-   * first buildings where it brings its own. Nothing of it shows yet: gives the names of its layers,
-   * for `join`. `asked`: when, on the page's clock. */
+  /** The near detail from a worker, in place of any the tile had, and drawn in place of the tile's
+   * painted ground, plain trees and first buildings where it brings its own. Nothing of it shows
+   * yet: gives the names of its layers, for `join`. `asked`: when, on the page's clock. */
   attach(
     layer: Layer,
     packed: PackedLayer,

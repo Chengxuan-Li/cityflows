@@ -436,6 +436,32 @@ describe('what is held', () => {
   });
 });
 
+describe('a nudge of the camera', () => {
+  it.each([5000, 7000, 9000, 12_000, 16_000, 20_000])(
+    'of a few metres leaves the view from %s m as it is',
+    async (distance) => {
+      for (const plain of [12e6, 20e6, 30e6]) {
+        const { plan, log, settle } = world({ select: 'levels' }, { 'L1-plain': plain });
+        plan.see(viewOf(FREIBURG, distance));
+        await settle();
+        const factor = plan.budget.factor,
+          drawn = [...log.drawn.keys()].sort(),
+          started = log.started.length,
+          built = new Set(log.started);
+        for (let i = 1; i <= 10; i++) {
+          plan.see(viewOf([FREIBURG[0] + (i % 2) * 1e-4, FREIBURG[1]], distance));
+          await settle();
+          expect([plain, i, plan.budget.factor]).toEqual([plain, i, factor]);
+        }
+        // A coarse tile at the edge may be wanted for the first time; none is made again.
+        const again = log.started.slice(started).filter((name) => built.has(name));
+        expect(again).toEqual([]);
+        expect([...log.drawn.keys()].sort()).toEqual(drawn);
+      }
+    },
+  );
+});
+
 describe('near detail whose tile fails', () => {
   const under = nameOf({ tile: at(0), level: 'L1' });
   /** Runs until all is settled, while the tile under the near detail fails or hangs. */
@@ -495,6 +521,26 @@ describe('a job that fails after its first view', () => {
     expect(log.failed).toHaveLength(4);
     // What it had shows.
     expect(log.drawn.size).toBe(1);
+  });
+});
+
+describe('near detail that fails', () => {
+  it.each([
+    ['for want of an answer in time is tried four times', true, 4],
+    ['for its facts is not tried again', false, 1],
+  ])('%s', async (_, late, times) => {
+    const { plan, workers, log, step } = world({ near: 0, far: 0 });
+    plan.see(viewOf(FREIBURG, 900));
+    for (let i = 0; i < 4000; i++) {
+      await step(({ level }) => level === 'N');
+      for (const worker of workers) {
+        if (worker.jobs[0]?.slot.level !== 'N') continue;
+        plan.fail(plan.finish(worker, worker.jobs.shift()!.id)!, 'no', late);
+        plan.pump();
+      }
+    }
+    expect(log.started.filter((name) => name.startsWith('N '))).toHaveLength(times);
+    expect(plan.pending()).toMatchObject({ complete: 0, near: 0 });
   });
 });
 

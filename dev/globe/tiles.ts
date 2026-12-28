@@ -47,7 +47,7 @@ type TileSlot = Slot<Layer>;
 type Message =
   | NeedMessage
   | { type: 'cancelled' | 'cache'; id: number }
-  | { type: 'error'; id: number; message: string }
+  | { type: 'error'; id: number; message: string; late: boolean }
   | (TileResult & { type: 'first' | 'complete' | 'coarse'; id: number; trees?: Float32Array })
   | {
       type: 'detail';
@@ -373,7 +373,7 @@ export class Tiles {
   }
 
   private take(slot: TileSlot, message: Exclude<Message, NeedMessage>) {
-    if (message.type === 'error') this.plan.fail(slot, message.message);
+    if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
     else if (message.type === 'detail') this.takeDetail(slot, message);
     else if (message.type === 'first') this.takeFirst(slot, message);
     else if (message.type === 'complete') this.takeRest(slot, message);

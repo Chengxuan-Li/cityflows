@@ -25,7 +25,12 @@ self.onmessage = async (event: MessageEvent) => {
   } catch (error) {
     // A cancelled job may also stop on a request that was refused.
     if (isCancelled(message.id)) post(cancelledMessage(message.id));
-    else post({ type: 'error', id: message.id, message: String((error as Error)?.stack ?? error) });
+    else {
+      const { stack, name } = (error ?? {}) as Partial<Error>;
+      // Late: a fetch passed its time limit (worker-data.ts `RASTER_MS`).
+      const late = name === 'TimeoutError';
+      post({ type: 'error', id: message.id, message: String(stack ?? error), late });
+    }
   } finally {
     jobEnded(message.id);
   }

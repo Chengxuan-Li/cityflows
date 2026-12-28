@@ -236,13 +236,13 @@ export class TilePlan<M, W> {
     return joined.length > 0;
   }
 
-  private rule(factor = this.budget.factor): Choice {
+  private rule(factor: number, previous: Choice['previous']): Choice {
     const { near, far, detail } = this.settings;
     // A tile out of the near ring keeps its full view, and no near detail is begun there.
     const full = (tile: TileId) => this.slots.has(nameOf({ tile, level: 'L1' }));
     if (this.settings.select === 'rings') return ringRule(this.view!, { near, far, detail }, full);
     return levelRule(this.view!, {
-      previous: this.choice.previous,
+      previous,
       factor,
       near,
       detail,
@@ -263,12 +263,15 @@ export class TilePlan<M, W> {
     const drawn = [...this.drawn.keys()].filter((name) => !name.startsWith('N '));
     const keysOf = (choice: Choice) =>
       choice.asks.map((ask) => ({ key: nameOf(ask), level: ask.level }));
-    if (!moves) this.budget.rest((factor) => keysOf(this.rule(factor)));
+    // Every try starts from the choice that was held: one that starts from a try that was too much
+    // keeps some of its tiles (`RETURN`, select.ts), and the factor would climb past what is needed.
+    const { previous } = this.choice;
+    if (!moves) this.budget.rest((factor) => keysOf(this.rule(factor, previous)));
     let factor: number, keys: { key: string; level: Level }[];
     // Too much was wanted: again at once with a larger factor.
     for (let n = 0; ; n++) {
       factor = this.budget.factor;
-      this.choice = this.rule();
+      this.choice = this.rule(factor, previous);
       keys = keysOf(this.choice);
       for (const name of this.budget.want(keys, drawn, !moves)) this.drop(name);
       if (this.budget.factor > factor) this.again = true;
@@ -505,11 +508,11 @@ export class TilePlan<M, W> {
   }
 
   /** A job failed: the tile is asked for again after a pause, the near detail not at all (the same
-   * facts fail the same way). */
-  fail(slot: Slot<M>, reason: string) {
+   * facts fail the same way), unless it was only too `late`: something did not answer in time. */
+  fail(slot: Slot<M>, reason: string, late = false) {
     const key = keyOf(slot);
     const n = (this.failures.get(key)?.n ?? 0) + 1;
-    const final = slot.level === 'N' || n >= TRIES;
+    const final = (slot.level === 'N' && !late) || n >= TRIES;
     const at = final ? Infinity : performance.now() + retryAfter(n);
     this.failures.set(key, { n, at, reason });
     Object.assign(slot, { arrived: false, state: 'failed', sources: undefined });
