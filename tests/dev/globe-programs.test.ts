@@ -212,7 +212,10 @@ beforeEach(() => {
   FakeWorker.details = [];
   vi.useFakeTimers();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 
 describe('a tile whose programs are not ready', () => {
   it('is not in the scene, and joins once they are', async () => {

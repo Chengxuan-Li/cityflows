@@ -4,7 +4,9 @@
 // its start until the GPU has finished it: one pixel is read back.
 //   node bench/globe-with-server.mjs node bench/globe-warm.mjs <out.json> <runs> "lon|lat|dist|pitch|bearing" [query]
 // A run before the first is left out: the dev server compiles its modules then. With
-// GLOBE_NO_PARALLEL=1 the browser says that it lacks KHR_parallel_shader_compile, as some do.
+// GLOBE_NO_PARALLEL=1 the browser says that it lacks KHR_parallel_shader_compile, as some do. With
+// GLOBE_STORED=1 each run is a second visit: a first one filled the browser's store of tiles, and the
+// compiled programs that it left in the profile are deleted.
 import { chromium } from '@playwright/test';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,11 +57,25 @@ const turning = async () => {
 const results = [];
 for (let run = -1; run < Number(runsText); run++) {
   const profile = mkdtempSync(join(tmpdir(), 'globe-warm-'));
-  const context = await chromium.launchPersistentContext(profile, {
-    channel: 'chromium',
-    viewport: { width: 1600, height: 900 },
-    args: browserArgs,
-  });
+  const launch = () =>
+    chromium.launchPersistentContext(profile, {
+      channel: 'chromium',
+      viewport: { width: 1600, height: 900 },
+      args: browserArgs,
+    });
+  if (process.env.GLOBE_STORED) {
+    const first = await launch();
+    const page = await first.newPage();
+    await page.goto(url);
+    await atRest(page);
+    // The last near detail is stored after it is drawn.
+    await page.waitForTimeout(5000);
+    await first.close();
+    for (const dir of ['', 'Default/'])
+      for (const name of ['ShaderCache', 'GrShaderCache', 'GPUCache', 'GraphiteDawnCache'])
+        rmSync(join(profile, dir + name), { recursive: true, force: true, maxRetries: 5 });
+  }
+  const context = await launch();
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', (error) => errors.push(String(error).slice(0, 300)));
@@ -85,6 +101,8 @@ for (let run = -1; run < Number(runsText); run++) {
       parallel: Boolean(gl.getExtension('KHR_parallel_shader_compile')),
       programs: globe.report().programs ?? { programs: globe.view.renderer.info.programs.length },
       trees: globe.report().trees,
+      /** What was read of the store of tiles, and what it did not have. */
+      store: globe.report().store,
     };
   });
   result.turning = await page.evaluate(turning);
@@ -101,7 +119,7 @@ for (let run = -1; run < Number(runsText); run++) {
       ['coarse quick', 'coarse own', 'tile quick', 'tile own', 'near quick', 'near own']
         .map((what) => `${what} ${of(what)}`)
         .join('; ') +
-      `; programs ${JSON.stringify(programs)}, after turning ${result.programsAfter}; turning ${turned.medianMs} / ${turned.p95Ms} ms, ${(turned.triangles / 1e6).toFixed(1)} M triangles, ${turned.calls} calls` +
+      `; store ${JSON.stringify(result.store?.tiles)}; programs ${JSON.stringify(programs)}, after turning ${result.programsAfter}; turning ${turned.medianMs} / ${turned.p95Ms} ms, ${(turned.triangles / 1e6).toFixed(1)} M triangles, ${turned.calls} calls` +
       (errors.length ? `; ERRORS ${errors.join(' | ')}` : ''),
   );
 }
