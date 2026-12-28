@@ -20,8 +20,8 @@ import {
 } from './worker-data';
 
 /** The near detail of a tile already drawn: streets, the graded ground, trees and the rest, by
- * the app's own generators (detail.ts). Answered with a `part` for each layer (of each quarter), and
- * a `detail` once all are sent. */
+ * the app's own generators (detail.ts). Answered with a `part` for each layer (of each quarter), two
+ * for the streets, and a `detail` once all are sent. */
 export interface DetailJob {
   type: 'detail';
   id: number;
@@ -35,7 +35,7 @@ export interface DetailJob {
   quarters?: readonly number[];
 }
 
-/** A layer of the near detail, sent once it is made. What there is to know of it is `DetailPart`. */
+/** A layer of the near detail, or one of the two parts of the streets, sent once it is made. What there is to know of it is `DetailPart`. */
 export interface PartMessage extends Omit<DetailPart, 'transfer'> {
   type: 'part';
   id: number;
@@ -99,8 +99,8 @@ export async function detail(job: DetailJob) {
           return { tile: at, ...(await load(job.id, at)) };
         } catch (cause) {
           // One that came and cannot be read is no better the next time.
-          if (!(cause instanceof Refused)) throw cause;
-          throw new NetworkFailure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
+          const Failure = cause instanceof Refused ? NetworkFailure : Error;
+          throw new Failure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
         }
       }),
     );

@@ -197,7 +197,7 @@ export class DetailLayers {
     for (const part of parts) part.group.visible = Boolean(detail?.on) && this.shown.has(part.name);
     const of = (name: DetailLayer) => parts.filter((part) => part.name === name);
     const all = (name: DetailLayer) => {
-      const list = of(name);
+      const list = of(name).filter(({ rest }) => !rest);
       return list.length > 0 && list.length >= list[0]!.blocks;
     };
     const draws = (name: DetailLayer) =>

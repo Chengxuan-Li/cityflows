@@ -88,9 +88,10 @@ const FOLLOWED_M = 20;
 /** A raised street goes on through a junction to the other raised ones there, since the app gives a whole
  * structure its height at once (src/render3d/heights.ts `bridgeSpans`): but only at junctions this near
  * the unit, metres. Without a bound the motorways over Shinjuku bring in all of nine tiles, and the
- * import takes 40 % longer. Two units agree at their edge on a structure whose junctions both reach;
- * one that branches further off can have a step there. With 500 m the quarters at Shinjuku's east edge
- * had one of 4.5 m, and the whole tiles none. */
+ * import takes 40 % longer. It is measured from each unit, so two neighbours do not reach the same
+ * junctions: they agree on a structure whose junctions both reach, and one with a raised junction that
+ * only one of them reaches can have a step at the edge, of up to about the height of the deck. With 500 m
+ * the quarters at Shinjuku's east edge had one of 4.5 m, and the whole tiles none. */
 const STRUCTURE_M = 800;
 /** But no further than this from the middle of the tile: the importer takes 50 square kilometres. */
 const MOST_M = 3500;
@@ -270,7 +271,7 @@ const grown = ([west, north, east, south]: Box, by: number): Box => [
   east + by,
   south + by,
 ];
-const meets = (a: Limits, [west, north, east, south]: Box) =>
+export const meets = (a: Limits, [west, north, east, south]: Box) =>
   a.maxX >= west && a.minX <= east && a.maxY >= north && a.minY <= south;
 
 /** The ground whose facts a unit reads. */
@@ -284,9 +285,10 @@ export interface Region {
   read: Box;
 }
 
-/** The ground a unit imports: its own and a margin, and the whole of every climbing street and
- * every tram track that crosses its edge, so that both units give the one the same height there, and
- * the other the same bed. */
+/** The ground a unit imports: its own and a margin, and past it every climbing street (from the
+ * junctions it ends at, and through raised ones within `STRUCTURE_M`) and the whole of every tram track
+ * that crosses its edge, so that both units give the one the same height there, and the other the same
+ * bed. */
 export function regionOf(
   { tile, mPerUnit }: TileFrame,
   facts: Pick<TileFacts, keyof Streets>,

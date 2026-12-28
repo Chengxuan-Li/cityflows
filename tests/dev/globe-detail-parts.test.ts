@@ -237,7 +237,7 @@ describe('the job', () => {
     const failure = await run(9).catch((error: unknown) => error);
     Object.assign(loads, { fails: () => false, broken: false });
     expect(failure).not.toBeInstanceOf(NetworkFailure);
-    expect(String(failure)).toContain('unreadable');
+    expect(String(failure)).toMatch(/14\/8550\/5695.*unreadable/);
     expect(posted).toEqual([]);
   });
 

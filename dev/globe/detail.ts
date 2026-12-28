@@ -98,9 +98,9 @@ import {
   boxOfUnit,
   factsOfUnit,
   holds,
+  meets,
   settled,
   type Box,
-  type Limits,
 } from './seams';
 import { withSkirt } from './skirt';
 
@@ -245,13 +245,7 @@ function gridLine(at: number, origin: number, cellM: number, count: number, side
 }
 
 /** What is drawn of a kerb lies within this of its line, metres. */
-const NEAR_M = 10;
-const meets = (points: readonly Vec2[], { minX, minY, maxX, maxY }: Limits, by: number) => {
-  const box = boxOf(points);
-  return (
-    box.maxX >= minX - by && box.minX <= maxX + by && box.maxY >= minY - by && box.minY <= maxY + by
-  );
-};
+const KERB_M = 10;
 const PIER_COLOUR = 0x95a29c;
 const KERB_COLOUR = 0xc9c9bb;
 
@@ -786,7 +780,9 @@ function* blockParts(
       const kerbs = yield* attemptAll('streets: kerbs', () => placeStreetParts(city, mapped, []));
       if (kerbs)
         attempt('streets: kerbs', () => {
-          const near = kerbs.curbs.filter(({ points }) => meets(points, limits, NEAR_M));
+          const { minX, minY, maxX, maxY } = limits;
+          const round: Box = [minX - KERB_M, minY - KERB_M, maxX + KERB_M, maxY + KERB_M];
+          const near = kerbs.curbs.filter(({ points }) => meets(boxOf(points), round));
           const shape = buildCurbs(near, city, heights);
           // As `buildStreet` makes them: without the shadows on them.
           packer.add('streets', cut(new Mesh(shape, lambertOneSided(KERB_COLOUR))));

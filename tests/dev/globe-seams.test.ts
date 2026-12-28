@@ -6,6 +6,7 @@ import { tileOsm, type TileFacts } from '../../dev/globe/osm';
 import {
   EXTENT,
   lonLatToUnit,
+  parentsOf,
   tileFrame,
   type RawFeature,
   type TileId,
@@ -44,8 +45,14 @@ const BUFFER = 64;
 function streetsRound([cx, cy]: Unit) {
   const columns = [-700, -350, -330, 230, 250, 690],
     rows = [-560, -210, 0, 410];
-  const lines: { id: string; points: Unit[]; oneway?: boolean; tram?: boolean; levels?: string }[] =
-    [];
+  const lines: {
+    id: string;
+    points: Unit[];
+    kind?: string;
+    oneway?: boolean;
+    tram?: boolean;
+    levels?: string;
+  }[] = [];
   const nodes = new Map<string, Unit>();
   const node = (x: number, y: number): Unit => {
     const p: Unit = [cx + x, cy + y];
@@ -117,7 +124,7 @@ const source = (id: string) =>
 function streetsOf({ lines, nodes }: Town, tile: TileId) {
   const [west, north, east, south] = boxOfUnit(tile);
   const box = [west - BUFFER, north - BUFFER, east + BUFFER, south + BUFFER];
-  const segments = lines.flatMap(({ id, points, oneway, tram, levels }): RawFeature[] => {
+  const segments = lines.flatMap(({ id, points, kind, oneway, tram, levels }): RawFeature[] => {
     const geometry = pieces(points, box);
     if (!geometry.length) return [];
     const length = (to: number) =>
@@ -131,7 +138,7 @@ function streetsOf({ lines, nodes }: Town, tile: TileId) {
     );
     const props = {
       subtype: tram ? 'rail' : 'road',
-      class: tram ? 'tram' : 'residential',
+      class: tram ? 'tram' : (kind ?? 'residential'),
       connectors: JSON.stringify(connectors),
       sources: source(id),
       ...(levels && { level_rules: levels }),
@@ -153,29 +160,38 @@ function streetsOf({ lines, nodes }: Town, tile: TileId) {
   return { segments, connectors };
 }
 const nothing = { land: [], landUse: [], water: [], infrastructure: [], landCover: [] };
+type Base = Partial<Record<keyof typeof nothing, RawFeature[]>>;
 
 interface Block {
   tile: TileId;
   quarter?: number;
 }
-/** What a unit is given, by the tiles round it. */
-function factsFor(town: Town, tile: TileId, landUse: RawFeature[] = []): TileFacts {
+/** What a unit is given, by the tiles round it. A feature of the base is in the one tile that holds its
+ * first point: those here lie in one. */
+function factsFor(town: Town, tile: TileId, base: Base = {}): TileFacts {
   const round = [0, -1, 1].flatMap((dy) =>
     [0, -1, 1].map((dx) => ({ z: 14, x: tile.x + dx, y: tile.y + dy })),
   );
   return factsRound(
     tileFrame(tile),
     round.map((at) => ({ tile: at, ...streetsOf(town, at) })),
-    [{ tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 }, ...nothing, landUse }],
+    parentsOf(round).map((at) => {
+      const inside = ({ geometry }: RawFeature) => {
+        const [x, y] = geometry[0]![0]!;
+        return Math.floor(x / EXTENT / 2) === at.x && Math.floor(y / EXTENT / 2) === at.y;
+      };
+      const lists = Object.entries(base).map(([name, list]) => [name, list.filter(inside)]);
+      return { tile: at, ...nothing, ...(Object.fromEntries(lists) as Base) };
+    }),
   );
 }
 
 // --- The network ----------------------------------------------------------------------------------
 
 /** The city a unit imports, and where a place of it lies in units. */
-function imported(town: Town, { tile, quarter }: Block, landUse?: RawFeature[]) {
+function imported(town: Town, { tile, quarter }: Block, base?: Base) {
   const frame = tileFrame(tile);
-  const { facts, read } = factsOfUnit(frame, factsFor(town, tile, landUse), quarter);
+  const { facts, read } = factsOfUnit(frame, factsFor(town, tile, base), quarter);
   const made = importOsmData(tileOsm(frame, facts, { box: read }).data, {
     importerVersion: 'test',
     bbox: boundsRound(frame, read),
@@ -233,9 +249,18 @@ const ASPHALT = 'acb0b3';
 const slope = (ux: number, uy: number) => 280 + (ux - CORNER[0]) / 200 + 6 * Math.sin(uy / 700);
 
 /** The highest asphalt a unit draws at a place, metres; nothing where it draws none. */
-function highest(town: Town, tile: TileId, ground: HeightAt, [px, py]: Unit) {
+function highest(
+  town: Town,
+  { tile, quarter }: Block,
+  ground: HeightAt,
+  [px, py]: Unit,
+  base?: Base,
+) {
   const frame = tileFrame(tile);
-  const { parts, stats } = buildDetail(frame, factsFor(town, tile), [], ground, options);
+  const { parts, stats } = buildDetail(frame, factsFor(town, tile, base), [], ground, {
+    ...options,
+    ...(quarter !== undefined && { quarters: [quarter] }),
+  });
   expect(stats.errors).toEqual([]);
   let top: number | undefined;
   for (const { layer, place } of parts)
@@ -503,11 +528,12 @@ describe('a street that climbs over the line', () => {
 });
 
 describe('a deck over the line with a junction on it', () => {
-  const at = (x: number, y = -750): Unit => [CORNER[0] + x, CORNER[1] + y];
+  const at = (x: number, y = -750, [cx, cy] = CORNER): Unit => [cx + x, cy + y];
   /** On the ground to 400 m west of the line, then raised to 240 m east of it. A second deck leaves it
    * 40 m west of the line, and there is a joint past the margin of the unit in the east. */
-  const withDeck = () => {
-    const town = streetsRound(CORNER);
+  const withDeck = (middle = CORNER) => {
+    const at = (x: number, y = -750): Unit => [middle[0] + x, middle[1] + y];
+    const town = streetsRound(middle);
     const levels = '[{"value":1}]';
     const joints = [-1300, -1000, -500, -100, 600, 950].map((x) => at(x));
     const side = [at(-100), at(-100, -900), at(-100, -1300)];
@@ -539,9 +565,21 @@ describe('a deck over the line with a junction on it', () => {
   it.each(Object.keys(grounds))('has one height there on both sides, over %s', (name) => {
     const town = withDeck();
     const [west, east] = FOUR.slice(0, 2).map((tile, i) =>
-      highest(town, tile, grounds[name]!, at(i ? 0.02 : -0.02)),
+      highest(town, { tile }, grounds[name]!, at(i ? 0.02 : -0.02)),
     );
     expect(west!).toBeGreaterThan(grounds[name]!(...at(0)) + 2);
+    expect(Math.abs(east! - west!)).toBeLessThan(0.02);
+  });
+
+  it('has one height on both sides of the line between two quarters', () => {
+    const town = withDeck(MIDDLE);
+    const shift = [CORNER[0] - MIDDLE[0], CORNER[1] - MIDDLE[1]] as const;
+    const ground: HeightAt = (x, y) =>
+      grounds['a hill, and a valley under it']!(x + shift[0], y + shift[1]);
+    const [west, east] = [0, 1].map((quarter) =>
+      highest(town, { tile: here, quarter }, ground, at(quarter ? 0.02 : -0.02, -750, MIDDLE)),
+    );
+    expect(west!).toBeGreaterThan(ground(...at(0, -750, MIDDLE)) + 2);
     expect(Math.abs(east! - west!)).toBeLessThan(0.02);
   });
 
@@ -576,9 +614,9 @@ describe('a tram track over the line', () => {
     return town;
   };
   /** The tracks as the units west and east of the line see them. */
-  const tracks = (town: Town, landUse?: RawFeature[]) =>
+  const tracks = (town: Town, base?: Base) =>
     FOUR.slice(0, 2).map((tile) => {
-      const { city, toWorld } = imported(town, { tile }, landUse);
+      const { city, toWorld } = imported(town, { tile }, base);
       return Object.values(city.rail!.tracks).map(({ form, line }) => ({
         form,
         from: Math.round(toWorld(line[0]!).x - CORNER[0]),
@@ -595,7 +633,7 @@ describe('a tram track over the line', () => {
       crosses: false,
       props: { class: 'grass', sources: source('w41'), source_tags: '{"landuse":"grass"}' },
     };
-    const seen = tracks(withTram(), [grass]);
+    const seen = tracks(withTram(), { landUse: [grass] });
     expect(seen).toEqual([0, 1].map(() => [{ form: 'grass', from: -1000, to: 1000 }]));
   });
 
