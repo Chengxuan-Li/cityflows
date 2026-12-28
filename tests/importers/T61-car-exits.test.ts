@@ -479,6 +479,24 @@ test.each([true, false])(
   },
 );
 
+test('T61 a trapped entrance moves onto a smaller part that a map entry feeds and an exit drains', () => {
+  const { city, node, road, place } = network();
+  const a = node(1000, 0),
+    b = node(1150, 0),
+    c = node(1075, 150);
+  const town = [road(a, b), road(b, c), road(c, a)];
+  place('Edge', 'gateway', { x: 1075, y: -300 }, [
+    { road: road(node(1000, -300), a), direction: 'out' },
+    { road: road(b, node(1150, -300)), direction: 'in' },
+  ]);
+  const trap = road(node(1030, -20), node(1120, -20));
+  place('Work', 'work', { x: 1075, y: -21 }, [{ road: trap, direction: 'both', positionM: 40 }]);
+  connectCarExits(city, compiled(city));
+  const work = Object.values(city.places).find((p) => p.name === 'Work')!;
+  expect(work.connectors).toHaveLength(1);
+  expect(work.connectors[0]).toMatchObject({ roadId: town[0]!.id, direction: 'both' });
+});
+
 test('T61 a trapped entrance moves no farther than the limit from its place', () => {
   const { city, place, trap, barrier } = network(-1500);
   barrier.lanes[0]!.allowed = ['bus'];

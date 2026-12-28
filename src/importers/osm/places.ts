@@ -837,10 +837,12 @@ export function connectCarExits(
   const exits = parkingEgress(compiled, 30);
   // Reuse the finished car graph and the parking compiler, without compiling the walk graph
   // or vehicle geometry again. Lots appended by mapped-strip fallback add no vehicle roads.
+  // The connectors stay, and the parking's new ones follow them: the places name theirs by index,
+  // and the gateways' seed the circulation core (`circulationCore`).
   const layout: CompiledCity = {
     ...compiled,
     lanes: compiled.lanes.map((lane) => ({ ...lane, connectors: [] })),
-    connectors: [],
+    connectors: [...compiled.connectors],
     parking: [],
     parkingSpaces: [],
     strips: [],

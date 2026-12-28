@@ -94,3 +94,39 @@ test('TASK-267 a lot whose owner was a street-side area imports without that own
     expect(Object.values(result.city.places).filter((p) => p.kind === 'parking')).toEqual([]);
   }
 });
+
+test('a car park away from every street, beside a closed road the map edge cuts, imports', () => {
+  // The least of Zurich airport's tile: the one road enters over the map's edge and is closed to
+  // cars, so the car park's entrance is trapped and looks for another street.
+  const geo = createGeoReference({ lon: 0, lat: 0 });
+  const nodes = [
+    [-150, 0],
+    [50, 0],
+    [20, 60],
+    [60, 60],
+    [60, 90],
+    [20, 90],
+  ]
+    .map(([x, y], i) => {
+      const p = localToLonLat(geo, { x: x!, y: y! });
+      return `<node id="${i + 1}" lat="${p.lat}" lon="${p.lon}"/>`;
+    })
+    .join('');
+  const [west, east] = [-100, 100].map((d) => localToLonLat(geo, { x: d, y: -d }));
+  const result = importOsm(
+    `<osm>${nodes}
+    <way id="10"><nd ref="1"/><nd ref="2"/><tag k="highway" v="service"/><tag k="access" v="no"/></way>
+    <way id="20"><nd ref="3"/><nd ref="4"/><nd ref="5"/><nd ref="6"/><nd ref="3"/><tag k="amenity" v="parking"/></way></osm>`,
+    {
+      importerVersion: 'test',
+      bbox: [west!.lon, west!.lat, east!.lon, east!.lat],
+      terrain: false,
+    },
+  );
+  if (!result.ok) throw new Error(JSON.stringify(result.diagnostics));
+  const places = Object.values(result.city.places);
+  expect(places.map((p) => p.kind).sort()).toEqual(['gateway', 'parking']);
+  // No other street to leave by: the entrance stays on the closed road.
+  const { connectors } = places.find((p) => p.kind === 'parking')!;
+  expect(connectors.map((c) => result.city.roads[c.roadId]!.provenance.osmIds)).toEqual([[10]]);
+});
