@@ -51,7 +51,7 @@ import {
 } from '../render/style';
 import { valueNoise } from './ground-cover';
 import { currentMS, waterMaterial } from './water-shader';
-import type { Terrain } from './terrain';
+import { withoutTurns, type Terrain } from './terrain';
 import { structureWidth } from '../render/waterworks';
 import { buildWaterworks } from './waterworks';
 import {
@@ -2003,7 +2003,7 @@ function cropToBox(ring: readonly Vec2[], x0: number, y0: number, x1: number, y1
       }
     }
   }
-  return out;
+  return withoutTurns(out);
 }
 
 /** A flowing body's plan cut into a grid of `cellM` cells (whole cells inside, clipped ones at the
