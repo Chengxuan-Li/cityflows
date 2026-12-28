@@ -315,11 +315,31 @@ interface Stand {
   xx: number;
   zz: number;
   xz: number;
+  xy: number;
+  zy: number;
   height: number;
   tallest: number;
   crown: number;
   needle: number;
   colour: [number, number, number];
+}
+
+/** The steepest a clump leans. */
+const MOST_SLOPE = 1;
+/** Trees spread less than this to one side, as in a row, do not say how the ground lies there
+ * (metres; it is added to their variance). */
+const LEAST_SPREAD_M = 1;
+
+/** The slope of the plane nearest to points, by the variances of their places and those with their
+ * heights. */
+function slopeOf(vxx: number, vzz: number, vxz: number, vxy: number, vzy: number) {
+  const xx = vxx + LEAST_SPREAD_M ** 2,
+    zz = vzz + LEAST_SPREAD_M ** 2;
+  const by = xx * zz - vxz * vxz;
+  const alongX = (vxy * zz - vzy * vxz) / by,
+    alongZ = (vzy * xx - vxy * vxz) / by;
+  const k = Math.min(1, MOST_SLOPE / Math.max(1e-9, Math.hypot(alongX, alongZ)));
+  return { alongX: alongX * k, alongZ: alongZ * k };
 }
 
 const isNeedle = (mesh: InstancedMesh) => /-(cone|cypress)$/.test(mesh.name);
@@ -430,6 +450,8 @@ export function standInTrees(
           xx: 0,
           zz: 0,
           xz: 0,
+          xy: 0,
+          zy: 0,
           height: 0,
           tallest: 0,
           crown: 0,
@@ -443,11 +465,14 @@ export function standInTrees(
       stand.trees.push({ source, i });
       stand.weight += w;
       stand.x += w * x;
-      stand.y += w * m[o + 13]!;
+      const y = m[o + 13]!;
+      stand.y += w * y;
       stand.z += w * z;
       stand.xx += w * x * x;
       stand.zz += w * z * z;
       stand.xz += w * x * z;
+      stand.xy += w * x * y;
+      stand.zy += w * z * y;
       stand.height += w * height;
       stand.tallest = Math.max(stand.tallest, height);
       stand.crown += crown;
@@ -462,6 +487,7 @@ export function standInTrees(
   for (const stand of stands.values()) {
     const w = stand.weight;
     const x = stand.x / w,
+      y = stand.y / w,
       z = stand.z / w,
       crown = stand.crown / stand.trees.length;
     // The ellipse of their spread: a spread even over a length has a variance of its square over
@@ -483,8 +509,13 @@ export function standInTrees(
     const height = stand.height / w;
     const tall = height + 0.25 * (stand.tallest - height);
     const into = stand.needle > w / 2 ? clumps.needle : clumps.broad;
-    into.matrices.push(c * a, 0, s * a, 0, 0, tall, 0, 0, -s * b, 0, c * b, 0);
-    into.matrices.push(x, stand.y / w, z, 1);
+    // It leans with the ground its trees stand on, as the plane through their feet does. A level one
+    // is half buried on a steep hillside, and bare steps show between the rows of them.
+    const { alongX, alongZ } = slopeOf(vxx, vzz, vxz, stand.xy / w - x * y, stand.zy / w - z * y);
+    const riseA = (alongX * c + alongZ * s) * a,
+      riseB = (alongZ * c - alongX * s) * b;
+    into.matrices.push(c * a, riseA, s * a, 0, 0, tall, 0, 0, -s * b, riseB, c * b, 0);
+    into.matrices.push(x, y, z, 1);
     into.colours.push(...stand.colour.map((sum) => sum / w));
   }
 

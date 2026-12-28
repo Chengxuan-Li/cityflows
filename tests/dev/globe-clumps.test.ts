@@ -42,8 +42,8 @@ const offset = { x: 12.5, y: -7.25 };
 const ground = (p: Vec2) => 200 + p.x * 0.05;
 
 /** The trees as the trees stage of detail.ts draws them. */
-function vegetation(trees: readonly Tree[], weights = all) {
-  const made = buildVegetation(trees, ground, { ...look, weights });
+function vegetation(trees: readonly Tree[], weights = all, on = ground) {
+  const made = buildVegetation(trees, on, { ...look, weights });
   crownTwins(made.group, false).show(true);
   return made.group;
 }
@@ -300,6 +300,34 @@ describe('clumps', () => {
     );
     expect(area / side ** 2).toBeGreaterThan(0.9);
     expect(area / side ** 2).toBeLessThan(1.8);
+  });
+
+  it('lean with a hillside, so that no bare steps show between them', () => {
+    // Steep, as the terraced hills at Burkheim are.
+    const hill = (p: Vec2) => 200 + p.x * 0.3 - p.y * 0.5;
+    const { group: made } = standInTrees(
+      vegetation(trees, all, hill),
+      { frame, offset },
+      unitOf(frame, { x: 5000, y: 0 }),
+    );
+    const clumps = drawn(made, 'clumps-');
+    expect(clumps.length).toBeGreaterThan(100);
+    // The foot of each, at its edge either way: as far over the ground as in its middle.
+    let most = 0;
+    for (const { matrix: m } of clumps)
+      for (const [x, z] of [
+        [0.7, 0],
+        [-0.7, 0],
+        [0, 0.7],
+        [0, -0.7],
+      ] as const) {
+        const at = {
+          x: m[0]! * x + m[8]! * z + m[12]!,
+          y: m[2]! * x + m[10]! * z + m[14]!,
+        };
+        most = Math.max(most, Math.abs(m[1]! * x + m[9]! * z + m[13]! - hill(at)));
+      }
+    expect(most).toBeLessThan(1.5);
   });
 
   it('are the same from wherever they are seen', () => {
