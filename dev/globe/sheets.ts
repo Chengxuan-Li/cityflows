@@ -101,6 +101,8 @@ export interface Scope {
   sheet: Sheet;
   from: Record<Property, string>;
   region?: string;
+  /** What it was made from, for an explanation (explain.ts): the version of each sheet. */
+  sheets: Sheets;
 }
 
 export function scopeAt(sheets: Sheets, lon: number, lat: number): Scope {
@@ -111,13 +113,13 @@ export function scopeAt(sheets: Sheets, lon: number, lat: number): Scope {
   >;
   const region = sheets.region;
   if (!region || region.polygon.length < 3 || !insideRing(lon, lat, region.polygon))
-    return { sheet, from };
+    return { sheet, from, sheets };
   for (const key of Object.keys(region.sheet) as Property[]) {
     if (region.sheet[key] === undefined) continue;
     (sheet as Record<Property, unknown>)[key] = region.sheet[key];
     from[key] = region.name;
   }
-  return { sheet, from, region: region.name };
+  return { sheet, from, region: region.name, sheets };
 }
 
 /** Whether the region's polygon and a tile share ground. */
@@ -171,12 +173,17 @@ const stable = (value: unknown): string =>
         .join(',')}}`
     : JSON.stringify(value);
 
+const hashOf = (text: string) => hashText(text).toString(16).padStart(8, '0');
+
+/** The version of one sheet's rules: a changed rule changes it. */
+export const sheetVersion = (sheet: Partial<Sheet>) => hashOf(stable(sheet));
+
 /** The version of the sheets as a tile sees them: the world sheet, and the region where it
  * touches the tile. A tile the region does not touch keeps its key when the region changes. */
 export function sheetKey(sheets: Sheets, tile: TileId) {
   const text =
     stable(sheets.world) + (regionTouches(sheets.region, tile) ? stable(sheets.region) : '');
-  return hashText(text).toString(16).padStart(8, '0');
+  return hashOf(text);
 }
 
 /** One option by its share. Each option races with its own number for the building (the smallest

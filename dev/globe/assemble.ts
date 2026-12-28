@@ -116,7 +116,7 @@ function outgrows({ x, y }: TileId, polygons: Unit[][][]) {
 
 /** The facts of a building whose roof a patch made flat, without what a flat roof cannot have: the
  * app takes one with a height or with tiles for a roof of no known shape, and guesses. */
-function withFlatRoof(facts: BuildingFacts): BuildingFacts {
+export function withFlatRoof(facts: BuildingFacts): BuildingFacts {
   const flat = { ...facts };
   delete flat.roofHeightM;
   if (!mappedRoofShape(roofOf(flat, 'flat'))) delete flat.roofMaterial;

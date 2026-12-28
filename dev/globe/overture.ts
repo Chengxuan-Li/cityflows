@@ -245,6 +245,18 @@ const roofShapes = new Set([
   'onion',
 ]);
 
+/** Where Overture had a feature or one of its properties from. */
+export interface MapSource {
+  /** Overture's name of the property (`height`); absent for the whole feature, which holds for
+   * every property with no entry of its own. */
+  property?: string;
+  dataset: string;
+  /** The dataset's own id: `w291779618@5` is version 5 of an OSM way. */
+  record?: string;
+  /** The dataset's own, 0 to 1. */
+  confidence?: number;
+}
+
 /** What Overture states about a building or a part, in CityFlows's terms. Nothing is guessed
  * here: a value that is absent stays absent, and a sheet (sheets.ts) fills it. */
 export interface BuildingFacts {
@@ -261,13 +273,44 @@ export interface BuildingFacts {
   colour?: string;
   material?: string;
   name?: string;
-  /** Which dataset the height came from, where Overture says. */
+  /** The tiles' `@height_source`. It names the dataset of the outline, also where the height came
+   * from another; `sources` tells them apart. */
   heightSource?: string;
+  /** Overture's `sources`, as far as an explanation (explain.ts) needs them. */
+  sources?: MapSource[];
 }
 
 const numberOf = (value: unknown) =>
   typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const textOf = (value: unknown) => (typeof value === 'string' && value ? value : undefined);
+
+/** Overture's `sources`, one entry for the feature and one for each property from elsewhere. */
+function sourcesOf(props: Props): MapSource[] | undefined {
+  let list: unknown;
+  try {
+    list = JSON.parse(String(props.sources ?? '[]'));
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(list)) return undefined;
+  const found = (list as (Record<string, unknown> | null)[]).flatMap((entry): MapSource[] => {
+    const dataset = textOf(entry?.dataset) ?? textOf(entry?.provider);
+    if (!entry || !dataset) return [];
+    // A JSON pointer: `/properties/height`.
+    const property = textOf(entry.property)?.replace(/^\/?properties\//, '');
+    const record = textOf(entry.record_id),
+      confidence = numberOf(entry.confidence);
+    return [
+      {
+        ...(property && { property }),
+        dataset,
+        ...(record && { record }),
+        ...(confidence !== undefined && { confidence }),
+      },
+    ];
+  });
+  return found.length ? found : undefined;
+}
 
 export function factsOf(props: Props): BuildingFacts {
   const shape = textOf(props.roof_shape)?.replace('_', '-');
@@ -288,6 +331,7 @@ export function factsOf(props: Props): BuildingFacts {
     material: textOf(props.facade_material),
     name: textOf(props['@name']),
     heightSource: textOf(props['@height_source']),
+    sources: sourcesOf(props),
   };
   for (const key of Object.keys(facts) as (keyof BuildingFacts)[])
     if (facts[key] === undefined) delete facts[key];
