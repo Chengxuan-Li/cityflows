@@ -1,0 +1,386 @@
+// Prototype (not for main): the panel beside the view, an ordered list of sections. Each writes
+// its own HTML from the tiles' report and answers the events of its own controls. main.ts lists
+// them in order and keeps the state they share.
+import { detailLayers, type DetailLayer } from './detail';
+import type { Globe } from './globe';
+import { places, regions } from './places';
+import { roofChoices, worldSheet, type Region, type Sheet, type Sheets } from './sheets';
+import type { Settings, Tiles } from './tiles';
+import type { View } from './view';
+
+export type Report = ReturnType<Tiles['report']>;
+
+export interface Section {
+  id: string;
+  html(report: Report): string;
+  /** Every `change`, `input` and `click` of the panel, whichever section it came from. */
+  on(event: Event): void;
+}
+
+/** What the page is at, as the sections read and set it. */
+export interface PanelState {
+  sheets: Sheets;
+  place?: { lon: number; lat: number; name?: string };
+  /** What the building section shows, as HTML. */
+  explained: string;
+  mode: 'globe' | 'view';
+  /** Which sheet the controls edit. */
+  editing: 'region' | 'world';
+  cacheText: string;
+}
+
+/** What main.ts lends the sections. */
+export interface PanelApp {
+  readonly state: PanelState;
+  readonly settings: Settings;
+  readonly tiles: Tiles;
+  readonly view: View;
+  readonly globe: Globe;
+  render(): void;
+  show(mode: 'globe' | 'view'): void;
+  enter(lon: number, lat: number, name?: string): void;
+  apply(): void;
+  setRegion(region: Region | undefined): void;
+  refreshCache(): Promise<void>;
+  /** Moves the cut between before and after. */
+  setSplit(share: number): void;
+}
+
+export class Panel {
+  constructor(
+    private readonly element: HTMLElement,
+    readonly sections: readonly Section[],
+  ) {
+    for (const type of ['change', 'input', 'click'])
+      element.addEventListener(type, (event) => {
+        for (const section of sections) section.on(event);
+      });
+  }
+
+  render(report: Report) {
+    const html = this.sections.map((section) => section.html(report));
+    this.element.innerHTML = `\n    ${html.join('\n    ')}\n  `;
+  }
+}
+
+export const fmt = (ms: number | undefined) =>
+  ms === undefined ? '…' : `${(ms / 1000).toFixed(2)} s`;
+export const mb = (bytes: number) => `${(bytes / 1e6).toFixed(0)} MB`;
+export const esc = (text: unknown) =>
+  String(text).replace(
+    /[&<>"]/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!,
+  );
+
+type Control = HTMLInputElement | HTMLSelectElement;
+/** The control an event came from, and the `data-do` that names what it does. */
+const controlOf = (event: Event) => {
+  const target = event.target as Control;
+  return { target, action: target.dataset.do };
+};
+
+const near = (a: { lon: number; lat: number }, b: { lon: number; lat: number }) =>
+  Math.abs(a.lon - b.lon) < 0.02 && Math.abs(a.lat - b.lat) < 0.02;
+
+/** The heading: globe or 3D view, the test places and the look. */
+export const placeSection = (app: PanelApp): Section => ({
+  id: 'place',
+  html() {
+    const { view } = app;
+    const { mode, place } = app.state;
+    const where = place
+      ? `${place.name ? `${esc(place.name)} · ` : ''}${place.lat.toFixed(4)}, ${place.lon.toFixed(4)}`
+      : 'no place chosen';
+    return `<h1>Globe prototype</h1>
+    <p class="row">
+      <button data-do="globe" ${mode === 'globe' ? 'disabled' : ''}>Globe</button>
+      <button data-do="enter" ${mode === 'view' ? 'disabled' : ''}>Enter 3D here</button>
+      <select data-do="place"><option value="">Test places…</option>${places
+        .map((p, i) => `<option value="${i}">${esc(p.name)}</option>`)
+        .join('')}</select>
+    </p>
+    <p class="muted">${where}</p>
+    <p class="row">
+      <label>Look <select data-do="look">
+        <option value="model" ${view.style === 'model' ? 'selected' : ''}>Model city</option>
+        <option value="plain" ${view.style === 'plain' ? 'selected' : ''}>Plain</option>
+      </select></label>
+    </p>`;
+  },
+  on(event) {
+    const { globe, view, state } = app;
+    const { target, action } = controlOf(event);
+    if (event.type === 'click') {
+      if (action === 'globe') app.show('globe');
+      else if (action === 'enter') {
+        const centre = globe.centre();
+        const { place } = state;
+        app.enter(centre.lon, centre.lat, place && near(place, centre) ? place.name : undefined);
+      }
+    }
+    if (event.type !== 'change') return;
+    if (action === 'look') view.setLook(target.value === 'plain' ? 'plain' : 'model');
+    if (action === 'place' && target.value) {
+      const chosen = places[Number(target.value)]!;
+      globe.flyTo(chosen.lon, chosen.lat, 13);
+      state.place = chosen;
+      if (state.mode === 'view') app.enter(chosen.lon, chosen.lat, chosen.name);
+      else app.render();
+    }
+  },
+});
+
+/** How long the tiles took and what they hold. */
+export const tilesSection = (app: PanelApp): Section => ({
+  id: 'tiles',
+  html(report) {
+    if (app.state.mode !== 'view') return '';
+    const { cacheText } = app.state;
+    const stats = report.tiles.flatMap((tile) => (tile.stats ? [tile.stats] : []));
+    const sum = (key: 'buildings' | 'osm' | 'other' | 'triangles' | 'bytes' | 'trees') =>
+      stats.reduce((total, s) => total + (s[key] ?? 0), 0);
+    const hits = stats.filter((s) => s.cache === 'hit').length;
+    return `<h2>Tiles</h2>
+    <table>
+      <tr><td>First view, tile under the camera</td><td>${fmt(report.firstViewCentreMs)}</td></tr>
+      <tr><td>First view, the near tiles</td><td>${fmt(report.firstViewNearMs)}</td></tr>
+      <tr><td>Complete, the near tiles</td><td>${fmt(report.completeNearMs)}</td></tr>
+      <tr><td>Complete, all tiles</td><td>${fmt(report.completeAllMs)}</td></tr>
+      <tr><td>Tiles</td><td>${report.tiles.length} (${hits} from the cache)</td></tr>
+      <tr><td>Buildings</td><td>${sum('buildings').toLocaleString()} (${sum('osm').toLocaleString()} with an OSM id)</td></tr>
+      <tr><td>Trees</td><td>${sum('trees').toLocaleString()}</td></tr>
+      <tr><td>Triangles, buffers</td><td>${(sum('triangles') / 1e6).toFixed(2)} M, ${mb(sum('bytes'))}</td></tr>
+      <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
+    </table>`;
+  },
+  on(event) {
+    if (event.type === 'click' && controlOf(event).action === 'clear')
+      void app.tiles.cache('clear').then(app.refreshCache);
+  },
+});
+
+/** The near detail: what each layer cost in the tiles that have it, and a switch for each. */
+export const detailSection = (app: PanelApp): Section => ({
+  id: 'detail',
+  html(report) {
+    if (app.state.mode !== 'view') return '';
+    const { settings, tiles } = app;
+    const choice = `<p class="row"><label>Near detail on <select data-do="detail">${[
+      0, 1, 2, 4, 6, 9,
+    ]
+      .map(
+        (count) =>
+          `<option value="${count}" ${settings.detail === count ? 'selected' : ''}>${count ? `the ${count} nearest tile${count > 1 ? 's' : ''}` : 'no tile'}</option>`,
+      )
+      .join('')}</select></label></p>`;
+    if (!settings.detail) return `<h2>Near detail</h2>${choice}`;
+    const done = report.tiles.flatMap((tile) =>
+      tile.detailState === 'done' && tile.detailStats ? [tile] : [],
+    );
+    const failed = report.tiles.filter((tile) => tile.detailState === 'failed');
+    const ms: Record<string, number> = {},
+      bytes: Record<string, number> = {},
+      triangles: Record<string, number> = {};
+    for (const tile of done) {
+      for (const [stage, took] of Object.entries(tile.detailStats!.stages)) {
+        const layer = stage.split(':')[0]!;
+        ms[layer] = (ms[layer] ?? 0) + took;
+      }
+      for (const [layer, size] of Object.entries(tile.detailStats!.sizes)) {
+        bytes[layer] = (bytes[layer] ?? 0) + size.bytes;
+        triangles[layer] = (triangles[layer] ?? 0) + size.triangles;
+      }
+    }
+    const n = Math.max(1, done.length);
+    const total = done.reduce((sum, tile) => sum + tile.detailStats!.totalMs, 0);
+    const slowest = Math.max(0, ...done.map((tile) => tile.detailDoneMs ?? 0));
+    return `<h2>Near detail</h2>${choice}
+    <p class="muted">${done.length} of ${report.detailWanted} tiles${failed.length ? `, ${failed.length} failed` : ''}. Times are a tile's average in a worker.</p>
+    <table>
+      <tr><td>Shared work (import, network, heights)</td><td>${fmt((ms.core ?? 0) / n)}</td><td></td></tr>
+      ${detailLayers
+        .filter((layer) => settings.layers.includes(layer))
+        .map(
+          (layer) =>
+            `<tr><td><label><input type="checkbox" data-layer="${layer}" ${tiles.shown.has(layer) ? 'checked' : ''}/> ${layer}</label></td><td>${fmt((ms[layer] ?? 0) / n)}</td><td>${((triangles[layer] ?? 0) / n / 1000).toFixed(0)} k tri, ${mb((bytes[layer] ?? 0) / n)}</td></tr>`,
+        )
+        .join('')}
+      <tr><td>All of it, a tile</td><td>${fmt(total / n)}</td><td></td></tr>
+      <tr><td>Slowest tile, asked to drawn</td><td>${fmt(slowest || undefined)}</td><td></td></tr>
+    </table>
+    ${failed.map((tile) => `<p class="muted">${esc(tile.tile)}: ${esc(tile.detailError ?? '')}</p>`).join('')}`;
+  },
+  on(event) {
+    if (event.type !== 'change') return;
+    const { target, action } = controlOf(event);
+    if (target.dataset.layer) {
+      app.tiles.show(target.dataset.layer as DetailLayer, (target as HTMLInputElement).checked);
+      app.view.redraw();
+    } else if (action === 'detail') {
+      app.tiles.setDetail(Number(target.value));
+      app.render();
+    }
+  },
+});
+
+/** The rules: a sheet for the world and one for the region. */
+export const rulesSection = (app: PanelApp): Section => {
+  const { state } = app;
+  function current(): Sheet {
+    const { editing, sheets } = state;
+    return editing === 'region' && sheets.region
+      ? { ...sheets.world, ...sheets.region.sheet }
+      : sheets.world;
+  }
+
+  function edit<K extends keyof Sheet>(key: K, value: Sheet[K]) {
+    const { editing, sheets } = state;
+    if (editing === 'region' && sheets.region)
+      state.sheets = {
+        ...sheets,
+        region: { ...sheets.region, sheet: { ...sheets.region.sheet, [key]: value } },
+      };
+    else state.sheets = { ...sheets, world: { ...sheets.world, [key]: value } };
+  }
+
+  return {
+    id: 'rules',
+    html() {
+      const { editing, mode, sheets } = state;
+      const sheet = current();
+      const shares = sheet['roof.shape'];
+      return `<h2>Rules</h2>
+    <p class="row">
+      <label><input type="radio" name="scope" value="world" ${editing === 'world' ? 'checked' : ''}/> World</label>
+      <label><input type="radio" name="scope" value="region" ${editing === 'region' ? 'checked' : ''} ${sheets.region ? '' : 'disabled'}/> ${esc(sheets.region?.name ?? 'Region (none)')}</label>
+    </p>
+    <p class="muted">A rule fills what the map leaves open. A mapped height or roof shape is never changed.</p>
+    <table class="rules">
+      ${roofChoices
+        .filter((choice) => ['flat', 'gabled', 'hipped'].includes(choice))
+        .map(
+          (choice) =>
+            `<tr><td>Roof: ${choice}</td><td><input type="range" min="0" max="1" step="0.05" data-share="${choice}" value="${shares[choice] ?? 0}"/></td><td>${Math.round(
+              ((shares[choice] ?? 0) /
+                Math.max(
+                  1e-9,
+                  Object.values(shares).reduce((a, b) => a + (b ?? 0), 0),
+                )) *
+                100,
+            )} %</td></tr>`,
+        )
+        .join('')}
+      <tr><td>Default height</td><td><input type="number" min="3" max="60" step="0.5" data-rule="height.default" value="${sheet['height.default']}"/></td><td>m</td></tr>
+      <tr><td>Storey height</td><td><input type="number" min="2" max="6" step="0.1" data-rule="storey.height" value="${sheet['storey.height']}"/></td><td>m</td></tr>
+    </table>
+    <p class="row">
+      <button data-do="apply" ${mode === 'view' ? '' : 'disabled'}>Apply</button>
+      <button data-do="reset">Reset rules</button>
+    </p>`;
+    },
+    on(event) {
+      const { target, action } = controlOf(event);
+      if (event.type === 'click') {
+        if (action === 'apply') app.apply();
+        else if (action === 'reset') {
+          const { region } = state.sheets;
+          state.sheets = {
+            world: structuredClone(worldSheet),
+            ...(region && { region: { ...region, sheet: {} } }),
+          };
+          if (state.mode === 'view') app.apply();
+          else app.render();
+        }
+      }
+      if (event.type !== 'change') return;
+      if ((target as HTMLInputElement).name === 'scope') {
+        state.editing = target.value as PanelState['editing'];
+        app.render();
+      } else if (target.dataset.share) {
+        edit('roof.shape', {
+          ...current()['roof.shape'],
+          [target.dataset.share]: Number(target.value),
+        });
+        app.render();
+      } else if (target.dataset.rule) {
+        edit(target.dataset.rule as 'height.default' | 'storey.height', Number(target.value));
+        app.render();
+      }
+    },
+  };
+};
+
+/** What the last change of the rules did, with the cut between before and after. */
+export const changeSection = (app: PanelApp): Section => ({
+  id: 'change',
+  html({ lastChange: change }) {
+    if (!change) return '';
+    const { view } = app;
+    return `<p class="result">${change.buildings.toLocaleString()} buildings changed in ${change.tiles} tiles; ${change.kept} tiles were left alone. Redrawn in ${fmt(change.ms)}.</p>
+    <p class="row"><label>Before <input type="range" min="0" max="1" step="0.01" data-do="split" value="${view.split}"/> After</label></p>`;
+  },
+  on(event) {
+    const { target, action } = controlOf(event);
+    if (event.type === 'input' && action === 'split') app.setSplit(Number(target.value));
+  },
+});
+
+/** The region that has rules of its own. */
+export const regionSection = (app: PanelApp): Section => ({
+  id: 'region',
+  html() {
+    const { globe } = app;
+    const { mode, sheets } = app.state;
+    return `<h2>Region</h2>
+    <p class="row">
+      <select data-do="region"><option value="">${sheets.region ? esc(sheets.region.name) : 'Choose a region…'}</option>${regions
+        .map((r, i) => `<option value="${i}">${esc(r.name)}</option>`)
+        .join('')}<option value="here">2 km square round this place</option></select>
+      <button data-do="draw" ${mode === 'globe' ? '' : 'disabled'}>${globe.drawing ? 'Finish drawing' : 'Draw on the globe'}</button>
+      <button data-do="noregion" ${sheets.region ? '' : 'disabled'}>Remove</button>
+    </p>`;
+  },
+  on(event) {
+    const { globe, state } = app;
+    const { target, action } = controlOf(event);
+    if (event.type === 'click') {
+      if (action === 'draw') {
+        globe.draw(!globe.drawing);
+        app.render();
+      } else if (action === 'noregion') app.setRegion(undefined);
+    }
+    if (event.type !== 'change') return;
+    if (action === 'region' && target.value) {
+      if (target.value === 'here') {
+        const centre = state.place ?? globe.centre();
+        const dLat = 1 / 111.32,
+          dLon = dLat / Math.cos((centre.lat * Math.PI) / 180);
+        app.setRegion({
+          name: 'Square round this place',
+          polygon: [
+            [centre.lon - dLon, centre.lat - dLat],
+            [centre.lon + dLon, centre.lat - dLat],
+            [centre.lon + dLon, centre.lat + dLat],
+            [centre.lon - dLon, centre.lat + dLat],
+          ],
+          sheet: {},
+        });
+      } else {
+        const chosen = regions[Number(target.value)]!;
+        app.setRegion({ name: chosen.name, polygon: chosen.polygon, sheet: {} });
+      }
+      app.render();
+    }
+  },
+});
+
+/** The building clicked last: its facts, and where its height and roof came from (main.ts). */
+export const buildingSection = (app: PanelApp): Section => ({
+  id: 'building',
+  html() {
+    const { explained } = app.state;
+    return `<h2>Building</h2>
+    <div class="explain">${explained || '<p class="muted">Click a building in the 3D view.</p>'}</div>`;
+  },
+  on() {},
+});
