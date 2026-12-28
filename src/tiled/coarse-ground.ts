@@ -1,7 +1,7 @@
 import { residentialSurface } from '../render3d/context';
 import { landCoverKeys } from '../render/land-cover';
 import { COVER_SURFACE } from '../render3d/land-cover';
-import { CELLS } from './coarse';
+import { CELLS, GROUND_TEX, srgb } from './coarse';
 
 /**
  * Large regions: a coarse tile's picture of its ground (coarse.ts `CoarseTile.ground`), what the
@@ -16,7 +16,6 @@ import { CELLS } from './coarse';
  * mirrors the sky far off, as the water layer's surface does).
  */
 
-export const GROUND_TEX = 256;
 const SUB = 4;
 /** The ground's colours against the detailed levels' raster ground as the model city draws it
  * (its lawns, land cover colours and patterns, grain, ground cover and shade) at 0.12 px a metre,
@@ -36,8 +35,6 @@ const GRASSY_GAIN = [0.605, 0.637, 0.366] as const;
 const COVER_GAIN = [0.619, 0.655, 0.471] as const;
 const RESIDENTIAL_GAIN = [0.221, 0.384, 0.112] as const;
 const GROUND_GAIN = [0.479, 0.519, 0.417] as const;
-export const ROAD_GAIN = [0.725, 0.761, 0.503] as const;
-export const ROOF_SEEN = { flat: [0.354, 0.365, 0.295], pitched: [0.329, 0.266, 0.189] } as const;
 /** A land cover kind's gain, by its place in `landCoverKeys`: woods and scrub, fields, the grassy
  * kinds (lawns, meadows, orchards, allotments, cemeteries, golf), the rest. */
 const coverGain = (k: number) => {
@@ -78,24 +75,6 @@ export interface GroundClasses {
   table: readonly number[];
   stride: number;
 }
-
-/** Linear light as an sRGB byte, to a multiple of 4 (a third less to gzip, below what shows). */
-const srgb = (v: number) =>
-  Math.min(
-    252,
-    (Math.round(
-      255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(0, v), 1 / 2.4) - 0.055),
-    ) +
-      2) &
-      ~3,
-  );
-const LINEAR = Float32Array.from({ length: 256 }, (_, i) => {
-  const c = i / 255;
-  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
-});
-/** An sRGB hex colour as linear numbers. */
-export const linearOf = (hex: number) =>
-  [LINEAR[(hex >> 16) & 255]!, LINEAR[(hex >> 8) & 255]!, LINEAR[hex & 255]!] as const;
 
 /** The picture of the square of side `size` from `corner`, `cells` its tile's cells (CELLS² RGBA,
  * sRGB) for what nothing covers: GROUND_TEX² RGBA, sRGB and the water's share. */
@@ -290,43 +269,6 @@ export function paintGround(
       for (let ch = 0; ch < 3; ch++) out[4 * t + ch] = srgb(mean[3 * t + ch]!);
       continue;
     }
-    const r = Math.floor(t / n),
-      c = t % n;
-    const cell = 4 * (Math.floor((r * CELLS) / n) * CELLS + Math.floor((c * CELLS) / n));
-    out.set([cells[cell]!, cells[cell + 1]!, cells[cell + 2]!], 4 * t);
-  }
-  return out;
-}
-
-/** A coarser tile's picture from its children's (`f` by `f` of them, at zoom + 1 or + 2: `children`
- * those that exist, at their place `i`, `j`), each taken down `f` times (the mean in linear light);
- * where a child is missing, the cell's colour of the coarser tile (`cells`). */
-export function shrinkGround(
-  children: readonly { i: number; j: number; ground: Uint8Array }[],
-  cells: Uint8Array,
-  f = 4,
-): Uint8Array {
-  const n = GROUND_TEX,
-    part = n / f;
-  const out = new Uint8Array(n * n * 4);
-  const done = new Uint8Array(n * n);
-  for (const { i, j, ground } of children)
-    for (let r = 0; r < part; r++)
-      for (let c = 0; c < part; c++) {
-        const t = (j * part + r) * n + i * part + c;
-        for (let ch = 0; ch < 4; ch++) {
-          let s = 0;
-          for (let dr = 0; dr < f; dr++)
-            for (let dc = 0; dc < f; dc++) {
-              const v = ground[4 * ((f * r + dr) * n + f * c + dc) + ch]!;
-              s += ch < 3 ? LINEAR[v]! : v;
-            }
-          out[4 * t + ch] = ch < 3 ? srgb(s / (f * f)) : Math.round(s / (f * f));
-        }
-        done[t] = 1;
-      }
-  for (let t = 0; t < n * n; t++) {
-    if (done[t]) continue;
     const r = Math.floor(t / n),
       c = t % n;
     const cell = 4 * (Math.floor((r * CELLS) / n) * CELLS + Math.floor((c * CELLS) / n));

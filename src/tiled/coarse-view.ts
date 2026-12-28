@@ -20,8 +20,15 @@ import {
 import type { WebGLProgramParametersWithUniforms } from 'three';
 import { lampColors } from '../render/lighting';
 import { style } from '../render/style';
-import { CELLS, COARSE_LEVELS, coarseTile, ROAD_WIDTH_M, type CoarseTile } from './coarse';
-import { GROUND_TEX, ROOF_SEEN } from './coarse-ground';
+import {
+  CELLS,
+  COARSE_LEVELS,
+  coarseTile,
+  GROUND_TEX,
+  ROAD_WIDTH_M,
+  ROOF_SEEN,
+  type CoarseTile,
+} from './coarse';
 import { gunzip } from './format';
 import { sizeAt, tileAt, tileSquare, type GlobalGrid } from './grid';
 import { decodeLayerTile } from './layers/format';
