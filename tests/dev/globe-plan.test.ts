@@ -598,6 +598,22 @@ describe('what is said of the near detail', () => {
     expect(plan.slots.has(`N ${second!.tile}`)).toBe(false);
   });
 
+  it('does not build one for which the first left no room', async () => {
+    for (const [bytes, built] of [
+      [331e6, 1],
+      [160e6, 1],
+      [140e6, 2],
+    ] as const) {
+      const { plan, log, settle } = world({ select: 'levels', detail: 2 }, { N: bytes });
+      plan.see(viewOf(FREIBURG, 900));
+      await settle();
+      expect(log.started.filter((name) => name.startsWith('N '))).toHaveLength(built);
+      expect(plan.nearDetail().map(({ state }) => state)).toEqual(
+        built === 2 ? ['done', 'done'] : ['done', 'no room'],
+      );
+    }
+  });
+
   it('gives the reason of one that failed though there is no room for it now', async () => {
     const { plan, log, settle, step } = world({ select: 'levels', detail: 2 }, { N: 331e6 });
     plan.see(viewOf(FREIBURG, 900));

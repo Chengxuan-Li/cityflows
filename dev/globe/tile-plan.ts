@@ -196,7 +196,13 @@ export class TilePlan<M, W> {
       mayStart: ({ level, tile }) => {
         if (level !== 'N') return true;
         const under = this.slots.get(nameOf({ tile, level: 'L1' }));
-        return under?.state === 'complete' && under.madeWith === under.rules;
+        if (under?.state !== 'complete' || under.madeWith !== under.rules) return false;
+        // What the near details before it came to may have left it no room: a tile takes a minute to
+        // build, and would be dropped at the next selection, which says that there is `no room`.
+        const nearest = this.choice.near.map(nameOf);
+        if (nearest.indexOf(nameOf({ tile, level })) < this.budget.nearLimit(nearest)) return true;
+        this.again = true;
+        return false;
       },
     });
   }
