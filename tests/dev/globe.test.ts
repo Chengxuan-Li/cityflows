@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { assembleBuildings, neighboursNeeded } from '../../dev/globe/assemble';
 import { madeId, tileOsm, tileRing } from '../../dev/globe/osm';
 import { importOsmData } from '../../src/importers/osm';
-import { GENERATOR, cacheKey } from '../../dev/globe/cache';
 import {
   EXTENT,
   factsOf,
@@ -277,13 +276,6 @@ describe('keys', () => {
     const other: Sheets = { world: { ...worldSheet, 'storey.height': 3.2 } };
     expect(sheetKey(other, freiburg)).not.toBe(sheetKey(world, freiburg));
     expect(sheetKey(other, bhaktapur)).not.toBe(sheetKey(world, bhaktapur));
-  });
-
-  it('the cache key names the release, the generator, the detail, the tile and the sheets', () => {
-    const key = cacheKey('2026-12-16.0', freiburg, 'near', 2048, 'abcd1234');
-    expect(key).toBe(`2026-12-16.0|${GENERATOR}|near|2048|14/8549/5695|abcd1234`);
-    expect(cacheKey('2027-01-20.0', freiburg, 'near', 2048, 'abcd1234')).not.toBe(key);
-    expect(cacheKey('2026-12-16.0', freiburg, 'far', 1024, 'abcd1234')).not.toBe(key);
   });
 });
 

@@ -890,6 +890,7 @@ describe('the same input twice', () => {
 });
 
 describe('the job', () => {
+  const basis = { sheets: { world: worldSheet }, release: 'test', useCache: false };
   afterEach(() => vi.unstubAllGlobals());
 
   const stubCanvas = () => {
@@ -943,7 +944,7 @@ describe('the job', () => {
       worker.held = (t) =>
         buildings && t.x === home.x && t.y === home.y ? { buildings, parts: [] } : undefined;
       worker.posted = [];
-      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', sheets: { world: worldSheet } });
+      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', ...basis });
       return worker.posted[0] as CoarseResult;
     };
     const without = await run(),
@@ -975,7 +976,7 @@ describe('the job', () => {
       worker.base = { ...emptyBase, landCover: [town] };
       worker.footprints = [];
       worker.posted = [];
-      await coarse({ type: 'coarse', id: 1, tile: far, level, sheets: { world: worldSheet } });
+      await coarse({ type: 'coarse', id: 1, tile: far, level, ...basis });
       const { built } = worker.posted[0] as CoarseResult;
       expect(built!.urban.slice(0, 4)).toEqual([1, 1, 0, 0]);
       expect(built!.missing[0]).toBe(worldSheet['urban.built-missing']);

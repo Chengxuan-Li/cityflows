@@ -20,7 +20,6 @@ import {
   cacheClear,
   cacheGet,
   cacheHas,
-  cacheKey,
   cachePut,
   cacheStats,
   contentKey,
@@ -37,81 +36,11 @@ import { NO_REF } from '../../dev/globe/ids';
 import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
 import { Packer, type BufferRef, type PackedLayer } from '../../dev/globe/pack';
-import { shapeKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
+import { worldSheet } from '../../dev/globe/sheets';
+import { viewKey } from '../../dev/globe/stored';
 import { unpack } from '../../dev/globe/unpack';
 import { createRandom } from '../../src/geo/random';
-
-/** IndexedDB as far as the cache uses it, in memory. Work is done at once and answered later. */
-class MemoryDb {
-  /** As on a full disk: every transaction that writes is aborted. */
-  refuses = false;
-  /** The transactions that write: all there were, and those not over yet. */
-  writes = 0;
-  writing = 0;
-  stores = new Map<string, { rows: Map<string, unknown>; keyPath?: string }>();
-
-  open() {
-    const fresh = this.stores.size === 0;
-    const db = {
-      createObjectStore: (name: string, options?: { keyPath: string }) => {
-        this.stores.set(name, { rows: new Map(), ...options });
-        return { createIndex: () => undefined };
-      },
-      transaction: (_: string | string[], mode?: string) => this.transaction(mode === 'readwrite'),
-    };
-    const request = { result: db } as unknown as IDBOpenDBRequest;
-    queueMicrotask(() => {
-      if (fresh) request.onupgradeneeded?.({} as IDBVersionChangeEvent);
-      request.onsuccess?.({} as Event);
-    });
-    return request;
-  }
-
-  private transaction(writes: boolean) {
-    const aborts = this.refuses && writes;
-    const error = aborts ? new DOMException('the disk is full', 'QuotaExceededError') : null;
-    const tx = { objectStore: (name: string) => store(name), error } as unknown as IDBTransaction;
-    if (writes) {
-      this.writes++;
-      this.writing++;
-    }
-    setTimeout(() => {
-      if (writes) this.writing--;
-      tx[aborts ? 'onabort' : 'oncomplete']?.({} as Event);
-    }, 0);
-    const answer = (result: unknown) => {
-      const request = { result, error } as IDBRequest;
-      queueMicrotask(() => request[aborts ? 'onerror' : 'onsuccess']?.({} as Event));
-      return request;
-    };
-    const store = (name: string) => {
-      const { rows, keyPath } = this.stores.get(name)!;
-      return {
-        get: (key: string) => answer(structuredClone(rows.get(key))),
-        count: (key: string) => answer(rows.has(key) ? 1 : 0),
-        getAll: () => answer([...rows.values()]),
-        index: (path: string) => ({
-          getAll: () =>
-            answer(
-              [...rows.values()].sort(
-                (a, b) =>
-                  ((a as Record<string, number>)[path] ?? 0) -
-                  ((b as Record<string, number>)[path] ?? 0),
-              ),
-            ),
-        }),
-        put: (value: unknown, key?: string) => {
-          if (!aborts)
-            rows.set(key ?? (value as Record<string, string>)[keyPath!]!, structuredClone(value));
-          return answer(undefined);
-        },
-        delete: (key: string) => answer(aborts || rows.delete(key)),
-        clear: () => answer(aborts || rows.clear()),
-      };
-    };
-    return tx;
-  }
-}
+import { MemoryDb } from './globe-memory-db';
 
 const memory = new MemoryDb();
 vi.stubGlobal('indexedDB', memory);
@@ -524,16 +453,16 @@ describe('the store', () => {
       sheets,
       useCache: true,
     };
-    const key = cacheKey(job.release, tile, 'near', 2048, shapeKey(sheetsAt(sheets, 'L1'), tile));
+    const key = (await viewKey('L1', tile, job, 2048))!;
     const stored = {
       buildings: { attributes: {} },
-      ground: { positions: new Float32Array(3) },
+      ground: { positions: new Float32Array(3), normals: new Int16Array(4) },
       picks: [],
       trees: new Float32Array(4),
-      texture: 'a picture',
+      texture: new Blob(['a picture']),
       stats: { buildings: 0 },
     };
-    await cachePut(key, stored, 100);
+    await tilePut(key, tile, stored);
     later();
     const usedAt = () => (memory.stores.get('index')!.rows.get(key) as { stored: number }).stored;
     const posted: object[] = [];

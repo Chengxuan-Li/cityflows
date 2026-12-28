@@ -2,9 +2,8 @@
 // only. The key names everything the geometry depends on, so a changed rule or a new release is a
 // new key and a revisit of an unchanged tile reads its buffers back.
 //
-// Two interfaces share one store, its limit and its count:
-// - `contentKey`, `tilePut`, `tileGet`: a hash of what the tile depends on, and compact bytes;
-// - `cacheKey`, `cachePut`, `cacheGet`: a key with a version bumped by hand, and buffers as they are.
+// `contentKey` hashes what the tile depends on, `tilePut` and `tileGet` keep it as compact bytes, and
+// `cachePut` and `cacheGet` take any value under any key. The jobs go through stored.ts.
 import { tileFrame, tileKey, type TileId } from './overture';
 import type { BufferRef, PackedLayer } from './pack';
 import { repeats } from './repeats';
@@ -14,14 +13,6 @@ import type { Level } from './select';
 export const GENERATOR = 'g10';
 /** The tiles unused for longest go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
-
-export const cacheKey = (
-  release: string,
-  tile: TileId,
-  detail: string,
-  texturePx: number,
-  sheets: string,
-) => `${release}|${GENERATOR}|${detail}|${texturePx}|${tileKey(tile)}|${sheets}`;
 
 const NAME = 'cityflows-globe-tiles';
 interface Row {

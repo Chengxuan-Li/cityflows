@@ -4,7 +4,7 @@
 import { Group, type Object3D } from 'three';
 import type { Element } from '../../src/render3d/style-looks';
 import { textureBytes } from './budget';
-import { cacheHas, cacheKey } from './cache';
+import { cacheHas } from './cache';
 import { cancelMessage } from './cancel';
 import { coarseLevels, type CoarseLevel } from './coarse';
 import type { DetailLayer } from './detail';
@@ -22,6 +22,7 @@ import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
 import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
+import { viewKey } from './stored';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -369,16 +370,16 @@ export class Tiles {
 
   /** What a tile is made of; nothing if the browser has it stored. */
   private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
-    if (zoomOf(level) < 14) return coarseSourcesOf(tile, level as CoarseLevel);
-    const sources = sourcesOf(tile);
-    const { release, useCache } = this.settings;
-    if (level === 'N' || !useCache) return sources;
-    const rules = this.rulesOf(tile, level);
-    const detail = level === 'L1' ? 'near' : 'far';
-    const key = cacheKey(release, tile, detail, texturePx(level), rules);
-    return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
-      has ? [] : sources,
-    );
+    const sources =
+      zoomOf(level) < 14 ? coarseSourcesOf(tile, level as CoarseLevel) : sourcesOf(tile);
+    if (level === 'N' || !this.settings.useCache) return sources;
+    return this.isStored(tile, level).then((has) => (has ? [] : sources));
+  }
+
+  private async isStored(tile: TileId, level: Exclude<Level, 'N'>) {
+    const { release } = this.settings;
+    const key = await viewKey(level, tile, { release, sheets: this.sheets }, texturePx(level));
+    return key !== undefined && inTime((signal) => cacheHas(key, signal), STORE_MS, false);
   }
 
   /** The zoom-14 tiles in one whose buildings are at hand. */
@@ -416,7 +417,17 @@ export class Tiles {
     if (zoomOf(level) < 14) {
       const children = level === 'L2' ? this.childrenHere(tile) : [];
       this.children.set(slot, children.length);
-      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
+      const { release, useCache } = settings;
+      return {
+        type: 'coarse',
+        id,
+        tile,
+        level: level as CoarseLevel,
+        sheets,
+        release,
+        useCache,
+        children,
+      };
     }
     return {
       type: 'build',
