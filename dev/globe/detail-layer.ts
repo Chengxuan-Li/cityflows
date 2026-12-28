@@ -1,7 +1,16 @@
 // Prototype (not for main): the near detail of a tile as it is drawn. A worker's packed layers
 // (job-detail.ts) attached to the tile, shown and hidden by layer, and dropped; and the built
 // density of all of them merged into one texture for the style pass.
-import { DataTexture, Group, LinearFilter, RedFormat, type Object3D } from 'three';
+import {
+  DataTexture,
+  Group,
+  LinearFilter,
+  Mesh,
+  RedFormat,
+  Vector4,
+  type Object3D,
+  type ShaderMaterial,
+} from 'three';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
 import type { PackedLayer } from './pack';
@@ -23,6 +32,17 @@ export interface Detail {
   joined: Set<DetailLayer>;
   /** False while the tile is to be drawn without it. */
   on: boolean;
+}
+
+/** A mesh's `onBeforeRender` is code, and does not come out of the worker. The power lines' wires
+ * (power-wires.ts) take the size of the picture that is being drawn from theirs, and without it each
+ * wire is as wide as the screen. */
+export function restoreWires(object: Object3D) {
+  const material = (object as Mesh).material as ShaderMaterial | undefined;
+  if (object.name !== 'power wires' || !material?.uniforms?.viewport) return;
+  const viewport = new Vector4(0, 0, 1, 1);
+  material.uniforms.viewport.value = viewport;
+  object.onBeforeRender = (renderer) => void renderer.getCurrentViewport(viewport);
 }
 
 export class DetailLayers {
@@ -50,7 +70,10 @@ export class DetailLayers {
     const unpacked = unpack(packed);
     const group = new Group();
     group.position.set(offset.x, 0, offset.y);
-    for (const part of unpacked.layers.values()) group.add(part);
+    for (const part of unpacked.layers.values()) {
+      part.traverse(restoreWires);
+      group.add(part);
+    }
     for (const [object, element] of unpacked.elements) this.parts.set(object, element);
     layer.group.add(group);
     layer.detail = {

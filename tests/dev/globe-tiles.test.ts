@@ -1,12 +1,17 @@
 // Prototype (not for main): the tiles on the page (dev/globe/tiles.ts), with a worker that answers
 // at once: what a click finds, and where everything is after the scene's anchor moved.
+import { Mesh, Object3D, Vector4, type ShaderMaterial, type WebGLRenderer } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { detailLayers } from '../../dev/globe/detail';
+import { restoreWires } from '../../dev/globe/detail-layer';
 import { groundMesh } from '../../dev/globe/ground';
 import { WORLD, lonLatToUnit, tileFrame, tileOfUnit, unitToLonLat } from '../../dev/globe/overture';
+import { Packer } from '../../dev/globe/pack';
 import { ANCHOR_RANGE_M, SceneFrame, geoOf, shiftPoint } from '../../dev/globe/scene-frame';
 import { worldSheet } from '../../dev/globe/sheets';
 import { Tiles } from '../../dev/globe/tiles';
+import { unpack } from '../../dev/globe/unpack';
+import { buildWires } from '../../src/render3d/power-wires';
 
 const REF = 'way/42';
 /** Metres of the ground of the tiles made here, and their one building's half width. */
@@ -145,5 +150,37 @@ describe('the anchor', () => {
     const [now, uy] = scene.toUnit(0, 0);
     expect(now).toBeLessThan(WORLD / 100);
     expect(unitToLonLat(now, uy).lon).toBeCloseTo(-179.83, 1);
+  });
+});
+
+describe('the wires of a power line', () => {
+  it('know the size of the picture again after the worker', () => {
+    const { mesh } = buildWires([
+      {
+        a: [0, 0, 30],
+        b: [200, 0, 30],
+        catenary: 1500,
+        widthM: 0.03,
+        kind: 'phase',
+        offset: [0, 0],
+        high: true,
+      },
+    ]);
+    const packer = new Packer();
+    packer.add('decor', mesh);
+    const { layer, transfer } = packer.done();
+    const group = unpack(structuredClone(layer, { transfer: transfer as ArrayBuffer[] })).layers;
+    const wires = group.get('decor')!.children[0] as Mesh;
+    wires.traverse(restoreWires);
+    const renderer = {
+      getCurrentViewport: (target: Vector4) => target.set(0, 0, 1260, 900),
+    } as unknown as WebGLRenderer;
+    wires.onBeforeRender(renderer, ...([] as unknown as [never, never, never, never, never]));
+    const { viewport } = (wires.material as ShaderMaterial).uniforms;
+    expect((viewport!.value as Vector4).toArray()).toEqual([0, 0, 1260, 900]);
+    // Nothing else is touched.
+    const other = new Object3D();
+    restoreWires(other);
+    expect(other.onBeforeRender).toBe(Object3D.prototype.onBeforeRender);
   });
 });
