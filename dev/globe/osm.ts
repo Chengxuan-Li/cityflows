@@ -265,6 +265,8 @@ function anchorsOn(
       : [];
   });
   found.sort((m, n) => m.s - n.s || m.at - n.at);
+  // Kept from the first on, which is right as long as no wrong one is found: a connector of the segment
+  // lies on the piece or well clear of it (`ANCHOR_U`).
   const way = Math.sign((found.at(-1)?.at ?? 0) - (found[0]?.at ?? 0));
   const kept: Anchor[] = [];
   for (const anchor of found) {
