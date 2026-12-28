@@ -1,7 +1,12 @@
 // Prototype (not for main): patch files, what they change in a tile's buildings, and what is
 // reported of the patches that change nothing.
 import { describe, expect, it, vi } from 'vitest';
-import { assembleBuildings, neighboursNeeded, type TileBuildings } from '../../dev/globe/assemble';
+import {
+  assembleBuildings,
+  drawnAs,
+  neighboursNeeded,
+  type TileBuildings,
+} from '../../dev/globe/assemble';
 import { terrainGrid } from '../../dev/globe/ground';
 import { buildingMesh } from '../../dev/globe/job-build';
 import {
@@ -12,6 +17,7 @@ import {
   type RawFeature,
   type TileId,
   type Unit,
+  type BuildingFacts,
 } from '../../dev/globe/overture';
 import {
   PATCH_FILE_BYTES,
@@ -24,7 +30,7 @@ import {
 } from '../../dev/globe/patches';
 import { overviewOf, reportOf } from '../../dev/globe/patch-report';
 import { creditOf, patchesSection, type PanelApp, type Report } from '../../dev/globe/panel';
-import { drawnAs, resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
+import { resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
 import { mappedRoofShape } from '../../src/render3d/facade-style';
 import { createTerrain } from '../../src/render3d/terrain';
 
@@ -292,11 +298,25 @@ describe('the resolved values', () => {
   });
 
   it('is described anew for each property a patch changes', () => {
-    const plain = drawnAs(resolve({}, 'osm:way/1', 100, scope));
+    const plain = drawnAs({}, resolve({}, 'osm:way/1', 100, scope));
     const seen = new Set([plain]);
     for (const set of allSeven)
-      seen.add(drawnAs(resolve({}, 'osm:way/1', 100, scope, placed(set))));
+      seen.add(drawnAs({}, resolve({}, 'osm:way/1', 100, scope, placed(set))));
     expect(seen.size).toBe(8);
+  });
+
+  it('is described by the roof it is drawn with, and not by who said so', () => {
+    const drawn = (facts: BuildingFacts, set: PatchValues) =>
+      drawnAs(facts, resolve(facts, 'osm:way/1', 100, scope, placed(set)));
+    // To the last digit: what is drawn is not rounded.
+    expect(drawn({}, { roofHeight: 2.04 })).not.toBe(drawn({}, { roofHeight: 2 }));
+    // A roof that is flat on the map may have a height and tiles there; one made flat has none.
+    const flat: BuildingFacts = { roofShape: 'flat', roofHeightM: 3, roofMaterial: 'roof_tiles' };
+    expect(drawn(flat, { roofShape: 'flat' })).not.toBe(drawn(flat, {}));
+    // What the map says already changes nothing.
+    const said: BuildingFacts = { heightM: 9, roofShape: 'gabled', roofHeightM: 3 };
+    const again = { height: 9, roofShape: 'gabled', roofHeight: 3 } as const;
+    expect(drawn(said, again)).toBe(drawn(said, {}));
   });
 });
 

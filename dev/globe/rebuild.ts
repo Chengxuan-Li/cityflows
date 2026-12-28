@@ -2,11 +2,11 @@
 // of what it was built by (`Uses`): against it the page sees which tiles an edit can reach, without a
 // look at their geometry; the buildings of those are resolved again, by their facts, and those that
 // come out otherwise are what is built anew (replace.ts, job-rebuild.ts). No DOM, no three.js.
-import type { Pick as Picked } from './assemble';
+import { drawnAs, type Pick as Picked } from './assemble';
+import { hashText } from '../../src/geo/seed';
 import { unitToLonLat, type TileFrame, type TileId } from './overture';
 import type { PlacedPatch } from './patches';
 import {
-  drawnAs,
   onlyPaints,
   outlineVersion,
   patchVersion,
@@ -49,6 +49,10 @@ export interface Uses {
   patches: { shape: string; all: string };
   /** The versions of the code that made it, as in its key (stored.ts `generatorsOf`). */
   generators: Record<string, string>;
+  /** Of a tile's own view, what it was read as: the version of its buildings (assemble.ts) and of its
+   * ground. Some of its buildings can be made anew only from the very same. `known`: of what its picks
+   * tell, by which the near detail over it is edited too. */
+  read?: { buildings: string; ground: string; known: string };
 }
 
 /** What is asked of a building's facts. */
@@ -126,6 +130,15 @@ export function usesOf(
     generators,
   };
 }
+
+/** What a tile's own view was read as (`Uses.read`). */
+export const readAs = (
+  { read: buildings, known }: { read: string; known: string },
+  { heights, baseM }: { heights: string; baseM: number },
+): NonNullable<Uses['read']> => ({ buildings, ground: `${baseM} ${hashText(heights)}`, known });
+/** Whether two were read as the same; not where one does not say. */
+export const readAlike = (a: Uses['read'], b: Uses['read']) =>
+  a !== undefined && a.buildings === b?.buildings && a.ground === b.ground;
 
 /** Records as one. A coarse tile's comes from the towns of its ground and from the boxes of its
  * children; `first` says all that is no building's. */
@@ -211,7 +224,7 @@ export function drawnBy(
     const own = byRef.size ? byRef.get(ref.replace(/#\d+$/, '')) : undefined;
     const resolved = resolve(facts, ref, areaM2, scope, own);
     return {
-      drawn: drawnAs(resolved, partFloors ? scope.sheet['storey.height'] : undefined),
+      drawn: drawnAs(facts, resolved, partFloors ? scope.sheet['storey.height'] : undefined),
       why: resolved.why,
       ...(scope.region && { scope: scope.region }),
     };

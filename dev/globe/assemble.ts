@@ -2,6 +2,7 @@
 // cut are joined by id, each building is drawn by one tile only, and a sheet fills what the tiles
 // leave open. No DOM.
 import type { BuildingPart, ContextAreaFeature, RoofShape } from '../../src/schema/city';
+import { hashText } from '../../src/geo/seed';
 import type { Vec2 } from '../../src/geo/vec2';
 import { mappedRoofShape } from '../../src/render3d/facade-style';
 import {
@@ -30,7 +31,7 @@ import {
   type PlacedPatch,
   type UnmatchedPatch,
 } from './patches';
-import { drawnAs, resolve, scopeAt, type Resolved, type Sheets } from './sheets';
+import { resolve, saidOf, scopeAt, type Resolved, type Sheets } from './sheets';
 
 export interface TileBuildings {
   buildings: RawFeature[];
@@ -133,6 +134,50 @@ export function withFlatRoof(facts: BuildingFacts): BuildingFacts {
   return flat;
 }
 
+/** The roof a building is drawn with. */
+const roofBy = (facts: BuildingFacts, resolved: Resolved) => {
+  const { roofHeightM, roofColour, roofShape } = resolved;
+  const stated = { ...facts, roofHeightM, roofColour };
+  return roofOf(roofMadeFlat(resolved) ? withFlatRoof(stated) : stated, roofShape);
+};
+
+/** How a building is drawn, as text (sheets.ts `saidOf`): all that the rules and the patches decide of
+ * it, as the generators are given it. So also what the roof has not that the map gives it: a roof that
+ * a patch makes flat is not a roof that was flat before. `storeyM`: a storey of its parts, where a rule
+ * gives it (`Pick.partFloors`). */
+export function drawnAs(facts: BuildingFacts, resolved: Resolved, storeyM?: number) {
+  const roof = roofBy(facts, resolved);
+  return saidOf(resolved, [
+    // Not rounded: what is drawn is not.
+    ...(roof?.heightM === facts.roofHeightM ? [] : [`roofHeight=${roof?.heightM ?? 'none'}`]),
+    ...(roof?.material === facts.roofMaterial ? [] : ['roofMaterial=none']),
+    ...(storeyM === undefined ? [] : [`parts=${storeyM}`]),
+  ]);
+}
+
+/** Tells apart by a number what a tile's buildings were read as, whatever was made of them. */
+function reading() {
+  const float = new Float64Array(1),
+    halves = new Uint32Array(float.buffer);
+  let hash = 0x811c9dc5;
+  const mix = (word: number) => void (hash = Math.imul(hash ^ word, 0x01000193) >>> 0);
+  return {
+    outline: (polygon: Unit[][]) => {
+      for (const ring of polygon) {
+        mix(ring.length);
+        for (const place of ring)
+          for (const unit of place) {
+            float[0] = unit;
+            mix(halves[0]!);
+            mix(halves[1]!);
+          }
+      }
+    },
+    text: (text: string) => mix(hashText(text)),
+    version: () => hash.toString(16).padStart(8, '0'),
+  };
+}
+
 /** The building nearest to a place, and metres from the place to its outline, 0 inside. */
 function nearestTo(
   [lon, lat]: [number, number],
@@ -177,7 +222,12 @@ function nearestTo(
  * holds for the whole building wherever its pieces lie. It goes to the building with its ref; the
  * tile that draws that building need not be the one that holds the anchor, so a tile is given the
  * patches anchored in its neighbours too (`PatchSet.at`), and ignores those from farther away. A
- * patch with no object is reported by the tile that holds the anchor. */
+ * patch with no object is reported by the tile that holds the anchor.
+ *
+ * `read` is the version of what is drawn as the map has it: outlines, parts and facts, in their order.
+ * It is the same whatever the sheets and patches say, and another where a neighbour did not come. `known`
+ * is that of what the picks tell of it: the same also where the pieces of an outline were joined in
+ * another order, as a near detail joins them, which reads all neighbours. */
 export function assembleBuildings(
   frame: TileFrame,
   own: TileBuildings,
@@ -221,7 +271,9 @@ export function assembleBuildings(
   }
 
   const features: ContextAreaFeature[] = [];
-  const picks: Pick[] = [];
+  const picks: Pick[] = [],
+    read = reading(),
+    known = reading();
   const counts = { buildings: 0, parts: 0, joined: 0, elsewhere: 0, osm: 0, other: 0 };
   const datasets: Record<string, number> = {};
   for (const raw of own.buildings) {
@@ -244,7 +296,8 @@ export function assembleBuildings(
       if (found.length && outgrows(tile, polygons))
         for (const patch of found) tooLarge.set(patch, { ...raw, geometry: polygons.flat() });
     }
-    const facts = factsOf(raw.props);
+    const facts = factsOf(raw.props),
+      factsText = JSON.stringify(facts);
     datasets[source.dataset] = (datasets[source.dataset] ?? 0) + 1;
     counts[source.osm ? 'osm' : 'other']++;
     polygons.forEach((polygon, index) => {
@@ -254,22 +307,19 @@ export function assembleBuildings(
       if (!(areaM2 > 1)) return;
       // Several outlines from one object: each needs a ref of its own.
       const ref = polygons.length > 1 ? `${source.ref}#${index}` : source.ref;
+      read.outline(polygon);
+      read.text(ref + factsText);
       const box = bboxOf(polygon);
       const centre = unitToLonLat((box.minX + box.maxX) / 2, (box.minY + box.maxY) / 2);
       const scope = scopeAt(sheets, centre.lon, centre.lat);
       const resolved = resolve(facts, ref, areaM2, scope, found);
-      const drawn = {
-        ...facts,
-        roofHeightM: resolved.roofHeightM,
-        roofColour: resolved.roofColour,
-      };
       const feature: ContextAreaFeature = {
         kind: 'area',
         class: 'building',
         rings,
         ref,
         sub: facts.sub ?? 'yes',
-        roof: roofOf(roofMadeFlat(resolved) ? withFlatRoof(drawn) : drawn, resolved.roofShape),
+        roof: roofBy(facts, resolved),
         ...(resolved.heightM !== undefined && { heightM: resolved.heightM }),
         ...(resolved.levels !== undefined && { levels: resolved.levels }),
         ...(facts.minHeightM !== undefined && { minHeightM: facts.minHeightM }),
@@ -288,6 +338,8 @@ export function assembleBuildings(
           joined.forEach((piece, n) => {
             const partRings = piece.map((ring) => closedRing(frame, ring));
             if (!(ringArea(partRings[0]!) > 0.5)) return;
+            read.outline(piece);
+            read.text(part.id + JSON.stringify(partFacts));
             const levels =
               partFacts.heightM === undefined && partFacts.levels !== undefined
                 ? (partFacts.levels * scope.sheet['storey.height']) / 3
@@ -333,6 +385,7 @@ export function assembleBuildings(
         wholeM,
         ...parts.map((part) => part.heightM ?? (part.levels ?? 1) * 3 + 4),
       );
+      known.text(`${ref} ${Math.round(areaM2)} ${parts.length} ${partFloors} ${factsText}`);
       picks.push({
         ref,
         gers: raw.id,
@@ -345,7 +398,7 @@ export function assembleBuildings(
         facts,
         why: resolved.why,
         ...(scope.region && { scope: scope.region }),
-        drawn: drawnAs(resolved, partFloors ? scope.sheet['storey.height'] : undefined),
+        drawn: drawnAs(facts, resolved, partFloors ? scope.sheet['storey.height'] : undefined),
         parts: parts.length,
         areaM2,
         ownHeight,
@@ -376,5 +429,13 @@ export function assembleBuildings(
       ...(nearest && { nearest }),
     });
   }
-  return { features, picks, counts, datasets, patches: report };
+  return {
+    features,
+    picks,
+    counts,
+    datasets,
+    patches: report,
+    read: read.version(),
+    known: known.version(),
+  };
 }

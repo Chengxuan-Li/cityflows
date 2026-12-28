@@ -569,25 +569,25 @@ const named = <K extends string>(why: Partial<Record<K, Why>>, keys: readonly K[
     const own = why[key];
     return own ? [`${key}=${own.value}`] : [];
   });
-/** Only a patch, and for what paints a rule, changes the values after the first three, so they are
- * named where one did. `storeyM`: a storey of its parts, where a rule gives it (`Pick.partFloors`). */
-export const drawnAs = ({ why, ...r }: Resolved, storeyM?: number) =>
-  [
-    r.heightM ?? '',
-    r.levels ?? '',
-    r.roofShape,
-    ...named(why, ['roofHeight']),
-    ...(storeyM === undefined ? [] : [`parts=${storeyM}`]),
-    ...named(why, paintValues),
-  ].join('|');
+/** How a building is drawn, as text: two that read the same are drawn the same. Its height, floors
+ * and roof shape are always said; `shape`: what more of its shape is not as the map has it (assemble.ts
+ * `drawnAs`). Of what paints it is named what a patch or a rule gave. */
+export const saidOf = ({ why, ...r }: Resolved, shape: readonly string[] = []) =>
+  [r.heightM ?? '', r.levels ?? '', r.roofShape, ...shape, ...named(why, paintValues)].join('|');
+/** The height, the floors and the roof shape of such a text. */
+export function bodyOf(drawn: string) {
+  const [heightM, levels, roofShape] = drawn.split('|');
+  const number = (text = '') => (text ? Number(text) : undefined);
+  return { heightM: number(heightM), levels: number(levels), roofShape };
+}
 const isPaint = (part: string) => paints.has(part.split('=')[0]!);
-/** What `drawnAs` says of a building's shape alone. */
+/** What `saidOf` says of a building's shape alone. */
 export const shapeAs = (drawn: string) =>
   drawn
     .split('|')
     .filter((part) => !isPaint(part))
     .join('|');
-/** How a building is drawn (`drawnAs`) and why, with other reasons for its paint. */
+/** How a building is drawn (`saidOf`) and why, with other reasons for its paint. */
 export const paintedAs = (
   was: { drawn: string; why: Resolved['why'] },
   why: Partial<Record<PaintValue, Why>>,
