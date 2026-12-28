@@ -21,7 +21,7 @@ import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
-import { paintKey, regionTouches, shapeKey, sheetKey, sheetsAt, type Sheets } from './sheets';
+import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -76,6 +76,33 @@ const TALLEST_M = 400;
 const HIGHEST_M = 9000;
 /** How a click's ray goes on over ground that nothing holds, metres. */
 const NO_GROUND_STEP_M = 20;
+
+interface KnownTile {
+  tile: TileId;
+  built: number;
+}
+/** So many zoom-14 tiles stay known: a square of 45 by 45, some 70 km a side in Germany, which is far
+ * more than are held at once. */
+export const KNOWN_MOST = 2000;
+
+/** Forgets the tiles farthest from a place, till no more than `most` are left. */
+export function keepNearest(
+  known: Map<string, { tile: TileId }>,
+  { ux, uy }: { ux: number; uy: number },
+  most: number,
+) {
+  if (known.size <= most) return;
+  const far = ({ z, x, y }: TileId) => {
+    const span = WORLD / 2 ** z;
+    const east = Math.abs((x + 0.5) * span - wrapUnit(ux));
+    return Math.hypot(Math.min(east, WORLD - east), (y + 0.5) * span - uy);
+  };
+  [...known]
+    .map(([key, { tile }]) => ({ key, off: far(tile) }))
+    .sort((a, b) => b.off - a.off || (a.key < b.key ? -1 : 1))
+    .slice(0, known.size - most)
+    .forEach(({ key }) => known.delete(key));
+}
 
 /** How long tiles are painted anew in a frame, milliseconds: it ends with the step that passes it. */
 const PAINT_MS = 4;
@@ -139,9 +166,10 @@ export class Tiles {
   private readonly nearing = new WeakMap<TileSlot, Arrival>();
   /** How many zoom-14 tiles' buildings a coarse tile was made with. */
   private readonly children = new WeakMap<TileSlot, number>();
-  /** What each zoom-14 tile that has joined in this session says of the ground under it
-   * (`TileStats.builtOnUrban`): a fact of the tile, which stays when the tile goes. */
-  private readonly builtOnUrban = new Map<string, number>();
+  /** The known zoom-14 tiles, by key: those that have joined, held or not, and what each says of the
+   * ground under it (`TileStats.builtOnUrban`). A number stays when its tile goes, so that the ground
+   * does not change colour then: the refined ground hangs on where the session has been. */
+  private readonly known = new Map<string, KnownTile>();
   /** Page clock, by slot name: when its near detail was asked of a worker. */
   private readonly detailAsked = new Map<string, number>();
   /** What a near detail that failed measured before it stopped. */
@@ -368,7 +396,7 @@ export class Tiles {
   }
 
   private measuredIn = (tile: TileId) =>
-    childrenOf(tile).map((child) => this.builtOnUrban.get(tileKey(child)));
+    childrenOf(tile).map((child) => this.known.get(tileKey(child))?.built);
 
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
@@ -456,7 +484,8 @@ export class Tiles {
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
         const built = message.stats?.builtOnUrban;
         if (built === undefined) return;
-        this.builtOnUrban.set(tileKey(slot.tile), built);
+        this.known.set(tileKey(slot.tile), { tile: slot.tile, built });
+        keepNearest(this.known, this.target, KNOWN_MOST);
         this.refine(slot.tile);
       },
       discard: () => this.dispose(layer),
@@ -601,7 +630,7 @@ export class Tiles {
   /** The version of the rules a tile is built by. Colours are rows of a texture (palette.ts), so the
    * rules that only paint are in it for the near detail alone, whose colours are in its vertices. */
   private rulesOf(tile: TileId, level: Level) {
-    return (level === 'N' ? sheetKey : shapeKey)(sheetsAt(this.sheets, level), tile);
+    return (level === 'N' ? nearKey : shapeKey)(sheetsAt(this.sheets, level), tile);
   }
 
   /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */

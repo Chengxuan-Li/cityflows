@@ -25,8 +25,9 @@ import {
   colourOnly,
   paintKey,
   shapeKey,
-  sheetKey,
+  nearKey,
   worldSheet,
+  type Region,
   type Sheets,
 } from '../../dev/globe/sheets';
 import { TileLayers } from '../../dev/globe/tile-layer';
@@ -355,7 +356,17 @@ describe('an edit that only paints', () => {
     const denser = { world: { ...worldSheet, 'urban.built-missing': 0.4 } };
     expect(shapeKey(denser, tile)).toBe(shapeKey(world, tile));
     expect(paintKey(denser, tile)).not.toBe(paintKey(world, tile));
-    expect(sheetKey(repainted, tile)).not.toBe(sheetKey(world, tile));
+    // The near detail has its colours in its geometry, and nothing of coarse tiles.
+    expect(nearKey(repainted, tile)).not.toBe(nearKey(world, tile));
+    expect(nearKey(denser, tile)).toBe(nearKey(world, tile));
+    const polygon = [
+      [7, 47],
+      [9, 47],
+      [9, 49],
+      [7, 49],
+    ] as [number, number][];
+    const own = (sheet: Region['sheet']) => ({ ...world, region: { name: 'r', polygon, sheet } });
+    expect(nearKey(own({ 'urban.built-missing': 0.4 }), tile)).toBe(nearKey(own({}), tile));
     expect(paintKey(repainted, tile)).not.toBe(paintKey(world, tile));
     const taller = { world: { ...worldSheet, 'height.default': 14 } };
     expect(paintKey(taller, tile)).toBe(paintKey(world, tile));

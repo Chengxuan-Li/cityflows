@@ -964,14 +964,17 @@ describe('a tile in the scene', () => {
           return apart(west, beside);
         };
         expect(step(undefined)).toBe(0);
-        // The four squares that the sheets' share comes from.
-        const steps = [0.1, 0.161, 0.168, 0.254].map((found) => step(found));
-        expect(steps[1]).toBe(0);
-        expect(steps[2]).toBe(0);
-        // The least built of them is at the edge of what may show; what lies within their standard
-        // deviation, 6.3 %, is below it.
-        expect(Math.max(...steps)).toBeLessThan(3.1);
-        for (const found of [share - 0.063, share + 0.063]) expect(step(found)).toBeLessThan(3);
+        // The 53 squares that the sheets' share comes from (sheets.ts): what the least, the mean and
+        // the most of them make of the line, and what each may at most. The aim, 3, is not met at
+        // the two ends.
+        const steps = [
+          { of: 0.022, most: 6.6 },
+          { of: 0.129, most: 0 },
+          { of: 0.254, most: 3.8 },
+        ];
+        for (const { of, most } of steps) expect(step(of), `${of}`).toBeLessThanOrEqual(most);
+        // It is met from 8 % to 22 %.
+        for (const of of [0.08, 0.22]) expect(step(of), `${of}`).toBeLessThan(3);
         // As it was with nothing in place of what is not known.
         expect(apart(share, 0)).toBeGreaterThan(5);
         expect(HOUSE_SIDES).toBeGreaterThan(1);

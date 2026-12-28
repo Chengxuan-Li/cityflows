@@ -30,7 +30,7 @@ import {
 import { paintingOf, repaint } from '../../dev/globe/palette';
 import { patchSet, type PatchFile } from '../../dev/globe/patches';
 import { paintKey, sheetsAt, worldSheet, type Sheets } from '../../dev/globe/sheets';
-import { Tiles, type Settings } from '../../dev/globe/tiles';
+import { KNOWN_MOST, keepNearest, Tiles, type Settings } from '../../dev/globe/tiles';
 import { buildWires } from '../../src/render3d/power-wires';
 
 type Tile = { z: number; x: number; y: number };
@@ -449,6 +449,39 @@ describe('the ground of a coarse tile', () => {
       if (share !== SHEETS && share > 0) expect(after[i]).toBe(share);
     });
     expect(after.filter((share) => share === 0.9).length).toBeGreaterThan(100);
+  });
+
+  it('is of no matter to the near detail, which is not built again for that rule', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    expect(tiles.report().tiles.some(({ level }) => level === 'N')).toBe(true);
+    FakeWorker.jobs = [];
+    tiles.setSheets({ world: { ...worldSheet, 'urban.built-missing': 0.9 } });
+    await settle(tiles);
+    expect(FakeWorker.jobs).toEqual([]);
+  });
+
+  it('knows no more tiles than it is to, and forgets the farthest', async () => {
+    const known = new Map(
+      [1, 50, 2, 16383, 9].map((x) => [`14/${x}/5`, { tile: { z: 14, x, y: 5 } }]),
+    );
+    const span = WORLD / 2 ** 14;
+    // Round the world from the last tile to the first is a step.
+    keepNearest(known, { ux: 0.5 * span, uy: 5.5 * span }, 3);
+    expect([...known.keys()]).toEqual(['14/1/5', '14/2/5', '14/16383/5']);
+
+    const tiles = await arrived(() => 1);
+    const { known: own } = tiles as unknown as {
+      known: Map<string, { tile: Tile; built: number }>;
+    };
+    const here = [...own.keys()];
+    expect(here.length).toBeGreaterThan(0);
+    for (let i = 0; i < KNOWN_MOST; i++)
+      own.set(`14/${i}/0`, { tile: { z: 14, x: i, y: 0 }, built: 0 });
+    // A new height: the tiles are built again and join again.
+    tiles.setSheets({ world: { ...worldSheet, 'height.default': 14 } });
+    await settle(tiles);
+    expect(own.size).toBe(KNOWN_MOST);
+    for (const key of here) expect(own.has(key)).toBe(true);
   });
 });
 

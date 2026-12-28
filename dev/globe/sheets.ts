@@ -69,20 +69,21 @@ export interface Sheets {
 /** The world sheet: the heights are those the app's builder uses today (roofs.ts), the roof
  * shares a first guess.
  *
- * `urban.built-missing` is an estimate too: the mean of four squares, zoom-14 tiles whose footprints
- * were counted against those of zoom 12 (Overture 2026-12-16.0). Freiburg 14/8549/5693 10.0 % and
- * 14/8547/5695 16.1 %, Frankfurt 14/8586/5547 16.8 % and 14/8587/5547 25.4 %: mean 17.1 %, standard
- * deviation 6.3. The four were picked where the ground looked wrong. All 53 squares of the four zoom-12
- * tiles round them with a twentieth or more of urban cover have 2.2 to 25.4 %, mean 12.9 %, 13.9 % by
- * area. No place outside Germany was measured. A built share published with the facts is to take its
- * place. */
+ * `urban.built-missing` is a rough estimate for the world from two German cities: the mean by urban
+ * area, 13.9 %, of 53 squares (their plain mean is 12.9 %, and they go from 2.2 % at 14/8548/5693 to
+ * 25.4 % at 14/8587/5547). A square is a zoom-14 tile, whose footprints on dry urban cover were
+ * counted against those that zoom 12 has there (Overture 2026-12-16.0). They are the squares with a
+ * twentieth or more of urban cover in four zoom-12 tiles, 12/2136/1423 and 12/2137/1423 in Freiburg,
+ * 12/2145/1386 and 12/2146/1386 in Frankfurt: all 64 but 14/8544/5692 to 5695, 14/8545/5695,
+ * 14/8548/5692, 14/8550/5694 and 14/8551/5692 to 5695. A built share published with the facts is to
+ * take its place. */
 export const worldSheet: Sheet = {
   'height.default': 10,
   'height.outbuilding': 3,
   'storey.height': 3,
   'roof.shape': { flat: 0.3, gabled: 0.55, hipped: 0.15 },
   'roof.flat-above-m2': 600,
-  'urban.built-missing': 0.17,
+  'urban.built-missing': 0.14,
 };
 
 const outbuildings = new Set([
@@ -220,19 +221,19 @@ export function sheetKey(sheets: Sheets, tile: TileId) {
   return hashOf(text);
 }
 
-const pickKeys = <T extends object>(record: T, paint: boolean) =>
-  Object.fromEntries(Object.entries(record).filter(([key]) => paints.has(key) === paint)) as T;
+const pickKeys = <T extends object>(record: T, paint: boolean, among = paints) =>
+  Object.fromEntries(Object.entries(record).filter(([key]) => among.has(key) === paint)) as T;
 
-/** The sheets without the rules that only paint. */
-function withoutPaint({ world, region }: Sheets): Sheets {
-  if (!region) return { world: pickKeys(world, false) };
+/** The sheets without some rules: those that only paint, unless others are named. */
+function withoutPaint({ world, region }: Sheets, rules = paints): Sheets {
+  if (!region) return { world: pickKeys(world, false, rules) };
   const { levels, ...rest } = region;
-  const left = pickKeys(levels ?? {}, false);
+  const left = pickKeys(levels ?? {}, false, rules);
   return {
-    world: pickKeys(world, false),
+    world: pickKeys(world, false, rules),
     region: {
       ...rest,
-      sheet: pickKeys(region.sheet, false),
+      sheet: pickKeys(region.sheet, false, rules),
       ...(Object.keys(left).length > 0 && { levels: left }),
     },
   };
@@ -240,6 +241,12 @@ function withoutPaint({ world, region }: Sheets): Sheets {
 
 /** `sheetKey` of all but the rules that only paint: while it stays, so does a tile's geometry. */
 export const shapeKey = (sheets: Sheets, tile: TileId) => sheetKey(withoutPaint(sheets), tile);
+
+/** The rules that only the ground of coarse tiles reads. */
+const coarseOnly = new Set<string>(['urban.built-missing' satisfies Property]);
+/** `sheetKey` for the near detail: its colours are in its geometry, so all but `coarseOnly`. */
+export const nearKey = (sheets: Sheets, tile: TileId) =>
+  sheetKey(withoutPaint(sheets, coarseOnly), tile);
 
 /** The version of the rules and patches that only paint, as a tile sees them. `patches`: those that
  * touch the tile (patches.ts `PatchSet.at`). */

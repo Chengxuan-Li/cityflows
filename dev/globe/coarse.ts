@@ -428,8 +428,12 @@ export function missingAt(tile: TileId, sheets: Sheets): number[] {
 }
 
 /** A measured share takes the place of the sheets' where the two are at least this far apart: less
- * than that is hardly seen (under one unit of CIELAB). */
+ * than that is hardly seen (about one unit of CIELAB). */
 export const REFINE_FROM = 0.02;
+/** A square with less urban cover than this is left to the sheets: a twentieth, as in what they were
+ * measured by. The measured comes from the zoom-13 land cover, and where zoom 12 has only a trace
+ * of a town that zoom 13 has more of, the one over the other would make that trace all roofs. */
+export const LEAST_URBAN = 0.05;
 
 /** The missing shares by square, with the measured in place of the sheets' where the square's
  * zoom-14 tile is known: `measured` has its `builtOnUrban`. It is worked out from the base each time,
@@ -440,7 +444,7 @@ export function refined(
 ): number[] {
   return missing.map((share, i) => {
     const built = measured[i];
-    if (built === undefined || !(urban[i]! > 0)) return share;
+    if (built === undefined || urban[i]! < LEAST_URBAN) return share;
     const found = Math.min(1, Math.max(0, (built - own[i]!) / urban[i]!));
     return Math.abs(found - share) < REFINE_FROM ? share : found;
   });

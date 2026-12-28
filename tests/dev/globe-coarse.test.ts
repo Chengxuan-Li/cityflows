@@ -2,6 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { assembleBuildings, type TileBuildings } from '../../dev/globe/assemble';
 import {
+  LEAST_URBAN,
   PICTURE_PX,
   RASTER,
   REFINE_FROM,
@@ -429,7 +430,8 @@ describe('the built-up ground', () => {
         polygon: [corner(0, 0), corner(0.5, 0), corner(0.5, 1), corner(0, 1)],
         sheet: { 'urban.built-missing': 0.3 },
       };
-      const row = [0.3, 0.3, 0.17, 0.17];
+      const of = worldSheet['urban.built-missing'];
+      const row = [0.3, 0.3, of, of];
       expect(missingAt(tile, { ...world, region })).toEqual([...row, ...row, ...row, ...row]);
       const fine: Region = {
         ...region,
@@ -452,6 +454,15 @@ describe('the built-up ground', () => {
       // Nothing is known: the sheets hold. No urban ground: there is nothing to say of it.
       expect(refined({ ...facts, missing }, [])).toEqual(missing);
       expect(refined({ ...facts, missing }, [undefined, 0.2])).toEqual(missing);
+    });
+
+    it('stays as the sheets have it where a town barely reaches into the square', () => {
+      // Zoom 13 has a town where zoom 12 has a trace of one: 1 % of the square is urban, and 8 % of it
+      // is urban with a building on it.
+      const facts = (urban: number) => ({ urban: [urban], own: [0], missing: [0.14] });
+      expect(refined(facts(0.01), [0.08])).toEqual([0.14]);
+      expect(refined(facts(LEAST_URBAN * 0.99), [0.08])).toEqual([0.14]);
+      expect(refined(facts(0.4), [0.08])[0]).toBeCloseTo(0.2, 9);
     });
 
     it('stays as the sheets have it where the measured is next to it', () => {
