@@ -1,6 +1,6 @@
 // Prototype (not for main): the coarse levels of the globe (dev/globe/coarse.ts, levels.ts).
-import { describe, expect, it } from 'vitest';
-import { assembleBuildings } from '../../dev/globe/assemble';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { assembleBuildings, type TileBuildings } from '../../dev/globe/assemble';
 import {
   PICTURE_PX,
   RASTER,
@@ -15,6 +15,7 @@ import {
   decodeCoarse,
   decodeSegments,
   heightField,
+  heldBoxes,
   keepsBox,
   linesFor,
   pixelU,
@@ -37,10 +38,29 @@ import {
 } from '../../dev/globe/overture';
 import { zoomOf } from '../../dev/globe/select';
 import { sheetKey, sheetsAt, worldSheet, type Region, type Sheets } from '../../dev/globe/sheets';
-import type { CoarseResult } from '../../dev/globe/job-coarse';
+import { coarse, type CoarseResult } from '../../dev/globe/job-coarse';
 import type { TileResult } from '../../dev/globe/tile-layer';
 import { buildContext } from '../../src/render3d/context';
 import { smoothFacadeNormals } from '../../src/render3d/facade-normals';
+
+/** What the job's loaders (worker-data.ts) give and what it posts. */
+const worker = vi.hoisted(() => ({
+  base: {} as object,
+  footprints: [] as unknown[],
+  heightAt: (() => 0) as (ux: number, uy: number) => number,
+  held: (() => undefined) as (tile: { x: number; y: number }) => unknown,
+  posted: [] as unknown[],
+}));
+vi.mock('../../dev/globe/worker-data', () => ({
+  decodedMs: () => 0,
+  decodedBytes: () => 0,
+  loadCoarseBase: () => Promise.resolve(worker.base),
+  loadFootprints: () => Promise.resolve({ features: worker.footprints, skipped: 0 }),
+  loadLines: () => Promise.resolve({ segments: [], seen: [new Set(), new Set()] }),
+  loadCoarseHeights: () => Promise.resolve(worker.heightAt),
+  heldBuildings: (tile: { x: number; y: number }) => worker.held(tile),
+  post: (message: unknown) => worker.posted.push(message),
+}));
 
 // Frankfurt's zoom-12 tile.
 const tile: TileId = { z: 12, x: 2146, y: 1387 };
@@ -234,9 +254,12 @@ describe('roads by level', () => {
   });
 
   it('tells a road without a class by the coarsest zoom that has it', () => {
-    // In zoom 7 (primary and above), in zoom 8 only (rail), in zoom 10 only (secondary).
-    const segments: Segment[] = [1, 2, 3].map((key) => ({ key, lines: [line] }));
-    expect(coarseLevels.L2.thinning.map((t) => t.zoom)).toEqual([7, 8, 10]);
+    // In zoom 7 (primary and above), in zoom 8 only (rail), in zoom 9 only (secondary).
+    const segments: Segment[] = [1, 2, 3].map((key) => ({
+      key,
+      lines: [line.map(([x, y]): Unit => [x + key * 100, y])],
+    }));
+    expect(coarseLevels.L2.thinning.map((t) => t.zoom)).toEqual([7, 8, 9]);
     expect(kept('L2', segments, [new Set([1]), new Set([1, 2])])).toEqual([
       'primary',
       'rail',
@@ -245,6 +268,33 @@ describe('roads by level', () => {
     // At the coarser levels the tile that is read holds nothing below the level's classes.
     expect(kept('L3', segments, [])).toEqual(['primary']);
     expect(kept('L5', segments, [])).toEqual(['trunk']);
+  });
+
+  it('draws no ferry', () => {
+    // Overture's ferries (subtype water) appear at zoom 10, most without saying what they are, so
+    // no level may read its lines from there on.
+    for (const level of levels)
+      for (const { zoom } of coarseLevels[level].thinning) expect(zoom).toBeLessThan(10);
+    const ferry: Segment = { key: 5, subtype: 'water', lines: [line] };
+    for (const level of levels)
+      expect(kept(level, [ferry], [new Set<number>(), new Set<number>()])).toEqual([]);
+  });
+
+  it('takes a short segment that meets a road for a road, not for rail', () => {
+    const joint: Unit = [x0 + 1000, y0 + 1000];
+    const to = (key: number, dx: number): Segment => ({
+      key,
+      lines: [[joint, [joint[0] + dx, joint[1]]]],
+    });
+    const road: Segment = { key: 1, lines: [[[x0, y0], joint]] };
+    const seen = [new Set([1]), new Set([1, 2])];
+    // Zoom 7's lattice has steps of 128 units.
+    expect(kept('L2', [road, to(2, 128)], seen)).toEqual(['primary']);
+    expect(kept('L2', [road, to(2, 160)], seen)).toEqual(['primary', 'rail']);
+    // On its own, or known for rail, it stays rail.
+    expect(kept('L2', [to(2, 128)], seen)).toEqual(['rail']);
+    const known = { ...to(2, 128), subtype: 'rail', cls: 'standard_gauge' };
+    expect(kept('L2', [road, known], seen)).toEqual(['primary', 'rail']);
   });
 
   it('draws rail at L2 only, and no tram or underground', () => {
@@ -517,6 +567,51 @@ describe('building boxes', () => {
     expect(Math.abs(box!.ux)).toBeCloseTo(Math.SQRT1_2, 3);
   });
 
+  describe('from the zoom-14 tiles that are held', () => {
+    const edge = (child.x + 1) * EXTENT;
+    const held = (tiles: [number, RawFeature[]][]) => {
+      const byX = new Map(
+        tiles.map(([dx, buildings]) => [child.x + dx, { buildings, parts: [] } as TileBuildings]),
+      );
+      return (t: TileId) => (t.y === child.y ? byX.get(t.x) : undefined);
+    };
+    const piece = (from: number, to: number): RawFeature => ({
+      ...polygon([square(from, cy, to - from, 200)], { height: 60 }, 'cut'),
+      crosses: true,
+    });
+    const whole = building('whole', 60, 12, 9);
+    const from = (tiles: [number, RawFeature[]][]) =>
+      heldBoxes(frame, held(tiles), { world: worldSheet });
+
+    it('joins a building cut by an edge, and draws it once', () => {
+      const { boxes: found, children } = from([
+        [0, [whole, piece(edge - 300, edge)]],
+        [1, [piece(edge, edge + 200)]],
+      ]);
+      expect(children).toHaveLength(2);
+      expect(found).toHaveLength(2);
+      expect(Math.max(...found.map((box) => box.long))).toBeCloseTo(500 * frame.mPerUnit, 3);
+    });
+
+    it('leaves out a building that reaches into a tile that is not held', () => {
+      const { boxes: found } = from([[0, [whole, piece(edge - 300, edge)]]]);
+      expect(found).toHaveLength(1);
+      expect(found[0]!.long).toBeCloseTo(60, 0);
+    });
+
+    it('does so in every tile that has a piece of it', () => {
+      // Over three tiles, the first not held: the third does not touch the gap.
+      const tiles: [number, RawFeature[]][] = [
+        [1, [piece(edge, edge + EXTENT)]],
+        [2, [piece(edge + EXTENT, edge + EXTENT + 3000)]],
+      ];
+      expect(from(tiles).boxes).toEqual([]);
+      const all = from([[0, [piece(edge - 300, edge)]], ...tiles]).boxes;
+      expect(all).toHaveLength(1);
+      expect(all[0]!.long).toBeCloseTo((EXTENT + 3300) * frame.mPerUnit, 2);
+    });
+  });
+
   it('has the attributes of the plain buildings of L1, and faces out', () => {
     const list = boxes([building('long', 60, 12, 9), building('tower', 12, 12, 45, 300)]);
     const mesh = boxMesh(list, () => 100);
@@ -604,6 +699,65 @@ describe('the same input twice', () => {
     const first = make();
     expect(first.every((text) => text.length > 0)).toBe(true);
     expect(make()).toEqual(first);
+  });
+});
+
+describe('the job', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('makes the same ground whether or not it holds zoom-14 tiles', async () => {
+    // A canvas that notes what is painted, in place of the browser's.
+    class Canvas {
+      log: unknown[] = [];
+      getContext() {
+        const { log } = this;
+        return new Proxy({} as Record<string, unknown>, {
+          get:
+            (_, name) =>
+            (...args: unknown[]) => {
+              if (name === 'getImageData')
+                return { data: new Uint8ClampedArray(PICTURE_PX ** 2 * 4).fill(200) };
+              log.push([name, ...structuredClone(args)]);
+            },
+          set: (_, name, value) => log.push([name, value]) > 0,
+        });
+      }
+      transferToImageBitmap() {
+        return this.log;
+      }
+    }
+    vi.stubGlobal('OffscreenCanvas', Canvas);
+    const px = pixelU(tile);
+    const town = polygon([square(x0, y0, 90 * px)], { subtype: 'urban' });
+    worker.base = {
+      landCover: [town],
+      land: [],
+      landUse: [],
+      water: [polygon([square(x0, y0 + 9000, 500)], { subtype: 'lake', class: 'lake' })],
+      infrastructure: [],
+      kept: 2,
+      skipped: 0,
+    };
+    worker.footprints = [polygon([square(x0 + 3000, y0 + 3000, 200, 90)])];
+    worker.heightAt = hills;
+    const run = async (buildings?: RawFeature[]) => {
+      const home = { x: tile.x * 4, y: tile.y * 4 };
+      worker.held = (t) =>
+        buildings && t.x === home.x && t.y === home.y ? { buildings, parts: [] } : undefined;
+      worker.posted = [];
+      await coarse({ type: 'coarse', id: 1, tile, level: 'L2', sheets: { world: worldSheet } });
+      return worker.posted[0] as CoarseResult;
+    };
+    const without = await run(),
+      withTile = await run([
+        polygon([square(x0 + 3000, y0 + 3000, 200, 90)], { height: 30, id: 'b' }, 'b'),
+      ]);
+    expect(without.buildings).toBeUndefined();
+    expect(withTile.buildings).toBeDefined();
+    expect(withTile.stats.children).toHaveLength(1);
+    expect(withTile.ground).toEqual(without.ground);
+    expect((withTile.bitmap as unknown as unknown[]).length).toBeGreaterThan(10);
+    expect(withTile.bitmap).toEqual(without.bitmap);
   });
 });
 

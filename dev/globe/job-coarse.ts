@@ -1,17 +1,17 @@
 // Prototype (not for main): the job that makes a coarse tile (levels L2 to L5): a ground mesh, a
 // painted picture for it and, at L2, boxes for the larger buildings. One message, in the shape of
 // a tile's own view (tile-layer.ts, `TileResult`).
-import { assembleBuildings, neighboursNeeded, type Pick } from './assemble';
+import type { Pick } from './assemble';
 import {
   PICTURE_PX,
   boxMesh,
-  boxesOf,
   builtUp,
   closeSea,
   coarseErrorM,
   coarseGround,
   coarseHeights,
   coarseLevels,
+  heldBoxes,
   linesFor,
   pixelU,
   surfaceOf,
@@ -21,7 +21,7 @@ import {
 import { land, paintGround, paintRoads, type groundMesh } from './ground';
 import type { Packed, TileStats } from './job-build';
 import { stepsAt } from './levels';
-import { WORLD, tileFrame, type TileFrame, type TileId } from './overture';
+import { WORLD, tileFrame, type TileId } from './overture';
 import { zoomOf } from './select';
 import { sheetsAt, type Sheets } from './sheets';
 import {
@@ -74,30 +74,6 @@ export interface CoarseResult {
 /** How strongly rail is drawn: at its least width a yard's tracks would be one dark patch. */
 const RAIL_SHARE = 0.45;
 
-/** The larger buildings of the zoom-14 tiles below that this worker holds, in the coarse frame. */
-function heldBoxes(frame: TileFrame, sheets: Sheets) {
-  const { tile } = frame,
-    across = 2 ** (14 - tile.z);
-  const children: TileId[] = [],
-    features: ReturnType<typeof assembleBuildings>['features'] = [];
-  for (let dy = 0; dy < across; dy++)
-    for (let dx = 0; dx < across; dx++) {
-      const child = { z: 14, x: tile.x * across + dx, y: tile.y * across + dy };
-      const own = heldBuildings(child);
-      if (!own) continue;
-      children.push(child);
-      const neighbours = neighboursNeeded(child, own).flatMap(([x, y]) => {
-        const found = heldBuildings({ z: 14, x: child.x + x, y: child.y + y });
-        return found ? [found] : [];
-      });
-      // The frame's tile says which buildings are the child's; its metres are the coarse tile's.
-      features.push(
-        ...assembleBuildings({ ...frame, tile: child }, own, neighbours, sheets).features,
-      );
-    }
-  return { children, boxes: boxesOf(features, coarseErrorM(frame)) };
-}
-
 /** Makes a coarse tile and posts it, as one `coarse` message. */
 export async function coarse(job: CoarseJob) {
   const start = performance.now();
@@ -128,7 +104,7 @@ export async function coarse(job: CoarseJob) {
   const terrainMs = lap();
 
   const { children, boxes } = stepsAt('building', level).includes('box')
-    ? heldBoxes(frame, sheetsAt(job.sheets, level))
+    ? heldBoxes(frame, heldBuildings, sheetsAt(job.sheets, level))
     : { children: [], boxes: [] };
   const assembleMs = lap();
   const buildings = boxes.length ? boxMesh(boxes, surfaceOf(frame, heights)) : undefined;

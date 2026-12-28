@@ -11,10 +11,13 @@ import { buildingPieces, tagTopM } from '../../src/render3d/roofs';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { GROUND_CELLS, groundMesh, type HeightAt } from './ground';
 import type { Packed } from './job-build';
+import { assembleBuildings, neighboursNeeded, type TileBuildings } from './assemble';
 import { stepsAt } from './levels';
 import {
+  EXTENT,
   WORLD,
   bboxOf,
+  tileKey,
   type Props,
   type RawFeature,
   type TileFrame,
@@ -22,6 +25,7 @@ import {
   type Unit,
 } from './overture';
 import type { Level } from './select';
+import type { Sheets } from './sheets';
 
 export type CoarseLevel = Extract<Level, 'L2' | 'L3' | 'L4' | 'L5'>;
 
@@ -43,11 +47,12 @@ interface CoarseSpec {
   footprints: boolean;
   /** The classes of road drawn. */
   roads: readonly string[];
-  /** Where the roads are read. Below zoom 13 most of Overture's segments carry no class, but the
-   * zoom at which each class appears is fixed (motorway 4, trunk 5, primary 7, rail 8, secondary 9,
-   * tertiary 11) and a segment keeps its number at every zoom. So the coarsest of these zooms that
-   * holds a segment says what it is, or the least it can be. The lines are drawn from the last,
-   * which holds nothing below the level's classes; its lattice is finer than the picture's pixel. */
+  /** Where the roads are read. Below zoom 13 most of Overture's segments do not say what they are,
+   * but no class appears before its zoom (motorway 4, trunk 5, primary 7, rail 8, secondary 9,
+   * ferries 10, tertiary 11) and a segment keeps its number at every zoom. So the coarsest of these
+   * zooms that holds a segment says the least it can be. A very short segment can be missing at its
+   * class's zoom and appear later (`linesFor`). The lines are drawn from the last, which is before
+   * anything the level does not draw appears; its lattice is finer than the picture's pixel. */
   thinning: readonly { zoom: number; kind: string }[];
 }
 
@@ -59,7 +64,7 @@ export const coarseLevels: Record<CoarseLevel, CoarseSpec> = {
     thinning: [
       { zoom: 7, kind: 'primary' },
       { zoom: 8, kind: 'rail' },
-      { zoom: 10, kind: 'secondary' },
+      { zoom: 9, kind: 'secondary' },
     ],
   },
   L3: {
@@ -175,6 +180,16 @@ export function segmentKeys(layer: LayerLike) {
   return keys;
 }
 
+const endsOf = ({ lines }: Segment) =>
+  lines.flatMap((line) => (line.length ? [line[0]!.join(), line.at(-1)!.join()] : []));
+const lengthOf = ({ lines }: Segment) => {
+  let sum = 0;
+  for (const line of lines)
+    for (let i = 1; i < line.length; i++)
+      sum += Math.hypot(line[i]![0] - line[i - 1]![0], line[i]![1] - line[i - 1]![1]);
+  return sum;
+};
+
 const notDrawn = new Set(['subway', 'tram', 'monorail', 'funicular']);
 
 /** The road and rail lines of a level that reach a tile, one feature a class. `seen` has the
@@ -193,6 +208,25 @@ export function linesFor(
     const first = seen.findIndex((keys) => keys.has(key));
     return thinning[first < 0 ? thinning.length - 1 : first]!.kind;
   };
+  const found = segments.map((segment) => ({ segment, kind: kindOf(segment) }));
+  // A main road's shortest segments are missing at the zoom before rail's and would pass for rail.
+  // One that is no longer than a step of that zoom's lattice and meets a road end to end is a road.
+  const railAt = thinning.findIndex(({ kind }) => kind === 'rail');
+  if (railAt > 0) {
+    const { zoom, kind } = thinning[railAt - 1]!;
+    const stepU = WORLD / 2 ** zoom / EXTENT;
+    const roadEnds = new Set(
+      found.flatMap((f) => (roads.includes(f.kind ?? '') ? endsOf(f.segment) : [])),
+    );
+    for (const f of found)
+      if (
+        f.kind === 'rail' &&
+        f.segment.subtype === undefined &&
+        lengthOf(f.segment) <= stepU &&
+        endsOf(f.segment).some((end) => roadEnds.has(end))
+      )
+        f.kind = kind;
+  }
   const kinds = [...(stepsAt('rail', level).includes('line') ? ['rail'] : []), ...roads];
   const span = spanOf(tile),
     margin = pixelU(tile),
@@ -201,8 +235,8 @@ export function linesFor(
     x1 = x0 + span + 2 * margin,
     y1 = y0 + span + 2 * margin;
   const byKind = new Map(kinds.map((kind) => [kind, [] as Unit[][]]));
-  for (const segment of segments) {
-    const lines = byKind.get(kindOf(segment) ?? '');
+  for (const { segment, kind } of found) {
+    const lines = byKind.get(kind ?? '');
     if (!lines) continue;
     const box = bboxOf(segment.lines);
     if (box.maxX < x0 || box.minX > x1 || box.maxY < y0 || box.minY > y1) continue;
@@ -402,8 +436,9 @@ export function coarseHeights(tile: TileId, heightAt: HeightAt): Float32Array {
 const SKIRT_M = 40;
 
 /** The ground mesh of a tile (ground.ts), with its skirts let down to one line below the lowest
- * corner of their edge: a neighbour of another level reads other heights, and anything it can be
- * lower by is within the edge's own range and the level's error. */
+ * corner of their edge, by the level's error. That hides most of what a neighbour of another level
+ * differs by. It is an estimate, not a bound: a valley across the edge that is narrower than a cell
+ * can be deeper in a finer neighbour. */
 export function coarseGround(frame: TileFrame, heights: Float32Array) {
   const cellM = frame.sideM / GROUND_CELLS,
     half = frame.sideM / 2;
@@ -523,6 +558,70 @@ export function boxesOf(features: readonly ContextAreaFeature[], errorM: number)
       boxes.push({ x, y, ux, uy, long, short, bottomM, topM });
     }
   return boxes;
+}
+
+/** The boxes of the zoom-14 tiles below a coarse tile that are held, in the coarse tile's frame. A
+ * building that reaches into a tile that is not held is left out: only a piece of it is known. */
+export function heldBoxes(
+  frame: TileFrame,
+  held: (tile: TileId) => TileBuildings | undefined,
+  sheets: Sheets,
+) {
+  const { tile } = frame,
+    across = 2 ** (14 - tile.z);
+  const cut = new Map<string, Map<string, RawFeature[]>>();
+  /** The pieces of a building in a tile, of those its edges cut. */
+  const piecesIn = (home: TileId, own: TileBuildings, id: string) => {
+    let byId = cut.get(tileKey(home));
+    if (!byId) {
+      cut.set(tileKey(home), (byId = new Map<string, RawFeature[]>()));
+      for (const feature of own.buildings) {
+        if (!feature.crosses) continue;
+        const pieces = byId.get(feature.id);
+        if (pieces) pieces.push(feature);
+        else byId.set(feature.id, [feature]);
+      }
+    }
+    return byId.get(id) ?? [];
+  };
+  /** The tiles a cut building may have pieces in, or none if one of them is not held. */
+  const reach = (start: TileId, id: string) => {
+    const tiles = new Map([[tileKey(start), start]]);
+    for (const at of tiles.values()) {
+      const pieces = piecesIn(at, held(at)!, id);
+      for (const [dx, dy] of neighboursNeeded(at, { buildings: pieces, parts: [] })) {
+        const next = { z: 14, x: at.x + dx, y: at.y + dy };
+        if (!held(next)) return undefined;
+        tiles.set(tileKey(next), next);
+      }
+    }
+    return [...tiles.values()];
+  };
+  const children: TileId[] = [],
+    boxes: Box[] = [];
+  for (let dy = 0; dy < across; dy++)
+    for (let dx = 0; dx < across; dx++) {
+      const child = { z: 14, x: tile.x * across + dx, y: tile.y * across + dy };
+      const own = held(child);
+      if (!own) continue;
+      children.push(child);
+      const others = new Map<string, TileId>();
+      const buildings = own.buildings.filter((feature) => {
+        if (!feature.crosses) return true;
+        const tiles = reach(child, feature.id);
+        tiles?.slice(1).forEach((other) => others.set(tileKey(other), other));
+        return tiles !== undefined;
+      });
+      // The frame's tile says which buildings are the child's; its metres are the coarse tile's.
+      const { features } = assembleBuildings(
+        { ...frame, tile: child },
+        { ...own, buildings },
+        [...others.values()].map((other) => held(other)!),
+        sheets,
+      );
+      boxes.push(...boxesOf(features, coarseErrorM(frame)));
+    }
+  return { children, boxes };
 }
 
 /** Corners of a box as drawn: four walls and a roof. */
