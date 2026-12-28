@@ -11,7 +11,10 @@ import { pageLight, useVisual } from '../ui/lighting-store';
 import { usePhone } from '../ui/phone';
 import { withShortcut } from '../ui/shortcuts';
 import { SidePanel } from '../ui/side-panel';
-import { useAppStore } from '../ui/store';
+import { followedOf, useAppStore } from '../ui/store';
+import { followTargetOf } from '../render/follow';
+import { CloseButton } from '../ui/controls';
+import { followEndWords, speedWords } from '../ui/vehicle-words';
 import { TopBar } from '../ui/top-bar';
 import { shownVehicleLabels } from '../render/vehicle-labels';
 import type { Credit } from './release';
@@ -132,6 +135,8 @@ export function TiledMap({
   const mode = useAppStore((state) => state.viewMode);
   const phone = usePhone();
   const [credits, setCredits] = useState<Credit[]>([]);
+  /** TASK-710: the selected vehicle as the view last drew it. */
+  const [ridden, setRidden] = useState<{ name: string; detail: string | null } | null>(null);
   const [status, setStatus] = useState<{ loading: boolean; error: string | null }>({
     loading: true,
     error: null,
@@ -142,6 +147,8 @@ export function TiledMap({
       demo: false,
       dayS,
       vehicleLabels: vehicleLabelsRef.current!,
+      // TASK-710: a click on a vehicle selects it (the follow panel offers to follow it).
+      onPick: (target) => useAppStore.getState().select(target),
     });
     setView(view);
     let live = true;
@@ -171,8 +178,40 @@ export function TiledMap({
     const unFit = subscribe((state, before) => {
       if (state.fitRequest !== before.fitRequest) view.fit();
       if (state.layers !== before.layers) view.setVehicleLabels(shownVehicleLabels(state.layers));
+      // TASK-710: trains and aircraft are drawn (and followed) in the 3D view only.
+      const followed = followedOf(state);
+      if (
+        state.viewMode === '2d' &&
+        before.viewMode === '3d' &&
+        followed &&
+        followed.kind !== 'vehicle'
+      )
+        state.stopFollow('Trains and aircraft are followed in the 3D view');
+      // TASK-710: the selected vehicle, followed or not, and the chase view.
+      if (
+        state.selection !== before.selection ||
+        state.follow !== before.follow ||
+        state.followChase !== before.followChase
+      )
+        view.follow(followTargetOf(state.selection), followedOf(state) !== null, state.followChase);
     });
     const timer = setInterval(() => {
+      // TASK-710: what the selected vehicle is, its speed, and the end of a follow.
+      const { ridden, ended } = view.followState();
+      const selected = followTargetOf(getState().selection);
+      if (ended === 'gone' && selected) {
+        // A car's trip in the replay ends where it arrives.
+        const note = followEndWords(ridden?.name ?? 'The vehicle', selected, 'completed');
+        getState().select(null);
+        setState({ followNote: note });
+      } else if (ended === 'panned' && followedOf(getState())) getState().stopFollow();
+      setRidden((was) =>
+        was?.name === ridden?.name && was?.detail === ridden?.detail
+          ? was
+          : ridden && { name: ridden.name, detail: ridden.detail },
+      );
+      if (ridden && getState().followSpeed !== ridden.speedMps)
+        setState({ followSpeed: ridden.speedMps });
       const s = view.stats();
       setState({ run: runOf(s), gpu: s.view3d?.gpu ?? null });
       // TASK-587: a day's traffic shows at every time; a seek there reads the time's slice.
@@ -232,6 +271,7 @@ export function TiledMap({
           {status.error}
         </div>
       )}
+      <TiledFollowPanel ridden={ridden} />
       <div className="map-corner start">
         <DayTime view={view} />
         {carsOff && (
@@ -277,6 +317,91 @@ export function TiledMap({
         )}
       </div>
     </>
+  );
+}
+
+/** TASK-710: over the map's top while a vehicle is selected in the 3D view: what it is, where it
+ * goes and its speed, Follow (or Chase and Stop while followed) and Close; after a followed
+ * vehicle left the day's service, why, for a moment. As the app's follow panel (ui/follow-panel.tsx),
+ * with the words the tiled layers give. */
+function TiledFollowPanel({ ridden }: { ridden: { name: string; detail: string | null } | null }) {
+  const selected = useAppStore((s) => followTargetOf(s.selection));
+  const following = useAppStore((s) => followedOf(s) !== null);
+  const chase = useAppStore((s) => s.followChase);
+  const speedMps = useAppStore((s) => s.followSpeed);
+  const note = useAppStore((s) => s.followNote);
+  const view3D = useAppStore((s) => s.viewMode === '3d');
+  useEffect(() => {
+    if (!note) return;
+    const timer = setTimeout(() => {
+      if (useAppStore.getState().followNote === note) useAppStore.setState({ followNote: null });
+    }, 6000);
+    return () => clearTimeout(timer);
+  }, [note]);
+  const { getState } = useAppStore;
+  if (!selected) {
+    if (!note) return null;
+    return (
+      <div className="map-follow" role="status">
+        <span>{note}</span>
+        <CloseButton label="Dismiss" onClick={() => useAppStore.setState({ followNote: null })} />
+      </div>
+    );
+  }
+  return (
+    <div className="map-follow" role="region" aria-label={following ? 'Following' : 'Vehicle'}>
+      <span className="follow-what">
+        <strong>
+          {ridden?.name ??
+            (selected.kind === 'aircraft'
+              ? 'Aircraft'
+              : selected.kind === 'train'
+                ? 'Train'
+                : `Car ${selected.id}`)}
+        </strong>
+        {ridden?.detail && <span> {ridden.detail}</span>}
+      </span>
+      {note ? (
+        <span className="follow-speed">{note}</span>
+      ) : (
+        speedMps !== null &&
+        ridden && <span className="follow-speed">{speedWords(selected, speedMps)}</span>
+      )}
+      {following ? (
+        <>
+          {view3D && (
+            <button
+              className="map-button"
+              aria-pressed={chase}
+              title="Keep the camera behind the vehicle"
+              onClick={() => getState().setFollowChase(!chase)}
+            >
+              Chase
+            </button>
+          )}
+          <button
+            className="map-button"
+            title="Stop following · Escape"
+            onClick={() => getState().stopFollow()}
+          >
+            Stop
+          </button>
+        </>
+      ) : (
+        <>
+          {(view3D || selected.kind === 'vehicle') && (
+            <button
+              className="map-button"
+              title="Follow with the camera"
+              onClick={() => getState().startFollow(selected)}
+            >
+              Follow
+            </button>
+          )}
+          <CloseButton label="Close" onClick={() => getState().select(null)} />
+        </>
+      )}
+    </div>
   );
 }
 

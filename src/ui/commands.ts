@@ -2,7 +2,7 @@ import { useShallow } from 'zustand/react/shallow';
 import type { City, Command as Edit, RoadId } from '../schema';
 import { featureEnabled, hasDevelop, tiledRegion, type Feature } from './features';
 import { bound, isTyping, pressesOnSpace, type CommandId } from './shortcuts';
-import { speeds, useAppStore, type PanelPage, type SheetName } from './store';
+import { followedOf, speeds, useAppStore, type PanelPage, type SheetName } from './store';
 
 type State = ReturnType<typeof useAppStore.getState>;
 
@@ -231,8 +231,10 @@ const all: AppCommand[] = [
     id: 'clearSelection',
     group: 'Edit',
     name: 'Clear selection',
+    // TASK-710: Escape first stops following, keeping the vehicle selected.
+    label: (s) => (followedOf(s) ? 'Stop following' : 'Clear selection'),
     enabled: (s) => s.selection !== null,
-    run: () => store().select(null),
+    run: () => (followedOf(store()) ? store().stopFollow() : store().select(null)),
   },
   {
     id: 'playPause',

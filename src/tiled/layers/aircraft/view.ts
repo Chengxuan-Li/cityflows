@@ -17,7 +17,7 @@ import { aircraftStates } from '../../../sim/aircraft';
 import type { GroundVehicleKind, GroundVehiclePose } from '../../../sim/ground-vehicles';
 import { gunzip } from '../../format';
 import { HttpError } from '../../release';
-import type { LayerFrame, LayerViewContext, LayerViewModule } from '../types';
+import type { LayerFrame, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { decodeBridges } from './bridges';
 import { ReplayBridges3D } from './bridges-view';
 import { keyIndex, movementAt, replayRunways, runwayAt } from './flight-words';
@@ -144,9 +144,11 @@ export interface AirportStats {
   bytes: number;
   files: string[];
   error: string | null;
+  /** TASK-710: the aircraft drawn as models: id, world x and z, speed (for the scripts to aim). */
+  drawn: [number, number, number, number][];
 }
 
-function create(ctx: LayerViewContext) {
+function create(ctx: LayerViewContext): LayerView {
   const root = new Group();
   root.name = 'airport-replay';
   const hours = new Map<number, Promise<AirportHour | null> | AirportHour | null>();
@@ -172,6 +174,7 @@ function create(ctx: LayerViewContext) {
     bytes: 0,
     files: [],
     error: null,
+    drawn: [],
   };
   let casting = false;
   let lightOn = 0;
@@ -190,6 +193,8 @@ function create(ctx: LayerViewContext) {
       runwayEnd: string | null;
     }
   >();
+  /** TASK-710: every aircraft's pose at the last update (for following and its words). */
+  let lastPoses = new Map<number, AircraftPose>();
   /** The last poses given: when (the frame's and the day's clock) and from which hour's file. */
   const updated = { ms: 0, t: 0, file: null as AirportHour | null };
   void ctx
@@ -251,6 +256,29 @@ function create(ctx: LayerViewContext) {
 
   return {
     objects: () => [],
+    pickVehicle(x, y, px) {
+      const canvas = ctx.renderer.domElement;
+      const hit = aircraft?.pick(ctx.camera, x, y, canvas.clientWidth, canvas.clientHeight);
+      return hit?.kind === 'aircraft' ? { target: hit, px: Math.min(px, 1) } : null;
+    },
+    vehicle(target) {
+      if (target.kind !== 'aircraft') return undefined;
+      const known = lastPoses.get(target.id);
+      if (!known) return undefined;
+      // A model drawn (its blended place), else the pose given last (a dot's).
+      const pose = aircraft?.poseOf(target.id) ?? {
+        x: known.x,
+        y: known.y,
+        heightM: known.heightM,
+        heading: known.heading,
+        speedMps: known.speedMps,
+      };
+      return {
+        pose: { ...pose, heightM: pose.heightM + elevationM },
+        name: `Aircraft ${known.registration}`,
+        detail: aircraftTypes.find((t) => t.id === known.typeId)?.name ?? null,
+      };
+    },
     frame(frame: LayerFrame) {
       const startMs = performance.now();
       work(frame);
@@ -483,6 +511,7 @@ function create(ctx: LayerViewContext) {
       );
     markers.geometry.instanceCount = Math.min(MARKERS, poses.length);
     markers.centres.needsUpdate = true;
+    lastPoses = new Map(poses.map((p) => [p.id, p]));
     stats.aircraft = poses.length;
     stats.airborne = airborne;
     stats.vehicles = ground.length;
@@ -494,6 +523,12 @@ function create(ctx: LayerViewContext) {
       return (lengthOf.get(p.typeId) ?? 40) >= MODEL_PX * scale * Math.max(depth, 1);
     });
     stats.models = drawn.length;
+    stats.drawn = drawn.map((p) => [
+      p.id,
+      Math.round(p.x),
+      Math.round(p.y),
+      Math.round(p.speedMps),
+    ]);
     stats.bridges = bridges && { ...bridges.counts(t), drawn: bridges.group.visible };
     aircraft!.update(drawn, t, speed);
     modelled = drawn;

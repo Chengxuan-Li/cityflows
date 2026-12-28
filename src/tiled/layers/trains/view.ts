@@ -8,6 +8,7 @@ import {
   InstancedMesh,
   Matrix4,
   Sphere,
+  Vector3,
   type BufferAttribute,
   type InterleavedBufferAttribute,
   type MeshLambertMaterial,
@@ -32,10 +33,11 @@ import {
 } from '../../../render/vehicle-describe';
 import type { TrainCategory } from '../../../importers/gtfs/gtfs';
 import { gunzip } from '../../format';
+import type { FollowTarget } from '../../../render/follow';
 import type { LayerFrame, LayerView, LayerViewContext, LayerViewModule } from '../types';
 import { setBoardSource } from './boards';
 import { categoryRuns, decodeGeo, decodeIndex } from './files';
-import { TrainsModel, type TrackPoint } from './model';
+import { TrainsModel, type TrackPoint, type TrainAt } from './model';
 
 /**
  * TASK-578 (docs/decisions/2026-12-26-trains.md): the region's trains and trams on the tiled 3D
@@ -262,6 +264,11 @@ function create(ctx: LayerViewContext): LayerView {
   const carData = new Float32Array(4);
   const gearData = new Float32Array(8);
   const head: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+  /** TASK-710: the trains of the last frame (the region's), and the drawn cars' middles (trip, x, y,
+   * z), for picking and following. */
+  let lastTrains: TrainAt[] = [];
+  let lastTime: number | null = null;
+  let drawnCars: number[] = [];
   const middle: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const front: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
   const rear: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
@@ -321,6 +328,9 @@ function create(ctx: LayerViewContext): LayerView {
       projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
     );
     const trains = model.trainsAt(time);
+    lastTrains = trains;
+    lastTime = time;
+    drawnCars = [];
     trainsStats.running = trains.length;
     let posed = 0,
       nearCars = 0,
@@ -396,6 +406,7 @@ function create(ctx: LayerViewContext): LayerView {
             middle.z + shift * e[2]!,
           );
         }
+        drawnCars.push(train.trip, middle.x, middle.y, middle.z);
         if (j === n >> 1)
           trainLabelAnchors.push({
             ...wordsOf(train.trip, train.category),
@@ -450,9 +461,61 @@ function create(ctx: LayerViewContext): LayerView {
     trainsStats.far = farCars;
   }
 
+  /** TASK-710: a train's trip as a follow target, and back. */
+  const targetOf = (trip: number): FollowTarget => ({
+    kind: 'train',
+    id: `trip:${trip}`,
+    route: trip,
+  });
+  const point = new Vector3();
   return {
     objects: () => [],
     frame,
+    pickVehicle(x, y, px) {
+      const camera = ctx.camera,
+        canvas = ctx.renderer.domElement;
+      let best: { target: FollowTarget; px: number } | null = null;
+      for (let k = 0; k < drawnCars.length; k += 4) {
+        point.set(drawnCars[k + 1]!, drawnCars[k + 2]! + 2, drawnCars[k + 3]!).project(camera);
+        if (point.z < -1 || point.z > 1) continue;
+        const d = Math.hypot(
+          ((point.x + 1) * canvas.clientWidth) / 2 - x,
+          ((1 - point.y) * canvas.clientHeight) / 2 - y,
+        );
+        if (d < (best?.px ?? px)) best = { target: targetOf(drawnCars[k]!), px: d };
+      }
+      return best;
+    },
+    vehicle(target) {
+      if (target.kind !== 'train' || !model || lastTime === null) return undefined;
+      const train = lastTrains.find((t) => t.trip === target.route);
+      if (!train) return undefined;
+      const run = categoryRuns[train.category];
+      const at: TrackPoint = { x: 0, y: 0, z: 0, tunnel: false };
+      // Its middle, where the whole train is on the track; else its head.
+      if (
+        !model.pointAt(train.run, train.headM - (run.cars * run.pitchM) / 2, at) &&
+        !model.pointAt(train.run, train.headM, at)
+      )
+        return null;
+      const meta = model.index.meta;
+      const line = meta.lines[model.index.tripLine[train.trip]!] ?? '';
+      const dest = meta.places[model.index.tripDest[train.trip]!];
+      return {
+        pose: {
+          x: at.x,
+          y: at.z,
+          heightM: at.y,
+          heading: Math.atan2(at.hz ?? 0, at.hx ?? 1),
+          speedMps: train.speedMps,
+        },
+        name:
+          line.startsWith(train.category) || !line
+            ? line || train.category
+            : `${train.category} ${line}`,
+        detail: dest ? `to ${dest}` : null,
+      };
+    },
     dispose() {
       disposed = true;
       trainLabelAnchors.length = 0;
