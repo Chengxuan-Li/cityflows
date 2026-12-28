@@ -292,6 +292,10 @@ export function closeSea(water: readonly RawFeature[]): RawFeature[] {
 const SUB = 4;
 /** Squares along a tile's side, each with its own missing share: at L2 a zoom-14 tile each. */
 export const SQUARES = 4;
+/** How many pixels a side the built shares have: a quarter of the picture's, some 100 m at `L2`.
+ * They count against the budget of the coarse tiles (budget.ts): as large as the picture, or half
+ * as large, they took so much of it that a view of 50 km was drawn from coarser tiles. */
+export const SHARE_PX = PICTURE_PX / 4;
 
 /** Marks the sample points inside a polygon (even-odd), row by row. */
 function fill(
@@ -374,14 +378,15 @@ export function sharesOf(tile: TileId, footprints: readonly RawFeature[], base: 
   const covered = pointsIn(tile, footprints.filter(standing), side),
     town = pointsIn(tile, base.landCover.filter(isUrban), side),
     wet = pointsIn(tile, base.water, side);
-  const counts = new Uint8Array(PICTURE_PX * PICTURE_PX * 2);
+  const points = side / SHARE_PX;
+  const counts = new Array<number>(SHARE_PX * SHARE_PX * 2).fill(0);
   const urban = new Array<number>(SQUARES ** 2).fill(0),
     own = new Array<number>(SQUARES ** 2).fill(0);
   const square = side / SQUARES;
   for (let r = 0; r < side; r++)
     for (let c = 0; c < side; c++) {
       const i = r * side + c,
-        pixel = (Math.floor(r / SUB) * PICTURE_PX + Math.floor(c / SUB)) * 2,
+        pixel = (Math.floor(r / points) * SHARE_PX + Math.floor(c / points)) * 2,
         at = Math.floor(r / square) * SQUARES + Math.floor(c / square);
       counts[pixel]! += covered[i]!;
       if (!town[i] || wet[i]) continue;
@@ -391,7 +396,7 @@ export function sharesOf(tile: TileId, footprints: readonly RawFeature[], base: 
     }
   const ofSquare = (count: number) => count / square ** 2;
   return {
-    shares: counts.map((count) => Math.round((255 * count) / SUB ** 2)),
+    shares: Uint8Array.from(counts, (count) => Math.round((255 * count) / points ** 2)),
     urban: urban.map(ofSquare),
     own: own.map(ofSquare),
   };

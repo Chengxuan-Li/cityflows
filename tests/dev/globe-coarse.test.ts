@@ -5,6 +5,7 @@ import {
   PICTURE_PX,
   RASTER,
   REFINE_FROM,
+  SHARE_PX,
   boxMesh,
   boxesOf,
   builtGround,
@@ -351,34 +352,44 @@ describe('the sea', () => {
 
 describe('the built-up ground', () => {
   const px = pixelU(tile);
-  // Ten pixels by five, from pixel (20, 30), with a hole of two by two.
+  // 12 of the picture's pixels by 10, from pixel (20, 32), with a hole of four by four.
   const block = polygon([
-    square(x0 + 20 * px, y0 + 30 * px, 10 * px, 5 * px),
-    square(x0 + 22 * px, y0 + 31 * px, 2 * px),
+    square(x0 + 20 * px, y0 + 32 * px, 12 * px, 10 * px),
+    square(x0 + 24 * px, y0 + 32 * px, 4 * px),
   ]);
   const at = (c: number, r: number, w: number, h = w, props = {}) =>
     polygon([square(x0 + c * px, y0 + r * px, w * px, h * px)], props);
   const urban = (c: number, r: number, w: number, h = w) => at(c, r, w, h, { subtype: 'urban' });
   const open = { landCover: [], water: [] };
-  const channel = (shares: Uint8Array, c: number, r: number) => [
-    ...shares.subarray((r * PICTURE_PX + c) * 2, (r * PICTURE_PX + c) * 2 + 2),
-  ];
+  /** Of the pixel over the picture's (c, r). */
+  const channel = (shares: Uint8Array, c: number, r: number) => {
+    const wide = PICTURE_PX / SHARE_PX;
+    const i = (Math.floor(r / wide) * SHARE_PX + Math.floor(c / wide)) * 2;
+    return [...shares.subarray(i, i + 2)];
+  };
 
   it('covers the footprints and nothing else', () => {
     const { shares } = sharesOf(tile, [block], open);
-    for (let r = 0; r < PICTURE_PX; r++)
-      for (let c = 0; c < PICTURE_PX; c++) {
-        const inside = c >= 20 && c < 30 && r >= 30 && r < 35,
-          hole = c >= 22 && c < 24 && r >= 31 && r < 33;
+    for (let r = 0; r < PICTURE_PX; r += 4)
+      for (let c = 0; c < PICTURE_PX; c += 4) {
+        const inside = c >= 20 && c < 32 && r >= 32 && r < 44,
+          hole = c === 24 && r === 32;
         const found = String(channel(shares, c, r));
-        if (found !== (inside && !hole ? '255,0' : '0,0'))
+        // The block ends half way down its last pixels.
+        if (found !== (inside && !hole ? (r === 40 ? '128,0' : '255,0') : '0,0'))
           throw new Error(`pixel ${c}, ${r}: ${found}`);
       }
   });
 
   it('is partial where a footprint covers part of a pixel', () => {
-    const { shares } = sharesOf(tile, [at(40, 40, 0.5, 1)], open);
-    expect(channel(shares, 40, 40)).toEqual([128, 0]);
+    const { shares } = sharesOf(tile, [at(40, 40, 1, 4)], open);
+    expect(channel(shares, 40, 40)).toEqual([64, 0]);
+  });
+
+  it('weighs little beside the tile, whose budget it shares', () => {
+    const { shares } = sharesOf(tile, [block], open);
+    // A tile without it: a picture of 256 pixels with its smaller copies, and a ground.
+    expect((shares.byteLength * 4) / 3).toBeLessThan(700e3 / 50);
   });
 
   it('knows its urban cover, off the water by its polygons', () => {

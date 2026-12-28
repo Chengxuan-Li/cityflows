@@ -29,7 +29,7 @@ import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
 import { cutBoxes, cutGround, type Cut } from './cells';
 import { textureBytes } from './budget';
-import { HOUSE_SIDES, PICTURE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
+import { HOUSE_SIDES, SHARE_PX, SQUARES, missingAt, refined, type BuiltGround } from './coarse';
 import type { Detail } from './detail-layer';
 import { setIds } from './ids';
 import type { Placement } from './scene-frame';
@@ -264,7 +264,7 @@ export class TileLayers {
       layer.ground = new Mesh(geometry, material);
       layer.townColours = colours;
       layer.built = message.built;
-      if (layer.built) colours.globeShares.value = shareTexture(layer.built.shares, PICTURE_PX);
+      if (layer.built) colours.globeShares.value = shareTexture(layer.built.shares, SHARE_PX);
       this.colourTown(layer);
       if (cut) layer.cuts!.push({ mesh: layer.ground, cut: cut.cut });
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.

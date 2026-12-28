@@ -13,7 +13,7 @@ import {
   type WebGLRenderer,
 } from 'three';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { missingAt } from '../../dev/globe/coarse';
+import { SHARE_PX, missingAt } from '../../dev/globe/coarse';
 import { detailLayers } from '../../dev/globe/detail';
 import { restoreWires } from '../../dev/globe/detail-layer';
 import { Fetcher } from '../../dev/globe/fetcher';
@@ -77,7 +77,7 @@ class FakeWorker {
         stats,
         built: {
           tile: job.tile,
-          shares: new Uint8Array(2 * 256 * 256),
+          shares: new Uint8Array(2 * SHARE_PX ** 2),
           urban: new Array<number>(16).fill(0.8),
           own: new Array<number>(16).fill(0.1),
           missing: missingAt(job.tile, job.sheets),
