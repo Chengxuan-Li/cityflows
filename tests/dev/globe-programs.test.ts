@@ -11,15 +11,21 @@ import { lonLatToUnit, tileFrame, type TileId } from '../../dev/globe/overture';
 import { Packer } from '../../dev/globe/pack';
 import { LookPrograms, NEAR_WAIT_MS } from '../../dev/globe/programs';
 import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { TREE_MARGIN_M, treeBands } from '../../dev/globe/levels';
 import { TileLayers } from '../../dev/globe/tile-layer';
 import { Tiles, type Settings } from '../../dev/globe/tiles';
 import { WAIT_MS, Warm, tileSamples, type Sample } from '../../dev/globe/warm';
+import { firstVisual } from '../../src/render/lighting';
+import type { Tree } from '../../src/render/vegetation';
 import { buildingMaterial } from '../../src/render3d/context';
+import { crownTwins } from '../../src/render3d/crowns';
 import type { Element } from '../../src/render3d/style-looks';
+import { buildVegetation, type TreeLook } from '../../src/render3d/vegetation';
 
 const FREIBURG = [7.8522, 47.9959] as const;
 const here = '14/8549/5695';
 const GROUND_M = 100;
+const HERE = tileFrame({ z: 14, x: 8549, y: 5695 });
 
 /** Gives a tile's own view at once, and its near detail as the test says. */
 class FakeWorker {
@@ -62,11 +68,16 @@ class FakeWorker {
 }
 
 /** Sends a part with one box in it, or as much as is given. */
-function sendPart(name: DetailLayer, object?: Object3D, element?: Element) {
+function sendPart(
+  name: DetailLayer,
+  object?: Object3D,
+  element?: Element,
+  place = { x: 0, y: 0, scale: 1 },
+) {
   const { worker, job } = FakeWorker.details.at(-1)!;
   const packer = new Packer();
   const box = object ?? new Mesh(new BoxGeometry(), new MeshLambertMaterial());
-  box.name ||= `${name}:1`;
+  if (!object) box.name = `${name}:1`;
   packer.add(name, box, undefined, element);
   worker.send({
     type: 'part',
@@ -76,7 +87,7 @@ function sendPart(name: DetailLayer, object?: Object3D, element?: Element) {
     block: 0,
     blocks: 1,
     layer: structuredClone(packer.done().layer),
-    place: { x: 0, y: 0, scale: 1 },
+    place,
     bytes: 1000,
     atMs: 5,
   } satisfies PartMessage);
@@ -122,10 +133,12 @@ class Compiler {
   }
 }
 
-const seen = (lon: number, lat: number) => {
-  const [ux, uy] = lonLatToUnit(lon, lat);
+/** `east`: how far the camera's target is moved, metres; `back`: how far the camera is west of it. */
+const seen = (lon: number, lat: number, east = 0, back = 0, heightM = 500) => {
+  const [x, uy] = lonLatToUnit(lon, lat);
+  const ux = x + east / HERE.mPerUnit;
   return {
-    camera: { ux, uy, heightM: 500 },
+    camera: { ux: ux - back / HERE.mPerUnit, uy, heightM },
     target: { ux, uy, heightM: 0 },
     fovDeg: 42,
     aspect: 1.4,
@@ -444,5 +457,172 @@ describe('another look', () => {
     await compiler.release();
     await vi.advanceTimersByTimeAsync(5000);
     expect(await first).toBe(false);
+  });
+});
+
+describe('the trees of the near detail', () => {
+  /** Where the camera's target is in the tile's frame. */
+  const [ux, uy] = lonLatToUnit(...FREIBURG);
+  const target = { x: (ux - HERE.cx) * HERE.mPerUnit, y: (uy - HERE.cy) * HERE.mPerUnit };
+  /** A stand of 25 trees, its middle so far east of the target. */
+  const stand = (east: number, place = { x: 0, y: 0, scale: 1 }): Tree[] =>
+    Array.from({ length: 25 }, (_, i) => ({
+      pos: {
+        x: (target.x + east + (i % 5) * 5 - 10 - place.x) / place.scale,
+        y: (target.y + Math.floor(i / 5) * 5 - 10 - place.y) / place.scale,
+      },
+      heightM: 12 + (i % 4),
+      crownM: 6,
+      leafType: 'broadleaved',
+      source: 'wood',
+    }));
+  const planted = (trees: readonly Tree[]) => {
+    const made = buildVegetation(trees, () => GROUND_M, {
+      weights: { oak: 1 },
+      season: 'summer',
+      colour: firstVisual.foliageColour,
+      variation: firstVisual.colourVariation,
+      castShadow: true,
+      seasonal: true,
+    } as unknown as TreeLook);
+    crownTwins(made.group, false).show(true);
+    return made.group;
+  };
+  /** The trees that are drawn: their number by the step, and how far east of the target. */
+  const drawn = (tiles: Tiles, place = { x: 0, y: 0, scale: 1 }) => {
+    const found: { step: string; east: number }[] = [];
+    tiles.root.traverseVisible((o) => {
+      const mesh = o as InstancedMesh;
+      const [kind] = mesh.name.split('-');
+      if (!mesh.isInstancedMesh || !['tree', 'crowns', 'low', 'clumps'].includes(kind!)) return;
+      const step = kind === 'low' ? 'low-crown' : kind === 'clumps' ? 'clump' : 'model-crown';
+      for (let i = 0; i < mesh.count; i++)
+        found.push({
+          step,
+          east: mesh.instanceMatrix.array[i * 16 + 12]! * place.scale + place.x - target.x,
+        });
+    });
+    return found;
+  };
+  const steps = (tiles: Tiles) => {
+    const counts: Record<string, number> = {};
+    for (const { step } of drawn(tiles)) counts[step] = (counts[step] ?? 0) + 1;
+    return counts;
+  };
+  const standInsOf = (tiles: Tiles) =>
+    [...tiles.parts.keys()].filter(({ name }) => /^(tree|crowns|low|clumps)-/.test(name));
+  const gone = (objects: readonly Object3D[]) => {
+    const went = new Set<Object3D>();
+    for (const object of objects)
+      (object as InstancedMesh).addEventListener('dispose', () => went.add(object));
+    return went;
+  };
+
+  it('are drawn in the step of the band they are in', async () => {
+    const { tiles } = open(new Compiler());
+    await enter(tiles);
+    const place = { x: 40, y: -25, scale: 1.004 };
+    const trees = [100, 500, 1300].flatMap((east) => stand(east, place));
+    sendPart('trees', planted(trees), 'tree', place);
+    await frames(tiles, 4);
+    const all = drawn(tiles, place);
+    expect(new Set(all.map(({ step }) => step))).toEqual(
+      new Set(['model-crown', 'low-crown', 'clump']),
+    );
+    for (const { step, east } of all) {
+      const band = treeBands[step as keyof typeof treeBands];
+      expect(east).toBeGreaterThan(band.from);
+      // At the edge of a stand a tree may be left over, which stays itself.
+      if (step !== 'low-crown') expect(east).toBeLessThan(band.to);
+    }
+    const of = (step: string) => all.filter((one) => one.step === step);
+    expect(of('model-crown')).toHaveLength(25);
+    expect(of('low-crown').filter(({ east }) => east < 900)).toHaveLength(25);
+    expect(of('low-crown').length).toBeLessThan(25 + 5);
+  });
+
+  it('keep what they are made from out of the scene and of the look', async () => {
+    const { tiles } = open(new Compiler());
+    await enter(tiles);
+    sendPart('trees', planted(stand(500)), 'tree');
+    await frames(tiles, 4);
+    expect(standInsOf(tiles).map(({ name }) => name)).toEqual(['low-round']);
+    expect(steps(tiles)).toEqual({ 'low-crown': 25 });
+  });
+
+  it('count those near the camera as near, however far it looks', async () => {
+    const { tiles } = open(new Compiler());
+    tiles.enter(...FREIBURG);
+    tiles.see(seen(...FREIBURG, 0, 1800, 120));
+    await frames(tiles);
+    // 100 m from the camera, 1.7 km from its target.
+    sendPart('trees', planted(stand(-1700)), 'tree');
+    await frames(tiles, 4);
+    expect(steps(tiles)).toEqual({ 'model-crown': 25 });
+  });
+
+  it('change as the camera moves, once the programs are ready, and the old ones go', async () => {
+    const compiler = new Compiler();
+    const { tiles, programs } = open(compiler);
+    await enter(tiles);
+    sendPart('trees', planted(stand(500)), 'tree');
+    await frames(tiles, 4);
+    const old = standInsOf(tiles);
+    const went = gone(old);
+    // Within the margin nothing is made.
+    tiles.see(seen(...FREIBURG, TREE_MARGIN_M - 5));
+    await frames(tiles, 4);
+    expect(standInsOf(tiles)).toEqual(old);
+    expect(tiles.report().trees.due).toBe(0);
+    // As if the crowns' program were not there yet.
+    const waiting: (() => void)[] = [];
+    const ready = programs.whenReady.bind(programs);
+    programs.whenReady = async (object, waitMs) => {
+      await new Promise<void>((done) => waiting.push(done));
+      return ready(object, waitMs);
+    };
+    tiles.see(seen(...FREIBURG, 400));
+    await frames(tiles, 4);
+    expect(steps(tiles)).toEqual({ 'low-crown': 25 });
+    expect(went.size).toBe(0);
+    expect(tiles.report().trees.due).toBe(1);
+    for (const done of waiting) done();
+    await frames(tiles, 4);
+    expect(steps(tiles)).toEqual({ 'model-crown': 25 });
+    expect(went).toEqual(new Set(old));
+    expect(standInsOf(tiles)).toHaveLength(1);
+    expect(tiles.report().trees).toMatchObject({ due: 0, 'model-crown': 25, 'low-crown': 0 });
+  });
+
+  it('go when their part is replaced, and when the tile goes', async () => {
+    const { tiles } = open(new Compiler());
+    await enter(tiles);
+    sendPart('trees', planted(stand(500)), 'tree');
+    await frames(tiles, 4);
+    const first = standInsOf(tiles);
+    const firstGone = gone(first);
+    sendPart('trees', planted(stand(100)), 'tree');
+    expect(steps(tiles)).toEqual({ 'low-crown': 25 });
+    await frames(tiles, 4);
+    expect(steps(tiles)).toEqual({ 'model-crown': 25 });
+    expect(firstGone).toEqual(new Set(first));
+    const second = standInsOf(tiles);
+    const secondGone = gone(second);
+    expect(second).toHaveLength(1);
+    tiles.setDetail(0);
+    expect(standInsOf(tiles)).toEqual([]);
+    expect(secondGone).toEqual(new Set(second));
+  });
+
+  it('leave the other plants of the greenery as they are', async () => {
+    const { tiles } = open(new Compiler());
+    await enter(tiles);
+    const group = planted(stand(500));
+    const shrub = new Mesh(new BoxGeometry(), new MeshLambertMaterial());
+    shrub.name = 'shrub-round';
+    group.add(shrub);
+    sendPart('greenery', group, 'tree');
+    await frames(tiles, 4);
+    expect(near(tiles)).toEqual(['low-round', 'shrub-round']);
   });
 });

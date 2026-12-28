@@ -190,6 +190,17 @@ describe('a tree at each level', () => {
     }
   });
 
+  it('counts from the camera too, where it is nearer than its target', () => {
+    const target = unitOf(frame, { x: 2000, y: 0 });
+    const [ux, uy] = unitOf(frame, { x: 0, y: 0 });
+    const at = (heightM: number) =>
+      standInTrees(group, { frame, offset }, target, undefined, { ux, uy, heightM }).counts;
+    expect(standInTrees(group, { frame, offset }, target).counts['model-crown']).toBe(0);
+    expect(at(0)['model-crown']).toBe(trees.length);
+    // Its height counts: from high above nothing is near.
+    expect(at(600)).toMatchObject({ 'model-crown': 0, 'low-crown': trees.length });
+  });
+
   it('draws the low crowns with the materials of the model crowns', () => {
     const of = (root: Object3D, prefix: string) =>
       new Set(meshesOf(root).flatMap((m) => (m.name.startsWith(prefix) ? [m.material] : [])));

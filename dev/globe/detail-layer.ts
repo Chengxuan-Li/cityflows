@@ -16,6 +16,8 @@ import {
 import { groundTier, setGroundTier } from '../../src/render3d/ground-depth';
 import type { Element } from '../../src/render3d/style-looks';
 import { detailLayers, type Density, type DetailLayer } from './detail';
+import { NearTrees, type Seen } from './near-trees';
+import type { TileFrame } from './overture';
 import type { Programs } from './programs';
 import type { Layer } from './tile-layer';
 import { unpack, type Unpacked } from './unpack';
@@ -30,6 +32,8 @@ export interface NearPart {
   readonly job: number;
   readonly group: Group;
   readonly unpacked: Unpacked;
+  /** Its trees, by their distance. */
+  readonly trees?: NearTrees;
   /** Without anything in it: the tile has nothing of this layer. */
   readonly empty: boolean;
   readonly bytes: number;
@@ -74,6 +78,10 @@ function layUnder(ground: Mesh, own: Material, under: boolean) {
 
 const keyOf = ({ name, block, blocks }: NearPart) => `${name} ${block}/${blocks}`;
 
+/** The trees are chosen again no sooner than this many times what the last choice took, so that a
+ * camera on the move keeps most of its frames free of it. */
+const TREES_REST = 10;
+
 /** A mesh's `onBeforeRender` is code, and does not come out of the worker. The power lines' wires
  * (power-wires.ts) take the size of the picture that is being drawn from theirs, and without it each
  * wire is as wide as the screen. */
@@ -91,6 +99,8 @@ export class DetailLayers {
   /** The built density under the detail tiles, one grid for the style pass's lawns. */
   density?: { texture: DataTexture; rect: [number, number, number, number] };
   private densityDirty = false;
+  /** When the trees of a tile may next be chosen, on the page's clock. */
+  private treesFrom = 0;
 
   /** `parts` is told what each object is drawn as (tiles.ts). `programs`: those that a part waits for
    * before it joins the scene, where it does. */
@@ -100,8 +110,8 @@ export class DetailLayers {
   ) {}
 
   /** A part from a worker as objects. Nothing of it shows yet: it is to `join`, or be let go of
-   * (`discard`). */
-  make(layer: Layer, message: PartMessage): NearPart {
+   * (`discard`). `frame`: the tile's; `seen`: where the camera is, for the trees. */
+  make(layer: Layer, message: PartMessage, frame: TileFrame, seen: Seen): NearPart {
     const start = performance.now();
     const { id, name, block, blocks, place, bytes, density, atMs } = message;
     const unpacked = unpack(message.layer);
@@ -112,12 +122,25 @@ export class DetailLayers {
       objects.traverse(restoreWires);
       group.add(objects);
     }
+    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
+    // Its own metres are the tile's but for `place.scale`.
+    const { mPerUnit } = frame;
+    const trees = NearTrees.from(
+      group,
+      {
+        frame: { ...frame, mPerUnit: mPerUnit / place.scale },
+        offset: { x: place.x / place.scale, y: place.y / place.scale },
+      },
+      seen,
+      this.parts,
+      this.programs(),
+    );
+    if (trees) group.add(trees.group);
     const part = {
-      ...{ name, block, blocks, job: id, group, unpacked, bytes, density, atMs },
+      ...{ name, block, blocks, job: id, group, unpacked, trees, bytes, density, atMs },
       empty: unpacked.layers.size === 0,
       unpackMs: performance.now() - start,
     };
-    for (const [object, element] of unpacked.elements) this.parts.set(object, element);
     layer.detail ??= nothingYet();
     layer.detail.waiting.add(part);
     return part;
@@ -151,6 +174,7 @@ export class DetailLayers {
   private letGo(part: NearPart) {
     // Its own materials are back in place then, to be let go of.
     this.programs()?.forget(part.group);
+    part.trees?.dispose();
     for (const object of part.unpacked.elements.keys()) this.parts.delete(object);
     part.group.removeFromParent();
     part.unpacked.dispose();
@@ -180,6 +204,41 @@ export class DetailLayers {
     detail.parts.delete(key);
     this.letGo(part);
     if (part.density) this.densityDirty = true;
+  }
+
+  /** The trees that are drawn. */
+  private *treesOf(layers: readonly Layer[]) {
+    for (const { detail } of layers)
+      if (detail?.on)
+        for (const { trees, group } of detail.parts.values())
+          if (trees && group.visible) yield trees;
+  }
+
+  /** Has the trees follow the camera: called once a frame. One part's are chosen again in a frame,
+   * those first for which the camera moved most. */
+  followTrees(layers: readonly Layer[], seen: Seen, now: number, changed: () => void) {
+    if (now < this.treesFrom) return;
+    let most = 0,
+      next: NearTrees | undefined;
+    for (const trees of this.treesOf(layers)) {
+      const moved = trees.due(seen);
+      if (moved > most) [most, next] = [moved, trees];
+    }
+    if (!next) return;
+    const start = performance.now();
+    next.follow(seen, changed);
+    this.treesFrom = now + TREES_REST * (performance.now() - start);
+  }
+
+  /** How many trees are drawn as what, and the parts of which they are to change (`due`). */
+  treesDrawn(layers: readonly Layer[], seen: Seen) {
+    const sum = { 'model-crown': 0, 'low-crown': 0, clump: 0, due: 0 };
+    for (const trees of this.treesOf(layers)) {
+      for (const step of ['model-crown', 'low-crown', 'clump'] as const)
+        sum[step] += trees.counts[step];
+      if (trees.changing || trees.due(seen)) sum.due++;
+    }
+    return sum;
   }
 
   /** Draws a tile with its near detail or without it. */

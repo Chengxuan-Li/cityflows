@@ -94,7 +94,7 @@ export interface Unpacked {
 }
 
 /** Once an attribute is on the GPU its copy in memory is let go (tiles.ts does the same). */
-function releaseAfterUpload(attribute: BufferAttribute) {
+export function releaseAfterUpload(attribute: BufferAttribute) {
   attribute.onUpload(function (this: BufferAttribute) {
     (this as unknown as { array: unknown }).array = new Float32Array(0);
   });

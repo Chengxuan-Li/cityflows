@@ -366,8 +366,16 @@ class Instances {
   }
 }
 
-/** The trees under `vegetation` by their distance from the camera's target (`target`, units): near
- * it as they are, then as low crowns, then clumps. `vegetation` is the group of `buildVegetation`
+/** Where the camera is: units, and metres over the ground. */
+export interface Eye {
+  ux: number;
+  uy: number;
+  heightM: number;
+}
+
+/** The trees under `vegetation` by their distance from the camera's target (`target`, units), or from
+ * the camera itself (`eye`) where that is less: a long flat view passes over trees that are close to
+ * the camera and far from what it looks at. Near they are as they are, then low crowns, then clumps. `vegetation` is the group of `buildVegetation`
  * once `crownTwins` chose what shows, and stays as it is; the crowns are found by their names there,
  * and what else is in the group is left out. With the choice of the call `before` on the same trees,
  * what is within `TREE_MARGIN_M` of the edge of its band stays as it was.
@@ -380,6 +388,7 @@ export function standInTrees(
   { frame, offset }: TreePlace,
   target: Unit,
   before?: TreeChoice,
+  eye?: Eye,
 ): TreeStandIns {
   const sources: InstancedMesh[] = [];
   vegetation.traverseVisible((object) => {
@@ -398,7 +407,12 @@ export function standInTrees(
     for (let k = 0; k < 3; k++) to[source]!.colours.push(instanceColor?.array[i * 3 + k] ?? 1);
   };
   const metresFrom = (ux: number, uy: number) =>
-    Math.hypot(ux - target[0], uy - target[1]) * frame.mPerUnit;
+    Math.min(
+      Math.hypot(ux - target[0], uy - target[1]) * frame.mPerUnit,
+      eye
+        ? Math.hypot((ux - eye.ux) * frame.mPerUnit, (uy - eye.uy) * frame.mPerUnit, eye.heightM)
+        : Infinity,
+    );
   const total = sources.reduce((sum, mesh) => sum + mesh.count, 0);
   const was = before?.near.length === total ? before : undefined;
   const choice = { near: new Uint8Array(total), clumps: new Set<string>() };

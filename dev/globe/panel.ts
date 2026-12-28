@@ -151,6 +151,12 @@ export const programRows = (programs: Report['programs']) => {
   return `<tr><td>Shader programs</td><td>${programs.programs} (${ready} of ${kinds} kinds ready)${rest.length ? `; ${rest.join('; ')}` : ''}</td></tr>`;
 };
 
+/** What stands for the near detail's trees (clumps.ts). */
+const treeRow = (trees: Report['trees']) => {
+  const n = (step: 'model-crown' | 'low-crown' | 'clump') => trees[step].toLocaleString();
+  return `<tr><td>Near trees</td><td>${n('model-crown')} model crowns, ${n('low-crown')} low crowns, ${n('clump')} clumps</td></tr>`;
+};
+
 /** How long the tiles took and what they hold. */
 export const tilesSection = (app: PanelApp): Section => ({
   id: 'tiles',
@@ -172,6 +178,7 @@ export const tilesSection = (app: PanelApp): Section => ({
       <tr><td>Trees</td><td>${sum('trees').toLocaleString()}</td></tr>
       <tr><td>Triangles, buffers</td><td>${(sum('triangles') / 1e6).toFixed(2)} M, ${mb(sum('bytes'))}</td></tr>
       ${programRows(report.programs)}
+      ${treeRow(report.trees)}
       <tr><td>Cache</td><td>${cacheText || '…'} <button data-do="clear">Clear</button></td></tr>
     </table>`;
   },

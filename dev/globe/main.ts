@@ -347,6 +347,7 @@ const api = {
     tiles.report().detailPending === 0 &&
     tiles.running() === 0 &&
     view.programs.report().waiting === 0 &&
+    tiles.report().trees.due === 0 &&
     view.chosenLook === view.style,
   settings,
 };
