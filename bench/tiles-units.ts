@@ -15,7 +15,7 @@ import { builderVersion, optionsOf } from './tiles-pool';
 //   node --experimental-transform-types --import ./bench/register.ts bench/tiles-units.ts \
 //     --projects <dir of units> --out <dir> [--root <dir>] [--place a2] [--parallel 6]
 //     [--worker-gb 30] [--workers <per unit>] [--osm-date 2026-12-15] [--only z11-1077-692,...]
-//     [--layers <list>]
+//     [--layers <list>] [--heap-gb <GB>]
 // --worker-gb: the memory a unit's process (or each of its workers) is counted at; --workers: a
 // pool for each unit's steps (its parent opens the unit too while the unit's facts are not cached).
 // --layers: the layers' step builds these (bench/tiles-build-layers.ts --layers), as the default
@@ -75,7 +75,9 @@ async function main() {
     .sort((a, b) => b.size - a.size);
   mkdirSync(root, { recursive: true });
   const perUnit = Number(option('workers') ?? 0);
-  const heap = `--max-old-space-size=${Math.round(workerGB * 1024 * 1.2)}`;
+  // --heap-gb: the processes' heap limit (a cap, not what they are counted at), 1.2 x --worker-gb
+  // unless given: a unit's parent opens the whole unit, more than a worker's share on the largest.
+  const heap = `--max-old-space-size=${Math.round(Number(option('heap-gb') ?? workerGB * 1.2) * 1024)}`;
   const common = (unit: (typeof units)[number]) => [
     '--project',
     unit.dir,
