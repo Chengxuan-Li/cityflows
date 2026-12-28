@@ -220,8 +220,8 @@ export interface Resolved {
   /** The whole height, where the building has one patched or mapped or takes the default. */
   heightM?: number;
   /** Floors for the app's builder. Without `heightM` it takes 3 m a storey and sets the roof on
-   * top: the floors scaled by the sheet's storey height. With it, patched floors as they are: the
-   * rows of windows under that height. */
+   * top: the floors scaled by the sheet's storey height. With it, the rows of windows under that
+   * height: patched floors, or the mapped ones where a patch gave the height the map lacks. */
   levels?: number;
   roofShape: string;
   /** These have no rule yet: patched, else mapped, else absent. */
@@ -229,7 +229,8 @@ export interface Resolved {
   roofColour?: string;
   wallColour?: string;
   wallMaterial?: string;
-  /** Height and roof shape are always explained, the other properties where a patch sets them. */
+  /** Height and roof shape are always explained, the other properties where a patch sets them, and
+   * mapped floors where they stand under a patched height. */
   why: { height: Why; roof: Why } & Partial<
     Record<Exclude<keyof PatchValues, 'height' | 'roofShape'>, Why>
   >;
@@ -296,7 +297,10 @@ export function resolve(
   }
   const patchedHeight = patched('height', height, metres);
   if (patchedHeight) heightM = patchedHeight.value;
-  if (heightM !== undefined) levels = patchedFloors?.value;
+  // Floors the map gives without a height hold under a patched one: the patch did not set them.
+  const keptFloors = patchedHeight && facts.heightM === undefined ? facts.levels : undefined;
+  if (heightM !== undefined) levels = patchedFloors?.value ?? keptFloors;
+  const floorsWhy = patchedFloors?.why ?? mapped(keptFloors?.toString());
 
   let roofShape: string, roof: Why;
   if (facts.roofShape) {
@@ -337,7 +341,7 @@ export function resolve(
     why: {
       height: patchedHeight?.why ?? height,
       roof: patchedShape?.why ?? roof,
-      ...(patchedFloors && { levels: patchedFloors.why }),
+      ...(floorsWhy && { levels: floorsWhy }),
       ...(roofHeight && { roofHeight: roofHeight.why }),
       ...(roofColour && { roofColour: roofColour.why }),
       ...(wallColour && { wallColour: wallColour.why }),

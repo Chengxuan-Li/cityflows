@@ -2,10 +2,16 @@
 // patch file is a small licensed file of facts, each addressed to an object by its source ref; it
 // is read here and indexed by tile. assemble.ts applies the patches, sheets.ts says what they win
 // over. No DOM, no network, no three.js.
+//
+// A tile that draws a building applies the patches with its ref that are anchored in that tile or
+// in one of its eight neighbours. The limit: a building that crosses more than three tiles in a row
+// is drawn by several of them, a stretch each (assemble.ts joins the pieces of a tile and its
+// neighbours only), and a stretch whose tile is no neighbour of the anchor's stays unpatched. Such
+// a patch is reported as `too-large`.
 import { z } from 'zod';
 import { hashText } from '../../src/geo/seed';
 import type { RoofShape } from '../../src/schema/city';
-import { EXTENT, lonLatToUnit, tileKey, tileOfUnit, type TileId } from './overture';
+import { lonLatToUnit, tileKey, tileOfUnit, type TileId } from './overture';
 
 /** The roof shapes the map's own facts may have (overture.ts, `factsOf`). */
 const roofShapes = [
@@ -149,25 +155,52 @@ export interface PlacedPatch extends Patch {
   file: PatchHeader;
 }
 
-/** A patch that found no object to change, as the tile of its anchor reports it. */
+/** A patch that found no object to change, or not the whole of it. */
 export interface UnmatchedPatch {
   /** The file's id. */
   file: string;
   ref: string;
   anchor: [number, number];
-  /** The tile that holds the anchor. */
+  /** The tile that reports it. */
   tile: string;
-  /** `no-object`: that tile holds no building with the ref. `drawn-elsewhere`: it holds a piece of
-   * one, drawn by a tile more than `REACH` from the anchor; an anchor nearer its middle helps. */
-  reason: 'no-object' | 'drawn-elsewhere';
-  /** The nearest building of that tile, and metres from the anchor to its outline, 0 inside. */
+  /** `no-object`: the tile of the anchor holds no building with the ref. `too-large`: the building
+   * crosses more tiles than a patch reaches, so stretches of it may be drawn without the patch. */
+  reason: 'no-object' | 'too-large';
+  /** The nearest building of that tile (the patch's own where it is too large), and metres from the
+   * anchor to its outline, 0 inside. */
   nearest?: { ref: string; distanceM: number };
+}
+
+export interface AppliedPatch {
+  /** The file's id. */
+  file: string;
+  ref: string;
+  anchor: [number, number];
+  /** Of a building mapped in parts: a patch changes the building and not its parts, which keep
+   * their own roofs, and those counted in `ownHeight` their own height or floors. They may hide
+   * what the patch changed. */
+  parts?: { total: number; ownHeight: number };
 }
 
 /** What became of the patches a tile was given. */
 export interface PatchReport {
-  applied: { file: string; ref: string }[];
+  applied: AppliedPatch[];
   unmatched: UnmatchedPatch[];
+}
+
+/** The reports of several tiles as one. A patch whose anchor misses its building's tile by a little
+ * has no object in the tile of the anchor, and the tile next to it applies it: that is no unmatched
+ * patch. */
+export function wholeReport(reports: readonly PatchReport[]): PatchReport {
+  const key = ({ file, ref, anchor }: AppliedPatch) => JSON.stringify([file, ref, anchor]);
+  const applied = new Map(reports.flatMap((r) => r.applied).map((patch) => [key(patch), patch]));
+  const unmatched = new Map(
+    reports
+      .flatMap((r) => r.unmatched)
+      .filter((patch) => patch.reason === 'too-large' || !applied.has(key(patch)))
+      .map((patch) => [key(patch), patch]),
+  );
+  return { applied: [...applied.values()], unmatched: [...unmatched.values()] };
 }
 
 const reasonOf = (error: z.ZodError) =>
@@ -203,27 +236,23 @@ export function readPatchFile(content: string): PatchFile {
   return { header: file.data.header, patches, rejected };
 }
 
-/** Units round an anchor in which a tile may draw its object: a building that crosses a tile's
- * edge is drawn by the tile of its middle, which need not be the anchor's. 512 units are 200 m at
- * Freiburg, so an anchor anywhere on a building 400 m across will do. */
-export const REACH = EXTENT / 8;
-
 /** The zoom-14 tile that holds a patch's anchor. */
 export const anchorTile = ({ anchor }: Patch) => tileOfUnit(...lonLatToUnit(...anchor));
 
-/** The zoom-14 tiles a patch may change: its anchor's, and those within `REACH` of the anchor. */
-function touchedTiles({ anchor }: Patch): TileId[] {
-  const [ux, uy] = lonLatToUnit(...anchor);
-  const first = tileOfUnit(ux - REACH, uy - REACH),
-    last = tileOfUnit(ux + REACH, uy + REACH);
-  const tiles: TileId[] = [];
-  for (let y = first.y; y <= last.y; y++)
-    for (let x = first.x; x <= last.x; x++) tiles.push({ z: 14, x, y });
-  return tiles;
+/** Whether a patch may change a zoom-14 tile: it is anchored there or in one of the eight tiles
+ * round it. A building is drawn by the tile of its middle, which need not be the anchor's. */
+export function touches(patch: Patch, tile: TileId) {
+  const { x, y } = anchorTile(patch);
+  return Math.abs(x - tile.x) <= 1 && Math.abs(y - tile.y) <= 1;
 }
 
-export const touches = (patch: Patch, tile: TileId) =>
-  touchedTiles(patch).some((t) => t.x === tile.x && t.y === tile.y);
+/** The tiles a patch may change. */
+function touchedTiles(patch: Patch): TileId[] {
+  const { x, y } = anchorTile(patch);
+  return [-1, 0, 1].flatMap((dy) =>
+    [-1, 0, 1].map((dx): TileId => ({ z: 14, x: x + dx, y: y + dy })),
+  );
+}
 
 /** The patches that touch a tile, as they go to a worker. */
 export interface TilePatches {

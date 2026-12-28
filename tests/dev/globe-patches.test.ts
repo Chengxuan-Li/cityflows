@@ -17,9 +17,11 @@ import {
   isLicenceExpression,
   patchSet,
   readPatchFile,
+  wholeReport,
   type PatchValues,
 } from '../../dev/globe/patches';
 import { drawnAs, resolve, scopeAt, worldSheet } from '../../dev/globe/sheets';
+import { mappedRoofShape } from '../../src/render3d/facade-style';
 import { createTerrain } from '../../src/render3d/terrain';
 
 const here: TileId = { z: 14, x: 8549, y: 5695 },
@@ -202,6 +204,19 @@ describe('the resolved values', () => {
     expect(mapped.why.levels).toEqual({ ...from, value: '5' });
   });
 
+  it('a patched height leaves the mapped floors as they are', () => {
+    const { heightM, levels, why } = resolve(
+      { levels: 5 },
+      'osm:way/1',
+      100,
+      scope,
+      placed({ height: 30 }),
+    );
+    expect({ heightM, levels }).toEqual({ heightM: 30, levels: 5 });
+    expect(why.levels).toEqual({ value: '5', source: 'mapped' });
+    expect(why.height.lost).toMatchObject([{ rule: 'storey.height' }]);
+  });
+
   it('the later of two patches wins, whichever file is given first', () => {
     const older = fileOf([patch('osm:way/1', { height: 10, levels: 3 })], { id: 'older' }),
       newer = fileOf([patch('osm:way/1', { height: 12 })], { date: '2026-12-02' });
@@ -238,19 +253,21 @@ const allSeven: PatchValues[] = [
 ];
 
 describe('the index', () => {
+  const farEast: TileId = { ...here, x: here.x + 2 };
   const file = fileOf([
     patch('osm:way/1', { height: 12 }, at(2000, 2000)),
-    patch('osm:way/2', { height: 12 }, at(EXTENT - 20, 2000)),
+    patch('osm:way/2', { height: 12 }, at(2000, 2000, east)),
   ]);
 
-  it('gives a tile only the patches that touch it', () => {
+  it('gives a tile the patches anchored in it and in its eight neighbours', () => {
     const set = patchSet([file]);
     const refs = (tile: TileId) => set.at(tile).patches.map((p) => p.ref);
     expect(refs(here)).toEqual(['osm:way/1', 'osm:way/2']);
+    expect(refs({ ...here, y: here.y + 1 })).toEqual(['osm:way/1', 'osm:way/2']);
     // Its object may reach over the edge and be drawn there.
-    expect(refs(east)).toEqual(['osm:way/2']);
-    expect(refs({ ...here, x: here.x - 1 })).toEqual([]);
-    expect(set.at({ ...here, x: here.x - 1 }).hash).toBe('');
+    expect(refs(farEast)).toEqual(['osm:way/2']);
+    expect(refs({ ...here, x: here.x - 2 })).toEqual([]);
+    expect(set.at({ ...here, x: here.x - 2 }).hash).toBe('');
     // A coarse tile has those of the zoom-14 tiles below it.
     expect(refs({ z: 12, x: here.x >> 2, y: here.y >> 2 })).toEqual(['osm:way/1', 'osm:way/2']);
     expect(refs({ z: 12, x: 0, y: 0 })).toEqual([]);
@@ -261,10 +278,11 @@ describe('the index', () => {
     const other = fileOf([patch('osm:way/3', { height: 5 }, at(2000, 2000))], { id: 'other' });
     const after = patchSet([file, other]);
     expect(after.at(here).hash).not.toBe(before.at(here).hash);
-    expect(after.at(east).hash).toBe(before.at(east).hash);
+    expect(after.at(east).hash).not.toBe(before.at(east).hash);
+    expect(after.at(farEast).hash).toBe(before.at(farEast).hash);
     // Anything that reaches a stored tile counts, the credit included.
     const credited = fileOf([...file.patches], { credit: 'B. Mapper' });
-    expect(patchSet([credited]).at(east).hash).not.toBe(before.at(east).hash);
+    expect(patchSet([credited]).at(farEast).hash).not.toBe(before.at(farEast).hash);
   });
 
   it('hashes the same patches the same, in whatever order they come', () => {
@@ -324,7 +342,7 @@ describe('a tile with patches', () => {
     expect(features[1]).toEqual(plain.features[1]);
     expect(picks[1]).toEqual(plain.picks[1]);
     expect(patches).toEqual({
-      applied: [{ file: 'freiburg-roofs', ref: 'osm:way/1' }],
+      applied: [{ file: 'freiburg-roofs', ref: 'osm:way/1', anchor: at(150, 150) }],
       unmatched: [],
     });
   });
@@ -369,54 +387,125 @@ describe('a tile with patches', () => {
     expect(patches.applied).toHaveLength(1);
   });
 
-  describe('and a building its edge cuts', () => {
-    // Most of it lies in the eastern tile, which draws it.
-    const west = tileOf(building(5, [EXTENT - 40, 100, 40, 60])),
-      rest = tileOf(building(5, [0, 100, 120, 60], {}, east));
-    const both = (anchor: [number, number], parts = [west, rest] as const) => {
-      const { at: patchesAt } = patchSet([fileOf([patch('osm:way/5', { height: 14 }, anchor)])]);
-      const [w, e] = parts;
-      expect(neighboursNeeded(here, w)).toContainEqual([1, 0]);
+  describe('and a building tile edges cut', () => {
+    /** Overture's pieces reach this far past their tile's edge. */
+    const MARGIN = 64;
+    /** A building over a row of tiles from `here` eastward, `x0` to `x1` in units from the corner
+     * of `here`, as each tile holds it: the piece in the tile and in its margin. */
+    const cut = (x0: number, x1: number, tiles: number): TileBuildings[] =>
+      Array.from({ length: tiles }, (_, i) => {
+        const from = Math.max(x0 - i * EXTENT, -MARGIN),
+          to = Math.min(x1 - i * EXTENT, EXTENT + MARGIN);
+        const tile = { ...here, x: here.x + i };
+        return from < to ? tileOf(building(5, [from, 100, to - from, 60], {}, tile)) : tileOf();
+      });
+    /** Each tile of the row built with the patches it is given, and the one report of them all. */
+    const build = (row: TileBuildings[], anchor: [number, number], ref = 'osm:way/5') => {
+      const set = patchSet([fileOf([patch(ref, { height: 14 }, anchor)])]);
+      const built = row.map((mine, i) => {
+        const tile = { ...here, x: here.x + i };
+        const near = neighboursNeeded(tile, mine).map(([dx]) => row[i + dx] ?? tileOf());
+        return assembleBuildings(tileFrame(tile), mine, near, sheets, set.at(tile).patches);
+      });
       return {
-        west: assembleBuildings(frame, w, [e], sheets, patchesAt(here).patches),
-        east: assembleBuildings(tileFrame(east), e, [w], sheets, patchesAt(east).patches),
+        heights: built.map(({ features }) => features.map((f) => f.heightM)),
+        reports: built.map(({ patches }) => patches),
+        whole: wholeReport(built.map(({ patches }) => patches)),
       };
     };
+    const applied = (anchor: [number, number]) => [
+      { file: 'freiburg-roofs', ref: 'osm:way/5', anchor },
+    ];
 
-    it('holds for it from either tile, and is reported once', () => {
-      for (const anchor of [at(EXTENT - 20, 130), at(60, 130, east)]) {
-        const drawn = both(anchor);
-        expect(drawn.west.features).toEqual([]);
-        expect(drawn.east.features.map((f) => f.heightM)).toEqual([14]);
-        expect(drawn.west.patches).toEqual({ applied: [], unmatched: [] });
-        expect(drawn.east.patches.applied).toHaveLength(1);
-        expect(drawn.east.patches.unmatched).toEqual([]);
-      }
+    // Overhangs shorter and longer than the margin, drawn by the one tile and by the other.
+    for (const [x0, x1, drawer] of [
+      [EXTENT - 20, EXTENT + 300, 1],
+      [EXTENT - 200, EXTENT + 600, 1],
+      [EXTENT - 300, EXTENT + 20, 0],
+      [EXTENT - 600, EXTENT + 200, 0],
+    ] as const)
+      for (const x of [x0 + 5, x1 - 5])
+        it(`patches it from ${x0 - EXTENT} to ${x1 - EXTENT}, anchored at ${x - EXTENT}`, () => {
+          const anchor = at(x, 130);
+          const { heights, reports, whole } = build(cut(x0, x1, 2), anchor);
+          expect(heights).toEqual(drawer ? [[], [14]] : [[14], []]);
+          expect(reports.map((r) => r.unmatched)).toEqual([[], []]);
+          expect(whole).toEqual({ applied: applied(anchor), unmatched: [] });
+        });
+
+    it('patches one that crosses a whole tile, from its far end', () => {
+      const anchor = at(EXTENT - 90, 130);
+      const { heights, whole } = build(cut(EXTENT - 100, 2 * EXTENT + 900, 3), anchor);
+      expect(heights).toEqual([[], [14], []]);
+      expect(whole).toEqual({ applied: applied(anchor), unmatched: [] });
     });
 
-    it('is not applied where the anchor tile holds none of it', () => {
-      const inside = tileOf(building(6, [30, 100, 120, 60], {}, east));
-      const set = patchSet([fileOf([patch('osm:way/6', { height: 14 }, at(EXTENT - 20, 130))])]);
-      const drawn = assembleBuildings(tileFrame(east), inside, [], sheets, set.at(east).patches);
-      expect(drawn.features[0]!.heightM).toBe(worldSheet['height.default']);
-      expect(drawn.patches).toEqual({ applied: [], unmatched: [] });
-      const anchored = assembleBuildings(frame, own, [], sheets, set.at(here).patches);
-      expect(anchored.patches.unmatched).toMatchObject([
-        { ref: 'osm:way/6', reason: 'no-object', nearest: { ref: 'osm:way/2' } },
+    it('says so where one is too large to be patched whole', () => {
+      // Over four tiles or more, several tiles draw a stretch each, patched or not.
+      const { heights, whole } = build(
+        cut(EXTENT - 100, 5 * EXTENT + 900, 6),
+        at(EXTENT - 90, 130),
+      );
+      expect(heights[1]).toEqual([14]);
+      expect(heights[4]).toEqual([worldSheet['height.default']]);
+      expect(whole.applied).toHaveLength(1);
+      expect(whole.unmatched).toMatchObject([
+        { ref: 'osm:way/5', reason: 'too-large', nearest: { ref: 'osm:way/5', distanceM: 0 } },
       ]);
     });
 
-    it('is reported where the tile that draws it is too far from the anchor', () => {
-      const long = [
-        tileOf(building(5, [EXTENT - 1500, 100, 1500, 60])),
-        tileOf(building(5, [0, 100, 2000, 60], {}, east)),
-      ] as const;
-      const drawn = both(at(EXTENT - 1400, 130), long);
-      expect(drawn.east.features[0]!.heightM).toBe(worldSheet['height.default']);
-      expect(drawn.west.patches.unmatched).toMatchObject([
-        { reason: 'drawn-elsewhere', nearest: { ref: 'osm:way/5', distanceM: 0 } },
-      ]);
+    it('goes by the ref where the anchor misses the tile of its building', () => {
+      const row = [own, tileOf(building(6, [300, 100, 120, 60], {}, east))];
+      const { heights, reports, whole } = build(row, at(EXTENT - 20, 130), 'osm:way/6');
+      expect(heights[1]).toEqual([14]);
+      // The anchor's tile cannot see the building; the whole report knows better.
+      expect(reports[0]!.unmatched).toMatchObject([{ ref: 'osm:way/6', reason: 'no-object' }]);
+      expect(whole.applied).toHaveLength(1);
+      expect(whole.unmatched).toEqual([]);
     });
+  });
+
+  it('draws a patched flat roof as a flat roof the map gives', () => {
+    const tiled = tileOf(
+      building(1, [100, 100, 100, 60], {
+        height: 9,
+        roof_shape: 'gabled',
+        roof_height: 4,
+        roof_material: 'roof_tiles',
+      }),
+    );
+    const roofBy = (set: PatchValues) =>
+      assemble([patch('osm:way/1', set)], tiled).features[0]!.roof!;
+    expect(roofBy({ height: 12 })).toEqual({
+      shape: 'gabled',
+      heightM: 4,
+      material: 'roof_tiles',
+    });
+    expect(roofBy({ roofShape: 'flat' })).toEqual({ shape: 'flat' });
+    expect(mappedRoofShape(roofBy({ roofShape: 'flat', roofHeight: 1 }))).toBe('flat');
+    // A material a flat roof can have stays.
+    const gravel = tileOf(building(1, [100, 100, 100, 60], { roof_material: 'gravel' }));
+    const { features } = assemble([patch('osm:way/1', { roofShape: 'flat' })], gravel);
+    expect(features[0]!.roof).toEqual({ shape: 'flat', material: 'gravel' });
+  });
+
+  it('counts the parts that may hide a patch', () => {
+    const part = (way: number, box: [number, number, number, number], props: Props = {}) =>
+      building(way, box, { ...props, building_id: 'gers-1' });
+    const parts = [
+      part(11, [100, 100, 40, 60], { height: 20 }),
+      part(12, [140, 100, 30, 60], { num_floors: 3 }),
+      part(13, [170, 100, 30, 60]),
+    ];
+    const { patches } = assemble([patch('osm:way/1', { height: 14 })], { ...own, parts });
+    expect(patches.applied).toEqual([
+      {
+        file: 'freiburg-roofs',
+        ref: 'osm:way/1',
+        anchor: at(150, 150),
+        parts: { total: 3, ownHeight: 2 },
+      },
+    ]);
   });
 
   describe('is built', () => {
