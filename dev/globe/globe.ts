@@ -1,5 +1,5 @@
 // Prototype (not for main): the far view. MapLibre's globe over the same published tiles, to
-// choose a place and to draw the region. Entering the 3D view is a plain handover.
+// choose a place and to draw the region. Far out it takes the 3D view's place (handover.ts).
 import {
   Map,
   addProtocol,
@@ -11,6 +11,7 @@ import {
 import 'maplibre-gl/dist/maplibre-gl.css';
 import mapWorkerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import { Protocol } from 'pmtiles';
+import { FOV_DEG, mapOfPose, poseOfMap, type GeoPose, type Side } from './handover';
 
 setWorkerUrl(mapWorkerUrl);
 addProtocol('pmtiles', new Protocol().tile);
@@ -227,25 +228,31 @@ function styleOf(release: string): StyleSpecification {
   };
 }
 
-export class Globe {
+export class Globe implements Side {
   readonly map: Map;
   drawing = false;
   private points: [number, number][] = [];
   private shown?: [number, number][];
+  /** Nothing is loading or fading since the last `goTo`. */
+  ready = false;
 
   constructor(
-    container: HTMLElement,
+    readonly element: HTMLElement,
     release: string,
     private readonly events: { onRegion: (polygon: [number, number][]) => void },
   ) {
     this.map = new Map({
-      container,
+      container: element,
       style: styleOf(release),
       center: [7.6, 48.03],
       zoom: 2.2,
       maxZoom: 15.5,
+      // As far as the 3D view tilts (0.47 of a half turn).
+      maxPitch: 84.6,
       attributionControl: { compact: true },
     });
+    this.map.setVerticalFieldOfView(FOV_DEG);
+    this.map.on('idle', () => (this.ready = true));
     this.map.on('click', (event) => {
       if (!this.drawing) return;
       this.points.push([event.lngLat.lng, event.lngLat.lat]);
@@ -260,6 +267,29 @@ export class Globe {
 
   flyTo(lon: number, lat: number, zoom: number) {
     this.map.jumpTo({ center: [lon, lat], zoom });
+  }
+
+  /** The camera over the Earth, in the 3D view's terms. */
+  at(): GeoPose {
+    const { map } = this;
+    const { lng, lat } = map.getCenter();
+    const [zoom, pitch, bearing] = [map.getZoom(), map.getPitch(), map.getBearing()];
+    return poseOfMap({ lon: lng, lat, zoom, pitch, bearing }, this.height);
+  }
+
+  /** Sets the camera over the Earth, on a map that may have been hidden until now. */
+  goTo(pose: GeoPose) {
+    const { map, element } = this;
+    const canvas = map.getCanvas();
+    if (canvas.clientWidth !== element.clientWidth || canvas.clientHeight !== element.clientHeight)
+      map.resize();
+    const { lon, lat, zoom, pitch, bearing } = mapOfPose(pose, this.height);
+    this.ready = false;
+    map.jumpTo({ center: [lon, lat], zoom, pitch, bearing });
+  }
+
+  private get height() {
+    return this.element.clientHeight || 1;
   }
 
   resize() {
