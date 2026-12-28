@@ -1,32 +1,37 @@
-// Prototype (not for main): the tiles round the camera. Asks the workers for them nearest first,
-// places each in the session's frame, hands its buffers to the GPU and drops what falls behind.
-// Which tiles: select.ts. In what order: queue.ts. What is drawn: tile-layer.ts, detail-layer.ts.
+// Prototype (not for main): the tiles on the page. It gives the workers the jobs the plan starts
+// (tile-plan.ts: which tiles, in what order, what is drawn and what goes), makes what they send into
+// objects of the scene (tile-layer.ts, detail-layer.ts) and keeps those in the scene's frame.
 import { Group, type Object3D } from 'three';
 import type { Element } from '../../src/render3d/style-looks';
-import { EXTENT, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
-import { regionTouches, sheetKey, type Sheets } from './sheets';
+import { textureBytes } from './budget';
 import { cacheHas, cacheKey } from './cache';
-import { Fetcher } from './fetcher';
+import { cancelMessage } from './cancel';
+import { coarseLevels, type CoarseLevel } from './coarse';
 import type { Density, DetailLayer } from './detail';
 import { DetailLayers } from './detail-layer';
+import { Fetcher } from './fetcher';
+import type { BuildJob } from './job-build';
+import type { CoarseJob, CoarseStats } from './job-coarse';
+import type { DetailJob, DetailTimes } from './job-detail';
+import { idsOf, rangeOf, type IdTable } from './ids';
+import { inTime } from './in-time';
+import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
 import type { PackedLayer } from './pack';
-import { Queue, workOf } from './queue';
-import { SceneFrame } from './scene-frame';
-import { byDistance, select } from './select';
+import type { Source } from './queue';
+import { SceneFrame, type Shift } from './scene-frame';
+import { zoomOf, type Level } from './select';
+import { regionTouches, sheetKey, sheetsAt, type Sheets } from './sheets';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
-import type { BuildJob, DetailJob, DetailTimes } from './worker';
+import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
+import { nameOf, ringsApart, type PlanView } from './tile-rule';
+import type { HaveMessage, NeedMessage } from './worker-data';
 
-export interface Settings {
+export interface Settings extends PlanSettings {
   release: string;
-  /** Tiles each way round the camera's tile drawn in full; one more ring is drawn plain. */
-  near: number;
-  far: number;
   useCache: boolean;
   workers: number;
-  /** How many of the tiles nearest the camera's target get the near detail (detail.ts): streets,
-   * the graded ground, trees and the rest. 0: none. */
-  detail: number;
-  /** The layers of it that are built. */
+  /** The layers of the near detail that are built (detail.ts): streets, the graded ground, trees and
+   * the rest. */
   layers: DetailLayer[];
   /** Cells of its terrain grid along a tile's side. */
   cells: number;
@@ -36,76 +41,186 @@ export interface Settings {
   crowns: 'model' | 'kit';
 }
 
-interface Slot {
-  tile: TileId;
-  frame: TileFrame;
-  detail: 'near' | 'far';
-  /** What is drawn. */
-  layer?: Layer;
-  /** What was drawn before the last rule change, for the before-and-after view. */
-  before?: Layer;
-  job?: number;
-  state: 'queued' | 'building' | 'first' | 'complete' | 'failed';
-  /** When the tile was asked for, on the page's clock. */
-  asked: number;
-  firstAt?: number;
-  completeAt?: number;
-  error?: string;
-}
+type TileSlot = Slot<Layer>;
+
+/** What a worker sends: one of its jobs' results, or a request of its own. */
+type Message =
+  | NeedMessage
+  | { type: 'cancelled' | 'cache'; id: number }
+  | { type: 'error'; id: number; message: string; late: boolean }
+  | (TileResult & { type: 'first' | 'complete' | 'coarse'; id: number; trees?: Float32Array })
+  | {
+      type: 'detail';
+      id: number;
+      layer?: PackedLayer;
+      offset: { x: number; y: number };
+      density?: Density;
+      stats: DetailTimes;
+    };
+
+const texturePx = (level: Level) => (level === 'L1' ? 2048 : level === 'L1-plain' ? 1024 : 256);
+/** The levels whose tiles have ground, the finest first. */
+const grounds: readonly Level[] = ['L1', 'L1-plain', 'L2', 'L3', 'L4', 'L5'];
+
+/** A click finds buildings to this distance, metres: farther out the globe takes over (handover.ts). */
+const PICK_M = 200_000;
+/** Nothing that is built stands higher over the ground, metres; and no ground is higher. */
+const TALLEST_M = 400;
+const HIGHEST_M = 9000;
+/** How a click's ray goes on over ground that nothing holds, metres. */
+const NO_GROUND_STEP_M = 20;
+
+/** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
+const STORE_MS = 1000;
+/** A coarse tile is made again for the boxes of this many more of its children. */
+const MORE_CHILDREN = 4;
+
+/** The zoom-14 tiles in a coarser one. */
+const childrenOf = ({ z, x, y }: TileId): TileId[] => {
+  const n = 2 ** (14 - z);
+  return Array.from({ length: n * n }, (_, i) => ({
+    z: 14,
+    x: x * n + (i % n),
+    y: y * n + Math.floor(i / n),
+  }));
+};
+
+/** What a coarse tile reads (worker-data.ts `loadCoarseBase`, `loadFootprints`, `loadLines`). */
+const coarseSourcesOf = (tile: TileId, level: CoarseLevel): Source[] => {
+  const { footprints, thinning } = coarseLevels[level];
+  return [
+    { theme: 'base', tile },
+    ...(footprints ? [{ theme: 'buildings', tile }] : []),
+    ...thinning.map(({ zoom }) => ({
+      theme: 'transportation',
+      tile: { z: zoom, x: tile.x >> (tile.z - zoom), y: tile.y >> (tile.z - zoom) },
+    })),
+  ];
+};
+
+/** What a zoom-14 tile's own view and its near detail read. */
+const sourcesOf = (tile: TileId): Source[] => [
+  { theme: 'buildings', tile },
+  { theme: 'base', tile: { z: 13, x: tile.x >> 1, y: tile.y >> 1 } },
+  { theme: 'transportation', tile },
+];
+
+/** The skirts between a coarse tile and the finer ones in it go at least this deep, metres. */
+const LEAST_SKIRT_M = 40;
+
+const newWorker = () => new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
 
 export class Tiles {
   readonly root = new Group();
+  /** What was drawn before the last rule change, for the before-and-after view. */
   readonly beforeRoot = new Group();
   /** What each mesh is drawn as in the app's drawn styles (style-pass.ts `StyleParts`). */
   readonly parts = new Map<Object3D, Element>();
-  private readonly slots = new Map<string, Slot>();
-  private readonly queue = new Queue<Worker>();
-  private readonly jobs = new Map<number, Slot>();
-  private readonly detailJobs = new Map<number, { slot: Slot; layer: Layer }>();
+  private readonly plan: TilePlan<Layer, Worker>;
+  private readonly workers: Worker[];
   private readonly layers = new TileLayers(this.parts);
   private readonly details = new DetailLayers(this.parts);
+  /** By slot name. */
+  private readonly before = new Map<string, Layer>();
+  private readonly frames = new WeakMap<TileSlot, TileFrame>();
+  /** The first view a job sent, for what it sends after it. */
+  private readonly arriving = new WeakMap<TileSlot, Layer>();
+  /** How many of its children's buildings a coarse tile was made with. */
+  private readonly children = new WeakMap<TileSlot, number>();
+  /** Page clock, by slot name: when its near detail was asked of a worker. */
+  private readonly detailAsked = new Map<string, number>();
+  /** What a near detail that failed measured before it stopped. */
+  private readonly detailStats = new Map<string, DetailTimes>();
+  /** What the page asked of the cache (`cache`), by the id it was sent with. */
+  private readonly cacheAsks = new Map<
+    number,
+    { worker: Worker; op: 'clear' | 'stats'; done: (stats: CacheStats) => void }
+  >();
+  private nextCacheAsk = 1e9;
   /** The layers of the near detail that are shown. */
   readonly shown = this.details.shown;
   onDensity: () => void = () => {};
   readonly fetcher: Fetcher;
   private readonly scene = new SceneFrame();
-  private centre: TileId = { z: 14, x: 0, y: 0 };
-  /** The camera's target in units, and the rings round it, as of the last `moveTo`. */
-  private view = { ux: 0, uy: 0, near: 0, far: 0 };
+  private target = { ux: 0, uy: 0 };
   /** False until a place is chosen: nothing is asked for before. */
-  private entered = false;
+  entered = false;
   /** The page's clock when the place was entered or the rules last changed. */
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
   onChange: () => void = () => {};
   /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone. */
   lastChange?: { buildings: number; tiles: number; kept: number; startedAt: number; ms?: number };
+  /** The tiles of that change whose new view is still to come, by slot name. */
+  private changing = new Set<string>();
 
   constructor(
     public sheets: Sheets,
     readonly settings: Settings,
+    private readonly makeWorker: () => Worker = newWorker,
   ) {
     this.fetcher = new Fetcher(settings.release);
-    for (let i = 0; i < settings.workers; i++) {
-      const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-      worker.onmessage = (event) => this.received(worker, event.data);
-      this.queue.workers.push(worker);
-    }
+    this.workers = Array.from({ length: settings.workers }, () => this.openWorker());
+    this.plan = new TilePlan<Layer, Worker>(settings, {
+      workers: this.workers,
+      fetch: (source, signal) => this.fetcher.fetch(source, signal),
+      cached: ({ theme, tile }) => this.fetcher.has(theme, tile),
+      sources: (slot) => this.sourcesFor(slot),
+      rules: (tile, level) => sheetKey(sheetsAt(this.sheets, level), tile),
+      start: (worker, id, slot) => {
+        if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
+        worker.postMessage(this.jobOf(slot, id));
+      },
+      cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
+      better: (slot) =>
+        slot.level === 'L2' &&
+        this.childrenHere(slot.tile).length >= (this.children.get(slot) ?? 0) + MORE_CHILDREN,
+      renew: (worker) => this.renewWorker(worker),
+      discard: (slot, layer) => {
+        if (slot.level === 'N') return this.details.drop(layer);
+        this.dispose(layer);
+        const old = this.before.get(slot.name);
+        if (old) this.dispose(old);
+        this.before.delete(slot.name);
+      },
+      draw: (drawn) => this.draw(drawn),
+      failed: (name, reason) => {
+        console.error(name.startsWith('N ') ? 'detail' : 'tile', name, reason);
+        this.settleChange(name);
+        this.onChange();
+      },
+      dropped: (name) => this.settleChange(name),
+    });
   }
 
-  /** The built density under the detail tiles, one grid for the style pass's lawns. */
-  get density() {
-    return this.details.density;
-  }
+  // --- The scene's frame ------------------------------------------------------------------------
 
-  /** Starts a session at a place: the origin of the scene's frame. */
+  /** Starts a session at a place: the origin of the scene's frame. The tiles are asked for once the
+   * camera is there (`see`). */
   enter(lon: number, lat: number) {
-    for (const key of [...this.slots.keys()]) this.drop(key);
+    this.clearBefore();
+    this.plan.clear();
     this.scene.anchor(lon, lat);
     this.epoch = performance.now();
     this.lastChange = undefined;
+    this.changing.clear();
     this.entered = true;
-    this.moveTo(0, 0);
+  }
+
+  /** Moves the scene's anchor to the camera's target once that is far from it (scene-frame.ts), and
+   * places all that is held again. The caller shifts what it has in the scene by what this gives,
+   * before the next picture. */
+  follow(x: number, z: number): Shift | undefined {
+    const shift = this.scene.follow(x, z);
+    if (!shift) return undefined;
+    for (const slot of this.plan.slots.values()) {
+      const at = this.scene.place(this.frameOf(slot));
+      if (slot.made && slot.level !== 'N') this.layers.place(slot.made, at);
+      const before = this.before.get(slot.name);
+      if (before) this.layers.place(before, at);
+    }
+    this.details.moved();
+    return shift;
   }
 
   /** The scene's x and z of a unit. */
@@ -116,261 +231,348 @@ export class Tiles {
     return this.scene.toUnit(x, z);
   }
 
-  /** Asks for the tiles round a point of the scene and drops those far from it. */
-  moveTo(x: number, z: number) {
-    if (!this.entered) return;
-    const [ux, uy] = this.toUnit(x, z);
-    const centre = { z: 14, x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
-    this.centre = centre;
-    const { near, far } = this.settings;
-    for (const [key, slot] of this.slots) {
-      const distance = Math.max(Math.abs(slot.tile.x - centre.x), Math.abs(slot.tile.y - centre.y));
-      if (distance > far + 1) this.drop(key);
-      // The near detail stays while the tile is near, and goes when it is not.
-      else if (distance > near && slot.layer?.detail) this.details.drop(slot.layer);
-    }
-    this.view = { ux, uy, near, far };
-    this.trimDetail();
-    for (const { tile, level } of this.wanted()) {
-      if (level === 'N') continue; // Asked for when a worker is free (`pump`).
-      const detail = level === 'L1' ? 'near' : 'far';
-      const key = tileKey(tile);
-      const slot = this.slots.get(key);
-      if (!slot) {
-        // A near tile is asked for now, unless it is in the cache and needs nothing from the
-        // network. A far tile is asked for when a worker starts on it, so that it does not take
-        // bandwidth from the first view.
-        const texturePx = detail === 'near' ? 2048 : 1024;
-        const { release, useCache } = this.settings;
-        if (detail === 'far') {
-          // Nothing yet.
-        } else if (!useCache) this.fetcher.prefetch(tile);
-        else
-          void cacheHas(
-            cacheKey(release, tile, detail, texturePx, sheetKey(this.sheets, tile)),
-          ).then((has) => {
-            if (!has) this.fetcher.prefetch(tile);
-          });
-        this.slots.set(key, {
-          tile,
-          frame: tileFrame(tile),
-          detail,
-          state: 'queued',
-          asked: performance.now(),
-        });
-      } else if (slot.detail !== detail && detail === 'near') {
-        // A plain tile that came near is built again in full; what is drawn stays until then.
-        slot.detail = detail;
-        if (slot.state !== 'building') slot.state = 'queued';
-        slot.asked = performance.now();
-        slot.firstAt = slot.completeAt = undefined;
-      }
-    }
-    this.pump();
+  private frameOf(slot: TileSlot) {
+    let frame = this.frames.get(slot);
+    if (!frame) this.frames.set(slot, (frame = tileFrame(slot.tile)));
+    return frame;
   }
 
-  /** New rules: the tiles whose key changed are built again; the others stay as they are. */
-  setSheets(sheets: Sheets) {
-    const previous = this.sheets;
-    this.sheets = sheets;
-    this.epoch = performance.now();
-    let tiles = 0,
-      kept = 0;
-    for (const slot of this.slots.values()) {
-      if (sheetKey(previous, slot.tile) === sheetKey(sheets, slot.tile)) {
-        kept++;
-        continue;
+  // --- The view ---------------------------------------------------------------------------------
+
+  /** What the camera sees, in units (view.ts `sight`): the tiles follow it. */
+  see(view: PlanView) {
+    if (!this.entered) return;
+    this.target = view.target;
+    this.plan.see(view);
+  }
+
+  /** Called once a frame with the page's clock: what waits to join the scene, and work that waits
+   * for several tiles to settle. */
+  tick(now: number) {
+    if (this.plan.tick(now)) this.onChange();
+    if (this.details.refresh(() => this.made().filter(({ group }) => group.parent === this.root)))
+      this.onDensity();
+  }
+
+  /** The tiles drawn from now on, and which cells each leaves out. */
+  private draw(drawn: ReadonlyMap<string, DrawnSlot<Layer>>) {
+    for (const slot of this.plan.slots.values()) {
+      if (!slot.made) continue;
+      const on = drawn.has(slot.name);
+      if (slot.level === 'N') this.details.turn(slot.made, on);
+      else if (!on) this.root.remove(slot.made.group);
+      else {
+        this.layers.cut(slot.made, drawn.get(slot.name)!.mask);
+        if (slot.made.group.parent !== this.root) this.root.add(slot.made.group);
       }
-      tiles++;
-      if (slot.before) this.dispose(slot.before);
-      slot.before = slot.layer;
-      if (slot.before) {
-        this.root.remove(slot.before.group);
-        this.beforeRoot.add(slot.before.group);
-      }
-      slot.layer = undefined;
-      slot.state = 'queued';
-      slot.job = undefined;
-      slot.asked = performance.now();
-      slot.firstAt = slot.completeAt = undefined;
     }
-    this.lastChange = { buildings: 0, tiles, kept, startedAt: this.epoch };
-    this.pump();
+    for (const [name, layer] of this.before) {
+      const now = drawn.get(name);
+      if (now) {
+        this.layers.cut(layer, now.mask);
+        this.beforeRoot.add(layer.group);
+      } else this.beforeRoot.remove(layer.group);
+    }
     this.onChange();
   }
 
-  /** What the view wants (select.ts), given the tiles that are held. */
-  private wanted() {
-    const full = [...this.slots.values()].filter((slot) => slot.detail === 'near');
-    return select({
-      ...this.view,
-      detail: this.settings.detail,
-      full: full.map((slot) => slot.tile),
-    });
+  /** The layers that are held as they are now. */
+  private made() {
+    return [...this.plan.slots.values()].flatMap(({ level, made }) =>
+      made && level !== 'N' ? [made] : [],
+    );
   }
 
-  /** The tiles that get the near detail: the nearest to the camera's target. */
-  private detailWanted() {
-    return this.wanted().flatMap(({ tile, level }) => {
-      const slot = level === 'N' ? this.slots.get(tileKey(tile)) : undefined;
-      return slot?.detail === 'near' ? [slot] : [];
-    });
+  // --- Workers ----------------------------------------------------------------------------------
+
+  private openWorker() {
+    const worker = this.makeWorker();
+    worker.onmessage = (event) => this.received(worker, event.data as Message);
+    return worker;
   }
 
-  /** Lets go of the near detail of tiles that fell behind: those wanted keep theirs, and two
-   * more, so that a camera that moves back and forth does not build a tile twice. */
-  private trimDetail() {
-    const keep = this.settings.detail ? this.settings.detail + 2 : 0;
-    const held = [...this.slots.values()].filter((slot) => slot.layer?.detail);
-    byDistance(held, this.view.ux, this.view.uy)
-      .slice(keep)
-      .forEach((slot) => this.details.drop(slot.layer!));
+  private renewWorker(stuck: Worker) {
+    stuck.onmessage = null;
+    stuck.terminate();
+    const worker = this.openWorker();
+    for (const [id, ask] of this.cacheAsks) {
+      if (ask.worker !== stuck) continue;
+      ask.worker = worker;
+      worker.postMessage({ type: 'cache', op: ask.op, id });
+    }
+    return worker;
+  }
+
+  /** What a tile is made of; nothing if the browser has it stored. */
+  private sourcesFor({ tile, level }: TileSlot): Source[] | Promise<Source[]> {
+    if (zoomOf(level) < 14) return coarseSourcesOf(tile, level as CoarseLevel);
+    const sources = sourcesOf(tile);
+    const { release, useCache } = this.settings;
+    if (level === 'N' || !useCache) return sources;
+    const rules = sheetKey(sheetsAt(this.sheets, level), tile);
+    const detail = level === 'L1' ? 'near' : 'far';
+    const key = cacheKey(release, tile, detail, texturePx(level), rules);
+    return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
+      has ? [] : sources,
+    );
+  }
+
+  /** The zoom-14 tiles in one whose buildings are at hand. */
+  private childrenHere(tile: TileId) {
+    return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
+  }
+
+  private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
+    const { sheets, settings } = this;
+    const { tile, level } = slot;
+    if (level === 'N')
+      return {
+        type: 'detail',
+        id,
+        tile,
+        sheets,
+        layers: settings.layers,
+        cells: settings.cells,
+        landCover: settings.landCover,
+        crowns: settings.crowns,
+      };
+    if (zoomOf(level) < 14) {
+      const children = level === 'L2' ? this.childrenHere(tile) : [];
+      this.children.set(slot, children.length);
+      return { type: 'coarse', id, tile, level: level as CoarseLevel, sheets, children };
+    }
+    return {
+      type: 'build',
+      id,
+      tile,
+      detail: level === 'L1' ? 'near' : 'far',
+      sheets,
+      release: settings.release,
+      useCache: settings.useCache,
+      texturePx: texturePx(level),
+    };
+  }
+
+  private received(worker: Worker, message: Message) {
+    this.plan.heard(worker);
+    if (message.type === 'need') return this.answer(worker, message);
+    if (message.type === 'cache') {
+      const { stats } = message as unknown as { stats: CacheStats };
+      this.cacheAsks.get(message.id)?.done(stats);
+      this.cacheAsks.delete(message.id);
+      return;
+    }
+    const slot =
+      message.type === 'first'
+        ? this.plan.current(message.id)
+        : this.plan.finish(worker, message.id);
+    if (slot) this.take(slot, message);
+    // A tile that is no longer wanted: its result is not used.
+    else if ('bitmap' in message) message.bitmap?.close();
+    if (message.type !== 'first') this.plan.pump();
+  }
+
+  private take(slot: TileSlot, message: Exclude<Message, NeedMessage>) {
+    if (message.type === 'error') this.plan.fail(slot, message.message, message.late);
+    else if (message.type === 'detail') this.takeDetail(slot, message);
+    else if (message.type === 'first') this.takeFirst(slot, message);
+    else if (message.type === 'complete') this.takeRest(slot, message);
+    else if (message.type === 'coarse') this.takeCoarse(slot, message);
+  }
+
+  /** A worker reads a tile of an archive: a copy, since other workers may read it too. */
+  private answer(worker: Worker, { id, job, theme, tile }: NeedMessage) {
+    const have = (rest: Omit<HaveMessage, 'type' | 'id'>) =>
+      worker.postMessage(
+        { type: 'have', id, ...rest } satisfies HaveMessage,
+        rest.data ? [rest.data] : [],
+      );
+    void this.plan.need(worker, job, { theme, tile }).then(
+      (data) => have({ data: data?.slice(0) }),
+      (error: unknown) => have({ refused: String((error as Error)?.message ?? error) }),
+    );
+  }
+
+  /** A tile's first view: its buildings on the ground. */
+  private takeFirst(slot: TileSlot, message: TileResult) {
+    const { rules } = slot;
+    const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
+    this.plan.stage(slot, {
+      geometry: message.stats?.bytes ?? 0,
+      textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
+      join: () => {
+        // The anchor may have moved since.
+        this.layers.place(layer, this.scene.place(this.frameOf(slot)));
+        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+      },
+      discard: () => this.dispose(layer),
+    });
+    this.arriving.set(slot, layer);
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
+  }
+
+  /** A coarse tile, all at once. */
+  private takeCoarse(slot: TileSlot, message: TileResult) {
+    const { rules } = slot;
+    const frame = this.frameOf(slot),
+      errorM = (message.stats as CoarseStats).errorM;
+    const layer = this.layers.make(message, this.scene.place(frame), {
+      sideM: frame.sideM,
+      depthM: Math.max(LEAST_SKIRT_M, errorM),
+    });
+    this.plan.stage(slot, {
+      geometry: message.stats!.bytes,
+      textures: textureBytes(texturePx(slot.level)),
+      join: () => {
+        this.layers.place(layer, this.scene.place(frame));
+        this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        this.plan.complete(slot, rules);
+      },
+      discard: () => this.dispose(layer),
+    });
+    this.plan.weigh(slot, this.layers.bytesOf(message.stats, texturePx(slot.level)));
+  }
+
+  /** The rest of it: the roads painted on the ground, and the plain trees. */
+  private takeRest(
+    slot: TileSlot,
+    { bitmap, trees, stats }: TileResult & { trees?: Float32Array },
+  ) {
+    const { rules } = slot;
+    const layer = this.arriving.get(slot);
+    this.arriving.delete(slot);
+    if (!layer) {
+      bitmap?.close();
+      return this.plan.redo(slot);
+    }
+    this.plan.stage(slot, {
+      geometry: trees ? trees.length * 15 : 0,
+      textures: bitmap ? textureBytes(texturePx(slot.level)) : 0,
+      join: () => {
+        if (bitmap) this.layers.setTexture(layer, bitmap);
+        if (trees) this.layers.plant(layer, trees);
+        this.details.apply(layer);
+        layer.stats = stats;
+        this.plan.complete(slot, rules);
+      },
+      discard: () => bitmap?.close(),
+    });
+    this.plan.weigh(slot, this.layers.bytesOf(stats, texturePx(slot.level), trees));
+  }
+
+  /** The near detail, over the tile it belongs to: a layer a frame. */
+  private takeDetail(slot: TileSlot, message: Extract<Message, { type: 'detail' }>) {
+    const { layer: packed, offset, density, stats } = message;
+    if (!packed) {
+      this.detailStats.set(slot.name, stats);
+      return this.plan.fail(slot, stats.errors.join('; ') || 'no detail for this tile');
+    }
+    const under = this.plan.slots.get(nameOf({ tile: slot.tile, level: 'L1' }));
+    if (!under?.made || under.madeWith !== under.rules) return this.plan.redo(slot);
+    const { rules } = slot;
+    const layer = under.made;
+    const asked = this.detailAsked.get(slot.name) ?? performance.now();
+    const names = this.details.attach(layer, packed, offset, stats, density, asked);
+    // New rules may bring another while the layers of this one wait to join.
+    const { detail } = layer;
+    if (!names.length) {
+      this.plan.ready(slot, layer, rules);
+      this.plan.complete(slot, rules);
+    }
+    let bytes = 0;
+    names.forEach((name, i) => {
+      const geometry = stats.sizes[name]?.bytes ?? 0;
+      bytes += geometry;
+      this.plan.stage(slot, {
+        geometry,
+        textures: 0,
+        join: () => {
+          if (layer.detail !== detail) return;
+          if (i === 0) this.plan.ready(slot, layer, rules);
+          this.details.join(layer, name);
+          if (i === names.length - 1) this.plan.complete(slot, rules);
+        },
+        // Once the first has joined, the plan lets go of the whole itself.
+        ...(i === 0 && {
+          discard: () => {
+            if (layer.detail === detail) this.details.drop(layer);
+          },
+        }),
+      });
+    });
+    this.plan.weigh(slot, bytes);
+  }
+
+  /** A tile's new view takes the place of the one it had. */
+  private replace(slot: TileSlot, was: Layer | undefined, now: Layer) {
+    if (was) {
+      if (this.changing.has(slot.name)) {
+        const old = this.before.get(slot.name);
+        if (old) this.dispose(old);
+        this.root.remove(was.group);
+        this.before.set(slot.name, was);
+        now.group.userData.replaces = true;
+        const drawn = new Map(was.picks.map((pick) => [pick.ref, pick.drawn]));
+        for (const pick of now.picks)
+          if (drawn.get(pick.ref) !== pick.drawn) this.lastChange!.buildings++;
+      } else this.dispose(was);
+    }
+    this.settleChange(slot.name);
+  }
+
+  // --- The rules --------------------------------------------------------------------------------
+
+  /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
+   * then; the others stay as they are. */
+  setSheets(sheets: Sheets) {
+    this.sheets = sheets;
+    this.epoch = performance.now();
+    const { changed, kept } = this.plan.setRules();
+    // Those that went meanwhile will not show it.
+    this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
+    this.lastChange = {
+      buildings: 0,
+      tiles: changed.length,
+      kept: kept.length,
+      startedAt: this.epoch,
+    };
+    this.settleChange('');
+    this.onChange();
+  }
+
+  /** A tile of the last rule change shows its new view, or never will. */
+  private settleChange(name: string) {
+    this.changing.delete(name);
+    if (this.lastChange && this.lastChange.ms === undefined && !this.changing.size)
+      this.lastChange.ms = performance.now() - this.lastChange.startedAt;
+  }
+
+  /** Forgets the "before" state of the last rule change. */
+  clearBefore() {
+    for (const layer of this.before.values()) this.dispose(layer);
+    this.before.clear();
+    for (const layer of this.made()) layer.group.userData.replaces = false;
+  }
+
+  get hasBefore() {
+    return this.before.size > 0;
+  }
+
+  // --- The near detail --------------------------------------------------------------------------
+
+  /** The built density under the detail tiles, one grid for the style pass's lawns. */
+  get density() {
+    return this.details.density;
   }
 
   /** How many tiles get the near detail, from now on. */
   setDetail(count: number) {
     this.settings.detail = count;
-    for (const slot of this.slots.values())
-      if (slot.layer?.detailState === 'failed') slot.layer.detailState = undefined;
-    this.trimDetail();
+    this.plan.forgive();
     if (count === 0)
-      for (const slot of this.slots.values()) if (slot.layer?.detail) this.details.drop(slot.layer);
-    this.pump();
-    this.onChange();
-  }
-
-  private pump() {
-    const work = workOf([...this.slots.values()], this.centre, () => this.detailWanted());
-    this.queue.pump(work, (worker, id, { type, slot }) => {
-      if (type === 'detail') {
-        const layer = slot.layer!;
-        layer.detailState = 'building';
-        layer.detailAsked = performance.now();
-        this.detailJobs.set(id, { slot, layer });
-        const job: DetailJob = {
-          type: 'detail',
-          id,
-          tile: slot.tile,
-          sheets: this.sheets,
-          layers: this.settings.layers,
-          cells: this.settings.cells,
-          landCover: this.settings.landCover,
-          crowns: this.settings.crowns,
-        };
-        worker.postMessage(job);
-        return;
-      }
-      slot.state = 'building';
-      slot.job = id;
-      this.jobs.set(id, slot);
-      const job: BuildJob = {
-        type: 'build',
-        id,
-        tile: slot.tile,
-        detail: slot.detail,
-        sheets: this.sheets,
-        release: this.settings.release,
-        useCache: this.settings.useCache,
-        texturePx: slot.detail === 'near' ? 2048 : 1024,
-      };
-      worker.postMessage(job);
-    });
-  }
-
-  private received(
-    worker: Worker,
-    message: TileResult & {
-      type: 'first' | 'complete' | 'error' | 'cache' | 'need' | 'detail';
-      id: number;
-      layer?: PackedLayer;
-      offset?: { x: number; y: number };
-      density?: Density;
-      theme?: string;
-      tile?: TileId;
-      trees?: Float32Array;
-      message?: string;
-    },
-  ) {
-    if (message.type === 'cache') return;
-    // A worker's own requests ('need') count ids of their own: only a result ends a detail job.
-    const detailed =
-      message.type === 'detail' || message.type === 'error'
-        ? this.detailJobs.get(message.id)
-        : undefined;
-    if (detailed) {
-      this.detailJobs.delete(message.id);
-      this.queue.done(worker, message.id);
-      const { slot, layer } = detailed;
-      const current = this.slots.get(tileKey(slot.tile)) === slot && slot.layer === layer;
-      const stats = message.stats as unknown as DetailTimes | undefined;
-      if (message.type === 'detail' && current && message.layer && stats) {
-        this.details.attach(layer, message.layer, message.offset!, stats, message.density);
-        layer.detailState = undefined;
-      } else if (current) {
-        layer.detailState = 'failed';
-        layer.detailError =
-          message.message ?? stats?.errors.join('; ') ?? 'no detail for this tile';
-        if (stats) layer.detailStats = stats;
-        console.error('detail', tileKey(slot.tile), layer.detailError);
-      }
-      this.pump();
-      this.onChange();
-      return;
-    }
-    if (message.type === 'need') {
-      // A worker asks for a tile of an archive: a copy, since other workers may ask for it too.
-      void this.fetcher
-        .get(message.theme!, message.tile!)
-        .catch(() => undefined)
-        .then((data) => {
-          const copy = data?.slice(0);
-          worker.postMessage({ type: 'have', id: message.id, data: copy }, copy ? [copy] : []);
-        });
-      return;
-    }
-    const slot = this.jobs.get(message.id);
-    const finished = message.type !== 'first';
-    if (finished) {
-      this.jobs.delete(message.id);
-      this.queue.done(worker, message.id);
-    }
-    // A tile dropped or asked for again while it was being built: its result is not used.
-    if (!slot || slot.job !== message.id) {
-      message.bitmap?.close();
-      if (finished) this.pump();
-      return;
-    }
-    if (message.type === 'error') {
-      slot.state = 'failed';
-      slot.error = message.message;
-      console.error('tile', tileKey(slot.tile), message.message);
-    } else if (message.type === 'first') {
-      const previous = slot.layer;
-      slot.layer = this.layers.make(
-        message,
-        this.scene.place(slot.frame),
-        Boolean(slot.before),
-        sheetKey(this.sheets, slot.tile),
-      );
-      this.root.add(slot.layer.group);
-      if (previous) this.dispose(previous);
-      slot.state = 'first';
-      slot.firstAt = performance.now();
-      if (this.lastChange && slot.before && slot.layer) {
-        const was = new Map(slot.before.picks.map((pick) => [pick.ref, pick.drawn]));
-        for (const pick of slot.layer.picks)
-          if (was.get(pick.ref) !== pick.drawn) this.lastChange.buildings++;
-      }
-    } else if (slot.layer) {
-      if (message.bitmap) this.layers.setTexture(slot.layer, message.bitmap);
-      if (message.trees) this.layers.plant(slot.layer, message.trees);
-      slot.layer.stats = message.stats;
-      slot.state = 'complete';
-      slot.completeAt = performance.now();
-    }
-    if (this.lastChange && !this.lastChange.ms && this.pending().first === 0)
-      this.lastChange.ms = performance.now() - this.lastChange.startedAt;
-    if (finished) this.pump();
+      for (const { name, level } of [...this.plan.slots.values()])
+        if (level === 'N') this.plan.drop(name);
+    this.plan.reconsider();
     this.onChange();
   }
 
@@ -378,15 +580,8 @@ export class Tiles {
   show(name: DetailLayer, on: boolean) {
     if (on) this.shown.add(name);
     else this.shown.delete(name);
-    for (const slot of this.slots.values())
-      for (const layer of [slot.layer, slot.before]) if (layer) this.details.apply(layer);
+    for (const layer of [...this.made(), ...this.before.values()]) this.details.apply(layer);
     this.onChange();
-  }
-
-  /** Called once a frame: work that waits for several tiles to settle. */
-  tick() {
-    const layers = () => [...this.slots.values()].flatMap((slot) => slot.layer ?? []);
-    if (this.details.refresh(layers)) this.onDensity();
   }
 
   private dispose(layer: Layer) {
@@ -394,46 +589,45 @@ export class Tiles {
     this.layers.dispose(layer);
   }
 
-  private drop(key: string) {
-    const slot = this.slots.get(key);
-    if (!slot) return;
-    if (slot.layer) this.dispose(slot.layer);
-    if (slot.before) this.dispose(slot.before);
-    this.slots.delete(key);
-  }
-
-  /** Forgets the "before" state of the last rule change. */
-  clearBefore() {
-    for (const slot of this.slots.values()) {
-      if (slot.before) this.dispose(slot.before);
-      slot.before = undefined;
-      if (slot.layer) slot.layer.group.userData.replaces = false;
-    }
-  }
-
-  get hasBefore() {
-    return [...this.slots.values()].some((slot) => slot.before);
-  }
+  // --- What the page reads ----------------------------------------------------------------------
 
   /** Tiles still to show their first view, and still to complete. */
   pending() {
-    let first = 0,
-      complete = 0;
-    for (const slot of this.slots.values()) {
-      if (slot.state === 'queued' || slot.state === 'building') first++;
-      if (slot.state !== 'complete' && slot.state !== 'failed') complete++;
-    }
+    const { first, complete } = this.plan.pending();
     return { first, complete };
+  }
+
+  /** Jobs the workers are busy with, those for tiles that are no longer wanted included. */
+  running() {
+    return this.plan.running();
+  }
+
+  /** The slot that draws the ground at a unit, with its ground: the finest that is drawn, else the
+   * finest that is held. */
+  private groundTile(ux: number, uy: number) {
+    let held: { slot: TileSlot; layer: Layer } | undefined;
+    for (const level of grounds) {
+      const z = zoomOf(level),
+        span = WORLD / 2 ** z;
+      const tile = { z, x: Math.floor(wrapUnit(ux) / span), y: Math.floor(uy / span) };
+      const slot = this.plan.slots.get(nameOf({ tile, level }));
+      if (!slot?.made?.heights) continue;
+      if (this.plan.drawn.has(slot.name)) return { slot, layer: slot.made };
+      held ??= { slot, layer: slot.made };
+    }
+    return held;
   }
 
   /** The ground's height at a point of the scene, from the tile that holds it. */
   groundAt(x: number, z: number): number | undefined {
     const [ux, uy] = this.toUnit(x, z);
-    const slot = this.slots.get(`14/${Math.floor(ux / EXTENT)}/${Math.floor(uy / EXTENT)}`);
-    const heights = (slot?.layer ?? slot?.before)?.heights;
-    if (!slot || !heights) return undefined;
-    const fx = ((ux - slot.tile.x * EXTENT) / EXTENT) * (GROUND_N - 1),
-      fy = ((uy - slot.tile.y * EXTENT) / EXTENT) * (GROUND_N - 1);
+    const found = this.groundTile(ux, uy);
+    if (!found) return undefined;
+    const { tile } = found.slot,
+      heights = found.layer.heights!;
+    const span = WORLD / 2 ** tile.z;
+    const fx = (wrapUnit(ux) / span - tile.x) * (GROUND_N - 1),
+      fy = (uy / span - tile.y) * (GROUND_N - 1);
     const c = Math.min(GROUND_N - 2, Math.max(0, Math.floor(fx))),
       r = Math.min(GROUND_N - 2, Math.max(0, Math.floor(fy)));
     const dx = fx - c,
@@ -445,29 +639,55 @@ export class Tiles {
     );
   }
 
-  /** The building a ray meets first: stepped along the ray, 2 m at a time. */
+  /** What draws a zoom-14 tile's buildings now, if one does. */
+  private buildingsOf(x: number, y: number) {
+    const tile = { z: 14, x: ((x % 2 ** 14) + 2 ** 14) % 2 ** 14, y };
+    for (const level of ['L1', 'L1-plain'] as const) {
+      const drawn = this.plan.drawn.get(nameOf({ tile, level }));
+      if (drawn) return drawn.slot;
+    }
+    return undefined;
+  }
+
+  /** The building a ray meets first: stepped along the ray, from where it comes to within
+   * `TALLEST_M` of the ground down to the ground, over the footprints (the meshes' own arrays are
+   * gone once the GPU has them). With its ref, and where it is in each mesh that draws it (ids.ts). */
   pick(
     origin: { x: number; y: number; z: number },
     direction: { x: number; y: number; z: number },
   ) {
-    for (let t = 5; t < 6000; t += 2) {
+    // 2 m a step, and farther out about a third of a pixel's width.
+    let step: number;
+    for (let t = 5; t < PICK_M; t += step) {
+      step = Math.max(2, t * 0.0003);
       const x = origin.x + direction.x * t,
         y = origin.y + direction.y * t,
         z = origin.z + direction.z * t;
       const ground = this.groundAt(x, z);
-      if (ground === undefined) continue;
+      if (ground === undefined) {
+        step = Math.max(step, NO_GROUND_STEP_M);
+        continue;
+      }
       if (y < ground - 1) return undefined;
-      if (y > ground + 400) continue;
+      const above = y - ground - TALLEST_M;
+      if (above > 0) {
+        if (direction.y >= 0 && y > HIGHEST_M + TALLEST_M) return undefined;
+        // Neither the ray nor the ground is steeper than 45 degrees and straight up: half of what
+        // is between them is surely clear.
+        step = Math.max(step, above / 2);
+        continue;
+      }
       const [ux, uy] = this.toUnit(x, z);
-      const home = { x: Math.floor(ux / EXTENT), y: Math.floor(uy / EXTENT) };
+      const home = { x: Math.floor(wrapUnit(ux) / EXTENT), y: Math.floor(uy / EXTENT) };
       // A building may be drawn by the tile next door.
       for (let dy = -1; dy <= 1; dy++)
         for (let dx = -1; dx <= 1; dx++) {
-          const slot = this.slots.get(`14/${home.x + dx}/${home.y + dy}`);
-          if (!slot?.layer) continue;
-          const lx = (ux - slot.frame.cx) * slot.frame.mPerUnit,
-            ly = (uy - slot.frame.cy) * slot.frame.mPerUnit;
-          for (const pick of slot.layer.picks) {
+          const slot = this.buildingsOf(home.x + dx, home.y + dy);
+          if (!slot) continue;
+          const frame = this.frameOf(slot);
+          const lx = nearest(ux - frame.cx) * frame.mPerUnit,
+            ly = (uy - frame.cy) * frame.mPerUnit;
+          for (const pick of slot.made.picks) {
             if (lx < pick.box[0] || ly < pick.box[1] || lx > pick.box[2] || ly > pick.box[3])
               continue;
             if (y > ground + pick.topM + 3) continue;
@@ -481,7 +701,15 @@ export class Tiles {
               if (ay > ly !== by > ly && lx < ((bx - ax) * (ly - ay)) / (by - ay) + ax)
                 inside = !inside;
             }
-            if (inside) return { pick, tile: slot.tile, at: { x, y, z } };
+            if (!inside) continue;
+            const { ref } = pick;
+            return {
+              pick,
+              ref,
+              meshes: meshesOf(slot.made, ref),
+              tile: slot.tile,
+              at: { x, y, z },
+            };
           }
         }
     }
@@ -490,67 +718,119 @@ export class Tiles {
 
   /** What the page and the measurements read. */
   report() {
-    const tiles = [...this.slots.values()].map((slot) => ({
-      tile: tileKey(slot.tile),
-      detail: slot.detail,
-      state: slot.state,
-      distance: Math.max(
-        Math.abs(slot.tile.x - this.centre.x),
-        Math.abs(slot.tile.y - this.centre.y),
-      ),
-      firstAt: slot.firstAt === undefined ? undefined : slot.firstAt - this.epoch,
-      completeAt: slot.completeAt === undefined ? undefined : slot.completeAt - this.epoch,
-      touched: regionTouches(this.sheets.region, slot.tile),
-      stats: slot.layer?.stats,
-      error: slot.error,
-      detailState: slot.layer?.detail ? 'done' : slot.layer?.detailState,
-      detailStats: slot.layer?.detail?.stats ?? slot.layer?.detailStats,
-      detailUnpackMs: slot.layer?.detail?.unpackMs,
-      detailDoneMs: slot.layer?.detail?.doneMs,
-      detailError: slot.layer?.detailError,
-    }));
-    const wanted = this.detailWanted();
+    const { ux, uy } = this.target;
+    const centre = { z: 14, x: Math.floor(wrapUnit(ux) / EXTENT), y: Math.floor(uy / EXTENT) };
+    const wanted = this.plan.wanted(),
+      leaves = this.plan.leaves();
+    const tiles = [...this.plan.slots.values()].flatMap((slot) => {
+      const { tile, level, made } = slot;
+      if (level === 'N') return [];
+      const near = this.plan.slots.get(nameOf({ tile, level: 'N' }));
+      const k = 14 - tile.z;
+      const over = { z: tile.z, x: centre.x >> k, y: centre.y >> k };
+      const done = near?.state === 'complete';
+      return [
+        {
+          tile: tileKey(tile),
+          /** The level it is drawn at: `N` once its near detail is in. */
+          level: done ? ('N' as const) : level,
+          drawn: this.plan.drawn.has(slot.name),
+          /** Its cells that finer tiles are drawn in, a bit each (cells.ts); 0: it is drawn whole. */
+          mask: this.plan.drawn.get(slot.name)?.mask ?? 0,
+          wanted: wanted.has(slot.name),
+          /** It is to be drawn, and not only to stand in for finer tiles. */
+          leaf: leaves.has(slot.name),
+          detail: level === 'L1' ? ('near' as const) : ('far' as const),
+          state: slot.state,
+          distance: ringsApart(tile, over),
+          firstAt: slot.firstAt === undefined ? undefined : slot.firstAt - this.epoch,
+          completeAt: slot.completeAt === undefined ? undefined : slot.completeAt - this.epoch,
+          touched: regionTouches(this.sheets.region, tile),
+          stats: made?.stats,
+          error: this.plan.failureOf(slot),
+          detailState: near && (done ? 'done' : near.state === 'first' ? 'building' : near.state),
+          detailStats: made?.detail?.stats ?? this.detailStats.get(`N ${tileKey(tile)}`),
+          detailUnpackMs: made?.detail?.unpackMs,
+          detailDoneMs: made?.detail?.doneMs,
+          detailError: near && this.plan.failureOf(near),
+        },
+      ];
+    });
     const done = (
       which: 'firstAt' | 'completeAt',
       filter: (t: (typeof tiles)[number]) => boolean,
     ) => {
-      const set = tiles.filter(filter);
+      const set = tiles.filter((t) => t.wanted && filter(t));
       return set.length && set.every((t) => t[which] !== undefined || t.state === 'failed')
         ? Math.max(0, ...set.map((t) => t[which] ?? 0))
         : undefined;
     };
     return {
-      centre: tileKey(this.centre),
+      centre: tileKey(centre),
       /** The page's clock at the moment the times below count from. */
       epochMs: this.epoch,
       tiles,
       /** Milliseconds from entering (or from the rule change) to the tile under the camera, to
        * every near tile, and to everything. */
-      firstViewCentreMs: done('firstAt', (t) => t.distance === 0),
+      firstViewCentreMs: done('firstAt', (t) => t.leaf && t.distance === 0),
       firstViewNearMs: done('firstAt', (t) => t.detail === 'near'),
       completeNearMs: done('completeAt', (t) => t.detail === 'near'),
       completeAllMs: done('completeAt', () => true),
       pending: this.pending(),
       /** Tiles whose near detail is still to come. */
-      detailPending: wanted.filter(
-        (slot) => !slot.layer?.detail && slot.layer?.detailState !== 'failed',
-      ).length,
-      detailWanted: wanted.length,
+      detailPending: this.plan.pending().near,
+      detailWanted: [...wanted].filter((name) => name.startsWith('N ')).length,
       lastChange: this.lastChange,
+      /** What each level holds, and how much coarser than its rule the load makes the view. */
+      levels: this.levels(),
+      factor: this.plan.budget.factor,
     };
   }
 
+  /** Tiles and bytes by level. */
+  private levels() {
+    const levels = new Map(
+      (['N', ...grounds] as const).map((level) => [
+        level,
+        { level, wanted: 0, ready: 0, drawn: 0, bytes: 0 },
+      ]),
+    );
+    for (const name of this.plan.wanted()) levels.get(name.split(' ')[0] as Level)!.wanted++;
+    for (const { name, level, made } of this.plan.slots.values()) {
+      const row = levels.get(level)!;
+      if (made) row.ready++;
+      if (this.plan.drawn.has(name)) row.drawn++;
+      row.bytes += this.plan.budget.held(name);
+    }
+    return [...levels.values()];
+  }
+
   cache(op: 'clear' | 'stats') {
-    return new Promise<{ tiles: number; bytes: number }>((resolve) => {
-      const worker = this.queue.workers[0]!;
-      const id = this.queue.nextId();
-      const listen = (event: MessageEvent) => {
-        if (event.data?.type !== 'cache' || event.data.id !== id) return;
-        worker.removeEventListener('message', listen);
-        resolve(event.data.stats);
-      };
-      worker.addEventListener('message', listen);
+    return new Promise<CacheStats>((done) => {
+      const id = this.nextCacheAsk++;
+      const worker = this.workers[0]!;
+      this.cacheAsks.set(id, { worker, op, done });
       worker.postMessage({ type: 'cache', op, id });
     });
   }
+}
+
+interface CacheStats {
+  tiles: number;
+  bytes: number;
+}
+
+/** A unit east of the antimeridian as the tiles count it, and a distance the shorter way round. */
+const wrapUnit = (ux: number) => ((ux % WORLD) + WORLD) % WORLD;
+const nearest = (du: number) => du - Math.round(du / WORLD) * WORLD;
+
+/** The stretches of a tile's meshes that an object made, by its ref. */
+function meshesOf(layer: Layer, ref: string) {
+  const found: { mesh: Object3D; unit: IdTable['unit']; ranges: ReturnType<typeof rangeOf> }[] = [];
+  layer.group.traverseVisible((mesh) => {
+    const table = idsOf(mesh);
+    const ranges = table ? rangeOf(table, ref) : [];
+    if (table && ranges.length) found.push({ mesh, unit: table.unit, ranges });
+  });
+  return found;
 }

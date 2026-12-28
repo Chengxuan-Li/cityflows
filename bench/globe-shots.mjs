@@ -40,7 +40,8 @@ for (const shot of shots) {
       .replace(/^-|-$/g, '');
   if (name.startsWith('far:')) {
     // The far view: MapLibre's globe at a zoom (given in the place of the distance).
-    await page.goto(`${base}/dev/globe.html`);
+    // The hand-over is held off: close to the ground the page would go on into the 3D view.
+    await page.goto(`${base}/dev/globe.html?handover=0`);
     await page.waitForFunction(() => window.globe?.globe.map.loaded(), null, { timeout: 120000 });
     await page.evaluate(
       ([lon, lat, zoom]) => window.globe.globe.map.jumpTo({ center: [lon, lat], zoom }),

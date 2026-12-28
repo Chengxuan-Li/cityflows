@@ -2,10 +2,14 @@
 // (src/render3d/style-pass.ts) or plain, map controls that keep their target on the ground, and a
 // before-and-after split.
 import {
+  BackSide,
   Color,
+  CylinderGeometry,
   DirectionalLight,
   Fog,
   HemisphereLight,
+  Mesh,
+  MeshBasicMaterial,
   NoToneMapping,
   PCFShadowMap,
   PerspectiveCamera,
@@ -21,7 +25,7 @@ import { fairWeather, setSky, toneMappings } from '../../src/render3d/effects';
 import { paintUniforms } from '../../src/render3d/markings';
 import { StylePass } from '../../src/render3d/style-pass';
 import { FOV_DEG, GLOBE_ABOVE_M, type GeoPose, type Side } from './handover';
-import { geoOf, sceneOf, shiftCamera, sightOf, type Shift } from './scene-frame';
+import { geoOf, sceneOf, shiftCamera, shiftPattern, sightOf, type Shift } from './scene-frame';
 import type { Tiles } from './tiles';
 
 export type Look = 'model' | 'plain';
@@ -30,6 +34,14 @@ const visual = firstVisual;
 const PLAIN_SKY = 0xcfe1ee;
 /** The plain look's haze in a street view: where it begins and where it hides all, metres. */
 const PLAIN_HAZE = [3500, 16000] as const;
+
+/** The far ground under the horizon: where it stands, of the way to the far plane, and how far it
+ * goes below the ground at the target, metres. A hole in the tiles nearer than about half that way
+ * still shows. */
+const FAR_GROUND = 0.96;
+const FAR_GROUND_BELOW_M = 300;
+/** At this many times the visibility nothing shows through the haze. */
+const CLEAR = 3;
 
 export class View implements Side {
   readonly scene = new Scene();
@@ -40,16 +52,25 @@ export class View implements Side {
   split = 0;
   private dirty = true;
   private grounded = false;
-  private lastTile = '';
   frames = 0;
+  /** Called when the scene's anchor moved, for what else stands in the scene. */
+  onShift: (by: Shift) => void = () => {};
   /** Called at the start of every frame, also while the canvas is hidden, with the page's clock. */
   onFrame: (now: number) => void = () => {};
   style: Look = 'model';
   private readonly sun = new DirectionalLight();
   private readonly sky = new HemisphereLight();
   private readonly haze = new Fog(PLAIN_SKY, ...PLAIN_HAZE);
+  /** The tiles end at the far plane, short of the horizon: a ring of haze up to the camera's height
+   * closes the strip between them. */
+  readonly farGround = new Mesh(
+    new CylinderGeometry(1, 1, 1, 96, 1, true),
+    new MeshBasicMaterial({ color: PLAIN_SKY, side: BackSide }),
+  );
   private readonly light = sceneLight(visual, 12 * 3600);
   private readonly styles: StylePass;
+  /** The origin of the ground's patterns, so that they stay on the ground when the anchor moves. */
+  private pattern = { x: 0, z: 0 };
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -70,7 +91,8 @@ export class View implements Side {
     this.sun.shadow.mapSize.set(4096, 4096);
     this.sun.shadow.bias = -0.00008;
     this.scene.add(this.sun, this.sun.target, this.sky);
-    this.scene.add(tiles.root, tiles.beforeRoot);
+    this.farGround.frustumCulled = false;
+    this.scene.add(tiles.root, tiles.beforeRoot, this.farGround);
     // The pass as the app sets it for a first visit (scene.ts `setVisual`).
     this.styles = new StylePass(this.renderer, this.camera);
     this.styles.occlusion = visual.ambientOcclusion;
@@ -154,6 +176,10 @@ export class View implements Side {
       camera.far = far;
       camera.updateProjectionMatrix();
     }
+    const { x, y, z } = camera.position;
+    const bottom = this.controls.target.y - FAR_GROUND_BELOW_M;
+    this.farGround.position.set(x, (y + bottom) / 2, z);
+    this.farGround.scale.set(far * FAR_GROUND, Math.max(1, y - bottom), far * FAR_GROUND);
     haze.near = PLAIN_HAZE[0] * air;
     haze.far = PLAIN_HAZE[1] * air;
     styles.fog = {
@@ -181,7 +207,7 @@ export class View implements Side {
       Math.cos(bearing) * Math.cos(pitch) * distance,
     );
     this.grounded = false;
-    this.lastTile = '';
+    this.setPattern({ x: 0, z: 0 });
     this.controls.update();
     this.dirty = true;
   }
@@ -199,7 +225,7 @@ export class View implements Side {
       z + Math.cos(bearing) * Math.cos(pitch) * distance,
     );
     this.controls.update();
-    this.tiles.moveTo(x, z);
+    this.see();
     this.dirty = true;
   }
 
@@ -210,8 +236,13 @@ export class View implements Side {
     const moved = shiftCamera(by, controls.target, camera.position);
     controls.target.copy(moved.target);
     camera.position.copy(moved.camera);
-    this.lastTile = '';
+    this.setPattern(shiftPattern(by, this.pattern));
     this.dirty = true;
+  }
+
+  private setPattern(origin: { x: number; z: number }) {
+    this.pattern = origin;
+    this.styles.setPatternOrigin(origin.x, origin.z);
   }
 
   get element() {
@@ -233,11 +264,37 @@ export class View implements Side {
   goTo(pose: GeoPose) {
     const { tiles } = this;
     let at = sceneOf(tiles, pose);
-    if (Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
+    if (!tiles.entered || Math.hypot(at.x, at.z) > 2 * GLOBE_ABOVE_M) {
       tiles.enter(pose.lon, pose.lat);
+      this.grounded = false;
+      this.setPattern({ x: 0, z: 0 });
       at = sceneOf(tiles, pose);
     }
     this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);
+  }
+
+  /** The canvas's height when it last showed: it has none while the globe is in its place. */
+  private heightPx = 900;
+
+  /** Tells the tiles what the camera sees. */
+  private see() {
+    const { camera, controls, tiles, canvas } = this;
+    this.heightPx = canvas.clientHeight || this.heightPx;
+    const { x, y, z } = camera.position,
+      { target } = controls;
+    const [ux, uy] = tiles.toUnit(target.x, target.z);
+    const [cx, cy] = tiles.toUnit(x, z);
+    const { far, air } = sightOf(camera.position.distanceTo(target));
+    tiles.see({
+      camera: { ux: cx, uy: cy, heightM: y - target.y },
+      target: { ux, uy, heightM: 0 },
+      fovDeg: camera.fov,
+      aspect: camera.aspect,
+      // Not the pixels drawn: more of those (`scale`) must not ask for more tiles.
+      heightPx: this.heightPx,
+      farM: far,
+      clearM: CLEAR * fairWeather.visibilityM * visual.fogDistance * air,
+    });
   }
 
   private resize() {
@@ -250,10 +307,10 @@ export class View implements Side {
   }
 
   private changed() {
-    // The first ground under the target lifts the camera to it.
+    // The first ground under the target lifts the camera to it, and so does each finer one.
     const target = this.controls.target;
     const ground = this.tiles.groundAt(target.x, target.z);
-    if (ground !== undefined && !this.grounded) {
+    if (ground !== undefined && (!this.grounded || Math.abs(ground - target.y) > 0.01)) {
       this.grounded = true;
       const lift = ground - target.y;
       target.y += lift;
@@ -265,13 +322,14 @@ export class View implements Side {
 
   private frame(now: number) {
     this.controls.update();
-    this.onFrame(now);
-    const target = this.controls.target;
-    const key = `${Math.floor(target.x / 200)}/${Math.floor(target.z / 200)}`;
-    if (key !== this.lastTile) {
-      this.lastTile = key;
-      this.tiles.moveTo(target.x, target.z);
+    const { target } = this.controls;
+    const shift = this.tiles.follow(target.x, target.z);
+    if (shift) {
+      this.shift(shift);
+      this.onShift(shift);
     }
+    this.onFrame(now);
+    this.see();
     if (this.grounded) {
       const ground = this.tiles.groundAt(target.x, target.z);
       if (ground !== undefined && Math.abs(ground - target.y) > 0.5) {
@@ -281,8 +339,9 @@ export class View implements Side {
         this.dirty = true;
       }
     }
-    this.tiles.tick();
-    if (!this.dirty) return;
+    this.tiles.tick(now);
+    // Nothing is drawn while the globe is in its place.
+    if (!this.dirty || !this.canvas.clientHeight) return;
     this.dirty = false;
     this.frames++;
     const { renderer, tiles } = this;

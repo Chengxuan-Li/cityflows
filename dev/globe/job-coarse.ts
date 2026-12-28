@@ -2,6 +2,7 @@
 // painted picture for it and, at L2, boxes for the larger buildings. One message, in the shape of
 // a tile's own view (tile-layer.ts, `TileResult`).
 import type { Pick } from './assemble';
+import { checkpoint } from './cancel';
 import {
   PICTURE_PX,
   boxMesh,
@@ -28,6 +29,7 @@ import {
   decodedBytes,
   decodedMs,
   heldBuildings,
+  loadBuildings,
   loadCoarseBase,
   loadCoarseHeights,
   loadFootprints,
@@ -42,6 +44,9 @@ export interface CoarseJob {
   tile: TileId;
   level: CoarseLevel;
   sheets: Sheets;
+  /** The zoom-14 tiles in it whose buildings the page has at hand: read before the boxes are made,
+   * so that they do not depend on which worker makes the tile. Only an `L2` tile has any. */
+  children?: readonly TileId[];
 }
 
 export interface CoarseStats extends TileStats {
@@ -84,11 +89,16 @@ export async function coarse(job: CoarseJob) {
 
   const before = { ms: decodedMs(), bytes: decodedBytes() };
   const [base, footprints, lines, heightAt] = await Promise.all([
-    loadCoarseBase(tile, level),
-    coarseLevels[level].footprints ? loadFootprints(tile) : { features: [], skipped: 0 },
-    loadLines(tile, level),
+    loadCoarseBase(job.id, tile, level),
+    coarseLevels[level].footprints ? loadFootprints(job.id, tile) : { features: [], skipped: 0 },
+    loadLines(job.id, tile, level),
     loadCoarseHeights(tile),
   ]);
+  // A box more or less: one that cannot be read is left out.
+  await Promise.all(
+    (job.children ?? []).map((child) => loadBuildings(job.id, child).catch(() => undefined)),
+  );
+  await checkpoint(job.id);
   const decodeMs = decodedMs() - before.ms,
     fetchMs = since() - decodeMs;
 
@@ -107,6 +117,7 @@ export async function coarse(job: CoarseJob) {
     ? heldBoxes(frame, heldBuildings, sheetsAt(job.sheets, level))
     : { children: [], boxes: [] };
   const assembleMs = lap();
+  await checkpoint(job.id);
   const buildings = boxes.length ? boxMesh(boxes, surfaceOf(frame, heights)) : undefined;
   const buildMs = lap();
 

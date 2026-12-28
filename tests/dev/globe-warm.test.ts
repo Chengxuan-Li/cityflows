@@ -725,6 +725,7 @@ describe('a tile in the scene', () => {
     // colour they are given.
     const own = (colour: Value) => colour;
     const flat: Scope = {
+      patternXz: [0, 0],
       cfNoise: () => 0.5,
       cfHash2: () => 0.5,
       cfPavers: own,
@@ -827,7 +828,7 @@ describe('a tile in the scene', () => {
       const grade = readGlsl(
         shader.fragmentShader
           .replace('#include <map_fragment>', '')
-          .replace(/vec3 at = .*;/, 'vec3 at = vec3(0.0);'),
+          .replace(/vec2 at = .*;/, 'vec2 at = vec2(0.0);'),
         ['CF_DRAWN'],
       );
       for (const colour of colours) {

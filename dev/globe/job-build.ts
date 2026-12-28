@@ -8,7 +8,8 @@ import { roofRegion } from '../../src/render3d/roof-finish';
 import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
-import { cacheGet, cacheKey, cachePut } from './cache';
+import { checkpoint } from './cancel';
+import { cacheGet, cacheKey, cachePut, touch } from './cache';
 import {
   groundMesh,
   paintGround,
@@ -18,8 +19,9 @@ import {
   terrainGrid,
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
+import { inTime } from './in-time';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
-import { sheetKey, type Sheets } from './sheets';
+import { sheetKey, sheetsAt, type Sheets } from './sheets';
 import {
   baseFor,
   decodedMs,
@@ -76,6 +78,9 @@ export interface TileStats {
   segments?: number;
   trees?: number;
 }
+
+/** The browser's store is waited for no longer than this, milliseconds. */
+const STORE_MS = 3000;
 
 interface Stored {
   buildings: Packed;
@@ -151,13 +156,15 @@ const copyOf = (packed: Packed): Packed => {
 export async function build(job: BuildJob) {
   const start = performance.now();
   const since = () => performance.now() - start;
-  const { tile, sheets, release, detail } = job;
+  const { tile, release, detail } = job;
+  const sheets = sheetsAt(job.sheets, detail === 'near' ? 'L1' : 'L1-plain');
   const frame = tileFrame(tile);
   const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
   if (job.useCache) {
-    const hit = await cacheGet<Stored>(key);
+    const hit = await inTime((signal) => cacheGet<Stored>(key, signal), STORE_MS, undefined);
     if (hit) {
       const bitmap = await createImageBitmap(hit.texture);
+      await checkpoint(job.id);
       const stats: TileStats = {
         ...hit.stats,
         cache: 'hit',
@@ -177,6 +184,8 @@ export async function build(job: BuildJob) {
         },
         [bitmap, ...buffersOf(hit.buildings), hit.ground.positions.buffer as ArrayBuffer],
       );
+      // Before the worker's next job, as the storing of a new tile is.
+      await inTime((signal) => touch(key, signal), STORE_MS, undefined);
       post({ type: 'complete', id: job.id, tile, trees: hit.trees, stats }, [
         hit.trees.buffer as ArrayBuffer,
       ]);
@@ -187,16 +196,28 @@ export async function build(job: BuildJob) {
   // Everything the tile needs from the network, at once; the roads are used after the first view.
   const parent = { z: 13, x: tile.x >> 1, y: tile.y >> 1 };
   const decodedBefore = decodedMs();
-  const roads = request('transportation', tile);
-  const [own, base] = await Promise.all([loadBuildings(tile), loadBase(parent), loadHeights(tile)]);
+  /** False once something the tile is made of could not be read: it is drawn, and not stored. */
+  let whole = true;
+  const roads = request(job.id, 'transportation', tile).catch(() => {
+    whole = false;
+    return undefined;
+  });
+  const [own, base] = await Promise.all([
+    loadBuildings(job.id, tile),
+    loadBase(job.id, parent),
+    loadHeights(tile),
+  ]);
   const neighbours = await Promise.all(
     neighboursNeeded(tile, own).map(([dx, dy]) =>
-      loadBuildings({ z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch((): TileBuildings => ({
-        buildings: [],
-        parts: [],
-      })),
+      loadBuildings(job.id, { z: tile.z, x: tile.x + dx, y: tile.y + dy }).catch(
+        (): TileBuildings => {
+          whole = false;
+          return { buildings: [], parts: [] };
+        },
+      ),
     ),
   );
+  await checkpoint(job.id);
   const decodeMs = decodedMs() - decodedBefore;
   // Waiting for the network (and for tiles another job is decoding).
   const fetchMs = since() - decodeMs;
@@ -210,12 +231,15 @@ export async function build(job: BuildJob) {
   };
   const assembled = assembleBuildings(frame, own, neighbours, sheets);
   const assembleMs = lap();
+  await checkpoint(job.id);
   const grid = terrainGrid(frame, heightAt);
   const terrain = createTerrain(grid, []);
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
+  await checkpoint(job.id);
   const { geometry, packed: buildings } = buildingMesh(frame, assembled.features, terrain, detail);
   const buildMs = lap();
+  await checkpoint(job.id);
 
   const k = job.texturePx / EXTENT;
   const canvas = new OffscreenCanvas(job.texturePx, job.texturePx);
@@ -275,13 +299,15 @@ export async function build(job: BuildJob) {
 
   // After the first view: roads on the ground, then trees.
   mark = performance.now();
-  const got = await roads.catch(() => undefined);
+  const got = await roads;
+  await checkpoint(job.id);
   stats.roadsWaitMs = lap();
   const segments = got ? decodeLayer(readTile(got), 'segment', tile) : [];
   stats.segments = paintRoads(painter, frame, segments);
   paintRegion(painter, frame, sheets.region);
   const bitmap = await createImageBitmap(canvas);
   stats.roadsMs = lap();
+  await checkpoint(job.id);
 
   const maskPx = 512;
   const maskCanvas = new OffscreenCanvas(maskPx, maskPx);
@@ -320,22 +346,23 @@ export async function build(job: BuildJob) {
   stats.treesMs = lap();
   stats.trees = planted.trees.length / 5;
   stats.completeMs = since();
-  const treesKept = job.useCache ? planted.trees.slice() : undefined;
+  // Stored before the page hears that the job is done. It gives this worker its next job at once,
+  // and while that runs without a pause nothing here can close the store: every other worker's
+  // reads would wait for it. Whatever goes wrong with it, the tile is made.
+  if (job.useCache && whole && kept && groundKept) {
+    const [buildings, ground] = [kept, groundKept];
+    const { picks } = assembled,
+      { trees } = planted;
+    const store = async (signal: AbortSignal) => {
+      const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
+      const stored: Stored = { buildings, ground, picks, trees, texture, stats };
+      const storedBytes = bytes + texture.size + trees.byteLength + 60000;
+      await cachePut(key, stored, storedBytes, undefined, signal);
+    };
+    await inTime(store, STORE_MS, undefined);
+  }
   post({ type: 'complete', id: job.id, tile, bitmap, trees: planted.trees, stats }, [
     bitmap,
     planted.trees.buffer as ArrayBuffer,
   ]);
-
-  if (job.useCache && kept && groundKept && treesKept) {
-    const texture = await canvas.convertToBlob({ type: 'image/webp', quality: 0.92 });
-    const stored: Stored = {
-      buildings: kept,
-      ground: groundKept,
-      picks: assembled.picks,
-      trees: treesKept,
-      texture,
-      stats,
-    };
-    await cachePut(key, stored, bytes + texture.size + treesKept.byteLength + 60000);
-  }
 }

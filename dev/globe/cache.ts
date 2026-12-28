@@ -55,57 +55,83 @@ const result = <T>(request: IDBRequest<T>) =>
     request.onerror = () => reject(request.error);
   });
 
-export async function cacheGet<T>(key: string): Promise<T | undefined> {
+/** A transaction that ends with the signal: one that is left open holds up every other worker's
+ * for as long as this one runs without a pause. */
+function begin(
+  db: IDBDatabase,
+  stores: string | string[],
+  mode: IDBTransactionMode,
+  signal?: AbortSignal,
+) {
+  signal?.throwIfAborted();
+  const tx = db.transaction(stores, mode);
+  signal?.addEventListener('abort', () => {
+    try {
+      tx.abort();
+    } catch {
+      // It is over already.
+    }
+  });
+  return tx;
+}
+
+/** Reads a tile. It does not mark the tile as used, since that has to wait for the other workers'
+ * writing: whoever reads calls `touch` once the tile is handed on. */
+export async function cacheGet<T>(key: string, signal?: AbortSignal): Promise<T | undefined> {
   try {
-    const db = await open();
-    const value = await result(
-      db.transaction('tiles').objectStore('tiles').get(key) as IDBRequest<T | undefined>,
-    );
-    // Not waited for: it may queue behind another worker's writing.
-    if (value !== undefined) touch(db, key).catch(() => undefined);
-    return value;
+    const tx = begin(await open(), 'tiles', 'readonly', signal);
+    return await result(tx.objectStore('tiles').get(key) as IDBRequest<T | undefined>);
   } catch {
     return undefined;
   }
 }
 
-/** Marks a tile as used now. One evicted in the meantime has no row, and gets none. */
-async function touch(db: IDBDatabase, key: string) {
-  const rows = db.transaction('index', 'readwrite').objectStore('index');
+/** Marks a tile as used now. One evicted in the meantime has no row, and gets none. To be waited
+ * for before the worker's next job: a job that runs without a pause would keep it open. */
+export async function touch(key: string, signal?: AbortSignal) {
+  const tx = begin(await open(), 'index', 'readwrite', signal);
+  const rows = tx.objectStore('index');
   const row = await result(rows.get(key) as IDBRequest<Row | undefined>);
-  if (row) await result(rows.put({ ...row, stored: Date.now() }));
+  if (row) rows.put({ ...row, stored: Date.now() } satisfies Row);
+  await done(tx);
 }
 
 /** Whether a tile is stored, without reading it. */
-export async function cacheHas(key: string) {
+export async function cacheHas(key: string, signal?: AbortSignal) {
   try {
-    const db = await open();
-    return (await result(db.transaction('index').objectStore('index').count(key))) > 0;
+    const tx = begin(await open(), 'index', 'readonly', signal);
+    return (await result(tx.objectStore('index').count(key))) > 0;
   } catch {
     return false;
   }
 }
 
-export async function cachePut(key: string, value: unknown, bytes: number, limit = LIMIT_BYTES) {
+export async function cachePut(
+  key: string,
+  value: unknown,
+  bytes: number,
+  limit = LIMIT_BYTES,
+  signal?: AbortSignal,
+) {
   try {
     const db = await open();
-    const tx = db.transaction(['tiles', 'index'], 'readwrite');
+    const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
     tx.objectStore('tiles').put(value, key);
     tx.objectStore('index').put({ key, stored: Date.now(), bytes } satisfies Row);
     await done(tx);
-    await evict(db, limit);
+    await evict(db, limit, signal);
   } catch {
     // A full or forbidden store: the tile is generated again next time.
   }
 }
 
-async function evict(db: IDBDatabase, limit: number) {
+async function evict(db: IDBDatabase, limit: number, signal?: AbortSignal) {
   const rows = (await result(
-    db.transaction('index').objectStore('index').index('stored').getAll(),
+    begin(db, 'index', 'readonly', signal).objectStore('index').index('stored').getAll(),
   )) as Row[];
   let total = rows.reduce((sum, row) => sum + row.bytes, 0);
   if (total <= limit) return;
-  const tx = db.transaction(['tiles', 'index'], 'readwrite');
+  const tx = begin(db, ['tiles', 'index'], 'readwrite', signal);
   for (const row of rows) {
     if (total <= limit * 0.8) break;
     tx.objectStore('tiles').delete(row.key);
@@ -173,28 +199,39 @@ export async function contentKey(parts: KeyParts): Promise<string | undefined> {
 }
 
 /** Stores what was made of a tile (see `packTile`). */
-export async function tilePut(key: string, tile: TileId, value: object, limit = LIMIT_BYTES) {
+export async function tilePut(
+  key: string,
+  tile: TileId,
+  value: object,
+  limit = LIMIT_BYTES,
+  signal?: AbortSignal,
+) {
   const bytes = await packTile(tile, value);
-  await cachePut(key, bytes, bytes.byteLength, limit);
+  await cachePut(key, bytes, bytes.byteLength, limit, signal);
 }
 
-/** A stored tile, or undefined. An entry that cannot be read is dropped, so it is made again. */
-export async function tileGet<T extends object>(key: string): Promise<T | undefined> {
-  const bytes = await cacheGet<Uint8Array<ArrayBuffer>>(key);
+/** A stored tile, or undefined, and marks it as used. An entry that cannot be read is dropped, so it
+ * is made again. */
+export async function tileGet<T extends object>(
+  key: string,
+  signal?: AbortSignal,
+): Promise<T | undefined> {
+  const bytes = await cacheGet<Uint8Array<ArrayBuffer>>(key, signal);
   if (!bytes) return undefined;
   try {
-    return await unpackTile<T>(bytes);
+    const tile = await unpackTile<T>(bytes);
+    await touch(key, signal).catch(() => undefined);
+    return tile;
   } catch (error) {
     console.warn('globe cache: a damaged entry', error);
     // A store that refuses (a full disk) keeps the entry; the tile is generated all the same.
-    await cacheDrop(key).catch(() => undefined);
+    await cacheDrop(key, signal).catch(() => undefined);
     return undefined;
   }
 }
 
-async function cacheDrop(key: string) {
-  const db = await open();
-  const tx = db.transaction(['tiles', 'index'], 'readwrite');
+async function cacheDrop(key: string, signal?: AbortSignal) {
+  const tx = begin(await open(), ['tiles', 'index'], 'readwrite', signal);
   tx.objectStore('tiles').delete(key);
   tx.objectStore('index').delete(key);
   await done(tx);

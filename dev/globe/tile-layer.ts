@@ -23,12 +23,17 @@ import { mapPalettes } from '../../src/render/style';
 import { latticeUnit } from '../../src/geo/seed';
 import { looks, vec, type Element } from '../../src/render3d/style-looks';
 import type { Pick } from './assemble';
+import { cutBoxes, cutGround, type Cut } from './cells';
+import { textureBytes } from './budget';
 import type { Detail } from './detail-layer';
+import { setIds } from './ids';
 import type { Placement } from './scene-frame';
-import type { DetailTimes, Packed, TileStats } from './worker';
+import type { Packed, TileStats } from './job-build';
 
 /** Points of a layer's `heights` along a tile's side. */
 export const GROUND_N = 65;
+/** A ground mesh: its corners and skirts at 32 bytes, and the triangles' indices. */
+const GROUND_BYTES = (GROUND_N * GROUND_N + 4 * GROUND_N) * 32 + 26112 * 2;
 
 /** The painted ground keeps its own colours in a drawn style, lit and shaded as the style does. */
 const GROUND_ELEMENT: Element = 'other';
@@ -45,8 +50,8 @@ const groundGrade = `
   float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
   float green = smoothstep(0.02, 0.08, c.g - max(c.r, c.b));
   float blue = smoothstep(0.03, 0.10, c.b - c.r) * (1.0 - green) * (1.0 - smoothstep(0.72, 0.84, lum));
-  vec3 at = (styleCamera * vec4(-vViewPosition, 1.0)).xyz;
-  float grain = cfNoise(at.xz / 28.0) * 0.6 + cfNoise(at.xz / 7.0) * 0.4;
+  vec2 at = (styleCamera * vec4(-vViewPosition, 1.0)).xz + stylePatternOrigin;
+  float grain = cfNoise(at / 28.0) * 0.6 + cfNoise(at / 7.0) * 0.4;
   vec3 plain = c * mix(mix(0.42, 0.57, smoothstep(0.6, 0.75, lum)), 1.0, smoothstep(0.86, 0.92, lum));
   vec3 lawn = ${vec(model.grass)} * pow(lum / 0.67, 1.6) * (0.7 + 0.24 * grain);
   diffuseColor.rgb = mix(mix(plain, lawn, green), ${vec(model.water)}, blue);
@@ -75,14 +80,10 @@ export interface Layer {
   picks: Pick[];
   heights?: Float32Array;
   stats?: TileStats;
-  sheets: string;
   detail?: Detail;
-  /** The near detail: asked for, being built, or failed. */
-  detailState?: 'queued' | 'building' | 'failed';
-  /** What a failed build measured before it stopped. */
-  detailStats?: DetailTimes;
-  detailAsked?: number;
-  detailError?: string;
+  /** Of a coarse tile: its meshes' lists of triangles by cell, and the cells it leaves out now. */
+  cuts?: { mesh: Mesh; cut: Cut }[];
+  mask?: number;
 }
 
 /** What a worker sends of a tile's own view. */
@@ -115,7 +116,7 @@ function geometryOf(packed: Packed) {
 }
 
 /** Once a buffer is on the GPU its copy in memory is let go. */
-function releaseAfterUpload(geometry: BufferGeometry) {
+function releaseAfterUpload(geometry: BufferGeometry, keepIndex = false) {
   const release = function (this: BufferAttribute) {
     (this as unknown as { array: unknown }).array = new Float32Array(0);
   };
@@ -126,7 +127,7 @@ function releaseAfterUpload(geometry: BufferGeometry) {
       release.call(this);
     });
   }
-  geometry.index?.onUpload(release);
+  if (!keepIndex) geometry.index?.onUpload(release);
 }
 
 export class TileLayers {
@@ -143,31 +144,31 @@ export class TileLayers {
     this.crowns[1]!.translate(0, 0.8, 0);
   }
 
-  /** A tile's first view, placed in the scene. `replaces`: it follows a rule change, and what was
-   * drawn before is kept for the before-and-after view. `sheets` is its key (sheets.ts). */
-  make(message: TileResult, at: Placement, replaces: boolean, sheets: string): Layer {
+  /** A tile's first view, placed in the scene. `coarse`: it can leave out some of its cells
+   * (`cut`); its side, and how deep the skirts there go, metres. */
+  make(message: TileResult, at: Placement, coarse?: { sideM: number; depthM: number }): Layer {
     const group = new Group();
-    group.position.set(at.x, 0, at.z);
-    group.scale.set(at.scale, 1, at.scale);
-    group.updateMatrixWorld(true);
-    group.userData.replaces = replaces;
     const layer: Layer = {
       group,
       trees: [],
       picks: message.picks ?? [],
       stats: message.stats,
-      sheets,
     };
+    this.place(layer, at);
+    if (coarse) layer.cuts = [];
     if (message.ground) {
+      const cut = coarse && cutGround(message.ground, coarse.depthM);
+      const ground = cut ?? message.ground;
       const geometry = new BufferGeometry();
-      geometry.setAttribute('position', new BufferAttribute(message.ground.positions, 3));
-      geometry.setAttribute('uv', new BufferAttribute(message.ground.uvs, 2));
-      geometry.setIndex(new BufferAttribute(message.ground.indices, 1));
-      geometry.setAttribute('normal', new BufferAttribute(message.ground.normals, 3));
+      geometry.setAttribute('position', new BufferAttribute(ground.positions, 3));
+      geometry.setAttribute('uv', new BufferAttribute(ground.uvs, 2));
+      geometry.setIndex(new BufferAttribute(ground.indices, 1));
+      geometry.setAttribute('normal', new BufferAttribute(ground.normals, 3));
       layer.heights = new Float32Array(GROUND_N * GROUND_N);
       for (let i = 0; i < layer.heights.length; i++)
         layer.heights[i] = message.ground.positions[i * 3 + 1]!;
       layer.ground = new Mesh(geometry, groundMaterial());
+      if (cut) layer.cuts!.push({ mesh: layer.ground, cut: cut.cut });
       // Always drawn, so that its texture reaches the GPU and the picture in memory is let go.
       layer.ground.frustumCulled = false;
       layer.ground.receiveShadow = true;
@@ -184,13 +185,46 @@ export class TileLayers {
       const mesh = new Mesh(geometry, this.walls);
       mesh.frustumCulled = false;
       (geometry.attributes.position as BufferAttribute).onUpload(() => (mesh.frustumCulled = true));
-      releaseAfterUpload(geometry);
+      if (coarse) {
+        const { position } = message.buildings.attributes;
+        const whole = message.buildings.index as Uint16Array | Uint32Array;
+        const cut = cutBoxes(position!.array as Float32Array, whole, coarse);
+        geometry.setIndex(new BufferAttribute(cut.indices as Uint32Array, 1));
+        layer.cuts!.push({ mesh, cut });
+      }
+      releaseAfterUpload(geometry, Boolean(coarse));
       mesh.castShadow = mesh.receiveShadow = true;
       this.parts.set(mesh, 'building');
+      if (message.buildings.ids) setIds(mesh, message.buildings.ids);
       layer.buildings = mesh;
       group.add(layer.buildings);
     }
+    if (coarse) this.cut(layer, 0, true);
     return layer;
+  }
+
+  /** Draws a coarse tile without the cells of `mask` (select.ts `Drawn`). */
+  cut(layer: Layer, mask: number, first = false) {
+    if (!layer.cuts || (!first && layer.mask === mask)) return;
+    layer.mask = mask;
+    for (const { mesh, cut } of layer.cuts) {
+      mesh.geometry.setDrawRange(0, cut.write(mask));
+      mesh.geometry.index!.needsUpdate = true;
+    }
+  }
+
+  /** Puts a tile where the scene's anchor has it now (scene-frame.ts `place`). */
+  place({ group }: Layer, at: Placement) {
+    group.position.set(at.x, 0, at.z);
+    group.scale.set(at.scale, 1, at.scale);
+    group.updateMatrixWorld(true);
+  }
+
+  /** What a tile's own view holds on the GPU: its buildings and ground, its picture with the smaller
+   * copies, and its trees (a matrix and a colour each). */
+  bytesOf(stats: TileStats | undefined, texturePx: number, trees?: Float32Array) {
+    const planted = trees ? (trees.length / 5) * 76 : 0;
+    return (stats?.bytes ?? 0) + GROUND_BYTES + textureBytes(texturePx) + planted;
   }
 
   setTexture(layer: Layer, bitmap: ImageBitmap) {

@@ -1,6 +1,7 @@
 // Prototype (not for main): the anchor that follows the camera (dev/globe/scene-frame.ts) and the
 // hand-over between the 3D view and the globe (dev/globe/handover.ts).
 import { describe, expect, it } from 'vitest';
+import { flightPath } from '../../dev/globe/flight';
 import {
   FADE_MS,
   GLOBE_ABOVE_M,
@@ -24,10 +25,12 @@ import {
 } from '../../dev/globe/overture';
 import {
   ANCHOR_RANGE_M,
+  PATTERN_WRAP_M,
   SceneFrame,
   geoOf,
   sceneOf,
   shiftCamera,
+  shiftPattern,
   shiftPoint,
   sightOf,
 } from '../../dev/globe/scene-frame';
@@ -206,6 +209,38 @@ describe('scene metres and true metres at the target', () => {
   });
 });
 
+describe('the origin of the ground’s patterns', () => {
+  const wrapped = (d: number) => Math.abs(d - Math.round(d / PATTERN_WRAP_M) * PATTERN_WRAP_M);
+
+  it('keeps the pattern at the target when the anchor moves', () => {
+    const scene = anchored(7.8522, 47.9959);
+    const target = { x: 9000, z: -20000 };
+    const origin = { x: 120, z: -340 };
+    const point = scene.toUnit(target.x + 500, target.z - 500);
+    const was = scene.toScene(...point);
+    const shift = scene.follow(target.x, target.z)!;
+    const now = scene.toScene(...point);
+    const next = shiftPattern(shift, origin);
+    expect(next.x).toBeCloseTo(9120, 6);
+    expect(next.z).toBeCloseTo(-20340, 6);
+    // 700 m from the target it slides by the change of scale alone.
+    const slide = { x: now.x + next.x - was.x - origin.x, z: now.z + next.z - was.z - origin.z };
+    expect(Math.hypot(slide.x, slide.z)).toBeLessThan(3);
+  });
+
+  it('stays small however far the camera goes', () => {
+    let origin = { x: 0, z: 0 };
+    let sum = 0;
+    for (let i = 0; i < 200; i++) {
+      origin = shiftPattern({ x: 21000, z: -23000, scale: 1 }, origin);
+      sum += 21000;
+      expect(Math.abs(origin.x)).toBeLessThanOrEqual(PATTERN_WRAP_M / 2);
+      expect(Math.abs(origin.z)).toBeLessThanOrEqual(PATTERN_WRAP_M / 2);
+      expect(wrapped(origin.x - sum)).toBeLessThan(MM);
+    }
+  });
+});
+
 describe('what the camera sees to', () => {
   it('leaves a street view as it was', () => {
     expect(sightOf(900)).toEqual({ near: 4, far: 90000, air: 1 });
@@ -264,11 +299,11 @@ describe('when one gives way to the other', () => {
     expect(crossing.next('view', 900)).toBeUndefined();
     expect(crossing.next('view', 149_000)).toBeUndefined();
     expect(crossing.next('view', 151_000)).toBe('globe');
-    crossing.done('globe');
+    crossing.arm('globe');
     expect(crossing.next('globe', 151_000)).toBeUndefined();
     expect(crossing.next('globe', 130_000)).toBeUndefined();
     expect(crossing.next('globe', 119_000)).toBe('view');
-    crossing.done('view');
+    crossing.arm('view');
     expect(crossing.next('view', 119_000)).toBeUndefined();
     expect(crossing.next('view', 140_000)).toBeUndefined();
   });
@@ -281,7 +316,7 @@ describe('when one gives way to the other', () => {
     for (let i = 0; i < 400; i++) {
       const to = crossing.next(mode, 136_000 + 15_500 * Math.sin(i / 5));
       if (!to) continue;
-      crossing.done(to);
+      crossing.arm(to);
       mode = to;
       changes++;
     }
@@ -306,6 +341,141 @@ describe('when one gives way to the other', () => {
     expect(crossing.next('globe', 20_000)).toBeUndefined();
     crossing.next('globe', 130_000);
     expect(crossing.next('globe', 110_000)).toBe('view');
+  });
+});
+
+describe('a flight over the globe', () => {
+  const freiburg = { lon: 7.8522, lat: 47.9959 };
+  const places = {
+    freiburg,
+    basel: { lon: 7.5886, lat: 47.5596 },
+    frankfurt: { lon: 8.6821, lat: 50.1109 },
+    saintMalo: { lon: -2.0257, lat: 48.6493 },
+    zanzibar: { lon: 39.1921, lat: -6.1622 },
+    nepal: { lon: 85.4279, lat: 27.6722 },
+    cusco: { lon: -71.9785, lat: -13.5167 },
+  };
+  /** The page's frames (main.ts `view.onFrame`) from a globe that a button opened, with a 3D view
+   * that is ready at once and goes no farther out than 300 km, and a globe that takes its full 2 s. */
+  const fly = (
+    from: number,
+    to: { lon: number; lat: number },
+    /** While the page is hidden it draws no frames. */
+    hidden: readonly [from: number, to: number] = [0, 0],
+  ) => {
+    const side = (ready: boolean, most: number) => {
+      const made = {
+        element: { style: { display: '', opacity: '', pointerEvents: '' } },
+        ready,
+        pose: { ...freiburg, distance: from, pitch: 60, bearing: 0 } as GeoPose,
+        at: () => made.pose,
+        goTo: (pose: GeoPose) =>
+          void (made.pose = { ...pose, distance: Math.min(most, pose.distance) }),
+      };
+      return made;
+    };
+    const view = side(true, 300_000),
+      globe = side(false, Infinity);
+    const shown: Mode[] = ['globe'];
+    const handover = new Handover({
+      view,
+      globe,
+      mode: () => shown.at(-1)!,
+      show: (next) => shown.push(next),
+    });
+    handover.update(0);
+    const path = flightPath(globe.at(), { ...to, distance: 900, pitch: 38, bearing: 20 });
+    /** How far what shows is from where the path is, as a ratio of distances. */
+    let off = 1;
+    const end = Math.max(path.ms, hidden[1]) + WAIT_MS + FADE_MS + 100;
+    for (let now = 16; now < end; now += 16) {
+      if (now > hidden[0] && now < hidden[1]) continue;
+      const share = (now - 16) / path.ms;
+      const pose = path.at(share);
+      const shows = shown.at(-1) === 'view' ? view : globe;
+      shows.goTo(pose);
+      off = Math.max(off, pose.distance / shows.at().distance);
+      handover.follow(path, share);
+      handover.update(now);
+    }
+    return { shown, off, moving: handover.moving };
+  };
+
+  it('changes to the 3D view once, wherever a button opened the globe', () => {
+    for (const [name, to] of Object.entries(places))
+      for (const from of [900, 20_000, 62_000, 100_000, 119_000, 140_000, 200_000, 9e6])
+        expect({ name, from, ...fly(from, to) }).toEqual({
+          name,
+          from,
+          shown: ['globe', 'view'],
+          off: 1,
+          moving: false,
+        });
+  });
+
+  it('ends in the 3D view when the page was hidden on the way', () => {
+    for (const [name, to] of Object.entries(places))
+      for (const from of [900, 62_000, 100_000])
+        for (const hidden of [
+          [500, 12_000],
+          [500, 5000],
+          [30, 60_000],
+        ] as const)
+          expect({ name, from, hidden, ...fly(from, to, hidden) }).toMatchObject({
+            shown: ['globe', 'view'],
+            moving: false,
+          });
+  });
+
+  it('knows its highest point', () => {
+    const at = { pitch: 38, bearing: 0 };
+    for (const to of Object.values(places))
+      for (const [from, end] of [
+        [900, 900],
+        [62_000, 900],
+        [900, 80_000],
+        [9e6, 900],
+      ] as const) {
+        const path = flightPath(
+          { ...freiburg, ...at, distance: from },
+          { ...to, ...at, distance: end },
+        );
+        const heights = Array.from({ length: 2001 }, (_, i) => path.at(i / 2000).distance);
+        const most = Math.max(...heights);
+        expect(path.highestM / most).toBeCloseTo(1, 4);
+        const past = heights.findIndex((_, i) => path.pastTop(i / 2000));
+        expect(Math.abs(past - heights.indexOf(most))).toBeLessThanOrEqual(1);
+      }
+  });
+
+  it('is armed by the hand-over, which says while it moves', () => {
+    const at = { ...freiburg, distance: 62_000, pitch: 38, bearing: 20 };
+    const side = {
+      element: { style: { display: '', opacity: '', pointerEvents: '' } },
+      ready: true,
+      at: () => at,
+      goTo: () => {},
+    };
+    let mode: Mode = 'globe';
+    const handover = new Handover({
+      view: side,
+      globe: side,
+      mode: () => mode,
+      show: (next) => (mode = next),
+    });
+    handover.update(0);
+    expect(handover.moving).toBe(false);
+    // One that will rise past the globe's height is armed there, on its way.
+    const path = { highestM: GLOBE_ABOVE_M + 1, pastTop: (share: number) => share >= 0.5 };
+    handover.follow(path, 0.4);
+    handover.update(8);
+    expect(handover.moving).toBe(false);
+    handover.follow({ ...path, highestM: GLOBE_ABOVE_M }, 0.4);
+    handover.update(16);
+    expect(handover.moving).toBe(true);
+    handover.update(16 + FADE_MS);
+    expect(handover.moving).toBe(false);
+    expect(mode).toBe('view');
   });
 });
 

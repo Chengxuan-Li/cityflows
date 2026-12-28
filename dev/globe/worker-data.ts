@@ -30,19 +30,43 @@ export const post = (message: unknown, transfer: Transferable[] = []) =>
   (self as unknown as DedicatedWorkerGlobalScope).postMessage(message, transfer);
 
 // Tiles of Overture's archives come from the main thread (fetcher.ts), which reads each once.
-const waiting = new Map<number, (data: ArrayBuffer | undefined) => void>();
+const waiting = new Map<
+  number,
+  { resolve: (data: ArrayBuffer | undefined) => void; reject: (error: Error) => void }
+>();
 let nextRequest = 1;
-export const request = (theme: string, tile: TileId) =>
-  new Promise<ArrayBuffer | undefined>((resolve) => {
+/** Asks for a tile of an archive on behalf of a job. Nothing where the archive has none; fails where
+ * the main thread refuses, since the job is no longer wanted or the fetch failed. */
+export const request = (job: number, theme: string, tile: TileId) =>
+  new Promise<ArrayBuffer | undefined>((resolve, reject) => {
     const id = nextRequest++;
-    waiting.set(id, resolve);
-    post({ type: 'need', id, theme, tile });
+    waiting.set(id, { resolve, reject });
+    post({ type: 'need', id, job, theme, tile } satisfies NeedMessage);
   });
 
+/** From a worker: job `job` reads a tile of an archive. */
+export interface NeedMessage {
+  type: 'need';
+  id: number;
+  job: number;
+  theme: string;
+  tile: TileId;
+}
+/** To a worker: the answer. `refused` says why there is none; without it and without data, the
+ * archive has nothing there. The two must not be mixed up: an empty tile is remembered. */
+export interface HaveMessage {
+  type: 'have';
+  id: number;
+  data?: ArrayBuffer;
+  refused?: string;
+}
+
 /** The main thread's answer to a request. */
-export function answered(id: number, data: ArrayBuffer | undefined) {
-  waiting.get(id)?.(data);
+export function answered({ id, data, refused }: HaveMessage) {
+  const asked = waiting.get(id);
   waiting.delete(id);
+  if (refused === undefined) asked?.resolve(data);
+  else asked?.reject(new Error(refused));
 }
 
 /** Milliseconds this worker has spent decoding tiles, and the bytes of those tiles, unpacked. */
@@ -87,9 +111,9 @@ function remembered<T>(limit: number) {
 }
 
 const buildingTiles = remembered<TileBuildings>(48);
-export const loadBuildings = (tile: TileId) =>
+export const loadBuildings = (job: number, tile: TileId) =>
   buildingTiles(tileKey(tile), async () => {
-    const data = await request('buildings', tile);
+    const data = await request(job, 'buildings', tile);
     if (!data) return { buildings: [], parts: [] };
     return timed(data, () => {
       const tiled = readTile(data);
@@ -105,9 +129,9 @@ export const heldBuildings = (tile: TileId) => buildingTiles.held(tileKey(tile))
 
 type Base = BaseLayers & { boxes: Map<RawFeature, ReturnType<typeof bboxOf>> };
 const baseTiles = remembered<Base>(6);
-export const loadBase = (tile: TileId) =>
+export const loadBase = (job: number, tile: TileId) =>
   baseTiles(tileKey(tile), async () => {
-    const data = await request('base', tile);
+    const data = await request(job, 'base', tile);
     const empty: Base = {
       landCover: [],
       land: [],
@@ -163,9 +187,9 @@ interface Streets {
   connectors: RawFeature[];
 }
 const streetTiles = remembered<Streets>(6);
-export const loadStreets = (tile: TileId) =>
+export const loadStreets = (job: number, tile: TileId) =>
   streetTiles(tileKey(tile), async () => {
-    const data = await request('transportation', tile);
+    const data = await request(job, 'transportation', tile);
     if (!data) return { segments: [], connectors: [] };
     return timed(data, () => {
       const tiled = readTile(data);
@@ -181,7 +205,7 @@ export const loadStreets = (tile: TileId) =>
 /** The base layers of a coarse tile, without what is smaller than a pixel of its picture or does
  * not say what it is. */
 const coarseBases = remembered<BaseLayers & { kept: number; skipped: number }>(4);
-export const loadCoarseBase = (tile: TileId, level: CoarseLevel) =>
+export const loadCoarseBase = (job: number, tile: TileId, level: CoarseLevel) =>
   coarseBases(tileKey(tile), async () => {
     const base = {
       landCover: [] as RawFeature[],
@@ -192,7 +216,7 @@ export const loadCoarseBase = (tile: TileId, level: CoarseLevel) =>
       kept: 0,
       skipped: 0,
     };
-    const data = await request('base', tile);
+    const data = await request(job, 'base', tile);
     if (!data) return base;
     return timed(data, () => {
       const tiled = readTile(data);
@@ -223,9 +247,9 @@ export const loadCoarseBase = (tile: TileId, level: CoarseLevel) =>
 
 /** The building footprints of a coarse tile, from a pixel of its picture up. */
 const footprintTiles = remembered<{ features: RawFeature[]; skipped: number }>(4);
-export const loadFootprints = (tile: TileId) =>
+export const loadFootprints = (job: number, tile: TileId) =>
   footprintTiles(tileKey(tile), async () => {
-    const data = await request('buildings', tile);
+    const data = await request(job, 'buildings', tile);
     if (!data) return { features: [], skipped: 0 };
     return timed(data, () => {
       const layer = readTile(data).layers.building;
@@ -246,13 +270,13 @@ const segmentTiles = remembered<ReturnType<typeof decodeSegments>>(4);
 const keyTiles = remembered<ReturnType<typeof segmentKeys>>(6);
 /** What `linesFor` reads for a tile: the segments, and the numbers of those in the coarser tiles
  * that tell their class. */
-export async function loadLines(tile: TileId, level: CoarseLevel) {
+export async function loadLines(job: number, tile: TileId, level: CoarseLevel) {
   const { thinning } = coarseLevels[level];
   const [segments, ...seen] = await Promise.all([
     (() => {
       const home = ancestor(tile, thinning.at(-1)!.zoom);
       return segmentTiles(tileKey(home), async () => {
-        const data = await request('transportation', home);
+        const data = await request(job, 'transportation', home);
         if (!data) return [];
         return timed(data, () => {
           const layer = readTile(data).layers.segment;
@@ -263,7 +287,7 @@ export async function loadLines(tile: TileId, level: CoarseLevel) {
     ...thinning.slice(0, -1).map(({ zoom }) => {
       const home = ancestor(tile, zoom);
       return keyTiles(tileKey(home), async () => {
-        const data = await request('transportation', home);
+        const data = await request(job, 'transportation', home);
         if (!data) return new Set<number>();
         return timed(data, () => {
           const layer = readTile(data).layers.segment;
@@ -276,12 +300,32 @@ export async function loadLines(tile: TileId, level: CoarseLevel) {
 }
 
 // Heights: Mapterhorn's tiles, 512 pixels a side, Terrarium-encoded.
+/** A height tile is waited for no longer than this, milliseconds: the page hears nothing meanwhile,
+ * and ends a worker that is silent for a minute (tile-plan.ts `STUCK_MS`). */
+const RASTER_MS = 20_000;
+/** The network gave no answer that can be used: too late, cut off, or a server's error. The same job
+ * may well succeed later, so it is worth another try (tile-plan.ts `fail`). */
+export class NetworkFailure extends Error {}
+
+/** The bytes of a height tile, or null where there is none. */
+async function fetchRaster(z: number, x: number, y: number) {
+  try {
+    const response = await fetch(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`, {
+      signal: AbortSignal.timeout(RASTER_MS),
+    });
+    if (response.status === 404) return null;
+    if (!response.ok) throw new Error(`status ${response.status}`);
+    return await response.blob();
+  } catch (cause) {
+    throw new NetworkFailure(`height tile ${z}/${x}/${y}: ${String(cause)}`, { cause });
+  }
+}
+
 /** A height tile, or null where there is none (the open sea). */
 async function readRaster(z: number, x: number, y: number) {
-  const response = await fetch(`https://tiles.mapterhorn.com/${z}/${x}/${y}.webp`);
-  if (response.status === 404) return null;
-  if (!response.ok) throw new Error(`height tile ${z}/${x}/${y}: ${response.status}`);
-  const bitmap = await createImageBitmap(await response.blob(), {
+  const blob = await fetchRaster(z, x, y);
+  if (!blob) return null;
+  const bitmap = await createImageBitmap(blob, {
     premultiplyAlpha: 'none',
     colorSpaceConversion: 'none',
   });
@@ -324,8 +368,10 @@ function loadRaster(x: number, y: number) {
     load = (async () => {
       try {
         rasters.set(key, await readRaster(12, x, y));
-      } catch {
-        rasters.set(key, null);
+      } catch (error) {
+        // Not the sea: the tile fails and is asked for again, rather than being built at height 0.
+        rasterLoads.delete(key);
+        throw error;
       }
       if (rasters.size > 12) {
         const oldest = rasters.keys().next().value!;
@@ -334,6 +380,11 @@ function loadRaster(x: number, y: number) {
       }
     })();
     rasterLoads.set(key, load);
+  } else if (rasters.has(key)) {
+    // The last used stays longest: the job that asks reads it after the others have come.
+    const heights = rasters.get(key)!;
+    rasters.delete(key);
+    rasters.set(key, heights);
   }
   return load;
 }

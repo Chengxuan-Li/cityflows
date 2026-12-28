@@ -143,7 +143,11 @@ const childrenOf = ({ z, x, y }: TileId): TileId[] =>
 
 /** Whether a square of the ground, by its centre from the camera (metres east and south) and half
  * its side, reaches into the view. It may say so of one that only comes close. */
-function frustum({ camera, target, fovDeg, aspect }: LevelView, east: number, south: number) {
+export function frustum(
+  { camera, target, fovDeg, aspect }: LevelView,
+  east: number,
+  south: number,
+) {
   const down = camera.heightM - target.heightM;
   const flat = Math.hypot(east, south);
   const far = Math.hypot(flat, down) || 1;

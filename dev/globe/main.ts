@@ -8,6 +8,9 @@ import { detailLayers, type DetailLayer } from './detail';
 import { Tiles } from './tiles';
 import { View } from './view';
 import { Globe } from './globe';
+import { flightPath } from './flight';
+import { Handover, type GeoPose } from './handover';
+import { shiftPoint } from './scene-frame';
 import { regions } from './places';
 import {
   Panel,
@@ -20,6 +23,7 @@ import {
   regionSection,
   rulesSection,
   tilesSection,
+  levelsSection,
   type PanelApp,
   type PanelState,
 } from './panel';
@@ -32,6 +36,8 @@ const number = (name: string, fallback: number) =>
 
 const settings = {
   release: params.get('release') ?? '2026-12-16.0',
+  // `rings`: the first rule, a fixed square of tiles round the target.
+  select: params.get('select') === 'rings' ? ('rings' as const) : ('levels' as const),
   near: number('near', 1),
   far: number('far', 2),
   useCache: params.get('cache') !== '0',
@@ -80,15 +86,108 @@ function show(next: 'globe' | 'view') {
   render();
 }
 
+/** The camera of a place that is entered. */
+const opening = () => ({
+  distance: number('dist', 900),
+  pitch: number('pitch', 38),
+  bearing: number('bearing', 20),
+});
+
 function enter(lon: number, lat: number, name?: string) {
+  endFlight();
   state.place = { lon, lat, name };
   state.explained = '';
   marker.visible = false;
   tiles.clearBefore();
   tiles.enter(lon, lat);
-  view.reset(number('dist', 900), number('pitch', 38), number('bearing', 20));
+  const { distance, pitch, bearing } = opening();
+  view.reset(distance, pitch, bearing);
   show('view');
 }
+
+// Far out the globe takes the 3D view's place, and the reverse. `handover=0` keeps the side that
+// was chosen, for pictures of one side at the other's distance.
+const handsOver = params.get('handover') !== '0';
+const handover = new Handover({
+  view,
+  globe,
+  mode: () => state.mode,
+  show: (mode) => {
+    if (mode === 'view') {
+      // The place the camera came down to. A flight has set its own, with its name.
+      if (!flight) {
+        const { lon, lat } = view.at();
+        state.place = { lon, lat };
+      }
+      state.explained = '';
+      marker.visible = false;
+    }
+    show(mode);
+  },
+  // Only the globe has a region drawn on it: "Enter 3D here" may leave the drawing unfinished.
+  held: () => state.mode === 'globe' && globe.drawing,
+});
+
+/** Beyond this distance the map is made ready under the 3D view: its first tiles take seconds. */
+const MAP_AHEAD_M = 60_000;
+/** The pause between two poses it is given, milliseconds. */
+const MAP_AHEAD_MS = 1000;
+let mapAhead: { at: number; pose: string } | undefined;
+function keepMapAhead(now: number) {
+  // While a hand-over runs it sets both sides itself.
+  if (state.mode !== 'view' || view.element.style.display === 'block') return;
+  const pose = view.at();
+  if (pose.distance < MAP_AHEAD_M) {
+    if (mapAhead) globe.element.style.display = '';
+    mapAhead = undefined;
+    return;
+  }
+  const text = Object.values(pose)
+    .map((value) => value.toPrecision(5))
+    .join(' ');
+  if (mapAhead && (now - mapAhead.at < MAP_AHEAD_MS || mapAhead.pose === text)) return;
+  mapAhead = { at: now, pose: text };
+  globe.element.style.display = 'block';
+  globe.goTo(pose);
+}
+
+/** The camera's flight to a place, on whichever side shows. */
+let flight: { path: ReturnType<typeof flightPath>; from?: number } | undefined;
+function flyTo(lon: number, lat: number, name?: string) {
+  state.place = { lon, lat, name };
+  const side = state.mode === 'view' ? view : globe;
+  const to: GeoPose = { lon, lat, ...opening() };
+  flight = { path: flightPath(side.at(), to) };
+  render();
+}
+function endFlight() {
+  flight = undefined;
+}
+// Whoever takes the camera has it.
+for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
+  for (const type of ['pointerdown', 'wheel', 'keydown'])
+    element.addEventListener(type, endFlight, { capture: true, passive: true });
+
+view.onFrame = (now) => {
+  const side = state.mode;
+  let share = 0;
+  if (flight) {
+    flight.from ??= now;
+    share = (now - flight.from) / flight.path.ms;
+    (side === 'view' ? view : globe).goTo(flight.path.at(share));
+    handover.follow(flight.path, share);
+  }
+  if (handsOver) {
+    handover.update(now);
+    keepMapAhead(now);
+  }
+  // The last pose is held until the 3D view shows it, if it is to come.
+  if (share >= 1 && (side === 'view' || (state.mode === side && !handover.moving))) endFlight();
+};
+view.onShift = (by) => {
+  const { x, z } = shiftPoint(by, marker.position);
+  marker.position.set(x, marker.position.y, z);
+};
 
 function setRegion(region: Region | undefined) {
   state.sheets = { ...state.sheets, region };
@@ -129,6 +228,7 @@ const app: PanelApp = {
   render,
   show,
   enter,
+  flyTo: handsOver ? flyTo : undefined,
   apply,
   setRegion,
   refreshCache,
@@ -138,6 +238,7 @@ const app: PanelApp = {
 const panel = new Panel(document.querySelector<HTMLElement>('#panel')!, [
   placeSection(app),
   tilesSection(app),
+  levelsSection(app),
   detailSection(app),
   rulesSection(app),
   changeSection(app),
@@ -212,8 +313,11 @@ const api = {
   tiles,
   view,
   globe,
+  /** The side the page shows. */
+  mode: () => state.mode,
   report: () => tiles.report(),
   enter,
+  flyTo,
   show,
   apply,
   setSheets(next: Sheets) {
@@ -228,8 +332,14 @@ const api = {
     return unitToLonLat(ux, uy);
   },
   idle: () => tiles.pending().complete === 0,
-  /** Every tile drawn and every near detail in (or failed). */
-  settled: () => tiles.pending().complete === 0 && tiles.report().detailPending === 0,
+  /** Every tile drawn and every near detail in (or failed), and the camera and the side that shows
+   * are where they are to stay. */
+  settled: () =>
+    !flight &&
+    !handover.moving &&
+    tiles.pending().complete === 0 &&
+    tiles.report().detailPending === 0 &&
+    tiles.running() === 0,
   settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;

@@ -31,6 +31,9 @@ export interface Shift {
   scale: number;
 }
 
+/** The same number the nearest to zero, on a circle `round` long. */
+const wrap = (d: number, round: number) => d - Math.round(d / round) * round;
+
 interface Point {
   x: number;
   y: number;
@@ -53,6 +56,19 @@ export function shiftCamera(by: Shift, target: Point, camera: Point) {
   };
 }
 
+/** The size of the square, in metres, that the origin of the ground's patterns is kept in. The noise
+ * has no period (a hash of whole cells), so the patterns change once when the origin wraps, every
+ * 65 km of travel. A larger square would cost the shader's 32-bit floats their centimetres. */
+export const PATTERN_WRAP_M = 65_536;
+
+/** The patterns' origin (style-pass.ts `setPatternOrigin`) after a move of the anchor: the pattern
+ * at the camera's target stays as it is. Further off it slides by the change of scale alone, a few
+ * metres at a kilometre. */
+export function shiftPattern(by: Shift, origin: { x: number; z: number }) {
+  const wrap = (d: number) => d - Math.round(d / PATTERN_WRAP_M) * PATTERN_WRAP_M;
+  return { x: wrap(origin.x + by.x), z: wrap(origin.z + by.z) };
+}
+
 /** What turns scene metres into units and back: a `SceneFrame`, or the tiles that hold one. */
 type Frame = Pick<SceneFrame, 'toScene' | 'toUnit'>;
 
@@ -60,7 +76,11 @@ type Frame = Pick<SceneFrame, 'toScene' | 'toUnit'>;
 export function geoOf(frame: Frame, x: number, z: number, distance: number) {
   const [ux, uy] = frame.toUnit(x, z);
   const { lon, lat } = unitToLonLat(ux, uy);
-  return { lon, lat, distance: (frame.toUnit(x + distance, z)[0] - ux) * metresPerUnit(lat) };
+  return {
+    lon: wrap(lon, 360),
+    lat,
+    distance: (frame.toUnit(x + distance, z)[0] - ux) * metresPerUnit(lat),
+  };
 }
 
 /** The reverse of `geoOf`. */
@@ -96,14 +116,17 @@ export class SceneFrame {
   follow(x: number, z: number): Shift | undefined {
     if (Math.hypot(x, z) <= ANCHOR_RANGE_M) return undefined;
     const was = this.m0;
-    [this.ox, this.oy] = this.toUnit(x, z);
+    const [ux, uy] = this.toUnit(x, z);
+    // Tiles are numbered from the antimeridian: past it the numbers begin again.
+    this.ox = ((ux % WORLD) + WORLD) % WORLD;
+    this.oy = uy;
     this.m0 = metresPerUnit(unitToLonLat(this.ox, this.oy).lat);
     return { x, z, scale: this.m0 / was };
   }
 
-  /** The scene's x and z of a unit. */
+  /** The scene's x and z of a unit: of its copy nearest the anchor, round the Earth either way. */
   toScene(ux: number, uy: number) {
-    return { x: (ux - this.ox) * this.m0, z: (uy - this.oy) * this.m0 };
+    return { x: wrap(ux - this.ox, WORLD) * this.m0, z: (uy - this.oy) * this.m0 };
   }
   toUnit(x: number, z: number): [number, number] {
     return [this.ox + x / this.m0, this.oy + z / this.m0];

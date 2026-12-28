@@ -79,8 +79,9 @@ export class Crossing {
     return mode === 'view' ? 'globe' : 'view';
   }
 
-  /** The hand-over to a side is complete. */
-  done(mode: Mode) {
+  /** The next crossing counts from here, wherever the camera is: the hand-over to a side is
+   * complete, or a flight that shows on it will not rise again (`Handover.follow`). */
+  arm(mode: Mode) {
     this.mode = mode;
     this.armed = true;
   }
@@ -133,6 +134,21 @@ export class Handover {
 
   constructor(private readonly options: HandoverOptions) {}
 
+  /** The side that shows is on a flight, `share` of its time gone: called before each `update`. The
+   * flight may have left from a globe that a button opened near the ground, and no frame may have
+   * been drawn where its height arms the crossing: it never rises so far, or the page was hidden
+   * then. The crossing is armed here once nothing higher is to come; before that, the 3D view would
+   * come only to give way again on the way up. */
+  follow(path: { highestM: number; pastTop(share: number): boolean }, share: number) {
+    if (path.highestM <= GLOBE_ABOVE_M || path.pastTop(share))
+      this.crossing.arm(this.options.mode());
+  }
+
+  /** One side is giving way to the other. */
+  get moving() {
+    return this.move !== undefined;
+  }
+
   /** Called once a frame with the page's clock. */
   update(now: number) {
     const { view, globe } = this.options;
@@ -163,7 +179,7 @@ export class Handover {
     const share = move.fadeAt === undefined ? 0 : Math.min(1, (now - move.fadeAt) / FADE_MS);
     view.element.style.opacity = String(move.to === 'view' ? share : 1 - share);
     if (share < 1) return;
-    this.crossing.done(move.to);
+    this.crossing.arm(move.to);
     this.options.show(move.to);
     this.clear();
   }

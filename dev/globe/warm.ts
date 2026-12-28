@@ -881,8 +881,6 @@ export function tileSamples(
       buildings: { attributes: { position: three(3), normal: three(3), color: three(3) } },
     },
     { x: 0, z: 0, scale: 1 },
-    false,
-    '',
   );
   // The ground is drawn with its picture.
   (layer.ground!.material as MeshLambertMaterial).map = blank;

@@ -1,0 +1,362 @@
+// Prototype (not for main): the tiles on the page (dev/globe/tiles.ts), with a worker that answers
+// at once: what a click finds, and where everything is after the scene's anchor moved.
+import {
+  BoxGeometry,
+  Mesh,
+  MeshBasicMaterial,
+  Object3D,
+  Vector3,
+  Vector4,
+  type ShaderMaterial,
+  type WebGLRenderer,
+} from 'three';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { detailLayers } from '../../dev/globe/detail';
+import { restoreWires } from '../../dev/globe/detail-layer';
+import { groundMesh } from '../../dev/globe/ground';
+import { WORLD, lonLatToUnit, tileFrame, tileOfUnit, unitToLonLat } from '../../dev/globe/overture';
+import { Packer } from '../../dev/globe/pack';
+import {
+  ANCHOR_RANGE_M,
+  SceneFrame,
+  geoOf,
+  metresPerUnit,
+  shiftPoint,
+} from '../../dev/globe/scene-frame';
+import { worldSheet, type Sheets } from '../../dev/globe/sheets';
+import { Tiles, type Settings } from '../../dev/globe/tiles';
+import { buildWires } from '../../src/render3d/power-wires';
+
+const REF = 'way/42';
+/** Metres of the ground of the tiles made here, and their one building's half width. */
+const GROUND_M = 100;
+const HALF_M = 10;
+
+/** Answers a `build` job with flat ground and a square roof in the middle of the tile. */
+class FakeWorker {
+  /** Set: jobs are taken and not answered. */
+  static hangs = false;
+  onmessage?: (event: { data: unknown }) => void;
+  terminate() {}
+  postMessage(job: { type: string; id: number; tile: { z: number; x: number; y: number } }) {
+    if (FakeWorker.hangs) return;
+    if (job.type === 'detail') return this.detail(job.id);
+    if (job.type !== 'build' && job.type !== 'coarse') return;
+    const frame = tileFrame(job.tile);
+    const { positions, normals, uvs, indices } = groundMesh(frame, () => GROUND_M);
+    if (job.type === 'coarse') {
+      const ground = { positions, normals, uvs, indices };
+      const stats = { bytes: 1000, errorM: 5 };
+      const data = { type: 'coarse', id: job.id, ground, picks: [], stats };
+      return queueMicrotask(() => this.onmessage?.({ data }));
+    }
+    const h = HALF_M,
+      y = GROUND_M + 12;
+    // Six vertices of the roof, after three of another building.
+    const roof = [0, 0, 0, 1, 0, 0, 0, 0, 1, -h, y, -h, -h, y, h, h, y, -h, h, y, -h, -h, y, h, h];
+    const position = new Float32Array([...roof, y, h]);
+    const send = (data: unknown) => queueMicrotask(() => this.onmessage?.({ data }));
+    const stats = { bytes: 1000, buildings: 2, cache: 'miss' };
+    send({
+      type: 'first',
+      id: job.id,
+      ground: { positions, normals, uvs, indices },
+      buildings: {
+        attributes: {
+          position: { array: position, itemSize: 3, normalized: false },
+          normal: { array: new Float32Array(27).fill(0.5), itemSize: 3, normalized: false },
+        },
+        ids: { unit: 'vertex', refs: ['way/1', REF], ranges: new Uint32Array([0, 0, 3, 1, 3, 6]) },
+      },
+      picks: [
+        { ref: REF, box: [-h, -h, h, h], ring: [-h, -h, h, -h, h, h, -h, h], topM: 12, drawn: 'a' },
+      ],
+      stats,
+    });
+    send({ type: 'complete', id: job.id, trees: new Float32Array(0), stats });
+  }
+
+  /** The building once more, as walls and roofs, and a power line. */
+  private detail(id: number) {
+    const packer = new Packer();
+    const part = (name: string, ref: string, start: number) => {
+      const mesh = new Mesh(new BoxGeometry(), new MeshBasicMaterial());
+      mesh.name = name;
+      mesh.userData.sources = [{ ref, start, count: 6 }];
+      packer.add('buildings', mesh);
+    };
+    part('walls', REF, 0);
+    part('roofs', REF, 12);
+    part('others', 'way/1', 0);
+    packer.add('decor', wires());
+    const { layer, transfer } = packer.done();
+    const data = {
+      type: 'detail',
+      id,
+      layer: structuredClone(layer, { transfer: transfer as ArrayBuffer[] }),
+      offset: { x: 0, y: 0 },
+      stats: { errors: [], sizes: { buildings: { bytes: 1000 }, decor: { bytes: 1000 } } },
+    };
+    queueMicrotask(() => this.onmessage?.({ data }));
+  }
+}
+
+const wires = () =>
+  buildWires([
+    {
+      a: [0, 0, 30],
+      b: [200, 0, 30],
+      catenary: 1500,
+      widthM: 0.03,
+      kind: 'phase',
+      offset: [0, 0],
+      high: true,
+    },
+  ]).mesh;
+
+const FREIBURG = [7.8522, 47.9959] as const;
+/** A camera over a place or to the south of it, that looks at it. */
+const seen = (lon: number, lat: number, heightM: number, southM = 0) => {
+  const [ux, uy] = lonLatToUnit(lon, lat);
+  return {
+    camera: { ux, uy: uy + southM / metresPerUnit(lat), heightM },
+    target: { ux, uy, heightM: 0 },
+    fovDeg: 42,
+    aspect: 1.4,
+    heightPx: 900,
+    farM: 90_000,
+    clearM: 24_000,
+  };
+};
+async function settle(tiles: Tiles) {
+  for (let i = 0; i < 400; i++) {
+    await vi.advanceTimersByTimeAsync(300);
+    tiles.tick(performance.now());
+    if (!tiles.pending().complete && !tiles.report().detailPending && !tiles.running()) break;
+  }
+  expect(tiles.pending()).toEqual({ first: 0, complete: 0 });
+}
+async function tilesAt(lon: number, lat: number, more: Partial<Settings> = {}, southM = 0) {
+  const tiles = new Tiles(
+    { world: structuredClone(worldSheet) },
+    {
+      select: 'rings',
+      near: 1,
+      far: 1,
+      detail: 0,
+      release: 'test',
+      useCache: false,
+      workers: 2,
+      layers: [...detailLayers],
+      cells: 160,
+      landCover: false,
+      crowns: 'kit',
+      ...more,
+    },
+    () => new FakeWorker() as unknown as Worker,
+  );
+  tiles.fetcher.fetch = () => Promise.resolve({ data: new ArrayBuffer(8), bytes: 8 });
+  tiles.enter(lon, lat);
+  tiles.see(seen(lon, lat, 500, southM));
+  await settle(tiles);
+  return tiles;
+}
+/** Straight down on the middle of the tile a place is in. */
+function clickMiddle(tiles: Tiles, lon: number, lat: number) {
+  const frame = tileFrame(tileOfUnit(...lonLatToUnit(lon, lat)));
+  const { x, z } = tiles.toScene(frame.cx, frame.cy);
+  return tiles.pick({ x, y: GROUND_M + 300, z }, { x: 0, y: -1, z: 0 });
+}
+
+beforeEach(() => {
+  FakeWorker.hangs = false;
+  vi.useFakeTimers();
+});
+afterEach(() => vi.useRealTimers());
+
+describe('a click on a building', () => {
+  it('gives its ref, and where it is in the mesh that draws it', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const found = clickMiddle(tiles, ...FREIBURG)!;
+    expect(found.ref).toBe(REF);
+    expect(found.meshes).toHaveLength(1);
+    expect(found.meshes[0]!.unit).toBe('vertex');
+    expect(found.meshes[0]!.ranges).toEqual([{ ref: REF, start: 3, count: 6 }]);
+    expect(tiles.running()).toBe(0);
+  });
+
+  it('finds nothing on the ground beside it', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const frame = tileFrame(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+    const { x, z } = tiles.toScene(frame.cx, frame.cy);
+    const down = { x: 0, y: -1, z: 0 };
+    expect(tiles.pick({ x: x + 3 * HALF_M, y: 400, z }, down)).toBeUndefined();
+    expect(tiles.pick({ x: x + HALF_M / 2, y: 400, z }, down)?.ref).toBe(REF);
+  });
+
+  it('gives every mesh of it that shows, and none that is hidden', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const names = () =>
+      clickMiddle(tiles, ...FREIBURG)!.meshes.map(({ mesh, ranges }) => [mesh.name, ranges]);
+    expect(names()).toEqual([
+      ['walls', [{ ref: REF, start: 0, count: 6 }]],
+      ['roofs', [{ ref: REF, start: 12, count: 6 }]],
+    ]);
+    // Without the near detail's buildings the tile's first ones show again.
+    tiles.show('buildings', false);
+    expect(names()).toEqual([['', [{ ref: REF, start: 3, count: 6 }]]]);
+  });
+
+  it('is found however far the camera is', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const frame = tileFrame(tileOfUnit(...lonLatToUnit(...FREIBURG)));
+    const { x, z } = tiles.toScene(frame.cx, frame.cy);
+    for (const pitch of [10, 38, 80])
+      for (const far of [900, 3000, 5800, 6200, 12_000, 60_000]) {
+        const [up, back] = [Math.sin((pitch * Math.PI) / 180), Math.cos((pitch * Math.PI) / 180)];
+        const roof = GROUND_M + 11;
+        const origin = { x, y: roof + up * far, z: z + back * far };
+        const found = tiles.pick(origin, { x: 0, y: -up, z: -back });
+        expect([pitch, far, found?.ref]).toEqual([pitch, far, REF]);
+      }
+    // Into the sky.
+    expect(tiles.pick({ x, y: 400, z }, { x: 0, y: 0.6, z: 0.8 })).toBeUndefined();
+  });
+});
+
+describe('a change of the rules', () => {
+  const sheets = { world: { ...structuredClone(worldSheet), 'height.default': 14 } };
+
+  it('keeps what was drawn, and moves it with the anchor', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    tiles.setSheets(sheets);
+    await settle(tiles);
+    expect(tiles.lastChange).toMatchObject({ tiles: 9, kept: 0 });
+    expect(tiles.lastChange!.ms).toBeGreaterThan(0);
+    expect(tiles.beforeRoot.children).toHaveLength(9);
+    tiles.follow(3000, -ANCHOR_RANGE_M);
+    const of = (root: Object3D) =>
+      root.children.map(({ position, scale }) => [...position, ...scale].join()).sort();
+    expect(of(tiles.beforeRoot)).toEqual(of(tiles.root));
+  });
+
+  it('is over once the tiles it waits for are let go', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    FakeWorker.hangs = true;
+    tiles.setSheets(sheets);
+    expect(tiles.lastChange!.ms).toBeUndefined();
+    tiles.see(seen(FREIBURG[0] + 1, FREIBURG[1], 500));
+    await vi.advanceTimersByTimeAsync(300);
+    tiles.tick(performance.now());
+    expect(tiles.lastChange!.ms).toBeGreaterThan(0);
+  });
+
+  it('puts new near detail in the place of the old', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const count = () => {
+      let meshes = 0;
+      tiles.root.traverse((object) => (meshes += Number(object instanceof Mesh)));
+      return [meshes, tiles.parts.size];
+    };
+    const polygon: [number, number][] = [
+      [7, 47],
+      [9, 47],
+      [9, 49],
+      [7, 49],
+    ];
+    const levels = { 'height.default': { from: 'N', to: 'N' } } as const;
+    const nearOnly = (height: number): Sheets => ({
+      world: worldSheet,
+      region: { name: 'near only', polygon, sheet: { 'height.default': height }, levels },
+    });
+    tiles.setSheets(nearOnly(10));
+    await settle(tiles);
+    tiles.clearBefore();
+    const before = count();
+    tiles.setSheets(nearOnly(14));
+    await settle(tiles);
+    expect(tiles.lastChange).toMatchObject({ tiles: 0, kept: 9 });
+    expect(count()).toEqual(before);
+  });
+});
+
+describe('the anchor', () => {
+  it('takes every tile with it when it moves', async () => {
+    const tiles = await tilesAt(...FREIBURG, { select: 'levels', detail: 1 }, 1500);
+    const levels = tiles.report().tiles.filter(({ drawn }) => drawn);
+    expect(levels.some(({ level }) => level === 'N')).toBe(true);
+    expect(levels.some(({ tile }) => !tile.startsWith('14/'))).toBe(true);
+    expect(tiles.follow(ANCHOR_RANGE_M - 1, 0)).toBeUndefined();
+    const groups = [...tiles.root.children];
+    const corner = new Vector3(500, 7, -300);
+    const places = () =>
+      groups.map((group) => {
+        const found: Vector3[] = [];
+        // Of the tile itself and of all in it, its near detail included.
+        group.updateMatrixWorld(true);
+        group.traverse(
+          (object) => void found.push(corner.clone().applyMatrix4(object.matrixWorld)),
+        );
+        return found;
+      });
+    const before = places(),
+      scales = groups.map(({ scale }) => scale.x);
+    const shift = tiles.follow(3000, -ANCHOR_RANGE_M)!;
+    expect(shift.scale).not.toBeCloseTo(1, 4);
+    expect(tiles.root.children).toEqual(groups);
+    groups.forEach(({ scale }, i) => {
+      expect(scale.x / scales[i]!).toBeCloseTo(shift.scale, 9);
+      expect(scale.z).toBe(scale.x);
+      expect(scale.y).toBe(1);
+    });
+    places().forEach((found, i) =>
+      found.forEach((now, k) => {
+        const at = shiftPoint(shift, before[i]![k]!);
+        expect(Math.hypot(now.x - at.x, now.z - at.z)).toBeLessThan(0.01);
+        expect(now.y).toBe(before[i]![k]!.y);
+      }),
+    );
+    expect(clickMiddle(tiles, ...FREIBURG)?.ref).toBe(REF);
+  });
+
+  it('holds the tiles of both sides of the antimeridian together', async () => {
+    const lon = 179.995,
+      lat = -16.5;
+    const tiles = await tilesAt(lon, lat);
+    const xs = tiles.root.children.map((group) => group.position.x);
+    expect(xs).toHaveLength(9);
+    expect(Math.max(...xs) - Math.min(...xs)).toBeLessThan(6000);
+    expect(clickMiddle(tiles, lon, lat)?.ref).toBe(REF);
+    expect(clickMiddle(tiles, -179.99, lat)?.ref).toBe(REF);
+  });
+
+  it('goes over the antimeridian and stays on the Earth', () => {
+    const scene = new SceneFrame();
+    scene.anchor(179.9, 0);
+    const [ux] = scene.toUnit(30_000, 0);
+    expect(ux).toBeGreaterThan(WORLD);
+    expect(geoOf(scene, 30_000, 0, 900).lon).toBeCloseTo(-179.83, 1);
+    const shift = scene.follow(30_000, 0)!;
+    expect(shift.x).toBe(30_000);
+    const [now, uy] = scene.toUnit(0, 0);
+    expect(now).toBeLessThan(WORLD / 100);
+    expect(unitToLonLat(now, uy).lon).toBeCloseTo(-179.83, 1);
+  });
+});
+
+describe('the wires of a power line', () => {
+  it('know the size of the picture again after the worker', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const found = tiles.root.getObjectByName('power wires') as Mesh;
+    const renderer = {
+      getCurrentViewport: (target: Vector4) => target.set(0, 0, 1260, 900),
+    } as unknown as WebGLRenderer;
+    found.onBeforeRender(renderer, ...([] as unknown as [never, never, never, never, never]));
+    const { viewport } = (found.material as ShaderMaterial).uniforms;
+    expect((viewport!.value as Vector4).toArray()).toEqual([0, 0, 1260, 900]);
+    // Nothing else is touched.
+    const other = new Object3D();
+    restoreWires(other);
+    expect(other.onBeforeRender).toBe(Object3D.prototype.onBeforeRender);
+  });
+});

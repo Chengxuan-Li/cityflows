@@ -71,7 +71,8 @@ const read = (page) =>
       firstNear: r.firstViewNearMs,
       completeNear: r.completeNearMs,
       completeAll: r.completeAllMs,
-      tiles: r.tiles.length,
+      // Those that are stored: coarser ones never are.
+      tiles: r.tiles.filter((t) => t.tile.startsWith('14/')).length,
       hits: stats.filter((s) => s.cache === 'hit').length,
       failed: r.tiles.filter((t) => t.state === 'failed').length,
       buildings: sum('buildings'),

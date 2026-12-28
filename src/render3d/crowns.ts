@@ -191,6 +191,10 @@ vec4 cfLeafCell(vec3 p, out float gap) {
   return best;
 }`;
 
+/** 1: a tree's seed comes from its place in its own mesh rather than in the scene, for a scene whose
+ * origin moves (dev/globe). Read when the material's shader is made. */
+export const treeSeedOwn = { value: 0 };
+
 /** Gives a tree material each tree's own seed and size for the model city's leaf colour and clumps
  * (style-looks.ts `tree`): `vCfTree` is the tree's base in the world and a hash of it, `vCfSize`
  * its crown radius and height. `needle` marks a conifer's leaves; `lumpy` moves a puffy crown's
@@ -206,14 +210,16 @@ export function leafy<M extends Material>(
   const key = material.customProgramCacheKey();
   material.onBeforeCompile = (shader, renderer) => {
     previous(shader, renderer);
+    shader.uniforms.cfSeedOwn = treeSeedOwn;
     shader.vertexShader =
-      `varying vec4 vCfTree;\nvarying vec2 vCfSize;\n${leafGlsl}\n` +
+      `uniform float cfSeedOwn;\nvarying vec4 vCfTree;\nvarying vec2 vCfSize;\n${leafGlsl}\n` +
       shader.vertexShader.replace(
         '#include <begin_vertex>',
         `#include <begin_vertex>
 #ifdef USE_INSTANCING
   vec3 cfO = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-  float cfSeed = cfLeafHash(vec3(mod(floor(cfO.xz * 2.0), 4096.0), 0.5));
+  vec2 cfAt = cfSeedOwn > 0.5 ? instanceMatrix[3].xz : cfO.xz;
+  float cfSeed = cfLeafHash(vec3(mod(floor(cfAt * 2.0), 4096.0), 0.5));
   vCfTree = vec4(cfO, cfSeed);
   vCfSize = vec2(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz));
   ${

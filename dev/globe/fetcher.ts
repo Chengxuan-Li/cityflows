@@ -32,6 +32,8 @@ export class Fetcher {
   private readonly tiles = new Map<string, Held>();
   /** Requests sent, and bytes received unpacked. */
   requests = 0;
+  /** Requests that are not answered yet. */
+  inFlight = 0;
   bytes = 0;
 
   constructor(
@@ -94,6 +96,7 @@ export class Fetcher {
     const { file, tiles } = archive;
     const abort = new AbortController();
     this.requests++;
+    this.inFlight++;
     const data = tiles.getZxy(tile.z, tile.x, tile.y, abort.signal).then(
       (got) => {
         held.done = true;
@@ -116,7 +119,8 @@ export class Fetcher {
       },
     );
     const held: Held = { data, abort, askers: 0, done: false, packed: 0 };
-    data.catch(() => undefined);
+    const answered = () => void this.inFlight--;
+    data.then(answered, answered);
     return held;
   }
 

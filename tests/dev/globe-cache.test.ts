@@ -20,6 +20,7 @@ import {
   cacheClear,
   cacheGet,
   cacheHas,
+  cacheKey,
   cachePut,
   cacheStats,
   contentKey,
@@ -32,9 +33,10 @@ import {
 } from '../../dev/globe/cache';
 import { groundMesh } from '../../dev/globe/ground';
 import { NO_REF } from '../../dev/globe/ids';
-import type { Packed } from '../../dev/globe/job-build';
+import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
 import { Packer, type BufferRef, type PackedLayer } from '../../dev/globe/pack';
+import { sheetKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
 import { unpack } from '../../dev/globe/unpack';
 import { createRandom } from '../../src/geo/random';
 
@@ -42,6 +44,9 @@ import { createRandom } from '../../src/geo/random';
 class MemoryDb {
   /** As on a full disk: every transaction that writes is aborted. */
   refuses = false;
+  /** The transactions that write: all there were, and those not over yet. */
+  writes = 0;
+  writing = 0;
   stores = new Map<string, { rows: Map<string, unknown>; keyPath?: string }>();
 
   open() {
@@ -51,8 +56,7 @@ class MemoryDb {
         this.stores.set(name, { rows: new Map(), ...options });
         return { createIndex: () => undefined };
       },
-      transaction: (_: string | string[], mode?: string) =>
-        this.transaction(this.refuses && mode === 'readwrite'),
+      transaction: (_: string | string[], mode?: string) => this.transaction(mode === 'readwrite'),
     };
     const request = { result: db } as unknown as IDBOpenDBRequest;
     queueMicrotask(() => {
@@ -62,10 +66,18 @@ class MemoryDb {
     return request;
   }
 
-  private transaction(aborts: boolean) {
+  private transaction(writes: boolean) {
+    const aborts = this.refuses && writes;
     const error = aborts ? new DOMException('the disk is full', 'QuotaExceededError') : null;
     const tx = { objectStore: (name: string) => store(name), error } as unknown as IDBTransaction;
-    setTimeout(() => tx[aborts ? 'onabort' : 'oncomplete']?.({} as Event), 0);
+    if (writes) {
+      this.writes++;
+      this.writing++;
+    }
+    setTimeout(() => {
+      if (writes) this.writing--;
+      tx[aborts ? 'onabort' : 'oncomplete']?.({} as Event);
+    }, 0);
     const answer = (result: unknown) => {
       const request = { result, error } as IDBRequest;
       queueMicrotask(() => request[aborts ? 'onerror' : 'onsuccess']?.({} as Event));
@@ -485,9 +497,60 @@ describe('the store', () => {
     later();
     await tilePut('f', tile, value, limit);
     // Down to four fifths of the limit: `b` and `c` go, and `a` stays because it was read.
-    const left = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map(cacheHas));
+    const left = await Promise.all(['a', 'b', 'c', 'd', 'e', 'f'].map((key) => cacheHas(key)));
     expect(left).toEqual([true, false, false, true, true, true]);
     expect(await cacheStats()).toEqual({ tiles: 4, bytes: byteLength * 4 });
+  });
+
+  it('writes nothing when it is only read', async () => {
+    await cachePut('a', { some: 1 }, 1);
+    const { writes } = memory;
+    expect(await cacheGet('a')).toEqual({ some: 1 });
+    expect(await cacheGet('b')).toBeUndefined();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(memory.writes).toBe(writes);
+  });
+
+  it('has a tile that the build job read marked as used before the job is over', async () => {
+    const sheets = { world: worldSheet };
+    const job: BuildJob = {
+      type: 'build',
+      id: 1,
+      tile,
+      detail: 'near',
+      texturePx: 2048,
+      release: '2026-12-16.0',
+      sheets,
+      useCache: true,
+    };
+    const key = cacheKey(job.release, tile, 'near', 2048, sheetKey(sheetsAt(sheets, 'L1'), tile));
+    const stored = {
+      buildings: { attributes: {} },
+      ground: { positions: new Float32Array(3) },
+      picks: [],
+      trees: new Float32Array(4),
+      texture: 'a picture',
+      stats: { buildings: 0 },
+    };
+    await cachePut(key, stored, 100);
+    later();
+    const usedAt = () => (memory.stores.get('index')!.rows.get(key) as { stored: number }).stored;
+    const posted: object[] = [];
+    vi.stubGlobal('createImageBitmap', () => Promise.resolve({}));
+    vi.stubGlobal('self', {
+      postMessage: ({ type, stats }: { type: string; stats: { cache: string } }) =>
+        posted.push({ type, cache: stats.cache, usedAt: usedAt(), writing: memory.writing }),
+    });
+    try {
+      await build(job);
+    } finally {
+      vi.stubGlobal('createImageBitmap', undefined);
+      vi.stubGlobal('self', undefined);
+    }
+    expect(posted).toEqual([
+      { type: 'first', cache: 'hit', usedAt: 1000, writing: 0 },
+      { type: 'complete', cache: 'hit', usedAt: 2000, writing: 0 },
+    ]);
   });
 
   it('drops a damaged entry, which is then made again', async () => {
