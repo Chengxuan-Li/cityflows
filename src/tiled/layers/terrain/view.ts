@@ -3,7 +3,6 @@ import type { TileSource } from '../../release';
 import { distanceToSquare } from '../../stream3d';
 import { createLoader } from '../../tiles';
 import { decodeLayerTile, type LayerManifest } from '../format';
-import type { TiledGround } from '../types';
 import { GroundHeights, TERRAIN_HEIGHTS, type HeightsExtra, type HeightsTile } from './heights';
 
 /**
@@ -14,6 +13,15 @@ import { GroundHeights, TERRAIN_HEIGHTS, type HeightsExtra, type HeightsTile } f
  * nearest tile's, or `fallback`'s (the 3D tiles' height range); a flat place (no layer, or one
  * without tiles) is at 0 everywhere, as before.
  */
+
+/** The ground's height under a point, world metres: the terrain's (layer `terrain-heights`) on a
+ * place with terrain, 0 on a flat one. `version` grows whenever a height may have changed (a
+ * heights tile came or went), so what was placed on the ground can be placed again. A layer's
+ * view is given it (its app's view contract). */
+export interface TiledGround {
+  at(x: number, z: number): number;
+  readonly version: number;
+}
 
 /** The heights tiles kept at most, and fetched at once. */
 const KEPT = 64;

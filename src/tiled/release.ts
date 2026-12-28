@@ -1,12 +1,22 @@
 import type { GeoReference } from '../geo/projection';
-import { gunzip } from './format';
-import { parseKey, sizeAt, tileSquare, within, type GlobalGrid, type TileKey } from './grid';
-import { COARSE_LAYER } from './coarse';
-import type { PlaceName } from './place-names';
-import { openArchive, type Archive } from './pmtiles';
-import { createFetchQueue, Skipped } from './tiles';
-import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
 import { createFileCache } from './file-cache';
+import { COARSE_LAYER, gunzip } from './format';
+import {
+  frameOf,
+  localFrame,
+  parseKey,
+  sizeAt,
+  tileSquare,
+  within,
+  type Frame,
+  type FrameId,
+  type GlobalGrid,
+  type TileKey,
+} from './grid';
+import { archiveGroup, decodeOpenBundle, type ArchiveGroup } from './pack-open';
+import type { PlaceName } from './place-names';
+import { openArchive, type Archive, type RangeReader } from './pmtiles';
+import { createFetchQueue, Skipped } from './tiles';
 
 /** A notice the data ask for and its licence's address (src/importers/terrain-sources.ts). */
 export interface Credit {
@@ -25,13 +35,41 @@ export interface Credit {
  * The page asks for the folder layout's paths either way (`json`, `bytes`). From a release the
  * manifests are made as the packs open, round the camera (`want`), their tiles keyed as on a
  * place's own grid from the release's view corner (`view.first`), so the views read them as
- * before; `onChange` tells them when tiles were added.
+ * before; `onChange` tells them when tiles were added. Places, squares and the camera's point are
+ * in the release's frame (grid.ts `Frame`).
+ *
+ * The reader is the apps' (docs/decisions/2026-12-28-shared-basis.md, "The release"): what an app
+ * ships beside the tiles (a place's traffic, its trains, an airport's day) is an extension it
+ * registers (`TileSource.register`), a folder in the release's join (`join.ext`). The layers that
+ * open with the coarse levels are named by the release's layer entries (`group`) or by the app
+ * (`openSource`'s `everyLevel`).
  */
 
 export const PACK_KIND = 'cityflows-pack';
 export const RELEASE_KIND = 'cityflows-release';
-/** 2: near blocks (z15), the view's zoom, coarse levels. */
+/** 2: near blocks (z15), the view's zoom, coarse levels. A field added since (`join.ext`, a layer
+ * entry's `group` and `class`, a frame's `kind`) keeps the version. */
 export const RELEASE_VERSION = 2;
+/** The release versions this reader reads. */
+export const RELEASE_READS: readonly number[] = [RELEASE_VERSION];
+
+/** The frame a release or pack names: a frame's id (grid.ts), or as release version 2 wrote it, the
+ * place's local frame (a `GeoReference`, with its import's other fields). */
+export type FileFrame = FrameId | (GeoReference & { kind?: undefined });
+
+/** The frame a file names; throws for a frame this reader does not know. */
+export const frameOfFile = (frame: FileFrame): Frame =>
+  frame.kind === undefined
+    ? localFrame({ origin: frame.origin, scale: frame.scale })
+    : frameOf(frame);
+
+/** A folder an app ships in the release's join (`join.ext`), its files read by the page under the
+ * mount its extension registers. */
+export interface JoinEntry {
+  path: string;
+  sha256: string;
+  files: number;
+}
 
 type GridKind = 'near' | 'far' | 'ground';
 
@@ -43,8 +81,8 @@ export interface PackFile {
   /** Its shard, `z/x/y` (z10, or z11 when split). */
   shard: string;
   place: string;
-  /** The local frame the tiles are in, and the global grid in it (grid.ts). */
-  frame: GeoReference;
+  /** The frame the tiles are in, and the global grid in it (grid.ts). */
+  frame: FileFrame;
   grid: GlobalGrid;
   /** The z16 tiles it covers (the shard's within the place's range), inclusive. */
   range: { x0: number; y0: number; x1: number; y1: number };
@@ -80,7 +118,7 @@ export interface ReleaseFile {
   version: number;
   format: number;
   place: string;
-  frame: GeoReference;
+  frame: FileFrame;
   grid: GlobalGrid;
   builder: string;
   osm: { snapshot: string | null };
@@ -88,8 +126,13 @@ export interface ReleaseFile {
   /** Every pack's notices, each once. */
   credits?: Credit[];
   levels: number[];
-  layers: Record<string, { grid: GridKind; zoom: number; level: number }>;
-  /** What the 3D tiles' manifest names (as bench/tiles-build-3d.ts writes it). */
+  /** Each layer's grid, zoom and level; the packer may name its opening group (`group`: `coarse`
+   * for a layer drawn at every level) and its class in the page's queue (`class`, `layerClass`). */
+  layers: Record<
+    string,
+    { grid: GridKind; zoom: number; level: number; group?: ArchiveGroup; class?: number }
+  >;
+  /** What the 3D tiles' manifest names (as the 3D tiles' build writes it). */
   meshes: { kinds: { near: string; far: string }; near: string[]; far: string[] };
   /** The views' grid: the near tiles' zoom (z15 blocks), its first tile (on the z14 grid), its size
    * in near tiles and its corner in the frame. */
@@ -105,12 +148,11 @@ export interface ReleaseFile {
     path: string;
     sha256: string;
     complete: boolean;
-    /** Its opening bundles by group, in its folder (pack-open.ts; bench/tiles-pack.ts
+    /** Its opening bundles by group, in its folder (pack-open.ts; the packer's
      * `--open-bundles`); a release without them opens each archive by its own requests. */
     open?: Partial<Record<ArchiveGroup, string>>;
   }[];
   join: {
-    traffic: { path: string; sha256: string; files: number } | null;
     /** The coarse stand-ins over the packs (z8 to z13: coarse.ts), one archive; `levels`, each
      * level's geometric error by zoom (coarse.ts `coarseErrorM`; none in a release before them). */
     coarse?: {
@@ -122,20 +164,62 @@ export interface ReleaseFile {
     } | null;
     /** The region's settlements' and summits' names (place-names.ts), one gzipped JSON file. */
     placeNames?: { path: string; sha256: string; names: number } | null;
-    /** Far layers derived from the packs' tiles (bench/tiles-far-derive.ts), by layer, an
+    /** Far layers derived from the packs' tiles (a pack step of the join), by layer, an
      * archive each: `vegetation-far` (the tree clumps), and `far` (the far tiles with their roofs'
      * colours), read in place of a pack's tile wherever it has one. */
     layers?: Record<string, { path: string; sha256: string; tiles: number }>;
-    /** TASK-578: the trains and trams of the day (layers/trains/files.ts): a folder with
-     * `index.bin.gz` and `geo/<c>_<r>.bin.gz`, read by the page as `trains/...`. */
-    trains?: { path: string; sha256: string; files: number } | null;
-    /** TASK-579: the airport's day (layers/aircraft): a folder with `manifest.json` and an hour
-     * file each (`<HH>.bin.gz`), read by the page as `airport/...`. */
-    airport?: { path: string; sha256: string; files: number } | null;
+    /** What the apps ship beside the tiles, by the name an app registers (`Extension`). */
+    ext?: Record<string, JoinEntry>;
+    /** Release version 2 wrote an app's folders as entries of their own (Frankfurt's `traffic`,
+     * `trains`, `airport`): read as `ext` entries of that name. */
+    [name: string]: unknown;
   };
 }
 
-/** The archive's metadata, as bench/tiles-pack.ts writes it. */
+/** The join's entries the reader itself reads, never an app's. */
+const JOIN_OWN = new Set(['coarse', 'placeNames', 'layers', 'ext']);
+
+/** The join's folder of extension `name`: `join.ext`'s, else release version 2's own entry. */
+function joinEntry(release: ReleaseFile, name: string): JoinEntry | null {
+  const own = release.join.ext?.[name];
+  if (own) return own;
+  const legacy = JOIN_OWN.has(name) ? null : release.join[name];
+  return legacy && typeof (legacy as JoinEntry).path === 'string' ? (legacy as JoinEntry) : null;
+}
+
+/**
+ * What an app ships beside the tiles, registered on its source (`TileSource.register`): the files
+ * of the folder layout under `mount` that `isPath` takes (the path after the mount; every one
+ * without it), read from the release's join folder of this name (a place's folder holds them at
+ * their paths).
+ */
+export interface Extension {
+  name: string;
+  /** Its paths' prefix in the folder layout ('' for the root, else ending in '/'). */
+  mount: string;
+  isPath?: (rest: string) => boolean;
+  /** Its requests' class in the page's one queue (`CLASS_M`, the caller's priority added); none:
+   * fetched at once, beside the queue (files a worker waits for, not tiles). */
+  priorityClass?: number;
+  /** Bytes of its files kept for the session (file-cache.ts), in one cache with the other
+   * extensions' (its size their sum): files its views let go and ask for again. None: not kept. */
+  keepBytes?: number;
+  /** A JSON file of it (the path after the mount) whose `credits` the source's notices take where
+   * the release names none. */
+  credits?: string;
+}
+
+/** The extension a path is of, and the path after its mount. */
+function extensionOf(extensions: readonly Extension[], path: string) {
+  for (const ext of extensions)
+    if (path.startsWith(ext.mount)) {
+      const rest = path.slice(ext.mount.length);
+      if (!ext.isPath || ext.isPath(rest)) return { ext, rest };
+    }
+  return null;
+}
+
+/** The archive's metadata, as the packer writes it. */
 interface ArchiveMeta {
   layer: string;
   grid: GridKind;
@@ -167,16 +251,19 @@ export interface TileSource {
   placeNames(): Promise<PlaceName[]>;
   /** Tells `listener` whenever the manifests gained tiles. */
   onChange(listener: () => void): void;
-  /** The notices the data ask for: a release's, or the place folder's traffic manifest's. */
+  /** The notices the data ask for: a release's, else those of its extensions' `credits` files. */
   credits(): Promise<Credit[]>;
+  /** Registers what the app ships beside the tiles (before reading any of its files). */
+  register(ext: Extension): void;
+  /** Whether it ships extension `name` (a place's folder: always; a release: where its join has
+   * it). */
+  joined(name: string): boolean;
   /** Whether the manifests fill in as packs open (a release). */
   readonly lazy: boolean;
   /** A release's global grid in its frame (none for a place's folder). */
   readonly grid: GlobalGrid | null;
-  /** A release's local frame (none for a place's folder). */
-  readonly frame: GeoReference | null;
-  /** Whether it has traffic (a place's folder always has; a release may not). */
-  readonly traffic: boolean;
+  /** A release's frame (none for a place's folder). */
+  readonly frame: Frame | null;
   /** Packs open, and wanted or opening; requests in flight and waiting. */
   stats(): {
     packs: number;
@@ -185,8 +272,8 @@ export interface TileSource {
     archives: number;
     error: string | null;
     requests: { active: number; waiting: number; bytes: number };
-    /** TASK-584: the files kept beside the tiles (`SIDE_FILES`): read, answered from those kept or
-     * in flight, let go, and the bytes and files kept. */
+    /** TASK-584: the files kept beside the tiles (`Extension.keepBytes`): read, answered from
+     * those kept or in flight, let go, and the bytes and files kept. */
     files?: { reads: number; hits: number; dropped: number; bytes: number; files: number };
   };
 }
@@ -223,7 +310,9 @@ async function fetchOk(url: URL, init?: RequestInit) {
     try {
       response = await fetch(url, init);
     } catch (e) {
-      if (attempt >= RETRIES || init?.signal?.aborted) {
+      // Cancelled (no longer wanted): not the host's failure.
+      if (init?.signal?.aborted) throw e;
+      if (attempt >= RETRIES) {
         hostStats.failed++;
         throw e;
       }
@@ -244,11 +333,23 @@ async function fetchOk(url: URL, init?: RequestInit) {
     await pause(
       after > 0 ? Math.min(after, 30) * 1000 : 250 * 2 ** attempt * (0.5 + Math.random()),
     );
+    init?.signal?.throwIfAborted();
   }
 }
 
+/** The bytes of a file. */
+const bytesOf = async (url: URL, signal?: AbortSignal) =>
+  new Uint8Array(await (await fetchOk(url, { signal })).arrayBuffer());
+
+export interface SourceOptions {
+  /** The layers whose archives open with the coarse levels, as they are drawn at every level
+   * (pack-open.ts `archiveGroup`), besides the coarse levels and those the release's layer
+   * entries name (`group`): the packer's set. */
+  everyLevel?: readonly string[];
+}
+
 /** The tile host at `base`: a release if it has `current.json`, else a place's folder. */
-export async function openSource(base: string): Promise<TileSource> {
+export async function openSource(base: string, options: SourceOptions = {}): Promise<TileSource> {
   // A host's passing refusal is asked again (`fetchOk`), not taken for a place's folder.
   const current = await fetchOk(new URL('current.json', base), { cache: 'no-cache' })
     .then((r) => r.json() as Promise<{ release: string }>)
@@ -257,30 +358,38 @@ export async function openSource(base: string): Promise<TileSource> {
       if (e instanceof HttpError && e.status === 404) hostStats.failed--;
       return null;
     });
-  if (!current) return keepFiles(folderSource(base));
+  const extensions: Extension[] = [];
+  if (!current) return keepFiles(folderSource(base, extensions), extensions);
   const url = new URL(current.release, base);
   const release = (await (await fetchOk(url)).json()) as ReleaseFile;
-  if (release.kind !== RELEASE_KIND || release.version !== RELEASE_VERSION)
+  if (release.kind !== RELEASE_KIND || !RELEASE_READS.includes(release.version))
     throw new Error(`${current.release}: not a release this page reads`);
-  return keepFiles(releaseSource(base, release));
+  const frame = frameOfFile(release.frame);
+  return keepFiles(releaseSource(base, release, frame, extensions, options), extensions);
 }
 
 /** TASK-584: the files beside the tiles that the layers' views read through the source (the 3D
- * view's `LayerViewContext.files`), kept for the session (file-cache.ts): the trains' index and
- * geometry tiles and the airport's hour files, which their views let go and ask for again (a
- * train tile out of reach and back, an hour past and come round). */
-const SIDE_FILES = /^(trains|airport)\//;
-/** The bytes those files may keep: A2's whole day of both is some 6.6 MB (the airport's 24 hours
- * 3.1 MB, the trains' 501 geometry tiles 3.4 MB). */
-export const SIDE_FILE_BYTES = 8e6;
-
-function keepFiles(source: TileSource): TileSource {
-  const cache = createFileCache((path, priority) => source.bytes(path, priority), SIDE_FILE_BYTES);
+ * view's `LayerViewContext.files`) are kept for the session (file-cache.ts) where their extension
+ * asks (`keepBytes`): Frankfurt's trains' index and geometry tiles and its airport's hour files,
+ * which their views let go and ask for again (a train tile out of reach and back, an hour past and
+ * come round). The cache is made at the first such read, its size the extensions' sum. */
+function keepFiles(source: TileSource, extensions: readonly Extension[]): TileSource {
+  let cache: ReturnType<typeof createFileCache> | null = null;
   return {
     ...source,
-    bytes: (path, priority) =>
-      SIDE_FILES.test(path) ? cache.bytes(path, priority) : source.bytes(path, priority),
-    stats: () => ({ ...source.stats(), files: cache.stats() }),
+    bytes(path, priority) {
+      const kept = extensionOf(extensions, path)?.ext.keepBytes;
+      if (!kept) return source.bytes(path, priority);
+      cache ??= createFileCache(
+        (p, q) => source.bytes(p, q),
+        extensions.reduce((n, e) => n + (e.keepBytes ?? 0), 0),
+      );
+      return cache.bytes(path, priority);
+    },
+    stats: () => ({
+      ...source.stats(),
+      files: cache?.stats() ?? { reads: 0, hits: 0, dropped: 0, bytes: 0, files: 0 },
+    }),
   };
 }
 
@@ -335,7 +444,8 @@ export function layerClass(layer: string, grid: 'near' | 'far' | 'ground' | 'coa
   return 4;
 }
 
-function folderSource(base: string): TileSource {
+/** A place's folder: every file at its path, the extensions' too. */
+function folderSource(base: string, extensions: Extension[]): TileSource {
   const queue = createFetchQueue(REQUESTS);
   return {
     async json<T>(path: string) {
@@ -343,10 +453,7 @@ function folderSource(base: string): TileSource {
       return r.ok ? ((await r.json()) as T) : null;
     },
     async bytes(path, priority = () => 0) {
-      return queue.run(
-        priority,
-        async () => new Uint8Array(await (await fetchOk(new URL(path, base))).arrayBuffer()),
-      );
+      return queue.run(priority, (signal) => bytesOf(new URL(path, base), signal));
     },
     reorder: () => queue.pump(),
     want() {},
@@ -355,13 +462,24 @@ function folderSource(base: string): TileSource {
     placeNames: () => Promise.resolve([]),
     onChange() {},
     async credits() {
-      const r = await fetch(new URL('manifest.json', base));
-      return r.ok ? (((await r.json()) as { credits?: Credit[] }).credits ?? []) : [];
+      const lists = await Promise.all(
+        extensions.flatMap((e) =>
+          e.credits
+            ? [
+                fetch(new URL(`${e.mount}${e.credits}`, base)).then(async (r) =>
+                  r.ok ? (((await r.json()) as { credits?: Credit[] }).credits ?? []) : [],
+                ),
+              ]
+            : [],
+        ),
+      );
+      return lists.flat();
     },
+    register: (ext) => void extensions.push(ext),
+    joined: () => true,
     lazy: false,
     grid: null,
     frame: null,
-    traffic: true,
     stats: () => ({
       packs: 0,
       open: 0,
@@ -381,10 +499,11 @@ export const WHOLE_FILE = { most: 4e6 };
 
 /** A byte range of `url`: by a Range request (or the whole file from a host without ranges, if
  * small). */
-function rangeReader(url: URL) {
-  return async (offset: number, length: number) => {
+function rangeReader(url: URL): RangeReader {
+  return async (offset, length, signal) => {
     const response = await fetchOk(url, {
       headers: { Range: `bytes=${offset}-${offset + length - 1}` },
+      signal,
     });
     if (response.status !== 206) {
       hostStats.wholeFile++;
@@ -425,16 +544,29 @@ interface Pack {
 /** Packs whose files are asked for at once (a few kB each, in the one queue). */
 const IN_FLIGHT = 8;
 
-function releaseSource(base: string, release: ReleaseFile): TileSource {
+function releaseSource(
+  base: string,
+  release: ReleaseFile,
+  frame: Frame,
+  extensions: Extension[],
+  options: SourceOptions,
+): TileSource {
   const { grid, view } = release;
   const queue = createFetchQueue(REQUESTS, bytesFor);
-  const groupOf = (layer: string): Group => archiveGroup(layer, release.layers[layer]?.grid);
+  const everyLevel = new Set([
+    COARSE_LAYER,
+    ...(options.everyLevel ?? []),
+    ...Object.keys(release.layers).filter((name) => release.layers[name]!.group === 'coarse'),
+  ]);
+  const groupOf = (layer: string): Group =>
+    release.layers[layer]?.group ?? archiveGroup(layer, release.layers[layer]?.grid, everyLevel);
+  const classOf = (layer: string) =>
+    release.layers[layer]?.class ?? layerClass(layer, release.layers[layer]?.grid ?? 'ground');
   /** An archive's opening (its directory, a few kB) goes before its layer's tiles (and after a
    * lower class's); the coarse levels' (where the detailed levels show), the heights' and the
    * ground's go first of all, after the packs' files. */
   const openPriority = (layer: string, pack: { d: number }) => {
-    const cls =
-      layer === COARSE_LAYER ? 0 : layerClass(layer, release.layers[layer]?.grid ?? 'ground');
+    const cls = layer === COARSE_LAYER ? 0 : classOf(layer);
     return cls <= 1 ? -5e8 + cls * 1e7 + Math.min(pack.d, 9e6) : CLASS_M[cls]! - 1000 + pack.d;
   };
   const [fx, fy] = view.first;
@@ -570,14 +702,14 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       notify();
     }
   }
-  /** The region's place names, read when first asked (some 100 kB gzipped for A2). */
+  /** The region's place names, read when first asked (some 100 kB gzipped for 3,900 names). */
   let placeNames: Promise<PlaceName[]> | null = null;
   const readPlaceNames = async () => {
     const file = release.join.placeNames;
     if (!file) return [];
     const gz = await queue.run(
       () => -5e8,
-      async () => new Uint8Array(await (await fetchOk(new URL(file.path, base))).arrayBuffer()),
+      () => bytesOf(new URL(file.path, base)),
     );
     return JSON.parse(new TextDecoder().decode(await gunzip(gz))) as PlaceName[];
   };
@@ -739,40 +871,32 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     return await (pack.archives.get(layer) ?? openOne(pack, layer, file, listed.bundle));
   }
 
-  function trafficUrl(path: string) {
-    const traffic = release.join.traffic;
-    if (!traffic) throw new Error(`${path}: the release has no traffic`);
-    return new URL(`${traffic.path}${path}`, base);
+  /** An extension's file in its join folder. */
+  function extUrl(ext: Extension, rest: string) {
+    const entry = joinEntry(release, ext.name);
+    if (!entry) throw new HttpError(`${ext.mount}${rest}: the release has no ${ext.name}`, 404);
+    return new URL(`${entry.path}${rest}`, base);
   }
-
-  const isTraffic = (path: string) =>
-    path === 'manifest.json' ||
-    path === 'core.bin.gz' ||
-    path.startsWith('map/') ||
-    path.startsWith('cells/') ||
-    // TASK-587: a day's slices.
-    path.startsWith('day/');
 
   return {
     async json<T>(path: string) {
-      if (isTraffic(path)) return (await (await fetchOk(trafficUrl(path))).json()) as T;
+      const of = extensionOf(extensions, path);
+      if (of) return (await (await fetchOk(extUrl(of.ext, of.rest))).json()) as T;
       if (path === '3d-manifest.json') return manifest3d as T | null;
       const layer = /^layers\/([^/]+)\/manifest\.json$/.exec(path)?.[1];
       return ((layer && layerManifests.get(layer)) ?? null) as T | null;
     },
     async bytes(path, priority = () => 0) {
-      if (isTraffic(path))
-        return new Uint8Array(await (await fetchOk(trafficUrl(path))).arrayBuffer());
-      // The trains' and the airport's folders of the join (TASK-578, TASK-579); an hour of the
-      // airport is wanted as the near tiles are, the trains' tiles as the far layers'.
-      const side = /^(trains|airport)\//.exec(path)?.[1] as 'trains' | 'airport' | undefined;
-      if (side) {
-        const folder = release.join[side];
-        if (!folder) throw new HttpError(`${path}: the release has no ${side}`, 404);
-        const url = new URL(`${folder.path}${path.slice(side.length + 1)}`, base);
+      // An app's folder of the join: fetched at once, or in the queue by its class (Frankfurt's
+      // airport hours as the near tiles, its trains' tiles as the far layers').
+      const of = extensionOf(extensions, path);
+      if (of) {
+        const url = extUrl(of.ext, of.rest);
+        const cls = of.ext.priorityClass;
+        if (cls === undefined) return bytesOf(url);
         return queue.run(
-          () => CLASS_M[side === 'trains' ? 4 : 2]! + priority(),
-          async () => new Uint8Array(await (await fetchOk(url)).arrayBuffer()),
+          () => CLASS_M[cls]! + priority(),
+          (signal) => bytesOf(url, signal),
         );
       }
       const m = /^(?:(3d|far)|layers\/([^/]+))\/(\d+)[_-](\d+)\.bin\.gz$/.exec(path);
@@ -792,7 +916,9 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
           : await archiveOf(layer, t);
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, `${t.x}${meta.grid === 'near' ? '_' : '-'}${t.y}`) : 0;
-      const bytes = archive && (await queue.run(priority, () => archive.tile(t.z, t.x, t.y), size));
+      const bytes =
+        archive &&
+        (await queue.run(priority, (signal) => archive.tile(t.z, t.x, t.y, signal), size));
       if (!bytes)
         throw new HttpError(`${path}: 404 (no tile ${t.z}/${t.x}/${t.y} in its pack)`, 404);
       return bytes;
@@ -821,7 +947,8 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
       const archive = joined ? await joinCoarse : await archiveOf(COARSE_LAYER, { z, x, y });
       const meta = archive?.metadata as ArchiveMeta | undefined;
       const size = meta ? sizeOf(meta, joined ? `${z}/${x}/${y}` : `${x}-${y}`) : 0;
-      const bytes = archive && (await queue.run(priority, () => archive.tile(z, x, y), size));
+      const bytes =
+        archive && (await queue.run(priority, (signal) => archive.tile(z, x, y, signal), size));
       if (!bytes) throw new Error(`coarse ${z}/${x}/${y}: 404`);
       return bytes;
     },
@@ -831,16 +958,24 @@ function releaseSource(base: string, release: ReleaseFile): TileSource {
     },
     async credits() {
       if (release.credits?.length) return release.credits;
-      if (!release.join.traffic) return [];
-      const manifest = (await (await fetchOk(trafficUrl('manifest.json'))).json()) as {
-        credits?: Credit[];
-      };
-      return manifest.credits ?? [];
+      const lists = await Promise.all(
+        extensions.flatMap((e) =>
+          e.credits && joinEntry(release, e.name)
+            ? [
+                fetchOk(extUrl(e, e.credits))
+                  .then((r) => r.json() as Promise<{ credits?: Credit[] }>)
+                  .then((file) => file.credits ?? []),
+              ]
+            : [],
+        ),
+      );
+      return lists.flat();
     },
+    register: (ext) => void extensions.push(ext),
+    joined: (name) => !!joinEntry(release, name),
     lazy: true,
     grid,
-    frame: release.frame,
-    traffic: !!release.join.traffic,
+    frame,
     stats: () => ({
       packs: packs.length,
       open: packs.filter((p) => p.state.detail === 'open').length,

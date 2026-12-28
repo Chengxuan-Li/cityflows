@@ -1,5 +1,3 @@
-import type { City } from '../../../schema';
-
 /**
  * Tiled region: the terrain's heights a tile at a time (layer `terrain-heights`, on the `ground`
  * grid of 2 km squares), so the tiled 3D view knows the ground's height under any point without
@@ -11,6 +9,17 @@ import type { City } from '../../../schema';
  */
 
 export const TERRAIN_HEIGHTS = 'terrain-heights';
+
+/** A place's terrain grid (schema `City['terrain']`, by its fields): `cols` by `rows` nodes from
+ * `originM`, `cellM` apart, each an Int16 of decimetres above `baseM` (little-endian, base64). */
+export interface TerrainGrid {
+  originM: { x: number; y: number };
+  cellM: number;
+  cols: number;
+  rows: number;
+  baseM: number;
+  heights: string;
+}
 
 /** A heights tile's `extra`: its block of the grid (its first node's place, its size in nodes) and
  * the grid's cell and base. Its instance set `heights` holds `h` (Int16, row by row). */
@@ -31,7 +40,7 @@ export interface HeightsTile extends HeightsExtra {
 }
 
 /** The grid's heights, decoded once (base64, Int16 little-endian). */
-export function decodeHeights(grid: NonNullable<City['terrain']>): Int16Array {
+export function decodeHeights(grid: TerrainGrid): Int16Array {
   const binary = atob(grid.heights);
   const out = new Int16Array(binary.length / 2);
   for (let i = 0; i < out.length; i++)
@@ -42,7 +51,7 @@ export function decodeHeights(grid: NonNullable<City['terrain']>): Int16Array {
 /** The block of `grid` (decoded: `heights`) a bilinear sample in the square from (`minX`, `minY`),
  * `sizeM` a side, reads, or null when the square misses the grid. At least two nodes a side. */
 export function heightsBlock(
-  grid: NonNullable<City['terrain']>,
+  grid: TerrainGrid,
   heights: Int16Array,
   minX: number,
   minY: number,

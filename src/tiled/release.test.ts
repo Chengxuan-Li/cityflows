@@ -1,7 +1,7 @@
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createGeoReference } from '../geo/projection';
-import { globalGrid, keyOf, tileSquare } from './grid';
+import { createGeoReference, lonLatToLocal } from '../geo/projection';
+import { globalGrid, keyOf, tileSquare, worldFrame, type FrameId } from './grid';
 import { archiveGroup, encodeOpenBundle, openingRanges } from './pack-open';
 import { FIRST_BYTES, writeArchive } from './pmtiles';
 import {
@@ -10,8 +10,10 @@ import {
   RELEASE_KIND,
   RELEASE_VERSION,
   WHOLE_FILE,
+  type Extension,
   type PackFile,
   type ReleaseFile,
+  type SourceOptions,
 } from './release';
 
 // Large regions, Stage 1: the tiled page reads a release (current.json, the release, packs of
@@ -41,6 +43,22 @@ function host(files: Map<string, Uint8Array>) {
 }
 
 afterEach(() => vi.unstubAllGlobals());
+
+/** An app's traffic, as Frankfurt registers it: files at the folder's root, fetched beside the
+ * queue, its manifest's notices. Release version 2 names its folder `join.traffic`. */
+const TRAFFIC: Extension = {
+  name: 'traffic',
+  mount: '',
+  isPath: (p) => p === 'manifest.json' || p === 'core.bin.gz' || /^(map|cells|day)\//.test(p),
+  credits: 'manifest.json',
+};
+
+/** The source at BASE with the traffic registered. */
+async function open(options?: SourceOptions) {
+  const source = await openSource(BASE, options);
+  source.register(TRAFFIC);
+  return source;
+}
 
 const json = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
 
@@ -170,7 +188,7 @@ describe('tiled region: a release', () => {
       return serve(input, init);
     });
     // current.json refused once is still a release, not a place folder.
-    const source = await openSource(BASE);
+    const source = await open();
     expect(source.lazy).toBe(true);
     source.want(corner.minX + 5000, corner.minY + 5000, 1000);
     const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
@@ -186,7 +204,7 @@ describe('tiled region: a release', () => {
   it('opens its packs round the camera and reads their tiles by byte ranges', async () => {
     const { files, tiles, shards, corner } = release();
     const seen = host(files);
-    const source = await openSource(BASE);
+    const source = await open();
     expect(source.lazy).toBe(true);
     // The traffic from the join's folder.
     expect(await source.json('manifest.json')).toEqual({
@@ -267,7 +285,7 @@ describe('tiled region: a release', () => {
     };
     files.set('releases/r1.json', json(rel));
     host(files);
-    const source = await openSource(BASE);
+    const source = await open();
     const veg = (await source.json<{ tiles: Record<string, unknown> }>(
       'layers/vegetation-far/manifest.json',
     ))!;
@@ -300,7 +318,7 @@ describe('tiled region: a release', () => {
         const parts = openingRanges(bytes.subarray(0, FIRST_BYTES), bytes.length).map(
           ([o, l]) => [o, bytes.slice(o, o + l)] as [number, Uint8Array],
         );
-        (groups[archiveGroup(name, a.grid)] ??= {})[name] = {
+        (groups[archiveGroup(name, a.grid, new Set(['coarse']))] ??= {})[name] = {
           file: a.file,
           size: bytes.length,
           parts,
@@ -314,7 +332,7 @@ describe('tiled region: a release', () => {
     }
     files.set('releases/r1.json', json(rel));
     const seen = host(files);
-    const source = await openSource(BASE);
+    const source = await open();
     source.want(corner.minX + 5000, corner.minY + 5000, 1000);
     const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
     expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
@@ -342,7 +360,7 @@ describe('tiled region: a release', () => {
     });
     const saved = WHOLE_FILE.most;
     try {
-      const source = await openSource(BASE);
+      const source = await open();
       source.want(corner.minX + 5000, corner.minY + 5000, 1000);
       // Small archives (within the limit) are read whole, as from a host without ranges.
       const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
@@ -361,12 +379,147 @@ describe('tiled region: a release', () => {
       ['3d/1_2.bin.gz', gzip(json({ a: 1 }))],
     ]);
     host(files);
-    const source = await openSource(BASE);
+    const source = await open();
     expect(source.lazy).toBe(false);
     expect(await source.json('3d-manifest.json')).toEqual({ near: { '1_2': {} } });
     expect(await source.bytes('3d/1_2.bin.gz')).toEqual(files.get('3d/1_2.bin.gz'));
     expect(await source.json('layers/water/manifest.json')).toBeNull();
     // No traffic manifest: no notices to show (the page shows none rather than failing).
     expect(await source.credits()).toEqual([]);
+  });
+});
+
+describe('tiled region: a release, shared by the apps', () => {
+  /** The release of `release()`, changed by `edit`. */
+  function edited(edit: (rel: ReleaseFile, files: Map<string, Uint8Array>) => void) {
+    const made = release();
+    const rel = JSON.parse(
+      new TextDecoder().decode(made.files.get('releases/r1.json')),
+    ) as ReleaseFile;
+    edit(rel, made.files);
+    made.files.set('releases/r1.json', json(rel));
+    return made;
+  }
+
+  it("reads an app's folders from join.ext under their mounts, kept where asked", async () => {
+    const { files } = edited((rel, f) => {
+      rel.join.ext = { boards: { path: 'boards/b1/', sha256: '', files: 2 } };
+      f.set('boards/b1/index.json', json({ boards: 3 }));
+      f.set('boards/b1/12.bin.gz', gzip(json({ hour: 12 })));
+    });
+    const seen = host(files);
+    const source = await open();
+    source.register({ name: 'boards', mount: 'boards/', priorityClass: 4, keepBytes: 1e6 });
+    source.register({ name: 'missing', mount: 'missing/', priorityClass: 4 });
+    expect(source.joined('boards')).toBe(true);
+    expect(source.joined('traffic')).toBe(true);
+    expect(source.joined('missing')).toBe(false);
+    expect(await source.json('boards/index.json')).toEqual({ boards: 3 });
+    const hour = files.get('boards/b1/12.bin.gz');
+    expect(await source.bytes('boards/12.bin.gz')).toEqual(hour);
+    // Kept: asked again, not read again.
+    expect(await source.bytes('boards/12.bin.gz')).toEqual(hour);
+    expect(seen.filter((r) => r === 'boards/b1/12.bin.gz')).toHaveLength(1);
+    expect(source.stats().files).toMatchObject({ reads: 1, hits: 1 });
+    // The traffic is not kept: read each time it is asked.
+    await source.bytes('core.bin.gz');
+    await source.bytes('core.bin.gz');
+    expect(seen.filter((r) => r === 'traffic/abc/core.bin.gz')).toHaveLength(2);
+    await expect(source.bytes('missing/a.bin.gz')).rejects.toThrow(/has no missing/);
+  });
+
+  it('names its frame: the local frame of release version 2, a frame of another kind refused', async () => {
+    host(release().files);
+    const local = await open();
+    expect(local.frame!.id).toEqual({
+      kind: 'local-mercator',
+      origin: geo.origin,
+      scale: geo.scale,
+      lattice: 1024,
+    });
+    expect(local.frame!.grid).toEqual(grid);
+    expect(local.frame!.fromLonLat({ lon: 10.71, lat: 53.87 })).toEqual(
+      lonLatToLocal(geo, { lon: 10.71, lat: 53.87 }),
+    );
+    host(edited((rel) => (rel.frame = worldFrame().id)).files);
+    expect((await open()).frame!.id).toEqual(worldFrame().id);
+    host(edited((rel) => (rel.frame = { kind: 'utm', zone: 32 } as unknown as FrameId)).files);
+    await expect(openSource(BASE)).rejects.toThrow(/frame this page does not know/);
+    host(edited((rel) => (rel.version = 3)).files);
+    await expect(openSource(BASE)).rejects.toThrow(/not a release this page reads/);
+  });
+
+  it('opens a layer drawn at every level with the coarse levels, as its entry or the app says', async () => {
+    for (const how of ['entry', 'option'] as const) {
+      const everyLevel = new Set(['coarse', 'ground']);
+      const { files, tiles, shards, corner } = edited((rel, f) => {
+        if (how === 'entry') rel.layers.ground!.group = 'coarse';
+        for (const p of rel.packs) {
+          const pack = JSON.parse(
+            new TextDecoder().decode(f.get(`${p.path}pack.json`)),
+          ) as PackFile;
+          const groups: Record<string, Parameters<typeof encodeOpenBundle>[0]> = {};
+          for (const [name, a] of Object.entries(pack.archives)) {
+            const bytes = f.get(`${p.path}${a.file}`)!;
+            const parts = openingRanges(bytes.subarray(0, FIRST_BYTES), bytes.length).map(
+              ([o, l]) => [o, bytes.slice(o, o + l)] as [number, Uint8Array],
+            );
+            (groups[archiveGroup(name, a.grid, everyLevel)] ??= {})[name] = {
+              file: a.file,
+              size: bytes.length,
+              parts,
+            };
+          }
+          p.open = {};
+          for (const [g, archives] of Object.entries(groups)) {
+            f.set(`${p.path}open-${g}.bin`, encodeOpenBundle(archives));
+            p.open[g as 'near'] = `open-${g}.bin`;
+          }
+        }
+      });
+      const seen = host(files);
+      const source = await open(how === 'option' ? { everyLevel: ['ground'] } : {});
+      // Only the coarse reach takes in the first shard: its ground opens with the coarse group.
+      source.want(corner.minX + 5000, corner.minY + 5000, 0, 1000, 0);
+      const g = { z: 14, x: shards[0]!.x * 16 + 2, y: shards[0]!.y * 16 + 5 };
+      expect(await source.bytes('layers/ground/2-5.bin.gz')).toEqual(tiles[keyOf(g)]);
+      expect(seen.some((r) => r.startsWith('packs/10-542-329.test/open-coarse.bin'))).toBe(true);
+      expect(seen.some((r) => r.startsWith('packs/10-542-329.test/open-detail.bin'))).toBe(false);
+    }
+  });
+
+  it('cancels a tile read in flight once it is no longer wanted', async () => {
+    const { files, shards, corner, tiles } = release();
+    host(files);
+    const serve = globalThis.fetch;
+    const aborted: string[] = [];
+    // The host holds the near tiles' ranges until the page cancels them.
+    vi.stubGlobal('fetch', async (input: URL | string, init?: RequestInit) => {
+      const range = (init?.headers as Record<string, string> | undefined)?.Range ?? '';
+      if (!String(input).endsWith('3d.pmtiles') || range.startsWith('bytes=0-'))
+        return serve(input, init);
+      return new Promise<Response>((_, reject) =>
+        init?.signal?.addEventListener('abort', () => {
+          aborted.push(String(input).slice(BASE.length));
+          reject(new DOMException('aborted', 'AbortError'));
+        }),
+      );
+    });
+    const source = await open();
+    source.want(corner.minX + 5000, corner.minY + 5000, 1000);
+    let priority = 0;
+    const read = source.bytes('3d/11_20.bin.gz', () => priority);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(aborted).toEqual([]);
+    priority = Infinity;
+    source.reorder();
+    await expect(read).rejects.toThrow(/skipped/);
+    expect(aborted).toEqual(['packs/10-542-329.test/3d.pmtiles']);
+    expect(source.stats().requests.active).toBe(0);
+    // A cancelled read is not the host's failure; asked again, it reads.
+    vi.stubGlobal('fetch', serve);
+    const t = { z: 16, x: shards[0]!.x * 64 + 11, y: shards[0]!.y * 64 + 20 };
+    expect(await source.bytes('3d/11_20.bin.gz')).toEqual(tiles[keyOf(t)]);
+    expect(source.stats().error).toBeNull();
   });
 });

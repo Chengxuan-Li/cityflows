@@ -4,15 +4,22 @@
  * type and length of each array) and the arrays' bytes, little-endian, each at an offset that is a
  * multiple of 8 so that a reader takes them as views without a copy. On disk it is gzipped: the
  * writer runs in node (a bench), the reader in node and in the browser
- * (`DecompressionStream('gzip')`).
+ * (`DecompressionStream('gzip')`). Each kind of file (a 3D tile, a layer tile, an app's own) says
+ * its kind in the header; the container does not know them.
+ *
+ * Versions (docs/decisions/2026-12-28-shared-basis.md, "Formats and versions"): a reader reads its
+ * version and those it lists (`TILED_FORMAT_READS`); a change that only adds a field (to a meta,
+ * an array) keeps the version, a bump is a decision named in a note. The bytes of each kind are
+ * pinned by golden vectors (tests/tiled/T703-golden.test.ts).
  */
 
 /** 2: the core carries the cells' hulls (phase B). */
 export const TILED_FORMAT_VERSION = 2;
+/** The container versions this reader reads. */
+export const TILED_FORMAT_READS: readonly number[] = [TILED_FORMAT_VERSION];
 
-/** The kinds of the map tiles and the cells' detail packages (`build.ts`). */
-export const MAP_KIND = 'cityflows-tiled-map';
-export const CELL_KIND = 'cityflows-tiled-cell';
+/** The coarse levels' layer (coarse.ts), named here for the release and the pack openings. */
+export const COARSE_LAYER = 'coarse';
 
 /** 'CFT1', little-endian. */
 const MAGIC = 0x31544643;
@@ -102,8 +109,10 @@ export function decodeTiled<M = unknown>(given: Uint8Array): TiledFile<M> {
     throw new Error('Not a tiled file');
   const length = view.getUint32(4, true);
   const header = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))) as Header;
-  if (header.version !== TILED_FORMAT_VERSION)
-    throw new Error(`Tiled format ${header.version}; this reader reads ${TILED_FORMAT_VERSION}`);
+  if (!TILED_FORMAT_READS.includes(header.version))
+    throw new Error(
+      `Tiled format ${header.version}; this reader reads ${TILED_FORMAT_READS.join(', ')}`,
+    );
   const arrays: Record<string, TiledArray> = {};
   let at = align(8 + length);
   for (const { name, type, length: n } of header.arrays) {
