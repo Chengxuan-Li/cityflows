@@ -116,8 +116,8 @@ runs each:
   The labels' own work: 0.11 ms a frame before, 0.11 and 0.15 ms after.
 - Zurich airport's apron, 1 px/m, 5 two-line aircraft labels: before 9.6 and 9.7 ms, after 9.5
   and 9.3 ms. The labels' own work: 0.11 to 0.13 ms before, 0.15 to 0.18 ms after.
-- One frame of about 0.5 s in each Zurich run, before as after, comes as the view starts to play;
-  no two labels overlapped in any frame.
+- One frame of about 0.5 s came in each Zurich run, before as after (not the labels); no two
+  labels overlapped in any frame.
 
 ## Contract changes (additive)
 
