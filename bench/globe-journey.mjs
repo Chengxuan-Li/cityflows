@@ -21,9 +21,9 @@ const definitions = {
   readyMs: 'navigation start to the first animation frame that finds window.globe',
   firstTrianglesMs: 'navigation start to the first frame drawn with any tile geometry in the scene',
   settledMs:
-    'start of the first 2 s with no request in flight and window.globe idle() and settled(); from navigation start, or from the arrival of the camera on a later step. The 2 s are not included. Null when that did not come within 180 s: waitedFor then says what was still to come',
+    'start of the first 2 s with no request in flight, no worker job running (for a tile that was dropped since, too) and window.globe idle() and settled(); from navigation start, or from the arrival of the camera on a later step. The 2 s are not included. Null when that did not come within 180 s: waitedFor then says what was still to come',
   requests:
-    'requests of the page and its workers since the step began (its flight included) until it settled; fromCache of them were answered by the HTTP cache; MB is 10^6 bytes of response body as sent',
+    'requests of the page and its workers since the step began (its flight included) until it settled; fromCache of them were answered by the HTTP cache; MB is 10^6 bytes of response body as sent; unsized of them ended without a status or size that could be read, so MB, fromCache and notFound may lack them',
   frame:
     'the camera turned 1.5 degrees at a time; from the turn to the frame drawn and one pixel read back; 12 frames left out, then 40; p95 is the sorted value at 95 % of the count',
   travel: 'every frame of the flight to the step, a pixel read back after each',
@@ -117,6 +117,9 @@ const members = [
   ['globe.map', 'the place and zoom reached while the globe shows', null],
   ['show', 'back from the globe to the 3D view', null],
   ['mode', 'whether the globe or the 3D view shows', "the body's data-mode"],
+  ['tiles.running', 'settled: worker jobs running', 'tiles.jobs and tiles.detailJobs'],
+  ['tiles.jobs', 'settled, without tiles.running', null],
+  ['tiles.detailJobs', 'settled, without tiles.running', null],
   ['tiles.fetcher.inFlight', 'settled', "the browser's network events"],
   ['report().tiles[].level', 'tiles by level', "the tile's zoom, near or far"],
   ['report().tiles[].drawn', 'doubles', 'none while every tile has one zoom, else null'],
@@ -172,7 +175,7 @@ function network(page) {
     const { host } = new URL(request.url());
     const name = host === own ? 'page' : host;
     if (!hosts.has(name))
-      hosts.set(name, { requests: 0, fromCache: 0, notFound: 0, failed: 0, bytes: 0 });
+      hosts.set(name, { requests: 0, fromCache: 0, notFound: 0, failed: 0, unsized: 0, bytes: 0 });
     return hosts.get(name);
   };
   page.on('request', (request) => {
@@ -195,12 +198,13 @@ function network(page) {
     ended(request);
     const host = of(request);
     const work = (async () => {
-      const [response, sizes] = await Promise.all([request.response(), request.sizes()]);
-      if (response && response.status() >= 400) host.notFound++;
+      const response = await request.response();
+      if (response.status() >= 400) host.notFound++;
+      const sizes = await request.sizes();
       // Nothing came over the wire for a cached answer: the size is then below zero (the headers).
       if (sizes.responseBodySize < 0) host.fromCache++;
       else host.bytes += sizes.responseBodySize;
-    })().catch(() => undefined);
+    })().catch(() => host.unsized++);
     sizing.add(work);
     void work.then(() => sizing.delete(work));
   });
@@ -218,6 +222,7 @@ function network(page) {
         fromCache: get('fromCache'),
         notFound: get('notFound'),
         failed: get('failed'),
+        unsized: get('unsized'),
         MB: round(get('bytes') / 1e6, 3),
       });
       return {
@@ -269,12 +274,22 @@ const membersIn = (page) =>
     members.map(([path]) => path),
   );
 
+/** Worker jobs that run. `idle()` and `settled()` look at the tiles that are held and wanted, so
+ * they do not see the job of a tile the camera has left. */
+const runningJobs = (page) =>
+  page.evaluate(() => {
+    const tiles = window.globe?.tiles;
+    return tiles?.running?.() ?? (tiles?.jobs?.size ?? 0) + (tiles?.detailJobs?.size ?? 0);
+  });
+
 /** Whether a job runs or a request is in flight. */
 const busy = async (page, net) =>
   (await page.evaluate(() => {
     const g = window.globe;
     return !g || g.idle?.() === false || g.settled?.() === false || g.tiles?.fetcher?.inFlight > 0;
-  })) || net.inFlight() > 0;
+  })) ||
+  (await runningJobs(page)) > 0 ||
+  net.inFlight() > 0;
 
 /** Waits for the first 2 s in which nothing is in flight and no job runs. `quietSince`: it was
  * quiet at that time already. */
@@ -299,7 +314,8 @@ async function settle(page, net, quietSince) {
           nearDetailBuilding: list((tile) => tile.detailState === 'building'),
         };
       });
-      return { at: undefined, waitedFor: { requests: net.inFlight(), ...waiting } };
+      const jobs = await runningJobs(page);
+      return { at: undefined, waitedFor: { requests: net.inFlight(), jobs, ...waiting } };
     }
     await page.waitForTimeout(50);
   }
@@ -449,6 +465,14 @@ const uncovered = (page) =>
       scene.background = background;
       view.redraw();
     }
+    // Something else than a tile is drawn there, or the draw did not take the colour.
+    if (key[0] !== 255 || key[1] !== 0 || key[2] !== 255)
+      return {
+        horizon: horizon / height,
+        share: null,
+        nearestM: null,
+        problem: `the key colour was drawn as ${key.slice(0, 3).join(', ')}`,
+      };
     let holes = 0,
       nearest;
     // The buffer's first row is the picture's last: the nearest ground first.
@@ -467,7 +491,12 @@ const uncovered = (page) =>
       if (ray.y < 0) nearestM = (Math.hypot(ray.x, ray.z) / -ray.y) * fall;
     }
     const below = (height - horizon) * width;
-    return { horizon: horizon / height, share: below ? holes / below : null, nearestM };
+    return {
+      horizon: horizon / height,
+      share: below ? holes / below : null,
+      nearestM,
+      problem: null,
+    };
   });
 
 /** A few frames, so that what was asked for is on the screen. */
@@ -568,7 +597,8 @@ const frames = (page) =>
 
 const browser = await chromium.launch({ channel: 'chromium', args: flags });
 
-/** Whether a request made inside one of the page's workers is counted, tried on the page itself. */
+/** Whether a request made inside one of the page's workers is counted, tried on the page itself.
+ * Null, and why, if that could not be tried. */
 async function workersCounted() {
   const context = await browser.newContext({ viewport });
   try {
@@ -578,18 +608,20 @@ async function workersCounted() {
       predicate: (request) => request.url() === url,
       timeout: 30000,
     });
-    seen.catch(() => undefined);
+    const reported = seen.catch(() => undefined);
     await page.goto(`${base}/dev/globe.html`);
     await page.waitForFunction(() => window.globe, null, { timeout: 120000 });
     const worker = page.workers().find((w) => w.url().includes('/dev/globe/worker'));
-    if (!worker) return null;
+    if (!worker) throw new Error('the page has no tile worker');
     const bytes = await worker.evaluate(
       (url) => fetch(url).then(async (response) => (await response.arrayBuffer()).byteLength),
       url,
     );
-    return (await (await seen).sizes()).responseBodySize === bytes;
-  } catch {
-    return false;
+    const request = await reported;
+    const counted = Boolean(request) && (await request.sizes()).responseBodySize === bytes;
+    return { counted, problem: null };
+  } catch (error) {
+    return { counted: null, problem: String(error).split('\n')[0].slice(0, 300) };
   } finally {
     await context.close();
   }
@@ -603,9 +635,12 @@ const commit = () => {
     return null;
   }
 };
+const workers = await workersCounted();
 const result = {
   format: 1,
   note: process.env.GLOBE_NOTE ?? null,
+  comparisonNote:
+    "The Frankfurt figures this bench is compared with were taken by that project's own session on its live site, and their exact method is not written down in its repository: the comparison is approximate.",
   startedAt: new Date().toISOString(),
   commit: commit(),
   query,
@@ -613,7 +648,8 @@ const result = {
   picture: null,
   gpu: null,
   settings: null,
-  workerRequestsCounted: await workersCounted(),
+  workerRequestsCounted: workers.counted,
+  workerRequestsProblem: workers.problem,
   definitions,
   members: { used: [], missing: [] },
   journeys: [],
@@ -697,6 +733,7 @@ async function fly(name) {
       onArrival = await attempt(problems, 'arrival', async () =>
         (await state(page)).mode === 'view' ? uncovered(page) : null,
       );
+      if (onArrival?.problem) problems.push(`arrival: ${onArrival.problem}`);
       flown = {
         seconds: round(seconds, 1),
         ...spread(times),
@@ -726,6 +763,7 @@ async function fly(name) {
     }
     if (inView) {
       cover = await attempt(problems, 'uncovered', () => uncovered(page));
+      if (cover?.problem) problems.push(`uncovered: ${cover.problem}`);
       if (picture && cover)
         share = await attempt(problems, 'background', () =>
           background(page, picture, cover.horizon),
