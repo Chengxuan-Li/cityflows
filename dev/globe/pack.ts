@@ -426,7 +426,13 @@ export class Packer {
     else if (image.transferToImageBitmap) {
       // A canvas the generator drew on: its picture, read without emptying the canvas.
       const copy = new OffscreenCanvas(image.width, image.height);
-      copy.getContext('2d')!.drawImage(image as unknown as OffscreenCanvas, 0, 0);
+      const context = copy.getContext('2d')!;
+      // three.js turns a canvas for such a texture as it is uploaded, and no bitmap: turned here.
+      if (texture.flipY) {
+        context.translate(0, image.height);
+        context.scale(1, -1);
+      }
+      context.drawImage(image as unknown as OffscreenCanvas, 0, 0);
       packed.bitmap = copy.transferToImageBitmap();
     } else throw new Error('texture without data');
     const mipmaps = texture.mipmaps as { data: Float32Array; width: number; height: number }[];
