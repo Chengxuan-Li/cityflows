@@ -192,7 +192,7 @@ test('T711 synthetic airport: aircraft labels name the registration and the phas
   const pose = await page.evaluate(async () => {
     const aircraft = (await window.cityflows!.snapshot!()).aircraft!;
     const a = aircraft.find((a) => !a.airborne) ?? aircraft[0]!;
-    return { id: a.id, x: a.x, y: a.y };
+    return { x: a.x, y: a.y };
   });
   await page.evaluate((centre) => window.cityflows!.setView3D!(centre, 1.5, 45, 0), pose);
   await expect
@@ -201,10 +201,22 @@ test('T711 synthetic airport: aircraft labels name the registration and the phas
   // No label has the old bar in its kind's colour; a line badge is filled in its line's colour.
   expect(await page.locator('.map-vehicle-bar').count()).toBe(0);
 
-  // Followed, the panel over the map says what its label says (TASK-710's panel).
-  const at = (await page.evaluate((id) => window.cityflows!.aircraftToScreen!(id), pose.id))!;
+  // Followed, the panel over the map says what its label says (TASK-710's panel): an aircraft
+  // whose label shows and which the view draws.
+  const found: { at: { x: number; y: number } | null } = { at: null };
+  await expect
+    .poll(async () => {
+      for (const chip of (await chips(page))[0]!) {
+        if (chip.kind !== 'aircraft') continue;
+        const id = Number(chip.key.slice('aircraft:'.length));
+        found.at = await page.evaluate((id) => window.cityflows!.aircraftToScreen!(id), id);
+        if (found.at) return true;
+      }
+      return false;
+    })
+    .toBe(true);
   const box = (await view.boundingBox())!;
-  await page.mouse.click(box.x + at.x, box.y + at.y);
+  await page.mouse.click(box.x + found.at!.x, box.y + found.at!.y);
   const inspector = page.getByRole('region', { name: 'Aircraft inspector' });
   await inspector.getByRole('switch', { name: 'Follow with camera' }).check();
   const followed = Number(await view.getAttribute('data-follow'));
