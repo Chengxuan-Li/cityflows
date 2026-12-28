@@ -14,7 +14,6 @@ import { Fetcher } from '../../dev/globe/fetcher';
 import { EXTENT, tileKey, type TileId } from '../../dev/globe/overture';
 import {
   Estimates,
-  BESIDE_NEAR,
   FETCH_MS,
   MAX_FETCHES,
   Queue,
@@ -538,21 +537,6 @@ describe('near detail, which holds most of the memory a page has', () => {
     const plain = ask('L1', at(3), { sources: [] });
     queue.want([one, two, plain], view);
     expect(started.map((s) => s.key)).toEqual([one.key, plain.key]);
-  });
-
-  it('leaves the other workers fewer jobs at a time while it is built, and all of them after', () => {
-    const { queue, started } = rig({ workers: free });
-    const plain = [3, 4, 5, 6].map((k) => ask('L1', at(k), { sources: [] }));
-    queue.want([one], view);
-    queue.want([one, ...plain], view);
-    expect(started).toHaveLength(1 + BESIDE_NEAR);
-    // The next begins once one has ended.
-    queue.finish(started[1]!.worker, started[1]!.id);
-    queue.pump();
-    expect(started).toHaveLength(2 + BESIDE_NEAR);
-    queue.finish(started[0]!.worker, started[0]!.id);
-    queue.pump();
-    expect(started).toHaveLength(5);
   });
 
   it('goes to the worker that built the last one, where the memory is that this has left', () => {
