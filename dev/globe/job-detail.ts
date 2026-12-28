@@ -5,6 +5,7 @@ import { transferOf } from './cache';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
 import { EXTENT, parentsOf, tileFrame, tileKey, tilesRound, type TileId } from './overture';
+import { nowhereIn } from './pack';
 import type { TilePatches } from './patches';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
@@ -221,6 +222,9 @@ export async function detail(job: DetailJob) {
   for (; !step.done; step = steps.next()) {
     if (step.value) {
       const { transfer, ...part } = step.value;
+      if (import.meta.env.DEV)
+        for (const what of nowhereIn(part.layer))
+          console.error(`near detail ${tileKey(tile)} is nowhere in ${what}`);
       if (keys) kept.push(keptOf(part));
       const message = {
         type: 'part' as const,

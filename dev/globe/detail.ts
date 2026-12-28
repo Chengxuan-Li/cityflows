@@ -92,7 +92,7 @@ import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
 import { treesToEdge } from './past-edge';
-import { cutObject, middleOf, quarterAt } from './quarters';
+import { cutObject, definite, middleOf, quarterAt } from './quarters';
 import {
   boundsRound,
   boxOf,
@@ -754,7 +754,7 @@ function* blockParts(
       vertexColors: true,
     });
     thinPaint(paint);
-    packer.add('streets', cut(mesh(geometry.markings, paint)));
+    packer.add('streets', cut(mesh(definite(geometry.markings), paint)));
     packer.add(
       'streets',
       cut(mesh(geometry.crossings, lambert(markingThemes[cityMarkingTheme(source)].colors.stop))),
