@@ -4,7 +4,7 @@
 import { cancelJob, cancelledMessage, isCancelled, jobEnded, jobStarted } from './cancel';
 import { GROUND_CELLS } from './ground';
 import { jobs } from './jobs';
-import { IDLE_MS, sweep } from './sweep';
+import { sweep } from './sweep';
 import { storing, takeNews, type StoreMessage } from './stored';
 import { NetworkFailure, answered, forgetTiles, post, type HaveMessage } from './worker-data';
 
@@ -15,14 +15,10 @@ export type { DetailJob, DetailTimes } from './job-detail';
 const scope = globalThis as unknown as { document?: unknown };
 scope.document ??= { createElement: () => new OffscreenCanvas(1, 1) };
 
-/** Runs out once there is no next job. */
-let idle: ReturnType<typeof setTimeout> | undefined;
-
 self.onmessage = async (event: MessageEvent) => {
   const message = event.data as { type: string; id: number };
   if (message.type === 'have') return answered(message as HaveMessage);
   if (message.type === 'cancel') return cancelJob(message.id);
-  clearTimeout(idle);
   jobStarted(message.id);
   try {
     await storing();
@@ -41,7 +37,7 @@ self.onmessage = async (event: MessageEvent) => {
   } finally {
     jobEnded(message.id);
     forgetTiles();
-    idle = setTimeout(sweep, IDLE_MS);
+    sweep();
     const news = takeNews();
     if (news) post({ type: 'store', id: message.id, news } satisfies StoreMessage);
   }

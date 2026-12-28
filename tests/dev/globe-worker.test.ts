@@ -2,7 +2,6 @@
 // that did not come are told from facts that cannot be drawn, since only the first are asked again.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TileId } from '../../dev/globe/overture';
-import { IDLE_MS } from '../../dev/globe/sweep';
 
 vi.mock('../../dev/globe/jobs', async () => {
   const { loadBuildings, loadCoarseHeights } = await import('../../dev/globe/worker-data');
@@ -13,15 +12,13 @@ vi.mock('../../dev/globe/jobs', async () => {
         for (const tile of tiles) await loadBuildings(id, tile);
       },
       broken: () => Promise.reject(new TypeError('no such ring')),
+      detail: () => Promise.resolve(),
     },
   };
 });
 
 const swept = vi.hoisted(() => ({ times: 0 }));
-vi.mock('../../dev/globe/sweep', async (original) => ({
-  ...(await original<object>()),
-  sweep: () => void swept.times++,
-}));
+vi.mock('../../dev/globe/sweep', () => ({ sweep: () => void swept.times++ }));
 
 const posted: { type: string; id: number; message: string; late: boolean }[] = [];
 const scope = {
@@ -94,22 +91,11 @@ describe('the tiles a worker has decoded', () => {
 });
 
 describe('the garbage of a worker', () => {
-  it('is collected once it has had no job for a moment, and once only', async () => {
-    vi.useFakeTimers();
-    try {
-      await vi.advanceTimersByTimeAsync(10_000);
+  it('is collected after every job, whatever became of it, before the next one', async () => {
+    for (const type of ['detail', 'broken', 'unknown']) {
       swept.times = 0;
-      await run('broken');
-      await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-      expect(swept.times).toBe(0);
-      // Another job came in time.
-      await run('broken');
-      await vi.advanceTimersByTimeAsync(IDLE_MS - 1);
-      expect(swept.times).toBe(0);
-      await vi.advanceTimersByTimeAsync(10_000);
+      await run(type);
       expect(swept.times).toBe(1);
-    } finally {
-      vi.useRealTimers();
     }
   });
 });

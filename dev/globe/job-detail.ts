@@ -198,8 +198,6 @@ export async function detail(job: DetailJob) {
   if (keys && (await postStored(job, keys, start))) return;
   const kept: KeptPart[] = [];
 
-  // What the worker's last job left would lie under all that follows.
-  sweep();
   let heard = start;
   /** Asks once more for a tile the page has at hand: any word of a worker says that it lives. */
   const alive = () => {
