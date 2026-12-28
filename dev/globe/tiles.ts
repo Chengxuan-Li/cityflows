@@ -267,6 +267,10 @@ export class Tiles {
   private readonly patched = new WeakMap<Layer, TileReport>();
   /** What a tile shows while it does not yet show the rules and patches in force. */
   private readonly shows = new WeakMap<Layer, Ruling>();
+  /** The same of a part of the near detail, with the version of the rules it was made by. */
+  private readonly partShows = new WeakMap<NearPart, Ruling & { rules: string }>();
+  /** By what the last job of a tile makes it. */
+  private readonly sent = new WeakMap<TileSlot, Ruling>();
   /** `patchesAt`, by tile key, for the patches in force. */
   private touching = new Map<string, TilePatches | undefined>();
 
@@ -290,6 +294,7 @@ export class Tiles {
       rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
+        this.sent.set(slot, this.rulingAt(slot.tile));
         worker.postMessage(this.jobOf(slot, id));
       },
       cancel: (worker, id) => worker.postMessage(cancelMessage(id)),
@@ -578,13 +583,17 @@ export class Tiles {
     const { rules } = slot;
     const layer = this.layers.make(message, this.scene.place(this.frameOf(slot)));
     if (message.patches) this.patched.set(layer, message.patches);
+    const made = this.sent.get(slot);
     this.plan.stage(slot, {
       geometry: message.stats?.bytes ?? 0,
       textures: message.bitmap ? textureBytes(texturePx(slot.level)) : 0,
       join: () => {
         // The anchor may have moved since.
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
-        this.paint(slot, layer);
+        // Rules of its shape have changed since: it is drawn as it was made, until the next one.
+        const old = slot.rules === rules ? undefined : made;
+        if (old) this.shows.set(layer, old);
+        this.paint(slot, layer, old);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
         const built = message.stats?.builtOnUrban;
         if (built === undefined) return;
@@ -674,6 +683,8 @@ export class Tiles {
     const { rules } = slot;
     const asked = this.detailAsked.get(slot.name) ?? performance.now();
     const part = this.details.make(layer, message);
+    const made = this.sent.get(slot);
+    if (made) this.partShows.set(part, { ...made, rules });
     this.plan.stage(slot, {
       geometry: part.bytes,
       textures: 0,
@@ -772,9 +783,9 @@ export class Tiles {
   }
 
   /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */
-  private paintSteps({ tile, level }: TileSlot, layer: Layer) {
-    const sheets = sheetsAt(this.sheets, level),
-      patches = this.patchesAt(tile)?.patches ?? [],
+  private paintSteps({ tile, level }: TileSlot, layer: Layer, by = this.rulingAt(tile)) {
+    const sheets = sheetsAt(by.sheets, level),
+      patches = by.patches ?? [],
       key = paintKey(sheets, tile, patches);
     const now = this.layers.paintedBy(layer);
     if (now === undefined || now === key) return undefined;
@@ -782,8 +793,8 @@ export class Tiles {
   }
 
   /** Paints a tile that joins, all at once: it may have been stored or asked for under other rules. */
-  private paint(slot: TileSlot, layer: Layer) {
-    const steps = this.paintSteps(slot, layer);
+  private paint(slot: TileSlot, layer: Layer, by?: Ruling) {
+    const steps = this.paintSteps(slot, layer, by);
     while (steps && !steps.next().done);
   }
 
@@ -1043,6 +1054,26 @@ export class Tiles {
     return slot.rules === slot.madeWith && !this.paintSteps(slot, layer);
   }
 
+  /** The older rules and patches that a building of a tile is still drawn by; undefined where those in
+   * force are. The near detail is drawn over the tile's own view, and has its colours in its mesh; a
+   * quarter of it can be older than the next. */
+  private oldRuling(slot: TileSlot, made: Layer, ref: string): Ruling | undefined {
+    const near = this.plan.drawn.get(nameOf({ tile: slot.tile, level: 'N' }))?.slot;
+    const parts = [...(made.detail?.parts.values() ?? [])].filter(
+      ({ name }) => name === 'buildings',
+    );
+    if (near?.made === made && parts.length && this.shown.has('buildings')) {
+      const draws = ({ unpacked }: NearPart) =>
+        [...unpacked.elements.keys()].some((object) => idsOf(object)?.refs.includes(ref));
+      const by = parts.filter(draws);
+      // One that is mapped in parts is there by their refs alone: as the oldest that is drawn.
+      return (by.length ? by : parts)
+        .map((part) => this.partShows.get(part))
+        .find((shows) => shows && shows.rules !== near.rules);
+    }
+    return this.isUpToDate(slot, made) ? undefined : this.shows.get(made);
+  }
+
   /** Why a building that is drawn looks as it does (explain.ts), by its ref; undefined where no tile
    * with buildings of its own draws it. */
   explain(ref: string): Picked | undefined {
@@ -1051,8 +1082,8 @@ export class Tiles {
       if (!made || (level !== 'L1' && level !== 'L1-plain')) continue;
       const pick = made.picks.find((pick) => pick.ref === ref);
       if (!pick) continue;
-      const shown = this.isUpToDate(slot, made) ? undefined : this.shows.get(made);
-      const { sheets, patches = [] } = shown ?? this.rulingAt(tile);
+      const old = this.oldRuling(slot, made, ref);
+      const { sheets, patches = [] } = old ?? this.rulingAt(tile);
       const { cx, cy, mPerUnit } = this.frameOf(slot);
       const [x0, y0, x1, y1] = pick.box;
       // The scope the tile took for it (assemble.ts).
@@ -1076,6 +1107,7 @@ export class Tiles {
         gers,
         ...(updated && { updated }),
         tile: tileKey(tile),
+        ...(old && { rebuilding: true }),
       };
     }
     return undefined;

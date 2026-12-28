@@ -493,6 +493,8 @@ export interface Picked {
   updated?: string;
   /** The tile that draws it. */
   tile?: string;
+  /** It is still drawn by older rules or patches, and so explained: what is new is on its way. */
+  rebuilding?: true;
 }
 
 const sourceText = ({ dataset, record, confidence }: Partial<MapSource>) =>
@@ -581,7 +583,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
     if (!picked)
       return `<h2>Building</h2>
     <div class="explain"><p class="muted">Click a building in the 3D view.</p></div>`;
-    const { explanation, gers, updated, tile } = picked;
+    const { explanation, gers, updated, tile, rebuilding } = picked;
     const { ref, name, sub, areaM2, scope, source = {}, parts, properties } = explanation;
     const fact = (label: string, value: unknown) =>
       value === undefined ? '' : `<tr><td>${label}</td><td>${esc(value)}</td></tr>`;
@@ -598,6 +600,7 @@ export const explainSection = (current: () => Picked | undefined): Section => ({
       ),
     );
     return `<h2>Building</h2>
+    ${rebuilding ? '<p class="result">Being rebuilt. This says how it is drawn now, by the rules and patches before the last change.</p>' : ''}
     <div class="explain"><table>
       ${fact('Name', name)}
       ${fact('Ref', ref)}

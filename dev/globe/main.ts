@@ -363,8 +363,12 @@ const api = {
   /** The side the page shows. */
   mode: () => state.mode,
   report: () => tiles.report(),
-  /** Why a building that is drawn looks as it does, by its ref: data that JSON can hold. */
-  explain: (ref: string) => tiles.explain(ref)?.explanation,
+  /** Why a building that is drawn looks as it does, by its ref: data that JSON can hold. With
+   * `rebuilding` while it is still drawn by the rules and patches before the last change. */
+  explain: (ref: string) => {
+    const { explanation, rebuilding } = tiles.explain(ref) ?? {};
+    return explanation && { ...explanation, ...(rebuilding && { rebuilding }) };
+  },
   enter,
   flyTo,
   show,

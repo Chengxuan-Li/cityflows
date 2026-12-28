@@ -776,6 +776,61 @@ describe('the explanation of a building', () => {
     expect(height()).toBe(40);
   });
 
+  it('is that of the near detail, which is painted later than the tile under it', async () => {
+    const tiles = await tilesAt(...FREIBURG, { far: 2, detail: 1 });
+    const colour = () => {
+      const { explanation, rebuilding } = tiles.explain(REF)!;
+      return [explanation.properties.roofColour.from, rebuilding];
+    };
+    const [before] = colour();
+    expect(before).not.toBe('patch');
+    expect(colour()).toEqual([before, undefined]);
+    // No worker answers: the tile is painted on the page, its near detail waits to be built.
+    FakeWorker.hangs = true;
+    tiles.setSheets(tiles.sheets, patchSet([file({ roofColour: '#112233' })]));
+    for (let i = 0; i < 20; i++) {
+      await vi.advanceTimersByTimeAsync(100);
+      tiles.tick(performance.now());
+    }
+    expect(colour()).toEqual([before, true]);
+    // Without the near detail's buildings, those of the tile are seen.
+    tiles.show('buildings', false);
+    expect(colour()).toEqual(['patch', undefined]);
+    tiles.show('buildings', true);
+    expect(colour()).toEqual([before, true]);
+  });
+
+  it('is that of the rules a tile was made by, where it joins after the next change', async () => {
+    const tiles = await tilesAt(...FREIBURG);
+    const roof = () => {
+      const { explanation, rebuilding } = tiles.explain(REF)!;
+      const { height, roofColour } = explanation.properties;
+      return [height.value, roofColour.from === 'patch' ? roofColour.value : '', rebuilding];
+    };
+    const late: (() => void)[] = (FakeWorker.late = []);
+    const wait = async (ticks: number) => {
+      for (let i = 0; i < ticks; i++) {
+        await vi.advanceTimersByTimeAsync(20);
+        tiles.tick(performance.now());
+      }
+    };
+    const change = (height: number, roofColour: string) =>
+      tiles.setSheets(tiles.sheets, patchSet([file({ height, roofColour })]));
+    change(30, '#112233');
+    await wait(5);
+    expect(late.length).toBeGreaterThan(0);
+    // They came and wait to join, one a frame, when the next change is made.
+    late.splice(0).forEach((deliver) => deliver());
+    change(40, '#445566');
+    await wait(40);
+    // What it was made by, colours included.
+    expect(roof()).toEqual([30, '#112233', true]);
+    FakeWorker.late = undefined;
+    late.splice(0).forEach((deliver) => deliver());
+    await settle(tiles);
+    expect(roof()).toEqual([40, '#445566', undefined]);
+  });
+
   it('follows a change of colours once it is painted', async () => {
     const tiles = await tilesAt(...FREIBURG);
     const colour = () => tiles.explain(REF)!.explanation.properties.roofColour.from;
