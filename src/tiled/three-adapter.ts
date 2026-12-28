@@ -1,18 +1,55 @@
-import { BufferAttribute, BufferGeometry } from 'three';
+import { BufferAttribute, BufferGeometry, Box3, Sphere, Vector3 } from 'three';
 import type { MeshKind, MeshSource, PlainMesh } from './geometry3d';
 
 /**
  * The tiled core's one tie to three (docs/decisions/2026-12-28-shared-basis.md, cut 6): the
  * formats read and write plain arrays (geometry3d.ts, layers/format.ts), so they decode in a
- * worker without three; a view makes its geometries here, and a build cuts the far layer here.
+ * worker without three (tile-protocol.ts, TASK-704); a view makes its geometries here, and a build
+ * cuts the far layer here.
  */
 
+export interface GeometryOptions {
+  /** Its bounds from a tile's box (world metres, y up) and corner, without a pass over the
+   * positions; `pad` metres more on the sphere (the far buildings' ridges rise in their shader). */
+  bounds?: {
+    box: { min: readonly number[]; max: readonly number[] };
+    origin: { x: number; z: number };
+    pad?: number;
+  };
+  /** Let the arrays go once they are on the GPU (`releaseAfterUpload`). */
+  release?: boolean;
+}
+
+/** Once an attribute is on the GPU its array is let go (an empty one of its type in its place:
+ * its `count` stays). Its bytes, counted before, are then the GPU's. */
+export function releaseAfterUpload(attribute: BufferAttribute) {
+  attribute.onUpload(function (this: BufferAttribute) {
+    const Type = this.array.constructor as new (n: number) => BufferAttribute['array'];
+    this.array = new Type(0);
+  });
+}
+
 /** A decoded mesh as a three geometry, its positions from the tile's corner (place the mesh there). */
-export function toBufferGeometry(mesh: PlainMesh): BufferGeometry {
+export function toBufferGeometry(mesh: PlainMesh, options: GeometryOptions = {}): BufferGeometry {
   const geometry = new BufferGeometry();
   for (const [name, { array, itemSize, normalized }] of Object.entries(mesh.attributes))
     geometry.setAttribute(name, new BufferAttribute(array, itemSize, normalized));
   geometry.setIndex(new BufferAttribute(mesh.index, 1));
+  const { bounds } = options;
+  if (bounds) {
+    const { box, origin } = bounds;
+    geometry.boundingBox = new Box3(
+      new Vector3(box.min[0]! - origin.x, box.min[1]!, box.min[2]! - origin.z),
+      new Vector3(box.max[0]! - origin.x, box.max[1]!, box.max[2]! - origin.z),
+    );
+    geometry.boundingSphere = geometry.boundingBox.getBoundingSphere(new Sphere());
+    geometry.boundingSphere.radius += bounds.pad ?? 0;
+  }
+  if (options.release) {
+    for (const attribute of Object.values(geometry.attributes))
+      releaseAfterUpload(attribute as BufferAttribute);
+    releaseAfterUpload(geometry.index!);
+  }
   return geometry;
 }
 
