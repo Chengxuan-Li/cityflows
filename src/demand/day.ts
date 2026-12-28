@@ -60,7 +60,7 @@ export interface PurposeParams {
 export interface DayParams {
   /** Of the persons with a work place, the share at work today. */
   worksShare: number;
-  /** Hourly weights of the hour a worker leaves home. */
+  /** Weights of the bin (an hour of 24, TASK-590 a quarter hour of 96) a worker leaves home in. */
   workOut: readonly number[];
   /** The working day (leaving home to leaving work): full-time, else part-time; clamped. */
   fullTimeShare: number;
@@ -85,10 +85,41 @@ export interface DayParams {
   speedMps: number;
 }
 
+/** TASK-587's hourly weights of the hour a worker leaves home: spread from 05:00 to 10:00. */
 // prettier-ignore
-export const DEFAULT_DAY: DayParams = {
+export const SPREAD_WORK_OUT: readonly number[] = [
+  0.05, 0.02, 0.02, 0.1, 0.8, 6, 18, 25, 21, 11, 5, 2.5, 1.5, 1.2, 1, 0.6, 0.3, 0.2, 0.1, 0.1, 0.1, 0.2,
+  0.2, 0.1,
+];
+
+/**
+ * TASK-590 (docs/decisions/2026-12-27-day-demand.md): the car commuters' departures from home by
+ * quarter hour (96 weights summing to 1): a share `core` of them at a normal time around `peakH`
+ * (standard deviation `sdH`, hours), the rest spread by the hourly weights `spread` (shift work,
+ * flexible and part-time hours).
+ */
+export function commuteOut(
+  core: number,
+  peakH: number,
+  sdH: number,
+  spread: readonly number[] = SPREAD_WORK_OUT,
+) {
+  const total = spread.reduce((a, b) => a + b, 0);
+  const normal = Array.from({ length: 96 }, (_, k) => {
+    const h = (k + 0.5) / 4;
+    return Math.exp(-0.5 * ((h - peakH) / sdH) ** 2);
+  });
+  const normalTotal = normal.reduce((a, b) => a + b, 0);
+  return normal.map(
+    (v, k) => (1 - core) * (spread[Math.floor(k / 4)]! / total / 4) + (core * v) / normalTotal,
+  );
+}
+
+/** TASK-587's day: the work departures spread over the morning (`SPREAD_WORK_OUT`). */
+// prettier-ignore
+export const SPREAD_DAY: DayParams = {
   worksShare: 0.8,
-  workOut: [0.05, 0.02, 0.02, 0.1, 0.8, 6, 18, 25, 21, 11, 5, 2.5, 1.5, 1.2, 1, 0.6, 0.3, 0.2, 0.1, 0.1, 0.1, 0.2, 0.2, 0.1],
+  workOut: SPREAD_WORK_OUT,
   fullTimeShare: 0.72,
   fullTimeS: { meanS: 9 * H, sdS: 0.9 * H },
   partTimeS: { meanS: 5 * H, sdS: 1 * H },
@@ -113,6 +144,21 @@ export const DEFAULT_DAY: DayParams = {
       hours: [0, 0, 0, 0, 0, 0, 0, 0.5, 2, 4, 5, 5, 5, 5, 6, 7, 9, 11, 11, 8, 4, 2, 0.5, 0.2] },
   },
   speedMps: 11,
+};
+
+/**
+ * TASK-590 (docs/decisions/2026-12-27-day-demand.md): the day of the A2 pack at a 15 % share. As
+ * `SPREAD_DAY`, but the car commute has its peak: 75 % of the workers leave home around 07:24
+ * (standard deviation 33 minutes), the rest spread as before; and a full-time day is 9 hours with
+ * a standard deviation of 36 minutes (54 before), so the way home has its peak too. The morning's
+ * hour 07:00 to 08:00 then holds 15 % of the day's trips on A2 (8.1 % in the survey's curve), and
+ * the cars on the road at 07:50 are about those of the morning pack (TASK-587) at the share's
+ * scale.
+ */
+export const DEFAULT_DAY: DayParams = {
+  ...SPREAD_DAY,
+  workOut: commuteOut(0.75, 7.4, 0.55),
+  fullTimeS: { meanS: 9 * H, sdS: 0.6 * H },
 };
 
 /** A trip of the day: its purpose is the activity it goes to. */
@@ -170,18 +216,21 @@ function chooser(places: readonly DemandPlace[], kinds: readonly PlaceKind[], sc
   };
 }
 
-/** An hour by `weights` from `earliestS` on (the share of an hour after it counted), then a time
- * in it; null when no weight is left before `latestS`. */
+/** A bin of the day by `weights` (24 hours, or TASK-590 any number of equal bins: 96 quarter
+ * hours) from `earliestS` on (the share of a bin after it counted), then a time in it; null when no
+ * weight is left before `latestS`. */
 function drawTime(weights: readonly number[], earliestS: number, latestS: number, random: Random) {
+  const n = weights.length;
+  const B = DAY_S / n;
   const w = (h: number) =>
-    (weights[h]! * Math.max(0, Math.min((h + 1) * H, latestS) - Math.max(h * H, earliestS))) / H;
+    (weights[h]! * Math.max(0, Math.min((h + 1) * B, latestS) - Math.max(h * B, earliestS))) / B;
   let total = 0;
-  for (let h = 0; h < 24; h++) total += w(h);
+  for (let h = 0; h < n; h++) total += w(h);
   if (!(total > 0)) return null;
   let u = random.uniform(0, total);
   let h = 0;
-  while (h < 23 && (u -= w(h)) >= 0) h++;
-  return random.uniform(Math.max(h * H, earliestS), Math.min((h + 1) * H, latestS));
+  while (h < n - 1 && (u -= w(h)) >= 0) h++;
+  return random.uniform(Math.max(h * B, earliestS), Math.min((h + 1) * B, latestS));
 }
 
 const drawKey = <K extends string>(shares: Readonly<Record<K, number>>, random: Random): K => {

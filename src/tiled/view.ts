@@ -692,10 +692,14 @@ export function createTiledView(
   }
 
   const point = { x: 0, y: 0, heading: 0 };
+  /** TASK-590: past this many dots the frame before, the dots are squares: a path of 11,000 arcs
+   * (the region at 17:30 at a 15 % share) took some 30 ms a frame to fill. */
+  const ROUND_DOTS = 4000;
   function drawTraffic(details: Map<number, CellDetail>) {
     // Outside the car run's window the roads are empty (TASK-577).
     const snap = day.cars ? snapshot : null;
     puppetCount = 0;
+    const round = dotsDrawn <= ROUND_DOTS;
     dotsDrawn = 0;
     if (!snap) return;
     const { records } = snap;
@@ -703,6 +707,13 @@ export function createTiledView(
     const asPuppet = new Uint8Array(records.count);
     if (puppets) for (const i of puppets.record) asPuppet[i] = 1;
     const { w, h } = size();
+    // TASK-590: the screen's transform once, not `toScreen` (its size read from the layout) for
+    // each car: 3.5 s of 6 at the region's 11,000 dots at 17:30 at a 15 % share.
+    const [ox, oy, scale] = [
+      w / 2 - view.cx * view.scale,
+      h / 2 - view.cy * view.scale,
+      view.scale,
+    ];
     const bands = BANDS.map(() => ({ plain: new Path2D(), rimmed: new Path2D() }));
     const r = 2.5;
     for (let i = 0; i < records.count; i++) {
@@ -713,12 +724,14 @@ export function createTiledView(
       const line = roadLine.get(road)!;
       const total = tile.cum[tile.offsets[line + 1]! - 1]! - tile.cum[tile.offsets[line]!]!;
       pointOnLine(tile.offsets, tile.xy, tile.cum, line, records.along[i]! * total, point);
-      const s = toScreen(point);
+      const s = { x: point.x * scale + ox, y: point.y * scale + oy };
       if (s.x < -4 || s.y < -4 || s.x > w + 4 || s.y > h + 4) continue;
       const band = bands[punctualityBand(records.delayS[i]!)]!;
       const path = records.cell[i]! >= 0 ? band.rimmed : band.plain;
-      path.moveTo(s.x + r, s.y);
-      path.arc(s.x, s.y, r, 0, Math.PI * 2);
+      if (round) {
+        path.moveTo(s.x + r, s.y);
+        path.arc(s.x, s.y, r, 0, Math.PI * 2);
+      } else path.rect(s.x - r, s.y - r, 2 * r, 2 * r);
       dotsDrawn++;
     }
     ctx.strokeStyle = '#2b2b2b';

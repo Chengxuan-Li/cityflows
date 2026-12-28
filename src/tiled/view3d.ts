@@ -68,6 +68,7 @@ import {
   carMatrix,
   distanceToSquare,
   farCovered,
+  createCarLines,
   placeCars,
   quantiles,
   shareOnLine,
@@ -1894,6 +1895,13 @@ export function createView3d(
 
   let carCount = 0;
   let puppetCount = 0;
+  /** TASK-590: the cars' places on their lines, and the puppets, kept for the snapshot's records. */
+  const carLines = createCarLines();
+  let puppetMemo: {
+    records: object;
+    details: ReadonlyMap<number, unknown>;
+    placed: ReturnType<typeof placePuppets>;
+  } | null = null;
   /** Whether a car at (x, z) may show: within `CAR_MARGIN_M` of the view's frustum at any height
    * from 600 m under the target to 900 m over it (a car off the screen may cast its shadow on it).
    * The others are not placed: on terrain each car's ground height is looked up, some 3 ms a
@@ -1914,6 +1922,25 @@ export function createView3d(
       if (n.x * x + n.z * z + constant + Math.max(n.y * lo, n.y * hi) < -CAR_MARGIN_M) return false;
     return true;
   };
+  /** TASK-590: whether any car in a box (min x, min z, max x, max z) may show, by `carShows`'s
+   * tests on the box's nearest point and its corners. */
+  const carBoxShows = (box: Float64Array) => {
+    const [x0, z0, x1, z1] = box as unknown as [number, number, number, number];
+    const cx = camera.position.x,
+      cz = camera.position.z;
+    const dx = Math.max(x0 - cx, 0, cx - x1),
+      dz = Math.max(z0 - cz, 0, cz - z1),
+      dy = camera.position.y - controls.target.y;
+    if (dx * dx + dz * dz + dy * dy > carReach2) return false;
+    const lo = controls.target.y - 600,
+      hi = controls.target.y + 900;
+    for (const { normal: n, constant } of frustum.planes) {
+      const most =
+        Math.max(n.x * x0, n.x * x1) + Math.max(n.z * z0, n.z * z1) + Math.max(n.y * lo, n.y * hi);
+      if (most + constant < -CAR_MARGIN_M) return false;
+    }
+    return true;
+  };
   function drawTraffic(input: Frame3d) {
     const snap = input.cars ? input.snapshot : null;
     carCount = puppetCount = 0;
@@ -1929,7 +1956,20 @@ export function createView3d(
       return;
     }
     const { records } = snap;
-    const placed = input.details.size ? placePuppets(input.details, records, snap.timeS) : null;
+    // TASK-590: the puppets are the snapshot's (and the cells' loaded, a map made each frame):
+    // placed again only when either changes, not every frame.
+    const memo = puppetMemo;
+    const same =
+      !!memo &&
+      memo.records === records &&
+      memo.details.size === input.details.size &&
+      [...input.details].every(([c, detail]) => memo.details.get(c) === detail);
+    const placed = !input.details.size
+      ? null
+      : same
+        ? memo.placed
+        : placePuppets(input.details, records, snap.timeS);
+    puppetMemo = placed && (same ? memo : { records, details: new Map(input.details), placed });
     let skip: Uint8Array | null = null;
     let puppetMatrices: Float32Array | null = null;
     if (placed) {
@@ -1985,6 +2025,8 @@ export function createView3d(
             heightOf,
             ground.terrain ? groundOf : undefined,
             carShows,
+            carLines,
+            carBoxShows,
           );
     cars.commit(carCount, (k) => CAR_BANDS[punctualityBand(records.delayS[out.record[k]!]!)]!);
     if (modelled)

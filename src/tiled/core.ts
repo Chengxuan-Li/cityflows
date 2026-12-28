@@ -74,8 +74,19 @@ export interface CoreInput {
 const TENTHS = 10;
 const SHARE = 255;
 
+/** The routes' roads as zigzag varint deltas. TASK-590: into a buffer that grows, as a day's
+ * routes at a 15 % share (some 300 million bytes) are beyond a plain array's length. */
 function varints(trips: CoreInput['trips']) {
-  const out: number[] = [];
+  let out = new Uint8Array(1 << 20);
+  let n = 0;
+  const push = (byte: number) => {
+    if (n === out.length) {
+      const grown = new Uint8Array(out.length * 2);
+      grown.set(out);
+      out = grown;
+    }
+    out[n++] = byte;
+  };
   for (const { roads } of trips) {
     let last = 0;
     for (let i = 0; i < roads.length; i++) {
@@ -83,13 +94,13 @@ function varints(trips: CoreInput['trips']) {
       last = roads[i]!;
       let v = delta >= 0 ? delta * 2 : -delta * 2 - 1;
       while (v >= 0x80) {
-        out.push((v & 0x7f) | 0x80);
+        push((v & 0x7f) | 0x80);
         v = Math.floor(v / 0x80);
       }
-      out.push(v);
+      push(v);
     }
   }
-  return Uint8Array.from(out);
+  return out.slice(0, n);
 }
 
 export function encodeCore(input: CoreInput) {

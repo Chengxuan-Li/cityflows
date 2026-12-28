@@ -5,6 +5,7 @@ import {
   dayTripRequests,
   dayTrips,
   hourlyShares,
+  SPREAD_DAY,
   WEEKDAY_PROFILE,
   type DayTrip,
 } from '../../src/demand/day';
@@ -100,7 +101,8 @@ describe('TASK-587 the day traffic', () => {
     expect(profile).toHaveLength(24);
     shape(profile);
     const { places, persons } = region();
-    const trips = dayTrips(places, persons, () => true, 1);
+    // TASK-590: TASK-587's day (the default's commute has a sharper peak, T590).
+    const trips = dayTrips(places, persons, () => true, 1, SPREAD_DAY);
     const shares = hourlyShares(trips.map((t) => t.departS));
     shape(shares);
     expect(correlation(shares, profile)).toBeGreaterThan(0.95);
@@ -110,7 +112,7 @@ describe('TASK-587 the day traffic', () => {
     for (const p of ['work', 'home', 'escort', 'shopping', 'errand', 'leisure'])
       expect(purposes.has(p as DayTrip['purpose'])).toBe(true);
     // A person's day is a pure function of the person: the same alone as among the others.
-    const alone = dayTrips(places, [persons[123]!], () => true, 1);
+    const alone = dayTrips(places, [persons[123]!], () => true, 1, SPREAD_DAY);
     expect(alone).toEqual(trips.filter((t) => t.personId === persons[123]!.id));
     // Every trip leaves from where the trip before took the person.
     const byPerson = new Map<string, DayTrip[]>();

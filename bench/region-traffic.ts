@@ -1,20 +1,7 @@
 import { createHash } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-  writeSync,
-} from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import process from 'node:process';
-import { deserialize, serialize } from 'node:v8';
 import { isMainThread, parentPort, Worker, workerData } from 'node:worker_threads';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import Flatbush from 'flatbush';
@@ -42,6 +29,7 @@ import type { Vec2 } from '../src/geo/vec2';
 import { compile, type CompiledCity } from '../src/network';
 import { dropDanglingPortals } from './joined-place';
 import { compileParallel } from './parallel-compile';
+import { readState, writeState } from './state-cache';
 import { openProject } from '../src/project/open';
 import type { Project } from '../src/project/types';
 import type { City, Person, Scenario, TripRequest } from '../src/schema';
@@ -117,7 +105,8 @@ import { globalGrid, keyOf, SHARD_ZOOM, tileAt } from '../src/tiled/grid';
 // network (core.bin.gz) and a file a --slice of the clock (day/<k>.bin.gz).
 // --state-cache (for iterating on the steps after the compile): the opened project and the
 // compiled city are written to the file after the compile, V8-serialized, and read from it
-// instead of opening and compiling when it exists; the pack is the same either way.
+// instead of opening and compiling when it exists; the pack is the same either way. TASK-590: in
+// parts (bench/state-cache.ts), as the whole of A2's state no longer fits the V8 serializer.
 
 type ToWorker =
   | { type: 'route'; id: number; origins: Int32Array; destinations: Int32Array }
@@ -147,7 +136,13 @@ if (!isMainThread) {
 const seconds = (from: number) => (performance.now() - from) / 1000;
 const gb = (bytes: number) => Number((bytes / 1e9).toFixed(2));
 let peakRss = 0;
-const sampleRss = () => (peakRss = Math.max(peakRss, process.memoryUsage().rss));
+/** TASK-590: the peak since the last lap, logged with it. */
+let lapPeakRss = 0;
+const sampleRss = () => {
+  const rss = process.memoryUsage().rss;
+  peakRss = Math.max(peakRss, rss);
+  lapPeakRss = Math.max(lapPeakRss, rss);
+};
 
 /** A typed array's copy on shared memory. */
 function shared<T extends Int32Array | Float64Array | Uint8Array>(array: T): T {
@@ -298,20 +293,27 @@ function runCore(
   const runner = createCoreRunner(core, observer);
   const t0 = performance.now();
   const doneBy: number[] = [];
+  // TASK-590: the cars on the road, and those waiting at an exit or to enter a cell, each quarter
+  // hour (the peak, gridlock).
+  const onRoadBy: number[] = [];
+  const waitingBy: number[] = [];
+  const quarter = () => {
+    const m = runner.metrics();
+    doneBy.push(m.done);
+    onRoadBy.push(m.onRoad);
+    waitingBy.push(m.waitingAtExits + m.entering);
+    sampleRss();
+  };
   let paths: DayTripPath[] | null = null;
   let stuck = 0;
   if (keep)
     ({ paths, stuck } = dayPaths(core, runner, untilS, keep, (s) => {
-      if (Math.abs(s / 900 - Math.round(s / 900)) < 1e-9) {
-        doneBy.push(runner.metrics().done);
-        sampleRss();
-      }
+      if (Math.abs(s / 900 - Math.round(s / 900)) < 1e-9) quarter();
     }));
   else
     for (let s = input.meta.startS + 900; s <= untilS + 1e-9; s += 900) {
       runner.warmUp(s);
-      doneBy.push(runner.metrics().done);
-      sampleRss();
+      quarter();
     }
   const metrics = runner.metrics();
   return {
@@ -320,6 +322,8 @@ function runCore(
     stuck,
     runS: seconds(t0),
     doneBy,
+    onRoadBy,
+    waitingBy,
     metrics: {
       trips: metrics.trips,
       departed: metrics.departed,
@@ -452,24 +456,6 @@ function demandSummary(
   };
 }
 
-/** A file of any size (`readFileSync` stops at 2 GiB). */
-function readLarge(path: string) {
-  const fd = openSync(path, 'r');
-  const out = Buffer.allocUnsafe(fstatSync(fd).size);
-  for (let at = 0; at < out.length;)
-    at += readSync(fd, out, at, Math.min(1 << 30, out.length - at), at);
-  closeSync(fd);
-  return out;
-}
-
-function writeLarge(path: string, data: Uint8Array) {
-  const fd = openSync(`${path}.part`, 'w');
-  for (let at = 0; at < data.length;)
-    at += writeSync(fd, data, at, Math.min(1 << 30, data.length - at));
-  closeSync(fd);
-  renameSync(`${path}.part`, path);
-}
-
 function option(args: string[], name: string) {
   const at = args.indexOf(`--${name}`);
   return at < 0 ? undefined : args[at + 1];
@@ -501,8 +487,9 @@ async function main() {
     timings[what] = Number(seconds(t).toFixed(2));
     sampleRss();
     console.info(
-      `${what}: ${timings[what]} s; rss ${gb(process.memoryUsage().rss)} GB, heap ${gb(process.memoryUsage().heapUsed)} GB`,
+      `${what}: ${timings[what]} s; rss ${gb(process.memoryUsage().rss)} GB (peak ${gb(lapPeakRss)} GB), heap ${gb(process.memoryUsage().heapUsed)} GB`,
     );
+    lapPeakRss = 0;
     t = performance.now();
   };
 
@@ -510,7 +497,7 @@ async function main() {
   const stateCache = option(args, 'state-cache');
   const cached =
     stateCache && existsSync(stateCache)
-      ? (deserialize(readLarge(stateCache)) as { project: Project; compiled: CompiledCity })
+      ? (readState(stateCache) as { project: Project; compiled: CompiledCity })
       : null;
   if (cached) {
     // A class instance comes back as its fields.
@@ -573,11 +560,11 @@ async function main() {
   if (stateCache && !cached) {
     // The spatial index as its buffer (it holds its array types, which do not serialize).
     const spatial = { data: compiled.laneSpatial.data };
-    writeLarge(
-      stateCache,
-      serialize({ project: opened.project, compiled: { ...compiled, laneSpatial: spatial } }),
-    );
-    lap(`state written to ${stateCache}`);
+    const bytes = writeState(stateCache, {
+      project: opened.project,
+      compiled: { ...compiled, laneSpatial: spatial },
+    });
+    lap(`state written to ${stateCache} (${gb(bytes)} GB)`);
   }
   const cellParams = { ...DEFAULT_CELL_PARAMS, allCoarse: true };
   const layout: CellLayout = cellLayout(compiled, cellParams);
@@ -788,10 +775,19 @@ async function main() {
       runS: Number(last.runS.toFixed(2)),
       ...last.metrics,
       doneByQuarter: last.doneBy,
+      onRoadByQuarter: last.onRoadBy,
+      waitingByQuarter: last.waitingBy,
     };
     passLog.push(entry);
     console.info(
       `pass ${pass}: ${ks.length} routed in ${routeS.toFixed(1)} s (${entry.routesPerS}/s, ${searches} batches), run ${last.runS.toFixed(1)} s: ${last.metrics.done} of ${last.metrics.trips} done by ${untilS / 3600} h, travel mean ${last.metrics.meanTravelS} s, p90 ${last.metrics.p90TravelS} s, mean factor ${entry.meanFactor}`,
+    );
+    // TASK-590: the cars on the road at their most (and at 07:45 and 17:30 of a day's run), and
+    // the most waiting at once.
+    const most = Math.max(0, ...last.onRoadBy);
+    const atQ = (s: number) => last!.onRoadBy[Math.round((s - scenario.startS) / 900) - 1] ?? 0;
+    console.info(
+      `  on the road: at most ${most} (${((last.onRoadBy.indexOf(most) + 1) * 900 + scenario.startS) / 3600} h)${day ? `, ${atQ(7.75 * 3600)} at 07:45, ${atQ(17.5 * 3600)} at 17:30` : ''}; waiting at most ${Math.max(0, ...last.waitingBy)}`,
     );
     sampleRss();
   }
@@ -832,6 +828,8 @@ async function main() {
       source: input!.meta.source,
     };
     const { cell, byAirside } = input!.roads;
+    // TASK-590: the slices name a route's roads by turns along the routes' graph.
+    const successors = { start: net.edgeStart, to: net.edgeTo };
     add(
       'core.bin.gz',
       encodeDayNetwork({
@@ -840,11 +838,12 @@ async function main() {
         recordCell: Int32Array.from(cell, (c, r) => (c >= 0 && !byAirside[r] ? c : -1)),
         neighbours: input!.cells.neighbours,
         hulls: input!.cells.hulls,
+        successors,
       }),
     );
     let keyframes = 0;
     sliced.entries.forEach((entries, k) => {
-      add(`day/${k}.bin.gz`, encodeDaySlice(k, k * sliceS, entries));
+      add(`day/${k}.bin.gz`, encodeDaySlice(k, k * sliceS, entries, successors));
       for (const e of entries) keyframes += e.t.length;
     });
     const purposes: Record<string, number> = {};
