@@ -428,7 +428,7 @@ export function missingAt(tile: TileId, sheets: Sheets): number[] {
 }
 
 /** A measured share takes the place of the sheets' where the two are at least this far apart: less
- * than that is not seen (about half a unit of CIELAB). */
+ * than that is hardly seen (under one unit of CIELAB). */
 export const REFINE_FROM = 0.02;
 
 /** The missing shares by square, with the measured in place of the sheets' where the square's
