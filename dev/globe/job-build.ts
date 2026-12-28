@@ -9,6 +9,7 @@ import { mapPalettes } from '../../src/render/style';
 import type { ContextAreaFeature } from '../../src/schema/city';
 import { assembleBuildings, neighboursNeeded, type Pick, type TileBuildings } from './assemble';
 import { checkpoint } from './cancel';
+import { builtOnUrban } from './coarse';
 import { cacheGet, cacheKey, cachePut, touch } from './cache';
 import {
   groundMesh,
@@ -20,8 +21,9 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
+import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
-import { sheetKey, sheetsAt, type Sheets } from './sheets';
+import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 import {
   baseFor,
   decodedMs,
@@ -50,6 +52,8 @@ export interface Packed {
   index?: ArrayBufferView;
   /** The building each vertex was made from (ids.ts). */
   ids?: IdTable;
+  /** What the numbers of the attribute `row` stand for: the colours of its walls and roofs. */
+  painting?: Painting;
 }
 
 export interface TileStats {
@@ -77,6 +81,8 @@ export interface TileStats {
   bytes: number;
   segments?: number;
   trees?: number;
+  /** Of a zoom-14 tile: coarse.ts `builtOnUrban`. */
+  builtOnUrban?: number;
 }
 
 /** The browser's store is waited for no longer than this, milliseconds. */
@@ -104,22 +110,38 @@ function pack(geometry: BufferGeometry, sources: readonly SourceRange[]): Packed
   };
 }
 
-/** A tile's buildings as one mesh, and that mesh packed with the table of its buildings. `near`:
- * walls with windows and roofs as they are shaped; `far`: plain blocks. */
+/** Says how high over its building's foot each corner of a plain block is, which the app says of walls
+ * with windows only: the Model look shades a wall toward the street by it, and one that says nothing
+ * is as dark all the way up as at its foot. */
+function measureHeights(attributes: Packed['attributes'], sources: readonly SourceRange[]) {
+  const position = attributes.position!.array as Float32Array,
+    info = attributes.windowInfo!.array as Float32Array;
+  for (const { start, count } of sources) {
+    let foot = Infinity;
+    for (let i = start; i < start + count; i++) foot = Math.min(foot, position[i * 3 + 1]!);
+    for (let i = start; i < start + count; i++) info[i * 3 + 1] = position[i * 3 + 1]! - foot;
+  }
+}
+
+/** A tile's buildings (`assembleBuildings`) as one mesh, and that mesh packed with the table of its
+ * buildings and the rows of their colours (palette.ts), painted by the rules of `key` (`paintKey`).
+ * `near`: walls with windows and roofs as they are shaped; `far`: plain blocks. */
 export function buildingMesh(
   frame: TileFrame,
-  features: readonly ContextAreaFeature[],
+  assembled: { features: readonly ContextAreaFeature[]; picks: readonly Pick[] },
   terrain: Terrain,
   detail: 'near' | 'far',
+  key: string,
 ) {
+  const region = roofRegion(undefined, frame.origin);
   const context = buildContext(
-    features,
+    assembled.features,
     terrain,
     false,
     mapPalettes.light,
     undefined,
     false,
-    roofRegion(undefined, frame.origin),
+    region,
     false,
   );
   const near = detail === 'near';
@@ -130,14 +152,24 @@ export function buildingMesh(
   // thread, after the buffers here are released).
   // A tile without buildings has an empty geometry.
   if (geometry.getAttribute('normal')) smoothFacadeNormals(geometry);
-  const { sources } = context;
-  return { geometry, packed: pack(geometry, near ? sources.detailed : sources.buildings) };
+  const sources = near ? context.sources.detailed : context.sources.buildings;
+  const packed = pack(geometry, sources);
+  if (geometry.getAttribute('normal')) {
+    const buildings = paintedBuildings(frame, assembled, { roofs: context.roofs });
+    packed.painting = { ...paintingOf(key, region, buildings), ...(!near && { plain: true }) };
+    if (!near) measureHeights(packed.attributes, sources);
+    takeColours(packed.attributes, sources, packed.painting, !near);
+  }
+  return { geometry, packed };
 }
 
 const buffersOf = (packed: Packed) => [
   ...Object.values(packed.attributes).map((a) => a.array.buffer as ArrayBuffer),
   ...(packed.index ? [packed.index.buffer as ArrayBuffer] : []),
   ...(packed.ids ? [packed.ids.ranges.buffer as ArrayBuffer] : []),
+  ...(packed.painting
+    ? [packed.painting.texels.buffer as ArrayBuffer, packed.painting.fixed.buffer as ArrayBuffer]
+    : []),
 ];
 
 const copyOf = (packed: Packed): Packed => {
@@ -149,6 +181,13 @@ const copyOf = (packed: Packed): Packed => {
     ),
     ...(packed.index && { index: copy(packed.index) }),
     ...(packed.ids && { ids: { ...packed.ids, ranges: copy(packed.ids.ranges) } }),
+    ...(packed.painting && {
+      painting: {
+        ...packed.painting,
+        texels: copy(packed.painting.texels),
+        fixed: copy(packed.painting.fixed),
+      },
+    }),
   };
 };
 
@@ -159,7 +198,7 @@ export async function build(job: BuildJob) {
   const { tile, release, detail } = job;
   const sheets = sheetsAt(job.sheets, detail === 'near' ? 'L1' : 'L1-plain');
   const frame = tileFrame(tile);
-  const key = cacheKey(release, tile, detail, job.texturePx, sheetKey(sheets, tile));
+  const key = cacheKey(release, tile, detail, job.texturePx, shapeKey(sheets, tile));
   if (job.useCache) {
     const hit = await inTime((signal) => cacheGet<Stored>(key, signal), STORE_MS, undefined);
     if (hit) {
@@ -237,7 +276,13 @@ export async function build(job: BuildJob) {
   const mesh = groundMesh(frame, terrain.groundAt);
   const terrainMs = lap();
   await checkpoint(job.id);
-  const { geometry, packed: buildings } = buildingMesh(frame, assembled.features, terrain, detail);
+  const { geometry, packed: buildings } = buildingMesh(
+    frame,
+    assembled,
+    terrain,
+    detail,
+    paintKey(sheets, tile),
+  );
   const buildMs = lap();
   await checkpoint(job.id);
 
@@ -255,7 +300,11 @@ export async function build(job: BuildJob) {
   const firstBitmap = await createImageBitmap(canvas);
   const groundMs = lap();
 
-  const bytes = buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0);
+  const { painting } = buildings;
+  const bytes =
+    buffersOf(buildings).reduce((sum, buffer) => sum + buffer.byteLength, 0) +
+    // Its rows are among the buffers already, once.
+    (painting ? paintingBytes(painting) - painting.texels.byteLength : 0);
   const stats: TileStats = {
     cache: 'miss',
     firstMs: since(),
@@ -273,6 +322,7 @@ export async function build(job: BuildJob) {
     datasets: assembled.datasets,
     triangles: Math.round((geometry.index?.count ?? geometry.getAttribute('position').count) / 3),
     bytes,
+    builtOnUrban: builtOnUrban(tile, own.buildings, layers),
   };
   const kept = job.useCache ? copyOf(buildings) : undefined;
   const groundKept = job.useCache

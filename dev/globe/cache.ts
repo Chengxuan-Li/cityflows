@@ -10,7 +10,7 @@ import type { BufferRef, PackedLayer } from './pack';
 import type { Level } from './select';
 
 /** Bump when the generator's output changes. */
-export const GENERATOR = 'g5';
+export const GENERATOR = 'g8';
 /** The tiles unused for longest go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
 
@@ -321,7 +321,15 @@ function gridsOf(tile: TileId, offset: { x: number; y: number }) {
 }
 
 /** Numbers in a row, for the arrays that do not say. */
-const strides: Record<string, number> = { positions: 3, normals: 3, uvs: 2, trees: 5, ranges: 3 };
+const strides: Record<string, number> = {
+  positions: 3,
+  normals: 3,
+  uvs: 2,
+  trees: 5,
+  ranges: 3,
+  texels: 4,
+  fixed: 4,
+};
 
 class Encoder {
   private chunks: Uint8Array<ArrayBuffer>[] = [];

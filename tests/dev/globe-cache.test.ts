@@ -36,7 +36,7 @@ import { NO_REF } from '../../dev/globe/ids';
 import { build, type BuildJob, type Packed } from '../../dev/globe/job-build';
 import { EXTENT, tileFrame } from '../../dev/globe/overture';
 import { Packer, type BufferRef, type PackedLayer } from '../../dev/globe/pack';
-import { sheetKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
+import { shapeKey, sheetsAt, worldSheet } from '../../dev/globe/sheets';
 import { unpack } from '../../dev/globe/unpack';
 import { createRandom } from '../../src/geo/random';
 
@@ -523,7 +523,7 @@ describe('the store', () => {
       sheets,
       useCache: true,
     };
-    const key = cacheKey(job.release, tile, 'near', 2048, sheetKey(sheetsAt(sheets, 'L1'), tile));
+    const key = cacheKey(job.release, tile, 'near', 2048, shapeKey(sheetsAt(sheets, 'L1'), tile));
     const stored = {
       buildings: { attributes: {} },
       ground: { positions: new Float32Array(3) },

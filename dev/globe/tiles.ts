@@ -16,11 +16,12 @@ import type { DetailJob, DetailMessage, DetailTimes, PartMessage } from './job-d
 import { idsOf, rangeOf, type IdTable } from './ids';
 import { inTime } from './in-time';
 import { EXTENT, WORLD, tileFrame, tileKey, type TileFrame, type TileId } from './overture';
+import type { PatchSet } from './patches';
 import { nearestFirst } from './quarters';
 import type { Source } from './queue';
 import { SceneFrame, type Shift } from './scene-frame';
 import { zoomOf, type Level } from './select';
-import { regionTouches, sheetKey, sheetsAt, type Sheets } from './sheets';
+import { nearKey, paintKey, regionTouches, shapeKey, sheetsAt, type Sheets } from './sheets';
 import { GROUND_N, TileLayers, type Layer, type TileResult } from './tile-layer';
 import { TilePlan, type DrawnSlot, type PlanSettings, type Slot } from './tile-plan';
 import { nameOf, ringsApart, type PlanView } from './tile-rule';
@@ -76,9 +77,39 @@ const HIGHEST_M = 9000;
 /** How a click's ray goes on over ground that nothing holds, metres. */
 const NO_GROUND_STEP_M = 20;
 
+interface KnownTile {
+  tile: TileId;
+  built: number;
+}
+/** So many zoom-14 tiles stay known: a square of 45 by 45, some 70 km a side in Germany, which is far
+ * more than are held at once. */
+export const KNOWN_MOST = 2000;
+
+/** Forgets the tiles farthest from a place, till no more than `most` are left. */
+export function keepNearest(
+  known: Map<string, { tile: TileId }>,
+  { ux, uy }: { ux: number; uy: number },
+  most: number,
+) {
+  if (known.size <= most) return;
+  const far = ({ z, x, y }: TileId) => {
+    const span = WORLD / 2 ** z;
+    const east = Math.abs((x + 0.5) * span - wrapUnit(ux));
+    return Math.hypot(Math.min(east, WORLD - east), (y + 0.5) * span - uy);
+  };
+  [...known]
+    .map(([key, { tile }]) => ({ key, off: far(tile) }))
+    .sort((a, b) => b.off - a.off || (a.key < b.key ? -1 : 1))
+    .slice(0, known.size - most)
+    .forEach(({ key }) => known.delete(key));
+}
+
+/** How long tiles are painted anew in a frame, milliseconds: it ends with the step that passes it. */
+const PAINT_MS = 4;
+
 /** The browser's store is asked whether it has a tile for no longer than this, milliseconds. */
 const STORE_MS = 1000;
-/** A coarse tile is made again for the boxes of this many more of its children. */
+/** A coarse tile is made again for this many more of its children: its boxes are theirs. */
 const MORE_CHILDREN = 4;
 
 /** The zoom-14 tiles in a coarser one. */
@@ -133,8 +164,12 @@ export class Tiles {
   private readonly arriving = new WeakMap<TileSlot, Layer>();
   /** The parts a near detail's job has sent. */
   private readonly nearing = new WeakMap<TileSlot, Arrival>();
-  /** How many of its children's buildings a coarse tile was made with. */
+  /** How many zoom-14 tiles' buildings a coarse tile was made with. */
   private readonly children = new WeakMap<TileSlot, number>();
+  /** The known zoom-14 tiles, by key: those that have joined, held or not, and what each says of the
+   * ground under it (`TileStats.builtOnUrban`). A number stays when its tile goes, so that the ground
+   * does not change colour then: the refined ground hangs on where the session has been. */
+  private readonly known = new Map<string, KnownTile>();
   /** Page clock, by slot name: when its near detail was asked of a worker. */
   private readonly detailAsked = new Map<string, number>();
   /** What a near detail that failed measured before it stopped. */
@@ -157,10 +192,28 @@ export class Tiles {
   epoch = performance.now();
   /** Fires whenever a tile arrives or changes. */
   onChange: () => void = () => {};
-  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone. */
-  lastChange?: { buildings: number; tiles: number; kept: number; startedAt: number; ms?: number };
+  /** After a rule change: buildings whose drawing changed, tiles rebuilt, tiles left alone, and those
+   * of the last that were only painted anew. */
+  lastChange?: {
+    buildings: number;
+    tiles: number;
+    kept: number;
+    painted: number;
+    startedAt: number;
+    ms?: number;
+  };
   /** The tiles of that change whose new view is still to come, by slot name. */
   private changing = new Set<string>();
+  /** Tiles that are held in colours of older rules, the next to be painted first, and the rule change
+   * since which each is. */
+  private unpainted: { slot: TileSlot; since: number }[] = [];
+  /** The one that is being painted, over several frames. */
+  private inPaint?: { slot: TileSlot; layer: Layer; steps: Generator<void, number> };
+  private changes = 0;
+
+  /** The patches in force. The page passes none yet, and no job is told of them: only what they
+   * paint shows. */
+  private patches?: PatchSet;
 
   constructor(
     public sheets: Sheets,
@@ -174,7 +227,7 @@ export class Tiles {
       fetch: (source, signal) => this.fetcher.fetch(source, signal),
       cached: ({ theme, tile }) => this.fetcher.has(theme, tile),
       sources: (slot) => this.sourcesFor(slot),
-      rules: (tile, level) => sheetKey(sheetsAt(this.sheets, level), tile),
+      rules: (tile, level) => this.rulesOf(tile, level),
       start: (worker, id, slot) => {
         if (slot.level === 'N') this.detailAsked.set(slot.name, performance.now());
         worker.postMessage(this.jobOf(slot, id));
@@ -212,6 +265,8 @@ export class Tiles {
     this.epoch = performance.now();
     this.lastChange = undefined;
     this.changing.clear();
+    this.unpainted = [];
+    this.inPaint = undefined;
     this.entered = true;
   }
 
@@ -258,6 +313,7 @@ export class Tiles {
    * for several tiles to settle. */
   tick(now: number) {
     if (this.plan.tick(now)) this.onChange();
+    this.paintNext();
     if (this.details.refresh(() => this.made().filter(({ group }) => group.parent === this.root)))
       this.onDensity();
   }
@@ -317,7 +373,7 @@ export class Tiles {
     const sources = sourcesOf(tile);
     const { release, useCache } = this.settings;
     if (level === 'N' || !useCache) return sources;
-    const rules = sheetKey(sheetsAt(this.sheets, level), tile);
+    const rules = this.rulesOf(tile, level);
     const detail = level === 'L1' ? 'near' : 'far';
     const key = cacheKey(release, tile, detail, texturePx(level), rules);
     return inTime((signal) => cacheHas(key, signal), STORE_MS, false).then((has) =>
@@ -329,6 +385,18 @@ export class Tiles {
   private childrenHere(tile: TileId) {
     return childrenOf(tile).filter((child) => this.fetcher.has('buildings', child));
   }
+
+  /** Tells the coarse ground over a zoom-14 tile, or the coarse tile itself, how much is built on in
+   * the tiles that are known (coarse.ts `refined`). */
+  private refine(tile: TileId) {
+    const down = tile.z - zoomOf('L2');
+    const over = { z: tile.z - down, x: tile.x >> down, y: tile.y >> down };
+    const layer = this.plan.slots.get(nameOf({ tile: over, level: 'L2' }))?.made;
+    if (layer) this.layers.refine(layer, this.measuredIn(over));
+  }
+
+  private measuredIn = (tile: TileId) =>
+    childrenOf(tile).map((child) => this.known.get(tileKey(child))?.built);
 
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
@@ -412,7 +480,13 @@ export class Tiles {
       join: () => {
         // The anchor may have moved since.
         this.layers.place(layer, this.scene.place(this.frameOf(slot)));
+        this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        const built = message.stats?.builtOnUrban;
+        if (built === undefined) return;
+        this.known.set(tileKey(slot.tile), { tile: slot.tile, built });
+        keepNearest(this.known, this.target, KNOWN_MOST);
+        this.refine(slot.tile);
       },
       discard: () => this.dispose(layer),
     });
@@ -434,7 +508,9 @@ export class Tiles {
       textures: textureBytes(texturePx(slot.level)),
       join: () => {
         this.layers.place(layer, this.scene.place(frame));
+        this.paint(slot, layer);
         this.replace(slot, this.plan.ready(slot, layer, rules), layer);
+        if (slot.level === 'L2') this.refine(slot.tile);
         this.plan.complete(slot, rules);
       },
       discard: () => this.dispose(layer),
@@ -551,18 +627,88 @@ export class Tiles {
 
   // --- The rules --------------------------------------------------------------------------------
 
+  /** The version of the rules a tile is built by. Colours are rows of a texture (palette.ts), so the
+   * rules that only paint are in it for the near detail alone, whose colours are in its vertices. */
+  private rulesOf(tile: TileId, level: Level) {
+    return (level === 'N' ? nearKey : shapeKey)(sheetsAt(this.sheets, level), tile);
+  }
+
+  /** The work of painting a tile by the rules and patches in force; undefined if it is so painted. */
+  private paintSteps({ tile, level }: TileSlot, layer: Layer) {
+    const sheets = sheetsAt(this.sheets, level),
+      patches = this.patches?.at(tile).patches ?? [],
+      key = paintKey(sheets, tile, patches);
+    const now = this.layers.paintedBy(layer);
+    if (now === undefined || now === key) return undefined;
+    return this.layers.repaint(layer, sheets, key, patches);
+  }
+
+  /** Paints a tile that joins, all at once: it may have been stored or asked for under other rules. */
+  private paint(slot: TileSlot, layer: Layer) {
+    const steps = this.paintSteps(slot, layer);
+    while (steps && !steps.next().done);
+  }
+
+  /** Goes on painting the tiles that wait for it, for `PAINT_MS` of a frame. */
+  private paintNext() {
+    if (!this.inPaint && !this.unpainted.length) return;
+    const end = performance.now() + PAINT_MS;
+    const here = (slot: TileSlot, layer: Layer) =>
+      this.plan.slots.get(slot.name) === slot && slot.made === layer;
+    let finished = false;
+    do {
+      if (!this.inPaint) {
+        const next = this.unpainted.shift();
+        if (!next) break;
+        const { slot } = next,
+          layer = slot.made;
+        const steps = layer && here(slot, layer) ? this.paintSteps(slot, layer) : undefined;
+        finished ||= !steps;
+        if (steps) this.inPaint = { slot, layer: layer!, steps };
+        continue;
+      }
+      const { slot, layer, steps } = this.inPaint;
+      const step = here(slot, layer) ? steps.next() : undefined;
+      if (step && !step.done) continue;
+      this.inPaint = undefined;
+      finished = true;
+      if (step?.done && this.lastChange && this.plan.drawn.has(slot.name))
+        this.lastChange.buildings += step.value;
+    } while (performance.now() < end);
+    if (!finished) return;
+    this.settleChange('');
+    this.onChange();
+  }
+
   /** New rules: the tiles whose key changed are built again, and what they drew is drawn until
-   * then; the others stay as they are. */
-  setSheets(sheets: Sheets) {
+   * then; the others keep their geometry, and are painted anew where their colours changed. Those
+   * that have waited for that through more changes come first, or quick edits would leave the last
+   * tiles as they are for good; one that is being painted is finished first, for the same reason.
+   * Without `patches` those in force stay; an empty set (patches.ts `patchSet`) takes them away. */
+  setSheets(sheets: Sheets, patches = this.patches) {
     this.sheets = sheets;
+    this.patches = patches;
+    const change = ++this.changes;
     this.epoch = performance.now();
     const { changed, kept } = this.plan.setRules();
     // Those that went meanwhile will not show it.
     this.changing = new Set(changed.filter((name) => this.plan.slots.has(name)));
+    const waited = new Map(this.unpainted.map(({ slot, since }) => [slot, since]));
+    const held = [...this.plan.slots.values()].filter((slot) => {
+      const { level, made, rules, madeWith } = slot;
+      if (level === 'N' || !made || rules !== madeWith) return false;
+      return slot === this.inPaint?.slot || this.paintSteps(slot, made) !== undefined;
+    });
+    const { drawn } = this.plan;
+    const hidden = ({ slot }: { slot: TileSlot }) => Number(!drawn.has(slot.name));
+    this.unpainted = held
+      .map((slot) => ({ slot, since: waited.get(slot) ?? change }))
+      .sort((a, b) => a.since - b.since || hidden(a) - hidden(b));
     this.lastChange = {
       buildings: 0,
       tiles: changed.length,
       kept: kept.length,
+      painted: held.length,
       startedAt: this.epoch,
     };
     this.settleChange('');
@@ -572,7 +718,8 @@ export class Tiles {
   /** A tile of the last rule change shows its new view, or never will. */
   private settleChange(name: string) {
     this.changing.delete(name);
-    if (this.lastChange && this.lastChange.ms === undefined && !this.changing.size)
+    const over = !this.changing.size && !this.unpainted.length && !this.inPaint;
+    if (this.lastChange && this.lastChange.ms === undefined && over)
       this.lastChange.ms = performance.now() - this.lastChange.startedAt;
   }
 
