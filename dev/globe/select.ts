@@ -105,6 +105,11 @@ const ladder = ['L5', 'L4', 'L3', 'L2', 'L1'] as const;
 const EARTH_R = 6_371_000;
 /** The least height the horizon is seen from, metres: that of the eye. */
 const EYE_M = 2;
+/** The hills that show over that horizon, metres: tiles count as flat, but what stands on them can
+ * rise this far. */
+const RELIEF_M = 1000;
+/** How far off the ground's horizon is from a height. */
+const horizonFrom = (heightM: number) => Math.sqrt(2 * EARTH_R * heightM);
 
 /** A point of the view: units, and metres over the ground at the target. */
 export interface ViewPoint {
@@ -195,7 +200,7 @@ export function selectLevels(view: LevelView, previous: readonly Wanted[] = []):
   const inView = frustum(view, (targetX - cameraX) * mPerUnit, (target.uy - camera.uy) * mPerUnit);
   const focalPx = view.heightPx / (2 * Math.tan((view.fovDeg * Math.PI) / 360));
   const limitPx = THRESHOLD_PX * Math.min(8, Math.max(1, view.budget));
-  const horizonM = Math.sqrt(2 * EARTH_R * Math.max(EYE_M, camera.heightM));
+  const horizonM = horizonFrom(Math.max(EYE_M, camera.heightM)) + horizonFrom(RELIEF_M);
 
   /** Whether an error shows from a distance, given whether it did the last time. */
   const shows = (errorM: number, m: number, overPx: number, did: boolean) =>
@@ -256,18 +261,31 @@ export function selectLevels(view: LevelView, previous: readonly Wanted[] = []):
 /** How many levels down `drawSet` looks for tiles to stand in for a coarser one. */
 const STAND_IN_LEVELS = 2;
 
+/** A tile as it is drawn. */
+export interface Drawn extends Wanted {
+  /** The cells the tile leaves out, since finer tiles are drawn there; absent when it is drawn
+   * whole. A cell is one of its 16 children: bit `4 * row + column`, rows from the north and
+   * columns from the west, so bit 0 (value 1) is the north-west child, bit 3 the north-east, bit 12
+   * the south-west and bit 15 the south-east. From 1 to 0xfffe. */
+  mask?: number;
+}
+/** The bit of a tile in its parent's mask. */
+const bitOf = ({ x, y }: TileId) => 1 << (4 * (y & 3) + (x & 3));
+
 /**
  * What to draw of what is wanted, given what is ready. A wanted tile that is not ready is stood in
  * for by the finer tiles in it if they cover it whole (the camera pulled back), else by the nearest
- * tile over it (the camera came closer), which then stands for all that is wanted in it. Where
- * neither is ready, the finer tiles there are. So no tile is drawn with one that lies in it, and
- * ground is left bare only where nothing that is ready covers it. Near detail is drawn over its own
- * tile, when both are ready.
+ * tile over it that is ready (the camera came closer). That one leaves out, by its mask, those of
+ * its children where all that is wanted is drawn without it. A mask reaches one level down: where
+ * a child is not ready itself and something wanted in it is missing, the tile over it draws the
+ * child's whole cell, and nothing finer is drawn there. Where nothing over a tile is ready, the
+ * finer tiles there are. So no ground is drawn twice, and it is left bare only where nothing that
+ * is ready covers it. Near detail is drawn over its own tile, when both are ready.
  */
 export function drawSet(
   wanted: readonly Wanted[],
   ready: (tile: TileId, level: Level) => boolean,
-): Wanted[] {
+): Drawn[] {
   const leaves = new Map<string, Wanted>();
   /** The tiles over the wanted ones, each with those of its children that lead to one. */
   const over = new Map<string, Map<string, TileId>>();
@@ -287,7 +305,7 @@ export function drawSet(
   }
 
   interface Cover {
-    tiles: Wanted[];
+    tiles: Drawn[];
     /** Whether they cover all that is wanted of the tile. */
     whole: boolean;
   }
@@ -315,9 +333,16 @@ export function drawSet(
       return ready(tile, leaf.level)
         ? { tiles: [leaf], whole: true }
         : within(tile, STAND_IN_LEVELS);
-    const cover = join([...over.get(key)!.values()].map(resolve));
+    const covers = [...over.get(key)!.values()].map((child) => ({ child, ...resolve(child) }));
     const level = levelAt(tile.z);
-    return !cover.whole && ready(tile, level) ? { tiles: [{ tile, level }], whole: true } : cover;
+    const cover = join(covers);
+    if (cover.whole || !ready(tile, level)) return cover;
+    const kept = covers.filter(({ whole }) => whole);
+    const mask = kept.reduce((bits, { child }) => bits | bitOf(child), 0);
+    return {
+      tiles: [{ tile, level, ...(mask ? { mask } : {}) }, ...join(kept).tiles],
+      whole: true,
+    };
   };
 
   const { tiles } = join([...roots.values()].map(resolve));

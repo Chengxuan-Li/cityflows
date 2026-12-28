@@ -50,10 +50,10 @@ function look(
   };
 }
 
-const own = (wanted: Wanted[]) => wanted.filter((w) => w.level !== 'N');
+const own = <T extends Wanted>(wanted: T[]) => wanted.filter((w) => w.level !== 'N');
 const levels = (wanted: Wanted[]) => new Set(wanted.map((w) => w.level));
 const keys = (wanted: Wanted[]) => wanted.map((w) => `${w.level} ${tileKey(w.tile)}`).sort();
-const at = (wanted: Wanted[], level: Level) => wanted.filter((w) => w.level === level);
+const at = <T extends Wanted>(wanted: T[], level: Level) => wanted.filter((w) => w.level === level);
 
 const inside = (a: TileId, b: TileId) =>
   a.z >= b.z && a.x >> (a.z - b.z) === b.x && a.y >> (a.z - b.z) === b.y;
@@ -98,9 +98,8 @@ describe('selectLevels', () => {
 
   it('wants near detail and L1 at the street and coarser levels towards the horizon', () => {
     const wanted = selectLevels(street);
-    // The horizon is 23 km away, so a tile of L4 behind it is left as it is.
-    expect(levels(wanted)).toEqual(new Set(['N', 'L1', 'L2', 'L3', 'L4']));
-    const nearest = (['L1', 'L2', 'L3', 'L4'] as const).map((level) =>
+    expect(levels(wanted)).toEqual(new Set(['N', 'L1', 'L2', 'L3']));
+    const nearest = (['L1', 'L2', 'L3'] as const).map((level) =>
       Math.min(...at(wanted, level).map((w) => apart(street, street.camera, w.tile))),
     );
     expect(nearest[0]).toBe(0);
@@ -260,18 +259,30 @@ describe('selectLevels', () => {
     expect(short.length).toBeLessThan(wanted.length);
   });
 
-  it('does not refine a tile behind the horizon', () => {
-    // From 10 m up the horizon is 11.3 km away.
-    const low = look(freiburg, 100, (Math.asin(0.1) * 180) / Math.PI, 0);
-    const horizon = Math.sqrt(2 * 6_371_000 * 10);
-    const wanted = own(selectLevels(low));
-    const past = wanted.filter((w) => apart(low, low.camera, w.tile) > horizon);
-    expect(past.length).toBeGreaterThan(0);
-    for (const { tile } of past) {
-      if (tile.z === 6) continue;
-      const parent = { z: tile.z - 2, x: tile.x >> 2, y: tile.y >> 2 };
-      expect(apart(low, low.camera, parent)).toBeLessThan(horizon * 1.01);
-    }
+  describe('from 10 m up', () => {
+    const low = look(freiburg, 100, (Math.asin(0.1) * 180) / Math.PI, 0, { farM: 400_000 });
+    const sees = (heightM: number) => Math.sqrt(2 * 6_371_000 * heightM);
+
+    it('does not refine a tile behind the horizon of 1000 m hills', () => {
+      const horizon = sees(10) + sees(1000);
+      const wanted = own(selectLevels(low));
+      const past = wanted.filter((w) => apart(low, low.camera, w.tile) > horizon);
+      expect(past.length).toBeGreaterThan(0);
+      for (const { tile } of past) {
+        if (tile.z === 6) continue;
+        const parent = { z: tile.z - 2, x: tile.x >> 2, y: tile.y >> 2 };
+        expect(apart(low, low.camera, parent)).toBeLessThan(horizon * 1.01);
+      }
+    });
+
+    it('refines the hills that stand above the horizon of the ground by their error', () => {
+      const wanted = selectLevels(low);
+      const { mPerUnit } = tileFrame(tileOfUnit(...freiburg));
+      const level = (km: number) =>
+        holding(wanted, freiburg[0], freiburg[1] - (km * 1000) / mPerUnit)[0]!.level;
+      expect(sees(10)).toBeLessThan(12_000);
+      expect([14, 40, 85].map(level)).toEqual(['L1', 'L2', 'L3']);
+    });
   });
 
   it('goes round the antimeridian', () => {
@@ -334,12 +345,53 @@ describe('drawSet', () => {
     expect(drawSet(wanted, () => false)).toEqual([]);
   });
 
-  it('keeps the parent until all of its wanted children are ready', () => {
-    const wanted = children.slice(0, 6);
-    expect(drawSet(wanted, readyOf([parent, ...wanted.slice(1)]))).toEqual([parent]);
-    expect(keys(drawSet(wanted, readyOf([parent, ...wanted])))).toEqual(keys(wanted));
-    // Without the parent, what there is.
-    expect(keys(drawSet(wanted, readyOf(wanted.slice(1))))).toEqual(keys(wanted.slice(1)));
+  it('draws the parent only where a wanted child is not ready', () => {
+    // Panning: one tile comes into the margin while the other 15 are drawn. It is the third from
+    // the west in the second row from the north: bit 6.
+    const missing = children[6]!;
+    expect([missing.tile.x % 4, missing.tile.y % 4]).toEqual([2, 1]);
+    const held = children.filter((child) => child !== missing);
+    const drawn = drawSet(children, readyOf([parent, ...held]));
+    expect(keys(drawn)).toEqual(keys([parent, ...held]));
+    expect(at(drawn, 'L2')).toEqual([{ ...parent, mask: 0xffff & ~(1 << 6) }]);
+    expect(at(drawn, 'L1').every((w) => !('mask' in w))).toBe(true);
+    // The parent also shows where nothing is wanted; it goes once all that is wanted is ready.
+    const few = children.slice(0, 6);
+    expect(at(drawSet(few, readyOf([parent, ...few.slice(1)])), 'L2')).toEqual([
+      { ...parent, mask: 0b111110 },
+    ]);
+    expect(keys(drawSet(few, readyOf([parent, ...few])))).toEqual(keys(few));
+    // Nothing in it is ready: the parent whole. No parent: what there is.
+    expect(drawSet(few, readyOf([parent]))).toEqual([parent]);
+    expect(keys(drawSet(few, readyOf(few.slice(1))))).toEqual(keys(few.slice(1)));
+  });
+
+  describe('over two levels', () => {
+    // The parent is the second from the west in the last row of its own parent: bit 13.
+    const grandparent: Wanted = { tile: { z: 10, x: 534, y: 355 }, level: 'L3' };
+    const uncles: Wanted[] = Array.from({ length: 16 }, (_, i) => ({
+      tile: { z: 12, x: 534 * 4 + (i % 4), y: 355 * 4 + (i >> 2) },
+      level: 'L2' as const,
+    })).filter(({ tile }) => tileKey(tile) !== tileKey(parent.tile));
+    const wanted = [...uncles, ...children];
+
+    it('masks a parent in a masked parent', () => {
+      const held = [grandparent, parent, ...uncles.slice(1), ...children.slice(1)];
+      const drawn = drawSet(wanted, readyOf(held));
+      expect(keys(drawn)).toEqual(keys(held));
+      expect(at(drawn, 'L3')).toEqual([{ ...grandparent, mask: 0xfffe }]);
+      expect(drawn.filter((w) => 'mask' in w && w.level === 'L2')).toEqual([
+        { ...parent, mask: 0xfffe },
+      ]);
+    });
+
+    it('goes up the tree where the parent is not ready either', () => {
+      // The one mask cannot leave out a grandchild, so the children there are not drawn.
+      const held = [grandparent, ...uncles, ...children.slice(1)];
+      const drawn = drawSet(wanted, readyOf(held));
+      expect(keys(drawn)).toEqual(keys([grandparent, ...uncles]));
+      expect(at(drawn, 'L3')).toEqual([{ ...grandparent, mask: 0xffff & ~(1 << 13) }]);
+    });
   });
 
   it('keeps the children until a parent wanted instead of them is ready', () => {
@@ -355,7 +407,8 @@ describe('drawSet', () => {
     const wanted = [...children, near];
     expect(keys(drawSet(wanted, readyOf(wanted)))).toEqual(keys(wanted));
     expect(keys(drawSet(wanted, readyOf(children)))).toEqual(keys(children));
-    expect(drawSet(wanted, readyOf([parent, near, ...children.slice(1)]))).toEqual([parent]);
+    const without = [parent, ...children.slice(1)];
+    expect(keys(drawSet(wanted, readyOf([near, ...without])))).toEqual(keys(without));
     expect(drawSet([children[0]!, near], readyOf([near]))).toEqual([]);
   });
 
@@ -373,7 +426,7 @@ describe('drawSet', () => {
       look(freiburg, 20_000, 20, 75),
       look(freiburg, 150_000, 45, 130),
     ].map((view) => selectLevels(view));
-    const draws = { stand: 0, below: 0, bare: 0 };
+    const draws = { masked: 0, nested: 0, unmasked: 0, below: 0, bare: 0 };
     for (let seed = 1; seed <= 240; seed++) {
       const next = random(seed);
       const wanted = views[seed % views.length]!;
@@ -395,28 +448,71 @@ describe('drawSet', () => {
       expect(new Set(keys(drawn)).size).toBe(drawn.length);
       for (const { tile, level } of drawn) expect(ready(tile, level)).toBe(true);
 
-      // No double: no tile drawn lies in another.
       const drawnKeys = new Set(tiles.map((w) => tileKey(w.tile)));
       const over = (tile: TileId): TileId[] =>
         tile.z <= 6
           ? []
           : [{ z: tile.z - 2, x: tile.x >> 2, y: tile.y >> 2 }].flatMap((p) => [p, ...over(p)]);
-      for (const { tile } of tiles)
-        expect(over(tile).filter((p) => drawnKeys.has(tileKey(p)))).toEqual([]);
 
-      /** The share of a tile that is drawn, by itself, by one over it or by those in it. */
-      const covered = (tile: TileId) =>
-        [tile, ...over(tile)].some((t) => drawnKeys.has(tileKey(t)))
-          ? 1
-          : tiles.reduce((s, w) => s + (inside(w.tile, tile) ? 4 ** (tile.z - w.tile.z) : 0), 0);
+      // How often each cell of zoom 14 is drawn, in a grid for each zoom-6 tile.
+      const grids = new Map<string, Uint8Array>();
+      const cellsOf = (tile: TileId, each: (grid: Uint8Array, cell: number) => void) => {
+        const root = [tile, ...over(tile)].at(-1)!;
+        const key = tileKey(root);
+        const grid = grids.get(key) ?? new Uint8Array(256 * 256);
+        grids.set(key, grid);
+        const n = 2 ** (14 - tile.z);
+        const x0 = tile.x * n - root.x * 256,
+          y0 = tile.y * n - root.y * 256;
+        for (let y = y0; y < y0 + n; y++) for (let x = x0; x < x0 + n; x++) each(grid, y * 256 + x);
+      };
+      const childAt = ({ z, x, y }: TileId, bit: number) => ({
+        z: z + 2,
+        x: x * 4 + (bit % 4),
+        y: y * 4 + (bit >> 2),
+      });
+      const add = (tile: TileId) => cellsOf(tile, (grid, cell) => grid[cell]!++);
+      for (const { tile, mask } of tiles) {
+        if (mask === undefined) add(tile);
+        else for (let bit = 0; bit < 16; bit++) if (!((mask >> bit) & 1)) add(childAt(tile, bit));
+      }
+      // No double: each cell is drawn once at most.
+      for (const grid of grids.values()) expect(grid.every((n) => n <= 1)).toBe(true);
+
       for (const { tile, level } of own(wanted)) {
-        const share = covered(tile);
-        // No hole: a tile that is ready, or has one over it that is, is covered whole.
-        if (ready(tile, level) || over(tile).some((p) => ready(p, coarseToFine[(p.z - 6) / 2]!)))
-          expect(share).toBe(1);
-        if (over(tile).some((p) => drawnKeys.has(tileKey(p)))) draws.stand++;
-        else if (share > 0 && !drawnKeys.has(tileKey(tile))) draws.below++;
-        else if (share === 0) draws.bare++;
+        let bare = 0,
+          cells = 0;
+        cellsOf(tile, (grid, cell) => {
+          cells++;
+          if (!grid[cell]) bare++;
+        });
+        const parents = over(tile);
+        const readyAt = (t: TileId) => ready(t, coarseToFine[(t.z - 6) / 2]!);
+        // No hole: a tile that is ready, or has one over it that is, is drawn whole.
+        if (ready(tile, level) || parents.some(readyAt)) expect(bare).toBe(0);
+        // A ready tile stays drawn while those over it can fill in for the others, each one
+        // level down, or when none of them can.
+        if (ready(tile, level) && (parents.every(readyAt) || !parents.some(readyAt)))
+          expect(drawnKeys.has(tileKey(tile))).toBe(true);
+        if (bare === cells) draws.bare++;
+        else if (!drawnKeys.has(tileKey(tile)) && !parents.some((t) => drawnKeys.has(tileKey(t))))
+          draws.below++;
+      }
+      const masked = new Set(tiles.flatMap((w) => (w.mask === undefined ? [] : tileKey(w.tile))));
+      for (const { tile, mask, level } of tiles) {
+        if (mask === undefined) {
+          if (!own(wanted).some((w) => tileKey(w.tile) === tileKey(tile))) draws.unmasked++;
+          continue;
+        }
+        draws.masked++;
+        if (over(tile).some((t) => masked.has(tileKey(t)))) draws.nested++;
+        // A mask leaves out some cells, not all, and each for something drawn there.
+        expect(level).not.toBe('L1');
+        expect(mask).toBeGreaterThan(0);
+        expect(mask).toBeLessThan(0xffff);
+        for (let bit = 0; bit < 16; bit++)
+          if ((mask >> bit) & 1)
+            expect(tiles.some((w) => inside(w.tile, childAt(tile, bit)))).toBe(true);
       }
       // Nothing is drawn that no wanted tile asks for.
       for (const { tile } of tiles)
