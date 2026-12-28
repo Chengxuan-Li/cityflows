@@ -527,7 +527,7 @@ describe('the trees of the near detail', () => {
     const { tiles } = open(new Compiler());
     await enter(tiles);
     const place = { x: 40, y: -25, scale: 1.004 };
-    const trees = [100, 500, 1300].flatMap((east) => stand(east, place));
+    const trees = [100, 500, treeBands.clump.from + 400].flatMap((east) => stand(east, place));
     sendPart('trees', planted(trees), 'tree', place);
     await frames(tiles, 4);
     const all = drawn(tiles, place);
@@ -542,7 +542,7 @@ describe('the trees of the near detail', () => {
     }
     const of = (step: string) => all.filter((one) => one.step === step);
     expect(of('model-crown')).toHaveLength(25);
-    expect(of('low-crown').filter(({ east }) => east < 900)).toHaveLength(25);
+    expect(of('low-crown').filter(({ east }) => east < treeBands.clump.from)).toHaveLength(25);
     expect(of('low-crown').length).toBeLessThan(25 + 5);
   });
 
@@ -558,13 +558,14 @@ describe('the trees of the near detail', () => {
   it('go by the camera, not by what it looks at', async () => {
     const { tiles } = open(new Compiler());
     tiles.enter(...FREIBURG);
-    tiles.see(seen(...FREIBURG, 0, 1800, 120));
+    const back = treeBands.clump.from + 400;
+    tiles.see(seen(...FREIBURG, 0, back, 120));
     await frames(tiles);
-    // 100 m from the camera, 1.7 km from its target.
-    sendPart('trees', planted(stand(-1700)), 'tree');
+    // 100 m from the camera, 2.1 km from its target.
+    sendPart('trees', planted(stand(100 - back)), 'tree');
     await frames(tiles, 4);
     expect(steps(tiles)).toEqual({ 'model-crown': 25 });
-    // And those at its target, 1.8 km off, as far.
+    // And those at its target as far.
     sendPart('trees', planted(stand(0)), 'tree');
     await frames(tiles, 4);
     expect(steps(tiles)['model-crown']).toBeUndefined();

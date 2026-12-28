@@ -36,11 +36,13 @@ const step = <Name extends string>(
 ): Step<Name> => ({ step: name, levels: { from, to }, ...(metres && { metres }) });
 
 /** The trees of the near detail by their distance from the camera (clumps.ts): a tile is 1.6 km wide in
- * Germany, so its far part is too far off for what its near part needs. */
+ * Germany, so its far part is too far off for what its near part needs. A clump is as wide as four or
+ * five crowns: from nearer than its band one sees that it is no tree. (At 1.8 km a crown is some 4
+ * pixels wide in a picture 900 high; at 900 m, where the band began before, 8.) */
 export const treeBands = {
   'model-crown': { from: 0, to: 300 },
-  'low-crown': { from: 300, to: 900 },
-  clump: { from: 900, to: Infinity },
+  'low-crown': { from: 300, to: 1800 },
+  clump: { from: 1800, to: Infinity },
 } satisfies Record<string, Band>;
 
 /** A tree or a clump stays what it is until the camera is this far past the edge of its band,

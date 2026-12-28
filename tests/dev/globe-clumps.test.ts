@@ -355,7 +355,9 @@ describe('clumps', () => {
   });
 
   it('are the same from wherever they are seen', () => {
-    const one = new Map(drawn(far(1000).group, 'clumps-').map((c) => [key(c), c]));
+    const one = new Map(
+      drawn(far(treeBands.clump.from + 100).group, 'clumps-').map((c) => [key(c), c]),
+    );
     const two = new Map(drawn(far(5000).group, 'clumps-').map((c) => [key(c), c]));
     expect(one.size).toBeGreaterThan(20);
     expect(one.size).toBeLessThan(two.size);
@@ -536,7 +538,7 @@ describe('the lattice', () => {
 describe('packing', () => {
   it('takes the stand-ins as they are, in no new shader', () => {
     const group = vegetation(wood(-300, -300, 600));
-    const target = eyeAt({ x: 1200, y: 0 });
+    const target = eyeAt({ x: treeBands.clump.from + 500, y: 0 });
     const packed = (root: Object3D) => {
       const packer = new Packer();
       packer.add('trees', root, undefined, 'tree');
@@ -553,7 +555,7 @@ describe('packing', () => {
   it('comes to the same after the trees were packed and unpacked', () => {
     // So the main thread can do it too, from the trees as the worker sent them.
     const trees = wood(-300, -300, 600);
-    const target = eyeAt({ x: 1200, y: 0 });
+    const target = eyeAt({ x: treeBands.clump.from + 500, y: 0 });
     const packer = new Packer();
     packer.add('trees', vegetation(trees), undefined, 'tree');
     const there = unpack(packer.done().layer).layers.get('trees')!;
