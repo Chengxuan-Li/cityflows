@@ -1,0 +1,624 @@
+// Prototype (not for main): what a coarse tile (zoom 12, 10, 8 or 6) is made of, as pure functions
+// of the decoded facts. No DOM, no network: job-coarse.ts loads, calls these and paints.
+//
+// After Frankfurt's coarse levels (src/tiled/coarse.ts, coarse-build.ts and coarse-ground.ts on
+// a2-round2): the 64 by 64 cells, the picture's pixel as the level's error, the rule that keeps a
+// box, the smallest box round an outline and the roads by class. Frankfurt reads its own baked
+// tiles; this reads Overture's.
+import { Color } from 'three';
+import { mapPalettes } from '../../src/render/style';
+import { buildingPieces, tagTopM } from '../../src/render3d/roofs';
+import type { ContextAreaFeature } from '../../src/schema/city';
+import { GROUND_CELLS, groundMesh, type HeightAt } from './ground';
+import type { Packed } from './job-build';
+import { stepsAt } from './levels';
+import {
+  WORLD,
+  bboxOf,
+  type Props,
+  type RawFeature,
+  type TileFrame,
+  type TileId,
+  type Unit,
+} from './overture';
+import type { Level } from './select';
+
+export type CoarseLevel = Extract<Level, 'L2' | 'L3' | 'L4' | 'L5'>;
+
+/** Pixels of the ground picture along a tile's side. */
+export const PICTURE_PX = 256;
+
+const spanOf = (tile: TileId) => WORLD / 2 ** tile.z;
+/** Units to a pixel of a tile's picture. */
+export const pixelU = (tile: TileId) => spanOf(tile) / PICTURE_PX;
+/** A tile's error in metres: a pixel of its picture. */
+export const coarseErrorM = (frame: TileFrame) => frame.sideM / PICTURE_PX;
+
+export type BaseLayer = 'land_cover' | 'land' | 'land_use' | 'water';
+
+interface CoarseSpec {
+  /** The base theme's layers that are decoded. */
+  base: readonly BaseLayer[];
+  /** Whether the buildings theme has a tile at the level's zoom. */
+  footprints: boolean;
+  /** The classes of road drawn. */
+  roads: readonly string[];
+  /** Where the roads are read. Below zoom 13 most of Overture's segments carry no class, but the
+   * zoom at which each class appears is fixed (motorway 4, trunk 5, primary 7, rail 8, secondary 9,
+   * tertiary 11) and a segment keeps its number at every zoom. So the coarsest of these zooms that
+   * holds a segment says what it is, or the least it can be. The lines are drawn from the last,
+   * which holds nothing below the level's classes; its lattice is finer than the picture's pixel. */
+  thinning: readonly { zoom: number; kind: string }[];
+}
+
+export const coarseLevels: Record<CoarseLevel, CoarseSpec> = {
+  L2: {
+    base: ['land_cover', 'land', 'land_use', 'water'],
+    footprints: true,
+    roads: ['motorway', 'trunk', 'primary', 'secondary'],
+    thinning: [
+      { zoom: 7, kind: 'primary' },
+      { zoom: 8, kind: 'rail' },
+      { zoom: 10, kind: 'secondary' },
+    ],
+  },
+  L3: {
+    base: ['land_cover', 'land', 'land_use', 'water'],
+    footprints: true,
+    roads: ['motorway', 'trunk', 'primary'],
+    thinning: [{ zoom: 7, kind: 'primary' }],
+  },
+  // At zooms 8 and 6 next to no land or land use polygon says what it is.
+  L4: {
+    base: ['land_cover', 'water'],
+    footprints: false,
+    roads: ['motorway', 'trunk'],
+    thinning: [{ zoom: 6, kind: 'trunk' }],
+  },
+  L5: {
+    base: ['land_cover', 'water'],
+    footprints: false,
+    roads: ['motorway', 'trunk'],
+    thinning: [{ zoom: 6, kind: 'trunk' }],
+  },
+};
+
+// --- Decoding -------------------------------------------------------------------------------
+
+/** What is read of a vector tile's layer (`VectorTileLayer`). */
+export interface LayerLike {
+  length: number;
+  extent: number;
+  feature(i: number): {
+    id?: number;
+    type: number;
+    properties: Props;
+    bbox(): number[];
+    loadGeometry(): { x: number; y: number }[][];
+  };
+}
+
+const linesOf = (layer: LayerLike, id: TileId, feature: ReturnType<LayerLike['feature']>) => {
+  const span = spanOf(id),
+    k = span / layer.extent,
+    x0 = id.x * span,
+    y0 = id.y * span;
+  return feature
+    .loadGeometry()
+    .map((line) => line.map((p): Unit => [Math.round(x0 + p.x * k), Math.round(y0 + p.y * k)]));
+};
+
+/** A layer's features that a level wants, in units. One smaller than `minU` both ways is skipped
+ * before its outline is read. */
+export function decodeCoarse(
+  layer: LayerLike,
+  id: TileId,
+  wants: (type: number, props: Props) => boolean,
+  minU: number,
+) {
+  const least = (minU * layer.extent) / spanOf(id);
+  const features: RawFeature[] = [];
+  let skipped = 0;
+  for (let i = 0; i < layer.length; i++) {
+    const feature = layer.feature(i);
+    const [minX, minY, maxX, maxY] = feature.bbox() as [number, number, number, number];
+    if (Math.max(maxX - minX, maxY - minY) < least || !wants(feature.type, feature.properties)) {
+      skipped++;
+      continue;
+    }
+    features.push({
+      id: String(feature.properties.id ?? feature.id ?? i),
+      type: feature.type,
+      props: feature.properties,
+      geometry: linesOf(layer, id, feature),
+      crosses: false,
+    });
+  }
+  return { features, skipped };
+}
+
+/** A road or rail segment of a coarse tile. */
+export interface Segment {
+  /** Its number in the vector tile, the same at every zoom. */
+  key: number;
+  /** What it is, where the tile says. */
+  subtype?: string;
+  cls?: string;
+  lines: Unit[][];
+}
+
+/** A tile's segments, the shortest too: nine in ten of a motorway's segments are below a pixel at
+ * zoom 6, and it would be dashes without them. */
+export function decodeSegments(layer: LayerLike, id: TileId): Segment[] {
+  const segments: Segment[] = [];
+  for (let i = 0; i < layer.length; i++) {
+    const feature = layer.feature(i);
+    if (feature.type !== 2) continue;
+    const { subtype, class: cls } = feature.properties;
+    segments.push({
+      key: feature.id ?? -1 - i,
+      ...(typeof subtype === 'string' && { subtype }),
+      ...(typeof cls === 'string' && { cls }),
+      lines: linesOf(layer, id, feature),
+    });
+  }
+  return segments;
+}
+
+/** The numbers of a tile's segments alone. */
+export function segmentKeys(layer: LayerLike) {
+  const keys = new Set<number>();
+  for (let i = 0; i < layer.length; i++) {
+    const { id } = layer.feature(i);
+    if (id !== undefined) keys.add(id);
+  }
+  return keys;
+}
+
+const notDrawn = new Set(['subway', 'tram', 'monorail', 'funicular']);
+
+/** The road and rail lines of a level that reach a tile, one feature a class. `seen` has the
+ * numbers of the segments in the tiles of `thinning`, all but the last, which is `segments`. */
+export function linesFor(
+  level: CoarseLevel,
+  tile: TileId,
+  segments: readonly Segment[],
+  seen: readonly ReadonlySet<number>[],
+): RawFeature[] {
+  const { roads, thinning } = coarseLevels[level];
+  const kindOf = ({ key, subtype, cls }: Segment) => {
+    if (subtype === 'rail') return notDrawn.has(cls ?? '') ? undefined : 'rail';
+    if (subtype !== undefined && subtype !== 'road') return undefined;
+    if (cls !== undefined) return cls;
+    const first = seen.findIndex((keys) => keys.has(key));
+    return thinning[first < 0 ? thinning.length - 1 : first]!.kind;
+  };
+  const kinds = [...(stepsAt('rail', level).includes('line') ? ['rail'] : []), ...roads];
+  const span = spanOf(tile),
+    margin = pixelU(tile),
+    x0 = tile.x * span - margin,
+    y0 = tile.y * span - margin,
+    x1 = x0 + span + 2 * margin,
+    y1 = y0 + span + 2 * margin;
+  const byKind = new Map(kinds.map((kind) => [kind, [] as Unit[][]]));
+  for (const segment of segments) {
+    const lines = byKind.get(kindOf(segment) ?? '');
+    if (!lines) continue;
+    const box = bboxOf(segment.lines);
+    if (box.maxX < x0 || box.minX > x1 || box.maxY < y0 || box.minY > y1) continue;
+    lines.push(...segment.lines);
+  }
+  return kinds.flatMap((kind) => {
+    const geometry = byKind.get(kind)!;
+    if (!geometry.length) return [];
+    const props: Props =
+      kind === 'rail' ? { subtype: 'rail', class: 'unknown' } : { subtype: 'road', class: kind };
+    return [{ id: kind, type: 2, props, geometry, crosses: false }];
+  });
+}
+
+/** The water with the sea's outlines as lines too. The sea comes cut into squares, and the land
+ * would show through where two of them meet inside a pixel. */
+export function closeSea(water: readonly RawFeature[]): RawFeature[] {
+  const outlines = water
+    .filter((feature) => feature.type === 3 && feature.props.subtype === 'ocean')
+    .flatMap((feature) => feature.geometry);
+  if (!outlines.length) return [...water];
+  const line = {
+    id: 'sea',
+    type: 2,
+    props: { class: 'ocean' },
+    geometry: outlines,
+    crosses: false,
+  };
+  return [...water, line];
+}
+
+// --- The built-up tint ----------------------------------------------------------------------
+
+/** Points a pixel's side is sampled at. */
+const SUB = 4;
+/** How much of the roofs' colour urban land cover takes where no footprint is known. Overture
+ * leaves out the small buildings of a coarse tile first, then all of them. */
+const URBAN_SHARE = 0.4;
+
+/** Marks the sample points inside a polygon (even-odd), row by row. */
+function fill(
+  points: Uint8Array,
+  side: number,
+  rings: Unit[][],
+  x0: number,
+  y0: number,
+  k: number,
+) {
+  const rows = new Map<number, number[]>();
+  for (const ring of rings)
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const ax = (ring[j]![0] - x0) * k,
+        ay = (ring[j]![1] - y0) * k,
+        bx = (ring[i]![0] - x0) * k,
+        by = (ring[i]![1] - y0) * k;
+      if (ay === by) continue;
+      const first = Math.max(0, Math.ceil(Math.min(ay, by) - 0.5)),
+        end = Math.min(side, Math.ceil(Math.max(ay, by) - 0.5));
+      for (let row = first; row < end; row++) {
+        const x = ax + ((row + 0.5 - ay) / (by - ay)) * (bx - ax);
+        const crossings = rows.get(row);
+        if (crossings) crossings.push(x);
+        else rows.set(row, [x]);
+      }
+    }
+  for (const [row, crossings] of rows) {
+    crossings.sort((a, b) => a - b);
+    for (let i = 0; i + 1 < crossings.length; i += 2) {
+      const from = Math.max(0, Math.ceil(crossings[i]! - 0.5)),
+        to = Math.min(side, Math.ceil(crossings[i + 1]! - 0.5));
+      if (to > from) points.fill(1, row * side + from, row * side + to);
+    }
+  }
+}
+
+/** How built up each pixel of a tile's picture is, 0 to 255: the share its footprints cover, and
+ * over urban land cover `URBAN_SHARE` at least. */
+export function builtUp(
+  tile: TileId,
+  footprints: readonly RawFeature[],
+  urban: readonly RawFeature[],
+): Uint8Array {
+  const span = spanOf(tile),
+    side = PICTURE_PX * SUB;
+  const shareOf = (features: readonly RawFeature[]) => {
+    const points = new Uint8Array(side * side);
+    for (const feature of features)
+      if (feature.type === 3)
+        fill(points, side, feature.geometry, tile.x * span, tile.y * span, side / span);
+    const share = new Uint8Array(PICTURE_PX * PICTURE_PX);
+    for (let r = 0; r < PICTURE_PX; r++)
+      for (let c = 0; c < PICTURE_PX; c++) {
+        let count = 0;
+        for (let sr = 0; sr < SUB; sr++)
+          for (let sc = 0; sc < SUB; sc++) count += points[(r * SUB + sr) * side + c * SUB + sc]!;
+        share[r * PICTURE_PX + c] = Math.round((255 * count) / (SUB * SUB));
+      }
+    return share;
+  };
+  const built = shareOf(footprints),
+    town = shareOf(urban);
+  for (let i = 0; i < built.length; i++)
+    built[i] = Math.max(built[i]!, Math.round(town[i]! * URBAN_SHARE));
+  return built;
+}
+
+const roofs = mapPalettes.light.buildings.flatRoof;
+
+/** Takes a picture (RGBA) to the roofs' colour by the share that is built up. */
+export function tintPicture(pixels: Uint8ClampedArray, built: Uint8Array) {
+  const roof = [(roofs >> 16) & 255, (roofs >> 8) & 255, roofs & 255];
+  for (let i = 0; i < built.length; i++) {
+    const share = built[i]! / 255;
+    if (!share) continue;
+    for (let ch = 0; ch < 3; ch++)
+      pixels[i * 4 + ch] = pixels[i * 4 + ch]! * (1 - share) + roof[ch]! * share;
+  }
+}
+
+// --- Heights and the ground mesh ------------------------------------------------------------
+
+/** Pixels of a height tile's side. */
+export const RASTER = 512;
+
+/** The zoom of the height tiles a coarse tile reads: a pixel to a cell of its ground. */
+export const rasterZoomOf = (tile: TileId) => tile.z - Math.log2(RASTER / GROUND_CELLS);
+
+/** The value at a unit between the centres of the four pixels round it. */
+export function betweenPixels(
+  pixel: (px: number, py: number) => number,
+  pixelUnits: number,
+  ux: number,
+  uy: number,
+) {
+  const gx = ux / pixelUnits - 0.5,
+    gy = uy / pixelUnits - 0.5;
+  const ix = Math.floor(gx),
+    iy = Math.floor(gy),
+    fx = gx - ix,
+    fy = gy - iy;
+  return (
+    (pixel(ix, iy) * (1 - fx) + pixel(ix + 1, iy) * fx) * (1 - fy) +
+    (pixel(ix, iy + 1) * (1 - fx) + pixel(ix + 1, iy + 1) * fx) * fy
+  );
+}
+
+/** The height tiles that a coarse tile's corners and the row of corners round it read. */
+export function rastersFor(tile: TileId): { x: number; y: number }[] {
+  const across = 2 ** rasterZoomOf(tile);
+  const range = (n: number) => {
+    const first = Math.floor((n * GROUND_CELLS - 2) / RASTER),
+      last = Math.floor(((n + 1) * GROUND_CELLS + 1) / RASTER);
+    return first === last ? [first] : [first, last];
+  };
+  const found = new Map<string, { x: number; y: number }>();
+  for (const row of range(tile.y))
+    for (const column of range(tile.x)) {
+      const x = (column + across) % across,
+        y = Math.max(0, Math.min(across - 1, row));
+      found.set(`${x}/${y}`, { x, y });
+    }
+  return [...found.values()];
+}
+
+/** Heights from the tiles of one zoom, by `x/y`; 0 where there is none (the sea). It goes round
+ * the world, and keeps to it at the poles. */
+export function heightField(
+  z: number,
+  rasters: ReadonlyMap<string, Float32Array | null>,
+): HeightAt {
+  const total = RASTER * 2 ** z;
+  const pixel = (px: number, py: number) => {
+    const x = ((px % total) + total) % total,
+      y = Math.max(0, Math.min(total - 1, py));
+    const raster = rasters.get(`${Math.floor(x / RASTER)}/${Math.floor(y / RASTER)}`);
+    return raster ? raster[(y % RASTER) * RASTER + (x % RASTER)]! : 0;
+  };
+  return (ux, uy) => betweenPixels(pixel, WORLD / total, ux, uy);
+}
+
+/** Corners along a side of a tile's heights: the mesh's, and one more each way for its normals. */
+const SIDE = GROUND_CELLS + 3;
+
+/** The heights of a tile's corners and the row round them. A corner is a point of the integer
+ * lattice, the same number in every tile that has it, so its height is too. */
+export function coarseHeights(tile: TileId, heightAt: HeightAt): Float32Array {
+  const cellU = spanOf(tile) / GROUND_CELLS;
+  const first = { x: tile.x * GROUND_CELLS - 1, y: tile.y * GROUND_CELLS - 1 };
+  const heights = new Float32Array(SIDE * SIDE);
+  for (let r = 0; r < SIDE; r++)
+    for (let c = 0; c < SIDE; c++)
+      heights[r * SIDE + c] = heightAt((first.x + c) * cellU, (first.y + r) * cellU);
+  return heights;
+}
+
+/** The least a skirt goes below its edge, metres. */
+const SKIRT_M = 40;
+
+/** The ground mesh of a tile (ground.ts), with its skirts let down to one line below the lowest
+ * corner of their edge: a neighbour of another level reads other heights, and anything it can be
+ * lower by is within the edge's own range and the level's error. */
+export function coarseGround(frame: TileFrame, heights: Float32Array) {
+  const cellM = frame.sideM / GROUND_CELLS,
+    half = frame.sideM / 2;
+  const at = (metres: number) => Math.round((metres + half) / cellM) + 1;
+  const mesh = groundMesh(frame, (x, y) => heights[at(y) * SIDE + at(x)]!);
+  const n = GROUND_CELLS + 1,
+    depth = Math.max(SKIRT_M, coarseErrorM(frame));
+  // The mesh's order: its corners, then the skirts of the north, south, west and east edges.
+  const edges = [
+    [0, 1],
+    [(n - 1) * n, 1],
+    [0, n],
+    [n - 1, n],
+  ] as const;
+  edges.forEach(([from, step], side) => {
+    let low = Infinity;
+    for (let k = 0; k < n; k++) low = Math.min(low, mesh.positions[(from + k * step) * 3 + 1]!);
+    for (let k = 0; k < n; k++) mesh.positions[(n * n + side * n + k) * 3 + 1] = low - depth;
+  });
+  return mesh;
+}
+
+/** The height of the ground as the mesh draws it, at a point of the tile's frame. */
+export function surfaceOf(frame: TileFrame, heights: Float32Array) {
+  const cellM = frame.sideM / GROUND_CELLS,
+    half = frame.sideM / 2;
+  return (x: number, y: number) => {
+    const u = (x + half) / cellM + 1,
+      v = (y + half) / cellM + 1;
+    const c = Math.max(0, Math.min(SIDE - 2, Math.floor(u))),
+      r = Math.max(0, Math.min(SIDE - 2, Math.floor(v)));
+    const fx = u - c,
+      fy = v - r,
+      i = r * SIDE + c;
+    const nw = heights[i]!,
+      ne = heights[i + 1]!,
+      sw = heights[i + SIDE]!,
+      se = heights[i + SIDE + 1]!;
+    return fx + fy <= 1
+      ? nw + (ne - nw) * fx + (sw - nw) * fy
+      : se + (sw - se) * (1 - fx) + (ne - se) * (1 - fy);
+  };
+}
+
+// --- Building boxes -------------------------------------------------------------------------
+
+/** A building, or a part of one, as a box in the tile's frame, metres. */
+export interface Box {
+  x: number;
+  y: number;
+  /** The direction of its long side. */
+  ux: number;
+  uy: number;
+  long: number;
+  short: number;
+  /** Over the ground. */
+  bottomM: number;
+  topM: number;
+}
+
+/** Whether a level of error `errorM` keeps a box. */
+export const keepsBox = (longM: number, heightM: number, errorM: number) =>
+  Math.max(longM, heightM) >= errorM;
+
+/** The smallest box round an outline with a side along one of the outline's. */
+function boxRound(ring: readonly { x: number; y: number }[]) {
+  let best: (Pick<Box, 'x' | 'y' | 'ux' | 'uy' | 'long' | 'short'> & { area: number }) | undefined;
+  for (let i = 1; i < ring.length; i++) {
+    const dx = ring[i]!.x - ring[i - 1]!.x,
+      dy = ring[i]!.y - ring[i - 1]!.y,
+      length = Math.hypot(dx, dy);
+    if (length < 0.01) continue;
+    const ux = dx / length,
+      uy = dy / length;
+    let minU = Infinity,
+      maxU = -Infinity,
+      minV = Infinity,
+      maxV = -Infinity;
+    for (const p of ring) {
+      const u = p.x * ux + p.y * uy,
+        v = p.y * ux - p.x * uy;
+      minU = Math.min(minU, u);
+      maxU = Math.max(maxU, u);
+      minV = Math.min(minV, v);
+      maxV = Math.max(maxV, v);
+    }
+    const along = maxU - minU,
+      across = maxV - minV,
+      area = along * across;
+    if (best && area >= best.area - 1e-6) continue;
+    const u = (minU + maxU) / 2,
+      v = (minV + maxV) / 2;
+    best = {
+      x: u * ux - v * uy,
+      y: u * uy + v * ux,
+      ...(along >= across ? { ux, uy } : { ux: -uy, uy: ux }),
+      long: Math.max(along, across),
+      short: Math.min(along, across),
+      area,
+    };
+  }
+  return best;
+}
+
+/** The boxes of buildings that a level of error `errorM` keeps; a building mapped in parts gives
+ * a box a part. */
+export function boxesOf(features: readonly ContextAreaFeature[], errorM: number): Box[] {
+  const boxes: Box[] = [];
+  for (const feature of features)
+    for (const piece of buildingPieces(feature)) {
+      const topM = tagTopM(piece);
+      // As the app builds it: an outline stands on the ground, a part on its own minimum height.
+      const bottomM = piece === feature ? 0 : Math.min(piece.minHeightM ?? 0, topM);
+      const round = boxRound(piece.rings[0]!);
+      if (!round || !keepsBox(round.long, topM - bottomM, errorM)) continue;
+      const { x, y, ux, uy, long, short } = round;
+      boxes.push({ x, y, ux, uy, long, short, bottomM, topM });
+    }
+  return boxes;
+}
+
+/** Corners of a box as drawn: four walls and a roof. */
+const BOX_VERTICES = 20;
+
+/** Boxes as one mesh, with the attributes of L1's plain buildings (buildContext's `buildings` and
+ * `smoothFacadeNormals`), so that the same material draws them. */
+export function boxMesh(
+  boxes: readonly Box[],
+  surfaceAt: (x: number, y: number) => number,
+): Packed {
+  const count = boxes.length * BOX_VERTICES;
+  const positions = new Float32Array(count * 3),
+    normals = new Int8Array(count * 3),
+    colours = new Uint8Array(count * 3);
+  const index =
+    count > 65535 ? new Uint32Array(boxes.length * 30) : new Uint16Array(boxes.length * 30);
+  const bytes = (hex: number) => new Color(hex).toArray().map((v) => Math.round(v * 255));
+  const { building, buildingEdge } = mapPalettes.light.context;
+  const roof = bytes(building),
+    wall = bytes(buildingEdge);
+  let vertex = 0,
+    at = 0;
+  const quad = (points: number[][], normal: number[], colour: number[]) => {
+    for (const p of points) {
+      positions.set(p, vertex * 3);
+      normals.set(
+        normal.map((v) => Math.round(v * 127)),
+        vertex * 3,
+      );
+      colours.set(colour, vertex * 3);
+      vertex++;
+    }
+    const a = vertex - 4;
+    index.set([a, a + 1, a + 2, a, a + 2, a + 3], at);
+    at += 6;
+  };
+  for (const box of boxes) {
+    const { x, y, ux, uy } = box,
+      lx = (ux * box.long) / 2,
+      ly = (uy * box.long) / 2,
+      sx = (-uy * box.short) / 2,
+      sy = (ux * box.short) / 2;
+    const corners = [
+      [x - lx - sx, y - ly - sy],
+      [x + lx - sx, y + ly - sy],
+      [x + lx + sx, y + ly + sy],
+      [x - lx + sx, y - ly + sy],
+    ] as const;
+    const base = surfaceAt(x, y);
+    // On the ground, its walls go down into it at the lowest corner.
+    const foot = box.bottomM
+      ? base + box.bottomM
+      : Math.min(base, ...corners.map(([cx, cy]) => surfaceAt(cx, cy))) - 0.5;
+    const top = base + box.topM;
+    const outward = [
+      [uy, 0, -ux],
+      [ux, 0, uy],
+      [-uy, 0, ux],
+      [-ux, 0, -uy],
+    ];
+    corners.forEach(([ax, ay], i) => {
+      const [bx, by] = corners[(i + 1) % 4]!;
+      quad(
+        [
+          [ax, foot, ay],
+          [ax, top, ay],
+          [bx, top, by],
+          [bx, foot, by],
+        ],
+        outward[i]!,
+        wall,
+      );
+    });
+    quad(
+      [0, 3, 2, 1].map((i) => [corners[i]![0], top, corners[i]![1]]),
+      [0, 1, 0],
+      roof,
+    );
+  }
+  const zeros = (itemSize: number) => ({
+    array: new Uint8Array(count * itemSize),
+    itemSize,
+    normalized: false,
+  });
+  return {
+    attributes: {
+      position: { array: positions, itemSize: 3, normalized: false },
+      normal: { array: normals, itemSize: 3, normalized: true },
+      color: { array: colours, itemSize: 3, normalized: true },
+      uv: zeros(2),
+      windowInfo: zeros(3),
+      windowSeed: zeros(1),
+      facade: zeros(4),
+      smoothNormal: { array: normals.slice(), itemSize: 3, normalized: true },
+    },
+    index,
+  };
+}

@@ -115,7 +115,7 @@ export function groundMesh(frame: TileFrame, groundAt: (x: number, y: number) =>
 }
 
 // The ground's colours: muted, in the manner of the app's light map palette.
-const land = '#e7e3d8';
+export const land = '#e7e3d8';
 const cover: Record<string, string> = {
   forest: '#a3bd90',
   mangrove: '#93b79b',
