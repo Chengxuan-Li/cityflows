@@ -45,7 +45,9 @@ const settings = {
   near: number('near', 1),
   far: number('far', 2),
   useCache: params.get('cache') !== '0',
-  workers: number('workers', Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 2))),
+  // Three at most: with four, a camera that moves over Shinjuku while tiles load brought the page and its
+  // workers to 2.7 GB of the 4 GB of JavaScript heap they share, where a near detail needs room.
+  workers: number('workers', Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 4) - 2))),
   // The near detail: on how many tiles, which layers, how fine a terrain grid.
   detail: number('detail', 1),
   layers: (params.get('layers')?.split(',') ?? [...detailLayers]).filter((name) =>
