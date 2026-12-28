@@ -376,7 +376,11 @@ export const joinLand = (tiles: readonly { tile: TileId; list: readonly RawFeatu
 
 // --- What a unit imports --------------------------------------------------------------------------
 
-/** A unit is imported with the facts to this far past its edge, metres. */
+/** A unit is imported with the facts to this far past its edge, metres. Chosen by building tiles side by
+ * side at 60, 120 and 200 m and comparing the streets near the line. In Freiburg, Burkheim and Cusco
+ * those that cross it agree at 60 already; within 60 m of it Cusco lacks two of them at 60, none at
+ * 120, and 200 brings little more. In Shinjuku 4 of 100 that cross still differ at 120: none with 200
+ * here and 100 below. */
 export const MARGIN_M = 120;
 /** And to this far round every street that crosses its edge, for the junctions the street ends at. */
 export const JUNCTION_M = 40;
