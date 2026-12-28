@@ -97,12 +97,12 @@ export function decodeOpenBundle(bytes: Uint8Array) {
      * archive's size, as a host answers a range past its end), else from `fallback`. */
     reader(name: string, fallback: RangeReader): RangeReader {
       const entry = archives.get(name)!;
-      return (offset, length) => {
+      return (offset, length, signal) => {
         const end = Math.min(offset + length, entry.size);
         for (const [o, l, at] of entry.parts)
           if (offset >= o && end <= o + l)
             return Promise.resolve(data.subarray(at + offset - o, at + end - o));
-        return fallback(offset, length);
+        return fallback(offset, length, signal);
       };
     },
   };

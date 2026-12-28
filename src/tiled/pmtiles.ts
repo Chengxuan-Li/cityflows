@@ -345,14 +345,20 @@ function concat(parts: readonly Uint8Array[]) {
 }
 
 /** Reads `length` bytes from `offset` of the archive (a byte range). */
-export type RangeReader = (offset: number, length: number) => Promise<Uint8Array>;
+/** Reads `length` bytes from `offset`; `signal` cancels a read no longer wanted. */
+export type RangeReader = (
+  offset: number,
+  length: number,
+  signal?: AbortSignal,
+) => Promise<Uint8Array>;
 
 export interface Archive {
   header: Header;
   /** The archive's JSON metadata. */
   metadata: unknown;
-  /** A tile's bytes as stored, or null when the archive has none. */
-  tile(z: number, x: number, y: number): Promise<Uint8Array | null>;
+  /** A tile's bytes as stored, or null when the archive has none; `signal` cancels the tile's
+   * read (not a leaf directory's, which is kept for the others). */
+  tile(z: number, x: number, y: number, signal?: AbortSignal): Promise<Uint8Array | null>;
 }
 
 /**
@@ -388,13 +394,13 @@ export async function openArchive(
   return {
     header,
     metadata,
-    async tile(z, x, y) {
+    async tile(z, x, y, signal) {
       const id = zxyToTileId(z, x, y);
       let entries = root;
       for (let depth = 0; depth < 4; depth++) {
         const e = findEntry(entries, id);
         if (!e) return null;
-        if (e.runLength > 0) return read(header.dataOffset + e.offset, e.length);
+        if (e.runLength > 0) return read(header.dataOffset + e.offset, e.length, signal);
         const at = header.leafOffset + e.offset;
         let leaf = leaves.get(at);
         if (!leaf) {
