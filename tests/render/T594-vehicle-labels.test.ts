@@ -7,7 +7,15 @@ import {
   type PlacedVehicleLabel,
   type VehicleAnchor,
 } from '../../src/render/vehicle-labels';
-import { describedText, describeAircraft, describeTrain } from '../../src/render/vehicle-describe';
+import {
+  aircraftStatus,
+  describeAircraft,
+  describedTrain,
+  describeTrain,
+  plainLabel,
+} from '../../src/render/vehicle-describe';
+import { badgeText, contrast, lineBadge } from '../../src/render/line-badges';
+import { bareRegistration, flightIdentity } from '../../src/demand/flight-identity';
 import { buildCity } from '../../src/fixtures/build-city';
 import { compileRail } from '../../src/network/rail';
 import { railTimetable } from '../../src/network/trams';
@@ -23,7 +31,8 @@ const frameMs = 1000 / 60;
 const train = (key: string, x: number, y: number, mpp = 1): VehicleAnchor => ({
   key,
   kind: 'sbahn',
-  text: `Train ${key} → Hauptbahnhof`,
+  badge: lineBadge('sbahn', `S${key.length}`),
+  text: 'Hauptbahnhof',
   x,
   y,
   mpp,
@@ -189,11 +198,151 @@ describe('T594 vehicle label layout', () => {
   });
 });
 
-test('T594 vehicle words', () => {
-  expect(describedText('sbahn', 'S8', 'Wiesbaden Hbf')).toBe('S8 → Wiesbaden Hbf');
-  expect(describedText('tram', null, 'Bertoldsbrunnen')).toBe('Tram → Bertoldsbrunnen');
-  expect(describedText('metro', 'U4', null)).toBe('U4');
-  expect(describeAircraft({ registration: 'D-AIBA', state: 'taxi' }).text).toBe('D-AIBA · Taxiing');
+test('T594 a train is its line badge and destination, with no arrow', () => {
+  const s8 = describedTrain('sbahn', 'S8', 'Wiesbaden Hbf', { region: 'rhein-main' });
+  expect(plainLabel(s8)).toBe('[S8] Wiesbaden Hbf');
+  expect(s8.badge).toMatchObject({ text: 'S8', background: '#7fc31c' });
+  expect(plainLabel(describedTrain('tram', '17', 'Rebstockbad', { region: 'rhein-main' }))).toBe(
+    '[T17] Rebstockbad',
+  );
+  expect(plainLabel(describedTrain('tram', null, 'Bertoldsbrunnen'))).toBe(
+    '[Tram] Bertoldsbrunnen',
+  );
+  expect(plainLabel(describedTrain('metro', 'U4', null))).toBe('[U4] Metro');
+  for (const words of [s8, describedTrain('train', 'RB61', 'Frankfurt (Main) Hbf')])
+    expect(plainLabel(words)).not.toContain('→');
+});
+
+test('T594 line badges: the names, published colours, and readable text', () => {
+  // The plan's generated names, a feed's tram number, and the operators' own names.
+  expect(badgeText('tram', 'Tram 7')).toBe('T7');
+  expect(badgeText('sbahn', 'Train 2')).toBe('S2');
+  expect(badgeText('metro', 'Train 1')).toBe('M1');
+  expect(badgeText('train', 'Train 12')).toBe('R12');
+  expect(badgeText('tram', '12')).toBe('T12');
+  expect(badgeText('train', 'RB18')).toBe('RB18');
+  expect(badgeText('train', 'ICE  42')).toBe('ICE 42');
+  const rm = { region: 'rhein-main' as const };
+  expect(lineBadge('sbahn', 'S1', rm).background).toBe('#0480b7');
+  expect(lineBadge('metro', 'U4', rm).background).toBe('#d669a5');
+  expect(lineBadge('tram', '12', rm).background).toBe('#c73a17');
+  expect(lineBadge('train', 'RB61', rm).background).toBe('#007dc5');
+  expect(lineBadge('train', 'RE70', rm).background).toBe('#ec1d24');
+  // Frankfurt's 19 is white, with its number and outline in red.
+  expect(lineBadge('tram', '19', rm)).toMatchObject({
+    background: '#ffffff',
+    color: '#f1471d',
+    border: '#f1471d',
+  });
+  // No published colour: DB red for long distance, grey for regional, the products' colours.
+  expect(lineBadge('train', 'ICE 42', rm).background).toBe('#ec0016');
+  expect(lineBadge('train', 'RE15A', rm).background).toBe('#646973');
+  expect(lineBadge('sbahn', 'S10', rm).background).toBe('#358f3e');
+  expect(lineBadge('tram', 'Tram 3').background).toBe('#c73a17');
+  // A line's own colour wins; the plan's defaults for a mode are not a line's own.
+  expect(lineBadge('tram', 'Tram 3', { colour: '#00ff00' }).background).toBe('#00ff00');
+  expect(lineBadge('sbahn', 'Train 1', { colour: '#bc4647' }).background).toBe('#358f3e');
+  // Text reads on every badge: S4's and U9's yellow takes dark text.
+  expect(lineBadge('sbahn', 'S4', rm).color).toBe('#111111');
+  expect(lineBadge('metro', 'U9', rm).color).toBe('#111111');
+  for (const name of [
+    'S1',
+    'S2',
+    'S3',
+    'S4',
+    'S5',
+    'S6',
+    'S7',
+    'S8',
+    'S9',
+    'U1',
+    'U5',
+    '11',
+    '15',
+    '19',
+    'RB22',
+    'ICE 1',
+  ]) {
+    const badge = lineBadge(
+      name.startsWith('S')
+        ? 'sbahn'
+        : name.startsWith('U')
+          ? 'metro'
+          : /^\d/.test(name)
+            ? 'tram'
+            : 'train',
+      name,
+      rm,
+    );
+    expect(contrast(badge.color, badge.background)).toBeGreaterThanOrEqual(3);
+  }
+});
+
+test('T594 aircraft: a callsign, a registration of its airline, what it does, from or to where', () => {
+  // Frankfurt: mostly Lufthansa, whose registrations are German; the same on every call.
+  const fra = Array.from({ length: 400 }, (_, i) =>
+    flightIdentity({ icao: 'EDDF', id: i + 1, typeId: i % 3 ? 'A20N' : 'A359', letters: 'ZZKT' }),
+  );
+  expect(fra[7]).toEqual(flightIdentity({ icao: 'EDDF', id: 8, typeId: 'A20N', letters: 'ZZKT' }));
+  const dlh = fra.filter((f) => f.airline === 'DLH');
+  expect(dlh.length / fra.length).toBeGreaterThan(0.45);
+  for (const f of dlh) expect(f.registration).toMatch(/^D-A[A-Z]{3}$/);
+  for (const f of fra.filter((f) => f.airline === 'BAW'))
+    expect(f.registration).toMatch(/^G-[A-Z]{4}$/);
+  for (const f of fra.filter((f) => f.airline === 'UAL'))
+    expect(f.registration).toMatch(/^N[1-9]\d\dUA$/);
+  for (const f of fra) {
+    expect(f.arrival.callsign).toMatch(/^[A-Z]{3}\d{1,4}[A-Z]{0,2}$/);
+    expect(f.departure.callsign).not.toBe(f.arrival.callsign);
+    expect(f.arrival.airport).toMatch(/^[A-Z]{3}$/);
+  }
+  // A based airline departs on even numbers and arrives on odd ones; a long-haul one flies back.
+  const long = dlh.find((f) => f.registration.startsWith('D-AIX'))!;
+  expect(Number(long.departure.callsign!.slice(3)) % 2).toBe(0);
+  expect(Number(long.arrival.callsign!.slice(3))).toBe(
+    Number(long.departure.callsign!.slice(3)) + 1,
+  );
+  expect(long.arrival.airport).toBe(long.departure.airport);
+  // The country prefix of each bundled airport's own registrations.
+  const prefix = (icao: string, typeId: string) =>
+    flightIdentity({ icao, id: 3, typeId, letters: 'ABCD' }).registration;
+  expect(prefix('EDDF', 'EC45')).toMatch(/^D-H/);
+  expect(prefix('EGLC', 'C25C')).toMatch(/^G-/);
+  expect(prefix('LSZH', 'A139')).toMatch(/^HB-Z/);
+  expect(prefix('KBOS', 'PC24')).toMatch(/^N[1-9]/);
+  expect(bareRegistration('ZZKT')).toBe(true);
+  expect(bareRegistration('D-AIZK')).toBe(false);
+
+  // The label: a callsign and registration over the phase, the runway and the other end.
+  const pose = { id: 8, typeId: 'A20N', registration: 'ZZKT' };
+  const approach = describeAircraft(
+    { ...pose, state: 'approach', movement: 'arrival', runwayEnd: '25R' },
+    { icao: 'EDDF' },
+  );
+  expect(approach.text).toBe(fra[7]!.arrival.callsign);
+  expect(approach.aside).toBe(fra[7]!.registration);
+  expect(approach.detail).toBe(`On final RWY 25R · from ${fra[7]!.arrival.airport}`);
+  const out = describeAircraft(
+    { ...pose, state: 'taxi', movement: 'departure', runwayEnd: '18' },
+    { icao: 'EDDF' },
+  );
+  expect(out.text).toBe(fra[7]!.departure.callsign);
+  expect(out.detail).toBe(`Taxiing to RWY 18 · to ${fra[7]!.departure.airport}`);
+  // Without a flight (a tow) it is its registration and phase.
+  expect(plainLabel(describeAircraft({ registration: 'D-AIBA', state: 'tow' }))).toBe(
+    'D-AIBA / Under tow',
+  );
+  // The runway is left out where the data has none, and the stand where it would not fit.
+  expect(aircraftStatus({ state: 'takeoff-roll', movement: 'departure' })).toBe('Take-off roll');
+  expect(aircraftStatus({ state: 'takeoff-roll', runwayEnd: '18' })).toBe('Take-off roll RWY 18');
+  expect(aircraftStatus({ state: 'taxi', movement: 'arrival', stand: 'V155' })).toBe(
+    'Taxiing to stand V155',
+  );
+  expect(aircraftStatus({ state: 'taxi', movement: 'arrival', stand: 'V155' }, 18)).toBe(
+    'Taxiing to stand',
+  );
+  expect(aircraftStatus({ state: 'climb', movement: 'departure' })).toBe('Climbing out');
+  expect(aircraftStatus({ state: 'pushback', movement: 'departure' })).toBe('Pushback');
 });
 
 test('T594 a tram to buffers goes to its last stop out, then back to its first', () => {
@@ -237,7 +386,7 @@ test('T594 a tram to buffers goes to its last stop out, then back to its first',
     kind: 'tram',
     line: null,
     destination: 'Loop',
-    text: 'Tram → Loop',
+    text: 'Loop',
   });
-  expect(at(route.turnaroundS! + 60).text).toBe('Tram → Central');
+  expect(plainLabel(at(route.turnaroundS! + 60))).toBe('[Tram] Central');
 });

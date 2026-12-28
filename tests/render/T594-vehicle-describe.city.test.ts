@@ -23,10 +23,18 @@ test(
     expect(freiburg[0]).toEqual({
       kind: 'sbahn',
       line: 'Train 1',
+      colour: '#bc4647',
+      // The plan's colour is its default for the S-Bahn, so the badge is the S-Bahn's green.
+      badge: { text: 'S1', background: '#358f3e', color: '#ffffff', border: '#358f3e' },
       out: 'Freiburg (Breisgau) Hauptbahnhof',
       back: null,
     });
-    expect(freiburg[5]).toMatchObject({ kind: 'tram', line: 'Tram 1', out: 'Schwabentorbrücke' });
+    expect(freiburg[5]).toMatchObject({
+      kind: 'tram',
+      line: 'Tram 1',
+      out: 'Schwabentorbrücke',
+      badge: { text: 'T1' },
+    });
     // Philadelphia's subway lines and London City's DLR run as metros; the main line passes
     // through London City without a stop.
     const philadelphia = await words('philadelphia');

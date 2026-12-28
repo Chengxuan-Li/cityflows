@@ -32,10 +32,17 @@ function timedChips(page: Page, frames: number) {
               .exec(element.style.transform)!
               .slice(1)
               .map(Number);
+            // As `plainLabel` writes it: "[S1] Hauptbahnhof", "DLH401 D-AIMA / Landing RWY 09".
+            const part = (name: string) => {
+              const e = element.querySelector<HTMLElement>(`.map-vehicle-${name}`);
+              return e && !e.hidden ? e.textContent! : '';
+            };
+            const badge = part('badge');
+            const first = [badge && `[${badge}]`, part('text'), part('aside')].filter(Boolean);
             return {
               key: element.dataset.key!,
               kind: element.dataset.kind!,
-              text: element.textContent!,
+              text: [first.join(' '), part('detail')].filter(Boolean).join(' / '),
               x: x!,
               y: y!,
               box: { left, top, right, bottom },
@@ -112,7 +119,8 @@ test('T594 Freiburg: S-Bahn and tram labels by switch, in 3D and 2D, clear of ea
     expect(overlapping(frame)).toBe(false);
     for (const chip of frame) {
       expect(['sbahn', 'tram']).toContain(chip.kind);
-      expect(chip.text).toMatch(/^(Train|Tram) \d+( → .+)?$/);
+      // A line badge and the destination, no arrow: "[S1] Freiburg (Breisgau) Hauptbahnhof".
+      expect(chip.text).toMatch(/^\[(S|T)\d+\] [^→]+$/);
     }
   }
   const byKey = new Map<string, Chip[]>();
@@ -189,6 +197,8 @@ test('T594 synthetic airport: aircraft labels name the registration and the phas
   await page.evaluate((centre) => window.cityflows!.setView3D!(centre, 1.5, 45, 0), pose);
   await expect
     .poll(async () => (await chips(page))[0]!.map((chip) => chip.text), { timeout: 30_000 })
-    .toContainEqual(expect.stringMatching(/^\S+ · [A-Z][a-z]/));
+    .toContainEqual(expect.stringMatching(/^[A-Z]{3}\d+[A-Z]{0,2} \S+ \/ [A-Z][a-z]/));
+  // No label has the old bar in its kind's colour; a line badge is filled in its line's colour.
+  expect(await page.locator('.map-vehicle-bar').count()).toBe(0);
   expect(errors).toEqual([]);
 });

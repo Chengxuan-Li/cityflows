@@ -207,7 +207,13 @@ import { FacadeSeams, seamCells } from './facade-seams';
 import { opaqueOrder, redrawLater } from './draw-order';
 import { clearFocusTiles, setFocusTiles } from './focus-tiles';
 import { Labels3D, loadLabelAtlas, Projector, type PreparedLabels } from './labels';
-import { describeAircraft, describeTrain, type VehicleLabelKind } from '../render/vehicle-describe';
+import {
+  airportWords,
+  describeAircraft,
+  describeTrain,
+  type VehicleDescription,
+  type VehicleLabelKind,
+} from '../render/vehicle-describe';
 import type { VehicleAnchor } from '../render/vehicle-labels';
 import { boundaryLine } from './boundary';
 import { Overlays3D } from './overlays';
@@ -5732,14 +5738,7 @@ export class Scene3D {
       width: this.canvas.clientWidth,
       height: this.canvas.clientHeight,
     });
-    const add = (
-      key: string,
-      kind: VehicleLabelKind,
-      text: string,
-      x: number,
-      y: number,
-      h: number,
-    ) => {
+    const add = (key: string, words: VehicleDescription, x: number, y: number, h: number) => {
       if (!p.project(x, y, h)) return;
       const sx = p.sx,
         sy = p.sy,
@@ -5749,13 +5748,13 @@ export class Scene3D {
         seen = { atMs: nowMs, hidden: this.labels.hides(p, x, y, h) };
         this.vehicleSight.set(key, seen);
       }
-      if (!seen.hidden) result.push({ key, kind, text, x: sx, y: sy, mpp });
+      if (!seen.hidden) result.push({ ...words, key, x: sx, y: sy, mpp });
     };
     const rail = this.city?.rail;
     if (rail && this.trains && this.railVisible)
       for (const { pose, x, y, h } of this.trains.anchors) {
         const words = describeTrain(rail, this.city!.transit, pose);
-        if (kinds.has(words.kind)) add(`train:${pose.id}`, words.kind, words.text, x, y, h);
+        if (kinds.has(words.kind)) add(`train:${pose.id}`, words, x, y, h);
       }
     if (this.aircraft && kinds.has('aircraft'))
       for (const pose of this.vehicles.poses.snapshot?.aircraft ?? []) {
@@ -5763,8 +5762,7 @@ export class Scene3D {
         if (at)
           add(
             `aircraft:${pose.id}`,
-            'aircraft',
-            describeAircraft(pose).text,
+            describeAircraft(pose, airportWords(this.city?.airside)),
             at.x,
             at.z,
             at.y + aircraftLabelLiftM,

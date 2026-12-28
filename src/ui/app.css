@@ -107,13 +107,6 @@
   --ui-warning: #9a6700;
   --ui-error: #c5221f;
   --ui-scrim: rgb(255 255 255 / 92%);
-  /* TASK-594: the vehicle labels' bars, the 2D map's train colours (render/layers/trains.ts); the
-     map keeps its vehicles' colours in both appearances. */
-  --vehicle-train: #607e99;
-  --vehicle-sbahn: #bc4647;
-  --vehicle-metro: #3f6ab5;
-  --vehicle-tram: #438b99;
-  --vehicle-aircraft: #7a5fa6;
   color-scheme: light;
   --font: 'Geist', Arimo, Arial, sans-serif;
   --text: 13px;
@@ -3442,7 +3435,9 @@ a.menu-item:hover {
 }
 
 /* TASK-594: labels on the moving vehicles (src/ui/vehicle-labels.ts), held over each on a
-   leader like the callouts, a bar in the kind's colour; they fade in and never take the pointer. */
+   leader like the callouts: a train's line badge in the line's own colours and its destination,
+   or an aircraft's callsign and registration over what it does. They fade in and never take the
+   pointer. */
 .map-vehicle-labels {
   position: absolute;
   inset: 0;
@@ -3458,7 +3453,8 @@ a.menu-item:hover {
   animation: map-vehicle-label-in 160ms ease-out;
 }
 
-.map-vehicle-label[hidden] {
+.map-vehicle-label[hidden],
+.map-vehicle-label [hidden] {
   display: none;
 }
 
@@ -3484,9 +3480,12 @@ a.menu-item:hover {
 .map-vehicle-chip {
   position: absolute;
   display: flex;
-  align-items: stretch;
+  flex-direction: column;
+  justify-content: center;
   box-sizing: border-box;
+  padding: 0 5px;
   border: 1px solid var(--ui-border-subtle);
+  border-radius: 3px;
   color: var(--ui-text-primary);
   background: var(--ui-scrim);
   font: 600 10px/16px var(--font-mono);
@@ -3494,32 +3493,45 @@ a.menu-item:hover {
   white-space: nowrap;
 }
 
-.map-vehicle-bar {
-  flex: none;
-  width: 4px;
-  background: var(--vehicle-train);
+.map-vehicle-chip.two-lines {
+  line-height: 13px;
 }
 
-.map-vehicle-label[data-kind='sbahn'] .map-vehicle-bar {
-  background: var(--vehicle-sbahn);
-}
-
-.map-vehicle-label[data-kind='metro'] .map-vehicle-bar {
-  background: var(--vehicle-metro);
-}
-
-.map-vehicle-label[data-kind='tram'] .map-vehicle-bar {
-  background: var(--vehicle-tram);
-}
-
-.map-vehicle-label[data-kind='aircraft'] .map-vehicle-bar {
-  background: var(--vehicle-aircraft);
-}
-
-.map-vehicle-text {
+.map-vehicle-line {
+  display: flex;
+  align-items: center;
   overflow: hidden;
-  padding: 0 5px;
+}
+
+/* A line's badge: a rounded box in the line's colours (set on the element), 14 px high. */
+.map-vehicle-badge {
+  flex: none;
+  box-sizing: border-box;
+  height: 14px;
+  margin-right: 4px;
+  padding: 0 2px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  font-weight: 700;
+  line-height: 12px;
+}
+
+.map-vehicle-text,
+.map-vehicle-detail {
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.map-vehicle-aside {
+  flex: none;
+  margin-left: 6.2px;
+  color: var(--ui-text-secondary);
+  font-weight: 500;
+}
+
+.map-vehicle-detail {
+  color: var(--ui-text-secondary);
+  font-weight: 500;
 }
 
 /* Plan v2 step 7: the parking overlay's TAKEN/TOTAL chips, centred on their garages and lots. */
