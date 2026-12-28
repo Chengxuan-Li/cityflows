@@ -90,6 +90,7 @@ import type { HeightAt } from './ground';
 import { tileOsm, type OsmCounts, type TileFacts } from './osm';
 import { EXTENT, lonLatToUnit, toLocal, unitToLonLat, type TileFrame } from './overture';
 import { Packer, type LayerSize, type PackedLayer } from './pack';
+import { plantedPastEdge } from './past-edge';
 import {
   boxOf,
   cutObject,
@@ -887,8 +888,17 @@ function* blockParts(
 
   // Trees and street furniture are placed together: a lamp gives way to a tree.
   const needsTrees = wanted.has('trees') || wanted.has('greenery') || wanted.has('decor');
+  const planted = () => {
+    const ours = treeContext(mapped);
+    const { context } = ours;
+    if (!context) return ours;
+    return {
+      ...ours,
+      context: { ...context, features: plantedPastEdge(context.features, toTile, half) },
+    };
+  };
   const placed = needsTrees
-    ? yield* attemptAll('trees: placement', () => placeTreesParts(city, treeContext(mapped)))
+    ? yield* attemptAll('trees: placement', () => placeTreesParts(city, planted()))
     : undefined;
   const clearance = stage('trees: placement', () => vegetationClearance(city, source, true));
   const clear = (p: Vec2, radius: number, mappedTree = false) =>
