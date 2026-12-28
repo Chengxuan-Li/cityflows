@@ -30,7 +30,7 @@ export interface DetailJob {
   id: number;
   tile: TileId;
   sheets: Sheets;
-  /** Those that touch the tile. */
+  /** Those that touch the tile or one beside it (patches.ts `PatchSet.round`). */
   patches?: TilePatches;
   release: string;
   useCache: boolean;

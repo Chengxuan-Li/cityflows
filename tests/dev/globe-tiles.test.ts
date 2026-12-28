@@ -717,6 +717,26 @@ describe('a patch that changes a shape', () => {
     expect(tiles.report().patches).toBeUndefined();
   });
 
+  it('has the near detail of a tile two off built again, whose margin it may be in', async () => {
+    const tiles = await tilesAt(...FREIBURG, { detail: 1 });
+    const patched = (x: number, set: PatchFile['patches'][number]['set']) => {
+      const file = tall(30);
+      const anchor: [number, number] = [FREIBURG[0] + (x * 360) / 2 ** 14, FREIBURG[1]];
+      return patchSet([{ ...file, patches: [{ ref: REF, anchor, set }] }]);
+    };
+    const { sheets } = tiles;
+    const made = async (patches: ReturnType<typeof patchSet>) =>
+      (await jobsOf(tiles, () => tiles.setSheets(sheets, patches)))
+        .filter(({ type }) => type === 'detail')
+        .map(({ patches }) => patches?.hash);
+    expect(await made(patched(3, { height: 30 }))).toEqual([]);
+    expect(await made(patched(2, { wallColour: '#112233' }))).toEqual([]);
+    const [hash, ...more] = await made(patched(2, { height: 30 }));
+    expect(more).toEqual([]);
+    expect(hash).toMatch(/^[0-9a-f]{8}$/);
+    expect(await made(patchSet([]))).toEqual([undefined]);
+  });
+
   it('reaches the coarse tiles that have boxes, and none of those farther out', async () => {
     const tiles = await tilesAt(...FREIBURG, { select: 'levels' }, 1500);
     const jobs = await jobsOf(tiles, () => tiles.setSheets(tiles.sheets, patchSet([tall(30)])));

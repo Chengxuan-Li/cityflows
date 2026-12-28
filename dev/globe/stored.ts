@@ -41,7 +41,8 @@ export interface Basis {
   release: string;
   /** The page's, not yet as they hold at the level. */
   sheets: Sheets;
-  /** Those that touch the tile; none without it. */
+  /** Those that touch the tile (patches.ts `PatchSet.at`), of the near detail `PatchSet.round`; none
+   * without it. */
   patches?: TilePatches;
 }
 

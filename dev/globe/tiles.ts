@@ -293,7 +293,7 @@ export class Tiles {
   private readonly partShows = new WeakMap<NearPart, Ruling & { rules: string }>();
   /** By what the last job of a tile makes it. */
   private readonly sent = new WeakMap<TileSlot, Ruling>();
-  /** `patchesAt`, by tile key, for the patches in force. */
+  /** `patchesAt`, by tile key and what for, for the patches in force. */
   private touching = new Map<string, TilePatches | undefined>();
 
   constructor(
@@ -473,7 +473,7 @@ export class Tiles {
   /** Whether the browser has a tile, all of it: asked by the keys that its job reads. */
   private async isStored(tile: TileId, level: Level) {
     const { sheets } = this,
-      patches = this.patchesAt(tile);
+      patches = this.patchesAt(tile, level);
     const basis = { release: this.settings.release, sheets, patches };
     const keys =
       level === 'N'
@@ -515,7 +515,7 @@ export class Tiles {
   private jobOf(slot: TileSlot, id: number): BuildJob | DetailJob | CoarseJob {
     const { sheets, settings } = this;
     const { tile, level } = slot;
-    const patches = this.patchesAt(tile);
+    const patches = this.patchesAt(tile, level);
     if (level === 'N')
       return {
         type: 'detail',
@@ -854,15 +854,17 @@ export class Tiles {
     const sheets = sheetsAt(this.sheets, level);
     // Of coarse tiles only the boxes have a shape that a patch can change.
     const shaped = zoomOf(level) === 14 || level === 'L2';
-    const patches = shaped ? this.patchesAt(tile)?.patches : undefined;
+    const patches = shaped ? this.patchesAt(tile, level)?.patches : undefined;
     return (level === 'N' ? nearKey : shapeKey)(sheets, tile, patches);
   }
 
-  /** The patches that touch a tile; undefined where there are none. */
-  private patchesAt(tile: TileId) {
-    const key = tileKey(tile);
+  /** The patches that touch a tile, for the near detail those that touch the tiles beside it too
+   * (`PatchSet.round`); undefined where there are none. */
+  private patchesAt(tile: TileId, level?: Level) {
+    const near = level === 'N';
+    const key = tileKey(tile) + (near ? ' near' : '');
     if (!this.touching.has(key)) {
-      const patches = this.patches?.at(tile);
+      const patches = near ? this.patches?.round(tile) : this.patches?.at(tile);
       this.touching.set(key, patches?.hash ? patches : undefined);
     }
     return this.touching.get(key);

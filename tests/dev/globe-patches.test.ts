@@ -344,6 +344,40 @@ describe('the index', () => {
     expect(patchSet([credited]).at(farEast).hash).not.toBe(before.at(farEast).hash);
   });
 
+  it('gives the near detail those of the tiles beside it too, but for what only paints there', () => {
+    const at2 = (x: number, y = 0): TileId => ({ ...here, x: here.x - x, y: here.y - y });
+    const list = (set: PatchValues[], id = 'x') =>
+      fileOf(
+        set.map((values, i) => patch(`osm:way/${i + 1}`, values, at(9, 9))),
+        { id },
+      );
+    const set = patchSet([list([{ height: 12 }, { wallColour: '#112233' }])]);
+    const refs = (tile: TileId) => set.round(tile).patches.map((p) => p.ref);
+    // As for any view in the tile of the anchor and the eight round it, the hash too.
+    for (const tile of [here, at2(1), at2(-1, 1)]) expect(set.round(tile)).toEqual(set.at(tile));
+    // Two tiles off it can be a building of the tile between, which is drawn there: its height tells.
+    expect(refs(at2(2))).toEqual(['osm:way/1']);
+    expect(refs(at2(-1, 2))).toEqual(['osm:way/1']);
+    expect(set.at(at2(2)).hash).toBe('');
+    expect(refs(at2(3))).toEqual([]);
+    expect(set.round(at2(3)).hash).toBe('');
+    const hash = (values: PatchValues) => patchSet([list([values])]).round(at2(2)).hash;
+    expect(hash({ height: 12 })).not.toBe(hash({ height: 13 }));
+    expect(hash({ height: 12, wallColour: '#112233' })).toBe(hash({ height: 12 }));
+    expect(hash({ wallColour: '#112233' })).toBe('');
+    // The later one still wins, whichever is nearer.
+    const near = {
+      ...list([{ height: 5 }], 'near'),
+      header: { ...header, id: 'near', date: '2026-12-02' },
+    };
+    const far = fileOf([patch('osm:way/1', { height: 6 }, at(9, 9, at2(2)))]);
+    expect(
+      patchSet([near, far])
+        .round(here)
+        .patches.map((p) => p.set.height),
+    ).toEqual([6, 5]);
+  });
+
   it('hashes the same patches the same, in whatever order they come', () => {
     const other = fileOf([patch('osm:way/3', { height: 5, levels: 1 })], { id: 'other' });
     const turned = fileOf(

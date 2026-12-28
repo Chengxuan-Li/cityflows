@@ -1,7 +1,7 @@
 // Prototype (not for main): patches, a person's or an agent's corrections of single buildings. A
 // patch file is a small licensed file of facts, each addressed to an object by its source ref; it
 // is read here and indexed by tile. assemble.ts applies the patches, sheets.ts says what they win
-// over. No DOM, no network, no three.js.
+// over. No DOM, no network.
 //
 // A tile that draws a building applies the patches with its ref that are anchored in that tile or
 // in one of its eight neighbours. The limit: a building that crosses more than three tiles in a row
@@ -11,7 +11,8 @@
 import { z } from 'zod';
 import { hashText } from '../../src/geo/seed';
 import type { RoofShape } from '../../src/schema/city';
-import { lonLatToUnit, tileKey, tileOfUnit, type TileId } from './overture';
+import { lonLatToUnit, tileKey, tileOfUnit, tilesRound, type TileId } from './overture';
+import { shapesOf } from './sheets';
 
 /** The roof shapes the map's own facts may have (overture.ts, `factsOf`). */
 const roofShapes = [
@@ -295,6 +296,10 @@ export interface PatchSet {
   /** The patches that touch a tile, a later one after those it wins over. A tile coarser than
    * zoom 14 has those of the zoom-14 tiles below it. */
   at(tile: TileId): TilePatches;
+  /** Those that a zoom-14 tile's near detail reads: `at` of the tile, and of the eight beside it, whose
+   * buildings stand in its margin (seams.ts `buildingsBeside`). Of one that touches these alone, only
+   * what gives a building its shape: the tile does not draw it. */
+  round(tile: TileId): TilePatches;
 }
 
 /** Patch files as one set, indexed by tile. The order of the files does not matter: they stand by
@@ -318,14 +323,21 @@ export function patchSet(given: readonly PatchFile[]): PatchSet {
     placed.filter((patch) =>
       touchedTiles(patch).some((t) => t.x >> (14 - z) === x && t.y >> (14 - z) === y),
     );
+  const named = (patches: PlacedPatch[]): TilePatches => ({
+    patches,
+    hash: patches.length ? hashText(JSON.stringify(patches)).toString(16).padStart(8, '0') : '',
+  });
   return {
     files,
-    at(tile) {
-      const patches = tile.z === 14 ? (byTile.get(tileKey(tile)) ?? []) : below(tile);
-      return {
-        patches,
-        hash: patches.length ? hashText(JSON.stringify(patches)).toString(16).padStart(8, '0') : '',
-      };
+    at: (tile) => named(tile.z === 14 ? (byTile.get(tileKey(tile)) ?? []) : below(tile)),
+    round(tile) {
+      const beside = tilesRound(tile);
+      return named(
+        placed.flatMap((patch) => {
+          if (touches(patch, tile)) return [patch];
+          return beside.some((at) => touches(patch, at)) ? shapesOf(patch) : [];
+        }),
+      );
     },
   };
 }

@@ -337,11 +337,14 @@ describe('a tile’s own view', () => {
 });
 
 /** Patches on one of the town's houses. */
-const patched = (set: PatchValues, tile: TileId, ref = 'osm:way/200') => {
-  const { lon, lat } = unitToLonLat(here.x * 4096 + 2250, here.y * 4096 + 1716);
+const patched = (set: PatchValues, tile: TileId, ref = 'osm:way/200') =>
+  patchesAt(here, set, ref).at(tile);
+/** A set of one patch, anchored at the house's place in a tile. */
+const patchesAt = (tile: TileId, set: PatchValues, ref = 'osm:way/200') => {
+  const { lon, lat } = unitToLonLat(tile.x * 4096 + 2250, tile.y * 4096 + 1716);
   const header = { id: 'a', licence: 'CC0-1.0', credit: 'A', source: 'B', date: '2026-12-01' };
   const patches = [{ ref, anchor: [lon, lat], set }];
-  return patchSet([readPatchFile(JSON.stringify({ header, patches }))]).at(tile);
+  return patchSet([readPatchFile(JSON.stringify({ header, patches }))]);
 };
 
 describe('a tile with patches', () => {
@@ -540,6 +543,29 @@ describe('the near detail', () => {
     const ground: Sheets = { world: { ...worldSheet, 'urban.built-missing': 0.01 } };
     const layers = [...detailLayers].reverse();
     expect((await run(near({ sheets: ground, layers }))).stats.cache).toBe('hit');
+  });
+
+  it('is built anew for the shapes of the buildings beside it, not for their colours', async () => {
+    const corner = (x: number, y: number): [number, number] => {
+      const { lon, lat } = unitToLonLat((here.x + x) * 4096, (here.y + y) * 4096);
+      return [lon, lat];
+    };
+    const region = (sheet: Partial<Sheets['world']>): Sheets => ({
+      ...world,
+      region: {
+        ...{ name: 'beside', sheet },
+        polygon: [corner(1.2, 0.2), corner(1.8, 0.2), corner(1.8, 0.8), corner(1.2, 0.8)],
+      },
+    });
+    await run(near());
+    const again = async (more: Partial<DetailJob>) => (await run(near(more))).stats.cache;
+    expect(await again({ sheets: region({ 'roof.colour': { '#2255cc': 1 } }) })).toBe('hit');
+    expect(await again({ sheets: region({ 'height.default': 14 }) })).toBe('miss');
+    // What the page gives a job: the patches of the nine tiles.
+    const round = (set: PatchValues) =>
+      patchesAt({ ...here, x: here.x + 2 }, set, 'osm:way/9').round(here);
+    expect(await again({ patches: round({ roofColour: '#112233' }) })).toBe('hit');
+    expect(await again({ patches: round({ height: 25 }) })).toBe('miss');
   });
 
   it('is built anew where what is stored of it cannot be used', async () => {

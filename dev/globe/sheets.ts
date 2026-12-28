@@ -5,7 +5,14 @@
 import { childSeed, hashText, seedOfRef, unit } from '../../src/geo/seed';
 import { storeyM } from '../../src/render3d/roofs';
 import { inRange, type LevelRange } from './levels';
-import { EXTENT, WORLD, lonLatToUnit, type BuildingFacts, type TileId } from './overture';
+import {
+  EXTENT,
+  WORLD,
+  lonLatToUnit,
+  tilesRound,
+  type BuildingFacts,
+  type TileId,
+} from './overture';
 import type { PatchValues, PlacedPatch } from './patches';
 import type { Level } from './select';
 
@@ -239,13 +246,16 @@ function withoutPaint({ world, region }: Sheets, rules = paints): Sheets {
   };
 }
 
-/** Patches with those of their values alone that only paint, or with the others alone; one that has
- * none of them is left out. */
+/** A patch with those of its values alone that only paint, or with the others alone; none if it has
+ * none of them. */
+const partOf = (patch: PlacedPatch, paint: boolean): PlacedPatch[] => {
+  const set = pickKeys(patch.set, paint);
+  return Object.keys(set).length ? [{ ...patch, set }] : [];
+};
 const partsOf = (patches: readonly PlacedPatch[], paint: boolean) =>
-  patches.flatMap((patch) => {
-    const set = pickKeys(patch.set, paint);
-    return Object.keys(set).length ? [stable({ ...patch, set })] : [];
-  });
+  patches.flatMap((patch) => partOf(patch, paint).map(stable));
+/** What a patch says of a building's shape, if it says anything of that. */
+export const shapesOf = (patch: PlacedPatch) => partOf(patch, false);
 /** What patches add to the key of the sheets: nothing where there are none. */
 const patchKey = (patches: readonly string[]) =>
   patches.length ? `+${hashOf(patches.join(''))}` : '';
@@ -257,9 +267,22 @@ export const shapeKey = (sheets: Sheets, tile: TileId, patches: readonly PlacedP
 
 /** The rules that only the ground of coarse tiles reads. */
 const coarseOnly = new Set<string>(['urban.built-missing' satisfies Property]);
-/** `sheetKey` for the near detail: its colours are in its geometry, so all but `coarseOnly`. */
-export const nearKey = (sheets: Sheets, tile: TileId, patches: readonly PlacedPatch[] = []) =>
-  sheetKey(withoutPaint(sheets, coarseOnly), tile) + patchKey(patches.map(stable));
+/** `sheetKey` for the near detail: its colours are in its geometry, so all but `coarseOnly`. It reads
+ * the buildings of the eight tiles beside its own too, but draws none of them: a region that touches
+ * one of those and not the tile counts by what it says of shapes. `patches`: `PatchSet.round`. */
+export function nearKey(sheets: Sheets, tile: TileId, patches: readonly PlacedPatch[] = []) {
+  const { region } = withoutPaint(sheets);
+  const beside =
+    region !== undefined &&
+    Object.keys(region.sheet).length > 0 &&
+    !regionTouches(region, tile) &&
+    tilesRound(tile).some((at) => regionTouches(region, at));
+  return (
+    sheetKey(withoutPaint(sheets, coarseOnly), tile) +
+    (beside ? `~${hashOf(stable([region.polygon, region.sheet]))}` : '') +
+    patchKey(patches.map(stable))
+  );
+}
 
 /** The version of the rules and patches that only paint, as a tile sees them. `patches`: those that
  * touch the tile (patches.ts `PatchSet.at`). */

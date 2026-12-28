@@ -1,4 +1,4 @@
-import { InstancedMesh, Mesh } from 'three';
+import { Box3, InstancedMesh, Mesh } from 'three';
 import { describe, expect, it } from 'vitest';
 import './globe-town';
 import { buildDetail, type DetailOptions } from '../../dev/globe/detail';
@@ -8,21 +8,25 @@ import {
   lonLatToUnit,
   parentsOf,
   tileFrame,
+  unitToLonLat,
   type RawFeature,
   type TileId,
   type Unit,
 } from '../../dev/globe/overture';
 import type { HeightAt } from '../../dev/globe/ground';
 import { joinLines, joinStreets } from '../../dev/globe/join';
+import { patchSet, readPatchFile, type PatchValues } from '../../dev/globe/patches';
 import {
   boundsRound,
   boxOfUnit,
+  buildingsBeside,
   factsOfUnit,
   factsRound,
   holds,
   settled,
   regionOf,
 } from '../../dev/globe/seams';
+import { worldSheet, type Sheets } from '../../dev/globe/sheets';
 import { unpack } from '../../dev/globe/unpack';
 import type { Vec2 } from '../../src/geo/vec2';
 import { importOsmData } from '../../src/importers/osm/index';
@@ -861,5 +865,68 @@ describe('the facts of tiles side by side', () => {
       expect(tiles).toEqual([east]);
       expect([0, 1, 2, 3].filter((q) => holds(boxOfUnit(east, q), p))).toHaveLength(1);
     }
+  });
+});
+
+describe('a mast on the roof of a building of the tile beside it', () => {
+  // Most of the hall is in the tile east of `here`, which draws it; the mast stands in `here`.
+  const [x, y] = [CORNER[0], MIDDLE[1]];
+  const east = FOUR[1]!;
+  const hall = (props: RawFeature['props']): RawFeature => ({
+    ...{ id: 'gers-hall', type: 3, crosses: true, props: { ...props, sources: source('w70') } },
+    geometry: [
+      [
+        [x - 60, y - 60],
+        [x + 200, y - 60],
+        [x + 200, y + 60],
+        [x - 60, y + 60],
+      ],
+    ],
+  });
+  const mast: RawFeature = {
+    ...{ id: 'gers-mast', type: 1, crosses: false, geometry: [[[x - 30, y]]] },
+    props: {
+      sources: source('n71'),
+      source_tags: JSON.stringify({ man_made: 'mast', height: '6' }),
+    },
+  };
+  /** The top of the mast over the ground, metres. */
+  const top = (sheets: Sheets, set?: PatchValues, props: RawFeature['props'] = {}) => {
+    const frame = tileFrame(here);
+    const facts = factsFor(streetsRound(MIDDLE), here, { infrastructure: [mast] });
+    const header = { id: 'a', licence: 'CC0-1.0', credit: 'A', source: 'B', date: '2026-12-01' };
+    const { lon, lat } = unitToLonLat(x + 70, y);
+    const patches = set ? [{ ref: 'osm:way/70', anchor: [lon, lat], set }] : [];
+    const { parts, stats } = buildDetail(
+      frame,
+      facts,
+      [],
+      () => 100,
+      { ...options, layers: ['decor'] },
+      buildingsBeside(
+        frame,
+        FOUR.slice(0, 2).map((tile) => ({ tile, buildings: [hall(props)], parts: [] })),
+        regionOf(frame, facts),
+        sheets,
+        patchSet([readPatchFile(JSON.stringify({ header, patches }))]).round(here).patches,
+      ),
+    );
+    expect(stats.errors).toEqual([]);
+    const box = new Box3();
+    for (const { layer } of parts)
+      for (const group of unpack(structuredClone(layer)).layers.values()) box.expandByObject(group);
+    return box.max.y - 100;
+  };
+  const flat = (height: number): Sheets => ({
+    world: { ...worldSheet, 'height.default': height, 'roof.shape': { flat: 1 } },
+  });
+
+  it('stands as high as the rules and the patches have the roof', () => {
+    expect(east.x).toBe(here.x + 1);
+    const low = top(flat(10));
+    expect(top(flat(25)) - low).toBeCloseTo(15, 1);
+    expect(top(flat(10), { height: 30 }) - low).toBeCloseTo(20, 1);
+    // Its colours are of no matter there.
+    expect(top(flat(10), { wallColour: '#112233' })).toBe(low);
   });
 });
