@@ -32,6 +32,9 @@ import {
  * stuck. Each part of a near detail counts as a word. The longest silence is before its first: about
  * 7 s in a dense town, 25 s in the densest there is; a busy machine can make that twice as long. */
 export const STUCK_MS = 60_000;
+/** A near detail whose worker was ended for its silence is begun this often in all: a busy machine can be
+ * silent for once, and what hangs by itself hangs again. */
+const STUCK_TRIES = 2;
 /** Selections are at least this far apart while the camera moves, and while it rests. */
 const MOVING_MS = 100;
 const RESTING_MS = 250;
@@ -112,6 +115,15 @@ export interface PlanHost<M, W> {
   dropped(name: string): void;
 }
 
+/** What has become of the near detail of a tile that is to have it. */
+export interface NearDetail {
+  tile: string;
+  /** `no room`: the near details of nearer tiles take all the memory set aside. */
+  state: 'queued' | 'building' | 'done' | 'failed' | 'no room';
+  /** Why it failed. */
+  reason?: string;
+}
+
 export interface DrawnSlot<M> {
   slot: Slot<M> & { made: M };
   /** The cells it leaves out (`Drawn.mask`); 0 for none. */
@@ -140,6 +152,8 @@ export class TilePlan<M, W> {
   private readonly jobs = new Map<W, { id: number; key: string; heard: number; needs: number }>();
   /** By name and rules, so that a changed rule is a new chance. */
   private readonly failures = new Map<string, Failure>();
+  /** How often a job was ended for its silence, by the same key. */
+  private readonly hung = new Map<string, number>();
   /** The rules' version by slot name: it is asked for at every selection. */
   private readonly versions = new Map<string, string>();
   private view?: PlanView;
@@ -380,8 +394,10 @@ export class TilePlan<M, W> {
     const list: Request<M>[] = [];
     const offered = new Set<string>();
     /** The near detail is to start before a worker is given anything of a later turn: but for one
-     * that waits only for facts from beside its tile, which may not come. */
+     * that waits only for facts from beside its tile, which may not come, or for its turn while
+     * another is being built (queue.ts `startJobs`). */
     this.holding = [];
+    const nearBuilds = [...this.jobs.values()].some(({ key }) => key.startsWith('N '));
     let room = this.settings.select === 'rings' ? Infinity : WINDOW;
     // It is drawn over the tile's own view, which a tile out of view has in a later turn.
     const under = new Set(
@@ -399,7 +415,7 @@ export class TilePlan<M, W> {
       )
         continue;
       room--;
-      if (ask.turn === turns.near && slot.state !== 'building') {
+      if (ask.turn === turns.near && slot.state !== 'building' && !nearBuilds) {
         const key = keyOf(slot);
         if (!this.queue.waitsBeside(key)) this.holding.push(key);
       }
@@ -513,6 +529,7 @@ export class TilePlan<M, W> {
     slot.state = 'complete';
     slot.completeAt = performance.now();
     this.failures.delete(keyOf(slot));
+    this.hung.delete(keyOf(slot));
     this.offering = this.drawing = true;
     // Smaller tiles may be wanted by the bytes that came, and a plain tile may go.
     this.again = true;
@@ -586,7 +603,7 @@ export class TilePlan<M, W> {
     return false;
   }
 
-  /** Ends the workers whose job is stuck. */
+  /** Ends the workers whose job is stuck. The near detail is tried once more, at once; no other job is. */
   private watch(now: number) {
     for (const [worker, job] of [...this.jobs]) {
       if (job.needs > 0 || now - job.heard < STUCK_MS) continue;
@@ -594,12 +611,18 @@ export class TilePlan<M, W> {
       workers[workers.indexOf(worker)] = this.host.renew(worker);
       const slot = this.finish(worker, job.id);
       const reason = `stopped: no answer for ${STUCK_MS / 1000} s`;
-      this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
+      const times = (this.hung.get(job.key) ?? 0) + 1;
+      this.hung.set(job.key, times);
+      const again = job.key.startsWith('N ') && times < STUCK_TRIES;
+      if (!again) this.failures.set(job.key, { n: 1, at: Infinity, reason, stuck: true });
       if (slot) {
-        Object.assign(slot, { arrived: false, state: 'failed' });
+        Object.assign(slot, { arrived: false, state: again ? 'queued' : 'failed' });
         this.failedAt(slot);
       }
-      this.host.failed(job.key.split('|')[0]!, reason);
+      this.host.failed(
+        job.key.split('|')[0]!,
+        again ? `${reason} (it is tried once more)` : reason,
+      );
       this.pump();
     }
   }
@@ -706,6 +729,27 @@ export class TilePlan<M, W> {
     // A selection is due: what it will want is not known yet.
     if (this.moved || this.again) complete = Math.max(1, complete);
     return { first, complete, near };
+  }
+
+  /** The near detail of every tile that is to have it by the settings, the nearest first: also of those
+   * that are not asked for, since there is no room or their own tile failed. */
+  nearDetail(): NearDetail[] {
+    const asked = this.wanted();
+    return this.choice.near.map((wanted): NearDetail => {
+      const name = nameOf(wanted),
+        tile = tileKey(wanted.tile);
+      const slot = this.slots.get(name);
+      if (slot?.state === 'complete') return { tile, state: 'done' };
+      const rules = slot?.rules ?? this.host.rules(wanted.tile, 'N');
+      const failure = this.failures.get(keyOf({ name, rules }));
+      if (failure && (slot?.state === 'failed' || failure.at === Infinity))
+        return { tile, state: 'failed', reason: failure.reason };
+      const under = this.slots.get(nameOf({ tile: wanted.tile, level: 'L1' }));
+      if (under?.state === 'failed')
+        return { tile, state: 'failed', reason: `its tile failed: ${this.failureOf(under)}` };
+      if (!asked.has(name)) return { tile, state: 'no room' };
+      return { tile, state: slot && slot.state !== 'queued' ? 'building' : 'queued' };
+    });
   }
 
   /** Whether no selection was made for the view, or one near it. */

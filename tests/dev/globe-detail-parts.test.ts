@@ -766,7 +766,8 @@ describe('on the page', () => {
   for (const [how, fail] of Object.entries(failures)) {
     it(`a job that ${how} after some parts leaves nothing of them`, async () => {
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      // It is tried once more before it has failed.
+      const wait = how === 'is not heard of again' ? (2 * STUCK_MS) / 100 + 20 : 10;
       const tiles = await page();
       sendPart('streets', 'streets:1');
       sendPart('buildings', 'buildings:1');
@@ -783,7 +784,8 @@ describe('on the page', () => {
 
     it(`a job for new rules that ${how} after some parts leaves no mixture`, async () => {
       const quiet = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const wait = how === 'is not heard of again' ? STUCK_MS / 100 + 20 : 10;
+      // It is tried once more before it has failed.
+      const wait = how === 'is not heard of again' ? (2 * STUCK_MS) / 100 + 20 : 10;
       const tiles = await madeAgain();
       sendPart('streets', 'streets:2');
       await frames(tiles, 4);
