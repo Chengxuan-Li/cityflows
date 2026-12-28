@@ -40,12 +40,14 @@ import { buildingHeights, buildingPieces, tagTopM } from '../../src/render3d/roo
 import { mapPalettes, style } from '../../src/render/style';
 import type { ContextAreaFeature, RoofShape } from '../../src/schema/city';
 import type { Pick as Picked } from './assemble';
+import { repeats } from './cache';
 import type { Packed } from './job-build';
 import { unitToLonLat, type BuildingFacts, type TileFrame } from './overture';
+import { indexed, shortNormals } from './pack';
 import type { PlacedPatch } from './patches';
 import { paintedAs, resolvePaint, scopeAt, type Paint, type Sheets } from './sheets';
 
-/** Row 0 says that a vertex has no row: its own colours hold, as in the near detail. */
+/** Row 0 is empty: a vertex that has no row, as a box in a test. */
 export const NO_ROW = 0;
 /** The one row of every plinth. */
 export const PLINTH_ROW = 1;
@@ -96,8 +98,6 @@ export interface PaintedBuilding {
 
 /** The rows of a tile, and what they are worked out from. */
 export interface Painting {
-  /** Its walls have no windows: plain blocks and boxes (`paintedWalls`). */
-  plain?: true;
   /** `paintKey` of the rules it is painted by. */
   key: string;
   region: RoofRegion;
@@ -636,6 +636,93 @@ export function takeColours(
   attributes.row = { array, itemSize: 1, normalized: false };
 }
 
+// The layout of a tile's vertices, in place of the app's attributes. Those that say one thing of a
+// whole wall or roof are in a table of the tile's surfaces, a number of it a vertex; those that say
+// nothing are gone.
+//   position   as the app has it: rounded to a centimetre it shows, the heights above all;
+//   normal     four Int16: the normal, and how far the smooth normal is turned from it (`bend`);
+//   wall       with windows, where on the wall it is (`windowInfo.xy`) as two floats; of a plain
+//              block its row and its height over the building's foot;
+//   surface    with windows alone: its place in `surfaces`.
+
+/** The most the smooth normal of a wall is turned from its own, radians, which the fourth number of a
+ * normal is a share of: `smoothFacadeNormals` takes corners up to 32 degrees for a curve. */
+export const BEND_MOST = 0.6;
+/** Steps to a metre of a plain block's heights. */
+export const HEIGHT_STEPS = 64;
+
+/** A plain block's vertices: the row of each, and its height over the building's foot, metres. */
+export function plainWalls(rows: ArrayLike<number>, heights: (vertex: number) => number) {
+  let most = 0;
+  for (let i = 0; i < rows.length; i++) most = Math.max(most, rows[i]!);
+  const array = rowArray(rows.length * 2, most + 1);
+  for (let i = 0; i < rows.length; i++) {
+    array[i * 2] = rows[i]!;
+    array[i * 2 + 1] = Math.min(65535, Math.max(0, Math.round(heights(i) * HEIGHT_STEPS)));
+  }
+  return { array, itemSize: 2, normalized: false };
+}
+
+/** Lays a tile's buildings out in as few bytes as draw the same: after `takeColours`, with the
+ * smooth normals. `plain` as there. */
+export function lighten({ attributes, ids }: Packed, plain: boolean): Omit<Packed, 'painting'> {
+  const of = (name: string) => attributes[name]!.array as Float32Array;
+  const [normal, smooth, info, row] = ['normal', 'smoothNormal', 'windowInfo', 'row'].map(of) as [
+    Float32Array,
+    Float32Array,
+    Float32Array,
+    Float32Array,
+  ];
+  const turn = (i: number) => {
+    const [x, z, u, w] = [normal[i * 3]!, normal[i * 3 + 2]!, smooth[i * 3]!, smooth[i * 3 + 2]!];
+    return Math.atan2(x * w - z * u, x * u + z * w) / BEND_MOST;
+  };
+  const shape = {
+    position: attributes.position!,
+    normal: { array: shortNormals(normal, turn), itemSize: 4, normalized: true },
+  };
+  if (plain) {
+    const wall = plainWalls(row, (i) => info[i * 3 + 1]!);
+    return indexed({ attributes: { ...shape, wall }, ids });
+  }
+
+  const count = row.length;
+  const seed = of('windowSeed'),
+    facade = of('facade');
+  // Its row, seed, kind (`facade.x`) and storey height, then the wall's height, and where its run of
+  // windows starts and how long it is: every bit of them, since the windows are drawn by hashes.
+  const all = new Float32Array(count * 8),
+    wall = new Float32Array(count * 2);
+  for (let i = 0; i < count; i++) {
+    all[i * 8] = row[i]!;
+    all[i * 8 + 1] = seed[i]!;
+    all[i * 8 + 2] = facade[i * 4]!;
+    all[i * 8 + 3] = info[i * 3 + 2]!;
+    for (let k = 1; k < 4; k++) all[i * 8 + 3 + k] = facade[i * 4 + k]!;
+    wall[i * 2] = info[i * 3]!;
+    wall[i * 2 + 1] = info[i * 3 + 1]!;
+  }
+  const { codes, distinct } = repeats(new Int32Array(all.buffer), 8);
+  // Whole lines of the texture (`surfaceTexture`).
+  const line = ROWS_ACROSS * 4;
+  const surfaces = new Float32Array(Math.ceil(distinct.length / line) * line);
+  surfaces.set(
+    new Float32Array(distinct.buffer as ArrayBuffer, distinct.byteOffset, distinct.length),
+  );
+  const surface = rowArray(count, distinct.length / 8);
+  let seen = 0;
+  for (let i = 0; i < count; i++) surface[i] = codes[i] ? seen - codes[i]! : seen++;
+  const packed = indexed({
+    attributes: {
+      ...shape,
+      wall: { array: wall, itemSize: 2, normalized: false },
+      surface: { array: surface, itemSize: 1, normalized: false },
+    },
+    ids,
+  });
+  return { ...packed, surfaces };
+}
+
 // --- The material ---------------------------------------------------------------------------
 
 /** The rows as a texture, or one empty row for what has none. `painting.texels` is from then on a
@@ -655,14 +742,26 @@ export function rowTexture(painting?: Painting): DataTexture {
   return texture;
 }
 
+/** The surfaces of a tile as a texture, two texels each. Its copy in memory goes once it is sent. */
+export function surfaceTexture(surfaces: Float32Array<ArrayBuffer>): DataTexture {
+  const height = surfaces.length / 4 / ROWS_ACROSS;
+  const texture = new DataTexture(surfaces, ROWS_ACROSS, height, RGBAFormat, FloatType);
+  texture.magFilter = texture.minFilter = NearestFilter;
+  texture.needsUpdate = true;
+  texture.onUpdate = () => {
+    (texture.image as { data: Float32Array }).data = new Float32Array(0);
+  };
+  return texture;
+}
+/** What a plain block has in their place. */
+const noSurfaces = rowTexture();
+
 // A row, by its third number, which is a colour (0xRRGGBB) and one more:
 //   over 0    a roof: its finish, the finish's colour, the plain look's colour, the finish's tone;
 //             with finish 0 the second number is the facade kind (`facade.x`);
-//   under 0   walls: their style (the two numbers of `uv`), the plain look's colour, the kind;
-//   0         no row: the vertex's own attributes hold.
-// The style pass (style-pass.ts) reads `uv` and `facade` right after `begin_vertex`: from there on
-// they are what the row says. A mesh without the attribute reads any number for it, and the texture
-// of one row gives that row for each.
+//   under 0   walls: their style (the two numbers of `uv`), the plain look's colour, the kind.
+// The app's walls and the style pass (style-pass.ts) read attributes that a tile does not have: each
+// name is defined here as what the row, the surface and the vertex say of it.
 //
 // Walls without windows (`paintPlain`): the Model look takes a glass wall's colour from its panes, and
 // draws a retail box's and a hall's band against the wall's height, which plain walls do not say. So
@@ -684,59 +783,85 @@ vec4 cfPlainRow() {
 }
 `;
 const rowShader = `
-attribute float row;
-uniform highp sampler2D paintRows;
+attribute vec4 bend;
+attribute vec2 wall;
+attribute float surface;
+uniform highp sampler2D paintRows, paintSurfaces;
 uniform float paintPlain;
-vec4 cfRow;
+vec4 cfRow, cfWall;
+vec3 cfInfo;
+float cfSeed;
 ${plainRow}
-vec4 cfRowAt(float n) {
-  int at = int(n + 0.5);
-  ivec2 last = textureSize(paintRows, 0) - 1;
-  return texelFetch(paintRows, min(ivec2(at % ${ROWS_ACROSS}, at / ${ROWS_ACROSS}), last), 0);
+vec4 cfTexel(highp sampler2D table, int at) {
+  return texelFetch(table, ivec2(at % ${ROWS_ACROSS}, at / ${ROWS_ACROSS}), 0);
+}
+void cfReadWall() {
+  if (paintPlain > 0.5) {
+    cfRow = cfTexel(paintRows, int(wall.x + 0.5));
+    cfRow = cfPlainRow();
+    cfInfo = vec3(0.0, wall.y / ${float(HEIGHT_STEPS)}, 0.0);
+    cfWall = vec4(0.0);
+    cfSeed = 0.0;
+    return;
+  }
+  int at = 2 * int(surface + 0.5);
+  vec4 one = cfTexel(paintSurfaces, at);
+  cfRow = cfTexel(paintRows, int(one.x + 0.5));
+  cfSeed = one.y;
+  cfInfo = vec3(wall, one.w);
+  cfWall = vec4(one.z, cfTexel(paintSurfaces, at + 1).xyz);
 }
 vec3 cfRowColour(float n) {
   vec3 c = vec3(floor(n / 65536.0), mod(floor(n / 256.0), 256.0), mod(n, 256.0)) / 255.0;
   return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
 }
-vec2 cfRowStyle(vec2 baked) {
-  return cfRow.z == 0.0 ? baked : cfRow.z < 0.0 ? cfRow.xy : vec2(0.0);
+vec4 cfFacade() {
+  if (cfRow.z < 0.0) return vec4(cfWall.x > 0.0 ? cfWall.x : cfRow.w, cfWall.yzw);
+  return cfRow.x > 0.0 ? vec4(cfWall.x, cfRow.xyw) : vec4(cfRow.y, 0.0, 0.0, 0.0);
 }
-vec4 cfRowFacade(vec4 baked) {
-  if (cfRow.z == 0.0) return baked;
-  if (cfRow.z < 0.0) return vec4(baked.x > 0.0 ? baked.x : cfRow.w, baked.yzw);
-  return cfRow.x > 0.0 ? vec4(baked.x, cfRow.xyw) : vec4(cfRow.y, 0.0, 0.0, 0.0);
+vec3 cfSmoothNormal() {
+  float turn = bend.w * ${BEND_MOST.toFixed(4)}, c = cos(turn), s = sin(turn);
+  return vec3(normal.x * c - normal.z * s, normal.y, normal.z * c + normal.x * s);
 }
 `;
+/** The app's attributes, by what stands for them. */
+const stands = {
+  windowInfo: 'cfInfo',
+  windowSeed: 'cfSeed',
+  facade: 'cfFacade()',
+  // The churches' floodlights, which this page never lights.
+  floodInfo: 'vec2(0.0)',
+  smoothNormal: 'cfSmoothNormal()',
+  uv: '(cfRow.z < 0.0 ? cfRow.xy : vec2(0.0))',
+};
+const declared = new RegExp(`attribute \\w+ (?:${Object.keys(stands).join('|')});`, 'g');
 
-/** Makes the app's walls and roofs (`buildingMaterial`) read their colours from `rows`. All such
- * materials have one program. `plain`: the walls have no windows. */
+/** Makes the app's walls and roofs (`buildingMaterial`) draw a tile's buildings (`lighten`): their
+ * colours from `rows`, the rest from `surfaces`; without these they are plain blocks. All such
+ * materials have one program. */
 export function paintedWalls<M extends Material>(
   material: M,
   rows: IUniform<DataTexture>,
-  plain = false,
+  surfaces?: DataTexture,
 ): M {
   const key = material.customProgramCacheKey();
   const app = material.onBeforeCompile;
   material.onBeforeCompile = (shader, renderer) => {
     app.call(material, shader, renderer);
     shader.uniforms.paintRows = rows;
-    shader.uniforms.paintPlain = { value: Number(plain) };
+    shader.uniforms.paintSurfaces = { value: surfaces ?? noSurfaces };
+    shader.uniforms.paintPlain = { value: Number(!surfaces) };
     shader.vertexShader =
       rowShader +
-      shader.vertexShader
-        .replace(
-          '#include <color_vertex>',
-          `#include <color_vertex>
-cfRow = cfRowAt(row);
-if (paintPlain > 0.5) cfRow = cfPlainRow();
-if (cfRow.z != 0.0) vColor.rgb = cfRowColour(abs(cfRow.z) - 1.0);`,
-        )
-        .replace(
-          '#include <begin_vertex>',
-          `#define uv cfRowStyle(uv)
-#define facade cfRowFacade(facade)
-#include <begin_vertex>`,
-        );
+      shader.vertexShader.replace(declared, '').replace(
+        '#include <color_vertex>',
+        `#include <color_vertex>
+cfReadWall();
+vColor.rgb = cfRowColour(max(abs(cfRow.z) - 1.0, 0.0));
+${Object.entries(stands)
+  .map(([name, by]) => `#define ${name} ${by}`)
+  .join('\n')}`,
+      );
   };
   material.customProgramCacheKey = () => `${key} rows`;
   return material;

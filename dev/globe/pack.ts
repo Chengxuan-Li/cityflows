@@ -1,6 +1,7 @@
 // Prototype (not for main): three.js objects built in a worker, as plain data the main thread
 // can draw (unpack.ts). Buffers travel once each, by transfer. A material's shader hook cannot
 // travel: it is run here on three's own shader text, and the text it leaves is sent instead.
+// `shortNormals` and `indexed` make a tile's own view smaller (palette.ts `lighten`).
 import {
   Material,
   ShaderLib,
@@ -15,7 +16,117 @@ import {
   type Texture,
 } from 'three';
 import type { SourceRange } from '../../src/render3d/context';
+import { repeats } from './cache';
 import { RefList, tableOf, type IdTable } from './ids';
+import type { Packed } from './job-build';
+
+type Shorts = Int16Array<ArrayBuffer>;
+/** Tries a normal at so many lengths. */
+const LENGTHS = 128;
+
+/** Writes a direction to `out` as whole numbers for a normalised Int16 attribute. Its length says
+ * nothing, since every shader makes it one: of some lengths the one is taken whose whole numbers lie
+ * nearest to the direction. That matters on a slope, where a roof's courses are laid out along the
+ * normal, from an origin that may be far away. */
+function shortNormal(x: number, y: number, z: number, out: Shorts, at: number) {
+  const slopes = Math.abs(y) > 1e-3 && Math.abs(y) < 0.9999;
+  let least = Infinity;
+  for (let i = 0; i < (slopes ? LENGTHS : 1); i++) {
+    const by = 32767 - 61 * i;
+    const [a, b, c] = [Math.round(x * by), Math.round(y * by), Math.round(z * by)];
+    const length = Math.hypot(a, b, c) || 1;
+    const off = (a / length - x) ** 2 + (b / length - y) ** 2 + (c / length - z) ** 2;
+    if (off >= least) continue;
+    least = off;
+    out[at] = a;
+    out[at + 1] = b;
+    out[at + 2] = c;
+  }
+}
+
+/** Normals in 16 bits a number, four to a vertex: the fourth is `fourth` of the vertex, -1 to 1. */
+export function shortNormals(normals: Float32Array, fourth?: (vertex: number) => number) {
+  const count = normals.length / 3,
+    out = new Int16Array(count * 4);
+  for (let i = 0; i < count; i++) {
+    const at = i * 3;
+    // The corners of a face follow each other.
+    if (
+      i &&
+      normals[at] === normals[at - 3] &&
+      normals[at + 1] === normals[at - 2] &&
+      normals[at + 2] === normals[at - 1]
+    )
+      out.copyWithin(i * 4, i * 4 - 4, i * 4 - 1);
+    else shortNormal(normals[at]!, normals[at + 1]!, normals[at + 2]!, out, i * 4);
+    if (fourth) out[i * 4 + 3] = Math.round(fourth(i) * 32767);
+  }
+  return out;
+}
+
+/** The same triangles in the same order with an index, and each vertex once that has the same
+ * numbers as another of its object. Two objects share none, so that a table's ranges stay whole. */
+export function indexed({ attributes, ids }: Packed): Pick<Packed, 'attributes' | 'index' | 'ids'> {
+  const lists = Object.values(attributes).map(({ array, itemSize }) => {
+    const numbers = array as Uint16Array<ArrayBuffer>;
+    const words = (itemSize * numbers.BYTES_PER_ELEMENT) / 4;
+    // Bits as they are; what fills no whole word is small whole numbers.
+    return Number.isInteger(words)
+      ? {
+          list: new Int32Array(
+            numbers.buffer,
+            numbers.byteOffset,
+            numbers.length * (words / itemSize),
+          ),
+          size: words,
+        }
+      : { list: numbers, size: itemSize };
+  });
+  const count = lists[0]!.list.length / lists[0]!.size,
+    stride = lists.reduce((sum, { size }) => sum + size, 1);
+  const vertices = new Int32Array(count * stride);
+  const ranges = ids!.ranges;
+  for (let r = 0; r < ranges.length; r += 3)
+    for (let i = ranges[r + 1]!, end = i + ranges[r + 2]!; i < end; i++) vertices[i * stride] = r;
+  let column = 1;
+  for (const { list, size } of lists) {
+    for (let i = 0; i < count; i++)
+      for (let k = 0; k < size; k++) vertices[i * stride + column + k] = list[i * size + k]!;
+    column += size;
+  }
+  const { codes, distinct } = repeats(vertices, stride);
+  const kept = distinct.length / stride;
+  // The highest number of 16 bits is no vertex: WebGL takes it for the end of a strip.
+  const index = kept > 0xffff ? new Uint32Array(count) : new Uint16Array(count),
+    firsts = new Uint32Array(kept),
+    fewer = ranges.slice();
+  let seen = 0;
+  for (let r = 0; r < ranges.length; r += 3) {
+    fewer[r + 1] = seen;
+    for (let i = ranges[r + 1]!, end = i + ranges[r + 2]!; i < end; i++)
+      if (codes[i]) index[i] = seen - codes[i]!;
+      else {
+        firsts[seen] = i;
+        index[i] = seen++;
+      }
+    fewer[r + 2] = seen - fewer[r + 1]!;
+  }
+  return {
+    attributes: Object.fromEntries(
+      Object.entries(attributes).map(([name, a]) => {
+        const from = a.array as Float32Array;
+        const array = new (from.constructor as Float32ArrayConstructor)(kept * a.itemSize);
+        firsts.forEach((first, i) => {
+          for (let k = 0; k < a.itemSize; k++)
+            array[i * a.itemSize + k] = from[first * a.itemSize + k]!;
+        });
+        return [name, { ...a, array }];
+      }),
+    ),
+    index,
+    ids: { ...ids!, ranges: fewer },
+  };
+}
 
 export interface BufferRef {
   buffer: number;

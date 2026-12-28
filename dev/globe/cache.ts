@@ -10,7 +10,7 @@ import type { BufferRef, PackedLayer } from './pack';
 import type { Level } from './select';
 
 /** Bump when the generator's output changes. */
-export const GENERATOR = 'g8';
+export const GENERATOR = 'g9';
 /** The tiles unused for longest go when the store holds more than this. */
 export const LIMIT_BYTES = 1200e6;
 
@@ -329,6 +329,7 @@ const strides: Record<string, number> = {
   ranges: 3,
   texels: 4,
   fixed: 4,
+  surfaces: 8,
 };
 
 class Encoder {
@@ -559,7 +560,7 @@ function onGrids(array: Float32Array, grids: Grid[]) {
 
 /** The distinct rows in the order they come, and for each row 0 if it is the next of them, else how
  * many distinct rows ago it came. */
-function repeats(values: Int32Array, stride: number) {
+export function repeats(values: Int32Array, stride: number) {
   const count = values.length / stride;
   const codes = new Uint32Array(count),
     kept = new Int32Array(values.length);

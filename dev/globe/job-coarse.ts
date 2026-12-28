@@ -151,14 +151,17 @@ export async function coarse(job: CoarseJob) {
   const bitmap = await createImageBitmap(canvas);
   const groundMs = lap();
 
-  const buffers = [
+  const own = [
     ...(buildings ? Object.values(buildings.attributes).map((a) => a.array.buffer) : []),
     ...(buildings?.index ? [buildings.index.buffer] : []),
+    ...(built ? [built.shares.buffer] : []),
+  ] as ArrayBuffer[];
+  const buffers = [
+    ...own,
     ground.positions.buffer,
     ground.normals.buffer,
     ground.uvs.buffer,
     ground.indices.buffer,
-    ...(built ? [built.shares.buffer] : []),
   ] as ArrayBuffer[];
   const paintings = [buildings?.painting, built?.town.painting].filter(
     (painting) => painting !== undefined,
@@ -186,8 +189,9 @@ export async function coarse(job: CoarseJob) {
     other: 0,
     datasets: {},
     triangles: boxes.length * 10,
+    // Its ground is counted with its picture (tile-layer.ts `bytesOf`).
     bytes:
-      buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0) +
+      own.reduce((sum, buffer) => sum + buffer.byteLength, 0) +
       // The smaller copies of the shares.
       (built ? built.shares.byteLength / 3 : 0) +
       paintings.reduce((sum, painting) => sum + paintingBytes(painting), 0),

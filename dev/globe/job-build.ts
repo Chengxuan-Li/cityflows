@@ -21,7 +21,14 @@ import {
 } from './ground';
 import { RefList, tableOf, type IdTable } from './ids';
 import { inTime } from './in-time';
-import { paintedBuildings, paintingBytes, paintingOf, takeColours, type Painting } from './palette';
+import {
+  lighten,
+  paintedBuildings,
+  paintingBytes,
+  paintingOf,
+  takeColours,
+  type Painting,
+} from './palette';
 import { EXTENT, decodeLayer, readTile, tileFrame, type TileFrame, type TileId } from './overture';
 import { paintKey, shapeKey, sheetsAt, type Sheets } from './sheets';
 import {
@@ -52,8 +59,10 @@ export interface Packed {
   index?: ArrayBufferView;
   /** The building each vertex was made from (ids.ts). */
   ids?: IdTable;
-  /** What the numbers of the attribute `row` stand for: the colours of its walls and roofs. */
+  /** What the rows of its vertices stand for: the colours of its walls and roofs. */
   painting?: Painting;
+  /** What the numbers of the attribute `surface` stand for (palette.ts `lighten`). */
+  surfaces?: Float32Array<ArrayBuffer>;
 }
 
 export interface TileStats {
@@ -156,9 +165,10 @@ export function buildingMesh(
   const packed = pack(geometry, sources);
   if (geometry.getAttribute('normal')) {
     const buildings = paintedBuildings(frame, assembled, { roofs: context.roofs });
-    packed.painting = { ...paintingOf(key, region, buildings), ...(!near && { plain: true }) };
+    packed.painting = paintingOf(key, region, buildings);
     if (!near) measureHeights(packed.attributes, sources);
     takeColours(packed.attributes, sources, packed.painting, !near);
+    return { geometry, packed: { ...packed, ...lighten(packed, !near) } };
   }
   return { geometry, packed };
 }
@@ -170,6 +180,7 @@ const buffersOf = (packed: Packed) => [
   ...(packed.painting
     ? [packed.painting.texels.buffer as ArrayBuffer, packed.painting.fixed.buffer as ArrayBuffer]
     : []),
+  ...(packed.surfaces ? [packed.surfaces.buffer] : []),
 ];
 
 const copyOf = (packed: Packed): Packed => {
@@ -188,6 +199,7 @@ const copyOf = (packed: Packed): Packed => {
         fixed: copy(packed.painting.fixed),
       },
     }),
+    ...(packed.surfaces && { surfaces: copy(packed.surfaces) }),
   };
 };
 

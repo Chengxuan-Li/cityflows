@@ -829,7 +829,7 @@ describe('building boxes', () => {
         u[2]! * w[0]! - u[0]! * w[2]!,
         u[0]! * w[1]! - u[1]! * w[0]!,
       ];
-      const normal = [0, 1, 2].map((k) => n[index[t]! * 3 + k]! / 127);
+      const normal = [0, 1, 2].map((k) => n[index[t]! * 4 + k]! / 127);
       const length = Math.hypot(...face);
       expect(face.reduce((sum, v, k) => sum + (v / length) * normal[k]!, 0)).toBeGreaterThan(0.98);
       // Away from the middle of its box.

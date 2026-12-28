@@ -37,6 +37,7 @@ import { buildContext, buildingMaterial } from '../../src/render3d/context';
 import { roofRegion } from '../../src/render3d/roof-finish';
 import { createTerrain } from '../../src/render3d/terrain';
 import { mapPalettes } from '../../src/render/style';
+import { cornersOf, vertexOf, type Corner as Unpacked } from './globe-corners';
 
 const tile = { z: 14, x: 8549, y: 5695 };
 const frame = tileFrame(tile);
@@ -163,10 +164,8 @@ const refOf = (id: string) => {
 };
 
 /** What the shader reads at a vertex, in the terms of the attributes that were baked. */
-function drawnAt({ attributes, painting }: Packed, i: number) {
-  const row = (attributes.row!.array as Uint16Array)[i]!;
+function drawnAt({ painting }: Packed, { row, facade }: Unpacked) {
   const [x, y, z, w] = painting!.texels.subarray(row * 4, row * 4 + 4) as unknown as number[];
-  const facade = [...(attributes.facade!.array as Float32Array).subarray(i * 4, i * 4 + 4)];
   const colour = new Color(Math.abs(z!) - 1);
   if (z! < 0) return { colour, style: [x, y], facade: [facade[0] || w, ...facade.slice(1)] };
   return { colour, style: [0, 0], facade: x! > 0 ? [facade[0], x, y, w] : [y, 0, 0, 0] };
@@ -196,7 +195,7 @@ describe('the rows of a tile’s buildings', () => {
         const rows = new Set(rowsOf(painting, ref!).flatMap(({ wall, roof }) => [wall, roof]));
         for (const { start, count } of rangeOf(packed.ids!, ref!))
           for (let i = start; i < start + count; i++) {
-            const row = (packed.attributes.row!.array as Uint16Array)[i]!;
+            const { row } = vertexOf(packed, i);
             if (row !== PLINTH_ROW) expect(rows).toContain(row);
           }
       }
@@ -218,11 +217,12 @@ describe('the rows of a tile’s buildings', () => {
       (name) => baked.getAttribute(name).array as Float32Array,
     ) as [Float32Array, Float32Array, Float32Array];
     const count = baked.getAttribute('position').count;
-    expect(packed.attributes.position!.array).toHaveProperty('length', count * 3);
+    const corners = cornersOf(packed);
+    expect(corners).toHaveLength(count);
     let off = 0;
     const other: number[] = [];
     for (let i = 0; i < count; i++) {
-      const drawn = drawnAt(packed, i);
+      const drawn = drawnAt(packed, corners[i]!);
       drawn.colour.toArray().forEach((v, k) => {
         off = Math.max(off, Math.abs(v - colour[i * 3 + k]!));
       });
@@ -239,15 +239,11 @@ describe('the rows of a tile’s buildings', () => {
     for (const { packed } of [near, far]) {
       expect(packed.attributes).not.toHaveProperty('color');
       expect(packed.attributes).not.toHaveProperty('uv');
-      expect(packed.attributes.row).toMatchObject({ itemSize: 1, normalized: false });
-      expect(packed.attributes.row!.array).toBeInstanceOf(Uint16Array);
     }
   });
 
   it('paint the tops of the plain blocks as roofs and their sides as walls', () => {
     const { packed, painting } = far;
-    const normal = packed.attributes.normal!.array as Float32Array,
-      row = packed.attributes.row!.array as Uint16Array;
     expect(painting.texels).toEqual(near.painting.texels);
     const roofs = new Set(
       painting.buildings.flatMap(({ ref }) => rowsOf(painting, ref)).map((r) => r.roof),
@@ -257,9 +253,10 @@ describe('the rows of a tile’s buildings', () => {
       if (canopies.has(ref!)) continue;
       for (const { start, count } of rangeOf(packed.ids!, ref!))
         for (let i = start; i < start + count; i++) {
-          if (normal[i * 3 + 1]! > 0.5) expect(roofs.has(row[i]!)).toBe(true);
-          else if (Math.abs(normal[i * 3 + 1]!) < 0.5 && ref !== far.features.at(-1)!.ref)
-            expect(roofs.has(row[i]!)).toBe(false);
+          const { normal, row } = vertexOf(packed, i);
+          if (normal[1]! > 0.5) expect(roofs.has(row)).toBe(true);
+          else if (Math.abs(normal[1]!) < 0.5 && ref !== far.features.at(-1)!.ref)
+            expect(roofs.has(row)).toBe(false);
         }
     }
   });
@@ -388,9 +385,9 @@ describe('the boxes of a coarse tile', () => {
   it('take the colours of their buildings', () => {
     const { boxes, painting } = boxesOf(world);
     const mesh = boxMesh(boxes, () => 0);
-    const row = mesh.attributes.row!.array as Uint16Array;
+    const row = Uint32Array.from({ length: boxes.length * 20 }, (_, i) => vertexOf(mesh, i).row);
     expect(boxes.length).toBeGreaterThan(60);
-    expect(row).toHaveLength(boxes.length * 20);
+    expect(mesh.attributes.wall!.array).toHaveLength(boxes.length * 40);
     expect(mesh.attributes).not.toHaveProperty('color');
     const fine = build('far').painting;
     const texel = (of: Painting, r: number) => [...of.texels.subarray(r * 4, r * 4 + 4)];
@@ -456,15 +453,14 @@ describe('the numbers of the rows', () => {
 describe('the heights of plain walls', () => {
   it('go from the foot of the building to its top', () => {
     const { packed } = build('far');
-    const info = packed.attributes.windowInfo!.array as Float32Array;
     const range = rangeOf(packed.ids!, refOf('tower'));
     const ys = range.flatMap(({ start, count }) =>
-      Array.from({ length: count }, (_, i) => info[(start + i) * 3 + 1]!),
+      Array.from({ length: count }, (_, i) => vertexOf(packed, start + i).windowInfo[1]!),
     );
     expect(Math.min(...ys)).toBe(0);
     expect(Math.max(...ys)).toBeGreaterThanOrEqual(60);
     // It still has no windows.
-    expect(info.every((v, i) => i % 3 === 1 || v === 0)).toBe(true);
+    expect(packed).not.toHaveProperty('surfaces');
   });
 });
 
@@ -528,7 +524,7 @@ describe('the material that reads the rows', () => {
     expect([plainOf('near'), plainOf('far')]).toEqual([{ value: 0 }, { value: 1 }]);
   });
 
-  it('is shared by the near detail’s walls, whose colours stay in their vertices', () => {
+  it('is not that of the near detail’s walls, which keep the app’s attributes', () => {
     const layers = new TileLayers(new Map());
     const { packed } = build('near');
     const layer = layers.make({ buildings: packed }, { x: 0, z: 0, scale: 1 });
@@ -537,12 +533,12 @@ describe('the material that reads the rows', () => {
     const [tiles, detail] = [layer.buildings!, near].map(
       (mesh) => mesh.material as MeshLambertMaterial,
     ) as [MeshLambertMaterial, MeshLambertMaterial];
-    expect(detail.customProgramCacheKey()).toBe(tiles.customProgramCacheKey());
-    const [a, b] = [written(tiles), written(detail)];
-    expect(b.vertexShader).toBe(a.vertexShader);
-    expect(b.fragmentShader).toBe(a.fragmentShader);
-    const { value } = b.uniforms.paintRows as { value: ReturnType<typeof rowTexture> };
-    expect(value.image.width).toBe(1);
+    expect(detail.customProgramCacheKey()).not.toBe(tiles.customProgramCacheKey());
+    const [a, b, app] = [tiles, detail, buildingMaterial()].map(written);
+    expect(b!.vertexShader).toBe(app!.vertexShader);
+    expect(b!.vertexShader).not.toBe(a!.vertexShader);
+    // What a wall looks like is written once, for both.
+    expect(b!.fragmentShader).toBe(a!.fragmentShader);
   });
 });
 

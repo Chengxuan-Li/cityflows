@@ -35,7 +35,6 @@ import { skyUniforms } from '../../src/render3d/effects';
 import type { Element } from '../../src/render3d/style-looks';
 import { setIds } from './ids';
 import type { BufferRef, PackedAttribute, PackedLayer, PackedMaterial } from './pack';
-import { paintedWalls, rowTexture } from './palette';
 
 /** Uniforms the app's modules keep one of and update as they draw: a material from the worker
  * takes these in place of the copies it came with. */
@@ -86,8 +85,6 @@ function wallsText() {
   };
   return walls;
 }
-/** The near detail's walls have their colours in their vertices: rows that say nothing. */
-const noRows = { value: rowTexture() };
 
 export interface Unpacked {
   /** One group a layer. */
@@ -182,7 +179,6 @@ export function unpack(packed: PackedLayer): Unpacked {
       const isWalls = app.vertex === vertex && app.fragment === fragment;
       const own = isWalls ? app.key : `globe-${key}`;
       material.customProgramCacheKey = () => own;
-      if (isWalls) paintedWalls(material, noRows);
     }
     return material;
   });

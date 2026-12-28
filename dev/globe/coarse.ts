@@ -16,10 +16,9 @@ import {
   NO_ROW,
   paintedBuildings,
   paintingOf,
-  rowArray,
+  plainWalls,
   rowsAfter,
   type PaintedBuilding,
-  type Painting,
   type Town,
 } from './palette';
 import {
@@ -840,8 +839,7 @@ export function heldBoxes(
       painted.push(...painters);
     }
   const region = roofRegion(undefined, frame.origin);
-  const painting: Painting = { ...paintingOf(key, region, painted), plain: true };
-  return { children, boxes, painting };
+  return { children, boxes, painting: paintingOf(key, region, painted) };
 }
 
 /** Corners of a box as drawn: four walls and a roof. */
@@ -855,14 +853,12 @@ export function boxMesh(
 ): Packed {
   const count = boxes.length * BOX_VERTICES;
   const positions = new Float32Array(count * 3),
-    normals = new Int8Array(count * 3),
-    // How high over its building's foot a corner is (job-build.ts `measureHeights`), in a byte: the
+    // Four to a vertex, as the plain buildings have them; the fourth is 0, for no curve.
+    normals = new Int8Array(count * 4),
+    // How high over its building's foot a corner is (job-build.ts `measureHeights`), to a metre: the
     // shade it is for ends far below 255 m.
-    heights = new Uint8Array(count * 3),
-    rows = rowArray(
-      count,
-      boxes.reduce((most, { row = NO_ROW }) => Math.max(most, row + 2), 0),
-    );
+    heights = new Uint8Array(count),
+    rows = new Uint32Array(count);
   const index =
     count > 65535 ? new Uint32Array(boxes.length * 30) : new Uint16Array(boxes.length * 30);
   let vertex = 0,
@@ -870,10 +866,10 @@ export function boxMesh(
   const quad = (points: number[][], normal: number[], row: number, footM: number) => {
     for (const p of points) {
       positions.set(p, vertex * 3);
-      heights[vertex * 3 + 1] = Math.min(255, Math.max(0, Math.round(p[1]! - footM)));
+      heights[vertex] = Math.min(255, Math.max(0, Math.round(p[1]! - footM)));
       normals.set(
         normal.map((v) => Math.round(v * 127)),
-        vertex * 3,
+        vertex * 4,
       );
       rows[vertex] = row;
       vertex++;
@@ -927,20 +923,11 @@ export function boxMesh(
       base,
     );
   }
-  const zeros = (itemSize: number) => ({
-    array: new Uint8Array(count * itemSize),
-    itemSize,
-    normalized: false,
-  });
   return {
     attributes: {
       position: { array: positions, itemSize: 3, normalized: false },
-      normal: { array: normals, itemSize: 3, normalized: true },
-      row: { array: rows, itemSize: 1, normalized: false },
-      windowInfo: { array: heights, itemSize: 3, normalized: false },
-      windowSeed: zeros(1),
-      facade: zeros(4),
-      smoothNormal: { array: normals.slice(), itemSize: 3, normalized: true },
+      normal: { array: normals, itemSize: 4, normalized: true },
+      wall: plainWalls(rows, (i) => heights[i]!),
     },
     index,
   };
