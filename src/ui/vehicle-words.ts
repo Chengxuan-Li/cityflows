@@ -1,5 +1,5 @@
 // TASK-710: a moving vehicle in words: what it is, its line and where it goes, where known. The
-// follow panel reads it; TASK-594's vehicle labels may share it.
+// follow panel reads it; TASK-711's vehicle labels may share it.
 import type { CompiledCity } from '../network';
 import { railTimetable } from '../network/trams';
 import type { FollowTarget } from '../render/follow';

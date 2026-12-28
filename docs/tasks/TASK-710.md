@@ -48,7 +48,7 @@ work)".
   has moved `followLabelPx` (120 px) since the last placement; a vehicle standing at a light lets
   them settle as for a still camera.
 - **Shared description** (`src/ui/vehicle-words.ts`): a vehicle's kind, line and destination in
-  words, for the follow panel (and for TASK-594's labels).
+  words, for the follow panel (and for TASK-711's labels).
 
 ## Tests
 
