@@ -273,9 +273,13 @@ export class View implements Side {
     this.look(at.x, at.z, at.distance, pose.pitch, pose.bearing);
   }
 
+  /** The canvas's height when it last showed: it has none while the globe is in its place. */
+  private heightPx = 900;
+
   /** Tells the tiles what the camera sees. */
   private see() {
     const { camera, controls, tiles, canvas } = this;
+    this.heightPx = canvas.clientHeight || this.heightPx;
     const { x, y, z } = camera.position,
       { target } = controls;
     const [ux, uy] = tiles.toUnit(target.x, target.z);
@@ -287,7 +291,7 @@ export class View implements Side {
       fovDeg: camera.fov,
       aspect: camera.aspect,
       // Not the pixels drawn: more of those (`scale`) must not ask for more tiles.
-      heightPx: canvas.clientHeight || 900,
+      heightPx: this.heightPx,
       farM: far,
       clearM: CLEAR * fairWeather.visibilityM * visual.fogDistance * air,
     });
@@ -336,7 +340,8 @@ export class View implements Side {
       }
     }
     this.tiles.tick(now);
-    if (!this.dirty) return;
+    // Nothing is drawn while the globe is in its place.
+    if (!this.dirty || !this.canvas.clientHeight) return;
     this.dirty = false;
     this.frames++;
     const { renderer, tiles } = this;

@@ -158,6 +158,7 @@ function flyTo(lon: number, lat: number, name?: string) {
   const side = state.mode === 'view' ? view : globe;
   const to: GeoPose = { lon, lat, ...opening() };
   flight = { path: flightPath(side.at(), to) };
+  handover.arm();
   render();
 }
 function endFlight() {
@@ -169,16 +170,19 @@ for (const element of [canvas, document.querySelector<HTMLElement>('#map')!])
     element.addEventListener(type, endFlight, { capture: true, passive: true });
 
 view.onFrame = (now) => {
+  const side = state.mode;
+  let share = 0;
   if (flight) {
     flight.from ??= now;
-    const share = (now - flight.from) / flight.path.ms;
-    (state.mode === 'view' ? view : globe).goTo(flight.path.at(share));
-    // The last pose is held until the 3D view shows it.
-    if (share >= 1 && state.mode === 'view') endFlight();
+    share = (now - flight.from) / flight.path.ms;
+    (side === 'view' ? view : globe).goTo(flight.path.at(share));
   }
-  if (!handsOver) return;
-  handover.update(now);
-  keepMapAhead(now);
+  if (handsOver) {
+    handover.update(now);
+    keepMapAhead(now);
+  }
+  // The last pose is held until the 3D view shows it, if it is to come.
+  if (share >= 1 && (side === 'view' || (state.mode === side && !handover.moving))) endFlight();
 };
 view.onShift = (by) => {
   const { x, z } = shiftPoint(by, marker.position);
@@ -328,9 +332,14 @@ const api = {
     return unitToLonLat(ux, uy);
   },
   idle: () => tiles.pending().complete === 0,
-  /** Every tile drawn and every near detail in (or failed). */
+  /** Every tile drawn and every near detail in (or failed), and the camera and the side that shows
+   * are where they are to stay. */
   settled: () =>
-    tiles.pending().complete === 0 && tiles.report().detailPending === 0 && tiles.running() === 0,
+    !flight &&
+    !handover.moving &&
+    tiles.pending().complete === 0 &&
+    tiles.report().detailPending === 0 &&
+    tiles.running() === 0,
   settings,
 };
 (window as unknown as { globe: typeof api }).globe = api;

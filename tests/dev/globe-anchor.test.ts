@@ -1,6 +1,7 @@
 // Prototype (not for main): the anchor that follows the camera (dev/globe/scene-frame.ts) and the
 // hand-over between the 3D view and the globe (dev/globe/handover.ts).
 import { describe, expect, it } from 'vitest';
+import { flightPath } from '../../dev/globe/flight';
 import {
   FADE_MS,
   GLOBE_ABOVE_M,
@@ -298,11 +299,11 @@ describe('when one gives way to the other', () => {
     expect(crossing.next('view', 900)).toBeUndefined();
     expect(crossing.next('view', 149_000)).toBeUndefined();
     expect(crossing.next('view', 151_000)).toBe('globe');
-    crossing.done('globe');
+    crossing.arm('globe');
     expect(crossing.next('globe', 151_000)).toBeUndefined();
     expect(crossing.next('globe', 130_000)).toBeUndefined();
     expect(crossing.next('globe', 119_000)).toBe('view');
-    crossing.done('view');
+    crossing.arm('view');
     expect(crossing.next('view', 119_000)).toBeUndefined();
     expect(crossing.next('view', 140_000)).toBeUndefined();
   });
@@ -315,7 +316,7 @@ describe('when one gives way to the other', () => {
     for (let i = 0; i < 400; i++) {
       const to = crossing.next(mode, 136_000 + 15_500 * Math.sin(i / 5));
       if (!to) continue;
-      crossing.done(to);
+      crossing.arm(to);
       mode = to;
       changes++;
     }
@@ -340,6 +341,64 @@ describe('when one gives way to the other', () => {
     expect(crossing.next('globe', 20_000)).toBeUndefined();
     crossing.next('globe', 130_000);
     expect(crossing.next('globe', 110_000)).toBe('view');
+  });
+});
+
+describe('a flight over the globe', () => {
+  const freiburg = { lon: 7.8522, lat: 47.9959 };
+  const places = {
+    freiburg,
+    basel: { lon: 7.5886, lat: 47.5596 },
+    frankfurt: { lon: 8.6821, lat: 50.1109 },
+    cusco: { lon: -71.9785, lat: -13.5167 },
+  };
+  /** The page's frame (main.ts `view.onFrame`), without the page: which side shows at the end. */
+  const fly = (from: number, to: { lon: number; lat: number }, armed: boolean) => {
+    const crossing = new Crossing();
+    let mode: Mode = 'globe';
+    // A button opened the globe here.
+    crossing.next(mode, from);
+    if (armed) crossing.arm(mode);
+    const pose = { ...freiburg, distance: from, pitch: 60, bearing: 0 };
+    const path = flightPath(pose, { ...to, distance: 900, pitch: 38, bearing: 20 });
+    for (let i = 0; i <= 200; i++) {
+      const next = crossing.next(mode, path.at(i / 200).distance);
+      if (next) crossing.arm((mode = next));
+    }
+    return mode;
+  };
+
+  it('ends in the 3D view, however near the ground a button opened the globe', () => {
+    for (const to of Object.values(places))
+      for (const from of [900, 62_000, 100_000, 140_000, 9e6])
+        expect(fly(from, to, true)).toBe('view');
+    // What the flight does for it.
+    expect(fly(62_000, places.frankfurt, false)).toBe('globe');
+  });
+
+  it('is armed by the hand-over, which says while it moves', () => {
+    const at = { ...freiburg, distance: 62_000, pitch: 38, bearing: 20 };
+    const side = (ready: boolean) => ({
+      element: { style: { display: '', opacity: '', pointerEvents: '' } },
+      ready,
+      at: () => at,
+      goTo: () => {},
+    });
+    let mode: Mode = 'globe';
+    const handover = new Handover({
+      view: side(true),
+      globe: side(true),
+      mode: () => mode,
+      show: (next) => (mode = next),
+    });
+    handover.update(0);
+    expect(handover.moving).toBe(false);
+    handover.arm();
+    handover.update(16);
+    expect(handover.moving).toBe(true);
+    handover.update(16 + FADE_MS);
+    expect(handover.moving).toBe(false);
+    expect(mode).toBe('view');
   });
 });
 

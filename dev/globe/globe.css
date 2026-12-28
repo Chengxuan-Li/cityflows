@@ -15,6 +15,10 @@ body {
   width: calc(100% - 340px);
   height: 100%;
 }
+/* The map's credits have a layer of their own, which must stay under the 3D view. */
+#map {
+  isolation: isolate;
+}
 #view {
   display: block;
 }

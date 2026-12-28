@@ -79,8 +79,9 @@ export class Crossing {
     return mode === 'view' ? 'globe' : 'view';
   }
 
-  /** The hand-over to a side is complete. */
-  done(mode: Mode) {
+  /** The next crossing counts from here, wherever the camera is: the hand-over to a side is
+   * complete, or a flight leaves from it. */
+  arm(mode: Mode) {
     this.mode = mode;
     this.armed = true;
   }
@@ -133,6 +134,16 @@ export class Handover {
 
   constructor(private readonly options: HandoverOptions) {}
 
+  /** A flight leaves from the side that shows: it goes to its place, on whichever side that is. */
+  arm() {
+    this.crossing.arm(this.options.mode());
+  }
+
+  /** One side is giving way to the other. */
+  get moving() {
+    return this.move !== undefined;
+  }
+
   /** Called once a frame with the page's clock. */
   update(now: number) {
     const { view, globe } = this.options;
@@ -163,7 +174,7 @@ export class Handover {
     const share = move.fadeAt === undefined ? 0 : Math.min(1, (now - move.fadeAt) / FADE_MS);
     view.element.style.opacity = String(move.to === 'view' ? share : 1 - share);
     if (share < 1) return;
-    this.crossing.done(move.to);
+    this.crossing.arm(move.to);
     this.options.show(move.to);
     this.clear();
   }
