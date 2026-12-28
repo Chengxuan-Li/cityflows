@@ -117,7 +117,7 @@ export interface Streets {
   connectors: RawFeature[];
 }
 /** What a base tile holds, by layer. */
-export type Land = Omit<TileFacts, keyof Streets>;
+export type Land = Omit<TileFacts, keyof Streets | 'waterRound'>;
 
 const byId = (a: RawFeature, b: RawFeature) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 

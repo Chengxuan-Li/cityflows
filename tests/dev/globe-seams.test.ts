@@ -583,6 +583,40 @@ describe('a deck over the line with a junction on it', () => {
     expect(Math.abs(east! - west!)).toBeLessThan(0.02);
   });
 
+  // Units from the line. Wider than what counts for a street, so that it was land of the tile it lies in.
+  it.each([
+    ['16 to 80 m west of the line', -200, -40],
+    ['past the margin of the unit in the east', -450, -320],
+  ])('has one height there on both sides where it crosses a river %s', (_, from, to) => {
+    const river: RawFeature = {
+      id: 'gers-w80',
+      type: 3,
+      geometry: [[at(from, -1300), at(to, -1300), at(to, -900), at(from, -900)]],
+      crosses: false,
+      props: { class: 'river', sources: source('w80'), source_tags: '{"natural":"water"}' },
+    };
+    // A bridge with no street under it, of a class without doors, which would hold it where it is.
+    const town = streetsRound(CORNER);
+    const joints = [-1000, -500, 100, 950].map((x) => at(x, -1100));
+    joints.slice(1).forEach((end, i) =>
+      town.lines.push({
+        id: `w8${i + 1}`,
+        points: [joints[i]!, end],
+        kind: 'primary',
+        ...(i === 1 && { levels: '[{"value":1}]' }),
+      }),
+    );
+    town.nodes.push(...joints);
+    const [dry, wet] = [undefined, { water: [river] }].map((base) =>
+      FOUR.slice(0, 2).map((tile, i) =>
+        highest(town, { tile }, () => 280, at(i ? 0.02 : -0.02, -1100), base)!,
+      ),
+    );
+    // The app sets it by the water under it.
+    expect(Math.abs(wet![0]! - dry![0]!)).toBeGreaterThan(0.5);
+    expect(Math.abs(wet![1]! - wet![0]!)).toBeLessThan(0.02);
+  });
+
   it.each([
     [640, true],
     [900, false],

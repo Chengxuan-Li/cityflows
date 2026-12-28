@@ -25,6 +25,9 @@ export interface TileFacts {
   land: RawFeature[];
   landUse: RawFeature[];
   water: RawFeature[];
+  /** The water of the tiles round it too, not cut at its edge, for the heights of bridges alone: it is
+   * not drawn, and `tileOsm` leaves it out. */
+  waterRound?: RawFeature[];
   infrastructure: RawFeature[];
   landCover: RawFeature[];
 }

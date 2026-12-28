@@ -505,6 +505,18 @@ function* blockParts(
     yield;
     return compiled.ok ? { ...imported, compiled: compiled.compiled } : compiled;
   }
+  /** The land alone, as the importer reads it, in the frame of a city. */
+  const landOf = (data: typeof osm.data, geo: NonNullable<City['geo']>) => {
+    const [west, south, east, north] = geo.bbox;
+    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
+    const positions = new Map(data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
+    const bounds = {
+      min: lonLatToLocal(geo, { lon: west, lat: north }),
+      max: lonLatToLocal(geo, { lon: east, lat: south }),
+      ring: [...ring, ring[0]!],
+    };
+    return importContext(data, positions, bounds, [], true);
+  };
   let made = yield* cityOf(osm.data);
   if (!made.ok && problemOf(made)?.code !== 'osm_no_drivable_ways') {
     // The importer was written for OSM extracts and stops on some tiles. Once more without the
@@ -541,9 +553,6 @@ function* blockParts(
       errors.push(`import: ${geo}`);
       return false;
     }
-    const [west, south, east, north] = geo.bbox;
-    const ring = cornersOf(read).map(([lon, lat]) => lonLatToLocal(geo, { lon, lat }));
-    const positions = new Map(osm.data.node.map((node) => [node.id, lonLatToLocal(geo, node)]));
     source = {
       schemaVersion: 3,
       version: 0,
@@ -556,19 +565,7 @@ function* blockParts(
       places: {},
       nextId: 1,
       context: {
-        features: stage('core: import', () =>
-          importContext(
-            osm.data,
-            positions,
-            {
-              min: lonLatToLocal(geo, { lon: west, lat: north }),
-              max: lonLatToLocal(geo, { lon: east, lat: south }),
-              ring: [...ring, ring[0]!],
-            },
-            [],
-            true,
-          ),
-        ),
+        features: stage('core: import', () => landOf(osm.data, geo)),
       },
     } as City;
     count('roadless', 1);
@@ -628,7 +625,26 @@ function* blockParts(
   // its last five: junctions, places and signals, context, draped surfaces, markings). The heights
   // need the buildings (a house levels its ground); what follows makes walls and roofs of them,
   // which the streets need not wait for: they are made with their own layer.
-  const early = { ...rendered };
+  // They need the water beside the block as well, which nothing after them sees.
+  const waters = stage('core: water round the block', () => {
+    const { waterRound: water = [] } = near;
+    if (!water.length || !city.roads.some(({ grade }) => grade > 0)) return [];
+    const none = { segments: [], connectors: [], land: [], landUse: [], infrastructure: [] };
+    const round = tileOsm(
+      frame,
+      { ...none, landCover: [], water },
+      { landCover: false, box: read },
+    );
+    return landOf(round.data, geo);
+  });
+  const known = new Set(waters.map(({ ref }) => ref));
+  const early = {
+    ...rendered,
+    context: {
+      ...rendered.context,
+      features: [...features.filter(({ ref }) => !known.has(ref)), ...waters],
+    },
+  };
   copiedFrom(early, asMapped(rendered));
   const parts = buildGeometryParts(city, early, true, palette);
   const took: number[] = [];

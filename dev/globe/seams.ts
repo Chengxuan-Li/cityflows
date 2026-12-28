@@ -159,6 +159,7 @@ export function factsRound(
     land: layer('land'),
     landUse: layer('landUse'),
     water: layer('water'),
+    waterRound: joinLand(bases.map(({ tile, water }) => ({ tile, list: water }))),
     infrastructure: layer('infrastructure'),
     landCover: bases[0]!.landCover,
   };
@@ -411,6 +412,13 @@ export function factsOfUnit(
       land: land(facts.land),
       landUse: land(facts.landUse),
       water: land(facts.water),
+      // The app sets a bridge by the water under it, to 200 m along the structure (heights.ts
+      // `structureM`): what lies under one that crosses the edge must be known on both sides.
+      waterRound: facts.waterRound?.filter(
+        ({ type, geometry }) =>
+          type !== 1 &&
+          [region.near, ...region.along].some((part) => meets(bboxOf(geometry), part)),
+      ),
       infrastructure: land(facts.infrastructure),
       landCover: land(facts.landCover),
     },
