@@ -3,10 +3,11 @@
 import { assembleBuildings } from './assemble';
 import { checkpoint } from './cancel';
 import { detailParts, type DetailLayer, type DetailPart, type DetailStats } from './detail';
-import { EXTENT, tileFrame, type TileId } from './overture';
+import { EXTENT, tileFrame, tileKey, type TileId } from './overture';
 import { buildingsBeside, factsRound, regionOf, type Box } from './seams';
 import { sheetsAt, type Sheets } from './sheets';
 import {
+  NetworkFailure,
   decodedMs,
   heightAt,
   loadBase,
@@ -77,14 +78,6 @@ const under = ([west, north, east, south]: Box, z: number): TileId[] => {
 };
 /** The base has no zoom 14. */
 const over = ({ z, x, y }: TileId): TileId => ({ z: z - 1, x: x >> 1, y: y >> 1 });
-const noBase: Awaited<ReturnType<typeof loadBase>> = {
-  landCover: [],
-  land: [],
-  landUse: [],
-  water: [],
-  infrastructure: [],
-  boxes: new Map(),
-};
 
 /** Makes a tile's near detail and posts it. */
 export async function detail(job: DetailJob) {
@@ -92,21 +85,25 @@ export async function detail(job: DetailJob) {
   const { tile } = job;
   const frame = tileFrame(tile);
   const decodedBefore = decodedMs();
-  // The tile and the eight beside it, for the margin it is imported with (seams.ts). One that does not
-  // come leaves the margin without its facts; the tile's own must.
+  // The tile and the eight beside it, for the margin it is imported with (seams.ts). All of them must
+  // come: without the facts of its margin a tile would be another one than with them. Where an archive
+  // has no tile the loader gives an empty one, which is an answer like any other.
   const tiles = around(tile);
   const parents = [...new Map(tiles.map(over).map((at) => [`${at.x}/${at.y}`, at])).values()];
-  const all = <T>(list: readonly TileId[], load: (at: TileId) => Promise<T>, none: T) =>
+  const all = <T>(list: readonly TileId[], load: (job: number, at: TileId) => Promise<T>) =>
     Promise.all(
-      list.map(async (at, i) => ({
-        tile: at,
-        ...(await (i ? load(at).catch(() => none) : load(at))),
-      })),
+      list.map(async (at) => {
+        try {
+          return { tile: at, ...(await load(job.id, at)) };
+        } catch (cause) {
+          throw new NetworkFailure(`facts of ${tileKey(at)}: ${String(cause)}`, { cause });
+        }
+      }),
     );
   const [buildings, bases, streets] = await Promise.all([
-    all(tiles, (at) => loadBuildings(job.id, at), { buildings: [], parts: [] }),
-    all(parents, (at) => loadBase(job.id, at), noBase),
-    all(tiles, (at) => loadStreets(job.id, at), { segments: [], connectors: [] }),
+    all(tiles, loadBuildings),
+    all(parents, loadBase),
+    all(tiles, loadStreets),
     loadHeights(tile),
   ]);
   await checkpoint(job.id);

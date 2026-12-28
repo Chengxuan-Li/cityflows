@@ -186,7 +186,8 @@ interface Streets {
   segments: RawFeature[];
   connectors: RawFeature[];
 }
-const streetTiles = remembered<Streets>(6);
+/** The near detail of a tile reads nine (job-detail.ts), and the next tile beside it six of them again. */
+const streetTiles = remembered<Streets>(12);
 export const loadStreets = (job: number, tile: TileId) =>
   streetTiles(tileKey(tile), async () => {
     const data = await request(job, 'transportation', tile);
