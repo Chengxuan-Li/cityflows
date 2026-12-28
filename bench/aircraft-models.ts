@@ -1139,7 +1139,7 @@ function mounts(prepared: Prepared, position: Float32Array) {
   const tailX = position[tailIndex * 3]!,
     tailY = position[tailIndex * 3 + 1]!;
   const nose = at(0.34 * L);
-  const { noseX } = fixedWingGearStations(L);
+  const { noseX } = fixedWingGearStations(type);
   const root = layout.wing[0];
   return {
     navLeft: round([tx1 - chord * 0.14, tipY, -zMax]).map((c, i) => (i === 2 ? -navZ : c)),

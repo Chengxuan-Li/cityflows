@@ -23,6 +23,18 @@ import { batchAircraftMesh, buildAircraftMesh } from '../../src/render3d/aircraf
 import { aircraftTypes, type AircraftClass } from '../../src/schema/aircraft';
 import { fixedWingGearStations } from '../../src/sim/aircraft-motion';
 
+it('gives every fixed-wing type main gear under its procedural wing', () => {
+  for (const type of aircraftTypes) {
+    if (type.class === 'helicopter') continue;
+    const { noseX, mainX } = fixedWingGearStations(type);
+    expect(noseX).toBeCloseTo(0.34 * type.lengthM);
+    const { root } = buildAircraftMesh(type);
+    root.updateMatrixWorld(true);
+    const up = new Raycaster(new Vector3(mainX, 0.05, type.spanM * 0.09), new Vector3(0, 1, 0));
+    expect(up.intersectObject(root.getObjectByName('wings')!), type.name).not.toHaveLength(0);
+  }
+});
+
 it.each(aircraftTypes)('$name has catalogue extents and the parts of its class', (type) => {
   const helicopter = type.class === 'helicopter';
   const propeller = type.class === 'propeller';
@@ -252,7 +264,7 @@ it('holds the main axle on the runway as the batched nose gear lifts and steers'
   const type = aircraftTypes.find(({ id }) => id === 'E190')!;
   const aircraft = buildAircraftMesh(type);
   batchAircraftMesh(aircraft, new ShaderMaterial());
-  const { mainX } = fixedWingGearStations(type.lengthM);
+  const { mainX } = fixedWingGearStations(type);
   const track = new AircraftPoseTrack(
     {
       id: 1,

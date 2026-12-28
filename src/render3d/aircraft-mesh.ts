@@ -476,7 +476,7 @@ function landingGear(
     }
   }
   const helicopter = category === 'helicopter';
-  const { noseX, mainX } = fixedWingGearStations(length);
+  const { noseX, mainX, bodyX } = fixedWingGearStations(type);
   const noseGear = helicopter ? null : new Group();
   if (noseGear) {
     noseGear.name = 'nose-gear';
@@ -490,8 +490,8 @@ function landingGear(
   const axles = category === 'widebody' || category === 'double_decker' ? 2 : 1;
   for (const side of [-1, 1]) {
     bogie(mainX, side * (helicopter ? radius * 0.74 : span * 0.09), mainY, axles);
-    if (category === 'double_decker') {
-      bogie(-length * 0.147, side * radius * 0.54, bodyY - radius * 0.77, 2);
+    if (bodyX !== undefined) {
+      bogie(bodyX, side * radius * 0.54, bodyY - radius * 0.77, 2);
     }
   }
   return { gear, noseGear };
@@ -501,10 +501,12 @@ function landingGear(
 
 /** A main gear leg pair, port and starboard, or the nose leg. Metres. */
 interface GearLeg {
-  /** The bogie's middle along the length: TASK-307's contact stations. */
+  /** The bogie's middle along the length (`fixedWingGearStations`). */
   x: number;
   /** Between the port and starboard legs' wheel middles; 0 for the nose leg. */
   track: number;
+  /** Between the legs' tops, where they lean outward; `track` for an upright leg. */
+  topTrack?: number;
   axles: number;
   wheelsPerAxle: 1 | 2;
   /** Tyre diameter and width. */
@@ -547,8 +549,7 @@ const bogie = (
  * ATR 72 main 32x8.8R16, nose 450x190-5; Q400 main 34x10.75-16, nose 22x6.5-10); 777 bogie
  * 55 in between wheels, 57 in between axles; 747 44 and 58 in. The A220, E-Jets, CRJ900 and
  * Citation tracks and tyres are approximate (rounded from photos against their spans). Stations
- * along the length stay TASK-307's (`fixedWingGearStations`, the A380 and 747 body gear at
- * 0.147 of the length aft of the middle), so the sim's contact points are unchanged.
+ * along the length are the sim's (`fixedWingGearStations`).
  * Retraction (`gearFoldMaterial`): the main legs, with their doors, turn a quarter turn inboard
  * about their tops into the wheel wells (A320 family, 737, A220, E-Jets, CRJ900, A330, A350,
  * 777, 787, Citation; the A380's and 747's body gear the same way as their wing gear); the
@@ -609,7 +610,12 @@ const gearTable: Record<
   E175: { nose: [2, 0.61, 0.2], legs: [twin(5.2, 0.99, 0.33, 0.7)], doors: true },
   CRJ9: { nose: [2, 0.53, 0.17], legs: [twin(4.04, 0.89, 0.3, 0.62)], doors: true },
   // Main gear in the fuselage side fairings.
-  AT76: { nose: [2, 0.45, 0.19], legs: [twin(4.1, 0.81, 0.22, 0.52)], doors: false, fold: 'up' },
+  AT76: {
+    nose: [2, 0.45, 0.19],
+    legs: [{ ...twin(4.1, 0.81, 0.22, 0.52), topTrack: 2.9 }],
+    doors: false,
+    fold: 'up',
+  },
   // Main gear in the inner engine nacelles.
   DH8D: {
     nose: [2, 0.56, 0.17],
@@ -624,12 +630,12 @@ const gearTable: Record<
   },
 };
 
-/** A type's gear legs placed at TASK-307's stations, nose leg first; null for a type drawn with
+/** A type's gear legs placed at the sim's stations, nose leg first; null for a type drawn with
  * TASK-307's gear at every level (helicopters, types without a real model). */
 export function gearLayout(type: AircraftType): GearLeg[] | null {
   const spec = gearTable[type.id];
   if (!spec) return null;
-  const { noseX, mainX } = fixedWingGearStations(type.lengthM);
+  const { noseX, mainX, bodyX } = fixedWingGearStations(type);
   const [wheels, d, w] = spec.nose;
   return [
     {
@@ -643,7 +649,7 @@ export function gearLayout(type: AircraftType): GearLeg[] | null {
     },
     ...spec.legs.map(({ at, ...leg }) => ({
       ...leg,
-      x: at === 'main' ? mainX : -0.147 * type.lengthM,
+      x: at === 'main' ? mainX : bodyX!,
     })),
   ];
 }
@@ -872,31 +878,45 @@ function gearPieces(
     const oleo = (d * (i === 0 ? 0.2 : leg.axles > 1 ? 0.3 : 0.21)) / 2;
     for (const side of leg.track ? [-1, 1] : [0]) {
       const z = (side * leg.track) / 2;
-      const top = attachY(leg.x, Math.abs(z)) + 0.15;
+      const topZ = (side * (leg.topTrack ?? leg.track)) / 2;
+      const under = attachY(leg.x, Math.abs(topZ));
+      // All of the leg's top is inside a sloping skin; a slit in the skin does not count.
+      const rim = [-oleo, oleo].flatMap((d) => [
+        attachY(leg.x + d, Math.abs(topZ)),
+        attachY(leg.x, Math.abs(topZ) + d),
+      ]);
+      const top = Math.max(under, ...rim.filter((y) => y < under + 0.4)) + 0.15;
       const span = top - r;
+      /** The leg's middle at a height: it leans from the axle to its top. */
+      const zAt = (y: number) => z + ((topZ - z) * (y - r)) / span;
       const length = (leg.axles - 1) * leg.axleSpacing;
       const quarter = Math.PI / 2;
       const wheelZ = leg.wheelsPerAxle === 2 ? [-leg.pair / 2, leg.pair / 2] : [0];
       // A single wheel sits beside its leg, outboard.
       const offset = leg.wheelsPerAxle === 1 ? (side || 1) * (w / 2 + oleo * 1.4) : 0;
-      // Folding inboard stands each axle's wheels one above the other; the folded leg then
-      // shifts in under the fuselage, its lowest tyre just above the belly a third of the way
-      // in from its station. A leg folding fore or aft rises by a tyre radius into its well.
-      const pivot = v(x, top - 0.15, z);
+      // Folding inboard about its top stands each axle's wheels one above the other; the folded
+      // leg then shifts in under the fuselage, half sunk in the wing and its lowest tyre just
+      // above the belly a third of the way in from its station. A leg folding fore or aft rises
+      // by a tyre radius into its well (the aft one also moves forward, clear of the nacelle's
+      // tapered end); one sliding up draws in until its tyres are within the fairing.
+      const pivot = v(x, top - 0.15, topZ);
       let turn = v(0, 0, quarter),
         shift = v(0, r + 0.1, 0);
-      if (i > 0 && spec.fold === 'aft') turn = v(0, 0, -quarter);
-      else if (i > 0 && spec.fold === 'up') [turn, shift] = [v(0, 0, 0), v(0, span, 0)];
-      else if (i > 0) {
+      if (i > 0 && spec.fold === 'aft') [turn, shift] = [v(0, 0, -quarter), v(1.6, r + 0.1, 0)];
+      else if (i > 0 && spec.fold === 'up') {
+        const inward = topZ - z - side * (leg.pair / 2 + w / 2);
+        [turn, shift] = [v(0, 0, 0), v(0, attachY(leg.x, 0) + 0.4, inward)];
+      } else if (i > 0) {
         turn = v(side * quarter, 0, 0);
         const stack = Math.max(...wheelZ.map((wz) => Math.abs(offset + wz))) + w / 2 + 0.1;
         const foldedZ = z - side * (pivot.y - r);
         const stowZ = z * 0.3;
-        shift = v(0, attachY(leg.x, Math.abs(stowZ)) + stack - pivot.y, stowZ - foldedZ);
+        const belly = attachY(leg.x, Math.abs(stowZ));
+        shift = v(0, Math.max(oleo * 0.5, belly + stack - pivot.y), stowZ - foldedZ);
       }
       pieces.fold = { ...noFold, pivot, turn, shift };
       if (!near) {
-        pieces.box(v(x - oleo, r, z - oleo), v(x + oleo, top, z + oleo), gearColors.strut);
+        pieces.bar(v(x, r, z), v(x, top, topZ), oleo * 1.3, gearColors.strut, 4);
         for (let a = 0; a < leg.axles; a++) {
           const ax = x + (a - (leg.axles - 1) / 2) * leg.axleSpacing;
           pieces.box(
@@ -910,15 +930,22 @@ function gearPieces(
       // Oleo: the thicker outer cylinder above, the bright piston below, down to the axle or
       // beam.
       const knee = r + span * 0.42;
-      pieces.bar(v(x, knee, z), v(x, top, z), oleo, gearColors.strut, 10);
-      pieces.bar(v(x, r, z), v(x, knee + oleo, z), oleo * 0.64, gearColors.piston, 10);
+      pieces.bar(v(x, knee, zAt(knee)), v(x, top, topZ), oleo, gearColors.strut, 10);
+      pieces.bar(
+        v(x, r, z),
+        v(x, knee + oleo, zAt(knee + oleo)),
+        oleo * 0.64,
+        gearColors.piston,
+        10,
+      );
       // Torque links: a V ahead of the oleo (behind it on the nose leg) between the cylinder's
       // foot and the piston's.
       const ahead = i === 0 ? -1 : 1;
-      const elbow = v(x + ahead * oleo * 2.6, (knee + r) / 2 + oleo * 0.5, z);
+      const at = (dx: number, y: number) => v(x + dx, y, zAt(y));
+      const elbow = at(ahead * oleo * 2.6, (knee + r) / 2 + oleo * 0.5);
       const link = Math.max(0.03, oleo * 0.32);
-      pieces.bar(v(x + ahead * oleo * 0.8, knee - oleo * 0.3, z), elbow, link, gearColors.link, 4);
-      pieces.bar(elbow, v(x + ahead * oleo * 0.6, r + oleo * 0.9, z), link, gearColors.link, 4);
+      pieces.bar(at(ahead * oleo * 0.8, knee - oleo * 0.3), elbow, link, gearColors.link, 4);
+      pieces.bar(elbow, at(ahead * oleo * 0.6, r + oleo * 0.9), link, gearColors.link, 4);
       const brace = Math.max(0.04, oleo * 0.5);
       if (i === 0) {
         // Drag brace forward to the nose well.
@@ -930,9 +957,21 @@ function gearPieces(
           8,
         );
       } else {
-        // Side brace inboard to the wing or fuselage.
-        const inboard = -Math.sign(side) * span * 0.45;
-        pieces.bar(v(x, knee + span * 0.2, z), v(x, top, z + inboard), brace, gearColors.link, 6);
+        // Side brace inboard to the wing or fuselage, or a drag brace forward inside a nacelle.
+        // It folds flat against the airframe about its own top; the ATR's slides up with its leg.
+        const foot = at(0, knee + span * 0.2);
+        const reach = span * 0.45;
+        const flat = Math.atan((top - foot.y) / reach);
+        const head = spec.fold === 'aft' ? v(x + reach, top, topZ) : v(x, top, topZ - side * reach);
+        const legFold = pieces.fold;
+        if (spec.fold !== 'up')
+          pieces.fold = {
+            ...noFold,
+            pivot: head,
+            turn: spec.fold === 'aft' ? v(0, 0, -flat) : v(-side * flat, 0, 0),
+          };
+        pieces.bar(foot, head, brace, gearColors.link, 6);
+        pieces.fold = legFold;
       }
       // Axles across, and a bogie's beam along the length; a bogie tilts, front up, before it
       // folds.

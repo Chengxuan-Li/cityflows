@@ -322,8 +322,8 @@ export class Aircraft3D {
     }
     for (const part of parts) part.mesh.layers.set(batchedLayer);
     const { bodyY, radius } = aircraftLayout(type);
-    const { noseX, mainX } = fixedWingGearStations(type.lengthM);
-    const tug = mesh.noseGear ? pushbackTug(noseX, pushbackDrawbarM(type.lengthM)) : null;
+    const { noseX, mainX } = fixedWingGearStations(type);
+    const tug = mesh.noseGear ? pushbackTug(noseX, pushbackDrawbarM(type)) : null;
     if (tug) mesh.root.add(tug);
     const shadow = new Mesh(
       this.shadowShape(type),
