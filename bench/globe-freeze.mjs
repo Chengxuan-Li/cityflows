@@ -2,11 +2,13 @@
 // of the page's main thread from outside, to find out when it stops answering and in what.
 //   node bench/globe-with-server.mjs node bench/globe-freeze.mjs <out.json> [key=value ...]
 //     view=lon|lat|dist|pitch|bearing   Shinjuku without it
-//     query=detail=2                    added to the page's address, for example detail=2&block=quarter
+//     query=detail=2                    added to the page's address, for example "query=detail=2&block=quarter"
+//                                       (in quotes: a bare & ends the command in every shell)
 //     runs=6 visits=2                   each run has a new browser profile; the second visit of a run is
 //                                       a new browser on the same profile, whose store is then filled
 //     shaders=drop                      the profile's shader caches are deleted between the visits
 //     timeout=300                       seconds until a visit is given up
+//     stay=0                            seconds the page is watched for at least, also once it has settled
 //     probe=0                           without the counters round the page's WebGL calls
 //     draw=0                            the page draws nothing of its 3D view, and so uploads and
 //                                       compiles nothing for it
@@ -18,15 +20,22 @@
 //                                       in the memory of the machine while that has room: no reads from disk)
 //     cores=2                           (Windows) the whole browser shares the last so many processors of
 //                                       the machine, as on a small machine or one that others load
-//     angle=d3d11 flags=--a,--b         the browser's renderer and more of its flags
+//     angle=d3d11                       the browser's renderer: d3d11 on Windows, its own choice elsewhere
+//     flags=--a,--b                     more flags of the browser
 //     picture=1                         saves a picture of every visit beside the JSON
+// GLOBE_NOTE in the environment is saved with the results, for example the commit that was measured.
+// The exit code is 1 if a visit failed or none settled.
+//
 // The heartbeat is an expression the browser is asked to evaluate, the next one 100 ms after the
 // answer to the last: the time to its answer is how long the main thread was away. `gaps` are those of
 // half a second or more, `stalls` those of 5 s or more. While one is under way the page is asked for
 // V8's counters, which it gives between two steps of a script but not from inside a native call
 // (`scriptAnswered`), and the processor time of each process of the browser is taken before and after.
+// Every answer brings what joined the scene and which calls were slow since the last one, so a page that
+// never answers again, or crashes, has told all up to its last answer. What it did in the gap it did not
+// come back from is not known: `inIt` of that gap is then 'calls unknown', which is not "no slow call".
 import { chromium } from '@playwright/test';
-import { execSync, spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { availableParallelism, freemem, tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
@@ -34,15 +43,8 @@ import { createInterface } from 'node:readline';
 
 const GAP_MS = 500;
 const STALL_MS = 5000;
+const WINDOWS = process.platform === 'win32';
 
-const [out, ...args] = process.argv.slice(2);
-if (!out || args.some((arg) => !/^\w+=/.test(arg))) {
-  console.error('usage: node bench/globe-freeze.mjs <out.json> [key=value ...]');
-  process.exit(2);
-}
-const given = Object.fromEntries(
-  args.map((arg) => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]),
-);
 const options = {
   view: '139.70215|35.6802|160|38|20',
   query: 'detail=2',
@@ -50,6 +52,7 @@ const options = {
   visits: 2,
   shaders: 'keep',
   timeout: 300,
+  stay: 0,
   probe: 1,
   draw: 1,
   profile: 0,
@@ -57,21 +60,38 @@ const options = {
   cpu: 1,
   workingset: 0,
   cores: 0,
-  angle: 'd3d11',
+  angle: WINDOWS ? 'd3d11' : '',
   flags: '',
   picture: 0,
-  ...given,
 };
-for (const [key, value] of Object.entries(options))
-  if (/^[\d.]+$/.test(value)) options[key] = Number(value);
+const [out, ...args] = process.argv.slice(2);
+const given = args.map((arg) => [
+  arg.slice(0, Math.max(0, arg.indexOf('='))),
+  arg.slice(arg.indexOf('=') + 1),
+]);
+const unknown = args.filter((_, i) => !Object.hasOwn(options, given[i][0]));
+if (!out || unknown.length) {
+  if (unknown.length) console.error(`not an option: ${unknown.join(' ')}`);
+  console.error('usage: node bench/globe-freeze.mjs <out.json> [key=value ...]');
+  console.error(`options: ${Object.keys(options).join(' ')}`);
+  process.exit(2);
+}
+for (const [key, value] of given) options[key] = /^[\d.]+$/.test(value) ? Number(value) : value;
 const base = process.env.GLOBE_URL ?? 'http://localhost:5173';
 const [lon, lat, dist = '160', pitch = '38', bearing = '20'] = options.view.split('|');
 const url = `${base}/dev/globe.html?lat=${lat}&lon=${lon}&dist=${dist}&pitch=${pitch}&bearing=${bearing}&${options.query}`;
 mkdirSync(dirname(out), { recursive: true });
 const beside = (name) => join(dirname(out), `${basename(out, '.json')}-${name}`);
 const pause = (ms) => new Promise((done) => setTimeout(done, ms));
+/** What a promise gives, or nothing if it fails or takes longer: a stuck browser must not stop the bench. */
+const within = (ms, promise) => Promise.race([promise, pause(ms)]).catch(() => undefined);
 const idsOf = (list) => list.map(({ id }) => id);
 const mb = (bytes) => Math.round(bytes / 1e5) / 10;
+/** The sum of what is known, and nothing (not 0) where nothing is. */
+const sumOf = (values) => {
+  const known = values.filter((value) => value !== undefined);
+  return known.length ? known.reduce((a, b) => a + b, 0) : undefined;
+};
 
 /** In the page, before its own scripts: how long the calls that can block take, by name, and each of
  * them that took long; the animation frames; the longest tasks; and what joined the scene. */
@@ -231,52 +251,121 @@ function probe([on, draws]) {
   });
 }
 
-/** Asked of one PowerShell that stays open: working set, private memory and page faults of processes;
- * and a bound on the working set of some. */
+/** Asked of one PowerShell that stays open: working set, private memory and page faults of processes, how
+ * many of those faults waited for the disk, and the pages the machine has read from disk; a bound on the
+ * working set or the processors of some; and how a process was started. What cannot be had is missing in
+ * the answer, never 0: elsewhere than on Windows, and once the shell is gone, that is all of it. */
 function memoryOf() {
-  if (process.platform !== 'win32') return { of: async () => ({}), bound() {}, end() {} };
+  const none = { processes: {} };
+  if (!WINDOWS)
+    return { of: async () => none, bound: async () => none, who: async () => undefined, end() {} };
   const script = `
 $ErrorActionPreference = "SilentlyContinue"
-Add-Type -Namespace Globe -Name Memory -MemberDefinition '
-[StructLayout(LayoutKind.Sequential)] public struct Counters { public uint cb; public uint faults;
-  public UIntPtr peakWorkingSet, workingSet, a, b, c, d, pagefile, peakPagefile; }
-[DllImport("psapi.dll")] public static extern bool GetProcessMemoryInfo(IntPtr process, out Counters counters, uint size);
-[DllImport("kernel32.dll")] public static extern bool SetProcessWorkingSetSizeEx(IntPtr process, IntPtr least, IntPtr most, uint flags);'
+Add-Type -TypeDefinition '
+using System; using System.Collections.Generic; using System.Runtime.InteropServices;
+public static class GlobeMemory {
+  [StructLayout(LayoutKind.Sequential)] public struct Counters { public uint cb; public uint faults;
+    public UIntPtr peakWorkingSet, workingSet, a, b, c, d, pagefile, peakPagefile; }
+  [DllImport("psapi.dll")] public static extern bool GetProcessMemoryInfo(IntPtr process, out Counters counters, uint size);
+  [DllImport("kernel32.dll")] public static extern bool SetProcessWorkingSetSizeEx(IntPtr process, IntPtr least, IntPtr most, uint flags);
+  [DllImport("ntdll.dll")] static extern int NtQuerySystemInformation(int what, IntPtr to, int size, out int needed);
+  // SystemProcessInformation: in the entry of a process HardFaultCount is at 16, its id at 80 (64 bit).
+  public static Dictionary<int, uint> HardFaults() {
+    if (IntPtr.Size != 8) return null;
+    int size = 1 << 20, needed;
+    while (true) {
+      IntPtr all = Marshal.AllocHGlobal(size);
+      try {
+        int status = NtQuerySystemInformation(5, all, size, out needed);
+        if (status == unchecked((int)0xC0000004)) { size = needed + (1 << 16); continue; }
+        if (status != 0) return null;
+        var found = new Dictionary<int, uint>();
+        for (long at = all.ToInt64(); ; ) {
+          IntPtr entry = new IntPtr(at);
+          found[(int)Marshal.ReadInt64(entry, 80)] = (uint)Marshal.ReadInt32(entry, 16);
+          int next = Marshal.ReadInt32(entry, 0);
+          if (next == 0) return found;
+          at += next;
+        }
+      } finally { Marshal.FreeHGlobal(all); }
+    }
+  }
+}'
 while ($line = [Console]::In.ReadLine()) {
   $most, $cores, $pids = $line -split " "
+  if ($most -eq "who") {
+    $w = Get-CimInstance Win32_Process -Filter "ProcessId=$pids" -OperationTimeoutSec 5
+    $at = if ($w) { ([DateTimeOffset]$w.CreationDate).ToUnixTimeMilliseconds() }
+    [Console]::Out.WriteLine("$at $($w.CommandLine)" -replace "[\\r\\n]", " ")
+    continue
+  }
+  $hard = $null
+  $hard = [GlobeMemory]::HardFaults()
   $r = foreach ($p in Get-Process -Id ($pids -split ",")) {
     # A hard bound: QUOTA_LIMITS_HARDWS_MAX_ENABLE, QUOTA_LIMITS_HARDWS_MIN_DISABLE.
-    if ($most -ne "0") { [void][Globe.Memory]::SetProcessWorkingSetSizeEx($p.Handle, [IntPtr]1MB, [IntPtr]([long]$most * 1000000), 6) }
+    if ($most -ne "0") { [void][GlobeMemory]::SetProcessWorkingSetSizeEx($p.Handle, [IntPtr]1MB, [IntPtr]([long]$most * 1000000), 6) }
     if ($cores -ne "0") { $p.ProcessorAffinity = [IntPtr][long]$cores }
-    $c = New-Object Globe.Memory+Counters
-    [void][Globe.Memory]::GetProcessMemoryInfo($p.Handle, [ref]$c, 80)
-    "$($p.Id):$($p.WorkingSet64):$($p.PrivateMemorySize64):$($c.faults)"
+    $faults = $null
+    $c = New-Object GlobeMemory+Counters
+    if ([GlobeMemory]::GetProcessMemoryInfo($p.Handle, [ref]$c, 80)) { $faults = $c.faults }
+    "$($p.Id):$($p.WorkingSet64):$($p.PrivateMemorySize64):$($faults):$(if ($hard) { $hard[$p.Id] })"
   }
-  [Console]::Out.WriteLine(@($r) -join ",")
+  # The counter behind "Memory, Pages Input/sec", as a sum. Its name here is the same in every language.
+  $m = $null
+  $m = Get-CimInstance Win32_PerfRawData_PerfOS_Memory -Property PagesInputPersec -OperationTimeoutSec 2
+  [Console]::Out.WriteLine("$(@($r) -join ",") $($m.PagesInputPersec)")
 }`;
   const encoded = Buffer.from(script, 'utf16le').toString('base64');
   const shell = spawn('powershell', ['-NoProfile', '-EncodedCommand', encoded], {
     stdio: ['pipe', 'pipe', 'ignore'],
   });
-  const lines = createInterface({ input: shell.stdout });
-  const ask = (most, processors, pids) =>
+  const waiting = [];
+  let gone = false;
+  const over = () => {
+    gone = true;
+    for (const done of waiting.splice(0)) done('');
+  };
+  shell.on('error', over);
+  shell.on('close', over);
+  shell.stdin.on('error', over);
+  createInterface({ input: shell.stdout }).on('line', (line) => waiting.shift()?.(line));
+  const ask = (line) =>
     new Promise((done) => {
-      lines.once('line', (line) =>
-        done(
-          Object.fromEntries(
-            line
-              .split(',')
-              .filter(Boolean)
-              .map((entry) => entry.split(':').map(Number))
-              .map(([pid, workingSet, held, faults]) => [pid, { workingSet, held, faults }]),
-          ),
-        ),
-      );
-      shell.stdin.write(`${most} ${processors} ${pids.join(',')}\n`);
+      if (gone) return done('');
+      waiting.push(done);
+      shell.stdin.write(`${line}\n`);
     });
+  const numberOf = (text) => (text ? Number(text) : undefined);
+  const askAll = async (most, processors, pids) => {
+    const [list = '', pagesIn] = (await ask(`${most} ${processors} ${pids.join(',')}`)).split(' ');
+    const entries = list.split(',').filter(Boolean);
+    return {
+      pagesIn: numberOf(pagesIn),
+      processes: Object.fromEntries(
+        entries.map((entry) => {
+          const [pid, workingSet, held, faults, hardFaults] = entry.split(':').map(numberOf);
+          return [pid, { workingSet, held, faults, hardFaults }];
+        }),
+      ),
+    };
+  };
   return {
-    of: (pids) => ask(0, 0, pids),
-    bound: ask,
+    of: (pids) => askAll(0, 0, pids),
+    bound: askAll,
+    /** When a process was started and with which switches, without the values that may be paths. */
+    who: async (pid) => {
+      const [startedAt, ...command] = (await ask(`who 0 ${pid}`)).split(' ');
+      if (!startedAt) return undefined;
+      const switches = command.join(' ').match(/--[\w-]+(=[^\s"]+)?/g) ?? [];
+      return {
+        startedAt: Number(startedAt),
+        switches: switches.map((text) =>
+          /^--(type|use-gl|use-angle|utility-sub-type|gpu-[\w-]*kind)=/.test(text)
+            ? text
+            : text.split('=')[0],
+        ),
+      };
+    },
     end: () => shell.kill(),
   };
 }
@@ -312,12 +401,310 @@ function spentIn(profile, from, to) {
     .map(([id, us]) => ({ ms: Math.round(us / 1000), stack: stackOf(id) }));
 }
 
+/** The heaps of the page's workers, asked through a session of the page. A worker answers between two
+ * stages of its work. */
+async function workersOf(side) {
+  const workers = new Map();
+  const peaks = new Map();
+  side.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
+    if (targetInfo.type === 'worker') workers.set(sessionId, {});
+  });
+  side.on('Target.detachedFromTarget', ({ sessionId }) => workers.delete(sessionId));
+  side.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
+    const { result: used } = JSON.parse(message);
+    if (used?.usedSize === undefined || !workers.has(sessionId)) return;
+    const now = {
+      usedMB: mb(used.usedSize),
+      totalMB: mb(used.totalSize),
+      buffersMB: mb(used.backingStorageSize ?? 0),
+    };
+    workers.set(sessionId, now);
+    const peak = peaks.get(sessionId) ?? { usedMB: 0, totalMB: 0, buffersMB: 0 };
+    for (const key of Object.keys(now)) peak[key] = Math.max(peak[key], now[key]);
+    peaks.set(sessionId, peak);
+  });
+  await side.send('Target.setAutoAttach', {
+    ...{ autoAttach: true, waitForDebuggerOnStart: false, flatten: false },
+  });
+  let asks = 0;
+  return {
+    peaks: () => [...peaks.values()],
+    now: () =>
+      [...workers.values()].map(({ usedMB, buffersMB }) =>
+        usedMB === undefined ? undefined : mb((usedMB + buffersMB) * 1e6),
+      ),
+    ask: () => {
+      for (const sessionId of workers.keys())
+        side
+          .send('Target.sendMessageToTarget', {
+            sessionId,
+            message: JSON.stringify({ id: ++asks, method: 'Runtime.getHeapUsage' }),
+          })
+          .catch(() => {});
+    },
+  };
+}
+
+/** The columns of the timeline: MB, but for the time and the faults. The faults of the page's process so
+ * far, and those of them that waited for the disk; what the whole machine has read from disk for faults
+ * since the visit began, whoever asked. After these the heap of each worker with its buffers. */
+const COLUMNS = [
+  ...['ms', 'rendererWorkingSet', 'rendererPrivate', 'gpuPrivate', 'machineFree'],
+  ...['rendererFaults', 'rendererHardFaults', 'machinePagesInMB'],
+];
+const [HARD, PAGES_IN] = [
+  COLUMNS.indexOf('rendererHardFaults'),
+  COLUMNS.indexOf('machinePagesInMB'),
+];
+
+/** Every half second the memory of the browser's processes, until `end`. */
+function sample({ at, started, processes, memory, workers }) {
+  const seen = {
+    timeline: [],
+    peak: {},
+    freeMB: Infinity,
+    gpuRestarts: 0,
+    gpuProcesses: [],
+    errors: {},
+  };
+  const known = new Set();
+  const hardFaults = new Map();
+  let gpu,
+    firstPagesIn,
+    sampling = true;
+  const meet = async (fresh) => {
+    for (const { id } of fresh) known.add(id);
+    for (const { id } of fresh.filter(({ type }) => type === 'GPU')) {
+      const seenMs = at();
+      const who = await memory.who(id);
+      seen.gpuProcesses.push({
+        ...{ id, seenMs, startedMs: who && who.startedAt - started, switches: who?.switches },
+      });
+    }
+    const { workingset, cores } = options;
+    const pages = fresh.filter(({ type }) => type === 'renderer');
+    if (workingset && pages.length) await memory.bound(workingset, 0, idsOf(pages));
+    const last = (2 ** cores - 1) * 2 ** (availableParallelism() - cores);
+    if (cores && fresh.length) await memory.bound(0, last, idsOf(fresh));
+  };
+  const once = async () => {
+    const list = await processes();
+    if (!list) throw new Error('the browser does not tell its processes');
+    // Two minutes after its start the browser runs a second GPU process for a moment (`gpuProcesses`):
+    // that is no restart. The first one gone is.
+    const gpus = idsOf(list.filter(({ type }) => type === 'GPU'));
+    if (gpu !== undefined && gpus.length && !gpus.includes(gpu)) seen.gpuRestarts++;
+    if (!gpus.includes(gpu)) gpu = gpus[0] ?? gpu;
+    await meet(list.filter(({ id }) => !known.has(id)));
+    const { processes: held, pagesIn } = await memory.of(idsOf(list));
+    firstPagesIn ??= pagesIn;
+    const free = mb(freemem());
+    seen.freeMB = Math.min(seen.freeMB, free);
+    workers.ask();
+    const sum = (type, key) =>
+      sumOf(list.filter((entry) => entry.type === type).map(({ id }) => held[id]?.[key]));
+    for (const type of new Set(list.map((entry) => entry.type)))
+      for (const [name, key] of [
+        ['workingSetMB', 'workingSet'],
+        ['privateMB', 'held'],
+      ]) {
+        const bytes = sum(type, key);
+        if (bytes === undefined) continue;
+        const peak = (seen.peak[type] ??= {});
+        peak[name] = Math.max(peak[name] ?? 0, mb(bytes));
+      }
+    // By process, so that one which ends does not take its faults out of the sum.
+    for (const { type, id } of list)
+      if (type === 'renderer' && held[id]?.hardFaults !== undefined)
+        hardFaults.set(id, held[id].hardFaults);
+    const inMB = (bytes) => bytes && mb(bytes);
+    seen.timeline.push([
+      at(),
+      inMB(sum('renderer', 'workingSet')),
+      inMB(sum('renderer', 'held')),
+      inMB(sum('GPU', 'held')),
+      free,
+      sum('renderer', 'faults'),
+      sumOf([...hardFaults.values()]),
+      pagesIn === undefined ? undefined : mb((pagesIn - firstPagesIn) * 4096),
+      ...workers.now(),
+    ]);
+  };
+  const running = (async () => {
+    while (sampling) {
+      await once().catch((error) => {
+        const text = String(error).slice(0, 200);
+        seen.errors[text] = (seen.errors[text] ?? 0) + 1;
+      });
+      await pause(500);
+    }
+  })();
+  return {
+    seen,
+    end: () => {
+      sampling = false;
+      return within(10000, running);
+    },
+  };
+}
+
+/** Asks the page again and again until it has settled (and `stay` is over), is given up, or is gone. */
+async function heartbeat({ at, cdp, side, processes, gone }) {
+  const kept = { joined: [], slow: [], lost: [] };
+  const gaps = [];
+  let beats = 0,
+    heapPeak = 0,
+    ended,
+    settledMs,
+    // The least that an answer's time here was ahead of the page's clock: where that clock began.
+    zero = Infinity;
+  while (!ended && at() < options.timeout * 1000) {
+    if (settledMs !== undefined && at() >= options.stay * 1000) break;
+    const start = at();
+    const beat = cdp
+      .send('Runtime.evaluate', {
+        expression: `(({ freeze, globe }) => ({ now: performance.now(), heap: performance.memory?.usedJSHeapSize ?? 0, joined: freeze?.joined.slice(${kept.joined.length}) ?? [], slow: freeze?.slow.slice(${kept.slow.length}) ?? [], lost: freeze?.lost ?? [], settled: Boolean(globe?.idle() && globe.report().tiles.length && globe.settled()) }))(window)`,
+        returnByValue: true,
+      })
+      // The time is taken here, where the answer comes in, not after what is asked of others meanwhile.
+      .then(({ result }) => ({ ...result.value, answeredMs: at() }))
+      .catch(() => new Promise(() => {}));
+    const answered = Promise.race([beat, gone]);
+    let answer = await Promise.race([answered, pause(GAP_MS).then(() => 'late')]);
+    const gap = answer === 'late' ? { atMs: start } : undefined;
+    if (gap) {
+      const before = await processes();
+      // Asked once the gap is a long one, so that a short one is not made longer.
+      let script;
+      const asked = Promise.race([answered, pause(1500)]).then((early) => {
+        if (early) return;
+        script = false;
+        return side.send('Performance.getMetrics').then(
+          () => (script = at()),
+          () => {},
+        );
+      });
+      const left = Math.max(1000, options.timeout * 1000 - at());
+      answer = await Promise.race([answered, pause(left).then(() => 'never')]);
+      const until = answer.answeredMs ?? at();
+      gap.ms = until - start;
+      await Promise.race([asked, pause(200)]);
+      const after = await processes();
+      if (script !== undefined) gap.scriptAnswered = script !== false && script < until - 200;
+      if (before && after)
+        gap.cpuS = Object.fromEntries(
+          after.map(({ type, id, cpuTime }) => [
+            `${type} ${id}`,
+            Math.round((cpuTime - (before.find((b) => b.id === id)?.cpuTime ?? 0)) * 100) / 100,
+          ]),
+        );
+      gap.pageNow = answer.now;
+      gap.neverEnded = answer === 'never' || undefined;
+      gap.crashed = answer === 'gone' || undefined;
+      gaps.push(gap);
+    }
+    if (typeof answer === 'string') ended = answer;
+    else {
+      beats++;
+      const { now, heap = 0, joined = [], slow = [], lost, settled, answeredMs } = answer;
+      if (now !== undefined) zero = Math.min(zero, answeredMs - now);
+      kept.joined.push(...joined);
+      kept.slow.push(...slow);
+      kept.lost = lost ?? kept.lost;
+      heapPeak = Math.max(heapPeak, heap);
+      if (settled) settledMs ??= answeredMs;
+      await pause(100);
+    }
+  }
+  return { kept, gaps, beats, heapPeak, settledMs, zero, frozen: ended === 'never' };
+}
+
+/** What is known of a gap once the visit is over. */
+function told(gap, { kept, zero }, { timeline }, spent) {
+  const { atMs, ms, pageNow } = gap;
+  const known = pageNow !== undefined;
+  // What of the time went by after the page had answered: the browser or the bench was late, not the page.
+  const lagMs = known
+    ? Math.min(ms, Math.max(0, Math.round(atMs + ms - pageNow - zero)))
+    : undefined;
+  const awayMs = ms - (lagMs ?? 0);
+  // The gap in the page's clock.
+  const from = known ? pageNow - awayMs : atMs - zero;
+  const first = timeline.findLast(([at]) => at <= atMs) ?? timeline[0];
+  const last = timeline.find(([at]) => at >= atMs + ms) ?? timeline.at(-1);
+  const grown = (column) =>
+    first?.[column] === undefined || last?.[column] === undefined
+      ? undefined
+      : Math.round(last[column] - first[column]);
+  return {
+    ...gap,
+    lagMs,
+    awayMs,
+    /** Between the samples of the memory round the gap, which are `overMs` apart. */
+    disk: {
+      rendererHardFaults: grown(HARD),
+      machinePagesInMB: grown(PAGES_IN),
+      overMs: grown(0),
+    },
+    joinedBefore: kept.joined.filter(({ at }) => at < from).slice(-6),
+    inIt: known
+      ? kept.slow.filter(({ at, ms }) => at + ms > from && at < pageNow)
+      : 'calls unknown',
+    profile: known ? spent?.(from, pageNow) : undefined,
+  };
+}
+
+/** Closes the browser; one whose page is stuck may not close by itself, and is then ended. */
+async function close(context, folder) {
+  const closed = await Promise.race([
+    context.close().then(
+      () => true,
+      () => true,
+    ),
+    pause(20000),
+  ]);
+  if (closed) return undefined;
+  const name = basename(folder);
+  const command = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${name}*' -and $_.Name -like 'chrome*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }`;
+  try {
+    if (WINDOWS)
+      execFileSync('powershell', ['-NoProfile', '-Command', command], { timeout: 60000 });
+    else execFileSync('pkill', ['-f', name], { timeout: 60000 });
+    return 'ended by the bench';
+  } catch (error) {
+    return `may still run: ${String(error).slice(0, 200)}`;
+  }
+}
+
+/** What the page says of itself at the end of a visit. */
+function reportOf() {
+  const { view } = window.globe;
+  const gl = view.renderer.getContext();
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  const report = window.globe.report();
+  return {
+    gpu: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
+    render: { ...view.renderer.info.render },
+    memory: { ...view.renderer.info.memory },
+    programs: view.renderer.info.programs.length,
+    factor: report.factor,
+    levels: report.levels,
+    store: report.store,
+    near: report.tiles
+      .filter(({ detailState }) => detailState)
+      .map(({ tile, detailState, detailStats, detailParts, detailDoneMs, detailError }) => ({
+        ...{ tile, detailState, detailError, detailDoneMs, cache: detailStats?.cache },
+        bytes: detailParts?.reduce((sum, { bytes }) => sum + bytes, 0),
+      })),
+  };
+}
+
 async function visit(folder, name) {
   const context = await chromium.launchPersistentContext(folder, {
     channel: 'chromium',
     viewport: { width: 1600, height: 900 },
     args: [
-      `--use-angle=${options.angle}`,
+      ...(options.angle ? [`--use-angle=${options.angle}`] : []),
       '--enable-gpu',
       '--ignore-gpu-blocklist',
       '--enable-precise-memory-info',
@@ -326,12 +713,19 @@ async function visit(folder, name) {
   });
   const memory = memoryOf();
   const errors = [];
-  let crashed = false;
-  let result;
+  let result, failed;
   try {
     const page = context.pages()[0] ?? (await context.newPage());
+    let crashed = false;
+    const gone = new Promise((done) => {
+      const over = () => {
+        crashed = true;
+        done('gone');
+      };
+      page.on('crash', over);
+      page.on('close', over);
+    });
     page.on('pageerror', (error) => errors.push(`page: ${String(error).slice(0, 300)}`));
-    page.on('crash', () => (crashed = true));
     page.on('console', (message) => {
       if (['error', 'warning'].includes(message.type()))
         errors.push(`${message.type()}: ${message.text().slice(0, 300)}`);
@@ -343,45 +737,9 @@ async function visit(folder, name) {
     const whole = await context.browser()?.newBrowserCDPSession();
     await side.send('Performance.enable');
     if (options.cpu > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: options.cpu });
-    // The workers' heaps, asked through the page's session. A worker answers between two stages.
-    const workers = new Map();
-    side.on('Target.attachedToTarget', ({ sessionId, targetInfo }) => {
-      if (targetInfo.type === 'worker') workers.set(sessionId, {});
-    });
-    side.on('Target.detachedFromTarget', ({ sessionId }) => workers.delete(sessionId));
-    const heapPeaks = new Map();
-    side.on('Target.receivedMessageFromTarget', ({ sessionId, message }) => {
-      const { result: used } = JSON.parse(message);
-      if (used?.usedSize === undefined || !workers.has(sessionId)) return;
-      const now = {
-        usedMB: mb(used.usedSize),
-        totalMB: mb(used.totalSize),
-        buffersMB: mb(used.backingStorageSize ?? 0),
-      };
-      workers.set(sessionId, now);
-      const peak = heapPeaks.get(sessionId) ?? { usedMB: 0, totalMB: 0, buffersMB: 0 };
-      for (const key of Object.keys(now)) peak[key] = Math.max(peak[key], now[key]);
-      heapPeaks.set(sessionId, peak);
-    });
-    await side.send('Target.setAutoAttach', {
-      ...{ autoAttach: true, waitForDebuggerOnStart: false, flatten: false },
-    });
-    let asks = 0;
-    const askWorkers = () =>
-      [...workers.keys()].map((sessionId) =>
-        side
-          .send('Target.sendMessageToTarget', {
-            sessionId,
-            message: JSON.stringify({ id: ++asks, method: 'Runtime.getHeapUsage' }),
-          })
-          .catch(() => {}),
-      );
+    const workers = await workersOf(side);
     const processes = async () =>
-      whole
-        ? (await whole.send('SystemInfo.getProcessInfo')).processInfo.map(
-            ({ type, id, cpuTime }) => ({ type, id, cpuTime }),
-          )
-        : [];
+      (await within(10000, whole?.send('SystemInfo.getProcessInfo')))?.processInfo;
     if (options.profile) {
       await side.send('Profiler.enable');
       await side.send('Profiler.setSamplingInterval', { interval: 2000 });
@@ -396,231 +754,95 @@ async function visit(folder, name) {
         ],
       });
 
-    // Two minutes after its start the browser runs a second GPU process for a moment, to learn what the
-    // graphics card can do: that is no restart. The first one gone is.
-    let gpu,
-      gpuRestarts = 0;
-    const bounded = new Set();
-    const peak = {};
-    const timeline = [];
-    let freeMB = Infinity;
     const started = Date.now();
     const at = () => Date.now() - started;
-    let sampling = true;
-    const sampler = (async () => {
-      while (sampling) {
-        try {
-          const list = await processes();
-          const gpusNow = idsOf(list.filter(({ type }) => type === 'GPU'));
-          if (gpu !== undefined && gpusNow.length && !gpusNow.includes(gpu)) gpuRestarts++;
-          if (!gpusNow.includes(gpu)) gpu = gpusNow[0] ?? gpu;
-          const fresh = list.filter(({ id }) => !bounded.has(id));
-          for (const { id } of fresh) bounded.add(id);
-          const { workingset, cores } = options;
-          const pages = fresh.filter(({ type }) => type === 'renderer');
-          if (workingset && pages.length) await memory.bound(workingset, 0, idsOf(pages));
-          if (cores && fresh.length)
-            await memory.bound(
-              0,
-              (2 ** cores - 1) * 2 ** (availableParallelism() - cores),
-              idsOf(fresh),
-            );
-          const held = await memory.of(idsOf(list));
-          freeMB = Math.min(freeMB, mb(freemem()));
-          askWorkers();
-          const sums = {};
-          for (const { type, id } of list) {
-            sums[type] ??= { workingSet: 0, held: 0, faults: 0 };
-            sums[type].faults += held[id]?.faults ?? 0;
-            sums[type].workingSet += held[id]?.workingSet ?? 0;
-            sums[type].held += held[id]?.held ?? 0;
-          }
-          for (const [type, sum] of Object.entries(sums)) {
-            peak[type] ??= { workingSetMB: 0, privateMB: 0 };
-            peak[type].workingSetMB = Math.max(peak[type].workingSetMB, mb(sum.workingSet));
-            peak[type].privateMB = Math.max(peak[type].privateMB, mb(sum.held));
-          }
-          timeline.push([
-            at(),
-            mb(sums.renderer?.workingSet ?? 0),
-            mb(sums.renderer?.held ?? 0),
-            mb(sums.GPU?.held ?? 0),
-            Math.round(freemem() / 1e6),
-            sums.renderer?.faults ?? 0,
-            ...[...workers.values()].map(({ usedMB = 0, buffersMB = 0 }) => usedMB + buffersMB),
-          ]);
-        } catch {
-          // The browser is closing.
-        }
-        await pause(500);
-      }
-    })();
-
+    const sampler = sample({ at, started, processes, memory, workers });
     await page.goto(url, { waitUntil: 'commit' });
-    const gaps = [];
-    let settledMs,
-      beats = 0,
-      heapPeak = 0,
-      lastHeap = 0,
-      given = false;
-    while (settledMs === undefined && !given && !crashed) {
-      const start = at();
-      const beat = cdp
-        .send('Runtime.evaluate', {
-          expression:
-            '({ now: performance.now(), heap: performance.memory?.usedJSHeapSize ?? 0, joined: window.freeze?.joined.length ?? 0, settled: Boolean(window.globe?.idle() && window.globe.report().tiles.length && window.globe.settled()) })',
-          returnByValue: true,
-        })
-        .then(({ result }) => result.value)
-        .catch(() => undefined);
-      let answer = await Promise.race([beat, pause(GAP_MS).then(() => 'late')]);
-      const gap = answer === 'late' ? { atMs: start } : undefined;
-      if (gap) {
-        const before = await processes();
-        // Asked once the gap is a long one, so that a short one is not made longer.
-        let script;
-        const asked = Promise.race([beat, pause(1500)]).then((early) => {
-          if (early) return;
-          script = false;
-          return side.send('Performance.getMetrics').then(
-            () => (script = at()),
-            () => {},
-          );
-        });
-        const left = options.timeout * 1000 - at();
-        answer = await Promise.race([beat, pause(Math.max(1000, left)).then(() => 'never')]);
-        gap.ms = at() - start;
-        await Promise.race([asked, pause(200)]);
-        const after = await processes();
-        gap.scriptAnswered =
-          script === undefined ? undefined : script !== false && script < start + gap.ms - 200;
-        gap.cpuS = Object.fromEntries(
-          after.map(({ type, id, cpuTime }) => [
-            `${type} ${id}`,
-            Math.round((cpuTime - (before.find((b) => b.id === id)?.cpuTime ?? 0)) * 100) / 100,
-          ]),
-        );
-        gap.pageNow = answer?.now;
-        gap.joinedAfter = answer?.joined;
-        gap.neverEnded = answer === 'never' || undefined;
-        gaps.push(gap);
-      }
-      beats++;
-      if (answer?.settled) settledMs = at();
-      heapPeak = Math.max(heapPeak, (lastHeap = answer?.heap ?? lastHeap));
-      if (at() > options.timeout * 1000) given = true;
-      await pause(100);
-    }
-    const frozen = gaps.at(-1)?.neverEnded;
-    const read = (call) =>
-      frozen || crashed
-        ? undefined
-        : Promise.race([page.evaluate(call), pause(30000)]).catch(() => undefined);
-    const seen = await read(() => window.freeze);
-    const end = await read(() => {
-      const { view } = window.globe;
-      const gl = view.renderer.getContext();
-      const info = gl.getExtension('WEBGL_debug_renderer_info');
-      const report = window.globe.report();
-      return {
-        gpu: info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : 'unknown',
-        render: { ...view.renderer.info.render },
-        memory: { ...view.renderer.info.memory },
-        programs: view.renderer.info.programs.length,
-        factor: report.factor,
-        levels: report.levels,
-        store: report.store,
-        near: report.tiles
-          .filter(({ detailState }) => detailState)
-          .map(({ tile, detailState, detailStats, detailParts, detailDoneMs, detailError }) => ({
-            ...{ tile, detailState, detailError, detailDoneMs, cache: detailStats?.cache },
-            bytes: detailParts?.reduce((sum, { bytes }) => sum + bytes, 0),
-          })),
-      };
-    });
-    if (options.picture && !frozen && !crashed) {
+    const beating = await heartbeat({ at, cdp, side, processes, gone });
+    const { kept, gaps, beats, heapPeak, settledMs, frozen } = beating;
+    const answers = !frozen && !crashed;
+
+    const seen = answers
+      ? await within(
+          30000,
+          page.evaluate(() => window.freeze),
+        )
+      : undefined;
+    const end = answers ? await within(30000, page.evaluate(reportOf)) : undefined;
+    if (options.picture && answers) {
       await pause(1500);
-      await page.locator('#view').screenshot({ path: beside(`${name}.png`), timeout: 60000 });
+      await page
+        .locator('#view')
+        .screenshot({ path: beside(`${name}.png`), timeout: 60000 })
+        .catch((error) => errors.push(`bench: no picture: ${String(error).slice(0, 200)}`));
     }
-    let profile;
-    if (options.profile && !frozen && !crashed)
-      ({ profile } = await side.send('Profiler.stop').catch(() => ({})));
-    if (options.trace && !crashed) await context.browser()?.stopTracing();
-    sampling = false;
-    await sampler;
-    // From the page's clock to the profile's: both are taken where a gap ended.
-    const clock =
-      profile && (await side.send('Runtime.evaluate', { expression: 'performance.now()' }));
-    const zero = clock && profile.endTime - clock.result.value * 1000;
-    const inGap = ({ at, ms }, { pageNow, ms: length }) =>
-      pageNow !== undefined && at + ms > pageNow - length && at < pageNow;
+    let spent;
+    if (options.profile && answers) {
+      const profile = (await within(60000, side.send('Profiler.stop')))?.profile;
+      // From the page's clock to the profile's: both are taken here.
+      const now = await within(
+        5000,
+        side.send('Runtime.evaluate', { expression: 'performance.now()' }),
+      );
+      const zero = profile && now && profile.endTime - now.result.value * 1000;
+      if (zero) spent = (from, to) => spentIn(profile, zero + from * 1000, zero + to * 1000);
+    }
+    if (options.trace && !crashed) await within(120000, context.browser()?.stopTracing());
+    await sampler.end();
+
+    const { timeline, peak, freeMB, gpuRestarts, gpuProcesses } = sampler.seen;
+    const toldGaps = gaps.map((gap) => told(gap, beating, sampler.seen, spent));
     result = {
       name,
       settledMs,
-      gaveUp: given || undefined,
+      gaveUp: (settledMs === undefined && !crashed) || undefined,
+      frozen: frozen || undefined,
       crashed: crashed || undefined,
       beats,
-      stalls: gaps.filter(({ ms }) => ms >= STALL_MS).length,
-      longestGapMs: Math.max(0, ...gaps.map(({ ms }) => ms)),
+      stalls: toldGaps.filter(({ awayMs }) => awayMs >= STALL_MS).length,
+      longestGapMs: Math.max(0, ...toldGaps.map(({ awayMs }) => awayMs)),
       gpuRestarts,
-      contextLost: seen?.lost,
-      gaps: gaps.map((gap) => ({
-        ...gap,
-        joinedBefore: seen?.joined
-          .filter(({ at }) => gap.pageNow !== undefined && at < gap.pageNow - gap.ms)
-          .slice(-6),
-        inIt: seen?.slow.filter((call) => inGap(call, gap)),
-        profile:
-          profile && gap.pageNow !== undefined
-            ? spentIn(profile, zero + (gap.pageNow - gap.ms) * 1000, zero + gap.pageNow * 1000)
-            : undefined,
-      })),
+      gpuProcesses,
+      contextLost: kept.lost,
+      gaps: toldGaps,
       peakMB: {
-        ...{ heap: mb(heapPeak), processes: peak, workers: [...heapPeaks.values()] },
-        leastFreeOfMachine: freeMB,
+        ...{ heap: mb(heapPeak), processes: peak, workers: workers.peaks() },
+        leastFreeOfMachine: Number.isFinite(freeMB) ? freeMB : undefined,
       },
-      /** ms, the renderer's working set and private memory, the GPU process's, what the
-       * machine has free (MB), the renderer's page faults so far, each worker's heap with its buffers (MB). */
-      memory: timeline.map((row) => row.join(' ')),
+      /** `-` where a value could not be had. */
+      memory: {
+        columns: [...COLUMNS, 'workers...'].join(' '),
+        rows: timeline.map((row) => Array.from(row, (value) => value ?? '-').join(' ')),
+      },
+      samplerErrors: sampler.seen.errors,
       frames: seen?.frames,
       calls: seen?.calls,
-      slow: seen?.slow.sort((a, b) => b.ms - a.ms).slice(0, 40),
+      slow: kept.slow.toSorted((a, b) => b.ms - a.ms).slice(0, 40),
       tasks: seen?.tasks.sort((a, b) => b.ms - a.ms).slice(0, 20),
-      joined: seen?.joined,
+      joined: kept.joined,
       end,
       errors,
     };
+  } catch (error) {
+    failed = String(error).slice(0, 500);
   } finally {
     memory.end();
-    // A browser whose page is stuck may not close by itself.
-    const closed = await Promise.race([context.close().then(() => true), pause(20000)]).catch(
-      () => true,
-    );
-    if (!closed && process.platform === 'win32')
-      execSync(
-        `powershell -NoProfile -Command "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${basename(folder)}*' -and $_.Name -like 'chrome*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"`,
-      );
   }
-  return result;
+  const browser = await close(context, folder);
+  return { ...(result ?? { name, failed, errors }), browser };
 }
 
 const visits = [];
+const startedAt = new Date().toISOString();
 const save = () =>
   writeFileSync(
     out,
     JSON.stringify(
-      {
-        note: process.env.GLOBE_NOTE,
-        options,
-        page: url.replace(base, ''),
-        startedAt,
-        visits,
-      },
+      { note: process.env.GLOBE_NOTE, options, page: url.replace(base, ''), startedAt, visits },
       null,
       1,
     ),
   );
-const startedAt = new Date().toISOString();
 for (let run = 1; run <= options.runs; run++) {
   const folder = mkdtempSync(join(tmpdir(), 'globe-freeze-'));
   for (let n = 1; n <= options.visits; n++) {
@@ -628,22 +850,27 @@ for (let run = 1; run <= options.runs; run++) {
       for (const cache of ['ShaderCache', 'GrShaderCache', 'Default/GPUCache', 'GraphiteDawnCache'])
         rmSync(join(folder, cache), { recursive: true, force: true });
     const name = `run${run}-visit${n}`;
-    let result;
-    try {
-      result = await visit(folder, name);
-    } catch (error) {
-      result = { name, failed: String(error).slice(0, 500) };
-    }
+    const result = await visit(folder, name).catch((error) => ({
+      ...{ name, failed: String(error).slice(0, 500) },
+    }));
     visits.push(result);
     save();
-    const { settledMs, stalls, longestGapMs, gpuRestarts, frames, failed, errors } = result;
+    const { settledMs, stalls, longestGapMs, gpuRestarts, failed, frozen, crashed, errors } =
+      result;
+    const how = frozen ? 'frozen to the end, ' : crashed ? 'crashed, ' : '';
+    const near = result.end?.near.map(({ tile, detailState }) => `${tile} ${detailState}`);
     console.log(
       failed
         ? `${name}: failed: ${failed}`
-        : `${name}: settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, longest frame ${Math.round(frames?.longest ?? 0)} ms, GPU process restarts ${gpuRestarts}, ${errors.length} messages`,
+        : `${name}: ${how}settled ${settledMs ?? 'never'} ms, ${stalls} stalls, longest gap ${longestGapMs} ms, GPU process restarts ${gpuRestarts}, near detail ${near?.join(', ') || 'unknown'}, ${errors.length} messages`,
     );
   }
-  rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  try {
+    rmSync(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
+  } catch (error) {
+    console.error(`the profile of run ${run} is left behind: ${error.code}`);
+  }
 }
 // Timers of visits that are over are still set.
-process.exit();
+const good = !visits.some(({ failed }) => failed) && visits.some(({ settledMs }) => settledMs);
+process.exit(good ? 0 : 1);
