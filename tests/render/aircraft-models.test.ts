@@ -19,15 +19,13 @@ import { gearBudget, gearLayout, tyreBands } from '../../src/render3d/aircraft-m
 import {
   AircraftModels,
   lodPixels,
-  liveryStyles,
   modelBody,
   modelGear,
   modelInfo,
-  paintOf,
-  paintSlot,
   selectLod,
   type AircraftModel,
 } from '../../src/render3d/aircraft-models';
+import { paintPart } from '../../src/render3d/aircraft-paint';
 import { aircraftTypes } from '../../src/schema/aircraft';
 import { fixedWingGearStations } from '../../src/sim/aircraft-motion';
 import { cabinSpan, cabinWindows } from '../../bench/aircraft-models';
@@ -181,21 +179,23 @@ it('docks the jet bridge at the real fuselage side', async () => {
   }
 });
 
-it('paints the livery onto the fuselage, fin and engines', async () => {
+it('gives every painted part of the body its code, without the cast strips and doors', async () => {
   const model = await load('B738');
-  // TASK-359: one body per level for every livery, each vertex painted per style.
+  // TASK-359: one body per level for every livery.
   const body = modelBody(model, 0);
   expect(modelBody(model, 0)).toBe(body);
-  const codes = body.getAttribute('liveryCode');
-  for (const style of liveryStyles) {
-    const slots = new Set<number>();
-    for (let i = 0; i < codes.count; i++) slots.add(paintOf(codes.getX(i), style));
-    expect(slots.has(paintSlot.tail)).toBe(true);
-    expect(slots.has(paintSlot.engines)).toBe(true);
-    // Pinstripes are cast strips, painted only in the styles that have them.
-    expect(slots.has(paintSlot.trim)).toBe(style !== 'crown' && style !== 'tail');
-  }
-  expect(model.lods[0]!.parts.some((p) => p.name === 'band-cheatline')).toBe(true);
+  const codes = body.getAttribute('paintPart');
+  const counts = new Map<number, number>();
+  for (let i = 0; i < codes.count; i++)
+    counts.set(codes.getX(i), (counts.get(codes.getX(i)) ?? 0) + 1);
+  const vertices = (name: string) =>
+    model.lods[0]!.parts.find((p) => p.name === name)!.geometry.index!.count;
+  for (const name of ['hull', 'wing', 'tail', 'engine'] as const)
+    expect(counts.get(paintPart[name])).toBe(vertices(name));
+  const cast = model.lods[0]!.parts.filter((p) => /^band-|^cd3d8dd$/.test(p.name));
+  expect(cast.length).toBeGreaterThan(1);
+  const all = model.lods[0]!.parts.reduce((sum, p) => sum + p.geometry.index!.count, 0);
+  expect(codes.count).toBe(all - cast.reduce((sum, p) => sum + p.geometry.index!.count, 0));
 });
 
 it('switches levels by on-screen size, with hysteresis', () => {
@@ -341,15 +341,12 @@ describe('landing gear', () => {
     expect(geared.map((t) => t.id).sort()).toEqual(Object.keys(wheelCounts).sort());
   });
 
-  it.each(geared)('$name stands on its stated wheels at the old contact stations', async (type) => {
+  it.each(geared)('$name stands on its stated wheels at its contact stations', async (type) => {
     const model = await load(type.id);
     const gear = modelGear(model, 0);
-    const { noseX, mainX } = fixedWingGearStations(type.lengthM);
-    const stations = [
-      noseX,
-      mainX,
-      ...(type.class === 'double_decker' ? [-0.147 * type.lengthM] : []),
-    ];
+    const { noseX, mainX, bodyX } = fixedWingGearStations(type);
+    const stations = [noseX, mainX, ...(bodyX === undefined ? [] : [bodyX])];
+    const legs = gearLayout(type)!;
     expect(gear.triangles).toBeLessThanOrEqual(gearBudget);
     let tyreVertices = 0;
     const contact = new Map<number, number[]>();
@@ -365,9 +362,14 @@ describe('landing gear', () => {
         const y = p.getY(i);
         expect(y).toBeGreaterThan(-0.02);
         if (y > 0.02) continue;
-        // Each touching point belongs to the nearest station.
+        // Each touching point belongs to the leg pair nearest across (the A380's wing and body
+        // bogies overlap along the length).
         const x = p.getX(i) + dx;
-        const station = stations.reduce((a, s) => (Math.abs(s - x) < Math.abs(a - x) ? s : a));
+        const across = (leg: (typeof legs)[number]) =>
+          Math.abs(Math.abs(p.getZ(i)) - leg.track / 2);
+        const station = dx
+          ? noseX
+          : legs.slice(1).reduce((a, leg) => (across(leg) < across(a) ? leg : a)).x;
         contact.set(station, [...(contact.get(station) ?? []), x]);
       }
     }
@@ -381,6 +383,151 @@ describe('landing gear', () => {
   });
 });
 
+/** The airframe of a level as meshes a ray meets from either side. */
+function airframe(model: AircraftModel, lod: 0 | 1) {
+  const material = new MeshBasicMaterial({ side: DoubleSide });
+  return model.lods[lod]!.parts.map((part) => new Mesh(part.geometry, material));
+}
+const caster = new Raycaster();
+const underside = (parts: Mesh[], x: number, z: number) => {
+  caster.set(new Vector3(x, 0.05, z), new Vector3(0, 1, 0));
+  return caster.intersectObjects(parts, false)[0]?.point.y;
+};
+
+const topside = (parts: Mesh[], x: number, z: number) => {
+  caster.set(new Vector3(x, 40, z), new Vector3(0, -1, 0));
+  return caster.intersectObjects(parts, false)[0]?.point.y;
+};
+const around = [
+  [0, 0],
+  [-1, 0],
+  [1, 0],
+  [0, -0.6],
+  [0, 0.6],
+] as const;
+
+const gearedLevels = mapped
+  .filter((type) => gearLayout(type))
+  .flatMap((type) => ([0, 1] as const).map((lod) => ({ type, lod, name: type.name })));
+
+it.each(gearedLevels)(
+  '$name level $lod: every main leg reaches the airframe',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const parts = airframe(model, lod);
+    const position = modelGear(model, lod).main.getAttribute('position');
+    for (const leg of gearLayout(type)!.slice(1)) {
+      for (const side of [-1, 1]) {
+        const z = (side * (leg.topTrack ?? leg.track)) / 2;
+        const y = underside(parts, leg.x, z);
+        expect(y, `leg at ${leg.x}, ${z}`).toBeDefined();
+        // The leg's top, all round, is inside the airframe.
+        const top: Vector3[] = [];
+        for (let i = 0; i < position.count; i++) {
+          const p = new Vector3().fromBufferAttribute(position, i);
+          if (Math.hypot(p.x - leg.x, p.z - z) < leg.tyre[0] * 0.2 && Math.abs(p.y - y!) < 0.6)
+            top.push(p);
+        }
+        const highest = Math.max(...top.map((p) => p.y));
+        expect(highest).toBeGreaterThan(y!);
+        for (const p of top.filter((q) => q.y > highest - 0.08)) {
+          const skin = underside(parts, p.x, p.z) ?? Infinity;
+          // The A380's near level has slits in its skin.
+          if (skin < y! + 0.4) expect(p.y - skin).toBeGreaterThan(-0.05);
+        }
+      }
+    }
+  },
+);
+
+it.each(gearedLevels)(
+  '$name level $lod: the nose leg reaches the belly and carries the taxi light',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const { nose } = modelGear(model, lod);
+    const { noseX } = fixedWingGearStations(type);
+    const skin = underside(airframe(model, lod), noseX, 0);
+    expect(skin).toBeDefined();
+    nose.computeBoundingBox();
+    expect(nose.boundingBox!.max.y).toBeGreaterThan(skin!);
+    // The taxi light hangs on the leg.
+    expect(Math.abs(model.info.lights.taxi[0] - noseX)).toBeLessThan(0.2);
+  },
+);
+
+it.each(gearedLevels)(
+  '$name level $lod: the stowed main gear is in the airframe',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const parts = airframe(model, lod);
+    const { main } = modelGear(model, lod);
+    const read = (name: string, i: number) =>
+      new Vector3().fromBufferAttribute(main.getAttribute(name), i);
+    let below = 0;
+    let above = 0;
+    for (let i = 0; i < main.getAttribute('position').count; i += 31) {
+      // The shader's retraction (`gearFoldMaterial`) at extension 0, for the starboard legs.
+      const p = read('position', i);
+      if (p.z < 0) continue;
+      const tilt = main.getAttribute('gearMove').getY(i);
+      p.sub(read('gearTiltPivot', i))
+        .applyAxisAngle(new Vector3(0, 0, 1), tilt)
+        .add(read('gearTiltPivot', i));
+      const turn = read('gearTurn', i);
+      p.sub(read('gearPivot', i))
+        .applyAxisAngle(turn.clone().normalize(), turn.length())
+        .add(read('gearPivot', i))
+        .add(read('gearShift', i));
+      // The lowest skin and the highest around it: the models' wheel wells are open.
+      let low = Infinity;
+      let high = -Infinity;
+      for (const [dx, dz] of around) {
+        low = Math.min(low, underside(parts, p.x + dx, p.z + dz) ?? Infinity);
+        high = Math.max(high, topside(parts, p.x + dx, p.z + dz) ?? -Infinity);
+      }
+      below = Math.max(below, low - p.y);
+      above = Math.max(above, p.y - high);
+    }
+    // Within the airframe or against its skin: the leg lies half sunk in a thin wing.
+    expect(below).toBeLessThan(0.15);
+    expect(above).toBeLessThan(0.15);
+  },
+);
+
+it.each(gearedLevels)(
+  '$name level $lod: the stowed nose gear is in the nose',
+  async ({ type, lod }) => {
+    const model = await load(type.id);
+    const parts = airframe(model, lod);
+    const { nose } = modelGear(model, lod);
+    const { noseX } = fixedWingGearStations(type);
+    const read = (name: string, i: number) =>
+      new Vector3().fromBufferAttribute(nose.getAttribute(name), i);
+    let below = 0;
+    let above = 0;
+    for (let i = 0; i < nose.getAttribute('position').count; i += 7) {
+      const turn = read('gearTurn', i);
+      const p = read('position', i)
+        .sub(read('gearPivot', i))
+        .applyAxisAngle(turn.clone().normalize(), turn.length())
+        .add(read('gearPivot', i))
+        .add(read('gearShift', i));
+      // The lowest skin and the highest close by: the models' noses have holes.
+      let low = Infinity;
+      let high = -Infinity;
+      for (const [dx, dz] of around) {
+        low = Math.min(low, underside(parts, p.x + noseX + dx * 0.4, p.z + dz * 0.4) ?? Infinity);
+        high = Math.max(high, topside(parts, p.x + noseX + dx * 0.4, p.z + dz * 0.4) ?? -Infinity);
+      }
+      below = Math.max(below, low - p.y);
+      above = Math.max(above, p.y - high);
+    }
+    expect(below).toBeLessThan(0.1);
+    // The A380's middle level has the top of its nose cut away: nothing there to hide a wheel.
+    if (type.id !== 'A388' || lod === 0) expect(above).toBeLessThan(0.1);
+  },
+);
+
 it('folds the gear inboard, forward or as the type does, without scaling', async () => {
   for (const id of ['A20N', 'B77W', 'DH8D', 'AT76']) {
     const type = aircraftTypes.find((t) => t.id === id)!;
@@ -388,15 +535,21 @@ it('folds the gear inboard, forward or as the type does, without scaling', async
     const pivot = gear.main.getAttribute('gearPivot');
     const turn = gear.main.getAttribute('gearTurn');
     const shift = gear.main.getAttribute('gearShift');
+    const color = gear.main.getAttribute('color');
+    const tyre = new Color(0x22262a);
     for (let i = 0; i < pivot.count; i += 97) {
+      // The wheels go with the legs; the braces fold on their own.
+      if (Math.abs(color.getX(i) - tyre.r) > 1e-3) continue;
       // Main legs: a quarter turn inboard about x, aft about z (Q400) or a slide up (ATR).
       if (id === 'DH8D') expect(turn.getZ(i)).toBeCloseTo(-Math.PI / 2);
       else if (id === 'AT76') expect(shift.getY(i)).toBeGreaterThan(0.5);
       else expect(turn.getX(i) * Math.sign(pivot.getZ(i))).toBeCloseTo(Math.PI / 2);
     }
     const nose = gear.nose.getAttribute('gearTurn');
-    const legs = Array.from({ length: nose.count }, (_, i) => nose.getZ(i)).filter((z) => z);
-    expect(legs.every((z) => Math.abs(z - Math.PI / 2) < 1e-6)).toBe(true);
+    const noseColor = gear.nose.getAttribute('color');
+    for (let i = 0; i < nose.count; i++)
+      if (Math.abs(noseColor.getX(i) - tyre.r) < 1e-3)
+        expect(nose.getZ(i)).toBeCloseTo(Math.PI / 2);
     expect(type.id).toBe(id);
   }
 });

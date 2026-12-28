@@ -1,9 +1,10 @@
+import type { AircraftType } from '../schema/aircraft';
 import { fixedWingGearStations, type AircraftVisualPose } from '../sim/aircraft-motion';
 import type { AircraftPose } from './types';
 
 /** The towbar reaches from the nose axle to the tractor just beyond the fuselage. */
-export function pushbackDrawbarM(lengthM: number) {
-  return lengthM / 2 - fixedWingGearStations(lengthM).noseX + 0.85;
+export function pushbackDrawbarM(type: Pick<AircraftType, 'id' | 'lengthM'>) {
+  return type.lengthM / 2 - fixedWingGearStations(type).noseX + 0.85;
 }
 
 function visualOf(pose: AircraftPose): AircraftVisualPose {
